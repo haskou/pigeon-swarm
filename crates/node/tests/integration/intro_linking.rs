@@ -223,7 +223,7 @@ fn a_proof_by_another_key_is_denied_and_the_honest_one_is_not() {
     receive(&node, &linking.id());
     // A self-consistent proof of a key the queue is not bound to: the key is
     // never taken from the proof.
-    let attacker = DeviceAuthKey::generate().unwrap();
+    let attacker = DeviceAuthKey::generate_for_tests().unwrap();
     let account = linking.identity.account_id();
     assert_eq!(
         read_as(&node, &linking.id(), DEVICE_ID, &|peer, nonce| {
@@ -290,7 +290,7 @@ fn a_stranger_key_for_an_unbound_device_id_of_a_bound_account_is_denied() {
     let linking = Temporary::new();
     node.intro.open_linking_queue(&linking.witness);
     let other_device_id = 2;
-    let stranger = DeviceAuthKey::generate().unwrap();
+    let stranger = DeviceAuthKey::generate_for_tests().unwrap();
     let account = linking.identity.account_id();
     assert_eq!(
         read_as(&node, &linking.id(), other_device_id, &|peer, nonce| {
@@ -744,7 +744,7 @@ fn an_unbound_queue_pays_the_same_verify_as_a_bound_queue_with_a_bad_proof() {
     service.open_linking_queue(&bound.witness);
     let reader = PeerId::random();
     let impostor = Device::new(DEVICE_ID);
-    let stranger_key = DeviceAuthKey::generate().unwrap();
+    let stranger_key = DeviceAuthKey::generate_for_tests().unwrap();
     let bound_account = bound.identity.account_id();
 
     // Bound queue, proof of a key that is not the bound one.

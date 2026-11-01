@@ -196,7 +196,7 @@ pub struct Device {
 
 impl Device {
     pub fn new(id: u8) -> Self {
-        let key = DeviceAuthKey::generate().unwrap();
+        let key = DeviceAuthKey::generate_for_tests().unwrap();
         let public = key.public_key().unwrap();
         Self { id, key, public }
     }

@@ -618,13 +618,15 @@ fn creation::PendingSeed::confirm(self,answer:&str)->Result<Seed,ConfirmError>
 fn creation::PendingSeed::confirmation_group(&self)->usize
 fn creation::PendingSeed::expose_for_display<R>(&mut self,show:impl FnOnce(&str)->R)->Result<R,AlreadyDisplayed>
 fn creation::begin()->Result<PendingSeed,CryptoError>
-fn device_auth::DeviceAuthKey::generate()->Result<Self,CryptoError>
+fn device_auth::DeviceAuthKey::generate_for_tests()->Result<Self,CryptoError>
 fn device_auth::DeviceAuthKey::generate_hedged(root_key:&RootKey,clock:&dyn Clock)->Result<Self,CryptoError>
+fn device_auth::DeviceAuthKey::open_sealed(root_key:&RootKey,wrapped:&WrappedDeviceAuthKey,registration_id:RegistrationId)->Result<Self,LocalProtectionError>
 fn device_auth::DeviceAuthKey::public_key(&self)->Result<DeviceAuthPublicKey,CryptoError>
 fn device_auth::DeviceAuthKey::sign(&self,message:&[u8])->Result<DeviceAuthSignature,CryptoError>
 fn device_auth::DeviceAuthPublicKey::device_address_hash(&self)->[u8;DEVICE_ADDRESS_HASH_LEN]
 fn device_auth::DeviceAuthPublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
 fn device_auth::DeviceAuthPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
+fn device_auth::DeviceAuthPublicKey::stand_in()->Result<Self,CryptoError>
 fn device_auth::DeviceAuthPublicKey::verify(&self,message:&[u8],signature:&DeviceAuthSignature)->Result<(),CryptoError>
 fn device_auth::DeviceAuthSignature::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn device_auth::DeviceAuthSignature::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
@@ -751,7 +753,6 @@ fn local_protection::database_key::DatabaseKey::with_sqlcipher_key_statement<E:F
 fn local_protection::database_key::WrappedDatabaseKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::database_key::create_database_key(root_key:&RootKey)->Result<(DatabaseKey,WrappedDatabaseKey),LocalProtectionError>
 fn local_protection::database_key::open_database_key(root_key:&RootKey,wrapped:&WrappedDatabaseKey)->Result<DatabaseKey,LocalProtectionError>
-fn local_protection::device_key_wrap::DeviceAuthKey::open(root_key:&RootKey,wrapped:&WrappedDeviceAuthKey,registration_id:RegistrationId)->Result<Self,LocalProtectionError>
 fn local_protection::device_key_wrap::DeviceAuthKey::wrap(&self,root_key:&RootKey,registration_id:RegistrationId)->Result<WrappedDeviceAuthKey,LocalProtectionError>
 fn local_protection::device_key_wrap::WrappedDeviceAuthKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::factor_modes::change_password_with_factor(current:&WrappedRootKey,old_password:&Password,new_password:&Password,access:FactorAccess<'_>,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
@@ -890,6 +891,7 @@ impl ZeroizeOnDrop for factor::Factor
 impl ZeroizeOnDrop for identity::IdentityPrivateKey
 impl ZeroizeOnDrop for identity_pq::IdentityPqKey
 impl ZeroizeOnDrop for identity_records::linking_bundle::temporary::TemporaryIdentity
+impl ZeroizeOnDrop for identity_records::linking_bundle::temporary_device_key::TemporaryDeviceAuthKey
 impl ZeroizeOnDrop for local_protection::RootKey
 impl ZeroizeOnDrop for local_protection::database_key::DatabaseKey
 impl ZeroizeOnDrop for local_protection::hedge_key::HedgeKey
@@ -947,6 +949,7 @@ mod identity_records::linking_bundle::error
 mod identity_records::linking_bundle::fingerprint
 mod identity_records::linking_bundle::target
 mod identity_records::linking_bundle::temporary
+mod identity_records::linking_bundle::temporary_device_key
 mod identity_records::linking_bundle::verified
 mod identity_records::profile
 mod intro_queue_key
@@ -1020,6 +1023,7 @@ struct identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 struct identity_records::linking_bundle::fingerprint::LinkingFingerprint
 struct identity_records::linking_bundle::target::VerifiedLinkingTarget
 struct identity_records::linking_bundle::temporary::TemporaryIdentity
+struct identity_records::linking_bundle::temporary_device_key::TemporaryDeviceAuthKey
 struct identity_records::linking_bundle::verified::CanonicalLinkingBundle
 struct identity_records::linking_bundle::verified::VerifiedLinkingBundle
 struct identity_records::profile::ProfileContent

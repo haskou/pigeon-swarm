@@ -82,7 +82,7 @@ impl Party {
         let seed = Seed::from_provisioning(seed).expect("canonical test seed");
         let identity = seed.identity().expect("identity");
         let identity_pq = seed.identity_pq().expect("pq identity");
-        let device_key = DeviceAuthKey::generate().expect("random");
+        let device_key = DeviceAuthKey::generate_for_tests().expect("random");
         let device_id = DeviceId::new(device_id).expect("valid device id");
         let mut devices = DeviceSet::new();
         devices

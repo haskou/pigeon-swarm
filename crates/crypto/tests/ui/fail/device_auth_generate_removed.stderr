@@ -1,0 +1,29 @@
+error[E0599]: no associated function or constant named `generate` found for struct `DeviceAuthKey` in the current scope
+ --> tests/ui/fail/device_auth_generate_removed.rs:9:28
+  |
+9 |     let _ = DeviceAuthKey::generate();
+  |                            ^^^^^^^^ associated function or constant not found in `DeviceAuthKey`
+  |
+note: if you're trying to build a new `DeviceAuthKey` consider using one of the following associated functions:
+      DeviceAuthKey::generate_hedged
+      DeviceAuthKey::open_sealed
+      DeviceAuthKey::generate_for_tests
+ --> src/device_auth.rs
+  |
+  |       pub fn generate_hedged(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+  | /     pub fn open_sealed(
+  | |         root_key: &RootKey,
+  | |         wrapped: &WrappedDeviceAuthKey,
+  | |         registration_id: RegistrationId,
+  | |     ) -> Result<Self, LocalProtectionError> {
+  | |___________________________________________^
+...
+  |       pub fn generate_for_tests() -> Result<Self, CryptoError> {
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: there is an associated function `generate_hedged` with a similar name
+ --> src/device_auth.rs
+  |
+  |     pub fn generate_hedged(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

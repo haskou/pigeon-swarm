@@ -1,38 +1,47 @@
 error[E0624]: method `expose` is private
- --> tests/ui/fail/device_auth_no_plaintext_exit.rs:9:17
-  |
-9 |     let _ = key.expose();
-  |                 ^^^^^^ private method
-  |
- ::: src/device_auth.rs
-  |
-  |     pub(crate) fn expose(&self) -> &[u8; DEVICE_KEY_LEN] {
-  |     ---------------------------------------------------- private method defined here
-
-error[E0624]: method `fill_in_place` is private
   --> tests/ui/fail/device_auth_no_plaintext_exit.rs:10:17
    |
-10 |     let _ = key.fill_in_place();
-   |                 ^^^^^^^^^^^^^ private method
+10 |     let _ = key.expose();
+   |                 ^^^^^^ private method
    |
   ::: src/device_auth.rs
    |
-   |     pub(crate) fn fill_in_place(&mut self) -> &mut [u8; DEVICE_KEY_LEN] {
-   |     ------------------------------------------------------------------- private method defined here
+   |     pub(crate) fn expose(&self) -> &[u8; DEVICE_KEY_LEN] {
+   |     ---------------------------------------------------- private method defined here
 
-error[E0624]: associated function `zeroed` is private
-  --> tests/ui/fail/device_auth_no_plaintext_exit.rs:11:28
+error[E0599]: no method named `fill_in_place` found for mutable reference `&mut DeviceAuthKey` in the current scope
+  --> tests/ui/fail/device_auth_no_plaintext_exit.rs:11:17
    |
-11 |     let _ = DeviceAuthKey::zeroed();
-   |                            ^^^^^^ private associated function
+11 |     let _ = key.fill_in_place();
+   |                 ^^^^^^^^^^^^^ method not found in `&mut DeviceAuthKey`
+
+error[E0599]: no associated function or constant named `zeroed` found for struct `DeviceAuthKey` in the current scope
+  --> tests/ui/fail/device_auth_no_plaintext_exit.rs:12:28
    |
-  ::: src/device_auth.rs
+12 |     let _ = DeviceAuthKey::zeroed();
+   |                            ^^^^^^ associated function or constant not found in `DeviceAuthKey`
    |
-   |     pub(crate) fn zeroed() -> Self {
-   |     ------------------------------ private associated function defined here
+note: if you're trying to build a new `DeviceAuthKey` consider using one of the following associated functions:
+      DeviceAuthKey::generate_hedged
+      DeviceAuthKey::open_sealed
+      DeviceAuthKey::generate_for_tests
+  --> src/device_auth.rs
+   |
+   |       pub fn generate_hedged(root_key: &RootKey, clock: &dyn Clock) -> Result<Self, CryptoError> {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   | /     pub fn open_sealed(
+   | |         root_key: &RootKey,
+   | |         wrapped: &WrappedDeviceAuthKey,
+   | |         registration_id: RegistrationId,
+   | |     ) -> Result<Self, LocalProtectionError> {
+   | |___________________________________________^
+...
+   |       pub fn generate_for_tests() -> Result<Self, CryptoError> {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error[E0616]: field `0` of struct `DeviceAuthKey` is private
-  --> tests/ui/fail/device_auth_no_plaintext_exit.rs:12:18
+  --> tests/ui/fail/device_auth_no_plaintext_exit.rs:13:18
    |
-12 |     let _ = &key.0;
+13 |     let _ = &key.0;
    |                  ^ private field

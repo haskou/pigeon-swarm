@@ -219,7 +219,7 @@ struct TestDrafter {
 impl DeviceDrafter for TestDrafter {
     fn draft(&self, _seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
         self.wiped.drafts.fetch_add(1, Ordering::SeqCst);
-        let key = DeviceAuthKey::generate().map_err(|_| DraftError)?;
+        let key = DeviceAuthKey::generate_for_tests().map_err(|_| DraftError)?;
         let public = key.public_key().map_err(|_| DraftError)?;
         let profile = TestProfile::new();
         *self.wiped.profile_path.lock().unwrap() = Some(profile.database_path());
@@ -250,7 +250,7 @@ struct Existing {
 impl Existing {
     fn new() -> Self {
         let account = Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
-        let device_key = DeviceAuthKey::generate().unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[NETWORK.to_vec()]).unwrap();
         let records = first_records(&account, &device_key, networks, &SystemClock).unwrap();
         let verified_doc = VerifiedIdentityDoc::verify(
@@ -937,7 +937,10 @@ async fn r3_no_reply_is_sent_when_the_initiator_is_no_longer_active() {
     devices
         .add(
             id(3),
-            DeviceAuthKey::generate().unwrap().public_key().unwrap(),
+            DeviceAuthKey::generate_for_tests()
+                .unwrap()
+                .public_key()
+                .unwrap(),
         )
         .unwrap();
     let list = scene.world.existing.signed_list(2, &devices);

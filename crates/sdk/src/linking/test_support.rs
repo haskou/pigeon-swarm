@@ -90,7 +90,7 @@ impl Existing {
     ) -> Self {
         let account =
             Account::from_seed_bytes(seed_bytes, RegistrationId::generate()).expect("account");
-        let device_key = DeviceAuthKey::generate().expect("device key");
+        let device_key = DeviceAuthKey::generate_for_tests().expect("device key");
         let networks = network_ids(listed).expect("networks");
         let records = first_records(&account, &device_key, networks, clock).expect("records");
         let doc = VerifiedIdentityDoc::verify(
@@ -163,7 +163,7 @@ impl Existing {
         version: u64,
     ) -> (Vec<u8>, DeviceAuthPublicKey) {
         let own = self.device_key.public_key().expect("public key");
-        let other = DeviceAuthKey::generate()
+        let other = DeviceAuthKey::generate_for_tests()
             .expect("device key")
             .public_key()
             .expect("public key");

@@ -42,7 +42,10 @@ fn account_keys(account: &Account) -> AccountKeys {
 }
 
 fn key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 fn listing(entries: &[(u8, &DeviceAuthPublicKey)]) -> DeviceSet {

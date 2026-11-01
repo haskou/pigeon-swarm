@@ -87,7 +87,7 @@ fn records(seed: &str, version: u64, ids: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let account = account_of(seed);
     let first = first_records(
         &account,
-        &DeviceAuthKey::generate().unwrap(),
+        &DeviceAuthKey::generate_for_tests().unwrap(),
         network_ids(&[b"public".to_vec()]).unwrap(),
         &TestClock,
     )
@@ -101,7 +101,10 @@ fn list_of(account: &Account, version: u64, ids: &[u8]) -> Vec<u8> {
         devices
             .add(
                 id(*device_id),
-                DeviceAuthKey::generate().unwrap().public_key().unwrap(),
+                DeviceAuthKey::generate_for_tests()
+                    .unwrap()
+                    .public_key()
+                    .unwrap(),
             )
             .unwrap();
     }

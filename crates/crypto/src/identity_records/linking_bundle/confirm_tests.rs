@@ -16,9 +16,10 @@ use pigeon_proto::mailbox_v1::{
 
 use super::confirm_proof::LinkingConfirmProof;
 use super::temporary::TemporaryIdentity;
+use super::temporary_device_key::TemporaryDeviceAuthKey;
 use super::tests::{identity, sign_bytes, signed};
 use super::verified::LINKING_DEVICE_ID;
-use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
+use crate::device_auth::{DeviceAuthPublicKey, DeviceAuthSignature};
 use crate::intro_queue_key::intro_queue_key;
 use crate::keys::test_support::with_group_order_added;
 use crate::mailbox_proof::MailboxProofError;
@@ -186,7 +187,7 @@ fn a_confirm_does_not_verify_under_another_temporary_identity() {
 fn a_confirm_by_another_device_key_fails() {
     let identity = identity();
     let queue = queue_of(&identity);
-    let intruder = DeviceAuthKey::generate().expect("key");
+    let intruder = TemporaryDeviceAuthKey::generate();
     let proof = LinkingConfirmProof::sign(&intruder, NODE, &queue, &nonce(1), &names(1))
         .expect("a well-formed proof");
     assert!(!verifies(

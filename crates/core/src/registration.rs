@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn the_first_records_verify_under_the_keys_of_the_account() {
         let account = account();
-        let device_key = DeviceAuthKey::generate().unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
 
         let account_id = account.account_id().unwrap();
@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn the_bundle_carries_the_registration_id_of_the_device() {
         let account = account();
-        let device_key = DeviceAuthKey::generate().unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
         assert_eq!(
             records.device_bundle.registration_id,
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn a_prekey_batch_verifies_at_its_node_and_holds_the_requested_keys() {
         let account = account();
-        let device_key = DeviceAuthKey::generate().unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
         let batch = one_time_prekey_batch(
             &account,
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn a_prekey_batch_does_not_verify_at_another_node() {
         let account = account();
-        let device_key = DeviceAuthKey::generate().unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
         let batch = one_time_prekey_batch(
             &account,
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn a_prekey_batch_never_carries_an_id_the_device_marked_as_used() {
         let account = account();
-        let device_key = DeviceAuthKey::generate().unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
         // The lower half of the id range is used. A predicate that was ignored
         // would put a full batch of 100 ids all in the upper half with odds
@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn a_device_whose_free_ids_cannot_be_found_gets_no_batch_instead_of_a_reused_id() {
         let account = account();
-        let device_key = DeviceAuthKey::generate().unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
         let result = one_time_prekey_batch(
             &account,
@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn more_keys_than_one_batch_holds_are_refused() {
         let account = account();
-        let device_key = DeviceAuthKey::generate().unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let mut records = first_records(&account, &device_key, networks(), &TestClock).unwrap();
         let result = one_time_prekey_batch(
             &account,

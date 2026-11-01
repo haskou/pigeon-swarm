@@ -97,7 +97,10 @@ pub(super) fn baseline_lists(
 ) -> (&'static VerifiedDeviceList, &'static VerifiedDeviceList) {
     let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
-    let existing = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let existing = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap();
     let mut provisioned = DeviceSet::new();
     provisioned.add(device(100), existing).unwrap();
     let mut activated = provisioned.clone();
@@ -457,7 +460,10 @@ fn a_drafter_with_no_draft_has_nothing_to_activate() {
     let directory = tempfile::tempdir().unwrap();
     let drafter = super::drafter();
     let seed = seed();
-    let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let key = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap();
     let (provisioning_list, activation_list) = baseline_lists(&seed, &key, device(DEVICE));
     let facts = LinkedFacts {
         seed: &seed,

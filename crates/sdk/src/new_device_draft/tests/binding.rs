@@ -64,7 +64,10 @@ fn a_device_id_the_listing_gives_to_another_key_is_refused_and_nothing_is_writte
     let directory = tempfile::tempdir().unwrap();
     let drafted = drafted();
     let seed = seed();
-    let other = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let other = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap();
     let facts = LinkedFacts {
         listed_key: Some(other),
         ..listed(&drafted, &seed, device(1))

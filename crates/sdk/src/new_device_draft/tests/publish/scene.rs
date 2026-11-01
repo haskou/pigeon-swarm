@@ -98,7 +98,7 @@ impl Scene {
         let new_key = profile.device().auth_key().public_key().unwrap();
         let existing_account =
             Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
-        let existing_key = DeviceAuthKey::generate().unwrap();
+        let existing_key = DeviceAuthKey::generate_for_tests().unwrap();
         let records = first_records(
             &existing_account,
             &existing_key,
@@ -175,7 +175,10 @@ impl Scene {
         devices
             .add(id(1), self.existing_key.public_key().unwrap())
             .unwrap();
-        let other = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+        let other = DeviceAuthKey::generate_for_tests()
+            .unwrap()
+            .public_key()
+            .unwrap();
         devices.add(id(NEW_DEVICE), other).unwrap();
         Self::sign(&self.existing_account, version, &devices)
     }
@@ -211,7 +214,10 @@ impl Scene {
 
     /// The facts name a key that is not the profile's.
     pub(super) fn facts_name_another_key(&mut self) {
-        self.facts_key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+        self.facts_key = DeviceAuthKey::generate_for_tests()
+            .unwrap()
+            .public_key()
+            .unwrap();
     }
 
     /// The tail over this scene's node.
@@ -298,7 +304,7 @@ pub(super) fn contact() -> Contact {
         RegistrationId::generate(),
     )
     .unwrap();
-    let key = DeviceAuthKey::generate().unwrap();
+    let key = DeviceAuthKey::generate_for_tests().unwrap();
     let records = first_records(
         &account,
         &key,

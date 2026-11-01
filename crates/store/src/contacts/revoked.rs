@@ -100,7 +100,7 @@ mod tests {
     fn entry(id: u8) -> RevokedKey {
         (
             DeviceId::new(id).expect("valid id"),
-            DeviceAuthKey::generate()
+            DeviceAuthKey::generate_for_tests()
                 .expect("key")
                 .public_key()
                 .expect("public"),

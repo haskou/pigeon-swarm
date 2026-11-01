@@ -54,7 +54,7 @@ mod mode;
 #[cfg(test)]
 mod no_password_gate_tests;
 pub mod prekey_wrap;
-mod seal;
+pub(crate) mod seal;
 pub mod seed_wrap;
 #[cfg(test)]
 mod unlocked_kind_tests;

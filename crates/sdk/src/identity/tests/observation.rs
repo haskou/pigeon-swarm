@@ -48,7 +48,7 @@ fn list_with(created: &Created, version: u64, others: &[(u8, DeviceAuthPublicKey
 }
 
 fn new_key() -> DeviceAuthPublicKey {
-    pigeon_crypto::device_auth::DeviceAuthKey::generate()
+    pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
         .unwrap()
         .public_key()
         .unwrap()

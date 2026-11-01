@@ -286,7 +286,10 @@ fn a_binding_for_another_responder_device_is_refused() {
     let message = alice.send_first(&mut at_alice, b"for bob's device");
     // The same ciphertext reaches a receiver that holds the prekeys but whose
     // device key is another: the statement it rebuilds names that other key.
-    let other_device_key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let other_device_key = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap();
     let receiver = ReceiverDevice::new(&bob.identity, other_device_key, &published.private);
     let held = Vec::new();
     let unbound = UnboundFirstMessage::open(

@@ -761,7 +761,7 @@ fn a_contact_at_the_cap_still_applies_every_revocation() {
     let signer = alice.signer();
     let fresh: Vec<DeviceAuthPublicKey> = (0..=wire_records::MAX_DEVICE_ENTRIES)
         .map(|_| {
-            DeviceAuthKey::generate()
+            DeviceAuthKey::generate_for_tests()
                 .expect("key")
                 .public_key()
                 .expect("public")

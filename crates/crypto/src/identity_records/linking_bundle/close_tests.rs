@@ -4,9 +4,9 @@
 
 use pigeon_proto::challenge::ChallengeNonce;
 
+use super::temporary_device_key::TemporaryDeviceAuthKey;
 use super::tests::{identity, signed};
 use crate::device::DeviceId;
-use crate::device_auth::DeviceAuthKey;
 use crate::identity_records::linking_bundle::close_proof::LinkingCloseProof;
 use crate::intro_read_proof::IntroReadProof;
 use crate::keys::test_support::with_group_order_added;
@@ -84,7 +84,7 @@ fn a_proof_for_another_nonce_is_refused() {
 fn a_proof_by_another_device_key_is_refused() {
     let identity = identity();
     let bundle = signed(&identity);
-    let intruder = DeviceAuthKey::generate().expect("key");
+    let intruder = TemporaryDeviceAuthKey::generate();
     let proof = LinkingCloseProof::sign(&intruder, &identity.account_id(), NODE, &nonce(1))
         .expect("a well-formed proof");
     assert_eq!(

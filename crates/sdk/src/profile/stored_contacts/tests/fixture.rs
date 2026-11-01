@@ -52,7 +52,7 @@ pub(super) struct Person {
 impl Person {
     pub(super) fn new(seed: &[u8; 64]) -> Self {
         let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
-        let device_key = DeviceAuthKey::generate().unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[PUBLIC.to_vec()]).unwrap();
         let first_bundle = first_records(&account, &device_key, networks, &TestClock)
             .unwrap()

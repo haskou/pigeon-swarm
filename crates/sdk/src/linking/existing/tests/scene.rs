@@ -509,7 +509,7 @@ impl Scene {
 
 /// A fresh permanent device key, as the new device draws one.
 pub(crate) fn permanent_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate()
+    DeviceAuthKey::generate_for_tests()
         .expect("device key")
         .public_key()
         .expect("public key")

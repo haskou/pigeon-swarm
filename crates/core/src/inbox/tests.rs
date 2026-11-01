@@ -49,7 +49,7 @@ struct Device {
 
 fn device(seed: &[u8; 64]) -> Device {
     let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
-    let auth_key = DeviceAuthKey::generate().unwrap();
+    let auth_key = DeviceAuthKey::generate_for_tests().unwrap();
     let networks = network_ids(&[b"public".to_vec()]).unwrap();
     let records = first_records(&account, &auth_key, networks, clock().as_ref()).unwrap();
     let doc = VerifiedIdentityDoc::verify(

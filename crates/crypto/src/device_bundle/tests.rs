@@ -21,7 +21,7 @@ impl Fixture {
     /// Alice's device 1, active, with a fresh static bundle.
     fn new() -> Self {
         let alice = TestAccount::of(SEED_V1);
-        let device_key = DeviceAuthKey::generate().expect("random");
+        let device_key = DeviceAuthKey::generate_for_tests().expect("random");
         let devices = set_of(&[(1, &device_key)]);
         let (bundle, _) = generate_static_prekeys_with_registration_id(
             &alice.identity,
@@ -104,7 +104,7 @@ fn the_signer_leaves_the_one_time_prekey_out() {
 #[test]
 fn a_bundle_of_the_revoked_holder_of_a_reused_id_is_refused() {
     let fixture = Fixture::new();
-    let new_holder = DeviceAuthKey::generate().expect("random");
+    let new_holder = DeviceAuthKey::generate_for_tests().expect("random");
     let mut devices = fixture.devices.clone();
     devices
         .revoke(&public(&fixture.device_key))
@@ -125,7 +125,7 @@ fn a_bundle_of_the_revoked_holder_of_a_reused_id_is_refused() {
 #[test]
 fn a_bundle_signed_by_another_key_under_the_active_key_field_is_refused() {
     let fixture = Fixture::new();
-    let mallory = DeviceAuthKey::generate().expect("random");
+    let mallory = DeviceAuthKey::generate_for_tests().expect("random");
     let mut bundle = fixture.signed(1);
     bundle.signature = *mallory
         .sign(&bundle.signed_message())

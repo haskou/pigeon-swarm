@@ -28,7 +28,10 @@ use crate::error::SdkError;
 const RECORD_NAME: &str = "own.offered_keys.v1";
 
 fn device_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 fn device_id(id: u8) -> DeviceId {

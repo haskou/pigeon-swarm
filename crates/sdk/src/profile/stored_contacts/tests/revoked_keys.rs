@@ -35,7 +35,7 @@ struct Story {
 impl Story {
     fn new() -> Self {
         let alice = alice();
-        let key = DeviceAuthKey::generate().unwrap();
+        let key = DeviceAuthKey::generate_for_tests().unwrap();
         let doc = alice.identity_doc(1, &[PUBLIC]);
         let revoking_v4 = alice.device_list(4, &super::revoked(&alice, &key));
         let listing_v6 = alice.device_list(6, &alice.two_devices(&key));

@@ -434,7 +434,7 @@ fn load_or_create_returns_the_state_another_handle_inserted_first() {
 /// A permanent device key the way a new device makes it before its profile
 /// exists: from the operating system generator, no profile to hedge with.
 fn offered_key() -> pigeon_crypto::device_auth::DeviceAuthKey {
-    pigeon_crypto::device_auth::DeviceAuthKey::generate().unwrap()
+    pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests().unwrap()
 }
 
 fn registration_id(value: u32) -> pigeon_crypto::registration_id::RegistrationId {
@@ -487,7 +487,7 @@ fn store_new_writes_the_record_layout_of_the_creation_path() {
         0x3FFC_u32.to_be_bytes()
     );
     let wrapped = WrappedDeviceAuthKey::from_bytes(&record[..WrappedDeviceAuthKey::LEN]).unwrap();
-    let opened = pigeon_crypto::device_auth::DeviceAuthKey::open(
+    let opened = pigeon_crypto::device_auth::DeviceAuthKey::open_sealed(
         &root_key,
         &wrapped,
         registration_id(0x3FFC),

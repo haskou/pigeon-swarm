@@ -65,7 +65,7 @@ struct Measured {
 
 fn measured_sender() -> Measured {
     let account = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
-    let device_key = DeviceAuthKey::generate().unwrap();
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let signer_identity = account.identity().unwrap();
     let signer_pq = account.identity_pq().unwrap();
     let signer = RecordSigner::new(&signer_identity, &signer_pq).unwrap();
@@ -78,7 +78,10 @@ fn measured_sender() -> Measured {
     devices
         .add(
             DeviceId::new(2).unwrap(),
-            DeviceAuthKey::generate().unwrap().public_key().unwrap(),
+            DeviceAuthKey::generate_for_tests()
+                .unwrap()
+                .public_key()
+                .unwrap(),
         )
         .unwrap();
     let device_list = sign_join(&account, &devices, FIRST_VERSION - 1, &[])

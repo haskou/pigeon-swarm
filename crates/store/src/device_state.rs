@@ -91,7 +91,7 @@ impl DeviceState {
             .map_err(|_| StoreError::DeviceStateMalformed)?;
         let registration_id = RegistrationId::new(u32::from_be_bytes(registration_id))
             .map_err(|_| StoreError::DeviceStateMalformed)?;
-        let auth_key = DeviceAuthKey::open(root_key, &wrapped, registration_id)?;
+        let auth_key = DeviceAuthKey::open_sealed(root_key, &wrapped, registration_id)?;
         Ok(Some(Self {
             registration_id,
             auth_key,

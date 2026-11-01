@@ -506,7 +506,7 @@ fn a_record_name_that_is_not_canonical_is_refused_in_the_listing() {
 const OFFERED_RECORD: &str = "own.offered_keys.v1";
 
 fn device_key() -> pigeon_crypto::device_auth::DeviceAuthPublicKey {
-    pigeon_crypto::device_auth::DeviceAuthKey::generate()
+    pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
         .unwrap()
         .public_key()
         .unwrap()

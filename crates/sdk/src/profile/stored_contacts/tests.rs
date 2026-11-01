@@ -308,7 +308,7 @@ async fn resolve_peer_refuses_an_older_identity_doc_with_the_pins_of_a_reloaded_
 async fn a_device_revoked_in_the_stored_list_is_not_brought_back_by_an_old_list() {
     let (disk, profile) = Disk::new();
     let alice = alice();
-    let second = DeviceAuthKey::generate().unwrap();
+    let second = DeviceAuthKey::generate_for_tests().unwrap();
     let doc = alice.identity_doc(1, &[PUBLIC]);
     profile
         .accept_contact(
@@ -445,7 +445,10 @@ fn another_device_list_at_the_stored_version_is_an_equivocation_after_a_restart(
     drop(profile);
     let reopened = disk.open();
 
-    let other_list = alice.device_list(2, &alice.two_devices(&DeviceAuthKey::generate().unwrap()));
+    let other_list = alice.device_list(
+        2,
+        &alice.two_devices(&DeviceAuthKey::generate_for_tests().unwrap()),
+    );
     let outcome = reopened.accept_contact(&alice.account_id(), &doc, &other_list);
 
     assert_eq!(outcome.err(), Some(equivocation(RecordKind::DeviceList)));
@@ -471,7 +474,10 @@ async fn resolve_peer_reports_an_equivocation_with_the_pins_of_a_reloaded_contac
     let contact = held(&disk.open(), &alice);
 
     let other_doc = alice.identity_doc(2, &[PUBLIC, OTHER]);
-    let other_list = alice.device_list(2, &alice.two_devices(&DeviceAuthKey::generate().unwrap()));
+    let other_list = alice.device_list(
+        2,
+        &alice.two_devices(&DeviceAuthKey::generate_for_tests().unwrap()),
+    );
 
     assert_eq!(
         alice

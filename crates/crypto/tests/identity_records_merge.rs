@@ -40,7 +40,7 @@ fn key_pool() -> &'static [DeviceAuthPublicKey] {
     POOL.get_or_init(|| {
         (0..KEY_POOL_SIZE)
             .map(|_| {
-                DeviceAuthKey::generate()
+                DeviceAuthKey::generate_for_tests()
                     .expect("key")
                     .public_key()
                     .expect("public")
@@ -363,7 +363,7 @@ fn revoking_an_unknown_key_is_refused() {
 fn at_the_cap_adding_and_an_oversized_merge_are_refused_and_revoking_still_works() {
     let keys: Vec<DeviceAuthPublicKey> = (0..=MAX_DEVICE_ENTRIES)
         .map(|_| {
-            DeviceAuthKey::generate()
+            DeviceAuthKey::generate_for_tests()
                 .expect("key")
                 .public_key()
                 .expect("public")

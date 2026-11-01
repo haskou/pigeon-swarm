@@ -85,7 +85,10 @@ fn write_v0_database(path: &Path, registered: &[MailboxId], blobs: &[(MailboxId,
     )
     .unwrap();
     for mailbox in registered {
-        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+        let key = DeviceAuthKey::generate_for_tests()
+            .unwrap()
+            .public_key()
+            .unwrap();
         conn.execute(
             "INSERT INTO mailbox_keys (mailbox_id, public_key) VALUES (?1, ?2)",
             params![mailbox.as_bytes().as_slice(), key.serialize().as_slice()],

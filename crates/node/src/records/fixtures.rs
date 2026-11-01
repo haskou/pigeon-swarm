@@ -112,7 +112,10 @@ pub(super) const SEED_CAROL: &[u8; 64] =
 
 /// A fresh device authentication key (real key, OS random).
 pub(super) fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 /// A set that lists `key` under device id 1.

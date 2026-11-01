@@ -85,7 +85,7 @@ fn the_fingerprint_of_each_vector_key_is_the_independent_known_answer() {
 
 #[test]
 fn the_fingerprint_is_the_first_ten_bytes_of_the_prefixed_hash_of_a_fresh_key() {
-    let key = DeviceAuthKey::generate()
+    let key = DeviceAuthKey::generate_for_tests()
         .expect("key")
         .public_key()
         .expect("public half");

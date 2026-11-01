@@ -17,7 +17,8 @@
 //! the decoding error. No key, no `RemoteDevice` and no join leave it. It
 //! belongs to a fresh account whose identity key nobody holds (an `AccountId`
 //! is a hash, so no real account can have it) and its device keys are fresh
-//! public keys whose private halves were dropped (and zeroized) at once. The
+//! public keys whose private halves were dropped (and zeroized) at once
+//! inside `crate::device_auth` ([`DeviceAuthPublicKey::stand_in`]). The
 //! stored bytes decode only for the stand-in's own account id: decoding them
 //! for a real account fails like a damaged row. The stand-in holds no secret.
 //!
@@ -31,7 +32,7 @@ use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use super::DeviceListJoin;
 use crate::account::AccountId;
 use crate::device::DeviceId;
-use crate::device_auth::DeviceAuthKey;
+use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::{CryptoError, RecordError};
 use crate::identity::IdentityPublicKey;
 use crate::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
@@ -122,10 +123,10 @@ impl StandInDeviceJoin {
     }
 }
 
-/// The account of a made-up identity key nobody holds: the key is the public
-/// half of a fresh scalar that is dropped at once.
+/// The account of a made-up identity key nobody holds: the key is a
+/// [`DeviceAuthPublicKey::stand_in`], whose scalar was dropped at once.
 fn fresh_account_id() -> Result<AccountId, CryptoError> {
-    let public = DeviceAuthKey::generate()?.public_key()?;
+    let public = DeviceAuthPublicKey::stand_in()?;
     let identity = IdentityPublicKey::from_serialized(&public.serialize())
         .map_err(|_| CryptoError::Internal)?;
     Ok(AccountId::of(&identity))
@@ -138,9 +139,7 @@ fn fresh_devices(device_count: usize) -> Result<DeviceSet, RecordError> {
     for index in 0..device_count {
         let id = u8::try_from(index % DEVICE_IDS + 1).map_err(|_| RecordError::Internal)?;
         let device_id = DeviceId::new(id).map_err(|_| RecordError::Internal)?;
-        let key = DeviceAuthKey::generate()
-            .and_then(|private| private.public_key())
-            .map_err(|_| RecordError::Internal)?;
+        let key = DeviceAuthPublicKey::stand_in().map_err(|_| RecordError::Internal)?;
         if let Some(previous) = devices.active_key(device_id) {
             devices.revoke(&previous)?;
         }

@@ -22,7 +22,10 @@ use std::sync::{Mutex, atomic::AtomicBool};
 use super::*;
 
 fn fresh_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 fn sign(seed: &str, version: u64, devices: &DeviceSet) -> Vec<u8> {

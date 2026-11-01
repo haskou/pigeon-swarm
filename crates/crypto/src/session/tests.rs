@@ -38,7 +38,7 @@ fn device(id: u8) -> DeviceId {
 }
 
 fn new_device_key() -> DeviceAuthKey {
-    DeviceAuthKey::generate().expect("key")
+    DeviceAuthKey::generate_for_tests().expect("key")
 }
 
 fn clock() -> Arc<dyn Clock> {

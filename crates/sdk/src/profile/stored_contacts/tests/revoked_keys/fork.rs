@@ -92,7 +92,7 @@ fn a_fork_takes_no_listed_key_and_no_addition_from_the_fork() {
     let (_disk, profile) = Disk::new();
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
-    let newcomer = DeviceAuthKey::generate().unwrap();
+    let newcomer = DeviceAuthKey::generate_for_tests().unwrap();
     let mut devices = super::super::revoked(&story.alice, &story.key);
     devices
         .add(device(3), newcomer.public_key().unwrap())

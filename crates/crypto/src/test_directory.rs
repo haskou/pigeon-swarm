@@ -107,7 +107,7 @@ impl DevicePeer {
     /// The account of `seed` with one device, `device_id`.
     pub(crate) fn of(seed: &[u8; 64], device_id: u8) -> Self {
         let account = TestAccount::of(seed);
-        let device_key = DeviceAuthKey::generate().expect("random");
+        let device_key = DeviceAuthKey::generate_for_tests().expect("random");
         let devices = set_of(&[(device_id, &device_key)]);
         let keys = account.keys();
         let list = VerifiedDeviceList::verify(&account.device_list(1, &devices), &keys, None)

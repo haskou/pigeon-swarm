@@ -188,7 +188,7 @@ fn a_confirm_signed_by_another_key_is_denied_and_deletes_nothing() {
     let names = sorted(blobs_and_names(read_honest(&node, &temporary)).1);
     let reader = PeerId::random();
     let nonce = read_challenge(&node, &reader, queue_of(&temporary.id()));
-    let stranger = DeviceAuthKey::generate().unwrap();
+    let stranger = DeviceAuthKey::generate_for_tests().unwrap();
     let confirm = confirm_signed_by(&node, &stranger, &temporary.id(), &names, nonce);
     assert_eq!(
         node.handle(&reader, &Request::ConfirmLinkingIntro(confirm)),
@@ -203,7 +203,7 @@ fn a_confirm_of_a_queue_that_was_never_opened_is_denied() {
     let unopened = Temporary::new();
     let reader = PeerId::random();
     let nonce = read_challenge(&node, &reader, queue_of(&unopened.id()));
-    let key = DeviceAuthKey::generate().unwrap();
+    let key = DeviceAuthKey::generate_for_tests().unwrap();
     let names = sorted(vec![IntroBlobName::new([1; 32])]);
     let confirm = confirm_signed_by(&node, &key, &unopened.id(), &names, nonce);
     assert_eq!(
@@ -269,7 +269,7 @@ fn counted<T>(work: impl FnOnce() -> T) -> (T, WorkCounts) {
 fn refused_confirm(node: &IntroNode, account_id: &[u8; ACCOUNT_ID_BYTES]) -> WorkCounts {
     let reader = PeerId::random();
     let nonce = read_challenge(node, &reader, queue_of(account_id));
-    let key = DeviceAuthKey::generate().unwrap();
+    let key = DeviceAuthKey::generate_for_tests().unwrap();
     let names = sorted(vec![IntroBlobName::new([7; 32])]);
     let confirm = confirm_signed_by(node, &key, account_id, &names, nonce);
     let (outcome, work) = counted(|| node.intro.confirm_linking(&confirm, &reader).unwrap());

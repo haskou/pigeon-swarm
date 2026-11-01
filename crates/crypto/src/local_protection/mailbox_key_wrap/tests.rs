@@ -309,7 +309,7 @@ fn a_sealed_mailbox_key_is_not_a_database_key_or_a_device_key() {
         let as_device_key = WrappedDeviceAuthKey::from_bytes(&bytes).expect("same layout");
         let registration_id = RegistrationId::new(4242).expect("valid");
         assert_eq!(
-            DeviceAuthKey::open(&root_key, &as_device_key, registration_id).err(),
+            DeviceAuthKey::open_sealed(&root_key, &as_device_key, registration_id).err(),
             WRONG
         );
     }

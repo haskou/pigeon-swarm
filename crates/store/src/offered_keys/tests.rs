@@ -9,7 +9,10 @@ use super::{KEY_LEN, MAX_OFFERED_KEYS, OfferedKeys};
 use crate::error::StoreError;
 
 fn key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 /// Keys in the byte order the encoder writes them.

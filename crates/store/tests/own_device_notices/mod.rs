@@ -129,7 +129,7 @@ impl Owner {
 }
 
 fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate()
+    DeviceAuthKey::generate_for_tests()
         .expect("key")
         .public_key()
         .expect("public")

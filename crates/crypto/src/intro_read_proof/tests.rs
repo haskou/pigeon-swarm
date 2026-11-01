@@ -11,7 +11,7 @@ const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
 
 /// A new account id. Any canonical key makes one; a device key is a handy one.
 fn new_account() -> AccountId {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let identity =
         IdentityPublicKey::from_serialized(&key.public_key().expect("public").serialize())
             .expect("canonical");
@@ -45,7 +45,7 @@ fn the_signed_bytes_are_the_domain_the_peer_id_the_account_the_device_and_the_no
 
 #[test]
 fn a_signed_proof_verifies_under_the_device_public_key() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     assert_eq!(
@@ -56,11 +56,11 @@ fn a_signed_proof_verifies_under_the_device_public_key() {
 
 #[test]
 fn a_proof_is_refused_under_another_key_node_account_device_or_nonce() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     let refused = Err(MailboxProofError::InvalidSignature);
-    let other_key = DeviceAuthKey::generate().expect("key");
+    let other_key = DeviceAuthKey::generate_for_tests().expect("key");
     assert_eq!(
         proof.verify(&public(&other_key), PEER, &account, device(1), &nonce(1)),
         refused,
@@ -90,7 +90,7 @@ fn a_proof_is_refused_under_another_key_node_account_device_or_nonce() {
 
 #[test]
 fn a_signature_over_another_domain_by_the_same_key_is_refused() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     for other_domain in [
         &b"pigeon.mailbox-read.v1"[..],
@@ -117,7 +117,7 @@ fn a_signature_over_another_domain_by_the_same_key_is_refused() {
 
 #[test]
 fn a_signature_over_the_next_version_of_the_domain_is_refused() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let mut domain = INTRO_READ_DOMAIN.to_vec();
     *domain.last_mut().expect("not empty") = b'2';
@@ -137,7 +137,7 @@ fn a_signature_over_the_next_version_of_the_domain_is_refused() {
 
 #[test]
 fn a_signature_with_the_group_order_added_is_refused() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     let malleated = with_group_order_added(proof.as_bytes());
@@ -155,7 +155,7 @@ fn a_signature_with_the_group_order_added_is_refused() {
 
 #[test]
 fn a_flipped_bit_in_any_signature_byte_is_refused() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     for index in 0..64 {
@@ -172,7 +172,7 @@ fn a_flipped_bit_in_any_signature_byte_is_refused() {
 
 #[test]
 fn an_empty_or_over_long_peer_id_is_refused_for_signing_and_verifying() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     for peer in [&[][..], &[1_u8; 256][..]] {
@@ -199,7 +199,7 @@ fn a_signature_that_is_not_64_bytes_is_refused_at_parse() {
 
 #[test]
 fn a_proof_reads_back_from_its_bytes() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let proof =
         IntroReadProof::sign(&key, PEER, &new_account(), device(1), &nonce(1)).expect("sign");
     assert_eq!(IntroReadProof::from_bytes(proof.as_bytes()), Ok(proof));
@@ -207,7 +207,7 @@ fn a_proof_reads_back_from_its_bytes() {
 
 #[test]
 fn raw_account_bytes_verify_the_same_proof_as_the_typed_account() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     assert_eq!(
@@ -224,7 +224,7 @@ fn raw_account_bytes_verify_the_same_proof_as_the_typed_account() {
 
 #[test]
 fn a_raw_account_that_is_not_exactly_32_bytes_is_refused_even_with_a_valid_signature() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     let mut longer = account.as_bytes().to_vec();
@@ -248,7 +248,7 @@ fn a_raw_account_that_is_not_exactly_32_bytes_is_refused_even_with_a_valid_signa
 
 #[test]
 fn a_signature_over_a_non_canonical_account_encoding_is_refused() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let mut trailing = account.as_bytes().to_vec();
     trailing.push(0);
@@ -280,13 +280,13 @@ fn a_signature_over_a_non_canonical_account_encoding_is_refused() {
 
 #[test]
 fn raw_account_bytes_refuse_another_key_node_account_device_or_nonce() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let other_account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     let refused = Err(MailboxProofError::InvalidSignature);
     let raw = account.as_bytes();
-    let other_key = DeviceAuthKey::generate().expect("key");
+    let other_key = DeviceAuthKey::generate_for_tests().expect("key");
     assert_eq!(
         proof.verify_for_account_bytes(&public(&other_key), PEER, raw, device(1), &nonce(1)),
         refused,
@@ -322,7 +322,7 @@ fn raw_account_bytes_refuse_another_key_node_account_device_or_nonce() {
 
 #[test]
 fn raw_account_bytes_refuse_an_empty_or_over_long_peer_id() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     for peer in [&[][..], &[1_u8; 256][..]] {
@@ -341,7 +341,7 @@ fn raw_account_bytes_refuse_an_empty_or_over_long_peer_id() {
 
 #[test]
 fn raw_account_bytes_of_the_wrong_length_win_over_a_bad_peer_id() {
-    let key = DeviceAuthKey::generate().expect("key");
+    let key = DeviceAuthKey::generate_for_tests().expect("key");
     let account = new_account();
     let proof = IntroReadProof::sign(&key, PEER, &account, device(1), &nonce(1)).expect("sign");
     assert_eq!(

@@ -34,11 +34,7 @@ use std::{
 };
 
 use libp2p::PeerId;
-use pigeon_crypto::{
-    clock::Clock,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    error::CryptoError,
-};
+use pigeon_crypto::{clock::Clock, device_auth::DeviceAuthPublicKey, error::CryptoError};
 use pigeon_proto::mailbox_v1::{
     IntroBlobName, IntroQueueKey, IntroTicket, limits::ACCOUNT_ID_BYTES,
 };
@@ -235,7 +231,7 @@ impl IntroService {
         store: IntroStore,
         ports: IntroPorts,
     ) -> Result<Self, IntroSetupError> {
-        let stand_in_key = DeviceAuthKey::generate()?.public_key()?;
+        let stand_in_key = DeviceAuthPublicKey::stand_in()?;
         store.delete_all_linking()?;
         let mut ledger = Ledger::new(limits);
         for blob in store.usage()? {

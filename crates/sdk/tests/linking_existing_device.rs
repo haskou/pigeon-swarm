@@ -289,7 +289,7 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
 
     // A1: the reply arrives in the own mailbox; the hook routes it to the
     // linking handler and not to the normal inbox.
-    let permanent_key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let permanent_key = fresh_device_public_key();
     let granted = write_grant(NETWORK);
     let blob = reply_blob(
         &existing,
@@ -381,7 +381,7 @@ async fn a_blob_that_names_the_pending_identity_and_is_dropped_never_reaches_the
     let clock = Arc::new(ManualClock::at(SystemTime::now()));
     let linking = existing.profile.linking().clone();
     let mut bound = provisioned(&address, &existing, &linking, &new).await;
-    let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let key = fresh_device_public_key();
     let mut blob = reply_blob(&existing, &new, &mut bound, &key, &[]);
     let last = blob.len() - 1;
     blob[last] ^= 0x01;
@@ -454,7 +454,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
     let new = new_device_publishing(&address).await;
     let linking = existing.profile.linking().clone();
     let mut bound = provisioned(&address, &existing, &linking, &new).await;
-    let first_key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let first_key = fresh_device_public_key();
     let blob = reply_blob(
         &existing,
         &new,
@@ -506,7 +506,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
     let new = new_device_publishing(&address).await;
     let linking = existing.profile.linking().clone();
     let mut bound = provisioned(&address, &existing, &linking, &new).await;
-    let second_key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let second_key = fresh_device_public_key();
     let blob = reply_blob(
         &existing,
         &new,
@@ -550,4 +550,13 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         Some(DeviceStatus::Active(id(2)))
     );
     assert_eq!(existing.profile.received_grants().unwrap().len(), 1);
+}
+
+/// The public half of a fresh device key no profile holds, drawn through the
+/// test-only constructor (PS-750).
+fn fresh_device_public_key() -> DeviceAuthPublicKey {
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }

@@ -19,6 +19,7 @@ use signal_crypto::{Aes256GcmDecryption, Aes256GcmEncryption};
 
 use super::RootKey;
 use super::format::{NONCE_LEN, ROOT_KEY_LEN, SEALED_LEN, TAG_LEN};
+use crate::device_auth::SealedKeyOpening;
 use crate::error::LocalProtectionError;
 use crate::kdf::combine::WRAP_KEY_LEN;
 
@@ -99,6 +100,31 @@ pub(super) fn open_block_into(
     decryption
         .verify_tag(tag)
         .map_err(|_| LocalProtectionError::WrongPasswordOrFactor)
+}
+
+/// Decrypts `sealed` under `root_key` into the caller's zeroizing block `out`
+/// and verifies the tag, for a key type that owns its block outside this
+/// module and opens it in its own defining file, so no writable key block
+/// leaves that file (`DeviceAuthKey::open_sealed`, card PS-750, security-lead
+/// finding R1 on PS-743). The root key bytes stay inside `local_protection`,
+/// and the [`SealedKeyOpening`] permission, which only `device_auth.rs` can
+/// make, keeps every other module of the crate from opening records sealed
+/// under the root key. As for [`open_block_into`], on an error `out` holds
+/// unauthenticated bytes and the caller drops (and so wipes) its block
+/// without using it.
+///
+/// # Errors
+///
+/// [`LocalProtectionError::WrongPasswordOrFactor`] when the tag does not verify.
+pub(crate) fn open_under_root_key(
+    _permission: SealedKeyOpening,
+    root_key: &RootKey,
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    sealed: &[u8; SEALED_LEN],
+    out: &mut [u8; ROOT_KEY_LEN],
+) -> Result<(), LocalProtectionError> {
+    open_block_into(root_key.expose(), nonce, aad, sealed, out)
 }
 
 #[cfg(test)]

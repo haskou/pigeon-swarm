@@ -205,7 +205,7 @@ fn run(
 ) -> Result<(Vec<SignedList>, Option<DeviceListJoin>), String> {
     let alice = TestAccount::of(SEED_V1);
     let keys: Vec<DeviceAuthKey> = (0..KEY_COUNT)
-        .map(|_| DeviceAuthKey::generate().expect("random"))
+        .map(|_| DeviceAuthKey::generate_for_tests().expect("random"))
         .collect();
     let lists = signed_lists(&alice, &keys, shapes);
     let merge_index = lists.len() - 1;

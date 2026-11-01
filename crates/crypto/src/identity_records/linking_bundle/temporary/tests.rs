@@ -25,7 +25,7 @@ fn identity() -> TemporaryIdentity {
 #[test]
 fn temporary_identity_secret_fields_are_zeroize_on_drop() {
     const _: fn(TemporaryIdentity) -> IdentityPrivateKey = |temporary| temporary.identity;
-    const _: fn(TemporaryIdentity) -> DeviceAuthKey = |temporary| temporary.device_key;
+    const _: fn(TemporaryIdentity) -> TemporaryDeviceAuthKey = |temporary| temporary.device_key;
     const _: fn(TemporaryIdentity) -> PrivatePrekeys = |temporary| temporary.prekeys;
     const _: fn(PrivatePrekeys) -> Vec<OneTimePrekeySecret> = |prekeys| prekeys.one_time;
     const _: fn(PrivatePrekeys) -> SignedPrekeySecret = |prekeys| prekeys.signed;
@@ -53,7 +53,7 @@ fn temporary_identity_secret_fields_are_zeroize_on_drop() {
         } = temporary;
     };
     assert_zeroize_on_drop::<IdentityPrivateKey>();
-    assert_zeroize_on_drop::<DeviceAuthKey>();
+    assert_zeroize_on_drop::<TemporaryDeviceAuthKey>();
     assert_zeroize_on_drop::<Vec<OneTimePrekeySecret>>();
     assert_zeroize_on_drop::<SignedPrekeySecret>();
     assert_zeroize_on_drop::<KyberPrekeySecret>();

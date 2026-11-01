@@ -46,7 +46,10 @@ fn verified_list(person: &Person, bytes: &[u8]) -> VerifiedDeviceList {
 
 /// Alice with a second device, whose key is the last element.
 fn alice_with_a_second_device() -> (Person, DeviceAuthKey) {
-    (Person::new(ALICE_SEED), DeviceAuthKey::generate().unwrap())
+    (
+        Person::new(ALICE_SEED),
+        DeviceAuthKey::generate_for_tests().unwrap(),
+    )
 }
 
 /// The set of the two devices, with the second one revoked.

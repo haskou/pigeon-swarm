@@ -93,7 +93,7 @@ async fn linking() -> Scene {
 }
 
 fn permanent_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate()
+    DeviceAuthKey::generate_for_tests()
         .expect("device key")
         .public_key()
         .expect("public key")

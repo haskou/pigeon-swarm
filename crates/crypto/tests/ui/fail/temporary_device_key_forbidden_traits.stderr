@@ -1,0 +1,84 @@
+error[E0277]: `TemporaryDeviceAuthKey` doesn't implement `Debug`
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:14:19
+   |
+14 |     needs_debug::<TemporaryDeviceAuthKey>();
+   |                   ^^^^^^^^^^^^^^^^^^^^^^ the trait `Debug` is not implemented for `TemporaryDeviceAuthKey`
+   |
+note: required by a bound in `needs_debug`
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:6:19
+   |
+ 6 | fn needs_debug<T: std::fmt::Debug>() {}
+   |                   ^^^^^^^^^^^^^^^ required by this bound in `needs_debug`
+
+error[E0277]: `TemporaryDeviceAuthKey` doesn't implement `std::fmt::Display`
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:15:21
+   |
+15 |     needs_display::<TemporaryDeviceAuthKey>();
+   |                     ^^^^^^^^^^^^^^^^^^^^^^ the trait `std::fmt::Display` is not implemented for `TemporaryDeviceAuthKey`
+   |
+note: required by a bound in `needs_display`
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:7:21
+   |
+ 7 | fn needs_display<T: std::fmt::Display>() {}
+   |                     ^^^^^^^^^^^^^^^^^ required by this bound in `needs_display`
+
+error[E0277]: the trait bound `TemporaryDeviceAuthKey: Clone` is not satisfied
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:16:19
+   |
+16 |     needs_clone::<TemporaryDeviceAuthKey>();
+   |                   ^^^^^^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `TemporaryDeviceAuthKey`
+   |
+note: required by a bound in `needs_clone`
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:8:19
+   |
+ 8 | fn needs_clone<T: Clone>() {}
+   |                   ^^^^^ required by this bound in `needs_clone`
+
+error[E0277]: can't compare `TemporaryDeviceAuthKey` with `TemporaryDeviceAuthKey`
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:17:16
+   |
+17 |     needs_eq::<TemporaryDeviceAuthKey>();
+   |                ^^^^^^^^^^^^^^^^^^^^^^ no implementation for `TemporaryDeviceAuthKey == TemporaryDeviceAuthKey`
+   |
+   = help: the trait `PartialEq` is not implemented for `TemporaryDeviceAuthKey`
+note: required by a bound in `needs_eq`
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:9:16
+   |
+ 9 | fn needs_eq<T: PartialEq>() {}
+   |                ^^^^^^^^^ required by this bound in `needs_eq`
+
+error[E0277]: the trait bound `TemporaryDeviceAuthKey: Default` is not satisfied
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:18:21
+   |
+18 |     needs_default::<TemporaryDeviceAuthKey>();
+   |                     ^^^^^^^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `TemporaryDeviceAuthKey`
+   |
+note: required by a bound in `needs_default`
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:10:21
+   |
+10 | fn needs_default<T: Default>() {}
+   |                     ^^^^^^^ required by this bound in `needs_default`
+
+error[E0277]: the trait bound `TemporaryDeviceAuthKey: serde::Serialize` is not satisfied
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:19:23
+   |
+19 |     needs_serialize::<TemporaryDeviceAuthKey>();
+   |                       ^^^^^^^^^^^^^^^^^^^^^^ the trait `Serialize` is not implemented for `TemporaryDeviceAuthKey`
+   |
+   = note: for local types consider adding `#[derive(serde::Serialize)]` to your `TemporaryDeviceAuthKey` type
+   = note: for types from other crates check whether the crate offers a `serde` feature flag
+   = help: the following other types implement trait `Serialize`:
+             &'a T
+             &'a mut T
+             ()
+             (T,)
+             (T0, T1)
+             (T0, T1, T2)
+             (T0, T1, T2, T3)
+             (T0, T1, T2, T3, T4)
+           and $N others
+note: required by a bound in `needs_serialize`
+  --> tests/ui/fail/temporary_device_key_forbidden_traits.rs:11:23
+   |
+11 | fn needs_serialize<T: serde::Serialize>() {}
+   |                       ^^^^^^^^^^^^^^^^ required by this bound in `needs_serialize`

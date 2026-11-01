@@ -34,7 +34,10 @@ fn id(value: u8) -> DeviceId {
 }
 
 fn key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 /// The key of the profile itself: the one the mark is about.

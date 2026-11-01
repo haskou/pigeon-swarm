@@ -1,0 +1,10 @@
+error[E0624]: associated function `generate` is private
+ --> tests/ui/fail/temporary_device_key_no_constructor.rs:7:37
+  |
+7 |     let _ = TemporaryDeviceAuthKey::generate();
+  |                                     ^^^^^^^^ private associated function
+  |
+ ::: src/identity_records/linking_bundle/temporary_device_key.rs
+  |
+  |     pub(super) fn generate() -> Self {
+  |     -------------------------------- private associated function defined here

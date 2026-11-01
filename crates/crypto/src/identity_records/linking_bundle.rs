@@ -55,6 +55,7 @@ pub mod error;
 pub mod fingerprint;
 pub mod target;
 pub mod temporary;
+pub mod temporary_device_key;
 pub mod verified;
 
 #[cfg(test)]

@@ -300,7 +300,7 @@ fn a_write_proof_with_a_non_canonical_scalar_is_refused_before_the_check() {
 
 #[test]
 fn a_device_signature_check_costs_one_classical_check() {
-    let key = DeviceAuthKey::generate().expect("random source");
+    let key = DeviceAuthKey::generate_for_tests().expect("random source");
     let public = key.public_key().expect("public key");
     let signature = key.sign(b"challenge").expect("signs");
     let (result, counts) = counted(|| public.verify(b"challenge", &signature));
@@ -314,7 +314,7 @@ fn a_device_signature_check_costs_one_classical_check() {
 
 #[test]
 fn a_device_signature_that_does_not_hold_still_costs_one_classical_check() {
-    let key = DeviceAuthKey::generate().expect("random source");
+    let key = DeviceAuthKey::generate_for_tests().expect("random source");
     let public = key.public_key().expect("public key");
     let signature = key.sign(b"challenge").expect("signs");
     // A canonical scalar over another message: the check runs and refuses.
@@ -482,7 +482,7 @@ fn an_identity_key_form_check_counts_one_canonical_key_check() {
 
 #[test]
 fn a_device_key_form_check_counts_one_canonical_key_check() {
-    let key = DeviceAuthKey::generate()
+    let key = DeviceAuthKey::generate_for_tests()
         .expect("random")
         .public_key()
         .expect("public key")
@@ -570,7 +570,7 @@ fn each_identifier_hashes_its_prefix_and_its_input() {
         counted(|| bundle.fingerprint()).1,
         hashed(LINKING_FINGERPRINT_PREFIX.len() + bundle.as_bytes().len())
     );
-    let device = DeviceAuthKey::generate()
+    let device = DeviceAuthKey::generate_for_tests()
         .expect("device key")
         .public_key()
         .expect("public half");
@@ -586,7 +586,7 @@ fn each_identifier_hashes_its_prefix_and_its_input() {
 /// is refused before the key check too.
 #[test]
 fn a_refused_device_key_encoding_hashes_nothing_for_its_fingerprint() {
-    let canonical = DeviceAuthKey::generate()
+    let canonical = DeviceAuthKey::generate_for_tests()
         .expect("device key")
         .public_key()
         .expect("public half")

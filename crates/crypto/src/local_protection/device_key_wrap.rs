@@ -11,7 +11,12 @@
 //!
 //! This is the **only** way the bytes of a [`DeviceAuthKey`] leave the type,
 //! and they leave encrypted: [`DeviceAuthKey::wrap`] for the store to write,
-//! [`DeviceAuthKey::open`] to read it back. There is no plaintext accessor.
+//! [`DeviceAuthKey::open_sealed`] to read it back. There is no plaintext
+//! accessor. The open lives in `device_auth.rs`, the file that owns the key
+//! block, and decrypts straight into it; this file gives it only the public
+//! parts of the record (nonce, sealed bytes, AAD), never a writable key block
+//! (card PS-750). Only a [`DeviceAuthKey`] can be sealed here: the temporary
+//! device key of a linking bundle is another type with no wrap.
 //! The layout is the one of the wrapped database key
 //! ([`super::database_key`]) with another purpose string in the AAD, so a
 //! wrapped device key cannot be opened as a database key or the other way
@@ -37,7 +42,7 @@ use subtle::ConstantTimeEq as _;
 use super::RootKey;
 use super::format::{NONCE_LEN, SEALED_LEN};
 use super::hedge_key::HedgeKey;
-use super::seal::{open_block_into, seal_block};
+use super::seal::seal_block;
 use crate::device_auth::DeviceAuthKey;
 use crate::error::LocalProtectionError;
 use crate::random;
@@ -94,16 +99,27 @@ impl WrappedDeviceAuthKey {
         self.0[0]
     }
 
-    fn nonce(&self) -> [u8; NONCE_LEN] {
+    /// The nonce of the record, for [`DeviceAuthKey::open_sealed`]. Public
+    /// data, stored in clear.
+    pub(crate) fn nonce(&self) -> [u8; NONCE_LEN] {
         let mut nonce = [0_u8; NONCE_LEN];
         nonce.copy_from_slice(&self.0[1..=NONCE_LEN]);
         nonce
     }
 
-    fn sealed(&self) -> [u8; SEALED_LEN] {
+    /// The sealed key and its tag, for [`DeviceAuthKey::open_sealed`].
+    /// Ciphertext, not secret.
+    pub(crate) fn sealed(&self) -> [u8; SEALED_LEN] {
         let mut sealed = [0_u8; SEALED_LEN];
         sealed.copy_from_slice(&self.0[1 + NONCE_LEN..]);
         sealed
+    }
+
+    /// The AAD this record opens with for `registration_id`: built with the
+    /// record's own version byte, so a later v2 reader still opens a v1
+    /// record.
+    pub(crate) fn associated_data(&self, registration_id: RegistrationId) -> [u8; AAD_LEN] {
+        aad(self.version(), registration_id)
     }
 }
 
@@ -130,35 +146,12 @@ impl DeviceAuthKey {
         bytes[1..=NONCE_LEN].copy_from_slice(&nonce);
         bytes[1 + NONCE_LEN..].copy_from_slice(&sealed);
         let wrapped = WrappedDeviceAuthKey(bytes);
-        let reopened = Self::open(root_key, &wrapped, registration_id)?;
+        let reopened = Self::open_sealed(root_key, &wrapped, registration_id)?;
         if bool::from(reopened.expose().ct_eq(self.expose())) {
             Ok(wrapped)
         } else {
             Err(LocalProtectionError::Internal)
         }
-    }
-
-    /// Opens a wrapped device key with the root key just unlocked.
-    ///
-    /// # Errors
-    ///
-    /// [`LocalProtectionError::WrongPasswordOrFactor`] when the tag does not
-    /// verify (another profile's root key, an edited record, or another
-    /// `registration_id` than the one the key was wrapped for).
-    pub fn open(
-        root_key: &RootKey,
-        wrapped: &WrappedDeviceAuthKey,
-        registration_id: RegistrationId,
-    ) -> Result<Self, LocalProtectionError> {
-        let mut key = Self::zeroed();
-        open_block_into(
-            root_key.expose(),
-            &wrapped.nonce(),
-            &aad(wrapped.version(), registration_id),
-            &wrapped.sealed(),
-            key.fill_in_place(),
-        )?;
-        Ok(key)
     }
 }
 
@@ -222,7 +215,7 @@ mod tests {
     }
 
     fn wrapped_new_key(root_key: &RootKey) -> (DeviceAuthKey, WrappedDeviceAuthKey) {
-        let key = DeviceAuthKey::generate().expect("key");
+        let key = DeviceAuthKey::generate_for_tests().expect("key");
         let wrapped = key.wrap(root_key, registration_id()).expect("wrap");
         (key, wrapped)
     }
@@ -232,7 +225,8 @@ mod tests {
         let root_key = RootKey::generate(None);
         let (key, wrapped) = wrapped_new_key(&root_key);
         let reread = WrappedDeviceAuthKey::from_bytes(&wrapped.to_bytes()).expect("round trip");
-        let opened = DeviceAuthKey::open(&root_key, &reread, registration_id()).expect("open");
+        let opened =
+            DeviceAuthKey::open_sealed(&root_key, &reread, registration_id()).expect("open");
         assert_eq!(opened.public_key(), key.public_key());
         let public = key.public_key().expect("public");
         let signature = opened.sign(b"challenge").expect("sign");
@@ -243,7 +237,7 @@ mod tests {
     fn another_root_key_does_not_open_it() {
         let (_, wrapped) = wrapped_new_key(&RootKey::generate(None));
         assert_eq!(
-            DeviceAuthKey::open(&RootKey::generate(None), &wrapped, registration_id()).err(),
+            DeviceAuthKey::open_sealed(&RootKey::generate(None), &wrapped, registration_id()).err(),
             Some(LocalProtectionError::WrongPasswordOrFactor)
         );
     }
@@ -254,7 +248,7 @@ mod tests {
         let (_, wrapped) = wrapped_new_key(&root_key);
         let other = RegistrationId::new(4243).expect("valid");
         assert_eq!(
-            DeviceAuthKey::open(&root_key, &wrapped, other).err(),
+            DeviceAuthKey::open_sealed(&root_key, &wrapped, other).err(),
             Some(LocalProtectionError::WrongPasswordOrFactor)
         );
     }
@@ -266,8 +260,9 @@ mod tests {
         for index in 0..WrappedDeviceAuthKey::LEN {
             let mut edited = wrapped.to_bytes();
             edited[index] ^= 0x01;
-            let result = WrappedDeviceAuthKey::from_bytes(&edited)
-                .and_then(|edited| DeviceAuthKey::open(&root_key, &edited, registration_id()));
+            let result = WrappedDeviceAuthKey::from_bytes(&edited).and_then(|edited| {
+                DeviceAuthKey::open_sealed(&root_key, &edited, registration_id())
+            });
             assert!(result.is_err(), "edit at byte {index}");
         }
     }
@@ -275,7 +270,7 @@ mod tests {
     #[test]
     fn the_stored_form_does_not_contain_the_key_and_differs_per_wrap() {
         let root_key = RootKey::generate(None);
-        let key = DeviceAuthKey::generate().expect("key");
+        let key = DeviceAuthKey::generate_for_tests().expect("key");
         let first = key.wrap(&root_key, registration_id()).expect("wrap");
         let second = key.wrap(&root_key, registration_id()).expect("wrap");
         assert_ne!(
@@ -329,7 +324,7 @@ mod tests {
         let as_device_key =
             WrappedDeviceAuthKey::from_bytes(&database_wrap.to_bytes()).expect("same layout");
         assert_eq!(
-            DeviceAuthKey::open(&root_key, &as_device_key, registration_id()).err(),
+            DeviceAuthKey::open_sealed(&root_key, &as_device_key, registration_id()).err(),
             Some(LocalProtectionError::WrongPasswordOrFactor)
         );
     }
@@ -370,7 +365,7 @@ mod tests {
     fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_key_and_aad() {
         let root_key = RootKey::generate(None);
         let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
-        let key = DeviceAuthKey::generate().expect("key");
+        let key = DeviceAuthKey::generate_for_tests().expect("key");
         let r = [0x3a_u8; 32];
         let wrapped = with_planted_r(r, || key.wrap(&root_key, registration_id())).expect("wrap");
         let expected: [u8; NONCE_LEN] = derive_with(
@@ -390,8 +385,8 @@ mod tests {
     fn a_constant_generator_repeats_a_nonce_only_for_the_same_input() {
         let root_key = RootKey::generate(None);
         let other_root = RootKey::generate(None);
-        let key = DeviceAuthKey::generate().expect("key");
-        let other_key = DeviceAuthKey::generate().expect("key");
+        let key = DeviceAuthKey::generate_for_tests().expect("key");
+        let other_key = DeviceAuthKey::generate_for_tests().expect("key");
         let other_id = RegistrationId::new(4243).expect("valid");
         let (same_1, same_2, another_key, another_id, another_root) =
             with_planted_r([0x77; 32], || {

@@ -40,7 +40,10 @@ mod tests {
     use super::*;
 
     fn key() -> DeviceAuthPublicKey {
-        DeviceAuthKey::generate().unwrap().public_key().unwrap()
+        DeviceAuthKey::generate_for_tests()
+            .unwrap()
+            .public_key()
+            .unwrap()
     }
 
     fn id(value: u8) -> DeviceId {

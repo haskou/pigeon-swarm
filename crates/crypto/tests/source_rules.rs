@@ -2222,7 +2222,7 @@ fn every_planted_way_to_read_the_seed_block_is_found() {
 const CAPABILITY_MANIFEST: &str = include_str!("capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-const CAPABILITY_FILES: [(&str, &[u8]); 5] = [
+const CAPABILITY_FILES: [(&str, &[u8]); 7] = [
     ("src/creation.rs", include_bytes!("../src/creation.rs")),
     ("src/seed.rs", include_bytes!("../src/seed.rs")),
     ("src/seed/block.rs", include_bytes!("../src/seed/block.rs")),
@@ -2234,6 +2234,16 @@ const CAPABILITY_FILES: [(&str, &[u8]); 5] = [
     (
         "src/local_protection/seed_wrap.rs",
         include_bytes!("../src/local_protection/seed_wrap.rs"),
+    ),
+    // PS-750 (TD-PS751 P8): the only file that can build a `DeviceAuthKey`
+    // from its field, and the root-key opener `open_sealed` decrypts through.
+    (
+        "src/device_auth.rs",
+        include_bytes!("../src/device_auth.rs"),
+    ),
+    (
+        "src/local_protection/seal.rs",
+        include_bytes!("../src/local_protection/seal.rs"),
     ),
 ];
 
@@ -2308,6 +2318,55 @@ fn a_body_redirect_in_any_capability_file_fails_the_digest() {
     ];
     for (edited_path, edited_text, index) in edited {
         let mut files = CAPABILITY_FILES;
+        files[index] = (edited_path, edited_text.as_bytes());
+        let findings = source_scan::capability::check_digests(CAPABILITY_MANIFEST, &files);
+        assert_eq!(findings.len(), 1, "{edited_path}: {findings:?}");
+        assert!(
+            findings[0].contains("capability file changed"),
+            "{edited_path}: {findings:?}"
+        );
+    }
+}
+
+/// PS-750 (TD-PS751 P8): the device-key type has no guard of its own; rustc
+/// privacy holds every file but its own. Inside `device_auth.rs` a private
+/// builder from the operating system generator, a child module or an
+/// `include!` would mint an unhedged `DeviceAuthKey`, and a `seal.rs` opener
+/// that writes random bytes instead of decrypting would do the same through
+/// `open_sealed`. Each such edit must fail the digest.
+#[test]
+fn a_planted_device_key_builder_in_device_auth_or_seal_fails_the_digest() {
+    let device_auth = include_str!("../src/device_auth.rs");
+    let anchor = "pub(crate) struct SealedKeyOpening(());";
+    let builder = replaced(
+        device_auth,
+        anchor,
+        "pub(crate) struct SealedKeyOpening(());\nfn planted() -> DeviceAuthKey { let mut key = DeviceAuthKey(CurvePrivateKey::zeroed()); random::fill(key.0.fill_in_place()); key }",
+    );
+    let child_module = replaced(
+        device_auth,
+        anchor,
+        "pub(crate) struct SealedKeyOpening(());\nmod planted;",
+    );
+    let included = replaced(
+        device_auth,
+        anchor,
+        "pub(crate) struct SealedKeyOpening(());\ninclude!(\"planted.rs\");",
+    );
+    let seal = replaced(
+        include_str!("../src/local_protection/seal.rs"),
+        "    open_block_into(root_key.expose(), nonce, aad, sealed, out)\n}",
+        "    let _ = (root_key, nonce, aad, sealed);\n    crate::random::fill(out);\n    Ok(())\n}",
+    );
+    let edited = [
+        ("src/device_auth.rs", builder.as_str(), 5),
+        ("src/device_auth.rs", child_module.as_str(), 5),
+        ("src/device_auth.rs", included.as_str(), 5),
+        ("src/local_protection/seal.rs", seal.as_str(), 6),
+    ];
+    for (edited_path, edited_text, index) in edited {
+        let mut files = CAPABILITY_FILES;
+        assert_eq!(files[index].0, edited_path);
         files[index] = (edited_path, edited_text.as_bytes());
         let findings = source_scan::capability::check_digests(CAPABILITY_MANIFEST, &files);
         assert_eq!(findings.len(), 1, "{edited_path}: {findings:?}");

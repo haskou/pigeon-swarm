@@ -192,7 +192,7 @@ async fn a_device_the_list_does_not_name_is_not_resolved() {
 async fn a_revoked_device_is_not_resolved_even_with_its_old_bundle() {
     let alice = Person::new(ALICE_SEED);
     let mut served = alice.served();
-    let second = DeviceAuthKey::generate().unwrap();
+    let second = DeviceAuthKey::generate_for_tests().unwrap();
     let mut devices = alice.two_devices(&second);
     devices
         .revoke(&alice.device_key.public_key().unwrap())
@@ -218,7 +218,7 @@ async fn a_bundle_with_a_broken_device_signature_is_refused() {
 async fn a_bundle_signed_by_another_device_key_is_refused() {
     let alice = Person::new(ALICE_SEED);
     let mut served = alice.served();
-    let mallory = DeviceAuthKey::generate().unwrap();
+    let mallory = DeviceAuthKey::generate_for_tests().unwrap();
     served.bundle = re_signed(served.bundle, &mallory);
     let outcome = served.resolve(&alice.account_id(), 1).await;
     assert_eq!(outcome.error(), BUNDLE_SIGNATURE);
@@ -285,7 +285,7 @@ async fn a_bundle_with_another_identity_key_than_the_account_is_refused() {
 #[tokio::test]
 async fn the_bundle_of_another_device_than_asked_for_is_refused() {
     let alice = Person::new(ALICE_SEED);
-    let second = DeviceAuthKey::generate().unwrap();
+    let second = DeviceAuthKey::generate_for_tests().unwrap();
     let mut served = alice.served();
     served.device_list = alice.device_list(2, &alice.two_devices(&second));
     served.bundle = alice.bundle_of(2, &second);
@@ -298,7 +298,7 @@ async fn the_bundle_of_another_device_than_asked_for_is_refused() {
 #[tokio::test]
 async fn the_bundle_of_a_second_listed_device_resolves_for_that_device() {
     let alice = Person::new(ALICE_SEED);
-    let second = DeviceAuthKey::generate().unwrap();
+    let second = DeviceAuthKey::generate_for_tests().unwrap();
     let mut served = alice.served();
     served.device_list = alice.device_list(2, &alice.two_devices(&second));
     served.bundle = alice.bundle_of(2, &second);
@@ -310,7 +310,7 @@ async fn the_bundle_of_a_second_listed_device_resolves_for_that_device() {
 #[tokio::test]
 async fn a_bundle_under_a_device_key_the_list_does_not_make_active_is_refused() {
     let alice = Person::new(ALICE_SEED);
-    let mallory = DeviceAuthKey::generate().unwrap();
+    let mallory = DeviceAuthKey::generate_for_tests().unwrap();
     let mut served = alice.served();
     served.bundle.device_auth_public_key = mallory.public_key().unwrap().serialize();
     served.bundle = re_signed(served.bundle, &mallory);
@@ -322,7 +322,7 @@ async fn a_bundle_under_a_device_key_the_list_does_not_make_active_is_refused() 
 async fn the_bundle_of_the_revoked_holder_of_a_reused_id_is_refused() {
     let alice = Person::new(ALICE_SEED);
     let mut served = alice.served();
-    let new_holder = DeviceAuthKey::generate().unwrap();
+    let new_holder = DeviceAuthKey::generate_for_tests().unwrap();
     let mut devices = pigeon_crypto::identity_records::device_list::DeviceSet::new();
     devices
         .add(device(1), alice.device_key.public_key().unwrap())

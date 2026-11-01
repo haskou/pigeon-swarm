@@ -1,0 +1,5 @@
+error[E0599]: no method named `sign` found for struct `DeviceAuthPublicKey` in the current scope
+ --> tests/ui/fail/stand_in_device_key_cannot_sign.rs:8:22
+  |
+8 |     let _ = stand_in.sign(b"challenge");
+  |                      ^^^^ method not found in `DeviceAuthPublicKey`

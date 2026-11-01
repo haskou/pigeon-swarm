@@ -25,7 +25,8 @@ use pigeon_proto::mailbox_v1::{
     linking_confirm_signed_bytes,
 };
 
-use crate::device_auth::{DeviceAuthKey, DeviceAuthSignature, SIGNATURE_LEN};
+use super::temporary_device_key::TemporaryDeviceAuthKey;
+use crate::device_auth::{DeviceAuthSignature, SIGNATURE_LEN};
 use crate::mailbox_proof::MailboxProofError;
 
 const _: () = assert!(LINKING_CONFIRM_DOMAIN.len() == 25);
@@ -40,7 +41,7 @@ impl LinkingConfirmProof {
     /// that issued `nonce`. The fresh signature is checked before it is
     /// returned.
     pub(super) fn sign(
-        device_key: &DeviceAuthKey,
+        device_key: &TemporaryDeviceAuthKey,
         node_peer_id: &[u8],
         queue: &IntroQueueKey,
         nonce: &ChallengeNonce,

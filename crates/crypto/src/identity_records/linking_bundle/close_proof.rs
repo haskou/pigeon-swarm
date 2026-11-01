@@ -19,9 +19,10 @@
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::LINKING_CLOSE_DOMAIN;
 
+use super::temporary_device_key::TemporaryDeviceAuthKey;
 use super::verified::VerifiedLinkingBundle;
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
-use crate::device_auth::{DeviceAuthKey, DeviceAuthSignature, SIGNATURE_LEN};
+use crate::device_auth::{DeviceAuthSignature, SIGNATURE_LEN};
 use crate::mailbox_proof::{MailboxProofError, node_bound_message};
 
 const _: () = assert!(LINKING_CLOSE_DOMAIN.len() == 23);
@@ -36,7 +37,7 @@ impl LinkingCloseProof {
     /// Signs the close of the invitation of `account_id` at the node that
     /// issued `nonce`. The fresh signature is checked before it is returned.
     pub(super) fn sign(
-        device_key: &DeviceAuthKey,
+        device_key: &TemporaryDeviceAuthKey,
         account_id: &AccountId,
         node_peer_id: &[u8],
         nonce: &ChallengeNonce,

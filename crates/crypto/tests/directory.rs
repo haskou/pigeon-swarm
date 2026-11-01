@@ -52,7 +52,7 @@ impl Account {
         Self {
             identity: seed.identity().expect("identity"),
             identity_pq: seed.identity_pq().expect("pq identity"),
-            device_key: DeviceAuthKey::generate().expect("random"),
+            device_key: DeviceAuthKey::generate_for_tests().expect("random"),
         }
     }
 
@@ -287,7 +287,7 @@ fn a_bundle_verified_for_one_holder_of_an_id_is_refused_for_the_next_holder() {
     let published = publish(&bob, 0, true);
     let bundle = fetched(&bob, &published.bundle);
     // Bob revokes device 1 and links a new key under the same id.
-    let new_key = DeviceAuthKey::generate().expect("random");
+    let new_key = DeviceAuthKey::generate_for_tests().expect("random");
     let mut devices = bob.devices();
     devices
         .revoke(&bob.device_key.public_key().expect("public"))

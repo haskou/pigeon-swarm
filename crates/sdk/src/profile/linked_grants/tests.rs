@@ -37,7 +37,10 @@ fn profile() -> (tempfile::TempDir, KdfSlot, Profile) {
 fn sender() -> (GrantSender, DeviceAuthPublicKey) {
     let account =
         pigeon_core::account::Account::from_seed_bytes(SEED, RegistrationId::generate()).unwrap();
-    let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let key = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap();
     (
         GrantSender::of_device(&account.account_id().unwrap(), &key),
         key,

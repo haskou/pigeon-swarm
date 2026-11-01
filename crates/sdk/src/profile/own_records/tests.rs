@@ -84,7 +84,7 @@ impl Person {
     fn new(seed: &[u8; 64]) -> Self {
         Self {
             account: Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap(),
-            device_key: DeviceAuthKey::generate().unwrap(),
+            device_key: DeviceAuthKey::generate_for_tests().unwrap(),
         }
     }
 

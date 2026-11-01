@@ -94,7 +94,7 @@ pub fn peer(seed: &[u8; 64], with_one_time_prekey: bool) -> Peer {
 /// the node hands out the first one.
 pub fn peer_holding(seed: &[u8; 64], batch_size: usize) -> Peer {
     let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
-    let device_key = DeviceAuthKey::generate().unwrap();
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let networks = network_ids(&[b"public".to_vec()]).unwrap();
     let mut records = first_records(&account, &device_key, networks, &TestClock).unwrap();
     let batch = (batch_size > 0).then(|| {

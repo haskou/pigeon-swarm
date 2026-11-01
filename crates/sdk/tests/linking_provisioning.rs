@@ -68,7 +68,7 @@ struct Existing {
 impl Existing {
     fn new() -> Self {
         let account = Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
-        let device_key = DeviceAuthKey::generate().unwrap();
+        let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[b"public".to_vec()]).unwrap();
         let records = first_records(&account, &device_key, networks, &SystemClock).unwrap();
         let doc = VerifiedIdentityDoc::verify(

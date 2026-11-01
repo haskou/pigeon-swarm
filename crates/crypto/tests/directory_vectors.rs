@@ -133,7 +133,7 @@ fn the_frozen_account_is_the_seed_v1_account() {
 fn print_directory_vectors() {
     let alice = alice();
     let signer = RecordSigner::new(&alice.identity, &alice.identity_pq).expect("signer");
-    let device_key = DeviceAuthKey::generate().expect("random");
+    let device_key = DeviceAuthKey::generate_for_tests().expect("random");
     let mut devices = DeviceSet::new();
     devices
         .add(device(1), device_key.public_key().expect("public"))

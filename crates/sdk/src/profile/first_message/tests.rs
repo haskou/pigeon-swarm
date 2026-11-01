@@ -206,7 +206,7 @@ fn sender_as_device(word: &str, device_id: u8) -> Sender {
         DeviceId::new(device_id).unwrap(),
         RegistrationId::generate(),
     );
-    let key = DeviceAuthKey::generate().unwrap();
+    let key = DeviceAuthKey::generate_for_tests().unwrap();
     let records = first_records(
         &account,
         &key,
@@ -903,7 +903,7 @@ fn list_after_the_id_was_reused(alice: &Sender, new_key: &DeviceAuthKey) -> Vec<
 fn a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused_and_stores_nothing() {
     let bob = receiver(3);
     let old_alice = sender("alice");
-    let new_key = DeviceAuthKey::generate().unwrap();
+    let new_key = DeviceAuthKey::generate_for_tests().unwrap();
     let version_two = list_after_the_id_was_reused(&old_alice, &new_key);
     // Bob already learned the reuse: the contact holds version 2.
     bob.profile
@@ -955,7 +955,10 @@ fn a_first_message_whose_records_are_older_than_the_held_ones_binds_to_the_held_
     devices
         .add(
             pigeon_crypto::device::DeviceId::new(2).unwrap(),
-            DeviceAuthKey::generate().unwrap().public_key().unwrap(),
+            DeviceAuthKey::generate_for_tests()
+                .unwrap()
+                .public_key()
+                .unwrap(),
         )
         .unwrap();
     let version_two =

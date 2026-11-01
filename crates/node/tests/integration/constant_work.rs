@@ -404,7 +404,7 @@ fn a_read_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
     let temporary = Temporary::new();
     node.intro.open_linking_queue(&temporary.witness);
     let wrong_device = Device::new(INTRO_DEVICE_ID);
-    let wrong_key = DeviceAuthKey::generate().unwrap();
+    let wrong_key = DeviceAuthKey::generate_for_tests().unwrap();
 
     let custodian = ReadTarget::stored(
         alice.id(),

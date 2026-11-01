@@ -14,7 +14,7 @@ use pigeon_crypto::error::{CryptoError, IdentityKeyError};
 use support::{from_hex, hex};
 
 fn new_key() -> DeviceAuthKey {
-    DeviceAuthKey::generate().expect("random source")
+    DeviceAuthKey::generate_for_tests().expect("random source")
 }
 
 #[test]

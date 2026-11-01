@@ -118,7 +118,7 @@ fn a_stale_bundle_with_a_bad_signature_does_not_reveal_the_floor() {
     let (node, device) = node_with_device();
     node.publish_bundle(&device, 5);
     // Version 4 (stale) signed by a key that is not the device's.
-    let mallory = DeviceAuthKey::generate().unwrap();
+    let mallory = DeviceAuthKey::generate_for_tests().unwrap();
     let mut forged = DeviceBundle::decode(&bundle_bytes(&node.alice, &device, 4)).unwrap();
     forged.signature = *mallory.sign(&forged.signed_message()).unwrap().as_bytes();
     assert_eq!(

@@ -38,7 +38,10 @@ fn list_with(version: u64, entries: &[(u8, DeviceAuthPublicKey)]) -> Vec<u8> {
 }
 
 fn other_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 /// A candidate that found the account with the first device listed.

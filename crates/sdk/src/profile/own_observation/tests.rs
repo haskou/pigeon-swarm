@@ -65,7 +65,10 @@ pub(crate) fn device(value: u8) -> DeviceId {
 }
 
 pub(crate) fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 impl Scene {

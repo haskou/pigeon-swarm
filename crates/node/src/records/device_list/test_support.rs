@@ -79,7 +79,10 @@ impl Account {
 
 /// A fresh device authentication key (real key, OS random).
 pub(super) fn new_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 pub(super) fn device(id: u8) -> DeviceId {

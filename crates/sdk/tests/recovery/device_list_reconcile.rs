@@ -49,7 +49,10 @@ fn id(value: u8) -> DeviceId {
 }
 
 fn fresh_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 /// A node that takes the records of new identities of the network the tests

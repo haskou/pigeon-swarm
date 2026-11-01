@@ -208,7 +208,10 @@ impl Harness {
     /// Makes the node the custodian of device `device` of account `account`;
     /// the double accepts the marker proof for the key returned.
     pub fn custodian(&self, account: u8, device: u8) -> DeviceAuthPublicKey {
-        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+        let key = DeviceAuthKey::generate_for_tests()
+            .unwrap()
+            .public_key()
+            .unwrap();
         self.directory.set(account, device, key);
         self.verifier.set_signer(key);
         key

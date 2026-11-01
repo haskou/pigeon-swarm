@@ -23,7 +23,10 @@ fn a_key_added_to_the_stored_set_is_revoked_on_load_and_nothing_else_changes() {
     let (disk, profile) = Disk::new();
     let story = Story::new();
     let accepted = story.accept(&profile, &story.listing_v6).unwrap();
-    let added = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+    let added = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap();
     let plain = accepted.to_record().unwrap();
     // Someone with write access to the database adds one key.
     let tampered = plain
@@ -91,7 +94,10 @@ pub(super) fn revoking_many_keys(
     let mut devices = alice.first_devices();
     let mut revoked = Vec::new();
     for _ in 0..count {
-        let key = DeviceAuthKey::generate().unwrap().public_key().unwrap();
+        let key = DeviceAuthKey::generate_for_tests()
+            .unwrap()
+            .public_key()
+            .unwrap();
         devices.add(device(2), key).unwrap();
         devices.revoke(&key).unwrap();
         revoked.push((device(2), key));
@@ -155,7 +161,10 @@ fn a_newer_list_that_would_not_read_back_with_the_revoked_set_is_refused_and_not
     with_device_three
         .add(
             device(3),
-            DeviceAuthKey::generate().unwrap().public_key().unwrap(),
+            DeviceAuthKey::generate_for_tests()
+                .unwrap()
+                .public_key()
+                .unwrap(),
         )
         .unwrap();
     let newer = alice.device_list(21, &with_device_three);

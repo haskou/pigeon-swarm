@@ -80,7 +80,10 @@ fn bob_holding_a_newer_device_list(alice: &Sender) -> Receiver {
     devices
         .add(
             pigeon_crypto::device::DeviceId::new(2).unwrap(),
-            DeviceAuthKey::generate().unwrap().public_key().unwrap(),
+            DeviceAuthKey::generate_for_tests()
+                .unwrap()
+                .public_key()
+                .unwrap(),
         )
         .unwrap();
     let list_two = signed_by(alice, |signer| {

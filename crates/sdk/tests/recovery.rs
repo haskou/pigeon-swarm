@@ -138,7 +138,10 @@ async fn publish_list(address: &str, seed: &str, version: u64, devices: &DeviceS
 }
 
 fn sibling_key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 /// The `DeviceList` the node serves for the account of `seed`, verified.

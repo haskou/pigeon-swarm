@@ -55,7 +55,7 @@ fn second_device_of(owner: &Peer) -> RemoteDevice {
     devices
         .add(owner.remote.device_id(), *owner.remote.key())
         .unwrap();
-    let second_key = DeviceAuthKey::generate().unwrap();
+    let second_key = DeviceAuthKey::generate_for_tests().unwrap();
     devices
         .add(second_id, second_key.public_key().unwrap())
         .unwrap();

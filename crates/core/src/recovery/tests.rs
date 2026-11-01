@@ -53,13 +53,16 @@ fn account_keys(account: &Account) -> AccountKeys {
 }
 
 fn key() -> pigeon_crypto::device_auth::DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 #[test]
 fn the_new_list_keeps_every_listed_device_and_adds_the_new_key_under_its_id() {
     let account = account_as(2);
-    let device_key = DeviceAuthKey::generate().unwrap();
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let (first, revoked) = (key(), key());
     let mut listed = DeviceSet::new();
     listed.add(id(1), first).unwrap();
@@ -83,7 +86,7 @@ fn the_new_list_keeps_every_listed_device_and_adds_the_new_key_under_its_id() {
 #[test]
 fn the_new_list_is_newer_than_the_list_it_was_built_from() {
     let account = account_as(2);
-    let device_key = DeviceAuthKey::generate().unwrap();
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let mut listed = DeviceSet::new();
     listed.add(id(1), key()).unwrap();
     let keys = account_keys(&account);
@@ -99,7 +102,7 @@ fn the_new_list_is_newer_than_the_list_it_was_built_from() {
 #[test]
 fn a_floor_above_the_fetched_version_gives_a_version_above_the_floor() {
     let account = account_as(1);
-    let device_key = DeviceAuthKey::generate().unwrap();
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let (_, version) = recovery_device_list(&account, &device_key, &DeviceSet::new(), 41).unwrap();
     assert_eq!(version, 42);
 }
@@ -107,7 +110,7 @@ fn a_floor_above_the_fetched_version_gives_a_version_above_the_floor() {
 #[test]
 fn an_account_with_no_list_yet_gets_the_first_version() {
     let account = account_as(1);
-    let device_key = DeviceAuthKey::generate().unwrap();
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let (_, version) = recovery_device_list(&account, &device_key, &DeviceSet::new(), 0).unwrap();
     assert_eq!(version, FIRST_VERSION);
 }
@@ -115,7 +118,7 @@ fn an_account_with_no_list_yet_gets_the_first_version() {
 #[test]
 fn an_id_that_an_active_key_holds_is_refused() {
     let account = account_as(2);
-    let device_key = DeviceAuthKey::generate().unwrap();
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let mut listed = DeviceSet::new();
     listed.add(id(2), key()).unwrap();
     let result = recovery_device_list(&account, &device_key, &listed, 1);
@@ -128,7 +131,7 @@ fn an_id_that_an_active_key_holds_is_refused() {
 #[test]
 fn a_key_that_is_listed_already_is_refused() {
     let account = account_as(2);
-    let device_key = DeviceAuthKey::generate().unwrap();
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let mut listed = DeviceSet::new();
     listed.add(id(1), device_key.public_key().unwrap()).unwrap();
     let result = recovery_device_list(&account, &device_key, &listed, 1);
@@ -141,7 +144,7 @@ fn a_key_that_is_listed_already_is_refused() {
 #[test]
 fn a_floor_without_a_successor_is_refused() {
     let account = account_as(1);
-    let device_key = DeviceAuthKey::generate().unwrap();
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let result = recovery_device_list(&account, &device_key, &DeviceSet::new(), u64::MAX);
     assert!(matches!(
         result,
@@ -152,7 +155,7 @@ fn a_floor_without_a_successor_is_refused() {
 #[test]
 fn the_bundle_verifies_for_the_device_under_the_id_and_registration_id_of_the_account() {
     let account = account_as(3);
-    let device_key = DeviceAuthKey::generate().unwrap();
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
     let keys = account_keys(&account);
     let (list_bytes, _) =
         recovery_device_list(&account, &device_key, &DeviceSet::new(), 0).unwrap();

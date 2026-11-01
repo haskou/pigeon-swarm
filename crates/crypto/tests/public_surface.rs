@@ -185,7 +185,14 @@ fn every_public_function_has_the_documented_signature() {
     // PS-444: the one-time prekey id a first message names, read without decrypting.
     let _: fn(&[u8]) -> Result<Option<u32>, CryptoError> = first_message_one_time_prekey_id;
     // device_auth.rs
-    let _: fn() -> Result<DeviceAuthKey, CryptoError> = DeviceAuthKey::generate;
+    // PS-750: the OS-only constructor exists only with `test-support`.
+    let _: fn() -> Result<DeviceAuthKey, CryptoError> = DeviceAuthKey::generate_for_tests;
+    let _: fn(
+        &RootKey,
+        &WrappedDeviceAuthKey,
+        RegistrationId,
+    ) -> Result<DeviceAuthKey, LocalProtectionError> = DeviceAuthKey::open_sealed;
+    let _: fn() -> Result<DeviceAuthPublicKey, CryptoError> = DeviceAuthPublicKey::stand_in;
     let _: fn(&DeviceAuthKey) -> Result<DeviceAuthPublicKey, CryptoError> =
         DeviceAuthKey::public_key;
     let _: fn(&DeviceAuthKey, &[u8]) -> Result<DeviceAuthSignature, CryptoError> =
@@ -415,11 +422,6 @@ fn every_local_protection_function_has_the_documented_signature() {
         &RootKey,
         RegistrationId,
     ) -> Result<WrappedDeviceAuthKey, LocalProtectionError> = DeviceAuthKey::wrap;
-    let _: fn(
-        &RootKey,
-        &WrappedDeviceAuthKey,
-        RegistrationId,
-    ) -> Result<DeviceAuthKey, LocalProtectionError> = DeviceAuthKey::open;
     let _: fn(&[u8]) -> Result<WrappedDeviceAuthKey, LocalProtectionError> =
         WrappedDeviceAuthKey::from_bytes;
     let _: fn(&WrappedDeviceAuthKey) -> [u8; WrappedDeviceAuthKey::LEN] =

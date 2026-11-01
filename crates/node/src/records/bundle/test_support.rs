@@ -119,7 +119,7 @@ pub(in crate::records) struct Device {
 
 impl Device {
     pub(in crate::records) fn new(id: u8) -> Self {
-        let key = DeviceAuthKey::generate().unwrap();
+        let key = DeviceAuthKey::generate_for_tests().unwrap();
         let public = key.public_key().unwrap();
         Self { id, key, public }
     }

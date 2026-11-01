@@ -13,9 +13,12 @@ use super::hedge_key::HedgeKey;
 use crate::clock::Clock;
 use crate::clock::tests::clock_at_millis;
 use crate::device::DeviceId;
-use crate::device_auth::{DEVICE_KEY_LEN, DeviceAuthKey, fill_hedged};
+use crate::device_auth::{
+    DEVICE_KEY_LEN, DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, fill_hedged,
+};
 use crate::error::RecordError;
 use crate::identity_records::device_list::DeviceSet;
+use crate::keys::CurvePrivateKey;
 use crate::random::process_context::{ProcessContext, ProcessState};
 use crate::random::{
     self,
@@ -24,13 +27,21 @@ use crate::random::{
 
 const START_MILLIS: u64 = 1_792_800_000_123;
 
-/// A device key made by the row 9 derivation with the process state given:
-/// the same block `DeviceAuthKey::generate_hedged` fills, with a state of the
-/// test's own (its start time and counter).
-fn hedged_in(state: &ProcessState, root_key: &RootKey, clock: &dyn Clock) -> DeviceAuthKey {
-    let mut key = DeviceAuthKey::zeroed();
+/// A device key block made by the row 9 derivation with the process state
+/// given: the same block `DeviceAuthKey::generate_hedged` fills, with a state
+/// of the test's own (its start time and counter). Held as the crate's plain
+/// private key, because only `generate_hedged` and `open_sealed` build a
+/// `DeviceAuthKey` (card PS-750).
+fn hedged_in(state: &ProcessState, root_key: &RootKey, clock: &dyn Clock) -> CurvePrivateKey {
+    let mut key = CurvePrivateKey::zeroed();
     fill_hedged(state, root_key, clock, key.fill_in_place()).expect("hedged block");
     key
+}
+
+/// The device public key of a hedged block.
+fn public_of(key: &CurvePrivateKey) -> DeviceAuthPublicKey {
+    let public = key.public_key().expect("public");
+    DeviceAuthPublicKey::from_serialized(&public.serialize()).expect("canonical")
 }
 
 /// Wiring: a hedged key is exactly the row 9 derivation of the root key's
@@ -81,9 +92,9 @@ fn a_constant_generator_still_gives_each_profile_its_own_key() {
     });
     assert_ne!(first.expose(), second.expose(), "another root key");
     assert_ne!(first.expose(), &r, "never the generator output");
-    let public = first.public_key().expect("public");
-    let signature = first.sign(b"challenge").expect("sign");
-    assert_eq!(public.verify(b"challenge", &signature), Ok(()));
+    let signature = DeviceAuthSignature::from_bytes(&first.sign(b"challenge").expect("sign"))
+        .expect("64 bytes");
+    assert_eq!(public_of(&first).verify(b"challenge", &signature), Ok(()));
 }
 
 /// AUD-CRY L5 (PS-746): the same seed gives the same root key and `HK`; with
@@ -141,7 +152,7 @@ fn a_second_draft_key_is_not_known_to_a_list_that_revoked_the_first() {
         )
     });
     let device_id = DeviceId::new(1).expect("device id");
-    let first_public = first.public_key().expect("public");
+    let first_public = public_of(&first);
     let mut devices = DeviceSet::new();
     devices.add(device_id, first_public).expect("first key");
     devices.revoke(&first_public).expect("revoke");
@@ -150,10 +161,7 @@ fn a_second_draft_key_is_not_known_to_a_list_that_revoked_the_first() {
         Err(RecordError::DeviceKeyKnown),
         "a revoked key never comes back"
     );
-    assert_eq!(
-        devices.add(device_id, second.public_key().expect("public")),
-        Ok(())
-    );
+    assert_eq!(devices.add(device_id, public_of(&second)), Ok(()));
 }
 
 /// The public entry point reads the process state of the product: with a

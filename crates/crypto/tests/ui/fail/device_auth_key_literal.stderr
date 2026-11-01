@@ -10,8 +10,3 @@ note: constructor is not visible here due to private fields
   |
   | pub struct DeviceAuthKey(CurvePrivateKey);
   |                          ^^^^^^^^^^^^^^^ private field
-help: you might have meant to use the `zeroed` associated function
-  |
-7 -     let _ = DeviceAuthKey([0_u8; 32]);
-7 +     let _ = DeviceAuthKey::zeroed();
-  |

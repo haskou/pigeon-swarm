@@ -519,7 +519,10 @@ fn an_empty_signed_record_cannot_be_built() {
 fn revoked_key(id: u8) -> RevokedKey {
     (
         DeviceId::new(id).unwrap(),
-        DeviceAuthKey::generate().unwrap().public_key().unwrap(),
+        DeviceAuthKey::generate_for_tests()
+            .unwrap()
+            .public_key()
+            .unwrap(),
     )
 }
 

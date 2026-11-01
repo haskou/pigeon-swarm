@@ -22,6 +22,8 @@ use pigeon_proto::mailbox_v1::INTRO_READ_DOMAIN;
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN};
+use crate::error::CryptoError;
+use crate::identity_records::linking_bundle::temporary_device_key::TemporaryDeviceAuthKey;
 use crate::mailbox_proof::{MailboxProofError, node_bound_message};
 
 const _: () = assert!(INTRO_READ_DOMAIN.len() == 20);
@@ -55,14 +57,61 @@ impl IntroReadProof {
         let device_public_key = device_key
             .public_key()
             .map_err(|_| MailboxProofError::Internal)?;
-        let signed = Self::signed_bytes(node_peer_id, account_id, device_id, nonce)?;
-        let signature = device_key
-            .sign(&signed)
+        Self::sign_with(
+            &device_public_key,
+            |signed| device_key.sign(signed),
+            node_peer_id,
+            account_id,
+            device_id,
+            nonce,
+        )
+    }
+
+    /// The same proof signed by the temporary device key of a linking
+    /// invitation (ADR 0025 section 2.6.4), the key of the temporary intro
+    /// queue. Crate-private: only `TemporaryIdentity::sign_intro_read` holds
+    /// such a key.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::sign`].
+    pub(crate) fn sign_temporary(
+        device_key: &TemporaryDeviceAuthKey,
+        node_peer_id: &[u8],
+        account_id: &AccountId,
+        device_id: DeviceId,
+        nonce: &ChallengeNonce,
+    ) -> Result<Self, MailboxProofError> {
+        let device_public_key = device_key
+            .public_key()
             .map_err(|_| MailboxProofError::Internal)?;
+        Self::sign_with(
+            &device_public_key,
+            |signed| device_key.sign(signed),
+            node_peer_id,
+            account_id,
+            device_id,
+            nonce,
+        )
+    }
+
+    /// The body of both signers: builds the signed bytes, signs them with
+    /// `sign`, and checks the fresh signature under `device_public_key`
+    /// before it is returned.
+    fn sign_with(
+        device_public_key: &DeviceAuthPublicKey,
+        sign: impl FnOnce(&[u8]) -> Result<DeviceAuthSignature, CryptoError>,
+        node_peer_id: &[u8],
+        account_id: &AccountId,
+        device_id: DeviceId,
+        nonce: &ChallengeNonce,
+    ) -> Result<Self, MailboxProofError> {
+        let signed = Self::signed_bytes(node_peer_id, account_id, device_id, nonce)?;
+        let signature = sign(&signed).map_err(|_| MailboxProofError::Internal)?;
         let proof = Self(signature);
         proof
             .verify(
-                &device_public_key,
+                device_public_key,
                 node_peer_id,
                 account_id,
                 device_id,

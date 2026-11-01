@@ -9,7 +9,10 @@ use super::{KEY_LEN, MAX_ROTATION_KEYS, RotationMark};
 use crate::error::StoreError;
 
 fn key() -> DeviceAuthPublicKey {
-    DeviceAuthKey::generate().unwrap().public_key().unwrap()
+    DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap()
 }
 
 fn sorted_keys(count: usize) -> Vec<DeviceAuthPublicKey> {

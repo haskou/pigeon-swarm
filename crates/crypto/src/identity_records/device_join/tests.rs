@@ -33,8 +33,8 @@ impl Fixture {
     pub(super) fn new() -> Self {
         Self {
             alice: TestAccount::of(SEED_V1),
-            first: DeviceAuthKey::generate().expect("random"),
-            second: DeviceAuthKey::generate().expect("random"),
+            first: DeviceAuthKey::generate_for_tests().expect("random"),
+            second: DeviceAuthKey::generate_for_tests().expect("random"),
         }
     }
 
@@ -154,7 +154,7 @@ fn a_revocation_in_a_higher_list_ends_the_writer_and_names_it_for_the_purge() {
 #[test]
 fn a_reused_id_names_its_old_holder_for_the_purge() {
     let fixture = Fixture::new();
-    let third = DeviceAuthKey::generate().expect("random");
+    let third = DeviceAuthKey::generate_for_tests().expect("random");
     let v1 = fixture.accept(1, &fixture.both(), None).expect("v1");
     let mut reused = fixture.second_revoked();
     reused.add(device(2), public(&third)).expect("id reused");

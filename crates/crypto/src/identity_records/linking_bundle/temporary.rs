@@ -10,7 +10,8 @@
 //!
 //! It holds, each in a wiped heap block: the identity private key (a scalar
 //! drawn by the OS generator through the aborting draw path, ADR 0013 row 14),
-//! the temporary device authentication key (row 9, OS only), the private halves
+//! the temporary device authentication key (row 9, OS only; its own type
+//! [`TemporaryDeviceAuthKey`], never a `DeviceAuthKey`), the private halves
 //! of the signed prekey and the Kyber prekey (rows 13 and 14; no one-time
 //! prekey) as the prekey set of device [`LINKING_DEVICE_ID`],
 //! and the 16-byte linking nonce (row 16, OS only, no domain). The registration
@@ -37,10 +38,11 @@ use super::bundle::{Fields, LinkingBundle};
 use super::close_proof::LinkingCloseProof;
 use super::confirm_proof::LinkingConfirmProof;
 use super::error::{LinkingBundleError, internal};
+use super::temporary_device_key::TemporaryDeviceAuthKey;
 use super::verified::{LINKING_DEVICE, LINKING_DEVICE_ID, VerifiedLinkingBundle, signed_message};
 use crate::account::AccountId;
 use crate::clock::{Clock, epoch_millis};
-use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::CryptoError;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::intro_queue_key::intro_queue_key;
@@ -75,7 +77,7 @@ pub(crate) struct LinkingIdentityDraw(());
 pub struct TemporaryIdentity {
     /// The identity private scalar; libsignal clamps it when it reads it.
     identity: IdentityPrivateKey,
-    device_key: DeviceAuthKey,
+    device_key: TemporaryDeviceAuthKey,
     /// The signed and the Kyber prekey of device 1, no one-time prekey.
     prekeys: PrivatePrekeys,
     nonce: Secret<[u8; LINKING_NONCE_BYTES]>,
@@ -131,7 +133,7 @@ impl TemporaryIdentity {
         let created = creation_timestamp(clock)?;
         let identity = IdentityPrivateKey::draw_for_linking(LinkingIdentityDraw(()));
         let identity_public_key = identity.public_key().map_err(internal)?;
-        let device_key = DeviceAuthKey::generate().map_err(internal)?;
+        let device_key = TemporaryDeviceAuthKey::generate();
         let device_public_key = device_key.public_key().map_err(internal)?;
         let prekeys = NewPrekeys::sign_with(identity.curve_key(), created)?;
         let template = prekeys.template(&identity_public_key, &device_public_key, registration_id);
@@ -244,7 +246,7 @@ impl TemporaryIdentity {
         node_peer_id: &[u8],
         challenge_nonce: &ChallengeNonce,
     ) -> Result<IntroReadProof, MailboxProofError> {
-        IntroReadProof::sign(
+        IntroReadProof::sign_temporary(
             &self.device_key,
             node_peer_id,
             &self.account_id(),

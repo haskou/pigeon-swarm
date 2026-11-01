@@ -123,7 +123,7 @@ restart of the app ends the invitation; the user starts again.
 | Value | Length | Made by | Randomness (ADR 0013) | Public? |
 |---|---|---|---|---|
 | Temporary identity key pair | 32 + 33 | libsignal `IdentityKeyPair` generation | row 14 (OS, through the aborting generator) | public half in the bundle |
-| Temporary device authentication key pair | 32 + 33 | `DeviceAuthKey::generate` | row 9, **OS only**: no profile of the account exists on a device before it is linked | public half in the bundle |
+| Temporary device authentication key pair | 32 + 33 | `TemporaryDeviceAuthKey::generate` (its own type, never a `DeviceAuthKey`: no conversion, no sealing; PS-750) | row 9, **OS only**: no profile of the account exists on a device before it is linked | public half in the bundle |
 | Registration id | `u32` in `1..=0x3FFC` | `RegistrationId::generate` | row 13 | in the bundle |
 | Signed prekey and Kyber prekey (ids, key pairs, signatures by the temporary identity) | as libsignal | `generate_static_prekeys_with_registration_id` (no one-time prekey) | rows 13 and 14 | in the bundle |
 | Linking nonce | 16 | OS generator, aborting draw path (`random::fill`) | row 16, **OS only** (below) | in the code and inside the encrypted provisioning only |

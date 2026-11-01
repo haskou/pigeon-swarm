@@ -356,7 +356,7 @@ fn the_largest_signed_records_are_kept_and_read_back() {
 // The keep of a list and the record of the key it offers are one step (PS-710).
 
 fn device_key() -> pigeon_crypto::device_auth::DeviceAuthPublicKey {
-    pigeon_crypto::device_auth::DeviceAuthKey::generate()
+    pigeon_crypto::device_auth::DeviceAuthKey::generate_for_tests()
         .unwrap()
         .public_key()
         .unwrap()

@@ -20,7 +20,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let device_key = DeviceAuthKey::generate().expect("random");
+        let device_key = DeviceAuthKey::generate_for_tests().expect("random");
         let devices = set_of(&[(1, &device_key)]);
         Self {
             alice: TestAccount::of(SEED_V1),
@@ -158,7 +158,7 @@ fn a_batch_replayed_to_another_node_is_refused() {
 #[test]
 fn a_batch_signed_by_a_key_that_is_not_the_active_holder_is_refused() {
     let fixture = Fixture::new();
-    let new_holder = DeviceAuthKey::generate().expect("random");
+    let new_holder = DeviceAuthKey::generate_for_tests().expect("random");
     let mut devices = fixture.devices.clone();
     devices
         .revoke(&fixture.device_key.public_key().expect("public"))

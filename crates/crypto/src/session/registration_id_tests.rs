@@ -82,7 +82,7 @@ fn every_bundle_of_a_device_carries_the_registration_id_it_was_given() {
 #[test]
 fn the_signed_device_bundle_carries_the_same_registration_id() {
     let bob = account(b"jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj");
-    let device_key = DeviceAuthKey::generate().expect("key");
+    let device_key = DeviceAuthKey::generate_for_tests().expect("key");
     let (public, _) = generate_static_prekeys_with_registration_id(
         &bob.identity,
         device(2),
@@ -129,7 +129,7 @@ fn a_device_bound_session_announces_the_registration_id_too() {
         1,
     );
     let bob = account(b"oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo");
-    let bob_key = DeviceAuthKey::generate().expect("key");
+    let bob_key = DeviceAuthKey::generate_for_tests().expect("key");
     let mut devices = DeviceSet::new();
     devices
         .add(device(2), bob_key.public_key().expect("public"))

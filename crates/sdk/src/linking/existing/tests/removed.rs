@@ -47,7 +47,7 @@ fn remove_the_existing_device(scene: &Scene) {
             &crate::identity::AccountCreation::for_tests(),
         )
         .expect("first records kept");
-    let sibling = DeviceAuthKey::generate()
+    let sibling = DeviceAuthKey::generate_for_tests()
         .expect("sibling key")
         .public_key()
         .expect("sibling public key");

@@ -183,7 +183,7 @@ fn n2_a_device_list_that_revokes_the_sender_key_is_refused() {
 #[test]
 fn n2_a_device_list_that_gives_the_senders_id_to_another_key_is_refused() {
     let mut scene = scene();
-    let other_key = DeviceAuthKey::generate().expect("device key");
+    let other_key = DeviceAuthKey::generate_for_tests().expect("device key");
     scene.existing.device_list = scene.existing.device_list_listing(&other_key, 2);
     let blob = scene.blob();
     assert!(matches!(scene.refusal(&blob), BlobRefusal::Open(_)));

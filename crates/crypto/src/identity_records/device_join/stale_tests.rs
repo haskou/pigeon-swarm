@@ -116,7 +116,7 @@ fn with_non_canonical_listed_key(bytes: &[u8]) -> Vec<u8> {
 }
 
 pub(super) fn third() -> DeviceAuthKey {
-    DeviceAuthKey::generate().expect("random")
+    DeviceAuthKey::generate_for_tests().expect("random")
 }
 
 // ADR 0014 section 2.13, "Revival" -- the two orders of arrival.

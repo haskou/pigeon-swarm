@@ -27,7 +27,7 @@ const KEY: usize = DEVICE_ID + 1;
 const KEYED: usize = KEY + 33;
 
 fn keyed(notice_id: u64, change_id: u64, kind: OwnDeviceNoticeKind) -> StoredNotice {
-    let key = DeviceAuthKey::generate()
+    let key = DeviceAuthKey::generate_for_tests()
         .expect("key")
         .public_key()
         .expect("public");

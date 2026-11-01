@@ -1,5 +1,5 @@
-error[E0451]: field `kind` of struct `UnlockedKind` is private
+error[E0451]: fields `opened` and `raised` of struct `UnlockedKind` are private
  --> tests/ui/fail/unlocked_kind_struct_literal.rs:7:30
   |
 7 |     let _ = UnlockedKind { ..token };
-  |                              ^^^^^ field `kind` is private
+  |                              ^^^^^ fields `opened` and `raised` are private

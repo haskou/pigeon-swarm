@@ -1,0 +1,7 @@
+error[E0277]: `UnlockedKind` doesn't implement `Debug`
+ --> tests/ui/fail/unlocked_kind_debug.rs:8:15
+  |
+8 |     println!("{token:?}");
+  |               ^^^^^^^^^ `UnlockedKind` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `UnlockedKind`

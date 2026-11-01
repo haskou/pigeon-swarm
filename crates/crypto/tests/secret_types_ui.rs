@@ -23,7 +23,9 @@
 //! `session_initiate_to_device_public_bundle`: a bare `PublicBundle` cannot
 //! start a device-bound session; since PS-247 `unlocked_kind_*`: the kind
 //! token of a verified unlock has no constructor from a byte, no struct
-//! expression, no readable field and no default; and since PS-680 the provisioning of device
+//! expression, no readable field and no default, and since PS-841 no
+//! conversion from a stored wrap (`unlocked_kind_from_wrap`) and no `Debug`
+//! (`unlocked_kind_debug`: it holds copies of the wraps); and since PS-680 the provisioning of device
 //! linking: `provisioning_session_start_from_*` (only a `VerifiedLinkingTarget`
 //! starts one), `verified_linking_target_public_bundle_is_private`,
 //! `provisioning_plaintext_no_read` and the forbidden traits of the

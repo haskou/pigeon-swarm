@@ -24,7 +24,7 @@
 //!   new `<db>.rootkey` whose wrap names the new kind, (3) only then removes the
 //!   old kind's locator. A crash at any point leaves a key file whose kind has
 //!   its locator. A locator of another kind left by a crash is removed only
-//!   after a successful unlock ([`KeyFiles::remove_other_locators`]);
+//!   after an unlock of that key file ([`KeyFiles::remove_other_locators`]);
 //! - a key file whose mode is wider than owner-only is not refused: it is
 //!   reported once with [`KeyFiles::owner_only_modes`] and set back with
 //!   [`KeyFiles::restrict_to_owner`] only after a successful unlock (PS-248);
@@ -387,20 +387,23 @@ impl<'a> KeyFiles<'a> {
     }
 
     /// After a successful unlock: removes the locators of every kind but the
-    /// one `unlocked` names (left by a crash during a kind change, ADR 0008
-    /// section 2.10). The kind comes from the verified unlock, never a raw
-    /// byte (PS-247), and must be the stored key file's, re-read here: a
-    /// token of another kind removes nothing.
+    /// stored key file's (left by a crash during a kind change, ADR 0008
+    /// section 2.10). The token must name the stored wrapped root key, re-read
+    /// here: the wrap its unlock opened, or the raised wrap stored after it
+    /// (PS-247, PS-841). A token of another kind or of another key file
+    /// removes nothing; nor does one from before a re-wrap.
     ///
     /// # Errors
     ///
-    /// [`StoreError::KindMismatch`] before any removal, the errors of
-    /// [`KeyFiles::read_for_unlock`], or [`StoreError::Io`].
+    /// [`StoreError::KindMismatch`] before any removal when the token does
+    /// not name the stored wrap, the errors of [`KeyFiles::read_for_unlock`],
+    /// or [`StoreError::Io`].
     pub fn remove_other_locators(&self, unlocked: UnlockedKind) -> Result<(), StoreError> {
-        let kind = self.read_for_unlock()?.0.factor_kind();
-        if kind != unlocked.id() {
+        let (current, _) = self.read_for_unlock()?;
+        if !unlocked.names(&current.root_key) {
             return Err(StoreError::KindMismatch);
         }
+        let kind = current.factor_kind();
         for other in KINDS_WITH_A_LOCATOR
             .into_iter()
             .filter(|other| *other != kind)

@@ -57,6 +57,8 @@ pub mod prekey_wrap;
 mod seal;
 pub mod seed_wrap;
 #[cfg(test)]
+mod unlocked_kind_tests;
+#[cfg(test)]
 mod wrap_versioning_tests;
 mod wrap_writer;
 
@@ -68,7 +70,6 @@ use zeroize::ZeroizeOnDrop;
 
 use self::engine::{Secrets, Target};
 use self::format::{ROOT_KEY_LEN, Wrap};
-use self::mode::FactorKindId;
 use crate::clock::Clock;
 use crate::error::LocalProtectionError;
 use crate::kdf::{RamPolicy, UnlockBudget};
@@ -241,29 +242,42 @@ impl Unlocked {
         (self.root_key, self.raised)
     }
 
-    /// The factor kind of the wrap that opened (a raised wrap keeps it).
+    /// The token of this unlock: its kind, its opened and raised wraps.
     #[must_use]
     pub const fn kind(&self) -> UnlockedKind {
         self.kind
     }
 }
 
-/// The factor kind of a wrap whose tag has verified in this process (card
-/// PS-247): the kind byte is covered by the wrap's AAD (ADR 0008 section 2.9),
-/// so it is the kind the unlock really used. Only [`Unlocked::kind`] makes
-/// one; there is no constructor from a byte, so `pigeon-store` removes the
-/// locators of the other kinds only after a successful unlock under this one
-/// (section 2.10), never for a kind a caller names. Not a secret.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The token of an unlock whose tag verified in this process (cards PS-247,
+/// PS-841): the factor kind (covered by the AAD, ADR 0008 section 2.9), bound
+/// to the wrap that opened and to the wrap this unlock raised, if any. Only
+/// [`Unlocked::kind`] makes one, so `pigeon-store` removes the other kinds'
+/// locators (section 2.10) only after an unlock of the key file on disk: never
+/// for a kind a caller names, nor for another key file of that kind (review
+/// SL-PS247 F1). Not a secret: the wraps are stored in the clear (the root key
+/// inside is sealed), so comparing them needs no constant-time equality.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct UnlockedKind {
-    kind: FactorKindId,
+    /// The wrap whose tag verified.
+    opened: Wrap,
+    /// The wrap this unlock raised, which the caller stores in its place.
+    raised: Option<Wrap>,
 }
 
 impl UnlockedKind {
     /// The kind byte of ADR 0008 section 2.8.
     #[must_use]
     pub const fn id(self) -> u8 {
-        self.kind.byte()
+        self.opened.kind.byte()
+    }
+
+    /// Whether `wrapped` is the wrap this unlock opened or raised. The strict
+    /// decode of [`WrappedRootKey::from_bytes`] gives one encoding per wrap,
+    /// so equal fields mean equal stored bytes.
+    #[must_use]
+    pub fn names(&self, wrapped: &WrappedRootKey) -> bool {
+        wrapped.0 == self.opened || self.raised == Some(wrapped.0)
     }
 }
 
@@ -451,6 +465,7 @@ mod tests {
     use super::factor_modes::GatedFactor;
     use super::format::Wrap;
     use super::hedge_key::HedgeKey;
+    use super::mode::FactorKindId;
     use super::*;
     use crate::kdf::KdfError;
     use crate::test_support::exclusive_memory_lock;
@@ -975,6 +990,43 @@ mod tests {
             assert_eq!(unlocked.kind().id(), byte);
             assert_eq!(unlocked.kind().id(), wrapped.factor_kind_id());
         }
+    }
+
+    /// Card PS-841: the token of a raising unlock names both the wrap that
+    /// opened (the raised write may fail) and the raised wrap (the caller
+    /// stores it first), and not another key file of the same kind under the
+    /// same password. The tests without Argon2 are in `unlocked_kind_tests`.
+    #[test]
+    fn a_raising_unlock_token_names_the_opened_and_the_raised_wrap_only() {
+        let _lock = exclusive_memory_lock();
+        // total / 8 = 320 MiB caps the raise; 100 ms per derivation fits the budget.
+        let (probe, clock, gate) = (
+            ScriptedProbe::fixed(Some(plenty(2560 * MIB))),
+            SteppingClock::new(100),
+            UpgradeGate::new(),
+        );
+        let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
+        let (_, opened) =
+            create_password_only(&password("raise and bind me"), &environment).expect("create");
+        let (_, other_file) =
+            create_password_only(&password("raise and bind me"), &environment).expect("create");
+
+        let unlocked = unlock_password_only(
+            &opened,
+            &password_for_unlock("raise and bind me"),
+            RamPolicy::Checked,
+            &environment,
+        )
+        .expect("unlock");
+        let token = unlocked.kind();
+        let raised = unlocked.into_parts().1.expect("the machine allows 320 MiB");
+
+        assert!(token.names(&opened), "the wrap that opened");
+        assert!(token.names(&raised), "the raised wrap");
+        assert!(
+            !token.names(&other_file),
+            "another key file of the same kind"
+        );
     }
 
     /// ADR 0002 follow-up 2 and ADR 0008 section 2.9: a web reader refuses a

@@ -175,8 +175,12 @@ pub(crate) fn unlock(
             environment,
         )
     });
-    // The kind is the header's, which the AAD just authenticated (PS-247).
-    let kind = UnlockedKind { kind: wrap.kind };
+    // The kind is the header's, which the AAD just authenticated (PS-247);
+    // the token names this wrap and the raised one, nothing else (PS-841).
+    let kind = UnlockedKind {
+        opened: *wrap,
+        raised: raised.as_ref().map(|raised| raised.0),
+    };
     Ok(Unlocked {
         root_key,
         raised,

@@ -482,3 +482,67 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
     assert!(files.locator_path(0x01).exists(), "hardware locator kept");
     assert!(files.locator_path(0x10).exists());
 }
+
+/// Card PS-841 (SL-PS247 follow-up F1): a token of the right kind from
+/// another key file (here a real password-only unlock of another profile, kind
+/// `0x20` like the stored one) removes nothing: the call is refused before any
+/// removal and the stray locators stay.
+#[test]
+fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let counting = CountingFiles::default();
+    let files = KeyFiles::new(&directory.path().join("profile.db"), &counting).unwrap();
+    let (_, _, key_file) = real_keys();
+    files.create(&key_file, None).unwrap();
+    for stray in [0x01, 0x10] {
+        PlatformFiles
+            .write_atomically(&files.locator_path(stray), b"left by a crash")
+            .unwrap();
+    }
+    let (_, _, other_profile) = real_keys();
+    let token = unlocked_kind_of(&other_profile);
+    assert_eq!(token.id(), key_file.factor_kind(), "same kind");
+
+    assert_eq!(
+        files.remove_other_locators(token),
+        Err(StoreError::KindMismatch)
+    );
+    assert_eq!(counting.removals.get(), 0, "nothing removed");
+    assert!(files.locator_path(0x01).exists());
+    assert!(files.locator_path(0x10).exists());
+}
+
+/// Card PS-841 (review SL-PS841): a token taken before a re-wrap of the same
+/// key file (here a password change, stored with `replace_root_key`) names
+/// neither the new wrap nor anything else on disk, so it removes nothing.
+#[test]
+fn a_token_from_before_a_re_wrap_removes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let counting = CountingFiles::default();
+    let files = KeyFiles::new(&directory.path().join("profile.db"), &counting).unwrap();
+    let (_, _, key_file) = real_keys();
+    files.create(&key_file, None).unwrap();
+    for stray in [0x01, 0x10] {
+        PlatformFiles
+            .write_atomically(&files.locator_path(stray), b"left by a crash")
+            .unwrap();
+    }
+    let token = unlocked_kind_of(&key_file);
+    let old = Password::for_unlock("store test password").unwrap();
+    let new = Password::for_set("a new store password").unwrap();
+    let rewrapped = {
+        let _lock = exclusive_memory_lock();
+        with_environment(|environment| {
+            change_password(&key_file.root_key, &old, &new, environment).unwrap()
+        })
+    };
+    files.replace_root_key(&rewrapped).unwrap();
+
+    assert_eq!(
+        files.remove_other_locators(token),
+        Err(StoreError::KindMismatch)
+    );
+    assert_eq!(counting.removals.get(), 0, "nothing removed");
+    assert!(files.locator_path(0x01).exists());
+    assert!(files.locator_path(0x10).exists());
+}

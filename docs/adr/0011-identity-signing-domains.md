@@ -795,12 +795,15 @@ the same bytes differ, and both verify.
 
 - R1. **One libsignal record per device address**, `device_address(account, key)` (decision S2), holding every state of
   that device: the ones started here and the ones bound by CB1 (provenance rule above). A state enters a stored record
-  only through `initiate_to_device_with_registration_id` or a successful `bind`, and a stored record changes only in a
-  commit transaction. The **current state can move back**: when a delayed session-starting message of an archived
+  only through `initiate_to_device_with_registration_id`, `Session::start_new_state` (a new state from a verified
+  bundle in the record a session already holds, R2 and R4) or a successful `bind`, and a stored
+  record changes only in a commit transaction. The **current state can move back**: when a delayed session-starting message of an archived
   state commits after V5, libsignal makes that state current again, the responder's next send follows it, and the
   initiator opens it through its archived state (PS-489 E4.4, E4.5). This is sound, since every state was bound at its
   own first message, and is the delivery-order behaviour of Signal itself (replay, below).
-- R2. **The provenance byte**, stored with the record in its opaque export. Closed list, in the sense of the kind-byte
+- R2. **The provenance byte**, stored with the record in its opaque export. Layout: provenance (1) || device id (1) ||
+  device address name (129) || libsignal record; the address field must equal the row's address, and the libsignal
+  record must re-encode to the same bytes. Closed list, in the sense of the kind-byte
   rules of 2.1: `0x01` **bound, not confirmed** (made by `bind`; may not send yet); `0x02` **send-ready** (started here
   from a verified bundle, or bound and then confirmed by R3). Import refuses a missing byte or any other value, and a
   refused import counts as no record (the next send starts from a bundle). The byte only moves from `0x01` to `0x02`:
@@ -934,7 +937,13 @@ stale first message of PS-441 is refused instead of attributed.
   does not give"). An adversary able to forge it could also break PQXDH's own classical authentication, so CB1 is not
   the weaker link.
 - Freshness beyond R3: a responder that knows the account only from the first message learns a revocation the
-  initiator never saw only through R3 or a later list.
+  initiator never saw only through R3 or a later list. A bound state that enters a `0x02` record gets no new fetch
+  (R2). A device whose key was revoked and that the responder does not yet know is revoked can start a new state and
+  receive the responder's next send, grants included, until the first verified list that revokes the key reaches the
+  responder (point 8). This adds nothing to what the responder's current state in that record already exposes, except
+  for an honest stale device that lost its record, or a seed holder (out of scope). Attacker cost: holding the device
+  authentication key and one PQXDH initiation. LOW; pinned by test
+  `a_revoked_key_cannot_bind_a_new_state_into_its_send_ready_record`. User sign-off 2026-11-01.
 
 *Alternatives rejected.*
 

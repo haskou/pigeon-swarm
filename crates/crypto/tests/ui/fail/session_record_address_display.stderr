@@ -1,0 +1,9 @@
+error[E0277]: `SessionRecordAddress` doesn't implement `std::fmt::Display`
+ --> tests/ui/fail/session_record_address_display.rs:7:18
+  |
+7 |         format!("{address}")
+  |                  ^^^^^^^^^ `SessionRecordAddress` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `SessionRecordAddress`
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+  = note: required for `&SessionRecordAddress` to implement `std::fmt::Display`

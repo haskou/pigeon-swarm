@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&ExportedSessionRecord`
+ --> tests/ui/fail/exported_session_record_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &ExportedSessionRecord
+  |         |
+  |         &ExportedSessionRecord
+  |
+note: `ExportedSessionRecord` does not implement `PartialEq`
+ --> src/session/record.rs
+  |
+  | pub struct ExportedSessionRecord {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ExportedSessionRecord` is defined in another crate

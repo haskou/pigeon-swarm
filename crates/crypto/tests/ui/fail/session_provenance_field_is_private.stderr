@@ -1,0 +1,16 @@
+error[E0616]: field `provenance` of struct `Session` is private
+ --> tests/ui/fail/session_provenance_field_is_private.rs:9:17
+  |
+9 |         session.provenance
+  |                 ^^^^^^^^^^ private field
+  |
+help: a method `provenance` also exists, call it with parentheses
+  |
+9 |         session.provenance()
+  |                           ++
+
+error[E0616]: field `provenance` of struct `Session` is private
+  --> tests/ui/fail/session_provenance_field_is_private.rs:12:17
+   |
+12 |         session.provenance = value;
+   |                 ^^^^^^^^^^ private field

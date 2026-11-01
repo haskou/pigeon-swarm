@@ -1,0 +1,50 @@
+error[E0616]: field `bytes` of struct `ExportedSessionRecord` is private
+ --> tests/ui/fail/exported_session_record_no_read.rs:9:26
+  |
+9 |         let _ = &payload.bytes;
+  |                          ^^^^^ private field
+
+error[E0599]: no method named `as_bytes` found for reference `&ExportedSessionRecord` in the current scope
+  --> tests/ui/fail/exported_session_record_no_read.rs:12:17
+   |
+12 |         payload.as_bytes()
+   |                 ^^^^^^^^ method not found in `&ExportedSessionRecord`
+
+error[E0599]: no method named `as_slice` found for reference `&ExportedSessionRecord` in the current scope
+  --> tests/ui/fail/exported_session_record_no_read.rs:15:17
+   |
+15 |         payload.as_slice()
+   |                 ^^^^^^^^ method not found in `&ExportedSessionRecord`
+
+error[E0614]: type `ExportedSessionRecord` cannot be dereferenced
+  --> tests/ui/fail/exported_session_record_no_read.rs:18:10
+   |
+18 |         &**payload
+   |          ^^^^^^^^^ can't be dereferenced
+
+error[E0599]: the method `as_ref` exists for reference `&ExportedSessionRecord`, but its trait bounds were not satisfied
+  --> tests/ui/fail/exported_session_record_no_read.rs:21:17
+   |
+21 |         payload.as_ref()
+   |                 ^^^^^^ method cannot be called on `&ExportedSessionRecord` due to unsatisfied trait bounds
+   |
+  ::: src/session/record.rs
+   |
+   | pub struct ExportedSessionRecord {
+   | -------------------------------- doesn't satisfy `ExportedSessionRecord: AsRef<_>`
+   |
+   = note: the following trait bounds were not satisfied:
+           `ExportedSessionRecord: AsRef<_>`
+           which is required by `&ExportedSessionRecord: AsRef<_>`
+
+error[E0599]: no method named `into_vec` found for struct `ExportedSessionRecord` in the current scope
+  --> tests/ui/fail/exported_session_record_no_read.rs:24:17
+   |
+24 |         payload.into_vec()
+   |                 ^^^^^^^^
+   |
+help: there is a method `into` with a similar name
+   |
+24 -         payload.into_vec()
+24 +         payload.into()
+   |

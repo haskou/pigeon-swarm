@@ -16,6 +16,7 @@ use crate::clock::Clock;
 use crate::error::{CryptoError, internal, map_protocol_error};
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
+use crate::session::provenance::Provenance;
 use crate::session::{Session, decrypt_wrapped};
 
 /// Opens `message` at `address` on copies: a session built from the borrowed
@@ -66,18 +67,22 @@ impl Session {
 
     /// Copies what `held` knows about the remote device into this fresh session:
     /// the record (through its own export, so nothing is shared), the pinned
-    /// identity and the facts of a session started here.
+    /// identity, the facts of a session started here, its provenance and the
+    /// stored record it descends from, which is the snapshot the commit compares
+    /// against.
     fn copy_state_from(&mut self, held: &Self) -> Result<(), CryptoError> {
         if let Some(record) =
             run_ready(held.sessions.load_session(&held.remote))?.map_err(internal)?
         {
-            let copy = SessionRecord::deserialize(&record.serialize().map_err(internal)?)
-                .map_err(internal)?;
+            let serialized = Zeroizing::new(record.serialize().map_err(internal)?);
+            let copy = SessionRecord::deserialize(&serialized).map_err(internal)?;
             run_ready(self.sessions.store_session(&self.remote, &copy))?.map_err(internal)?;
         }
         self.identity
             .copy_identity_from(&held.identity, &held.remote, &self.remote)?;
         self.initiation.clone_from(&held.initiation);
+        self.provenance = Provenance::of_state_bound_into(&held.provenance);
+        self.stored_snapshot = held.stored_snapshot.duplicate();
         Ok(())
     }
 

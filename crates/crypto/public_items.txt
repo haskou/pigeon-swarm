@@ -115,6 +115,9 @@ const fn session::linking::initiator::PendingProvisioning<'_>::binding(&self)->&
 const fn session::linking::responder::BoundProvisioning::initiator(&self)->&RemoteDevice
 const fn session::linking::responder::BoundProvisioning::sender_identity_key(&self)->&IdentityPublicKey
 const fn session::linking::responder::UnboundProvisioning<'a>::sender_identity_key(&self)->&IdentityPublicKey in impl<'a>
+const fn session::provenance::Session::provenance(&self)->SessionProvenance
+const fn session::provenance::SessionProvenance::byte(self)->u8
+const fn session::record::ExportedSessionRecord::from_stored_bytes(bytes:Zeroizing<Vec<u8>>)->Self
 const history::CIPHER_ID:u8
 const history::FORMAT_VERSION:u8
 const history::HEADER_LEN:usize
@@ -237,6 +240,10 @@ derive Clone for session::binding::SessionBinding
 derive Clone for session::first_message::ProvisionalSender
 derive Clone for session::first_message::ReceiverDevice
 derive Clone for session::linking::error::ProvisioningError
+derive Clone for session::provenance::SessionProvenance
+derive Clone for session::record::SessionRecordAddress
+derive Clone for session::record::SessionRecordError
+derive Clone for session::record::SessionStoreFailure
 derive Clone for work_count::WorkCounts
 derive Clone for write_grant::WriteGrantError
 derive Copy for account::AccountId
@@ -294,6 +301,9 @@ derive Copy for session::binding::BindingError
 derive Copy for session::first_message::ProvisionalSender
 derive Copy for session::first_message::ReceiverDevice
 derive Copy for session::linking::error::ProvisioningError
+derive Copy for session::provenance::SessionProvenance
+derive Copy for session::record::SessionRecordError
+derive Copy for session::record::SessionStoreFailure
 derive Copy for work_count::WorkCounts
 derive Copy for write_grant::WriteGrantError
 derive Debug for account::AccountId
@@ -362,6 +372,9 @@ derive Debug for registration_id::RegistrationId
 derive Debug for secret_payload::SecretPayloadError
 derive Debug for session::binding::BindingError
 derive Debug for session::linking::error::ProvisioningError
+derive Debug for session::provenance::SessionProvenance
+derive Debug for session::record::SessionRecordError
+derive Debug for session::record::SessionStoreFailure
 derive Debug for work_count::WorkCounts
 derive Debug for write_grant::WriteGrantError
 derive Default for identity_records::device_list::DeviceSet
@@ -443,6 +456,10 @@ derive Eq for registration_id::RegistrationId
 derive Eq for secret_payload::SecretPayloadError
 derive Eq for session::binding::BindingError
 derive Eq for session::linking::error::ProvisioningError
+derive Eq for session::provenance::SessionProvenance
+derive Eq for session::record::SessionRecordAddress
+derive Eq for session::record::SessionRecordError
+derive Eq for session::record::SessionStoreFailure
 derive Eq for work_count::WorkCounts
 derive Eq for write_grant::WriteGrantError
 derive Error for error::AlreadyDisplayed
@@ -465,6 +482,8 @@ derive Error for mailbox_proof::MailboxProofError
 derive Error for secret_payload::SecretPayloadError
 derive Error for session::binding::BindingError
 derive Error for session::linking::error::ProvisioningError
+derive Error for session::record::SessionRecordError
+derive Error for session::record::SessionStoreFailure
 derive Error for write_grant::WriteGrantError
 derive Hash for account::AccountId
 derive Hash for device::DeviceId
@@ -479,6 +498,7 @@ derive Hash for mailbox_key::MailboxPublicKey
 derive Hash for mailbox_write_key::MailboxWritePublicKey
 derive Hash for mailbox_write_proof::BlobDigest
 derive Hash for registration_id::RegistrationId
+derive Hash for session::record::SessionRecordAddress
 derive Ord for device::DeviceId
 derive Ord for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 derive PartialEq for account::AccountId
@@ -554,6 +574,10 @@ derive PartialEq for registration_id::RegistrationId
 derive PartialEq for secret_payload::SecretPayloadError
 derive PartialEq for session::binding::BindingError
 derive PartialEq for session::linking::error::ProvisioningError
+derive PartialEq for session::provenance::SessionProvenance
+derive PartialEq for session::record::SessionRecordAddress
+derive PartialEq for session::record::SessionRecordError
+derive PartialEq for session::record::SessionStoreFailure
 derive PartialEq for work_count::WorkCounts
 derive PartialEq for write_grant::WriteGrantError
 derive PartialOrd for device::DeviceId
@@ -588,6 +612,8 @@ enum mailbox_registration::VersionFloor
 enum secret_payload::SecretPayloadError
 enum session::binding::BindingError
 enum session::linking::error::ProvisioningError
+enum session::provenance::SessionProvenance
+enum session::record::SessionRecordError
 enum write_grant::WriteGrantError
 field identity_records::device_list::observation::intended::ListIntent.listed:Option<&'keys DeviceAuthPublicKey>
 field identity_records::device_list::observation::intended::ListIntent.revoked:&'keys[DeviceAuthPublicKey]
@@ -852,7 +878,7 @@ fn session::Session::accept(own:&IdentityPrivateKey,prekeys:&PrivatePrekeys,remo
 fn session::Session::accept_from_device(own:&IdentityPrivateKey,prekeys:&PrivatePrekeys,remote:&RemoteDevice,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
-fn session::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::start::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::initiate_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::binding::PendingBinding<'_>::seal(self,plaintext:&[u8])->Result<Vec<u8>,BindingError>
 fn session::binding::Session::session_binding(&mut self,device_key:&DeviceAuthKey,own_devices:&VerifiedDeviceList)->Result<PendingBinding<'_>,BindingError>
@@ -874,7 +900,15 @@ fn session::linking::responder::BoundProvisioning::seal_reply(&mut self,initiato
 fn session::linking::responder::UnboundProvisioning<'a>::bind(self,initiator:&RemoteDevice,binding:&SessionBinding)->Result<BoundProvisioning,ProvisioningError> in impl<'a>
 fn session::linking::responder::UnboundProvisioning<'a>::open(identity:&'a TemporaryIdentity,sender_account_id:&AccountId,sender_device_id:DeviceId,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,ProvisioningError> in impl<'a>
 fn session::linking::responder::UnboundProvisioning<'a>::untrusted_frame(&self)->&[u8] in impl<'a>
+fn session::provenance::Session::confirm_send_ready(&mut self,device:&RemoteDevice)->Result<(),SessionRecordError>
+fn session::start::Session::start_new_state(&mut self,own:&IdentityPrivateKey,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>)->Result<(),CryptoError>
+fn session::record::Session::commit_record(&mut self,store:&mut dyn SessionRecordStore)->Result<(),SessionRecordError>
+fn session::record::Session::export_record(&self)->Result<ExportedSessionRecord,SessionRecordError>
+fn session::record::Session::import_record(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,record:ExportedSessionRecord,clock:Arc<dyn Clock>)->Result<Self,SessionRecordError>
+fn session::record::SessionRecordAddress::as_str(&self)->&str
+fn session::record::SessionRecordAddress::of(device:&RemoteDevice)->Result<Self,CryptoError>
 fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
+fn session::stored::StoredSessions<'a>::new(own:&'a IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,store:&'a dyn SessionRecordStore,clock:Arc<dyn Clock>)->Self in impl<'a>
 fn work_count::reset()
 fn work_count::take()->WorkCounts
 fn write_grant::WriteGrant::append_to(&self,payload:&mut SecretPayload)->Result<(),SecretPayloadError>
@@ -891,6 +925,7 @@ fn write_grant::WriteGrant::write_key(&self)->&MailboxWriteKey
 impl Default for kdf::UnlockBudget
 impl From<FactorSourceError> for factor::FactorError
 impl HeldSessions for session::first_message::Vec<Session>
+impl HeldSessions for session::stored::StoredSessions<'_>
 impl ZeroizeOnDrop for creation::PendingSeed
 impl ZeroizeOnDrop for device_auth::DeviceAuthKey
 impl ZeroizeOnDrop for factor::Factor
@@ -909,6 +944,7 @@ impl ZeroizeOnDrop for password::Password
 impl ZeroizeOnDrop for secret_payload::SecretPayload
 impl ZeroizeOnDrop for seed::Seed
 impl ZeroizeOnDrop for session::linking::plaintext::ProvisioningPlaintext
+impl ZeroizeOnDrop for session::record::ExportedSessionRecord
 impl ZeroizeOnDrop for write_grant::WriteGrant
 impl fmt::Debug for dual_signature::DualSignature
 impl fmt::Debug for identity_pq::IdentityPqPublicKey
@@ -994,6 +1030,10 @@ mod session::linking::error
 mod session::linking::initiator
 mod session::linking::plaintext
 mod session::linking::responder
+mod session::provenance
+mod session::record
+mod session::start
+mod session::stored
 mod work_count
 mod write_grant
 struct account::AccountId
@@ -1087,10 +1127,17 @@ struct session::linking::initiator::ProvisioningSession
 struct session::linking::plaintext::ProvisioningPlaintext
 struct session::linking::responder::BoundProvisioning
 struct session::linking::responder::UnboundProvisioning
+struct session::record::ExportedSessionRecord
+struct session::record::SessionRecordAddress
+struct session::record::SessionStoreFailure
+struct session::stored::StoredSessions
 struct work_count::WorkCounts
 struct write_grant::WriteGrant
 trait session::first_message::HeldSessions
+trait session::record::SessionRecordStore
 trait-item session::first_message::HeldSessions::fn held_session(&self,device:&RemoteDevice)->Result<Option<&Session>,CryptoError>
+trait-item session::record::SessionRecordStore::fn read_record(&self,address:&SessionRecordAddress)->Result<Option<ExportedSessionRecord>,SessionStoreFailure>
+trait-item session::record::SessionRecordStore::fn write_record(&mut self,address:&SessionRecordAddress,record:&[u8])->Result<(),SessionStoreFailure>
 use clock::Clock=pigeon_platform::clock::Clock
 use local_protection::MonotonicClock=pigeon_platform::monotonic::MonotonicClock
 use local_protection::PasswordRule=pigeon_platform::capability::PasswordRule
@@ -1109,6 +1156,8 @@ variant error::CryptoError::InvalidSignature
 variant error::CryptoError::MalformedMessage
 variant error::CryptoError::MessageTooLarge
 variant error::CryptoError::PinnedKeyChanged
+variant error::CryptoError::SessionNotSendReady
+variant error::CryptoError::SessionStoreFailed
 variant error::CryptoError::UntrustedIdentity
 variant error::DirectoryError::DeviceNotActive
 variant error::DirectoryError::Encoding(DirectoryEncodingError)
@@ -1269,6 +1318,15 @@ variant session::linking::error::ProvisioningError::PaddingLengthOutOfRange
 variant session::linking::error::ProvisioningError::Payload(SecretPayloadError)
 variant session::linking::error::ProvisioningError::UnknownPaddingVersion
 variant session::linking::error::ProvisioningError::WrongPlaintextSize
+variant session::provenance::SessionProvenance::BoundNotConfirmed
+variant session::provenance::SessionProvenance::SendReady
+variant session::record::SessionRecordError::CommitConflict
+variant session::record::SessionRecordError::Crypto(CryptoError)
+variant session::record::SessionRecordError::DeviceMismatch
+variant session::record::SessionRecordError::NoSessionState
+variant session::record::SessionRecordError::NotExportable
+variant session::record::SessionRecordError::Refused
+variant session::record::SessionRecordError::StoreFailed
 variant write_grant::WriteGrantError::EmptyNetworkId
 variant write_grant::WriteGrantError::Internal
 variant write_grant::WriteGrantError::TrailingBytes

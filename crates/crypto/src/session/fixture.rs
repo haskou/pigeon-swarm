@@ -18,7 +18,7 @@ use super::first_message::{
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
-use crate::device_bundle::sign_device_bundle;
+use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use crate::identity_records::{AccountKeys, RecordSigner};
 use crate::prekey_batch::generate_one_time_prekeys;

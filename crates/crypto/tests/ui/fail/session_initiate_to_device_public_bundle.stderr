@@ -10,7 +10,7 @@ error[E0308]: mismatched types
    = note: expected reference `&VerifiedDeviceBundle`
               found reference `&PublicBundle`
 note: associated function defined here
-  --> src/session.rs
+  --> src/session/start.rs
    |
    |     pub fn initiate_to_device_with_registration_id(
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

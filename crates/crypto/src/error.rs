@@ -137,6 +137,14 @@ pub enum CryptoError {
     /// without the CB1 binding or open one without `bind` (ADR 0011 2.6, I1, V5).
     #[error("a session-starting message needs the session binding")]
     BindingRequired,
+    /// A secret was offered to a session that is not `0x02` send-ready, and
+    /// nothing was encrypted (ADR 0011 section 2.6, R4; ADR 0021 section 2.5).
+    #[error("the session is not send-ready")]
+    SessionNotSendReady,
+    /// The session store could not be read. Never an empty answer: an empty
+    /// answer would let a replayed first message replace a live session.
+    #[error("the session store could not be read")]
+    SessionStoreFailed,
     /// Any other failure inside libsignal or the system random source.
     #[error("an internal cryptographic operation failed")]
     Internal,

@@ -8,9 +8,10 @@
 //! receives completes the handshake. Messages are framed with a one-byte type
 //! tag (see `framing`) and travel as opaque bytes.
 //!
-//! All state is in memory, in stores implemented privately over libsignal's
-//! store traits; persisting a session is the store card. No libsignal type
-//! appears in this module's public signatures.
+//! While it is used a session's state is in memory, in stores implemented
+//! privately over libsignal's store traits. `record` is its stored form and
+//! `provenance` says whether it may send a secret (ADR 0011 section 2.6, R1 to
+//! R3). No libsignal type appears in this module's public signatures.
 //!
 //! **The guard and its one exemption (ADR 0011 section 2.6, I1 and V5).** A
 //! device-bound session ([`Session::initiate_to_device_with_registration_id`],
@@ -31,15 +32,13 @@ use libsignal_protocol::{
     CiphertextMessage, InMemKyberPreKeyStore, InMemPreKeyStore, InMemSignedPreKeyStore,
     ProtocolAddress, message_encrypt,
 };
-use pigeon_proto::directory::OneTimePrekey;
 use zeroize::Zeroizing;
 
 use crate::account::AccountId;
 use crate::address::{device_address, protocol_address};
 use crate::clock::Clock;
 use crate::device::DeviceId;
-use crate::device_bundle::VerifiedDeviceBundle;
-use crate::error::{CryptoError, DirectoryError, map_protocol_error};
+use crate::error::{CryptoError, map_protocol_error};
 use crate::framing;
 use crate::identity::IdentityPrivateKey;
 use crate::identity_records::device_list::RemoteDevice;
@@ -51,6 +50,8 @@ use crate::registration_id::RegistrationId;
 use addressing::GuardedSessions;
 use binding::Initiation;
 use decrypt::decrypt_wrapped;
+use provenance::Provenance;
+use record::StoredSnapshot;
 
 /// The largest stored mailbox blob of `docs/architecture/v1-design.md` §4.5
 /// ("Everything is padded to fixed sizes: 4, 16, 64 or 256 KiB"). The buckets
@@ -105,9 +106,17 @@ pub struct Session {
     pre_keys: InMemPreKeyStore,
     signed_pre_keys: InMemSignedPreKeyStore,
     kyber_pre_keys: InMemKyberPreKeyStore,
-    /// Set only by [`Session::initiate_to_device_with_registration_id`]: whom
-    /// this device started the session with (CB1 rule I1).
+    /// Whom this device started the session with (CB1 rule I1). Set by
+    /// [`Session::initiate_to_device_with_registration_id`], by
+    /// [`Session::start_new_state`] and by the linking initiator, and restored
+    /// by [`Session::import_record`] only for a record whose provenance is
+    /// send-ready. A copy of a held session carries it over. A responder
+    /// session, or one imported from a record that is not send-ready, has none.
     initiation: Option<Initiation>,
+    /// Whether this session may send a secret (CB1 rule R2).
+    provenance: Provenance,
+    /// The stored record this session descends from (`Session::commit_record`).
+    stored_snapshot: StoredSnapshot,
 }
 
 impl Session {
@@ -212,72 +221,6 @@ impl Session {
         )
     }
 
-    /// Starts a session with the device `remote` names (PQXDH, initiator
-    /// side), bound to that device's key (decision S2, ADR 0011 section 2.6).
-    ///
-    /// `remote` comes from a verified `DeviceList`
-    /// ([`VerifiedDeviceList::active_device`]) and `bundle` from
-    /// [`VerifiedDeviceBundle::verify`] for that same device: the type is the
-    /// proof that the bundle was signed by the device key that is the active
-    /// holder of the id. A bundle that did not come through that check
-    /// (generated here, or read with [`PublicBundle::from_bytes`]) carries no
-    /// such proof and cannot be passed: the identity key that signed its
-    /// prekeys is also held by a revoked device of the same id (ADR 0014
-    /// section 2.6, "the client refuses anything else"). The session's
-    /// libsignal address includes a hash of the device key, so if the id is
-    /// later reused by a new key, this session is never found for the new
-    /// device.
-    ///
-    /// `one_time_prekey` is the one the node handed out, or `None` when its
-    /// pool was empty (ADR 0014 section 2.7). `registration_id` is the
-    /// device's own (spec §3.2), as in
-    /// [`Session::initiate_with_registration_id`].
-    ///
-    /// # Errors
-    ///
-    /// [`CryptoError::InvalidBundle`] if `bundle` was verified for another
-    /// device than `remote` (a different id, or the same id under another key:
-    /// a bundle that went stale when the list changed) or `one_time_prekey` is
-    /// not a canonical key; [`CryptoError::Internal`] otherwise.
-    ///
-    /// [`VerifiedDeviceList::active_device`]: crate::identity_records::device_list::VerifiedDeviceList::active_device
-    /// [`VerifiedDeviceBundle::verify`]: crate::device_bundle::VerifiedDeviceBundle::verify
-    pub fn initiate_to_device_with_registration_id(
-        own: &IdentityPrivateKey,
-        own_device_id: DeviceId,
-        registration_id: RegistrationId,
-        remote: &RemoteDevice,
-        bundle: &VerifiedDeviceBundle,
-        one_time_prekey: Option<&OneTimePrekey>,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Self, CryptoError> {
-        if bundle.device() != remote {
-            return Err(CryptoError::InvalidBundle);
-        }
-        let public_bundle = bundle
-            .public_bundle(one_time_prekey)
-            .map_err(|error| match error {
-                DirectoryError::InvalidKey => CryptoError::InvalidBundle,
-                _ => CryptoError::Internal,
-            })?;
-        let remote_address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
-        let mut session = Self::initiate_at(
-            own,
-            own_device_id,
-            registration_id,
-            remote.account_id(),
-            remote_address,
-            &public_bundle,
-            clock,
-        )?;
-        session.initiation = Some(Initiation {
-            responder: remote.into(),
-            own_account: AccountId::of(&own.public_key()?),
-            own_device: own_device_id,
-        });
-        Ok(session)
-    }
-
     /// Encrypts `plaintext` for the remote device.
     ///
     /// The output is the framed ciphertext. Until the first reply is decrypted
@@ -290,6 +233,10 @@ impl Session {
     /// [`Session::session_binding`] and `PendingBinding::seal`. Once the state
     /// has decrypted a reply, and for a state the peer started, this is the
     /// call. The account-only form (see [`Session::accept`]) is exempt.
+    ///
+    /// This call does not read the provenance: a secret goes through
+    /// `SecretPayload::encrypt`, which does, and the send rule for every other
+    /// message is the sdk's (ADR 0011 section 2.6, R4; PS-484).
     ///
     /// # Errors
     ///
@@ -410,6 +357,10 @@ mod decrypt;
 pub mod first_message;
 mod handshake;
 pub mod linking;
+pub mod provenance;
+pub mod record;
+pub mod start;
+pub mod stored;
 
 #[cfg(test)]
 mod fixture;

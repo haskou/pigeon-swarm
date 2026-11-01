@@ -6,9 +6,10 @@
 //! inside a payload that a libsignal session then encrypts. [`SecretPayload`]
 //! is that payload: a zeroizing buffer of fixed capacity that a grant (and the
 //! envelope around it) is written into, with **no** way to read the bytes back
-//! and exactly two exits, both of which encrypt: [`SecretPayload::encrypt`] on
-//! a session and [`SecretPayload::seal_first_message`] on a pending session
-//! binding. There is no `Debug`, `Display`, `Clone`, `Serialize`, `Deref`,
+//! and exactly two exits, both of which encrypt, and only on a send-ready
+//! session: [`SecretPayload::encrypt`] on a session and
+//! [`SecretPayload::seal_first_message`] on a pending session binding. There is
+//! no `Debug`, `Display`, `Clone`, `Serialize`, `Deref`,
 //! `AsRef` or bytes getter (compile-fail tests in
 //! `tests/ui/fail/secret_payload_*.rs`).
 //!
@@ -132,10 +133,17 @@ impl SecretPayload {
     /// including its absence of a session binding: a first message goes through
     /// [`Self::seal_first_message`].
     ///
+    /// A secret goes only on a bound and send-ready session (ADR 0021 section
+    /// 2.5; ADR 0011 section 2.6, R4), so a session that is not `0x02` is refused
+    /// before anything is encrypted and its state does not move. This holds
+    /// whatever the sdk does (defence in depth with PS-484).
+    ///
     /// # Errors
     ///
-    /// The errors of [`Session::encrypt`].
+    /// [`CryptoError::SessionNotSendReady`] for a session that is not `0x02`, and
+    /// the errors of [`Session::encrypt`].
     pub fn encrypt(&self, session: &mut Session) -> Result<Vec<u8>, CryptoError> {
+        session.refuse_unless_send_ready()?;
         session.encrypt(&self.bytes)
     }
 
@@ -144,8 +152,11 @@ impl SecretPayload {
     ///
     /// # Errors
     ///
-    /// The errors of [`PendingBinding::seal`].
+    /// [`CryptoError::SessionNotSendReady`] for a session that is not `0x02` (a
+    /// state started here always is: this is the second lock of that rule), and
+    /// the errors of [`PendingBinding::seal`].
     pub fn seal_first_message(&self, pending: PendingBinding<'_>) -> Result<Vec<u8>, BindingError> {
+        pending.refuse_unless_send_ready()?;
         pending.seal(&self.bytes)
     }
 

@@ -1,0 +1,8 @@
+error[E0277]: `SessionRecordAddress` doesn't implement `Debug`
+ --> tests/ui/fail/session_record_address_debug.rs:7:18
+  |
+7 |         format!("{address:?}")
+  |                  ^^^^^^^^^^^ `SessionRecordAddress` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `SessionRecordAddress`
+  = note: required for `&SessionRecordAddress` to implement `Debug`

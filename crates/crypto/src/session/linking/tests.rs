@@ -20,6 +20,7 @@ use crate::secret_payload::SecretPayload;
 use crate::seed::Seed;
 use crate::session::binding::{BindingError, Responder, SessionBinding};
 use crate::session::fixture::{Party, SEED_A, SEED_B, clock};
+use crate::session::provenance::SessionProvenance;
 use crate::write_grant::WriteGrant;
 
 /// The creation time of the test bundles, in the fixture clock's year.
@@ -414,4 +415,45 @@ fn a_session_starting_reply_is_refused_and_the_wait_goes_on() {
         session.open_reply(&answer).expect("opens").as_slice(),
         b"confirmed"
     );
+}
+
+// The provenance of the two temporary sessions (ADR 0011 section 2.6, "New device
+// (responder)" and "Existing device (initiator)").
+
+#[test]
+fn a_provisioning_session_is_send_ready_because_its_target_is_verified() {
+    let existing = Party::of(SEED_A, 1);
+    let session = start(&existing, &invitation().target);
+    assert_eq!(session.provenance_for_tests(), SessionProvenance::SendReady);
+}
+
+#[test]
+fn a_bound_provisioning_turns_send_ready_only_when_its_initiator_passes_r3() {
+    let existing = Party::of(SEED_A, 1);
+    let invitation = invitation();
+    let mut session = start(&existing, &invitation.target);
+    let ciphertext = seal(&existing, &mut session, b"provisioning");
+    let mut bound = receive(&invitation, &existing, &ciphertext);
+    assert_eq!(
+        bound.provenance_for_tests(),
+        SessionProvenance::BoundNotConfirmed
+    );
+
+    // The successor of the same id: R3 fails, and the byte does not move.
+    let successor = Party::of(SEED_A, 1);
+    assert_eq!(
+        bound
+            .seal_reply(&successor.list, &reply(b"confirmed"))
+            .err(),
+        Some(ProvisioningError::InitiatorNotActive)
+    );
+    assert_eq!(
+        bound.provenance_for_tests(),
+        SessionProvenance::BoundNotConfirmed
+    );
+
+    bound
+        .seal_reply(&existing.list, &reply(b"confirmed"))
+        .expect("R3 passes");
+    assert_eq!(bound.provenance_for_tests(), SessionProvenance::SendReady);
 }

@@ -13,6 +13,7 @@ use crate::seed::Seed;
 use crate::session::fixture::{
     Party, SEED_A, SEED_B, SEED_C, binding_of, clock, receive_first, record_bytes, text_of,
 };
+use crate::session::provenance::SessionProvenance;
 
 /// The framing tag of a `SignalMessage` (`framing.rs`).
 const TAG_SIGNAL_MESSAGE: u8 = 2;
@@ -548,6 +549,9 @@ fn simultaneous_initiation_converges_on_one_two_way_session() {
     assert_eq!(&at_bob.plaintext[64..], b"alice first");
     assert_eq!(&at_alice.plaintext[64..], b"bob first");
     let (mut at_alice, mut at_bob) = (at_alice.session, at_bob.session);
+    // Each bound state entered a record that was already `0x02` (R2): no R3 fetch.
+    assert_eq!(at_alice.provenance(), SessionProvenance::SendReady);
+    assert_eq!(at_bob.provenance(), SessionProvenance::SendReady);
     // Each side started a session too, but its current state is now the one the
     // peer started: nothing session-starting is left to bind (I1).
     assert_eq!(

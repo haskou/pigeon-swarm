@@ -1,0 +1,11 @@
+error[E0451]: fields `account_id`, `device_id` and `key` of struct `RemoteDevice` are private
+  --> tests/ui/fail/remote_device_fields_are_private.rs:12:13
+   |
+11 |         RemoteDevice {
+   |         ------------ in this type
+12 |             account_id,
+   |             ^^^^^^^^^^ private field
+13 |             device_id,
+   |             ^^^^^^^^^ private field
+14 |             key,
+   |             ^^^ private field

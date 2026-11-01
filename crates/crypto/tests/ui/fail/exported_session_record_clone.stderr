@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `ExportedSessionRecord: Clone` is not satisfied
+ --> tests/ui/fail/exported_session_record_clone.rs:8:20
+  |
+8 |     assert_clone::<ExportedSessionRecord>();
+  |                    ^^^^^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `ExportedSessionRecord`
+  |
+note: required by a bound in `assert_clone`
+ --> tests/ui/fail/exported_session_record_clone.rs:4:20
+  |
+4 | fn assert_clone<T: Clone>() {}
+  |                    ^^^^^ required by this bound in `assert_clone`
+
+error[E0599]: no method named `clone` found for struct `ExportedSessionRecord` in the current scope
+  --> tests/ui/fail/exported_session_record_clone.rs:11:24
+   |
+11 |         let _ = secret.clone();
+   |                        ^^^^^ method not found in `ExportedSessionRecord`

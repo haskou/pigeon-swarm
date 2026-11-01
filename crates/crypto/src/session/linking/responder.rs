@@ -149,6 +149,14 @@ pub struct BoundProvisioning {
 }
 
 impl BoundProvisioning {
+    /// The provenance of the temporary session, for the tests of this module.
+    #[cfg(test)]
+    pub(super) const fn provenance_for_tests(
+        &self,
+    ) -> crate::session::provenance::SessionProvenance {
+        self.session.provenance()
+    }
+
     /// The frame, bound: the sdk reads the payload from it (N3 to N5) and keeps
     /// the grants in it until activation.
     #[must_use]
@@ -187,9 +195,16 @@ impl BoundProvisioning {
         if self.replied {
             return Err(ProvisioningError::AlreadySealed);
         }
-        if initiator_devices.active_device(self.initiator.device_id()) != Some(self.initiator) {
+        let Some(entry) = initiator_devices
+            .active_device(self.initiator.device_id())
+            .filter(|entry| *entry == self.initiator)
+        else {
             return Err(ProvisioningError::InitiatorNotActive);
-        }
+        };
+        // The one route from the `0x01` of `bind` to the send: R3 just passed.
+        self.session
+            .confirm_send_ready(&entry)
+            .map_err(|_| ProvisioningError::InitiatorNotActive)?;
         let ciphertext = reply.encrypt(&mut self.session)?;
         self.replied = true;
         Ok(ciphertext)

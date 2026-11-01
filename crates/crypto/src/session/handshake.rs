@@ -10,6 +10,8 @@ use libsignal_protocol::{
     ProtocolAddress, SignedPreKeyStore, process_prekey_bundle,
 };
 
+use super::provenance::Provenance;
+use super::record::StoredSnapshot;
 use super::{GuardedSessions, Session, map_protocol_error, protocol_address};
 use crate::account::AccountId;
 use crate::clock::Clock;
@@ -39,19 +41,28 @@ impl Session {
         let local = protocol_address(&AccountId::of(&own.public_key()?), own_device_id)?;
         let mut rng = AbortingRng;
         let mut session = Self::empty(own, registration_id.get(), local, remote_address, clock);
+        session.process_bundle(remote, &mut rng)?;
+        Ok(session)
+    }
 
-        let now = session.clock.now();
+    /// Runs libsignal's initiator step on this session's record: a new state,
+    /// current from now on, with the old current state archived in the record.
+    pub(super) fn process_bundle(
+        &mut self,
+        remote: &PublicBundle,
+        rng: &mut AbortingRng,
+    ) -> Result<(), CryptoError> {
+        let now = self.clock.now();
         run_ready(process_prekey_bundle(
-            &session.remote,
-            &session.local,
-            &mut session.sessions,
-            &mut session.identity,
+            &self.remote,
+            &self.local,
+            &mut self.sessions,
+            &mut self.identity,
             &remote.bundle,
             now,
-            &mut rng,
+            rng,
         ))?
-        .map_err(|error| map_protocol_error(&error))?;
-        Ok(session)
+        .map_err(|error| map_protocol_error(&error))
     }
 
     /// The responder steps once the remote address is fixed.
@@ -97,7 +108,7 @@ impl Session {
     }
 
     /// A session with empty stores and the local identity loaded.
-    fn empty(
+    pub(super) fn empty(
         own: &IdentityPrivateKey,
         registration_id: u32,
         local: ProtocolAddress,
@@ -115,6 +126,10 @@ impl Session {
             signed_pre_keys: InMemSignedPreKeyStore::new(),
             kyber_pre_keys: InMemKyberPreKeyStore::new(),
             initiation: None,
+            // Fail closed: only a verified start, a confirmation or a stored
+            // byte makes a session send-ready (`provenance`).
+            provenance: Provenance::bound_not_confirmed(),
+            stored_snapshot: StoredSnapshot::none(),
         }
     }
 }

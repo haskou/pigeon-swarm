@@ -20,6 +20,7 @@ use crate::identity_records::linking_bundle::target::VerifiedLinkingTarget;
 use crate::registration_id::RegistrationId;
 use crate::session::Session;
 use crate::session::binding::{Initiation, PendingBinding, Responder, SessionBinding};
+use crate::session::provenance::Provenance;
 
 /// Where a provisioning session is in its one exchange.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -85,10 +86,19 @@ impl ProvisioningSession {
             own_account: AccountId::of(&own.public_key()?),
             own_device: own_device_id,
         });
+        session.provenance = Provenance::started_from_linking_target(target);
         Ok(Self {
             session,
             exchange: Exchange::Started,
         })
+    }
+
+    /// The provenance of the session, for the tests of this module.
+    #[cfg(test)]
+    pub(super) const fn provenance_for_tests(
+        &self,
+    ) -> crate::session::provenance::SessionProvenance {
+        self.session.provenance()
     }
 
     /// Step one of the binding (CB1 rules I1, I2, I4): signs the binding for

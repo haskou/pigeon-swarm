@@ -1,0 +1,14 @@
+error[E0599]: no associated function or constant named `new` found for struct `RemoteDevice` in the current scope
+  --> tests/ui/fail/remote_device_is_built_only_by_a_verified_list.rs:12:23
+   |
+12 |         RemoteDevice::new(account_id, device_id, key)
+   |                       ^^^ associated function or constant not found in `RemoteDevice`
+   |
+help: there is a method `ne` with a similar name, but with different arguments
+  --> $RUST/core/src/cmp.rs
+
+error[E0599]: no associated function or constant named `default` found for struct `RemoteDevice` in the current scope
+  --> tests/ui/fail/remote_device_is_built_only_by_a_verified_list.rs:15:23
+   |
+15 |         RemoteDevice::default()
+   |                       ^^^^^^^ associated function or constant not found in `RemoteDevice`

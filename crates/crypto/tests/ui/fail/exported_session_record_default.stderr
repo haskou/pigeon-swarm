@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `ExportedSessionRecord` in the current scope
+ --> tests/ui/fail/exported_session_record_default.rs:6:32
+  |
+6 |         ExportedSessionRecord::default()
+  |                                ^^^^^^^ associated function or constant not found in `ExportedSessionRecord`
+  |
+note: if you're trying to build a new `ExportedSessionRecord`, consider using `ExportedSessionRecord::from_stored_bytes` which returns `ExportedSessionRecord`
+ --> src/session/record.rs
+  |
+  |     pub const fn from_stored_bytes(bytes: Zeroizing<Vec<u8>>) -> Self {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

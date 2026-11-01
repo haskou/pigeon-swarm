@@ -12,7 +12,7 @@ use libsignal_protocol::{SessionStore, SignalProtocolError};
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
-use crate::device_bundle::sign_device_bundle;
+use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::identity_records::RecordSigner;
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use crate::prekeys::{

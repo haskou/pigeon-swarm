@@ -51,7 +51,8 @@ use crate::prekeys::PrivatePrekeys;
 /// returns in the same transaction that stores the contact and spends the
 /// prekey.
 pub trait HeldSessions {
-    /// The held session with `device`.
+    /// The held session with `device`. Over the sessions table this is
+    /// [`super::stored::StoredSessions`].
     ///
     /// `Ok(None)` means exactly one of two things: no record is stored for
     /// `device`, or the stored one was refused on import (ADR 0011 section 2.6,
@@ -175,10 +176,14 @@ pub struct UnboundFirstMessage<'a> {
 /// it held for the device, removes the spent one-time prekey and only then shows
 /// `plaintext` (ADR 0011 section 2.6, step 6). The plaintext is wiped on drop.
 ///
-/// The session may decrypt at once. Whether it may send waits for the
-/// provenance byte and the `DeviceList` fetch of rules R2 to R4, which the
-/// session-store cards add (PS-483, PS-484): until then the caller does not
-/// send on a session that `bind` returned and the device did not start itself.
+/// The session may decrypt at once. Whether it may send is its provenance (ADR
+/// 0011 section 2.6, R2): `0x01` on an empty or a `0x01` record, so
+/// `SecretPayload::encrypt` refuses it until `Session::confirm_send_ready` (R3),
+/// and `0x02` on a `0x02` record of the same address.
+///
+/// The commit is `Session::commit_record` on `session`, in the transaction of
+/// step 6: it compares the stored record against the one this message was opened
+/// on, and an update in between is refused instead of lost.
 pub struct BoundFirstMessage {
     /// The padded plaintext the first message carried.
     pub plaintext: Zeroizing<Vec<u8>>,

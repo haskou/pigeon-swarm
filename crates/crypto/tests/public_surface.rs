@@ -117,6 +117,11 @@ use pigeon_crypto::session::linking::plaintext::{
     ProvisioningPlaintext,
 };
 use pigeon_crypto::session::linking::responder::{BoundProvisioning, UnboundProvisioning};
+use pigeon_crypto::session::provenance::SessionProvenance;
+use pigeon_crypto::session::record::{
+    ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionRecordStore,
+};
+use pigeon_crypto::session::stored::StoredSessions;
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
     first_message_one_time_prekey_id,
@@ -307,6 +312,48 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
     };
     let _: for<'a> fn(&'a Vec<Session>, &RemoteDevice) -> Result<Option<&'a Session>, CryptoError> =
         <Vec<Session> as HeldSessions>::held_session;
+}
+
+/// PS-483 (ADR 0011 section 2.6, R1 to R3): the stored form of a session, its
+/// provenance and the port of the sessions table.
+#[test]
+fn every_session_record_function_has_the_documented_signature() {
+    let _: fn(&Session) -> SessionProvenance = Session::provenance;
+    let _: fn(SessionProvenance) -> u8 = SessionProvenance::byte;
+    let _: fn(&mut Session, &RemoteDevice) -> Result<(), SessionRecordError> =
+        Session::confirm_send_ready;
+    let _: fn(&Session) -> Result<ExportedSessionRecord, SessionRecordError> =
+        Session::export_record;
+    let _: fn(
+        &IdentityPrivateKey,
+        DeviceId,
+        RegistrationId,
+        &RemoteDevice,
+        ExportedSessionRecord,
+        Arc<dyn Clock>,
+    ) -> Result<Session, SessionRecordError> = Session::import_record;
+    let _: fn(&mut Session, &mut dyn SessionRecordStore) -> Result<(), SessionRecordError> =
+        Session::commit_record;
+    let _: fn(
+        &mut Session,
+        &IdentityPrivateKey,
+        DeviceId,
+        &RemoteDevice,
+        &VerifiedDeviceBundle,
+        Option<&pigeon_proto::directory::OneTimePrekey>,
+    ) -> Result<(), CryptoError> = Session::start_new_state;
+    let _: fn(Zeroizing<Vec<u8>>) -> ExportedSessionRecord =
+        ExportedSessionRecord::from_stored_bytes;
+    let _: fn(&RemoteDevice) -> Result<SessionRecordAddress, CryptoError> =
+        SessionRecordAddress::of;
+    let _: fn(&SessionRecordAddress) -> &str = SessionRecordAddress::as_str;
+    let _: fn(
+        &'static IdentityPrivateKey,
+        DeviceId,
+        RegistrationId,
+        &'static dyn SessionRecordStore,
+        Arc<dyn Clock>,
+    ) -> StoredSessions<'static> = StoredSessions::new;
 }
 
 /// PS-510 (ADR 0021 section 2.2): the sealed exits of the mailbox key and the

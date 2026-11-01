@@ -32,6 +32,7 @@ use pigeon_proto::session_binding::{
     session_binding_signed_bytes,
 };
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 use super::{MAX_PLAINTEXT_BYTES, Session};
 use crate::account::AccountId;
@@ -306,6 +307,11 @@ impl PendingBinding<'_> {
         &self.binding
     }
 
+    /// The gate of [`crate::secret_payload::SecretPayload`] for this session.
+    pub(crate) const fn refuse_unless_send_ready(&self) -> Result<(), CryptoError> {
+        self.session.refuse_unless_send_ready()
+    }
+
     /// Step two (I3, I4): seals `plaintext` (the padded frame that carries
     /// [`PendingBinding::binding`]) on a copy of the stored record, and moves the
     /// copy into the session only if the sealed message is a
@@ -325,8 +331,8 @@ impl PendingBinding<'_> {
         let session = self.session;
         let mut copy = InMemSessionStore::new();
         let stored = session.current_record()?;
-        let duplicate =
-            SessionRecord::deserialize(&stored.serialize().map_err(internal)?).map_err(internal)?;
+        let serialized = Zeroizing::new(stored.serialize().map_err(internal)?);
+        let duplicate = SessionRecord::deserialize(&serialized).map_err(internal)?;
         run_ready(copy.store_session(&session.remote, &duplicate))?.map_err(internal)?;
         let now = session.clock.now();
         let mut rng = AbortingRng;

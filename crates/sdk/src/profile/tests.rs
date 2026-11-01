@@ -28,6 +28,7 @@ use tracing::{Event, Level, Metadata, field::Field, field::Visit, span};
 
 mod authorization;
 mod device_id;
+mod key_file_lock;
 mod root_key_hedge;
 mod single_open;
 mod stored_seed;

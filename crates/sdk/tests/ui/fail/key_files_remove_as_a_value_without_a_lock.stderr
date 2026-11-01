@@ -1,0 +1,35 @@
+warning: unused import: `WrappedRootKey`
+ --> tests/ui/fail/key_files_remove_as_a_value_without_a_lock.rs:4:53
+  |
+4 | use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
+  |                                                     ^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `pigeon_platform::profile_lock::ProfileLock`
+ --> tests/ui/fail/key_files_remove_as_a_value_without_a_lock.rs:5:5
+  |
+5 | use pigeon_platform::profile_lock::ProfileLock;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `Locator`
+ --> tests/ui/fail/key_files_remove_as_a_value_without_a_lock.rs:6:41
+  |
+6 | use pigeon_store::key_files::{KeyFiles, Locator};
+  |                                         ^^^^^^^
+
+error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+  --> tests/ui/fail/key_files_remove_as_a_value_without_a_lock.rs:10:13
+   |
+10 |     let _ = call(files, token);
+   |             ^^^^        ----- argument #2 of type `&mut ProfileLock` is missing
+   |
+note: method defined here
+  --> $WORKSPACE/crates/store/src/key_files/rewrite.rs
+   |
+   |     pub fn remove_other_locators(
+   |            ^^^^^^^^^^^^^^^^^^^^^
+help: provide the argument
+   |
+10 |     let _ = call(files, /* &mut ProfileLock */, token);
+   |                         +++++++++++++++++++++++

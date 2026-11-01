@@ -1,0 +1,17 @@
+error[E0599]: no method named `as_path` found for struct `ReportedKeyFile` in the current scope
+ --> tests/ui/fail/reported_key_file_has_no_path_accessor.rs:9:26
+  |
+9 |         let _ = reported.as_path();
+  |                          ^^^^^^^ method not found in `ReportedKeyFile`
+
+error[E0599]: no method named `exists` found for struct `ReportedKeyFile` in the current scope
+  --> tests/ui/fail/reported_key_file_has_no_path_accessor.rs:10:26
+   |
+10 |         let _ = reported.exists();
+   |                          ^^^^^^ method not found in `ReportedKeyFile`
+
+error[E0599]: no method named `to_path_buf` found for struct `ReportedKeyFile` in the current scope
+  --> tests/ui/fail/reported_key_file_has_no_path_accessor.rs:11:26
+   |
+11 |         let _ = reported.to_path_buf();
+   |                          ^^^^^^^^^^^ method not found in `ReportedKeyFile`

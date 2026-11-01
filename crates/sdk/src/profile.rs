@@ -44,20 +44,14 @@ use std::{
 };
 
 use pigeon_crypto::{
-    account::AccountId,
-    device::DeviceId,
-    local_protection::{
-        RootKey, create_password_only_with_seed, database_key::create_database_key,
-    },
-    password::Password,
-    seed::Seed,
+    account::AccountId, device::DeviceId, local_protection::RootKey, password::Password, seed::Seed,
 };
 use pigeon_platform::{clock::SystemClock, profile_lock::ProfileLock};
 use pigeon_store::{
     database::Database,
     device_state::DeviceState,
     error::StoreError,
-    key_files::{FileSystem, KeyFile, KeyFiles, PlatformFiles},
+    key_files::{FileSystem, KeyFiles, PlatformFiles},
     prekey_ids::UsedPrekeyIds,
 };
 
@@ -68,8 +62,13 @@ pub use self::first_message::{ProfileInbox, ReceiveError};
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
 use self::{
-    claims::PrekeyIdClaims, environment::Environment, held_prekeys::mark_held_ids_used,
-    key_unlock::unlock, own_observation::EventHub, stored_seed::SeedSource,
+    claims::PrekeyIdClaims,
+    create::create,
+    environment::Environment,
+    held_prekeys::mark_held_ids_used,
+    key_unlock::{remove_other_locators, unlock},
+    own_observation::EventHub,
+    stored_seed::SeedSource,
 };
 pub use crate::linking::InboxOutcome;
 use crate::linking::OwnLinking;
@@ -217,16 +216,19 @@ impl Profile {
         let mut lock = error::take_the_lock(database_path)?;
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let files = KeyFiles::new(database_path, file_system)?;
-        let (root_key, database) = match files.read_for_unlock() {
+        let (root_key, database, token) = match files.read_for_unlock() {
             Ok(_) if mode == OpenMode::CreateNew => return Err(ProfileError::AlreadyExists),
-            Ok((key_file, _locator)) => unlock(
-                &files,
-                lock.as_mut(),
-                &key_file,
-                typed,
-                database_path,
-                environment,
-            )?,
+            Ok((key_file, _locator)) => {
+                let (root_key, database, token) = unlock(
+                    &files,
+                    lock.as_mut(),
+                    &key_file,
+                    typed,
+                    database_path,
+                    environment,
+                )?;
+                (root_key, database, Some(token))
+            }
             Err(StoreError::NoProfile)
                 if matches!(mode, OpenMode::OpenExisting | OpenMode::OpenUnconfirmed) =>
             {
@@ -235,14 +237,15 @@ impl Profile {
             Err(StoreError::NoProfile) => {
                 let seed = source.caller().ok_or(StoreError::NoProfile)?;
                 let by_recovery = mode == OpenMode::CreateNew;
-                create(
+                let (root_key, database) = create(
                     &files,
                     typed,
                     seed,
                     (requested, by_recovery),
                     database_path,
                     environment,
-                )?
+                )?;
+                (root_key, database, None)
             }
             Err(error) => return Err(error.into()),
         };
@@ -264,6 +267,8 @@ impl Profile {
         // The pending notices are reported at every unlock, before any network
         // request (ADR 0027 section 2.4); read from the store only.
         let events = EventHub::at_unlock(&database)?;
+        // Last, so a refused open leaves every key file as it found it (PS-842).
+        remove_other_locators(&files, lock.as_mut(), token);
         Ok(Self {
             device: Arc::new(device),
             linking: OwnLinking::with_platform_clock(Arc::new(SystemClock)),
@@ -353,53 +358,10 @@ impl Profile {
     }
 }
 
-/// Creates a new profile: key file first, then the database it opens, which
-/// holds the device id from its first moment (`device_id::create_database`).
-fn create(
-    files: &KeyFiles<'_>,
-    typed: &str,
-    seed: &Seed,
-    (requested, by_recovery): (Option<DeviceId>, bool),
-    database_path: &Path,
-    environment: &Environment,
-) -> Result<(RootKey, Database), ProfileError> {
-    // A database file without a key file cannot be opened by anyone: refuse
-    // before anything is written, instead of stranding a new key file.
-    if database_path.exists() {
-        return Err(StoreError::DatabaseFile.into());
-    }
-    let password = Password::for_set(typed)?;
-    let (root_key, wrapped_root_key) = environment.with(|unlock_environment| {
-        create_password_only_with_seed(
-            &password,
-            seed,
-            environment.wall_clock(),
-            unlock_environment,
-        )
-    })?;
-    let (database_key, wrapped_database_key) = create_database_key(&root_key)?;
-    let key_file = KeyFile {
-        root_key: wrapped_root_key,
-        database_key: wrapped_database_key,
-    };
-    // The key file is created exclusively: of two callers that both saw no
-    // profile, the one that loses gets `AlreadyExists` and writes nothing.
-    files.create(&key_file, None).map_err(|error| match error {
-        StoreError::AlreadyExists => ProfileError::AlreadyExists,
-        other => ProfileError::from(other),
-    })?;
-    let database = device_id::create_database_as(
-        database_path,
-        &database_key,
-        (requested, by_recovery),
-        (&root_key, seed),
-    )?;
-    Ok((root_key, database))
-}
-
 pub(crate) mod activation_records;
 mod authorization;
 mod claims;
+mod create;
 pub(crate) mod device_id;
 pub(crate) mod environment;
 mod error;

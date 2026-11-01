@@ -1,0 +1,5 @@
+error[E0616]: field `0` of struct `ReportedKeyFile` is private
+ --> tests/ui/fail/reported_key_file_field_is_private.rs:7:26
+  |
+7 |         let _ = reported.0;
+  |                          ^ private field

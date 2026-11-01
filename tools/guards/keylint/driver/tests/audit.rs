@@ -19,7 +19,7 @@ const TEST_SUPPORT_DEV: Pass = Pass {
 };
 
 /// Runs one audit run on the scratch workspace with the configuration in `configuration`.
-fn clippy(workspace: &Path, configuration: &Path, target: &Path) -> Output {
+fn run_clippy(workspace: &Path, configuration: &Path, target: &Path) -> Output {
     audit::clippy_command(workspace, configuration, TEST_SUPPORT_DEV)
         .env("CARGO_TARGET_DIR", target)
         .output()
@@ -34,7 +34,7 @@ fn stderr_of(output: &Output) -> String {
 fn audit_pass(scratch: &Scratch, workspace: &Path, name: &str) -> Output {
     let configuration = scratch.folder(&format!("{name}-configuration"));
     audit::write_configuration(workspace, &configuration).expect("the fixture file filters");
-    clippy(
+    run_clippy(
         workspace,
         &configuration,
         &scratch.folder(&format!("{name}-target")),
@@ -127,7 +127,7 @@ fn a_filter_that_keeps_the_tagged_rows_makes_the_audit_pass_fail() {
         configuration.join("clippy.toml"),
     )
     .expect("copy the committed file");
-    let output = clippy(
+    let output = run_clippy(
         &workspace,
         &configuration,
         &scratch.folder("unfiltered-target"),

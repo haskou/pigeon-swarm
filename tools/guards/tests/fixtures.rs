@@ -34,7 +34,7 @@ fn run(fixture: &str, require_all_members: bool) -> Report {
 /// sites have their own tests in `tests/draw_sites.rs`. The generator-trait
 /// rule (PS-243) is left out for the same reason (`tests/rng_impls.rs`), and
 /// so are the macro-package and build-script rules of PS-376 (`tests/macro_rng.rs`,
-/// `tests/generated_code.rs`).
+/// `tests/generated_code.rs`) and the clippy-cfg rule of PS-845 (`tests/clippy_cfg.rs`).
 fn summary(report: &Report) -> (Vec<(Rule, &str)>, String) {
     let pairs = report
         .violations
@@ -42,7 +42,11 @@ fn summary(report: &Report) -> (Vec<(Rule, &str)>, String) {
         .filter(|violation| {
             !matches!(
                 violation.rule,
-                Rule::DrawSite | Rule::RngImpl | Rule::MacroRng | Rule::GeneratedCode
+                Rule::DrawSite
+                    | Rule::RngImpl
+                    | Rule::MacroRng
+                    | Rule::GeneratedCode
+                    | Rule::ClippyCfg
             )
         })
         .map(|violation| (violation.rule, violation.crate_name.as_str()))
@@ -53,7 +57,11 @@ fn summary(report: &Report) -> (Vec<(Rule, &str)>, String) {
         .filter(|violation| {
             !matches!(
                 violation.rule,
-                Rule::DrawSite | Rule::RngImpl | Rule::MacroRng | Rule::GeneratedCode
+                Rule::DrawSite
+                    | Rule::RngImpl
+                    | Rule::MacroRng
+                    | Rule::GeneratedCode
+                    | Rule::ClippyCfg
             )
         })
         .map(ToString::to_string)
@@ -834,6 +842,8 @@ const BINARY_EXPECTATIONS: &[BinaryExpectation] = &[
     passes("pass-dev-only-crypto-edges"),
     fails_with("bad-dev-only-crypto-edges", "direction"),
     fails_with("bad-lint-suppression", "lint-suppression"),
+    fails_with("bad-clippy-cfg", "clippy-cfg"),
+    passes("pass-clippy-cfg"),
     passes("pass-store-sqlcipher"),
     passes("pass-codec-lookalikes"),
     passes("pass-two-members-one-gateway"),

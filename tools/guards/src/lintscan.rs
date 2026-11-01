@@ -217,13 +217,13 @@ fn classify(segments: &[&str]) -> Option<Silenced> {
         [only] => (*only, None),
         [.., prefix, last] => (*last, Some(*prefix)),
     };
-    let clippy = prefix == Some("clippy");
+    let clippy_prefixed = prefix == Some("clippy");
     if let Some(lint) = guarded_lint(last)
-        && (clippy || prefix.is_none())
+        && (clippy_prefixed || prefix.is_none())
     {
         return Some(Silenced::Lint(lint));
     }
-    let group = if clippy {
+    let group = if clippy_prefixed {
         is_guarded_group(last)
     } else {
         // A bare `all` or `style` is read by rustc as `clippy::all` / `clippy::style` (SL-PS833 F1).

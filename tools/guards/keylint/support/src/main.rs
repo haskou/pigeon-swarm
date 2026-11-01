@@ -186,7 +186,7 @@ fn run_doctests(mut arguments: Vec<String>) -> Outcome {
 
 fn run_currency(mut arguments: Vec<String>) -> Outcome {
     let lock = read(&take_flag(&mut arguments, "--lock")?)?;
-    let clippy = read(&take_flag(&mut arguments, "--clippy-toml")?)?;
+    let clippy_toml = read(&take_flag(&mut arguments, "--clippy-toml")?)?;
     let exclusions = Exclusions::parse(&read(&take_flag(&mut arguments, "--exclusions")?)?)
         .map_err(|error| error.to_string())?;
     let mut documented = BTreeSet::new();
@@ -200,7 +200,7 @@ fn run_currency(mut arguments: Vec<String>) -> Outcome {
     if let Some(extra) = arguments.first() {
         return Err(format!("unexpected argument {extra}"));
     }
-    let key_paths = rows::key_paths(&clippy).map_err(|error| error.to_string())?;
+    let key_paths = rows::key_paths(&clippy_toml).map_err(|error| error.to_string())?;
     let locked = currency::locked_revision(&lock).map_err(|error| error.to_string())?;
     match currency::check(&key_paths, &exclusions, &documented, &locked) {
         Ok(()) => Ok(Vec::new()),

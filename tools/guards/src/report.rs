@@ -97,6 +97,11 @@ pub enum Rule {
     /// not list (PS-748, ADR 0012 section 2.8 condition 10); see
     /// [`crate::clippybans`].
     ClippyBans,
+    /// Something in the repository depends on the `clippy` cfg atom, which only a clippy run sets:
+    /// the identifier in Rust source outside a lint path, a build script that names it, a manifest
+    /// `cfg(…)` that names it, or a build script without a reviewed digest (PS-845); see
+    /// [`crate::clippycfg`].
+    ClippyCfg,
 }
 
 impl fmt::Display for Rule {
@@ -124,6 +129,7 @@ impl fmt::Display for Rule {
             Rule::LintSuppression => "lint-suppression",
             Rule::FileSize => "file-size",
             Rule::ClippyBans => "clippy-bans",
+            Rule::ClippyCfg => "clippy-cfg",
         })
     }
 }
@@ -187,6 +193,9 @@ pub struct Report {
     /// per member; 0 when the workspace holds no guard tool, so the rule did
     /// not run).
     pub clippy_configs_checked: usize,
+    /// Rust files and manifests read by the clippy-cfg rule (PS-845): every source file of every
+    /// member, and the files of the tooling crates under `tools/`.
+    pub clippy_cfg_files_checked: usize,
     /// Generated clippy blocks (PS-771) that ban nothing yet (`applies-to =
     /// "none"`); they are never counted as coverage.
     pub generated_blocks_staged: usize,

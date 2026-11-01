@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[alias]
+clippy = ["run", "-q", "--manifest-path", "PLANTED_VALUE_MARKER/Cargo.toml", "--"]

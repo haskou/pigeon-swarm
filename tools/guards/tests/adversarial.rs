@@ -80,7 +80,7 @@ fn run(fixture: &str) -> Report {
 /// names such as `Generator`, and the rule has its own tests in
 /// `tests/rng_impls.rs`. The macro-package and build-script rules (PS-376)
 /// are left out as well: they have `tests/macro_rng.rs` and
-/// `tests/generated_code.rs`.
+/// `tests/generated_code.rs`. The clippy-cfg rule (PS-845) is left out too: `tests/clippy_cfg.rs`.
 fn summary(report: &Report) -> (Vec<(Rule, String)>, String) {
     let pairs = report
         .violations
@@ -88,7 +88,11 @@ fn summary(report: &Report) -> (Vec<(Rule, String)>, String) {
         .filter(|violation| {
             !matches!(
                 violation.rule,
-                Rule::DrawSite | Rule::RngImpl | Rule::MacroRng | Rule::GeneratedCode
+                Rule::DrawSite
+                    | Rule::RngImpl
+                    | Rule::MacroRng
+                    | Rule::GeneratedCode
+                    | Rule::ClippyCfg
             )
         })
         .map(|violation| (violation.rule, violation.crate_name.clone()))
@@ -99,7 +103,11 @@ fn summary(report: &Report) -> (Vec<(Rule, String)>, String) {
         .filter(|violation| {
             !matches!(
                 violation.rule,
-                Rule::DrawSite | Rule::RngImpl | Rule::MacroRng | Rule::GeneratedCode
+                Rule::DrawSite
+                    | Rule::RngImpl
+                    | Rule::MacroRng
+                    | Rule::GeneratedCode
+                    | Rule::ClippyCfg
             )
         })
         .map(ToString::to_string)

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Violation: a cargo config cfg expression on the atom, in a tooling crate.
+[target.'cfg(not(clippy))']
+rustflags = []

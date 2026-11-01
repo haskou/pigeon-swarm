@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# name	crate	mode (build, clippy or both)	extra cargo arguments (`-` for none)	hostile environment (`-`, or NAME=value assignments joined by `|`)	expected (OK, or the exact text of the refusal)
+ok	ok	both	-	-	OK
+n2	n2	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+n3	n3	both	-	-	error[E0725]: the feature `macro_derive` is not in the list of allowed features
+cfg-attr	cfg-attr	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+integration-test	integration-test	clippy	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+config-rustflags	config-rustflags	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+config-target-rustflags	config-target-rustflags	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+unstable-allow-features	unstable-allow-features	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+cargo-features-rustflags	cargo-features-rustflags	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+cargo-features-crate-attr	cargo-features-crate-attr	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+config-host-rustflags	config-host-rustflags	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+config-profile-rustflags	config-profile-rustflags	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+config-wrapper	config-wrapper	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+config-workspace-wrapper	config-workspace-wrapper	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+config-rustc	config-rustc	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+env-RUSTFLAGS	n2	both	-	RUSTFLAGS=-Zallow-features=rustc_private,macro_attr	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+env-CARGO_BUILD_RUSTFLAGS	n2	both	-	CARGO_BUILD_RUSTFLAGS=-Zallow-features=rustc_private,macro_attr	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+env-crate-attr	crate-attr	both	-	RUSTFLAGS=-Zcrate-attr=feature(macro_attr) -Zallow-features=rustc_private,macro_attr	error[E0658]: `macro_rules!` attributes are unstable
+env-RUSTC_WRAPPER	n2	both	-	RUSTC_WRAPPER=@SCRATCH@/strip.sh	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+env-RUSTC_WORKSPACE_WRAPPER	n2	both	-	RUSTC_WORKSPACE_WRAPPER=@SCRATCH@/strip.sh	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+env-RUSTC	n2	both	-	RUSTC=@SCRATCH@/strip-rustc.sh	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+host-build-script-nohost	host-build-script	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+host-build-script-nohost-widened	host-build-script-widened	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+host-build-script-env-target	host-build-script-env	both	-	CARGO_BUILD_TARGET=@HOST@	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+host-build-script-config-target	host-build-script-target	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+proc-macro-env-target	proc-macro-feature	both	-	CARGO_BUILD_TARGET=@HOST@	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+proc-macro-nohost	proc-macro-feature-nohost	both	-	-	error[E0725]: the feature `macro_attr` is not in the list of allowed features
+clippy-warn	clippy-warn	clippy	-- -D warnings	-	error: called `.iter().count()` on a `Vec`
+env-CARGO_ALIAS_CLIPPY	clippy-warn	clippy	-- -D warnings	CARGO_ALIAS_CLIPPY=run -q --manifest-path @SCRATCH@/noop/Cargo.toml --	error: called `.iter().count()` on a `Vec`
+env-CARGO	clippy-warn	clippy	-- -D warnings	CARGO=@SCRATCH@/noop-cargo.sh	error: called `.iter().count()` on a `Vec`

@@ -177,7 +177,7 @@ fn every_cargo_command_of_this_file_drops_clippy_conf_dir() {
 
 /// Runs `cargo clippy` for this package with `extra` arguments and the lints
 /// denied, returning (success, stderr).
-fn clippy(extra: &[&str], denied: &[&str], allowed: &[&str]) -> (bool, String) {
+fn run_clippy(extra: &[&str], denied: &[&str], allowed: &[&str]) -> (bool, String) {
     let mut lint_flags = vec!["-A".to_owned(), "warnings".to_owned()];
     for lint in denied {
         lint_flags.extend(["-D".to_owned(), format!("clippy::{lint}")]);
@@ -203,7 +203,7 @@ fn assert_control_fires(control: &Control) {
         Target::Example => "--example",
         Target::Test => "--test",
     };
-    let (success, stderr) = clippy(
+    let (success, stderr) = run_clippy(
         &["--features", "lint-negative-controls", kind, control.name],
         &[control.lint],
         control.allowed_lint.as_slice(),
@@ -276,7 +276,8 @@ fn the_forbidden_argon2_types_are_refused_by_clippy() {
 
 #[test]
 fn the_library_passes_the_disallowed_lints() {
-    let (success, stderr) = clippy(&["--lib"], &["disallowed_methods", "disallowed_types"], &[]);
+    let (success, stderr) =
+        run_clippy(&["--lib"], &["disallowed_methods", "disallowed_types"], &[]);
     assert!(success, "the library uses a forbidden item:\n{stderr}");
     assert!(
         !stderr.contains("clippy.toml"),
@@ -322,7 +323,7 @@ impl ProbeCrate {
     }
 
     /// `cargo clippy --offline` of the probe; returns (success, stderr).
-    fn clippy(&self) -> (bool, String) {
+    fn run_clippy(&self) -> (bool, String) {
         let output = cargo_command()
             .args(["clippy", "--offline", "--manifest-path"])
             .arg(self.0.join("Cargo.toml"))
@@ -367,7 +368,7 @@ fn target_directory() -> PathBuf {
 fn every_clippy_toml_path_is_reachable_from_a_non_empty_probe_crate() {
     let clippy_toml = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
     let probe = ProbeCrate::new("reachable", &clippy_toml);
-    let (success, stderr) = probe.clippy();
+    let (success, stderr) = probe.run_clippy();
     assert!(success, "the probe does not lint clean:\n{stderr}");
     assert!(
         !stderr.contains("clippy.toml"),
@@ -381,7 +382,7 @@ fn every_clippy_toml_path_is_reachable_from_a_non_empty_probe_crate() {
     );
     assert_ne!(planted, clippy_toml, "the planted entry was not inserted");
     let probe = ProbeCrate::new("unreachable", &planted);
-    let (_, stderr) = probe.clippy();
+    let (_, stderr) = probe.run_clippy();
     assert!(
         stderr.contains("no_such_method_ps265") && stderr.contains("clippy.toml"),
         "a planted unreachable path is not reported:\n{stderr}"

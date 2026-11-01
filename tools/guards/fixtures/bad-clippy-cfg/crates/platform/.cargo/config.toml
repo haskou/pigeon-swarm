@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Violation: a cargo config in a member (the closed list of cargo configs holds no such path).
+[term]
+color = "never"

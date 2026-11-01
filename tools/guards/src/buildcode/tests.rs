@@ -23,7 +23,7 @@ fn member<'a>(name: &'a str, package: &'a Value) -> Member<'a> {
     }
 }
 
-fn include(file: &str, line: usize, generated: &str) -> OutDirInclude {
+fn out_dir_include(file: &str, line: usize, generated: &str) -> OutDirInclude {
     OutDirInclude {
         file: file.to_owned(),
         line,
@@ -42,9 +42,9 @@ fn run_check(name: &str, scripts: &[&str], includes: &[OutDirInclude]) -> (Repor
 
 fn proto_includes() -> Vec<OutDirInclude> {
     vec![
-        include("src/mailbox_v1.rs", 61, "/pigeon.mailbox.v1.rs"),
-        include("src/identity_records.rs", 44, "/pigeon.identity.v1.rs"),
-        include("src/directory.rs", 43, "/pigeon.directory.v0.rs"),
+        out_dir_include("src/mailbox_v1.rs", 61, "/pigeon.mailbox.v1.rs"),
+        out_dir_include("src/identity_records.rs", 44, "/pigeon.identity.v1.rs"),
+        out_dir_include("src/directory.rs", 43, "/pigeon.directory.v0.rs"),
     ]
 }
 
@@ -86,7 +86,7 @@ fn an_include_from_out_dir_in_an_unlisted_crate_is_refused_with_its_script() {
     let (_, details) = run_check(
         "pigeon-net",
         &["build.rs"],
-        &[include("src/lib.rs", 7, "/gen.rs")],
+        &[out_dir_include("src/lib.rs", 7, "/gen.rs")],
     );
     assert_eq!(details.len(), 2, "{details:?}");
     assert!(
@@ -106,7 +106,11 @@ fn an_include_from_out_dir_in_an_unlisted_crate_is_refused_with_its_script() {
 
 #[test]
 fn an_include_in_a_crate_with_no_build_script_is_refused() {
-    let (_, details) = run_check("pigeon-net", &[], &[include("src/lib.rs", 2, "/gen.rs")]);
+    let (_, details) = run_check(
+        "pigeon-net",
+        &[],
+        &[out_dir_include("src/lib.rs", 2, "/gen.rs")],
+    );
     assert_eq!(details.len(), 1, "{details:?}");
     assert!(
         details[0].contains("the member has no build script"),
@@ -132,7 +136,7 @@ fn the_listed_script_with_exactly_its_files_passes_and_is_recorded() {
 #[test]
 fn the_same_file_included_twice_is_one_file_for_the_row() {
     let mut includes = proto_includes();
-    includes.push(include("src/other.rs", 3, "/pigeon.mailbox.v1.rs"));
+    includes.push(out_dir_include("src/other.rs", 3, "/pigeon.mailbox.v1.rs"));
     let (_, details) = run_check("pigeon-proto", &["build.rs"], &includes);
     assert!(details.is_empty(), "{details:?}");
 }
@@ -140,7 +144,7 @@ fn the_same_file_included_twice_is_one_file_for_the_row() {
 #[test]
 fn a_listed_crate_that_includes_another_generated_file_is_refused() {
     let mut includes = proto_includes();
-    includes.push(include("src/extra.rs", 9, "/gen.rs"));
+    includes.push(out_dir_include("src/extra.rs", 9, "/gen.rs"));
     let (report, details) = run_check("pigeon-proto", &["build.rs"], &includes);
     assert_eq!(details.len(), 1, "{details:?}");
     assert!(details[0].starts_with("src/extra.rs:9: "), "{details:?}");
@@ -190,7 +194,7 @@ fn malformed_targets_are_an_error() {
         json!({"targets": [{"kind": ["custom-build"]}]}),
     ] {
         let member = member("pigeon-net", &package);
-        let includes = BTreeSet::from([include("src/lib.rs", 1, "/gen.rs")]);
+        let includes = BTreeSet::from([out_dir_include("src/lib.rs", 1, "/gen.rs")]);
         assert!(
             check(&member, &includes, &mut Report::default()).is_err(),
             "{package}"

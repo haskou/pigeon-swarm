@@ -29,10 +29,17 @@
 #              runs the default and the test-support features, each in both profiles
 #   doctests   `cargo test --doc` with the driver as rustdoc's --test-builder
 #   currency   the key list equals the public types of the libsignal key modules (rustdoc JSON)
+# The keylint workspace is nightly code that gates its own features. Every nightly compile of it (build,
+# clippy --all-targets) goes through `held_cargo`, which allows exactly the unstable gates of the
+# `allowed_features` row below; a `macro_attr` or `macro_derive` rule would otherwise receive an item with
+# its allowed lint attribute and split the clippy atom out of it (PS-845). The test step gets its own
+# target dir without the holder (the fixture tests start child cargos that inherit the environment, and
+# a test build relinks the driver). docs/dev.md, "Key-type lint: the unstable gates".
 # Env: KEYLINT_STAGES (space-separated subset, default all; an unknown name is refused with exit 2, and a
 # subset run ends with a PARTIAL line and exit 3: it is for iterating, not a pass of the lint), KEYLINT_TARGET (driver build folder, default
 # /target/keylint), KEYLINT_WS_TARGET (workspace analysis folder, default /target/keylint-ws),
-# KEYLINT_ROOT (the repository to analyse, default this one).
+# KEYLINT_ROOT (the repository to analyse, default this one), KEYLINT_TEST_TARGET (the build folder of the
+# driver's own tests, default /target/keylint-test; it must differ from KEYLINT_TARGET).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -43,8 +50,12 @@ die() { echo "keylint: $*" >&2; exit 1; }
 stage() { echo "keylint: ==== $1"; }
 
 root=${KEYLINT_ROOT:-$(cd "$here/../../.." && pwd -P)}
+# Every cargo command of this script runs from the repository root: cargo reads its configuration from the
+# working directory and its ancestors, and `cargo-config` below asks cargo what it reads there.
+cd "$root"
 manifest=$here/Cargo.toml
 target=${KEYLINT_TARGET:-/target/keylint}
+test_target=${KEYLINT_TEST_TARGET:-/target/keylint-test}
 workspace_target=${KEYLINT_WS_TARGET:-/target/keylint-ws}
 # The stages to run: all by default. A name that is not a stage is refused before anything runs.
 requested=${KEYLINT_STAGES:-$KEYLINT_ALL_STAGES}
@@ -63,6 +74,37 @@ helper=$target/debug/pigeon-keylint
 # replay a cached check and the driver would never see the unit.
 nightly_cargo() { env -u RUSTC_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER RUSTUP_TOOLCHAIN="$nightly" cargo "$@"; }
 
+# The one row of unstable gates the keylint workspace may use (the driver's `rustc_private`). It is the
+# same row as the allowlist of the clippy-cfg rule of tools/guards (clippycfg/features.rs), which a test
+# of that crate compares with this line.
+allowed_features=-Zallow-features=rustc_private
+
+# Cargo for every nightly compile of the keylint workspace and of the planted crates below:
+# `held_cargo <build|clippy|...> <cargo arguments>`. Every unit it compiles, build scripts and procedural macros
+# included, gets `-Zallow-features=rustc_private` as the LAST compiler argument, which no flag source can widen
+# (rustc keeps the last `-Zallow-features`): `rustc-held.sh` is the RUSTC_WRAPPER and appends it. Each element has a
+# planted crate that fails without it (PS-845, ablation on the pinned nightly; docs/dev.md):
+#   RUSTC_WRAPPER=<rustc-held.sh>  the appender, outermost in the chain (wrapper, workspace wrapper, rustc); without
+#                            it `[host] rustflags` under `target-applies-to-host = false` widens the list for build
+#                            scripts and procedural macros, and a wrapper from the environment or a configuration
+#                            drops the flag
+#   KEYLINT_ALLOWED_FEATURES the row the appender adds
+#   RUSTC_WORKSPACE_WRAPPER= a workspace wrapper from the environment or a configuration sits between the appender and
+#                            rustc and could drop the flag (empty, not unset: unset lets a configuration apply)
+#   RUSTC=rustc              `build.rustc` or RUSTC could point at a script that drops the flag
+#   RUSTUP_TOOLCHAIN         the pinned nightly, whatever overrides the repository carries
+#   cargo-clippy clippy      the program itself, not `cargo clippy`: a config `[alias] clippy` or the
+#                            environment `CARGO_ALIAS_CLIPPY` replaces the latter by any program
+#   CARGO=<pinned cargo>     cargo-clippy runs the cargo named by CARGO, which `cargo clippy` would overwrite
+held_cargo() {
+  local subcommand=$1 program=cargo
+  shift
+  [ "$subcommand" != clippy ] || program=cargo-clippy
+  env RUSTC_WRAPPER="$here/rustc-held.sh" KEYLINT_ALLOWED_FEATURES="$allowed_features" RUSTC_WORKSPACE_WRAPPER= RUSTC=rustc \
+    RUSTUP_TOOLCHAIN="$nightly" CARGO="$(RUSTUP_TOOLCHAIN="$nightly" rustup which cargo)" \
+    "$program" "$subcommand" "$@"
+}
+
 if stage_enabled selftest; then
   stage selftest
   bash "$here/selftest.sh"
@@ -79,13 +121,129 @@ if stage_enabled toolchain; then
   keylint_wasm_target_present "$(rustup "+$nightly" target list --installed)" || exit 1
 fi
 
+# The cargo configuration (PS-845, H4). Cargo reads `.cargo/config.toml` from the directory it runs in and from
+# every ancestor, plus `$CARGO_HOME/config.toml`, and almost any key of it changes what a build or a clippy run
+# does: `[alias] clippy` turns `cargo clippy` into any program, `[env] RUSTC_BOOTSTRAP` (plain, forced or
+# crate-scoped) lets stable code enable `#![feature]`, `rustflags` (inline, per target, in an `@argfile`),
+# `build.rustc-wrapper`, `build.rustc` and `include` reach the compiler another way. A text rule over those keys is a
+# chase of spellings, so this stage asks cargo what it decodes. From the repository root, in the environment of
+# the run, with the stable cargo of rust-toolchain.toml and again with the pinned nightly cargo, `cargo config
+# get --format json` must print exactly the reviewed value on stdout (nothing at all) and exit 0. Cargo's stderr
+# is never redirected. A failure prints the key paths and the files they come from, with their values stripped.
+cargo_config_reviewed='{}'
+cargo_config_marker=PLANTED_VALUE_MARKER
+
+# `cargo_config_get <root> <stable|pinned> <config get arguments>`: the unstable `config get` command, which
+# stable cargo runs only with RUSTC_BOOTSTRAP set (this variable opens nothing else here: it is the command's own).
+cargo_config_get() (
+  cd "$1" || exit 1
+  [ "$2" = stable ] || export RUSTUP_TOOLCHAIN="$nightly"
+  shift 2
+  RUSTC_BOOTSTRAP=1 cargo -Zunstable-options config get "$@"
+)
+
+check_cargo_config() {
+  local config_root=$1 channel output status offenders
+  for channel in stable pinned; do
+    status=0
+    output=$(cargo_config_get "$config_root" "$channel" --format json) || status=$?
+    if ! keylint_cargo_config_verdict "$channel" "$status" "$output" "$cargo_config_reviewed"; then
+      offenders=$(cargo_config_get "$config_root" "$channel" --show-origin | keylint_config_offenders) || true
+      echo "keylint: the cargo configuration at $config_root, as the $channel cargo decodes it (key path, file; values stripped):" >&2
+      printf '%s\n' "$offenders" >&2
+      return 1
+    fi
+  done
+}
+
+# Planted roots in a temporary folder (fixtures/cargo-config/cases.tsv: `name<TAB>root<TAB>environment<TAB>key`),
+# each judged by `check_cargo_config` itself: every one must fail, name its key and print no value; the clean
+# root must pass. The environment is `-` or one `NAME=value` (`@SCRATCH@` is the temporary folder).
+check_cargo_config_controls() {
+  local fixtures=$here/fixtures/cargo-config scratch name config_root hostile key output status judged=0
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/keylint-cargo-config.XXXXXX")
+  cp -R "$fixtures/." "$scratch/"
+  while IFS=$'\t' read -r name config_root hostile key; do
+    [ -n "$name" ] || continue
+    hostile=${hostile//@SCRATCH@/$scratch}
+    status=0
+    output=$(
+      [ "$hostile" = - ] || export "$hostile"
+      check_cargo_config "$scratch/$config_root" 2>&1
+    ) || status=$?
+    keylint_config_control_verdict "$name" "$status" "$output" "$key" "$cargo_config_marker" || { rm -rf "$scratch"; exit 1; }
+    judged=$((judged + 1))
+  done < <(grep -v '^#' "$fixtures/cases.tsv")
+  rm -rf "$scratch"
+  echo "keylint: $judged planted cargo configurations judged, each as its row says"
+}
+
+if stage_enabled cargo-config; then
+  stage cargo-config
+  check_cargo_config "$root"
+  echo "keylint: the cargo configuration of the repository root is empty, for the stable and the pinned cargo"
+  check_cargo_config_controls
+fi
+
+# Runs every planted crate of fixtures/unstable-features/cases.tsv under `held_cargo`, on a copy in a
+# temporary folder (nothing is written in the repository), and judges the exit code and output of each
+# with `keylint_refusal_verdict`. A line is
+# `name<TAB>crate<TAB>mode<TAB>extra arguments<TAB>hostile environment<TAB>expected`: mode is `build`,
+# `clippy` (with --all-targets, so a gate in a test or an example is compiled) or `both`; the hostile
+# environment is `-` or `NAME=value` assignments joined by `|` that the run exports first (the holder's own
+# variables win over them; `@SCRATCH@` is the temporary folder, `@HOST@` the host triple of the nightly, also
+# in the planted files); expected is `OK` or the exact text the refusal prints.
+check_unstable_features() {
+  local fixtures=$here/fixtures/unstable-features scratch host name crate mode extra hostile expected modes subcommand
+  local output status file content judged=0 arguments more assignments
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/keylint-unstable.XXXXXX")
+  cp -R "$fixtures/." "$scratch/"
+  host=$(rustc "+$nightly" -vV | sed -n 's/^host: //p')
+  while IFS= read -r -d '' file; do
+    content=$(cat "$file")
+    printf '%s\n' "${content//@HOST@/$host}" > "$file"
+  done < <(grep -rlZ '@HOST@' "$scratch" || true)
+  while IFS=$'\t' read -r name crate mode extra hostile expected; do
+    [ -n "$name" ] || continue
+    hostile=${hostile//@SCRATCH@/$scratch}
+    hostile=${hostile//@HOST@/$host}
+    case $mode in
+      both) modes="build clippy" ;;
+      build | clippy) modes=$mode ;;
+      *) rm -rf "$scratch"; die "cases.tsv row '$name' has the unknown mode '$mode'" ;;
+    esac
+    for subcommand in $modes; do
+      arguments=()
+      [ "$subcommand" = build ] || arguments+=(--all-targets)
+      more=()
+      [ "$extra" = - ] || read -ra more <<< "$extra"
+      status=0
+      output=$(
+        cd "$scratch/$crate"
+        if [ "$hostile" != - ]; then
+          IFS='|' read -ra assignments <<< "$hostile"
+          export "${assignments[@]}"
+        fi
+        held_cargo "$subcommand" --target-dir "$scratch/target-$name-$subcommand" "${arguments[@]}" "${more[@]}" 2>&1
+      ) || status=$?
+      keylint_refusal_verdict "$name ($subcommand)" "$status" "$output" "$expected" || { rm -rf "$scratch"; exit 1; }
+      judged=$((judged + 1))
+    done
+  done < <(grep -v '^#' "$fixtures/cases.tsv")
+  rm -rf "$scratch"
+  echo "keylint: $judged planted-crate runs judged under held_cargo, each as its row says"
+}
+
 if stage_enabled build; then
   stage build
   cargo fmt --manifest-path "$manifest" --all --check || die "cargo fmt --check failed for tools/guards/keylint"
-  nightly_cargo build --locked --manifest-path "$manifest" --target-dir "$target" --workspace
-  nightly_cargo clippy --locked --manifest-path "$manifest" --target-dir "$target" --workspace --all-targets -- -D warnings
+  held_cargo build --locked --manifest-path "$manifest" --target-dir "$target" --workspace
+  held_cargo clippy --locked --manifest-path "$manifest" --target-dir "$target" --workspace --all-targets -- -D warnings
   keylint_driver_matches "$("$driver" --keylint-pin)" "$commit" || exit 1
-  nightly_cargo test --locked --manifest-path "$manifest" --target-dir "$target" --workspace
+  # The planted crates: the holder refuses every way to enable a gate outside the row, and accepts the row.
+  check_unstable_features
+  # Own target dir, no holder: see the header. The driver the later stages run is the held build above.
+  nightly_cargo test --locked --manifest-path "$manifest" --target-dir "$test_target" --workspace
 fi
 
 # One feature set and profile of the workspace check: a clean slate for the members (cargo skips a unit
@@ -147,13 +305,170 @@ if stage_enabled workspace; then
   rm -rf "${workspace_reports[@]}" "$wasm_reports"
 fi
 
+# Stable clippy for the release-clippy stage (PS-845, H5): `held_stable_clippy <root> <target dir> <clippy arguments>`.
+# Stable code that may enable an unstable feature can use a `macro_attr` rule to split the clippy atom out of an
+# allowed lint attribute (tools/guards/src/clippycfg/features.rs), and the environment can open that channel in
+# more ways than any text rule reads. So these runs refuse the channel itself. Each element has a canary cell
+# that compiles without it (fixtures/stable-canary/cells.tsv, probed on stable 1.99.1; docs/dev.md):
+#   cd "$1"                  cargo reads its configuration from the working directory and its ancestors, and a
+#                            forced `[env] RUSTC_BOOTSTRAP` in a configuration beats the variable below
+#   RUSTC_BOOTSTRAP=-1       rustc then refuses every `#![feature]` and every -Z flag of every unit, on a
+#                            stable compiler and on a nightly reached by a toolchain switch
+#   RUSTC_WRAPPER=           a wrapper (environment or configuration) could open the channel for the compiler
+#   cargo-clippy clippy      the program itself: `cargo clippy` runs any program an `[alias] clippy` or the
+#                            environment variable `CARGO_ALIAS_CLIPPY` names
+#   CARGO=<this toolchain's cargo>  cargo-clippy runs the cargo that CARGO names, which `cargo clippy` would overwrite
+#   clean slate              cargo's fingerprint ignores RUSTC_BOOTSTRAP, so a unit that an earlier unpinned
+#                            compile built would be reported fresh: every package of the workspace is removed from
+#                            the target dir first, for the host and for the `--target` of the run
+# The configuration files themselves are held by the `cargo-config` stage, which this relies on: a forced
+# `[env]` in the root's own configuration would beat the variable.
+held_stable_clippy() (
+  config_root=$1
+  target_dir=$2
+  shift 2
+  cd "$config_root" || exit 1
+  cargo_path=$(rustup which cargo)
+  triple=
+  previous=
+  for argument in "$@"; do
+    [ "$previous" != --target ] || triple=$argument
+    previous=$argument
+  done
+  lock=()
+  [ ! -f Cargo.lock ] || lock=(--locked)
+  # `cargo clean` refuses a directory without cargo's own CACHEDIR.TAG, which the root of a volume made by
+  # docker lacks; the tag is the file cargo writes into every target directory it creates.
+  mkdir -p "$target_dir"
+  [ -e "$target_dir/CACHEDIR.TAG" ] || printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n' > "$target_dir/CACHEDIR.TAG"
+  packages=$(cargo metadata --no-deps --format-version 1 "${lock[@]}" | grep -o '"name":"[^"]*","version"' | sed 's/^"name":"//; s/","version"$//')
+  for package in $packages; do
+    cargo clean --quiet --package "$package" --release --target-dir "$target_dir" || die "cargo clean of $package in $target_dir failed"
+    [ -z "$triple" ] || cargo clean --quiet --package "$package" --release --target "$triple" --target-dir "$target_dir" || die "cargo clean of $package for $triple in $target_dir failed"
+  done
+  env RUSTC_BOOTSTRAP=-1 RUSTC_WRAPPER= CARGO="$cargo_path" cargo-clippy clippy --target-dir "$target_dir" "$@"
+)
+
+# The target dir of the two real clippy rows: the one cargo would use here (the image sets CARGO_TARGET_DIR).
+stable_target=${CARGO_TARGET_DIR:-$root/target}
+
+# The plain stable clippy of a canary cell, which the proof column compares with the held one:
+# `canary_plain_clippy <plain|direct> <cell> <starting folder> <target dir> <environment> <clippy arguments>`.
+# `plain` is `cargo clippy`, `direct` is `cargo-clippy clippy` (which inherits CARGO); the environment is `-` or
+# `NAME=value` assignments joined by `|`, exported first. Nothing is pinned or unset: this is the run that an
+# attacker's environment would get.
+canary_plain_clippy() (
+  kind=$1
+  cell=$2
+  starting_folder=$3
+  target_dir=$4
+  environment=$5
+  shift 5
+  cd "$starting_folder" || exit 1
+  if [ "$environment" != - ]; then
+    IFS='|' read -ra assignments <<< "$environment"
+    export "${assignments[@]}"
+  fi
+  if [ "$kind" = direct ]; then
+    cargo-clippy clippy --manifest-path "$cell/Cargo.toml" --target-dir "$target_dir" --release "$@" 2>&1
+  else
+    cargo clippy --manifest-path "$cell/Cargo.toml" --target-dir "$target_dir" --release "$@" 2>&1
+  fi
+)
+
+# The canary of the stable clippy runs (PS-845, H5): every cell of fixtures/stable-canary/cells.tsv is a planted
+# crate in a copy of its own, run through `held_stable_clippy`, and must be refused with the exact text of its row.
+# A line is `name<TAB>crate<TAB>target<TAB>layout<TAB>environment<TAB>prepare<TAB>proof<TAB>expected`:
+#   crate        the planted crate (`canary-feature` has `#![feature(macro_attr)]`, `canary-macro-attr` uses a
+#                `macro_rules!` attribute and has no feature line, `canary-build-script` has the feature in build.rs)
+#   target       `host` or a target triple (wasm32-unknown-unknown): the cell runs `--release` for it
+#   layout       `plain`; `toolchain` (a rust-toolchain.toml in the copy that switches to the pinned nightly);
+#                `subdir` (a configuration with a forced `[env] RUSTC_BOOTSTRAP` in `sub/`, from where the run starts)
+#   environment  `-` or `NAME=value` assignments joined by `|`; `@SCRIPTS@` and `@SCRATCH@` are the temporary folder
+#                (the planted scripts are in it), `@TARGETVAR@` the CARGO_TARGET_<TRIPLE>_RUSTFLAGS of the target
+#   prepare      `-`, or `prime`: a plain compile with the channel open into the target dir of the cell first
+#   proof        how the cell shows that the channel is open when nothing holds it: `-` (none), `plain` (the plain
+#                `cargo clippy` of the run with the same environment exits 0), `direct` (the plain `cargo-clippy
+#                clippy`, which inherits CARGO, exits 0), `fresh` (a plain run on the primed target dir exits 0,
+#                judged before the held run removes the primed units)
+#   expected     the exact text of the refusal
+# So each refusal is the holder's and not another defect of the crate. Nothing is written in the repository.
+check_stable_canary() {
+  local fixtures=$here/fixtures/stable-canary scratch stable_host name crate target layout hostile prepare proof expected
+  local cell invoke_dir held_target proof_target output status judged=0 target_name target_variable assignments
+  local -a target_flags
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/keylint-canary.XXXXXX")
+  cp -R "$fixtures/." "$scratch/"
+  stable_host=$(rustc -vV | sed -n 's/^host: //p')
+  while IFS=$'\t' read -r name crate target layout hostile prepare proof expected; do
+    [ -n "$name" ] || continue
+    cell=$scratch/cell-$name
+    cp -R "$scratch/$crate" "$cell"
+    target_flags=()
+    target_name=$stable_host
+    if [ "$target" != host ]; then
+      target_flags=(--target "$target")
+      target_name=$target
+    fi
+    target_variable=CARGO_TARGET_$(printf '%s' "$target_name" | tr 'a-z-' 'A-Z_')_RUSTFLAGS
+    hostile=${hostile//@SCRIPTS@/$scratch}
+    hostile=${hostile//@SCRATCH@/$scratch}
+    hostile=${hostile//@TARGETVAR@/$target_variable}
+    invoke_dir=$cell
+    case $layout in
+      plain) ;;
+      toolchain) printf '[toolchain]\nchannel = "%s"\n' "$nightly" > "$cell/rust-toolchain.toml" ;;
+      subdir)
+        mkdir -p "$cell/sub/.cargo"
+        cp "$scratch/subdir-config.toml" "$cell/sub/.cargo/config.toml"
+        invoke_dir=$cell/sub
+        ;;
+      *) rm -rf "$scratch"; die "cells.tsv row '$name' has the unknown layout '$layout'" ;;
+    esac
+    held_target=$scratch/target-$name
+    proof_target=$scratch/proof-$name
+    case $proof in
+      - | plain | direct | fresh) ;;
+      *) rm -rf "$scratch"; die "cells.tsv row '$name' has the unknown proof '$proof'" ;;
+    esac
+    if [ "$prepare" = prime ]; then
+      canary_plain_clippy plain "$cell" "$invoke_dir" "$held_target" RUSTC_BOOTSTRAP=1 "${target_flags[@]}" > /dev/null \
+        || { rm -rf "$scratch"; die "the priming compile of cell '$name' failed"; }
+    fi
+    if [ "$proof" = fresh ]; then
+      status=0
+      output=$(canary_plain_clippy plain "$cell" "$invoke_dir" "$held_target" "$hostile" "${target_flags[@]}") || status=$?
+      keylint_refusal_verdict "$name (the channel is open without the holder)" "$status" "$output" OK || { rm -rf "$scratch"; exit 1; }
+    fi
+    status=0
+    output=$(
+      cd "$invoke_dir"
+      if [ "$hostile" != - ]; then
+        IFS='|' read -ra assignments <<< "$hostile"
+        export "${assignments[@]}"
+      fi
+      held_stable_clippy "$cell" "$held_target" --release "${target_flags[@]}" 2>&1
+    ) || status=$?
+    keylint_refusal_verdict "$name" "$status" "$output" "$expected" || { rm -rf "$scratch"; exit 1; }
+    if [ "$proof" = plain ] || [ "$proof" = direct ]; then
+      status=0
+      output=$(canary_plain_clippy "$proof" "$cell" "$invoke_dir" "$proof_target" "$hostile" "${target_flags[@]}") || status=$?
+      keylint_refusal_verdict "$name (the channel is open without the holder)" "$status" "$output" OK || { rm -rf "$scratch"; exit 1; }
+    fi
+    judged=$((judged + 1))
+  done < <(grep -v '^#' "$fixtures/cells.tsv")
+  rm -rf "$scratch"
+  echo "keylint: the stable canary judged $judged cells: each refused under held_stable_clippy, and open through the plain clippy of the run"
+}
+
 if stage_enabled release-clippy; then
   stage "release-clippy, workspace and wasm"
   # The same two runs as the `clippy` recipe of the justfile, in the release profile. Run here and not
   # in the justfile because the justfile is not a path of PS-796; moving them next to `just clippy` is
   # a follow-up (the check is the same). No clippy configuration override: every member keeps its own clippy.toml.
-  (cd "$root" && cargo clippy --workspace --all-targets --release --locked -- -D warnings)
-  (cd "$root" && cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings)
+  held_stable_clippy "$root" "$stable_target" --workspace --all-targets --release --locked -- -D warnings
+  held_stable_clippy "$root" "$stable_target" -p pigeon-platform --target wasm32-unknown-unknown --release --locked --no-deps -- -D warnings
+  check_stable_canary
 fi
 
 if stage_enabled audit; then

@@ -109,7 +109,7 @@ fn main() -> ExitCode {
         }
         Ok(report) if report.violations.is_empty() => {
             println!(
-                "guards: OK — {} members, {} direct dependencies, {} locked packages, {} package visits in dependency closures, {} candidate packages of the macro-rng rule, {} Rust source files checked, {} manifests and build files checked for lint suppression, {} files sized, {} generated clippy blocks staged (ban nothing yet, not coverage) and {} applied (spec §2.2, ADR 0001 rule 9, ADR 0002 section 2.4, handbook file size)",
+                "guards: OK — {} members, {} direct dependencies, {} locked packages, {} package visits in dependency closures, {} candidate packages of the macro-rng rule, {} Rust source files checked, {} manifests and build files checked for lint suppression, {} Rust files and manifests checked for the clippy cfg atom, {} files sized, {} generated clippy blocks staged (ban nothing yet, not coverage) and {} applied (spec §2.2, ADR 0001 rule 9, ADR 0002 section 2.4, handbook file size)",
                 report.members.len(),
                 report.deps_checked,
                 report.locked_packages_checked,
@@ -117,6 +117,7 @@ fn main() -> ExitCode {
                 report.macro_candidates_checked,
                 report.files_scanned,
                 report.lint_files_checked,
+                report.clippy_cfg_files_checked,
                 report.files_sized,
                 report.generated_blocks_staged,
                 report.generated_blocks_applied

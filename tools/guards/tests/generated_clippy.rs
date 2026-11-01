@@ -200,7 +200,7 @@ fn prepare(workspace: &Path, triple: &str, members: &[&str]) {
     }
 }
 
-fn clippy(workspace: &Path, target: Option<(&str, &str)>) -> Run {
+fn run_clippy_on(workspace: &Path, target: Option<(&str, &str)>) -> Run {
     let mut arguments = vec![
         "clippy",
         "--offline",
@@ -259,7 +259,7 @@ fn every_generated_entry_resolves_on_stable_clippy_and_the_planted_uses_fire() {
     let (_scratch, workspace) = scratch_workspace("host");
     let members: Vec<&str> = MEMBERS.iter().map(|(member, _)| *member).collect();
     prepare(&workspace, &host_triple(), &members);
-    let run = clippy(&workspace, None);
+    let run = run_clippy_on(&workspace, None);
     assert!(
         run.config_warnings.is_empty(),
         "an entry does not resolve in a unit that loads its version:\n{:#?}",
@@ -292,7 +292,7 @@ fn every_generated_entry_resolves_on_stable_clippy_and_the_planted_uses_fire() {
 #[test]
 fn the_definition_path_of_a_private_owner_fires_through_an_alias_and_a_projection() {
     let (_scratch, workspace) = scratch_workspace("alias-reach");
-    let run = clippy(&workspace.with_file_name("alias_reach"), None);
+    let run = run_clippy_on(&workspace.with_file_name("alias_reach"), None);
     assert!(
         run.config_warnings.is_empty(),
         "a definition path does not resolve through a private module:\n{:#?}",
@@ -353,7 +353,7 @@ fn the_entries_of_each_matrix_triple_resolve_when_clippy_runs_for_it() {
         };
         let (_scratch, workspace) = scratch_workspace(triple);
         prepare(&workspace, triple, &[member]);
-        let run = clippy(&workspace, Some((triple, &format!("{member}@0.0.0"))));
+        let run = run_clippy_on(&workspace, Some((triple, &format!("{member}@0.0.0"))));
         assert!(
             run.config_warnings.is_empty(),
             "{triple}: an entry that exists there does not resolve:\n{:#?}",

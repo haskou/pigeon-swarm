@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[unstable]
+allow-features = ["rustc_private", "macro_attr"]

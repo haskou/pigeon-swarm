@@ -133,7 +133,7 @@ pub(crate) struct OutDirInclude {
 
 /// The build scripts of `member` (targets of kind `custom-build`), relative
 /// to the crate directory with `/`; a path outside it is shown as it is.
-fn build_scripts(member: &Member<'_>) -> Result<Vec<String>, Error> {
+pub(crate) fn build_scripts(member: &Member<'_>) -> Result<Vec<String>, Error> {
     let mut scripts = Vec::new();
     for target in array_field(member.package, "targets")? {
         if string_array_field(target, "kind")?.contains(&"custom-build") {
@@ -181,8 +181,8 @@ pub(crate) fn check(
             ),
         ),
     }
-    for include in includes {
-        let name = include.generated.trim_start_matches('/');
+    for out_dir_include in includes {
+        let name = out_dir_include.generated.trim_start_matches('/');
         let listed = row.filter(|row| script_is_listed && row.generated_files.contains(&name));
         if listed.is_some() {
             report.approvals_used.insert(file_key(member.name, name));
@@ -201,7 +201,7 @@ pub(crate) fn check(
             member.name,
             format!(
                 "{}:{}: include! of \"{}\" from OUT_DIR pulls in Rust written by a build script, which no source scan reads; {reason} (ADR 0013 section 3.8 rule 8, PS-376)",
-                include.file, include.line, include.generated
+                out_dir_include.file, out_dir_include.line, out_dir_include.generated
             ),
         );
     }

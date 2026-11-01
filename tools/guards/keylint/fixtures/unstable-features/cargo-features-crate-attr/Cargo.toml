@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+cargo-features = ["profile-rustflags"]
+[package]
+name = "cargo_features_crate_attr"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[profile.dev]
+rustflags = ["-Zcrate-attr=feature(macro_attr)", "-Zallow-features=rustc_private,macro_attr"]

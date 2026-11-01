@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[env]
+RUSTC_BOOTSTRAP = { value = "___,PLANTED_VALUE_MARKER", force = true }

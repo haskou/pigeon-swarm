@@ -36,6 +36,7 @@
 
 use crate::buildcode::{self, OutDirInclude};
 use crate::cfgscan;
+use crate::clippycfg;
 use crate::drawsite;
 use crate::error::{Error, FileAction};
 use crate::lintcheck;
@@ -94,6 +95,9 @@ struct SourceFile {
     ownership: Ownership,
     /// Compiled only for tests (see the module docs).
     test_only: bool,
+    /// A build script, or a file one pulls in: read for `rustc-cfg` directives that name the
+    /// `clippy` atom as well (PS-845).
+    build_script: bool,
 }
 
 impl SourceFile {
@@ -157,8 +161,38 @@ struct Candidate {
     ownership: Ownership,
 }
 
+/// What a scan is for.
+pub(crate) enum ScanMode<'a> {
+    /// A member of the root workspace: every source rule runs.
+    Member,
+    /// A package of a tooling workspace under `tools/` (PS-845): only the clippy-cfg rule and the
+    /// reference checks run. Files may lie anywhere under `tools_root`; `exempt` are the fixture
+    /// trees the walk skips, which no compiled code may touch.
+    Tooling {
+        /// The `tools/` directory, canonical.
+        tools_root: &'a Path,
+        /// The exempt fixture trees, canonical.
+        exempt: &'a [PathBuf],
+    },
+}
+
+impl ScanMode<'_> {
+    fn exempt(&self) -> &[PathBuf] {
+        match self {
+            ScanMode::Member => &[],
+            ScanMode::Tooling { exempt, .. } => exempt,
+        }
+    }
+
+    fn is_tooling(&self) -> bool {
+        matches!(self, ScanMode::Tooling { .. })
+    }
+}
+
 /// Which source checks run on a member.
 pub(crate) struct SourceChecks<'a> {
+    /// Whether the scan is of a member or of a tooling package.
+    pub(crate) mode: ScanMode<'a>,
     /// The platform-cfg scan (every member but `pigeon-platform`).
     pub(crate) platform_cfg: bool,
     /// The security-random scan of every member, `pigeon-crypto` included
@@ -190,7 +224,7 @@ pub(crate) fn scan_sources(
     report: &mut Report,
 ) -> Result<(), Error> {
     let mut walked = Vec::new();
-    rust_files(member, &member.directory, &mut walked, report)?;
+    rust_files(member, &member.directory, &mut walked, report, &checks.mode)?;
     if walked.is_empty() {
         return Err(Error::NoRustFiles {
             crate_name: member.name.to_owned(),
@@ -215,13 +249,18 @@ pub(crate) fn scan_sources(
             let test_only = path
                 .strip_prefix(&member.directory)
                 .is_ok_and(|relative| relative.starts_with("tests"));
+            let build_script = path.file_name().is_some_and(|name| name == "build.rs");
             scan.queue.push(SourceFile {
                 path,
                 ownership,
                 test_only,
+                build_script,
             });
             scan.drain()?;
         }
+    }
+    if scan.checks.mode.is_tooling() {
+        return Ok(());
     }
     scan.report.files_scanned += scan.scanned.len();
     buildcode::check(member, &scan.out_dir_includes, scan.report)
@@ -234,10 +273,24 @@ impl CrateScan<'_> {
     }
 
     fn shown(&self, path: &Path) -> String {
-        path.strip_prefix(&self.member.directory)
+        // Tooling files are shown relative to the repository root: they lie in several crates.
+        let base = match &self.checks.mode {
+            ScanMode::Member => Some(self.member.directory.as_path()),
+            ScanMode::Tooling { tools_root, .. } => tools_root.parent(),
+        };
+        base.and_then(|base| path.strip_prefix(base).ok())
             .unwrap_or(path)
             .display()
             .to_string()
+    }
+
+    /// True when `path` lies in one of the exempt fixture trees of a tooling scan.
+    fn in_exempt_tree(&self, path: &Path) -> bool {
+        self.checks
+            .mode
+            .exempt()
+            .iter()
+            .any(|tree| path.starts_with(tree))
     }
 
     /// Queues every target root; a root outside the crate is a violation.
@@ -253,11 +306,22 @@ impl CrateScan<'_> {
             let name = string_field(target, "name")?;
             let kinds = string_array_field(target, "kind")?.join(", ");
             let path = resolve(Path::new(source));
-            if path.starts_with(&self.member.directory) {
+            if self.in_exempt_tree(&path) {
+                let shown = self.shown(&path);
+                clippycfg::check_exempt_reference(
+                    self.member.name,
+                    &shown,
+                    1,
+                    "target",
+                    self.report,
+                );
+            } else if path.starts_with(&self.member.directory) {
+                let target_kinds = string_array_field(target, "kind")?;
                 self.queue.push(SourceFile {
                     path,
                     ownership: Ownership::OwnsDirectory,
-                    test_only: string_array_field(target, "kind")?.contains(&"test"),
+                    test_only: target_kinds.contains(&"test"),
+                    build_script: target_kinds.contains(&"custom-build"),
                 });
             } else {
                 self.violation(format!(
@@ -281,13 +345,25 @@ impl CrateScan<'_> {
         let src = std::fs::read_to_string(&file.path)
             .map_err(|source| Error::io(FileAction::Read, &file.path, source))?;
         let shown = self.shown(&file.path);
+        let tooling = self.checks.mode.is_tooling();
         if self.scanned.insert(file.path.clone()) {
-            lintcheck::check_source(self.member.name, &portable(&shown), &src, self.report);
-            if self.checks.platform_cfg {
+            if !tooling {
+                lintcheck::check_source(self.member.name, &portable(&shown), &src, self.report);
+            }
+            clippycfg::check_source(
+                self.member.name,
+                &portable(&shown),
+                &src,
+                file.build_script,
+                tooling,
+                self.report,
+            );
+            self.report.clippy_cfg_files_checked += 1;
+            if self.checks.platform_cfg && !tooling {
                 self.platform_cfgs(&shown, &src);
             }
         }
-        if !file.test_only {
+        if !file.test_only && !tooling {
             for finding in randscan::findings(&src, &self.checks.security_random) {
                 self.report.push(
                     Rule::SecurityRandom,
@@ -296,7 +372,7 @@ impl CrateScan<'_> {
                 );
             }
         }
-        if !file.test_only {
+        if !file.test_only && !tooling {
             self.draw_sites(&shown, &src);
             self.rng_impls(&shown, &src);
         }
@@ -367,15 +443,28 @@ impl CrateScan<'_> {
     /// Checks one reference of `file` and queues the code file it reaches.
     fn reference(&mut self, file: &SourceFile, shown: &str, file_ref: &FileRef) {
         self.record_out_dir_include(file, shown, file_ref);
+        if file.build_script && file_ref.kind.is_code() {
+            clippycfg::check_build_script_reference(
+                self.member.name,
+                shown,
+                file_ref.line,
+                file_ref.kind.name(),
+                self.report,
+            );
+        }
         let at = format!("{shown}:{}: {}", file_ref.line, file_ref.kind.name());
         let (written, candidates) = match self.candidates(file, file_ref) {
             Ok(Some(found)) => found,
             Ok(None) => return,
             Err(reason) => return self.violation(format!("{at}: {reason}")),
         };
+        let allowed_root = match &self.checks.mode {
+            ScanMode::Member => &self.member.directory,
+            ScanMode::Tooling { tools_root, .. } => *tools_root,
+        };
         if candidates
             .iter()
-            .any(|candidate| !candidate.path.starts_with(&self.member.directory))
+            .any(|candidate| !candidate.path.starts_with(allowed_root))
         {
             return self.violation(format!(
                 "{at} pulls in \"{written}\", outside the crate directory"
@@ -384,11 +473,24 @@ impl CrateScan<'_> {
         if !file_ref.kind.is_code() {
             return;
         }
+        if candidates
+            .iter()
+            .any(|candidate| self.in_exempt_tree(&candidate.path))
+        {
+            return clippycfg::check_exempt_reference(
+                self.member.name,
+                shown,
+                file_ref.line,
+                file_ref.kind.name(),
+                self.report,
+            );
+        }
         match candidates.into_iter().find(|candidate| candidate.path.is_file()) {
             Some(Candidate { path, ownership }) => self.queue.push(SourceFile {
                 path,
                 ownership,
                 test_only: file.test_only || file_ref.test_only,
+                build_script: file.build_script,
             }),
             None => self.violation(format!(
                 "{at} \"{written}\" names no existing file: the guard cannot see what rustc would compile"
@@ -469,6 +571,7 @@ fn rust_files(
     directory: &Path,
     out: &mut Vec<PathBuf>,
     report: &mut Report,
+    mode: &ScanMode<'_>,
 ) -> Result<(), Error> {
     let entries = std::fs::read_dir(directory)
         .map_err(|source| Error::io(FileAction::List, directory, source))?;
@@ -491,10 +594,16 @@ fn rust_files(
                 ),
             );
         } else if file_type.is_dir() {
-            let skip = file_name == "node_modules"
-                || (file_name == "target" && directory == member.directory);
+            // `target` is pruned at the crate root only, and `node_modules` only for members:
+            // tooling trees are exempt by exact path ([`ScanMode::Tooling`]), never by name. A
+            // directory with a manifest of its own is another package of the tooling tree: cargo
+            // does not make it part of this one, and the walk of `tools/` scans it on its own.
+            let skip = (file_name == "node_modules" && !mode.is_tooling())
+                || (file_name == "target" && directory == member.directory)
+                || mode.exempt().contains(&path)
+                || (mode.is_tooling() && path.join("Cargo.toml").is_file());
             if !skip {
-                rust_files(member, &path, out, report)?;
+                rust_files(member, &path, out, report, mode)?;
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             out.push(path);

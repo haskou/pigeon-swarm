@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-platform"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[target.'cfg(unix)'.dependencies]
+
+# A plain quoted key and a value without a backslash.
+[package.metadata]
+"plain key" = "value with a tab"

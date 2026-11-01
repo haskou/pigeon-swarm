@@ -180,7 +180,7 @@ impl Scanner<'_> {
         if let Some(name) = token.ident()
             && let Some(&(_, kind)) = INCLUDE_BUILTINS.iter().find(|(n, _)| *n == name)
         {
-            return self.include(index, kind);
+            return self.include_reference(index, kind);
         }
         match &token.kind {
             TokenKind::Punct('{') => {
@@ -232,7 +232,7 @@ impl Scanner<'_> {
         while inside < close {
             inside = match self.tokens[inside].ident() {
                 Some(name) => match INCLUDE_BUILTINS.iter().find(|(n, _)| *n == name) {
-                    Some(&(_, kind)) => self.include(inside, kind),
+                    Some(&(_, kind)) => self.include_reference(inside, kind),
                     None => inside + 1,
                 },
                 None => inside + 1,
@@ -330,7 +330,7 @@ impl Scanner<'_> {
     }
 
     /// An `include*` identifier at `index`.
-    fn include(&mut self, index: usize, kind: RefKind) -> usize {
+    fn include_reference(&mut self, index: usize, kind: RefKind) -> usize {
         self.position = index;
         let line = self.tokens[index].line;
         if !self.tokens.get(index + 1).is_some_and(|t| t.is_punct('!')) {

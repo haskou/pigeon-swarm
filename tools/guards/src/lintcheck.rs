@@ -3,6 +3,7 @@
 //! [`crate::lintconfig`] on manifests and build files) and turns their hits
 //! into [`Rule::LintSuppression`] violations (PS-098).
 
+use crate::clippycfg;
 use crate::error::{Error, FileAction};
 use crate::lintconfig::{self, ConfigHit};
 use crate::lintflags;
@@ -103,14 +104,31 @@ pub(crate) fn check_configuration(
             *label == rules::CRYPTO_CRATE,
         ));
         report_hits(report, label, workspace_root, manifest, &hits);
+        clippycfg::check_manifest(label, &shown_path(workspace_root, manifest), &text, report);
     }
     for path in flag_files(workspace_root, members)? {
         let text = read_text(&path)?;
         read += 1;
         let hits = lintflags::flag_suppressions(&text);
         report_hits(report, WORKSPACE_LABEL, workspace_root, &path, &hits);
+        // Cargo reads cfg expressions from its config files; the other build files carry flags.
+        if path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|directory| directory == ".cargo")
+        {
+            let shown = shown_path(workspace_root, &path);
+            clippycfg::check_manifest(WORKSPACE_LABEL, &shown, &text, report);
+        }
     }
     Ok(read)
+}
+
+fn shown_path(workspace_root: &Path, path: &Path) -> String {
+    path.strip_prefix(workspace_root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
 }
 
 fn read_text(path: &Path) -> Result<String, Error> {

@@ -100,6 +100,12 @@
 //!   pin table does not list; runs where the workspace holds the guard tool
 //!   (PS-748, ADR 0004 "Adding a crate", ADR 0012 section 2.8 condition 10;
 //!   see [`clippybans`]);
+//! - [`Rule::ClippyCfg`]: the `clippy` cfg atom, which only a clippy run sets, anywhere it could make
+//!   the code clippy reads differ from the code the product builds: the identifier `clippy` in
+//!   Rust source outside a lint path (`cfg`, `cfg_attr`, `cfg!`, macro arguments, `r#clippy`), a
+//!   build script that names it, a manifest `cfg(…)` that names it, and a build script without a
+//!   reviewed digest; in every member and every tooling crate under `tools/` (PS-845, SL-PS833
+//!   follow-up 1; see [`clippycfg`]);
 //! - [`Rule::FileSize`]: a non-test Rust file over 400 lines, counted by
 //!   `tools/refactor/loc.py` itself so the two tools cannot disagree (see
 //!   [`filesize`]; PS-111);
@@ -122,6 +128,7 @@
 pub mod buildcode;
 pub mod cfgscan;
 pub mod clippybans;
+pub mod clippycfg;
 pub mod drawsite;
 pub mod error;
 pub mod exceptions;
@@ -206,6 +213,8 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
     report.lint_files_checked =
         lintcheck::check_configuration(workspace_root, &members, &mut report)?;
     report.clippy_configs_checked = clippybans::check(workspace_root, &members, &mut report)?;
+    report.clippy_cfg_files_checked +=
+        clippycfg::check_tooling(workspace_root, &members, &mut report)?;
     report.finish();
     Ok(report)
 }
@@ -259,6 +268,7 @@ fn check_member(
     };
     let getrandom_names = deps::package_names(member, rules::GETRANDOM_PACKAGE)?;
     let checks = scope::SourceChecks {
+        mode: scope::ScanMode::Member,
         platform_cfg: !is_platform,
         security_random,
         getrandom_names: &getrandom_names,

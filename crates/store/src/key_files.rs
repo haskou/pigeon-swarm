@@ -34,16 +34,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use pigeon_crypto::error::LocalProtectionError;
+use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
-use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
 use pigeon_platform::key_files::{self as platform_files, ReadError};
 
 use crate::error::StoreError;
 
 mod locator;
 mod modes;
+mod rewrite;
 
-use locator::KINDS_WITH_A_LOCATOR;
 pub use locator::{LOCATOR_MAX_LEN, Locator};
 
 /// The newest format version of `<db>.rootkey`: the one the writer writes and
@@ -322,95 +322,6 @@ impl<'a> KeyFiles<'a> {
             Err(ReadError::Io(error)) => return Err(error.into()),
         };
         Ok((key_file, Some(locator)))
-    }
-
-    /// Replaces the wrapped root key when the kind does not change (password
-    /// change, raised parameters, floor re-wrap): one atomic write. The stored
-    /// wrapped database key is carried over byte for byte; this function
-    /// cannot replace or drop it (review SL-R-PS021 finding 4).
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::KindMismatch`] if `root_key` names another kind than the
-    /// stored one, the errors of [`KeyFiles::read_for_unlock`], and
-    /// [`StoreError::Io`].
-    pub fn replace_root_key(&self, root_key: &WrappedRootKey) -> Result<(), StoreError> {
-        let (current, _) = self.read_for_unlock()?;
-        if current.factor_kind() != root_key.factor_kind_id() {
-            return Err(StoreError::KindMismatch);
-        }
-        let replaced = KeyFile {
-            root_key: root_key.clone(),
-            database_key: current.database_key,
-        };
-        self.files
-            .write_atomically(&self.key_file_path(), &replaced.encode())?;
-        Ok(())
-    }
-
-    /// An explicit kind change (ADR 0008 section 2.9 rule 3), in the order of
-    /// section 2.10: new locator, new key file, then the old locator removed.
-    /// As in [`KeyFiles::replace_root_key`], only the wrapped root key is
-    /// given; the stored database key is carried over unchanged.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::KindMismatch`] when `root_key` and `new_locator` disagree
-    /// or the kind does not change, and [`StoreError::Io`] from any step; the
-    /// files then still open under one kind (the old one before step 2
-    /// completes, the new one after).
-    pub fn change_kind(
-        &self,
-        root_key: &WrappedRootKey,
-        new_locator: Option<&Locator>,
-    ) -> Result<(), StoreError> {
-        let (current, _) = self.read_for_unlock()?;
-        let old_kind = current.factor_kind();
-        let key_file = KeyFile {
-            root_key: root_key.clone(),
-            database_key: current.database_key,
-        };
-        if old_kind == key_file.factor_kind() {
-            return Err(StoreError::KindMismatch);
-        }
-        check_pair(&key_file, new_locator)?;
-        if let Some(locator) = new_locator {
-            self.files
-                .write_atomically(&self.locator_path(locator.kind()), &locator.encode())?;
-        }
-        self.files
-            .write_atomically(&self.key_file_path(), &key_file.encode())?;
-        if old_kind != KIND_NONE {
-            self.files.remove(&self.locator_path(old_kind))?;
-        }
-        Ok(())
-    }
-
-    /// After a successful unlock: removes the locators of every kind but the
-    /// stored key file's (left by a crash during a kind change, ADR 0008
-    /// section 2.10). The token must name the stored wrapped root key, re-read
-    /// here: the wrap its unlock opened, or the raised wrap stored after it
-    /// (PS-247, PS-841). A token of another kind or of another key file
-    /// removes nothing; nor does one from before a re-wrap.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::UnlockTokenMismatch`] before any removal when the token
-    /// does not name the stored wrap, the errors of
-    /// [`KeyFiles::read_for_unlock`], or [`StoreError::Io`].
-    pub fn remove_other_locators(&self, unlocked: UnlockedKind) -> Result<(), StoreError> {
-        let (current, _) = self.read_for_unlock()?;
-        if !unlocked.names(&current.root_key) {
-            return Err(StoreError::UnlockTokenMismatch);
-        }
-        let kind = current.factor_kind();
-        for other in KINDS_WITH_A_LOCATOR
-            .into_iter()
-            .filter(|other| *other != kind)
-        {
-            self.files.remove(&self.locator_path(other))?;
-        }
-        Ok(())
     }
 }
 

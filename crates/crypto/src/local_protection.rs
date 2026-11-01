@@ -49,6 +49,7 @@ mod engine;
 pub mod factor_modes;
 mod format;
 pub mod hedge_key;
+mod key_material;
 pub mod mailbox_key_wrap;
 mod mode;
 #[cfg(test)]
@@ -65,17 +66,17 @@ mod wrap_writer;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use pigeon_platform::memory::MemoryProbe;
-use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
 
 use self::engine::{Secrets, Target};
 use self::format::{ROOT_KEY_LEN, Wrap};
+use self::key_material::SeedHedge;
 use crate::clock::Clock;
 use crate::error::LocalProtectionError;
 use crate::kdf::{RamPolicy, UnlockBudget};
 use crate::password::Password;
 use crate::random;
-use crate::random::process_context::{PROCESS, ProcessContext};
+use crate::random::process_context::PROCESS;
 use crate::secret::Secret;
 use crate::seed::Seed;
 
@@ -133,60 +134,6 @@ pub struct UnlockEnvironment<'a> {
 pub struct RootKey(Secret<[u8; ROOT_KEY_LEN]>);
 
 impl ZeroizeOnDrop for RootKey {}
-
-impl RootKey {
-    /// A new root key, written in place (ADR 0013 row 3): hedged with the
-    /// seed and the process context when a seed is in memory
-    /// (`pigeon.random.root-key.v1`), otherwise 32 bytes from the aborting OS
-    /// draw path (no secret exists yet, ADR 0013 section 3.4).
-    fn generate(hedge: Option<SeedHedge<'_>>) -> Self {
-        let mut root_key = Self::zeroed();
-        match hedge {
-            Some(SeedHedge { seed, context }) => {
-                seed.hedge_root_key_into(context, root_key.fill_in_place());
-            }
-            None => random::fill(root_key.fill_in_place()),
-        }
-        root_key
-    }
-
-    fn zeroed() -> Self {
-        Self(Secret::zeroed())
-    }
-
-    fn fill_in_place(&mut self) -> &mut [u8; ROOT_KEY_LEN] {
-        self.0.fill_in_place()
-    }
-
-    fn expose(&self) -> &[u8; ROOT_KEY_LEN] {
-        self.0.expose()
-    }
-
-    /// Constant-time equality, for the write check and the tests.
-    fn same_as(&self, other: &Self) -> bool {
-        self.expose().ct_eq(other.expose()).into()
-    }
-
-    #[cfg(test)]
-    fn from_test_bytes(bytes: [u8; ROOT_KEY_LEN]) -> Self {
-        let mut root_key = Self::zeroed();
-        root_key.fill_in_place().copy_from_slice(&bytes);
-        root_key
-    }
-}
-
-/// What a root key is hedged with when the account's seed is in memory (ADR
-/// 0013 row 3): the seed (`S`) and the process context of this draw (start
-/// time ‖ root-key counter), so the same seed gives a different root key at
-/// every draw even when the generator repeats `R` (audit finding AUD-CRY L5,
-/// card PS-746).
-#[derive(Clone, Copy)]
-pub(crate) struct SeedHedge<'a> {
-    /// The seed, `S` of row 3.
-    pub(crate) seed: &'a Seed,
-    /// The context of this draw, from the process state of the root-key domain.
-    pub(crate) context: ProcessContext,
-}
 
 /// A wrapped root key: the stored form (spec §3.3). Not secret; it is the
 /// ciphertext and its parameters, validated on read (exact length, known
@@ -468,6 +415,7 @@ mod tests {
     use super::mode::FactorKindId;
     use super::*;
     use crate::kdf::KdfError;
+    use crate::random::process_context::ProcessContext;
     use crate::test_support::exclusive_memory_lock;
 
     const MIB: u64 = 1024 * 1024;

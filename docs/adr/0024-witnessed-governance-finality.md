@@ -619,7 +619,9 @@ ADR 0011 §2.7 V3, S1 and its seal bound, H4 c, H10 a and the relay rule above p
   epoch's admissions, and S4 folds it in. Every other kept seal is **held for the witnesses** only: it is not in the
   seal set, no checkpoint on that branch can list it (V5 needs an administrator of the epoch's state), and it serves H4
   c, H10 a and relaying. It is pending again, with no new verification, as soon as the provisional head moves to a
-  branch on which its account is an administrator after the head.
+  branch on which its account is an administrator after the head. Both kinds are kept seals: a node drops either only
+  when its account leaves `K`, and the read-back of ADR 0022 §2.7 path 6 (by `account_id`, one seal or "none") is answered
+  with either and counts both (card PS-853), because the client cannot see which one a node holds.
 - **Cost and bounds.** The lookup of the account in `K` happens before any signature work, in the order of S1 (size,
   canonical form, account lookup, one seal per account, then the two signatures). `K` is maintained with the states
   that the node computes for the path from `F` to the provisional head anyway (V1). At most one seal is kept per
@@ -993,8 +995,14 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
     loses the provisional head to stay at every node and never becomes final. The filtering holds after restarts,
     after a sync from a peer that still heads for `R_t`, against `R_t` sent again and against entries the seed holder
     signs above `R_t`: no honest witness votes for `R_t` or anything above it, and the seal stays kept at every node.
-    Both orders of the seal against the last head message for `R_t`. The same run with `R_t` justified before the seal
-    arrives ends as b.
+    Both orders of the seal against the last head message for `R_t`. **Read-back** (card PS-853; ADR 0022 §2.7 path 6):
+    while `R_t` holds the provisional head, `A`'s seal is held for the witnesses only at every node, and the read-back
+    answer (by `A`'s `account_id`) of any member node carries it. The honest witnesses' re-signed heads are held back
+    from every member node the client may read back from until the client has its first read-back answer, so that node
+    still heads for `R_t` when it answers, and the assertions that follow are on that first read-back: `A`'s client counts the
+    answer as read back, with no hand-over after it, and shows the network "delivered", not "frozen" (the administrator
+    set after `R_t` holds `T`); it shows "frozen" once `R_t` loses the provisional head. The same run with `R_t`
+    justified before the seal arrives ends as b, and the client shows "lost" once `R_t` is final.
   - d. The closing state's replacement under the S4 exemption (pending Q3(b)): final if it is justified before the
     witnesses hold the seal, and otherwise not.
   - e. **An honest entry that needs the sealed key** (ADR 0011 §2.7 tests 1 a and 2 a with witnesses; ADR 0022 §2.8,
@@ -1108,7 +1116,8 @@ witnesses); send the acknowledgement before storing the floor head (W26's acknow
 (W26's declared case at the margin breaks H1 or H2); let a branch's own `0x03` admissions vote before
 they are final (W10 or W11 fails); put O1 before the witness weights (W1, W3 or W4 fails); let a witness vote for an
 entry that needs a key whose seal it holds (W5 fails); drop a seal whose account is not an administrator after the
-provisional head instead of applying the keeping set of 2.9 (W6 c fails: `R_t` becomes final); remove the stay candidate from the provisional head (W5 fails);
+provisional head instead of applying the keeping set of 2.9 (W6 c fails: `R_t` becomes final); answer the read-back
+with pending seals only (W6 c's read-back case fails: the first read-back returns "none" and a hand-over follows); remove the stay candidate from the provisional head (W5 fails);
 let the gate admit additions before finality (W12 fails); switch to a rotation's key before finality (W12 fails);
 verify approvals at final heights (W13's counting verifier fails); let a witness choose by O5 at a batch (W15 fails);
 drop the epoch floor of H6 (W16 fails); accept `0x03` with the admission threshold only (W10 fails).
@@ -1304,6 +1313,7 @@ of that row for PS-552: W3, W9 (a witness never breaks H1 or H2), W14 (the move 
 | 2026-10-25 | PS-552 (rework r7 after the technical-director re-review TD-PS552R5: 1 HIGH, 1 MEDIUM, 5 LOW; producer decision on the Q-W3 cost) | 1: the intent floor travels only as the signed floor head that set it (verified before it raises anything; stored apart from the latest head; in the exchange, sync, refusals and answers); detection only from verified objects of its own beyond its own greatest counter, vote epoch or floor; refusals and answers only from witnesses answering an outstanding request; W26 floor-attack cases and four mutation controls; the model adversary forges, inflates and replays floors (v3.1, re-run). 2: option (1) of Q-W3 for the written design with the lasting cost stated (R-W2, section 10, status line), always-on guidance and warning (W-6), the ADR stays Proposed until W-S passes, W-S evaluates option (2). LOW: the acknowledger stores the floor head before acknowledging and pulls floor heads at start; the acknowledgement checks the source epoch; the H10 d inequality; W-S and W-1 say strong wait and list floors and W-12; R-W2 long-run figures and metric. INFO: one intent per target epoch (H5 counts intents); W-13 (mesh at scale); W-S re-estimated at 8 points |
 | 2026-10-25 | PS-552 (fix-before-QA list of the technical director's approval, TD-PS552R6) | 1: floor intake separate from the latest-head counter filter (2.4), with its bounds in 2.16 and the 2.18 DoS row. 2: H10 a re-checks acceptability (H4 c, not a sibling of a final entry) and work before signing, otherwise the intent lapses unsigned; 2.9 and W5 aligned. 3: the R-W2 row has three cells. 4: the long-run margin breaches (3 with H10 against 13, all R-W12 (ii)) reported in 2.7 and R-W12 |
 | 2026-11-01 | PS-570 (security lead SL-PS570) | Seal keeping stated once in 2.9: a node keeps a seal while its account is an administrator after the last final entry or after any entry on the path from it to the provisional head, and never drops it because the provisional head already follows an entry that removes the account (before: dropped by V3 when not an administrator after the provisional head, so an unjustified replacement that held the witness heads shed the seal that must beat it); kept seals split into pending and held for the witnesses; H4 c, the 2.9 relay rule, 2.15 sync and 2.17 item 10 point to it; W6 split into a to e (c: the replacement already holds most witness heads when the seal arrives, the seal wins and the witnesses keep filtering; e: ADR 0011 tests 1 a and 2 a with witnesses); one mutation control; the W-S row lists the W6 c case and seal keeping; ADR 0011 §2.7 V3, S1, the bounds and the amendment block point to 2.9 |
+| 2026-11-01 | PS-853 (security lead SL-PS853) | 2.9 "Pending and held for the witnesses": both are kept seals, dropped only when the account leaves `K`, and the read-back of ADR 0022 §2.7 path 6 (by `account_id`, one seal or "none") is answered with either and counts both, because the client cannot see which one a node holds. W6 c gains the read-back case (the honest witnesses' re-signed heads held back from every member node the client may read back from until its first read-back answer, so the node asked still heads for `R_t`: its answer carries `A`'s seal held for the witnesses; the client counts it, shows "delivered", not "frozen", then "frozen" once `R_t` loses the provisional head; "lost" in the run that ends as b). One mutation control: a read-back answered with pending seals only fails that case (the first read-back returns "none" and a hand-over follows); fix-before-Done list of TD-PS853R: that failure stated exactly, the held-back heads cover every node the client may ask |
 
 ## Appendix A. The checkers behind sections 2.5, 2.7 and 9
 

@@ -33,10 +33,19 @@ pub enum StoreError {
     /// Nothing is deleted.
     #[error("the device key locator is unavailable")]
     LocatorUnusable,
-    /// A new locator and a new wrap name different kinds, or a kind change
-    /// that does not change the kind.
+    /// A locator and a wrap name different factor kinds: a new locator and
+    /// a new wrap that disagree (or a wrap with a locator its kind has none
+    /// of), a kind change that keeps the kind, or a replacement wrap of
+    /// another kind than the stored one. The unlock token case is
+    /// [`StoreError::UnlockTokenMismatch`].
     #[error("the locator and the wrap name different factor kinds")]
     KindMismatch,
+    /// The unlock token given to `remove_other_locators` does not name the
+    /// stored wrapped root key: it comes from another profile, from a wrap
+    /// of another kind, or from a wrap replaced since the unlock (PS-841,
+    /// PS-849). Nothing was removed. Not a corrupt locator and wrap pair.
+    #[error("the unlock token does not name the stored key file")]
+    UnlockTokenMismatch,
     /// The device-state record is malformed (length, or a registration id
     /// outside its range). Nothing is regenerated over it: the device keeps
     /// its identity until the user decides (spec §3.2).

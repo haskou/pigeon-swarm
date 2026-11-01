@@ -476,7 +476,7 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
 
     assert_eq!(
         files.remove_other_locators(unlocked_kind_of(&other_profile)),
-        Err(StoreError::KindMismatch)
+        Err(StoreError::UnlockTokenMismatch)
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
     assert!(files.locator_path(0x01).exists(), "hardware locator kept");
@@ -505,7 +505,7 @@ fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
 
     assert_eq!(
         files.remove_other_locators(token),
-        Err(StoreError::KindMismatch)
+        Err(StoreError::UnlockTokenMismatch)
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
     assert!(files.locator_path(0x01).exists());
@@ -540,7 +540,7 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
 
     assert_eq!(
         files.remove_other_locators(token),
-        Err(StoreError::KindMismatch)
+        Err(StoreError::UnlockTokenMismatch)
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
     assert!(files.locator_path(0x01).exists());

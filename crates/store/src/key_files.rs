@@ -395,13 +395,13 @@ impl<'a> KeyFiles<'a> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::KindMismatch`] before any removal when the token does
-    /// not name the stored wrap, the errors of [`KeyFiles::read_for_unlock`],
-    /// or [`StoreError::Io`].
+    /// [`StoreError::UnlockTokenMismatch`] before any removal when the token
+    /// does not name the stored wrap, the errors of
+    /// [`KeyFiles::read_for_unlock`], or [`StoreError::Io`].
     pub fn remove_other_locators(&self, unlocked: UnlockedKind) -> Result<(), StoreError> {
         let (current, _) = self.read_for_unlock()?;
         if !unlocked.names(&current.root_key) {
-            return Err(StoreError::KindMismatch);
+            return Err(StoreError::UnlockTokenMismatch);
         }
         let kind = current.factor_kind();
         for other in KINDS_WITH_A_LOCATOR

@@ -374,16 +374,18 @@ seals are side entries and never take a height. The earlier idea of this ADR, th
 fork choice", was wrong in two places that the security-lead review found; this section replaces it.
 
 **What §2.7 already settles.** A replacement that met its threshold is **final against every seal and every admission**,
-at any node and in any order of arrival (§2.7, "Finality"). So a seal of A that arrives after a handover cannot undo it.
+at any node and in any order of arrival (§2.7, "Finality"). With witnesses, ADR 0024 §2.9 narrows this: a seal that reaches
+the witnesses before the replacement is justified beats it, and a seal that arrives after it is justified cannot undo
+it (first row of the table below).
 ADR 0022 §2.8 item 3, which made a sibling *administrator sealed* entry count the handover without A, is withdrawn by
 §2.7; the "seal wins, network frozen even if the user acted first" outcome of that old rule does not exist. For a
 one-administrator network:
 
 | Order | Result |
 |---|---|
-| The user's replacement meets its threshold, then a seal of A (by anyone) arrives | The replacement is final; the seal finds an account that is no longer an administrator and is dropped (V3). |
+| The user's replacement meets its threshold, then a seal of A (by anyone) arrives | Holds only when the witnesses justified the replacement before the seal reached them (ADR 0024 §2.9): the replacement then becomes final and the seal cannot undo it. Which nodes keep the seal meanwhile, and when they drop it (not before the replacement is final), is ADR 0024 §2.9 ("Seal keeping"). A seal that reaches the witnesses before the replacement is justified beats it, even when the provisional head already follows the replacement (ADR 0024 §2.9, test W6 c); see the third row. |
 | A seal of A is listed in a checkpoint before the replacement | A is not an administrator and the set is empty: governance is frozen (zero administrators, §2.7; ADR 0022 Q6). |
-| A seal of A is pending (held, not yet listed) when the user composes the replacement | The replacement without the seal is valid (S5), but an honest client refuses to approve a checkpoint that omits a seal it holds (S4). **Requirement on PS-550 (pending Q3(b)):** the closing state's own replacement of its own account is exempt from S4 for that account's seal (retiring A is what the seal says), otherwise a seed holder that seals A first can stop the user's handover while it keeps S5 for itself. **The exemption helps only if the replacement is witnessed final before the seal is:** PS-552 is expected to narrow S5 (a witnessed seal voids the non-final approvals of A), so a seal witnessed first still beats a replacement that is not final yet. This is one more reason to run the handover first (section 3). |
+| A seal of A is pending (held, not yet listed) when the user composes the replacement | The replacement without the seal is valid (S5), but an honest client refuses to approve a checkpoint that omits a seal it holds (S4). **Requirement on PS-550 (pending Q3(b)):** the closing state's own replacement of its own account is exempt from S4 for that account's seal (retiring A is what the seal says), otherwise a seed holder that seals A first can stop the user's handover while it keeps S5 for itself. **The exemption helps only if the witnesses justify the replacement before the seal reaches them:** PS-552 narrows S5 through the witnesses (ADR 0024 §2.9), so a seal that reaches them first still beats a replacement that is not justified yet. This is one more reason to run the handover first (section 3). |
 
 **What §2.7 leaves open, and why it matters here.** Honest administrators approve at most one message per (height, round) and
 move a vote to another message only while no entry at that height is complete (R3); a moved vote leaves the earlier
@@ -485,8 +487,8 @@ an account of its own, T, the seed holder needs T to own a member node (an attes
 threshold-1 admission signed as A, and can prepare that long before any reclaim. Then the two conflicting
 replacements are decided as in 2.7: with PS-552 witnessed finality, the one attested first stands; **otherwise the
 seed holder wins**. Either way the user does not win by acting second, and a seal of A made first by the seed holder
-freezes the network unless PS-550 adds the exemption of 2.7 (pending Q3(b)), which helps only if the replacement is witnessed final
-before the seal. If the user no longer holds A's key, the network belongs to the seed holder.
+freezes the network unless PS-550 adds the exemption of 2.7 (pending Q3(b)), which helps only if the witnesses justify the
+replacement before the seal reaches them (ADR 0024 §2.9). If the user no longer holds A's key, the network belongs to the seed holder.
 
 Mitigation:
 
@@ -674,3 +676,4 @@ Points are the proposer's estimates; the producer re-estimates.
 | 2026-10-25 | PS-525 | First version, Proposed |
 | 2026-10-25 | PS-525 (rework r1, security-lead review SL-PS525R, 15 findings) | 1: 2.7 rewritten on ADR 0011 §2.7 with requirements and tests for PS-542, PS-550, PS-552; 2.5 item 2, R1, table, F4 corrected. 2: redemption order and per-prefix limit without global counter or burn (2.2); summary, 2.3, section 3 and section 4 corrected. 3: join requests in flight listed and handled (2.1, 2.4). 4: node-key domains in ADR 0001 [A19] (2.6, F2). 5: attestation verifier checks and head binding (2.6). 6: consent domain, canonical operation, cheapest-first order (2.6). 7: per-item ownership check, `BEGIN IMMEDIATE`, external effects (2.3). 8: one SQLite file or cleanup row, `--reset-ui-values` on a running node (2.1). 9: rerun keeps the earlier `AccountId`; backup restore (2.1). 10: terminal-only output, `docker exec -it`, secret type, proof of possession (2.1, 2.2). 11: deadlocked network cannot rotate (2.4, table, R5). 12: spec amendment rows (section 6). 13: approval screen (2.5 item 6). 14: cards F3, F9 to F12 (section 7). 15: checklist (2.8). INFO: Q3. Q1 and Q2 written as recommendations pending the user |
 | 2026-10-25 | PS-525 (rework r2, security-lead re-review, 2 MEDIUM + 4 LOW) | 1 MEDIUM: the "shared key counts in neither" rule dropped (2.7, section 9); every conflicting pair decided by PS-552 witnessed finality, member nodes attest the first valid sibling seen, never two, never by O4 or O5; R11 reworded; one-administrator text now "otherwise the seed holder wins" (2.5 table, R1, section 3, section 4, R1 row). 2 MEDIUM: the closing state counts only its own local votes against the vote-once-per-height check (2.7, F4 and F5 rows, test, Q3). 3 LOW: spec prefix IPv4 /32, IPv6 /56 (2.3, R10). 4 LOW: proofs outside the signed bytes reject only the copy, consent re-signed per version (2.6, 2.8, F2). 5 LOW: S4 exemption helps only if the replacement is witnessed final before the seal (2.7 table, section 3, F5). 6 LOW: "the set before the operation" is the state after the checkpoint (2.5 item 1, 2.6, section 6) |
+| 2026-11-01 | PS-852 (security lead SL-PS852) | 2.7 table row "meets its threshold, then a seal of A arrives" holds only when the witnesses justified the replacement before the seal reached them, cites ADR 0024 §2.9 ("Seal keeping") for which nodes keep the seal and when they drop it, and names the converse (test W6 c); the "What §2.7 already settles" lead-in, the third row and section 3 say "justified before the seal reaches the witnesses" instead of "witnessed final", as ADR 0024 §2.9 states. No rule changes |

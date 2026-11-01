@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Test-only: an account whose first device has a change to report (card
+//! PS-805). A real `pigeon-node` serves the account; its first device is made
+//! and published through the `sdk` (Argon2id at its production cost, real
+//! signatures); a second device recovers from the seed and lists itself, so the
+//! `DeviceList` the node serves differs from the one the first device knows. The
+//! first device then observes the served list through the public check of the
+//! `sdk`, which is how the core raises a notice. The `cli` is not involved in
+//! raising it.
+//!
+//! One copy serves the integration tests (`tests/notices.rs`) and the unit
+//! tests of `src/notices.rs` (`#[path]`, as `kdf_slots` is shared).
+
+// Integration tests are separate crates, so the `allow-*-in-tests` keys of
+// `clippy.toml` do not reach their helper functions (PS-111).
+#![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
+
+pub mod node_process;
+
+use std::path::{Path, PathBuf};
+
+use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_platform::clock::SystemClock;
+use pigeon_sdk::{
+    Account, Confirmation, DeviceFingerprint, Libp2pConnector, OwnDeviceEvents, Profile,
+    PublishRequest, RegistrationId, SEED_GROUP_LEN, begin_identity, begin_recovery,
+    own_recheck::{UniformDraw, check_own_device_list},
+};
+
+use self::node_process::NodeProcess;
+
+/// The network the node serves and the first device enters.
+const NETWORK: &[u8] = b"public";
+/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
+const NETWORK_HEX: &str = "7075626c6963";
+/// One-time prekeys each device publishes.
+const PREKEYS: usize = 3;
+
+/// The password of every profile of the fixture. The marker lets a test prove
+/// that no output carries it.
+pub const PASSWORD: &str = "PS805-PASSWORD-MARKER notice fixture";
+
+/// A node with an account of two devices, and the first device's profile on
+/// disk, closed. The first device has not observed the second one yet.
+pub struct Fixture {
+    /// The node; killed when the fixture drops.
+    pub node: NodeProcess,
+    /// The address of the node, ending in `/p2p/<peer-id>`.
+    pub address: String,
+    /// The recovery seed text of the account.
+    pub seed: String,
+    /// The profile of the first device.
+    pub first_profile: PathBuf,
+    /// The profile of the second device, which the first one has to notice.
+    pub second_profile: PathBuf,
+    /// The directory of both profiles.
+    pub directory: tempfile::TempDir,
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// Makes the fixture: one node, the first device created and published, then
+/// a second device recovered from the seed.
+pub fn account_with_a_second_device() -> Fixture {
+    let node = NodeProcess::spawn_with(&[
+        "--allow-new-mailboxes",
+        "--max-mailboxes",
+        "16",
+        "--allow-new-identities",
+        "--max-identities",
+        "10",
+        "--served-network",
+        NETWORK_HEX,
+    ]);
+    let address = node.address();
+    let directory = tempfile::tempdir().unwrap();
+    let first_profile = directory.path().join("first.db");
+    let second_profile = directory.path().join("second.db");
+    let seed = runtime().block_on(async {
+        let seed = create_first_device(&address, &first_profile).await;
+        let candidate = begin_recovery(&Libp2pConnector, &address, &seed)
+            .await
+            .unwrap();
+        candidate
+            .activate(
+                &Libp2pConnector,
+                &second_profile,
+                PASSWORD.as_bytes(),
+                PREKEYS,
+                &SystemClock,
+            )
+            .await
+            .unwrap();
+        seed
+    });
+    Fixture {
+        node,
+        address,
+        seed,
+        first_profile,
+        second_profile,
+        directory,
+    }
+}
+
+/// Creates and publishes the first device the way `create-identity` does, and
+/// returns the seed text. The profile is closed when this returns.
+async fn create_first_device(address: &str, profile: &Path) -> String {
+    let mut pending = begin_identity().unwrap();
+    let group = pending.confirmation_group();
+    let (answer, seed) = pending
+        .expose_for_display(|text| {
+            (
+                text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned(),
+                text.to_owned(),
+            )
+        })
+        .unwrap();
+    let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
+        panic!("the asked group was refused");
+    };
+    let identity = confirmed
+        .open_profile(profile, PASSWORD.as_bytes())
+        .unwrap();
+    identity
+        .publish(
+            &Libp2pConnector,
+            &PublishRequest {
+                node_address: address.to_owned(),
+                networks: vec![NETWORK.to_vec()],
+                one_time_prekeys: PREKEYS,
+            },
+            &SystemClock,
+        )
+        .await
+        .unwrap();
+    seed
+}
+
+/// The draw of the check: the first node, the only one there is.
+struct FirstNode;
+
+impl UniformDraw for FirstNode {
+    fn below(&self, _bound: u64) -> u64 {
+        0
+    }
+}
+
+/// Opens the first device's profile and takes its event stream, which holds
+/// the report of the pending notices (the stream a front end reads at unlock).
+pub fn open_first_device(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
+    let profile = Profile::open(&fixture.first_profile, PASSWORD.as_bytes()).unwrap();
+    let events = profile.own_device_events().unwrap();
+    (profile, events)
+}
+
+/// Makes the device fetch and observe the own `DeviceList` once, as the
+/// periodic check of the `sdk` does (ADR 0027 section 2.2). The notice the
+/// core raises is stored, and the event is queued on the stream of `profile`.
+pub fn check_own_list(profile: &Profile, fixture: &Fixture) {
+    let account =
+        Account::from_seed_bytes(fixture.seed.as_bytes(), RegistrationId::generate()).unwrap();
+    let account_id = account.account_id().unwrap();
+    let identity = account.identity().unwrap();
+    let identity_pq = account.identity_pq().unwrap();
+    let keys = RecordSigner::new(&identity, &identity_pq)
+        .unwrap()
+        .keys()
+        .clone();
+    runtime()
+        .block_on(check_own_device_list(
+            profile,
+            &Libp2pConnector,
+            &FirstNode,
+            std::slice::from_ref(&fixture.address),
+            (&account_id, &keys),
+        ))
+        .unwrap();
+}
+
+/// Opens the first device's profile and observes the own list once: the
+/// profile comes back open with its stream, which carries the event.
+pub fn observe_own_list(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
+    let (profile, events) = open_first_device(fixture);
+    check_own_list(&profile, fixture);
+    (profile, events)
+}
+
+/// The fingerprint text of the second device's key, as the device itself
+/// shows it: read from its own profile.
+pub fn second_device_fingerprint(fixture: &Fixture) -> String {
+    let profile = Profile::open(&fixture.second_profile, PASSWORD.as_bytes()).unwrap();
+    let key = profile.device().auth_key().public_key().unwrap();
+    DeviceFingerprint::of(&key).to_string()
+}
+
+/// The device id the second device was listed under.
+pub fn second_device_id(fixture: &Fixture) -> u8 {
+    Profile::open(&fixture.second_profile, PASSWORD.as_bytes())
+        .unwrap()
+        .device_id()
+        .get()
+}

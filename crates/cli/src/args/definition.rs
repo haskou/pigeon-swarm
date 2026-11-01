@@ -35,9 +35,16 @@ pub(super) mod id {
     pub(in super::super) const TIMEOUT_SECS: &str = "timeout_secs";
     pub(in super::super) const EXPECT_STDIN: &str = "expect_stdin";
     pub(in super::super) const ONE_TIME_PREKEYS: &str = "one_time_prekeys";
+    pub(in super::super) const CHANGE: &str = "change";
+    pub(in super::super) const ANSWER: &str = "answer";
 }
 
-/// The whole program: `pigeon-cli` and its four commands.
+/// The answer `mine` of `--answer`.
+pub(super) const ANSWER_MINE: &str = "mine";
+/// The answer `not-mine` of `--answer`.
+pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
+
+/// The whole program: `pigeon-cli` and its five commands.
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
@@ -59,6 +66,7 @@ pub(super) fn cli() -> Command {
         .subcommand(receive())
         .subcommand(create_identity())
         .subcommand(recover())
+        .subcommand(answer_change())
 }
 
 fn send() -> Command {
@@ -195,6 +203,38 @@ fn recover() -> Command {
              The device list and the bundle are published there",
         ))
         .arg(one_time_prekeys())
+}
+
+fn answer_change() -> Command {
+    with_profile(Command::new("answer-change"))
+        .about("Answer one own-device change that the profile reported: `mine` or `not-mine`")
+        .long_about(
+            "Answer one own-device change that the profile reported: `mine` (\"I did this on \
+             another of my devices\") or `not-mine`.\n\n\
+             The answer is local: nothing is signed, revoked or sent, and the account does not \
+             change. It is the only way to end a notice; there is no dismiss. Opens the profile \
+             with the password alone, like `send`: the password is the first line of standard \
+             input, or the first line of `--password-file`.",
+        )
+        .arg(
+            Arg::new(id::CHANGE)
+                .long("change")
+                .value_name("CHANGE")
+                .help("The change id the notice printed: `own-device notice (change N)`")
+                .required(true)
+                .value_parser(value_parser!(u64)),
+        )
+        .arg(
+            Arg::new(id::ANSWER)
+                .long("answer")
+                .value_name("ANSWER")
+                .help(
+                    "`mine` if you made the change on another of your devices, `not-mine` if \
+                     you did not (someone else then holds the recovery seed)",
+                )
+                .required(true)
+                .value_parser([ANSWER_MINE, ANSWER_NOT_MINE]),
+        )
 }
 
 /// Adds the two arguments of [`super::ProfileArgs`], first in the command.

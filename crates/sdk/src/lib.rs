@@ -112,7 +112,9 @@ pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as 
 pub use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
 };
-pub use pigeon_crypto::{device::DeviceId, registration_id::RegistrationId};
+pub use pigeon_crypto::{
+    device::DeviceId, device_fingerprint::DeviceFingerprint, registration_id::RegistrationId,
+};
 pub use pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 pub use pigeon_proto::identity_records::NetworkId;
 pub use pigeon_store::device_state::DeviceState;

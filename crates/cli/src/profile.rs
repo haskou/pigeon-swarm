@@ -21,12 +21,14 @@ use crate::{
     args::ProfileArgs,
     commands::CommandError,
     input::{Input, read_first_line, read_password_line, read_seed_line},
+    notices::NoticeReporter,
 };
 
 /// Opens the profile of `args` with the password alone and returns the state of
 /// this device (its registration id, its device id and the seed the profile
 /// keeps sealed in itself) and the vault of the sealed keys of its mailboxes,
-/// which is the profile itself (card PS-698; PS-826).
+/// which is the profile itself (card PS-698; PS-826), with the reporter of the
+/// own-device notices (card PS-805).
 ///
 /// No seed is read from anywhere: the account is the one the profile is bound
 /// to, so a run cannot be pointed at another account. A path without a profile
@@ -41,12 +43,39 @@ use crate::{
 /// and the run that follows can last hours. A password from `--password-file`
 /// is in its own buffer, wiped when this function returns.
 ///
+/// The reporter is made here, before the profile moves into the vault: its
+/// first event is the report of the pending notices (ADR 0027 section 2.4).
+///
 /// # Errors
 /// [`CommandError::Profile`] for a wrong password, a path without a profile or
 /// a damaged profile; [`CommandError::ProfileKeepsNoSeed`] for a profile made
 /// before profiles kept their seed; [`CommandError::File`] and
 /// [`CommandError::Input`] when the password file cannot be read.
-pub fn open_profile(args: &ProfileArgs, input: &mut Input) -> Result<OpenedProfile, CommandError> {
+pub fn open_profile(
+    args: &ProfileArgs,
+    input: &mut Input,
+) -> Result<(OpenedProfile, NoticeReporter), CommandError> {
+    let profile = unlock_profile(args, input)?;
+    let notices = notice_reporter(&profile)?;
+    // The device id comes from the profile, so a device that is not the first
+    // of its account sends and receives as the device it is.
+    let account = profile.stored_account()?;
+    Ok((
+        OpenedProfile {
+            account,
+            vault: SharedVault::new(profile),
+        },
+        notices,
+    ))
+}
+
+/// Opens the profile of `args` with the password alone, as [`open_profile`]
+/// does, and returns it whole: `answer-change` needs the profile itself, not
+/// its vault.
+///
+/// # Errors
+/// As [`open_profile`].
+pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, CommandError> {
     let from_file;
     let password: &[u8] = match &args.password_file {
         Some(path) => {
@@ -62,13 +91,19 @@ pub fn open_profile(args: &ProfileArgs, input: &mut Input) -> Result<OpenedProfi
         other => CommandError::Profile(other),
     })?;
     tracing::info!("profile opened");
-    // The device id comes from the profile, so a device that is not the first
-    // of its account sends and receives as the device it is.
-    let account = profile.stored_account()?;
-    Ok(OpenedProfile {
-        account,
-        vault: SharedVault::new(profile),
-    })
+    Ok(profile)
+}
+
+/// The reporter of the notices of a profile that was just opened.
+///
+/// # Errors
+/// [`CommandError::NoticeStreamTaken`] if the stream of the profile was taken
+/// before: a freshly opened profile still holds it.
+pub fn notice_reporter(profile: &Profile) -> Result<NoticeReporter, CommandError> {
+    profile
+        .own_device_events()
+        .map(NoticeReporter::new)
+        .ok_or(CommandError::NoticeStreamTaken)
 }
 
 /// What a command takes from the profile it opened.
@@ -183,7 +218,7 @@ fn read_password_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CommandError> {
 // (PS-657); the path is relative to `src/`.
 #[cfg(test)]
 #[path = "../tests/kdf_slots/mod.rs"]
-mod kdf_slots;
+pub(crate) mod kdf_slots;
 
 #[cfg(test)]
 mod tests {
@@ -231,7 +266,7 @@ mod tests {
             &format!("{PASSWORD}\nignored second line\n"),
         );
 
-        let typed = open_profile(
+        let (typed, _typed_notices) = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
         )
@@ -239,7 +274,7 @@ mod tests {
         let typed_ids = (typed.account.registration_id(), typed.account.device_id());
         // One handle per profile file: the first is closed before the second.
         drop(typed);
-        let from_file = open_profile(
+        let (from_file, _file_notices) = open_profile(
             &args(&directory, Some(password_file)),
             &mut from_stdin("m", false),
         )
@@ -260,7 +295,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
 
-        let opened = open_profile(
+        let (opened, _notices) = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
         )
@@ -294,7 +329,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
-        let _held = open_profile(
+        let (_held, _held_notices) = open_profile(
             &args(&directory, None),
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
         )

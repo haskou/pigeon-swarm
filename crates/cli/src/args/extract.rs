@@ -9,10 +9,12 @@
 use std::{any::Any, path::PathBuf};
 
 use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
+use pigeon_sdk::NoticeAnswer;
 
 use super::{
-    Command, CreateIdentityArgs, NetworkIdBytes, ProfileArgs, ReceiveArgs, RecoverArgs, SendArgs,
-    definition::id,
+    AnswerChangeArgs, Command, CreateIdentityArgs, NetworkIdBytes, ProfileArgs, ReceiveArgs,
+    RecoverArgs, SendArgs,
+    definition::{self, id},
 };
 
 /// Why the matches could not be read into the typed structs. Carries argument
@@ -25,7 +27,7 @@ pub(super) enum ExtractError {
     /// An argument is not defined, or holds a value of another type.
     #[error("the argument cannot be read: {0}")]
     Matches(#[from] MatchesError),
-    /// The subcommand is none of the four.
+    /// The subcommand is none of the five.
     #[error("no such command")]
     UnknownCommand,
 }
@@ -81,6 +83,7 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "receive" => receive(&mut matches).map(Command::Receive),
         "create-identity" => create_identity(&mut matches).map(Command::CreateIdentity),
         "recover" => recover(&mut matches).map(Command::Recover),
+        "answer-change" => answer_change(&mut matches).map(Command::AnswerChange),
         _ => Err(ExtractError::UnknownCommand),
     }
 }
@@ -127,5 +130,19 @@ fn recover(matches: &mut ArgMatches) -> Result<RecoverArgs, ExtractError> {
         profile: profile(matches)?,
         node: required::<String>(matches, id::NODE)?,
         one_time_prekeys: required::<usize>(matches, id::ONE_TIME_PREKEYS)?,
+    })
+}
+
+fn answer_change(matches: &mut ArgMatches) -> Result<AnswerChangeArgs, ExtractError> {
+    let answer = match required::<String>(matches, id::ANSWER)?.as_str() {
+        definition::ANSWER_MINE => NoticeAnswer::Mine,
+        definition::ANSWER_NOT_MINE => NoticeAnswer::NotMine,
+        // The value parser admits the two words above and no other.
+        _ => return Err(ExtractError::Missing(id::ANSWER)),
+    };
+    Ok(AnswerChangeArgs {
+        profile: profile(matches)?,
+        change: required::<u64>(matches, id::CHANGE)?,
+        answer,
     })
 }

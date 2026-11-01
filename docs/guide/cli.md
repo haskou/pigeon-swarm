@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has four
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has five
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed.
+`answer-change` answers a change of your devices that the client reported (see
+[Own-device notices](#own-device-notices)).
 `send` and `receive` prove one thing end to end: a message encrypted on one
 machine reaches another machine through a node's mailbox and is decrypted
 there. They keep a profile on disk, protected by a password (see
@@ -259,6 +261,52 @@ printf '%s\n%s\n' "$PASSWORD" "$SEED" | ./dev cargo run -q -p pigeon-cli -- reco
 
 The seed is never an argument, never in the environment and never in the log.
 
+## `answer-change`
+
+Answers one own-device change that the profile reported, with `mine` ("I did this
+on another of my devices") or `not-mine`. The answer is local: nothing is signed,
+revoked or sent, and the account does not change. It is the only way to end a
+notice (see [Own-device notices](#own-device-notices)).
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--change <n>` | yes | none | The change id the notice printed: `own-device notice (change N)`. One change per call. |
+| `--answer <word>` | yes | none | `mine` if you made the change on another of your devices; `not-mine` if you did not. No other word is accepted. |
+
+Standard input carries the password line (unless `--password-file` is given) and
+nothing else. The pending notices are printed on standard error first, the one
+being answered included. Standard output gets `change N answered: mine` (or
+`not-mine`); for `not-mine` it also repeats that someone else holds the recovery
+seed and points to the guidance SE-01. A change that does not exist, or that was
+answered already, is refused with exit code 1 and changes nothing.
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- answer-change --profile alice.db --change 3 --answer mine
+```
+
+## Own-device notices
+
+When the list of devices of your account changes and this device did not make
+the change (a device was added, a device was removed, this device was removed or
+replaced), the client records a notice in the profile. Every command that opens
+the profile (`send`, `receive`, `answer-change`) prints every pending notice on
+**standard error**, as the first thing after the profile opens and before any
+network request, and again before the command writes its own output and when it
+ends. Standard output is never used for a notice, so a script that reads it is
+not disturbed.
+
+A notice names the device it is about by its device id and its whole short
+fingerprint (`XXXX-XXXX-XXXX-XXXX`), the text each device shows on its own row of
+the Devices list. It always says: if you did not make this change, someone else
+holds the recovery seed, and points to the guidance SE-01 (make a new account).
+
+A notice has no expiry and no dismiss: it is printed again by every command until
+you answer its change with `answer-change`. A device that was removed signs and
+sends nothing for the account and keeps its data; delete its profile and link
+again from a remaining device.
+
 ## `receive`
 
 Registers an inbox on a node, writes your contact card, waits for one message,
@@ -324,7 +372,7 @@ printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send -
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send` or `receive`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`), a profile that already exists (`create-identity`, `recover`), a recovery whose new device list the node refuses (the profile stays, unconfirmed, and is not to be removed), a bad seed, a network id that is not 1 to 255 bytes, a contact whose write key this device does not hold, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send` or `receive`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`), a profile that already exists (`create-identity`, `recover`), a recovery whose new device list the node refuses (the profile stays, unconfirmed, and is not to be removed), a bad seed, a network id that is not 1 to 255 bytes, a contact whose write key this device does not hold, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a change id that no notice has or that was answered already (`answer-change`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 
 ## What is not implemented yet

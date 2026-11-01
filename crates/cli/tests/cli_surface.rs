@@ -31,8 +31,14 @@ const RECORD_VARIABLE: &str = "PIGEON_RECORD_CLI_SURFACE";
 
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
-/// The four commands of the program.
-const COMMANDS: [&str; 4] = ["send", "receive", "create-identity", "recover"];
+/// The five commands of the program.
+const COMMANDS: [&str; 5] = [
+    "send",
+    "receive",
+    "create-identity",
+    "recover",
+    "answer-change",
+];
 
 fn cli() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"));
@@ -281,6 +287,32 @@ fn recover_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
+/// The refusals of `answer-change`.
+fn answer_change_refusals() -> Vec<Vec<&'static str>> {
+    vec![
+        vec!["answer-change", "--profile", "p", "--answer", "mine"],
+        vec!["answer-change", "--profile", "p", "--change", "1"],
+        vec![
+            "answer-change",
+            "--profile",
+            "p",
+            "--change",
+            "1",
+            "--answer",
+            "dismiss",
+        ],
+        vec![
+            "answer-change",
+            "--profile",
+            "p",
+            "--change",
+            "one",
+            "--answer",
+            "mine",
+        ],
+    ]
+}
+
 /// Every case of the snapshot: the arguments of one run of the binary.
 fn cases() -> Vec<Vec<&'static str>> {
     let mut cases: Vec<Vec<&'static str>> = vec![
@@ -305,6 +337,7 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(receive_refusals());
     cases.extend(create_identity_refusals());
     cases.extend(recover_refusals());
+    cases.extend(answer_change_refusals());
     cases
 }
 

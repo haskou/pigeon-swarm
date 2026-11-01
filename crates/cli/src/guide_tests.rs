@@ -160,13 +160,19 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "send",
             "receive",
             "create-identity",
-            "recover"
+            "recover",
+            "answer-change"
         ]
     );
     let receive = &sections[2].flags;
     assert!(receive.contains("--expect-stdin"), "{receive:?}");
     let create = &sections[3].flags;
     assert!(create.contains("--network"), "{create:?}");
+    let answer = &sections[5].flags;
+    assert!(
+        answer.contains("--change") && answer.contains("--answer"),
+        "{answer:?}"
+    );
     let recover = &sections[4].flags;
     assert!(recover.contains("--node"), "{recover:?}");
     assert!(!recover.contains("--network"), "{recover:?}");

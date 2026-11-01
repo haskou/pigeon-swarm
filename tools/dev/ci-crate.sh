@@ -330,6 +330,7 @@ cc_scan '(package(pigeon-proto) & test(signing_domains::))' crates/proto/src/lib
 cc_scan '(package(pigeon-crypto) & binary(trusted_revocations))' crates/crypto/tests/trusted_revocations.rs '' 'crates/crypto/tests/trusted_revocations.rs'
 cc_scan '(package(pigeon-sdk) & binary(node_wire))' crates/sdk/tests/node_wire.rs '' 'crates/sdk/tests/support/node_process.rs'
 cc_scan '(package(pigeon-sdk) & binary(f06_link_device))' crates/sdk/tests/f06_link_device.rs '' 'crates/sdk/tests/f06_link_device.rs'
+cc_scan '(package(pigeon-cli) & binary(notices))' crates/cli/tests/notices.rs '' 'crates/cli/tests/notice_support/node_process.rs'
 cc_scan '(package(pigeon-cli) & test(guide_tests::))' crates/cli/src/main.rs 'mod guide_tests;' 'crates/cli/src/guide_tests.rs'
 cc_scan '(package(pigeon-node) & test(guide_tests::))' crates/node/src/lib.rs 'mod guide_tests;' 'crates/node/src/guide_tests.rs'
 

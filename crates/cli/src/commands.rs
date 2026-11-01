@@ -3,7 +3,6 @@
 
 use std::{
     fs,
-    io::Write as _,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -11,16 +10,17 @@ use std::{
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    ContactCard, DeviceIdentity, InboxOutcome, Libp2pConnector, Messenger, NetworkId, NodeRoles,
-    ProfileError, PublishRequest, RecoveryError, error::SdkError,
-    messenger::MIN_RECEIVE_POLL_INTERVAL,
+    AnswerError, ChangeId, ContactCard, DeviceIdentity, InboxOutcome, Libp2pConnector, Messenger,
+    NetworkId, NodeRoles, NoticeAnswer, Profile, ProfileError, PublishRequest, RecoveryError,
+    error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 use zeroize::Zeroizing;
 
 use crate::{
-    args::{CreateIdentityArgs, ReceiveArgs, RecoverArgs, SendArgs},
+    args::{AnswerChangeArgs, CreateIdentityArgs, ReceiveArgs, RecoverArgs, SendArgs},
     hex,
     input::{Input, InputError},
+    notices::{NoticeReporter, SEED_SENTENCE},
     profile::OpenedProfile,
 };
 
@@ -120,6 +120,14 @@ pub enum CommandError {
     /// The two entries of the new password differ.
     #[error("the two passwords are not the same; nothing was created")]
     PasswordMismatch,
+    /// The answer to an own-device change was not taken: no such change, or it
+    /// was answered already (ADR 0027 section 2.4).
+    #[error(transparent)]
+    Answer(#[from] AnswerError),
+    /// The notice stream of a freshly opened profile was taken before, so its
+    /// notices could not be shown. Cannot happen unless the CLI is broken.
+    #[error("the own-device notice stream of the profile was already taken")]
+    NoticeStreamTaken,
     /// The password file can be read by other users.
     #[error(
         "the password file {path} can be read by other users; \
@@ -203,6 +211,7 @@ pub async fn receive(
     args: &ReceiveArgs,
     input: &Input,
     profile: OpenedProfile,
+    notices: &mut NoticeReporter,
 ) -> Result<(), CommandError> {
     let messenger = messenger(profile);
     let roles = NodeRoles::choose(&args.node)?;
@@ -222,16 +231,69 @@ pub async fn receive(
         return Err(CommandError::UnexpectedLinkingBlob);
     };
     tracing::info!(bytes = plaintext.len(), "message received and decrypted");
+    deliver(
+        args,
+        input.message(),
+        &plaintext,
+        notices,
+        (&mut std::io::stderr().lock(), &mut std::io::stdout().lock()),
+    )
+}
+
+/// Hands the received `plaintext` to the user: checks it against `expected`
+/// with `--expect-stdin`, or writes it to `output`. A notice raised while the
+/// command waited is printed to `notes` first, before any output (ADR 0027
+/// section 2.5).
+fn deliver(
+    args: &ReceiveArgs,
+    expected: &[u8],
+    plaintext: &[u8],
+    notices: &mut NoticeReporter,
+    (notes, output): (&mut impl std::io::Write, &mut impl std::io::Write),
+) -> Result<(), CommandError> {
+    notices.report_best_effort(notes);
     if args.expect_stdin {
-        if plaintext.as_slice() != input.message() {
+        if plaintext != expected {
             return Err(CommandError::PayloadMismatch);
         }
-        println!("payload matches");
-        return Ok(());
+        return writeln!(output, "payload matches").map_err(CommandError::Output);
     }
-    std::io::stdout()
-        .write_all(&plaintext)
-        .map_err(CommandError::Output)
+    output.write_all(plaintext).map_err(CommandError::Output)
+}
+
+/// `answer-change`: answers one own-device change of `profile`, `mine` or
+/// `not-mine` (ADR 0027 section 2.4). The answer is local: nothing is signed,
+/// revoked or sent. Standard output gets one line, and for `not-mine` the
+/// pointer to the seed-exposure guidance.
+///
+/// # Errors
+/// [`CommandError::Answer`] when no notice has the change id or it was
+/// answered already; a notices record that does not decode.
+pub fn answer_change(args: &AnswerChangeArgs, profile: &Profile) -> Result<(), CommandError> {
+    profile.answer_own_device_list_change(ChangeId::new(args.change), args.answer)?;
+    let mut out = std::io::stdout().lock();
+    write_answer(&mut out, args.change, args.answer).map_err(CommandError::Output)
+}
+
+/// What `answer-change` prints once the answer is stored.
+fn write_answer(
+    out: &mut impl std::io::Write,
+    change: u64,
+    answer: NoticeAnswer,
+) -> std::io::Result<()> {
+    let word = match answer {
+        NoticeAnswer::Mine => "mine",
+        NoticeAnswer::NotMine => "not-mine",
+    };
+    writeln!(out, "change {change} answered: {word}")?;
+    writeln!(
+        out,
+        "The answer is local: nothing was signed, revoked or sent, and the account did not change."
+    )?;
+    if answer == NoticeAnswer::NotMine {
+        writeln!(out, "{SEED_SENTENCE}")?;
+    }
+    Ok(())
 }
 
 /// `recover`: find the account of `typed_seed` on the node, make the profile at
@@ -347,6 +409,13 @@ mod tests {
     use super::*;
     use crate::args::ProfileArgs;
 
+    /// The fixture of the `deliver` tests (`tests/notice_support`) builds the
+    /// node binary with a nested cargo once and starts the node.
+    /// `tools/dev/nextest-groups-check.py` does not follow a `#[path]` module, so
+    /// this module names the tool itself and lands in the group `nested-cargo`.
+    #[expect(dead_code, reason = "a marker for the group check, read by no code")]
+    const FIXTURE_NESTED_TOOL: &str = "cargo";
+
     #[test]
     fn a_seed_line_that_is_not_text_is_refused_before_any_node_is_asked() {
         let args = RecoverArgs {
@@ -398,6 +467,137 @@ mod tests {
             );
             assert!(!text.contains("remove"), "{text}");
         }
+    }
+
+    fn answer_text(change: u64, answer: NoticeAnswer) -> String {
+        let mut out = Vec::new();
+        write_answer(&mut out, change, answer).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn the_mine_answer_names_the_change_and_says_it_is_local_without_the_seed_warning() {
+        let text = answer_text(5, NoticeAnswer::Mine);
+
+        assert!(text.starts_with("change 5 answered: mine\n"), "{text}");
+        assert!(
+            text.contains("nothing was signed, revoked or sent"),
+            "{text}"
+        );
+        assert!(!text.contains("SE-01"), "{text}");
+    }
+
+    #[test]
+    fn the_not_mine_answer_points_to_the_seed_exposure_guidance() {
+        let text = answer_text(5, NoticeAnswer::NotMine);
+
+        assert!(text.starts_with("change 5 answered: not-mine\n"), "{text}");
+        assert!(
+            text.contains("someone else holds the recovery seed"),
+            "{text}"
+        );
+        assert!(text.contains("SE-01"), "{text}");
+    }
+
+    /// One buffer that two writers append to, so a test sees the order of
+    /// what standard error and standard output got.
+    #[derive(Clone, Default)]
+    struct Shared(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+    impl Shared {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.borrow().clone()).unwrap()
+        }
+    }
+
+    impl std::io::Write for Shared {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn receive_args(expect_stdin: bool) -> ReceiveArgs {
+        ReceiveArgs {
+            profile: ProfileArgs {
+                profile: "/nonexistent/profile.db".into(),
+                password_file: None,
+            },
+            node: vec![],
+            network: crate::args::NetworkIdBytes(b"public".to_vec()),
+            card_out: "/nonexistent/card".into(),
+            timeout_secs: 1,
+            expect_stdin,
+        }
+    }
+
+    #[test]
+    fn the_notices_raised_while_receive_waited_come_before_the_payload() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let fixture = crate::notice_support::account_with_a_second_device();
+        let (profile, events) = crate::notice_support::open_first_device(&fixture);
+        crate::notice_support::check_own_list(&profile, &fixture);
+        let mut notices = NoticeReporter::new(events);
+        let sink = Shared::default();
+
+        deliver(
+            &receive_args(false),
+            b"",
+            b"the decrypted payload",
+            &mut notices,
+            (&mut sink.clone(), &mut sink.clone()),
+        )
+        .unwrap();
+
+        let text = sink.text();
+        let notice = text.find("own-device notice (change ").unwrap();
+        let payload = text.find("the decrypted payload").unwrap();
+        assert!(notice < payload, "{text}");
+    }
+
+    #[test]
+    fn a_payload_that_differs_from_the_expected_one_prints_no_match() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let fixture = crate::notice_support::account_with_a_second_device();
+        let (_profile, events) = crate::notice_support::open_first_device(&fixture);
+        let mut notices = NoticeReporter::new(events);
+        let output = Shared::default();
+
+        let error = deliver(
+            &receive_args(true),
+            b"expected",
+            b"another",
+            &mut notices,
+            (&mut Shared::default(), &mut output.clone()),
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, CommandError::PayloadMismatch));
+        assert_eq!(output.text(), "");
+    }
+
+    #[test]
+    fn a_payload_that_equals_the_expected_one_prints_only_that_it_matches() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let fixture = crate::notice_support::account_with_a_second_device();
+        let (_profile, events) = crate::notice_support::open_first_device(&fixture);
+        let mut notices = NoticeReporter::new(events);
+        let output = Shared::default();
+
+        deliver(
+            &receive_args(true),
+            b"same",
+            b"same",
+            &mut notices,
+            (&mut Shared::default(), &mut output.clone()),
+        )
+        .unwrap();
+
+        assert_eq!(output.text(), "payload matches\n");
     }
 
     #[test]

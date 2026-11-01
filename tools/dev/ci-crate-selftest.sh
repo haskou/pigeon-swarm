@@ -882,7 +882,7 @@ plan_run pigeon-proto pigeon-net
 [[ $plan_code -eq 0 ]] || fail "plan two packages: exit $plan_code: $plan_out"
 grep -qx 'crates: pigeon-cli pigeon-client pigeon-codegen pigeon-net pigeon-node pigeon-proto pigeon-sdk pigeon-sdk-node pigeon-winshim' <<<"$plan_out" \
     || fail "plan two packages: crates line"
-grep -qF -- '-E rdeps(pigeon-proto) | rdeps(pigeon-net) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))' <<<"$plan_out" \
+grep -qF -- '-E rdeps(pigeon-proto) | rdeps(pigeon-net) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))' <<<"$plan_out" \
     || fail "plan two packages: nextest expression"
 if grep -qF 'rdeps(pigeon-sdk)' <<<"$plan_out"; then
     fail "plan two packages: nextest gained a closure-member term"
@@ -898,6 +898,7 @@ scan_all=(
     '(package(pigeon-crypto) & binary(trusted_revocations))'
     '(package(pigeon-sdk) & binary(node_wire))'
     '(package(pigeon-sdk) & binary(f06_link_device))'
+    '(package(pigeon-cli) & binary(notices))'
     '(package(pigeon-cli) & test(guide_tests::))'
     '(package(pigeon-node) & test(guide_tests::))'
 )
@@ -1031,6 +1032,7 @@ scan_exclusions=(
     # `".."` literal, ParentDir, ancestors(), current_dir(), current_exe() or
     # file!() is a marker file. These read only their own crate, or only name
     # the text in a string or a comment. A new row needs that reason checked.
+    'crates/cli/src/main.rs|#[path] to the crate'\''s own tests/notice_support and tests/kdf_slots modules (test-only); reads no other crate'
     'crates/cli/src/profile.rs|#[path] to the crate'\''s own tests/kdf_slots module; reads no other crate'
     'crates/crypto/src/history/tests.rs|include_str of the crate'\''s own history.rs'
     'crates/crypto/src/random.rs|current_exe of its own test binary and include_str of the crate'\''s own tests/vectors file'
@@ -1196,7 +1198,7 @@ stages: fmt clippy members test doc guards reuse flows product wasm
 + cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
 + bash tools/dev/product-member-check.sh pigeon-cli pigeon-client pigeon-core pigeon-crypto pigeon-node pigeon-platform pigeon-sdk pigeon-sdk-node
 + python3 -I tools/dev/nextest-groups-check.py
-+ cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-platform) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
++ cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-platform) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node
 + echo guards
 + echo reuse
@@ -1222,7 +1224,7 @@ stages: fmt clippy members test doc guards reuse flows product
 + cargo clippy --locked --all-targets -p pigeon-cli -- -D warnings
 + bash tools/dev/product-member-check.sh pigeon-cli
 + python3 -I tools/dev/nextest-groups-check.py
-+ cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-cli) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
++ cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-cli) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli
 + echo guards
 + echo reuse

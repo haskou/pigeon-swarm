@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `pigeon-cli`: headless client and bot runner (`create-identity`, `recover`,
-//! `send` and `receive`).
+//! `send`, `receive` and `answer-change`).
 //!
 //! The first statement of `main` is [`startup::secure_process`]: core dumps are
 //! disabled and `SSLKEYLOGFILE` is refused before the command line is parsed,
@@ -15,6 +15,7 @@ mod guide_tests;
 mod hex;
 mod input;
 mod logging;
+mod notices;
 mod profile;
 #[cfg(test)]
 mod scripted;
@@ -29,6 +30,12 @@ use crate::{
     args::{Cli, Command, CreateIdentityArgs, ProfileArgs, RecoverArgs},
     input::Input,
 };
+
+// The fixture of the notice tests, shared with `tests/notices.rs` (one copy, as
+// `kdf_slots` is shared with `profile.rs`).
+#[cfg(test)]
+#[path = "../tests/notice_support/mod.rs"]
+mod notice_support;
 
 fn main() -> ExitCode {
     let hardening = match startup::secure_process() {
@@ -69,15 +76,31 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Recover(args) => recover(args),
         Command::Send(args) => {
             let mut input = read_input(&args.profile)?;
-            let profile = profile::open_profile(&args.profile, &mut input)?;
-            runtime()?.block_on(commands::send(args, profile))?;
-            Ok(())
+            let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
+            // At unlock, before any network request (ADR 0027 section 2.4).
+            notices.report();
+            notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
+                runtime()?.block_on(commands::send(args, profile))?;
+                Ok(())
+            })
         }
         Command::Receive(args) => {
             let mut input = read_input(&args.profile)?;
-            let profile = profile::open_profile(&args.profile, &mut input)?;
-            runtime()?.block_on(commands::receive(args, &input, profile))?;
-            Ok(())
+            let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
+            notices.report();
+            notices.around(|notices| -> Result<(), Box<dyn std::error::Error>> {
+                runtime()?.block_on(commands::receive(args, &input, profile, notices))?;
+                Ok(())
+            })
+        }
+        Command::AnswerChange(args) => {
+            let mut input = read_input(&args.profile)?;
+            let profile = profile::unlock_profile(&args.profile, &mut input)?;
+            let mut notices = profile::notice_reporter(&profile)?;
+            // The pending notices come before the output, the one being
+            // answered included.
+            notices.report();
+            Ok(commands::answer_change(args, &profile)?)
         }
     }
 }

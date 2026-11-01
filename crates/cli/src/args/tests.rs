@@ -11,7 +11,11 @@ use std::path::PathBuf;
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
 use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
-use super::{Cli, Command, CreateIdentityArgs, ReceiveArgs, RecoverArgs, SendArgs};
+use pigeon_sdk::NoticeAnswer;
+
+use super::{
+    AnswerChangeArgs, Cli, Command, CreateIdentityArgs, ReceiveArgs, RecoverArgs, SendArgs,
+};
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 
@@ -51,6 +55,13 @@ fn recover(arguments: &[&str]) -> RecoverArgs {
     }
 }
 
+fn answer_change(arguments: &[&str]) -> AnswerChangeArgs {
+    match parse(arguments).expect("a valid `answer-change`").command {
+        Command::AnswerChange(args) => args,
+        other => panic!("not an `answer-change`: {other:?}"),
+    }
+}
+
 fn path(text: &str) -> PathBuf {
     PathBuf::from(text)
 }
@@ -65,14 +76,23 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_four_commands() {
+fn the_program_has_exactly_the_five_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
         .map(clap::Command::get_name)
         .collect();
     names.sort_unstable();
-    assert_eq!(names, ["create-identity", "receive", "recover", "send"]);
+    assert_eq!(
+        names,
+        [
+            "answer-change",
+            "create-identity",
+            "receive",
+            "recover",
+            "send"
+        ]
+    );
 }
 
 #[test]
@@ -690,4 +710,91 @@ fn recover_refuses_a_negative_prekey_count() {
         "-3",
     ]);
     assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}
+
+#[test]
+fn answer_change_takes_one_change_and_one_answer() {
+    let mine = answer_change(&[
+        "answer-change",
+        "--profile",
+        "p",
+        "--change",
+        "7",
+        "--answer",
+        "mine",
+    ]);
+    let not_mine = answer_change(&[
+        "answer-change",
+        "--profile",
+        "p",
+        "--change",
+        "8",
+        "--answer",
+        "not-mine",
+    ]);
+
+    assert_eq!((mine.change, mine.answer), (7, NoticeAnswer::Mine));
+    assert_eq!(
+        (not_mine.change, not_mine.answer),
+        (8, NoticeAnswer::NotMine)
+    );
+}
+
+#[test]
+fn answer_change_refuses_an_answer_that_is_neither_mine_nor_not_mine() {
+    for word in ["dismiss", "all", "Mine", ""] {
+        let error = refusal(&[
+            "answer-change",
+            "--profile",
+            "p",
+            "--change",
+            "7",
+            "--answer",
+            word,
+        ]);
+        assert_eq!(error.kind(), ErrorKind::InvalidValue, "{word}");
+    }
+}
+
+#[test]
+fn answer_change_needs_both_the_change_and_the_answer_and_has_no_dismiss_all() {
+    for arguments in [
+        vec!["answer-change", "--profile", "p", "--answer", "mine"],
+        vec!["answer-change", "--profile", "p", "--change", "7"],
+        vec![
+            "answer-change",
+            "--profile",
+            "p",
+            "--all",
+            "--answer",
+            "mine",
+        ],
+        vec!["answer-change", "--profile", "p", "--dismiss"],
+    ] {
+        assert!(parse(&arguments).is_err(), "{arguments:?}");
+    }
+}
+
+#[test]
+fn answer_change_refuses_a_change_that_is_not_a_number() {
+    let error = refusal(&[
+        "answer-change",
+        "--profile",
+        "p",
+        "--change",
+        "-1",
+        "--answer",
+        "mine",
+    ]);
+    assert_ne!(error.kind(), ErrorKind::DisplayHelp);
+    let error = refusal(&[
+        "answer-change",
+        "--profile",
+        "p",
+        "--change",
+        "x",
+        "--answer",
+        "mine",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::ValueValidation);
 }

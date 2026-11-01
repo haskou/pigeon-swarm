@@ -9,6 +9,7 @@ mod tests;
 use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
+use pigeon_sdk::NoticeAnswer;
 
 /// `pigeon-cli`: headless Pigeon Swarm client (skeleton).
 ///
@@ -57,6 +58,13 @@ pub enum Command {
     /// keeps the seed sealed in itself, so every later `send` and `receive`
     /// needs the password alone.
     Recover(RecoverArgs),
+    /// Answer one own-device change that the profile reported: `mine` ("I did
+    /// this on another of my devices") or `not-mine`.
+    ///
+    /// The answer is local: nothing is signed, revoked or sent, and the account
+    /// does not change. It is the only way to end a notice; there is no
+    /// dismiss. Opens the profile with the password alone, like `send`.
+    AnswerChange(AnswerChangeArgs),
 }
 
 /// Where the profile of this device is and how to unlock it.
@@ -143,6 +151,17 @@ pub struct RecoverArgs {
     pub node: String,
     /// How many one-time prekeys to publish (one batch holds at most 100).
     pub one_time_prekeys: usize,
+}
+
+/// Arguments of `answer-change`.
+#[derive(Debug)]
+pub struct AnswerChangeArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The change id the notice printed: `own-device notice (change N)`.
+    pub change: u64,
+    /// `mine` or `not-mine`.
+    pub answer: NoticeAnswer,
 }
 
 /// The bytes of one network id given on the command line. A type of its own

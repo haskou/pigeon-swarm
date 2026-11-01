@@ -290,16 +290,16 @@ impl FileSystem for LosesTheCreateRace {
         PlatformFiles.read_bounded(path, max_len)
     }
 
-    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        PlatformFiles.write_atomically(path, bytes)
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> std::io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, _: &Path, _: &[u8]) -> std::io::Result<()> {
+    fn create_new_atomically(&self, _target: KeyFileTarget<'_>, _: &[u8]) -> std::io::Result<()> {
         Err(std::io::ErrorKind::AlreadyExists.into())
     }
 
-    fn remove(&self, path: &Path) -> std::io::Result<()> {
-        PlatformFiles.remove(path)
+    fn remove(&self, target: KeyFileTarget<'_>) -> std::io::Result<()> {
+        PlatformFiles.remove(target)
     }
 
     fn is_owner_only(&self, path: &Path) -> std::io::Result<bool> {
@@ -332,4 +332,15 @@ fn a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and
 
     assert!(matches!(refused, ProfileError::AlreadyExists));
     assert_eq!(files_without_the_lock(&directory), 0);
+}
+
+/// Card PS-865 criterion 7a: the staging database the creation of a profile
+/// writes is the file the platform's `SiblingFile::Staging` names, so the
+/// lock-bound removal of an activation removes this file and no other.
+#[test]
+fn the_staging_suffix_is_the_staging_sibling_file() {
+    assert_eq!(
+        STAGING_SUFFIX,
+        pigeon_platform::key_files::SiblingFile::Staging.suffix()
+    );
 }

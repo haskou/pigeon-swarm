@@ -20,11 +20,28 @@
 //! Nothing here interprets the bytes: the formats belong to `pigeon-crypto`
 //! and `pigeon-store`. This module only reads with a size cap, writes
 //! atomically, removes, and reports or tightens the mode.
+//!
+//! **Every mutation is bound to the profile lock (card PS-865, holder decision
+//! SL-HOLD865).** [`write_atomically`], [`create_new_atomically`] and
+//! [`remove`] take a [`KeyFileTarget`], minted only from a `&mut`
+//! [`ProfileLock`] (module `target`), and no path: overwriting a live key file with garbage
+//! or removing it under another open of the profile is key loss, so no code
+//! may do either without holding the lock of that very database. The reads,
+//! the mode report and [`restrict_to_owner`] change no content and keep a
+//! path. The forms that take a path are private to this module.
+//!
+//! [`ProfileLock`]: crate::profile_lock::ProfileLock
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+mod target;
+
+#[cfg(test)]
+pub(crate) use target::every_sibling_file;
+pub use target::{KeyFileTarget, SiblingFile, TargetRole};
 
 /// How many names of temporary files [`create_new_atomically`] tries before it
 /// gives up: each failed try found a file of that name already there (a
@@ -70,25 +87,54 @@ pub fn read_bounded(path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
     Ok(bytes)
 }
 
-/// Replaces `path` with `bytes` atomically and durably, owner-only (see the
-/// module documentation for the steps).
+/// Replaces the file of `target` with `bytes` atomically and durably,
+/// owner-only (see the module documentation for the steps).
 ///
 /// A temporary file left by an earlier crash (`<file>.tmp`) is removed first:
 /// it never held a committed value, the rename is the commit.
 ///
 /// # Errors
 ///
-/// Any I/O failure; `path` is then unchanged.
-pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Any I/O failure; the file is then unchanged.
+pub fn write_atomically(target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+    write_atomically_at(&target.into_path(), bytes)
+}
+
+/// Like [`write_atomically`], but fails with [`io::ErrorKind::AlreadyExists`]
+/// when the file of `target` exists (see the private form below for the
+/// steps and the guarantees to concurrent callers, PS-693).
+///
+/// # Errors
+///
+/// [`io::ErrorKind::AlreadyExists`], or any I/O failure of the write or the
+/// link; the file is then absent or unchanged.
+pub fn create_new_atomically(target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+    create_new_atomically_at(&target.into_path(), bytes)
+}
+
+/// Removes the file of `target` and makes the removal durable. A missing file
+/// is not an error (the removal is the completion of an explicit re-wrap, ADR
+/// 0008 section 2.10, and may be repeated after a crash).
+///
+/// # Errors
+///
+/// Any other I/O failure.
+pub fn remove(target: KeyFileTarget<'_>) -> io::Result<()> {
+    remove_at(&target.into_path())
+}
+
+/// [`write_atomically`] on a path: private, so only a lock-bound target
+/// reaches it.
+fn write_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = write_temporary(path, bytes)?;
     fs::rename(&temporary, path)?;
     sync_directory(path)
 }
 
-/// Like [`write_atomically`], but fails with [`io::ErrorKind::AlreadyExists`]
-/// when `path` exists: the complete, synced temporary file is hard-linked to
-/// `path` (an exclusive, atomic create) and then removed. For a file that must
-/// never be overwritten by mistake, such as the key file of a new profile.
+/// [`create_new_atomically`] on a path, private like [`write_atomically_at`]:
+/// the complete, synced temporary file is hard-linked to `path` (an
+/// exclusive, atomic create) and then removed. For a file that must never be
+/// overwritten by mistake, such as the key file of a new profile.
 ///
 /// **Concurrent callers (PS-693).** Every call writes its own temporary file,
 /// `<file>.tmp-<n>`, created exclusively, and removes only that file. Of
@@ -108,7 +154,7 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 ///
 /// [`io::ErrorKind::AlreadyExists`], or any I/O failure of the write or the
 /// link; `path` is then absent or unchanged.
-pub fn create_new_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn create_new_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temporary = write_unique_temporary(path, bytes)?;
     match fs::hard_link(&temporary, path) {
         Ok(()) => {
@@ -190,14 +236,8 @@ pub fn create_new_private(path: &Path) -> io::Result<File> {
     create_exclusive(path)
 }
 
-/// Removes `path` and makes the removal durable. A missing file is not an
-/// error (the removal is the completion of an explicit re-wrap, ADR 0008
-/// section 2.10, and may be repeated after a crash).
-///
-/// # Errors
-///
-/// Any other I/O failure.
-pub fn remove(path: &Path) -> io::Result<()> {
+/// [`remove`] on a path, private like [`write_atomically_at`].
+fn remove_at(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Ok(()) => sync_directory(path),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -386,15 +426,19 @@ fn restrict(_path: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
+mod create_race_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile_lock::ProfileLock;
 
     #[test]
     fn a_written_file_reads_back_and_leaves_no_temporary() {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.rootkey");
-        write_atomically(&path, b"first").expect("write");
-        write_atomically(&path, b"second").expect("replace");
+        write_atomically_at(&path, b"first").expect("write");
+        write_atomically_at(&path, b"second").expect("replace");
         assert_eq!(read_bounded(&path, 4096).expect("read"), b"second");
         assert!(!temporary_path(&path).expect("named").exists());
     }
@@ -405,7 +449,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.locator-01");
-        write_atomically(&path, b"locator").expect("write");
+        write_atomically_at(&path, b"locator").expect("write");
         let mode = fs::metadata(&path).expect("metadata").permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert!(is_owner_only(&path).expect("mode"));
@@ -417,7 +461,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.rootkey");
-        write_atomically(&path, b"x").expect("write");
+        write_atomically_at(&path, b"x").expect("write");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
         assert!(!is_owner_only(&path).expect("mode"));
         restrict_to_owner(&path).expect("restrict");
@@ -447,7 +491,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.rootkey");
         fs::write(temporary_path(&path).expect("named"), b"half written").expect("plant");
-        write_atomically(&path, b"complete").expect("write");
+        write_atomically_at(&path, b"complete").expect("write");
         assert_eq!(read_bounded(&path, 64).expect("read"), b"complete");
     }
 
@@ -472,9 +516,9 @@ mod tests {
     fn removing_twice_is_fine() {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.locator-10");
-        write_atomically(&path, b"x").expect("write");
-        remove(&path).expect("remove");
-        remove(&path).expect("remove again");
+        write_atomically_at(&path, b"x").expect("write");
+        remove_at(&path).expect("remove");
+        remove_at(&path).expect("remove again");
         assert!(!path.exists());
     }
 
@@ -482,8 +526,8 @@ mod tests {
     fn create_new_refuses_an_existing_file_and_leaves_it_unchanged() {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("profile.db.rootkey");
-        create_new_atomically(&path, b"first").expect("create");
-        let error = create_new_atomically(&path, b"second").expect_err("exists");
+        create_new_atomically_at(&path, b"first").expect("create");
+        let error = create_new_atomically_at(&path, b"second").expect_err("exists");
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(read_bounded(&path, 64).expect("read"), b"first");
         assert!(!temporary_path(&path).expect("named").exists());
@@ -491,9 +535,87 @@ mod tests {
     }
 
     #[test]
+    fn the_mutators_act_on_the_file_their_target_names() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let database = directory.path().join("profile.db");
+        let key_file = directory.path().join("profile.db.rootkey");
+        let mut lock = ProfileLock::acquire(&database).expect("lock");
+
+        create_new_atomically(lock.sibling_target(SiblingFile::KeyFile), b"first").expect("create");
+        assert_eq!(read_bounded(&key_file, 64).expect("read"), b"first");
+        write_atomically(lock.sibling_target(SiblingFile::KeyFile), b"second").expect("replace");
+        assert_eq!(read_bounded(&key_file, 64).expect("read"), b"second");
+        remove(lock.sibling_target(SiblingFile::KeyFile)).expect("remove");
+        assert!(!key_file.exists());
+    }
+
+    /// Every name of a profile `<dir>/profilex`: the database, the lock
+    /// sidecar, every sibling file, and each with `.tmp` and `.tmp-7`.
+    fn populate_profilex(directory: &Path) {
+        let mut tails = vec![String::new(), ".lock".to_owned()];
+        tails.extend(
+            target::every_sibling_file()
+                .into_iter()
+                .map(SiblingFile::suffix),
+        );
+        for tail in tails {
+            for temporary in ["", ".tmp", ".tmp-7"] {
+                let name = format!("profilex{tail}{temporary}");
+                fs::write(directory.join(name), b"victim").expect("victim file");
+            }
+        }
+    }
+
+    fn listing_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut listing: Vec<(String, Vec<u8>)> = fs::read_dir(directory)
+            .expect("list")
+            .map(|entry| {
+                let entry = entry.expect("entry");
+                let name = entry.file_name().to_string_lossy().into_owned();
+                (name, fs::read(entry.path()).expect("read"))
+            })
+            .filter(|(name, _)| name.starts_with("profilex"))
+            .collect();
+        listing.sort();
+        listing
+    }
+
+    /// Criterion 7d (review SL-PS865 r2 A): every target the lock of
+    /// `<dir>/profile` can mint, written and removed, leaves every file of the
+    /// fully populated profile `<dir>/profilex` beside it as it was.
+    #[test]
+    fn every_target_of_one_profile_leaves_a_populated_neighbour_untouched() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        populate_profilex(directory.path());
+        let before = listing_of(directory.path());
+        let mut lock = ProfileLock::acquire(&directory.path().join("profile")).expect("lock");
+
+        for file in target::every_sibling_file() {
+            write_atomically(lock.sibling_target(file), b"mine").expect("write");
+            remove(lock.sibling_target(file)).expect("remove");
+        }
+        remove(lock.database_target()).expect("remove the database");
+
+        assert_eq!(listing_of(directory.path()), before);
+    }
+
+    #[test]
+    fn the_database_target_removes_the_database_and_leaves_the_lock_sidecar() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let database = directory.path().join("profile.db");
+        fs::write(&database, b"database").expect("database file");
+        let mut lock = ProfileLock::acquire(&database).expect("lock");
+
+        remove(lock.database_target()).expect("remove");
+
+        assert!(!database.exists());
+        assert!(directory.path().join("profile.db.lock").exists());
+    }
+
+    #[test]
     fn a_path_without_a_file_name_is_refused() {
         for path in [Path::new(".."), Path::new("/")] {
-            let error = write_atomically(path, b"x").expect_err("no file name");
+            let error = write_atomically_at(path, b"x").expect_err("no file name");
             assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         }
     }

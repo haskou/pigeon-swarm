@@ -9,7 +9,8 @@
 //!   already revoked) signs nothing. Publishing the record and the rotation of
 //!   the mailbox write keys that follows are the revoke flow of card PS-025.
 //! - [`Profile::delete_this_device_profile`] removes the profile of this
-//!   device: the database, its sidecars and the key file. The identity itself
+//!   device: the database, its sidecars, the key file and every locator,
+//!   under the profile lock it holds (card PS-865). The identity itself
 //!   stays in the network: only the data of this device goes (ADR 0020, the
 //!   account deletion row of the store policies).
 //!
@@ -21,13 +22,12 @@ use pigeon_crypto::{
     account::AccountId,
     identity_records::device_list::{DeviceSet, observation::observed_set::ObservedKeyState},
 };
-use pigeon_store::key_files::PlatformFiles;
+use pigeon_store::{error::StoreError, key_files::PlatformFiles};
 
 use super::{Profile, ProfileError, UserAuthorization, own_standing::OwnKeyStanding};
 use crate::{
     error::SdkError,
     profile::AuthorizationError,
-    recovery::discard::remove_profile_files,
     revocation::{RevocationError, sign_revocation},
 };
 
@@ -46,8 +46,9 @@ pub enum OwnExitError {
     /// The profile's own seed could not be opened.
     #[error(transparent)]
     Profile(#[from] ProfileError),
-    /// A file of the profile could not be removed; the key file is removed
-    /// last, so the profile can still be opened.
+    /// A file of the profile could not be removed; the key file goes only
+    /// after every database file, and the locators only after the key file,
+    /// so the profile can still be opened.
     #[error("a file of this device's profile could not be removed ({0:?})")]
     FilesNotRemoved(std::io::ErrorKind),
 }
@@ -110,26 +111,31 @@ impl Profile {
     }
 
     /// Removes the profile of this device from the disk: the database, its
-    /// sidecars and the key file. It is final for this device and changes
-    /// nothing in the network: the account stays, this device's key stays
-    /// listed until a remaining device revokes it.
+    /// sidecars, the key file and the locator of every kind. It is final for
+    /// this device and changes nothing in the network: the account stays,
+    /// this device's key stays listed until a remaining device revokes it.
     ///
-    /// `authorization` is spent first (it must be this profile's). The profile
-    /// is closed before its files go.
+    /// `authorization` is spent first (it must be this profile's). The
+    /// database is closed before its files go, and the profile lock is held
+    /// until the last file went (card PS-865): no other process opens or
+    /// creates the profile in between.
     ///
     /// # Errors
     /// [`OwnExitError::Revocation`] with an authorization error for another
     /// device's confirmation, [`OwnExitError::Profile`] when the seed cannot be
-    /// opened, [`OwnExitError::FilesNotRemoved`] when a file stays.
+    /// opened or the profile path cannot be resolved,
+    /// [`OwnExitError::FilesNotRemoved`] when a file stays.
     pub fn delete_this_device_profile(
         self,
         authorization: UserAuthorization,
     ) -> Result<(), OwnExitError> {
         let account = self.stored_account()?;
         authorization.spend_for(&account)?;
-        let database_path = self.database_path.clone();
-        drop(self);
-        remove_profile_files(&database_path, &PlatformFiles).map_err(OwnExitError::FilesNotRemoved)
+        self.remove_files(&PlatformFiles)
+            .map_err(|error| match error {
+                ProfileError::Store(StoreError::Io(kind)) => OwnExitError::FilesNotRemoved(kind),
+                other => OwnExitError::Profile(other),
+            })
     }
 
     /// The account of this profile, derived from its seed when it opened.

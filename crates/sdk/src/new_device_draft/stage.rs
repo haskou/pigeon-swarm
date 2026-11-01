@@ -11,6 +11,7 @@ use std::{
 use pigeon_crypto::{
     device::DeviceId, identity_records::device_list::VerifiedDeviceList, seed::Seed,
 };
+use pigeon_platform::{key_files::SiblingFile, profile_lock::ProfileLock};
 use pigeon_store::{
     database::Database,
     device_state::DeviceState,
@@ -27,27 +28,24 @@ use crate::{
     error::SdkError,
     linking::CarriedGrant,
     profile::{
-        activation_records::ActivationRecords,
-        device_id::{RECORD_NAME, STAGING_SUFFIX},
-        own_observation::write_activation_baseline,
-        stored_seed,
+        activation_records::ActivationRecords, device_id::RECORD_NAME,
+        own_observation::write_activation_baseline, stored_seed,
     },
 };
-
-/// `SQLite` leaves this next to a database while a transaction is open.
-const JOURNAL_SUFFIX: &str = "-journal";
 
 /// Steps 2 to 4: the staging database, the key file, the rename.
 ///
 /// `seed` is the seed of the linked account (checked against the draft's
-/// account before), sealed in step 2 with the account binding.
+/// account before), sealed in step 2 with the account binding. `lock` is the
+/// profile lock of `database_path`: the key file is created under it (card
+/// PS-865).
 pub(super) fn build(
     secrets: &Secrets,
     database_path: &Path,
     (device_id, seed): (DeviceId, &Seed),
     (grants, records): (&[CarriedGrant], &ActivationRecords),
     lists: (&VerifiedDeviceList, &VerifiedDeviceList),
-    key_files: &KeyFiles<'_>,
+    (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
 ) -> Result<(), StoreError> {
     let staging = staging_path(database_path);
     stage_database(
@@ -67,7 +65,7 @@ pub(super) fn build(
             .clone()
             .ok_or(StoreError::NoProfile)?,
     };
-    key_files.create(&key_file, None)?;
+    key_files.create(lock, &key_file, None)?;
     std::fs::rename(&staging, database_path)?;
     Ok(())
 }
@@ -152,26 +150,25 @@ fn record_registrations(
     Ok(())
 }
 
+/// `<db>.creating`, by the rendering of the platform's
+/// `SiblingFile::Staging`, so the path the staging database is written at is
+/// the file `remove_staging` removes.
 pub(super) fn staging_path(database_path: &Path) -> PathBuf {
-    with_suffix(database_path, STAGING_SUFFIX)
-}
-
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name: OsString = path.as_os_str().to_owned();
-    name.push(suffix);
+    let mut name: OsString = database_path.as_os_str().to_owned();
+    name.push(SiblingFile::Staging.suffix());
     name.into()
 }
 
-/// Removes the staging database and its journal.
+/// Removes the staging database and its journal, through targets minted from
+/// `lock`, the profile lock of the database (card PS-865: no file beside a
+/// profile is removed without it).
 pub(super) fn remove_staging(
-    database_path: &Path,
+    lock: &mut ProfileLock,
     files: &dyn FileSystem,
 ) -> Result<(), StoreError> {
-    let staging = staging_path(database_path);
-    let journal = with_suffix(&staging, JOURNAL_SUFFIX);
     let mut first_failure = None;
-    for path in [staging, journal] {
-        if let Err(error) = files.remove(&path) {
+    for file in [SiblingFile::Staging, SiblingFile::StagingJournal] {
+        if let Err(error) = files.remove(lock.sibling_target(file)) {
             first_failure.get_or_insert(StoreError::from(error));
         }
     }
@@ -179,16 +176,15 @@ pub(super) fn remove_staging(
 }
 
 /// Removes what an activation that did not finish leaves: the staging
-/// database and a key file with no database. Tries everything and returns the
-/// first failure.
+/// database, and a key file with no database, which the store removes only
+/// when no database file is there (`KeyFiles::remove_incomplete_creation`,
+/// under `lock`). Tries both and returns the first failure.
 pub(super) fn clear_incomplete(
-    database_path: &Path,
     key_files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
     files: &dyn FileSystem,
 ) -> Result<(), StoreError> {
-    let staging = remove_staging(database_path, files);
-    let key_file = files
-        .remove(&key_files.key_file_path())
-        .map_err(StoreError::from);
+    let staging = remove_staging(lock, files);
+    let key_file = key_files.remove_incomplete_creation(lock);
     staging.and(key_file)
 }

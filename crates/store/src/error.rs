@@ -320,9 +320,15 @@ pub enum StoreError {
     /// conversion or a misuse of the driver).
     #[error("database driver error")]
     SqliteDriver,
-    /// A database path without a file name (`..`, `/`, empty): the key files
-    /// are named after it.
-    #[error("the database path has no file name")]
+    /// A database path the key files cannot be named after: no file name
+    /// (`..`, `/`, empty), a dangling symlink, or a file name the database
+    /// name rule of `pigeon_platform::profile_lock::canonical_database_path`
+    /// refuses (card PS-865, review SL-PS865, criterion 7b): not printable
+    /// ASCII, one of `< > : " / \ | ? * ~`, a trailing `.` or space, a DOS
+    /// device stem, or the tail of a file beside a profile (`.rootkey`,
+    /// `.locator-<kk>`, `.lock`, `-wal`, `-shm`, `-journal`, `.creating`,
+    /// `.tmp`, `.tmp-<n>`, any ASCII case).
+    #[error("the database path cannot name the files of a profile")]
     InvalidPath,
     /// A file-system failure; carries the error kind only.
     #[error("file system error: {0:?}")]

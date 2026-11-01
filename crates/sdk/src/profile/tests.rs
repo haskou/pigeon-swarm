@@ -21,14 +21,18 @@ use pigeon_crypto::{
     prekeys::MAX_PREKEY_ID,
 };
 use pigeon_platform::{
-    key_files::{ReadError, permission_bits, widen_permission_bits},
+    key_files::{
+        KeyFileTarget, ReadError, SiblingFile, TargetRole, permission_bits, widen_permission_bits,
+    },
     memory::{MemInfo, MemoryProbe},
 };
 use tracing::{Event, Level, Metadata, field::Field, field::Visit, span};
 
 mod authorization;
+mod canonical_names;
 mod device_id;
 mod key_file_lock;
+mod removal;
 mod root_key_hedge;
 mod single_open;
 mod stored_seed;
@@ -448,21 +452,21 @@ impl FileSystem for WritesFail {
         PlatformFiles.read_bounded(path, max_len)
     }
 
-    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         self.attempts.fetch_add(1, Ordering::SeqCst);
         if self.fail {
             Err(io::Error::other("disk full"))
         } else {
-            PlatformFiles.write_atomically(path, bytes)
+            PlatformFiles.write_atomically(target, bytes)
         }
     }
 
-    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(path, bytes)
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
     }
 
-    fn remove(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.remove(path)
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        PlatformFiles.remove(target)
     }
 
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
@@ -697,16 +701,16 @@ impl FileSystem for ModeFaults {
         PlatformFiles.read_bounded(path, max_len)
     }
 
-    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(path, bytes)
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(path, bytes)
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
     }
 
-    fn remove(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.remove(path)
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        PlatformFiles.remove(target)
     }
 
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {

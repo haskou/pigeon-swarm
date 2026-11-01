@@ -22,7 +22,10 @@
 //!   never interleave. Without that, a re-wrap that read kind K, then a kind
 //!   change from K, then the re-wrap's write would leave a key file of kind K
 //!   whose locator the kind change removed (SL-PS842H follow-up, MEDIUM);
-//! - a lock cannot be forged: `ProfileLock::acquire` is its only constructor.
+//! - a lock cannot be forged: `ProfileLock::acquire` is its only constructor;
+//! - every write and removal goes to a `KeyFileTarget` minted from that lock
+//!   (card PS-865): the lock-bound target names the files of the lock's
+//!   database, and the platform mutators take nothing else.
 
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
 use pigeon_platform::profile_lock::ProfileLock;
@@ -62,7 +65,7 @@ impl KeyFiles<'_> {
             database_key: current.database_key,
         };
         self.files
-            .write_atomically(&self.key_file_path(), &replaced.encode())?;
+            .write_atomically(Self::key_file_target(lock), &replaced.encode())?;
         Ok(())
     }
 
@@ -97,13 +100,15 @@ impl KeyFiles<'_> {
         }
         check_pair(&key_file, new_locator)?;
         if let Some(locator) = new_locator {
-            self.files
-                .write_atomically(&self.locator_path(locator.kind()), &locator.encode())?;
+            self.files.write_atomically(
+                Self::locator_target(lock, locator.kind()),
+                &locator.encode(),
+            )?;
         }
         self.files
-            .write_atomically(&self.key_file_path(), &key_file.encode())?;
+            .write_atomically(Self::key_file_target(lock), &key_file.encode())?;
         if old_kind != KIND_NONE {
-            self.files.remove(&self.locator_path(old_kind))?;
+            self.files.remove(Self::locator_target(lock, old_kind))?;
         }
         Ok(())
     }
@@ -139,19 +144,8 @@ impl KeyFiles<'_> {
             .into_iter()
             .filter(|other| *other != kind)
         {
-            self.files.remove(&self.locator_path(other))?;
+            self.files.remove(Self::locator_target(lock, other))?;
         }
         Ok(())
-    }
-
-    /// The first step of every rewrite: `lock` is the lock of this database,
-    /// or nothing is read, written or removed. Only paths are compared, with
-    /// no file operation through [`super::FileSystem`] (SL-PS842H).
-    fn refuse_the_lock_of_another_database(&self, lock: &ProfileLock) -> Result<(), StoreError> {
-        if lock.is_lock_of(&self.database) {
-            Ok(())
-        } else {
-            Err(StoreError::LockOfAnotherDatabase)
-        }
     }
 }

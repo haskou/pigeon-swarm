@@ -237,8 +237,14 @@ impl Profile {
             Err(StoreError::NoProfile) => {
                 let seed = source.caller().ok_or(StoreError::NoProfile)?;
                 let by_recovery = mode == OpenMode::CreateNew;
+                // The key files of a new profile are written under its lock
+                // (card PS-865, finding E4). A handle without the lock (only
+                // the play of a second process in a unit test) creates
+                // nothing: another handle holds the file.
+                let creation_lock = lock.as_mut().ok_or(ProfileError::AlreadyOpen)?;
                 let (root_key, database) = create(
                     &files,
+                    creation_lock,
                     typed,
                     seed,
                     (requested, by_recovery),
@@ -378,6 +384,7 @@ pub(crate) mod own_standing;
 pub(crate) mod pending_publication;
 mod received_grants;
 mod recovery_mark;
+mod removal;
 #[cfg(test)]
 mod sharing;
 mod stored_contacts;

@@ -27,15 +27,23 @@
 //! store's key-file rewrites take the lock as `&mut ProfileLock` and refuse
 //! the lock of another database, so holding some lock is not enough to change
 //! the key files of a profile the caller did not open.
+//!
+//! The lock is also the only source of a key-file target (card PS-865, holder
+//! decision SL-HOLD865): `pigeon_platform::key_files::KeyFileTarget` is minted
+//! from `&mut ProfileLock` and names a file beside the canonical database the
+//! lock was taken for, so every mutation of a key file, a locator or the
+//! database file itself needs the lock of that very database.
 
 use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod reserved_names;
+
 /// Suffix of the sidecar file that carries the lock, appended to the database
-/// path.
-const LOCK_SUFFIX: &str = ".lock";
+/// path. A key-file target never names it (`key_files::KeyFileTarget`).
+pub(crate) const LOCK_SUFFIX: &str = ".lock";
 
 /// Why the lock of a profile file could not be taken.
 #[derive(Debug, thiserror::Error)]
@@ -85,7 +93,10 @@ pub fn lock_path(database_path: &Path) -> PathBuf {
 }
 
 /// The canonical path of the database at `database_path`, from which the
-/// sidecar of the lock is derived.
+/// sidecar of the lock and the names of the key files are derived (card
+/// PS-865, finding E11: one base for the lock, the key-file targets and every
+/// reader of the key files, so two spellings of one database read and write
+/// the same key file).
 ///
 /// Two spellings of one database through a symlink (a linked database file, or
 /// a database in a linked directory) would otherwise get two sidecars, and so
@@ -97,7 +108,40 @@ pub fn lock_path(database_path: &Path) -> PathBuf {
 /// A path without a file name is refused before either probe: there is no
 /// sidecar to name beside it, and the answer must not depend on what the
 /// directory it names would allow.
-fn canonical_database_path(database_path: &Path) -> io::Result<PathBuf> {
+///
+/// A dangling symlink is refused too (card PS-865): resolving only its
+/// directory would name the key files after the link while the database
+/// lands on the link's target, so the next open, which resolves the whole
+/// path, would find no key file. A profile can never be created through such
+/// a link anyway: the exclusive create of the database refuses a symlink.
+///
+/// The database file name is held to the rule of module `reserved_names`
+/// (review SL-PS865 item 1, criterion 7b of card PS-865): printable ASCII
+/// without `< > : " / \ | ? * ~`, no trailing `.` or space, no DOS device
+/// stem, and no tail of a file beside a profile (`.lock`, `.rootkey`,
+/// `.locator-<kk>`, `-wal`, `-shm`, `-journal`, `.creating`, `.tmp`,
+/// `.tmp-<n>`, any ASCII case). Otherwise the database would take a lock that
+/// is not the lock of the profile whose file it is, or a name a file system
+/// treats as another one, and its removal would remove a file of that
+/// profile. The spelled name is checked before any probe of the file system,
+/// the canonical name after it.
+///
+/// # Errors
+/// [`io::ErrorKind::InvalidInput`] for a path without a file name, a dangling
+/// symlink or a file name the rule refuses; the error of the
+/// canonicalization otherwise (a missing directory, no permission).
+pub fn canonical_database_path(database_path: &Path) -> io::Result<PathBuf> {
+    if let Some(spelled) = database_path.file_name() {
+        refuse_unless_allowed(Some(spelled))?;
+    }
+    let canonical = resolve_database_path(database_path)?;
+    refuse_unless_allowed(canonical.file_name())?;
+    Ok(canonical)
+}
+
+/// The canonical path of `database_path` by the rules of
+/// [`canonical_database_path`], before the check of its file name.
+fn resolve_database_path(database_path: &Path) -> io::Result<PathBuf> {
     let file_name = database_path.file_name().ok_or_else(|| {
         let shown = database_path.display();
         io::Error::new(
@@ -108,11 +152,31 @@ fn canonical_database_path(database_path: &Path) -> io::Result<PathBuf> {
     if database_path.exists() {
         return std::fs::canonicalize(database_path);
     }
+    if std::fs::symlink_metadata(database_path).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the profile path is a symlink to nothing",
+        ));
+    }
     let parent = database_path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     Ok(std::fs::canonicalize(parent)?.join(file_name))
+}
+
+/// Refuses a database file name that is missing (a symlink to the root) or
+/// that `reserved_names::is_allowed_database_name` refuses.
+fn refuse_unless_allowed(file_name: Option<&std::ffi::OsStr>) -> io::Result<()> {
+    let allowed = file_name
+        .is_some_and(|name| reserved_names::is_allowed_database_name(name.as_encoded_bytes()));
+    if !allowed {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the profile file name is not a plain ASCII name apart from the files beside a profile",
+        ));
+    }
+    Ok(())
 }
 
 impl ProfileLock {
@@ -152,6 +216,13 @@ impl ProfileLock {
     pub fn is_lock_of(&self, database_path: &Path) -> bool {
         canonical_database_path(database_path)
             .is_ok_and(|canonical| canonical == self.canonical_database)
+    }
+
+    /// The canonical path of the database this lock was taken for: the base
+    /// of every key-file target minted from it. Crate-private, so no other
+    /// crate gets a path from a lock.
+    pub(crate) fn canonical_database(&self) -> &Path {
+        &self.canonical_database
     }
 }
 
@@ -251,6 +322,129 @@ mod tests {
             ProfileLock::acquire(Path::new("/")),
             Err(LockError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_is_refused_before_any_sidecar_is_made() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().expect("tempdir");
+        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+
+        let refused = ProfileLock::acquire(&directory.path().join("link.db"));
+
+        assert!(matches!(
+            refused,
+            Err(LockError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput
+        ));
+        assert!(!directory.path().join("link.db.lock").exists());
+        assert!(!directory.path().join("profile.db.lock").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_canonical_path_of_a_symlinked_file_is_its_target() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().expect("tempdir");
+        std::fs::write(database_in(&directory), b"").expect("database file");
+        symlink("profile.db", directory.path().join("link.db")).expect("symlink");
+
+        assert_eq!(
+            canonical_database_path(&directory.path().join("link.db")).expect("canonical"),
+            canonical_database_path(&database_in(&directory)).expect("canonical"),
+        );
+    }
+
+    #[test]
+    fn a_database_named_like_a_file_beside_a_profile_is_refused_before_any_sidecar_is_made() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        for name in [
+            "profile.db.RootKey",
+            "profile.db.Lock",
+            "profile.db.Locator-0A",
+            "foo-Wal",
+            "foo-sHm",
+            "foo-Journal",
+            "profile.db.Creating",
+            "profile.db.rootkey.Tmp",
+            "profile.db.rootkey.tmp-7",
+            "foo-wal.",
+        ] {
+            let refused = ProfileLock::acquire(&directory.path().join(name));
+
+            assert!(
+                matches!(
+                    &refused,
+                    Err(LockError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput
+                ),
+                "{name}: {refused:?}"
+            );
+        }
+        let left: Vec<_> = std::fs::read_dir(directory.path())
+            .expect("read directory")
+            .collect();
+        assert!(left.is_empty(), "no sidecar made: {left:?}");
+    }
+
+    #[test]
+    fn a_profile_and_one_named_like_its_sidecar_cannot_share_a_directory() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let _foo = ProfileLock::acquire(&directory.path().join("foo")).expect("lock of foo");
+
+        assert!(ProfileLock::acquire(&directory.path().join("foo-wal")).is_err());
+        assert!(!directory.path().join("foo-wal.lock").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_reserved_name_is_refused_by_its_target_name() {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir().expect("tempdir");
+        std::fs::write(directory.path().join("profile.db.rootkey"), b"").expect("key file");
+        symlink("profile.db.rootkey", directory.path().join("link.db")).expect("symlink");
+
+        assert!(ProfileLock::acquire(&directory.path().join("link.db")).is_err());
+        assert!(!directory.path().join("profile.db.rootkey.lock").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_database_name_is_refused_before_any_sidecar_is_made() {
+        use std::os::unix::ffi::OsStrExt;
+        let directory = tempfile::tempdir().expect("tempdir");
+        let name = std::ffi::OsStr::from_bytes(b"profile\xff.db");
+
+        let refused = ProfileLock::acquire(&directory.path().join(name));
+
+        assert!(matches!(
+            refused,
+            Err(LockError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput
+        ));
+        assert_eq!(
+            std::fs::read_dir(directory.path()).expect("list").count(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_stream_alias_or_device_name_takes_no_lock() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        for name in [
+            "profile.db:x",
+            "PROFIL~1",
+            "NUL",
+            "com1.db",
+            "foo.creat\u{131}ng",
+        ] {
+            assert!(
+                ProfileLock::acquire(&directory.path().join(name)).is_err(),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_dir(directory.path()).expect("list").count(),
+            0
+        );
     }
 
     #[test]

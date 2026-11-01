@@ -38,7 +38,10 @@ impl Disk {
             path,
             _lock: lock,
         };
-        let profile = disk.open();
+        // The first open makes the profile: no other handle is open yet, so it
+        // takes the single-open lock, under which the key file of a new
+        // profile is written (card PS-865).
+        let profile = Profile::open_or_create(&disk.path, PASSWORD.as_bytes(), OWNER_SEED).unwrap();
         (disk, profile)
     }
 

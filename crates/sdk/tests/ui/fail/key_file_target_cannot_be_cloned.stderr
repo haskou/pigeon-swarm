@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `KeyFileTarget<'lock>` in the current scope
+ --> tests/ui/fail/key_file_target_cannot_be_cloned.rs:8:20
+  |
+8 |     let _ = target.clone();
+  |                    ^^^^^ method not found in `KeyFileTarget<'_>`

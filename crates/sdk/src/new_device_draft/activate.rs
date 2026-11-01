@@ -29,9 +29,13 @@
 //!    [`ActivationError::Step`] when the stat failed; nothing is read, written
 //!    or removed. An entry that cannot be inspected is never taken for a path
 //!    that is free, because step 1 then removes the key file next to it.
-//!    Otherwise the leftovers of an earlier activation that did not finish are
-//!    removed: a key file without a database, and a staging database. Before
-//!    step 5 no profile exists, so none of those can be a profile.
+//!    Otherwise the profile lock of the path is taken (card PS-865: the key
+//!    file is created and removed only under it), the path is looked at again
+//!    under the lock, and the leftovers of an earlier activation that did not
+//!    finish are removed: a key file without a database, and a staging
+//!    database. Before step 5 no profile exists, so none of those can be a
+//!    profile. The lock is held through step 4 and released before the open
+//!    of step 5, which takes it again (handing it over is card PS-866).
 //! 2. The database is built **under a staging name** (`<database>.creating`):
 //!    the device id, the account binding with the seed sealed under the root
 //!    key in one transaction (PS-826), the device state (`store_new`, the
@@ -85,6 +89,7 @@ use pigeon_crypto::{
     identity_records::device_list::VerifiedDeviceList,
     seed::Seed,
 };
+use pigeon_platform::profile_lock::{LockError, ProfileLock};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::StoreError,
@@ -355,28 +360,41 @@ fn write_profile(
 ) -> Result<(), ActivationError> {
     let files = ports.files;
     refuse_anything_at(database_path, ports.stat)?;
+    // Every file of the new profile is written and removed under its lock
+    // (card PS-865), and the path is looked at again once the lock is held.
+    let mut lock = ProfileLock::acquire(database_path).map_err(lock_failure)?;
+    refuse_anything_at(database_path, ports.stat)?;
     let key_files = KeyFiles::new(database_path, files).map_err(ActivationError::Step)?;
-    clear_incomplete(database_path, &key_files, files).map_err(ActivationError::Leftover)?;
+    clear_incomplete(&key_files, &mut lock, files).map_err(ActivationError::Leftover)?;
     match build(
         secrets,
         database_path,
         (facts.device_id, facts.seed),
         (facts.grants, &facts.records()),
         (facts.provisioning_list, facts.activation_list),
-        &key_files,
+        (&key_files, &mut lock),
     ) {
         Ok(()) => Ok(()),
         // Another creator's key file is theirs; only the staging file is ours.
         Err(StoreError::AlreadyExists) => {
-            remove_staging(database_path, files).map_err(ActivationError::Leftover)?;
+            remove_staging(&mut lock, files).map_err(ActivationError::Leftover)?;
             Err(ActivationError::AlreadyExists)
         }
-        Err(error) => match clear_incomplete(database_path, &key_files, files) {
+        Err(error) => match clear_incomplete(&key_files, &mut lock, files) {
             Ok(()) => Err(ActivationError::Step(error)),
             Err(leftover) => {
                 tracing::warn!(%leftover, "a file of an activation that failed could not be removed");
                 Err(ActivationError::Leftover(error))
             }
         },
+    }
+}
+
+/// The activation error of a profile lock that could not be taken: a held lock
+/// means another handle has a profile at the path open, or is making one.
+fn lock_failure(error: LockError) -> ActivationError {
+    match error {
+        LockError::AlreadyHeld => ActivationError::AlreadyExists,
+        LockError::Io(error) => ActivationError::Step(StoreError::from(error)),
     }
 }

@@ -2,15 +2,16 @@
 //! Several callers create the same key file at once (card PS-693, review
 //! SL-PS693 finding F2): exactly one create succeeds, the file holds the bytes
 //! of that caller, and every other caller is told the file exists.
-
-// Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111).
-#![allow(clippy::expect_used)]
+//!
+//! Moved here from `tests/key_file_create_race.rs` by card PS-865: the public
+//! `create_new_atomically` now takes a target minted under the profile lock,
+//! and one lock cannot serve concurrent creators, so the property of the
+//! exclusive create itself is pinned on the private form that takes a path.
 
 use std::io;
 use std::sync::{Arc, Barrier};
 
-use pigeon_platform::key_files::create_new_atomically;
+use super::create_new_atomically_at;
 
 /// Callers racing on one path in each round.
 const CALLERS: usize = 4;
@@ -42,7 +43,7 @@ fn race_once() -> Round {
             let barrier = Arc::clone(&barrier);
             std::thread::spawn(move || {
                 barrier.wait();
-                (caller, create_new_atomically(&path, &bytes_of(caller)))
+                (caller, create_new_atomically_at(&path, &bytes_of(caller)))
             })
         })
         .collect();

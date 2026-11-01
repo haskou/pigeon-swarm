@@ -19,7 +19,7 @@ use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_platform::key_files::{
-    ReadError, is_owner_only, permission_bits, widen_permission_bits,
+    KeyFileTarget, ReadError, TargetRole, is_owner_only, permission_bits, widen_permission_bits,
 };
 use pigeon_platform::profile_lock::{LockError, ProfileLock};
 use pigeon_store::error::StoreError;
@@ -49,45 +49,69 @@ fn locator(kind: u8) -> Locator {
     Locator::new(kind, vec![kind; 284]).unwrap()
 }
 
-/// `<db>.locator-<kk>`, derived here from `<db>.rootkey` by the names of ADR
-/// 0008 section 2.10: the store no longer hands out the path of a locator
-/// (PS-862), so no other module can remove one by its raw path.
-fn locator_path(files: &KeyFiles<'_>, kind: u8) -> PathBuf {
-    let key_file = files.key_file_path();
-    let key_file_name = key_file.file_name().unwrap().to_str().unwrap();
-    let database_name = key_file_name.strip_suffix(".rootkey").unwrap();
-    key_file.with_file_name(format!("{database_name}.locator-{kind:02x}"))
+/// `<db>.rootkey`, derived here from the database path by the names of ADR
+/// 0008 section 2.10: the store no longer hands out the path of the key file
+/// (PS-865, finding E3), so no other module can rewrite or remove it by its
+/// raw path. The test directories hold no symlink, so the path as spelled is
+/// the canonical one the store names the files after.
+fn key_file_path(database: &Path) -> PathBuf {
+    sibling(database, ".rootkey")
+}
+
+/// `<db>.locator-<kk>`, derived the same way (PS-862).
+fn locator_path(database: &Path, kind: u8) -> PathBuf {
+    sibling(database, &format!(".locator-{kind:02x}"))
+}
+
+fn sibling(database: &Path, suffix: &str) -> PathBuf {
+    let mut name = database.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Creates the key files of a new profile at `database` under its lock, taken
+/// and released around the call, as a profile creation does.
+fn create(
+    database: &Path,
+    key_file: &KeyFile,
+    locator: Option<&Locator>,
+) -> Result<(), StoreError> {
+    let mut lock = ProfileLock::acquire(database).unwrap();
+    KeyFiles::new(database, &PlatformFiles)
+        .unwrap()
+        .create(&mut lock, key_file, locator)
 }
 
 #[test]
 fn the_files_are_named_after_the_database_and_the_kind() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
-    assert_eq!(
-        files.key_file_path(),
-        directory.path().join("profile.db.rootkey")
-    );
-    files.create(&key_file(0x01), Some(&locator(0x01))).unwrap();
+    let database = directory.path().join("profile.db");
+    create(&database, &key_file(0x01), Some(&locator(0x01))).unwrap();
     assert!(directory.path().join("profile.db.rootkey").exists());
     assert!(directory.path().join("profile.db.locator-01").exists());
 
-    let other = KeyFiles::new(&directory.path().join("other.db"), &PlatformFiles).unwrap();
-    other.create(&key_file(0x10), Some(&locator(0x10))).unwrap();
+    create(
+        &directory.path().join("other.db"),
+        &key_file(0x10),
+        Some(&locator(0x10)),
+    )
+    .unwrap();
     assert!(directory.path().join("other.db.locator-10").exists());
 }
 
 #[test]
 fn a_profile_reads_back_with_the_locator_of_its_kind_and_files_are_owner_only() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
-    files.create(&key_file(0x01), Some(&locator(0x01))).unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    create(&database, &key_file(0x01), Some(&locator(0x01))).unwrap();
     let (read, found) = files.read_for_unlock().unwrap();
     assert!(read == key_file(0x01));
     assert_eq!(found, Some(locator(0x01)));
-    assert!(is_owner_only(&files.key_file_path()).unwrap());
-    assert!(is_owner_only(&locator_path(&files, 0x01)).unwrap());
+    assert!(is_owner_only(&key_file_path(&database)).unwrap());
+    assert!(is_owner_only(&locator_path(&database, 0x01)).unwrap());
     assert_eq!(
-        files.create(&key_file(0x01), Some(&locator(0x01))),
+        create(&database, &key_file(0x01), Some(&locator(0x01))),
         Err(StoreError::AlreadyExists)
     );
 }
@@ -95,12 +119,13 @@ fn a_profile_reads_back_with_the_locator_of_its_kind_and_files_are_owner_only() 
 #[test]
 fn a_password_only_profile_has_no_locator() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     assert_eq!(
-        files.create(&key_file(0x20), Some(&locator(0x10))),
+        create(&database, &key_file(0x20), Some(&locator(0x10))),
         Err(StoreError::KindMismatch)
     );
-    files.create(&key_file(0x20), None).unwrap();
+    create(&database, &key_file(0x20), None).unwrap();
     let (_, found) = files.read_for_unlock().unwrap();
     assert_eq!(found, None);
     assert_eq!(files.read_for_unlock().map(|_| ()), Ok(()));
@@ -109,7 +134,8 @@ fn a_password_only_profile_has_no_locator() {
 #[test]
 fn no_key_file_is_no_profile() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     assert_eq!(files.read_for_unlock().err(), Some(StoreError::NoProfile));
 }
 
@@ -118,9 +144,10 @@ fn no_key_file_is_no_profile() {
 #[test]
 fn an_unusable_locator_is_key_loss_and_nothing_is_deleted() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
-    files.create(&key_file(0x10), Some(&locator(0x10))).unwrap();
-    let path = locator_path(&files, 0x10);
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
+    let path = locator_path(&database, 0x10);
     let mut oversized = vec![1, 0x10];
     oversized.resize(4097, 0);
     for content in [
@@ -138,7 +165,7 @@ fn an_unusable_locator_is_key_loss_and_nothing_is_deleted() {
             &content[..content.len().min(3)]
         );
         assert!(
-            path.exists() && files.key_file_path().exists(),
+            path.exists() && key_file_path(&database).exists(),
             "nothing deleted"
         );
     }
@@ -148,7 +175,7 @@ fn an_unusable_locator_is_key_loss_and_nothing_is_deleted() {
         Some(StoreError::LocatorUnusable)
     );
     // A locator of another kind does not stand in for the missing one.
-    std::fs::write(locator_path(&files, 0x01), [1, 0x01, 7]).unwrap();
+    std::fs::write(locator_path(&database, 0x01), [1, 0x01, 7]).unwrap();
     assert_eq!(
         files.read_for_unlock().err(),
         Some(StoreError::LocatorUnusable)
@@ -158,9 +185,10 @@ fn an_unusable_locator_is_key_loss_and_nothing_is_deleted() {
 #[test]
 fn a_malformed_key_file_is_refused() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     for content in [Vec::new(), vec![1; 10], vec![1; 157]] {
-        std::fs::write(files.key_file_path(), &content).unwrap();
+        std::fs::write(key_file_path(&database), &content).unwrap();
         assert_eq!(
             files.read_for_unlock().err(),
             Some(StoreError::KeyFileMalformed)
@@ -171,10 +199,10 @@ fn a_malformed_key_file_is_refused() {
 /// A profile with a valid key file of `kind`, and the stored bytes.
 fn stored_key_file(kind: u8) -> (tempfile::TempDir, Vec<u8>, std::path::PathBuf) {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
+    let database = directory.path().join("profile.db");
     let locator = (kind != 0x20).then(|| locator(kind));
-    files.create(&key_file(kind), locator.as_ref()).unwrap();
-    let path = files.key_file_path();
+    create(&database, &key_file(kind), locator.as_ref()).unwrap();
+    let path = key_file_path(&database);
     let bytes = std::fs::read(&path).unwrap();
     (directory, bytes, path)
 }
@@ -327,19 +355,19 @@ impl FileSystem for CrashingFiles {
         PlatformFiles.read_bounded(path, max_len)
     }
 
-    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         self.step()?;
-        PlatformFiles.write_atomically(path, bytes)
+        PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         self.step()?;
-        PlatformFiles.create_new_atomically(path, bytes)
+        PlatformFiles.create_new_atomically(target, bytes)
     }
 
-    fn remove(&self, path: &Path) -> io::Result<()> {
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         self.step()?;
-        PlatformFiles.remove(path)
+        PlatformFiles.remove(target)
     }
 
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
@@ -363,10 +391,7 @@ fn a_crash_between_any_two_steps_of_a_kind_change_leaves_an_openable_pair() {
     for (crash_at, expected_kind) in [(0, 0x10), (1, 0x10), (2, 0x01), (usize::MAX, 0x01)] {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("profile.db");
-        KeyFiles::new(&database, &PlatformFiles)
-            .unwrap()
-            .create(&key_file(0x10), Some(&locator(0x10)))
-            .unwrap();
+        create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
 
         let crashing = CrashingFiles {
             crash_at,
@@ -393,9 +418,9 @@ fn a_crash_between_any_two_steps_of_a_kind_change_leaves_an_openable_pair() {
         // A crash after step (0) and before step (2) completes leaves the stray.
         let stray_left = matches!(crash_at, 1 | 2);
         let other = if expected_kind == 0x01 { 0x10 } else { 0x01 };
-        assert!(locator_path(&files, expected_kind).exists());
+        assert!(locator_path(&database, expected_kind).exists());
         assert_eq!(
-            locator_path(&files, other).exists(),
+            locator_path(&database, other).exists(),
             stray_left,
             "crash at {crash_at}"
         );
@@ -408,7 +433,9 @@ fn a_move_from_password_only_to_a_factor_and_back_keeps_the_order() {
     let database = directory.path().join("profile.db");
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
-    files.create(&key_file(0x20), None).unwrap();
+    files
+        .create(&mut profile_lock, &key_file(0x20), None)
+        .unwrap();
     assert_eq!(
         files.change_kind(&mut profile_lock, &wrap_of_kind(0x20), None),
         Err(StoreError::KindMismatch),
@@ -427,7 +454,7 @@ fn a_move_from_password_only_to_a_factor_and_back_keeps_the_order() {
         .change_kind(&mut profile_lock, &wrap_of_kind(0x20), None)
         .unwrap();
     assert_eq!(files.read_for_unlock().unwrap().1, None);
-    assert!(!locator_path(&files, 0x10).exists());
+    assert!(!locator_path(&database, 0x10).exists());
 }
 
 #[test]
@@ -436,7 +463,9 @@ fn replacing_the_root_key_keeps_the_kind_and_the_database_key() {
     let database = directory.path().join("profile.db");
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
-    files.create(&key_file(0x20), None).unwrap();
+    files
+        .create(&mut profile_lock, &key_file(0x20), None)
+        .unwrap();
     let stored_database_key = files.read_for_unlock().unwrap().0.database_key;
     assert_eq!(
         files.replace_root_key(&mut profile_lock, &wrap_of_kind(0x10)),
@@ -467,7 +496,7 @@ fn a_kind_change_keeps_the_database_key() {
     let mut original = key_file(0x20);
     original.database_key =
         WrappedDatabaseKey::from_bytes(&[[1].as_slice(), &[0x5a; 60]].concat()).unwrap();
-    files.create(&original, None).unwrap();
+    files.create(&mut profile_lock, &original, None).unwrap();
     files
         .change_kind(&mut profile_lock, &wrap_of_kind(0x10), Some(&locator(0x10)))
         .unwrap();
@@ -493,14 +522,14 @@ fn a_database_path_without_a_file_name_is_refused() {
 #[test]
 fn creating_over_an_existing_key_file_is_refused_and_changes_nothing() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
-    files.create(&key_file(0x20), None).unwrap();
-    let before = std::fs::read(files.key_file_path()).unwrap();
+    let database = directory.path().join("profile.db");
+    create(&database, &key_file(0x20), None).unwrap();
+    let before = std::fs::read(key_file_path(&database)).unwrap();
     assert_eq!(
-        files.create(&key_file(0x20), None),
+        create(&database, &key_file(0x20), None),
         Err(StoreError::AlreadyExists)
     );
-    assert_eq!(std::fs::read(files.key_file_path()).unwrap(), before);
+    assert_eq!(std::fs::read(key_file_path(&database)).unwrap(), before);
 }
 
 /// Review SL-R-PS021 r3 (MEDIUM): creating again over an existing T0/T1
@@ -509,32 +538,32 @@ fn creating_over_an_existing_key_file_is_refused_and_changes_nothing() {
 #[test]
 fn creating_again_never_touches_the_live_locator() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
-    files.create(&key_file(0x01), Some(&locator(0x01))).unwrap();
-    let locator_before = std::fs::read(locator_path(&files, 0x01)).unwrap();
-    let key_file_before = std::fs::read(files.key_file_path()).unwrap();
+    let database = directory.path().join("profile.db");
+    create(&database, &key_file(0x01), Some(&locator(0x01))).unwrap();
+    let locator_before = std::fs::read(locator_path(&database, 0x01)).unwrap();
+    let key_file_before = std::fs::read(key_file_path(&database)).unwrap();
 
     let other_payload = Locator::new(0x01, vec![0x77; 100]).unwrap();
     assert_eq!(
-        files.create(&key_file(0x01), Some(&other_payload)),
+        create(&database, &key_file(0x01), Some(&other_payload)),
         Err(StoreError::AlreadyExists)
     );
     assert_eq!(
-        std::fs::read(locator_path(&files, 0x01)).unwrap(),
+        std::fs::read(locator_path(&database, 0x01)).unwrap(),
         locator_before
     );
     assert_eq!(
-        std::fs::read(files.key_file_path()).unwrap(),
+        std::fs::read(key_file_path(&database)).unwrap(),
         key_file_before
     );
     // An unreadable or oversized key file also counts as an existing profile.
-    std::fs::write(files.key_file_path(), vec![0; 4096]).unwrap();
+    std::fs::write(key_file_path(&database), vec![0; 4096]).unwrap();
     assert_eq!(
-        files.create(&key_file(0x01), Some(&other_payload)),
+        create(&database, &key_file(0x01), Some(&other_payload)),
         Err(StoreError::AlreadyExists)
     );
     assert_eq!(
-        std::fs::read(locator_path(&files, 0x01)).unwrap(),
+        std::fs::read(locator_path(&database, 0x01)).unwrap(),
         locator_before
     );
 }
@@ -544,9 +573,10 @@ fn creating_again_never_touches_the_live_locator() {
 #[test]
 fn a_crashed_creation_leaves_a_locator_that_the_next_creation_replaces() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
-    std::fs::write(locator_path(&files, 0x10), [1, 0x10, 1, 2, 3]).unwrap();
-    files.create(&key_file(0x10), Some(&locator(0x10))).unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    std::fs::write(locator_path(&database, 0x10), [1, 0x10, 1, 2, 3]).unwrap();
+    create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
     assert_eq!(files.read_for_unlock().unwrap().1, Some(locator(0x10)));
 }
 
@@ -557,9 +587,10 @@ fn a_crashed_creation_leaves_a_locator_that_the_next_creation_replaces() {
 #[test]
 fn a_wider_mode_is_listed_and_restricted_only_on_request() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
-    files.create(&key_file(0x10), Some(&locator(0x10))).unwrap();
-    for path in [files.key_file_path(), locator_path(&files, 0x10)] {
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
+    for path in [key_file_path(&database), locator_path(&database, 0x10)] {
         if !widen_permission_bits(&path).unwrap() {
             // No permission bits to widen here: the profile ACL protects them.
             return;
@@ -571,11 +602,11 @@ fn a_wider_mode_is_listed_and_restricted_only_on_request() {
     assert_eq!(reported.len(), 2);
     assert_eq!(
         reported.first().map(|(file, _)| file.to_string()),
-        Some(files.key_file_path().display().to_string())
+        Some(key_file_path(&database).display().to_string())
     );
     assert_eq!(
         reported.last().map(|(file, _)| file.to_string()),
-        Some(locator_path(&files, 0x10).display().to_string())
+        Some(locator_path(&database, 0x10).display().to_string())
     );
     assert!(
         reported
@@ -584,10 +615,10 @@ fn a_wider_mode_is_listed_and_restricted_only_on_request() {
         "still wide: {reported:?}"
     );
     assert!(
-        !is_owner_only(&files.key_file_path()).unwrap(),
+        !is_owner_only(&key_file_path(&database)).unwrap(),
         "still wide"
     );
-    assert_eq!(permission_bits(&files.key_file_path()).unwrap(), 0o644);
+    assert_eq!(permission_bits(&key_file_path(&database)).unwrap(), 0o644);
 
     files.restrict_to_owner(0x10).unwrap();
 
@@ -598,10 +629,13 @@ fn a_wider_mode_is_listed_and_restricted_only_on_request() {
             .all(|(_, owner_only)| owner_only == &Ok(true)),
         "not tightened"
     );
-    assert!(is_owner_only(&files.key_file_path()).unwrap());
-    assert_eq!(permission_bits(&files.key_file_path()).unwrap(), 0o600);
-    assert!(is_owner_only(&locator_path(&files, 0x10)).unwrap());
-    assert_eq!(permission_bits(&locator_path(&files, 0x10)).unwrap(), 0o600);
+    assert!(is_owner_only(&key_file_path(&database)).unwrap());
+    assert_eq!(permission_bits(&key_file_path(&database)).unwrap(), 0o600);
+    assert!(is_owner_only(&locator_path(&database, 0x10)).unwrap());
+    assert_eq!(
+        permission_bits(&locator_path(&database, 0x10)).unwrap(),
+        0o600
+    );
 }
 
 /// Card PS-862 (review SL-PS862): the mode report names both files of a
@@ -611,16 +645,17 @@ fn a_wider_mode_is_listed_and_restricted_only_on_request() {
 #[test]
 fn the_mode_report_shows_the_key_file_and_the_locator_of_the_kind() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
-    files.create(&key_file(0x10), Some(&locator(0x10))).unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
 
     let reported = files.owner_only_modes(0x10);
     let shown: Vec<String> = reported.iter().map(|(file, _)| file.to_string()).collect();
     assert_eq!(
         shown,
         [
-            files.key_file_path().display().to_string(),
-            locator_path(&files, 0x10).display().to_string(),
+            key_file_path(&database).display().to_string(),
+            locator_path(&database, 0x10).display().to_string(),
         ]
     );
     assert!(
@@ -635,7 +670,7 @@ fn the_mode_report_shows_the_key_file_and_the_locator_of_the_kind() {
         .iter()
         .map(|(file, _)| file.to_string())
         .collect();
-    assert_eq!(shown, [files.key_file_path().display().to_string()]);
+    assert_eq!(shown, [key_file_path(&database).display().to_string()]);
 }
 
 /// The real file system except that tightening `refused` fails; every other
@@ -650,16 +685,16 @@ impl FileSystem for OnePathUntightenable {
         PlatformFiles.read_bounded(path, max_len)
     }
 
-    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(path, bytes)
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(path, bytes)
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
     }
 
-    fn remove(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.remove(path)
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        PlatformFiles.remove(target)
     }
 
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
@@ -680,15 +715,15 @@ impl FileSystem for OnePathUntightenable {
 #[test]
 fn a_failed_restrict_of_the_key_file_still_tightens_the_locator() {
     let directory = tempfile::tempdir().unwrap();
-    let files = KeyFiles::new(&directory.path().join("profile.db"), &PlatformFiles).unwrap();
-    files.create(&key_file(0x10), Some(&locator(0x10))).unwrap();
-    for path in [files.key_file_path(), locator_path(&files, 0x10)] {
+    let database = directory.path().join("profile.db");
+    create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
+    for path in [key_file_path(&database), locator_path(&database, 0x10)] {
         if !widen_permission_bits(&path).unwrap() {
             // No permission bits to widen here: the profile ACL protects them.
             return;
         }
     }
-    let key_file = files.key_file_path();
+    let key_file = key_file_path(&database);
     let refusing = OnePathUntightenable {
         refused: key_file.clone(),
         tightened: Cell::new(0),
@@ -706,7 +741,10 @@ fn a_failed_restrict_of_the_key_file_still_tightens_the_locator() {
         0o644,
         "the refused path changed"
     );
-    assert_eq!(permission_bits(&locator_path(&files, 0x10)).unwrap(), 0o600);
+    assert_eq!(
+        permission_bits(&locator_path(&database, 0x10)).unwrap(),
+        0o600
+    );
 }
 
 // ---- PS-862 (SL-PS842H): a kind change or re-wrap takes the lock of its database ----
@@ -730,19 +768,19 @@ impl FileSystem for CountingFiles {
         PlatformFiles.read_bounded(path, max_len)
     }
 
-    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         self.count();
-        PlatformFiles.write_atomically(path, bytes)
+        PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         self.count();
-        PlatformFiles.create_new_atomically(path, bytes)
+        PlatformFiles.create_new_atomically(target, bytes)
     }
 
-    fn remove(&self, path: &Path) -> io::Result<()> {
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         self.count();
-        PlatformFiles.remove(path)
+        PlatformFiles.remove(target)
     }
 
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
@@ -761,17 +799,16 @@ impl FileSystem for CountingFiles {
 fn two_profiles_of_kind_t1(directory: &Path) -> [(PathBuf, Vec<Vec<u8>>); 2] {
     ["one.db", "two.db"].map(|name| {
         let database = directory.join(name);
-        let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
-        files.create(&key_file(0x10), Some(&locator(0x10))).unwrap();
-        let bytes = files_of(&files);
+        create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
+        let bytes = files_of(&database);
         (database, bytes)
     })
 }
 
 /// The bytes of the key file and of every locator a profile could have.
-fn files_of(files: &KeyFiles<'_>) -> Vec<Vec<u8>> {
-    let mut paths = vec![files.key_file_path()];
-    paths.extend([0x01, 0x02, 0x03, 0x04, 0x10].map(|kind| locator_path(files, kind)));
+fn files_of(database: &Path) -> Vec<Vec<u8>> {
+    let mut paths = vec![key_file_path(database)];
+    paths.extend([0x01, 0x02, 0x03, 0x04, 0x10].map(|kind| locator_path(database, kind)));
     paths
         .iter()
         .map(|path| std::fs::read(path).unwrap_or_default())
@@ -794,11 +831,7 @@ fn a_kind_change_with_the_lock_of_another_database_is_refused_before_any_file_op
         Err(StoreError::LockOfAnotherDatabase)
     );
     assert_eq!(counting.calls.get(), 0, "no read, write or remove");
-    let unchanged = KeyFiles::new(&two, &PlatformFiles).unwrap();
-    assert!(
-        files_of(&unchanged) == two_before,
-        "the files of two.db stay"
-    );
+    assert!(files_of(&two) == two_before, "the files of two.db stay");
 }
 
 /// Card PS-862 criterion 3: a re-wrap with the lock of another database is
@@ -816,11 +849,7 @@ fn a_root_key_replacement_with_the_lock_of_another_database_is_refused_before_an
         Err(StoreError::LockOfAnotherDatabase)
     );
     assert_eq!(counting.calls.get(), 0, "no read, write or remove");
-    let unchanged = KeyFiles::new(&two, &PlatformFiles).unwrap();
-    assert!(
-        files_of(&unchanged) == two_before,
-        "the files of two.db stay"
-    );
+    assert!(files_of(&two) == two_before, "the files of two.db stay");
 }
 
 /// The lock of a database in another directory is refused too (a profile of
@@ -830,10 +859,7 @@ fn a_kind_change_with_the_lock_of_a_same_named_database_elsewhere_is_refused() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
     let database = second.path().join("profile.db");
-    KeyFiles::new(&database, &PlatformFiles)
-        .unwrap()
-        .create(&key_file(0x20), None)
-        .unwrap();
+    create(&database, &key_file(0x20), None).unwrap();
     let mut lock_elsewhere = ProfileLock::acquire(&first.path().join("profile.db")).unwrap();
     let counting = CountingFiles::default();
 
@@ -858,24 +884,21 @@ struct SecondOpener {
 
 impl FileSystem for SecondOpener {
     fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        let second = ProfileLock::acquire(&self.database);
-        self.refused_while_running
-            .borrow_mut()
-            .push(matches!(second, Err(LockError::AlreadyHeld)));
-        drop(second);
+        self.try_a_second_lock();
         PlatformFiles.read_bounded(path, max_len)
     }
 
-    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(path, bytes)
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(path, bytes)
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
     }
 
-    fn remove(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.remove(path)
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        self.try_a_second_lock();
+        PlatformFiles.remove(target)
     }
 
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
@@ -884,6 +907,15 @@ impl FileSystem for SecondOpener {
 
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         PlatformFiles.restrict_to_owner(path)
+    }
+}
+
+impl SecondOpener {
+    fn try_a_second_lock(&self) {
+        let second = ProfileLock::acquire(&self.database);
+        self.refused_while_running
+            .borrow_mut()
+            .push(matches!(second, Err(LockError::AlreadyHeld)));
     }
 }
 
@@ -898,10 +930,7 @@ impl FileSystem for SecondOpener {
 fn no_second_lock_of_the_database_can_be_taken_while_a_root_key_replacement_runs() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    KeyFiles::new(&database, &PlatformFiles)
-        .unwrap()
-        .create(&key_file(0x10), Some(&locator(0x10)))
-        .unwrap();
+    create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let second_opener = SecondOpener {
         database: database.clone(),
@@ -928,10 +957,7 @@ fn no_second_lock_of_the_database_can_be_taken_while_a_root_key_replacement_runs
 fn no_second_lock_of_the_database_can_be_taken_while_a_kind_change_runs() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    KeyFiles::new(&database, &PlatformFiles)
-        .unwrap()
-        .create(&key_file(0x10), Some(&locator(0x10)))
-        .unwrap();
+    create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let second_opener = SecondOpener {
         database: database.clone(),
@@ -946,4 +972,489 @@ fn no_second_lock_of_the_database_can_be_taken_while_a_kind_change_runs() {
     let attempts = second_opener.refused_while_running.into_inner();
     assert!(!attempts.is_empty(), "the kind change read its key file");
     assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
+}
+
+// ---- PS-865 (SL-HOLD865): creation and removal take the lock of their database ----
+
+/// Makes `link` a symbolic link to `target` with the system's `ln -s`, so this
+/// crate carries no platform cfg (spec section 2.2). `false` where the system
+/// has no `ln` (Windows): the caller then has nothing to check and returns.
+fn symlink(target: &str, link: &Path) -> bool {
+    match std::process::Command::new("ln")
+        .arg("-s")
+        .arg(target)
+        .arg(link)
+        .status()
+    {
+        Ok(status) => {
+            assert!(status.success(), "ln -s failed: {status}");
+            true
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => panic!("ln -s could not run: {error}"),
+    }
+}
+
+/// Card PS-865 finding E4: the creation of the key files takes the lock of its
+/// database too, and the lock of another one is refused before the key file is
+/// even read.
+#[test]
+fn a_creation_with_the_lock_of_another_database_is_refused_before_any_file_operation() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut lock_of_one = ProfileLock::acquire(&directory.path().join("one.db")).unwrap();
+    let two = directory.path().join("two.db");
+    let counting = CountingFiles::default();
+
+    assert_eq!(
+        KeyFiles::new(&two, &counting).unwrap().create(
+            &mut lock_of_one,
+            &key_file(0x10),
+            Some(&locator(0x10)),
+        ),
+        Err(StoreError::LockOfAnotherDatabase)
+    );
+    assert_eq!(counting.calls.get(), 0, "no read, write or remove");
+    assert!(!key_file_path(&two).exists());
+    assert!(!locator_path(&two, 0x10).exists());
+}
+
+/// A profile of kind T1 at `database` with a database file, its three
+/// `SQLite` sidecars, and a stray locator of T0 a crashed kind change left.
+fn profile_with_every_file(database: &Path) {
+    create(database, &key_file(0x10), Some(&locator(0x10))).unwrap();
+    std::fs::write(database, b"database").unwrap();
+    for suffix in ["-wal", "-shm", "-journal"] {
+        std::fs::write(sibling(database, suffix), b"sidecar").unwrap();
+    }
+    std::fs::write(locator_path(database, 0x01), [1, 0x01, 7]).unwrap();
+}
+
+/// Every file of a profile at `database` that is still there, by suffix
+/// (`""` for the database itself), the lock sidecar included.
+fn files_left(database: &Path) -> Vec<String> {
+    let name = database.file_name().unwrap().to_str().unwrap().to_owned();
+    let mut left: Vec<String> = std::fs::read_dir(database.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter_map(|entry| entry.strip_prefix(&name).map(str::to_owned))
+        .collect();
+    left.sort();
+    left
+}
+
+/// Card PS-865 findings E5 and E6: the removal takes the database, its
+/// sidecars, the key file and the locator of every kind, and leaves the lock
+/// sidecar.
+#[test]
+fn removing_a_profile_removes_every_file_but_the_lock_sidecar() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    profile_with_every_file(&database);
+    let mut profile_lock = ProfileLock::acquire(&database).unwrap();
+
+    KeyFiles::new(&database, &PlatformFiles)
+        .unwrap()
+        .remove_profile(&mut profile_lock)
+        .unwrap();
+
+    assert_eq!(files_left(&database), [".lock"]);
+}
+
+/// The removal with the lock of another database is refused before any file
+/// operation, and every file of the profile stays.
+#[test]
+fn removing_a_profile_with_the_lock_of_another_database_is_refused_before_any_file_operation() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("two.db");
+    profile_with_every_file(&database);
+    let before = files_left(&database);
+    let mut lock_of_one = ProfileLock::acquire(&directory.path().join("one.db")).unwrap();
+    let counting = CountingFiles::default();
+
+    assert_eq!(
+        KeyFiles::new(&database, &counting)
+            .unwrap()
+            .remove_profile(&mut lock_of_one),
+        Err(StoreError::LockOfAnotherDatabase)
+    );
+    assert_eq!(counting.calls.get(), 0, "no read, write or remove");
+    assert_eq!(files_left(&database), before);
+}
+
+/// The real file system that records the role of every removal, in order, and
+/// fails the removal of `fails` (a suffix, `""` for the database itself).
+struct RecordingRemovals {
+    fails: &'static str,
+    removed: RefCell<Vec<String>>,
+}
+
+impl RecordingRemovals {
+    fn failing(fails: &'static str) -> Self {
+        Self {
+            fails,
+            removed: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+/// The suffix a target names, `""` for the database itself.
+fn suffix_of(target: &KeyFileTarget<'_>) -> String {
+    match target.role() {
+        TargetRole::Database => String::new(),
+        TargetRole::Sibling(file) => file.suffix(),
+    }
+}
+
+impl FileSystem for RecordingRemovals {
+    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
+    }
+
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
+    }
+
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        let suffix = suffix_of(&target);
+        let refused = suffix == self.fails;
+        self.removed.borrow_mut().push(suffix);
+        if refused {
+            return Err(io::Error::other("refused by the test"));
+        }
+        PlatformFiles.remove(target)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        PlatformFiles.restrict_to_owner(path)
+    }
+}
+
+/// Removes the profile at `database` through `files` under its lock.
+fn remove_through(database: &Path, files: &dyn FileSystem) -> Result<(), StoreError> {
+    let mut profile_lock = ProfileLock::acquire(database).unwrap();
+    KeyFiles::new(database, files)
+        .unwrap()
+        .remove_profile(&mut profile_lock)
+}
+
+/// The order of the module documentation of the removal: the database files,
+/// then the key file, then the locators.
+#[test]
+fn the_database_files_go_first_then_the_key_file_then_every_locator() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    profile_with_every_file(&database);
+    let recording = RecordingRemovals::failing("nothing fails");
+
+    remove_through(&database, &recording).unwrap();
+
+    assert_eq!(
+        recording.removed.into_inner(),
+        [
+            "",
+            "-wal",
+            "-shm",
+            "-journal",
+            ".rootkey",
+            ".locator-01",
+            ".locator-02",
+            ".locator-03",
+            ".locator-04",
+            ".locator-10",
+        ]
+    );
+}
+
+/// Review SL-PS804 L3: a database file that cannot be removed keeps the key
+/// file (and so every locator); every other database file is still tried.
+#[test]
+fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_every_locator() {
+    for fails in ["", "-wal", "-journal"] {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("profile.db");
+        profile_with_every_file(&database);
+        let recording = RecordingRemovals::failing(fails);
+
+        let result = remove_through(&database, &recording);
+
+        assert_eq!(
+            result,
+            Err(StoreError::Io(io::ErrorKind::Other)),
+            "{fails:?}"
+        );
+        assert_eq!(
+            recording.removed.into_inner(),
+            ["", "-wal", "-shm", "-journal"],
+            "every database file tried, nothing else: {fails:?}"
+        );
+        assert!(key_file_path(&database).exists(), "{fails:?}");
+        assert!(locator_path(&database, 0x10).exists(), "{fails:?}");
+    }
+}
+
+/// Card PS-865 finding E6: a locator removed while its key file stays is key
+/// loss for T0 and T1, so a key file that cannot be removed keeps them all.
+#[test]
+fn a_key_file_that_cannot_be_removed_keeps_every_locator() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    profile_with_every_file(&database);
+    let recording = RecordingRemovals::failing(".rootkey");
+
+    let result = remove_through(&database, &recording);
+
+    assert_eq!(result, Err(StoreError::Io(io::ErrorKind::Other)));
+    assert_eq!(
+        recording.removed.into_inner().last().map(String::as_str),
+        Some(".rootkey")
+    );
+    assert!(key_file_path(&database).exists());
+    assert!(locator_path(&database, 0x10).exists());
+    assert!(locator_path(&database, 0x01).exists());
+}
+
+/// A locator that cannot be removed does not stop the removal of the others;
+/// the failure is still reported.
+#[test]
+fn a_locator_that_cannot_be_removed_does_not_keep_the_others() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    profile_with_every_file(&database);
+    let recording = RecordingRemovals::failing(".locator-01");
+
+    let result = remove_through(&database, &recording);
+
+    assert_eq!(result, Err(StoreError::Io(io::ErrorKind::Other)));
+    assert!(!key_file_path(&database).exists());
+    assert!(!locator_path(&database, 0x10).exists());
+    assert!(locator_path(&database, 0x01).exists());
+}
+
+/// Card PS-865 finding E5: while a profile is removed, no second lock of its
+/// database can be taken, so no other process opens or creates the profile
+/// between two removals.
+#[test]
+fn no_second_lock_of_the_database_can_be_taken_while_a_profile_is_removed() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    profile_with_every_file(&database);
+    let second_opener = SecondOpener {
+        database: database.clone(),
+        refused_while_running: RefCell::new(Vec::new()),
+    };
+
+    remove_through(&database, &second_opener).unwrap();
+
+    let attempts = second_opener.refused_while_running.into_inner();
+    assert_eq!(attempts.len(), 10, "one attempt per removal");
+    assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
+}
+
+/// Card PS-865 finding E11: the key files are named after the canonical path
+/// of the database, the base of the lock. Created through a symlinked file,
+/// they are the files of its target, and both spellings read them.
+#[test]
+fn both_spellings_of_a_symlinked_database_name_one_key_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let link = directory.path().join("link.db");
+    std::fs::write(&database, b"database").unwrap();
+    if !symlink("profile.db", &link) {
+        // No links on this platform: one spelling only.
+        return;
+    }
+
+    create(&link, &key_file(0x10), Some(&locator(0x10))).unwrap();
+
+    assert!(key_file_path(&database).exists());
+    assert!(locator_path(&database, 0x10).exists());
+    assert!(
+        !key_file_path(&link).exists(),
+        "no key file named after the link"
+    );
+    for spelling in [&database, &link] {
+        let (read, found) = KeyFiles::new(spelling, &PlatformFiles)
+            .unwrap()
+            .read_for_unlock()
+            .unwrap();
+        assert_eq!(read.factor_kind(), 0x10);
+        assert_eq!(found, Some(locator(0x10)));
+    }
+    assert_eq!(
+        create(&database, &key_file(0x10), Some(&locator(0x10))),
+        Err(StoreError::AlreadyExists),
+        "the other spelling sees the profile"
+    );
+}
+
+/// The removal through the link removes the files of the target and leaves the
+/// link itself (a dangling link afterwards, which no lock or key file accepts).
+#[test]
+fn a_removal_through_a_symlinked_database_removes_the_files_of_its_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let link = directory.path().join("link.db");
+    profile_with_every_file(&database);
+    if !symlink("profile.db", &link) {
+        return;
+    }
+
+    remove_through(&link, &PlatformFiles).unwrap();
+
+    assert_eq!(files_left(&database), [".lock"]);
+    assert!(matches!(
+        KeyFiles::new(&link, &PlatformFiles),
+        Err(StoreError::InvalidPath)
+    ));
+}
+
+/// A dangling symlink is refused: naming the key files after the link would
+/// strand them once the database lands on the target (finding E11).
+#[test]
+fn a_dangling_symlink_is_an_invalid_database_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let link = directory.path().join("link.db");
+    if !symlink("profile.db", &link) {
+        return;
+    }
+
+    assert!(matches!(
+        KeyFiles::new(&link, &PlatformFiles),
+        Err(StoreError::InvalidPath)
+    ));
+}
+
+/// The cleanup of a creation that did not finish removes its key file and its
+/// locators only while no database file is there (card PS-865).
+#[test]
+fn an_incomplete_creation_is_removed_only_while_no_database_file_is_there() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
+    std::fs::write(&database, b"database").unwrap();
+    let mut profile_lock = ProfileLock::acquire(&database).unwrap();
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+
+    assert_eq!(
+        files.remove_incomplete_creation(&mut profile_lock),
+        Err(StoreError::DatabaseFile)
+    );
+    assert!(key_file_path(&database).exists());
+    assert!(locator_path(&database, 0x10).exists());
+
+    std::fs::remove_file(&database).unwrap();
+    files.remove_incomplete_creation(&mut profile_lock).unwrap();
+    assert_eq!(files_left(&database), [".lock"]);
+}
+
+/// The same cleanup with the lock of another database touches nothing.
+#[test]
+fn an_incomplete_creation_with_the_lock_of_another_database_is_refused_before_any_file_operation() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("two.db");
+    create(&database, &key_file(0x20), None).unwrap();
+    let mut lock_of_one = ProfileLock::acquire(&directory.path().join("one.db")).unwrap();
+    let counting = CountingFiles::default();
+
+    assert_eq!(
+        KeyFiles::new(&database, &counting)
+            .unwrap()
+            .remove_incomplete_creation(&mut lock_of_one),
+        Err(StoreError::LockOfAnotherDatabase)
+    );
+    assert_eq!(counting.calls.get(), 0);
+    assert!(key_file_path(&database).exists());
+}
+
+/// A directory at the database path is no database (an activation whose rename
+/// onto it failed): the key file of the creation that did not finish goes.
+#[test]
+fn an_incomplete_creation_beside_a_directory_of_the_database_name_is_removed() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    create(&database, &key_file(0x20), None).unwrap();
+    std::fs::create_dir(&database).unwrap();
+    let mut profile_lock = ProfileLock::acquire(&database).unwrap();
+
+    KeyFiles::new(&database, &PlatformFiles)
+        .unwrap()
+        .remove_incomplete_creation(&mut profile_lock)
+        .unwrap();
+
+    assert!(!key_file_path(&database).exists());
+    assert!(database.is_dir(), "the directory is not touched");
+}
+
+/// Every entry of `directory`, sorted.
+fn directory_listing(directory: &Path) -> Vec<String> {
+    let mut listing: Vec<String> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    listing.sort();
+    listing
+}
+
+/// Review SL-PS865 item 1: a database path named like a file beside another
+/// profile (its key file, its lock sidecar, a locator, an `SQLite` sidecar) is
+/// an invalid path before any file operation, and its lock cannot be taken
+/// either, so no removal or creation can reach the files of the other
+/// profile; every one of them stays.
+#[test]
+fn a_database_named_like_a_file_beside_another_profile_is_an_invalid_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let victim = directory.path().join("profile.db");
+    profile_with_every_file(&victim);
+    let before = directory_listing(directory.path());
+
+    for spelled in [
+        sibling(&victim, ".rootkey"),
+        sibling(&victim, ".Lock"),
+        sibling(&victim, ".locator-10"),
+        sibling(&victim, "-WAL"),
+        directory.path().join("x-wal"),
+    ] {
+        let counting = CountingFiles::default();
+
+        assert!(
+            matches!(
+                KeyFiles::new(&spelled, &counting),
+                Err(StoreError::InvalidPath)
+            ),
+            "{spelled:?}"
+        );
+        assert!(
+            matches!(ProfileLock::acquire(&spelled), Err(LockError::Io(_))),
+            "{spelled:?}"
+        );
+        assert_eq!(counting.calls.get(), 0, "{spelled:?}");
+    }
+    assert_eq!(directory_listing(directory.path()), before);
+}
+
+/// Review SL-PS865 item 1, exploit A: beside a profile `foo`, no profile
+/// `foo-wal` can be made, whose removal would remove a file of `foo` under a
+/// lock that is not the lock of `foo`.
+#[test]
+fn no_profile_can_be_named_like_the_sidecar_of_another_in_its_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let foo = directory.path().join("foo");
+    profile_with_every_file(&foo);
+    let foo_wal = directory.path().join("foo-wal");
+    let before = directory_listing(directory.path());
+
+    assert!(matches!(
+        KeyFiles::new(&foo_wal, &PlatformFiles),
+        Err(StoreError::InvalidPath)
+    ));
+    assert!(ProfileLock::acquire(&foo_wal).is_err());
+    assert_eq!(directory_listing(directory.path()), before);
 }

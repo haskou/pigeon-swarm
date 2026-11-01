@@ -1,0 +1,9 @@
+error[E0499]: cannot borrow `*lock` as mutable more than once at a time
+  --> tests/ui/fail/key_file_target_two_at_once.rs:9:19
+   |
+ 8 |     let database = lock.database_target();
+   |                    ---- first mutable borrow occurs here
+ 9 |     let journal = lock.database_target();
+   |                   ^^^^ second mutable borrow occurs here
+10 |     let _ = PlatformFiles.remove(database);
+   |                                  -------- first borrow later used here

@@ -19,7 +19,7 @@ use pigeon_crypto::{
     },
     seed::Seed,
 };
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::{clock::SystemClock, key_files::KeyFileTarget, profile_lock::ProfileLock};
 use pigeon_store::{
     error::StoreError,
     key_files::{FileSystem, KeyFiles, PlatformFiles},
@@ -56,10 +56,13 @@ pub(super) fn database_path(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("profile.db")
 }
 
+/// `<db>.rootkey`, by the names of ADR 0008 section 2.10: the store hands
+/// out the path of no key file (card PS-865). The test directories hold no
+/// symlink, so the path as spelled is the canonical one.
 pub(super) fn key_file_path(database: &Path) -> PathBuf {
-    KeyFiles::new(database, &PlatformFiles)
-        .unwrap()
-        .key_file_path()
+    let mut name = database.as_os_str().to_owned();
+    name.push(".rootkey");
+    name.into()
 }
 
 fn staging_path(database: &Path) -> PathBuf {
@@ -234,19 +237,19 @@ impl FileSystem for Failing {
         PlatformFiles.read_bounded(path, max_len)
     }
 
-    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(path, bytes)
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
         match self.create_new {
             Some(kind) => Err(io::Error::from(kind)),
-            None => PlatformFiles.create_new_atomically(path, bytes),
+            None => PlatformFiles.create_new_atomically(target, bytes),
         }
     }
 
-    fn remove(&self, path: &Path) -> io::Result<()> {
-        PlatformFiles.remove(path)
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        PlatformFiles.remove(target)
     }
 
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
@@ -311,13 +314,14 @@ fn a_crash_after_the_rename_leaves_a_profile_that_opens_with_the_password_alone(
     {
         let secrets = locked(&drafted.items);
         let key_files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+        let mut lock = ProfileLock::acquire(&database).unwrap();
         crate::new_device_draft::stage::build(
             &secrets,
             &database,
             (facts.device_id, facts.seed),
             (facts.grants, &records),
             (facts.provisioning_list, facts.activation_list),
-            &key_files,
+            (&key_files, &mut lock),
         )
         .unwrap();
     }

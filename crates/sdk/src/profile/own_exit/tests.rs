@@ -153,6 +153,36 @@ fn deleting_this_device_profile_removes_the_database_and_the_key_file() {
     drop(directory);
 }
 
+/// Card PS-865 finding E6: the deletion takes the locator of every kind too
+/// (here the stray locators of a T0 and a T1 kind a crashed kind change left),
+/// and leaves only the lock sidecar, which is never removed.
+#[test]
+fn deleting_this_device_profile_leaves_no_locator_and_only_the_lock_sidecar() {
+    let scene = Scene::new();
+    scene.baseline();
+    let authorization = authorization(&scene);
+    let path = scene.path.clone();
+    for kind in ["01", "10"] {
+        std::fs::write(
+            path.with_extension(format!("db.locator-{kind}")),
+            b"left by a crash",
+        )
+        .unwrap();
+    }
+    let Scene {
+        profile, directory, ..
+    } = scene;
+
+    profile.delete_this_device_profile(authorization).unwrap();
+
+    let mut left: Vec<String> = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["profile.db.lock"]);
+}
+
 #[test]
 fn deleting_with_the_confirmation_of_another_account_removes_nothing() {
     let scene = Scene::new();

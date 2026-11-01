@@ -12,6 +12,7 @@ use pigeon_crypto::{
     password::Password,
     seed::Seed,
 };
+use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{
     database::Database,
     error::StoreError,
@@ -22,8 +23,11 @@ use super::{Environment, ProfileError, device_id};
 
 /// Creates a new profile: key file first, then the database it opens, which
 /// holds the device id from its first moment (`device_id::create_database`).
+/// `lock` is the profile lock the caller holds for `database_path`: the key
+/// file is created under it (card PS-865, finding E4).
 pub(super) fn create(
     files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
     typed: &str,
     seed: &Seed,
     (requested, by_recovery): (Option<DeviceId>, bool),
@@ -51,10 +55,12 @@ pub(super) fn create(
     };
     // The key file is created exclusively: of two callers that both saw no
     // profile, the one that loses gets `AlreadyExists` and writes nothing.
-    files.create(&key_file, None).map_err(|error| match error {
-        StoreError::AlreadyExists => ProfileError::AlreadyExists,
-        other => ProfileError::from(other),
-    })?;
+    files
+        .create(lock, &key_file, None)
+        .map_err(|error| match error {
+            StoreError::AlreadyExists => ProfileError::AlreadyExists,
+            other => ProfileError::from(other),
+        })?;
     let database = device_id::create_database_as(
         database_path,
         &database_key,

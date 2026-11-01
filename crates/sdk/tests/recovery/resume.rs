@@ -439,7 +439,7 @@ async fn an_internal_refusal_keeps_the_profile_even_when_the_node_stored_nothing
 /// `creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole`
 /// (`profile/tests/device_id.rs`), the lost race for the key file is
 /// `a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and_makes_no_database`,
-/// and the exclusive create itself is `tests/key_file_create_race.rs` of
+/// and the exclusive create itself is `key_files/create_race_tests.rs` of
 /// `pigeon-platform`.
 #[test]
 fn two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing() {

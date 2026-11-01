@@ -126,7 +126,7 @@ impl RecoveryCandidate {
         .await?;
         match settled {
             Settled::KeyRevoked => {
-                discard_new_profile(profile, database_path);
+                discard_new_profile(profile);
                 Ok(Finish::Removed(Removal::KeyRevoked))
             }
             Settled::Confirmed { list_version } => {
@@ -184,7 +184,7 @@ impl RecoveryCandidate {
         .await?
         {
             Settled::KeyRevoked => {
-                discard_new_profile(profile, database_path);
+                discard_new_profile(profile);
                 Ok(Removal::KeyRevoked)
             }
             // `decide` never confirms when giving up; if it did, the profile
@@ -224,7 +224,7 @@ impl RecoveryCandidate {
             return Ok(Some((profile, unfinished, directory)));
         }
         ensure_leftover_unlisted(&mut directory, &unfinished.context(&profile)).await?;
-        discard_new_profile(profile, database_path);
+        discard_new_profile(profile);
         Ok(None)
     }
 }

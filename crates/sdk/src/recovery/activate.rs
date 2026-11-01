@@ -116,7 +116,7 @@ impl RecoveryCandidate {
             }),
             Err(error) => {
                 if !a_list_may_have_left(&profile) {
-                    discard_new_profile(profile, database_path);
+                    discard_new_profile(profile);
                 }
                 Err(error)
             }

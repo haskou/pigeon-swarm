@@ -160,15 +160,15 @@ impl FileSystem for RemovalFails {
         PlatformFiles.read_bounded(path, max_len)
     }
 
-    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.write_atomically(path, bytes)
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(path, bytes)
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
     }
 
-    fn remove(&self, _path: &Path) -> io::Result<()> {
+    fn remove(&self, _target: KeyFileTarget<'_>) -> io::Result<()> {
         Err(io::Error::other("read-only file system"))
     }
 
@@ -245,20 +245,20 @@ impl FileSystem for Pauses {
         PlatformFiles.read_bounded(path, max_len)
     }
 
-    fn write_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        if path.extension().is_some_and(|name| name == "rootkey") {
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) {
             self.pause_if(PauseAt::KeyFileWrite);
         }
-        PlatformFiles.write_atomically(path, bytes)
+        PlatformFiles.write_atomically(target, bytes)
     }
 
-    fn create_new_atomically(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        PlatformFiles.create_new_atomically(path, bytes)
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
     }
 
-    fn remove(&self, path: &Path) -> io::Result<()> {
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
         self.pause_if(PauseAt::Removal);
-        PlatformFiles.remove(path)
+        PlatformFiles.remove(target)
     }
 
     fn is_owner_only(&self, path: &Path) -> io::Result<bool> {

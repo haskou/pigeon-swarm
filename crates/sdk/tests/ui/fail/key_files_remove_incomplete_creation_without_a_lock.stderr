@@ -1,0 +1,15 @@
+error[E0061]: this method takes 1 argument but 0 arguments were supplied
+ --> tests/ui/fail/key_files_remove_incomplete_creation_without_a_lock.rs:7:19
+  |
+7 |     let _ = files.remove_incomplete_creation();
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^-- argument #1 of type `&mut pigeon_platform::profile_lock::ProfileLock` is missing
+  |
+note: method defined here
+ --> $WORKSPACE/crates/store/src/key_files/removal.rs
+  |
+  |     pub fn remove_incomplete_creation(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: provide the argument
+  |
+7 |     let _ = files.remove_incomplete_creation(/* &mut ProfileLock */);
+  |                                              ++++++++++++++++++++++

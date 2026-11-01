@@ -583,7 +583,9 @@ What changes is what the witnesses do:
 - **Two administrators, and the last final entry needed `A`** (every entry of a two-administrator network needs both).
   `A`'s seal arrives; the last final entry stays acceptable because it is final, so `B` alone folds the seal in with a
   checkpoint (S4: more than half of one after the checkpoint), and the witnesses vote it final. A seal never freezes
-  witnessed finality where an honest administrator can still act (test W23).
+  witnessed finality where an honest administrator can still act (test W23), also when that administrator already
+  approved, at that height, an entry that needs `A` and is not justified: its vote moves by the relief of 2.11 (test
+  W27).
 - **The S4 exemption for the closing state's own replacement (ADR 0023 §2.7; pending Q3(b)).** A witness cannot tell
   the user's replacement of `A` from the seed holder's replacement of `A`: both need `A`'s approval and omit `A`'s seal.
   The witness rule therefore has no exemption. The S4 exemption (what an administrator's client approves) helps only
@@ -692,8 +694,70 @@ reorganisation) while votes arrive. The rules:
   provisional head (2.7).
 - A move (R3) matters only above the last final entry. A sibling completed later, by a moved or stale approval or by a
   second holder of the same key, is a sibling of a final entry once the first one is final, and is refused (L4, 2.15).
-  Before finality, the witnesses already head for the first complete sibling they saw (H4), so the later one
-  loses the provisional head (L3), at every node and in both arrival orders.
+  Before finality, the witnesses already head for the first acceptable complete sibling they saw (H4), so the later
+  one loses the provisional head (L3), at every node and in both arrival orders. A sibling completed by a vote that
+  moved under the relief below wins instead at the witnesses that hold the seal, because there the earlier one is not
+  acceptable (H4 c); witnesses that do not hold it yet still take the earlier one first, and the split is resolved as
+  in 2.8 while the seal spreads (2.9).
+- **Relief from R3: a complete entry left out for a seal** (card PS-856). Without it, a seal that reaches the
+  witnesses before a complete entry `E` is justified freezes governance whenever an honest administrator approved
+  `E`: the witnesses leave `E` out (H4 c, 2.9), and the entry that folds the seal in at `E`'s height needs that
+  administrator's vote, which R3 forbids because `E` met its threshold. Example: of `{A, B, C}`, the seed holder of `A`
+  proposes `X` and `C`'s user approves it; `A`'s owner seals `A` before `X` is justified; `X` dies, and the checkpoint
+  at `X`'s parent needs `B` and `C` (more than half of two after the checkpoint). The same with `{A, B}` and a handover
+  approved by `A` and `B`. So, at the client of an administrator, a complete entry `E` at its head height does not
+  count for R3 and R4 of ADR 0011 §2.7, nor as an open proposal for S4, while all three hold:
+  - a. **Left out for a seal.** `E`, or an ancestor of `E` above the highest justified point the client knows, needs
+    the approval of an administrator whose seal the client holds, verified under the keys the log pinned for that
+    account (ADR 0011 §2.7 S1), while that entry's checkpoint omits the seal. "Needs" is meant as in V2 and H4 c:
+    counted without that administrator, the entry falls below its threshold; so that administrator is one of the
+    entry's epoch state. This is H4 c, computed by the client with the seals it holds. **The ancestor clause** covers
+    a vote the client already cast above the entry that the seal leaves out (`Z` above `X`, approved while `X` held
+    the provisional head). It never gives progress by itself: under R1 the client votes only at its head, which
+    retreats to the parent of the left-out ancestor, so the main case (that ancestor as `E`) frees the vote there
+    first. The clause matters once the entry that folds the seal in at that height holds the provisional head and the
+    client's head reaches `Z`'s height on that branch: there `Z` does not block a move, so the client need not wait
+    for that entry to be final (test W27 e).
+  - b. **Not the provisional head.** The provisional head (2.7) is neither `E` nor a descendant of `E`.
+  - c. **Not justified.** The client holds no certificate (2.5) that justifies `E` or a descendant of `E`. A justified
+    entry stays acceptable to every witness that knows it (H3), so the relief ends when such a certificate arrives.
+
+  **How the client learns the seal.** When a complete entry at its head height that it approved satisfies b and c,
+  the client asks member nodes for the seal of each administrator that the entry (or the ancestor of a) needs, by the
+  seal query of ADR 0022 §2.7 path 6 (a request by `account_id`, answered with the seal the node keeps, pending or
+  held for the witnesses, or "none"; another member node when the answer carries none), and verifies each answer
+  under the pinned keys before it counts for a. Every honest witness that leaves the entry out keeps that seal (2.9,
+  "Seal keeping") and so does every node that received it, so an administrator who is not a contact of the sealed
+  account still learns it. The cost is one query per needed administrator and head change, bounded by the
+  administrators of the entry's epoch state. Before it signs the moved approval, the client hands the seal to its
+  gateway node (anyone may, ADR 0011 §2.7 S1), which keeps and relays it (2.9). **Where the freed vote goes:** without user action only to a checkpoint that S4
+  proposes or approves and that lists the seal (a checkpoint adds no authority, and listing the seal is what the seal
+  asks); every other move needs its user's approval, also a new version of `E`'s operation. R2 never applies across
+  the relief: the seal says that the key behind `E`'s approval was retired or stolen, so consent given while that key
+  counted does not carry over. The client shows `E` as left out for a seal, not as complete, also in the split display
+  of R3. **Safety argument:**
+  - Safety of finality does not rest on R3. P1 and P2 hold under A-W whatever the administrators sign (an equivocating
+    administrator can complete any number of siblings); R3 is a liveness rule that keeps honest administrators from
+    completing a sibling against an entry the witnesses can still finalize. A relieved move is a move: the consequence
+    bullet of ADR 0011 §2.7 already lists moves among the causes of two complete siblings, and the witnesses decide.
+  - Condition a is H4 c, so the relief frees votes only from entries that no honest witness holding the seal votes
+    for. If the seal reached the witnesses only after `E` was justified (the client did not know it, c), `E` stays
+    acceptable (H3) and becomes final, and the moved approval completes at most a sibling of a final entry, refused
+    (L4): a dead sibling, not a conflict. An honest witness that knows `E` is justified never votes for that sibling
+    (H3, H4), and two conflicting points justified in one epoch still need more than `m(n)` dishonest witnesses (P1,
+    J8).
+  - Nobody manufactures condition a cheaply. It needs a seal that verifies under the pinned keys of the administrator
+    that `E` needs, which only a holder of that key can sign, and the seal retires that administrator for good once a
+    checkpoint lists it (ADR 0011 §2.7 S3). It frees nothing in an entry that does not need the sealed administrator (test W6 f's
+    `R`). A thief that seals the key it stole gains only the S4 checkpoint, which removes that key; every other use of
+    the freed vote needs the user's consent again.
+  - Condition b alone would not do: a witness with a stale or no head counts for stay (L2), so a fresh complete entry
+    loses to stay until the witnesses head for it, and a network attacker can hold head messages back from a client
+    (R-W6); every complete entry could then free votes, which ends R3. Condition b keeps the client from moving while
+    the witnesses still head for `E`. Condition a does not depend on what the client is shown of the heads, and a seal
+    that the client holds before the witnesses reaches them by the relay of 2.9.
+
+  Test W27 asserts both examples and the refusals.
 - O1 to O5 decide only where no witness's head lies (L3). Below the last final entry nothing needs deciding: there is one
   spine.
 - The closing state's own-record rule (R4; pending Q3(c)) is unchanged. A vote that the closing state casts at a height
@@ -864,6 +928,9 @@ ADR 0011 §2.7 points to this ADR for each of these (amendment of card PS-552 th
     seal held for the witnesses is no reason to refuse a checkpoint whose parent is the client's head (under R1 the only
     ones the client approves), and a checkpoint on an older parent where that account is an administrator is still
     refused (2.9, test W6 f; card PS-854).
+12. R3, R4 and S4's "no proposal is open at its head" do not count a complete entry left out for a seal the client
+    holds, while it is not the provisional head and the client knows no justification of it; the freed vote moves
+    without user action only to S4's checkpoint, and R2 never applies across the relief (2.11, test W27; card PS-856).
 
 ### 2.18 Custom-construction checklist
 
@@ -894,7 +961,7 @@ pruning. The governance log stays marked for external review (spec §4.6).
 | Seed holder of a sealed sole administrator (G1-b) | Signs entries that omit the seal (S5), adds an administrator, admits `N` again, rewrites history | Before the seal reaches the witnesses: a race. Afterwards: nothing | Make an entry that needs the sealed key the provisional head or final once the witnesses hold the seal; break the freeze |
 | Seed holder of one of several administrators | Chooses which of two honest-approved operations stands (R11), for any `n` once someone moves | Chooses only where no witness has voted yet, or where it controls the witness plurality | Change a final entry; give its admissions witness status alone (WS2) |
 | Malicious administrator that equivocates | Two complete siblings; the order picks | The witnesses pick the first they saw; finality | Make both final |
-| Honest administrator that moved its vote (R3) | Its earlier approval can complete a conflicting pair that a seed holder steers | The witnesses decide; a later sibling completed by its stale approval loses | — |
+| Honest administrator that moved its vote (R3) | Its earlier approval can complete a conflicting pair that a seed holder steers | The witnesses decide; a later sibling completed by its stale approval loses. A vote that moved past an entry left out for a seal (2.11) un-freezes governance; the earlier approval completes nothing that an honest witness holding the seal votes for | — |
 | Thief-hosted witness, at most `m(n)` of them | No role in governance (relay only) | One vote and one head each; double votes are proven (evidence, no effect on finality); two heads with one counter count for none in the provisional head while that counter is its greatest; breaks exact ties only if senior; can withhold, which stops finality for good, its own expulsion included, while fewer than `q(n)` honest witnesses remain (any such witness while `n` is at most 3; Q-W2) | Finalize alone (P3); make two siblings final (P1); stay connected beyond the governance-only channel once its expulsion is the provisional head (G1, G1′, P8; at `n = 2` only if the honest witness is senior) |
 | Honest witness being expelled | — | Keeps a governance-only connection and votes until its expulsion is final (G1′) | Receive a new key or data (K1) |
 | Dishonest witnesses beyond the margin | — | Can make two conflicting entries final in a race; every node detects it (J8); the violators are proven (P1); governance freezes; new network (R-W1) | Hide it |
@@ -1088,7 +1155,8 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
   messages.
 - **W23. A seal does not freeze finality.** Two administrators `A` and `B`; the last final entry was approved by both;
   `A`'s seal reaches the witnesses; `B`'s checkpoint that lists the seal is voted final. An entry that needs `A` and was
-  justified before the seal arrived becomes final; one that was not yet justified gets no honest vote.
+  justified before the seal arrived becomes final; one that was not yet justified gets no honest vote. When `B` had
+  approved that entry, `B`'s vote moves by the relief of 2.11 and the checkpoint is still voted final (W27 b).
 - **W24. Crossing a set change.** A link whose target is above a set-changing entry that is not final, or whose source
   is below a final one and target above it, does not count; the entries above it are voted only once it is final, and a
   laggard's vote counts over the set in force at its target.
@@ -1118,6 +1186,42 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
   acknowledging keeps the floor it stored before sending. Bound: an ordinary restart never waits; a silent dishonest witness holds back only restored
   witnesses. Head flood during the restore: votes, acknowledgements and answers still delivered.
 
+- **W27. A vote moves past a complete entry left out for a seal** (card PS-856; relief of 2.11, ADR 0011 §2.7 R3).
+  Witnesses `H1` to `H4` (`n = 4`, `q = 3`); every case in both orders of the seal against the last approval and
+  against the last head message, at every node.
+  - a. **A thief's entry co-approved.** Administrators `A`, `B`, `C`. The seed holder of `A` proposes `X` at height `h`
+    (parent `P`, checkpoint without `A`'s seal); `C`'s user approves it, so `X` is complete with `A` and `C`; `X` is not
+    justified when `A`'s seal, signed by the owner, reaches the witnesses and the clients of `B` and `C`. Expected:
+    the honest witnesses leave `X` out (H4 c), `X` loses the provisional head to stay at `P`; `C`'s client relieves `X`,
+    hands the seal to its gateway and moves, without user action and in a higher round, to the checkpoint that S4
+    proposes at `P` and that lists the seal; `B`'s client approves it without user action; it completes with `B` and
+    `C` (more than half of two after the checkpoint) and becomes final, and `X` is then refused as a sibling of a final
+    entry. `C`'s client does not approve a new version of `X`'s operation without its user (R2 does not apply across
+    the relief); when its user approves one, it lists the seal and needs `B`. The same with `X` an honest entry
+    approved by `A` and `C` (W6 e's Exploit B), the seal timed by the owner and by the seed holder. The same with `C`
+    not a contact of `A`: `C`'s client learns the seal only from the seal query to member nodes (2.11), first from a
+    gateway that answers "none", then from another member node, and moves as above.
+  - b. **A handover approved by both, seal first.** Administrators `A` and `B`; the handover `R` (replace `A` by `A′`)
+    approved by `A` and `B` is not justified when `A`'s seal reaches the witnesses and `B`'s client: `R` loses to stay;
+    `B`'s client relieves `R` and moves without user action to S4's checkpoint listing the seal; it completes with `B`
+    alone and becomes final; `B`'s user adds `A′` at the next height (W23).
+  - c. **The move stays refused (R3 holds)** when: the client holds no seal while `X` loses to stay because the
+    witnesses' heads are stale or held back from that client (condition b alone); the client holds the seal while `X`
+    is still the provisional head (the witnesses have not received the seal); the client holds a certificate that
+    justifies `X` (then `X` becomes final); the held seal is of an administrator that `X` does not need (`X` approved by
+    `B` and `C`, seal of `A`; W6 f's `R`); the seal fails verification under the pinned keys of `A`. And the freed vote
+    goes nowhere without its user but to S4's checkpoint: a different operation `W` at `h`, proposed by `A`'s seed
+    holder with `A`'s seal listed (so it needs `B` and `C`), is not approved by `C`'s client without its user.
+  - d. **Justification the client does not know.** The seal reaches `C`'s client and `H1`, while `H2` to `H4`
+    justify `X` (`q = 3`) before it reaches them and `C`'s client lacks the certificate: `C` moves, the checkpoint completes with `B` and `C`;
+    `X` becomes final, the checkpoint is refused as a sibling of a final entry, no two conflicting entries are justified
+    in one epoch or final, and `C`'s client then votes above `X`.
+  - e. **A vote already cast above the left-out entry** (the ancestor clause of condition a). As a, but while `X` held
+    the provisional head, `B` and `C` approved `Z` at `h + 1` above `X` (`Z` does not need `A`), so `Z` is complete;
+    then the seal arrives and the witnesses leave out `X` and `Z`. `C`'s client moves at `h` by the main case (no move
+    at `h + 1` while its head is at `P`); once the checkpoint at `h` holds the provisional head and is not yet final,
+    `C`'s client approves at `h + 1` above it an operation its user approves, and `Z` does not block it.
+
 **Mutation controls** (run on a private copy, never on the shared tree, `mutation-controls.md`): use a quorum of more
 than half (W7 fails); let an honest witness vote without the surround check (W8 finds two final entries with honest
 witnesses only); drop J2's crossing rule (W8's directed stale-view cases and W24 fail); count a link over the set of the last
@@ -1136,7 +1240,7 @@ witnesses); send the acknowledgement before storing the floor head (W26's acknow
 they are final (W10 or W11 fails); put O1 before the witness weights (W1, W3 or W4 fails); let a witness vote for an
 entry that needs a key whose seal it holds (W5 fails); drop a seal whose account is not an administrator after the
 provisional head instead of applying the keeping set of 2.9 (W6 c fails: `R_t` becomes final); answer the read-back
-with pending seals only (W6 c's read-back case fails: the first read-back returns "none" and a hand-over follows); let S4 refuse a checkpoint for any seal the client holds, also one held for the witnesses (W6 f fails: `B`'s client approves nothing above `R`); drop the S4 refusal (W6 f's epoch-state check fails: the checkpoint at `R`'s parent that omits `A`'s seal is approved); remove the stay candidate from the provisional head (W5 fails);
+with pending seals only (W6 c's read-back case fails: the first read-back returns "none" and a hand-over follows); apply R3 without the relief of 2.11 (W27 a and b fail: nothing at `h` becomes final); relieve on condition b alone (W27 c's stale-head case moves); drop condition b (W27 c's case of the seal held while `X` is still the provisional head moves); leave out the seal query (W27 a's case of `C` not a contact of `A` freezes); drop condition c (W27 c's justified case moves); drop the ancestor clause of condition a (W27 e fails: `C`'s client refuses at `h + 1` until the checkpoint is final); count a held seal for condition a without verifying it under the pinned keys (W27 c's case of the seal that fails verification moves); let the freed vote move without user action to any entry, not only S4's checkpoint that lists the seal (W27 c's case of `W` fails: `C`'s client approves it alone); relieve an entry that does not need the sealed administrator (W27 c's W6 f case moves); let R2 approve a version of the relieved entry's operation without the user (W27 a fails: `C`'s client approves it alone); let S4 refuse a checkpoint for any seal the client holds, also one held for the witnesses (W6 f fails: `B`'s client approves nothing above `R`); drop the S4 refusal (W6 f's epoch-state check fails: the checkpoint at `R`'s parent that omits `A`'s seal is approved); remove the stay candidate from the provisional head (W5 fails);
 let the gate admit additions before finality (W12 fails); switch to a rotation's key before finality (W12 fails);
 verify approvals at final heights (W13's counting verifier fails); let a witness choose by O5 at a batch (W15 fails);
 drop the epoch floor of H6 (W16 fails); accept `0x03` with the admission threshold only (W10 fails).
@@ -1291,9 +1395,9 @@ signs a replacement in every network where `A` administers; tests 18 and 19 of A
 | 3. Witness-set inflation | 2.13 and WS2, WS5: voters fixed by the last final entry; admissions vote only once a final entry lists them with `0x03` (which needs the majority) or a final grant names them |
 | 4. `n = 1`, replacement against replacement | 2.14: the first one final wins in both arrival orders; without witnesses the seed holder wins |
 | 5. Few member nodes | 2.12; the thief's own nodes alone never make a head final (P3) |
-| 6. Progress rule against finality | 2.11 and 2.6 (H4), 2.8: moves only above the last final entry; first acceptable sibling; never two once it knows one is justified; never by O4 or O5; a later sibling completed by a moved or stale vote loses in both arrival orders |
+| 6. Progress rule against finality | 2.11 and 2.6 (H4), 2.8: moves only above the last final entry; first acceptable sibling; never two once it knows one is justified; never by O4 or O5; a later sibling completed by a moved or stale vote loses in both arrival orders; a vote moves past a complete entry left out for a seal (2.11 relief, W27) |
 | 7. Same key, two operations | 2.14 |
-| 8. Seals and the S4 caveat | 2.9: S5 narrowed through the witnesses; a seal witnessed first beats a replacement that is not yet justified (the point after which a quorum is committed); final entries and the source stay acceptable, so a seal never freezes finality (W23); the exemption pending Q3(b) |
+| 8. Seals and the S4 caveat | 2.9: S5 narrowed through the witnesses; a seal witnessed first beats a replacement that is not yet justified (the point after which a quorum is committed); final entries and the source stay acceptable, so a seal never freezes finality (W23), also where an honest administrator approved an entry the seal leaves out (2.11 relief, W27); the exemption pending Q3(b) |
 | 9. Pruning | 2.15: what is dropped below the last final entry, what sync ships, and approvals at final heights refused before any verification |
 
 **ADR 0023 §2.7, row "PS-552" of the F4 table:** a witnessed head wins against a conflicting operation signed by the
@@ -1334,6 +1438,7 @@ of that row for PS-552: W3, W9 (a witness never breaks H1 or H2), W14 (the move 
 | 2026-11-01 | PS-570 (security lead SL-PS570) | Seal keeping stated once in 2.9: a node keeps a seal while its account is an administrator after the last final entry or after any entry on the path from it to the provisional head, and never drops it because the provisional head already follows an entry that removes the account (before: dropped by V3 when not an administrator after the provisional head, so an unjustified replacement that held the witness heads shed the seal that must beat it); kept seals split into pending and held for the witnesses; H4 c, the 2.9 relay rule, 2.15 sync and 2.17 item 10 point to it; W6 split into a to e (c: the replacement already holds most witness heads when the seal arrives, the seal wins and the witnesses keep filtering; e: ADR 0011 tests 1 a and 2 a with witnesses); one mutation control; the W-S row lists the W6 c case and seal keeping; ADR 0011 §2.7 V3, S1, the bounds and the amendment block point to 2.9 |
 | 2026-11-01 | PS-853 (security lead SL-PS853) | 2.9 "Pending and held for the witnesses": both are kept seals, dropped only when the account leaves `K`, and the read-back of ADR 0022 §2.7 path 6 (by `account_id`, one seal or "none") is answered with either and counts both, because the client cannot see which one a node holds. W6 c gains the read-back case (the honest witnesses' re-signed heads held back from every member node the client may read back from until its first read-back answer, so the node asked still heads for `R_t`: its answer carries `A`'s seal held for the witnesses; the client counts it, shows "delivered", not "frozen", then "frozen" once `R_t` loses the provisional head; "lost" in the run that ends as b). One mutation control: a read-back answered with pending seals only fails that case (the first read-back returns "none" and a hand-over follows); fix-before-Done list of TD-PS853R: that failure stated exactly, the held-back heads cover every node the client may ask |
 | 2026-11-01 | PS-854 (security lead SL-PS854) | 2.17 item 11 and test W6 f: ADR 0011 §2.7 S4's refusal covers a pending seal, a seal of an administrator of the checkpoint's epoch state; a seal held for the witnesses is no reason to refuse a checkpoint whose parent is the client's head (under R1 the only ones it approves), while a checkpoint on an older parent where that account is an administrator is still refused (the epoch-state test decides; fix-before-Done of TD-PS854R) (2.9). W6 f: `B` and `C` replace `A` without needing `A`'s approval, `R` holds the provisional head unjustified when `A`'s seal arrives; `B`'s client approves above `R`, every node keeps the seal held for the witnesses until `R` is final; the two-administrator handover justified first; the S4 check by epoch state. Two mutation controls (S4 refusing for a held seal; S4 dropped). Section 2.9 is unchanged |
+| 2026-11-01 | PS-856 (security lead SL-PS856; finding of SL-PS854, HIGH liveness) | 2.11: relief from ADR 0011 §2.7 R3: a complete entry left out for a seal the client holds (H4 c at the client: it or an ancestor above the known justified point needs that administrator and omits the seal), that is not the provisional head and that the client knows no justification of, does not count for R3, R4 or S4's open proposal; the client learns the seal by the seal query of ADR 0022 §2.7 path 6; the freed vote moves without user action only to S4's checkpoint (a third automatic move of R3); R2 never across the relief; safety argument (finality does not rest on R3; condition a is H4 c; the seal needs the key and retires it; condition b alone rejected, stale heads count for stay). Before: R3 forbade the move once the entry met its threshold, so a seal that beat a co-approved entry froze governance (`{A, B, C}` with `X` approved by `A` and `C`; `{A, B}` handover), against the W23 claim. 2.9 two-administrator bullet, W23, 2.17 item 12, threat table, section 11 rows 6 and 8 point to it; test W27 and seven mutation controls added; fix-before-Done of TD-PS856R: the ancestor clause of condition a kept and explained (it frees a vote cast above the left-out entry, used once the head reaches that height on the folding branch; W27 e), W27 c case `W` (no automatic move but to S4's checkpoint), three more mutation controls (ancestor clause dropped, seal unverified, freed vote to any entry), and a moved-vote sibling wins at the witnesses that hold the seal (2.8 split while the seal spreads) |
 
 ## Appendix A. The checkers behind sections 2.5, 2.7 and 9
 

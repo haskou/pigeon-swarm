@@ -230,7 +230,8 @@ Four consequences:
    the only one (ADR 0022 follow-up F5; **Q3(a), recommended, pending user decision**: until the user confirms, only the
    one-administrator handover of the accepted option is settled). A seed holder's approval of A counts too, since the log cannot tell the two
    holders of one key apart. Honest administrators approve at most one message per (height, round) and move a vote to another message only
-   while they know no complete entry at that height (ADR 0011 §2.7, R1 to R3), so with one compromised key
+   while they know no complete entry at that height, except one left out for a seal (ADR 0011 §2.7, R1 to R3; ADR
+   0024 §2.11), so with one compromised key
    two conflicting quorum-signed operations can exist only in the cases of 2.7: a one-administrator network; a
    network with an odd number (3 or more) of administrators in which the honest ones split their votes; and, **for any
    number of administrators, a network in which an honest administrator moved its vote** (the earlier approval stays
@@ -388,7 +389,8 @@ one-administrator network:
 | A seal of A is pending (kept, A an administrator after the provisional head, not yet listed; ADR 0024 §2.9) when the user composes the replacement | The replacement without the seal is valid (S5), but an honest client refuses to approve a checkpoint that omits a pending seal it holds (S4: A is an administrator of the replacement's epoch state). Once a replacement of A holds the provisional head, A's seal is held for the witnesses only, and S4 refuses no checkpoint above it (ADR 0024 §2.9, test W6 f). **Requirement on PS-550 (pending Q3(b)):** the closing state's own replacement of its own account is exempt from S4 for that account's seal (retiring A is what the seal says), otherwise a seed holder that seals A first can stop the user's handover while it keeps S5 for itself. **The exemption helps only if the witnesses justify the replacement before the seal reaches them:** PS-552 narrows S5 through the witnesses (ADR 0024 §2.9), so a seal that reaches them first still beats a replacement that is not justified yet. This is one more reason to run the handover first (section 3). |
 
 **What §2.7 leaves open, and why it matters here.** Honest administrators approve at most one message per (height, round) and
-move a vote to another message only while no entry at that height is complete (R3); a moved vote leaves the earlier
+move a vote to another message only while no entry at that height is complete, except one left out for a seal (R3;
+ADR 0024 §2.11); a moved vote leaves the earlier
 approval valid. So two conflicting quorum-signed spine entries at one height need a key in both approver sets: an
 **equivocation** (same round) or a **move** (different rounds). With one compromised key (held by the user's copy and
 the seed holder alike) the approver sets of two quorums intersect in that key, or also in an honest administrator that
@@ -445,7 +447,7 @@ shared keys.**
 
 **The pre-vote check and the closing state (proposed, pending Q3(c)).** The §2.7 client rule (R4) says that before
 voting, the client asks its gateway node for any approval by its account at that height and votes in a higher round, or
-not at all if one is for a complete entry. For an account that is exposed, that check is a weapon: the seed holder
+not at all if one is for a complete entry (a complete entry left out for a seal aside, ADR 0024 §2.11). For an account that is exposed, that check is a weapon: the seed holder
 approves a dummy proposal as A at every new height, the closing-state device sees an approval by A and refuses to
 vote, and the replacement of A never gets the vote of A. This blocks the handover **also in a one-administrator
 network** (n = 1: the user's own vote is the whole quorum, so a dummy vote by the seed holder stops it unless Q3(c)
@@ -678,3 +680,4 @@ Points are the proposer's estimates; the producer re-estimates.
 | 2026-10-25 | PS-525 (rework r2, security-lead re-review, 2 MEDIUM + 4 LOW) | 1 MEDIUM: the "shared key counts in neither" rule dropped (2.7, section 9); every conflicting pair decided by PS-552 witnessed finality, member nodes attest the first valid sibling seen, never two, never by O4 or O5; R11 reworded; one-administrator text now "otherwise the seed holder wins" (2.5 table, R1, section 3, section 4, R1 row). 2 MEDIUM: the closing state counts only its own local votes against the vote-once-per-height check (2.7, F4 and F5 rows, test, Q3). 3 LOW: spec prefix IPv4 /32, IPv6 /56 (2.3, R10). 4 LOW: proofs outside the signed bytes reject only the copy, consent re-signed per version (2.6, 2.8, F2). 5 LOW: S4 exemption helps only if the replacement is witnessed final before the seal (2.7 table, section 3, F5). 6 LOW: "the set before the operation" is the state after the checkpoint (2.5 item 1, 2.6, section 6) |
 | 2026-11-01 | PS-852 (security lead SL-PS852) | 2.7 table row "meets its threshold, then a seal of A arrives" holds only when the witnesses justified the replacement before the seal reached them, cites ADR 0024 §2.9 ("Seal keeping") for which nodes keep the seal and when they drop it, and names the converse (test W6 c); the "What §2.7 already settles" lead-in, the third row and section 3 say "justified before the seal reaches the witnesses" instead of "witnessed final", as ADR 0024 §2.9 states. No rule changes |
 | 2026-11-01 | PS-854 (security lead SL-PS854) | 2.7 row "A seal of A is pending": uses the terms of ADR 0024 §2.9 (pending: kept, A an administrator after the provisional head, not yet listed; before, "held" named the kind that is not pending there) and the amended ADR 0011 §2.7 S4 (the refusal covers a pending seal, a seal of an administrator of the checkpoint's epoch state; above a replacement of A that holds the provisional head the seal is held for the witnesses and S4 refuses nothing, ADR 0024 test W6 f). No rule of this ADR changes |
+| 2026-11-01 | PS-856 (security lead SL-PS856) | 2.5 item 2, "What §2.7 leaves open" and "The pre-vote check and the closing state": the restated R3 and R4 bar ("only while no entry at that height is complete") points to the relief of ADR 0024 §2.11 (a complete entry left out for a seal the client holds does not block a move); the conclusions (moves listed as a conflict case; the seed holder cannot make an operation no honest administrator approved stand) are unchanged |

@@ -29,13 +29,16 @@
 //!    [`ActivationError::Step`] when the stat failed; nothing is read, written
 //!    or removed. An entry that cannot be inspected is never taken for a path
 //!    that is free, because step 1 then removes the key file next to it.
-//!    Otherwise the profile lock of the path is taken (card PS-865: the key
-//!    file is created and removed only under it), the path is looked at again
-//!    under the lock, and the leftovers of an earlier activation that did not
-//!    finish are removed: a key file without a database, and a staging
-//!    database. Before step 5 no profile exists, so none of those can be a
-//!    profile. The lock is held through step 4 and released before the open
-//!    of step 5, which takes it again (handing it over is card PS-866).
+//!    Otherwise the profile lock of the path is taken (cards PS-865, PS-866:
+//!    the key file and the staging database are created, renamed and removed
+//!    only under it), the path is looked at again under the lock, and the
+//!    leftovers of an earlier activation that did not finish are removed: a
+//!    key file without a database, and a staging database. A creator in
+//!    flight in another process holds the same lock, so its key file is never
+//!    taken for a leftover. Before step 5 no profile exists, so none of those
+//!    can be a profile. The lock is held from here to the end: the open of
+//!    step 5 is handed it and the profile keeps it, so no other handle takes
+//!    it in between (holder decision SL-HOLD865, finding E7).
 //! 2. The database is built **under a staging name** (`<database>.creating`):
 //!    the device id, the account binding with the seed sealed under the root
 //!    key in one transaction (PS-826), the device state (`store_new`, the
@@ -54,14 +57,15 @@
 //! 3. The key file is created exclusively. A failure leaves the staging file;
 //!    losing the race to another creator is [`ActivationError::AlreadyExists`]
 //!    and leaves that creator's key file alone.
-//! 4. One rename moves the staging database to the database path. A failure
-//!    leaves the key file and the staging file.
+//! 4. One rename moves the staging database to the database path, never onto
+//!    a database file. A failure leaves the key file and the staging file.
 //! 5. The draft is erased (every key is on disk now), the password the drafter
 //!    held is dropped, and the profile is opened like on any start, with the
-//!    password alone ([`Profile::open`], the sealed seed of step 2), never
-//!    created: a database that is gone between the rename and the open is an
-//!    error, not a fresh profile as the first device. After a crash between
-//!    step 4 and this open the profile reopens the same way.
+//!    password alone (as [`Profile::open`], the sealed seed of step 2, with
+//!    the lock of step 1), never created: a database that is gone between the
+//!    rename and the open is an error, not a fresh profile as the first device.
+//!    After a crash between step 4 and this open the profile reopens the same
+//!    way.
 //!
 //! On a failure of steps 2 to 4 the files this call made are removed, the
 //! draft is intact, and the same call can be made again. If a removal fails
@@ -100,7 +104,7 @@ use super::{
     carried,
     drafter::MemoryDrafter,
     secrets::{Secrets, locked},
-    stage::{build, clear_incomplete, remove_staging},
+    stage::build,
 };
 use crate::{
     linking::{CarriedGrant, Linked},
@@ -267,30 +271,33 @@ impl MemoryDrafter {
         ports: &Ports<'_>,
     ) -> Result<Profile, ActivationError> {
         let shared = self.live_items().ok_or(ActivationError::Erased)?;
-        let password = {
+        let (password, lock) = {
             let mut secrets = locked(&shared);
             let password = secrets.password.clone().ok_or(ActivationError::Erased)?;
             check_listing(&secrets, facts)?;
             check_seed(&secrets, facts.seed)?;
             carried::check_networks(facts.grants, facts.networks)?;
-            write_profile(&secrets, database_path, facts, ports)?;
+            let lock = write_profile(&secrets, database_path, facts, ports)?;
             // Every key is on disk: the memory copies go.
             secrets.erase();
-            password
+            (password, lock)
         };
         self.slots().release(&shared);
-        open_activated(database_path, &password, facts)
+        open_activated(database_path, &password, facts, lock)
     }
 }
 
 /// Step 5, the open: never creates, and checks the id the profile holds.
+/// `lock` is the profile lock of `database_path` that steps 1 to 4 held; the
+/// profile keeps it (card PS-866: no other handle takes it in between).
 pub(super) fn open_activated(
     database_path: &Path,
     password: &str,
     facts: &LinkedFacts<'_>,
+    lock: ProfileLock,
 ) -> Result<Profile, ActivationError> {
-    let profile =
-        Profile::open(database_path, password.as_bytes()).map_err(ActivationError::NotOpened)?;
+    let profile = Profile::open_with_lock(database_path, password.as_bytes(), lock)
+        .map_err(ActivationError::NotOpened)?;
     let account_id = account_of(facts.seed)?;
     profile
         .check_account(&account_id)
@@ -351,21 +358,24 @@ fn refuse_anything_at(
     }
 }
 
-/// Steps 1 to 4 of the module documentation.
+/// Steps 1 to 4 of the module documentation. Returns the profile lock of
+/// `database_path`, held since before the path was looked at again, for the
+/// open of step 5.
 fn write_profile(
     secrets: &Secrets,
     database_path: &Path,
     facts: &LinkedFacts<'_>,
     ports: &Ports<'_>,
-) -> Result<(), ActivationError> {
-    let files = ports.files;
+) -> Result<ProfileLock, ActivationError> {
     refuse_anything_at(database_path, ports.stat)?;
     // Every file of the new profile is written and removed under its lock
-    // (card PS-865), and the path is looked at again once the lock is held.
+    // (cards PS-865, PS-866), and the path is looked at again once it is held.
     let mut lock = ProfileLock::acquire(database_path).map_err(lock_failure)?;
     refuse_anything_at(database_path, ports.stat)?;
-    let key_files = KeyFiles::new(database_path, files).map_err(ActivationError::Step)?;
-    clear_incomplete(&key_files, &mut lock, files).map_err(ActivationError::Leftover)?;
+    let key_files = KeyFiles::new(database_path, ports.files).map_err(ActivationError::Step)?;
+    key_files
+        .clear_incomplete_creation(&mut lock)
+        .map_err(ActivationError::Leftover)?;
     match build(
         secrets,
         database_path,
@@ -374,13 +384,15 @@ fn write_profile(
         (facts.provisioning_list, facts.activation_list),
         (&key_files, &mut lock),
     ) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(lock),
         // Another creator's key file is theirs; only the staging file is ours.
         Err(StoreError::AlreadyExists) => {
-            remove_staging(&mut lock, files).map_err(ActivationError::Leftover)?;
+            key_files
+                .remove_staging(&mut lock)
+                .map_err(ActivationError::Leftover)?;
             Err(ActivationError::AlreadyExists)
         }
-        Err(error) => match clear_incomplete(&key_files, &mut lock, files) {
+        Err(error) => match key_files.clear_incomplete_creation(&mut lock) {
             Ok(()) => Err(ActivationError::Step(error)),
             Err(leftover) => {
                 tracing::warn!(%leftover, "a file of an activation that failed could not be removed");

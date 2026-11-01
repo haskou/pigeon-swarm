@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::kdf_slots::exclusive_memory_lock;
-use crate::profile::device_id::{RECORD_NAME, STAGING_SUFFIX, create_database};
+use crate::profile::device_id::{RECORD_NAME, create_database, create_database_as};
 use pigeon_crypto::local_protection::database_key::{DatabaseKey, create_database_key};
 
 const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -18,6 +18,14 @@ fn id(value: u8) -> DeviceId {
 
 fn path(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("profile.db")
+}
+
+/// `<db>.creating`, the staging database of a creation: the file the platform's
+/// `SiblingFile::Staging` names (card PS-865 criterion 7a).
+fn staging_of(database: &std::path::Path) -> PathBuf {
+    let mut name = database.as_os_str().to_owned();
+    name.push(".creating");
+    name.into()
 }
 
 /// How many entries `directory` holds besides the lock sidecar `<db>.lock`
@@ -193,10 +201,8 @@ fn creation_leaves_no_staging_file_behind() {
 
     create_database(&new_path, &key, Some(id(2)), (&profile.root_key, &seed())).unwrap();
 
-    let mut staging = new_path.clone().into_os_string();
-    staging.push(STAGING_SUFFIX);
     assert!(new_path.is_file());
-    assert!(!std::path::Path::new(&staging).exists());
+    assert!(!staging_of(&new_path).exists());
 }
 
 #[test]
@@ -205,14 +211,35 @@ fn a_staging_file_left_by_a_crashed_creation_is_replaced() {
     let profile = open(&path(&directory));
     let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
-    let mut staging = new_path.clone().into_os_string();
-    staging.push(STAGING_SUFFIX);
-    std::fs::write(&staging, b"left by a crash").unwrap();
+    std::fs::write(staging_of(&new_path), b"left by a crash").unwrap();
 
     let database =
         create_database(&new_path, &key, Some(id(3)), (&profile.root_key, &seed())).unwrap();
 
     assert_eq!(&*database.get(RECORD_NAME).unwrap().unwrap(), &[3]);
+    assert!(!staging_of(&new_path).exists());
+}
+
+/// A creation that fails at the rename leaves no staging file: it holds an
+/// encrypted database that nothing needs (review SL-PS866 L5). A directory at
+/// the database path is no database file, so the build runs and only the
+/// rename onto it fails.
+#[test]
+fn a_creation_that_fails_at_the_rename_removes_its_staging_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = open(&path(&directory));
+    let key = a_database_key(&profile);
+    let new_path = directory.path().join("second.db");
+    std::fs::create_dir(&new_path).unwrap();
+
+    let refused = create_database(&new_path, &key, Some(id(2)), (&profile.root_key, &seed()));
+
+    assert!(
+        matches!(refused, Err(ProfileError::Store(StoreError::Io(_)))),
+        "{:?}",
+        refused.err()
+    );
+    assert!(!staging_of(&new_path).exists());
 }
 
 fn seed() -> Seed {
@@ -334,13 +361,39 @@ fn a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and
     assert_eq!(files_without_the_lock(&directory), 0);
 }
 
-/// Card PS-865 criterion 7a: the staging database the creation of a profile
-/// writes is the file the platform's `SiblingFile::Staging` names, so the
-/// lock-bound removal of an activation removes this file and no other.
+/// Card PS-866 (SL-HOLD865 E7): the creation of a profile removes and renames
+/// its staging database only through the store, under the lock of that very
+/// database; handed the lock of another database it touches no file, and a
+/// staging file left by a crash stays for the holder of the right lock.
 #[test]
-fn the_staging_suffix_is_the_staging_sibling_file() {
-    assert_eq!(
-        STAGING_SUFFIX,
-        pigeon_platform::key_files::SiblingFile::Staging.suffix()
+fn a_creation_handed_the_lock_of_another_database_touches_no_staging_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = open(&path(&directory));
+    let key = a_database_key(&profile);
+    let new_path = directory.path().join("second.db");
+    std::fs::write(staging_of(&new_path), b"left by a crash").unwrap();
+    let files = KeyFiles::new(&new_path, &PlatformFiles).unwrap();
+    let mut lock_of_another = ProfileLock::acquire(&directory.path().join("third.db")).unwrap();
+
+    let refused = create_database_as(
+        &new_path,
+        &key,
+        (Some(id(2)), false),
+        (&profile.root_key, &seed()),
+        (&files, &mut lock_of_another),
     );
+
+    assert!(
+        matches!(
+            refused,
+            Err(ProfileError::Store(StoreError::LockOfAnotherDatabase))
+        ),
+        "{:?}",
+        refused.err()
+    );
+    assert_eq!(
+        std::fs::read(staging_of(&new_path)).unwrap(),
+        b"left by a crash"
+    );
+    assert!(!new_path.exists());
 }

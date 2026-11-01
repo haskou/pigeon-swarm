@@ -33,6 +33,7 @@ use pigeon_crypto::{
     account::AccountId, local_protection::RootKey, local_protection::seed_wrap::SealedSeed,
     seed::Seed,
 };
+use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{
     account_binding, database::Database, error::StoreError, key_files::PlatformFiles,
 };
@@ -79,8 +80,36 @@ impl Profile {
     /// [`Profile::open_or_create`] for the key file, the database and the lock.
     pub fn open(database_path: &Path, password: &[u8]) -> Result<Self, ProfileError> {
         Self::open_from(
-            database_path,
-            password,
+            super::error::take_the_lock(database_path)?,
+            (database_path, password),
+            SeedSource::Stored,
+            (None, OpenMode::OpenExisting),
+            &PlatformFiles,
+            &Environment::for_open(),
+        )
+    }
+
+    /// As [`Profile::open`], handed the profile lock of `database_path` that
+    /// the caller already holds, instead of taking it: the activation of a new
+    /// device holds it from before it writes the profile, and the opened
+    /// profile keeps it, so no other handle takes it in between (card PS-866,
+    /// holder decision SL-HOLD865, finding E7).
+    ///
+    /// # Errors
+    /// [`StoreError::LockOfAnotherDatabase`] (as [`ProfileError::Store`])
+    /// before any file of the profile is read, when `lock` is not the lock of
+    /// `database_path`; otherwise as [`Profile::open`].
+    pub(crate) fn open_with_lock(
+        database_path: &Path,
+        password: &[u8],
+        lock: ProfileLock,
+    ) -> Result<Self, ProfileError> {
+        if !lock.is_lock_of(database_path) {
+            return Err(StoreError::LockOfAnotherDatabase.into());
+        }
+        Self::open_from(
+            Some(lock),
+            (database_path, password),
             SeedSource::Stored,
             (None, OpenMode::OpenExisting),
             &PlatformFiles,

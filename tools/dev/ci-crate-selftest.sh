@@ -1051,6 +1051,7 @@ scan_exclusions=(
     'crates/sdk/src/linking_code/tests.rs|include_str of the crate'\''s own linking_code.rs source; reads no other crate'
     'crates/store/tests/key_files.rs|".." as a path the key-file code must refuse; works in a scratch directory'
     'crates/crypto/tests/keys_digest.rs|reads the crate'\''s own src/keys and tests/fixtures via CARGO_MANIFEST_DIR; scratch copies in a temp dir; reads no other crate'
+    'crates/sdk/src/new_device_draft/tests/activation_lock.rs|current_exe() re-runs this test binary as the second process of the race (card PS-866); it reads no file outside the crate'
 )
 
 # scan_guard <root> <exclusions-file>: prints each problem, returns 1 on any.

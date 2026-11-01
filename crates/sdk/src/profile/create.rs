@@ -24,7 +24,8 @@ use super::{Environment, ProfileError, device_id};
 /// Creates a new profile: key file first, then the database it opens, which
 /// holds the device id from its first moment (`device_id::create_database`).
 /// `lock` is the profile lock the caller holds for `database_path`: the key
-/// file is created under it (card PS-865, finding E4).
+/// file is created (card PS-865, finding E4) and the staging database removed
+/// and renamed (card PS-866) under it.
 pub(super) fn create(
     files: &KeyFiles<'_>,
     lock: &mut ProfileLock,
@@ -66,6 +67,7 @@ pub(super) fn create(
         &database_key,
         (requested, by_recovery),
         (&root_key, seed),
+        (files, lock),
     )?;
     Ok((root_key, database))
 }

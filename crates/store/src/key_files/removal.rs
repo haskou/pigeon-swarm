@@ -23,8 +23,6 @@
 //!   removing it would let
 //!   two openers lock two different files of one name.
 
-use std::io;
-
 use pigeon_platform::key_files::SiblingFile;
 use pigeon_platform::profile_lock::ProfileLock;
 
@@ -60,31 +58,40 @@ impl KeyFiles<'_> {
         self.remove_every_locator(lock)
     }
 
-    /// Removes what a creation that did not finish left behind: the key file,
-    /// then the locator of every kind, only when no database file (a regular
-    /// file at the database path) is there, checked under `lock` (card
-    /// PS-865: the key file of a new device's activation that failed,
-    /// `new_device_draft`). With the database there, the key file is the one
-    /// that opens it and nothing is removed; anything else at the path (a
-    /// directory an activation could not rename onto) is no database.
+    /// Removes what a creation that did not finish left behind: the staging
+    /// database and its journal, the key file, then the locator of every kind,
+    /// only when no database file (a regular file at the database path, read
+    /// through [`FileSystem::is_regular_file`](super::FileSystem::is_regular_file))
+    /// is there, checked under `lock` (cards PS-865 and PS-866: the leftovers
+    /// of a new device's activation that failed or crashed, `new_device_draft`).
+    /// With the database there, the key file is the one that opens it and
+    /// nothing is removed; anything else at the path (a directory an
+    /// activation could not rename onto) is no database.
+    ///
+    /// Held from before the check until after the last removal, `lock` keeps
+    /// every other creator of this profile out: a creation in flight in
+    /// another process holds it, so its key file is never taken for a
+    /// leftover (holder decision SL-HOLD865, finding E7).
     ///
     /// # Errors
     ///
     /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when
     /// `lock` is not the lock of this database; [`StoreError::DatabaseFile`]
     /// with nothing removed when the database file is there;
-    /// [`StoreError::Io`] for the first failure otherwise (the locators are
-    /// kept after a failure on the key file).
-    pub fn remove_incomplete_creation(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
+    /// [`StoreError::Io`] with nothing removed when the database path cannot
+    /// be read; otherwise the first failure, as [`StoreError::Io`], after the
+    /// staging files and the key file were each tried (the locators are kept
+    /// after a failure on the key file).
+    pub fn clear_incomplete_creation(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
-        match std::fs::metadata(&self.database) {
-            Ok(metadata) if metadata.is_file() => return Err(StoreError::DatabaseFile),
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        self.files.remove(Self::key_file_target(lock))?;
-        self.remove_every_locator(lock)
+        self.refuse_a_database_file()?;
+        let staging = self.remove_staging_files(lock);
+        let key_file = self
+            .files
+            .remove(Self::key_file_target(lock))
+            .map_err(StoreError::from);
+        let locators = key_file.and_then(|()| self.remove_every_locator(lock));
+        staging.and(locators)
     }
 
     /// The database and each of its sidecars, every one tried; the first

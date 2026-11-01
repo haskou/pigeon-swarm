@@ -6,7 +6,7 @@
 //! lock one at a time, each named by a `SiblingFile`, and handed to each
 //! mutator, the role of a target read,
 //! and the reported file shown), so the failures cannot be the harness (cards
-//! PS-842, PS-862 and PS-865).
+//! PS-842, PS-862, PS-865 and PS-866).
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
 use pigeon_platform::key_files::{SiblingFile, TargetRole};
 use pigeon_platform::profile_lock::ProfileLock;
@@ -30,7 +30,9 @@ fn probe(
 
 fn create_and_remove(files: &KeyFiles<'_>, lock: &mut ProfileLock, key_file: &KeyFile) {
     let _ = files.create(lock, key_file, None);
-    let _ = files.remove_incomplete_creation(lock);
+    let _ = files.remove_staging(lock);
+    let _ = files.promote_staging(lock);
+    let _ = files.clear_incomplete_creation(lock);
     let _ = files.remove_profile(lock);
 }
 

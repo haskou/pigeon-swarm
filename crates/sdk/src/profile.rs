@@ -189,9 +189,11 @@ impl Profile {
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
+        // First of all, before any file of the profile is read or written: two
+        // handles on one profile would hold two linking states (card PS-730).
         Self::open_from(
-            database_path,
-            password,
+            error::take_the_lock(database_path)?,
+            (database_path, password),
             SeedSource::Caller(seed),
             request,
             file_system,
@@ -201,19 +203,19 @@ impl Profile {
 
     /// As [`Profile::open_in_as`], with the seed from `source`: the caller's,
     /// or the one the profile keeps (`stored_seed`, PS-826). Only a caller's
-    /// seed can create a profile.
+    /// seed can create a profile. `lock` is the profile lock of
+    /// `database_path`, taken (or, for the activation of a new device, handed
+    /// over, card PS-866) by the caller before any file of the profile is
+    /// read; the profile keeps it.
     fn open_from(
-        database_path: &Path,
-        password: &[u8],
+        mut lock: Option<ProfileLock>,
+        (database_path, password): (&Path, &[u8]),
         source: SeedSource<'_>,
         request: (Option<DeviceId>, OpenMode),
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
         let (requested, mode) = request;
-        // First of all, before any file of the profile is read or written: two
-        // handles on one profile would hold two linking states (card PS-730).
-        let mut lock = error::take_the_lock(database_path)?;
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let files = KeyFiles::new(database_path, file_system)?;
         let (root_key, database, token) = match files.read_for_unlock() {

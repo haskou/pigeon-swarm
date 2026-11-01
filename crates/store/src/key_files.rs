@@ -31,7 +31,9 @@
 //!   this database and refuses the lock of another database before any file
 //!   operation ([`KeyFiles::create`], [`KeyFiles::replace_root_key`],
 //!   [`KeyFiles::change_kind`], [`KeyFiles::remove_other_locators`],
-//!   [`KeyFiles::remove_profile`]); the [`FileSystem`] mutators take only a
+//!   [`KeyFiles::remove_profile`], [`KeyFiles::clear_incomplete_creation`],
+//!   [`KeyFiles::remove_staging`], [`KeyFiles::promote_staging`]); the
+//!   [`FileSystem`] mutators take only a
 //!   `pigeon_platform::key_files::KeyFileTarget` minted from that lock (card
 //!   PS-865, holder decision SL-HOLD865);
 //! - the files are named after the canonical path of the database, the base
@@ -58,6 +60,7 @@ mod locator;
 mod modes;
 mod removal;
 mod rewrite;
+mod staging;
 
 pub use locator::{LOCATOR_MAX_LEN, Locator};
 pub use modes::ReportedKeyFile;
@@ -191,6 +194,20 @@ pub trait FileSystem {
     ///
     /// The permissions cannot be changed.
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()>;
+    /// Whether a regular file is at `path`, a link followed (`false` when
+    /// nothing or a directory is there): the look at the database path under
+    /// the lock (card PS-866; a port, so a double can fail it, SL-PS865 INFO).
+    ///
+    /// # Errors
+    ///
+    /// Any failure to read the entry other than its absence.
+    fn is_regular_file(&self, path: &Path) -> io::Result<bool> {
+        match std::fs::metadata(path) {
+            Ok(metadata) => Ok(metadata.is_file()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// The real file system, through `pigeon_platform::key_files`.

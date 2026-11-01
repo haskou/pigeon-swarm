@@ -119,3 +119,47 @@ fn the_play_of_a_second_process_opens_a_second_handle_in_unit_tests_only() {
 fn device_one() -> DeviceId {
     DeviceId::new(1).unwrap()
 }
+
+/// Card PS-866 (SL-HOLD865 E7): the open that is handed a held lock (the
+/// activation of a new device) refuses the lock of another database before it
+/// reads the profile: there is no key file at this path, so a read would say
+/// there is no profile, and no file is written next to the path.
+#[test]
+fn an_open_handed_the_lock_of_another_database_is_refused_before_any_file_is_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let lock_of_another = ProfileLock::acquire(&directory.path().join("other.db")).unwrap();
+
+    let refused = Profile::open_with_lock(
+        &directory.path().join("profile.db"),
+        PASSWORD.as_bytes(),
+        lock_of_another,
+    );
+
+    assert!(matches!(
+        refused,
+        Err(ProfileError::Store(StoreError::LockOfAnotherDatabase))
+    ));
+    let names: Vec<_> = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["other.db.lock"]);
+}
+
+/// The profile keeps the lock it is handed for as long as it lives.
+#[test]
+fn an_open_handed_its_own_lock_keeps_it_while_the_profile_lives() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let path = existing_profile(&directory);
+    let held = ProfileLock::acquire(&path).unwrap();
+
+    let opened = Profile::open_with_lock(&path, PASSWORD.as_bytes(), held).unwrap();
+
+    assert!(matches!(
+        ProfileLock::acquire(&path),
+        Err(pigeon_platform::profile_lock::LockError::AlreadyHeld)
+    ));
+    drop(opened);
+    assert!(ProfileLock::acquire(&path).is_ok());
+}

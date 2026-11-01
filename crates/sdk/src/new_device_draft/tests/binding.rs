@@ -12,7 +12,7 @@
 use std::{fs, io};
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::{clock::SystemClock, profile_lock::ProfileLock};
 use pigeon_store::{error::StoreError, key_files::PlatformFiles};
 
 use super::{
@@ -193,7 +193,12 @@ fn a_profile_that_is_gone_before_the_open_is_not_created_again() {
     let facts = listed(&drafted, &seed, device(3));
     let result = {
         let _slot = exclusive_memory_lock();
-        open_activated(&database, "a password for the new device", &facts)
+        open_activated(
+            &database,
+            "a password for the new device",
+            &facts,
+            ProfileLock::acquire(&database).unwrap(),
+        )
     };
 
     assert!(matches!(
@@ -219,6 +224,7 @@ fn a_profile_with_another_device_id_than_the_listing_is_not_returned() {
             &database,
             "a password for the new device",
             &listed(&drafted, &seed, device(4)),
+            ProfileLock::acquire(&database).unwrap(),
         )
     };
 

@@ -19,7 +19,12 @@ use pigeon_core::{
 };
 use pigeon_crypto::local_protection::{RootKey, database_key::DatabaseKey};
 use pigeon_crypto::{device::DeviceId, seed::Seed};
-use pigeon_store::{database::Database, error::StoreError, key_files::PlatformFiles};
+use pigeon_platform::{key_files::SiblingFile, profile_lock::ProfileLock};
+use pigeon_store::{
+    database::Database,
+    error::StoreError,
+    key_files::{KeyFiles, PlatformFiles},
+};
 
 use super::{Environment, OpenMode, Profile, ProfileError, recovery_mark, stored_seed};
 use crate::error::SdkError;
@@ -27,11 +32,6 @@ use crate::error::SdkError;
 /// The name of the record in the database. The new device's draft writes the
 /// same record when it activates (`new_device_draft`).
 pub(crate) const RECORD_NAME: &str = "device.id.v1";
-
-/// Suffix of the database file while its record is written (see
-/// [`create_database`]). The new device's draft stages its database under the
-/// same suffix when it activates (`new_device_draft`), so there is one name.
-pub(crate) const STAGING_SUFFIX: &str = ".creating";
 
 impl Profile {
     /// As [`Profile::open_or_create`], for a device that is not necessarily the
@@ -199,7 +199,11 @@ pub(super) fn bind_or_check(
 /// is not the first never reopens as device 1.
 ///
 /// A stale staging file from an earlier crash is replaced: it was never a
-/// profile, and no key or record was ever published from it.
+/// profile, and no key or record was ever published from it. The staging
+/// database is named by the platform's `SiblingFile::Staging` (the name the
+/// new device's draft stages under too, `new_device_draft`), and it is removed
+/// and renamed only through the store, under the profile lock of `path` (card
+/// PS-866, holder decision SL-HOLD865, finding E7).
 ///
 /// # Errors
 /// [`ProfileError::Store`] for the database, the record or the rename; the
@@ -211,36 +215,37 @@ pub(super) fn create_database(
     requested: Option<DeviceId>,
     account: (&RootKey, &Seed),
 ) -> Result<Database, ProfileError> {
-    create_database_as(path, key, (requested, false), account)
+    let mut lock = super::error::take_the_lock(path)?.ok_or(ProfileError::AlreadyOpen)?;
+    let files = KeyFiles::new(path, &PlatformFiles)?;
+    create_database_as(path, key, (requested, false), account, (&files, &mut lock))
 }
 
 /// As [`create_database`]; `by_recovery` also writes the recovery mark
 /// (`recovery_mark`) in the same staged file, so the fact "a recovery made this
 /// profile" is on disk from the first moment the profile exists. `account` is
-/// the root key of the profile and the seed it seals.
+/// the root key of the profile and the seed it seals; `files` and `lock` are
+/// the key files of `path` and the profile lock the caller holds for it.
 ///
 /// # Errors
-/// As [`create_database`].
+/// As [`create_database`], and [`StoreError::LockOfAnotherDatabase`] with no
+/// file touched when `lock` is not the lock of `path`.
 pub(super) fn create_database_as(
     path: &Path,
     key: &DatabaseKey,
     (requested, by_recovery): (Option<DeviceId>, bool),
     account: (&RootKey, &Seed),
+    (files, lock): (&KeyFiles<'_>, &mut ProfileLock),
 ) -> Result<Database, ProfileError> {
     let mut staging_name = path.as_os_str().to_owned();
-    staging_name.push(STAGING_SUFFIX);
+    staging_name.push(SiblingFile::Staging.suffix());
     let staging = Path::new(&staging_name);
-    match std::fs::remove_file(staging) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(StoreError::from(error).into()),
-    }
+    files.remove_staging(lock)?;
     let device_id = requested.map_or_else(first, Ok)?;
     let built = stage(staging, key, (device_id, by_recovery), account)
-        .and_then(|()| std::fs::rename(staging, path).map_err(StoreError::from));
+        .and_then(|()| files.promote_staging(lock));
     if let Err(error) = built {
         // The staging file holds nothing a retry needs.
-        let _ = std::fs::remove_file(staging);
+        let _ = files.remove_staging(lock);
         return Err(error.into());
     }
     Ok(Database::open(path, key)?)

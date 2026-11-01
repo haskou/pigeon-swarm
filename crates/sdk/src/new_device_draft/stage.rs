@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Steps 2 to 4 of the activation order (module documentation of `activate`),
-//! and the removal of what an activation that did not finish leaves: the
-//! staging database, the key file, the rename, and the names they use.
+//! Steps 2 to 4 of the activation order (module documentation of `activate`):
+//! the staging database, the key file, the rename. The rename and every
+//! removal of what an activation that did not finish leaves are store calls
+//! under the profile lock (`KeyFiles::promote_staging`, `remove_staging`,
+//! `clear_incomplete_creation`; card PS-866).
 
 use std::{
     ffi::OsString,
@@ -16,7 +18,7 @@ use pigeon_store::{
     database::Database,
     device_state::DeviceState,
     error::StoreError,
-    key_files::{FileSystem, KeyFile, KeyFiles},
+    key_files::{KeyFile, KeyFiles},
     own_mailboxes::{self, OwnMailbox},
 };
 
@@ -37,8 +39,8 @@ use crate::{
 ///
 /// `seed` is the seed of the linked account (checked against the draft's
 /// account before), sealed in step 2 with the account binding. `lock` is the
-/// profile lock of `database_path`: the key file is created under it (card
-/// PS-865).
+/// profile lock of `database_path`: the key file is created and the staging
+/// database renamed under it (cards PS-865, PS-866).
 pub(super) fn build(
     secrets: &Secrets,
     database_path: &Path,
@@ -66,8 +68,7 @@ pub(super) fn build(
             .ok_or(StoreError::NoProfile)?,
     };
     key_files.create(lock, &key_file, None)?;
-    std::fs::rename(&staging, database_path)?;
-    Ok(())
+    key_files.promote_staging(lock)
 }
 
 /// Step 2: everything the profile database holds, in the staging database.
@@ -152,39 +153,10 @@ fn record_registrations(
 
 /// `<db>.creating`, by the rendering of the platform's
 /// `SiblingFile::Staging`, so the path the staging database is written at is
-/// the file `remove_staging` removes.
+/// the file the store's `remove_staging` removes and `promote_staging`
+/// renames.
 pub(super) fn staging_path(database_path: &Path) -> PathBuf {
     let mut name: OsString = database_path.as_os_str().to_owned();
     name.push(SiblingFile::Staging.suffix());
     name.into()
-}
-
-/// Removes the staging database and its journal, through targets minted from
-/// `lock`, the profile lock of the database (card PS-865: no file beside a
-/// profile is removed without it).
-pub(super) fn remove_staging(
-    lock: &mut ProfileLock,
-    files: &dyn FileSystem,
-) -> Result<(), StoreError> {
-    let mut first_failure = None;
-    for file in [SiblingFile::Staging, SiblingFile::StagingJournal] {
-        if let Err(error) = files.remove(lock.sibling_target(file)) {
-            first_failure.get_or_insert(StoreError::from(error));
-        }
-    }
-    first_failure.map_or(Ok(()), Err)
-}
-
-/// Removes what an activation that did not finish leaves: the staging
-/// database, and a key file with no database, which the store removes only
-/// when no database file is there (`KeyFiles::remove_incomplete_creation`,
-/// under `lock`). Tries both and returns the first failure.
-pub(super) fn clear_incomplete(
-    key_files: &KeyFiles<'_>,
-    lock: &mut ProfileLock,
-    files: &dyn FileSystem,
-) -> Result<(), StoreError> {
-    let staging = remove_staging(lock, files);
-    let key_file = key_files.remove_incomplete_creation(lock);
-    staging.and(key_file)
 }

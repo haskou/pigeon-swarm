@@ -19,7 +19,11 @@ use pigeon_crypto::{
     },
     seed::Seed,
 };
-use pigeon_platform::{clock::SystemClock, key_files::KeyFileTarget, profile_lock::ProfileLock};
+use pigeon_platform::{
+    clock::SystemClock,
+    key_files::{KeyFileTarget, SiblingFile, TargetRole},
+    profile_lock::ProfileLock,
+};
 use pigeon_store::{
     error::StoreError,
     key_files::{FileSystem, KeyFiles, PlatformFiles},
@@ -678,6 +682,69 @@ fn losing_the_key_file_race_is_already_exists_and_leaves_no_staging_file() {
 
     assert!(matches!(result, Err(ActivationError::AlreadyExists)));
     assert_eq!(names(&directory), Vec::<String>::new());
+    assert!(still_holds_everything(&drafted));
+}
+
+/// What the creator that wins the race for the key file has written.
+const KEY_FILE_OF_THE_WINNER: &[u8] = b"the key file of the winner";
+
+/// The real file system, except that another creator wins the race for the key
+/// file: its file appears right before the exclusive create of this one, which
+/// then finds it there.
+struct AnotherCreatorWinsTheKeyFile;
+
+impl FileSystem for AnotherCreatorWinsTheKeyFile {
+    fn read_bounded(
+        &self,
+        path: &Path,
+        max_len: usize,
+    ) -> Result<Vec<u8>, pigeon_platform::key_files::ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
+    }
+
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) {
+            PlatformFiles.create_new_atomically(target, KEY_FILE_OF_THE_WINNER)?;
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        }
+        PlatformFiles.create_new_atomically(target, bytes)
+    }
+
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        PlatformFiles.remove(target)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        PlatformFiles.restrict_to_owner(path)
+    }
+}
+
+/// Finding E7 at the lost race (review SL-PS866 L4): the key file that is there
+/// is the one of the winner, so the activation removes only its own staging
+/// file; the cleanup of a creation that did not finish would remove the key
+/// file of the winner.
+#[test]
+fn losing_the_key_file_race_leaves_the_key_file_of_the_winner() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = drafted();
+
+    let result = activate_with(&drafted, &database, &AnotherCreatorWinsTheKeyFile);
+
+    assert!(matches!(result, Err(ActivationError::AlreadyExists)));
+    assert_eq!(
+        fs::read(key_file_path(&database)).unwrap(),
+        KEY_FILE_OF_THE_WINNER
+    );
+    assert_eq!(names(&directory), ["profile.db.rootkey"]);
     assert!(still_holds_everything(&drafted));
 }
 

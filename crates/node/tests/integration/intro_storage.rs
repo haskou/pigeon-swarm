@@ -530,6 +530,46 @@ fn a_prefix_holds_at_most_the_cap_plus_256_kib_after_each_restart() {
 }
 
 #[test]
+fn at_the_default_divisor_one_prefix_fills_one_queue_over_three_real_restarts() {
+    // ADR 0021 section 4, residual of the per-queue sub-cap (PS-516,
+    // SL-ASK-1101 Q1): at the divisor 4 each restart gives the same prefix
+    // another 256 KiB in the same queue, so after d - 1 = 3 restarts it holds
+    // the whole 1 MiB queue and nobody else can write there.
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("intro.db");
+    let attacker = requester(7);
+    for restarts in 0..=3_u64 {
+        let harness = restarted_node(&path);
+        let restored = restarts * 256 * KIB as u64;
+        assert_eq!(harness.service.slice_bytes(QueueKind::Stranger), restored);
+        assert_eq!(harness.service.prefix_bytes(attacker.prefix), 0);
+        // One more 256 KiB, then the next write (the smallest bucket) is refused.
+        assert_eq!(
+            harness.write(&attacker, 1, 1, 256 * KIB),
+            PutOutcome::Stored,
+            "after {restarts} restarts"
+        );
+        assert_eq!(
+            harness.service.slice_bytes(QueueKind::Stranger),
+            restored + 256 * KIB as u64,
+            "after {restarts} restarts"
+        );
+        assert_eq!(
+            harness.write(&attacker, 1, 1, BUCKET),
+            PutOutcome::QuotaExceeded,
+            "after {restarts} restarts"
+        );
+    }
+    // The queue is the prefix's alone: a prefix that never wrote is refused.
+    let harness = restarted_node(&path);
+    assert_eq!(harness.service.slice_bytes(QueueKind::Stranger), MIB as u64);
+    assert_eq!(
+        harness.write(&requester(8), 1, 1, BUCKET),
+        PutOutcome::QuotaExceeded
+    );
+}
+
+#[test]
 fn one_prefix_cannot_fill_an_intro_queue_but_four_prefixes_do() {
     let harness = harness();
     custodian_of_many(&harness);

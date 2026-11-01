@@ -267,3 +267,125 @@ fn a_prefix_holds_at_most_the_cap_plus_256_kib_per_restart() {
         );
     }
 }
+
+/// What one prefix wrote into one queue in one run of the node.
+struct Run {
+    written: Vec<Stored>,
+    refusal: Refusal,
+}
+
+/// The prefix `who` writes blobs of `size` bytes into queue `queue_number`
+/// until the ledger refuses; `already_stored` blobs of the earlier runs keep
+/// the identifiers distinct.
+fn write_until_refused(
+    ledger: &mut Ledger,
+    who: u32,
+    queue_number: u8,
+    size: u64,
+    already_stored: usize,
+) -> Run {
+    let target = queue(queue_number);
+    let mut written = Vec::new();
+    loop {
+        match ledger.admit(&target, QueueKind::Stranger, prefix(who), size) {
+            Ok(()) => {
+                let blob_id =
+                    id(BLOB_ID_BASE + i64::try_from(already_stored + written.len()).unwrap());
+                ledger.record(blob_id, &target, QueueKind::Stranger, prefix(who), size);
+                written.push(Stored {
+                    id: blob_id,
+                    queue: target,
+                    size,
+                });
+            }
+            Err(refusal) => return Run { written, refusal },
+        }
+    }
+}
+
+#[test]
+fn at_the_default_divisor_one_prefix_fills_one_queue_in_three_restarts() {
+    // ADR 0021 section 4, residual of the per-queue sub-cap (PS-516,
+    // SL-ASK-1101 Q1): at the divisor 4 the sub-cap is the 256 KiB floor, so
+    // the scaling by the bytes restored in the queue is inert and each restart
+    // gives the same prefix another 256 KiB there, until the queue is full
+    // after d - 1 = 3 restarts. 16 KiB blobs show that the bound is not a
+    // bucket edge.
+    let mut stored: Vec<Stored> = Vec::new();
+    for restarts in 0..=3_u64 {
+        let mut ledger = restart(ledger(100), &stored);
+        let run = write_until_refused(&mut ledger, 1, 1, 16 * KIB, stored.len());
+        stored.extend(run.written);
+        let held: u64 = stored.iter().map(|blob| blob.size).sum();
+        assert_eq!(
+            held,
+            MIB.min((restarts + 1) * 256 * KIB),
+            "after {restarts} restarts"
+        );
+        // The next byte is refused: by the sub-cap while the queue has room,
+        // by the queue cap once the prefix holds all of it.
+        let expected = if restarts < 3 {
+            Refusal::PrefixQueueFull
+        } else {
+            Refusal::QueueFull
+        };
+        assert_eq!(run.refusal, expected, "after {restarts} restarts");
+        assert_eq!(
+            ledger.admit(&queue(1), QueueKind::Stranger, prefix(1), 1),
+            Err(expected),
+            "after {restarts} restarts"
+        );
+    }
+}
+
+#[test]
+fn after_three_restarts_the_queue_a_prefix_filled_refuses_every_other_prefix_too() {
+    let mut stored: Vec<Stored> = Vec::new();
+    for _ in 0..=3 {
+        let mut ledger = restart(ledger(100), &stored);
+        stored.extend(write_until_refused(&mut ledger, 1, 1, 256 * KIB, stored.len()).written);
+    }
+    let ledger = restart(ledger(100), &stored);
+    assert_eq!(ledger.unknown_source_bytes(), MIB);
+    assert_eq!(
+        ledger.admit(&queue(1), QueueKind::Stranger, prefix(2), 1),
+        Err(Refusal::QueueFull)
+    );
+}
+
+#[test]
+fn at_the_least_max_blobs_one_prefix_fills_one_queue_by_count_in_three_restarts() {
+    // The blob dimension: with the divisor 4 the sub-cap is max_blobs / 4
+    // blobs and the restored blobs do not scale it, so after R restarts the
+    // prefix holds (R + 1) x max_blobs / 4 blobs. 16 KiB blobs keep the bytes
+    // far below every cap, so the count alone binds.
+    for max_blobs in [4_u32, 8, 40] {
+        let per_run = usize::try_from(max_blobs / 4).unwrap();
+        let mut stored: Vec<Stored> = Vec::new();
+        for restarts in 0..=3_usize {
+            let mut ledger = restart(ledger(max_blobs), &stored);
+            let run = write_until_refused(&mut ledger, 1, 1, 16 * KIB, stored.len());
+            assert_eq!(
+                run.written.len(),
+                per_run,
+                "max_blobs {max_blobs}, run after {restarts} restarts"
+            );
+            stored.extend(run.written);
+            assert_eq!(
+                stored.len(),
+                (restarts + 1) * per_run,
+                "max_blobs {max_blobs}, after {restarts} restarts"
+            );
+            let expected = if restarts < 3 {
+                Refusal::PrefixQueueFull
+            } else {
+                Refusal::QueueFull
+            };
+            assert_eq!(
+                run.refusal, expected,
+                "max_blobs {max_blobs}, after {restarts} restarts"
+            );
+        }
+        assert_eq!(stored.len(), usize::try_from(max_blobs).unwrap());
+    }
+}

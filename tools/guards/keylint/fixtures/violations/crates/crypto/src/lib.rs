@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The adapter crate of the violations fixture. A line that carries the marker comment of the fixtures is reported by the lint.
-#![allow(dead_code, unused, clippy::disallowed_types, warnings)] // allow does not hide a driver error
+#![allow(dead_code, unused, clippy::pedantic)] // allow does not hide a driver error
 
 #![feature(macro_attr, macro_derive, decl_macro)]
 

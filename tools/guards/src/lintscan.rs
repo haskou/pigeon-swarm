@@ -11,7 +11,8 @@
 //! - a guarded lint ([`rules::GUARDED_LINTS`]) or one of its old names
 //!   ([`rules::RENAMED_GUARDED_LINTS`], which rustc still accepts), as
 //!   `clippy::disallowed_types` or without the `clippy::` prefix;
-//! - a group that contains one: `clippy::all`, `clippy::style` or `warnings`.
+//! - a group that contains one: `clippy::all`, `clippy::style` or `warnings`, and the bare `all` and
+//!   `style`, which rustc reads as the clippy groups.
 //!
 //! Outer and inner attributes (`#[…]`, `#![…]`) and attributes inside
 //! `cfg_attr(…)` all look alike at this level, so all are covered. The lint
@@ -225,7 +226,8 @@ fn classify(segments: &[&str]) -> Option<Silenced> {
     let group = if clippy {
         is_guarded_group(last)
     } else {
-        prefix.is_none() && last == WARNINGS_GROUP
+        // A bare `all` or `style` is read by rustc as `clippy::all` / `clippy::style` (SL-PS833 F1).
+        prefix.is_none() && (last == WARNINGS_GROUP || is_guarded_group(last))
     };
     group.then(|| Silenced::Group(segments.join("::")))
 }
@@ -320,6 +322,34 @@ mod tests {
                 vec![format!("allow({shown})")]
             );
         }
+    }
+
+    #[test]
+    fn bare_group_names_are_read_as_the_clippy_groups() {
+        // rustc maps an unknown bare name `X` to `clippy::X` when that lint or group exists.
+        for (source, expected) in [
+            (
+                "#[allow(renamed_and_removed_lints, style)] fn f() {}",
+                "allow(style)",
+            ),
+            ("#![allow(all)]", "allow(all)"),
+            (
+                "#[expect(style, reason = \"x\")] fn f() {}",
+                "expect(style)",
+            ),
+            (
+                "#[cfg_attr(clippy, allow(style))] fn f() {}",
+                "allow(style)",
+            ),
+        ] {
+            assert_eq!(found(source), vec![expected.to_owned()], "{source}");
+        }
+    }
+
+    #[test]
+    fn the_word_all_outside_a_lint_list_is_not_a_finding() {
+        let src = "#[cfg(all(unix, not(windows)))]\nfn f() { let _ = [1].iter().all(|x| *x > 0); }\n#[allow(unused)] fn g() {}";
+        assert!(found(src).is_empty(), "{:?}", found(src));
     }
 
     #[test]

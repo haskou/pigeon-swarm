@@ -93,6 +93,67 @@ fn a_relative_workspace_root_fails_the_build() {
 }
 
 #[test]
+fn a_missing_suppression_table_variable_fails_the_build() {
+    let scratch = Scratch::new("fc-rows-missing");
+    let run = run_with(
+        &scratch,
+        &scratch.workspace("clean"),
+        vec![("KEYLINT_SUPPRESSION_ROWS", None)],
+    );
+    assert_refused(&run, "KEYLINT_SUPPRESSION_ROWS is not set");
+}
+
+#[test]
+fn a_relative_or_unreadable_suppression_table_fails_the_build() {
+    let scratch = Scratch::new("fc-rows-path");
+    let relative = run_with(
+        &scratch,
+        &scratch.workspace("clean"),
+        vec![("KEYLINT_SUPPRESSION_ROWS", Some("table.txt".to_owned()))],
+    );
+    assert_refused(&relative, "must be an absolute path");
+    let missing = scratch.folder("rows").join("nowhere.txt");
+    let unreadable = run_with(
+        &scratch,
+        &scratch.workspace("clean"),
+        vec![(
+            "KEYLINT_SUPPRESSION_ROWS",
+            Some(missing.to_string_lossy().into_owned()),
+        )],
+    );
+    assert_refused(&unreadable, "cannot read the suppression table");
+}
+
+#[test]
+fn a_malformed_suppression_table_fails_the_build() {
+    let scratch = Scratch::new("fc-rows-malformed");
+    let table = scratch.folder("rows").join("table.txt");
+    for (name, text) in [
+        ("unknown directive", "rows a b c\n"),
+        (
+            "directory row",
+            "row pigeon-crypto src/kdf disallowed_types\nsite f fn_item 0000000000000000000000000000000000000000000000000000000000000000\n",
+        ),
+        (
+            "zero sites",
+            "row pigeon-crypto src/a.rs disallowed_types\n",
+        ),
+    ] {
+        fs::write(&table, text).expect("write");
+        let run = run_with(
+            &scratch,
+            &scratch.workspace("clean"),
+            vec![(
+                "KEYLINT_SUPPRESSION_ROWS",
+                Some(table.to_string_lossy().into_owned()),
+            )],
+        );
+        assert!(!run.success, "{name} must fail the build");
+        assert!(run.stderr.contains("table.txt"), "{name}: {}", run.stderr);
+    }
+}
+
+#[test]
 fn a_key_list_without_libsignal_rows_fails_the_build() {
     let scratch = Scratch::new("fc-norows");
     let workspace = scratch.workspace("clean");

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The table of the fixtures that have no reviewed suppression but the audit gate of the key adapter
+# (clean, dependents, audit, violations): no row, the two gated entries of the module `keys`.
+gated pigeon-crypto src/keys/mod.rs disallowed_types keys
+gated pigeon-crypto src/keys/mod.rs disallowed_methods keys

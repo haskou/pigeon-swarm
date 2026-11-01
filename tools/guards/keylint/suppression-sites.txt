@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The reviewed lint-suppression sites of the workspace (PS-833): the one source of truth for which
+# `#[expect(clippy::disallowed_methods)]` and `#[expect(clippy::disallowed_types)]` attributes may exist.
+# Read by the keylint driver and its helper (tools/guards/keylint, KEYLINT_SUPPRESSION_ROWS) and by the
+# lint-suppression scan of tools/guards (include_str!). The format is documented in
+# tools/guards/keylint/support/src/pinned_sites.rs.
+#
+# `row <package> <file> <lint>` is one file; the `site` lines under it are its exact site list:
+# `site <owner path> <node kind> <sha256 of the covered node>`. A new row or site, or a changed digest,
+# needs a technical-director review and a security-lead review: the digest moves with the statement's
+# text and with what its paths resolve to.
+#
+# The two `gated` lines are the key adapter's audit gate (`cfg_attr(not(pigeon_keys_audit), allow(...))`
+# in crates/crypto/src/keys/mod.rs), held by the keys digest and the audit pass.
+
+gated pigeon-crypto src/keys/mod.rs disallowed_types keys
+gated pigeon-crypto src/keys/mod.rs disallowed_methods keys
+
+row pigeon-core src/joined_list.rs disallowed_methods
+site joined_list::sign_join let_statement 0544fdffac0116938fb672b705ec0e167ee9d0220f6f664f2ccd319aa07d240a
+row pigeon-core src/linked_list.rs disallowed_methods
+site linked_list::linked_device_list let_statement 0a5dca069c419b4665f6daf0a4558ecb4ee3ef4162fbc1b407a0a3582944d8c5
+row pigeon-core src/recovery.rs disallowed_methods
+site recovery::recovery_device_list let_statement 803ac43b6ed1d0088bd2d56b79a2b97886b4e54155b82da56cfb28f37e4d388c
+row pigeon-core src/registration.rs disallowed_methods
+site registration::first_records let_statement 99d23b2ecfd826739906a49cd7e939d68f0204c81706aa2aa04b3e830d5ae7cf
+row pigeon-core src/revoked_list.rs disallowed_methods
+site revoked_list::revoked_device_list let_statement 803ac43b6ed1d0088bd2d56b79a2b97886b4e54155b82da56cfb28f37e4d388c
+row pigeon-crypto src/kdf/derivation.rs disallowed_types
+site kdf::derivation::argon2id fn_item 25fd15b3c1e96ae5c002de9061cd5a6eb305de4c9767a505e05a0cca7003166b
+row pigeon-crypto src/kdf/vectors.rs disallowed_types
+site kdf::vectors::rfc9106_argon2id_vector_with_own_buffer#1 fn_item 4498c327adefa595009c6d22c9267daf900a1bc556ea8a2622acf5c84538088d
+row pigeon-platform src/clock.rs disallowed_methods
+site clock::read_system_time let_statement de9612269bee001313264c678c717a5aa60a5f4c3e252c9db90d2311cdad8937
+row pigeon-sdk src/identity/reconcile.rs disallowed_methods
+site identity::reconcile::{impl#2}::reconcile_device_list let_statement 800c9a7e998c89f4a3995c1ba930521f14e8e6131a6cc9eec6879ad1b5a0e1d0
+row pigeon-sdk src/linking/existing/step_four/listing.rs disallowed_methods
+site linking::existing::step_four::listing::publish_listing let_statement 0bacd0d9cc7df8bcd5edd3b5dceacce47c24e548806e835f139b01a792bb13b5
+row pigeon-sdk src/profile/own_observation.rs disallowed_methods
+site profile::own_observation::{impl#1}::observe_kept let_statement a422272d2adf188141971bc89a156d3de91e9b70ddba4c55b878a3f1d3b3866b
+row pigeon-sdk src/recovery/finish/rounds.rs disallowed_methods
+site recovery::finish::rounds::settle let_statement eb23a5ef0b25eed4714f9de2bb1b964fba96f0394975ac69d197b44f0b7e8120
+row pigeon-sdk src/recovery/listing.rs disallowed_methods
+site recovery::listing::sign let_statement e83c463aa5b4976110f029d2f3d1362ca75188a8475b9a47a439a9c1d3b81426
+row pigeon-sdk src/revocation.rs disallowed_methods
+site revocation::sign_revocation let_statement f19b8c8bee114d62ef79aba8b05164cac6dcd4cbf893836ff5ad24b60a7b2182
+row pigeon-sdk src/test_signing.rs disallowed_methods
+site test_signing::device_list let_statement 5ef3b32867a8c2362222a8c82ef2c49bb6127d297aff6d28142f7171bb4081fd
+site test_signing::device_list_with_intent let_statement 43b535963f3f619f78e53d9189e7a32fe7c8954373ad30a35b07400938bc0280
+row pigeon-sdk tests/support/mod.rs disallowed_methods
+site support::signed_device_list let_statement 5ef3b32867a8c2362222a8c82ef2c49bb6127d297aff6d28142f7171bb4081fd

@@ -143,11 +143,14 @@ pub mod lintscan;
 pub mod lockfile;
 pub mod macrorng;
 pub mod packagekinds;
+#[path = "../keylint/support/src/pinned_sites.rs"]
+pub mod pinned_sites;
 pub mod randscan;
 pub mod report;
 pub mod rngimpl;
 pub mod rules;
 pub mod srcscan;
+pub mod suppression_sites;
 pub mod testcode;
 
 mod closure;

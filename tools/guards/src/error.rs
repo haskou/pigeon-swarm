@@ -195,6 +195,10 @@ pub enum Error {
         /// Its standard error, unchanged.
         stderr: String,
     },
+    /// `tools/guards/keylint/suppression-sites.txt` does not parse. The lint-suppression scan cannot
+    /// tell which files may suppress a guarded lint, so the run stops (PS-833).
+    #[error("tools/guards/keylint/suppression-sites.txt is not a valid table: {0}")]
+    SuppressionSites(String),
     /// The line counter printed something the guard does not understand.
     #[error("the line counter printed an unexpected line: {0:?}")]
     LineCounterOutput(String),

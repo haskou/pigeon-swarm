@@ -13,6 +13,8 @@ pub mod currency;
 pub mod doctest;
 pub mod expansions;
 pub mod location;
+pub mod pinned_sites;
 pub mod report;
 pub mod rows;
+pub mod suppressions;
 pub mod trust;

@@ -12,12 +12,15 @@ FROM ${BASE}
 ARG NIGHTLY
 ARG RUSTC_COMMIT
 USER root
-# Host target only: the driver analyses on the host triple. The result must report the pinned commit,
+# The host triple (the driver analyses on it) and `wasm32-unknown-unknown`: the suppression-site rule
+# (PS-833, A10) also runs the driver over pigeon-platform on that target, because code under
+# `cfg(target_arch = "wasm32")` exists only in that run. The result must report the pinned commit,
 # or the build stops here instead of later in `just guards`.
 RUN test -n "${NIGHTLY}" && test -n "${RUSTC_COMMIT}" \
- && rustup toolchain install "${NIGHTLY}" --profile minimal --component rustc-dev --component llvm-tools --component clippy \
+ && rustup toolchain install "${NIGHTLY}" --profile minimal --component rustc-dev --component llvm-tools --component clippy --target wasm32-unknown-unknown \
  && rustc "+${NIGHTLY}" -vV | grep -qx "commit-hash: ${RUSTC_COMMIT}" \
  && rustup "+${NIGHTLY}" component list --installed | grep -q '^rustc-dev' \
  && rustup "+${NIGHTLY}" component list --installed | grep -q '^llvm-tools' \
  && rustup "+${NIGHTLY}" component list --installed | grep -q '^clippy' \
+ && rustup "+${NIGHTLY}" target list --installed | grep -qx 'wasm32-unknown-unknown' \
  && chmod -R a+rX /usr/local/rustup

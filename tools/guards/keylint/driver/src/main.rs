@@ -15,6 +15,7 @@
 
 extern crate rustc_ast;
 extern crate rustc_ast_pretty;
+extern crate rustc_attr_ir;
 extern crate rustc_data_structures;
 extern crate rustc_driver;
 extern crate rustc_feature;
@@ -34,6 +35,7 @@ mod scan_bodies;
 mod scan_items;
 mod scope;
 mod source_files;
+mod suppressions;
 mod unit;
 
 use config::Settings;
@@ -57,9 +59,14 @@ struct KeyLint {
 
 impl rustc_driver::Callbacks for KeyLint {
     fn after_analysis(&mut self, _compiler: &Compiler, tcx: TyCtxt<'_>) -> Compilation {
-        let (violations, adapter) = keys::run(tcx, &self.settings, &self.unit);
-        self.unit
-            .file_report(tcx, &self.settings, violations, adapter);
+        let outcome = keys::run(tcx, &self.settings, &self.unit);
+        self.unit.file_report(
+            tcx,
+            &self.settings,
+            outcome.violations,
+            outcome.adapter,
+            outcome.suppressions,
+        );
         Compilation::Continue
     }
 }

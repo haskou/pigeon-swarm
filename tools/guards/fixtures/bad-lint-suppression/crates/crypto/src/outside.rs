@@ -33,3 +33,13 @@ macro_rules! lenient {
         struct Generated;
     };
 }
+
+// Violation: the bare group names; rustc reads an unknown bare name `X` as `clippy::X`.
+#[allow(renamed_and_removed_lints, style)]
+pub fn bare_style() {}
+
+#[allow(all)]
+pub fn bare_all() {}
+
+#[expect(style, reason = "bare group")]
+pub fn bare_expect() {}

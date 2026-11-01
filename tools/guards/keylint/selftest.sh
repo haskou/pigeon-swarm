@@ -44,6 +44,11 @@ check "no rustc-dev is refused" REFUSED "$(verdict keylint_components_present "$
 check "no llvm-tools is refused" REFUSED "$(verdict keylint_components_present "${components//llvm-tools/other}")"
 check "no clippy is refused" REFUSED "$(verdict keylint_components_present "${components//clippy/other}")"
 
+targets=$'aarch64-unknown-linux-gnu\nwasm32-unknown-unknown'
+check "the wasm32 target present" OK "$(verdict keylint_wasm_target_present "$targets")"
+check "no wasm32 target is refused" REFUSED "$(verdict keylint_wasm_target_present "aarch64-unknown-linux-gnu")"
+check "a lookalike target is refused" REFUSED "$(verdict keylint_wasm_target_present $'wasm32-unknown-unknown-x\nwasm32-wasip1')"
+
 check "doctest log with a section" OK "$(verdict keylint_log_ran_doctests "   Doc-tests pigeon_crypto")"
 check "doctest log without a section is refused" REFUSED "$(verdict keylint_log_ran_doctests "nothing ran")"
 
@@ -74,6 +79,13 @@ comment_out() { # comment_out <text> <needle>: every line holding the needle get
 for needle in "${KEYLINT_RELEASE_RUNS[@]}"; do
   check "a run.sh without '$needle' is refused" REFUSED "$(verdict keylint_release_runs_present "${run_text//"$needle"/}")"
   check "a run.sh with '$needle' commented out is refused" REFUSED "$(verdict keylint_release_runs_present "$(comment_out "$run_text" "$needle")")"
+done
+
+# The suppression-site runs of PS-833 are in run.sh the same way.
+check "run.sh has every suppression-site run" OK "$(verdict keylint_suppression_runs_present "$run_text")"
+for needle in "${KEYLINT_SUPPRESSION_RUNS[@]}"; do
+  check "a run.sh without '$needle' is refused" REFUSED "$(verdict keylint_suppression_runs_present "${run_text//"$needle"/}")"
+  check "a run.sh with '$needle' commented out is refused" REFUSED "$(verdict keylint_suppression_runs_present "$(comment_out "$run_text" "$needle")")"
 done
 
 # run.sh itself, with a stand-in selftest so the stage does not call this script again: an unknown stage

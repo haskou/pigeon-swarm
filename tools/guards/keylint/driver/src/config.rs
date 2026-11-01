@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the driver is told through the environment, and what it reads from the repository.
 
+use pigeon_keylint_support::pinned_sites::Table;
 use pigeon_keylint_support::rows::{self, KeyPath};
 use std::path::PathBuf;
 
@@ -20,6 +21,10 @@ pub struct Settings {
     pub report_dir: PathBuf,
     /// The key types, from [`KEY_ROWS_FILE`].
     pub key_paths: Vec<KeyPath>,
+    /// The text of the table of reviewed suppression sites (`KEYLINT_SUPPRESSION_ROWS`).
+    pub rows_text: String,
+    /// The table parsed from [`Self::rows_text`] (PS-833).
+    pub table: Table,
 }
 
 impl Settings {
@@ -42,10 +47,21 @@ impl Settings {
             .map_err(|error| format!("cannot read the key list {}: {error}", file.display()))?;
         let key_paths =
             rows::key_paths(&text).map_err(|error| format!("{}: {error}", file.display()))?;
+        let rows_file = absolute_variable("KEYLINT_SUPPRESSION_ROWS")?;
+        let rows_text = std::fs::read_to_string(&rows_file).map_err(|error| {
+            format!(
+                "cannot read the suppression table {}: {error}",
+                rows_file.display()
+            )
+        })?;
+        let table = Table::parse(&rows_text)
+            .map_err(|error| format!("{}: {error}", rows_file.display()))?;
         Ok(Self {
             root,
             report_dir,
             key_paths,
+            rows_text,
+            table,
         })
     }
 }

@@ -56,6 +56,15 @@ keylint_same_commit() {
   fi
 }
 
+# The wasm32 run of pigeon-platform needs the target of the nightly (A10 of PS-833); the text is
+# `rustup target list --installed`.
+keylint_wasm_target_present() {
+  if ! printf '%s\n' "$1" | grep -qx 'wasm32-unknown-unknown'; then
+    echo "keylint: the nightly lacks the wasm32-unknown-unknown target; use the image of tools/guards/keylint/image.sh" >&2
+    return 1
+  fi
+}
+
 # A rustc driver needs both components; the text is `rustup component list --installed`.
 keylint_components_present() {
   local installed=$1 missing=0 component
@@ -102,6 +111,31 @@ keylint_release_runs_present() {
   for needle in "${KEYLINT_RELEASE_RUNS[@]}"; do
     if ! printf '%s\n' "$code" | grep -qF -- "$needle"; then
       echo "keylint: run.sh has no release-profile run '$needle'" >&2
+      missing=1
+    fi
+  done
+  [ "$missing" -eq 0 ]
+}
+
+# The suppression-site rule (PS-833) needs the table in every driver run, the wasm32 run of
+# pigeon-platform (A10) and the judgement over all five runs; each must be in run.sh on a line that is
+# not a comment. A driver run without the table fails closed on its own; this guards the other two.
+# The needles are the literal text of run.sh lines, so the `$` in them must not expand.
+# shellcheck disable=SC2016
+KEYLINT_SUPPRESSION_RUNS=(
+  'check_wasm_platform'
+  'cargo check -p pigeon-platform --target wasm32-unknown-unknown'
+  '"$helper" suppression-sites --rows "$suppression_rows"'
+  '--wasm-reports "$wasm_reports"'
+  'KEYLINT_SUPPRESSION_ROWS="$suppression_rows"'
+)
+
+keylint_suppression_runs_present() {
+  local text=$1 needle missing=0 code
+  code=$(printf '%s\n' "$text" | grep -v '^[[:space:]]*#' || true)
+  for needle in "${KEYLINT_SUPPRESSION_RUNS[@]}"; do
+    if ! printf '%s\n' "$code" | grep -qF -- "$needle"; then
+      echo "keylint: run.sh has no suppression-site run '$needle'" >&2
       missing=1
     fi
   done

@@ -111,6 +111,14 @@ impl Trust {
     }
 }
 
+/// True when the macro is defined in `core`, `alloc` or `std` of the sysroot this driver was built
+/// against, by origin and never by name (PS-833: the only macros a pinned node may contain).
+pub fn is_sysroot_macro(tcx: TyCtxt<'_>, definition: DefId) -> bool {
+    !definition.is_local()
+        && STANDARD_CRATES.contains(&tcx.crate_name(definition.krate).as_str())
+        && comes_from_sysroot(tcx, definition)
+}
+
 /// True when every file the crate was loaded from lies in the sysroot this driver was built against.
 fn comes_from_sysroot(tcx: TyCtxt<'_>, definition: DefId) -> bool {
     let source = tcx.used_crate_source(definition.krate);

@@ -37,5 +37,5 @@ mod tests {
     }
 }
 
-#[allow(clippy::disallowed_types, unused, warnings)]
+#[allow(clippy::pedantic, unused)]
 pub fn allow_attribute_does_not_silence() { let _ = keys::leak_public(); } //~ KEY

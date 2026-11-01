@@ -12,6 +12,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Makes every [`Scratch`] folder of this process distinct: tests that run in threads of one process
+/// (`cargo test`) and ask for the same name must not delete each other's copy.
+static SCRATCH_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 /// The marker comment: a fixture line that ends with it must be reported by the lint.
 pub const MARKER: &str = "//~ KEY";
@@ -19,6 +24,12 @@ pub const MARKER: &str = "//~ KEY";
 /// The marker of a line that exists only in the release profile (`cfg(not(debug_assertions))`): the
 /// release run must report it, the dev run must not (PS-796 criterion 15). It starts with [`MARKER`].
 pub const RELEASE_MARKER: &str = "//~ KEY-RELEASE";
+
+/// The table of reviewed suppression sites the driver is given unless a test sets another one: the two
+/// gated entries of the key adapter and no row (`fixtures/tables/keys-gate.txt`).
+pub fn default_rows() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/tables/keys-gate.txt")
+}
 
 /// One error rustc printed.
 #[derive(Debug, Clone)]
@@ -80,7 +91,11 @@ impl Scratch {
     /// Copies `tools/guards/keylint/fixtures` into a fresh folder.
     pub fn new(name: &str) -> Self {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures");
-        let root = std::env::temp_dir().join(format!("keylint-test-{name}-{}", std::process::id()));
+        let serial = SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "keylint-test-{name}-{}-{serial}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&root);
         copy_tree(&source, &root);
         Self { root }
@@ -167,6 +182,7 @@ fn check(setup: &Setup<'_>, all_targets: bool, release: bool) -> Run {
         )
         .env("KEYLINT_ROOT", setup.workspace)
         .env("KEYLINT_REPORT_DIR", setup.reports)
+        .env("KEYLINT_SUPPRESSION_ROWS", default_rows())
         .env("CARGO_TARGET_DIR", setup.target)
         .env_remove("RUSTC_WRAPPER");
     if setup.all_features {
@@ -327,6 +343,7 @@ pub fn cargo_doctests(setup: &Setup<'_>) -> DocRun {
         )
         .env("KEYLINT_ROOT", setup.workspace)
         .env("KEYLINT_REPORT_DIR", setup.reports)
+        .env("KEYLINT_SUPPRESSION_ROWS", default_rows())
         .env("CARGO_TARGET_DIR", setup.target)
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER");

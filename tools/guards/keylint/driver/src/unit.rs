@@ -5,6 +5,7 @@ use crate::config::Settings;
 use pigeon_keylint_support::doctest::DOCTEST_ENTRY;
 use pigeon_keylint_support::location;
 use pigeon_keylint_support::report::{AdapterSites, UnitReport};
+use pigeon_keylint_support::suppressions::SuppressionSection;
 use rustc_middle::ty::TyCtxt;
 use std::path::{Path, PathBuf};
 
@@ -24,6 +25,8 @@ pub struct Unit {
     pub features: Vec<String>,
     /// The working directory rustc was started in: relative paths in spans are relative to it.
     pub base: PathBuf,
+    /// The folder of the package manifest (`CARGO_MANIFEST_DIR`): row files are relative to it.
+    pub manifest_directory: PathBuf,
 }
 
 fn variable(name: &str) -> Result<String, String> {
@@ -100,6 +103,7 @@ impl Unit {
             test,
             features,
             base,
+            manifest_directory,
         })
     }
 
@@ -110,6 +114,7 @@ impl Unit {
         settings: &Settings,
         violations: u32,
         adapter: Option<AdapterSites>,
+        suppressions: SuppressionSection,
     ) {
         let report = UnitReport {
             package: self.package.clone(),
@@ -119,6 +124,7 @@ impl Unit {
             features: self.features.clone(),
             violations,
             adapter,
+            suppressions,
         };
         if let Err(error) = report.write(&settings.report_dir) {
             tcx.dcx()

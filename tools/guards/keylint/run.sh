@@ -19,8 +19,9 @@
 #              all features and for default features, each in the dev profile and in the release
 #              profile (code under cfg(not(debug_assertions)) exists only in the latter, criterion 15);
 #              each run starts from a clean slate of the members and every unit of every member must
-#              have filed a report; then the macro coverage of the key adapter over all runs together
-#              (adapter-sites)
+#              have filed a report; then `pigeon-platform` on wasm32-unknown-unknown (code only that
+#              target compiles, A10 of PS-833); then the macro coverage of the key adapter and the
+#              suppression sites (suppression-sites.txt) over all five runs together
 #   release-clippy  the clippy rows of `just clippy` over the release profile (workspace and the wasm
 #              run of pigeon-platform): clippy never sees cfg(not(debug_assertions)) code otherwise
 #   audit      second clippy pass over pigeon-crypto with --cfg pigeon_keys_audit and a clippy.toml
@@ -54,6 +55,7 @@ stage_enabled() { case " $requested " in *" $1 "*) return 0 ;; *) return 1 ;; es
 pin_text=$(cat "$here/pin.env")
 nightly=$(keylint_pin_value "$pin_text" NIGHTLY)
 commit=$(keylint_pin_value "$pin_text" RUSTC_COMMIT)
+suppression_rows=$here/suppression-sites.txt
 driver=$target/debug/keylint-driver
 helper=$target/debug/pigeon-keylint
 
@@ -74,6 +76,7 @@ if stage_enabled toolchain; then
     || die "the toolchain $nightly is not installed here: run this in the derived image (./dev selects it for just guards; build it with: bash tools/guards/keylint/image.sh; see docs/dev.md)"
   keylint_same_commit "$(keylint_commit_of "$(rustc "+$nightly" -vV)")" "$commit" || exit 1
   keylint_components_present "$(rustup "+$nightly" component list --installed)" || exit 1
+  keylint_wasm_target_present "$(rustup "+$nightly" target list --installed)" || exit 1
 fi
 
 if stage_enabled build; then
@@ -100,11 +103,24 @@ check_workspace() {
   while read -r member; do
     (cd "$root" && nightly_cargo clean --package "$member" --target-dir "$workspace_target" ${profile:+"$profile"})
   done < <("$helper" members --metadata "$metadata")
-  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" RUSTC_WORKSPACE_WRAPPER="$driver" \
-    RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" \
+  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" \
+    RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" \
     cargo check --workspace --all-targets --keep-going --locked ${flag:+"$flag"} ${profile:+"$profile"})
   "$helper" coverage --metadata "$metadata" --mode "$mode" --reports "$reports"
   rm -f "$metadata"
+}
+
+# The wasm32 run of pigeon-platform (A10 of PS-833): code under cfg(target_arch = "wasm32") exists only
+# here, and the suppression-site rule must see it. Same clean slate as above; the report folder is kept
+# in `wasm_reports` for the suppression-site judgement over all five runs.
+wasm_reports=""
+check_wasm_platform() {
+  wasm_reports=$(mktemp -d "${TMPDIR:-/tmp}/keylint-reports.XXXXXX")
+  # `cargo clean -p` without --target leaves the wasm32 artifacts, and a fresh unit never starts the driver.
+  (cd "$root" && nightly_cargo clean --package pigeon-platform --target wasm32-unknown-unknown --target-dir "$workspace_target")
+  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$wasm_reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" \
+    RUSTC_WORKSPACE_WRAPPER="$driver" RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" \
+    cargo check -p pigeon-platform --target wasm32-unknown-unknown --all-targets --all-features --locked)
 }
 
 if stage_enabled workspace; then
@@ -120,11 +136,15 @@ if stage_enabled workspace; then
   check_workspace all --all-features --release
   stage "workspace, default features, release profile"
   check_workspace default "" --release
+  stage "workspace, pigeon-platform on wasm32-unknown-unknown"
+  check_wasm_platform
   stage "workspace, macro coverage of the key adapter"
   adapter_arguments=()
   for reports in "${workspace_reports[@]}"; do adapter_arguments+=(--reports "$reports"); done
   "$helper" adapter-sites "${adapter_arguments[@]}"
-  rm -rf "${workspace_reports[@]}"
+  stage "workspace, suppression sites of every run"
+  "$helper" suppression-sites --rows "$suppression_rows" --pin "$commit" "${adapter_arguments[@]}" --wasm-reports "$wasm_reports"
+  rm -rf "${workspace_reports[@]}" "$wasm_reports"
 fi
 
 if stage_enabled release-clippy; then
@@ -148,8 +168,8 @@ if stage_enabled doctests; then
   stage doctests
   reports=$(mktemp -d "${TMPDIR:-/tmp}/keylint-doctests.XXXXXX")
   log=$(mktemp "${TMPDIR:-/tmp}/keylint-doctests-log.XXXXXX")
-  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" RUSTUP_TOOLCHAIN="$nightly" \
-    CARGO_TARGET_DIR="$workspace_target" RUSTDOCFLAGS="-Zunstable-options --test-builder $driver" \
+  (cd "$root" && env KEYLINT_ROOT="$root" KEYLINT_REPORT_DIR="$reports" KEYLINT_SUPPRESSION_ROWS="$suppression_rows" \
+    RUSTUP_TOOLCHAIN="$nightly" CARGO_TARGET_DIR="$workspace_target" RUSTDOCFLAGS="-Zunstable-options --test-builder $driver" \
     env -u RUSTC_WRAPPER -u CARGO_BUILD_RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
     cargo test --doc --workspace --locked > "$log" 2>&1) || { cat "$log" >&2; die "the doctests failed or hold a key type outside the adapter"; }
   keylint_log_ran_doctests "$(cat "$log")" || exit 1

@@ -381,6 +381,7 @@ mod tests {
             features: Vec::new(),
             violations,
             adapter: None,
+            suppressions: crate::suppressions::SuppressionSection::empty("", ""),
         }
     }
 
@@ -440,6 +441,7 @@ mod either_mode_tests {
             features: Vec::new(),
             violations: 0,
             adapter: None,
+            suppressions: crate::suppressions::SuppressionSection::empty("", ""),
         }
     }
 
@@ -480,6 +482,7 @@ mod adapter_site_tests {
                 parsed: parsed.iter().map(|site| (*site).to_owned()).collect(),
                 seen: seen.iter().map(|site| (*site).to_owned()).collect(),
             }),
+            suppressions: crate::suppressions::SuppressionSection::empty("", ""),
         }
     }
 

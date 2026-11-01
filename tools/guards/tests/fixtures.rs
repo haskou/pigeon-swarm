@@ -73,10 +73,10 @@ fn pass_fixture_keeps_every_rule() {
     assert_eq!(report.members.len(), 12);
     assert!(report.deps_checked >= 26, "checked {}", report.deps_checked);
     // One file per crate, plus proto's build.rs and `#[path]` module,
-    // crypto's `kdf` and platform's `clock` module, and the two approved
-    // draw sites (crypto's `random`, node's `nonce_source`). Proto's build
-    // script is the one the generated-code rule lists (PS-376).
-    assert_eq!(report.files_scanned, 18);
+    // crypto's `kdf` and `kdf/derivation` and platform's `clock` module, and
+    // the two approved draw sites (crypto's `random`, node's `nonce_source`).
+    // Proto's build script is the one the generated-code rule lists (PS-376).
+    assert_eq!(report.files_scanned, 19);
     // The workspace manifest and the 12 member manifests; the fixture has no
     // `justfile`, cargo config or script.
     assert_eq!(report.lint_files_checked, 13);
@@ -589,7 +589,7 @@ fn lint_suppression_outside_the_allowed_places_fails() {
     let (pairs, text) = summary(&report);
     let expected: Vec<(Rule, &str)> = [
         ("(workspace)", 3),
-        ("pigeon-crypto", 12),
+        ("pigeon-crypto", 17),
         ("pigeon-platform", 2),
         ("pigeon-proto", 1),
     ]
@@ -608,10 +608,15 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         // Flags in the justfile and in a CI script.
         "(workspace): justfile:8: `-A clippy::disallowed_methods`",
         "(workspace): tools/dev/ci.sh:4: `-A warnings`",
-        // The kdf module: a group is refused even there, and so are the
-        // methods (it may suppress `disallowed_types` only).
-        "pigeon-crypto: src/kdf.rs:13: `allow(clippy::all)`",
-        "pigeon-crypto: src/kdf.rs:9: `expect(clippy::disallowed_methods)`",
+        // The file `kdf/derivation.rs` has a row: a group is refused even
+        // there, and so are the methods (it may suppress `disallowed_types`
+        // only).
+        "pigeon-crypto: src/kdf/derivation.rs:13: `allow(clippy::all)`",
+        "pigeon-crypto: src/kdf/derivation.rs:9: `expect(clippy::disallowed_methods)`",
+        // The old file row `src/kdf.rs` and the directory row `src/kdf` are
+        // gone (PS-833): the module file and a sibling file are refused.
+        "pigeon-crypto: src/kdf.rs:8: `allow(clippy::disallowed_types)`",
+        "pigeon-crypto: src/kdf/other.rs:6: `allow(clippy::disallowed_types)`",
         // Outside kdf: the inner attribute and every form.
         "pigeon-crypto: src/lib.rs:4: `allow(clippy::disallowed_types)`",
         "pigeon-crypto: src/outside.rs:5: `allow(clippy::disallowed_types)`",
@@ -622,16 +627,20 @@ fn lint_suppression_outside_the_allowed_places_fails() {
         "pigeon-crypto: src/outside.rs:25: `allow(clippy::style)`",
         "pigeon-crypto: src/outside.rs:26: `allow(warnings)`",
         "pigeon-crypto: src/outside.rs:32: `allow(clippy::disallowed_types)`",
+        // The bare group names rustc reads as `clippy::style` and `clippy::all` (SL-PS833 F1).
+        "pigeon-crypto: src/outside.rs:38: `allow(style)`",
+        "pigeon-crypto: src/outside.rs:41: `allow(all)`",
+        "pigeon-crypto: src/outside.rs:44: `expect(style)`",
         // pigeon-platform may expect `disallowed_methods` in clock.rs only.
         "pigeon-platform: src/clock.rs:11: `allow(clippy::disallowed_types)`",
         "pigeon-platform: src/lib.rs:7: `allow(clippy::disallowed_methods)`",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
     }
-    // Must-pass lines: the exceptions of kdf.rs and clock.rs, and a `deny`
+    // Must-pass lines: the exceptions of kdf/derivation.rs and clock.rs, and a `deny`
     // of a guarded lint in a lints table (workspace and crate).
     for allowed in [
-        "src/kdf.rs:5:",
+        "src/kdf/derivation.rs:5:",
         "src/clock.rs:5:",
         "pigeon-platform: crates/platform/Cargo.toml",
         "disallowed_methods` is set",

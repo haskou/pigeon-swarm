@@ -6,6 +6,7 @@
 //! pigeon-keylint members --metadata <cargo-metadata.json>
 //! pigeon-keylint audit-pass --root <repository> [--directory <folder for the generated configuration>]
 //! pigeon-keylint adapter-sites --reports <dir> [--reports <dir>...]
+//! pigeon-keylint suppression-sites --rows <suppression-sites.txt> --pin <rustc commit> --reports <dir> (x4) --wasm-reports <dir>
 //! pigeon-keylint doctests --log <cargo test --doc log> --reports <dir>
 //! pigeon-keylint currency --lock <Cargo.lock> --clippy-toml <file> --exclusions <file> --rustdoc <json>...
 //! ```
@@ -16,7 +17,8 @@
 use pigeon_keylint_support::audit;
 use pigeon_keylint_support::coverage::{self, FeatureMode};
 use pigeon_keylint_support::currency::{self, Exclusions};
-use pigeon_keylint_support::{doctest, report, rows};
+use pigeon_keylint_support::pinned_sites::Table;
+use pigeon_keylint_support::{doctest, report, rows, suppressions};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -99,6 +101,58 @@ fn run_adapter_sites(mut arguments: Vec<String>) -> Outcome {
     Ok(coverage::adapter_site_problems(&reports))
 }
 
+/// The package whose code only the `wasm32-unknown-unknown` run compiles (A10 of PS-833).
+const WASM_PACKAGE: &str = "pigeon-platform";
+
+/// The suppression-site judgement over the report folders of every run of the workspace stage: the
+/// four feature-set and profile runs (`--reports`) and the wasm32 run of `pigeon-platform`
+/// (`--wasm-reports`), which must hold a report of that package.
+fn run_suppression_sites(mut arguments: Vec<String>) -> Outcome {
+    let rows_text = read(&take_flag(&mut arguments, "--rows")?)?;
+    let pin = take_flag(&mut arguments, "--pin")?;
+    let table = Table::parse(&rows_text).map_err(|error| error.to_string())?;
+    let mut reports = Vec::new();
+    let mut problems = Vec::new();
+    let (mut plain_runs, mut wasm_runs) = (0, 0);
+    let mut folders = Vec::new();
+    while arguments.iter().any(|argument| argument == "--reports") {
+        folders.push((take_flag(&mut arguments, "--reports")?, false));
+    }
+    while arguments
+        .iter()
+        .any(|argument| argument == "--wasm-reports")
+    {
+        folders.push((take_flag(&mut arguments, "--wasm-reports")?, true));
+    }
+    if let Some(extra) = arguments.first() {
+        return Err(format!("unexpected argument {extra}"));
+    }
+    for (directory, wasm) in folders {
+        let found = report::read_all(Path::new(&directory)).map_err(|error| error.to_string())?;
+        if found.is_empty() {
+            problems.push(format!(
+                "R7: the report folder {directory} holds no unit report"
+            ));
+        }
+        if wasm && !found.iter().any(|unit| unit.package == WASM_PACKAGE) {
+            problems.push(format!(
+                "R7: the wasm32 run filed no report of {WASM_PACKAGE}: the driver did not analyse the code only that run compiles"
+            ));
+        }
+        reports.extend(found);
+        if wasm {
+            wasm_runs += 1;
+        } else {
+            plain_runs += 1;
+        }
+    }
+    problems.extend(suppressions::run_count_problems(plain_runs, wasm_runs));
+    problems.extend(suppressions::union_problems(
+        &table, &rows_text, &pin, &reports,
+    ));
+    Ok(problems)
+}
+
 /// Prints the workspace member names, one per line, for `cargo clean -p`.
 fn run_members(mut arguments: Vec<String>) -> Outcome {
     let metadata = read(&take_flag(&mut arguments, "--metadata")?)?;
@@ -159,7 +213,7 @@ fn main() -> ExitCode {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.is_empty() {
         eprintln!(
-            "usage: pigeon-keylint coverage|members|adapter-sites|audit-pass|doctests|currency ..."
+            "usage: pigeon-keylint coverage|members|adapter-sites|suppression-sites|audit-pass|doctests|currency ..."
         );
         return ExitCode::from(2);
     }
@@ -168,6 +222,7 @@ fn main() -> ExitCode {
         "coverage" => run_coverage(arguments),
         "members" => run_members(arguments),
         "adapter-sites" => run_adapter_sites(arguments),
+        "suppression-sites" => run_suppression_sites(arguments),
         "audit-pass" => run_audit_pass(arguments),
         "doctests" => run_doctests(arguments),
         "currency" => run_currency(arguments),

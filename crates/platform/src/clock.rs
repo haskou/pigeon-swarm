@@ -43,13 +43,16 @@ impl Clock for SystemClock {
 
 /// Reads the operating-system clock (every target except `wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the single allowed SystemTime::now call site (ADR 0004 section 4); \
-              `expect` also proves clippy.toml still forbids every other one"
-)]
 fn read_system_time() -> SystemTime {
-    SystemTime::now()
+    // The `expect` sits on this one statement, not on the function: the keylint suppression-site rule
+    // pins the statement (owner, node kind and digest, PS-833).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the single allowed SystemTime::now call site (ADR 0004 section 4); \
+                  `expect` also proves clippy.toml still forbids every other one"
+    )]
+    let now = SystemTime::now();
+    now
 }
 
 /// Reads the browser clock: `SystemTime::now` panics on `wasm32-unknown-unknown`.

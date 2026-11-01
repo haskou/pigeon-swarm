@@ -3,6 +3,7 @@
 //! files nothing, and the coverage check turns a missing record into a failure (SL-PS799 holder,
 //! FAIL CLOSED: unit coverage).
 
+use crate::suppressions::SuppressionSection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
@@ -12,6 +13,7 @@ use thiserror::Error;
 
 /// What the driver analysed: one compiled unit of one package.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnitReport {
     /// Cargo package name (`CARGO_PKG_NAME`).
     pub package: String,
@@ -29,6 +31,9 @@ pub struct UnitReport {
     /// files of `src/keys` and the call sites of the expansions the compiler recorded there.
     #[serde(default)]
     pub adapter: Option<AdapterSites>,
+    /// The facts of the suppression-site rule (PS-833). Required: a record without the section is
+    /// malformed, so a driver that forgot to file it fails the run instead of passing silently.
+    pub suppressions: SuppressionSection,
 }
 
 /// The two views of "which macros run inside the key adapter", each as sorted `file:start-end` strings
@@ -137,6 +142,7 @@ mod tests {
             features: vec!["a".to_owned()],
             violations: 0,
             adapter: None,
+            suppressions: crate::suppressions::SuppressionSection::empty("", ""),
         }
     }
 

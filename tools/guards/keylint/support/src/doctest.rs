@@ -79,6 +79,7 @@ mod tests {
             features: Vec::new(),
             violations,
             adapter: None,
+            suppressions: crate::suppressions::SuppressionSection::empty("", ""),
         }
     }
 

@@ -11,10 +11,12 @@ use crate::scan_bodies;
 use crate::scan_items;
 use crate::scope::Scope;
 use crate::source_files;
+use crate::suppressions;
 use crate::unit::Unit;
 use pigeon_keylint_support::location;
 use pigeon_keylint_support::report::AdapterSites;
 use pigeon_keylint_support::rows::KeyPath;
+use pigeon_keylint_support::suppressions::SuppressionSection;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{CrateNum, DefId};
 use rustc_middle::ty::TyCtxt;
@@ -170,10 +172,36 @@ fn adapter_rules<'tcx>(
     }
 }
 
-/// Applies the rules to one analysed unit and returns how many errors it emitted and, for the adapter
-/// crate, the macro sites it saw.
-pub fn run(tcx: TyCtxt<'_>, settings: &Settings, unit: &Unit) -> (u32, Option<AdapterSites>) {
+/// What one analysed unit reports: the errors it emitted, for the adapter crate the macro sites it saw,
+/// and the facts of the suppression-site rule.
+pub struct Outcome {
+    /// How many errors the rules emitted.
+    pub violations: u32,
+    /// The macro sites, only for the adapter crate.
+    pub adapter: Option<AdapterSites>,
+    /// The suppression sites and the parser counts of the unit.
+    pub suppressions: SuppressionSection,
+}
+
+/// Applies the rules to one analysed unit.
+pub fn run(tcx: TyCtxt<'_>, settings: &Settings, unit: &Unit) -> Outcome {
     let mut reporter = Reporter::new(tcx, unit.base.clone());
+    let suppressions = suppressions::run(tcx, settings, unit, &mut reporter);
+    let (violations, adapter) = key_rules(tcx, settings, unit, reporter);
+    Outcome {
+        violations,
+        adapter,
+        suppressions,
+    }
+}
+
+/// The key-type rule and the adapter rules; `reporter` already holds the errors of earlier rules.
+fn key_rules<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    settings: &Settings,
+    unit: &Unit,
+    mut reporter: Reporter<'tcx>,
+) -> (u32, Option<AdapterSites>) {
     let mut keys = HashSet::new();
     for path in &settings.key_paths {
         match resolve(tcx, path) {

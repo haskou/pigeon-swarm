@@ -86,9 +86,10 @@ fn a_batch_one_byte_over_its_cap_is_refused_before_decoding() {
             max: MAX_PUBLISH_PREKEYS_REQUEST_BYTES
         })
     );
+    // The pre-protobuf walk refuses the unknown tag 0xff before prost.
     assert_eq!(
         PrekeyBatch::decode(&input[..MAX_PUBLISH_PREKEYS_REQUEST_BYTES]),
-        Err(DirectoryEncodingError::Malformed)
+        Err(DirectoryEncodingError::NotCanonical)
     );
 }
 

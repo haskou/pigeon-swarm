@@ -29,6 +29,7 @@ mod bundle;
 mod error;
 pub mod limits;
 mod prekey_batch;
+mod prekey_count;
 
 /// Generated protobuf messages (`proto/directory.proto`). Prefer the validated
 /// types of this module; the raw messages carry no limits.

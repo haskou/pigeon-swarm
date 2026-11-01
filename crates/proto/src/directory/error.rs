@@ -4,6 +4,8 @@
 
 use std::fmt;
 
+use crate::one_body::OneBodyError;
+
 /// The field a [`DirectoryEncodingError`] is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirectoryField {
@@ -99,4 +101,17 @@ pub enum DirectoryEncodingError {
         /// Applicable cap.
         max: usize,
     },
+}
+
+/// The one-length reader's refusals are the directory refusals of the same
+/// kind: a field that cannot be read is [`DirectoryEncodingError::Malformed`],
+/// one that is not in the one canonical form is
+/// [`DirectoryEncodingError::NotCanonical`].
+impl From<OneBodyError> for DirectoryEncodingError {
+    fn from(error: OneBodyError) -> Self {
+        match error {
+            OneBodyError::Malformed => Self::Malformed,
+            OneBodyError::NotCanonical => Self::NotCanonical,
+        }
+    }
 }

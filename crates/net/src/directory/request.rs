@@ -7,7 +7,9 @@
 //!    request tag is refused here, before protobuf reads anything.
 //! 2. **One body field, before protobuf.** The body named by that first byte
 //!    must be the only field of the envelope: it spans the whole message
-//!    (SL-PS827 round 2).
+//!    (SL-PS827 round 2). A `publish_prekeys` body is also walked for its
+//!    `one_time_prekeys` count, so protobuf never collects more entries than
+//!    the cap (PS-844).
 //! 3. **Protobuf, then the canonical re-encode check:** a request is accepted
 //!    only if it re-encodes to exactly the received bytes (no unknown field, no
 //!    explicit default, no padded varint; ADR 0011 section 2.6).
@@ -26,6 +28,11 @@ use prost::Message as _;
 
 use super::caps::{self, MAX_RECORD_FIELD_BYTES};
 use super::{DirectoryWireError, RecordKind, WireField};
+
+/// Tag of `DirectoryRequest.publish_prekeys` (field 4, wire type 2) in
+/// `proto/directory.proto`: the body whose `one_time_prekeys` entries are
+/// counted before protobuf reads them (PS-844).
+const PUBLISH_PREKEYS_TAG: u8 = (4 << 3) | 2;
 
 /// A request of `/pigeon/directory/0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,10 +81,15 @@ impl DirectoryRequest {
     /// request tag is [`DirectoryWireError::UnknownBody`], a body cut short or
     /// a length varint that does not end is [`DirectoryWireError::Malformed`],
     /// and bytes after the body or a padded length varint are
-    /// [`DirectoryWireError::NotCanonical`].
+    /// [`DirectoryWireError::NotCanonical`]. A `publish_prekeys` body is walked
+    /// for its `one_time_prekeys` count before protobuf, and refused over the
+    /// cap as [`DirectoryWireError::Content`] (PS-844).
     pub fn decode(bytes: &[u8]) -> Result<Self, DirectoryWireError> {
         caps::check(bytes, caps::request_cap)?;
         check_one_body_field(bytes)?;
+        if bytes.first() == Some(&PUBLISH_PREKEYS_TAG) {
+            check_publish_prekeys_entries(bytes)?;
+        }
         let message =
             wire::DirectoryRequest::decode(bytes).map_err(|_| DirectoryWireError::Malformed)?;
         if message.encode_to_vec() != bytes {
@@ -169,6 +181,25 @@ impl DirectoryRequest {
 /// the body.
 pub(super) fn check_one_body_field(bytes: &[u8]) -> Result<(), DirectoryWireError> {
     pigeon_proto::one_body::check_one_body_field(bytes).map_err(DirectoryWireError::from)
+}
+
+/// Counts the `one_time_prekeys` entries of a `publish_prekeys` envelope before
+/// protobuf runs (PS-844): protobuf collects every entry of the repeated field,
+/// and an empty entry costs two bytes on the wire but a whole `OneTimePrekey`
+/// in memory. The walk itself is
+/// [`PrekeyBatch::check_publish_prekeys_entry_count`].
+///
+/// The caller has run [`caps::check`] and [`check_one_body_field`], so the body
+/// is the one field of the envelope and
+/// [`pigeon_proto::one_body::one_body_contents`] cannot fail here.
+///
+/// # Errors
+/// [`DirectoryWireError::Content`] for a count over the cap or a body the walk
+/// cannot read, before protobuf reads anything.
+fn check_publish_prekeys_entries(bytes: &[u8]) -> Result<(), DirectoryWireError> {
+    let body = pigeon_proto::one_body::one_body_contents(bytes)?;
+    PrekeyBatch::check_publish_prekeys_entry_count(body)?;
+    Ok(())
 }
 
 fn check_record_field(record: &[u8]) -> Result<(), DirectoryWireError> {

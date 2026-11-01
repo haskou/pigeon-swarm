@@ -23,6 +23,7 @@ use super::limits::{
     CURVE_PUBLIC_KEY_BYTES, MAX_NODE_PEER_ID_BYTES, MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
     MAX_PUBLISH_PREKEYS_REQUEST_BYTES, SIGNATURE_BYTES,
 };
+use super::prekey_count::check_one_time_prekey_count;
 use super::{PREKEY_BATCH_DOMAIN, decode_canonical, device_id_from_wire, exact, wire};
 use crate::identity_records::ACCOUNT_ID_BYTES;
 
@@ -143,9 +144,40 @@ impl PrekeyBatch {
         Ok(self.to_wire()?.encode_to_vec())
     }
 
+    /// Counts the `one_time_prekeys` entries of `body` and refuses the first
+    /// entry past [`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`], before protobuf reads
+    /// anything.
+    ///
+    /// `body` is the contents of a `publish_prekeys` field, not the envelope
+    /// around it: the caller takes it out with
+    /// [`crate::one_body::one_body_contents`]. The invariant this exists for:
+    /// **call it on untrusted bytes before `prost` decodes them.** protobuf
+    /// collects every entry of the repeated field before
+    /// [`PrekeyBatch::from_wire`] counts them, and an empty entry is two bytes
+    /// on the wire but a whole [`OneTimePrekey`] in memory, so a capped body of
+    /// empty entries would make protobuf allocate about 4 000 items. The walk
+    /// stops at cap + 1 whatever follows it, so no later field is read.
+    ///
+    /// Fields in any order pass here; the canonical re-encode check after
+    /// protobuf refuses an order the encoder never writes. [`PrekeyBatch::decode`]
+    /// runs this walk itself; a decoder of an envelope that carries the body
+    /// (`DirectoryRequest` in `pigeon-net`) must run it before its own
+    /// `prost` call.
+    ///
+    /// # Errors
+    /// [`DirectoryEncodingError::TooManyPrekeys`] with the count at the
+    /// refusal (cap + 1); [`DirectoryEncodingError::NotCanonical`] for a tag
+    /// that is not a field of the request or a padded length varint;
+    /// [`DirectoryEncodingError::Malformed`] for a varint that does not end or
+    /// does not fit 64 bits, or a field that runs past the body.
+    pub fn check_publish_prekeys_entry_count(body: &[u8]) -> Result<(), DirectoryEncodingError> {
+        check_one_time_prekey_count(body)
+    }
+
     /// Decodes an untrusted `PublishPrekeysRequest`: size cap
     /// ([`MAX_PUBLISH_PREKEYS_REQUEST_BYTES`]) before protobuf, then the
-    /// fields and the key count, then the canonical re-encode check.
+    /// one-time prekey count walked from the bytes, then protobuf and the
+    /// fields, then the canonical re-encode check.
     ///
     /// # Errors
     ///
@@ -155,6 +187,7 @@ impl PrekeyBatch {
             bytes,
             MAX_PUBLISH_PREKEYS_REQUEST_BYTES,
             |bytes| {
+                check_one_time_prekey_count(bytes)?;
                 let message = wire::PublishPrekeysRequest::decode(bytes)
                     .map_err(|_| DirectoryEncodingError::Malformed)?;
                 Self::from_wire(&message)

@@ -4,6 +4,8 @@
 
 use std::fmt;
 
+use crate::one_body::OneBodyError;
+
 /// The field a [`RecordEncodingError`] is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordField {
@@ -126,4 +128,16 @@ pub enum RecordEncodingError {
         /// Declared height.
         height: u32,
     },
+}
+
+/// The one-length reader's refusals are the record refusals of the same kind:
+/// a field that cannot be read is [`RecordEncodingError::Malformed`], one that
+/// is not in the one canonical form is [`RecordEncodingError::NotCanonical`].
+impl From<OneBodyError> for RecordEncodingError {
+    fn from(error: OneBodyError) -> Self {
+        match error {
+            OneBodyError::Malformed => Self::Malformed,
+            OneBodyError::NotCanonical => Self::NotCanonical,
+        }
+    }
 }

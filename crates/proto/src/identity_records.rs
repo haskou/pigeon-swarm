@@ -7,6 +7,9 @@
 //!
 //! - **Size first.** [`Signed::decode`] refuses more than [`MAX_RECORD_BYTES`]
 //!   before protobuf touches the input.
+//! - **Counts before protobuf.** The entries of `network_ids` and `devices`
+//!   are counted from the bytes, against [`MAX_NETWORKS`] and
+//!   [`MAX_DEVICE_ENTRIES`], before protobuf collects them all.
 //! - **One value, one encoding.** A record is accepted only if it re-encodes to
 //!   exactly the received bytes, so unknown fields, fields out of order,
 //!   explicit defaults and padded varints are all refused (handbook rule on
@@ -26,6 +29,7 @@
 
 mod codec;
 mod device_fields;
+mod entry_count;
 mod error;
 mod fields;
 mod layout;

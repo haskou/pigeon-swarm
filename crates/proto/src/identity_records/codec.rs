@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Protobuf encoding and decoding of the signed records.
 //!
-//! Decoding: size cap, then protobuf, then exact field lengths and the
-//! structural rules, then the canonical check (the decoded values must
-//! re-encode to exactly the input). Encoding validates first, so a sender can
-//! never produce a record its peer would refuse.
+//! Decoding: size cap, then the entry counts of the repeated fields, then
+//! protobuf, then exact field lengths and the structural rules, then the
+//! canonical check (the decoded values must re-encode to exactly the input).
+//! Encoding validates first, so a sender can never produce a record its peer
+//! would refuse.
 
 use prost::Message as _;
 
 use super::device_fields::{DeviceEntry, DeviceList, DeviceState};
+use super::entry_count::{EntryCounted, check_entry_counts};
 use super::error::{RecordEncodingError, RecordField};
 use super::fields::{IdentityDoc, IdentityRecordFields, NetworkId, RecordSignature, Signed, exact};
 use super::limits::{
@@ -88,7 +90,7 @@ impl Signed<Profile> {
 }
 
 /// The decoding steps shared by the three records.
-fn decode_canonical<F: IdentityRecordFields>(
+fn decode_canonical<F: IdentityRecordFields + EntryCounted>(
     bytes: &[u8],
     from_wire: fn(&[u8]) -> Result<Signed<F>, RecordEncodingError>,
     to_wire: fn(&Signed<F>) -> Vec<u8>,
@@ -98,6 +100,9 @@ fn decode_canonical<F: IdentityRecordFields>(
             len: bytes.len(),
             max: MAX_RECORD_BYTES,
         });
+    }
+    if let Some(list) = F::COUNTED {
+        check_entry_counts(list, bytes)?;
     }
     let signed = from_wire(bytes)?;
     signed.fields.validate()?;

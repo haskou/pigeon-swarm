@@ -28,5 +28,14 @@ tools/kanban/
 tools/studio/
 AGENTS.md
 CLAUDE.md
+# The folder patterns above do not match a symlink. A card worktree links these five studio paths to the
+# main tree (tools/studio/worktree.sh), so they need anchored patterns without a trailing slash: git
+# then lists no studio link as untracked, and the card-tier guard selector (tools/dev/guards-select.sh)
+# sees only the files the card changed.
+/.claude
+/.studio
+/planning
+/tools/kanban
+/tools/studio
 # FigCraft renders are derived from design sources; regenerate them (design/README.md).
 design/**/renders/

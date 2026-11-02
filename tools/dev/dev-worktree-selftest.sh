@@ -578,7 +578,7 @@ assert_unsafe_links() {
 
 # Mounts (review R1 F4): every linked studio path, read-only, at its host path, before the image.
 assert_studio_mounts() {
-  local base=$1 m=$1/main w=$1/main-wt p image_line mount_line run_line
+  local base=$1 m=$1/main w=$1/main-wt p image_line mount_line run_line worktree_env="" main_env
   set +e
   reset_logs
   if run_dev "$w/ps-001/sub" "$w/ps-001/dev" echo hi >/dev/null; then
@@ -592,6 +592,17 @@ assert_studio_mounts() {
         fail "the mount of $p is not before the image (mount line '$mount_line', image line '$image_line')"
       fi
     done
+    # PS-917 (case 47): the main tree's .git, read-only, at its host path, before the image: git works
+    # in the container, which the card-tier guard selector needs.
+    if ! grep -qxF -- "A $m/.git:$m/.git:ro" "$DEV_SELFTEST_DOCKER_ARGS"; then
+      fail "docker run does not mount the main tree's .git read-only at its host path: $(cat "$DEV_SELFTEST_DOCKER_ARGS")"
+    fi
+    mount_line=$(grep -nxF -- "A $m/.git:$m/.git:ro" "$DEV_SELFTEST_DOCKER_ARGS" | head -1 | cut -d: -f1)
+    image_line=$(awk '/^A run$/ { r = 1 } r && /^A pigeon-dev:/ { print NR; exit }' "$DEV_SELFTEST_DOCKER_ARGS")
+    if [[ -z $mount_line || -z $image_line ]] || ((mount_line >= image_line)); then
+      fail "the mount of the main .git is not before the image (mount line '$mount_line', image line '$image_line')"
+    fi
+    worktree_env=$(awk '/^A -e$/ { getline; sub(/=.*/, ""); print }' "$DEV_SELFTEST_DOCKER_ARGS" | LC_ALL=C sort -u | tr '\n' ' ')
     run_line=$(awk '/^A run$/ { r = 1 } r && $0 == "A echo" { print NR; exit }' "$DEV_SELFTEST_DOCKER_ARGS")
     image_line=$(awk '/^A run$/ { r = 1 } r && /^A pigeon-dev:/ { print NR; exit }' "$DEV_SELFTEST_DOCKER_ARGS")
     if [[ -z $run_line || -z $image_line ]] || ((run_line <= image_line)) || ! grep -qxF 'A hi' "$DEV_SELFTEST_DOCKER_ARGS"; then
@@ -604,6 +615,11 @@ assert_studio_mounts() {
   if run_dev "$m/sub" "$m/dev" echo hi >/dev/null; then
     if grep -q ':ro$' "$DEV_SELFTEST_DOCKER_ARGS"; then
       fail "the main tree mounts something read-only: $(grep ':ro$' "$DEV_SELFTEST_DOCKER_ARGS")"
+    fi
+    # No new environment variable for the card worktree: its -e names are the main tree's (PS-917).
+    main_env=$(awk '/^A -e$/ { getline; sub(/=.*/, ""); print }' "$DEV_SELFTEST_DOCKER_ARGS" | LC_ALL=C sort -u | tr '\n' ' ')
+    if [[ -z $main_env || $main_env != "${worktree_env:-}" ]]; then
+      fail "the card worktree passes other environment variables than the main tree: worktree '${worktree_env:-}', main '$main_env'"
     fi
   else
     fail "main run failed"
@@ -941,6 +957,17 @@ control no-studio-mounts assert_studio_mounts
 # shellcheck disable=SC2016 # the mutation text is literal source with `$`
 mutate any-link-target '[ "$_dt_target" -ef "$_dt_main/$_dt_path" ] ||' 'true ||'
 control any-link-target assert_unsafe_links
+
+# 9. No git mount for a card worktree (PS-917): git fails in the container, the selector runs every family.
+mutate no-git-mount 'dev_tree_git_mount() {' 'dev_tree_git_mount() { return 0'
+control no-git-mount assert_studio_mounts
+
+# 10. The git mount is writable: a container command could then change the main tree's repository.
+# shellcheck disable=SC2016 # the mutation text is literal source with `$`
+mutate_dev git-mount-writable '-v "$GIT_MOUNT:$GIT_MOUNT:ro"' '-v "$GIT_MOUNT:$GIT_MOUNT"'
+dev_source=$work/mutant-dev-git-mount-writable
+control git-mount-writable assert_studio_mounts
+dev_source=$root/dev
 
 echo "ok: planted-bug controls rejected"
 echo "dev-worktree selftest: PASS"

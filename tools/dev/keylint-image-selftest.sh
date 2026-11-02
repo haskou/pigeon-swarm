@@ -37,6 +37,10 @@ assertions() {
     local lib=$1 rc tag want
     wanted() { under "$lib" keylint_image_wanted "$@" && echo yes || echo "no$?"; }
     [[ $(wanted just guards) == yes ]] || fail "just guards must select the image"
+    [[ $(wanted just guards-card) == yes ]] || fail "just guards-card must select the image (PS-917, case 46)"
+    [[ $(wanted just guards-keylint) == yes ]] || fail "just guards-keylint must select the image (PS-917, case 46)"
+    [[ $(wanted just guards-scan) == no1 ]] || fail "just guards-scan runs no lint and must keep the main image"
+    [[ $(wanted just guards-self-tests) == no1 ]] || fail "just guards-self-tests runs no lint and must keep the main image"
     [[ $(wanted just ci) == yes ]] || fail "just ci must select the image"
     [[ $(wanted just ci-crate pigeon-crypto) == yes ]] || fail "just ci-crate must select the image"
     [[ $(wanted bash tools/guards/keylint/run.sh) == yes ]] || fail "the lint script must select the image"

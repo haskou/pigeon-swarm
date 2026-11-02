@@ -385,8 +385,11 @@ cc_stage_doc() {
     cc_exec env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked "${CC_P_ARGS[@]}"
 }
 
+# The card tier runs the selecting recipe, not the gate recipe `guards`: scan on every card, the
+# other families by the changed files (tools/dev/guards-select.sh, PS-917). The gate (`just ci`)
+# keeps `guards`, which runs all three families with no selector.
 cc_stage_guards() {
-    cc_exec "${CI_CRATE_JUST:-just}" guards
+    cc_exec "${CI_CRATE_JUST:-just}" guards-card
 }
 
 cc_stage_reuse() {

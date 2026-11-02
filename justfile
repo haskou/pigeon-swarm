@@ -37,6 +37,7 @@ ci-selftest:
     bash tools/dev/mutate-selftest.sh
     bash tools/dev/wasm/selftest.sh
     bash tools/dev/keylint-image-selftest.sh
+    bash tools/dev/guards-select-selftest.sh
     bash tools/dev/sccache-selftest.sh
     bash tools/dev/product-artifact-check-selftest.sh
     bash tools/dev/product-member-check-selftest.sh
@@ -203,18 +204,36 @@ deny:
 reuse:
     bash tools/guards/reuse-lint.sh
 
-# Architecture rules of spec §2.2: the guard tool's own checks and fixture
-# tests first (so a broken guard cannot pass), then the real workspace. The last line is the key-type
-# lint (PS-796): a rustc driver on the pinned analysis nightly that refuses libsignal key types outside
-# crates/crypto/src/keys over every unit of every member. It runs only in the derived analysis image,
-# which `./dev just guards` selects by itself (docs/dev.md "Key-type lint"), and FAILS in any other
-# image: a lint that cannot run never passes.
-guards:
+# Architecture rules of spec §2.2, the gate: the three families below in this order and nothing
+# else, so a broken guard cannot pass and nothing selects or skips here (PS-917: no selector,
+# variable or environment read on this path; `ci_stages` keeps `guards`). The card tier runs
+# `guards-card` instead.
+guards: guards-self-tests guards-scan guards-keylint
+
+# The guard tool's own checks and fixture tests, first, so a broken guard cannot pass.
+guards-self-tests:
     cargo fmt --manifest-path tools/guards/Cargo.toml --check
     cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings
     cargo nextest run --manifest-path tools/guards/Cargo.toml --locked
+
+# The guard tool over the real workspace (spec §2.2, ADR 0004).
+guards-scan:
     cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members
+
+# The key-type lint (PS-796): a rustc driver on the pinned analysis nightly that refuses libsignal key
+# types outside crates/crypto/src/keys over every unit of every member. It runs only in the derived
+# analysis image, which `./dev just guards` and `./dev just guards-keylint` select by themselves
+# (docs/dev.md "Key-type lint"), and FAILS in any other image: a lint that cannot run never passes.
+guards-keylint:
     bash tools/guards/keylint/run.sh
+
+# The guards of the card tier (PS-917, stage `guards` of `ci-crate`, no parameters): the selector's
+# own self-test first, then the families the changed files can turn red, chosen by a closed path
+# table (tools/dev/guards-select.sh; a path that matches no row, and any doubt about the changed
+# set, select every family). `guards-scan` runs on every card. The gate is `guards`, all three.
+guards-card:
+    bash tools/dev/guards-select-selftest.sh
+    bash tools/dev/guards-select.sh
 
 # Shell lint (shellcheck, pinned in the ./dev image) over `dev` and every script
 # under e2e/ and tools/ (PS-070; scope and exclusions: tools/dev/shellcheck.sh).

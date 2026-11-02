@@ -52,6 +52,10 @@
 #                                      <root> itself), or <root> cannot be classified
 #   dev_tree_studio_link_targets <root> prints, one per line, the main-tree path behind every
 #                                      linked studio path of the card worktree <root>
+#   dev_tree_git_mount <root>          prints the common git directory (the main tree's .git) of the card
+#                                      worktree <root>, spelled as its .git file spells it, when it is a
+#                                      plain absolute path to a directory; nothing otherwise, and nothing
+#                                      for a main tree (PS-917: git inside the container needs it)
 
 # Volume of the main tree; a worktree appends its card name (docs/dev.md, "Card worktrees").
 DEV_TREE_MAIN_VOLUME=pigeon-target
@@ -281,4 +285,29 @@ dev_tree_studio_link_targets() {
     }
     printf '%s\n' "$_dt_target"
   done
+}
+
+# The card tier's guard selector runs git inside the container (tools/dev/guards-select.sh). The .git
+# file of a card worktree points at <main>/.git/worktrees/<name> by its host path, which does not exist
+# in the container, so every git command there would fail and the selector would run every family.
+# ./dev therefore mounts the main tree's .git read-only at that same host path (PS-917), for a card
+# worktree only: a main tree has its own .git inside /w. The path is printed only when it is plain
+# (absolute, no dot segment, no colon, no newline) and a directory; otherwise git fails in the
+# container and the selector fails closed (every family), which costs time and never coverage.
+dev_tree_git_mount() {
+  _dt_root=$1
+  [ "$(dev_tree_kind "$_dt_root")" = worktree ] || return 0
+  _dt_line=
+  IFS= read -r _dt_line <"$_dt_root/.git" || [ -n "$_dt_line" ] || return 0
+  case "$_dt_line" in
+    "gitdir: "/*/.git/worktrees/*) ;;
+    *) return 0 ;;
+  esac
+  _dt_common=${_dt_line#gitdir: }
+  _dt_common=${_dt_common%/worktrees/*}
+  case "$_dt_common" in
+    */./* | */../* | *//* | */. | */.. | */ | *:*) return 0 ;;
+  esac
+  [ -d "$_dt_common" ] || return 0
+  printf '%s\n' "$_dt_common"
 }

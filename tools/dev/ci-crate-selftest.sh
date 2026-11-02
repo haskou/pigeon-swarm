@@ -1200,7 +1200,7 @@ stages: fmt clippy members test doc guards reuse flows product wasm
 + python3 -I tools/dev/nextest-groups-check.py
 + cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-platform) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node
-+ echo guards
++ echo guards-card
 + echo reuse
 + echo flows
 + echo product
@@ -1226,7 +1226,7 @@ stages: fmt clippy members test doc guards reuse flows product
 + python3 -I tools/dev/nextest-groups-check.py
 + cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-cli) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli
-+ echo guards
++ echo guards-card
 + echo reuse
 + echo flows
 + echo product
@@ -1380,7 +1380,7 @@ bash tools/dev/product-member-check.sh|members
 python3|test
 cargo nextest|test
 env RUSTDOCFLAGS|doc
-just guards|guards
+just guards-card|guards
 just reuse|reuse
 just flows|flows
 just product|product

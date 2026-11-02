@@ -90,7 +90,7 @@ env:   CARGO_BUILD_JOBS=4         parallel rustc jobs (default 4; Docker VM RAM 
                                   debuginfo level (default line-tables-only; saves RAM)
        DEV_PLATFORM=linux/amd64   force a platform (default: host native)
        DEV_WASM=1|0               force or forbid the Node+Chromium image (default: used for 'just ci' and 'just wasm')
-       DEV_KEYLINT=1|0            force or forbid the rustc-dev image of the key-type lint (default: used for 'just guards', 'ci', 'ci-crate'; build it with bash tools/guards/keylint/image.sh)
+       DEV_KEYLINT=1|0            force or forbid the rustc-dev image of the key-type lint (default: used for 'just guards', 'guards-keylint', 'guards-card', 'ci', 'ci-crate'; build it with bash tools/guards/keylint/image.sh)
        DEV_MIN_FREE_GB=10         refuse cargo/just below this much free Docker disk (0 = off)
        DEV_SCCACHE=1|0            compiler cache (sccache, volume $VOL_SCCACHE) on or off (default on; use 0 for mutation controls)
        SCCACHE_CACHE_SIZE=6G      cap of the compiler cache (see docs/dev.md, "Compiler cache")
@@ -228,6 +228,15 @@ while IFS= read -r studio_target; do
 done <<STUDIO
 $STUDIO_TARGETS
 STUDIO
+
+# The same for git (PS-917): the .git file of a card worktree names the main tree's .git by its host
+# path, so the card-tier guard selector (tools/dev/guards-select.sh) can only run git in the container
+# when that directory is there. Mounted read-only at its host path, for a card worktree only; a main
+# tree gets no extra mount. No new environment variable.
+GIT_MOUNT=$(dev_tree_git_mount "$ROOT") || exit 1
+if [ -n "$GIT_MOUNT" ]; then
+  set -- -v "$GIT_MOUNT:$GIT_MOUNT:ro" "$@"
+fi
 
 # shellcheck disable=SC2086
 exec docker run --rm --security-opt no-new-privileges $TTY_FLAGS $PLAT_FLAGS $ENV_FLAGS $SCCACHE_FLAGS \

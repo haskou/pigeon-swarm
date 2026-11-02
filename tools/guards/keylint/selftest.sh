@@ -95,7 +95,20 @@ done
 # held_cargo carries each pinned element, the clippy line has --all-targets and the test step has a target
 # folder of its own. Each planted bad text must be refused, and so must a commented-out element.
 # mutate <text> <exact snippet> <replacement>: the text with every occurrence of the snippet replaced.
-mutate() { printf '%s' "${1//"$2"/"$3"}"; }
+# mutate <text> <needle> <replacement>: every occurrence of the needle is replaced. Not
+# "${1//"$2"/"$3"}": bash 3.2 keeps the quotes of the replacement as characters, and bash 5.2 reads an
+# unquoted `&` of the replacement as the match, so the loop splits the text itself.
+mutate() {
+  local rest=$1 out=
+  # An empty needle returns the text unchanged, so a check built on it fails loudly (the status is lost
+  # inside `$(...)`, the text is not).
+  [ -n "$2" ] || { echo "mutate: empty needle" >&2; printf '%s' "$1"; return 1; }
+  while [[ $rest == *"$2"* ]]; do
+    out+=${rest%%"$2"*}$3
+    rest=${rest#*"$2"}
+  done
+  printf '%s' "$out$rest"
+}
 check "run.sh has the holder function" OK "$(verdict keylint_holder_function_present "$run_text")"
 for needle in "${KEYLINT_HOLDER_ELEMENTS[@]}"; do
   trimmed=${needle# }
@@ -108,8 +121,11 @@ check "run.sh without a held_cargo function is refused" REFUSED "$(verdict keyli
 check "run.sh compiles the keylint workspace held" OK "$(verdict keylint_nightly_compiles_held "$run_text")"
 check "a plain nightly build of the keylint workspace is refused" REFUSED "$(verdict keylint_nightly_compiles_held "$(mutate "$run_text" 'held_cargo build' 'nightly_cargo build')")"
 check "a plain nightly clippy of the keylint workspace is refused" REFUSED "$(verdict keylint_nightly_compiles_held "$(mutate "$run_text" 'held_cargo clippy' 'nightly_cargo clippy')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a held clippy line without --all-targets is refused" REFUSED "$(verdict keylint_nightly_compiles_held "$(mutate "$run_text" '"$target" --workspace --all-targets -- -D warnings' '"$target" --workspace -- -D warnings')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a held build into another target folder is refused" REFUSED "$(verdict keylint_nightly_compiles_held "$(mutate "$run_text" 'held_cargo build --locked --manifest-path "$manifest" --target-dir "$target"' 'held_cargo build --locked --manifest-path "$manifest" --target-dir "$test_target"')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a test step into the held target folder is refused" REFUSED "$(verdict keylint_nightly_compiles_held "$(mutate "$run_text" '--target-dir "$test_target"' '--target-dir "$target"')")"
 check "a test step under the holder is refused" REFUSED "$(verdict keylint_nightly_compiles_held "$(mutate "$run_text" 'nightly_cargo test' 'held_cargo test')")"
 check "equal default target folders are refused" REFUSED "$(verdict keylint_nightly_compiles_held "$(mutate "$run_text" '/target/keylint-test}' '/target/keylint}')")"
@@ -164,18 +180,27 @@ check "a run.sh that does not compare the run list with the recipes is refused" 
 check "run.sh has the canary, the planted-crate run and the cargo-config stage" OK "$(verdict keylint_canary_present "$run_text")"
 check "a run.sh without the canary call is refused" REFUSED "$(verdict keylint_canary_present "$(comment_out "$run_text" '  check_stable_canary')")"
 check "a run.sh without the planted-crate call is refused" REFUSED "$(verdict keylint_canary_present "$(comment_out "$run_text" '  check_unstable_features')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a run.sh without the cargo-config check of the root is refused" REFUSED "$(verdict keylint_canary_present "$(comment_out "$run_text" '  check_cargo_config "$root"')")"
 check "a run.sh without the cargo-config controls is refused" REFUSED "$(verdict keylint_canary_present "$(comment_out "$run_text" '  check_cargo_config_controls')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a run.sh that skips a verdict is refused" REFUSED "$(verdict keylint_canary_present "$(mutate "$run_text" 'keylint_refusal_verdict "$name ($subcommand)"' 'true "$name ($subcommand)"')")"
 check "a canary without the proof that the channel is open is refused" REFUSED "$(verdict keylint_canary_present "$(mutate "$run_text" '(the channel is open without the holder)' '(proof)')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a canary whose held run drops the target flags is refused" REFUSED "$(verdict keylint_canary_present "$(mutate "$run_text" 'held_stable_clippy "$cell" "$held_target" --release "${target_flags[@]}"' 'held_stable_clippy "$cell" "$held_target" --release')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a canary whose proof run drops the target flags is refused" REFUSED "$(verdict keylint_canary_present "$(mutate "$run_text" '"$proof_target" "$hostile" "${target_flags[@]}"' '"$proof_target" "$hostile"')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a canary whose primed proof run drops the target flags is refused" REFUSED "$(verdict keylint_canary_present "$(mutate "$run_text" '"$held_target" "$hostile" "${target_flags[@]}"' '"$held_target" "$hostile"')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a canary whose priming compile drops the target flags is refused" REFUSED "$(verdict keylint_canary_present "$(mutate "$run_text" 'RUSTC_BOOTSTRAP=1 "${target_flags[@]}"' 'RUSTC_BOOTSTRAP=1')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a canary that never sets the target flags is refused" REFUSED "$(verdict keylint_canary_present "$(mutate "$run_text" 'target_flags=(--target "$target")' 'target_flags=()')")"
 wrapper_text=$(cat "$here/rustc-held.sh")
 check "rustc-held.sh appends the allowed-features row last" OK "$(verdict keylint_wrapper_script_present "$wrapper_text")"
+# shellcheck disable=SC2016 # the needle is literal rustc-held.sh text, `$` must not expand
 check "a wrapper without the row is refused" REFUSED "$(verdict keylint_wrapper_script_present "$(mutate "$wrapper_text" ' "$KEYLINT_ALLOWED_FEATURES"' '')")"
+# shellcheck disable=SC2016 # the needle is literal rustc-held.sh text, `$` must not expand
 check "a wrapper with the row first is refused" REFUSED "$(verdict keylint_wrapper_script_present "$(mutate "$wrapper_text" 'exec "$@" "$KEYLINT_ALLOWED_FEATURES"' 'exec "$1" "$KEYLINT_ALLOWED_FEATURES" "${@:2}"')")"
 check "a wrapper with another command is refused" REFUSED "$(verdict keylint_wrapper_script_present "$wrapper_text"$'\n''echo hi')"
 for place in 1 2; do
@@ -202,12 +227,15 @@ check "a plain cargo-clippy in a stage is refused" REFUSED "$(verdict keylint_st
 fi' '  check_stable_canary
   cargo-clippy clippy --workspace
 fi')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a release row through the plain function is refused" REFUSED "$(verdict keylint_release_runs_present "$(mutate "$run_text" 'held_stable_clippy "$root" "$stable_target" --workspace' 'cargo clippy --workspace')")"
 
 # The cargo-configuration stage (H4a) and the working directory of every cargo command (H4).
 check "run.sh has the cargo-config stage" OK "$(verdict keylint_cargo_config_stage_present "$run_text")"
 check "a cargo-config stage without the stable cargo is refused" REFUSED "$(verdict keylint_cargo_config_stage_present "$(mutate "$run_text" 'for channel in stable pinned; do' 'for channel in stable; do')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a cargo-config get without the pinned toolchain switch is refused" REFUSED "$(verdict keylint_cargo_config_stage_present "$(mutate "$run_text" '[ "$2" = stable ] || export RUSTUP_TOOLCHAIN="$nightly"' 'true')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a cargo-config get that does not start from the root argument is refused" REFUSED "$(verdict keylint_cargo_config_stage_present "$(mutate "$run_text" 'cd "$1" || exit 1' 'true')")"
 check "a cargo-config get without the unstable command is refused" REFUSED "$(verdict keylint_cargo_config_stage_present "$(mutate "$run_text" 'config get "$@"' 'config list "$@"')")"
 check "a cargo-config check that swallows stderr is refused" REFUSED "$(verdict keylint_cargo_config_stage_present "$(mutate "$run_text" '--format json) || status=$?' '--format json 2>/dev/null) || status=$?')")"
@@ -216,10 +244,14 @@ check "a cargo-config stage without the offender list is refused" REFUSED "$(ver
 check "a cargo-config stage after the build stage is refused" REFUSED "$(verdict keylint_cargo_config_stage_present "$(mutate "$run_text" 'if stage_enabled cargo-config; then' 'if stage_enabled currency; then')")"
 check "a cargo-config stage commented out is refused" REFUSED "$(verdict keylint_cargo_config_stage_present "$(comment_out "$run_text" 'if stage_enabled cargo-config; then')")"
 check "run.sh runs from the root" OK "$(verdict keylint_runs_from_root "$run_text")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a run.sh without the top-level cd to the root is refused" REFUSED "$(verdict keylint_runs_from_root "$(comment_out "$run_text" 'cd "$root"')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a run.sh that changes directory elsewhere is refused" REFUSED "$(verdict keylint_runs_from_root "$(mutate "$run_text" 'stage toolchain' 'cd "$here"; stage toolchain')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a run.sh whose root cd comes before the root is set is refused" REFUSED "$(verdict keylint_runs_from_root "$(mutate "$run_text" 'root=${KEYLINT_ROOT' 'cd "$root"
 root=${KEYLINT_ROOT')")"
+# shellcheck disable=SC2016 # the needle is literal run.sh text, `$` must not expand
 check "a held_stable_clippy that stays in the working directory is refused" REFUSED "$(verdict keylint_stable_holder_present "$(mutate "$run_text" 'cd "$config_root" || exit 1' 'true')")"
 
 # The verdict on one cargo config get run, the value stripper and the verdict on the planted roots.

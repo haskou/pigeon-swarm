@@ -95,9 +95,11 @@ keylint_log_ran_doctests() {
 }
 
 # The release-profile runs of run.sh (PS-796 criterion 15): code under cfg(not(debug_assertions)) is
-# compiled by no dev run, so the type lint (both feature sets) and the clippy rows (workspace and wasm)
-# each need a run with --release. Every one of the four must be in the text of run.sh on a line that is
-# not a comment (a commented-out run would leave the text in the file and run nothing).
+# compiled by no dev run, so the type lint (both feature sets) and the workspace and wasm clippy rows
+# each need a run with --release (the node and cli rows of the recipe carry their own --release rows).
+# Every one of the four must be in the text of run.sh on a line that is not a comment (a commented-out
+# run would leave the text in the file and run nothing).
+# shellcheck disable=SC2016 # the rows are literal run.sh lines, `$` must not expand
 KEYLINT_RELEASE_RUNS=(
   'check_workspace all --all-features --release'
   'check_workspace default "" --release'
@@ -121,7 +123,7 @@ keylint_release_runs_present() {
 # pigeon-platform (A10) and the judgement over all five runs; each must be in run.sh on a line that is
 # not a comment. A driver run without the table fails closed on its own; this guards the other two.
 # The needles are the literal text of run.sh lines, so the `$` in them must not expand.
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016 # the needles are literal run.sh text, `$` must not expand
 KEYLINT_SUPPRESSION_RUNS=(
   'check_wasm_platform'
   'cargo check -p pigeon-platform --target wasm32-unknown-unknown'
@@ -162,7 +164,7 @@ keylint_function_code() {
 # The elements of `held_cargo`, as they stand in its body once line breaks are joined. Each was kept because a
 # planted crate fails without it (docs/dev.md, "the unstable gates"); `CARGO_ENCODED_RUSTFLAGS` and the cargo
 # command-line `-Zallow-features` are not here because no planted crate fails without them.
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016 # the needles are literal held_cargo text, `$` must not expand
 KEYLINT_HOLDER_ELEMENTS=(
   ' RUSTC_WRAPPER="$here/rustc-held.sh" '
   ' KEYLINT_ALLOWED_FEATURES="$allowed_features" '
@@ -205,6 +207,7 @@ keylint_nightly_compiles_held() {
   local text=$1 code line problems=0 builds=0 clippies=0 tests=0 held_default test_default
   code=$(keylint_code_of "$text")
   while IFS= read -r line; do
+    # shellcheck disable=SC2016 # the pattern is literal run.sh text, `$` must not expand
     case $line in
       *'--manifest-path "$manifest"'*) ;;
       *) continue ;;
@@ -216,12 +219,14 @@ keylint_nightly_compiles_held() {
         case $line in
           *held_cargo*) echo "keylint: the test step of run.sh must not run under held_cargo: '$line'" >&2; problems=1 ;;
         esac
+        # shellcheck disable=SC2016 # the pattern is literal run.sh text, `$` must not expand
         case $line in
           *nightly_cargo\ test*'--target-dir "$test_target"'*) ;;
           *) echo "keylint: the test step of run.sh must be 'nightly_cargo test' into \"\$test_target\": '$line'" >&2; problems=1 ;;
         esac
         ;;
       *)
+        # shellcheck disable=SC2016 # the pattern is literal run.sh text, `$` must not expand
         case $line in
           *held_cargo\ *'--target-dir "$target"'*) ;;
           *) echo "keylint: a nightly compile of the keylint workspace in run.sh does not go through held_cargo into \"\$target\": '$line'" >&2; problems=1 ;;
@@ -243,7 +248,9 @@ keylint_nightly_compiles_held() {
     echo "keylint: run.sh must have a held build, a held clippy and a test line for the keylint workspace (found $builds, $clippies, $tests)" >&2
     problems=1
   fi
+  # shellcheck disable=SC2016 # the sed program is literal run.sh text, `$` must not expand
   held_default=$(printf '%s\n' "$code" | sed -n 's/^target=\${KEYLINT_TARGET:-\(.*\)}$/\1/p')
+  # shellcheck disable=SC2016 # the sed program is literal run.sh text, `$` must not expand
   test_default=$(printf '%s\n' "$code" | sed -n 's/^test_target=\${KEYLINT_TEST_TARGET:-\(.*\)}$/\1/p')
   if [ -z "$held_default" ] || [ -z "$test_default" ] || [ "$held_default" = "$test_default" ]; then
     echo "keylint: run.sh must default the test target ('$test_default') to a folder other than the held target ('$held_default')" >&2
@@ -254,7 +261,7 @@ keylint_nightly_compiles_held() {
 
 # The planted-crate run, the canary, the cargo-configuration stage and the two real clippy rows are called from
 # the stages, each on a line of its own that is not a comment, and every verdict is the shared one.
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016 # the patterns are literal run.sh text, `$` must not expand
 KEYLINT_CANARY_CALLS=(
   '^[[:space:]]+check_unstable_features$'
   '^[[:space:]]+check_stable_canary$'
@@ -283,6 +290,7 @@ keylint_canary_present() {
   done
   # The proof of a canary cell is judged at two places (the primed cells before the clean slate, every other
   # cell after the held run): both must stay.
+  # shellcheck disable=SC2016 # the pattern is literal run.sh text, `$` must not expand
   proof_calls=$(printf '%s\n' "$code" | grep -cE -- 'keylint_refusal_verdict "\$name \(the channel is open without the holder\)" "\$status" "\$output" OK' || true)
   if [ "$proof_calls" -ne 2 ]; then
     echo "keylint: run.sh judges the proof of a canary cell at $proof_calls places, not 2" >&2
@@ -296,6 +304,7 @@ keylint_canary_present() {
 keylint_wrapper_script_present() {
   local code
   code=$(printf '%s\n' "$1" | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' || true)
+  # shellcheck disable=SC2016 # the expected line is literal wrapper text, `$` must not expand
   if [ "$code" != 'exec "$@" "$KEYLINT_ALLOWED_FEATURES"' ]; then
     echo "keylint: rustc-held.sh is not the one line 'exec \"\$@\" \"\$KEYLINT_ALLOWED_FEATURES\"'" >&2
     return 1
@@ -318,7 +327,7 @@ keylint_code_without_functions() {
 }
 
 # The elements of `held_stable_clippy` (PS-845, H5) as they stand in its body once line breaks are joined.
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016 # the needles are literal held_stable_clippy text, `$` must not expand
 KEYLINT_STABLE_HOLDER_ELEMENTS=(
   ' cd "$config_root" || exit 1 '
   ' cargo_path=$(rustup which cargo) '
@@ -358,6 +367,7 @@ keylint_cargo_config_stage_present() {
   local text=$1 code body missing=0 toolchain_line stage_line build_line needle
   code=$(keylint_code_of "$text")
   body=$(keylint_function_code "$text" cargo_config_get)
+  # shellcheck disable=SC2016 # the needles are literal run.sh text, `$` must not expand
   for needle in 'cd "$1" || exit 1' '[ "$2" = stable ] || export RUSTUP_TOOLCHAIN="$nightly"' 'RUSTC_BOOTSTRAP=1 cargo -Zunstable-options config get "$@"'; do
     if ! printf '%s\n' "$body" | grep -qF -- "$needle"; then
       echo "keylint: cargo_config_get of run.sh lacks '$needle'" >&2
@@ -366,6 +376,7 @@ keylint_cargo_config_stage_present() {
   done
   body="$body
 $(keylint_function_code "$text" check_cargo_config)"
+  # shellcheck disable=SC2016 # the needles are literal run.sh text, `$` must not expand
   for needle in 'for channel in stable pinned; do' 'cargo_config_get "$config_root" "$channel" --format json' 'cargo_config_get "$config_root" "$channel" --show-origin | keylint_config_offenders'; do
     if ! printf '%s\n' "$body" | grep -qF -- "$needle"; then
       echo "keylint: check_cargo_config of run.sh lacks '$needle'" >&2
@@ -392,21 +403,25 @@ $(keylint_function_code "$text" check_cargo_config)"
 keylint_runs_from_root() {
   local text=$1 code line problems=0 root_line first_stage
   code=$(keylint_code_of "$text")
+  # shellcheck disable=SC2016 # the pattern is literal run.sh text, `$` must not expand
   if [ "$(printf '%s\n' "$code" | grep -c '^cd "\$root"$')" -ne 1 ]; then
     echo "keylint: run.sh must have exactly one top-level 'cd \"\$root\"'" >&2
     problems=1
   fi
   root_line=$(printf '%s\n' "$code" | grep -n '^root=' | head -n 1 | cut -d: -f1)
   first_stage=$(printf '%s\n' "$code" | grep -n '^if stage_enabled ' | head -n 1 | cut -d: -f1)
+  # shellcheck disable=SC2016 # the pattern is literal run.sh text, `$` must not expand
   if [ -z "$root_line" ] || [ "$(printf '%s\n' "$code" | grep -n '^cd "\$root"$' | head -n 1 | cut -d: -f1)" -le "$root_line" ]; then
     echo "keylint: the 'cd \"\$root\"' of run.sh must come after the root is set" >&2
     problems=1
   fi
+  # shellcheck disable=SC2016 # the pattern is literal run.sh text, `$` must not expand
   if [ -n "$first_stage" ] && [ "$(printf '%s\n' "$code" | grep -n '^cd "\$root"$' | head -n 1 | cut -d: -f1)" -gt "$first_stage" ]; then
     echo "keylint: the 'cd \"\$root\"' of run.sh must come before the first stage" >&2
     problems=1
   fi
   while IFS= read -r line; do
+    # shellcheck disable=SC2016 # the pattern is literal run.sh text, `$` must not expand
     case $line in
       here=* | root=* | *'cd "$root"'* | *'cd "$1" || exit 1'* | *'cd "$config_root" || exit 1'* | *'cd "$scratch/$crate"'* | *'cd "$invoke_dir"'* | *'cd "$starting_folder" || exit 1'*) ;;
       *) echo "keylint: run.sh changes directory away from the root: '$line'" >&2; problems=1 ;;

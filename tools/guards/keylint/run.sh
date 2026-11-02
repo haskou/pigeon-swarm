@@ -26,8 +26,9 @@
 #              member comes from a reviewed row of expanded-macro-crates.toml, and no row is stale);
 #              then the macro coverage of the key adapter and the suppression sites
 #              (suppression-sites.txt) over the five workspace and wasm runs together
-#   release-clippy  the clippy rows of `just clippy` over the release profile (workspace and the wasm
-#              run of pigeon-platform): clippy never sees cfg(not(debug_assertions)) code otherwise
+#   release-clippy  the workspace row and the wasm row of `just clippy` over the release profile (the
+#              node and cli rows of the recipe have their own --release rows): clippy never sees
+#              cfg(not(debug_assertions)) code otherwise
 #   audit      second clippy pass over pigeon-crypto with --cfg pigeon_keys_audit and a clippy.toml
 #              generated without the (PS-785) key rows, so the non-key rows hold inside src/keys; it
 #              runs the default and the test-support features, each in both profiles
@@ -172,6 +173,7 @@ check_cargo_config_controls() {
     hostile=${hostile//@SCRATCH@/$scratch}
     status=0
     output=$(
+      # shellcheck disable=SC2163 # `$hostile` is `-` or one NAME=value field of fixtures/cargo-config/cases.tsv, exported as one assignment
       [ "$hostile" = - ] || export "$hostile"
       check_cargo_config "$scratch/$config_root" 2>&1
     ) || status=$?
@@ -338,14 +340,14 @@ check_product_rows() {
         done
         ;;
       wasm)
-        # shellcheck disable=SC2086
+        # shellcheck disable=SC2086 # the arguments are a reviewed row of words (macro-origin-runs.tsv)
         product_run "$name" "" wasm32-unknown-unknown $arguments
         rows=$((rows + 1))
         ;;
       members)
         while IFS=$'\t' read -r plan_kind member detail; do
           [ "$plan_kind" = check ] || continue
-          # shellcheck disable=SC2086
+          # shellcheck disable=SC2086 # the details are a reviewed row of words (the member plan)
           product_run "member $member" "" "" -p "$member" $detail
           rows=$((rows + 1))
         done < <(pmc_plan "$product_metadata")
@@ -545,7 +547,7 @@ check_stable_canary() {
 
 if stage_enabled release-clippy; then
   stage "release-clippy, workspace and wasm"
-  # The same two runs as the `clippy` recipe of the justfile, in the release profile. Run here and not
+  # The workspace row and the wasm row of the `clippy` recipe of the justfile, in the release profile. Run here and not
   # in the justfile because the justfile is not a path of PS-796; moving them next to `just clippy` is
   # a follow-up (the check is the same). No clippy configuration override: every member keeps its own clippy.toml.
   held_stable_clippy "$root" "$stable_target" --workspace --all-targets --release --locked -- -D warnings

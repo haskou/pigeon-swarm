@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Self-test checks for the clippy configuration directory variable (PS-791, PS-789).
 #
-# Sourced by tools/dev/ci-crate-selftest.sh; not meant to run alone. It is the only
+# Sourced by tools/dev/ci-crate-selftest.sh (its second half is also an entry point, see below). It is the only
 # file under tools/ that may spell the variable: the guard (tools/guards,
 # `Rule::ClippyBans`) pins this file by the SHA-256 of its bytes, so an edit is a
 # reviewed change that updates the digest in member.rs. Rust sources and the guard
@@ -18,6 +18,12 @@
 # tools/guards/keylint/support/src/audit.rs (a Rust source, which the guard does not scan), by one
 # `.env("CLIPPY_CONF_DIR", ...)` on the one `cargo clippy` command it starts; no script, recipe or
 # other source names the variable for a run. `audit_pass_exception_checks` below proves that.
+#
+# The clippy rows of `just clippy` (PS-912) live in the second half of this file: the reviewed list of
+# rows, its comparison with the justfile, and the probe workspace that runs every row against planted
+# code. That half is also an entry point (`bash tools/dev/clippy-conf-dir-selftest.sh`, the last step of
+# `just ci-selftest`, which needs cargo: run it through ./dev). Sourced, only the docker-free
+# checks of the first half run.
 #
 # Uses from the caller: $here, $work, fail, live_* helpers, cc_* functions.
 
@@ -100,9 +106,13 @@ assert_clippy_stage() {
 
 # assert_clippy_recipes <justfile copy>: every recipe that runs clippy.
 assert_clippy_recipes() {
-    local justfile=$1 log=$clippy_env_dir/recipes.log recipe expected ran=0
+    local justfile=$1 log=$clippy_env_dir/recipes.log recipe expected ran=0 found
     : >"$log"
-    expected=$(grep -cE '^    [^#]*cargo clippy ' "$justfile" || true)
+    # The count is the reviewed list plus the one `guards` row, not the number of lines the file has: a
+    # row deleted from the justfile would lower both sides of such a comparison and pass.
+    expected=$((${#CLIPPY_ROWS[@]} + 1))
+    found=$(grep -cE '^    [^#]*cargo clippy ' "$justfile" || true)
+    [[ $found -eq $expected ]] || { echo "the justfile runs clippy on $found lines, the reviewed rows make $expected"; return 1; }
     for recipe in $(just --justfile "$justfile" --summary); do
         if just --justfile "$justfile" --show "$recipe" | grep -qE '^    [^#]*cargo clippy '; then
             ran=$((ran + 1))
@@ -116,7 +126,46 @@ assert_clippy_recipes() {
     clippy_calls_unset "$log" "$expected" "justfile clippy recipes"
 }
 
-# plant_clippy_env <name> <kind: stage|recipes> <file> <exact text> <replacement>: the
+# assert_clippy_rows_fail_the_recipe <justfile copy>: a red row turns `just clippy` red, whatever shape the
+# recipe has. The text of the rows cannot show this: a shebang line (or a `[script(...)]` attribute) makes
+# just run the whole body as one script without `-e`, and only the last row's status would count. A fake
+# cargo exits 101 for one row at a time; the recipe must exit non-zero for each of the reviewed rows, and
+# must have run that row. With every row green it must exit 0 (a recipe that always fails proves nothing).
+assert_clippy_rows_fail_the_recipe() {
+    local justfile=$1 entry label row log=$clippy_env_dir/red.log
+    mkdir -p "$clippy_env_dir/redbin"
+    cat >"$clippy_env_dir/redbin/cargo" <<'SH'
+#!/usr/bin/env bash
+# Fake cargo: records every `cargo clippy` call and exits 101 for the one whose arguments are CLIPPY_RED_ARGS.
+if [ "${1:-}" = clippy ]; then
+    printf '%s\n' "$*" >>"$CLIPPY_RED_LOG"
+    if [ "$*" = "${CLIPPY_RED_ARGS:-}" ]; then
+        echo "fake cargo: red row" >&2
+        exit 101
+    fi
+fi
+exit 0
+SH
+    chmod +x "$clippy_env_dir/redbin/cargo"
+    : >"$log"
+    env PATH="$clippy_env_dir/redbin:$PATH" CLIPPY_RED_ARGS= CLIPPY_RED_LOG="$log" \
+        just --justfile "$justfile" --working-directory "$clippy_env_dir" clippy >"$clippy_env_dir/red.out" 2>&1 \
+        || { echo "the clippy recipe fails with every row green: $(head -n 5 "$clippy_env_dir/red.out")"; return 1; }
+    for entry in "${CLIPPY_ROWS[@]}"; do
+        label=${entry%%|*}
+        row=${entry#*|}
+        row=${row#cargo }
+        : >"$log"
+        if env PATH="$clippy_env_dir/redbin:$PATH" CLIPPY_RED_ARGS="$row" CLIPPY_RED_LOG="$log" \
+            just --justfile "$justfile" --working-directory "$clippy_env_dir" clippy >"$clippy_env_dir/red.out" 2>&1; then
+            echo "a red '$label' row does not turn the clippy recipe red"
+            return 1
+        fi
+        grep -qxF -- "$row" "$log" || { echo "the clippy recipe never ran the '$label' row"; return 1; }
+    done
+}
+
+# plant_clippy_env <name> <kind: stage|recipes|rows|redrows> <file> <exact text> <replacement>: the
 # checks must reject the copy. The text must exist exactly once.
 plant_clippy_env() {
     local name=$1 kind=$2 source_file=$3 needle=$4 replacement=$5 check copy
@@ -134,7 +183,13 @@ if text.count(needle) != 1:
     sys.exit("planted bug: %d matches of %r in %s" % (text.count(needle), needle, source))
 open(target, "w", encoding="utf-8").write(text.replace(needle, replacement))
 ' "$source_file" "$copy" "$needle" "$replacement" || { fail "planted clippy-env bug '$name' did not change its file"; return 0; }
-    if [[ $kind == stage ]]; then check=assert_clippy_stage; else check=assert_clippy_recipes; fi
+    case $kind in
+        stage) check=assert_clippy_stage ;;
+        recipes) check=assert_clippy_recipes ;;
+        rows) check=assert_clippy_rows_listed ;;
+        redrows) check=assert_clippy_rows_fail_the_recipe ;;
+        *) fail "planted clippy-env bug '$name': unknown kind $kind"; return 0 ;;
+    esac
     if "$check" "$copy" >/dev/null 2>&1; then
         fail "planted clippy-env bug '$name' NOT caught (the checks are vacuous)"
     else
@@ -229,7 +284,184 @@ SH
             fail "$out"
         fi
         plant_clippy_env recipes-keep-the-variable recipes "$here/../../justfile" 'unexport CLIPPY_CONF_DIR' ''
+        plant_clippy_env recipes-lose-a-row recipes "$here/../../justfile" '    cargo clippy -p pigeon-node --release --locked -- -D warnings
+' ''
+        if out=$(assert_clippy_rows_fail_the_recipe "$here/../../justfile" 2>&1); then
+            echo "ok: a red row turns the clippy recipe red, for each of the ${#CLIPPY_ROWS[@]} reviewed rows"
+        else
+            fail "$out"
+        fi
+        plant_clippy_env recipe-with-a-shebang redrows "$here/../../justfile" $'\nclippy:\n' $'\nclippy:\n    #!/usr/bin/env bash\n'
+        plant_clippy_env recipe-with-a-script-attribute redrows "$here/../../justfile" $'\nclippy:\n' $'\n[script("bash")]\nclippy:\n'
     else
         echo "skip: justfile clippy recipes (just is not installed; ./dev just ci-selftest runs them)"
     fi
 }
+
+# ---------------------------------------------------------------------------
+# The clippy rows of `just clippy` (PS-912, spec section 2.2).
+#
+# `--workspace --all-targets` is one cargo invocation: it unifies the dev-dependency features (so code
+# under `cfg(not(feature = "test-support"))` is compiled out of it), it compiles the dev profile only
+# (so `cfg(not(debug_assertions))` is never seen) and the host target only (so `cfg(windows)` and
+# `cfg(target_os = "macos")` are never seen). Each row below reads code that the others cannot reach.
+# The list is the reviewed one: the recipe must run exactly these lines (`assert_clippy_rows_listed`),
+# and the probe workspace runs each of them against code planted where only that row can see it.
+# ---------------------------------------------------------------------------
+# label|text, in the order of the recipe.
+CLIPPY_ROWS=(
+    'workspace|cargo clippy --workspace --all-targets --locked -- -D warnings'
+    'wasm|cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings'
+    'node|cargo clippy -p pigeon-node --locked -- -D warnings'
+    'cli|cargo clippy -p pigeon-cli --locked -- -D warnings'
+    'node-release|cargo clippy -p pigeon-node --release --locked -- -D warnings'
+    'cli-release|cargo clippy -p pigeon-cli --release --locked -- -D warnings'
+    'windows|cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --locked --no-deps -- -D warnings'
+    'macos|cargo clippy -p pigeon-platform --target aarch64-apple-darwin --locked --no-deps -- -D warnings'
+    'win32|cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings'
+)
+
+# assert_clippy_rows_listed <justfile copy>: the `clippy` recipe runs exactly the reviewed rows, each once.
+assert_clippy_rows_listed() {
+    local justfile=$1 actual wanted
+    actual=$(just --justfile "$justfile" --show clippy | grep -E '^    cargo clippy ' | sed 's/^    //' | sort)
+    wanted=$(printf '%s\n' "${CLIPPY_ROWS[@]#*|}" | sort)
+    if [[ $actual != "$wanted" ]]; then
+        printf 'the clippy recipe does not run exactly the reviewed rows.\nrecipe:\n%s\nreviewed:\n%s\n' "$actual" "$wanted"
+        return 1
+    fi
+}
+
+# rows_probe_write <probe workspace> <clean copy of its crates> <repository root>: members named like the
+# real ones, so that the `-p` arguments of the rows resolve unchanged. node and cli carry a dev-dependency
+# on themselves that switches `test-support` on, the way the real dev-dependencies do; platform is plain;
+# win32 is the real crate (its lints table, its `cfg(windows)` half), resolved offline from the image.
+rows_probe_write() {
+    local probe=$1 clean=$2 root=$3 crate
+    mkdir -p "$probe/crates"
+    {
+        printf '[workspace]\nresolver = "3"\nmembers = ["crates/node", "crates/cli", "crates/platform", "crates/win32"]\n\n'
+        awk '/^\[workspace.package\]/ { inside = 1 } inside && /^$/ { exit } inside' "$root/Cargo.toml"
+        printf '\n[workspace.dependencies]\n'
+        grep -E '^(tempfile|zeroize) = ' "$root/Cargo.toml"
+    } >"$probe/Cargo.toml"
+    for crate in node cli platform; do
+        mkdir -p "$probe/crates/$crate/src"
+        printf '//! Probe crate of the clippy rows self-test.\npub const PROBE: u8 = 1;\n' >"$probe/crates/$crate/src/lib.rs"
+        printf 'disallowed-methods = [{ path = "std::process::exit", reason = "planted ban" }]\n' >"$probe/crates/$crate/clippy.toml"
+        printf '[package]\nname = "pigeon-%s"\nversion.workspace = true\nedition.workspace = true\npublish.workspace = true\n' "$crate" >"$probe/crates/$crate/Cargo.toml"
+    done
+    for crate in node cli; do
+        printf '\n[features]\ntest-support = []\n\n[dev-dependencies]\npigeon-%s = { path = ".", features = ["test-support"] }\n' "$crate" >>"$probe/crates/$crate/Cargo.toml"
+    done
+    cp -R "$root/crates/win32" "$probe/crates/win32"
+    (cd "$probe" && cargo generate-lockfile --offline) || return 1
+    cp -R "$probe/crates" "$clean"
+}
+
+# rows_plant_call <crate> <attribute>: a call the crate's clippy.toml bans, under the attribute.
+rows_plant_call() {
+    printf '\n%s\npub fn planted() {\n    std::process::exit(0)\n}\n' "$2" >>"$rows_ws/crates/$1/src/lib.rs"
+}
+
+# An `unsafe` block without a `// SAFETY:` comment in the Windows half of the real crate.
+rows_plant_win32_unsafe() {
+    local sys=$rows_ws/crates/win32/src/sys
+    printf '\nmod planted;\n' >>"$sys/mod.rs"
+    printf '//! An unsafe block with no safety comment.\n#[allow(dead_code)]\npub(crate) fn planted(pointer: *const u8) -> u8 {\n    unsafe { *pointer }\n}\n' >"$sys/planted.rs"
+}
+
+# rows_probe_run_row <row text>: sets rows_status and rows_output. Its own target folder and no compiler
+# wrapper: nothing of a planted build reaches the shared target volume or the shared cache.
+rows_probe_run_row() {
+    rows_status=0
+    rows_output=$(cd "$rows_ws" && env -u CLIPPY_CONF_DIR RUSTC_WRAPPER= CARGO_TARGET_DIR="$rows_target" bash -c "$1" 2>&1) || rows_status=$?
+}
+
+# rows_probe_case <name> <labels that must be red> <text the red output must hold> <plant command...>:
+# plants into a fresh copy of the crates, then every row is red exactly when its label is listed. A red
+# row without the marker (a missing target, an unresolved dependency) is a failure, not a catch.
+rows_probe_case() {
+    local name=$1 red=$2 marker=$3 entry label bad=0
+    shift 3
+    rm -rf "$rows_ws/crates"
+    cp -R "$rows_clean" "$rows_ws/crates"
+    "$@"
+    for entry in "${CLIPPY_ROWS[@]}"; do
+        label=${entry%%|*}
+        rows_probe_run_row "${entry#*|}"
+        if [[ " $red " == *" $label "* ]]; then
+            if [[ $rows_status -eq 0 ]]; then
+                fail "clippy rows, $name: row '$label' is green, it must be red"
+                bad=1
+            elif [[ $rows_output != *"$marker"* ]]; then
+                fail "clippy rows, $name: row '$label' failed without '$marker': $(printf '%s\n' "$rows_output" | head -n 5)"
+                bad=1
+            fi
+        elif [[ $rows_status -ne 0 ]]; then
+            fail "clippy rows, $name: row '$label' is red, it must be green: $(printf '%s\n' "$rows_output" | head -n 5)"
+            bad=1
+        fi
+    done
+    [[ $bad -eq 1 ]] || echo "ok: clippy rows, $name: red on [${red:-none}], green on every other row"
+}
+
+clippy_rows_probe_checks() {
+    local root=$1
+    rows_ws=$work/rows/ws
+    rows_clean=$work/rows/clean
+    rows_target=$work/rows/target
+    mkdir -p "$rows_ws"
+    rows_probe_write "$rows_ws" "$rows_clean" "$root" || { fail "clippy rows: the probe workspace does not resolve offline"; return 0; }
+    rows_probe_case "clean probe" "" "" true
+    rows_probe_case "node: banned call outside test-support (the dev-dependency feature hides it from --all-targets)" \
+        "node node-release" "planted ban" rows_plant_call node '#[cfg(not(feature = "test-support"))]'
+    rows_probe_case "cli: banned call outside test-support" \
+        "cli cli-release" "planted ban" rows_plant_call cli '#[cfg(not(feature = "test-support"))]'
+    rows_probe_case "node: banned call in release-only code" \
+        "node-release" "planted ban" rows_plant_call node '#[cfg(not(debug_assertions))]'
+    rows_probe_case "cli: banned call in release-only code" \
+        "cli-release" "planted ban" rows_plant_call cli '#[cfg(not(debug_assertions))]'
+    rows_probe_case "platform: banned call under cfg(windows)" \
+        "windows" "planted ban" rows_plant_call platform '#[cfg(windows)]'
+    rows_probe_case "platform: banned call under cfg(target_os = macos)" \
+        "macos" "planted ban" rows_plant_call platform '#[cfg(target_os = "macos")]'
+    rows_probe_case "win32: unsafe block without a SAFETY comment in src/sys" \
+        "win32" "undocumented_unsafe_blocks" rows_plant_win32_unsafe
+}
+
+# The entry point: `bash tools/dev/clippy-conf-dir-selftest.sh`, run through ./dev (needs cargo, just and the
+# target components of the image). A missing tool is a failure, never a skipped row.
+clippy_rows_selftest_main() {
+    local root tool
+    root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+    here=$root/tools/dev
+    failures=0
+    fail() { echo "SELFTEST FAIL: $*" >&2; failures=$((failures + 1)); }
+    for tool in cargo just python3; do
+        command -v "$tool" >/dev/null || { echo "clippy rows self-test: $tool is not installed (run it through ./dev)" >&2; exit 2; }
+    done
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    clippy_env_dir=$work/clippy-env
+    mkdir -p "$clippy_env_dir"
+    cd "$root"
+    if out=$(assert_clippy_rows_listed "$root/justfile" 2>&1); then
+        echo "ok: the clippy recipe runs exactly the ${#CLIPPY_ROWS[@]} reviewed rows"
+    else
+        fail "$out"
+    fi
+    plant_clippy_env rows-lose-the-windows-row rows "$root/justfile" '    cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --locked --no-deps -- -D warnings
+' ''
+    plant_clippy_env rows-lose-the-release-flag rows "$root/justfile" 'cargo clippy -p pigeon-cli --release --locked' 'cargo clippy -p pigeon-cli --locked'
+    plant_clippy_env rows-gain-all-targets rows "$root/justfile" '    cargo clippy -p pigeon-node --locked -- -D warnings' '    cargo clippy -p pigeon-node --all-targets --locked -- -D warnings'
+    plant_clippy_env rows-lint-the-wrong-package rows "$root/justfile" 'cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --no-deps'
+    clippy_rows_probe_checks "$root"
+    [[ $failures -eq 0 ]] || { echo "clippy rows self-test: $failures failure(s)" >&2; exit 1; }
+    echo "clippy rows self-test: ok"
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    set -euo pipefail
+    clippy_rows_selftest_main
+fi

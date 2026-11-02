@@ -26,7 +26,10 @@ ci_stages := "fmt clippy deny reuse guards flows doc test product wasm shellchec
 ci:
     CI_STAGE_CMD={{ quote(just_executable()) }} bash tools/dev/ci-stages.sh {{ ci_stages }}
 
-# Docker-free self-test of the `ci` stage runner, with planted-bug controls.
+# Self-tests of the stage runner and of the tooling around it, with planted-bug controls. Every step
+# but the last needs no Docker; the last runs each clippy row of `just clippy` against planted code with
+# the real cargo (tools/dev/clippy-conf-dir-selftest.sh, PS-912), so run the recipe through the toolchain
+# container.
 ci-selftest:
     bash tools/dev/ci-stages-selftest.sh
     bash tools/dev/scratch-mount-selftest.sh
@@ -40,6 +43,7 @@ ci-selftest:
     bash tools/dev/nextest-groups-selftest.sh
     bash tools/dev/ci-crate-selftest.sh
     bash tools/guards/clippy-sets-selftest.sh
+    bash tools/dev/clippy-conf-dir-selftest.sh
 
 # Card tier (PS-624): fmt, clippy, tests and doc of the named packages and all their
 # reverse dependents (`cargo metadata --all-features`, a superset of the nextest
@@ -79,11 +83,26 @@ doc:
 fmt:
     cargo fmt --all --check
 
-# Lints, warnings are errors. The second run lints the non-unix code paths of
-# `pigeon-platform` (cfg(not(unix)) is not compiled on the host target).
+# Lints, warnings are errors. Each row reads code that another row cannot reach (PS-912):
+# - `--workspace --all-targets` unifies the dev-dependency features (`test-support`), so code under
+#   `cfg(not(feature = "test-support"))` is compiled out of it: the `-p pigeon-node` and `-p pigeon-cli`
+#   rows lint each product alone, the way `product` and the Dockerfiles build it (no dev targets).
+# - No dev profile compiles `cfg(not(debug_assertions))`: the same two rows again with `--release`.
+# - `cfg(not(unix))` and `cfg(windows)` code of `pigeon-platform` is not compiled on the host target:
+#   the wasm row, the Windows row and the macOS row (`--no-deps`: only `pigeon-platform` itself).
+# - The Windows half of `pigeon-win32` (every `unsafe` block, `undocumented_unsafe_blocks`) is
+#   `cfg(windows)`: its own row, all targets. `tools/dev/clippy-conf-dir-selftest.sh` counts these rows
+#   and runs each one against planted code (`just ci-selftest`).
 clippy:
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-node --locked -- -D warnings
+    cargo clippy -p pigeon-cli --locked -- -D warnings
+    cargo clippy -p pigeon-node --release --locked -- -D warnings
+    cargo clippy -p pigeon-cli --release --locked -- -D warnings
+    cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-platform --target aarch64-apple-darwin --locked --no-deps -- -D warnings
+    cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
 
 # Unit and integration tests; an empty workspace passes. nextest runs 4 tests at a
 # time, with at most 2 real-Argon2id tests and 1 nested-cargo test among them

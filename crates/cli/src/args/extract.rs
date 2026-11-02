@@ -13,7 +13,7 @@ use pigeon_sdk::NoticeAnswer;
 
 use super::{
     AnswerChangeArgs, Command, CreateIdentityArgs, NetworkIdBytes, ProfileArgs, ReceiveArgs,
-    RecoverArgs, SendArgs,
+    RecoverArgs, RecoverMode, SendArgs,
     definition::{self, id},
 };
 
@@ -131,7 +131,20 @@ fn recover(matches: &mut ArgMatches) -> Result<RecoverArgs, ExtractError> {
         profile: profile(matches)?,
         node: required::<String>(matches, id::NODE)?,
         one_time_prekeys: required::<usize>(matches, id::ONE_TIME_PREKEYS)?,
+        mode: recover_mode(matches)?,
     })
+}
+
+/// The mode of `recover`: the two flags exclude each other (the definition
+/// refuses both), and neither means a plain recovery.
+fn recover_mode(matches: &mut ArgMatches) -> Result<RecoverMode, ExtractError> {
+    Ok(
+        match (switch(matches, id::FINISH)?, switch(matches, id::GIVE_UP)?) {
+            (true, _) => RecoverMode::Finish,
+            (false, true) => RecoverMode::GiveUp,
+            (false, false) => RecoverMode::Recover,
+        },
+    )
 }
 
 fn answer_change(matches: &mut ArgMatches) -> Result<AnswerChangeArgs, ExtractError> {

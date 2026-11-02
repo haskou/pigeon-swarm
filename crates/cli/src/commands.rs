@@ -6,13 +6,13 @@ use std::{fs, path::Path, sync::Arc, time::Duration};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ChangeId, ContactCard, DeviceIdentity, InboxOutcome, Libp2pConnector, Messenger, NetworkId,
-    NodeRoles, NoticeAnswer, Profile, PublishRequest, RecoveryError, error::SdkError,
-    messenger::MIN_RECEIVE_POLL_INTERVAL,
+    NodeRoles, NoticeAnswer, Profile, ProfileError, PublishRequest, RecoveryCandidate,
+    RecoveryError, error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 use zeroize::Zeroizing;
 
 use crate::{
-    args::{AnswerChangeArgs, CreateIdentityArgs, ReceiveArgs, RecoverArgs, SendArgs},
+    args::{AnswerChangeArgs, CreateIdentityArgs, ReceiveArgs, RecoverArgs, RecoverMode, SendArgs},
     hex,
     input::Input,
     notices::{NoticeReporter, SEED_SENTENCE},
@@ -21,6 +21,8 @@ use crate::{
 
 mod error;
 pub use error::CommandError;
+mod settle;
+pub use settle::{finish, give_up};
 
 /// How often `receive` asks the node for new blobs: the shortest the SDK
 /// accepts (spec section 4.5, "Reading the own mailbox").
@@ -183,32 +185,72 @@ fn write_answer(
     Ok(())
 }
 
-/// `recover`: find the account of `typed_seed` on the node, make the profile at
-/// `args.profile` under `password`, list this device and publish its bundle and
-/// one-time prekeys (flow F08, identity part).
+/// What `recover` says on `notes` once the account is found and before anything
+/// is made or changed: the account the seed derives, so the user can check that
+/// it is theirs (spec section 3.5; the safety number belongs to F09). A typo seed
+/// never gets here: no node holds its account.
+fn found_account_note(mode: RecoverMode, account_id: &str) -> String {
+    let next = match mode {
+        RecoverMode::Recover => {
+            "If this is not your account, stop now (Ctrl-C): nothing has been made yet.\n\
+             Making the profile of this device takes about a second."
+        }
+        RecoverMode::Finish => "Settling the unconfirmed profile of this device on it.",
+        RecoverMode::GiveUp => "Giving up the unconfirmed profile of this device on it.",
+    };
+    format!("Account found on the node: {account_id}\n{next}\n")
+}
+
+/// The first half of every `recover` mode: derives the account of `typed_seed`,
+/// finds it on the node, and shows it on `notes` before the profile is touched.
+/// Returns the candidate and the account id as hexadecimal.
+///
+/// The seed is held by the SDK from here on; the typed copy is wiped before
+/// this returns, not when the command ends.
+///
+/// # Errors
+/// [`CommandError::SeedNotText`] for a seed line that is not text;
+/// [`CommandError::Recovery`] when the node does not know the account (a typo
+/// seed), serves a record that does not verify, or holds no device list;
+/// [`CommandError::Terminal`] when `notes` cannot be written.
+async fn find_account(
+    args: &RecoverArgs,
+    typed_seed: Zeroizing<Vec<u8>>,
+    notes: &mut impl std::io::Write,
+) -> Result<(RecoveryCandidate, String), CommandError> {
+    let text = std::str::from_utf8(&typed_seed).map_err(|_| CommandError::SeedNotText)?;
+    let candidate = pigeon_sdk::begin_recovery(&Libp2pConnector, &args.node, text).await?;
+    drop(typed_seed);
+    let account_id = hex::encode(candidate.account_id().as_bytes());
+    tracing::info!(account_id = %account_id, "account found on the node");
+    notes.write_all(found_account_note(args.mode, &account_id).as_bytes())?;
+    notes.flush()?;
+    Ok((candidate, account_id))
+}
+
+/// `recover`: find the account of `typed_seed` on the node, show it, make the
+/// profile at `args.profile` under `password`, list this device and publish its
+/// bundle and one-time prekeys (flow F08, identity part).
 ///
 /// The seed is held by the SDK only until the profile has sealed it; this
-/// function keeps no copy. Standard output gets the account id and the device
-/// id, as two lines; the log gets the same ids and the version of the new
-/// `DeviceList`.
+/// function keeps no copy. `notes` gets the account id before the profile is
+/// made; standard output gets the account id and the device id, as two lines,
+/// once the device is listed; the log gets the same ids and the version of the
+/// new `DeviceList`.
 ///
 /// # Errors
 /// [`CommandError::SeedNotText`] for a seed line that is not text;
 /// [`CommandError::Recovery`] when the node does not know the account, serves a
-/// record that does not verify, or refuses the listing; [`CommandError::Sdk`]
-/// for the transport.
+/// record that does not verify, or refuses the listing;
+/// [`CommandError::UnconfirmedProfile`] when the recovery stopped and left its
+/// profile on disk; [`CommandError::Sdk`] for the transport.
 pub async fn recover(
     args: &RecoverArgs,
     password: &[u8],
     typed_seed: Zeroizing<Vec<u8>>,
+    notes: &mut impl std::io::Write,
 ) -> Result<(), CommandError> {
-    let text = std::str::from_utf8(&typed_seed).map_err(|_| CommandError::SeedNotText)?;
-    let candidate = pigeon_sdk::begin_recovery(&Libp2pConnector, &args.node, text).await?;
-    // The candidate holds the seed from here on; the typed copy is wiped now,
-    // not when the command ends.
-    drop(typed_seed);
-    let account_id = hex::encode(candidate.account_id().as_bytes());
-    tracing::info!(account_id = %account_id, "account found on the node");
+    let (candidate, account_id) = find_account(args, typed_seed, notes).await?;
     // The lowest free id of the fetched list: the id `activate` gives the
     // device, read before the candidate is consumed.
     let device_id = candidate.device_id()?;
@@ -221,7 +263,7 @@ pub async fn recover(
             &SystemClock,
         )
         .await
-        .map_err(|error| unconfirmed_profile(error, &args.profile.profile))?;
+        .map_err(|error| settled_or_failed(error, &args.profile.profile))?;
     tracing::info!(
         device_id = device_id.get(),
         device_list_version = recovered.device_list_version,
@@ -233,16 +275,36 @@ pub async fn recover(
     Ok(())
 }
 
-/// Turns the refusals that leave a written but unconfirmed profile into
-/// [`CommandError::UnconfirmedProfile`], which tells the user to keep the file
-/// (ADR 0025 2.8.4 point 3); any other recovery error is passed on as it is.
-fn unconfirmed_profile(error: RecoveryError, profile: &Path) -> CommandError {
+/// The reason `recover` gives when the node's list no longer lets this device
+/// keep the id it chose. The SDK reports two causes under one error
+/// (`RecoveryError::DeviceIdTaken`): the list the node serves already revokes
+/// this device's key, or another device took its id. Both end the same way, so
+/// the text names both and points to the operation that settles them.
+const KEY_CANNOT_STAY_LISTED: &str = "the list the node serves revokes this device's key, or another device took the device \
+     id this device chose";
+
+/// What a failed `activate` is to the user. One fact decides, never the error
+/// (ADR 0025 2.8.4, the recovery paragraph): whether the profile is still on
+/// disk. A profile the recovery left behind is unconfirmed, whatever stopped the
+/// recovery (a refusal, a timeout, a list not served back), and the message tells
+/// the user to keep it and to settle it with `--finish` or `--give-up`. Without a
+/// profile nothing left the device and the error is passed on as it is.
+fn settled_or_failed(error: RecoveryError, profile: &Path) -> CommandError {
+    // A path that already held a profile is refused before anything is made: that
+    // profile is not one this recovery left.
+    let refused_existing = matches!(error, RecoveryError::Profile(ProfileError::AlreadyExists));
+    if refused_existing || !profile.exists() {
+        return CommandError::Recovery(error);
+    }
     let reason = match error {
-        RecoveryError::DeviceIdTaken => "another device took the device id this device chose",
-        RecoveryError::DeviceListConflict => {
-            "the node refused the device list as a conflict with a revocation it holds"
+        RecoveryError::DeviceIdTaken => KEY_CANNOT_STAY_LISTED.to_owned(),
+        // The SDK text ends in "try again", which a plain `recover` cannot do on
+        // a path that holds the kept profile (it is refused).
+        RecoveryError::VersionFloorNotReached => {
+            "the node kept reporting a newer device list than this device could sign above"
+                .to_owned()
         }
-        other => return CommandError::Recovery(other),
+        other => other.to_string(),
     };
     CommandError::UnconfirmedProfile {
         reason,
@@ -295,6 +357,7 @@ pub async fn publish_identity(
 mod tests {
     use super::*;
     use crate::args::ProfileArgs;
+    use pigeon_sdk::error::TransportError;
 
     /// The fixture of the `deliver` tests (`tests/notice_support`) builds the
     /// node binary with a nested cargo once and starts the node.
@@ -312,6 +375,7 @@ mod tests {
             },
             node: "not an address".to_owned(),
             one_time_prekeys: 1,
+            mode: RecoverMode::Recover,
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -322,6 +386,7 @@ mod tests {
                 &args,
                 b"password",
                 Zeroizing::new(vec![0xFF, 0xFE, 0x80]),
+                &mut Vec::new(),
             ))
             .err()
             .unwrap();
@@ -329,30 +394,138 @@ mod tests {
         assert!(matches!(error, CommandError::SeedNotText), "{error}");
     }
 
+    /// A directory that holds a file named `phone.db`: the profile a recovery
+    /// left behind, as far as `settled_or_failed` can tell (it looks at the path).
+    fn directory_with_a_profile() -> (tempfile::TempDir, std::path::PathBuf) {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("phone.db");
+        fs::write(&profile, b"stands for the profile").unwrap();
+        (directory, profile)
+    }
+
     #[test]
-    fn a_refusal_that_leaves_an_unconfirmed_profile_names_the_file_and_asks_to_keep_it() {
+    fn a_key_that_cannot_stay_listed_says_so_and_points_to_finish_not_to_recover_again() {
+        let (_directory, profile) = directory_with_a_profile();
+
+        let error = settled_or_failed(RecoveryError::DeviceIdTaken, &profile);
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "the list the node serves revokes this device's key, or another device took \
+                 the device id this device chose; the profile at {} is unconfirmed and is \
+                 kept: leave the file where it is and settle it with `recover --finish` (list \
+                 this device and publish its keys) or `recover --give-up` (revoke this device \
+                 and remove the profile), with the same --profile and --node, the password and \
+                 the seed",
+                profile.display()
+            )
+        );
+        assert!(!error.to_string().contains("recover again"), "{error}");
+    }
+
+    #[test]
+    fn a_refusal_that_leaves_an_unconfirmed_profile_names_the_file_and_both_ways_to_settle_it() {
+        let (_directory, profile) = directory_with_a_profile();
         for (refusal, reason) in [
-            (
-                RecoveryError::DeviceIdTaken,
-                "another device took the device id this device chose",
-            ),
             (
                 RecoveryError::DeviceListConflict,
                 "the node refused the device list as a conflict with a revocation it holds",
             ),
+            (
+                RecoveryError::VersionFloorNotReached,
+                "the node kept reporting a newer device list than this device could sign above",
+            ),
+            (
+                RecoveryError::Sdk(SdkError::Transport(TransportError::TimedOut)),
+                "the node did not answer in time",
+            ),
         ] {
-            let error = unconfirmed_profile(refusal, Path::new("/data/phone.db"));
+            let text = settled_or_failed(refusal, &profile).to_string();
 
-            let text = error.to_string();
-            assert_eq!(
-                text,
-                format!(
-                    "{reason}; the profile at /data/phone.db is unconfirmed and is kept: \
-                     leave the file where it is, a recovery that is not finished cannot \
-                     be tried again on this path yet"
-                )
+            assert!(
+                text.starts_with(&format!("{reason}; the profile at ")),
+                "{text}"
             );
-            assert!(!text.contains("remove"), "{text}");
+            assert!(text.contains("is unconfirmed and is kept"), "{text}");
+            assert!(text.contains("`recover --finish`"), "{text}");
+            assert!(text.contains("`recover --give-up`"), "{text}");
+            assert!(!text.contains("remove the file"), "{text}");
+            assert!(!text.contains("try again"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_before_any_profile_exists_is_passed_on_unchanged() {
+        let directory = tempfile::tempdir().unwrap();
+
+        let error = settled_or_failed(
+            RecoveryError::DeviceListMissing,
+            &directory.path().join("absent.db"),
+        );
+
+        assert!(matches!(error, CommandError::Recovery(_)), "{error}");
+    }
+
+    #[test]
+    fn a_path_that_already_held_a_profile_is_not_called_a_leftover_of_this_recovery() {
+        let (_directory, profile) = directory_with_a_profile();
+
+        let error = settled_or_failed(
+            RecoveryError::Profile(ProfileError::AlreadyExists),
+            &profile,
+        );
+
+        assert!(matches!(error, CommandError::Recovery(_)), "{error}");
+    }
+
+    #[test]
+    fn a_node_that_holds_the_identity_but_no_device_list_says_to_try_another_node() {
+        let error = CommandError::Recovery(RecoveryError::DeviceListMissing);
+
+        assert_eq!(
+            error.to_string(),
+            "this node holds the identity but not its device list; try another node"
+        );
+    }
+
+    #[test]
+    fn the_account_is_shown_with_what_comes_next_for_each_mode() {
+        let account = "ab".repeat(32);
+
+        let recover = found_account_note(RecoverMode::Recover, &account);
+        let finish = found_account_note(RecoverMode::Finish, &account);
+        let give_up = found_account_note(RecoverMode::GiveUp, &account);
+
+        assert!(recover.starts_with(&format!("Account found on the node: {account}\n")));
+        assert!(recover.contains("not your account, stop now (Ctrl-C): nothing has been made yet"));
+        assert!(
+            finish.contains(&account) && finish.contains("Settling"),
+            "{finish}"
+        );
+        assert!(
+            give_up.contains(&account) && give_up.contains("Giving up"),
+            "{give_up}"
+        );
+        assert!(!finish.contains("nothing has been made yet"), "{finish}");
+    }
+
+    #[test]
+    fn the_messages_about_a_profile_that_is_not_finished_name_both_ways_out() {
+        let profile = Path::new("/data/phone.db");
+        for error in [
+            CommandError::ProfileUnconfirmed {
+                profile: profile.to_path_buf(),
+            },
+            CommandError::RecoverPathTaken {
+                profile: profile.to_path_buf(),
+            },
+        ] {
+            let text = error.to_string();
+
+            assert!(text.contains("/data/phone.db"), "{text}");
+            assert!(text.contains("`recover --finish`"), "{text}");
+            assert!(text.contains("`recover --give-up`"), "{text}");
         }
     }
 
@@ -487,10 +660,5 @@ mod tests {
         assert_eq!(output.text(), "payload matches\n");
     }
 
-    #[test]
-    fn a_refusal_that_leaves_no_profile_is_passed_on_unchanged() {
-        let error = unconfirmed_profile(RecoveryError::DeviceListMissing, Path::new("/x.db"));
-
-        assert!(matches!(error, CommandError::Recovery(_)), "{error}");
-    }
+    mod real_node;
 }

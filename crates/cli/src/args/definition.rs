@@ -39,6 +39,8 @@ pub(super) mod id {
         "allow_non_terminal_seed_output";
     pub(in super::super) const CHANGE: &str = "change";
     pub(in super::super) const ANSWER: &str = "answer";
+    pub(in super::super) const FINISH: &str = "finish";
+    pub(in super::super) const GIVE_UP: &str = "give_up";
 }
 
 /// The answer `mine` of `--answer`.
@@ -200,22 +202,46 @@ fn recover() -> Command {
     with_profile(Command::new("recover"))
         .about(
             "Recover an existing account on this device from its recovery seed: find the \
-             account on `--node`, make the profile, list this device in a new `DeviceList` and \
-             publish its bundle and one-time prekeys",
+             account on `--node`, show it, make the profile, list this device in a new \
+             `DeviceList` and publish its bundle and one-time prekeys",
         )
         .long_about(
             "Recover an existing account on this device from its recovery seed: find the \
-             account on `--node`, make the profile, list this device in a new `DeviceList` and \
-             publish its bundle and one-time prekeys.\n\n\
+             account on `--node`, show it, make the profile, list this device in a new \
+             `DeviceList` and publish its bundle and one-time prekeys.\n\n\
              The only command that reads a seed. Standard input is the password line (unless \
              `--password-file` supplies it), then the seed line. The profile keeps the seed \
-             sealed in itself, so every later `send` and `receive` needs the password alone.",
+             sealed in itself, so every later `send` and `receive` needs the password alone.\n\n\
+             A recovery that stopped after this device's `DeviceList` may have reached the node \
+             leaves its profile unconfirmed. `--finish` settles it (the device is listed and its \
+             keys are published) and `--give-up` revokes the device and removes the profile; \
+             both read the password and the seed again.",
         )
         .arg(single_node(
             "A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. \
              The device list and the bundle are published there",
         ))
         .arg(one_time_prekeys())
+        .arg(
+            Arg::new(id::FINISH)
+                .long("finish")
+                .help(
+                    "Settle the unconfirmed profile that an earlier recovery left at \
+                     `--profile`: list this device and publish its keys",
+                )
+                .action(ArgAction::SetTrue)
+                .conflicts_with(id::GIVE_UP),
+        )
+        .arg(
+            Arg::new(id::GIVE_UP)
+                .long("give-up")
+                .help(
+                    "Give up the unconfirmed profile that an earlier recovery left at \
+                     `--profile`: revoke this device's key and remove the profile",
+                )
+                .action(ArgAction::SetTrue)
+                .conflicts_with(id::FINISH),
+        )
 }
 
 fn answer_change() -> Command {
@@ -262,8 +288,9 @@ fn with_profile(command: Command) -> Command {
             path_arg(id::PROFILE, "profile", "PROFILE")
                 .help(
                     "The profile database file, with the key file `<profile>.rootkey` next to \
-                     it. `create-identity` and `recover` make it (it must not exist yet); `send` \
-                     and `receive` open it and make nothing",
+                     it. `create-identity` and `recover` make it (it must not exist yet; \
+                     `recover --finish` and `recover --give-up` open the unconfirmed one that a \
+                     recovery left); `send` and `receive` open it and make nothing",
                 )
                 .required(true),
         )

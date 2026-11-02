@@ -14,7 +14,8 @@ use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 use pigeon_sdk::NoticeAnswer;
 
 use super::{
-    AnswerChangeArgs, Cli, Command, CreateIdentityArgs, ReceiveArgs, RecoverArgs, SendArgs,
+    AnswerChangeArgs, Cli, Command, CreateIdentityArgs, ReceiveArgs, RecoverArgs, RecoverMode,
+    SendArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -732,6 +733,36 @@ fn recover_refuses_a_negative_prekey_count() {
         "-3",
     ]);
     assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}
+
+#[test]
+fn recover_makes_a_profile_unless_a_settling_flag_is_given() {
+    let plain = recover(&["recover", "--profile", "p", "--node", NODE]);
+    assert_eq!(plain.mode, RecoverMode::Recover);
+    let finish = recover(&["recover", "--profile", "p", "--node", NODE, "--finish"]);
+    assert_eq!(finish.mode, RecoverMode::Finish);
+    let give_up = recover(&["recover", "--profile", "p", "--node", NODE, "--give-up"]);
+    assert_eq!(give_up.mode, RecoverMode::GiveUp);
+}
+
+#[test]
+fn recover_refuses_finish_and_give_up_together() {
+    let error = refusal(&[
+        "recover",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--finish",
+        "--give-up",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+}
+
+#[test]
+fn recover_settling_flags_take_no_value() {
+    let error = refusal(&["recover", "--profile", "p", "--node", NODE, "--finish=yes"]);
+    assert_eq!(error.kind(), ErrorKind::TooManyValues);
 }
 
 #[test]

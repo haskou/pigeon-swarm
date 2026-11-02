@@ -52,13 +52,14 @@ pub enum Command {
     /// `--allow-non-terminal-seed-output` is given.
     CreateIdentity(CreateIdentityArgs),
     /// Recover an existing account on this device from its recovery seed: find
-    /// the account on `--node`, make the profile, list this device in a new
-    /// `DeviceList` and publish its bundle and one-time prekeys.
+    /// the account on `--node`, show it, make the profile, list this device in a
+    /// new `DeviceList` and publish its bundle and one-time prekeys.
     ///
     /// The only command that reads a seed. Standard input is the password line
     /// (unless `--password-file` supplies it), then the seed line. The profile
     /// keeps the seed sealed in itself, so every later `send` and `receive`
-    /// needs the password alone.
+    /// needs the password alone. `--finish` and `--give-up` settle a profile
+    /// that an earlier recovery left unconfirmed.
     Recover(RecoverArgs),
     /// Answer one own-device change that the profile reported: `mine` ("I did
     /// this on another of my devices") or `not-mine`.
@@ -146,18 +147,37 @@ pub struct CreateIdentityArgs {
     pub allow_non_terminal_seed_output: bool,
 }
 
+/// What `recover` does with its profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoverMode {
+    /// Make the profile and list this device (the default).
+    Recover,
+    /// `--finish`: settle an unconfirmed profile that an earlier recovery
+    /// kept, so that the device is listed and its keys are published.
+    Finish,
+    /// `--give-up`: revoke the device of an unconfirmed profile and remove the
+    /// profile.
+    GiveUp,
+}
+
 /// Arguments of `recover`.
 #[derive(Debug)]
 pub struct RecoverArgs {
-    /// The profile that keeps this device: it must not exist yet. The password
-    /// is the first line of standard input (before the seed line), or the first
-    /// line of `--password-file`.
+    /// The profile that keeps this device. A plain recovery makes it, so it must
+    /// not exist yet; `--finish` and `--give-up` open the unconfirmed profile
+    /// that an earlier recovery left. The password is the first line of
+    /// standard input (before the seed line), or the first line of
+    /// `--password-file`.
     pub profile: ProfileArgs,
     /// A node that holds the account's records: a multiaddr ending in
     /// `/p2p/<peer-id>`. The device list and the bundle are published there.
     pub node: String,
-    /// How many one-time prekeys to publish (one batch holds at most 100).
+    /// How many one-time prekeys to publish (one batch holds at most 100). A
+    /// recovery that lists this device or finishes its listing publishes them;
+    /// `--give-up` publishes none.
     pub one_time_prekeys: usize,
+    /// What to do with the profile.
+    pub mode: RecoverMode,
 }
 
 /// Arguments of `answer-change`.

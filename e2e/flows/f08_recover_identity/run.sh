@@ -1,41 +1,87 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Flow F08, identity part (docs/flows.yaml, PS-026): a new device recovers an
-# existing account from its seed, against the real `pigeon-node` binary on the
-# loopback address, with real seeds, records, signatures and profiles. The cases
-# are the tests of crates/sdk/tests/recovery.rs:
+# Flow F08, identity part (docs/flows.yaml, PS-026, PS-692): a new device recovers
+# an existing account from its seed, with the real `pigeon-cli` binary in a
+# container against a real `pigeon-node` container, with real seeds, records,
+# signatures and profiles. The SDK cases of the same flow (a stale list, a
+# conflict, a taken device id, a node that holds no device list) stay in
+# crates/sdk/tests/recovery.rs, run by `cargo nextest run -p pigeon-sdk --test recovery`.
 #
-#   - the second device is listed in DeviceList v2 under id 2 and publishes its
-#     bundle and one-time prekeys, and both devices resolve as peers;
-#   - a seed with a typo finds no IdentityDoc: the command is refused and no
-#     profile file is created;
-#   - STALE: a list published meanwhile is joined and the new list is signed
-#     above the node's floor;
-#   - a device that takes the chosen id meanwhile ends the recovery;
-#   - the id of a revoked device is taken again and its key stays revoked;
-#   - a path that holds a profile is refused before anything is published;
-#   - a node that holds the IdentityDoc and no DeviceList is refused
-#     (DeviceListMissing): no profile is made and nothing is published;
-#   - a recovery that never sent a DeviceList request removes its profile (the
-#     path is free for a retry); one that ended after a request may have left
-#     the device keeps the profile with the unconfirmed mark, which refuses the
-#     identity until the listing is settled (a retry on the path is refused with
-#     AlreadyExists);
-#   - the kept profile is settled by the gated finish (a served list confirms
-#     it, a missing one is listed again above the kept version, a key another
-#     device took is revoked), by the gated give-up (the profile is removed only
-#     after a served list shows the key revoked) or by the resume, which cannot
-#     undo a give-up whose revoking list never reached the node; a profile that
-#     no recovery made is never removed by them; a wrong password signs nothing
-#     (tests/recovery/finish.rs).
+#   e2e/flows/f08_recover_identity/run.sh
 #
-# The account state and the history (the other half of F08) are PS-684.
+# It needs Docker and nothing else of the harness (like F01, whose parsers, image
+# builder, capture sidecar and canary scan it reuses: see flow.sh).
 #
-# Usage, from anywhere: e2e/flows/f08_recover_identity/run.sh
-# It runs inside the ./dev container, so it needs Docker and nothing else.
-# Exit code: 0 all cases passed, otherwise the exit code of the test run.
+# Environment (the variables of F01 apply; the prefix has its own name):
+#   E2E_F08_PREFIX=pigeon-f08   name prefix of every container, volume and
+#                               network of the run (`pigeon-` and then lower-case
+#                               letters, digits and hyphens, 30 characters at
+#                               most). Use pigeon-<card>-... when you run it by
+#                               hand.
+#   E2E_SKIP_BUILD=1, E2E_ALLOW_STALE_IMAGES=1, E2E_IMAGE, E2E_CLI_IMAGE,
+#   E2E_ARTIFACTS, E2E_RUN_ID, E2E_CAPTURE_GRACE: as in
+#   e2e/flows/f01_create_identity/run.sh.
+# Exit code: 0 all checks passed, 1 a check failed, 2 setup problem.
+# The parsers' self-tests (docker-free) run first.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd -P)
 cd "$ROOT"
-exec ./dev cargo nextest run --no-fail-fast --locked -p pigeon-sdk --test recovery
+# The F01 functions name everything after E2E_F01_PREFIX; this flow hands them
+# its own prefix, so a run of F08 and a run of F01 cannot collide.
+E2E_F01_PREFIX="${E2E_F08_PREFIX:-pigeon-f08}"
+export E2E_F01_PREFIX
+# shellcheck source=../../harness/checks.sh
+. e2e/harness/checks.sh
+# shellcheck source=../../harness/canary.sh
+. e2e/harness/canary.sh
+# shellcheck source=../f01_create_identity/parse.sh
+. e2e/flows/f01_create_identity/parse.sh
+# shellcheck source=../f01_create_identity/flow.sh
+. e2e/flows/f01_create_identity/flow.sh
+# shellcheck source=parse.sh
+. e2e/flows/f08_recover_identity/parse.sh
+# shellcheck source=flow.sh
+. e2e/flows/f08_recover_identity/flow.sh
+
+MODE=real
+FAILS=0
+log() { echo "e2e: $*" >&2; }
+die() { echo "e2e: $*" >&2; exit 2; }
+pass() { echo "e2e: PASS $*" >&2; }
+fail() { echo "e2e: FAIL $*" >&2; FAILS=$((FAILS + 1)); }
+
+f01_selftests
+e2e/flows/f08_recover_identity/selftest.sh || die "F08 parser self-test failed"
+f01_prefix_ok "$F01_PREFIX" || die "F08: E2E_F08_PREFIX='$F01_PREFIX' is not usable (reason above)"
+
+docker info >/dev/null || die "cannot talk to the Docker daemon (reason above)"
+RUN_ID="${E2E_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-${F01_PREFIX#pigeon-}}"
+E2E_ARTIFACTS="${E2E_ARTIFACTS:-e2e/artifacts}"
+ART="$E2E_ARTIFACTS/$RUN_ID"
+mkdir -p "$E2E_ARTIFACTS"
+mkdir "$ART" || die "cannot create $ART (does a run of that id exist? set E2E_RUN_ID)"
+
+# A set -u abort reaches this trap as 0 in some shells: never re-raise that
+# (trap_exit_status in checks.sh). Every normal end clears the trap first.
+teardown() {
+  rc=$?
+  rc=$(trap_exit_status "$rc")
+  f08_remove_late
+  f01_cleanup
+  exit "$rc"
+}
+trap teardown EXIT
+trap 'exit 130' INT TERM
+
+f01_preflight
+f01_images_prepare
+f08_run
+f08_scan
+f01_cleanup
+trap - EXIT
+if [ "$FAILS" -gt 0 ]; then
+  log "F08: $FAILS check(s) failed; artifacts in $ART"
+  exit 1
+fi
+log "F08: all checks passed; artifacts in $ART"

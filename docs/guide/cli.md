@@ -3,7 +3,8 @@
 
 `pigeon-cli` is the headless client of Pigeon Swarm. Today it has five
 commands. `create-identity` makes a new account and publishes it on a node.
-`recover` brings an existing account to a new device from its recovery seed.
+`recover` brings an existing account to a new device from its recovery seed, and
+with `--finish` or `--give-up` settles a recovery that stopped half way.
 `answer-change` answers a change of your devices that the client reported (see
 [Own-device notices](#own-device-notices)).
 `send` and `receive` prove one thing end to end: a message encrypted on one
@@ -234,8 +235,13 @@ stops on a Windows console before it reads a password or shows a seed (exit code
 1, the message says the console cannot be read without echo), and keeps stopping
 until hidden console input lands: nobody can pipe in an answer to a seed that was
 not shown yet, and `--password-file` supplies the password only, not the answer.
-`recover` and the commands that read a password take their input from a pipe or,
-for the password, from `--password-file`.
+`recover` stops the same way: on a Windows console it refuses before it asks for
+the password or the seed (exit code 1, `standard input is a terminal that this
+platform cannot read without echo`), because it would have to show what is
+typed, and it keeps refusing until hidden console input lands, also with
+`--password-file` (the seed would still be typed). Pipe its standard input in
+instead. The commands that read a password take their input from a pipe or, for
+the password, from `--password-file`.
 
 The node must be set to accept new identities and to serve the network you name
 (see [running a node](node.md)). Otherwise the node refuses with
@@ -263,23 +269,27 @@ Do not run it in a container whose driver keeps the output.
 ## `recover`
 
 Brings an existing account to this device from its recovery seed: finds the
-account on a node, makes the profile of this device, lists the device in a new
-`DeviceList` and publishes its bundle and one-time prekeys. This is the only
-command that reads a seed, and the profile it makes keeps the seed sealed in
+account on a node, shows it, makes the profile of this device, lists the device
+in a new `DeviceList` and publishes its bundle and one-time prekeys. This is the
+only command that reads a seed, and the profile it makes keeps the seed sealed in
 itself, so every later `send` and `receive` needs the password alone.
 
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |
-| `--profile <path>` | yes | none | The profile that keeps this device (see [The profile](#the-profile)). It must not exist yet: the command stops before it reads the seed if the key file or the database file is there. |
+| `--profile <path>` | yes | none | The profile that keeps this device (see [The profile](#the-profile)). A plain recovery makes it, so it must not exist yet: the command stops before it reads the seed if the key file or the database file is there. With `--finish` or `--give-up` it is the unconfirmed profile that an earlier recovery left. |
 | `--password-file <path>` | no | the first line of standard input | Read the profile password from the first line of this file instead of from standard input. |
 | `--node <multiaddr>` | yes | none | A node that holds the account's records: an address ending in `/p2p/<peer-id>`. The new device list and the bundle are published there. |
-| `--one-time-prekeys <n>` | no | `100` | How many one-time prekeys to publish. One batch holds at most 100. |
+| `--one-time-prekeys <n>` | no | `100` | How many one-time prekeys to publish. One batch holds at most 100. `--give-up` publishes none. |
+| `--finish` | no | off | Settle the unconfirmed profile that an earlier recovery left at `--profile`: the device is listed and its keys are published (see below). Cannot be combined with `--give-up`. |
+| `--give-up` | no | off | Give up the unconfirmed profile that an earlier recovery left at `--profile`: the device's key is revoked and the profile is removed (see below). Cannot be combined with `--finish`. |
 
 What happens, in this order:
 
-1. The command reads the password (asked twice and not shown on a terminal; one
-   line of standard input from a pipe; or the first line of `--password-file`)
-   and checks that the profile can be created, as `create-identity` does.
+1. The command checks that standard input can be read without echo (a terminal
+   on a platform that cannot is refused here, before anything is asked), then
+   reads the password (asked twice and not shown on a terminal; one line of
+   standard input from a pipe; or the first line of `--password-file`) and
+   checks that the profile can be created, as `create-identity` does.
 2. It reads the seed from the next line of standard input, without echo on a
    terminal. Type or paste the 64 characters; case, spaces and dashes do not
    matter. The numbered groups that `create-identity` prints are not the
@@ -287,11 +297,16 @@ What happens, in this order:
 3. It derives the account from the seed and fetches the account's records from
    the node, verifying them under the keys of the seed. A seed that no node
    knows (a typo derives another account) stops here with `NoIdentity`, and no
-   profile is made.
-4. It creates the profile and takes the lowest free device id of the account's
+   profile is made. A node that holds the account's identity record but not its
+   device list stops here too, with `this node holds the identity but not its
+   device list; try another node`: nothing is made and nothing is published.
+4. It shows the account on standard error, before anything is made:
+   `Account found on the node: <64 hexadecimal digits>`. If that is not your
+   account, stop the command now (Ctrl-C): nothing has been made yet.
+5. It creates the profile and takes the lowest free device id of the account's
    list, signs `DeviceList` version +1 that keeps every entry and lists this
    device, publishes it, then the bundle and the one-time prekeys.
-5. It prints two lines on standard output, `account-id <64 hexadecimal digits>`
+6. It prints two lines on standard output, `account-id <64 hexadecimal digits>`
    and `device-id <n>`, and exits 0.
 
 ```sh
@@ -299,6 +314,39 @@ printf '%s\n%s\n' "$PASSWORD" "$SEED" | ./dev cargo run -q -p pigeon-cli -- reco
 ```
 
 The seed is never an argument, never in the environment and never in the log.
+
+### A recovery that stopped half way
+
+Once the device's `DeviceList` is kept in the profile, a node may already hold it.
+If the recovery then stops (the node refuses the list, does not answer, or does
+not serve it back), the profile stays on disk, **unconfirmed**. The command says
+so, names the file and the reason, and tells you to leave the file where it is:
+it is never removed by hand, because its key may already be listed and only a
+list that revokes the key removes it safely. A second plain `recover` on that
+path is refused (`a profile already exists at ...`), and so are `send`,
+`receive` and `answer-change` on it. Two flags settle the profile; each takes the
+same `--profile` and `--node`, reads the password and then the seed from standard
+input like a plain recovery, and exits 1 without changing anything when the
+password is wrong:
+
+- `--finish` fetches the list the node serves and, on what it shows, lists this
+  device again above the kept version if the node does not hold the listing, then
+  publishes the bundle and the one-time prekeys. It prints `account-id <hex>` and
+  `device-list-version <n>` on standard output and exits 0. If the node's list
+  shows this device's key revoked, the profile is removed, the command exits 1 and
+  says so: run a plain `recover` again on the same path to make a new device.
+- `--give-up` signs and publishes a list that revokes this device's key, and
+  removes the profile only after a list the node serves shows the key revoked. It
+  prints `account-id <hex>` and `profile-removed key-revoked` (or
+  `profile-removed nothing-was-sent` when nothing of the recovery ever left the
+  device) and exits 0. The path is free for a plain `recover` again.
+
+A profile whose listing is confirmed already is refused by both (`the listing of
+this profile is confirmed already`) and kept. When a recovery stops because the
+list the node serves revokes this device's key, or another device took the device
+id this device chose, the message says exactly that and points to `--finish`
+(which removes the profile in that case) and `--give-up`; run a plain `recover`
+again only after one of them removed the profile.
 
 ## `answer-change`
 
@@ -411,7 +459,7 @@ printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send -
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send` or `receive`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`), a profile that already exists (`create-identity`, `recover`), a recovery whose new device list the node refuses (the profile stays, unconfirmed, and is not to be removed), a bad seed, a network id that is not 1 to 255 bytes, a contact whose write key this device does not hold, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a change id that no notice has or that was answered already (`answer-change`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send` or `receive`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a contact whose write key this device does not hold, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a change id that no notice has or that was answered already (`answer-change`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 
 ## What is not implemented yet
@@ -427,13 +475,6 @@ printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send -
 - If the node refuses the records after the profile was created, the profile
   stays and belongs to the new account. Run `create-identity` again with a new
   profile path; there is no command yet to publish an existing profile.
-- Finishing or giving up an unconfirmed profile is not a command yet. If
-  `recover` writes the profile and the node then refuses the new device list
-  (another device took the device id, or the node holds a revocation this
-  device has not seen), the profile file stays, unconfirmed, and a second
-  `recover` on the same path is refused. `recover` says so and names the file:
-  leave it where it is. It is not removed by hand, because its key may already
-  be listed and only a list that revokes the key removes it safely.
 - Linking a device by QR code (flow F06) is in the SDK and tested end to end
   (`e2e/flows/f06_link_device`), not yet a CLI command. Publishing a profile
   (display name and pictures) is not in the CLI yet.
@@ -448,9 +489,9 @@ printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send -
   no history, no conversation, no group and no delivery receipt.
 - Only `create-identity` and `recover` have a prompt. `send` and `receive` take
   the password from a pipe or a file, never from a terminal.
-- `recover` does not show the account to confirm before it makes the profile (it
-  is scriptable); it logs the account id as it goes. The safety number belongs to
-  the verification flow.
+- `recover` shows the account on standard error before it makes the profile, but
+  does not ask you to confirm it (it is scriptable): stop it with Ctrl-C if the
+  account is not yours. The safety number belongs to the verification flow.
 - The node must accept new mailboxes (`--allow-new-mailboxes` with
   `--max-mailboxes`), because `send` and `receive` register an inbox.
 - There is no configuration file and no bot runner yet.

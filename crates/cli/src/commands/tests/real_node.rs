@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! `recover`, `recover --finish` and `recover --give-up` against a real
+//! `pigeon-node`, with real seeds, records, signatures and profiles (Argon2id at
+//! its production cost). The fixture is `tests/notice_support`; the module is in
+//! the nested-cargo group of `.config/nextest.toml` because it starts the node
+//! binary with a nested cargo, like the `deliver` tests of the parent module.
+
+use pigeon_sdk::{Account, Profile, RegistrationId};
+
+use super::super::{CommandError, finish, give_up, recover};
+use crate::{
+    args::{ProfileArgs, RecoverArgs, RecoverMode},
+    hex,
+    notice_support::{OneDevice, PASSWORD, account_with_one_device},
+};
+use pigeon_sdk::RecoveryError;
+use zeroize::Zeroizing;
+
+/// The fixture starts the node binary with a nested cargo (`notice_support`,
+/// through a `#[path]` module that `tools/dev/nextest-groups-check.py` does not
+/// follow), so this module names the tool itself and lands in the group
+/// `nested-cargo`, like `commands::tests`.
+#[expect(dead_code, reason = "a marker for the group check, read by no code")]
+const FIXTURE_NESTED_TOOL: &str = "cargo";
+
+/// The password of the profiles these tests make. Distinct from the fixture's
+/// own, so a test that uses the wrong one is plain to see.
+const NEW_PASSWORD: &[u8] = b"PS692 recovered device password";
+
+fn args(account: &OneDevice, profile: std::path::PathBuf, mode: RecoverMode) -> RecoverArgs {
+    RecoverArgs {
+        profile: ProfileArgs {
+            profile,
+            password_file: None,
+        },
+        node: account.address.clone(),
+        one_time_prekeys: 2,
+        mode,
+    }
+}
+
+fn seed_bytes(account: &OneDevice) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(account.seed.clone().into_bytes())
+}
+
+/// The seed of `account` with its last character swapped for another character
+/// of the seed: still a well-formed seed, of another account.
+fn seed_with_a_typo(account: &OneDevice) -> Zeroizing<Vec<u8>> {
+    let mut seed = account.seed.clone().into_bytes();
+    let last = seed.len() - 1;
+    let other = *seed.iter().find(|byte| **byte != seed[last]).unwrap();
+    seed[last] = other;
+    Zeroizing::new(seed)
+}
+
+/// The account id of the fixture's seed, as the CLI prints it.
+fn account_id_text(account: &OneDevice) -> String {
+    let account =
+        Account::from_seed_bytes(account.seed.as_bytes(), RegistrationId::generate()).unwrap();
+    hex::encode(account.account_id().unwrap().as_bytes())
+}
+
+fn run<T>(future: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+fn files_in(directory: &tempfile::TempDir) -> Vec<String> {
+    std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn a_seed_with_a_typo_finds_no_account_shows_nothing_and_makes_no_profile() {
+    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let recovering = args(
+        &account,
+        directory.path().join("phone.db"),
+        RecoverMode::Recover,
+    );
+    let mut notes = Vec::new();
+
+    let error = run(recover(
+        &recovering,
+        NEW_PASSWORD,
+        seed_with_a_typo(&account),
+        &mut notes,
+    ))
+    .unwrap_err();
+
+    assert!(
+        matches!(error, CommandError::Recovery(RecoveryError::NoIdentity)),
+        "{error}"
+    );
+    assert!(notes.is_empty(), "no account was found, so none is shown");
+    assert!(files_in(&directory).is_empty(), "no profile was made");
+}
+
+#[test]
+fn the_account_is_shown_before_the_profile_is_made_even_when_making_it_fails() {
+    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    // A profile in a folder that does not exist cannot be made, after the
+    // account was found.
+    let unmakeable = directory.path().join("no-such-folder").join("phone.db");
+    let recovering = args(&account, unmakeable, RecoverMode::Recover);
+    let mut notes = Vec::new();
+
+    let error = run(recover(
+        &recovering,
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut notes,
+    ))
+    .unwrap_err();
+
+    let shown = String::from_utf8(notes).unwrap();
+    assert!(shown.contains(&account_id_text(&account)), "{shown}");
+    assert!(
+        matches!(error, CommandError::Recovery(RecoveryError::Profile(_))),
+        "{error}"
+    );
+    assert!(files_in(&directory).is_empty(), "no profile was made");
+}
+
+#[test]
+fn a_recovery_shows_the_account_and_makes_a_profile_that_opens_with_the_password() {
+    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    let recovering = args(&account, profile.clone(), RecoverMode::Recover);
+    let mut notes = Vec::new();
+
+    run(recover(
+        &recovering,
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut notes,
+    ))
+    .unwrap();
+
+    let shown = String::from_utf8(notes).unwrap();
+    assert!(shown.contains(&account_id_text(&account)), "{shown}");
+    assert!(!shown.contains(&account.seed), "the seed is never shown");
+    Profile::open(&profile, NEW_PASSWORD).unwrap();
+}
+
+#[test]
+fn finishing_and_giving_up_a_profile_that_is_confirmed_are_refused_and_keep_it() {
+    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    run(recover(
+        &args(&account, profile.clone(), RecoverMode::Recover),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut Vec::new(),
+    ))
+    .unwrap();
+
+    let finishing = run(finish(
+        &args(&account, profile.clone(), RecoverMode::Finish),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut Vec::new(),
+    ))
+    .unwrap_err();
+    let giving_up = run(give_up(
+        &args(&account, profile.clone(), RecoverMode::GiveUp),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut Vec::new(),
+    ))
+    .unwrap_err();
+
+    for error in [finishing, giving_up] {
+        assert!(
+            matches!(
+                error,
+                CommandError::Recovery(RecoveryError::ListingAlreadyConfirmed)
+            ),
+            "{error}"
+        );
+    }
+    Profile::open(&profile, NEW_PASSWORD).unwrap();
+}
+
+#[test]
+fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
+    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    run(recover(
+        &args(&account, profile.clone(), RecoverMode::Recover),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut Vec::new(),
+    ))
+    .unwrap();
+
+    for settle in [RecoverMode::Finish, RecoverMode::GiveUp] {
+        let recovering = args(&account, profile.clone(), settle);
+        let error = match settle {
+            RecoverMode::Finish => run(finish(
+                &recovering,
+                PASSWORD.as_bytes(),
+                seed_bytes(&account),
+                &mut Vec::new(),
+            )),
+            _ => run(give_up(
+                &recovering,
+                PASSWORD.as_bytes(),
+                seed_bytes(&account),
+                &mut Vec::new(),
+            )),
+        }
+        .unwrap_err();
+
+        assert!(
+            matches!(error, CommandError::Recovery(RecoveryError::Profile(_))),
+            "{error}"
+        );
+    }
+    Profile::open(&profile, NEW_PASSWORD).unwrap();
+}

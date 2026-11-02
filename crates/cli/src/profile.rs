@@ -88,6 +88,9 @@ pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, 
     input.wipe_password();
     let profile = opened.map_err(|error| match error {
         ProfileError::SeedNotStored => CommandError::ProfileKeepsNoSeed,
+        ProfileError::ListingUnconfirmed => CommandError::ProfileUnconfirmed {
+            profile: args.profile.clone(),
+        },
         other => CommandError::Profile(other),
     })?;
     tracing::info!("profile opened");
@@ -143,6 +146,50 @@ pub fn new_profile_password(
     };
     Profile::check_new(&args.profile, &password)?;
     Ok(password)
+}
+
+/// The password of the profile that `recover --finish` and `recover --give-up`
+/// open: the first line of `--password-file` or, without that flag, one
+/// password read from standard input, without echo on a terminal. The profile
+/// exists already, so it is asked once, and nothing is checked here: the SDK
+/// unlocks the profile with it and refuses a wrong one before it signs anything.
+///
+/// # Errors
+/// [`CommandError::File`], [`CommandError::PasswordFileNotPrivate`] and
+/// [`CommandError::Input`] when the password cannot be read;
+/// [`CommandError::Prompt`] when the terminal fails or the user cancels.
+pub fn existing_profile_password(
+    args: &ProfileArgs,
+    stdin: &mut impl SecretLines,
+    notes: &mut impl Write,
+) -> Result<Zeroizing<Vec<u8>>, CommandError> {
+    if let Some(path) = &args.password_file {
+        return read_password_file(path);
+    }
+    if stdin.is_terminal() {
+        return prompt(stdin, notes, "Profile password: ");
+    }
+    Ok(read_password_line(stdin, Echo::Hidden)?)
+}
+
+/// Decides whether `recover` can run on this standard input: a terminal needs a
+/// platform that reads a terminal without echo (`hidden_input_supported`, false
+/// on a Windows console today). Without it the seed (and the password) would be
+/// shown as typed, so the run is refused before it asks for either (spec section
+/// 3.4 invariant 7); a pipe is always fine.
+///
+/// # Errors
+/// [`CommandError::HiddenSeedUnsupported`] for a terminal that cannot be read
+/// without echo.
+pub fn check_seed_can_be_typed(
+    stdin_is_terminal: bool,
+    hidden_input_supported: bool,
+) -> Result<(), CommandError> {
+    if stdin_is_terminal && !hidden_input_supported {
+        Err(CommandError::HiddenSeedUnsupported)
+    } else {
+        Ok(())
+    }
 }
 
 /// The recovery seed of `recover`: one line, after the password. On a terminal
@@ -652,5 +699,78 @@ mod tests {
             CommandError::Input(crate::input::InputError::NoSeedLine)
         ));
         assert!(!error.to_string().contains("no newline"));
+    }
+
+    #[test]
+    fn a_terminal_that_cannot_be_read_without_echo_is_refused_before_anything_is_asked() {
+        let refusal = check_seed_can_be_typed(true, false).err().unwrap();
+
+        assert!(matches!(refusal, CommandError::HiddenSeedUnsupported));
+        let text = refusal.to_string();
+        assert!(text.contains("cannot read without echo"), "{text}");
+        assert!(text.contains("nothing was created"), "{text}");
+    }
+
+    #[test]
+    fn a_terminal_that_reads_without_echo_and_a_pipe_are_accepted() {
+        check_seed_can_be_typed(true, true).unwrap();
+        check_seed_can_be_typed(false, false).unwrap();
+        check_seed_can_be_typed(false, true).unwrap();
+    }
+
+    #[test]
+    fn the_password_of_an_existing_profile_is_one_line_read_without_echo() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut stdin = Scripted::piped(
+            b"the password
+the seed line
+",
+        );
+        let mut notes = Vec::new();
+
+        let password =
+            existing_profile_password(&args(&directory, None), &mut stdin, &mut notes).unwrap();
+
+        assert_eq!(password.as_slice(), b"the password");
+        assert_eq!(
+            stdin.rest(),
+            b"the seed line\n",
+            "the seed line is left unread"
+        );
+        assert_eq!(stdin.echoes, [Echo::Hidden]);
+        assert!(notes.is_empty(), "a pipe is not prompted");
+    }
+
+    #[test]
+    fn on_a_terminal_the_password_of_an_existing_profile_is_asked_once_without_echo() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut stdin = Scripted::terminal(b"the password\n");
+        let mut notes = Vec::new();
+
+        let password =
+            existing_profile_password(&args(&directory, None), &mut stdin, &mut notes).unwrap();
+
+        assert_eq!(password.as_slice(), b"the password");
+        assert_eq!(stdin.echoes, [Echo::Hidden]);
+        assert_eq!(String::from_utf8(notes).unwrap(), "Profile password: \n");
+    }
+
+    #[test]
+    fn the_password_file_of_an_existing_profile_leaves_standard_input_unread() {
+        let directory = tempfile::tempdir().unwrap();
+        let password_file = directory.path().join("password");
+        private_file(&password_file, "from the file\nignored\n");
+        let mut stdin = Scripted::piped(b"the seed line\n");
+
+        let password = existing_profile_password(
+            &args(&directory, Some(password_file)),
+            &mut stdin,
+            &mut Vec::new(),
+        )
+        .unwrap();
+
+        assert_eq!(password.as_slice(), b"from the file");
+        assert_eq!(stdin.rest(), b"the seed line\n");
+        assert_eq!(stdin.echoes, Vec::<Echo>::new());
     }
 }

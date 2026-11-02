@@ -74,18 +74,53 @@ pub enum CommandError {
     /// 2.8.4 point 3 removes an unconfirmed profile only through a list that
     /// revokes its key, which `RecoveryCandidate::finish` or `give_up` signs
     /// behind the gate, and a key that stays listed without a holder is what
-    /// that rule avoids. A second `recover` on the same path is refused. This
-    /// command has no finishing or giving up yet (a follow-up of PS-693).
+    /// that rule avoids. `recover --finish` and `recover --give-up` are those
+    /// two operations; a second plain `recover` on the same path is refused.
     #[error(
         "{reason}; the profile at {profile} is unconfirmed and is kept: leave the file \
-         where it is, a recovery that is not finished cannot be tried again on this \
-         path yet"
+         where it is and settle it with `recover --finish` (list this device and publish its \
+         keys) or `recover --give-up` (revoke this device and remove the profile), with the \
+         same --profile and --node, the password and the seed"
     )]
     UnconfirmedProfile {
-        /// Why the node refused, in words.
-        reason: &'static str,
+        /// Why the recovery stopped, in words.
+        reason: String,
         /// The profile file the recovery left behind.
         profile: PathBuf,
+    },
+    /// A command that needs a usable identity found a profile whose recovery is
+    /// not finished (`ProfileError::ListingUnconfirmed`).
+    #[error(
+        "the recovery that made the profile at {profile} is not finished, so its device list is \
+         unconfirmed and this command cannot use it: settle it with `recover --finish` (list \
+         this device and publish its keys) or `recover --give-up` (revoke this device and \
+         remove the profile), with the same --profile and --node, the password and the seed"
+    )]
+    ProfileUnconfirmed {
+        /// The profile file.
+        profile: PathBuf,
+    },
+    /// `recover` found a profile at its path. Either another profile lives
+    /// there, or an earlier recovery left it unconfirmed.
+    #[error(
+        "a profile already exists at {profile}; a recovery makes its profile on a path that has \
+         none. If an earlier recovery left it unconfirmed, settle it with `recover --finish` or \
+         `recover --give-up`"
+    )]
+    RecoverPathTaken {
+        /// The profile file.
+        profile: PathBuf,
+    },
+    /// `recover --finish` ended with the profile removed: the node's list
+    /// revokes this device's key, or the profile never sent anything. The
+    /// device is not recovered; a plain `recover` on the same path makes a new
+    /// one.
+    #[error(
+        "this device was not recovered: {reason}; the profile was removed, run `recover` again"
+    )]
+    RecoveryRemoved {
+        /// Why the profile was removed, in words.
+        reason: &'static str,
     },
     /// The password file could not be read.
     #[error(transparent)]
@@ -122,6 +157,16 @@ pub enum CommandError {
          seed question could not be answered here; nothing was created"
     )]
     HiddenAnswerUnsupported,
+    /// Standard input is a terminal that cannot be read without echo here (a
+    /// Windows console): `recover` stops before it asks for the password or the
+    /// seed, because it would have to show what is typed.
+    #[error(
+        "standard input is a terminal that this platform cannot read without echo, so the \
+         password and the recovery seed could not be typed here without showing them; pipe \
+         standard input in instead (the password may also come from --password-file); nothing \
+         was created"
+    )]
+    HiddenSeedUnsupported,
     /// The password file can be read by other users.
     #[error(
         "the password file {path} can be read by other users; \

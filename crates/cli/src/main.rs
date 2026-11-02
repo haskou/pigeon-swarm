@@ -28,9 +28,10 @@ use pigeon_platform::{
     Hardening,
     terminal::{SecretLines as _, UnbufferedStdin, UnbufferedStdout, hidden_input_supported},
 };
+use zeroize::Zeroizing;
 
 use crate::{
-    args::{Cli, Command, CreateIdentityArgs, ProfileArgs, RecoverArgs},
+    args::{Cli, Command, CreateIdentityArgs, ProfileArgs, RecoverArgs, RecoverMode},
     input::Input,
 };
 
@@ -150,16 +151,66 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-/// `recover`: the one command that reads a seed. The password is read and the
-/// profile checked first (it must not exist), then the seed line; the account is
-/// looked up on the node before anything is written, and the profile is made
-/// from the verified account. Both secrets come in without echo and are wiped
-/// when this function returns.
+/// `recover`: the one command that reads a seed. Both secrets come in without
+/// echo (a terminal that cannot be read without echo is refused before either
+/// is asked for) and are wiped when this function returns. A plain recovery reads
+/// the password and checks that the profile can be made (it must not exist), then
+/// reads the seed; the account is looked up on the node and shown before anything
+/// is written, and the profile is made from the verified account. `--finish` and
+/// `--give-up` read the password of the profile that exists, then the seed.
 fn recover(args: &RecoverArgs) -> Result<(), Box<dyn std::error::Error>> {
     let mut stdin = UnbufferedStdin::new().map_err(commands::CommandError::Terminal)?;
-    let mut notes = std::io::stderr().lock();
-    let password = profile::new_profile_password(&args.profile, &mut stdin, &mut notes)?;
-    let seed = profile::read_recovery_seed(&mut stdin, &mut notes)?;
-    runtime()?.block_on(commands::recover(args, &password, seed))?;
+    profile::check_seed_can_be_typed(stdin.is_terminal(), hidden_input_supported())?;
+    let RecoverySecrets { password, seed } = read_recovery_secrets(args, &mut stdin)?;
+    // Standard error is not locked while the runtime runs: the log writes to it
+    // from the tasks of the transport too.
+    let mut notes = std::io::stderr();
+    runtime()?.block_on(async {
+        match args.mode {
+            RecoverMode::Recover => commands::recover(args, &password, seed, &mut notes).await,
+            RecoverMode::Finish => commands::finish(args, &password, seed, &mut notes).await,
+            RecoverMode::GiveUp => commands::give_up(args, &password, seed, &mut notes).await,
+        }
+    })?;
     Ok(())
+}
+
+/// What `recover` reads from standard input; both buffers are wiped when dropped.
+struct RecoverySecrets {
+    /// The profile password.
+    password: Zeroizing<Vec<u8>>,
+    /// The seed line.
+    seed: Zeroizing<Vec<u8>>,
+}
+
+/// The password and the seed line of `recover`, in this order.
+fn read_recovery_secrets(
+    args: &RecoverArgs,
+    stdin: &mut UnbufferedStdin,
+) -> Result<RecoverySecrets, commands::CommandError> {
+    let mut notes = std::io::stderr().lock();
+    let password = match args.mode {
+        RecoverMode::Recover => profile::new_profile_password(&args.profile, stdin, &mut notes),
+        RecoverMode::Finish | RecoverMode::GiveUp => {
+            profile::existing_profile_password(&args.profile, stdin, &mut notes)
+        }
+    }
+    .map_err(|error| refused_path(error, args))?;
+    let seed = profile::read_recovery_seed(stdin, &mut notes)?;
+    Ok(RecoverySecrets { password, seed })
+}
+
+/// A plain `recover` that finds a profile on its path says so and points to the
+/// settling flags: the profile may be one an earlier recovery left unconfirmed.
+fn refused_path(error: commands::CommandError, args: &RecoverArgs) -> commands::CommandError {
+    match error {
+        commands::CommandError::Profile(pigeon_sdk::ProfileError::AlreadyExists)
+            if args.mode == RecoverMode::Recover =>
+        {
+            commands::CommandError::RecoverPathTaken {
+                profile: args.profile.profile.clone(),
+            }
+        }
+        other => other,
+    }
 }

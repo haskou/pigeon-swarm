@@ -64,9 +64,22 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-/// Makes the fixture: one node, the first device created and published, then
-/// a second device recovered from the seed.
-pub fn account_with_a_second_device() -> Fixture {
+/// A node that serves an account of one device, and the seed of that account.
+pub struct OneDevice {
+    /// The node; killed when this drops.
+    pub node: NodeProcess,
+    /// The address of the node, ending in `/p2p/<peer-id>`.
+    pub address: String,
+    /// The recovery seed text of the account.
+    pub seed: String,
+    /// The profile of the first device.
+    pub first_profile: PathBuf,
+    /// The directory of the profile.
+    pub directory: tempfile::TempDir,
+}
+
+/// Starts a node that takes new identities for the network `public`.
+fn identity_node() -> (NodeProcess, String) {
     let node = NodeProcess::spawn_with(&[
         "--allow-new-mailboxes",
         "--max-mailboxes",
@@ -78,6 +91,29 @@ pub fn account_with_a_second_device() -> Fixture {
         NETWORK_HEX,
     ]);
     let address = node.address();
+    (node, address)
+}
+
+/// Makes one node with one account: the first device created and published, the
+/// way `create-identity` does it. Nothing recovers it yet.
+pub fn account_with_one_device() -> OneDevice {
+    let (node, address) = identity_node();
+    let directory = tempfile::tempdir().unwrap();
+    let first_profile = directory.path().join("first.db");
+    let seed = runtime().block_on(create_first_device(&address, &first_profile));
+    OneDevice {
+        node,
+        address,
+        seed,
+        first_profile,
+        directory,
+    }
+}
+
+/// Makes the fixture: one node, the first device created and published, then
+/// a second device recovered from the seed.
+pub fn account_with_a_second_device() -> Fixture {
+    let (node, address) = identity_node();
     let directory = tempfile::tempdir().unwrap();
     let first_profile = directory.path().join("first.db");
     let second_profile = directory.path().join("second.db");

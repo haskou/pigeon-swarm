@@ -284,6 +284,23 @@ fn recover_refusals() -> Vec<Vec<&'static str>> {
             NODE_ADDRESS,
             "--password-file",
         ],
+        vec![
+            "recover",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--finish",
+            "--give-up",
+        ],
+        vec![
+            "recover",
+            "--profile",
+            "p",
+            "--node",
+            NODE_ADDRESS,
+            "--give-up=yes",
+        ],
     ]
 }
 

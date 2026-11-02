@@ -1,0 +1,47 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/session_record_key_prefix_gives_no_session.rs:27:77
+   |
+27 |         let _ = Session::import_record(own, own_device_id, registration_id, prefix, record, clock);
+   |                 ----------------------                                      ^^^^^^ expected `&RemoteDevice`, found `&SessionRecordKeyPrefix`
+   |                 |
+   |                 arguments to this function are incorrect
+   |
+   = note: expected reference `&RemoteDevice`
+              found reference `&SessionRecordKeyPrefix`
+note: associated function defined here
+  --> src/session/record.rs
+   |
+   |     pub fn import_record(
+   |            ^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/session_record_key_prefix_gives_no_session.rs:30:35
+   |
+30 |         let _ = store.read_record(prefix);
+   |                       ----------- ^^^^^^ expected `&SessionRecordAddress`, found `&SessionRecordKeyPrefix`
+   |                       |
+   |                       arguments to this method are incorrect
+   |
+   = note: expected reference `&SessionRecordAddress`
+              found reference `&SessionRecordKeyPrefix`
+note: method defined here
+  --> src/session/record.rs
+   |
+   |     fn read_record(
+   |        ^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/session_record_key_prefix_gives_no_session.rs:33:34
+   |
+33 |         SessionRecordAddress::of(prefix).unwrap()
+   |         ------------------------ ^^^^^^ expected `&RemoteDevice`, found `&SessionRecordKeyPrefix`
+   |         |
+   |         arguments to this function are incorrect
+   |
+   = note: expected reference `&RemoteDevice`
+              found reference `&SessionRecordKeyPrefix`
+note: associated function defined here
+  --> src/session/record.rs
+   |
+   |     pub fn of(device: &RemoteDevice) -> Result<Self, CryptoError> {
+   |            ^^

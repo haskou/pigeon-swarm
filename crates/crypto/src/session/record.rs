@@ -30,6 +30,7 @@
 //! record (R2). A store that cannot be read is a different thing and is never
 //! turned into an empty answer ([`SessionStoreFailure`]).
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use libsignal_protocol::{ProtocolAddress, SessionRecord, SessionStore};
@@ -41,9 +42,10 @@ use super::Session;
 use super::binding::Initiation;
 use super::provenance::{Provenance, SessionProvenance};
 use crate::account::AccountId;
-use crate::address::{device_address, names_identity, protocol_address};
+use crate::address::{device_address, device_key_hash, names_identity, protocol_address};
 use crate::clock::Clock;
 use crate::device::DeviceId;
+use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::{CryptoError, internal};
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_records::device_list::RemoteDevice;
@@ -53,6 +55,10 @@ use crate::registration_id::RegistrationId;
 /// Length of the name of a device address: the hex of an `AccountId`, the
 /// separator, the hex of the device part (`crate::address`).
 const ADDRESS_NAME_BYTES: usize = 64 + 1 + 64;
+
+/// What ends each part of a [`SessionRecordAddress`]: never a digit of a part, so
+/// a part ends exactly there (`crate::address` uses the same one inside the name).
+const ADDRESS_SEPARATOR: char = '.';
 
 /// Length of the address field of a record: the device id and the name.
 const ADDRESS_FIELD_BYTES: usize = 1 + ADDRESS_NAME_BYTES;
@@ -130,7 +136,45 @@ impl SessionRecordAddress {
     }
 
     fn of_protocol_address(address: &ProtocolAddress) -> Self {
-        Self(format!("{}.{}", address.name(), address.device_id()))
+        Self(format!(
+            "{}{ADDRESS_SEPARATOR}{}",
+            address.name(),
+            address.device_id()
+        ))
+    }
+}
+
+/// What every [`SessionRecordAddress`] of one device key starts with, under any
+/// device id: the account and the key hash, in hex, and the separator (ADR 0011
+/// section 2.6 point 6.5). The join of two lists keeps the lowest id per key, so
+/// a key can hold rows under two ids, and a delete of one address misses a row.
+///
+/// It ends where the key part ends, so no part of a device id is in it (the
+/// address of id 1 is a text prefix of the address of id 12). It only names rows:
+/// nothing that opens or reads a session takes it, because a key read from a
+/// revoked set must never become a session. No `Debug`: it names a contact's device.
+pub struct SessionRecordKeyPrefix(String);
+
+impl SessionRecordKeyPrefix {
+    /// The prefix of the rows of `device_key` of `account`, through the one
+    /// derivation of the device part of an address (`device_key_hash`).
+    #[must_use]
+    pub fn of(account: &AccountId, device_key: &DeviceAuthPublicKey) -> Self {
+        let mut prefix = String::with_capacity(ADDRESS_NAME_BYTES + 1);
+        for part in [account.as_bytes(), &device_key_hash(device_key)] {
+            for byte in part {
+                // Writing to a `String` cannot fail.
+                let _ = write!(prefix, "{byte:02x}");
+            }
+            prefix.push(ADDRESS_SEPARATOR);
+        }
+        Self(prefix)
+    }
+
+    /// The text a store's range over its primary key starts at.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 

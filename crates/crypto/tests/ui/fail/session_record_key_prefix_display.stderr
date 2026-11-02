@@ -1,0 +1,9 @@
+error[E0277]: `SessionRecordKeyPrefix` doesn't implement `std::fmt::Display`
+ --> tests/ui/fail/session_record_key_prefix_display.rs:7:18
+  |
+7 |         format!("{prefix}")
+  |                  ^^^^^^^^ `SessionRecordKeyPrefix` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `SessionRecordKeyPrefix`
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+  = note: required for `&SessionRecordKeyPrefix` to implement `std::fmt::Display`

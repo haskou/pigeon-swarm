@@ -1,0 +1,8 @@
+error[E0277]: `SessionRecordKeyPrefix` doesn't implement `Debug`
+ --> tests/ui/fail/session_record_key_prefix_debug.rs:7:18
+  |
+7 |         format!("{prefix:?}")
+  |                  ^^^^^^^^^^ `SessionRecordKeyPrefix` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `SessionRecordKeyPrefix`
+  = note: required for `&SessionRecordKeyPrefix` to implement `Debug`

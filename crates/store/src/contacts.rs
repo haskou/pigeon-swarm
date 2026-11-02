@@ -55,6 +55,9 @@
 //! differ at an equal version, or whose pin changed, so a buggy caller cannot
 //! roll a contact back either.
 //!
+//! **Listing** ([`stored_account_ids`]) derives each account from the stored
+//! `IdentityDoc` and checks no signature, because it runs at every open (PS-920).
+//!
 //! The stored value is canonical: [`load`] refuses anything that
 //! [`ContactRecord`]'s encoder would not have written (format byte, lengths,
 //! trailing bytes), and the compare-and-swap compares the re-encoded
@@ -66,7 +69,9 @@ mod revoked;
 use std::fmt::Write as _;
 
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
@@ -78,8 +83,8 @@ const NAME_PREFIX: &str = "contact.v1.";
 
 /// Largest signed record the store holds: the control-plane message cap of
 /// spec section 4.3 (64 KiB), the same value as
-/// `pigeon_proto::identity_records::MAX_RECORD_BYTES` (this crate does
-/// not name `pigeon-proto`; a test in `pigeon-sdk` pins the two together).
+/// `pigeon_proto::identity_records::MAX_RECORD_BYTES` (a test in `pigeon-sdk`
+/// pins the two together).
 pub const MAX_SIGNED_RECORD_BYTES: usize = 64 * 1024;
 
 /// A signed record and the version the caller verified in it. Public data.
@@ -244,6 +249,50 @@ pub fn load(
         .get(&record_name(account_id))?
         .map(|record| ContactRecord::decode(&record))
         .transpose()
+}
+
+/// The accounts this profile holds a contact of, one entry per stored contact in
+/// row name order, for a sweep at the open of a profile (PS-348, PS-920). It
+/// checks no signature: see `account_of_record`.
+///
+/// A stored contact this cannot read is its own `Err` entry, so one bad contact
+/// does not hide the others; only a failure of the database stops the listing.
+///
+/// # Errors
+///
+/// [`StoreError::Sqlite`]. An entry is [`StoreError::ContactMalformed`].
+pub fn stored_account_ids(
+    database: &Database,
+) -> Result<Vec<Result<AccountId, StoreError>>, StoreError> {
+    let names = database.names_with_prefix(NAME_PREFIX)?;
+    let mut accounts = Vec::with_capacity(names.len());
+    for name in names {
+        if let Some(record) = database.get(&name)? {
+            accounts.push(account_of_record(&name, &record));
+        }
+    }
+    Ok(accounts)
+}
+
+/// The account of the stored contact `record` of the row `name`.
+///
+/// An [`AccountId`] exists only as the hash of a canonical identity key (ADR 0001
+/// section 2.9), so the row name is not parsed back into one: the key comes from
+/// the stored `IdentityDoc`, in canonical form, and the name must be the one of
+/// its account, so a document cannot speak for the row of another account. No
+/// signature is checked: that is the caller's when it uses the contact.
+fn account_of_record(name: &str, record: &[u8]) -> Result<AccountId, StoreError> {
+    let contact = ContactRecord::decode(record)?;
+    let document = Signed::<IdentityDoc>::decode(contact.identity_doc.bytes())
+        .map_err(|_| StoreError::ContactMalformed)?;
+    let identity = IdentityPublicKey::from_serialized(&document.fields.identity_public_key)
+        .map_err(|_| StoreError::ContactMalformed)?;
+    let account_id = AccountId::of(&identity);
+    if record_name(&account_id) == name {
+        Ok(account_id)
+    } else {
+        Err(StoreError::ContactMalformed)
+    }
 }
 
 /// Writes `new` as the contact of `account_id`, if the stored contact is still

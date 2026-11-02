@@ -1,0 +1,17 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui/fail/session_record_key_prefix_field_is_private.rs:7:13
+  |
+7 |     let _ = SessionRecordKeyPrefix(String::new());
+  |             ^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: a struct named `SessionRecordKeyPrefix` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> src/session/record.rs
+  |
+  | pub struct SessionRecordKeyPrefix(String);
+  |                                   ^^^^^^ private field
+help: you might have meant to use the `of` associated function
+  |
+7 -     let _ = SessionRecordKeyPrefix(String::new());
+7 +     let _ = SessionRecordKeyPrefix::of(_, _);
+  |

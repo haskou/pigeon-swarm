@@ -16,12 +16,23 @@
 //! The transaction is `IMMEDIATE`: it takes the write lock at once, so a second
 //! handle or process waits for the driver's busy timeout instead of failing at
 //! the first write after a long closure. No schema or record format changes.
+//!
+//! [`Transaction::delete_name_range`] removes a run of names in one statement,
+//! for a record module that owns the meaning of its names (the session rows of
+//! one device key, ADR 0011 section 2.6 point 6.5, PS-920). It is a range on
+//! the primary key of `records`, never a scan, and it is private to this crate.
 
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
 use zeroize::Zeroizing;
 
 use super::{Database, put_if_absent_on, replace_if_on};
 use crate::error::StoreError;
+
+/// The statement of [`Transaction::delete_name_range`]. `name` is the primary key
+/// of `records` with the default `BINARY` collation, so both bounds compare bytes
+/// and the statement walks the index between them; a `LIKE` or a `substr` would
+/// scan the table (PS-920).
+const DELETE_NAME_RANGE: &str = "DELETE FROM records WHERE name >= ?1 AND name < ?2";
 
 /// The record writes of one open transaction. It exists only inside the closure
 /// of [`Database::transaction`], so a write through it can never outlive the
@@ -144,6 +155,17 @@ impl Transaction<'_> {
         )?;
         Ok(removed == 1)
     }
+
+    /// Removes every record whose name is at or above `first` and below `end`,
+    /// in byte order, inside the transaction (overwritten as in
+    /// [`Transaction::delete`]); returns how many were there.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`].
+    pub(crate) fn delete_name_range(&self, first: &str, end: &str) -> Result<usize, StoreError> {
+        Ok(self.connection.execute(DELETE_NAME_RANGE, [first, end])?)
+    }
 }
 
 impl Database {
@@ -169,5 +191,69 @@ impl Database {
         let value = work(&Transaction { connection: &open })?;
         open.commit()?;
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::params;
+
+    use super::super::SCHEMA;
+    use super::*;
+
+    /// The table of a profile, on a connection with no key: these two tests look
+    /// at the statement, and no key or record value takes part in them. The rows
+    /// of a real profile are in the `sessions_table` tests.
+    fn records_table() -> Connection {
+        let connection = Connection::open_in_memory().expect("in-memory");
+        connection.execute_batch(SCHEMA).expect("schema");
+        connection
+    }
+
+    fn names(connection: &Connection) -> Vec<String> {
+        let mut statement = connection
+            .prepare("SELECT name FROM records ORDER BY name")
+            .expect("prepare");
+        statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("rows")
+    }
+
+    #[test]
+    fn the_range_delete_walks_the_primary_key_between_both_bounds() {
+        let connection = records_table();
+        let plan: String = connection
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {DELETE_NAME_RANGE}"),
+                ["a", "b"],
+                |row| row.get(3),
+            )
+            .expect("plan");
+        assert!(
+            plan.contains("SEARCH records USING PRIMARY KEY (name>? AND name<?)"),
+            "{plan}"
+        );
+    }
+
+    #[test]
+    fn the_range_holds_its_first_name_and_not_its_end() {
+        let connection = records_table();
+        for name in ["a-", "a.", "a.1", "a.9", "a/", "a/1"] {
+            connection
+                .execute(
+                    "INSERT INTO records (name, value) VALUES (?1, ?2)",
+                    params![name, b"value".as_slice()],
+                )
+                .expect("insert");
+        }
+        let removed = Transaction {
+            connection: &connection,
+        }
+        .delete_name_range("a.", "a/")
+        .expect("delete");
+        assert_eq!(removed, 3);
+        assert_eq!(names(&connection), ["a-", "a/", "a/1"]);
     }
 }

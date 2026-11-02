@@ -120,7 +120,8 @@ use pigeon_crypto::session::linking::plaintext::{
 use pigeon_crypto::session::linking::responder::{BoundProvisioning, UnboundProvisioning};
 use pigeon_crypto::session::provenance::SessionProvenance;
 use pigeon_crypto::session::record::{
-    ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionRecordStore,
+    ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionRecordKeyPrefix,
+    SessionRecordStore,
 };
 use pigeon_crypto::session::stored::StoredSessions;
 use pigeon_crypto::session::{
@@ -348,6 +349,9 @@ fn every_session_record_function_has_the_documented_signature() {
     let _: fn(&RemoteDevice) -> Result<SessionRecordAddress, CryptoError> =
         SessionRecordAddress::of;
     let _: fn(&SessionRecordAddress) -> &str = SessionRecordAddress::as_str;
+    let _: fn(&AccountId, &DeviceAuthPublicKey) -> SessionRecordKeyPrefix =
+        SessionRecordKeyPrefix::of;
+    let _: fn(&SessionRecordKeyPrefix) -> &str = SessionRecordKeyPrefix::as_str;
     let _: fn(
         &'static IdentityPrivateKey,
         DeviceId,

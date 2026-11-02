@@ -254,3 +254,258 @@ fn a_deleted_row_reads_as_no_record_and_only_that_row_goes() {
     assert!(stored(&profile, &removed).is_none());
     assert!(stored(&profile, &kept).is_some());
 }
+
+/// The rows of one device key under any device id (PS-920, ADR 0011 section 2.6
+/// point 6.5). Real keys, real verified lists and a real `SQLCipher` file; the row
+/// values are opaque to the store.
+mod key_rows {
+    use pigeon_crypto::account::AccountId;
+    use pigeon_crypto::device::DeviceId;
+    use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+    use pigeon_crypto::identity_records::RecordSigner;
+    use pigeon_crypto::identity_records::device_list::{
+        DeviceSet, RemoteDevice, VerifiedDeviceList,
+    };
+    use pigeon_crypto::seed::Seed;
+    use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
+    use pigeon_store::database::{Database, Transaction};
+    use pigeon_store::error::StoreError;
+    use pigeon_store::sessions::{delete_key_rows_in, row_name};
+
+    use super::{Profile, SEED};
+
+    const OTHER_SEED: &[u8] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+    const VALUE: &[u8] = b"\x02 an opaque record";
+
+    fn fresh_key() -> DeviceAuthPublicKey {
+        DeviceAuthKey::generate_for_tests()
+            .unwrap()
+            .public_key()
+            .unwrap()
+    }
+
+    /// `key` as the device `id` of the account of `seed`, from a real verified
+    /// list. A list holds a key once, so each id has its own list.
+    fn device(seed: &[u8], id: u8, key: DeviceAuthPublicKey) -> RemoteDevice {
+        let seed = Seed::from_provisioning(seed).unwrap();
+        let identity = seed.identity().unwrap();
+        let identity_pq = seed.identity_pq().unwrap();
+        let device_id = DeviceId::new(id).unwrap();
+        let mut devices = DeviceSet::new();
+        devices.add(device_id, key).unwrap();
+        let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+        let list = signer.device_list(1, &devices).unwrap();
+        VerifiedDeviceList::verify(&list, signer.keys(), None)
+            .unwrap()
+            .active_device(device_id)
+            .unwrap()
+    }
+
+    fn account() -> AccountId {
+        let seed = Seed::from_provisioning(SEED).unwrap();
+        AccountId::of(&seed.identity().unwrap().public_key().unwrap())
+    }
+
+    fn prefix_of(key: &DeviceAuthPublicKey) -> SessionRecordKeyPrefix {
+        SessionRecordKeyPrefix::of(&account(), key)
+    }
+
+    /// The row name of `key` as device `id` of the account of `seed`.
+    fn row(seed: &[u8], id: u8, key: DeviceAuthPublicKey) -> String {
+        row_name(&SessionRecordAddress::of(&device(seed, id, key)).unwrap())
+    }
+
+    fn plant(database: &Database, names: &[String]) {
+        for name in names {
+            database.put(name, VALUE).unwrap();
+        }
+    }
+
+    fn delete(database: &Database, key: &DeviceAuthPublicKey) -> usize {
+        let prefix = prefix_of(key);
+        database
+            .transaction(|transaction| delete_key_rows_in(transaction, &prefix))
+            .unwrap()
+    }
+
+    fn assert_untouched(database: &Database, names: &[String]) {
+        for name in names {
+            assert_eq!(
+                database.get(name).unwrap().as_deref().map(Vec::as_slice),
+                Some(VALUE),
+                "{name}"
+            );
+        }
+    }
+
+    fn assert_gone(database: &Database, names: &[String]) {
+        for name in names {
+            assert!(database.get(name).unwrap().is_none(), "{name}");
+        }
+    }
+
+    /// The rows of the key under every id a key can be seen with, and one id that
+    /// does not start with the digit of the others.
+    fn rows_of(key: DeviceAuthPublicKey) -> Vec<String> {
+        [1, 2, 12, 127]
+            .into_iter()
+            .map(|id| row(SEED, id, key))
+            .collect()
+    }
+
+    #[test]
+    fn every_row_of_a_key_under_any_device_id_is_deleted() {
+        let profile = Profile::new();
+        let key = fresh_key();
+        let rows = rows_of(key);
+        plant(&profile.database, &rows);
+
+        let removed = delete(&profile.database, &key);
+
+        assert_eq!(removed, rows.len());
+        assert_gone(&profile.database, &rows);
+    }
+
+    #[test]
+    fn a_key_with_no_row_deletes_nothing() {
+        let profile = Profile::new();
+        assert_eq!(delete(&profile.database, &fresh_key()), 0);
+    }
+
+    #[test]
+    fn the_rows_of_another_key_of_the_account_stay() {
+        let profile = Profile::new();
+        let (key, other) = (fresh_key(), fresh_key());
+        let (rows, kept) = (rows_of(key), rows_of(other));
+        plant(&profile.database, &rows);
+        plant(&profile.database, &kept);
+
+        delete(&profile.database, &key);
+
+        assert_gone(&profile.database, &rows);
+        assert_untouched(&profile.database, &kept);
+    }
+
+    #[test]
+    fn the_rows_of_the_same_key_under_another_account_stay() {
+        let profile = Profile::new();
+        let key = fresh_key();
+        let rows = rows_of(key);
+        let kept: Vec<String> = [1, 12]
+            .into_iter()
+            .map(|id| row(OTHER_SEED, id, key))
+            .collect();
+        plant(&profile.database, &rows);
+        plant(&profile.database, &kept);
+
+        delete(&profile.database, &key);
+
+        assert_gone(&profile.database, &rows);
+        assert_untouched(&profile.database, &kept);
+    }
+
+    /// The same text with its last hex digit one below or one above, the rows
+    /// that sort right next to the range.
+    fn with_neighbour_digits(stem: &str) -> Vec<String> {
+        let (head, last) = stem.split_at(stem.len() - 1);
+        let digit = u32::from_str_radix(last, 16).unwrap();
+        [digit.checked_sub(1), digit.checked_add(1)]
+            .into_iter()
+            .flatten()
+            .filter_map(|neighbour| char::from_digit(neighbour, 16))
+            .map(|neighbour| format!("{head}{neighbour}"))
+            .collect()
+    }
+
+    /// Names built from the text of the prefix, so each one sorts as close to the
+    /// range as a name can: no real row is named like most of these, and a bound
+    /// that is one step too wide takes one of them.
+    fn names_around_the_range(prefix: &SessionRecordKeyPrefix) -> Vec<String> {
+        let text = prefix.as_str();
+        let stem = text.strip_suffix('.').unwrap();
+        let (account_part, _) = stem.split_once('.').unwrap();
+        let mut names = vec![
+            // Below the first name of the range.
+            format!("session.v1.{stem}"),
+            format!("session.v1.{stem}-1"),
+            // The end of the range, which is not in it, and what follows.
+            format!("session.v1.{stem}/"),
+            format!("session.v1.{stem}/1"),
+            // The account part alone, and the namespace alone.
+            format!("session.v1.{account_part}."),
+            "session.v1.".to_owned(),
+            // The very same address outside the namespace of the sessions.
+            format!("session.v0.{text}1"),
+            format!("session.v2.{text}1"),
+            format!("{text}1"),
+            // Rows of other record modules.
+            format!("contact.v1.{account_part}"),
+            "own.records.v1".to_owned(),
+        ];
+        for neighbour in with_neighbour_digits(stem) {
+            names.push(format!("session.v1.{neighbour}.1"));
+        }
+        for neighbour in with_neighbour_digits(account_part) {
+            names.push(format!(
+                "session.v1.{neighbour}{}1",
+                &text[account_part.len()..]
+            ));
+        }
+        names
+    }
+
+    #[test]
+    fn names_next_to_the_range_and_names_outside_the_sessions_stay() {
+        let profile = Profile::new();
+        let key = fresh_key();
+        let rows = rows_of(key);
+        let kept = names_around_the_range(&prefix_of(&key));
+        plant(&profile.database, &rows);
+        plant(&profile.database, &kept);
+
+        let removed = delete(&profile.database, &key);
+
+        assert_eq!(removed, rows.len());
+        assert_gone(&profile.database, &rows);
+        assert_untouched(&profile.database, &kept);
+    }
+
+    #[test]
+    fn a_rolled_back_delete_keeps_every_row() {
+        let profile = Profile::new();
+        let key = fresh_key();
+        let rows = rows_of(key);
+        plant(&profile.database, &rows);
+        let prefix = prefix_of(&key);
+
+        let refused: Result<(), StoreError> = profile.database.transaction(|transaction| {
+            assert_eq!(delete_key_rows_in(transaction, &prefix)?, rows.len());
+            Err(StoreError::ContactChanged)
+        });
+
+        assert_eq!(refused, Err(StoreError::ContactChanged));
+        assert_untouched(&profile.database, &rows);
+    }
+
+    #[test]
+    fn a_committed_delete_stays_deleted_after_a_restart() {
+        let mut profile = Profile::new();
+        let key = fresh_key();
+        let rows = rows_of(key);
+        plant(&profile.database, &rows);
+
+        delete(&profile.database, &key);
+        profile.restart();
+
+        assert_gone(&profile.database, &rows);
+    }
+
+    /// The range comes only from the prefix type, which comes only from an
+    /// account and a canonical key (`session_record_key_prefix_*` in
+    /// `pigeon-crypto`): this function cannot be aimed at any other name.
+    #[test]
+    fn the_delete_takes_a_transaction_and_only_the_prefix_type() {
+        let _: fn(&Transaction<'_>, &SessionRecordKeyPrefix) -> Result<usize, StoreError> =
+            delete_key_rows_in;
+    }
+}

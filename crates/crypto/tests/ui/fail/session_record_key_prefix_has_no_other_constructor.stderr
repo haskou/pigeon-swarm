@@ -1,0 +1,42 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/session_record_key_prefix_has_no_other_constructor.rs:10:38
+   |
+ 9 |     fn from_text(text: String) -> SessionRecordKeyPrefix {
+   |                                   ---------------------- this return type influences the call expression's return type
+10 |         SessionRecordKeyPrefix::from(text)
+   |         ---------------------------- ^^^^ expected `SessionRecordKeyPrefix`, found `String`
+   |         |
+   |         arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> $RUST/core/src/convert/mod.rs
+
+error[E0599]: no associated function or constant named `default` found for struct `SessionRecordKeyPrefix` in the current scope
+  --> tests/ui/fail/session_record_key_prefix_has_no_other_constructor.rs:13:33
+   |
+13 |         SessionRecordKeyPrefix::default()
+   |                                 ^^^^^^^ associated function or constant not found in `SessionRecordKeyPrefix`
+   |
+note: if you're trying to build a new `SessionRecordKeyPrefix`, consider using `SessionRecordKeyPrefix::of` which returns `SessionRecordKeyPrefix`
+  --> src/session/record.rs
+   |
+   |     pub fn of(account: &AccountId, device_key: &DeviceAuthPublicKey) -> Self {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: arguments to this function are incorrect
+  --> tests/ui/fail/session_record_key_prefix_has_no_other_constructor.rs:16:9
+   |
+16 |         SessionRecordKeyPrefix::of(bytes, bytes)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^ -----  ----- expected `&DeviceAuthPublicKey`, found `&[u8]`
+   |                                    |
+   |                                    expected `&AccountId`, found `&[u8]`
+   |
+   = note: expected reference `&AccountId`
+              found reference `&[u8]`
+   = note: expected reference `&DeviceAuthPublicKey`
+              found reference `&[u8]`
+note: associated function defined here
+  --> src/session/record.rs
+   |
+   |     pub fn of(account: &AccountId, device_key: &DeviceAuthPublicKey) -> Self {
+   |            ^^

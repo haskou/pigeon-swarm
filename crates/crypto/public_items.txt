@@ -915,6 +915,8 @@ fn session::record::Session::export_record(&self)->Result<ExportedSessionRecord,
 fn session::record::Session::import_record(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,record:ExportedSessionRecord,clock:Arc<dyn Clock>)->Result<Self,SessionRecordError>
 fn session::record::SessionRecordAddress::as_str(&self)->&str
 fn session::record::SessionRecordAddress::of(device:&RemoteDevice)->Result<Self,CryptoError>
+fn session::record::SessionRecordKeyPrefix::as_str(&self)->&str
+fn session::record::SessionRecordKeyPrefix::of(account:&AccountId,device_key:&DeviceAuthPublicKey)->Self
 fn session::start::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::start::Session::start_new_state(&mut self,own:&IdentityPrivateKey,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>)->Result<(),CryptoError>
 fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
@@ -1154,6 +1156,7 @@ struct session::linking::responder::BoundProvisioning
 struct session::linking::responder::UnboundProvisioning
 struct session::record::ExportedSessionRecord
 struct session::record::SessionRecordAddress
+struct session::record::SessionRecordKeyPrefix
 struct session::record::SessionStoreFailure
 struct session::stored::StoredSessions
 struct work_count::WorkCounts

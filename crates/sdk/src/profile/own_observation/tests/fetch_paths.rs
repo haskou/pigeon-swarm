@@ -16,7 +16,12 @@ const NOT_OBSERVED: &[(&str, &str, &str)] = &[
     (
         "peer.rs",
         "resolve_peer",
-        "a contact's records (spec section 4.7): the account is a peer's, not this profile's",
+        "a contact's records (spec section 4.7); no own-device send exists yet; PS-923 removes this entry",
+    ),
+    (
+        "profile/device_send/confirmation.rs",
+        "fetch_device_list",
+        "rule R3 of a send: the DeviceList of the peer of the send, fetched on the same directory as the bundle fetch of resolve_peer in the same send path (a contact's records, spec section 4.7); no own-device send exists yet; PS-923 removes this entry",
     ),
     (
         "recovery/candidate.rs",

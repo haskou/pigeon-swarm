@@ -20,8 +20,13 @@ use pigeon_sdk::{
         OwnLinking,
     },
     port::{NodeConnector, OwnMailboxNode},
-    profile::ProfileInbox,
+    profile::{FetchedDeviceList, ProfileInbox},
 };
+
+/// The token of the R3 confirmation can be named and read, not made.
+fn reads_the_fetched_list(fetched: &FetchedDeviceList) -> &[u8] {
+    fetched.bytes()
+}
 
 async fn reads<N: OwnMailboxNode>(receiver: &mut Receiver<N>) {
     let _: Option<InboxOutcome> = receiver.poll().await.unwrap_or(None);

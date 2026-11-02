@@ -594,6 +594,36 @@ fn a_resumed_session_that_only_a_first_message_bound_seals_nothing() {
 }
 
 #[test]
+fn a_resumed_bound_session_seals_only_after_its_device_is_confirmed() {
+    // Rule R3 in core: `confirm_send_ready` takes the entry of the session's own
+    // device, refuses any other and leaves the session `0x01`; after the
+    // confirmation the conversation seals and its commit stores byte `0x02`.
+    let alice = peer(ALICE_SEED, false);
+    let mut bob = peer(BOB_SEED, false);
+    let first = alice.first_message_to(&bob, b"hello");
+    let mut inbox = bob.inbox();
+    open_first(&bob, &mut inbox, &first, None).unwrap();
+    let session = stored_session(&bob, &inbox, &alice.remote);
+    let mut conversation = OutboundConversation::resume(&bob.account, session).unwrap();
+
+    let other_device = second_device_of(&alice);
+    let refused = conversation.confirm_send_ready(&other_device);
+    assert!(matches!(refused, Err(CoreError::SessionRecord(_))));
+    assert_eq!(
+        conversation.provenance(),
+        SessionProvenance::BoundNotConfirmed
+    );
+    assert!(conversation.seal(b"too early").is_err());
+
+    conversation.confirm_send_ready(&alice.remote).unwrap();
+    assert_eq!(conversation.provenance(), SessionProvenance::SendReady);
+    conversation.seal(b"a reply").unwrap();
+    conversation.commit(&mut inbox.sessions).unwrap();
+    let reread = stored_session(&bob, &inbox, &alice.remote);
+    assert_eq!(reread.provenance(), SessionProvenance::SendReady);
+}
+
+#[test]
 fn a_session_resumed_from_its_stored_record_seals_again_and_commits() {
     let alice = peer(ALICE_SEED, false);
     let mut bob = peer(BOB_SEED, false);

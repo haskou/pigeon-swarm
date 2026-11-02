@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The test hook of the send path: what runs between sealing a message and
-//! committing the session record (PS-484, rework of finding F1), so a test can
-//! make another handle of the same profile file write the record in that gap.
+//! committing the session record (PS-484, rework of finding F1), and before the
+//! transaction that stores the confirmation of a bound session (PS-491), so a
+//! test can make another handle of the same profile file write in either gap.
 //! It exists only in test builds.
 
 use std::cell::RefCell;
@@ -38,7 +39,9 @@ impl Drop for SendCommitHook {
 }
 
 /// Sets the hook of this test until the returned guard is dropped. It runs once
-/// per round of the send, between the seal and the commit.
+/// per round of the send between the seal and the commit, and once more before
+/// the confirmation of a bound session is stored (the run before the seal of
+/// that round).
 pub(in crate::profile) fn set(hook: impl FnMut() + 'static) -> SendCommitHook {
     BEFORE_SEND_COMMIT.set(Some(Box::new(hook)));
     SendCommitHook

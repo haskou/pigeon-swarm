@@ -818,17 +818,24 @@ the same bytes differ, and both verify.
 - R3. **When an inbound-created session may send (confirmation).** Before the first send on a `0x01` record, the client
   fetches the initiator account's `DeviceList` from **the nodes a bundle fetch for that device would ask** (the same
   node set as the provenance rule, so one stale node cannot confirm alone) and passes every answer through the join or the stale step
-  (point 6.1). When the fetch completes (every node asked has answered with a list, answered not found, or timed out,
-  and at least one answered), the client reads the active holder of the record's id. If it is still the record's key,
-  the byte becomes `0x02` in the same transaction as the list update and the queued message goes out. Otherwise
-  nothing is sent to that key (the record of a revoked key is deleted by point 5; a standby key gets no send, because a
-  send goes only to `active_device`) and the queued copy for that device is dropped, never sent to another device. If
-  no node answers, the message stays queued like any send while offline. Why: the attached list is only as fresh as the
+  (point 6.1). When the fetch completes (every node asked has answered with a list, answered not found, or timed out),
+  the client reads the active holder of the record's id in the list the join and the stale step leave, and decides in this
+  order. **Another holder:** if that holder is not the record's key (revoked, standby, or the id reused), whichever answer
+  taught it, nothing is sent to that key (the record of a revoked key is deleted by point 5; a standby key gets no send,
+  because a send goes only to `active_device`) and the queued copy for that device is dropped, never sent to another
+  device. **Confirmation:** otherwise, if at least one answer was a list that verified and is now the held list (a higher
+  version, joined, or the same bytes as the held list) and no answer was an equal-version fork of it, the byte becomes
+  `0x02` in the same transaction as the list update and the queued message goes out. **No confirmation:** in every other
+  case (no answer, not found, a list that does not verify, a fork, a list older than the held one) the byte stays `0x01`
+  and the message stays queued like any send while offline; what the answers taught is stored. Only a served list
+  confirms: reading the holder from the held list after answers that taught nothing would let the list attached to the
+  first message confirm itself (SL-RULE483 F2; spec section 4.5). No timeout moves the byte: while every node asked lacks
+  the list or is behind the held one, the responder cannot reply. Why: the attached list is only as fresh as the
   initiator's own view, so a revoked device that never learned its revocation presents itself as active to a responder
   that has never seen the account; the fetch closes that gap exactly as the bundle fetch of the provenance rule did (a
-  node serves no bundle for a revoked key). A not-found answer counts as an answer: a node that would hide the list
-  could as well serve a stale one, so the fetch protects against honest staleness, not against a lying node (that is
-  the timing limit of point 8).
+  node serves no bundle for a revoked key). A node that hides the list costs availability only, and a node that serves the stale list the initiator holds
+  still confirms: the fetch protects against honest staleness, not against a lying node (that is the timing limit of
+  point 8).
 - R4. **The send rule.** **Every** send to a device uses the current state of its address's record only if the byte
   is `0x02`; on `0x01` it runs R3 first. "Every send" includes grant-only and other control messages (ADR 0021 §2.5:
   a write grant goes only on a bound and send-ready session), not only chat messages: a grant-only message sent before
@@ -1824,3 +1831,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-11-01 | PS-854 (security lead SL-PS854; SL-PS853 follow-up, confirmed by TD-PS853R) | 2.7 S4: the refusal is conditioned on a pending seal, a seal of an administrator of the checkpoint's epoch state (V5; ADR 0024 §2.9), a seal held for the witnesses is no reason to refuse a checkpoint whose parent is the client's head (under R1 the only ones it approves), while a checkpoint on an older parent where that account is an administrator is still refused (the epoch-state test decides; fix-before-Done of TD-PS854R) (before: "omits a valid seal it holds" also covered a held seal that no checkpoint on that branch can list, so an honest administrator's client could approve nothing above an unfinalised replacement of the sealed account: a liveness failure); test 4 says "pending seal"; the "Amended by ADR 0024" block points to ADR 0024 test W6 f. **No security property changes:** S5 gives the sealed key a vote only in an entry whose state has its account as an administrator (V2), which is exactly where V5 makes the seal listable, so every checkpoint in which an omitted seal would leave the sealed key a vote is still refused; above a removal of the account its approvals count in no entry, an honest approval there adds nothing to an omitting quorum, and if that branch loses the provisional head everything above it loses too; an operation that adds the account again makes a kept seal of it pending again (ADR 0024 §2.9, "Pending and held for the witnesses"; a dropped one comes back by sync or the offer of ADR 0022 §2.7 path 6 step 2), so S4 refuses again from there |
 | 2026-11-01 | PS-856 (security lead SL-PS856; finding of SL-PS854, HIGH liveness) | 2.7 R3: relief pointing to ADR 0024 §2.11: a complete entry left out for a seal the client holds, not the provisional head, with no justification known to the client, does not count for R3, R4 or S4's open proposal; leaving it for S4's checkpoint is a third automatic move; R2 never applies across it; test 14 and the "Amended by ADR 0024" block point to ADR 0024 test W27 (before: R3 forbade any move once an entry at that height met its threshold, so a seal that beat an entry an honest administrator approved froze governance) |
 | 2026-11-01 | PS-860 (security lead SL-PS860; TD-PS856R INFO 4) | 2.7 S4: pointer to the relief of R3 (ADR 0024 §2.11): a client also learns a seal by the seal query of ADR 0022 §2.7 path 6, whose "Second use of the seal query" states the cost and DoS bound of that use; a relieved complete entry is not an open proposal for S4, and S4's checkpoint listing the seal is the only automatic destination of the freed vote (as R3 already says). No rule changes |
+| 2026-11-02 | PS-491 (security lead SL-PS491; ruling on the source conflict between R3 and spec section 4.5 / SL-RULE483 F2) | 2.6 R3: the confirmation reads the holder from the list the join and the stale step leave and confirms only on a served list that became the held list (a higher version, joined, or the same bytes) with no equal-version fork; not found, no answer, an unverified list, a fork and a list older than the held one never confirm and leave the byte `0x01` with the message queued; another holder drops the queued copy whichever answer taught it. The sentence "a not-found answer counts as an answer" is replaced: a node that hides the list costs availability only. Fail-closed, so no residual row: no worse than before PS-491 (a `0x01` record never sent). |

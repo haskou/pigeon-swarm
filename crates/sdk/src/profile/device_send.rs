@@ -21,10 +21,19 @@
 //!    per address; R2: the byte decides):
 //!    - `0x02` is used: the send reuses its session, with no bundle fetch and
 //!      no one-time prekey spent;
-//!    - `0x01` is **not** used: [`SdkError::SessionNotConfirmed`], nothing is
-//!      sealed and nothing is fetched. The `DeviceList` fetch that moves the
-//!      record to `0x02` is rule R3 and card PS-491; this is its seam: it runs
-//!      here, before the seal, and only a fetched list may confirm;
+//!    - `0x01` is **not** used before rule R3 ran: the send fetches the peer's
+//!      `DeviceList` once, from the same `directory` a bundle fetch of this call
+//!      would ask (no bundle, no one-time prekey), and only that fetched list
+//!      may confirm the record (`confirmation.rs`, PS-491). A confirmation
+//!      moves the byte to `0x02` in the transaction that stores the list and
+//!      the send goes on with the confirmed session. **The queue rule** (no
+//!      queue exists yet; the first queue card keeps it): on a `0x01` record
+//!      every error keeps the message, whatever it is (`SessionNotConfirmed`,
+//!      `Transport`, `PeerEquivocation`, `PeerRecord`, `Store`, `Core`): nothing
+//!      was sealed and the record is still `0x01`, and a fork or a bad list a
+//!      node served must never delete a reply. The one exception is
+//!      [`SdkError::PeerBundle`] with `DeviceNotActive`, which drops the copy
+//!      for that device; its retry must not go to a new holder of the id;
 //!    - no row, or a row the import refuses, counts as no record, and so does a
 //!      current state that went stale (`BindingError::StaleStart`, 30 days
 //!      without an answer): the send resolves the device and starts a new state
@@ -83,9 +92,14 @@ use crate::{
 /// need (the same bound as the other compare-and-swap loops of the profile).
 pub(super) const SEND_ATTEMPTS: usize = 3;
 
-/// Runs between sealing a message and committing its session record, so a test
-/// can make another handle write the record in that gap. Nothing in a release
-/// build.
+mod confirmation;
+pub use confirmation::FetchedDeviceList;
+
+/// Runs in the two gaps of a send where another handle can write the profile
+/// file: before the transaction that stores a confirmation (the contact and the
+/// byte `0x02`, `confirmation.rs`), and between sealing a message and committing
+/// its session record. A test makes another handle write in the gap. Nothing in
+/// a release build.
 #[cfg(test)]
 fn before_send_commit() {
     test_hook::run();
@@ -102,8 +116,9 @@ pub(super) mod test_hook;
 enum Stored {
     /// A `0x02` record, imported: the send reuses it.
     Ready(Box<OutboundConversation>),
-    /// A `0x01` record: bound here, not confirmed by a `DeviceList` fetch (R3).
-    NotConfirmed,
+    /// A `0x01` record: bound here, not confirmed by a `DeviceList` fetch (R3);
+    /// the send confirms it first.
+    NotConfirmed(Box<OutboundConversation>),
     /// No row, or a row the import refuses (R2): the next send starts from a
     /// bundle.
     Absent,
@@ -125,13 +140,22 @@ impl Profile {
     /// [`SdkError::OwnRecordsNotPublished`] when the profile published no
     /// records to attach; [`SdkError::PeerBundle`] with `DeviceNotActive` when
     /// the held `DeviceList` of the peer does not list the device as active;
-    /// [`SdkError::SessionNotConfirmed`] when the record is `0x01` (rule R3,
-    /// PS-491: nothing was sealed or fetched); the errors of `resolve_peer`
+    /// [`SdkError::SessionNotConfirmed`] when the record is `0x01` and the node
+    /// served no fresh list to confirm it (rule R3, PS-491). On a `0x01` record
+    /// every error keeps the message (nothing was sealed, the record stays
+    /// `0x01`: [`SdkError::Transport`] for a node that did not answer,
+    /// [`SdkError::PeerRecord`] for a list that does not verify,
+    /// [`SdkError::PeerEquivocation`] for a fork, [`SdkError::Store`] with
+    /// `ContactChanged` or `SessionRecordChanged` when another handle kept
+    /// writing, and the others), except [`SdkError::PeerBundle`] with
+    /// `DeviceNotActive`, which also covers a fetched list that shows another
+    /// holder of the id: the copy for the device is dropped and its retry must
+    /// not go to a new holder; the errors of `resolve_peer`
     /// and of the contact rules when a new state must start;
     /// [`SdkError::Core`] when the message does not seal (too large, no
     /// binding can be made); [`SdkError::Store`] with `SessionRecordChanged`
-    /// when the record kept moving under every attempt, and the other store
-    /// errors.
+    /// or `ContactChanged` when the record or the contact kept moving under
+    /// every attempt, and the other store errors.
     pub async fn seal_for_device<N: DirectoryNode>(
         &self,
         account: &Account,
@@ -153,20 +177,35 @@ impl Profile {
             device_list,
         )
         .map_err(CoreError::from)?;
+        // The R3 fetch is made once per send, however many rounds it takes.
+        let mut fetched = None;
+        let mut last_conflict = StoreError::SessionRecordChanged;
         for _ in 0..SEND_ATTEMPTS {
             let attempt = self
                 .seal_once(
-                    account, directory, peer, device_id, plaintext, &sending, &clock,
+                    account,
+                    directory,
+                    peer,
+                    device_id,
+                    plaintext,
+                    &sending,
+                    &clock,
+                    &mut fetched,
                 )
                 .await;
             match attempt {
                 Err(SdkError::Core(CoreError::SessionRecord(
                     SessionRecordError::CommitConflict,
-                ))) => {}
+                ))) => last_conflict = StoreError::SessionRecordChanged,
+                // The confirmation stores the byte and the list together: a
+                // lost compare-and-swap in either reads both again.
+                Err(SdkError::Store(
+                    moved @ (StoreError::SessionRecordChanged | StoreError::ContactChanged),
+                )) => last_conflict = moved,
                 done => return done,
             }
         }
-        Err(StoreError::SessionRecordChanged.into())
+        Err(last_conflict.into())
     }
 
     /// One round of [`Profile::seal_for_device`].
@@ -180,19 +219,33 @@ impl Profile {
         plaintext: &[u8],
         sending: &SendingDevice<'_>,
         clock: &Arc<dyn Clock>,
+        fetched: &mut Option<FetchedDeviceList>,
     ) -> Result<Vec<u8>, SdkError> {
         let read = self.read_contact(peer)?;
-        let held = read.as_ref().map(|read| &read.contact);
+        let mut held = read.as_ref().map(|read| &read.contact);
+        let confirmed_contact;
         let mut stored_session = None;
-        if let Some(contact) = held {
+        if let Some(read) = &read {
             // R4: a send goes only to the active holder of the id.
-            let remote = contact
+            let remote = read
+                .contact
                 .device_list()
                 .active_device(device_id)
                 .ok_or(DirectoryError::DeviceNotActive)?;
             match self.stored_session(account, &remote, clock)? {
                 Stored::Ready(conversation) => stored_session = Some(*conversation),
-                Stored::NotConfirmed => return Err(SdkError::SessionNotConfirmed),
+                Stored::NotConfirmed(mut conversation) => {
+                    // R3: one fetch, then the confirmation; the list it made is
+                    // the contact the rest of this round reads.
+                    if fetched.is_none() {
+                        *fetched = Some(confirmation::fetch_device_list(directory, peer).await?);
+                    }
+                    let list = fetched.as_ref().ok_or(SdkError::SessionNotConfirmed)?;
+                    confirmed_contact =
+                        self.confirm_bound_session(read, &remote, &mut conversation, list)?;
+                    held = Some(&confirmed_contact);
+                    stored_session = Some(*conversation);
+                }
                 Stored::Absent => {}
             }
         }
@@ -311,7 +364,9 @@ impl Profile {
             SessionProvenance::SendReady => Ok(Stored::Ready(Box::new(
                 OutboundConversation::resume(account, session)?,
             ))),
-            SessionProvenance::BoundNotConfirmed => Ok(Stored::NotConfirmed),
+            SessionProvenance::BoundNotConfirmed => Ok(Stored::NotConfirmed(Box::new(
+                OutboundConversation::resume(account, session)?,
+            ))),
         }
     }
 }

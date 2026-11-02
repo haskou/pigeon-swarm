@@ -59,6 +59,13 @@ impl<N: DirectoryNode> DirectoryClient<N> {
         &self.node
     }
 
+    /// The connection, borrowed mutably: a test that changes what a double of
+    /// the node serves between two requests.
+    #[cfg(test)]
+    pub(crate) const fn node_mut(&mut self) -> &mut N {
+        &mut self.node
+    }
+
     /// The bytes of the peer id of the node, as the handshake proved it: the
     /// id a prekey batch is signed for.
     pub fn node_peer_id(&self) -> Vec<u8> {

@@ -17,6 +17,7 @@ use pigeon_store::sessions::row_name;
 use super::*;
 use crate::{directory::DirectoryClient, error::SdkError, scripted::MemoryDirectory, test_signing};
 
+mod confirmation;
 mod send_conflict;
 
 /// The provenance byte of a session started here from a bundle, or confirmed.
@@ -310,24 +311,6 @@ async fn bound_sessions_survive_a_restart_and_stay_two_way() {
     assert_eq!(open(&bob, &second).unwrap().as_slice(), b"second");
 }
 
-#[tokio::test]
-async fn a_record_bound_by_a_first_message_is_still_unconfirmed_after_a_restart() {
-    let (mut alice, mut bob) = bob_bound_alices_first_message().await;
-    bob.restart();
-    let requests_before = requests_made(&alice.served);
-    let row_before = bob.row_for(&alice).unwrap();
-
-    let refused = send(&bob, &mut alice, b"a reply").await;
-
-    assert!(matches!(refused, Err(SdkError::SessionNotConfirmed)));
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before, "nothing changed");
-    assert_eq!(
-        requests_made(&alice.served),
-        requests_before,
-        "no bundle and no list was fetched for a record in state 0x01"
-    );
-}
-
 /// A grant-only message: a write grant record, the plaintext of a message that
 /// carries nothing else (ADR 0021 section 2.5).
 fn grant_only_plaintext() -> Vec<u8> {
@@ -339,22 +322,6 @@ fn grant_only_plaintext() -> Vec<u8> {
     record.extend_from_slice(&1_u64.to_be_bytes());
     WriteGrant::parse(&record).expect("a well-formed grant record");
     record
-}
-
-#[tokio::test]
-async fn no_grant_goes_out_on_an_unconfirmed_record() {
-    let (mut alice, mut bob) = bob_bound_alices_first_message().await;
-    bob.restart();
-    let row_before = bob.row_for(&alice).unwrap();
-    let requests_before = requests_made(&alice.served);
-
-    let grant = send(&bob, &mut alice, &grant_only_plaintext()).await;
-    let control = send(&bob, &mut alice, b"a control message").await;
-
-    assert!(matches!(grant, Err(SdkError::SessionNotConfirmed)));
-    assert!(matches!(control, Err(SdkError::SessionNotConfirmed)));
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before, "no ratchet step");
-    assert_eq!(requests_made(&alice.served), requests_before);
 }
 
 // R2: a row the import refuses counts as no record.

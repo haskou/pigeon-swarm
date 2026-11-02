@@ -165,6 +165,7 @@ disallowed-methods = [
   # ---- crate-specific entries: edit only below this line (PS-748) ----
   { path = "pigeon_crypto::identity_records::RecordSigner::device_list", reason = "the one primitive that signs a DeviceList: a user revocation or a link needs the password confirmation; call the reviewed wrappers, each behind its own gate (spec section 3.2, PS-401)" },
   { path = "pigeon_crypto::identity_records::RecordSigner::device_list_with_intent", reason = "signs a DeviceList and mints the intended change that exempts it from the own-device notice: only the reviewed signers of a gated operation (ADR 0027 section 2.3, PS-829)" },
+  { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3, SL-RULE483 F2, PS-491)" },
 ]
 disallowed-types = [
   { path = "libsignal_core::curve::PublicKey", reason = "a Curve25519 public key outside the key adapter has several encodings; hold a CurvePublicKey (PS-785)" },

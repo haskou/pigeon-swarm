@@ -20,6 +20,8 @@ row pigeon-core src/joined_list.rs disallowed_methods
 site joined_list::sign_join let_statement 0544fdffac0116938fb672b705ec0e167ee9d0220f6f664f2ccd319aa07d240a
 row pigeon-core src/linked_list.rs disallowed_methods
 site linked_list::linked_device_list let_statement 0a5dca069c419b4665f6daf0a4558ecb4ee3ef4162fbc1b407a0a3582944d8c5
+row pigeon-core src/outbound.rs disallowed_methods
+site outbound::{impl#1}::confirm_send_ready let_statement 8e3d59bfc2c188e31dd309ad888f40e5a82210665fab52784c8b9c86d788a4b5
 row pigeon-core src/recovery.rs disallowed_methods
 site recovery::recovery_device_list let_statement 803ac43b6ed1d0088bd2d56b79a2b97886b4e54155b82da56cfb28f37e4d388c
 row pigeon-core src/registration.rs disallowed_methods
@@ -72,6 +74,8 @@ row pigeon-sdk src/identity/reconcile.rs disallowed_methods
 site identity::reconcile::{impl#2}::reconcile_device_list let_statement 800c9a7e998c89f4a3995c1ba930521f14e8e6131a6cc9eec6879ad1b5a0e1d0
 row pigeon-sdk src/linking/existing/step_four/listing.rs disallowed_methods
 site linking::existing::step_four::listing::publish_listing let_statement 0bacd0d9cc7df8bcd5edd3b5dceacce47c24e548806e835f139b01a792bb13b5
+row pigeon-sdk src/profile/device_send/confirmation.rs disallowed_methods
+site profile::device_send::confirmation::{impl#1}::confirm_bound_session let_statement 8730fe6e66e49b96548dfd313ac3a0b13b9e457bc8a3eb6f92a43cc7e2891690
 row pigeon-sdk src/profile/own_observation.rs disallowed_methods
 site profile::own_observation::{impl#1}::observe_kept let_statement a422272d2adf188141971bc89a156d3de91e9b70ddba4c55b878a3f1d3b3866b
 row pigeon-sdk src/recovery/finish/rounds.rs disallowed_methods

@@ -57,6 +57,7 @@ use pigeon_store::{
 
 pub use self::activation_records::GrantsPending;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
+pub use self::device_send::FetchedDeviceList;
 pub use self::error::ProfileError;
 pub use self::first_message::{ProfileInbox, ReceiveError};
 pub use self::linking_route::InboxError;

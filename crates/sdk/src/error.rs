@@ -124,11 +124,11 @@ pub enum SdkError {
     Store(#[from] StoreError),
     /// The stored session with the device is `0x01`: bound here by a first
     /// message and **not confirmed** by a `DeviceList` fetch (ADR 0011 section
-    /// 2.6, rules R2 to R4). Nothing was sealed, nothing was fetched and no
-    /// record changed; the caller keeps the message. Queueing it until the
-    /// confirmation of rule R3 moves the record to `0x02` is card PS-491, not
-    /// this one. Every kind of message, a grant-only one included, is refused
-    /// the same way.
+    /// 2.6, rules R2 to R4), and the fetch of rule R3 gave nothing that may
+    /// confirm it (a list older than the one held, which teaches no
+    /// revocation). Nothing was sealed and the record is still `0x01`; the
+    /// caller keeps the message queued and sends it after a later answer.
+    /// Every kind of message, a grant-only one included, is held the same way.
     #[error("the session with this device is not confirmed yet")]
     SessionNotConfirmed,
     /// The profile holds no published `IdentityDoc` and `DeviceList` of its

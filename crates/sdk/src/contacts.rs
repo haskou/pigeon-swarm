@@ -117,6 +117,16 @@ impl StoredContact {
         &self.device_list
     }
 
+    /// The signed bytes of the `IdentityDoc` last accepted: public data.
+    pub(crate) fn identity_doc_bytes(&self) -> &[u8] {
+        &self.identity_doc_bytes
+    }
+
+    /// The signed bytes of the newest `DeviceList` last accepted: public data.
+    pub(crate) fn device_list_bytes(&self) -> &[u8] {
+        &self.device_list_bytes
+    }
+
     /// The pins to hand to `resolve_peer`: the pinned key and the two held
     /// records, each with the version of its verified bytes. **Always pass
     /// these when resolving a stored contact**: they carry the revocations
@@ -264,6 +274,25 @@ pub(crate) fn accept(
         held,
         account_id,
         identity_doc_bytes,
+        device_list_bytes,
+    )
+}
+
+/// As [`accept`], for a `DeviceList` alone: the `IdentityDoc` is the one `held`
+/// already holds, handed to the same rules again (the same bytes are accepted).
+/// The `DeviceList` fetch of rule R3 asks a node for the list only.
+///
+/// # Errors
+///
+/// As [`accept`].
+pub(crate) fn accept_served_list(
+    held: &StoredContact,
+    device_list_bytes: &[u8],
+) -> Result<Acceptance, SdkError> {
+    accept(
+        Some(held),
+        held.account_id(),
+        held.identity_doc_bytes(),
         device_list_bytes,
     )
 }

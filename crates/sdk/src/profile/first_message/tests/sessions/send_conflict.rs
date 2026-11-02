@@ -35,8 +35,8 @@ fn finished<T>(future: impl Future<Output = T>) -> T {
 
 /// Another handle of `from`'s profile file that seals `plaintext` for `to` the
 /// way a second process would.
-struct OtherHandle {
-    profile: Profile,
+pub(super) struct OtherHandle {
+    pub(super) profile: Profile,
     account: Account,
     peer: AccountId,
     device_id: pigeon_crypto::device::DeviceId,
@@ -44,7 +44,7 @@ struct OtherHandle {
 }
 
 impl OtherHandle {
-    fn of(from: &Party, to: &Party) -> Self {
+    pub(super) fn of(from: &Party, to: &Party) -> Self {
         let path = from.directory.path().join("profile.db");
         let profile = {
             let _lock = exclusive_memory_lock();
@@ -73,7 +73,7 @@ impl OtherHandle {
             .to_vec()
     }
 
-    fn seal(&self, plaintext: &[u8]) -> Vec<u8> {
+    pub(super) fn seal(&self, plaintext: &[u8]) -> Vec<u8> {
         let mut directory = DirectoryClient::new(MemoryDirectory::default());
         finished(self.profile.seal_for_device(
             &self.account,

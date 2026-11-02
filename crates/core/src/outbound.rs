@@ -252,8 +252,8 @@ impl OutboundConversation {
     /// The conversation seals only while the session is `0x02` send-ready, so a
     /// `0x01` record gives a conversation that refuses every message
     /// ([`CryptoError::SessionNotSendReady`]); the caller reads
-    /// [`OutboundConversation::provenance`] first to ask for the confirmation
-    /// of rule R3 instead.
+    /// [`OutboundConversation::provenance`] first and confirms the session
+    /// (rule R3, [`OutboundConversation::confirm_send_ready`]) instead.
     ///
     /// # Errors
     /// [`CoreError::Crypto`] if the key derivation fails.
@@ -271,6 +271,33 @@ impl OutboundConversation {
     #[must_use]
     pub const fn provenance(&self) -> SessionProvenance {
         self.session.provenance()
+    }
+
+    /// Moves a bound session to `0x02` on the confirmation of rule R3 (ADR 0011
+    /// section 2.6): `device` is the entry of this session's remote device in
+    /// a `DeviceList` the caller **fetched from a node** for this send. The
+    /// session is changed in memory only; the caller writes it with
+    /// [`OutboundConversation::commit`], in the transaction that stores the
+    /// fetched list.
+    ///
+    /// This function cannot tell a fetched list from the one that came with the
+    /// first message, so the rule is held by the callers: `crates/sdk/clippy.toml`
+    /// bans this method and `Session::confirm_send_ready` in the sdk, and the one
+    /// reviewed `#[expect]` site there takes the `FetchedDeviceList` of the R3
+    /// fetch (PS-491, SL-RULE483 F2; `tools/guards/keylint/suppression-sites.txt`).
+    ///
+    /// # Errors
+    /// [`CoreError::SessionRecord`] with `DeviceMismatch` when `device` is not
+    /// this session's remote device, or `NoSessionState`; the session is
+    /// unchanged.
+    pub fn confirm_send_ready(&mut self, device: &RemoteDevice) -> Result<(), CoreError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (PS-491): the one promotion of a bound session in core; the sdk calls it only with a DeviceList entry fetched from a node (ADR 0011 section 2.6 R3)"
+        )]
+        let promoted = self.session.confirm_send_ready(device);
+        promoted?;
+        Ok(())
     }
 
     /// Starts a new state from a verified bundle in the record of this session,

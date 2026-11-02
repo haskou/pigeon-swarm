@@ -5,9 +5,8 @@
 //! anything outside the shape is an error, never skipped (guards fail loudly
 //! on input they cannot judge). Accepted: blank lines, `#` comment lines, and
 //! the tables `[[ban]]` and `[[unreachable]]` with `key = "string"` lines (and
-//! `pinned = true`). The generated tables (`[[generated]]`,
-//! `[[generated-closure]]`, PS-771) are cut out first and read by
-//! [`crate::generated`]; any other table is refused.
+//! `pinned = true`). Any other table is refused, including the
+//! `[[generated]]` family that PS-914 deleted.
 //!
 //! What a `[[ban]]` may hold is in the header of the file itself; the checks
 //! that need `Cargo.lock` live in [`super`].
@@ -94,9 +93,6 @@ pub struct BanList {
     pub bans: Vec<Ban>,
     /// The `[[unreachable]]` tables, in file order.
     pub unreachable: Vec<ExpectedUnreachable>,
-    /// The generated tables (PS-771), in file order. The blocks that are
-    /// applied are also in `bans`; staged ones are not.
-    pub tables: Vec<crate::generated::Table>,
 }
 
 /// A line of the list the reader does not accept.
@@ -174,10 +170,9 @@ const UNREACHABLE_KEYS: &[&str] = &["member", "unit", "path", "reason"];
 /// path whose first segment is not the package, an unknown kind, or a path
 /// listed twice.
 pub fn parse(text: &str) -> Result<BanList, FormatError> {
-    let (rest, segments) = crate::generated::split(text)?;
     let mut list = BanList::default();
     let mut table = Table::None;
-    for (index, raw_line) in rest.lines().enumerate() {
+    for (index, raw_line) in text.lines().enumerate() {
         let line = index + 1;
         let content = raw_line.trim();
         if content.is_empty() || content.starts_with('#') {
@@ -206,9 +201,6 @@ pub fn parse(text: &str) -> Result<BanList, FormatError> {
         fields.values.push((key.to_owned(), value));
     }
     finish(table, &mut list)?;
-    list.tables = segments.into_iter().map(|segment| segment.table).collect();
-    list.bans
-        .extend(crate::generated::applied_bans(&list.tables));
     check_unique_paths(&list)?;
     Ok(list)
 }
@@ -223,9 +215,7 @@ fn header(content: &str, line: usize) -> Result<Table, FormatError> {
         "[[unreachable]]" => Ok(Table::Unreachable(fields)),
         other => Err(error(
             line,
-            format!(
-                "unknown table `{other}` (known: [[ban]], [[unreachable]], [[generated]], [[generated-closure]])"
-            ),
+            format!("unknown table `{other}` (known: [[ban]], [[unreachable]])"),
         )),
     }
 }

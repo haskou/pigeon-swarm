@@ -341,7 +341,7 @@ Adding a crate is, in order:
    its negative control.
 4. A new entry for the list: a `[[ban]]` table, a planted use in `tools/guards/fixtures/clippy-bans/workspace/bans`,
    its path in `fixtures/clippy-bans/planted.txt`, and the regenerated `clippy.toml` of every member that reaches it.
-5. A new package behind an all-methods or generated entry set: a row in `REVIEWED_PINS`.
+5. A new package behind an all-methods entry set: a row in `REVIEWED_PINS`.
 6. A crate that needs `unsafe` is not added by this list: `unsafe_code` is `forbid` in every member, and the one
    crate that may lower it is `pigeon-win32` (section 11). A new Win32 call goes into that crate.
 

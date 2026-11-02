@@ -11,56 +11,7 @@ use pigeon_guards::{DependencyMetadata, Options, Report, check_workspace, filesi
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// `pigeon-guards clippy-sets <check|write> ...` (PS-771): regenerate-and-compare of the
-/// generated clippy blocks, run by `tools/guards/clippy-sets.sh` in the nightly image.
-fn clippy_sets(arguments: &[String]) -> ExitCode {
-    use pigeon_guards::generated::cli::{Outcome, run};
-    match run(arguments) {
-        Ok(Outcome::Clean) => {
-            println!("clippy-sets: OK, every generated block equals its regeneration");
-            ExitCode::SUCCESS
-        }
-        Ok(Outcome::Written) => {
-            println!(
-                "clippy-sets: the generated blocks were rewritten; review the diff of tools/guards/clippy-bans.toml"
-            );
-            ExitCode::SUCCESS
-        }
-        Ok(Outcome::Plan(lines)) => {
-            for line in lines {
-                println!("{line}");
-            }
-            ExitCode::SUCCESS
-        }
-        Ok(Outcome::Differs(tables)) => {
-            for table in &tables {
-                eprintln!("clippy-sets: {table} differs from its regeneration");
-            }
-            eprintln!("clippy-sets: FAIL, run just clippy-sets-regenerate and review the diff");
-            ExitCode::FAILURE
-        }
-        Err(error) => {
-            eprintln!("clippy-sets: error: {error}");
-            ExitCode::from(2)
-        }
-    }
-}
-
 fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments.first().map(String::as_str) == Some("clippy-sets") {
-        // rustdoc JSON of generic-array crates nests thousands of levels deep.
-        let rest = arguments[1..].to_vec();
-        return std::thread::Builder::new()
-            .stack_size(1 << 30)
-            .spawn(move || clippy_sets(&rest))
-            .ok()
-            .and_then(|thread| thread.join().ok())
-            .unwrap_or_else(|| {
-                eprintln!("clippy-sets: error: the run panicked");
-                ExitCode::from(2)
-            });
-    }
     let mut manifest = PathBuf::from("Cargo.toml");
     let mut options = Options::default();
     let mut loc_script: Option<PathBuf> = None;
@@ -109,7 +60,7 @@ fn main() -> ExitCode {
         }
         Ok(report) if report.violations.is_empty() => {
             println!(
-                "guards: OK — {} members, {} direct dependencies, {} locked packages, {} package visits in dependency closures, {} candidate packages of the macro-rng rule, {} Rust source files checked, {} manifests and build files checked for lint suppression, {} Rust files and manifests checked for the clippy cfg atom, {} files sized, {} generated clippy blocks staged (ban nothing yet, not coverage) and {} applied (spec §2.2, ADR 0001 rule 9, ADR 0002 section 2.4, handbook file size)",
+                "guards: OK — {} members, {} direct dependencies, {} locked packages, {} package visits in dependency closures, {} candidate packages of the macro-rng rule, {} Rust source files checked, {} manifests and build files checked for lint suppression, {} Rust files and manifests checked for the clippy cfg atom, {} files sized (spec §2.2, ADR 0001 rule 9, ADR 0002 section 2.4, handbook file size)",
                 report.members.len(),
                 report.deps_checked,
                 report.locked_packages_checked,
@@ -118,9 +69,7 @@ fn main() -> ExitCode {
                 report.files_scanned,
                 report.lint_files_checked,
                 report.clippy_cfg_files_checked,
-                report.files_sized,
-                report.generated_blocks_staged,
-                report.generated_blocks_applied
+                report.files_sized
             );
             ExitCode::SUCCESS
         }

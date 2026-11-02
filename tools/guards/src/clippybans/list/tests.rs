@@ -101,14 +101,27 @@ fn a_path_listed_twice_is_refused() {
 }
 
 #[test]
-fn an_unknown_table_is_refused_and_names_the_generated_blocks() {
+fn an_unknown_table_is_refused_and_names_the_known_ones() {
     let message = reason("[[mystery]]\nname = \"x\"\n");
-    assert!(message.contains("unknown table") && message.contains("[[generated]]"));
+    assert!(
+        message.contains("unknown table `[[mystery]]`")
+            && message.contains("known: [[ban]], [[unreachable]])")
+    );
 }
 
 #[test]
-fn a_generated_table_with_an_unknown_key_is_refused_by_the_list_reader() {
-    assert!(reason("[[generated]]\nname = \"x\"\n").contains("missing"));
+fn a_leftover_generated_table_is_refused_as_an_unknown_table() {
+    for header in [
+        "[[generated]]",
+        "[[generated-closure]]",
+        "[[generated-stamp]]",
+    ] {
+        let message = reason(&format!("{ONE}\n{header}\nname = \"x\"\n"));
+        assert!(
+            message.contains(&format!("unknown table `{header}`")),
+            "{header} must not read: {message:?}"
+        );
+    }
 }
 
 #[test]

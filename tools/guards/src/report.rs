@@ -203,11 +203,6 @@ pub struct Report {
     /// Rust files and manifests read by the clippy-cfg rule (PS-845): every source file of every
     /// member, and the files of the tooling crates under `tools/`.
     pub clippy_cfg_files_checked: usize,
-    /// Generated clippy blocks (PS-771) that ban nothing yet (`applies-to =
-    /// "none"`); they are never counted as coverage.
-    pub generated_blocks_staged: usize,
-    /// Generated clippy blocks that reach the members' `clippy.toml`.
-    pub generated_blocks_applied: usize,
     /// Distinct packages inside a member closure that reach `rand_core`, whose
     /// kind the macro-rng rule looked at (0 means it needed no cargo).
     pub macro_candidates_checked: usize,

@@ -53,7 +53,6 @@ use member::{conf_dir_scan, member_file, root_file};
 use crate::closure::Graph;
 use crate::deps::read_lock;
 use crate::error::{Error, FileAction};
-use crate::generated::inventory::Inventory;
 use crate::lockfile::{self, LockedPackage};
 use crate::metadata::{Member, array_field, optional_string_field};
 use crate::report::{Report, Rule};
@@ -81,21 +80,7 @@ pub(crate) fn check(
     members: &[Member<'_>],
     report: &mut Report,
 ) -> Result<usize, Error> {
-    let inventory = Inventory::committed().unwrap_or_else(|problem| {
-        report.push(
-            Rule::ClippyBans,
-            WORKSPACE_LABEL,
-            format!("the reviewed inventory of the generated tables does not read: {problem}"),
-        );
-        Inventory::empty()
-    });
-    check_against(
-        workspace_root,
-        members,
-        lockfile::REVIEWED_PINS,
-        &inventory,
-        report,
-    )
+    check_against(workspace_root, members, lockfile::REVIEWED_PINS, report)
 }
 
 /// [`check`] with the pin table given, so a test can use its own.
@@ -103,7 +88,6 @@ fn check_against(
     workspace_root: &Path,
     members: &[Member<'_>],
     pins: &[lockfile::PinRow],
-    inventory: &Inventory,
     report: &mut Report,
 ) -> Result<usize, Error> {
     if !workspace_root.join(GUARD_MANIFEST).is_file() {
@@ -131,14 +115,6 @@ fn check_against(
     let locked = read_lock(workspace_root)?;
     let graph = Graph::build(workspace_root, &locked, members)?;
     list_against_lock(&list, &locked, members, pins, report)?;
-    generated_tables(
-        workspace_root,
-        &list,
-        &locked,
-        &graph,
-        (pins, inventory),
-        report,
-    )?;
     for message in lockfile::pin_violations(&locked, pins) {
         report.push(
             Rule::ClippyBans,
@@ -152,42 +128,6 @@ fn check_against(
     }
     conf_dir_scan(workspace_root, report)?;
     Ok(compared)
-}
-
-/// The stable-side checks of the generated tables (PS-771), when the list has any.
-fn generated_tables(
-    workspace_root: &Path,
-    list: &BanList,
-    locked: &[LockedPackage],
-    graph: &Graph<'_>,
-    (pins, inventory): (&[lockfile::PinRow], &Inventory),
-    report: &mut Report,
-) -> Result<(), Error> {
-    // A list without generated tables is checked too: the reviewed inventory
-    // says which must be there, so deleting them all must fail (SL-R-PS771 item 1).
-    if list.tables.is_empty() && inventory.blocks.is_empty() && inventory.closures.is_empty() {
-        return Ok(());
-    }
-    let toolchain = read_text(&workspace_root.join("rust-toolchain.toml"))?;
-    let dockerfile = read_text(&workspace_root.join("tools/refactor/Dockerfile"))?;
-    let files = crate::generated::stable::Files {
-        stamp: crate::generated::stamp::Sources {
-            toolchain: &toolchain,
-            dockerfile: &dockerfile,
-            tool_files: crate::generated::stamp::tool_files(workspace_root),
-            metadata: crate::generated::stamp::resolved_metadata(workspace_root),
-        },
-        toolchain: &toolchain,
-        dockerfile: &dockerfile,
-    };
-    let outcome =
-        crate::generated::stable::check(&list.tables, locked, pins, inventory, graph, &files);
-    report.generated_blocks_staged = outcome.staged;
-    report.generated_blocks_applied = outcome.applied;
-    for problem in outcome.problems {
-        report.push(Rule::ClippyBans, WORKSPACE_LABEL, problem);
-    }
-    Ok(())
 }
 
 fn read_text(path: &Path) -> Result<String, Error> {

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-win32"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+disallowed_methods = "deny"
+disallowed_types = { level = "deny", priority = 1 }
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+
+[dependencies]
+pigeon-proto = { path = "../proto" }
+
+# The tempting bypass: a dev-dependency back on platform. Cargo accepts this
+# cycle (dev edges may point back), the guard must not.
+[dev-dependencies]
+pigeon-platform = { path = "../platform" }

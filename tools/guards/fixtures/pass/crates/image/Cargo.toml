@@ -8,5 +8,9 @@ publish = false
 
 # Positive control of the codec rule (ADR 0017 section 4): the image crate is the one
 # place that may name codec libraries.
+
+[lints]
+workspace = true
+
 [dependencies]
 png = "0.18"

@@ -55,7 +55,7 @@ fn is_guarded_lint_path(path: &[String]) -> bool {
 
 /// Splits a TOML dotted key into its parts: quotes and spaces around the
 /// parts are dropped, dots inside quotes do not split.
-fn key_parts(key: &str) -> Vec<String> {
+pub(crate) fn key_parts(key: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
@@ -73,7 +73,7 @@ fn key_parts(key: &str) -> Vec<String> {
 }
 
 /// `line` without a trailing `# comment` (a `#` inside quotes stays).
-fn without_comment(line: &str) -> &str {
+pub(crate) fn without_comment(line: &str) -> &str {
     let mut quote: Option<char> = None;
     for (index, character) in line.char_indices() {
         match (quote, character) {
@@ -103,7 +103,7 @@ fn level_of(value: &str) -> Option<String> {
 
 /// The `key = value` entries of the inline table `value` (`{ a = 1, b = { … } }`),
 /// or `None` when it is not an inline table the scan can split.
-fn inline_entries(value: &str) -> Option<Vec<(Vec<String>, String)>> {
+pub(crate) fn inline_entries(value: &str) -> Option<Vec<(Vec<String>, String)>> {
     let inner = value.trim().strip_prefix('{')?.strip_suffix('}')?;
     let mut entries = Vec::new();
     let mut depth = 0_usize;

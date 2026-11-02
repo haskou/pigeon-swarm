@@ -12,6 +12,50 @@ pub const CRYPTO_CRATE: &str = "pigeon-crypto";
 /// scanned (spec §2.2, handbook: "only `platform` has platform `cfg`").
 pub const PLATFORM_CRATE: &str = "pigeon-platform";
 
+/// The one crate that holds every Win32 `unsafe` call (ADR 0004 section 11): the only
+/// member whose lints table may differ from the workspace one (`unsafe_code` is `deny`
+/// there and `forbid` everywhere else), and, with [`PLATFORM_CRATE`], the only one that may
+/// carry platform `cfg`. Its only dependent is `pigeon-platform`.
+pub const WIN32_CRATE: &str = "pigeon-win32";
+
+/// The package of the Win32 bindings; only [`WIN32_CRATE`] depends on it, with exactly
+/// the features of [`WIN32_SYS_FEATURES`].
+pub const WIN32_SYS_PACKAGE: &str = "windows-sys";
+
+/// The closed list of `windows-sys` features of [`WIN32_CRATE`] (ADR 0004 section 11), one
+/// per module of the Win32 API the crate calls. A feature is added here, in the manifest
+/// and in the ADR in one reviewed change; the guard requires the manifest to carry exactly
+/// this list, so a stale entry fails too. Kept sorted.
+pub const WIN32_SYS_FEATURES: &[&str] = &[
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_ErrorReporting",
+    "Win32_System_Kernel",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+];
+
+/// The lint entries [`WIN32_CRATE`] adds to the workspace table, each at `deny`: every
+/// `unsafe` block carries a `// SAFETY:` comment and holds one operation (ADR 0004
+/// section 11). The leaf table is the workspace table with `unsafe_code` lowered from
+/// `forbid` to `deny` and these entries added, and nothing else.
+pub const WIN32_EXTRA_LINTS: &[(&str, &str)] = &[
+    ("clippy", "undocumented_unsafe_blocks"),
+    ("clippy", "multiple_unsafe_ops_per_block"),
+];
+
+/// Whether `name` may contain platform `cfg` (sources, build script, target-specific
+/// dependencies): [`PLATFORM_CRATE`] and [`WIN32_CRATE`], whose Windows half only exists
+/// under `cfg(windows)`.
+#[must_use]
+pub fn may_have_platform_cfg(name: &str) -> bool {
+    name == PLATFORM_CRATE || name == WIN32_CRATE
+}
+
 /// The only crate allowed to depend directly on an image-codec library
 /// (ADR 0017 section 4, ADR 0004 section 7): the pure-Rust leaf that decodes
 /// and encodes pictures, so no other crate (the node least of all) parses an
@@ -37,7 +81,8 @@ pub const CRYPTO_TEST_SUPPORT_FEATURE: &str = "test-support";
 /// differ. Spec §2.2 fixes `crypto` ← `core` ← `sdk` ← {`client`, `cli`,
 /// `sdk-node`} and `node` → {`proto`, `crypto`, `net`}, never `core` or
 /// `sdk`. ADR 0004 adds:
-/// - `proto` and `platform` are leaves; `platform` being a leaf is what keeps
+/// - `proto` and `platform` are leaves of the product graph (`platform`'s one edge
+///   is to the Win32 leaf `win32`, below); `platform` being a leaf is what keeps
 ///   `crypto -> platform` acyclic (it may never depend on `crypto`, not even
 ///   as a dev-dependency, which cargo would accept as a cycle).
 /// - `crypto` may use `proto` (signed records) and `platform` (the
@@ -56,9 +101,13 @@ pub const CRYPTO_TEST_SUPPORT_FEATURE: &str = "test-support";
 ///   come from `platform` (§2.2). `sdk-node` only translates `sdk` types.
 /// - `node` may also use `platform` for process hardening (`harden_process`,
 ///   PS-017).
+/// - `win32` is the one leaf that holds the Win32 `unsafe` calls (ADR 0004 section 11):
+///   it depends on no internal crate, and `platform` is its only dependent, so `platform`
+///   is a leaf of the product graph apart from this crate. Nothing else reaches it.
 pub const ALLOWED_EDGES: &[(&str, &[&str])] = &[
     ("pigeon-proto", &[]),
-    ("pigeon-platform", &[]),
+    ("pigeon-platform", &["pigeon-win32"]),
+    ("pigeon-win32", &[]),
     ("pigeon-image", &[]),
     ("pigeon-crypto", &["pigeon-proto", "pigeon-platform"]),
     (
@@ -648,8 +697,9 @@ pub fn is_known_crate(name: &str) -> bool {
 mod tests {
     use super::{
         ALLOWED_EDGES, CODEC_CRATE, CRYPTO_CRATE, CRYPTO_RAND_SERIES, CRYPTO_TEST_SUPPORT_FEATURE,
-        DEV_ONLY_EDGES, OTHER_RAND_SERIES, PLATFORM_CRATE, allowed_deps, dev_only_edge_feature,
-        guarded_lint, is_codec_package, is_crypto_package, is_guarded_group, is_platform_cfg_ident,
+        DEV_ONLY_EDGES, OTHER_RAND_SERIES, PLATFORM_CRATE, WIN32_CRATE, WIN32_EXTRA_LINTS,
+        WIN32_SYS_FEATURES, allowed_deps, dev_only_edge_feature, guarded_lint, is_codec_package,
+        is_crypto_package, is_guarded_group, is_platform_cfg_ident, may_have_platform_cfg,
         requirement_stays_in_series,
     };
     use std::collections::BTreeSet;
@@ -671,8 +721,8 @@ mod tests {
         let names: BTreeSet<_> = ALLOWED_EDGES.iter().map(|(n, _)| *n).collect();
         assert_eq!(
             names.len(),
-            12,
-            "spec §2.1 lists 12 crates (11 and `image`, ADR 0017 section 2.8)"
+            13,
+            "spec §2.1 lists 13 crates (11, `image` of ADR 0017 section 2.8 and `win32` of ADR 0004 section 11)"
         );
         for (_, deps) in ALLOWED_EDGES {
             for dep in *deps {
@@ -680,7 +730,50 @@ mod tests {
             }
         }
         assert!(names.contains(CRYPTO_CRATE) && names.contains(PLATFORM_CRATE));
-        assert!(names.contains(CODEC_CRATE));
+        assert!(names.contains(CODEC_CRATE) && names.contains(WIN32_CRATE));
+    }
+
+    #[test]
+    fn win32_is_a_leaf_that_only_platform_depends_on() {
+        // ADR 0004 section 11: no edge out of `win32`, one edge in (from `platform`), and
+        // every other crate reaches it only through `platform`, so none can name it.
+        assert_eq!(allowed_deps(WIN32_CRATE), Some(&[] as &[&str]));
+        let dependants: Vec<&str> = ALLOWED_EDGES
+            .iter()
+            .filter(|(_, deps)| deps.contains(&WIN32_CRATE))
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(dependants, [PLATFORM_CRATE]);
+        for name in ["pigeon-proto", "pigeon-image", "pigeon-win32"] {
+            assert!(!closure(name).contains(WIN32_CRATE), "{name} reaches win32");
+        }
+        for name in ["pigeon-crypto", "pigeon-store", "pigeon-net", "pigeon-node"] {
+            assert!(closure(name).contains(WIN32_CRATE), "{name} reaches win32");
+            assert!(!allowed_deps(name).unwrap().contains(&WIN32_CRATE));
+        }
+    }
+
+    #[test]
+    fn only_platform_and_win32_may_have_platform_cfg() {
+        assert!(may_have_platform_cfg(PLATFORM_CRATE) && may_have_platform_cfg(WIN32_CRATE));
+        for (name, _) in ALLOWED_EDGES {
+            assert_eq!(
+                may_have_platform_cfg(name),
+                *name == PLATFORM_CRATE || *name == WIN32_CRATE,
+                "{name}"
+            );
+        }
+        assert!(!may_have_platform_cfg("pigeon-win32-extra"));
+        assert!(!may_have_platform_cfg("win32"));
+    }
+
+    #[test]
+    fn the_win32_lint_and_feature_lists_have_no_duplicates() {
+        let features: BTreeSet<_> = WIN32_SYS_FEATURES.iter().collect();
+        assert_eq!(features.len(), WIN32_SYS_FEATURES.len());
+        assert!(WIN32_SYS_FEATURES.iter().all(|f| f.starts_with("Win32_")));
+        let lints: BTreeSet<_> = WIN32_EXTRA_LINTS.iter().collect();
+        assert_eq!(lints.len(), WIN32_EXTRA_LINTS.len());
     }
 
     #[test]
@@ -896,9 +989,10 @@ mod tests {
 
     #[test]
     fn platform_is_a_leaf_so_crypto_to_platform_closes_no_cycle() {
-        // ADR 0004 decisions 1 and 2.
-        assert_eq!(allowed_deps("pigeon-platform"), Some(&[] as &[&str]));
-        assert!(closure("pigeon-platform").is_empty());
+        // ADR 0004 decisions 1 and 2, amended by section 11: the one edge of `platform` is to
+        // the Win32 leaf, which itself depends on nothing.
+        assert_eq!(allowed_deps("pigeon-platform"), Some(&["pigeon-win32"][..]));
+        assert_eq!(closure("pigeon-platform"), BTreeSet::from(["pigeon-win32"]));
         assert!(
             allowed_deps("pigeon-crypto")
                 .unwrap()

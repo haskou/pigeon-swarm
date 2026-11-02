@@ -13,6 +13,8 @@
   adding-a-crate list)
   · amended 2026-10-31 by card PS-832 (section 9: two dev-only edges to `pigeon-crypto` for its `test-support`
   feature, `cli -> crypto` and `crypto -> crypto`; never product edges)
+  · amended 2026-11-01 by card PS-879 (section 11: the Win32 leaf `pigeon-win32`, the one crate that may hold
+  `unsafe`; `platform` stays the leaf of the product graph apart from it. Section 10 is reserved by card PS-913)
 - Author: TD-PS106 (technical-director) · Reviewer: code-reviewer
 - Spec: `docs/architecture/v1-design.md` §2.1 (crates), §2.2 (dependency rules),
   §3.4.4 (memory hardening)
@@ -26,6 +28,9 @@
   the pin table in `tools/guards/src/lockfile/pins.rs`).
   Section 9 by `rules::DEV_ONLY_EDGES` and `Rule::Direction` (`tools/guards/src/deps.rs`); `tests/adr_graph.rs`
   fails when the section 9 table and `DEV_ONLY_EDGES` differ.
+  Section 11 by `Rule::UnsafeLeaf` (`tools/guards/src/unsafeleaf.rs`, `rules::WIN32_CRATE`, `WIN32_SYS_FEATURES`,
+  `WIN32_EXTRA_LINTS`) and, for the single dependent, `Rule::Direction` over `ALLOWED_EDGES`; the compiler holds
+  the rest (rustc error E0453).
 
 ## 1. Context
 
@@ -48,7 +53,8 @@ dev-dependency, so the guard has to forbid it explicitly.
 
 ## 2. Decision
 
-1. **`platform` is a leaf.** It depends on no internal crate. It holds the operating-system
+1. **`platform` is a leaf.** It depends on no internal crate (amended by section 11: apart from the Win32
+   leaf `pigeon-win32`, its one edge). It holds the operating-system
    services the other layers consume: process hardening, the locked-allocation port, the clock, and
    later keychain, disk and transport adapters (§2.1). Being a leaf is what makes `crypto ->
    platform` safe: nothing below `crypto` can reach back up.
@@ -96,7 +102,8 @@ keep the format (backticked package names, three cells).
 | Crate | May depend on | Why (one line) |
 |---|---|---|
 | `pigeon-proto` | — | Leaf: wire types shared by node and client (§2.1); they must compile everywhere with no logic below them. |
-| `pigeon-platform` | — | Leaf: operating-system services (hardening, locked memory, clock, keychain, disk); a leaf so `crypto -> platform` cannot close a cycle (decision 1). |
+| `pigeon-platform` | `pigeon-win32` | Wraps the Win32 `unsafe` calls (owner-only check, console input, dump control, memory probe, durable rename) in its own ports; the only dependent of the Win32 leaf (section 11). |
+| `pigeon-win32` | — | Leaf: the one crate with `unsafe_code = "deny"`, every Win32 call behind a safe typed function; depends on no internal crate (section 11). |
 | `pigeon-image` | — | Leaf: pure-Rust image codec (WebP, PNG, JPEG decode; WebP and PNG encode); limits come in as parameters, so it needs no wire type, no crypto and no platform call (ADR 0017 section 2.8). |
 | `pigeon-crypto` | `pigeon-proto` | Encodes and verifies the signed records whose wire form `proto` defines. |
 | `pigeon-crypto` | `pigeon-platform` | Locked-allocation port for secret buffers (ADR 0001 rule 11, PS-080) and the `Clock` trait it re-exports (decision 4). |
@@ -129,7 +136,10 @@ keep the format (backticked package names, three cells).
 Properties the guard's unit tests (`rules.rs`) and fixtures prove:
 
 - The graph is acyclic (every crate's closure excludes itself), including dev edges.
-- `platform` and `proto` are leaves; nothing reaches `core` or `sdk` from below.
+- `proto` is a leaf and `platform` is a leaf of the product graph apart from its one edge to `win32`, which is a
+  leaf; nothing reaches `core` or `sdk` from below.
+- `win32` is a leaf and only `platform` has an edge to it; `crypto`, `store`, `net`, `node`, `sdk`, `client` and `cli`
+  reach it through `platform` and cannot name it (section 11).
 - `node`'s closure contains neither `core` nor `sdk`.
 - `core` has no direct edge to `store`, `net` or `platform`, and its closure contains neither
   `store` nor `net`.
@@ -140,6 +150,8 @@ Properties the guard's unit tests (`rules.rs`) and fixtures prove:
   platform -> crypto that cargo accepts as a cycle, core -> platform) fails three times;
   `edge-core-image/` passes with `core -> image` and `bad-image-edges/` (node -> image, image -> platform,
   image -> proto, a dev edge image -> core that cargo accepts as a cycle) fails four times.
+  `edge-platform-win32/` passes with `platform -> win32` and `bad-win32-edges/` (crypto -> win32, cli -> win32, a dev
+  edge win32 -> platform that cargo accepts as a cycle, win32 -> proto) fails four times.
 
 ## 4. What card PS-115 (`SystemClock`) must do
 
@@ -330,6 +342,11 @@ Adding a crate is, in order:
 4. A new entry for the list: a `[[ban]]` table, a planted use in `tools/guards/fixtures/clippy-bans/workspace/bans`,
    its path in `fixtures/clippy-bans/planted.txt`, and the regenerated `clippy.toml` of every member that reaches it.
 5. A new package behind an all-methods or generated entry set: a row in `REVIEWED_PINS`.
+6. A crate that needs `unsafe` is not added by this list: `unsafe_code` is `forbid` in every member, and the one
+   crate that may lower it is `pigeon-win32` (section 11). A new Win32 call goes into that crate.
+
+Crates added by this list so far: `pigeon-image` (section 7) and `pigeon-win32` (section 11, which names the steps
+it followed).
 
 The coverage rule (every `cfg` predicate and feature is linted by a clippy run, PS-781) and the standalone check of
 each member (PS-782) will add their steps to this list in their own cards.
@@ -375,3 +392,146 @@ of the workspace, but `cargo nextest run -p <crate>` does not. The security revi
    fails when a workspace package whose dependency graph reaches `pigeon-crypto` does not enable `test-support`
    in its own `[dev-dependencies]`, so a new crate cannot add tests that derive outside the holder.
 4. **Changing this table** needs the same review as section 3 and the sync test fails when only one side changes.
+
+## 10. Reserved
+
+Section 10 is reserved by card PS-913 (the attacker class of the guards and the residual rows). This file has no
+text under the number until that card lands it; the next amendment after PS-913 continues from section 12.
+
+## 11. The Win32 leaf `pigeon-win32` (amendment, card PS-879)
+
+**Context.** The M1 flows run on Windows (cards PS-877 and PS-880, runners from PS-876), and five things there need
+a Win32 call that no safe wrapper in the dependency tree covers: the owner-only check of the profile files (a DACL,
+set at creation and read at check; ADR 0008 section 2.10), hidden console input (`ReadConsoleW` into a wiped buffer;
+the console echo cannot be turned off through `std`), crash-dump control (Windows Error Reporting, spec §3.4
+invariant 4), the memory probe of the password KDF (`GlobalMemoryStatusEx`, ADR 0002 section 2.5) and the durable
+rename of the power-loss rule (`FlushFileBuffers` on the source, `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`, then
+`FlushFileBuffers` on the moved file). Each needs
+raw pointers or handles, and the workspace sets `unsafe_code = "forbid"`, which no `allow` can lower. The user
+chose, on 2026-11-01 (the open ask of SL-RUNNERS2, question 5, option C), one leaf crate that holds every such call;
+option A (safe wrappers only) does not reach the DACL or WER calls and option B (a scoped exception inside
+`platform`) would put `unsafe` in a crate that has much more code and every other platform `cfg`.
+
+**Decision.**
+
+1. **One crate, `pigeon-win32`, in `crates/win32`.** It is a leaf: it depends on no internal crate. Its only
+   dependent is `pigeon-platform`, which wraps the functions in its own ports (the callers are the cards that need
+   them: PS-877 and PS-880). The two rows of the section 3 table and `ALLOWED_EDGES` carry the edge, so a second
+   dependent fails `Rule::Direction` (fixture `bad-win32-edges`). `platform` stays a leaf of the product graph: it
+   still depends on no crate that holds product logic, and `crypto -> platform` stays acyclic because `win32` depends
+   on nothing internal.
+2. **Safe typed functions only.** No function of the public surface is `unsafe`, none takes or returns a raw
+   pointer or a `HANDLE`, and the caller never reads `GetLastError` by hand. Each module has a portable half,
+   compiled on every target and unit-tested on Linux in CI (the flag set of the rename, the judgement of an access
+   control list over typed values, the console buffer, the dump report, the memory figures), and a Windows half
+   under `cfg(windows)` in `src/sys` that only translates between those typed values and the system call. The
+   Windows half is type-checked and linted for `x86_64-pc-windows-msvc` in the toolchain image and its tests are
+   built for a Windows target; running them on a real machine is the job of the real-runner cards.
+3. **The one secret-bearing call** is `ConsoleInput::read`. It reads UTF-16 units into a `ConsoleLine` that the
+   caller owns: a fixed-capacity buffer (no reallocation, so no copy of the secret is left behind) that has no
+   `Debug`, `Display`, `Clone` or `Serialize` (proved by an `implements!`-style probe with its positive control) and
+   that zeroizes its whole storage on `clear`, on drop and when a read fails. The conversion to UTF-8 and the
+   normalisation of the password are the caller's, in code that is not `unsafe`. Nothing else in the crate touches a
+   secret; nothing in it is a cryptographic primitive (`crypto` stays the only crate with cryptographic libraries,
+   and the closure rule of section 6 applies to `win32` like to every crate).
+4. **What the five functions do.**
+   - `rename::durable_rename(from, to, policy)`, three steps: `FlushFileBuffers` on `from` (so the new name never
+     points at data that is still only in the cache), `MoveFileExW` with `MOVEFILE_WRITE_THROUGH` always, plus
+     `MOVEFILE_REPLACE_EXISTING` for the replacing policy only (the create-only policy keeps exactly one winner
+     among concurrent creators; the loser gets `AlreadyExists`), never `MOVEFILE_COPY_ALLOWED`; then
+     `FlushFileBuffers` on the moved file. The flag set is a portable function with a unit test
+     (`rename::move_file_flags`), so it is pinned on every target and not only on a Windows machine. The set is the
+     one of the power-loss criterion of PS-877 (SL-POWERLOSS 2026-11-01).
+   - `owner`: create a file or a directory with the owner-only descriptor given at creation
+     (`SECURITY_ATTRIBUTES`), restrict an existing object (the caller names its `ObjectKind`), and read an object's owner and DACL into typed values
+     that `owner::judge` rules on: owner is the current user, a DACL exists, it is protected from inheritance, every
+     entry is known, every allowing entry names the owner and one does. A planted widening (an `Everyone` entry, a
+     second user, an unprotected list, a null DACL, a foreign owner, an entry of a type that is not read) fails each
+     in its own test. A directory's entry is inheritable (`OICI`, `ObjectKind::Directory`): the access check passes
+     on the traverse right, so the list of a directory does not protect a file inside it, and a file that the
+     standard library or SQLite creates there would otherwise start with the default list of the user's token
+     (`SYSTEM`, and `Administrators` when elevated). `restrict_to_owner` on a directory re-applies the inheritable
+     entry to the children that exist, which keeps the owner's access to them. `judge` reads one object's owner,
+     protection and trustees; it does not read inheritance flags, so the children of a directory are judged one by
+     one by their callers.
+   - `console::ConsoleInput`: raw mode without echo, line editing or `Ctrl-C` processing for its life, restored on
+     drop (also on unwind); `Ctrl-C` arrives as a unit so the caller ends the read with the mode put back.
+   - `dump::disable_crash_dumps`: the error mode (`SetErrorMode` with the three "no dialog" bits, read back), an
+     unhandled-exception filter that ends the process without the default filter (which is what starts WER and its
+     dump), and `WerSetFlags` (no heap, no UI), reported per control. A fail-fast (`abort`) bypasses the filter and
+     goes to WER, so a `LocalDumps` policy still gets a dump there: that residual is the caller's to state (PS-877,
+     the dump matrix).
+   - `memory::read_memory_status`: `GlobalMemoryStatusEx`, `available` never above `total`.
+5. **`unsafe_code` stays `forbid` everywhere else, held by the compiler and one manifest rule.** The root
+   `[workspace.lints.rust]` has `unsafe_code = "forbid"` and every member inherits it with `[lints] workspace =
+   true`. Under `forbid`, `rustc` refuses an `allow(unsafe_code)` anywhere in the crate (error E0453), including one
+   behind `cfg_attr`, so no source edit in another member can open an `unsafe` block; the test
+   `tools/guards/tests/unsafe_leaf.rs` runs `rustc` on a probe member with each spelling and requires E0453 (the
+   negative control). That holds only for a member that inherits the table, so `Rule::UnsafeLeaf` fails on a member
+   other than the leaf without `[lints] workspace = true` or with any other key under `lints` (a `[lints.rust]`
+   table, a dotted or inline spelling, a `[workspace]` table with `lints`), and on a root table whose `unsafe_code`
+   is not `"forbid"`. (Cargo itself refuses `workspace = true` next to another key under `lints`, so the cases the
+   rule has to catch are a member that spells its own table without `workspace = true`, and a member with no
+   `lints` table at all. A multi-line string, `"""` or `'''`, in a manifest the rule reads is a finding too: text inside
+   one can pass for `[lints]` and `workspace = true` to a text scan while Cargo reads it as a plain value; fixtures
+   `bad-unsafe-leaf-fake-{inheritance,forbid,entry}` plant it in a member, the root and the leaf.) The leaf has a lints table of its own, because Cargo does not merge `workspace = true` with
+   other keys: the guard requires it to be the workspace table with `unsafe_code = "deny"` (each module with
+   `unsafe` opts in with `#[allow(unsafe_code)]` on its own `mod`, so the portable half cannot hold one) and
+   `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` added at `deny`, and nothing
+   else. Flags from outside the manifests were probed too (the same test file, `RUSTFLAGS` on the probe): `-A unsafe_code`,
+   `-A warnings`, `-W unsafe_code` and `-D unsafe_code` do not lift the `forbid`, and neither does
+   `CARGO_ENCODED_RUSTFLAGS`, and neither does `--force-warn unsafe_code`; only the cap does, `--cap-lints allow`
+   and `--cap-lints warn` alike, because it caps every lint. `Rule::LintSuppression` already refuses both in the `justfile`, cargo config files, scripts, the
+   `dev` script and the dev `Dockerfile` (ADR 0002 section 5), and the test pins the probe result so a `rustc`
+   change that alters it is seen.
+6. **A closed `windows-sys` feature list.** The leaf's one binding dependency is `windows-sys` 0.61.2 (the version
+   already in `Cargo.lock`), `default-features = false`, with exactly the features of
+   `rules::WIN32_SYS_FEATURES`, one per Win32 module the crate calls (`Win32_Foundation`, `Win32_Security`,
+   `Win32_Security_Authorization`, `Win32_Storage_FileSystem`, `Win32_System_Console`,
+   `Win32_System_Diagnostics_Debug`, `Win32_System_ErrorReporting`, `Win32_System_Kernel`,
+   `Win32_System_SystemInformation`, `Win32_System_Threading`). `Rule::UnsafeLeaf` requires the manifest to carry
+   exactly this list (a stale entry fails too) and refuses a feature of the leaf that forwards to a `windows-sys`
+   feature. It does not check default features (`windows-sys` 0.61.2 has `default = []`) or a rename (the rule
+   matches the real package name, and a rename changes nothing about what is compiled). Adding a feature is a change of the list, the manifest and this ADR in
+   one reviewed change.
+7. **Platform `cfg` in `win32`.** The Windows half exists only under `cfg(windows)`, in the source and in the
+   manifest (`[target.'cfg(windows)'.dependencies]`). `Rule::PlatformCfg` therefore exempts `pigeon-win32` like
+   `pigeon-platform` (`rules::may_have_platform_cfg`); every other member is scanned as before (fixtures
+   `bad-platform-cfg`, `bad-win32-edges`).
+
+**Adding a crate (section 8), as followed.** Step 1: member and `[workspace.dependencies]` entry in the root
+`Cargo.toml`, `Cargo.lock` lines for the new package only. Step 2: the two rows in section 3, `ALLOWED_EDGES`, the
+crate-count tests, the `pass` fixture (13 members) and `require_all_members_flags_missing_crates`, fixtures
+`edge-platform-win32` (listed in `ADDED_EDGES` of `tests/edges.rs`) and `bad-win32-edges`. Step 3:
+`crates/win32/clippy.toml` with the two root keys, the shared entries that reach the crate and the marker. Steps 4
+and 5: no new list entry and no new pinned package (`windows-sys` 0.61.2 was in the lock). Step 6 is the rule of this
+section.
+
+**Consequences.**
+
+- Spec §2.1 (the tree has a `win32` line), §2.2 (the `win32` bullet, `platform` as a leaf of the product graph apart
+  from it, platform `cfg` in `platform` and `win32`), the decision-log row on the crate graph (a thirteenth crate)
+  and the handbook rule on platform `cfg` all name `win32`.
+- Review holds what no guard reads: that every `unsafe` block has one operation and a true `// SAFETY:` comment (the
+  two clippy lints check that the comment exists and the operation count, not that the comment is right), that a
+  public function is never `unsafe` or raw-pointer typed, and that a new `allow` or `expect` stays inside the leaf.
+  Security-lead reads every `unsafe` block of this crate in the card that adds it.
+- Windows behaviour is proved by unit tests built for a Windows target and run by the real-runner cards (PS-876,
+  PS-877); a Linux CI run proves the portable half and the type-check of the Windows half.
+- The two `unsafe` lints must fire on the Windows half, which no host `clippy` run compiles.
+  `tools/guards/tests/unsafe_leaf_lints.rs` runs `clippy` for `x86_64-pc-windows-msvc` on a probe with the leaf's real
+  lints tables: an undocumented block and a two-operation block each fire once, a documented one-operation block
+  does not, and the same probe is clean for the host target. The recipe row that lints `pigeon-win32` itself for
+  that target (`cargo clippy -p pigeon-win32 --all-targets --target x86_64-pc-windows-msvc --locked -- -D
+  warnings`, which also proves the closed feature list, because `-p` alone has no feature unification from other
+  members) is card PS-912's, since the `justfile` is outside this card's paths; until it lands no gate run lints the
+  Windows half of the leaf.
+- A dependency of `windows-sys` that is not in the lock fails the license and ban check (`deny`); the crate adds
+  none (`windows-link` is already there for the 0.61.2 line).
+
+**Source.** User decision 2026-11-01 (SL-RUNNERS2 question 5, option C) and the SL-GUARDS acceptance of the holder
+(2026-11-01) on card PS-879; SL-POWERLOSS on PS-877 criterion 10 (the rename flags); the Win32 documentation of
+`MoveFileExW`, `FlushFileBuffers`, `ReadConsoleW`, `SetConsoleMode`, `GlobalMemoryStatusEx`, `SetErrorMode`,
+`SetUnhandledExceptionFilter`, `WerSetFlags`, `GetNamedSecurityInfoW`, `SetNamedSecurityInfoW` and
+`ConvertStringSecurityDescriptorToSecurityDescriptorW`; the declarations of `windows-sys` 0.61.2 (the signatures and
+constants this crate uses were read from its source); rustc error index E0453.

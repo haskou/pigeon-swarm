@@ -12,6 +12,7 @@ members = [
     "crates/net",
     "crates/core",
     "crates/platform",
+    "crates/win32",
     "crates/image",
     "crates/sdk",
     "crates/sdk-node",
@@ -39,6 +40,7 @@ pigeon-store = { path = "crates/store" }
 pigeon-net = { path = "crates/net" }
 pigeon-core = { path = "crates/core" }
 pigeon-platform = { path = "crates/platform" }
+pigeon-win32 = { path = "crates/win32" }
 pigeon-image = { path = "crates/image" }
 pigeon-sdk = { path = "crates/sdk" }
 
@@ -113,7 +115,9 @@ subtle = "2.6.1"
 unicode-normalization = { version = "=0.1.25", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
-# `crypto` may relax this later only through an ADR.
+# Only `pigeon-win32` lowers it, with a lints table of its own (ADR 0004 section 11): every
+# other member inherits this table, and `rustc` refuses `allow(unsafe_code)` under `forbid`
+# (E0453), so no member but the leaf can hold an `unsafe` block.
 unsafe_code = "forbid"
 # Handbook "Readability": every public item has a doc comment (PS-111). Private
 # items and test code are not checked by this lint.

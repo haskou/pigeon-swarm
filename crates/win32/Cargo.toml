@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-win32"
+description = "The one crate that holds every Win32 unsafe call, behind safe typed functions; a leaf."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# ADR 0004 section 11: this is the only member with its own lints table. Cargo does not
+# merge `workspace = true` with other keys, so the table repeats the root
+# `[workspace.lints]` entry for entry and changes exactly one line: `unsafe_code` is
+# `deny` here (`forbid` in the root, which no `allow` can lower) and each module that
+# calls the system opts in with `#[allow(unsafe_code)]` on its own `mod`. The two
+# `clippy` entries at the end are added: every `unsafe` block carries a `// SAFETY:`
+# comment and holds one operation. `Rule::UnsafeLeaf` (`just guards`) compares this
+# table with the root one and fails on any other difference.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+
+# `zeroize` wipes the caller's console buffer when a read fails (ADR 0004 section 11).
+[dependencies]
+zeroize = { workspace = true }
+
+# The bindings and nothing else: `windows-sys` 0.61.2 is the version already in
+# `Cargo.lock`. The feature list is closed (`rules::WIN32_SYS_FEATURES`, checked by
+# `Rule::UnsafeLeaf`): one feature per module of the Win32 API the crate calls.
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61.2"
+default-features = false
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_ErrorReporting",
+    "Win32_System_Kernel",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+]
+
+# Real files for the tests of the Windows functions (a temporary directory).
+[dev-dependencies]
+tempfile = { workspace = true }

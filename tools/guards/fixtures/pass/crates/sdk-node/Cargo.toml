@@ -6,5 +6,9 @@ edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
+
+[lints]
+workspace = true
+
 [dependencies]
 pigeon-sdk = { path = "../sdk" }

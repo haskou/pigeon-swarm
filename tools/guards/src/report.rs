@@ -22,7 +22,7 @@ pub enum Rule {
     /// An image-codec library (`png`, `image-webp`, `zune-*`, …) as a direct
     /// dependency of a crate other than `pigeon-image` (ADR 0017 section 4).
     CodecDependency,
-    /// Platform `cfg` outside `pigeon-platform`.
+    /// Platform `cfg` outside `pigeon-platform` and `pigeon-win32`.
     PlatformCfg,
     /// A compiled or included file outside the crate directory, one the
     /// guard cannot locate, or one that does not exist.
@@ -102,6 +102,12 @@ pub enum Rule {
     /// `cfg(…)` that names it, or a build script without a reviewed digest (PS-845); see
     /// [`crate::clippycfg`].
     ClippyCfg,
+    /// `unsafe_code` is not `forbid` everywhere but in the Win32 leaf: the root table lowers
+    /// it, a member but the leaf has a lints table of its own, the leaf's table differs
+    /// from the workspace one by more than the ADR names, or the leaf's `windows-sys`
+    /// features are not the closed list (PS-879, ADR 0004 section 11); see
+    /// [`crate::unsafeleaf`].
+    UnsafeLeaf,
 }
 
 impl fmt::Display for Rule {
@@ -130,6 +136,7 @@ impl fmt::Display for Rule {
             Rule::FileSize => "file-size",
             Rule::ClippyBans => "clippy-bans",
             Rule::ClippyCfg => "clippy-cfg",
+            Rule::UnsafeLeaf => "unsafe-leaf",
         })
     }
 }

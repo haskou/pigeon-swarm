@@ -371,6 +371,27 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     },
     ReviewedStrings {
         crate_name: "pigeon-guards",
+        path: "tools/guards/src/rules.rs",
+        count: 2,
+        sha256: "d6a0ad606a02e0f522a6a5edf5b9f8c7043e15f47126ac7027e94098bb876cb1",
+        reason: "the lint-table name of the two extra lints of the Win32 leaf (ADR 0004 section 11), compared with a parsed manifest key",
+    },
+    ReviewedStrings {
+        crate_name: "pigeon-guards",
+        path: "tools/guards/src/unsafeleaf.rs",
+        count: 1,
+        sha256: "28ff19cf547487544770b297beae5f4e97f2365773891b38e0ac8f47876cfe0c",
+        reason: "a diagnostic format string of the unsafe-leaf rule that names the two extra lints of the leaf",
+    },
+    ReviewedStrings {
+        crate_name: "pigeon-guards",
+        path: "tools/guards/src/unsafeleaf/tests.rs",
+        count: 7,
+        sha256: "fb4003fbcb42c258902dac157baf27b40fd57974f69c1d2d53210886baafb738",
+        reason: "planted manifest snippets of lint tables and expected diagnostic texts, read by the manifest scanner as TOML data",
+    },
+    ReviewedStrings {
+        crate_name: "pigeon-guards",
         path: "tools/guards/src/suppression_sites/tests.rs",
         count: 1,
         sha256: "bbf211e52cfb35f21a35c9970ccbd03e410106a5c5ce1331673a33e798496241",
@@ -417,6 +438,20 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
         count: 1,
         sha256: "e0e49ae1b0c65f60da50c728bddd98b0c43cb0b99556c8c2792b57064ff3a48a",
         reason: "the path of `clippy-bans.toml` read by a test",
+    },
+    ReviewedStrings {
+        crate_name: "pigeon-guards",
+        path: "tools/guards/tests/unsafe_leaf.rs",
+        count: 2,
+        sha256: "9c2f17f7085b5e8b7f415faf18d0f5decbef660634a3aeb4f07434323fd8fca5",
+        reason: "expected diagnostic texts of the unsafe-leaf rule that name a lint of the leaf table",
+    },
+    ReviewedStrings {
+        crate_name: "pigeon-guards",
+        path: "tools/guards/tests/unsafe_leaf_lints.rs",
+        count: 3,
+        sha256: "4093f4185735e38cf9d3bd29adb70aa03ce63785ed8026f89c0dc312218ba106",
+        reason: "the subcommand and the lint-group argument of a probe run, and the name of the configuration-directory variable it removes from the child environment",
     },
     ReviewedStrings {
         crate_name: "pigeon-guards",

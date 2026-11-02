@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: the leaf table lowers unsafe_code to allow, drops undocumented_unsafe_blocks and
+# weakens disallowed_methods.
+[workspace]
+resolver = "3"
+members = [
+    "crates/win32",
+    "crates/proto",
+]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+disallowed_methods = "deny"
+disallowed_types = { level = "deny", priority = 1 }

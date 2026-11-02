@@ -28,6 +28,12 @@ const ADDED_EDGES: &[(&str, &str, &str, &str)] = &[
         "node",
     ),
     ("pigeon-core", "pigeon-image", "edge-core-image", "core"),
+    (
+        "pigeon-platform",
+        "pigeon-win32",
+        "edge-platform-win32",
+        "platform",
+    ),
 ];
 
 /// Which table of a manifest a line belongs to.
@@ -310,6 +316,42 @@ fn image_stays_a_leaf_and_only_core_names_it() {
     }
     // core -> image is in the same fixture and is allowed.
     assert!(!text.contains("pigeon-core: depends on"), "{text}");
+}
+
+#[test]
+fn win32_stays_a_leaf_and_only_platform_names_it() {
+    let report = run("bad-win32-edges");
+    let text = violations_text(&report);
+    let mut pairs: Vec<(Rule, &str)> = report
+        .violations
+        .iter()
+        .map(|violation| (violation.rule, violation.crate_name.as_str()))
+        .collect();
+    pairs.sort_by_key(|(_, name)| *name);
+    assert_eq!(
+        pairs,
+        vec![
+            (Rule::Direction, "pigeon-cli"),
+            (Rule::Direction, "pigeon-crypto"),
+            (Rule::Direction, "pigeon-win32"),
+            (Rule::Direction, "pigeon-win32"),
+        ],
+        "{text}"
+    );
+    for needle in [
+        "pigeon-crypto: depends on pigeon-win32 (normal)",
+        "pigeon-cli: depends on pigeon-win32 (normal)",
+        "pigeon-win32: depends on pigeon-proto (normal)",
+        "pigeon-win32: depends on pigeon-platform (dev)",
+    ] {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+    // platform -> win32 and crypto -> platform are in the same fixture and are allowed.
+    assert!(!text.contains("pigeon-platform: depends on"), "{text}");
+    assert!(
+        !text.contains("pigeon-crypto: depends on pigeon-platform"),
+        "{text}"
+    );
 }
 
 const PACKAGE: &str = "[package]\nname = \"pigeon-crypto\"\nversion = \"0.0.0\"\n";

@@ -24,7 +24,7 @@
 //!   `miniz_oxide`, see [`rules::CODEC_PATTERNS`]) from any crate other than
 //!   `pigeon-image`, matched on the real package so a renamed entry does not
 //!   escape (ADR 0017 section 4, ADR 0004 section 7);
-//! - [`Rule::PlatformCfg`]: in every member except `pigeon-platform`, a
+//! - [`Rule::PlatformCfg`]: in every member except `pigeon-platform` and `pigeon-win32`, a
 //!   platform `cfg` in its Rust sources, a target-specific dependency in its
 //!   manifest, or a build script that reads the target platform or emits
 //!   `rustc-cfg`;
@@ -106,6 +106,12 @@
 //!   build script that names it, a manifest `cfg(…)` that names it, and a build script without a
 //!   reviewed digest; in every member and every tooling crate under `tools/` (PS-845, SL-PS833
 //!   follow-up 1; see [`clippycfg`]);
+//! - [`Rule::UnsafeLeaf`]: `unsafe_code` stays `forbid` in every member but the Win32 leaf
+//!   `pigeon-win32` (a root table that lowers it, a member with a lints table of its own,
+//!   a leaf table that differs from the workspace one by more than the ADR names, a
+//!   `windows-sys` feature outside the closed list; PS-879, ADR 0004 section 11; see
+//!   [`unsafeleaf`]). The graph side, that only `pigeon-platform` depends on the leaf, is
+//!   [`Rule::Direction`] over [`rules::ALLOWED_EDGES`];
 //! - [`Rule::FileSize`]: a non-test Rust file over 400 lines, counted by
 //!   `tools/refactor/loc.py` itself so the two tools cannot disagree (see
 //!   [`filesize`]; PS-111);
@@ -158,6 +164,7 @@ mod metadata;
 mod scope;
 mod testsupport;
 mod transitive;
+mod unsafeleaf;
 
 pub use error::{Error, FileAction};
 pub use packagekinds::DependencyMetadata;
@@ -212,6 +219,7 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
     )?;
     report.lint_files_checked =
         lintcheck::check_configuration(workspace_root, &members, &mut report)?;
+    unsafeleaf::check(workspace_root, &members, &mut report)?;
     report.clippy_configs_checked = clippybans::check(workspace_root, &members, &mut report)?;
     report.clippy_cfg_files_checked +=
         clippycfg::check_tooling(workspace_root, &members, &mut report)?;
@@ -244,7 +252,7 @@ fn check_member(
             "workspace member is not in the allowed graph (tools/guards/src/rules.rs)".into(),
         );
     }
-    let is_platform = member.name == rules::PLATFORM_CRATE;
+    let may_have_cfg = rules::may_have_platform_cfg(member.name);
     let guarded = testsupport::guarded_crates()
         .map(|guarded| Ok((guarded, testsupport::enabling_features(members, guarded)?)))
         .collect::<Result<Vec<_>, Error>>()?;
@@ -257,7 +265,7 @@ fn check_member(
         for (guarded, enabling) in &guarded {
             testsupport::check_dependency(member.name, dependency, guarded, enabling, report)?;
         }
-        if !is_platform {
+        if !may_have_cfg {
             deps::check_target_dependency(member.name, dependency, report)?;
         }
     }
@@ -270,7 +278,7 @@ fn check_member(
     let getrandom_names = deps::package_names(member, rules::GETRANDOM_PACKAGE)?;
     let checks = scope::SourceChecks {
         mode: scope::ScanMode::Member,
-        platform_cfg: !is_platform,
+        platform_cfg: !may_have_cfg,
         security_random,
         getrandom_names: &getrandom_names,
         reviewed_strings: clippycfg::reviewed_strings_of(workspace_root),

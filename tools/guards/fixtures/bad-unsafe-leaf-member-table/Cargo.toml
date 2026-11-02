@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: members that do not inherit the workspace lints unchanged: their own
+# lints table (table, dotted and inline spelling) and no lints table at all. Cargo itself refuses
+# `workspace = true` next to another lints key, so that mix cannot be a fixture.
+[workspace]
+resolver = "3"
+members = [
+    "crates/win32",
+    "crates/crypto",
+    "crates/net",
+    "crates/core",
+    "crates/sdk",
+    "crates/proto",
+]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+disallowed_methods = "deny"
+disallowed_types = { level = "deny", priority = 1 }

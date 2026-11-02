@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Guard fixture: the root lints table lowers unsafe_code to deny, which an allow can then lift.
+[workspace]
+resolver = "3"
+members = [
+    "crates/win32",
+    "crates/proto",
+]
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+disallowed_methods = "deny"
+disallowed_types = { level = "deny", priority = 1 }

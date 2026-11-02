@@ -40,6 +40,10 @@ name = "pigeon-platform"
 version = "0.0.0"
 
 [[package]]
+name = "pigeon-win32"
+version = "0.0.0"
+
+[[package]]
 name = "pigeon-proto"
 version = "0.0.0"
 

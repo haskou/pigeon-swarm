@@ -21,8 +21,7 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use hkdf::Hkdf;
-use hmac::{Hmac, KeyInit, Mac};
+use hmac::{KeyInit as _, Mac as _};
 use p256::NistP256;
 use p256::elliptic_curve::sec1::ToSec1Point as _;
 use p256::hash2curve::GroupDigest as _;
@@ -156,9 +155,13 @@ fn value<'a>(vectors: &'a BTreeMap<String, String>, key: &str) -> &'a str {
 
 /// HKDF-SHA256 with no salt and L = 32, the call shape of ADR 0008 section 2.8
 /// and ADR 0002 section 2.6.
+#[expect(
+    clippy::disallowed_types,
+    reason = "test: the independent HKDF of a vector, outside the crate's derivation"
+)]
 fn hkdf_32(input_key_material: &[u8], info: &str) -> String {
     let mut output = [0_u8; 32];
-    Hkdf::<Sha256>::new(None, input_key_material)
+    hkdf::Hkdf::<Sha256>::new(None, input_key_material)
         .expand(info.as_bytes(), &mut output)
         .expect("32 bytes is a valid HKDF-SHA256 length");
     hex(&output)
@@ -217,16 +220,24 @@ fn raw_outputs_have_the_length_of_their_kind_and_are_never_all_zero() {
     }
 }
 
+#[expect(
+    clippy::disallowed_types,
+    reason = "test: recomputes the normative raw output with a real HMAC-SHA256"
+)]
+fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut mac = hmac::Hmac::<Sha256>::new_from_slice(key).expect("any key length");
+    mac.update(message);
+    mac.finalize().into_bytes().to_vec()
+}
+
 #[test]
 fn linux_tpm_raw_output_is_the_hmac_of_the_fixed_per_kind_input() {
     let vectors = vectors();
     let input = from_hex(value(&vectors, "linux-tpm.input"));
     assert_eq!(input, LINUX_TPM_INPUT);
-    let mut hmac = Hmac::<Sha256>::new_from_slice(&from_hex(value(&vectors, "linux-tpm.hmac_key")))
-        .expect("any key length");
-    hmac.update(&input);
+    let key = from_hex(value(&vectors, "linux-tpm.hmac_key"));
     assert_eq!(
-        hex(&hmac.finalize().into_bytes()),
+        hex(&hmac_sha256(&key, &input)),
         value(&vectors, "linux-tpm.raw")
     );
 }

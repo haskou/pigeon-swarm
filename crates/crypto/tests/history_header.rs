@@ -32,7 +32,6 @@ use pigeon_crypto::history::{
 use pigeon_crypto::seed::Seed;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use signal_crypto::Aes256GcmEncryption;
 use support::{SEED_V1, from_hex, hex};
 
 /// The frozen vectors of ADR 0019, read at run time: `include_str!` may not reach
@@ -107,6 +106,10 @@ fn pattern(len: usize) -> Vec<u8> {
 
 /// One chunk, sealed with libsignal's AES-256-GCM under `object_key`: the nonce is
 /// seven zero bytes, the index in big endian and the final flag (ADR 0019 2.6).
+#[expect(
+    clippy::disallowed_types,
+    reason = "test: seals a chunk of a vector outside the crate's writer, under its object key"
+)]
 fn seal_chunk(
     object_key: &[u8],
     header: &[u8],
@@ -118,7 +121,8 @@ fn seal_chunk(
     nonce[7..11].copy_from_slice(&index.to_be_bytes());
     nonce[11] = u8::from(is_final);
     let mut sealed = plaintext.to_vec();
-    let mut encryption = Aes256GcmEncryption::new(object_key, &nonce, header).expect("key");
+    let mut encryption =
+        signal_crypto::Aes256GcmEncryption::new(object_key, &nonce, header).expect("key");
     encryption.encrypt(&mut sealed);
     sealed.extend_from_slice(&encryption.compute_tag());
     sealed

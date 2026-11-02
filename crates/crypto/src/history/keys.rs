@@ -13,7 +13,6 @@
 //! zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes
 //! getter (ADR 0001 section 2.7).
 
-use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::ZeroizeOnDrop;
 
@@ -100,6 +99,17 @@ impl ObjectKey {
         Self::expand(history_key, header_bytes)
     }
 
+    /// The HKDF state over `HistoryKey_k`. A function of its own because a pinned
+    /// suppression site must read the same in the test and the product build
+    /// (`tools/guards/keylint`).
+    #[expect(
+        clippy::disallowed_types,
+        reason = "PS-863: the object key of ADR 0019 section 2.3 is derived here and nowhere else"
+    )]
+    fn expander(history_key: &HistoryKey) -> Result<hkdf::Hkdf<Sha256>, HistoryError> {
+        hkdf::Hkdf::<Sha256>::from_prk(history_key.0.expose()).map_err(|_| HistoryError::Internal)
+    }
+
     /// Expand-only HKDF with `HistoryKey_k` as the PRK (RFC 5869 section 3.3).
     fn expand(
         history_key: &HistoryKey,
@@ -107,8 +117,7 @@ impl ObjectKey {
     ) -> Result<Self, HistoryError> {
         #[cfg(test)]
         kdf_calls::record();
-        let expander =
-            Hkdf::<Sha256>::from_prk(history_key.0.expose()).map_err(|_| HistoryError::Internal)?;
+        let expander = Self::expander(history_key)?;
         let mut key = Self(Secret::zeroed());
         expander
             .expand_multi_info(

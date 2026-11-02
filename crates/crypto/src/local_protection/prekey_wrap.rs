@@ -19,8 +19,8 @@
 //! The layout is the one of the sealed device key ([`super::device_key_wrap`]),
 //! with another purpose string in the AAD and a variable-length body, so a
 //! sealed set of prekeys cannot be opened as a device key or a database key,
-//! or the other way round. The seal and the open are libsignal's AES-256-GCM
-//! through `signal_crypto`, as in the sealed root key and database key.
+//! or the other way round. The seal, the open and the AAD are in `seal::prekeys`
+//! (card PS-863); this file keeps the checks of the record and the hedged nonce.
 //!
 //! **The registration id and the device id are in the AAD.** Both are public
 //! and stored next to the sealed record, so nothing else would notice an edit
@@ -51,27 +51,21 @@
 //! 2.10 R1). The plaintext and the decrypted copy live in `Zeroizing` buffers
 //! reserved at full size.
 
-use signal_crypto::{Aes256GcmDecryption, Aes256GcmEncryption};
 use subtle::ConstantTimeEq as _;
-use zeroize::Zeroizing;
 
 use super::RootKey;
 use super::format::{NONCE_LEN, TAG_LEN};
 use super::hedge_key::HedgeKey;
+use super::seal::prekeys::{PREKEYS_AAD_LEN, open_prekeys, prekeys_aad, seal_prekeys};
 use crate::device::DeviceId;
 use crate::error::LocalProtectionError;
-use crate::prekeys::{
-    FIXED_PLAINTEXT_LEN, MAX_PLAINTEXT_LEN, NotEncodable, PrivatePrekeys, one_time_count_for_len,
-};
+use crate::prekeys::{NotEncodable, PrivatePrekeys, one_time_count_for_len};
 use crate::random;
 use crate::registration_id::RegistrationId;
 
-/// The purpose string at the start of the AAD (registered in ADR 0001
-/// section 2.3 [A4], amendment [A18]).
-const PRIVATE_PREKEYS_AAD: &[u8] = b"pigeon.store.private-prekeys.v1";
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
-const FORMAT_VERSION: u8 = 1;
+pub(super) const FORMAT_VERSION: u8 = 1;
 /// The floor of the reader (ADR 0012 AG3). The coexistence window of v1 is
 /// `[1, 1]`.
 const MIN_FORMAT_VERSION: u8 = 1;
@@ -81,8 +75,6 @@ const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
 const HEADER_LEN: usize = 1 + NONCE_LEN;
 /// Bytes around the plaintext: the header and the tag.
 const OVERHEAD_LEN: usize = HEADER_LEN + TAG_LEN;
-/// Length of the AAD: purpose string, format version, registration id, device id.
-const AAD_LEN: usize = PRIVATE_PREKEYS_AAD.len() + 1 + 4 + 1;
 
 impl PrivatePrekeys {
     /// Seals these prekeys under `root_key` for the store, bound to their own
@@ -110,9 +102,9 @@ impl PrivatePrekeys {
                 LocalProtectionError::DuplicateOneTimePrekeyId
             }
         })?;
-        let associated_data = aad(FORMAT_VERSION, registration_id, self.device_id);
+        let associated_data = prekeys_aad(FORMAT_VERSION, registration_id, self.device_id);
         let nonce = hedged_nonce(root_key, &plaintext, &associated_data)?;
-        let sealed = seal_plaintext(root_key, &nonce, &associated_data, &plaintext)?;
+        let sealed = seal_prekeys(root_key, self, registration_id, &nonce)?;
         let reopened = Self::open(root_key, &sealed, registration_id, self.device_id)?;
         let same = reopened
             .encode()
@@ -158,15 +150,15 @@ impl PrivatePrekeys {
             .ok_or(LocalProtectionError::Malformed)?;
         let (nonce, rest) = sealed[1..].split_at(NONCE_LEN);
         let (body, tag) = rest.split_at(plaintext_len);
-        let plaintext = open_plaintext(
+        open_prekeys(
             root_key,
+            version,
+            registration_id,
+            device_id,
             nonce,
-            &aad(version, registration_id, device_id),
             body,
             tag,
-        )?;
-        Self::decode(&plaintext, registration_id.get(), device_id)
-            .map_err(|_| LocalProtectionError::Malformed)
+        )
     }
 }
 
@@ -182,26 +174,13 @@ const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
     }
 }
 
-/// The AAD: purpose string, the format `version` of the record (read from the
-/// record when opening, so a later v2 reader still opens a v1 record), the
-/// registration id, then the device id.
-fn aad(version: u8, registration_id: RegistrationId, device_id: DeviceId) -> [u8; AAD_LEN] {
-    let label = PRIVATE_PREKEYS_AAD.len();
-    let mut aad = [0_u8; AAD_LEN];
-    aad[..label].copy_from_slice(PRIVATE_PREKEYS_AAD);
-    aad[label] = version;
-    aad[label + 1..label + 5].copy_from_slice(&registration_id.get().to_be_bytes());
-    aad[label + 5] = device_id.get();
-    aad
-}
-
 /// The nonce of ADR 0013 row 24: `S = HK` of `root_key`, `X` = `u32 BE
 /// len(plaintext) ‖ plaintext` (written by `random::hedged_pieces`), context
 /// `u16 BE len(AAD) ‖ AAD`, from a fresh `R`.
 fn hedged_nonce(
     root_key: &RootKey,
     plaintext: &[u8],
-    associated_data: &[u8; AAD_LEN],
+    associated_data: &[u8; PREKEYS_AAD_LEN],
 ) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
     let prefix =
         random::length_prefix(associated_data).map_err(|_| LocalProtectionError::Internal)?;
@@ -216,50 +195,6 @@ fn hedged_nonce(
     )
     .map_err(|_| LocalProtectionError::Internal)?;
     Ok(nonce)
-}
-
-/// Encrypts `plaintext` and returns the record `version ‖ nonce ‖ ciphertext ‖ tag`.
-///
-/// The record is built in a wiped buffer: the plaintext is copied in and
-/// encrypted in place, so a failure part-way leaves no plaintext behind.
-fn seal_plaintext(
-    root_key: &RootKey,
-    nonce: &[u8; NONCE_LEN],
-    aad: &[u8],
-    plaintext: &[u8],
-) -> Result<Vec<u8>, LocalProtectionError> {
-    let mut record = Zeroizing::new(Vec::with_capacity(plaintext.len() + OVERHEAD_LEN));
-    record.push(FORMAT_VERSION);
-    record.extend_from_slice(nonce);
-    record.extend_from_slice(plaintext);
-    let mut encryption = Aes256GcmEncryption::new(root_key.expose(), nonce, aad)
-        .map_err(|_| LocalProtectionError::Internal)?;
-    encryption.encrypt(&mut record[HEADER_LEN..]);
-    record.extend_from_slice(&encryption.compute_tag());
-    Ok(std::mem::take(&mut *record))
-}
-
-/// Decrypts `body` into a wiped buffer and verifies `tag` before the buffer is
-/// returned. On a bad tag the buffer is dropped, and so wiped, here.
-fn open_plaintext(
-    root_key: &RootKey,
-    nonce: &[u8],
-    aad: &[u8],
-    body: &[u8],
-    tag: &[u8],
-) -> Result<Zeroizing<Vec<u8>>, LocalProtectionError> {
-    debug_assert_eq!(tag.len(), TAG_LEN);
-    debug_assert!(body.len() >= FIXED_PLAINTEXT_LEN);
-    debug_assert!(body.len() <= MAX_PLAINTEXT_LEN);
-    let mut plaintext = Zeroizing::new(Vec::with_capacity(body.len()));
-    plaintext.extend_from_slice(body);
-    let mut decryption = Aes256GcmDecryption::new(root_key.expose(), nonce, aad)
-        .map_err(|_| LocalProtectionError::Internal)?;
-    decryption.decrypt(&mut plaintext);
-    decryption
-        .verify_tag(tag)
-        .map_err(|_| LocalProtectionError::WrongPasswordOrFactor)?;
-    Ok(plaintext)
 }
 
 #[cfg(test)]

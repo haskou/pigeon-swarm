@@ -20,8 +20,7 @@
 //! The layout is the one of the wrapped database key
 //! ([`super::database_key`]) with another purpose string in the AAD, so a
 //! wrapped device key cannot be opened as a database key or the other way
-//! round. The seal and the open are the same two functions (libsignal's
-//! AES-256-GCM through `signal_crypto`).
+//! round. The seal, the open and the AAD are in `seal.rs` (card PS-863).
 //!
 //! **The registration id is in the AAD.** The device's `registration_id`
 //! (spec §3.2) is stored next to the wrapped key and is public, so nothing
@@ -42,18 +41,15 @@ use subtle::ConstantTimeEq as _;
 use super::RootKey;
 use super::format::{NONCE_LEN, SEALED_LEN};
 use super::hedge_key::HedgeKey;
-use super::seal::seal_block;
+use super::seal::{self, DEVICE_KEY_AAD_LEN, device_key_aad};
 use crate::device_auth::DeviceAuthKey;
 use crate::error::LocalProtectionError;
 use crate::random;
 use crate::registration_id::RegistrationId;
 
-/// The purpose string at the start of the AAD (registered in ADR 0001
-/// section 2.3 [A4], amendment [A17]).
-const DEVICE_KEY_AAD: &[u8] = b"pigeon.store.device-auth-key.v1";
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
-const FORMAT_VERSION: u8 = 1;
+pub(super) const FORMAT_VERSION: u8 = 1;
 /// The floor of the reader (ADR 0012 AG3). The coexistence window of v1 is
 /// `[1, 1]`.
 const MIN_FORMAT_VERSION: u8 = 1;
@@ -94,32 +90,31 @@ impl WrappedDeviceAuthKey {
         self.0
     }
 
-    /// The format version byte of the record, the one its AAD was built with.
-    const fn version(&self) -> u8 {
+    /// The format version byte of the record, the one its AAD was built with:
+    /// the opener reads it, so a later v2 reader still opens a v1 record.
+    pub(super) const fn version(&self) -> u8 {
         self.0[0]
     }
 
-    /// The nonce of the record, for [`DeviceAuthKey::open_sealed`]. Public
-    /// data, stored in clear.
-    pub(crate) fn nonce(&self) -> [u8; NONCE_LEN] {
+    /// The nonce of the record, for the opener. Public data, stored in clear.
+    pub(super) fn nonce(&self) -> [u8; NONCE_LEN] {
         let mut nonce = [0_u8; NONCE_LEN];
         nonce.copy_from_slice(&self.0[1..=NONCE_LEN]);
         nonce
     }
 
-    /// The sealed key and its tag, for [`DeviceAuthKey::open_sealed`].
-    /// Ciphertext, not secret.
-    pub(crate) fn sealed(&self) -> [u8; SEALED_LEN] {
+    /// The sealed key and its tag, for the opener. Ciphertext, not secret.
+    pub(super) fn sealed(&self) -> [u8; SEALED_LEN] {
         let mut sealed = [0_u8; SEALED_LEN];
         sealed.copy_from_slice(&self.0[1 + NONCE_LEN..]);
         sealed
     }
 
-    /// The AAD this record opens with for `registration_id`: built with the
-    /// record's own version byte, so a later v2 reader still opens a v1
-    /// record.
-    pub(crate) fn associated_data(&self, registration_id: RegistrationId) -> [u8; AAD_LEN] {
-        aad(self.version(), registration_id)
+    /// A record of any version, past the reader's window, for the test that an
+    /// opener takes the version from the record. Compiled for the tests only.
+    #[cfg(test)]
+    pub(super) const fn from_test_record(bytes: [u8; Self::LEN]) -> Self {
+        Self(bytes)
     }
 }
 
@@ -138,9 +133,9 @@ impl DeviceAuthKey {
         root_key: &RootKey,
         registration_id: RegistrationId,
     ) -> Result<WrappedDeviceAuthKey, LocalProtectionError> {
-        let associated_data = aad(FORMAT_VERSION, registration_id);
+        let associated_data = device_key_aad(FORMAT_VERSION, registration_id);
         let nonce = hedged_nonce(root_key, self, &associated_data)?;
-        let sealed = seal_block(root_key.expose(), &nonce, &associated_data, self.expose())?;
+        let sealed = seal::seal_device_key(root_key, self, registration_id, &nonce)?;
         let mut bytes = [0_u8; WrappedDeviceAuthKey::LEN];
         bytes[0] = FORMAT_VERSION;
         bytes[1..=NONCE_LEN].copy_from_slice(&nonce);
@@ -172,7 +167,7 @@ const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
 fn hedged_nonce(
     root_key: &RootKey,
     key: &DeviceAuthKey,
-    associated_data: &[u8; AAD_LEN],
+    associated_data: &[u8; DEVICE_KEY_AAD_LEN],
 ) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
     let prefix =
         random::length_prefix(associated_data).map_err(|_| LocalProtectionError::Internal)?;
@@ -186,20 +181,6 @@ fn hedged_nonce(
         &mut nonce,
     );
     Ok(nonce)
-}
-
-/// Length of the AAD: purpose string, format version, registration id.
-const AAD_LEN: usize = DEVICE_KEY_AAD.len() + 1 + 4;
-
-/// The AAD: purpose string, the format `version` of the record (read from the
-/// record when opening, so a later v2 reader still opens a v1 record), then
-/// the registration id.
-fn aad(version: u8, registration_id: RegistrationId) -> [u8; AAD_LEN] {
-    let mut aad = [0_u8; AAD_LEN];
-    aad[..DEVICE_KEY_AAD.len()].copy_from_slice(DEVICE_KEY_AAD);
-    aad[DEVICE_KEY_AAD.len()] = version;
-    aad[DEVICE_KEY_AAD.len() + 1..].copy_from_slice(&registration_id.get().to_be_bytes());
-    aad
 }
 
 #[cfg(test)]
@@ -354,7 +335,7 @@ mod tests {
             random::DEVICE_AUTH_KEY_NONCE_DOMAIN,
             &counting::<32>(0x60),
             &counting::<32>(0xc0),
-            &[&nonce_context(&aad(1, registration_id()))],
+            &[&nonce_context(&device_key_aad(1, registration_id()))],
         );
         assert_eq!(nonce, kat::<NONCE_LEN>("device-auth-key-nonce"));
     }
@@ -373,7 +354,10 @@ mod tests {
             random::DEVICE_AUTH_KEY_NONCE_DOMAIN,
             hedge_key.expose(),
             key.expose(),
-            &[&nonce_context(&aad(FORMAT_VERSION, registration_id()))],
+            &[&nonce_context(&device_key_aad(
+                FORMAT_VERSION,
+                registration_id(),
+            ))],
         );
         assert_eq!(nonce_of(&wrapped), expected);
     }
@@ -417,6 +401,9 @@ mod tests {
         let mut expected = b"pigeon.store.device-auth-key.v1".to_vec();
         expected.push(1);
         expected.extend_from_slice(&4242_u32.to_be_bytes());
-        assert_eq!(aad(1, registration_id()).as_slice(), expected.as_slice());
+        assert_eq!(
+            device_key_aad(1, registration_id()).as_slice(),
+            expected.as_slice()
+        );
     }
 }

@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use pigeon_platform::capability::NoPasswordCapability;
 use pigeon_platform::memory::MemInfo;
-use zeroize::Zeroizing;
 
 use super::engine::Secrets;
 use super::format::{KeySource, NONCE_LEN, SEALED_LEN, Wrap, preamble_bytes};
@@ -19,7 +18,7 @@ use super::mode::{FactorKindId, Mode, NoPasswordConditions, check_mode};
 use super::{MonotonicClock, PasswordRule, RootKey, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
 use crate::kdf::RamPolicy;
-use crate::kdf::combine::{self, WRAP_KEY_LEN};
+use crate::kdf::combine::{self, WrapKey};
 use crate::kdf::derivation::pw_key;
 use crate::kdf::header::{KdfHeader, SALT_LEN};
 use crate::password::Password;
@@ -89,19 +88,13 @@ pub(super) fn write(
         nonce: [0; NONCE_LEN],
         sealed: [0; SEALED_LEN],
     };
-    let aad = wrap.aad();
-    let prefix = random::length_prefix(&aad).map_err(|_| LocalProtectionError::Internal)?;
-    random::hedged(
-        random::WRAP_NONCE_DOMAIN,
-        hedge_key.expose(),
-        root_key.expose(),
-        &[&prefix, &aad],
-        &mut wrap.nonce,
-    );
+    let mut nonce = [0; NONCE_LEN];
+    seal::root_key_wrap_nonce(root_key, &hedge_key, &wrap.aad(), &mut nonce)?;
+    wrap.nonce = nonce;
     drop(hedge_key);
     let (wrap_key, elapsed) = wrap_key(&wrap, secrets, reading, RamPolicy::Checked, clock)?;
-    wrap.sealed = seal::seal(&wrap_key, &wrap.nonce, &aad, root_key)?;
-    let reopened = seal::open(&wrap_key, &wrap.nonce, &aad, &wrap.sealed)?;
+    wrap.sealed = seal::seal_root_key(&wrap_key, &wrap, root_key)?;
+    let reopened = seal::open_root_key(&wrap_key, &wrap)?;
     if !reopened.same_as(root_key) {
         return Err(LocalProtectionError::Internal);
     }
@@ -118,7 +111,7 @@ pub(super) fn wrap_key(
     reading: Option<MemInfo>,
     ram: RamPolicy,
     clock: Option<&dyn MonotonicClock>,
-) -> Result<(Zeroizing<[u8; WRAP_KEY_LEN]>, Option<Duration>), LocalProtectionError> {
+) -> Result<(WrapKey, Option<Duration>), LocalProtectionError> {
     let timed_pw_key = |password: &Password, header: &KdfHeader| {
         let started = clock.map(MonotonicClock::now);
         let derived = pw_key(password, header, reading, ram)?;
@@ -133,7 +126,7 @@ pub(super) fn wrap_key(
         {
             let (pw_key, elapsed) = timed_pw_key(password, header)?;
             Ok((
-                combine::password_and_factor(&pw_key, factor.factor().expose())?,
+                combine::password_and_factor(&pw_key, factor.factor())?,
                 elapsed,
             ))
         }
@@ -146,7 +139,7 @@ pub(super) fn wrap_key(
         (Secrets::NoPassword { factor }, KeySource::NoPassword(salt))
             if wrap.mode == Mode::NoPassword =>
         {
-            Ok((combine::factor_only(factor.factor().expose(), salt)?, None))
+            Ok((combine::factor_only(factor.factor(), salt)?, None))
         }
         _ => Err(LocalProtectionError::InputsDoNotMatchMode),
     }

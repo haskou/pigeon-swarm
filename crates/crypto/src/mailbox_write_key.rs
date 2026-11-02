@@ -104,11 +104,9 @@ impl MailboxWriteKey {
     ) -> Result<Self, LocalProtectionError> {
         let public = public_key.serialize();
         CurveScalar::open_sealed(
-            ScalarOpening::MailboxWriteKey(MailboxWriteKeyOpening(())),
+            ScalarOpening::MailboxWriteKey(MailboxWriteKeyOpening(()), wrapped),
             root_key,
-            &wrapped.nonce(),
-            &wrapped.associated_data(mailbox_id, &public),
-            &wrapped.sealed(),
+            mailbox_id,
             &public,
         )
         .map(Self)
@@ -165,6 +163,12 @@ impl MailboxWriteKey {
         out: &mut SecretPayload,
     ) -> Result<(), SecretPayloadError> {
         self.0.append_to(out)
+    }
+
+    /// A key of the given scalar, for the frozen vectors of the tests.
+    #[cfg(test)]
+    pub(crate) fn from_test_bytes(bytes: &[u8; SCALAR_LEN]) -> Self {
+        Self(CurveScalar::from_private_bytes(bytes))
     }
 
     /// The scalar, read only, for the seal of the store and the tests of this

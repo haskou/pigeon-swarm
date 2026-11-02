@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The client hedge key `HK` of ADR 0013 (section 3.2, row 4), in its own
-//! module so card PS-251 can extend it without growing `local_protection`.
+//! module so card PS-251 can extend it without growing `local_protection`. The
+//! one derivation from the root key, so this file makes a `RootKeyUse::Hedge`;
+//! its content is held by its reviewed digest in `tests/capability_files.txt`
+//! (card PS-863).
 
-use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::ZeroizeOnDrop;
 
 use super::RootKey;
+use super::key_material::RootKeyUse;
 use crate::error::LocalProtectionError;
 use crate::random;
 use crate::secret::Secret;
@@ -30,6 +33,10 @@ impl ZeroizeOnDrop for HedgeKey {}
 /// Length of the hedge key.
 const HEDGE_KEY_LEN: usize = 32;
 
+/// This file's permission to read the root-key bytes. Its field is private here,
+/// so no other module can name a [`RootKeyUse::Hedge`].
+pub(super) struct HedgeUse(());
+
 impl HedgeKey {
     /// `HK` of `root_key`.
     ///
@@ -37,9 +44,13 @@ impl HedgeKey {
     ///
     /// [`LocalProtectionError::Internal`] never in practice (32 bytes is a
     /// valid HKDF length); typed so that nothing panics.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "PS-863: this file alone derives from the bytes of a root key"
+    )]
     pub(crate) fn derive(root_key: &RootKey) -> Result<Self, LocalProtectionError> {
         let mut hedge_key = Self(Secret::zeroed());
-        Hkdf::<Sha256>::new(None, root_key.expose())
+        hkdf::Hkdf::<Sha256>::new(None, root_key.read(RootKeyUse::Hedge(HedgeUse(()))))
             .expand(random::HEDGE_KEY_DOMAIN, hedge_key.0.fill_in_place())
             .map_err(|_| LocalProtectionError::Internal)?;
         Ok(hedge_key)

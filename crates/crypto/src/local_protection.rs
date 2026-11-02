@@ -69,15 +69,14 @@ use pigeon_platform::memory::MemoryProbe;
 use zeroize::ZeroizeOnDrop;
 
 use self::engine::{Secrets, Target};
-use self::format::{ROOT_KEY_LEN, Wrap};
-use self::key_material::SeedHedge;
+use self::format::Wrap;
+use self::key_material::{RootKeyBlock, SeedHedge};
 use crate::clock::Clock;
 use crate::error::LocalProtectionError;
 use crate::kdf::{RamPolicy, UnlockBudget};
 use crate::password::Password;
 use crate::random;
 use crate::random::process_context::PROCESS;
-use crate::secret::Secret;
 use crate::seed::Seed;
 
 /// The platform capability of ADR 0002 section 2.6 (`password_optional`) and
@@ -131,7 +130,7 @@ pub struct UnlockEnvironment<'a> {
 /// The 256-bit root key (spec §3.3). A secret type: zeroized on drop, no
 /// `Debug`, `Display`, `Clone`, `Serialize` or bytes getter; it only leaves
 /// this crate sealed in a [`WrappedRootKey`].
-pub struct RootKey(Secret<[u8; ROOT_KEY_LEN]>);
+pub struct RootKey(RootKeyBlock);
 
 impl ZeroizeOnDrop for RootKey {}
 
@@ -1145,20 +1144,6 @@ mod tests {
         );
     }
 
-    /// Review SL-R-PS021 finding 2: the hand-written `ZeroizeOnDrop` marker is
-    /// bound to the field type (the `identity.rs` pattern): if the field stops
-    /// being a `Secret<[u8; 32]>` this does not compile.
-    #[test]
-    fn root_key_is_zeroize_on_drop_heap_storage() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        const _: fn(RootKey) -> Secret<[u8; ROOT_KEY_LEN]> = |key| key.0;
-        assert_zeroize_on_drop::<Secret<[u8; ROOT_KEY_LEN]>>();
-        assert_zeroize_on_drop::<RootKey>();
-        assert_eq!(ROOT_KEY_LEN, 32);
-        assert_eq!(size_of::<RootKey>(), size_of::<usize>());
-        assert_eq!(RootKey::zeroed().expose().len(), ROOT_KEY_LEN);
-    }
-
     /// ADR 0013 rows 5 and 6, wiring: with a planted `R`, the salt of a new
     /// wrap is the hedged derivation over `HK` and the preamble, and its nonce
     /// the one over `HK`, the root key and the wrap's full AAD.
@@ -1188,7 +1173,7 @@ mod tests {
             &r,
             WRAP_NONCE_DOMAIN,
             hedge_key.expose(),
-            root_key.expose(),
+            root_key.test_bytes(),
             &[&length_prefix(&aad).expect("short"), &aad],
         );
         assert_eq!(&bytes[20..32], &nonce);

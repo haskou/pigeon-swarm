@@ -47,7 +47,6 @@ use std::io::Write as _;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use hkdf::HkdfExtract;
 use rand09::rngs::OsRng;
 use rand09::{CryptoRng, RngCore, TryRngCore as _};
 use sha2::Sha256;
@@ -297,6 +296,16 @@ fn derive<const S: usize, const X: usize, const L: usize>(
     derive_from_pieces(r, domain, &[&secret[..], &extra[..]], context, output);
 }
 
+/// The extract step of C1 with `salt`. A function of its own because a pinned
+/// suppression site holds no macro (`tools/guards/keylint`).
+#[expect(
+    clippy::disallowed_types,
+    reason = "PS-863: the hedge construction of ADR 0013 section 3.2 lives here and nowhere else"
+)]
+fn extract_with_salt(salt: &[u8]) -> hkdf::HkdfExtract<Sha256> {
+    hkdf::HkdfExtract::<Sha256>::new(Some(salt))
+}
+
 /// C1 over `ikm_pieces`, fed to HMAC one after the other (never joined into a
 /// buffer): extract with `R` as the salt, wipe the PRK copy at once, expand
 /// with `domain ‖ 0x00 ‖ context`. The one body of both hedged entries.
@@ -308,7 +317,7 @@ fn derive_from_pieces<const L: usize>(
     output: &mut [u8; L],
 ) {
     const { assert!(L <= MAX_OUTPUT_LEN, "ADR 0013 section 3.2: L is at most 64") };
-    let mut extract = HkdfExtract::<Sha256>::new(Some(&r[..]));
+    let mut extract = extract_with_salt(&r[..]);
     for piece in ikm_pieces {
         extract.input_ikm(piece);
     }

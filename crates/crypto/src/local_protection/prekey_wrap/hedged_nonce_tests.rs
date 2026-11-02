@@ -65,7 +65,7 @@ fn the_nonce_derivation_matches_its_openssl_known_answer() {
         random::PRIVATE_PREKEYS_NONCE_DOMAIN,
         &counting::<32>(0x60),
         &[&plaintext],
-        &[&nonce_context(&aad(1, registration_id(), device()))],
+        &[&nonce_context(&prekeys_aad(1, registration_id(), device()))],
     )
     .expect("short");
     assert_eq!(nonce, kat::<NONCE_LEN>("private-prekeys-nonce"));
@@ -86,7 +86,7 @@ fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_plaintext_and_aad() {
         random::PRIVATE_PREKEYS_NONCE_DOMAIN,
         hedge_key.expose(),
         &[&plaintext],
-        &[&nonce_context(&aad(
+        &[&nonce_context(&prekeys_aad(
             FORMAT_VERSION,
             registration_id(),
             device(),

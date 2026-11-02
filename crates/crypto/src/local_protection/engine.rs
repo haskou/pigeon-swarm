@@ -182,7 +182,7 @@ pub(crate) fn unlock(
         && !environment.upgrade_gate.is_taken();
     let clock = may_raise.then_some(environment.clock);
     let (wrap_key, elapsed) = wrap_key(wrap, secrets, first_reading, ram, clock)?;
-    let root_key = seal::open(&wrap_key, &wrap.nonce, &wrap.aad(), &wrap.sealed)?;
+    let root_key = seal::open_root_key(&wrap_key, wrap)?;
     drop(wrap_key);
     // `wrap.pinned` is read only now, after the tag verified (section 2.5).
     let raised = elapsed.and_then(|elapsed| {
@@ -317,7 +317,7 @@ fn open_password_wrap<'w>(
         RamPolicy::Checked,
         None,
     )?;
-    let root_key = seal::open(&wrap_key, &wrap.nonce, &wrap.aad(), &wrap.sealed)?;
+    let root_key = seal::open_root_key(&wrap_key, wrap)?;
     Ok((wrap, header, root_key))
 }
 

@@ -8,7 +8,6 @@
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use signal_crypto::{Aes256GcmDecryption, Aes256GcmEncryption};
 
 use super::chunks::{FULL_CHUNK_LEN, chunk_nonce};
 use super::error::HistoryError;
@@ -244,6 +243,10 @@ fn the_reader_opens_vectors_a_to_d_to_their_plaintexts() {
 
 /// Seals one chunk with an explicit index and final flag, so a non-canonical
 /// object (vector E) can be built and its tags shown to verify.
+#[expect(
+    clippy::disallowed_types,
+    reason = "test: seals a chunk the writer refuses to write, under a vector's object key"
+)]
 fn seal_chunk(
     object_key: &[u8],
     header: &[u8],
@@ -253,7 +256,8 @@ fn seal_chunk(
 ) -> Vec<u8> {
     let mut sealed = plaintext.to_vec();
     let mut encryption =
-        Aes256GcmEncryption::new(object_key, &chunk_nonce(index, is_final), header).expect("key");
+        signal_crypto::Aes256GcmEncryption::new(object_key, &chunk_nonce(index, is_final), header)
+            .expect("key");
     encryption.encrypt(&mut sealed);
     sealed.extend_from_slice(&encryption.compute_tag());
     sealed
@@ -288,6 +292,21 @@ impl VectorE {
     }
 }
 
+/// Opens one chunk outside the crate's reader and checks its tag verifies.
+#[expect(
+    clippy::disallowed_types,
+    reason = "test: opens a chunk the reader refuses, under a vector's object key"
+)]
+fn open_chunk(object_key: &[u8], header: &[u8], index: u32, is_final: bool, sealed: &[u8]) {
+    let (body, tag) = sealed.split_at(sealed.len() - 16);
+    let mut plaintext = body.to_vec();
+    let mut decryption =
+        signal_crypto::Aes256GcmDecryption::new(object_key, &chunk_nonce(index, is_final), header)
+            .expect("key");
+    decryption.decrypt(&mut plaintext);
+    decryption.verify_tag(tag).expect("the tag verifies");
+}
+
 #[test]
 fn vector_e_is_malformed_before_any_key_derivation_although_its_tags_verify() {
     let file = vector_file();
@@ -306,13 +325,7 @@ fn vector_e_is_malformed_before_any_key_derivation_although_its_tags_verify() {
 
     // Both tags verify on their own: only the canonical-form rule refuses it.
     for (index, is_final, sealed) in [(0, false, first), (1, true, second)] {
-        let (body, tag) = sealed.split_at(sealed.len() - 16);
-        let mut plaintext = body.to_vec();
-        let mut decryption =
-            Aes256GcmDecryption::new(object_key, &chunk_nonce(index, is_final), header)
-                .expect("key");
-        decryption.decrypt(&mut plaintext);
-        decryption.verify_tag(tag).expect("the tag verifies");
+        open_chunk(object_key, header, index, is_final, sealed);
     }
 
     let seed = vector_seed(&file);

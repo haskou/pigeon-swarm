@@ -31,16 +31,14 @@ use zeroize::{ZeroizeOnDrop, Zeroizing};
 use super::RootKey;
 use super::format::{NONCE_LEN, ROOT_KEY_LEN, SEALED_LEN};
 use super::hedge_key::HedgeKey;
-use super::seal::{open_block_into, seal_block};
+use super::seal::{self, DatabaseKeyRead, database_key_aad};
 use crate::error::LocalProtectionError;
 use crate::random;
 use crate::secret::Secret;
 
-/// The purpose string at the start of the AAD (ADR 0001 section 2.3, amendment A9).
-const DATABASE_KEY_AAD: &[u8] = b"pigeon.store.sqlcipher.v1";
 /// The newest format version of the wrapped database key: the one the writer
 /// writes and the highest the reader accepts (ADR 0012 AG4).
-const FORMAT_VERSION: u8 = 1;
+pub(super) const FORMAT_VERSION: u8 = 1;
 /// The floor of the reader: the lowest format version it accepts. It only goes
 /// up, by a decision-log row and a release note (ADR 0012 AG3). The
 /// coexistence window of v1 is `[1, 1]`.
@@ -54,6 +52,12 @@ const STATEMENT_PREFIX: &[u8] = b"PRAGMA key = \"x'";
 const STATEMENT_SUFFIX: &[u8] = b"'\";";
 /// Length of the whole statement.
 const STATEMENT_LEN: usize = STATEMENT_PREFIX.len() + 2 * DATABASE_KEY_LEN + STATEMENT_SUFFIX.len();
+
+/// The permission of [`open_database_key`] to open a database key under the root
+/// key (`seal::open_database_key_into`). Its field is private to this file, so
+/// no other module of the crate opens one (card PS-863, the pattern of
+/// `device_auth::SealedKeyOpening`).
+pub(super) struct DatabaseKeyOpening(());
 
 /// The key of the `SQLCipher` database. A secret type (see the module docs).
 pub struct DatabaseKey(Secret<[u8; DATABASE_KEY_LEN]>);
@@ -95,16 +99,31 @@ impl WrappedDatabaseKey {
         self.0
     }
 
-    fn nonce(&self) -> [u8; NONCE_LEN] {
+    /// The format version byte of the record, the one its AAD was built with:
+    /// the opener reads it, so a later v2 reader still opens a v1 record.
+    pub(super) const fn version(&self) -> u8 {
+        self.0[0]
+    }
+
+    /// The nonce of the record, for the opener. Public data, stored in clear.
+    pub(super) fn nonce(&self) -> [u8; NONCE_LEN] {
         let mut nonce = [0_u8; NONCE_LEN];
         nonce.copy_from_slice(&self.0[1..=NONCE_LEN]);
         nonce
     }
 
-    fn sealed(&self) -> [u8; SEALED_LEN] {
+    /// The sealed key and its tag, for the opener. Ciphertext, not secret.
+    pub(super) fn sealed(&self) -> [u8; SEALED_LEN] {
         let mut sealed = [0_u8; SEALED_LEN];
         sealed.copy_from_slice(&self.0[1 + NONCE_LEN..]);
         sealed
+    }
+
+    /// A record of any version, past the reader's window, for the test that an
+    /// opener takes the version from the record. Compiled for the tests only.
+    #[cfg(test)]
+    pub(super) const fn from_test_record(bytes: [u8; Self::LEN]) -> Self {
+        Self(bytes)
     }
 }
 
@@ -137,6 +156,11 @@ impl DatabaseKey {
         let text =
             core::str::from_utf8(&statement[..]).map_err(|_| LocalProtectionError::Internal)?;
         apply(text)
+    }
+
+    /// The bytes, for the sealer alone: only `seal.rs` can make the permission.
+    pub(super) fn read(&self, _permission: DatabaseKeyRead) -> &[u8; DATABASE_KEY_LEN] {
+        self.0.expose()
     }
 
     fn zeroed() -> Self {
@@ -173,7 +197,7 @@ pub fn create_database_key(
         database_key.0.fill_in_place(),
     );
     let mut nonce = [0_u8; NONCE_LEN];
-    let associated_data = aad();
+    let associated_data = database_key_aad(FORMAT_VERSION);
     let prefix =
         random::length_prefix(&associated_data).map_err(|_| LocalProtectionError::Internal)?;
     random::hedged(
@@ -184,7 +208,7 @@ pub fn create_database_key(
         &mut nonce,
     );
     drop(hedge_key);
-    let sealed = seal_block(root_key.expose(), &nonce, &aad(), database_key.0.expose())?;
+    let sealed = seal::seal_database_key(root_key, &database_key, &nonce)?;
     let mut bytes = [0_u8; WrappedDatabaseKey::LEN];
     bytes[0] = FORMAT_VERSION;
     bytes[1..=NONCE_LEN].copy_from_slice(&nonce);
@@ -206,11 +230,10 @@ pub fn open_database_key(
     wrapped: &WrappedDatabaseKey,
 ) -> Result<DatabaseKey, LocalProtectionError> {
     let mut database_key = DatabaseKey::zeroed();
-    open_block_into(
-        root_key.expose(),
-        &wrapped.nonce(),
-        &aad(),
-        &wrapped.sealed(),
+    seal::open_database_key_into(
+        DatabaseKeyOpening(()),
+        root_key,
+        wrapped,
         database_key.0.fill_in_place(),
     )?;
     Ok(database_key)
@@ -226,14 +249,6 @@ const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
     } else {
         Ok(())
     }
-}
-
-/// The AAD: purpose string, then the format version.
-fn aad() -> [u8; DATABASE_KEY_AAD.len() + 1] {
-    let mut aad = [0_u8; DATABASE_KEY_AAD.len() + 1];
-    aad[..DATABASE_KEY_AAD.len()].copy_from_slice(DATABASE_KEY_AAD);
-    aad[DATABASE_KEY_AAD.len()] = FORMAT_VERSION;
-    aad
 }
 
 #[cfg(test)]
@@ -295,25 +310,13 @@ mod tests {
         );
     }
 
-    /// The AAD binds the purpose: the same ciphertext under the same key with
-    /// another AAD does not open (tested through the shared helper).
+    /// The AAD binds the purpose (the refusal of another label is the kind-swap
+    /// tests of the other record types).
     #[test]
     fn the_purpose_string_is_part_of_the_aad() {
-        assert_eq!(&aad()[..25], b"pigeon.store.sqlcipher.v1");
-        let root_key = RootKey::generate(None);
-        let (_, wrapped) = create_database_key(&root_key).expect("create");
-        let mut out = [0_u8; ROOT_KEY_LEN];
-        let mut other = aad();
-        other[0] = b'P';
-        assert!(
-            open_block_into(
-                root_key.expose(),
-                &wrapped.nonce(),
-                &other,
-                &wrapped.sealed(),
-                &mut out
-            )
-            .is_err()
+        assert_eq!(
+            &database_key_aad(FORMAT_VERSION)[..25],
+            b"pigeon.store.sqlcipher.v1"
         );
     }
 

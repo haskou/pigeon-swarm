@@ -13,7 +13,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hmac::{Hmac, KeyInit as _, Mac as _};
+use hmac::{KeyInit as _, Mac as _};
 use p256::elliptic_curve::sec1::ToSec1Point as _;
 use p256::{NonZeroScalar, PublicKey};
 use pigeon_platform::capability::Presence;
@@ -125,9 +125,17 @@ fn software_hmac(key: &[u8; 32], input: HardwareInput<'_>) -> Vec<u8> {
     let HardwareInput::HmacMessage(message) = input else {
         panic!("linux-tpm gets the fixed HMAC message");
     };
-    let mut hmac = <Hmac<Sha256>>::new_from_slice(key).expect("any key length");
-    hmac.update(message);
-    hmac.finalize().into_bytes().to_vec()
+    hmac_sha256(key, message)
+}
+
+#[expect(
+    clippy::disallowed_types,
+    reason = "test: the stand-in TPM computes a real HMAC-SHA256 under its known key"
+)]
+fn hmac_sha256(key: &[u8; 32], message: &[u8]) -> Vec<u8> {
+    let mut mac = <hmac::Hmac<Sha256>>::new_from_slice(key).expect("any key length");
+    mac.update(message);
+    mac.finalize().into_bytes().to_vec()
 }
 
 impl FactorSource for TestSource {

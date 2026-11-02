@@ -4,12 +4,13 @@
 //! records come from `tests/vectors/mailbox_key_wrap_oracle.mjs` (Node's
 //! OpenSSL), not from this crate.
 
-use super::received::{RECEIVED_WRITE_KEY, RECEIVED_WRITE_KEY_AAD, WrappedReceivedWriteKey};
+use super::received::{RECEIVED_WRITE_KEY, WrappedReceivedWriteKey};
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::device_auth::DeviceAuthKey;
 use crate::local_protection::database_key::{WrappedDatabaseKey, open_database_key};
 use crate::local_protection::device_key_wrap::WrappedDeviceAuthKey;
+use crate::local_protection::seal::scalar::{seal_received_write_key, seal_scalar_for_tests};
 use crate::mailbox_key::MailboxPublicKey;
 use crate::mailbox_write_key::MailboxWritePublicKey;
 use crate::random::tests::{counting, derive_with, kat, with_planted_r};
@@ -17,6 +18,22 @@ use crate::received_write_key::ReceivedWriteKey;
 use crate::registration_id::RegistrationId;
 use crate::secret_payload::SecretPayload;
 use crate::write_grant::{ReceivedWriteGrant, WriteGrant};
+
+/// A record of `kind` with the hedged nonce `wrap` would draw, for any pair of
+/// mailbox id and public half and any scalar: what a writer with a bug could have
+/// stored. The label and the AAD are built in `seal::scalar`.
+fn sealed_as(
+    root_key: &RootKey,
+    kind: &Kind,
+    mailbox_id: &MailboxId,
+    public_key: &[u8; PUBLIC_KEY_LEN],
+    scalar: &CurveScalar,
+) -> Result<Record, LocalProtectionError> {
+    let nonce = hedged_nonce(root_key, kind, mailbox_id, public_key, scalar)?;
+    let sealed =
+        seal_scalar_for_tests(root_key, kind.label, mailbox_id, public_key, scalar, &nonce)?;
+    Ok(Record::assemble(&nonce, &sealed))
+}
 
 const VECTORS: &str = include_str!("../../../tests/vectors/mailbox_key_wrap.txt");
 
@@ -129,7 +146,7 @@ fn the_label_alone_separates_the_two_kinds() {
     let key = mailbox_key();
     let public = key.public_key().expect("public");
     let mailbox_id = public.mailbox_id();
-    let as_write_record = Record::seal(
+    let as_write_record = sealed_as(
         &root_key,
         &MAILBOX_WRITE_KEY,
         &mailbox_id,
@@ -137,7 +154,7 @@ fn the_label_alone_separates_the_two_kinds() {
         key.scalar(),
     )
     .expect("seal");
-    let as_mailbox_record = Record::seal(
+    let as_mailbox_record = sealed_as(
         &root_key,
         &MAILBOX_KEY,
         &mailbox_id,
@@ -296,7 +313,7 @@ fn a_tag_valid_record_of_another_scalar_is_refused_as_malformed() {
     let root_key = RootKey::generate(None);
     let key = mailbox_key();
     let claimed = mailbox_key().public_key().expect("public");
-    let record = Record::seal(
+    let record = sealed_as(
         &root_key,
         &MAILBOX_KEY,
         &claimed.mailbox_id(),
@@ -310,7 +327,7 @@ fn a_tag_valid_record_of_another_scalar_is_refused_as_malformed() {
     );
     let write = write_key();
     let claimed = write_key().public_key().expect("public");
-    let record = Record::seal(
+    let record = sealed_as(
         &root_key,
         &MAILBOX_WRITE_KEY,
         &other_mailbox_id(),
@@ -361,17 +378,22 @@ fn the_aad_is_label_then_version_then_mailbox_id_then_public_half() {
     expected.push(1);
     expected.extend_from_slice(&[0x11; 32]);
     expected.extend_from_slice(&public);
-    assert_eq!(aad(MAILBOX_KEY_AAD, 1, &mailbox_id, &public), expected);
     assert_eq!(
-        aad(MAILBOX_WRITE_KEY_AAD, 1, &mailbox_id, &public)[..33],
+        scalar_aad(ScalarKind::Mailbox, 1, &mailbox_id, &public),
+        expected
+    );
+    assert_eq!(
+        scalar_aad(ScalarKind::MailboxWrite, 1, &mailbox_id, &public)[..33],
         *b"pigeon.store.mailbox-write-key.v1"
     );
 }
 
 #[test]
 fn the_labels_are_not_prefixes_of_each_other() {
-    assert!(!MAILBOX_KEY_AAD.starts_with(MAILBOX_WRITE_KEY_AAD));
-    assert!(!MAILBOX_WRITE_KEY_AAD.starts_with(MAILBOX_KEY_AAD));
+    let mailbox_label = ScalarKind::Mailbox.label();
+    let write_label = ScalarKind::MailboxWrite.label();
+    assert!(!mailbox_label.starts_with(write_label));
+    assert!(!write_label.starts_with(mailbox_label));
 }
 
 // Frozen vectors: made by the independent oracle, not by this crate.
@@ -392,10 +414,6 @@ fn row<const N: usize>(key: &str) -> [u8; N] {
 
 fn vector_root_key() -> RootKey {
     RootKey::from_test_bytes(row("root-key"))
-}
-
-fn scalar_of(name: &str) -> CurveScalar {
-    CurveScalar::from_private_bytes(&row::<32>(name))
 }
 
 #[test]
@@ -423,48 +441,48 @@ fn the_frozen_records_open_to_the_keys_the_oracle_derived() {
     assert_eq!(opened.public_key().expect("public"), wk_public);
 }
 
-/// The writer side: this crate's seal, with the oracle's nonce, produces the
-/// oracle's bytes. (`wrap` draws its own nonce, so the test goes through the
-/// same two private functions `wrap` uses, `seal_block` and `aad`.)
+/// The writer side: this crate's typed sealers, with the oracle's nonce, produce
+/// the oracle's bytes. (`wrap` draws its own nonce, so the test calls the same
+/// sealers `wrap` calls.)
 #[test]
 fn the_writer_produces_the_frozen_records_for_the_same_nonce() {
     let root_key = vector_root_key();
     let mailbox_id = MailboxId::new(row("mailbox-id"));
-    for (label, scalar, nonce, public, expected) in [
-        (
-            MAILBOX_KEY_AAD,
-            "mk-scalar",
-            "mk-nonce",
-            "mk-public",
-            "mk-record",
-        ),
-        (
-            MAILBOX_WRITE_KEY_AAD,
-            "wk-scalar",
-            "wk-nonce",
-            "wk-public",
-            "wk-record",
-        ),
-        (
-            RECEIVED_WRITE_KEY_AAD,
-            "wk-scalar",
-            "received-nonce",
-            "wk-public",
-            "received-record",
-        ),
-    ] {
-        let sealed = seal_block(
-            root_key.expose(),
-            &row::<NONCE_LEN>(nonce),
-            &aad(label, FORMAT_VERSION, &mailbox_id, &row(public)),
-            scalar_of(scalar).expose(),
-        )
-        .expect("seal");
-        let mut record = vec![FORMAT_VERSION];
-        record.extend_from_slice(&row::<NONCE_LEN>(nonce));
-        record.extend_from_slice(&sealed);
-        assert_eq!(record, row::<RECORD_LEN>(expected), "{expected}");
-    }
+    let own_nonce = row::<NONCE_LEN>("mk-nonce");
+    let sealed = seal_mailbox_key(
+        &root_key,
+        &MailboxKey::from_test_bytes(&row("mk-scalar")),
+        &own_nonce,
+    )
+    .expect("seal");
+    assert_eq!(
+        Record::assemble(&own_nonce, &sealed).0,
+        row::<RECORD_LEN>("mk-record")
+    );
+    let write_nonce = row::<NONCE_LEN>("wk-nonce");
+    let sealed = seal_mailbox_write_key(
+        &root_key,
+        &MailboxWriteKey::from_test_bytes(&row("wk-scalar")),
+        &mailbox_id,
+        &write_nonce,
+    )
+    .expect("seal");
+    assert_eq!(
+        Record::assemble(&write_nonce, &sealed).0,
+        row::<RECORD_LEN>("wk-record")
+    );
+    let received_nonce = row::<NONCE_LEN>("received-nonce");
+    let sealed = seal_received_write_key(
+        &root_key,
+        &ReceivedWriteKey::from_grant_bytes(&row("wk-scalar")),
+        &mailbox_id,
+        &received_nonce,
+    )
+    .expect("seal");
+    assert_eq!(
+        Record::assemble(&received_nonce, &sealed).0,
+        row::<RECORD_LEN>("received-record")
+    );
 }
 
 /// Negative control for the vector test above: a record with another label
@@ -493,8 +511,8 @@ fn the_frozen_mailbox_record_does_not_open_under_the_write_key_label() {
 
 /// The scalars and the AAD of the known answers are those of the frozen
 /// vector file, so the nonce rows are computed over the same records.
-fn vector_aad(label: &[u8], public: &str) -> Vec<u8> {
-    aad(
+fn vector_aad(label: ScalarKind, public: &str) -> Vec<u8> {
+    scalar_aad(
         label,
         FORMAT_VERSION,
         &MailboxId::new(row("mailbox-id")),
@@ -523,14 +541,14 @@ fn the_nonce_domains_match_their_openssl_known_answers() {
         (
             random::MAILBOX_KEY_NONCE_DOMAIN,
             "mk-scalar",
-            MAILBOX_KEY_AAD,
+            ScalarKind::Mailbox,
             "mk-public",
             "mailbox-key-nonce",
         ),
         (
             random::MAILBOX_WRITE_KEY_NONCE_DOMAIN,
             "wk-scalar",
-            MAILBOX_WRITE_KEY_AAD,
+            ScalarKind::MailboxWrite,
             "wk-public",
             "mailbox-write-key-nonce",
         ),
@@ -566,8 +584,8 @@ fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_scalar_and_aad() {
         random::MAILBOX_KEY_NONCE_DOMAIN,
         hedge_key.expose(),
         key.scalar().expose(),
-        &[&nonce_context(&aad(
-            MAILBOX_KEY_AAD,
+        &[&nonce_context(&scalar_aad(
+            ScalarKind::Mailbox,
             FORMAT_VERSION,
             &public.mailbox_id(),
             &public.serialize(),
@@ -584,8 +602,8 @@ fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_scalar_and_aad() {
         random::MAILBOX_WRITE_KEY_NONCE_DOMAIN,
         hedge_key.expose(),
         write.scalar().expose(),
-        &[&nonce_context(&aad(
-            MAILBOX_WRITE_KEY_AAD,
+        &[&nonce_context(&scalar_aad(
+            ScalarKind::MailboxWrite,
             FORMAT_VERSION,
             &mailbox_id,
             &write_public.serialize(),
@@ -658,7 +676,7 @@ fn a_failed_write_check_is_internal_whatever_the_reopening_says() {
         Err(LocalProtectionError::Internal)
     );
     let other_public = mailbox_key().public_key().expect("public");
-    let record = Record::seal(
+    let record = sealed_as(
         &root_key,
         &MAILBOX_KEY,
         &other_public.mailbox_id(),
@@ -725,7 +743,7 @@ fn a_received_key_record_does_not_open_as_an_own_write_key() {
 fn an_own_write_key_record_does_not_open_as_a_received_key() {
     let root_key = RootKey::generate(None);
     let scalar = CurveScalar::from_private_bytes(&SHARED_SCALAR);
-    let own = Record::seal(
+    let own = sealed_as(
         &root_key,
         &MAILBOX_WRITE_KEY,
         &other_mailbox_id(),
@@ -872,7 +890,7 @@ fn the_version_of_a_received_record_is_checked_before_the_length() {
 fn a_tag_valid_received_record_of_another_scalar_is_refused_as_malformed() {
     let root_key = RootKey::generate(None);
     let other = ReceivedWriteKey::from_grant_bytes(&[0x43; 32]);
-    let record = Record::seal(
+    let record = sealed_as(
         &root_key,
         &RECEIVED_WRITE_KEY,
         &other_mailbox_id(),
@@ -903,9 +921,13 @@ fn the_aad_of_a_received_key_is_its_label_the_version_the_mailbox_id_and_the_pub
 
 #[test]
 fn the_received_label_is_no_prefix_of_another_label_nor_the_other_way_round() {
-    for other in [MAILBOX_KEY_AAD, MAILBOX_WRITE_KEY_AAD] {
-        assert!(!RECEIVED_WRITE_KEY_AAD.starts_with(other));
-        assert!(!other.starts_with(RECEIVED_WRITE_KEY_AAD));
+    let received_label = ScalarKind::ReceivedWrite.label();
+    for other in [
+        ScalarKind::Mailbox.label(),
+        ScalarKind::MailboxWrite.label(),
+    ] {
+        assert!(!received_label.starts_with(other));
+        assert!(!other.starts_with(received_label));
     }
 }
 
@@ -960,8 +982,8 @@ fn the_nonce_of_a_received_record_is_the_hedged_derivation_of_its_scalar_and_aad
         random::RECEIVED_WRITE_KEY_NONCE_DOMAIN,
         hedge_key.expose(),
         &SHARED_SCALAR,
-        &[&nonce_context(&aad(
-            RECEIVED_WRITE_KEY_AAD,
+        &[&nonce_context(&scalar_aad(
+            ScalarKind::ReceivedWrite,
             FORMAT_VERSION,
             &mailbox_id,
             &received_public().serialize(),
@@ -995,7 +1017,7 @@ fn a_constant_generator_repeats_a_received_nonce_only_for_the_same_input() {
             key.wrap(&root_key, &MailboxId::new([0x88; 32]))
                 .expect("wrap")
                 .to_bytes(),
-            Record::seal(
+            sealed_as(
                 &root_key,
                 &MAILBOX_WRITE_KEY,
                 &other_mailbox_id(),

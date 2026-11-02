@@ -147,6 +147,54 @@ const CONTROLS: &[Control] = &[
         entries: &["argon2::Argon2", "argon2::Params", "argon2::ParamsBuilder"],
         allowed_lint: None,
     },
+    // PS-863: the AEAD and KDF entry points with a chosen key.
+    Control {
+        name: "forbidden_chosen_key_types",
+        target: Target::Example,
+        lint: "disallowed_types",
+        noun: "type",
+        entries: &[
+            "signal_crypto::Aes256GcmEncryption",
+            "signal_crypto::Aes256GcmDecryption",
+            "hkdf::Hkdf",
+            "hkdf::HkdfExtract",
+            "hkdf::SimpleHkdf",
+            "hkdf::SimpleHkdfExtract",
+            "hkdf::GenericHkdf",
+            "hkdf::GenericHkdfExtract",
+            "signal_crypto::Aes256Ctr32",
+            "signal_crypto::CryptographicMac",
+            "hmac::Hmac",
+            "hmac::HmacReset",
+            "hmac::SimpleHmac",
+            "hmac::SimpleHmacReset",
+        ],
+        allowed_lint: None,
+    },
+    // PS-863: AES-CBC with a chosen key.
+    Control {
+        name: "forbidden_chosen_key_calls",
+        target: Target::Example,
+        lint: "disallowed_methods",
+        noun: "method",
+        entries: &[
+            "signal_crypto::aes_256_cbc_encrypt",
+            "signal_crypto::aes_256_cbc_decrypt",
+        ],
+        allowed_lint: None,
+    },
+    // PS-863: the raw output of a factor source.
+    Control {
+        name: "forbidden_factor_raw_calls",
+        target: Target::Example,
+        lint: "disallowed_methods",
+        noun: "method",
+        entries: &[
+            "pigeon_platform::keystore::FactorSource::raw_output",
+            "pigeon_platform::keystore::RawOutput::bytes",
+        ],
+        allowed_lint: None,
+    },
 ];
 
 fn crate_directory() -> PathBuf {
@@ -272,6 +320,29 @@ fn the_forbidden_argon2_types_are_refused_by_clippy() {
         .find(|control| control.name == "forbidden_argon2_types")
         .expect("listed");
     assert_control_fires(control);
+}
+
+fn assert_named_control_fires(name: &str) {
+    let control = CONTROLS
+        .iter()
+        .find(|control| control.name == name)
+        .expect("listed");
+    assert_control_fires(control);
+}
+
+#[test]
+fn the_forbidden_chosen_key_types_are_refused_by_clippy() {
+    assert_named_control_fires("forbidden_chosen_key_types");
+}
+
+#[test]
+fn the_forbidden_chosen_key_calls_are_refused_by_clippy() {
+    assert_named_control_fires("forbidden_chosen_key_calls");
+}
+
+#[test]
+fn the_forbidden_factor_raw_calls_are_refused_by_clippy() {
+    assert_named_control_fires("forbidden_factor_raw_calls");
 }
 
 #[test]

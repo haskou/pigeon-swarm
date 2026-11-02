@@ -37,7 +37,11 @@ pub(crate) const FORMAT_VERSION: u8 = 1;
 /// goes up, by a decision-log row and a release note (ADR 0012 AG3). The
 /// coexistence window of v1 is `[1, 1]`.
 pub(crate) const MIN_FORMAT_VERSION: u8 = 1;
-const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
+// A wrap does not store its version byte: `preamble_bytes` writes `FORMAT_VERSION`
+// back. With a floor below the newest version, `decode` would accept a record that
+// `encode` does not reproduce, so one value would have two encodings (security-lead
+// SL-PS841 finding F2, card PS-863). A second version needs a stored byte first.
+const _: () = assert!(MIN_FORMAT_VERSION == FORMAT_VERSION);
 /// Bit 0 of the flags byte: the user re-wrapped at the floor on purpose.
 const FLAG_PINNED: u8 = 0b0000_0001;
 /// AES-GCM nonce length.
@@ -196,7 +200,10 @@ fn to_array<const N: usize>(bytes: &[u8]) -> Result<[u8; N], LocalProtectionErro
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
+    use crate::kdf::header::{MEMORY_CAP_KIB, MEMORY_FLOOR_KIB, MEMORY_STEP_KIB};
     use crate::kdf::{HeaderError, KdfError};
 
     fn header() -> KdfHeader {
@@ -348,5 +355,75 @@ mod tests {
                 HeaderError::TimeNotFixed
             )))
         );
+    }
+
+    /// A well-formed record of every shape: every mode and kind the reader
+    /// accepts, the pinned flag where it exists, the whole memory window, any salt,
+    /// nonce and sealed bytes.
+    fn accepted_record() -> impl Strategy<Value = Vec<u8>> {
+        (
+            prop::sample::select(vec![
+                Mode::PasswordAndFactor,
+                Mode::NoPassword,
+                Mode::PasswordOnly,
+            ]),
+            prop::sample::select(vec![0x01_u8, 0x02, 0x03, 0x04, 0x10, 0x20]),
+            any::<bool>(),
+            0..=(MEMORY_CAP_KIB - MEMORY_FLOOR_KIB) / MEMORY_STEP_KIB,
+            any::<[u8; SALT_LEN]>(),
+            any::<[u8; NONCE_LEN]>(),
+            prop::collection::vec(any::<u8>(), SEALED_LEN),
+        )
+            .prop_map(|(mode, kind, pinned, step, salt, nonce, sealed)| {
+                let key_source = if mode.takes_password() {
+                    let memory_kib = MEMORY_FLOOR_KIB + step * MEMORY_STEP_KIB;
+                    KeySource::Password(KdfHeader::with_memory(memory_kib, salt).expect("window"))
+                } else {
+                    KeySource::NoPassword(salt)
+                };
+                Wrap {
+                    mode,
+                    kind: FactorKindId::from_byte(kind).expect("listed kind"),
+                    pinned: pinned && mode.takes_password(),
+                    key_source,
+                    nonce,
+                    sealed: sealed.try_into().expect("exact length"),
+                }
+                .encode()
+            })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        /// One value has one encoding (card PS-863, from PS-850): a record the
+        /// reader accepts is exactly what the writer writes for the value read.
+        /// Every value of every byte is tried, so an accepted variant of a version
+        /// or flags byte cannot be missed by chance.
+        #[test]
+        fn every_accepted_wrap_encodes_back_to_the_same_bytes(record in accepted_record()) {
+            let read = Wrap::decode(&record);
+            prop_assert!(read.is_ok(), "the generator gives accepted records");
+            prop_assert_eq!(read.map(|wrap| wrap.encode()), Ok(record.clone()));
+            for position in 0..record.len() {
+                for value in u8::MIN..=u8::MAX {
+                    let mut edited = record.clone();
+                    edited[position] = value;
+                    if let Ok(wrap) = Wrap::decode(&edited) {
+                        prop_assert_eq!(wrap.encode(), edited);
+                    }
+                }
+            }
+        }
+
+        /// Any bytes at all, of the two record lengths and others.
+        #[test]
+        fn arbitrary_bytes_never_decode_to_a_wrap_of_another_encoding(
+            bytes in prop::collection::vec(any::<u8>(), 0..=PASSWORD_WRAP_LEN + 1)
+        ) {
+            if let Ok(wrap) = Wrap::decode(&bytes) {
+                prop_assert_eq!(wrap.encode(), bytes);
+            }
+        }
     }
 }

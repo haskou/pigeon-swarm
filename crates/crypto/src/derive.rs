@@ -26,7 +26,6 @@
 //! overwritten. This is the residual risk of ADR 0001 section 3 (stack copies);
 //! the backstop is process hardening, not this module.
 
-use hkdf::Hkdf;
 use sha2::Sha256;
 
 use crate::error::CryptoError;
@@ -56,12 +55,16 @@ pub(crate) const DERIVED_KEY_LEN: usize = 32;
 ///
 /// [`CryptoError::Internal`] if HKDF refuses the length; 32 bytes is always
 /// valid for SHA-256, so this is unreachable in practice but never panics.
+#[expect(
+    clippy::disallowed_types,
+    reason = "PS-863: the labels of the seed derive through this function alone"
+)]
 pub(crate) fn expand_label(
     seed: &[u8; SEED_LEN],
     label: &[u8],
     output: &mut [u8; DERIVED_KEY_LEN],
 ) -> Result<(), CryptoError> {
-    Hkdf::<Sha256>::new(None, seed)
+    hkdf::Hkdf::<Sha256>::new(None, seed)
         .expand(label, output)
         .map_err(|_| CryptoError::Internal)
 }

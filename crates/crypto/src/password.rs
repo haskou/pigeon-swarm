@@ -26,6 +26,7 @@
 //! the locked `unicode-normalization` version changes, so a bump re-opens the
 //! residue review (and the vectors of section 2.9) before it lands.
 
+use crate::kdf::derivation::PasswordRead;
 use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::is_public_assigned;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
@@ -148,9 +149,20 @@ impl Password {
         *self.len
     }
 
-    /// The bytes in use (valid UTF-8). Crate-private: only the Argon2 wrapper
-    /// reads them (ADR 0002 section 2.2).
-    pub(crate) fn as_bytes(&self) -> &[u8] {
+    /// The bytes in use (valid UTF-8), for the Argon2 wrapper alone (ADR 0002
+    /// section 2.2): only `kdf/derivation.rs` can make the permission (card
+    /// PS-863).
+    pub(crate) fn read(&self, _permission: PasswordRead) -> &[u8] {
+        self.as_bytes()
+    }
+
+    /// The bytes, for the vectors of the tests of other modules.
+    #[cfg(test)]
+    pub(crate) fn test_bytes(&self) -> &[u8] {
+        self.as_bytes()
+    }
+
+    fn as_bytes(&self) -> &[u8] {
         &self.buf.expose()[..*self.len]
     }
 

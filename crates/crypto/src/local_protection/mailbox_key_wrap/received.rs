@@ -15,19 +15,15 @@ use pigeon_proto::mailbox::MailboxId;
 
 use super::super::RootKey;
 use super::super::format::{NONCE_LEN, SEALED_LEN};
-use super::{Kind, RECORD_LEN, Record, confirm_written};
+use super::super::seal::scalar::{ScalarKind, seal_received_write_key};
+use super::{Kind, RECORD_LEN, Record, confirm_written, hedged_nonce};
 use crate::error::LocalProtectionError;
-use crate::keys::PUBLIC_KEY_LEN;
 use crate::random;
 use crate::received_write_key::ReceivedWriteKey;
 
-/// The purpose string at the start of the AAD of a sealed received write key
-/// (ADR 0001 section 2.3 \[A4\], amendment \[A30\]).
-pub(super) const RECEIVED_WRITE_KEY_AAD: &[u8] = b"pigeon.store.received-write-key.v1";
-
 /// The record of a sealed received write key.
 pub(super) const RECEIVED_WRITE_KEY: Kind = Kind {
-    label: RECEIVED_WRITE_KEY_AAD,
+    label: ScalarKind::ReceivedWrite,
     nonce_domain: random::RECEIVED_WRITE_KEY_NONCE_DOMAIN,
 };
 
@@ -55,26 +51,26 @@ impl WrappedReceivedWriteKey {
         self.0.0
     }
 
-    /// The nonce, for `ReceivedWriteKey::open_sealed`.
-    pub(crate) fn nonce(&self) -> [u8; NONCE_LEN] {
+    /// The format version byte of the record, for the opener.
+    pub(in super::super) const fn version(&self) -> u8 {
+        self.0.version()
+    }
+
+    /// The nonce, for the opener.
+    pub(in super::super) fn nonce(&self) -> [u8; NONCE_LEN] {
         self.0.nonce()
     }
 
-    /// The sealed scalar and tag, for `ReceivedWriteKey::open_sealed`.
-    pub(crate) fn sealed(&self) -> [u8; SEALED_LEN] {
+    /// The sealed scalar and tag, for the opener.
+    pub(in super::super) fn sealed(&self) -> [u8; SEALED_LEN] {
         self.0.sealed()
     }
 
-    /// The AAD of a sealed received key for the mailbox and the registration
-    /// version the store holds: the label of this kind, the record's version,
-    /// `mailbox_id` and `public_key`.
-    pub(crate) fn associated_data(
-        &self,
-        mailbox_id: &MailboxId,
-        public_key: &[u8; PUBLIC_KEY_LEN],
-    ) -> Vec<u8> {
-        self.0
-            .associated_data(RECEIVED_WRITE_KEY.label, mailbox_id, public_key)
+    /// A record of any version, past the reader's window, for the test that an
+    /// opener takes the version from the record. Compiled for the tests only.
+    #[cfg(test)]
+    pub(in super::super) const fn from_test_record(bytes: [u8; RECORD_LEN]) -> Self {
+        Self(Record(bytes))
     }
 }
 
@@ -95,13 +91,15 @@ impl ReceivedWriteKey {
         let public = self
             .public_key()
             .map_err(|_| LocalProtectionError::Internal)?;
-        let wrapped = WrappedReceivedWriteKey(Record::seal(
+        let nonce = hedged_nonce(
             root_key,
             &RECEIVED_WRITE_KEY,
             mailbox_id,
             &public.serialize(),
             self.scalar(),
-        )?);
+        )?;
+        let sealed = seal_received_write_key(root_key, self, mailbox_id, &nonce)?;
+        let wrapped = WrappedReceivedWriteKey(Record::assemble(&nonce, &sealed));
         confirm_written(Self::open_sealed(root_key, &wrapped, mailbox_id, &public))?;
         Ok(wrapped)
     }

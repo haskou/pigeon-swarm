@@ -4,6 +4,9 @@
 
 use std::sync::Arc;
 
+use zeroize::Zeroizing;
+
+use super::super::seal::prekeys::{PRIVATE_PREKEYS_AAD, seal_prekey_plaintext_for_tests};
 use super::*;
 use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::identity::IdentityPrivateKey;
@@ -11,7 +14,9 @@ use crate::keys::test_support::{
     kyber_record_halves, real_curve_private_bytes, real_curve_public_bytes, real_kem_pair_bytes,
 };
 use crate::prekey_batch::generate_one_time_prekeys;
-use crate::prekeys::{MAX_HELD_ONE_TIME_PREKEYS, MAX_PREKEY_ID};
+use crate::prekeys::{
+    FIXED_PLAINTEXT_LEN, MAX_HELD_ONE_TIME_PREKEYS, MAX_PLAINTEXT_LEN, MAX_PREKEY_ID,
+};
 use crate::seed::Seed;
 use crate::test_directory::{DevicePeer, Offer, SEED_V1, SEED_V2, offer_holding};
 
@@ -72,10 +77,11 @@ fn open_it(root_key: &RootKey, sealed: &[u8]) -> Result<PrivatePrekeys, LocalPro
 /// with the real AEAD under the right key and AAD: what a writer with a bug
 /// (or a newer one) could have stored. Only the plaintext is the test's.
 fn sealed_around(root_key: &RootKey, plaintext: &[u8]) -> Vec<u8> {
-    seal_plaintext(
+    seal_prekey_plaintext_for_tests(
         root_key,
+        registration_id(),
+        device(),
         &[7_u8; NONCE_LEN],
-        &aad(FORMAT_VERSION, registration_id(), device()),
         plaintext,
     )
     .expect("seal")
@@ -529,21 +535,12 @@ fn an_id_out_of_range_a_duplicate_or_a_wrong_length_inside_the_tag_is_refused() 
     );
 }
 
-/// The purpose string is in the AAD: a record sealed with the device key's
-/// label (same root key, version and ids) is not a set of private prekeys.
+/// A wrapped database key is far too short to be read as prekeys. (The record
+/// under another purpose label is in `seal/tests.rs`: only that file seals under
+/// another label.)
 #[test]
-fn a_record_with_another_purpose_label_does_not_open() {
+fn a_wrapped_database_key_does_not_open_as_prekeys() {
     let root_key = RootKey::generate(None);
-    let (_, prekeys) = prekeys_holding(1);
-    let mut other = aad(FORMAT_VERSION, registration_id(), device());
-    other[..PRIVATE_PREKEYS_AAD.len()].copy_from_slice(b"pigeon.store.device-auth-key.v1");
-    let sealed =
-        seal_plaintext(&root_key, &[9; NONCE_LEN], &other, &plaintext_of(&prekeys)).expect("seal");
-    assert_eq!(
-        open_it(&root_key, &sealed).err(),
-        Some(LocalProtectionError::WrongPasswordOrFactor)
-    );
-    // And a wrapped database key is far too short to be read as prekeys.
     let (_, database_wrap) =
         crate::local_protection::database_key::create_database_key(&root_key).expect("create");
     let as_prekeys = database_wrap.to_bytes();
@@ -560,27 +557,19 @@ fn the_aad_is_purpose_then_version_then_registration_id_then_device_id() {
     expected.extend_from_slice(&4242_u32.to_be_bytes());
     expected.push(2);
     assert_eq!(
-        aad(1, registration_id(), device()).as_slice(),
+        prekeys_aad(1, registration_id(), device()).as_slice(),
         expected.as_slice()
     );
     assert_eq!(PRIVATE_PREKEYS_AAD.len(), 31);
 }
 
-/// The wiped-buffer promise is in the types: the plaintext and the decrypted
-/// copy are `Zeroizing`, and the opened value is a `PrivatePrekeys`, whose
+/// The wiped-buffer promise is in the types: the plaintext is `Zeroizing` (the
+/// decrypted copy is held in `seal/tests.rs`), and the opened value is a `PrivatePrekeys`, whose
 /// private keys are in wiped blocks (`prekeys/secrets.rs`).
 #[test]
 fn the_plaintext_buffers_are_zeroizing_types() {
     const _: fn(&PrivatePrekeys) -> Result<Zeroizing<Vec<u8>>, NotEncodable> =
         PrivatePrekeys::encode;
-    type OpenPlaintext = fn(
-        &RootKey,
-        &[u8],
-        &[u8],
-        &[u8],
-        &[u8],
-    ) -> Result<Zeroizing<Vec<u8>>, LocalProtectionError>;
-    const _: OpenPlaintext = open_plaintext;
 }
 
 #[test]

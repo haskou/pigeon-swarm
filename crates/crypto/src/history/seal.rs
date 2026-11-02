@@ -14,8 +14,6 @@
 //! AES-256-GCM is libsignal's own (`signal_crypto::Aes256GcmEncryption`, the
 //! implementation `local_protection` already uses).
 
-use signal_crypto::Aes256GcmEncryption;
-
 use super::chunks::{
     CHUNK_PLAINTEXT_LEN, TAG_LEN, check_plaintext_len, chunk_count_for_plaintext, chunk_nonce,
 };
@@ -89,6 +87,10 @@ pub(super) fn seal_with_header(
 /// The object for `header_bytes` and `plaintext`: the header, then the chunks
 /// of section 2.6, each sealed with the header as its AAD. Taking the header as
 /// bytes is what lets the `#[cfg(test)]` bypass tests feed an edited header.
+#[expect(
+    clippy::disallowed_types,
+    reason = "PS-863: the AEAD of ADR 0019 section 2.2, under an object key only"
+)]
 pub(super) fn seal_chunks(
     object_key: &ObjectKey,
     header_bytes: &[u8; HEADER_LEN],
@@ -109,8 +111,9 @@ pub(super) fn seal_chunks(
         let nonce = chunk_nonce(index, is_final);
         // The cipher is built before the chunk is copied in, so a refusal can
         // never leave unencrypted plaintext in a buffer that is dropped unwiped.
-        let mut encryption = Aes256GcmEncryption::new(object_key.expose(), &nonce, header_bytes)
-            .map_err(|_| HistoryError::Internal)?;
+        let mut encryption =
+            signal_crypto::Aes256GcmEncryption::new(object_key.expose(), &nonce, header_bytes)
+                .map_err(|_| HistoryError::Internal)?;
         let body_start = object.len();
         object.extend_from_slice(&plaintext[start..end]);
         encryption.encrypt(&mut object[body_start..]);

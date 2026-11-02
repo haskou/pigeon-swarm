@@ -109,11 +109,9 @@ impl MailboxKey {
     ) -> Result<Self, LocalProtectionError> {
         let public = public_key.serialize();
         CurveScalar::open_sealed(
-            ScalarOpening::MailboxKey(MailboxKeyOpening(())),
+            ScalarOpening::MailboxKey(MailboxKeyOpening(()), wrapped),
             root_key,
-            &wrapped.nonce(),
-            &wrapped.associated_data(&public_key.mailbox_id(), &public),
-            &wrapped.sealed(),
+            &public_key.mailbox_id(),
             &public,
         )
         .map(Self)
@@ -149,6 +147,12 @@ impl MailboxKey {
     /// ones of the registered domains.
     pub(crate) fn sign(&self, message: &[u8]) -> Result<MailboxSignature, CryptoError> {
         self.0.sign(message).map(MailboxSignature::from_array)
+    }
+
+    /// A key of the given scalar, for the frozen vectors of the tests.
+    #[cfg(test)]
+    pub(crate) fn from_test_bytes(bytes: &[u8; crate::mailbox_scalar::SCALAR_LEN]) -> Self {
+        Self(CurveScalar::from_private_bytes(bytes))
     }
 
     /// The scalar, read only, for the seal of the store and the tests of this

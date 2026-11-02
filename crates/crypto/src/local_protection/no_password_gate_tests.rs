@@ -95,8 +95,8 @@ fn crafted_authentic_wrap(kind_byte: u8, factor: [u8; 32]) -> (RootKey, WrappedR
     let enforced = gated(factor, Presence::Enforced);
     let secrets = no_password(&enforced);
     let (key, _) = wrap_key(&wrap, &secrets, None, RamPolicy::Checked, None).expect("wrap key");
-    wrap.sealed = seal::seal(&key, &wrap.nonce, &wrap.aad(), &root_key).expect("seal");
-    let opened = seal::open(&key, &wrap.nonce, &wrap.aad(), &wrap.sealed).expect("authentic");
+    wrap.sealed = seal::seal_root_key(&key, &wrap, &root_key).expect("seal");
+    let opened = seal::open_root_key(&key, &wrap).expect("authentic");
     assert!(opened.same_as(&root_key), "the crafted wrap is authentic");
     let stored = WrappedRootKey(wrap).to_bytes();
     let read = WrappedRootKey::from_bytes(&stored).expect("well-formed on disk");

@@ -2222,7 +2222,7 @@ fn every_planted_way_to_read_the_seed_block_is_found() {
 const CAPABILITY_MANIFEST: &str = include_str!("capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-const CAPABILITY_FILES: [(&str, &[u8]); 12] = [
+const CAPABILITY_FILES: [(&str, &[u8]); 27] = [
     ("src/creation.rs", include_bytes!("../src/creation.rs")),
     ("src/seed.rs", include_bytes!("../src/seed.rs")),
     ("src/seed/block.rs", include_bytes!("../src/seed/block.rs")),
@@ -2270,6 +2270,61 @@ const CAPABILITY_FILES: [(&str, &[u8]); 12] = [
     (
         "src/received_write_key.rs",
         include_bytes!("../src/received_write_key.rs"),
+    ),
+    // PS-863 (SL-HOLD863 R): the block of the root key, the two other files that
+    // make a `RootKeyUse`, the children of `seal.rs` that seal under it, and the
+    // files that read the bytes of the wrap key and of its inputs.
+    (
+        "src/local_protection/key_material.rs",
+        include_bytes!("../src/local_protection/key_material.rs"),
+    ),
+    (
+        "src/local_protection/hedge_key.rs",
+        include_bytes!("../src/local_protection/hedge_key.rs"),
+    ),
+    (
+        "src/local_protection/seal/scalar.rs",
+        include_bytes!("../src/local_protection/seal/scalar.rs"),
+    ),
+    (
+        "src/local_protection/seal/prekeys.rs",
+        include_bytes!("../src/local_protection/seal/prekeys.rs"),
+    ),
+    (
+        "src/local_protection/seal/seed.rs",
+        include_bytes!("../src/local_protection/seal/seed.rs"),
+    ),
+    (
+        "src/kdf/combine.rs",
+        include_bytes!("../src/kdf/combine.rs"),
+    ),
+    (
+        "src/kdf/derivation.rs",
+        include_bytes!("../src/kdf/derivation.rs"),
+    ),
+    ("src/factor.rs", include_bytes!("../src/factor.rs")),
+    // PS-863 L2-a: the other product files that may name a banned AEAD or KDF entry
+    // point (`clippy.toml`; each site is a row of `suppression-sites.txt`).
+    ("src/derive.rs", include_bytes!("../src/derive.rs")),
+    ("src/random.rs", include_bytes!("../src/random.rs")),
+    (
+        "src/history/keys.rs",
+        include_bytes!("../src/history/keys.rs"),
+    ),
+    (
+        "src/history/seal.rs",
+        include_bytes!("../src/history/seal.rs"),
+    ),
+    (
+        "src/history/open.rs",
+        include_bytes!("../src/history/open.rs"),
+    ),
+    // PS-863 (SL-PS863): the only readers of the password bytes and of the database key
+    // bytes, where one word or one in-file function hands them to the whole crate.
+    ("src/password.rs", include_bytes!("../src/password.rs")),
+    (
+        "src/local_protection/database_key.rs",
+        include_bytes!("../src/local_protection/database_key.rs"),
     ),
 ];
 
@@ -2332,8 +2387,8 @@ fn a_body_redirect_in_any_capability_file_fails_the_digest() {
     );
     let seed_wrap = replaced(
         include_str!("../src/local_protection/seed_wrap.rs"),
-        "body.copy_from_slice(seed_bytes);",
-        "crate::other::keep(seed_bytes);\n    body.copy_from_slice(seed_bytes);",
+        "    let associated_data = seed_aad(FORMAT_VERSION, account_id);",
+        "    crate::other::keep(seed_bytes);\n    let associated_data = seed_aad(FORMAT_VERSION, account_id);",
     );
     let edited = [
         ("src/creation.rs", creation.as_str(), 0),
@@ -2381,8 +2436,8 @@ fn a_planted_device_key_builder_in_device_auth_or_seal_fails_the_digest() {
     );
     let seal = replaced(
         include_str!("../src/local_protection/seal.rs"),
-        "    open_block_into(root_key.expose(), nonce, aad, sealed, out)\n}",
-        "    let _ = (root_key, nonce, aad, sealed);\n    crate::random::fill(out);\n    Ok(())\n}",
+        "    open_block_into(\n        root_key.read(RootKeyUse::Seal(SealUse(()))),\n        &wrapped.nonce(),\n        &device_key_aad(wrapped.version(), registration_id),\n        &wrapped.sealed(),\n        out,\n    )\n}",
+        "    let _ = (root_key, wrapped, registration_id);\n    crate::random::fill(out);\n    Ok(())\n}",
     );
     let edited = [
         ("src/device_auth.rs", builder.as_str(), 5),
@@ -2610,6 +2665,248 @@ fn a_planted_mailbox_key_builder_in_an_owning_file_fails_the_digest() {
             "{edited_path}: {findings:?}"
         );
     }
+}
+
+/// The planted ungated readers of SL-PS863: one word or one in-file function hands the
+/// password bytes or the database key bytes to the crate, and only the digest sees it.
+/// The positions are the ones of [`CAPABILITY_FILES`].
+fn planted_ungated_reader_edits() -> Vec<(&'static str, String, usize)> {
+    let password = include_str!("../src/password.rs");
+    let database_key = include_str!("../src/local_protection/database_key.rs");
+    vec![
+        (
+            "src/password.rs",
+            replaced(
+                password,
+                "    fn as_bytes(&self) -> &[u8] {",
+                "    pub(crate) fn as_bytes(&self) -> &[u8] {",
+            ),
+            25,
+        ),
+        (
+            "src/local_protection/database_key.rs",
+            replaced(
+                database_key,
+                "    fn zeroed() -> Self {",
+                "    pub(super) fn ungated(&self) -> &[u8; DATABASE_KEY_LEN] {\n        self.0.expose()\n    }\n\n    fn zeroed() -> Self {",
+            ),
+            26,
+        ),
+    ]
+}
+
+/// The planted edits of card PS-863 (SL-HOLD863 R): rustc privacy cannot refuse an
+/// edit inside the files that hold the block or make a token, so an ungated reader
+/// of the block, a raw sealer next to the private block functions and a token made
+/// in another file of the set each fail the digest. The positions are the ones of
+/// [`CAPABILITY_FILES`].
+fn planted_root_key_holder_edits() -> Vec<(&'static str, String, usize)> {
+    let key_material = include_str!("../src/local_protection/key_material.rs");
+    let seal = include_str!("../src/local_protection/seal.rs");
+    let seed_wrap = include_str!("../src/local_protection/seed_wrap.rs");
+    let hedge_key = include_str!("../src/local_protection/hedge_key.rs");
+    let combine = include_str!("../src/kdf/combine.rs");
+    let derivation = include_str!("../src/kdf/derivation.rs");
+    let factor = include_str!("../src/factor.rs");
+    let token = "\nfn planted() -> RootKeyUse { RootKeyUse::Seal(SealUse(())) }";
+    vec![
+        (
+            "src/local_protection/key_material.rs",
+            replaced(
+                key_material,
+                "    fn zeroed() -> Self {",
+                "    pub(super) fn ungated(&self) -> &[u8; ROOT_KEY_LEN] {\n        self.expose()\n    }\n\n    fn zeroed() -> Self {",
+            ),
+            12,
+        ),
+        (
+            "src/local_protection/seal.rs",
+            replaced(
+                seal,
+                "/// Length of the AAD of a device key: purpose, version, registration id.",
+                "pub(super) fn raw_sealer(root_key: &RootKey, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8; ROOT_KEY_LEN]) -> Result<[u8; SEALED_LEN], LocalProtectionError> {\n    seal_block(root_key.read(RootKeyUse::Seal(SealUse(()))), nonce, aad, plaintext)\n}\n\n/// Length of the AAD of a device key: purpose, version, registration id.",
+            ),
+            6,
+        ),
+        (
+            "src/local_protection/hedge_key.rs",
+            replaced(
+                hedge_key,
+                "pub(super) struct HedgeUse(());",
+                &format!("pub(super) struct HedgeUse(());{token}"),
+            ),
+            13,
+        ),
+        (
+            "src/local_protection/seed_wrap.rs",
+            replaced(
+                seed_wrap,
+                "pub(super) struct SeedUse(());",
+                &format!("pub(super) struct SeedUse(());{token}"),
+            ),
+            4,
+        ),
+        (
+            "src/local_protection/seal/scalar.rs",
+            replaced(
+                include_str!("../src/local_protection/seal/scalar.rs"),
+                "/// The AAD of a sealed scalar:",
+                "pub(in super::super) fn raw_sealer(root_key: &RootKey, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &[u8; SCALAR_LEN]) -> Result<[u8; SEALED_LEN], LocalProtectionError> {\n    seal_block(root_key.read(RootKeyUse::Seal(SealUse(()))), nonce, aad, plaintext)\n}\n\n/// The AAD of a sealed scalar:",
+            ),
+            14,
+        ),
+        (
+            "src/local_protection/seal/prekeys.rs",
+            replaced(
+                include_str!("../src/local_protection/seal/prekeys.rs"),
+                "/// The record is built in a wiped buffer:",
+                "pub(in super::super) fn raw_sealer(root_key: &RootKey, nonce: &[u8; NONCE_LEN], aad: &[u8], plaintext: &mut [u8]) -> Result<[u8; TAG_LEN], LocalProtectionError> {\n    encrypt_in_place(root_key.read(RootKeyUse::Seal(SealUse(()))), nonce, aad, plaintext)\n}\n\n/// The record is built in a wiped buffer:",
+            ),
+            15,
+        ),
+        (
+            "src/local_protection/seal/seed.rs",
+            replaced(
+                include_str!("../src/local_protection/seal/seed.rs"),
+                "use super::super::RootKey;",
+                "use super::super::RootKey;\npub(in super::super) use super::seal_block as raw_block;",
+            ),
+            16,
+        ),
+        (
+            "src/kdf/combine.rs",
+            replaced(
+                combine,
+                "pub(crate) struct CombineUse(());",
+                "pub(crate) struct CombineUse(());\nfn planted(factor: &Factor) -> [u8; FACTOR_LEN] { *factor.read(CombineUse(())) }",
+            ),
+            17,
+        ),
+        (
+            "src/kdf/derivation.rs",
+            replaced(
+                derivation,
+                "pub(crate) struct PasswordRead(());",
+                "pub(crate) struct PasswordRead(());\npub(crate) fn planted(password: &Password) -> &[u8] { password.read(PasswordRead(())) }",
+            ),
+            18,
+        ),
+        (
+            "src/factor.rs",
+            replaced(
+                factor,
+                "    fn expose(&self) -> &[u8; FACTOR_LEN] {",
+                "    pub(crate) fn ungated(&self) -> &[u8; FACTOR_LEN] {\n        self.expose()\n    }\n\n    fn expose(&self) -> &[u8; FACTOR_LEN] {",
+            ),
+            19,
+        ),
+    ]
+}
+
+/// Criterion 3 of PS-863: a planted accessor, raw sealer or token in a file of the
+/// holder fails the digest, because rustc cannot see inside those files.
+#[test]
+fn a_planted_root_key_accessor_raw_sealer_or_token_fails_the_digest() {
+    let mut edits = planted_root_key_holder_edits();
+    edits.extend(planted_ungated_reader_edits());
+    for (edited_path, edited_text, index) in &edits {
+        let mut files = CAPABILITY_FILES;
+        assert_eq!(files[*index].0, *edited_path);
+        files[*index] = (edited_path, edited_text.as_bytes());
+        let findings = source_scan::capability::check_digests(CAPABILITY_MANIFEST, &files);
+        assert_eq!(findings.len(), 1, "{edited_path}: {findings:?}");
+        assert!(
+            findings[0].contains("capability file changed"),
+            "{edited_path}: {findings:?}"
+        );
+    }
+}
+
+/// The reviewed sites of a banned AEAD, KDF, Argon2 or raw-output item (PS-833), read at
+/// run time as a data file outside the crate, as `factor_vectors.rs` reads ADR 0008: the
+/// source-scope guard keeps it out of the compile inputs of this crate.
+fn suppression_sites() -> String {
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/guards/keylint/suppression-sites.txt"),
+    )
+    .expect("the suppression table is checked in")
+}
+
+/// The row files of this crate that compile into tests only, so a digest would hold
+/// no product code; `the_exempt_rows_are_test_modules` keeps them test-only.
+const TEST_ONLY_ROW_FILES: [(&str, &str); 3] = [
+    ("src/kdf/vectors.rs", "#[cfg(test)]\nmod vectors;"),
+    (
+        "src/history/vector_tests.rs",
+        "#[cfg(test)]\nmod vector_tests;",
+    ),
+    (
+        "src/factor/test_source.rs",
+        "#[cfg(test)]\npub(crate) mod test_source;",
+    ),
+];
+
+/// The product files with a suppression row of this crate that the digest manifest
+/// does not list. A file under `tests/` is a test target of its own.
+fn product_rows_without_a_digest(table: &str, manifest: &str) -> Vec<String> {
+    table
+        .lines()
+        .filter_map(|line| line.strip_prefix("row pigeon-crypto "))
+        .filter_map(|row| row.split_whitespace().next())
+        .filter(|file| {
+            !file.starts_with("tests/")
+                && !TEST_ONLY_ROW_FILES.iter().any(|(exempt, _)| exempt == file)
+                && !manifest
+                    .lines()
+                    .any(|line| line.ends_with(&format!("  {file}")))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Criterion 2 of PS-863 (L2-a): a suppression of a banned item sits only in a file
+/// whose content is reviewed by digest.
+#[test]
+fn every_product_suppression_row_of_this_crate_is_a_digested_file() {
+    assert_eq!(
+        product_rows_without_a_digest(&suppression_sites(), CAPABILITY_MANIFEST),
+        Vec::<String>::new()
+    );
+}
+
+/// The planted control of the rule above: a new row on an undigested file is found,
+/// and so is a digested file whose digest line is removed.
+#[test]
+fn a_planted_suppression_row_on_an_undigested_file_is_found() {
+    let planted = format!(
+        "{}\nrow pigeon-crypto src/planted.rs disallowed_types\n",
+        suppression_sites()
+    );
+    assert_eq!(
+        product_rows_without_a_digest(&planted, CAPABILITY_MANIFEST),
+        vec!["src/planted.rs".to_owned()]
+    );
+    let without_seal = CAPABILITY_MANIFEST
+        .lines()
+        .filter(|line| !line.ends_with("  src/local_protection/seal.rs"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        product_rows_without_a_digest(&suppression_sites(), &without_seal),
+        vec!["src/local_protection/seal.rs".to_owned()]
+    );
+}
+
+/// The exemption above names modules declared for tests only.
+#[test]
+fn the_exempt_rows_are_test_modules() {
+    let kdf = include_str!("../src/kdf.rs");
+    let history = include_str!("../src/history.rs");
+    let factor = include_str!("../src/factor.rs");
+    assert!(kdf.contains(TEST_ONLY_ROW_FILES[0].1));
+    assert!(history.contains(TEST_ONLY_ROW_FILES[1].1));
+    assert!(factor.contains(TEST_ONLY_ROW_FILES[2].1));
 }
 
 #[test]

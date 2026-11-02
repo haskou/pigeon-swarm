@@ -15,14 +15,12 @@
 //! The only way the store gets the bytes of a [`MailboxKey`] or a
 //! [`MailboxWriteKey`] is sealed: `wrap` for the store to write,
 //! `MailboxKey::open_sealed` and `MailboxWriteKey::open_sealed` to read them
-//! back. There is no accessor for the scalar in clear. This file seals and
-//! builds the AAD; the opening itself decrypts inside `mailbox_scalar.rs`,
-//! the file that owns the key block, so no writable block leaves it (card
-//! PS-741). The layout
+//! back. There is no accessor for the scalar in clear. The seal and the AAD are
+//! in `seal::scalar` (card PS-863); the opening decrypts into the block inside
+//! `mailbox_scalar.rs`, the file that owns it, so no writable block leaves it
+//! (card PS-741). This file keeps the record and the hedged nonce. The layout
 //! is the one of the sealed device key ([`super::device_key_wrap`]), with the
 //! purpose string, the mailbox id and the public half of the key in the AAD.
-//! The seal and the open are libsignal's AES-256-GCM through `signal_crypto`,
-//! as in the sealed root key, database key, device key and private prekeys.
 //!
 //! **Kind.** Each kind has its own label, so a sealed `MK` does not open as a
 //! `WK` (or as a device key, database key or set of prekeys) even under the
@@ -67,7 +65,7 @@ use pigeon_proto::mailbox::MailboxId;
 use super::RootKey;
 use super::format::{NONCE_LEN, SEALED_LEN};
 use super::hedge_key::HedgeKey;
-use super::seal::seal_block;
+use super::seal::scalar::{ScalarKind, scalar_aad, seal_mailbox_key, seal_mailbox_write_key};
 use crate::error::LocalProtectionError;
 use crate::keys::PUBLIC_KEY_LEN;
 use crate::mailbox_key::MailboxKey;
@@ -77,35 +75,29 @@ use crate::random;
 
 pub mod received;
 
-/// The purpose string at the start of the AAD of a sealed `MK` (registered in
-/// ADR 0001 section 2.3 \[A4\], amendment \[A23\]).
-const MAILBOX_KEY_AAD: &[u8] = b"pigeon.store.mailbox-key.v1";
-/// The purpose string at the start of the AAD of a sealed `WK` (ADR 0001
-/// section 2.3 \[A4\], amendment \[A23\]).
-const MAILBOX_WRITE_KEY_AAD: &[u8] = b"pigeon.store.mailbox-write-key.v1";
-/// The labels of one kind of record: the purpose string of its AAD and the
-/// domain of its hedged nonce (ADR 0013 row 28).
+/// One kind of record: its label and the domain of its hedged nonce (ADR 0013
+/// row 28).
 struct Kind {
     /// The start of the AAD.
-    label: &'static [u8],
+    label: ScalarKind,
     /// The registered `pigeon.random.*` domain of the nonce.
     nonce_domain: &'static [u8],
 }
 
 /// The record of a sealed `MK`.
 const MAILBOX_KEY: Kind = Kind {
-    label: MAILBOX_KEY_AAD,
+    label: ScalarKind::Mailbox,
     nonce_domain: random::MAILBOX_KEY_NONCE_DOMAIN,
 };
 /// The record of a sealed `WK`.
 const MAILBOX_WRITE_KEY: Kind = Kind {
-    label: MAILBOX_WRITE_KEY_AAD,
+    label: ScalarKind::MailboxWrite,
     nonce_domain: random::MAILBOX_WRITE_KEY_NONCE_DOMAIN,
 };
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
-const FORMAT_VERSION: u8 = 1;
+pub(super) const FORMAT_VERSION: u8 = 1;
 /// The floor of the reader (ADR 0012 AG3). The coexistence window of v1 is
 /// `[1, 1]`.
 const MIN_FORMAT_VERSION: u8 = 1;
@@ -145,25 +137,26 @@ impl WrappedMailboxKey {
         self.0.0
     }
 
-    /// The nonce, for `MailboxKey::open_sealed`.
-    pub(crate) fn nonce(&self) -> [u8; NONCE_LEN] {
+    /// The format version byte of the record, for the opener.
+    pub(super) const fn version(&self) -> u8 {
+        self.0.version()
+    }
+
+    /// The nonce, for the opener.
+    pub(super) fn nonce(&self) -> [u8; NONCE_LEN] {
         self.0.nonce()
     }
 
-    /// The sealed scalar and tag, for `MailboxKey::open_sealed`.
-    pub(crate) fn sealed(&self) -> [u8; SEALED_LEN] {
+    /// The sealed scalar and tag, for the opener.
+    pub(super) fn sealed(&self) -> [u8; SEALED_LEN] {
         self.0.sealed()
     }
 
-    /// The AAD of a sealed `MK` for the mailbox the store holds: the label of
-    /// this kind, the record's version, `mailbox_id` and `public_key`.
-    pub(crate) fn associated_data(
-        &self,
-        mailbox_id: &MailboxId,
-        public_key: &[u8; PUBLIC_KEY_LEN],
-    ) -> Vec<u8> {
-        self.0
-            .associated_data(MAILBOX_KEY_AAD, mailbox_id, public_key)
+    /// A record of any version, past the reader's window, for the test that an
+    /// opener takes the version from the record. Compiled for the tests only.
+    #[cfg(test)]
+    pub(super) const fn from_test_record(bytes: [u8; RECORD_LEN]) -> Self {
+        Self(Record(bytes))
     }
 }
 
@@ -187,26 +180,26 @@ impl WrappedMailboxWriteKey {
         self.0.0
     }
 
-    /// The nonce, for `MailboxWriteKey::open_sealed`.
-    pub(crate) fn nonce(&self) -> [u8; NONCE_LEN] {
+    /// The format version byte of the record, for the opener.
+    pub(super) const fn version(&self) -> u8 {
+        self.0.version()
+    }
+
+    /// The nonce, for the opener.
+    pub(super) fn nonce(&self) -> [u8; NONCE_LEN] {
         self.0.nonce()
     }
 
-    /// The sealed scalar and tag, for `MailboxWriteKey::open_sealed`.
-    pub(crate) fn sealed(&self) -> [u8; SEALED_LEN] {
+    /// The sealed scalar and tag, for the opener.
+    pub(super) fn sealed(&self) -> [u8; SEALED_LEN] {
         self.0.sealed()
     }
 
-    /// The AAD of a sealed `WK` for the mailbox and the registration version
-    /// the store holds: the label of this kind, the record's version,
-    /// `mailbox_id` and `public_key`.
-    pub(crate) fn associated_data(
-        &self,
-        mailbox_id: &MailboxId,
-        public_key: &[u8; PUBLIC_KEY_LEN],
-    ) -> Vec<u8> {
-        self.0
-            .associated_data(MAILBOX_WRITE_KEY_AAD, mailbox_id, public_key)
+    /// A record of any version, past the reader's window, for the test that an
+    /// opener takes the version from the record. Compiled for the tests only.
+    #[cfg(test)]
+    pub(super) const fn from_test_record(bytes: [u8; RECORD_LEN]) -> Self {
+        Self(Record(bytes))
     }
 }
 
@@ -223,13 +216,15 @@ impl MailboxKey {
         let public = self
             .public_key()
             .map_err(|_| LocalProtectionError::Internal)?;
-        let wrapped = WrappedMailboxKey(Record::seal(
+        let nonce = hedged_nonce(
             root_key,
             &MAILBOX_KEY,
             &public.mailbox_id(),
             &public.serialize(),
             self.scalar(),
-        )?);
+        )?;
+        let sealed = seal_mailbox_key(root_key, self, &nonce)?;
+        let wrapped = WrappedMailboxKey(Record::assemble(&nonce, &sealed));
         confirm_written(Self::open_sealed(root_key, &wrapped, &public))?;
         Ok(wrapped)
     }
@@ -252,20 +247,22 @@ impl MailboxWriteKey {
         let public = self
             .public_key()
             .map_err(|_| LocalProtectionError::Internal)?;
-        let wrapped = WrappedMailboxWriteKey(Record::seal(
+        let nonce = hedged_nonce(
             root_key,
             &MAILBOX_WRITE_KEY,
             mailbox_id,
             &public.serialize(),
             self.scalar(),
-        )?);
+        )?;
+        let sealed = seal_mailbox_write_key(root_key, self, mailbox_id, &nonce)?;
+        let wrapped = WrappedMailboxWriteKey(Record::assemble(&nonce, &sealed));
         confirm_written(Self::open_sealed(root_key, &wrapped, mailbox_id, &public))?;
         Ok(wrapped)
     }
 }
 
-/// The 61 stored bytes, common to every kind; the kind is the label the caller
-/// passes, so the public types cannot disagree with their label.
+/// The 61 stored bytes, common to every kind; the kind is the type that holds
+/// them, so the public types cannot disagree with their label.
 #[derive(Clone, PartialEq, Eq)]
 struct Record([u8; RECORD_LEN]);
 
@@ -282,34 +279,19 @@ impl Record {
             .map_err(|_| LocalProtectionError::Malformed)
     }
 
-    /// Encrypts `scalar` under `root_key` with a hedged nonce bound to the
-    /// scalar and to the whole AAD (ADR 0013 row 28).
-    fn seal(
-        root_key: &RootKey,
-        kind: &Kind,
-        mailbox_id: &MailboxId,
-        public_key: &[u8; PUBLIC_KEY_LEN],
-        scalar: &CurveScalar,
-    ) -> Result<Self, LocalProtectionError> {
-        let associated_data = aad(kind.label, FORMAT_VERSION, mailbox_id, public_key);
-        let prefix =
-            random::length_prefix(&associated_data).map_err(|_| LocalProtectionError::Internal)?;
-        let hedge_key = HedgeKey::derive(root_key)?;
-        let mut nonce = [0_u8; NONCE_LEN];
-        random::hedged(
-            kind.nonce_domain,
-            hedge_key.expose(),
-            scalar.expose(),
-            &[&prefix, &associated_data],
-            &mut nonce,
-        );
-        drop(hedge_key);
-        let sealed = seal_block(root_key.expose(), &nonce, &associated_data, scalar.expose())?;
+    /// The record of the writer's format version around a sealed scalar.
+    fn assemble(nonce: &[u8; NONCE_LEN], sealed: &[u8; SEALED_LEN]) -> Self {
         let mut bytes = [0_u8; RECORD_LEN];
         bytes[0] = FORMAT_VERSION;
-        bytes[1..=NONCE_LEN].copy_from_slice(&nonce);
-        bytes[1 + NONCE_LEN..].copy_from_slice(&sealed);
-        Ok(Self(bytes))
+        bytes[1..=NONCE_LEN].copy_from_slice(nonce);
+        bytes[1 + NONCE_LEN..].copy_from_slice(sealed);
+        Self(bytes)
+    }
+
+    /// The format version byte of the record, the one its AAD was built with:
+    /// the opener reads it, so a later v2 reader still opens a v1 record.
+    const fn version(&self) -> u8 {
+        self.0[0]
     }
 
     /// The nonce of the record.
@@ -325,17 +307,30 @@ impl Record {
         sealed.copy_from_slice(&self.0[1 + NONCE_LEN..]);
         sealed
     }
+}
 
-    /// The AAD the record was sealed under if it holds the key of
-    /// `public_key` for `mailbox_id`, with the version read from the record.
-    fn associated_data(
-        &self,
-        label: &[u8],
-        mailbox_id: &MailboxId,
-        public_key: &[u8; PUBLIC_KEY_LEN],
-    ) -> Vec<u8> {
-        aad(label, self.0[0], mailbox_id, public_key)
-    }
+/// The nonce of a record of `kind`, hedged and bound to the scalar and to the
+/// whole AAD (ADR 0013 row 28).
+fn hedged_nonce(
+    root_key: &RootKey,
+    kind: &Kind,
+    mailbox_id: &MailboxId,
+    public_key: &[u8; PUBLIC_KEY_LEN],
+    scalar: &CurveScalar,
+) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
+    let associated_data = scalar_aad(kind.label, FORMAT_VERSION, mailbox_id, public_key);
+    let prefix =
+        random::length_prefix(&associated_data).map_err(|_| LocalProtectionError::Internal)?;
+    let hedge_key = HedgeKey::derive(root_key)?;
+    let mut nonce = [0_u8; NONCE_LEN];
+    random::hedged(
+        kind.nonce_domain,
+        hedge_key.expose(),
+        scalar.expose(),
+        &[&prefix, &associated_data],
+        &mut nonce,
+    );
+    Ok(nonce)
 }
 
 /// The write check of ADR 0002 section 2.5 step 5: the record just sealed must
@@ -360,25 +355,6 @@ const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
     } else {
         Ok(())
     }
-}
-
-/// The AAD: purpose string, the format `version` of the record (read from the
-/// record when opening, so a later v2 reader still opens a v1 record), the
-/// mailbox id, then the public half of the key. Every part after the label has
-/// a fixed length, so the concatenation has one reading.
-fn aad(
-    label: &[u8],
-    version: u8,
-    mailbox_id: &MailboxId,
-    public_key: &[u8; PUBLIC_KEY_LEN],
-) -> Vec<u8> {
-    let mut aad =
-        Vec::with_capacity(label.len() + 1 + mailbox_id.as_bytes().len() + PUBLIC_KEY_LEN);
-    aad.extend_from_slice(label);
-    aad.push(version);
-    aad.extend_from_slice(mailbox_id.as_bytes());
-    aad.extend_from_slice(public_key);
-    aad
 }
 
 #[cfg(test)]

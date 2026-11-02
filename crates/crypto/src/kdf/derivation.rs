@@ -8,14 +8,18 @@
 //!    page is touched (`resize`) before hashing, inside `Zeroizing`;
 //! 4. `Argon2::hash_password_into_with_memory`, the only permitted entry point;
 //! 5. the matrix is wiped and freed when it drops at the end of the function;
-//! 6. `pw_key` leaves only as `Zeroizing<[u8; 32]>`.
+//! 6. `pw_key` leaves only as a [`PwKey`], whose bytes only `combine.rs` reads,
+//!    and the password's bytes are read only here, through the [`PasswordRead`]
+//!    this file makes (card PS-863). The content of this file is held by its
+//!    reviewed digest in `tests/capability_files.txt`.
 
 // `Argon2` and `Params` are named by full path inside `argon2id` only: a `use`
 // of a disallowed type is itself a lint hit, outside the function's `expect`.
 use argon2::{Algorithm, Block, Version};
 use pigeon_platform::memory::MemInfo;
-use zeroize::Zeroizing;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
+use super::combine::CombineUse;
 use super::header::{KdfHeader, LANES, PASSES};
 use super::{BYTES_PER_KIB, RamPolicy};
 use crate::kdf::KdfError;
@@ -27,6 +31,35 @@ pub(crate) const PW_KEY_LEN: usize = 32;
 /// Free RAM required beyond the matrix before an unlock derivation (ADR 0002
 /// section 2.4 step 2): 256 MiB.
 pub(crate) const UNLOCK_HEADROOM_BYTES: u64 = 256 * 1024 * 1024;
+
+/// This file's permission to read the bytes of a password. Its field is private
+/// here, so no other module reads them through it.
+pub(crate) struct PasswordRead(());
+
+/// The output of Argon2id in a zeroizing block. A secret type: no `Debug`,
+/// `Display`, `Clone`, `Serialize` or `Deref`; only `combine.rs` reads it.
+pub(crate) struct PwKey(Zeroizing<[u8; PW_KEY_LEN]>);
+
+impl ZeroizeOnDrop for PwKey {}
+
+impl PwKey {
+    /// The bytes, for the wrap key.
+    pub(crate) fn read(&self, _permission: CombineUse) -> &[u8; PW_KEY_LEN] {
+        &self.0
+    }
+
+    /// A key of the given bytes, for the vectors of the tests.
+    #[cfg(test)]
+    pub(crate) fn from_test_bytes(bytes: [u8; PW_KEY_LEN]) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+
+    /// The bytes, for the vectors of the tests.
+    #[cfg(test)]
+    pub(crate) fn test_bytes(&self) -> &[u8; PW_KEY_LEN] {
+        &self.0
+    }
+}
 
 /// Derives `pw_key` from `password` with the parameters of `header`.
 ///
@@ -42,9 +75,14 @@ pub(crate) fn pw_key(
     header: &KdfHeader,
     memory: Option<MemInfo>,
     policy: RamPolicy,
-) -> Result<Zeroizing<[u8; PW_KEY_LEN]>, KdfError> {
+) -> Result<PwKey, KdfError> {
     check_free_memory(header.memory_kib(), memory, policy)?;
-    argon2id(password.as_bytes(), header.salt(), header.memory_kib())
+    argon2id(
+        password.read(PasswordRead(())),
+        header.salt(),
+        header.memory_kib(),
+    )
+    .map(PwKey)
 }
 
 /// Step 2: the advisory check. `Proceed` and an unknown reading pass.
@@ -111,6 +149,17 @@ pub(super) fn allocate_matrix(blocks: usize) -> Result<Zeroizing<Vec<Block>>, Kd
 mod tests {
     use super::*;
     use zeroize::Zeroize;
+
+    /// The hand-written `ZeroizeOnDrop` marker is bound to the field type (review
+    /// SL-R-PS021 finding 2): if the field stops being a zeroizing block this does
+    /// not compile.
+    #[test]
+    fn a_pw_key_is_held_in_zeroize_on_drop_storage() {
+        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+        const _: fn(PwKey) -> Zeroizing<[u8; PW_KEY_LEN]> = |key| key.0;
+        assert_zeroize_on_drop::<Zeroizing<[u8; PW_KEY_LEN]>>();
+        assert_zeroize_on_drop::<PwKey>();
+    }
 
     fn reading(available_mib: u64) -> MemInfo {
         MemInfo {

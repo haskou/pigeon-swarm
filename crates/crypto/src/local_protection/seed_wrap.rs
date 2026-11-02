@@ -16,10 +16,10 @@
 //! through `Seed::seal_for_store`, which reads the block inside `seed/block.rs`
 //! and hands it to a `SeedSealing`; only this module can build one, so no
 //! other code of the crate gets the bytes through that exit. The seal and the
-//! open are libsignal's AES-256-GCM through `signal_crypto`, as for the device
-//! key, the private prekeys and the mailbox keys; the layout is theirs with
-//! another purpose string, so a sealed seed opens as nothing else and nothing
-//! else opens as a seed.
+//! open are in `seal::seed`, behind a permission only this file can make (card
+//! PS-863); the layout is the one of the device key, the private prekeys and the
+//! mailbox keys with another purpose string, so a sealed seed opens as nothing
+//! else and nothing else opens as a seed.
 //!
 //! **The account id is in the AAD, and is checked again after the tag.** The
 //! profile stores its account binding (`account.id.v1`) next to this record;
@@ -48,20 +48,17 @@
 //! the GHASH state inside `signal_crypto` have no `Drop` (ADR 0002 section
 //! 2.10 R1). The plaintext and the decrypted copy live in `Zeroizing` buffers.
 
-use signal_crypto::{Aes256GcmDecryption, Aes256GcmEncryption};
 use zeroize::Zeroizing;
 
 use super::RootKey;
 use super::format::{NONCE_LEN, TAG_LEN};
 use super::hedge_key::HedgeKey;
+use super::seal::seed::{SEALED_SEED_LEN, SEED_AAD_LEN, open_seed, seal_seed, seed_aad};
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::error::LocalProtectionError;
 use crate::random;
 use crate::seed::{SEED_LEN, Seed};
 
-/// The purpose string at the start of the AAD (registered in ADR 0001
-/// section 2.3 [A4], amendment [A27]).
-const SEED_AAD: &[u8] = b"pigeon.store.seed.v1";
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4).
 const FORMAT_VERSION: u8 = 1;
@@ -72,8 +69,11 @@ const _: () = assert!(MIN_FORMAT_VERSION <= FORMAT_VERSION);
 
 /// Bytes before the ciphertext: the version and the nonce.
 const HEADER_LEN: usize = 1 + NONCE_LEN;
-/// Length of the AAD: purpose string, format version, account id.
-const AAD_LEN: usize = SEED_AAD.len() + 1 + ACCOUNT_ID_LEN;
+
+/// This file's permission to read the root-key bytes through the seed's sealer
+/// and opener in `seal::seed`. Its field is private here, so only this file seals
+/// or opens a seed (card PS-863).
+pub(super) struct SeedUse(());
 
 /// A sealed seed: the stored form, 93 bytes. Not secret.
 #[derive(Clone, PartialEq, Eq)]
@@ -177,18 +177,11 @@ impl SealedSeed {
         account_id: &[u8; ACCOUNT_ID_LEN],
     ) -> Result<Zeroizing<[u8; SEED_LEN]>, LocalProtectionError> {
         let (header, rest) = self.0.split_at(HEADER_LEN);
-        let (body, tag) = rest.split_at(SEED_LEN);
         let (version, nonce) = (header[0], &header[1..]);
-        let mut plaintext = Zeroizing::new([0_u8; SEED_LEN]);
-        plaintext.copy_from_slice(body);
-        let mut decryption =
-            Aes256GcmDecryption::new(root_key.expose(), nonce, &aad(version, account_id))
-                .map_err(|_| LocalProtectionError::Internal)?;
-        decryption.decrypt(&mut *plaintext);
-        decryption
-            .verify_tag(tag)
-            .map_err(|_| LocalProtectionError::WrongPasswordOrFactor)?;
-        Ok(plaintext)
+        let sealed: &[u8; SEALED_SEED_LEN] = rest
+            .try_into()
+            .map_err(|_| LocalProtectionError::Internal)?;
+        open_seed(SeedUse(()), root_key, version, account_id, nonce, sealed)
     }
 }
 
@@ -205,9 +198,6 @@ pub(crate) struct SeedSealing<'a> {
 impl SeedSealing<'_> {
     /// Seals the 64 bytes of the seed's block. Called only by
     /// `SeedBlock::seal_for_store`, with the block's own bytes.
-    ///
-    /// The record is built in a wiped buffer: the bytes are copied in and
-    /// encrypted in place, so a failure part-way leaves no plaintext behind.
     pub(crate) fn seal(
         self,
         seed_bytes: &[u8; SEED_LEN],
@@ -224,19 +214,21 @@ fn seal_bytes(
     account_id: &[u8; ACCOUNT_ID_LEN],
     seed_bytes: &[u8; SEED_LEN],
 ) -> Result<SealedSeed, LocalProtectionError> {
-    let associated_data = aad(FORMAT_VERSION, account_id);
+    let associated_data = seed_aad(FORMAT_VERSION, account_id);
     let nonce = hedged_nonce(root_key, seed_bytes, &associated_data)?;
-    let mut record = Zeroizing::new([0_u8; SealedSeed::LEN]);
+    let sealed = seal_seed(
+        SeedUse(()),
+        root_key,
+        FORMAT_VERSION,
+        account_id,
+        seed_bytes,
+        &nonce,
+    )?;
+    let mut record = [0_u8; SealedSeed::LEN];
     record[0] = FORMAT_VERSION;
     record[1..HEADER_LEN].copy_from_slice(&nonce);
-    let (_, rest) = record.split_at_mut(HEADER_LEN);
-    let (body, tag) = rest.split_at_mut(SEED_LEN);
-    body.copy_from_slice(seed_bytes);
-    let mut encryption = Aes256GcmEncryption::new(root_key.expose(), &nonce, &associated_data)
-        .map_err(|_| LocalProtectionError::Internal)?;
-    encryption.encrypt(body);
-    tag.copy_from_slice(&encryption.compute_tag());
-    Ok(SealedSeed(*record))
+    record[HEADER_LEN..].copy_from_slice(&sealed);
+    Ok(SealedSeed(record))
 }
 
 /// The account id of `seed` (ADR 0001 section 2.9).
@@ -260,23 +252,12 @@ const fn check_version(version: u8) -> Result<(), LocalProtectionError> {
     }
 }
 
-/// The AAD: purpose string, the format `version` of the record (read from the
-/// record when opening, so a later v2 reader still opens a v1 record), then
-/// the account id.
-fn aad(version: u8, account_id: &[u8; ACCOUNT_ID_LEN]) -> [u8; AAD_LEN] {
-    let mut aad = [0_u8; AAD_LEN];
-    aad[..SEED_AAD.len()].copy_from_slice(SEED_AAD);
-    aad[SEED_AAD.len()] = version;
-    aad[SEED_AAD.len() + 1..].copy_from_slice(account_id);
-    aad
-}
-
 /// The nonce of ADR 0013 row 29: `S = HK` of `root_key`, `X` = the 64 seed
 /// bytes, context `u16 BE len(AAD) ‖ AAD`, from a fresh `R`.
 fn hedged_nonce(
     root_key: &RootKey,
     seed_bytes: &[u8; SEED_LEN],
-    associated_data: &[u8; AAD_LEN],
+    associated_data: &[u8; SEED_AAD_LEN],
 ) -> Result<[u8; NONCE_LEN], LocalProtectionError> {
     let prefix =
         random::length_prefix(associated_data).map_err(|_| LocalProtectionError::Internal)?;

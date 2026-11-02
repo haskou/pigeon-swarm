@@ -20,6 +20,7 @@
 //! `tests/capability_files.txt`.
 
 use pigeon_platform::clock::Clock;
+use pigeon_proto::mailbox::MailboxId;
 use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
 
@@ -29,7 +30,9 @@ use crate::keys::{
 };
 use crate::local_protection::RootKey;
 use crate::local_protection::hedge_key::HedgeKey;
-use crate::local_protection::seal::{NONCE_LEN, SEALED_LEN, open_scalar_under_root_key};
+use crate::local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey;
+use crate::local_protection::mailbox_key_wrap::{WrappedMailboxKey, WrappedMailboxWriteKey};
+use crate::local_protection::seal::scalar::open_scalar_under_root_key;
 use crate::mailbox_key::MailboxKeyOpening;
 use crate::mailbox_write_key::MailboxWriteKeyOpening;
 use crate::random::process_context::{PROCESS, ProcessState};
@@ -40,7 +43,9 @@ use crate::secret_payload::{SecretPayload, SecretPayloadError};
 pub(crate) const SCALAR_LEN: usize = PRIVATE_KEY_LEN;
 
 /// The permission to open a scalar sealed under the root key
-/// (`local_protection::seal::open_scalar_under_root_key`). Each variant holds
+/// (`local_protection::seal::scalar::open_scalar_under_root_key`), with the
+/// record of that kind: the opener chooses the label from the variant, and no
+/// caller passes an AAD (card PS-863). Each variant holds
 /// a token whose field is private to the file of its key type
 /// ([`MailboxKeyOpening`] in `mailbox_key.rs`, [`MailboxWriteKeyOpening`] in
 /// `mailbox_write_key.rs`, [`ReceivedWriteKeyOpening`] in
@@ -52,13 +57,13 @@ pub(crate) const SCALAR_LEN: usize = PRIVATE_KEY_LEN;
     clippy::enum_variant_names,
     reason = "each variant is named after the key type that asks"
 )]
-pub(crate) enum ScalarOpening {
+pub(crate) enum ScalarOpening<'record> {
     /// Asked by `MailboxKey::open_sealed`.
-    MailboxKey(MailboxKeyOpening),
+    MailboxKey(MailboxKeyOpening, &'record WrappedMailboxKey),
     /// Asked by `MailboxWriteKey::open_sealed`.
-    MailboxWriteKey(MailboxWriteKeyOpening),
+    MailboxWriteKey(MailboxWriteKeyOpening, &'record WrappedMailboxWriteKey),
     /// Asked by `ReceivedWriteKey::open_sealed`.
-    ReceivedWriteKey(ReceivedWriteKeyOpening),
+    ReceivedWriteKey(ReceivedWriteKeyOpening, &'record WrappedReceivedWriteKey),
 }
 
 /// A 32-byte private scalar in zeroizing heap storage. No `Debug`, `Display`,
@@ -118,20 +123,17 @@ impl CurveScalar {
     /// verify; [`LocalProtectionError::Malformed`] when it verified but the
     /// opened scalar is not the key of `public_key`.
     pub(crate) fn open_sealed(
-        permission: ScalarOpening,
+        permission: ScalarOpening<'_>,
         root_key: &RootKey,
-        nonce: &[u8; NONCE_LEN],
-        associated_data: &[u8],
-        sealed: &[u8; SEALED_LEN],
+        mailbox_id: &MailboxId,
         public_key: &[u8; PUBLIC_KEY_LEN],
     ) -> Result<Self, LocalProtectionError> {
         let mut scalar = Self::zeroed();
         open_scalar_under_root_key(
             permission,
             root_key,
-            nonce,
-            associated_data,
-            sealed,
+            mailbox_id,
+            public_key,
             scalar.fill_in_place(),
         )?;
         let derived = scalar

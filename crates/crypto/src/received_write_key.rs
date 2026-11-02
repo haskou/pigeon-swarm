@@ -72,11 +72,9 @@ impl ReceivedWriteKey {
     ) -> Result<Self, LocalProtectionError> {
         let public = public_key.serialize();
         CurveScalar::open_sealed(
-            ScalarOpening::ReceivedWriteKey(ReceivedWriteKeyOpening(())),
+            ScalarOpening::ReceivedWriteKey(ReceivedWriteKeyOpening(()), wrapped),
             root_key,
-            &wrapped.nonce(),
-            &wrapped.associated_data(mailbox_id, &public),
-            &wrapped.sealed(),
+            mailbox_id,
             &public,
         )
         .map(Self)

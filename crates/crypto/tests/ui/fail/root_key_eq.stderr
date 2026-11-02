@@ -9,5 +9,5 @@ error[E0369]: binary operation `==` cannot be applied to type `&RootKey`
 note: `RootKey` does not implement `PartialEq`
  --> src/local_protection.rs
   |
-  | pub struct RootKey(Secret<[u8; ROOT_KEY_LEN]>);
+  | pub struct RootKey(RootKeyBlock);
   | ^^^^^^^^^^^^^^^^^^ `RootKey` is defined in another crate

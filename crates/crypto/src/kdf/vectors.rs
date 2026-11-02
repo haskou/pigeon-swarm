@@ -11,9 +11,10 @@
 //! The 256 MiB and 512 MiB rows hold `exclusive_memory_lock`.
 
 use super::RamPolicy;
-use super::combine::{self, FACTOR_LEN};
-use super::derivation::{allocate_matrix, argon2id, pw_key};
+use super::combine;
+use super::derivation::{PwKey, allocate_matrix, argon2id, pw_key};
 use super::header::{KdfHeader, SALT_LEN};
+use crate::factor::Factor;
 use crate::password::Password;
 use crate::test_support::exclusive_memory_lock;
 
@@ -21,8 +22,10 @@ use crate::test_support::exclusive_memory_lock;
 const SALT: [u8; SALT_LEN] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
 /// ADR 0002 section 2.9: `factor = 20 21 .. 3f`.
-fn factor() -> [u8; FACTOR_LEN] {
-    std::array::from_fn(|index| 0x20 + u8::try_from(index).expect("small"))
+fn factor() -> Factor {
+    Factor::from_test_bytes(std::array::from_fn(|index| {
+        0x20 + u8::try_from(index).expect("small")
+    }))
 }
 
 const VECTOR_A: &str = "correct horse battery staple";
@@ -41,9 +44,10 @@ fn unhex<const N: usize>(text: &str) -> [u8; N] {
 /// the inner function), and the `pigeon.unlock.v1` wrap key with the factor.
 fn at_one_mib(typed: &str) -> ([u8; 32], [u8; 32]) {
     let password = Password::for_unlock(typed).expect("valid");
-    let pw_key = argon2id(password.as_bytes(), &SALT, 1024).expect("argon2");
+    let pw_key = argon2id(password.test_bytes(), &SALT, 1024).expect("argon2");
+    let pw_key = PwKey::from_test_bytes(*pw_key);
     let wrap_key = combine::password_and_factor(&pw_key, &factor()).expect("hkdf");
-    (*pw_key, *wrap_key)
+    (*pw_key.test_bytes(), *wrap_key.test_bytes())
 }
 
 /// `pw_key` through `kdf::pw_key` with a real header, and the wrap key.
@@ -52,7 +56,7 @@ fn through_pw_key(typed: &str, memory_kib: u32) -> ([u8; 32], [u8; 32]) {
     let header = KdfHeader::with_memory(memory_kib, SALT).expect("inside the window");
     let pw_key = pw_key(&password, &header, None, RamPolicy::Checked).expect("argon2");
     let wrap_key = combine::password_and_factor(&pw_key, &factor()).expect("hkdf");
-    (*pw_key, *wrap_key)
+    (*pw_key.test_bytes(), *wrap_key.test_bytes())
 }
 
 /// Section 2.9, `kat_small_params_and_wrap_key` (A, B, C at 1 MiB).
@@ -127,12 +131,12 @@ fn kat_floor_256mib_t3_p4_through_pw_key() {
 fn nopw_label_vector_salt_and_label_separation() {
     let d = combine::factor_only(&factor(), &SALT).expect("hkdf");
     assert_eq!(
-        *d,
+        *d.test_bytes(),
         unhex::<32>("427ff5899be51eb82770897e250ba2eaf63882e768d30996e9b96fed964659a0")
     );
     let d2 = combine::factor_only(&factor(), &[0xa5; SALT_LEN]).expect("hkdf");
     assert_eq!(
-        *d2,
+        *d2.test_bytes(),
         unhex::<32>("41043c4e1c5fb7de7267f0151433bac165a1833d01353e6f16e87fcd625e0d5d")
     );
 }
@@ -153,19 +157,30 @@ fn factor_kat(key: &str) -> [u8; 32] {
 #[test]
 fn password_only_and_chain_rows_through_the_own_path() {
     let (pw_key_one_mib, _) = at_one_mib(VECTOR_A);
+    let pw_key_one_mib = PwKey::from_test_bytes(pw_key_one_mib);
     let password_only = combine::password_only(&pw_key_one_mib).expect("hkdf");
-    assert_eq!(*password_only, factor_kat("pwonly.A_1MiB.wrap_key"));
-    let chain = combine::password_and_factor(&pw_key_one_mib, &factor_kat("macos-se.factor"))
-        .expect("hkdf");
     assert_eq!(
-        *chain,
+        *password_only.test_bytes(),
+        factor_kat("pwonly.A_1MiB.wrap_key")
+    );
+    let chain = combine::password_and_factor(
+        &pw_key_one_mib,
+        &Factor::from_test_bytes(factor_kat("macos-se.factor")),
+    )
+    .expect("hkdf");
+    assert_eq!(
+        *chain.test_bytes(),
         factor_kat("chain.A_1MiB.macos-se.unlock_v1.wrap_key")
     );
 
     let _lock = exclusive_memory_lock();
     let (pw_key_floor, _) = through_pw_key(VECTOR_A, 262_144);
-    let password_only = combine::password_only(&pw_key_floor).expect("hkdf");
-    assert_eq!(*password_only, factor_kat("pwonly.A_256MiB.wrap_key"));
+    let password_only =
+        combine::password_only(&PwKey::from_test_bytes(pw_key_floor)).expect("hkdf");
+    assert_eq!(
+        *password_only.test_bytes(),
+        factor_kat("pwonly.A_256MiB.wrap_key")
+    );
 }
 
 /// RFC 9106 section 5.3 (Argon2id with secret and associated data, m = 32 KiB,
@@ -285,7 +300,7 @@ mod factor_rows {
             let source = vector_source(kind);
             let factor = factor::derive_factor(&source, &locator()).expect(name);
             assert_eq!(
-                factor.expose(),
+                factor.test_bytes(),
                 &vector_32(&format!("{name}.factor")),
                 "{name}"
             );
@@ -323,6 +338,10 @@ mod factor_rows {
                 Behaviour::SoftwareEcdh(vector_32("device_scalar")),
             );
             let mut raw = pigeon_platform::keystore::RawOutput::with_length(32).expect("length");
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test: compares the raw output with the rows of the vector file"
+            )]
             let written = source
                 .raw_output(
                     &locator(),
@@ -331,7 +350,12 @@ mod factor_rows {
                 )
                 .expect("software ECDH");
             assert_eq!(written, 32);
-            assert_eq!(raw.bytes(), vector(&format!("{name}.raw")), "{name}");
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test: compares the raw output with the rows of the vector file"
+            )]
+            let raw_bytes = raw.bytes();
+            assert_eq!(raw_bytes, vector(&format!("{name}.raw")), "{name}");
         }
     }
 
@@ -365,7 +389,7 @@ mod factor_rows {
         let source = vector_source(FactorKind::MacosSe);
         let factor = factor::derive_factor(&source, &planted).expect("derives");
         assert_eq!(source.last_input(), Some(vector("macos-se.peer_pub")));
-        assert_eq!(factor.expose(), &vector_32("macos-se.factor"));
+        assert_eq!(factor.test_bytes(), &vector_32("macos-se.factor"));
     }
 
     /// The same raw output under each kind's label gives the `common.*` rows: one
@@ -382,7 +406,7 @@ mod factor_rows {
             let source = source_with(kind, Behaviour::Fixed(raw_32.clone()));
             let factor = factor::derive_factor(&source, &locator()).expect(name);
             assert_eq!(
-                factor.expose(),
+                factor.test_bytes(),
                 &vector_32(&format!("common.{name}.factor")),
                 "{name}"
             );
@@ -397,6 +421,6 @@ mod factor_rows {
         let factor = factor::derive_factor_for_creation(&source, &locator(), FactorKind::LinuxTpm)
             .expect("same twice");
         assert_eq!(source.raw_calls(), 2);
-        assert_eq!(factor.expose(), &vector_32("linux-tpm.factor"));
+        assert_eq!(factor.test_bytes(), &vector_32("linux-tpm.factor"));
     }
 }

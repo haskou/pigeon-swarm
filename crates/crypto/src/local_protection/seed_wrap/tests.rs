@@ -175,13 +175,42 @@ fn no_error_text_holds_a_seed_byte_run() {
     }
 }
 
+/// The opener builds the AAD with the version byte of the record, not with the
+/// constant of the writer. A record of the next version can only be sealed here,
+/// because the writer only writes the current one, and it reads back through the
+/// path `open` takes after the version check.
+#[test]
+fn the_seed_opener_builds_the_aad_with_the_version_byte_of_the_record() {
+    let root_key = RootKey::generate(None);
+    let id = account(SEED_TEXT);
+    let next_version = FORMAT_VERSION + 1;
+    let nonce = [0x41_u8; NONCE_LEN];
+    let sealed = seal_seed(
+        SeedUse(()),
+        &root_key,
+        next_version,
+        id.as_bytes(),
+        SEED_TEXT,
+        &nonce,
+    )
+    .expect("seal");
+    let mut record = [0_u8; SealedSeed::LEN];
+    record[0] = next_version;
+    record[1..HEADER_LEN].copy_from_slice(&nonce);
+    record[HEADER_LEN..].copy_from_slice(&sealed);
+    let opened = SealedSeed(record)
+        .decrypt(&root_key, id.as_bytes())
+        .expect("the tag verifies under the version of the record");
+    assert_eq!(&*opened, SEED_TEXT);
+}
+
 #[test]
 fn the_aad_is_purpose_then_version_then_the_account_id() {
     let id = counting::<32>(0xe0);
     let mut expected = b"pigeon.store.seed.v1".to_vec();
     expected.push(1);
     expected.extend_from_slice(&id);
-    assert_eq!(aad(1, &id).as_slice(), expected.as_slice());
+    assert_eq!(seed_aad(1, &id).as_slice(), expected.as_slice());
 }
 
 fn nonce_context(associated_data: &[u8]) -> Vec<u8> {
@@ -210,7 +239,7 @@ fn the_nonce_derivation_matches_its_openssl_known_answer() {
         random::SEED_NONCE_DOMAIN,
         &counting::<32>(0x60),
         SEED_TEXT,
-        &[&nonce_context(&aad(1, &counting::<32>(0xe0)))],
+        &[&nonce_context(&seed_aad(1, &counting::<32>(0xe0)))],
     );
     assert_eq!(nonce, kat::<NONCE_LEN>("seed-nonce"));
 }
@@ -228,7 +257,7 @@ fn the_nonce_of_a_record_is_the_hedged_derivation_of_its_seed_and_aad() {
         random::SEED_NONCE_DOMAIN,
         hedge_key.expose(),
         SEED_TEXT,
-        &[&nonce_context(&aad(
+        &[&nonce_context(&seed_aad(
             FORMAT_VERSION,
             account(SEED_TEXT).as_bytes(),
         ))],

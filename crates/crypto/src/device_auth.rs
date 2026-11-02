@@ -35,7 +35,7 @@ use crate::keys::{CurvePrivateKey, CurvePublicKey, PRIVATE_KEY_LEN, PUBLIC_KEY_L
 use crate::local_protection::RootKey;
 use crate::local_protection::device_key_wrap::WrappedDeviceAuthKey;
 use crate::local_protection::hedge_key::HedgeKey;
-use crate::local_protection::seal::open_under_root_key;
+use crate::local_protection::seal::open_device_key_into;
 use crate::random;
 use crate::random::process_context::{PROCESS, ProcessState};
 use crate::registration_id::RegistrationId;
@@ -51,7 +51,7 @@ pub const SIGNATURE_LEN: usize = 64;
 pub const DEVICE_ADDRESS_HASH_LEN: usize = 32;
 
 /// The permission to open a key sealed under the root key straight into a key
-/// block (`local_protection::seal::open_under_root_key`). Its field is private
+/// block (`local_protection::seal::open_device_key_into`). Its field is private
 /// to this file, so only [`DeviceAuthKey::open_sealed`] can use that opener:
 /// no other module of the crate decrypts a record sealed under the root key
 /// outside `local_protection` (card PS-750).
@@ -138,12 +138,11 @@ impl DeviceAuthKey {
         registration_id: RegistrationId,
     ) -> Result<Self, LocalProtectionError> {
         let mut key = Self(CurvePrivateKey::zeroed());
-        open_under_root_key(
+        open_device_key_into(
             SealedKeyOpening(()),
             root_key,
-            &wrapped.nonce(),
-            &wrapped.associated_data(registration_id),
-            &wrapped.sealed(),
+            wrapped,
+            registration_id,
             key.0.fill_in_place(),
         )?;
         Ok(key)

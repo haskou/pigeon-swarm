@@ -3,7 +3,8 @@
 
 use super::*;
 
-/// The files with a row, as `(package, file)`: PS-833 migrates 16 rows (17 sites).
+/// The files with a row, as `(package, file)`: PS-833 migrates 16 rows (17 sites), PS-863 adds
+/// the banned AEAD, cipher, MAC, KDF and raw-output sites of `pigeon-crypto`: 31 rows, 38 sites.
 fn rows() -> Vec<(String, String)> {
     table()
         .expect("the checked-in table parses")
@@ -16,10 +17,10 @@ fn rows() -> Vec<(String, String)> {
 #[test]
 fn the_checked_in_table_parses_and_has_the_migrated_rows() {
     let table = table().expect("the checked-in table parses");
-    assert_eq!(table.rows.len(), 16);
+    assert_eq!(table.rows.len(), 31);
     assert_eq!(
         table.rows.iter().map(|row| row.sites.len()).sum::<usize>(),
-        17
+        38
     );
     assert_eq!(table.gated.len(), 2);
 }
@@ -44,7 +45,7 @@ fn a_file_allows_exactly_the_lints_it_has_a_row_for() {
 }
 
 #[test]
-fn the_kdf_directory_and_the_old_kdf_file_are_no_longer_rows() {
+fn the_old_kdf_paths_are_no_longer_rows_and_only_the_vector_tests_read_raw_output() {
     for path in [
         "src/kdf.rs",
         "src/kdf/mod.rs",
@@ -61,11 +62,19 @@ fn the_kdf_directory_and_the_old_kdf_file_are_no_longer_rows() {
             suppression_allowed("pigeon-crypto", path, "disallowed_types", false),
             "{path}"
         );
-        assert!(
-            !suppression_allowed("pigeon-crypto", path, "disallowed_methods", false),
-            "{path}"
-        );
     }
+    assert!(!suppression_allowed(
+        "pigeon-crypto",
+        "src/kdf/derivation.rs",
+        "disallowed_methods",
+        false
+    ));
+    assert!(suppression_allowed(
+        "pigeon-crypto",
+        "src/kdf/vectors.rs",
+        "disallowed_methods",
+        false
+    ));
 }
 
 #[test]

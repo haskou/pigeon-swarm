@@ -26,11 +26,13 @@
 //!   in constant time, so a non-deterministic adapter cannot write a wrap that
 //!   never opens again (section 2.8 rule 2);
 //! - [`Factor`] is a zeroizing heap block without `Debug`, `Display`, `Clone`,
-//!   `Serialize` or a public byte getter (section 2.7 rule 5).
+//!   `Serialize` or a public byte getter (section 2.7 rule 5); only
+//!   `kdf/combine.rs` reads it (card PS-863). This file has no product child module,
+//!   and its content is held by its reviewed digest in
+//!   `tests/capability_files.txt`.
 
-mod construction;
 #[cfg(test)]
-pub(crate) use self::construction::{
+pub(crate) use crate::factor_construction::{
     LINUX_TPM_INPUT, MACOS_SE_PEER_DST, WINDOWS_TPM_PEER_DST, WINDOWS_TPM_RSA_INPUT, peer_point,
 };
 #[cfg(test)]
@@ -38,7 +40,6 @@ pub(crate) mod test_source;
 #[cfg(test)]
 mod tests;
 
-use hkdf::Hkdf;
 use pigeon_platform::keystore::{
     FactorKind, FactorSource, FactorSourceError, KeyLocator, KeyLossReason, RawOutput, T1Value,
     TemporaryReason,
@@ -48,8 +49,8 @@ use subtle::ConstantTimeEq as _;
 use thiserror::Error;
 use zeroize::ZeroizeOnDrop;
 
-use self::construction::Construction;
-use crate::kdf::combine::FACTOR_LEN;
+use crate::factor_construction::Construction;
+use crate::kdf::combine::{CombineUse, FACTOR_LEN};
 use crate::secret::Secret;
 
 /// The 32-byte keystore factor of ADR 0008 section 2.7, the input of the
@@ -67,8 +68,13 @@ impl Factor {
         Self(Secret::zeroed())
     }
 
-    /// Crate-private read access, for the wrap key.
-    pub(crate) fn expose(&self) -> &[u8; FACTOR_LEN] {
+    /// The bytes, for the wrap key: only `kdf/combine.rs` can make the permission
+    /// (card PS-863).
+    pub(crate) fn read(&self, _permission: CombineUse) -> &[u8; FACTOR_LEN] {
+        self.expose()
+    }
+
+    fn expose(&self) -> &[u8; FACTOR_LEN] {
         self.0.expose()
     }
 
@@ -76,6 +82,12 @@ impl Factor {
     /// rule 2).
     pub(crate) fn same_as(&self, other: &Self) -> bool {
         self.expose().ct_eq(other.expose()).into()
+    }
+
+    /// The bytes, for the vectors of the tests.
+    #[cfg(test)]
+    pub(crate) fn test_bytes(&self) -> &[u8; FACTOR_LEN] {
+        self.expose()
     }
 
     /// A factor of the given bytes, for the tests of the wrap engine.
@@ -145,6 +157,10 @@ pub fn derive_factor(
     let construction = Construction::of(source.kind()).ok_or(WRONG_ADAPTER)?;
     let input = construction.prepare_input()?;
     let mut raw = RawOutput::with_length(construction.raw_length).ok_or(FactorError::Internal)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "PS-863: the raw output of a factor source is read here and nowhere else"
+    )]
     let written = source.raw_output(locator, input.as_hardware_input(), &mut raw)?;
     check_raw_output(&raw, written, construction.raw_length)?;
     expand(&raw, construction.label)
@@ -223,6 +239,10 @@ fn check_raw_output(
     if written != expected_length || raw.len() != expected_length {
         return Err(ADAPTER_FAULT);
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "PS-863: the raw output of a factor source is read here and nowhere else"
+    )]
     let accumulated = raw
         .bytes()
         .iter()
@@ -235,9 +255,18 @@ fn check_raw_output(
 
 /// `HKDF-SHA256(salt = none, IKM = raw, info = label, L = 32)` (ADR 0008
 /// section 2.8 rule 1), written in place into the factor's heap block.
+#[expect(
+    clippy::disallowed_types,
+    reason = "PS-863: the factor is derived from the raw output here and nowhere else"
+)]
 fn expand(raw: &RawOutput, label: &[u8]) -> Result<Factor, FactorError> {
     let mut factor = Factor::zeroed();
-    Hkdf::<Sha256>::new(None, raw.bytes())
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "PS-863: the raw output of a factor source is read here and nowhere else"
+    )]
+    let raw_bytes = raw.bytes();
+    hkdf::Hkdf::<Sha256>::new(None, raw_bytes)
         .expand(label, factor.0.fill_in_place())
         .map_err(|_| FactorError::Internal)?;
     Ok(factor)

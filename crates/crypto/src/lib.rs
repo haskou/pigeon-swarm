@@ -96,6 +96,7 @@ pub mod device_fingerprint;
 pub mod dual_signature;
 pub mod error;
 pub mod factor;
+mod factor_construction;
 pub mod history;
 pub mod identity;
 pub mod identity_pq;

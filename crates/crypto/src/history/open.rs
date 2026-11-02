@@ -19,7 +19,6 @@
 //!     tag is checked, so the buffer is a [`Zeroizing`] one that is wiped before
 //!     any error leaves.
 
-use signal_crypto::Aes256GcmDecryption;
 use zeroize::Zeroizing;
 
 use super::chunks::{BodyLayout, FULL_CHUNK_LEN, TAG_LEN, chunk_nonce};
@@ -99,6 +98,10 @@ fn open_checked(
 /// Opens the chunks of `body` in order under `aad` and returns the plaintext
 /// only if every one verified (step 10). The AAD is a slice so that the
 /// `#[cfg(test)]` bypass tests can feed the header bytes of an edited object.
+#[expect(
+    clippy::disallowed_types,
+    reason = "PS-863: the AEAD of ADR 0019 section 2.2, under an object key only"
+)]
 pub(super) fn open_chunks(
     object_key: &ObjectKey,
     aad: &[u8],
@@ -120,9 +123,12 @@ pub(super) fn open_chunks(
         let (ciphertext, tag) = chunk.split_at(ciphertext_len);
         let start = plaintext.len();
         plaintext.extend_from_slice(ciphertext);
-        let mut decryption =
-            Aes256GcmDecryption::new(object_key.expose(), &chunk_nonce(index, is_final), aad)
-                .map_err(|_| HistoryError::Internal)?;
+        let mut decryption = signal_crypto::Aes256GcmDecryption::new(
+            object_key.expose(),
+            &chunk_nonce(index, is_final),
+            aad,
+        )
+        .map_err(|_| HistoryError::Internal)?;
         decryption.decrypt(&mut plaintext[start..]);
         decryption
             .verify_tag(tag)

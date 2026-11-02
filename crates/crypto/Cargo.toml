@@ -46,6 +46,18 @@ required-features = ["lint-negative-controls"]
 name = "forbidden_ml_dsa_calls"
 required-features = ["lint-negative-controls"]
 
+[[example]]
+name = "forbidden_chosen_key_types"
+required-features = ["lint-negative-controls"]
+
+[[example]]
+name = "forbidden_factor_raw_calls"
+required-features = ["lint-negative-controls"]
+
+[[example]]
+name = "forbidden_chosen_key_calls"
+required-features = ["lint-negative-controls"]
+
 # PS-611: the test-only constructor of `TemporaryIdentity` at a chosen
 # registration id; absent from a product build.
 [[test]]
@@ -76,7 +88,8 @@ getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 hkdf = { workspace = true }
 # Only here to switch on `zeroize` for the HMAC state inside `hkdf` (ADR 0001
-# rule 10, by Cargo feature unification); crypto never calls it directly.
+# rule 10, by Cargo feature unification). Product code never names it (`clippy.toml`);
+# the factor test vectors do, at reviewed sites.
 hmac = { workspace = true }
 # `AccountEntropyPool::generate` only, inside `Seed::generate` (ADR 0001 section 2.6).
 libsignal-account-keys = { workspace = true }

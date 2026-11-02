@@ -18,19 +18,44 @@
 # builds a `MailboxWriteKey`; the file that can build a `ReceivedWriteKey` from
 # its field is reviewed too (received_write_key.rs), so a private builder or a
 # conversion into an own write key shows here.
+# Since PS-863 (SL-HOLD863 R) also the holder of the root key and of the wrap
+# key: the block of the root key (local_protection/key_material.rs), the files
+# that make a `RootKeyUse` (seal.rs, hedge_key.rs, seed_wrap.rs), the children of
+# seal.rs that seal under it (seal/scalar.rs, seal/prekeys.rs, seal/seed.rs), and
+# the files that read the wrap key's inputs or hold their fields (kdf/combine.rs,
+# kdf/derivation.rs, factor.rs), and the product files that may name a banned AEAD
+# or KDF entry point: all of the above plus derive.rs, random.rs and
+# history/{keys,seal,open}.rs (clippy.toml, tools/guards/keylint/suppression-sites.txt).
+# Since SL-PS863 also the only readers of the password bytes and of the database
+# key bytes (password.rs, local_protection/database_key.rs).
 # One line per file: SHA-256 (lower-case hex) of its exact bytes, two spaces,
 # the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
 # fails on any difference. To update after a security-lead review of the change:
-#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs
+#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs
 f0f358335a6a59db9238170a0e24dbf651263eea152150088befef85135aba47  src/creation.rs
 786e13d0b86bd8c1a25a97f9301fe71dd0d1a8106d19a3ec06b33e682edf2c99  src/seed.rs
 937f991dc32c4721d84f13adb5e2754dbfceaf4cafdc72ef79b63e3e248dd8d4  src/seed/block.rs
 c3601707291fa25bdbae4a7ee39ee3d2b0b8cf368d93f2cb600df081256cd0cc  src/seed/generation.rs
-314d71ee436b8eac64afbb443250a892fac2c3587dee1fca9e128e72b84cfb82  src/local_protection/seed_wrap.rs
-86f71d32b552068d6377b512ae0d91ce5fcebecfb9e97c697e975fa10992dba4  src/device_auth.rs
-4758c7253de456522a3eac456e1730fa633ebc2cd0f7670fb0c456b84dec5218  src/local_protection/seal.rs
-619afaee3c8620566522031efa0ad4d955994ff3e54a9dcffe8b9131f075ac72  src/mailbox_key.rs
-956a2549f95e550bdd4506204e9aff000920f566dca68b70a16d7f7d8bbfbdfe  src/mailbox_write_key.rs
-8684b176ebe97073fd58e857242a63af9959e08843562402b40270ef97a36175  src/mailbox_scalar.rs
+f2f52f98c270fe895af3a245fcd54b9d3924d681c839255b897d87b6f5fe8ba9  src/local_protection/seed_wrap.rs
+96ad2c40dd45b8f47d305847ff32b5ea151651c5d4a116c370a0959a5b51a748  src/device_auth.rs
+55a65e5bba952e4210f266d8463bd1fe89b1fc0f932bc85f1432c55ab11d80d6  src/local_protection/seal.rs
+9938e52a48ccc7fdf578e2aade98d19dddd010cf700f77c24cf56c4cafdff532  src/mailbox_key.rs
+1b78b21f60cd04fce86771b6af418d216c9058d50266b9a1b479fb394615bf71  src/mailbox_write_key.rs
+584820f7544081787c116beeff9c366102c01d3661bfb2b317bd7c5b8f8a84e0  src/mailbox_scalar.rs
 1cf608819a91210c08e2a7c6980867fc4c7925f40a17c30b9508ef4a664a4b98  src/write_grant.rs
-572f7bc9f73dfd8c20c686894e36fdb118782da799c1ddd3968082b3c679490e  src/received_write_key.rs
+ccfd560ed58ce45665fb40c72751761aa23384143b497376831a1bb0d41cb166  src/received_write_key.rs
+6a4737ed4d25bcfba6304741121a853f17356aedfc0f27b283b066aa984892d0  src/local_protection/key_material.rs
+1dadb6a285cd0f1e571d43b5fbd24cc84e547d5af100abc5d9761ca6d6a9bbc0  src/local_protection/hedge_key.rs
+82f39855de923ed17eda0eb8ded22be4ef162c16e08884ce8e0a96e4e7ceab3a  src/local_protection/seal/scalar.rs
+dca1bde40b2eca5ad06b8ff6255df4d2d4eb23731ac7020a518171181403c805  src/local_protection/seal/prekeys.rs
+441089c8f6c248bc50994d4c151a7b1fd1f14b468c44b7777cbaf0e7e55ae1c6  src/local_protection/seal/seed.rs
+0146b879c89e33d7dd4e298c863502015c6181dc799c6d7a6ae02f3caddd43a6  src/kdf/combine.rs
+13f89605ab88fb49d969f919aad44bd3a17b5167fc8fb05aec851a90ecd06aa4  src/kdf/derivation.rs
+78415cf80773405c0a5dd7a4706f52d007898ae1a83be9450695c69e05c38694  src/factor.rs
+4b5fc7c5b6ccc375effaa7baf854e897aec7392b36acda2862c7653ed4364589  src/derive.rs
+ac0a4286d5c3bb915614e37f8819ec34306d9c142bea47c6446db5e8315b63fd  src/random.rs
+5aa7a28c32f7c9e9f75912cbdcc07091c1e4cd7d111dc3b82567dea3ce655359  src/history/keys.rs
+104c18a3b8600dfa22367bb847ae42f4f634efe60b2a193cfcbdc32c4881da42  src/history/seal.rs
+03d31e20756ea9c931cfb8760364d00aacf48c4e0e753dbdca24f3949b83ec28  src/history/open.rs
+990566bfc469ad49b90c7d0f0e293fe780ad40b3c5a5e63798e97787b08c1ce0  src/password.rs
+602211257084aab092c4d76fc4cb9b1df830c71d6cbf4c9021442a8dce7d136a  src/local_protection/database_key.rs

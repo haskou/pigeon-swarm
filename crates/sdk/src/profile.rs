@@ -371,6 +371,7 @@ mod authorization;
 mod claims;
 mod create;
 pub(crate) mod device_id;
+mod device_send;
 pub(crate) mod environment;
 mod error;
 mod first_message;
@@ -387,6 +388,7 @@ pub(crate) mod pending_publication;
 mod received_grants;
 mod recovery_mark;
 mod removal;
+mod sessions;
 #[cfg(test)]
 mod sharing;
 mod stored_contacts;

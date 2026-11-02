@@ -14,9 +14,12 @@
 //!
 //! - the open runs on copies and borrows the prekeys, so a message that does not
 //!   bind leaves the inbox as it was;
-//! - the plaintext leaves only through [`Inbox::commit_first_message`], which the
-//!   caller calls after it stored the contact and removed the spent one-time
-//!   prekey (step 6), and which also keeps the session.
+//! - the held sessions are looked up through a [`HeldSessions`] the caller hands
+//!   in (the SDK passes the sessions table), and the inbox keeps none of its own;
+//! - the plaintext leaves only through [`BoundMessage::commit`], which writes the
+//!   session record into the caller's open transaction, the same one that stores
+//!   the contact and removes the spent one-time prekey (step 6), so the session
+//!   is stored with them or not at all (PS-484).
 
 use std::sync::Arc;
 
@@ -27,12 +30,13 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
     session::{
         Session,
-        first_message::{ProvisionalSender, ReceiverDevice, UnboundFirstMessage},
+        first_message::{HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage},
+        record::SessionRecordStore,
     },
 };
 use zeroize::Zeroizing;
 
-use super::{ClaimedSender, DeviceSessionKey, Inbox, OpenOutcome};
+use super::{ClaimedSender, Inbox, OpenOutcome};
 use crate::{
     envelope::Envelope,
     error::CoreError,
@@ -56,11 +60,10 @@ pub struct PendingFirstMessage<'a> {
 }
 
 /// A first message that was bound: the payload and the session, held back until
-/// [`Inbox::commit_first_message`]. No `Debug`, `Clone` or `Serialize`.
+/// [`BoundMessage::commit`]. No `Debug`, `Clone` or `Serialize`.
 pub struct BoundMessage {
     plaintext: Zeroizing<Vec<u8>>,
     spent_one_time_prekey: Option<u32>,
-    key: DeviceSessionKey,
     session: Session,
 }
 
@@ -71,6 +74,30 @@ impl BoundMessage {
     #[must_use]
     pub const fn spent_one_time_prekey(&self) -> Option<u32> {
         self.spent_one_time_prekey
+    }
+
+    /// Phase three: writes the session record to `store` and releases the
+    /// payload. Call it inside the transaction that also stores the contact and
+    /// removes the spent one-time prekey (step 6): `store` holds that open
+    /// transaction, so a failure here rolls the others back, and the plaintext
+    /// is handed out only after the whole transaction committed.
+    ///
+    /// The record gets the provenance byte of the session `bind` returned:
+    /// `0x01` on an empty, refused or `0x01` record and `0x02` on a `0x02`
+    /// record of the same address (ADR 0011 section 2.6, R2). The write is the
+    /// compare-and-swap of `Session::commit_record` against the record read
+    /// when the message was opened.
+    ///
+    /// # Errors
+    /// [`CoreError::SessionRecord`] when the stored record moved since the open
+    /// (`CommitConflict`: nothing is written, open the message again) or the
+    /// store fails.
+    pub fn commit(mut self, store: &mut dyn SessionRecordStore) -> Result<OpenOutcome, CoreError> {
+        self.session.commit_record(store)?;
+        Ok(OpenOutcome {
+            plaintext: self.plaintext,
+            spent_one_time_prekey: self.spent_one_time_prekey,
+        })
     }
 }
 
@@ -84,7 +111,9 @@ impl Inbox {
     /// device has never seen): the message is opened on its held session.
     /// `identity` and `device_key` are the receiving account's identity key and
     /// the public half of this device's authentication key (the responder side
-    /// of every binding statement).
+    /// of every binding statement). `held` answers the lookup of a stored
+    /// session by device (`Ok(None)` only for no record or a refused one, `Err`
+    /// for a store that cannot be read).
     ///
     /// # Errors
     /// [`CoreError::Envelope`] for an invalid envelope (also a device id outside
@@ -100,6 +129,7 @@ impl Inbox {
         device_key: DeviceAuthPublicKey,
         blob: &[u8],
         provisional: Option<&RemoteDevice>,
+        held: &'a dyn HeldSessions,
     ) -> Result<PendingFirstMessage<'a>, CoreError> {
         let envelope = Envelope::decode(blob)?;
         let claimed = ClaimedSender {
@@ -120,7 +150,7 @@ impl Inbox {
         let unbound = UnboundFirstMessage::open(
             ReceiverDevice::new(identity, device_key, &self.prekeys),
             &sender,
-            &self.device_sessions,
+            held,
             &envelope.ciphertext,
             Arc::clone(&self.clock),
         )?;
@@ -134,17 +164,6 @@ impl Inbox {
             layout,
             claimed,
         })
-    }
-
-    /// Phase three: keeps the session of a bound first message and releases its
-    /// payload. Call it only after the contact and the spent one-time prekey are
-    /// stored (step 6); the plaintext is handed out last.
-    pub fn commit_first_message(&mut self, bound: BoundMessage) -> OpenOutcome {
-        self.device_sessions.0.insert(bound.key, bound.session);
-        OpenOutcome {
-            plaintext: bound.plaintext,
-            spent_one_time_prekey: bound.spent_one_time_prekey,
-        }
     }
 }
 
@@ -187,8 +206,7 @@ impl PendingFirstMessage<'_> {
 
     /// Phase two: binds the message to `remote`, the active holder of the
     /// claimed device id in the verified and joined list (steps 4 and 5), and
-    /// holds its payload and session back for
-    /// [`Inbox::commit_first_message`].
+    /// holds its payload and session back for [`BoundMessage::commit`].
     ///
     /// # Errors
     /// [`CoreError::Binding`] when `remote` is not the claimed account and
@@ -206,7 +224,6 @@ impl PendingFirstMessage<'_> {
         Ok(BoundMessage {
             plaintext: payload,
             spent_one_time_prekey: bound.spent_one_time_prekey_id,
-            key: (*remote.account_id(), remote.device_id(), *remote.key()),
             session: bound.session,
         })
     }

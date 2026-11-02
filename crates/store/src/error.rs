@@ -135,6 +135,17 @@ pub enum StoreError {
     /// decide again (PS-446).
     #[error("the stored contact changed since it was read")]
     ContactChanged,
+    /// The stored session record is no longer the one the session was read
+    /// from: another handle or process wrote it in between (ADR 0011 section
+    /// 2.6, R1; PS-484). Nothing was written; open the message or start the
+    /// send again from the record as it is now.
+    #[error("the stored session record changed since it was read")]
+    SessionRecordChanged,
+    /// A session record could not be written: the session has nothing to
+    /// export, or the sessions table refused the row (PS-484). Nothing was
+    /// written. Carries no record byte.
+    #[error("the session record could not be written")]
+    SessionRecordNotWritten,
     /// The stored record of the profile's own published `IdentityDoc` and
     /// `DeviceList` is not exactly what the store writes (format, lengths,
     /// trailing bytes), or a signed record handed to it is empty or over the

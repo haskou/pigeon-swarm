@@ -122,6 +122,20 @@ pub enum SdkError {
     /// The profile could not give or take its records.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The stored session with the device is `0x01`: bound here by a first
+    /// message and **not confirmed** by a `DeviceList` fetch (ADR 0011 section
+    /// 2.6, rules R2 to R4). Nothing was sealed, nothing was fetched and no
+    /// record changed; the caller keeps the message. Queueing it until the
+    /// confirmation of rule R3 moves the record to `0x02` is card PS-491, not
+    /// this one. Every kind of message, a grant-only one included, is refused
+    /// the same way.
+    #[error("the session with this device is not confirmed yet")]
+    SessionNotConfirmed,
+    /// The profile holds no published `IdentityDoc` and `DeviceList` of its
+    /// own, which a first message to a device must attach (ADR 0011 section
+    /// 2.6), so nothing was sealed.
+    #[error("the profile has not published its own records")]
+    OwnRecordsNotPublished,
     /// The node connection failed.
     #[error(transparent)]
     Transport(#[from] TransportError),

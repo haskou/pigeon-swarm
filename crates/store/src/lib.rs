@@ -46,6 +46,9 @@
 //! - [`rotation_mark`]: the keys a commit of the observation step newly
 //!   revoked, the pending mark of the write-key rotation that card PS-808 runs
 //!   (ADR 0027 section 2.8, ADR 0021 section 2.6, PS-804).
+//! - [`sessions`]: the sessions table, one row per device address holding the
+//!   opaque session record with its provenance byte (ADR 0011 section 2.6 R1,
+//!   R2; PS-484).
 //!
 //! This crate names no cryptographic library: keys and wraps come from
 //! `pigeon-crypto`, file durability from `pigeon-platform`.
@@ -66,3 +69,4 @@ pub mod prekey_ids;
 pub mod private_prekeys;
 pub mod received_grants;
 pub mod rotation_mark;
+pub mod sessions;

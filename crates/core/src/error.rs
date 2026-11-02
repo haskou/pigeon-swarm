@@ -4,7 +4,7 @@
 
 use pigeon_crypto::{
     error::{CryptoError, DirectoryError, RecordError, SeedError},
-    session::binding::BindingError,
+    session::{binding::BindingError, record::SessionRecordError},
 };
 
 use crate::{
@@ -50,6 +50,10 @@ pub enum CoreError {
     /// holds no session with. Only a first message starts a session.
     #[error("there is no session with the sending device")]
     NoSession,
+    /// A stored session record could not be exported, imported, read, written
+    /// or committed (ADR 0011 section 2.6, R1 and R2; PS-484).
+    #[error(transparent)]
+    SessionRecord(#[from] SessionRecordError),
     /// A call that needs a device-bound conversation was made on an
     /// account-only one, which has no device key to bind with.
     #[error("the conversation is not bound to a device")]

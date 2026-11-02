@@ -31,11 +31,16 @@ use pigeon_crypto::{
         device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
-    session::{Session, binding::BindingError},
+    session::{
+        Session,
+        binding::BindingError,
+        provenance::SessionProvenance,
+        record::{SessionRecordAddress, SessionRecordStore as _},
+    },
 };
 use support::{
-    ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, clock, open_first, open_first_as_holder,
-    peer, peer_holding, start,
+    ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, clock, held_sessions, open_first,
+    open_first_as_holder, peer, peer_holding, start,
 };
 
 /// The second device of the account behind `owner`, as a verifier reads it
@@ -454,15 +459,37 @@ fn the_established_path_refuses_a_session_starting_message() {
 
     // No session yet: only a first message can start one.
     assert_eq!(
-        inbox.open_established(&first, &alice.remote).err(),
+        inbox.open_established(&bob, &first, &alice.remote).err(),
         Some(CoreError::NoSession)
     );
     open_first(&bob, &mut inbox, &first, None).unwrap();
     // With the session held, a session-starting message is still not for this
     // path: it needs its own bind (V5).
     assert_eq!(
-        inbox.open_established(&first, &alice.remote).err(),
+        inbox.open_established(&bob, &first, &alice.remote).err(),
         Some(CoreError::Crypto(CryptoError::BindingRequired))
+    );
+}
+
+#[test]
+fn the_established_path_treats_a_damaged_stored_record_as_no_session() {
+    // The row is damaged after the first message bound it (a bad byte, an edit):
+    // the import refuses it, and the message is not read as a session-starting
+    // one that needs a bind.
+    let alice = peer(ALICE_SEED, false);
+    let mut bob = peer(BOB_SEED, false);
+    let first = alice.first_message_to(&bob, b"hello");
+    let mut inbox = bob.inbox();
+    open_first(&bob, &mut inbox, &first, None).unwrap();
+    let address = SessionRecordAddress::of(&alice.remote).unwrap();
+    inbox
+        .sessions
+        .write_record(&address, &[0x03, 0, 0, 0])
+        .unwrap();
+
+    assert_eq!(
+        inbox.open_established(&bob, &first, &alice.remote).err(),
+        Some(CoreError::NoSession)
     );
 }
 
@@ -476,12 +503,14 @@ fn a_binding_that_does_not_belong_to_the_claimed_device_is_a_binding_error() {
     let first = alice.first_message_to(&bob, b"hello");
     let inbox = bob.inbox();
     let identity = bob.account.identity().unwrap();
+    let held = held_sessions(&bob, &identity, &inbox);
     let pending = inbox
         .begin_first_message(
             &identity,
             bob.device_key.public_key().unwrap(),
             &first,
             None,
+            &held,
         )
         .unwrap();
 
@@ -521,4 +550,80 @@ fn a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused() {
     let opened =
         open_first_as_holder(&bob, &mut inbox, &first_from_old, &old_alice.remote).unwrap();
     assert_eq!(opened.plaintext.as_slice(), b"old");
+}
+
+/// The session of `device` that `receiver` stored in `inbox`, imported again the
+/// way a send after a restart reads it.
+fn stored_session(receiver: &Peer, inbox: &support::TestInbox, device: &RemoteDevice) -> Session {
+    let record = inbox
+        .sessions
+        .read_record(&SessionRecordAddress::of(device).unwrap())
+        .unwrap()
+        .expect("a record was stored");
+    Session::import_record(
+        &receiver.account.identity().unwrap(),
+        receiver.account.device_id(),
+        receiver.account.registration_id(),
+        device,
+        record,
+        clock(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_resumed_session_that_only_a_first_message_bound_seals_nothing() {
+    // Rule R4 in core, the lock under the sdk's check: a conversation resumed
+    // from a `0x01` record refuses every seal, whatever kind of message calls
+    // it, and nothing is encrypted.
+    let alice = peer(ALICE_SEED, false);
+    let mut bob = peer(BOB_SEED, false);
+    let first = alice.first_message_to(&bob, b"hello");
+    let mut inbox = bob.inbox();
+    open_first(&bob, &mut inbox, &first, None).unwrap();
+    let session = stored_session(&bob, &inbox, &alice.remote);
+    assert_eq!(session.provenance(), SessionProvenance::BoundNotConfirmed);
+    let mut conversation = OutboundConversation::resume(&bob.account, session).unwrap();
+
+    let plain = conversation.seal(b"a reply");
+    let framed = conversation.seal_from_device(b"a grant-only message", &bob.sending());
+
+    let refused = Some(CoreError::Crypto(CryptoError::SessionNotSendReady));
+    assert_eq!(plain.err(), refused);
+    assert_eq!(framed.err(), refused);
+}
+
+#[test]
+fn a_session_resumed_from_its_stored_record_seals_again_and_commits() {
+    let alice = peer(ALICE_SEED, false);
+    let mut bob = peer(BOB_SEED, false);
+    let mut conversation = start(&alice.account, &bob);
+    let mut inbox = bob.inbox();
+    let mut alice_sessions = support::MemorySessions::default();
+    let first = alice.seal(&mut conversation, b"first");
+    conversation.commit(&mut alice_sessions).unwrap();
+    let record = alice_sessions
+        .read_record(&SessionRecordAddress::of(&bob.remote).unwrap())
+        .unwrap()
+        .expect("the commit stored the record");
+    let session = Session::import_record(
+        &alice.account.identity().unwrap(),
+        alice.account.device_id(),
+        alice.account.registration_id(),
+        &bob.remote,
+        record,
+        clock(),
+    )
+    .unwrap();
+    assert_eq!(session.provenance(), SessionProvenance::SendReady);
+
+    let mut resumed = OutboundConversation::resume(&alice.account, session).unwrap();
+    let second = alice.seal(&mut resumed, b"second");
+    resumed.commit(&mut alice_sessions).unwrap();
+
+    assert_eq!(resumed.provenance(), SessionProvenance::SendReady);
+    let opened = open_first(&bob, &mut inbox, &first, None).unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"first");
+    let opened = open_first(&bob, &mut inbox, &second, Some(&alice.remote)).unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"second");
 }

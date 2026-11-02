@@ -52,6 +52,13 @@ impl<N: DirectoryNode> DirectoryClient<N> {
         self.node
     }
 
+    /// The connection, borrowed: a test that counts the requests a send made
+    /// and goes on using the directory.
+    #[cfg(test)]
+    pub(crate) const fn node(&self) -> &N {
+        &self.node
+    }
+
     /// The bytes of the peer id of the node, as the handshake proved it: the
     /// id a prekey batch is signed for.
     pub fn node_peer_id(&self) -> Vec<u8> {

@@ -38,8 +38,8 @@ use pigeon_crypto::{
     session::{Session, binding::SessionBinding},
 };
 use support::{
-    ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, TestClock, clock, open_first, peer,
-    peer_holding, start,
+    ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, TestClock, clock, held_sessions, open_first,
+    peer, peer_holding, start,
 };
 
 // What the ADR 0011 section 2.6 "Size" block measures, written out so that a
@@ -221,6 +221,7 @@ fn the_first_message_carries_the_senders_records_and_the_receiver_reads_them_wit
     let sealed = alice.first_message_to(&bob, b"hello bob");
     let inbox = bob.inbox();
     let identity = bob.account.identity().unwrap();
+    let held = held_sessions(&bob, &identity, &inbox);
 
     let pending = inbox
         .begin_first_message(
@@ -228,6 +229,7 @@ fn the_first_message_carries_the_senders_records_and_the_receiver_reads_them_wit
             bob.device_key.public_key().unwrap(),
             &sealed,
             None,
+            &held,
         )
         .unwrap();
 
@@ -252,18 +254,22 @@ fn every_message_a_session_seals_while_session_starting_carries_the_frame() {
     for round in 0_u8..3 {
         let sealed = alice.seal(&mut conversation, &[round; 5]);
         assert!(Inbox::starts_session(&sealed).unwrap());
-        let pending = inbox
-            .begin_first_message(
-                &identity,
-                bob.device_key.public_key().unwrap(),
-                &sealed,
-                Some(&alice.remote),
-            )
-            .unwrap();
-        assert_eq!(pending.identity_doc(), alice.identity_doc.as_slice());
-        assert_eq!(pending.device_list(), alice.device_list.as_slice());
-        let bound = pending.bind(&alice.remote).unwrap();
-        let outcome = inbox.commit_first_message(bound);
+        let bound = {
+            let held = held_sessions(&bob, &identity, &inbox);
+            let pending = inbox
+                .begin_first_message(
+                    &identity,
+                    bob.device_key.public_key().unwrap(),
+                    &sealed,
+                    Some(&alice.remote),
+                    &held,
+                )
+                .unwrap();
+            assert_eq!(pending.identity_doc(), alice.identity_doc.as_slice());
+            assert_eq!(pending.device_list(), alice.device_list.as_slice());
+            pending.bind(&alice.remote).unwrap()
+        };
+        let outcome = bound.commit(&mut inbox.sessions).unwrap();
         assert_eq!(outcome.plaintext.as_slice(), &[round; 5]);
     }
 }

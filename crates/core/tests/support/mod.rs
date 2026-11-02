@@ -9,6 +9,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
+    collections::HashMap,
+    ops::{Deref, DerefMut},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -32,9 +34,16 @@ use pigeon_crypto::{
     },
     prekeys::PrivatePrekeys,
     registration_id::RegistrationId,
-    session::first_message_one_time_prekey_id,
+    session::{
+        first_message_one_time_prekey_id,
+        record::{
+            ExportedSessionRecord, SessionRecordAddress, SessionRecordStore, SessionStoreFailure,
+        },
+        stored::StoredSessions,
+    },
 };
 use pigeon_proto::directory::OneTimePrekey;
+use zeroize::Zeroizing;
 
 pub const ALICE_SEED: &[u8; 64] =
     b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -153,15 +162,96 @@ pub fn start(sender: &Account, recipient: &Peer) -> OutboundConversation {
     .unwrap()
 }
 
+/// The sessions table of a receiver in memory: the port `SessionRecordStore`
+/// over a map, so the core tests run without a database. The SDK and the store
+/// run the same port over a real `SQLCipher` file. It keeps the exact bytes the
+/// session exported, nothing else.
+#[derive(Default)]
+pub struct MemorySessions(HashMap<String, Vec<u8>>);
+
+impl SessionRecordStore for MemorySessions {
+    fn read_record(
+        &self,
+        address: &SessionRecordAddress,
+    ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
+        Ok(self
+            .0
+            .get(address.as_str())
+            .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone()))))
+    }
+
+    fn write_record(
+        &mut self,
+        address: &SessionRecordAddress,
+        record: &[u8],
+    ) -> Result<(), SessionStoreFailure> {
+        self.0.insert(address.as_str().to_owned(), record.to_vec());
+        Ok(())
+    }
+}
+
+/// An inbox with the sessions table of its device (PS-484: the inbox keeps no
+/// device-bound session of its own).
+pub struct TestInbox {
+    pub inbox: Inbox,
+    pub sessions: MemorySessions,
+}
+
+impl Deref for TestInbox {
+    type Target = Inbox;
+
+    fn deref(&self) -> &Inbox {
+        &self.inbox
+    }
+}
+
+impl DerefMut for TestInbox {
+    fn deref_mut(&mut self) -> &mut Inbox {
+        &mut self.inbox
+    }
+}
+
+impl TestInbox {
+    /// [`Inbox::open_established`] for `receiver`, on this inbox's table.
+    pub fn open_established(
+        &mut self,
+        receiver: &Peer,
+        blob: &[u8],
+        sender: &RemoteDevice,
+    ) -> Result<OpenOutcome, CoreError> {
+        self.inbox
+            .open_established(&receiver.account, blob, sender, &mut self.sessions)
+    }
+}
+
+/// The sessions `inbox` holds for `receiver`, as the open of a first message
+/// looks them up.
+pub fn held_sessions<'a>(
+    receiver: &Peer,
+    identity: &'a pigeon_crypto::identity::IdentityPrivateKey,
+    inbox: &'a TestInbox,
+) -> StoredSessions<'a> {
+    StoredSessions::new(
+        identity,
+        receiver.account.device_id(),
+        receiver.account.registration_id(),
+        &inbox.sessions,
+        clock(),
+    )
+}
+
 impl Peer {
     /// The inbox of this device over its private prekeys. Once: the prekeys
     /// move into it.
-    pub fn inbox(&mut self) -> Inbox {
+    pub fn inbox(&mut self) -> TestInbox {
         let prekeys = self
             .private_prekeys
             .take()
             .expect("the prekeys were not moved yet");
-        Inbox::with_prekeys(prekeys, clock())
+        TestInbox {
+            inbox: Inbox::with_prekeys(prekeys, clock()),
+            sessions: MemorySessions::default(),
+        }
     }
 
     /// This device as a sender: its key, its own list and the exact records it
@@ -222,21 +312,34 @@ impl From<RecordError> for Refused {
 /// one-time prekey: the caller of a real inbox does, in its commit.
 pub fn open_first(
     receiver: &Peer,
-    inbox: &mut Inbox,
+    inbox: &mut TestInbox,
     blob: &[u8],
     provisional: Option<&RemoteDevice>,
 ) -> Result<OpenOutcome, Refused> {
     let identity = receiver.account.identity().map_err(CoreError::from)?;
     let device_key = receiver.device_key.public_key().map_err(CoreError::from)?;
-    let pending = inbox.begin_first_message(&identity, device_key, blob, provisional)?;
-    let claimed = *pending.claimed_sender();
-    let doc = VerifiedIdentityDoc::verify(pending.identity_doc(), &claimed.account_id, None, None)?;
-    let list = VerifiedDeviceList::verify(pending.device_list(), doc.keys(), None)?;
-    let remote = list
-        .active_device(claimed.device_id)
-        .ok_or(Refused::NoActiveHolder)?;
-    let bound = pending.bind(&remote)?;
-    Ok(inbox.commit_first_message(bound))
+    let bound = {
+        let held = StoredSessions::new(
+            &identity,
+            receiver.account.device_id(),
+            receiver.account.registration_id(),
+            &inbox.sessions,
+            clock(),
+        );
+        let pending =
+            inbox
+                .inbox
+                .begin_first_message(&identity, device_key, blob, provisional, &held)?;
+        let claimed = *pending.claimed_sender();
+        let doc =
+            VerifiedIdentityDoc::verify(pending.identity_doc(), &claimed.account_id, None, None)?;
+        let list = VerifiedDeviceList::verify(pending.device_list(), doc.keys(), None)?;
+        let remote = list
+            .active_device(claimed.device_id)
+            .ok_or(Refused::NoActiveHolder)?;
+        pending.bind(&remote)?
+    };
+    Ok(bound.commit(&mut inbox.sessions)?)
 }
 
 /// A device that is not the one `peer` holds, under the same seed and id: the
@@ -252,13 +355,25 @@ pub fn reused_id(seed: &[u8; 64]) -> Peer {
 /// who holds the id (ADR 0011 section 2.6, step 4).
 pub fn open_first_as_holder(
     receiver: &Peer,
-    inbox: &mut Inbox,
+    inbox: &mut TestInbox,
     blob: &[u8],
     holder: &RemoteDevice,
 ) -> Result<OpenOutcome, CoreError> {
     let identity = receiver.account.identity()?;
     let device_key = receiver.device_key.public_key()?;
-    let pending = inbox.begin_first_message(&identity, device_key, blob, Some(holder))?;
-    let bound = pending.bind(holder)?;
-    Ok(inbox.commit_first_message(bound))
+    let bound = {
+        let held = StoredSessions::new(
+            &identity,
+            receiver.account.device_id(),
+            receiver.account.registration_id(),
+            &inbox.sessions,
+            clock(),
+        );
+        let pending =
+            inbox
+                .inbox
+                .begin_first_message(&identity, device_key, blob, Some(holder), &held)?;
+        pending.bind(holder)?
+    };
+    bound.commit(&mut inbox.sessions)
 }

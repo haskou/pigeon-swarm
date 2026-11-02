@@ -34,9 +34,11 @@ use pigeon_crypto::{
 use pigeon_proto::directory::OneTimePrekey;
 
 use super::*;
+use crate::contacts::StoredContact;
 
 mod attached_records;
 mod contact_changed;
+mod sessions;
 
 thread_local! {
     /// What runs between reading the held record and replacing it (see
@@ -64,11 +66,18 @@ pub(super) fn run_before_swap_hook() {
     });
 }
 
-/// Runs the contact hook of this test, if it set one.
+/// Runs the contact hook of this test, if it set one. The hook is taken out
+/// while it runs, like the swap hook, so a hook that makes another handle open a
+/// blob (which reaches this function again) finds none instead of a borrowed
+/// cell (PS-484).
 pub(super) fn run_before_contact_store_hook() {
-    BEFORE_CONTACT_STORE.with_borrow_mut(|hook| {
-        if let Some(hook) = hook {
-            hook();
+    let Some(mut hook) = BEFORE_CONTACT_STORE.take() else {
+        return;
+    };
+    hook();
+    BEFORE_CONTACT_STORE.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            *slot = Some(hook);
         }
     });
 }

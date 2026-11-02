@@ -17,17 +17,22 @@
 //!
 //! Two ways to open, side by side until the removal slice of PS-438:
 //! [`Inbox::open`] names the sender by account and device id only (envelope v1,
-//! no binding); the device-bound path binds the session to the device key of
-//! the sender's `DeviceList` (decision S2) and is split by the kind of message
-//! (ADR 0011 section 2.6, V5):
+//! no binding, sessions in memory); the device-bound path binds the session to
+//! the device key of the sender's `DeviceList` (decision S2) and is split by the
+//! kind of message (ADR 0011 section 2.6, V5):
 //!
 //! - [`Inbox::starts_session`] tells a `PreKeySignalMessage` from any other
 //!   message without decrypting. **Every** `PreKeySignalMessage`, also from a
 //!   contact the device already holds, goes through [`Inbox::begin_first_message`]
-//!   and `PendingFirstMessage::bind`, and its session is kept by
-//!   [`Inbox::commit_first_message`] once the caller stored what must be stored.
-//! - Any other message goes through [`Inbox::open_established`], on the session
-//!   a bound first message made.
+//!   and `PendingFirstMessage::bind`, and its session is stored by
+//!   [`BoundMessage::commit`] in the transaction of the caller (PS-484).
+//! - Any other message goes through [`Inbox::open_established`], on the stored
+//!   record a bound first message made.
+//!
+//! **The inbox keeps no device-bound session in memory** (PS-484): the sessions
+//! table behind a [`SessionRecordStore`] is the only copy, so a restart loses
+//! nothing and no second copy can disagree with the record or its provenance
+//! byte (ADR 0011 section 2.6, R1, R2).
 
 use std::{collections::HashMap, fmt, sync::Arc};
 
@@ -35,11 +40,12 @@ use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
     device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
-    error::CryptoError,
     identity_records::device_list::RemoteDevice,
     prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys_with_registration_id},
-    session::{self, Session, first_message::HeldSessions, first_message_one_time_prekey_id},
+    session::{
+        self, Session, first_message_one_time_prekey_id,
+        record::{SessionRecordAddress, SessionRecordError, SessionRecordStore},
+    },
 };
 use zeroize::Zeroizing;
 
@@ -95,20 +101,6 @@ impl fmt::Debug for OpenOutcome {
     }
 }
 
-/// Key of a device-bound session: the id and the key of the device, so a new
-/// holder of a reused device id never finds the session of the old one.
-type DeviceSessionKey = (AccountId, DeviceId, DeviceAuthPublicKey);
-
-/// The device-bound sessions of an inbox, as the first-message open reads them.
-struct DeviceSessions(HashMap<DeviceSessionKey, Session>);
-
-impl HeldSessions for DeviceSessions {
-    fn held_session(&self, device: &RemoteDevice) -> Result<Option<&Session>, CryptoError> {
-        let key = (*device.account_id(), device.device_id(), *device.key());
-        Ok(self.0.get(&key))
-    }
-}
-
 /// Sessions with the senders that wrote to this device, plus the prekeys still
 /// waiting for a first message.
 ///
@@ -116,8 +108,9 @@ impl HeldSessions for DeviceSessions {
 pub struct Inbox {
     /// The held set. Never moved out by an open: see the module documentation.
     prekeys: PrivatePrekeys,
+    /// The account-only sessions (envelope v1), in memory until the removal
+    /// slice of PS-438. Device-bound sessions are not kept here.
     sessions: HashMap<(AccountId, DeviceId), Session>,
-    device_sessions: DeviceSessions,
     clock: Arc<dyn Clock>,
 }
 
@@ -142,7 +135,6 @@ impl Inbox {
         let inbox = Self {
             prekeys,
             sessions: HashMap::new(),
-            device_sessions: DeviceSessions(HashMap::new()),
             clock,
         };
         Ok((inbox, bundle))
@@ -156,7 +148,6 @@ impl Inbox {
         Self {
             prekeys,
             sessions: HashMap::new(),
-            device_sessions: DeviceSessions(HashMap::new()),
             clock,
         }
     }
@@ -206,22 +197,33 @@ impl Inbox {
         Ok(session::starts_session(&envelope.ciphertext)?)
     }
 
-    /// Opens a message that is not a first message, on the session that a
+    /// Opens a message that is not a first message, on the stored record that a
     /// bound first message made with `sender`, a device of the sender's
     /// verified `DeviceList`. It cannot start a session: a `PreKeySignalMessage`
-    /// is refused here ([`CryptoError::BindingRequired`]) and goes through
-    /// [`Inbox::begin_first_message`].
+    /// is refused here ([`pigeon_crypto::error::CryptoError::BindingRequired`])
+    /// and goes through [`Inbox::begin_first_message`].
+    ///
+    /// The record is read from `store`, decrypted on, and written back with the
+    /// advanced ratchet **before** the plaintext is returned, with the
+    /// compare-and-swap of `Session::commit_record`: `store` holds the caller's
+    /// open transaction, so the read and the write are one step. A message that
+    /// does not open, or whose padding is wrong, leaves the stored record as it
+    /// was.
     ///
     /// # Errors
     /// [`CoreError::SenderMismatch`] when the envelope names another account or
-    /// device id than `sender`; [`CoreError::NoSession`] when this inbox holds
-    /// no session with `sender`; [`CoreError::Crypto`] for a message that does
-    /// not authenticate, a replay or a `PreKeySignalMessage`;
-    /// [`CoreError::Padding`] for a plaintext that is not padded.
+    /// device id than `sender`; [`CoreError::NoSession`] when `store` holds no
+    /// record of `sender`, or one the import refuses (such a row counts as no
+    /// record, ADR 0011 section 2.6, R2); [`CoreError::Crypto`] for a message
+    /// that does not authenticate, a replay or a `PreKeySignalMessage`;
+    /// [`CoreError::Padding`] for a plaintext that is not padded;
+    /// [`CoreError::SessionRecord`] when the store fails or the record moved.
     pub fn open_established(
-        &mut self,
+        &self,
+        account: &Account,
         blob: &[u8],
         sender: &RemoteDevice,
+        store: &mut dyn SessionRecordStore,
     ) -> Result<OpenOutcome, CoreError> {
         let envelope = Envelope::decode(blob)?;
         if AccountId::of(&envelope.sender_identity) != *sender.account_id()
@@ -229,15 +231,27 @@ impl Inbox {
         {
             return Err(CoreError::SenderMismatch);
         }
-        let key = (*sender.account_id(), sender.device_id(), *sender.key());
-        let session = self
-            .device_sessions
-            .0
-            .get_mut(&key)
+        let record = store
+            .read_record(&SessionRecordAddress::of(sender)?)
+            .map_err(|_| SessionRecordError::StoreFailed)?
             .ok_or(CoreError::NoSession)?;
+        let mut session = match Session::import_record(
+            &account.identity()?,
+            account.device_id(),
+            account.registration_id(),
+            sender,
+            record,
+            Arc::clone(&self.clock),
+        ) {
+            Ok(session) => session,
+            Err(SessionRecordError::Refused) => return Err(CoreError::NoSession),
+            Err(other) => return Err(other.into()),
+        };
         let padded = session.decrypt(&envelope.ciphertext)?;
+        let plaintext = remove_padding(&padded)?;
+        session.commit_record(store)?;
         Ok(OpenOutcome {
-            plaintext: remove_padding(&padded)?,
+            plaintext,
             spent_one_time_prekey: None,
         })
     }

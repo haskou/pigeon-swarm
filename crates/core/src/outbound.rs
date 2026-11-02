@@ -11,7 +11,11 @@
 //!   binding and the sender's signed records inside the padded plaintext
 //!   ([`crate::frame`], ADR 0011 section 2.6). [`OutboundConversation::seal_from_device`]
 //!   does it; the plain [`OutboundConversation::seal`] is refused by the session
-//!   for such a state.
+//!   for such a state. A device-bound conversation seals **only while its session
+//!   is `0x02` send-ready** (rule R4): the check sits in both seal calls, so no
+//!   message kind, grant-only and control messages included, has a way around it.
+//!   [`OutboundConversation::resume`] continues a session imported from its
+//!   stored record, and [`OutboundConversation::commit`] writes it back.
 
 use std::sync::Arc;
 
@@ -20,9 +24,12 @@ use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthKey,
     device_bundle::VerifiedDeviceBundle,
+    error::CryptoError,
     identity::IdentityPublicKey,
     identity_records::device_list::{RemoteDevice, VerifiedDeviceList},
-    session::{Session, binding::BindingError},
+    session::{
+        Session, binding::BindingError, provenance::SessionProvenance, record::SessionRecordStore,
+    },
 };
 use pigeon_proto::directory::OneTimePrekey;
 use zeroize::Zeroizing;
@@ -179,8 +186,11 @@ impl OutboundConversation {
     ///
     /// # Errors
     /// [`CoreError::Padding`] past `MAX_PAYLOAD_BYTES`; [`CoreError::Crypto`]
-    /// if the session fails or refuses.
+    /// if the session fails or refuses, with
+    /// [`CryptoError::SessionNotSendReady`] for a device-bound conversation
+    /// whose session is not `0x02` (rule R4: nothing is encrypted).
     pub fn seal(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, CoreError> {
+        self.refuse_unless_send_ready()?;
         let padded = Zeroizing::new(padding::pad(plaintext)?);
         let ciphertext = self.session.encrypt(&padded)?;
         Ok(self.envelope(ciphertext).encode())
@@ -199,6 +209,8 @@ impl OutboundConversation {
     ///
     /// # Errors
     /// [`CoreError::NotDeviceBound`] on an account-only conversation;
+    /// [`CoreError::Crypto`] with [`CryptoError::SessionNotSendReady`] when the
+    /// session is not `0x02` (rule R4: nothing is signed or encrypted);
     /// [`CoreError::Binding`] when no binding can be made (the start is stale,
     /// this device is not active in its own list, the sealed message names
     /// another base key); [`CoreError::Frame`] and [`CoreError::Padding`] when
@@ -212,6 +224,7 @@ impl OutboundConversation {
         if self.mode != Mode::DeviceBound {
             return Err(CoreError::NotDeviceBound);
         }
+        self.refuse_unless_send_ready()?;
         let pending = match self
             .session
             .session_binding(sender.device_key, sender.own_devices)
@@ -229,6 +242,89 @@ impl OutboundConversation {
         let padded = Zeroizing::new(padding::pad_session_start(&frame)?);
         let ciphertext = pending.seal(&padded)?;
         Ok(self.envelope(ciphertext).encode())
+    }
+
+    /// Continues the device-bound conversation of `session`, which was imported
+    /// from its stored record (`Session::import_record`): the send reuses the
+    /// stored session instead of starting a PQXDH session and spending a
+    /// one-time prekey (ADR 0011 section 2.6, "Session persistence").
+    ///
+    /// The conversation seals only while the session is `0x02` send-ready, so a
+    /// `0x01` record gives a conversation that refuses every message
+    /// ([`CryptoError::SessionNotSendReady`]); the caller reads
+    /// [`OutboundConversation::provenance`] first to ask for the confirmation
+    /// of rule R3 instead.
+    ///
+    /// # Errors
+    /// [`CoreError::Crypto`] if the key derivation fails.
+    pub fn resume(account: &Account, session: Session) -> Result<Self, CoreError> {
+        Ok(Self {
+            session,
+            sender_identity: account.identity()?.public_key()?,
+            sender_device: account.device_id(),
+            mode: Mode::DeviceBound,
+        })
+    }
+
+    /// The provenance of the session (ADR 0011 section 2.6, R2). Decides
+    /// whether this conversation may seal at all.
+    #[must_use]
+    pub const fn provenance(&self) -> SessionProvenance {
+        self.session.provenance()
+    }
+
+    /// Starts a new state from a verified bundle in the record of this session,
+    /// which keeps its older states: the send of rule R4 when the current state
+    /// went stale (`BindingError::StaleStart`). The session becomes `0x02`.
+    ///
+    /// `remote`, `bundle` and `one_time_prekey` are as in
+    /// [`OutboundConversation::start_to_device`].
+    ///
+    /// # Errors
+    /// [`CoreError::Crypto`] as `Session::start_new_state` (a bundle verified for
+    /// another device, a key that is not canonical); the session is unchanged.
+    pub fn start_new_state(
+        &mut self,
+        account: &Account,
+        remote: &RemoteDevice,
+        bundle: &VerifiedDeviceBundle,
+        one_time_prekey: Option<&OneTimePrekey>,
+    ) -> Result<(), CoreError> {
+        self.session.start_new_state(
+            &account.identity()?,
+            account.device_id(),
+            remote,
+            bundle,
+            one_time_prekey,
+        )?;
+        Ok(())
+    }
+
+    /// Writes the record of the session to `store` if the stored record is still
+    /// the one the session descends from (`Session::commit_record`). `store`
+    /// holds the caller's open transaction. Call it **before** the blob goes to
+    /// a node: a message that left with no stored ratchet step would be followed
+    /// by another one that reuses its message key.
+    ///
+    /// # Errors
+    /// [`CoreError::SessionRecord`]: `CommitConflict` when the stored record
+    /// moved (nothing is written; the caller reads again and seals again),
+    /// `StoreFailed`, or `NotExportable`.
+    pub fn commit(&mut self, store: &mut dyn SessionRecordStore) -> Result<(), CoreError> {
+        self.session.commit_record(store)?;
+        Ok(())
+    }
+
+    /// Rule R4: no message goes out on a device-bound session that is not
+    /// `0x02`. An account-only conversation has no byte and is exempt until the
+    /// removal slice of PS-438.
+    fn refuse_unless_send_ready(&self) -> Result<(), CoreError> {
+        if self.mode == Mode::DeviceBound
+            && self.session.provenance() != SessionProvenance::SendReady
+        {
+            return Err(CryptoError::SessionNotSendReady.into());
+        }
+        Ok(())
     }
 
     /// The envelope that names this device as the sender.

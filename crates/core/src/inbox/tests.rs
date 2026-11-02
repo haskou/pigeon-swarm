@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The established path of the inbox: a message that is not a first message is
-//! opened on the session a bound first message made. Core has no way to send on
-//! that session yet (replies belong to the session-store cards), so the test
-//! reaches into the inbox for it, which only a child module can do. Real
-//! libsignal sessions and real signed records; no doubles.
+//! opened on the stored record a bound first message made (PS-484). The test
+//! reads that record back through the sessions port to play Bob's reply. Real
+//! libsignal sessions and real signed records; the sessions table is an
+//! in-memory map behind the same port the `SQLCipher` table implements.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -11,7 +11,11 @@ use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
     registration_id::RegistrationId,
-    session::Session,
+    session::{
+        Session,
+        record::{ExportedSessionRecord, SessionStoreFailure},
+        stored::StoredSessions,
+    },
 };
 
 use super::*;
@@ -33,6 +37,31 @@ impl Clock for TestClock {
 
 fn clock() -> Arc<dyn Clock> {
     Arc::new(TestClock)
+}
+
+/// The sessions table in memory, behind the port of the real one.
+#[derive(Default)]
+struct MemorySessions(HashMap<String, Vec<u8>>);
+
+impl SessionRecordStore for MemorySessions {
+    fn read_record(
+        &self,
+        address: &SessionRecordAddress,
+    ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
+        Ok(self
+            .0
+            .get(address.as_str())
+            .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone()))))
+    }
+
+    fn write_record(
+        &mut self,
+        address: &SessionRecordAddress,
+        record: &[u8],
+    ) -> Result<(), SessionStoreFailure> {
+        self.0.insert(address.as_str().to_owned(), record.to_vec());
+        Ok(())
+    }
 }
 
 /// One device with its published records, verified as a receiver verifies them.
@@ -116,40 +145,69 @@ fn envelope_of(sender: &Device, ciphertext: Vec<u8>) -> Vec<u8> {
     .encode()
 }
 
-/// Bob's inbox after it bound Alice's first message, and Alice's session after
-/// she decrypted Bob's reply, so her next message is a ratchet message.
-fn established() -> (Device, Device, Inbox, Session) {
+/// Bob's inbox and sessions table after he bound Alice's first message, and
+/// Alice's session after she decrypted Bob's reply, so her next message is a
+/// ratchet message. Bob's reply is sealed on the stored record (provenance
+/// `0x01`: `Session::encrypt` does not read it, the sdk gate does).
+fn established() -> (Device, Device, Inbox, MemorySessions, Session) {
     let alice = device(ALICE_SEED);
     let mut bob = device(BOB_SEED);
-    let mut inbox = Inbox::with_prekeys(bob.private.take().unwrap(), clock());
+    let inbox = Inbox::with_prekeys(bob.private.take().unwrap(), clock());
+    let mut sessions = MemorySessions::default();
     let (mut at_alice, first) = first_message(&alice, &bob);
     let identity = bob.account.identity().unwrap();
-    let pending = inbox
-        .begin_first_message(&identity, bob.auth_key.public_key().unwrap(), &first, None)
-        .unwrap();
-    let bound = pending.bind(&alice.remote).unwrap();
-    inbox.commit_first_message(bound);
+    let bound = {
+        let held = StoredSessions::new(
+            &identity,
+            bob.account.device_id(),
+            bob.account.registration_id(),
+            &sessions,
+            clock(),
+        );
+        inbox
+            .begin_first_message(
+                &identity,
+                bob.auth_key.public_key().unwrap(),
+                &first,
+                None,
+                &held,
+            )
+            .unwrap()
+            .bind(&alice.remote)
+            .unwrap()
+    };
+    bound.commit(&mut sessions).unwrap();
 
-    let key = (
-        *alice.remote.account_id(),
-        alice.remote.device_id(),
-        *alice.remote.key(),
-    );
-    let at_bob = inbox.device_sessions.0.get_mut(&key).unwrap();
+    let stored = sessions
+        .read_record(&SessionRecordAddress::of(&alice.remote).unwrap())
+        .unwrap()
+        .unwrap();
+    let mut at_bob = Session::import_record(
+        &identity,
+        bob.account.device_id(),
+        bob.account.registration_id(),
+        &alice.remote,
+        stored,
+        clock(),
+    )
+    .unwrap();
     let reply = at_bob.encrypt(b"reply").unwrap();
     at_alice.decrypt(&reply).unwrap();
-    (alice, bob, inbox, at_alice)
+    at_bob.commit_record(&mut sessions).unwrap();
+    (alice, bob, inbox, sessions, at_alice)
 }
 
 #[test]
 fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
-    let (alice, _bob, mut inbox, mut at_alice) = established();
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
     let padded = padding::pad(b"after the reply").unwrap();
     let ciphertext = at_alice.encrypt(&padded).unwrap();
     assert!(!session::starts_session(&ciphertext).unwrap());
     let sealed = envelope_of(&alice, ciphertext);
 
-    let opened = inbox.open_established(&sealed, &alice.remote).unwrap();
+    let opened = inbox
+        .open_established(&bob.account, &sealed, &alice.remote, &mut sessions)
+        .unwrap();
 
     assert_eq!(opened.plaintext.as_slice(), b"after the reply");
     assert_eq!(opened.spent_one_time_prekey, None);
@@ -157,22 +215,22 @@ fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
 
 #[test]
 fn the_established_path_refuses_a_sender_the_envelope_does_not_name() {
-    let (alice, bob, mut inbox, mut at_alice) = established();
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
     let ciphertext = at_alice.encrypt(&padding::pad(b"x").unwrap()).unwrap();
     let sealed = envelope_of(&alice, ciphertext);
 
-    let refused = inbox.open_established(&sealed, &bob.remote);
+    let refused = inbox.open_established(&bob.account, &sealed, &bob.remote, &mut sessions);
 
     assert_eq!(refused.err(), Some(CoreError::SenderMismatch));
 }
 
 #[test]
 fn an_unpadded_plaintext_on_the_established_path_is_refused() {
-    let (alice, _bob, mut inbox, mut at_alice) = established();
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
     let ciphertext = at_alice.encrypt(b"not padded").unwrap();
     let sealed = envelope_of(&alice, ciphertext);
 
-    let refused = inbox.open_established(&sealed, &alice.remote);
+    let refused = inbox.open_established(&bob.account, &sealed, &alice.remote, &mut sessions);
 
     assert!(matches!(refused, Err(CoreError::Padding(_))));
 }

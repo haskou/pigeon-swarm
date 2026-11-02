@@ -1068,13 +1068,13 @@ a separate mailbox key does not change it. Every device-key signing domain ADR 0
 `pigeon.session-binding.v1` (the registry tests enforce it). If ADR 0021 hands the mailbox write permission "inside an
 E2EE session" (spec §4.5), it can ride on the first reply of a bound session; it must not assume one-way sessions.
 
-*Session persistence (decision, PS-477; record layout PS-488).* No session is stored
+*Session persistence (decision, PS-477; record layout PS-488).* Until PS-484 no session was stored
 (`crates/crypto/src/session.rs`: "All state is in memory"). `Messenger::send` starts a new PQXDH session for every message and spends a one-time prekey each time (10 an
 hour per requester, spec §4.5), and a receiver that restarts loses its inbound sessions, so a later message of the same
 session does not open (it names the one-time prekey that was already spent). The persistence clause of the provenance
 rule moves to the session-store cards (above); PS-438 keeps the rule in memory. The store cards (PS-483, PS-484)
-persist one record per device address with its provenance byte (CB1 rules R1 and R2), delete the records of a revoked
-key in the transaction that learns the revocation (point 5), and make a send reuse its session.
+persist one record per device address with its provenance byte (CB1 rules R1 and R2) and make a send reuse its session;
+deleting the records of a revoked key in the transaction that learns the revocation (point 5) is PS-348 (`planning/tasks.yaml`).
 
 *Review checklist (security-lead rules), for B and decrypt-then-bind.*
 

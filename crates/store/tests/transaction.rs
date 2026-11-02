@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod kdf_slots;
+mod sessions_table;
 
 use kdf_slots::exclusive_memory_lock;
 use std::path::{Path, PathBuf};

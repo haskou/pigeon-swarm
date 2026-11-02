@@ -6,8 +6,9 @@
 //! `Inbox::with_prekeys` and opens blobs with it. The device-bound path follows
 //! ADR 0011 section 2.6, "Decrypt-then-bind":
 //!
-//! - a message that is not session-starting is opened on the session a bound
-//!   first message made;
+//! - a message that is not session-starting is opened on the stored record a
+//!   bound first message made (read, decrypted on, and written back with the
+//!   advanced ratchet in one transaction before the plaintext is returned);
 //! - **every** `PreKeySignalMessage`, also one from a contact the profile
 //!   holds, is opened on copies, its frame is unpadded, and the sender's
 //!   `IdentityDoc` and `DeviceList` it carries are verified by the contact
@@ -26,14 +27,16 @@
 //!    id from that copy (`false` means another handle already spent it: no
 //!    plaintext, R2);
 //! 4. in **one database transaction** (`Database::transaction`), replace the
-//!    contact (a compare-and-swap of the record read at the start) and replace
-//!    the prekey record (a compare-and-swap of the sealed bytes read in 3). A
-//!    lost swap in either rolls back the other: the contact is not stored when
-//!    the prekey was not spent, and the prekey is not spent when the contact was
-//!    not stored. The session is the inbox's, in memory, until PS-484 stores it
-//!    in the same transaction;
-//! 5. remove the prekey from the inbox's held set, keep the session in the inbox
-//!    and only then hand out the plaintext.
+//!    contact (a compare-and-swap of the record read at the start), replace
+//!    the prekey record (a compare-and-swap of the sealed bytes read in 3) and
+//!    write the session record with its provenance byte (a compare-and-swap
+//!    against the record the message was opened on, `Session::commit_record`,
+//!    PS-484). A lost swap in any of them rolls back the others: the contact
+//!    is not stored when the prekey was not spent, the prekey is not spent when
+//!    the session was not stored, and no session is stored for a contact that
+//!    was not;
+//! 5. remove the prekey from the inbox's held set and only then hand out the
+//!    plaintext.
 //!
 //! A crash before 4 leaves the prekey held and nothing delivered: the
 //! mailbox blob was never acknowledged, so it is read again and opens again.
@@ -44,8 +47,12 @@
 //! inbox**, because its held set may no longer agree with the store. The next
 //! open builds a new inbox from the record as it is then (R6). A lost
 //! compare-and-swap does that and retries the same blob a bounded number of
-//! times; the other errors are returned. Sessions of other senders live only in
-//! the inbox, so they are lost with it; nothing persists sessions yet (PS-484).
+//! times; the other errors are returned. The inbox holds no session: the
+//! sessions table is the only copy, so dropping the inbox loses none (PS-484).
+//!
+//! A replay of a first message after a restart is not detected beyond what
+//! libsignal refuses (PS-457 persists the seen set; ADR 0011 section 2.6,
+//! "Replay after the record is lost").
 
 use std::sync::Arc;
 
@@ -54,15 +61,24 @@ use pigeon_core::{
     error::CoreError,
     inbox::{ClaimedSender, Inbox},
 };
-use pigeon_crypto::{account::AccountId, clock::Clock};
-use pigeon_store::{error::StoreError, private_prekeys};
+use pigeon_crypto::{
+    clock::Clock,
+    session::{record::SessionRecordError, stored::StoredSessions},
+};
+use pigeon_store::{
+    error::StoreError,
+    private_prekeys,
+    sessions::{SessionRows, SessionTable},
+};
 use zeroize::Zeroizing;
 
-use super::{Profile, stored_contacts::ReadContact};
+use super::Profile;
 use crate::{
-    contacts::{Source, StoredContact, accept_from},
+    contacts::{Source, accept_from},
     error::SdkError,
 };
+
+mod commit;
 
 /// How many times a blob is opened again after another handle or process
 /// replaced the held record between the read and the write. Each round starts
@@ -151,9 +167,16 @@ impl<E: Into<ReceiveError>> From<E> for Failure {
 fn contention(error: impl Into<ReceiveError>) -> ReceiveError {
     match error.into() {
         ReceiveError::Records(SdkError::Store(
-            StoreError::ContactChanged | StoreError::PrivatePrekeysChanged,
+            StoreError::ContactChanged
+            | StoreError::PrivatePrekeysChanged
+            | StoreError::SessionRecordChanged,
         ))
-        | ReceiveError::Store(StoreError::ContactChanged | StoreError::PrivatePrekeysChanged) => {
+        | ReceiveError::Store(
+            StoreError::ContactChanged
+            | StoreError::PrivatePrekeysChanged
+            | StoreError::SessionRecordChanged,
+        )
+        | ReceiveError::Core(CoreError::SessionRecord(SessionRecordError::CommitConflict)) => {
             ReceiveError::Contended
         }
         other => other,
@@ -216,7 +239,7 @@ impl ProfileInbox<'_> {
         let opened = if starts_session {
             self.open_first_message(&mut inbox, account, blob, &claimed)
         } else {
-            self.open_established(&mut inbox, blob, &claimed)
+            self.open_established(&inbox, account, blob, &claimed)
         };
         match opened {
             Ok(plaintext) => {
@@ -233,11 +256,14 @@ impl ProfileInbox<'_> {
         }
     }
 
-    /// A message that is not session-starting, on the session of a sender whose
-    /// device list the profile holds. No record is written.
+    /// A message that is not session-starting, on the stored record of a sender
+    /// whose device list the profile holds. The record is read, decrypted on
+    /// and written back in one transaction, so a message that was opened is a
+    /// ratchet step that was stored (and one that does not open stores nothing).
     fn open_established(
         &self,
-        inbox: &mut Inbox,
+        inbox: &Inbox,
+        account: &Account,
         blob: &[u8],
         claimed: &ClaimedSender,
     ) -> Result<Zeroizing<Vec<u8>>, Failure> {
@@ -246,7 +272,18 @@ impl ProfileInbox<'_> {
             .read_contact(&claimed.account_id)?
             .and_then(|read| read.contact.device_list().active_device(claimed.device_id))
             .ok_or(ReceiveError::NoActiveHolder)?;
-        Ok(inbox.open_established(blob, &holder)?.plaintext)
+        let opened = self
+            .profile
+            .transact_with::<_, ReceiveError>(|transaction| {
+                Ok(inbox.open_established(
+                    account,
+                    blob,
+                    &holder,
+                    &mut SessionRows::new(transaction),
+                )?)
+            })
+            .map_err(|error| Failure::InboxIntact(contention(error)))?;
+        Ok(opened.plaintext)
     }
 
     /// A session-starting message: ADR 0011 section 2.6, steps 1 to 6.
@@ -268,8 +305,21 @@ impl ProfileInbox<'_> {
             .auth_key()
             .public_key()
             .map_err(CoreError::from)?;
-        let pending =
-            inbox.begin_first_message(&identity, device_key, blob, provisional.as_ref())?;
+        let table = SessionTable::new(&self.profile.database);
+        let held_sessions = StoredSessions::new(
+            &identity,
+            self.profile.device_id,
+            self.profile.device.registration_id(),
+            &table,
+            Arc::clone(&self.clock),
+        );
+        let pending = inbox.begin_first_message(
+            &identity,
+            device_key,
+            blob,
+            provisional.as_ref(),
+            &held_sessions,
+        )?;
         let acceptance = accept_from(
             Source::Attached,
             held,
@@ -288,86 +338,14 @@ impl ProfileInbox<'_> {
             .active_device(claimed.device_id)
             .ok_or(ReceiveError::NoActiveHolder)?;
         let bound = pending.bind(&remote)?;
-        self.commit(
+        let outcome = self.commit(
             inbox,
             &claimed.account_id,
             read.as_ref(),
             &acceptance.contact,
-            bound.spent_one_time_prekey(),
+            bound,
         )?;
-        Ok(inbox.commit_first_message(bound).plaintext)
-    }
-
-    /// Step 6: in one database transaction, stores the contact the records make
-    /// and replaces the stored prekey record by the set without the spent
-    /// one-time prekey; then removes that prekey from the held set of the
-    /// inbox. Either both records are stored or neither is (a lost
-    /// compare-and-swap in one rolls the other back). The plaintext is handed
-    /// out only after this returns.
-    fn commit(
-        &self,
-        inbox: &mut Inbox,
-        account_id: &AccountId,
-        read: Option<&ReadContact>,
-        contact: &StoredContact,
-        spent: Option<u32>,
-    ) -> Result<(), Failure> {
-        let Some(id) = spent else {
-            before_contact_store();
-            return self
-                .profile
-                .store_contact(account_id, read, contact)
-                .map_err(|error| Failure::InboxIntact(contention(error)));
-        };
-        // The held set of this inbox may have gone stale (another handle spent
-        // the prekey): the open is refused and the inbox is rebuilt.
-        if !inbox.held_prekeys().one_time_prekey_ids().contains(&id) {
-            return Err(Failure::InboxStale(ReceiveError::PrekeyAlreadySpent));
-        }
-        self.store_with_spent_prekey(account_id, read, contact, id)
-            .map_err(Failure::InboxStale)?;
-        inbox.remove_spent_one_time_prekey(id);
-        Ok(())
-    }
-
-    /// The transaction of step 6: the contact and the prekey record, read again
-    /// with its exact sealed bytes and changed here, so the set written is the
-    /// set of the bytes it is compared with: never a copy that went stale in the
-    /// inbox.
-    fn store_with_spent_prekey(
-        &self,
-        account_id: &AccountId,
-        read: Option<&ReadContact>,
-        contact: &StoredContact,
-        id: u32,
-    ) -> Result<(), ReceiveError> {
-        let profile = self.profile;
-        let registration_id = profile.device.registration_id();
-        let device_id = profile.device_id;
-        let mut held = private_prekeys::load_with_seal(
-            &profile.database,
-            &profile.root_key,
-            registration_id,
-            device_id,
-        )?
-        .ok_or(ReceiveError::NoHeldPrekeys)?;
-        if !held.prekeys.remove_one_time_prekey(id) {
-            return Err(ReceiveError::PrekeyAlreadySpent);
-        }
-        before_contact_store();
-        before_swap();
-        profile
-            .store_contact_with(account_id, read, contact, |writes| {
-                private_prekeys::replace_in(
-                    writes,
-                    &profile.root_key,
-                    registration_id,
-                    device_id,
-                    &held.sealed,
-                    &held.prekeys,
-                )
-            })
-            .map_err(contention)
+        Ok(outcome.plaintext)
     }
 
     /// An inbox over the record as it is now.

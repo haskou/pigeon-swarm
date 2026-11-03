@@ -72,29 +72,34 @@
 //! argument; as `Self::f` and `<Self>::f` inside an impl for the type, an alias
 //! or a reference to it; and as a value (`.map(T::f)`).
 //!
-//! # Review items (not decidable by a syntax scan)
+//! # Conversions the compiler picks, and review items
 //!
-//! A compiler oracle (macro expansion and type inference) is out of scope for
-//! this scan, so these shapes are not found by it. Each has a permanent
-//! `clean/known_escape_*` fixture that passes on purpose, and each is an item
-//! for the security review of any change that touches key bytes (PS-426):
+//! A syntax scan cannot see a conversion whose target the compiler infers
+//! (`let key: PublicKey = bytes.try_into()?`, `.into()` on a `KeyPair`,
+//! `TryFrom::try_from(bytes)`), a path assembled by `macro_rules!`
+//! (`$type::deserialize`), or a turbofish between the tokens of a macro argument.
+//! The key-type lint closes those (`tools/guards/keylint`, PS-785, PS-796, PS-447):
+//! it judges the type the compiler assigned to every expression, so it needs no
+//! type name in the source. Its cases, one per `From` and `TryFrom` impl that has a
+//! key type as its target, are in
+//! `tools/guards/keylint/fixtures/violations/crates/crypto/src/cases/conversions.rs`.
 //!
-//! - a path assembled by `macro_rules!` from separate fragments
-//!   (`$type::deserialize`), and a turbofish between the tokens of a macro
-//!   argument (`PublicKey::<>::deserialize` inside `assert!(..)`);
-//! - `try_into` whose target type is inferred (`let key: PublicKey =
-//!   bytes.try_into()?`), which has no key type name in the source;
-//! - a trait method called on a value of the protected type
-//!   (`key.try_into()`), for the same reason;
+//! One shape stays a review item for the security review of any change that
+//! touches key bytes (PS-426); PS-439 owns it:
+//!
 //! - a struct literal of the pair type between the tokens of a macro argument
 //!   (`assert!(KeyPair { public_key, private_key }.is_ok())`): the scan sees
 //!   `KeyPair::new` and the like in macro tokens, but a brace group after a
-//!   type name is not told from a block there;
-//! - the conversion traits called without the type name: `.into()` on a
-//!   `KeyPair` and `TryFrom::try_from(bytes)` or `.try_into()` with an inferred
-//!   `IdentityKeyPair` target (PS-434).
+//!   type name is not told from a block there.
 //!
-//! A libsignal bump is reviewed against this list (ADR 0001 section 2.9).
+//! A libsignal bump is held by the `currency` stage of
+//! `tools/guards/keylint/run.sh` (ADR 0001 section 2.9): a public type of the key
+//! modules that nobody classified fails it, and the lint judges types, not impls,
+//! so a conversion impl added by a bump needs no new row.
+//!
+//! The key-type lint does not run inside `src/keys`. There `tests/keys_digest.rs` holds
+//! these shapes (an inferred `try_into`, a second parser that accepts a non-canonical
+//! alias), and a digest update is read for them.
 
 use std::collections::BTreeSet;
 use std::path::Path;

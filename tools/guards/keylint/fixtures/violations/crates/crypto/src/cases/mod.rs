@@ -3,6 +3,7 @@
 
 mod channels;
 mod containers;
+mod conversions;
 // A module outside the adapter whose file lies inside the adapter folder is outside: the module decides.
 #[path = "../keys/declared_elsewhere.rs"]
 mod declared_elsewhere;

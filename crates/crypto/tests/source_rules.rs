@@ -1216,13 +1216,10 @@ const KEY_PARSE_VIOLATIONS: &[&str] = &[
     "use_rename_to_a_raw_identifier",
 ];
 
-/// Shapes the rule accepts; `known_escape_*` are documented escapes.
+/// Shapes the rule accepts.
 const KEY_PARSE_CLEAN: &[&str] = &[
     "a_function_named_deserialize",
     "an_alias_of_another_type",
-    "known_escape_inferred_try_into",
-    "known_escape_macro_built_path",
-    "known_escape_turbofish_in_a_macro",
     "mentions_in_comments_and_strings",
     "other_types_named_deserialize",
     "other_types_named_try_from",
@@ -1400,13 +1397,9 @@ const IDENTITY_KEY_PAIR_VIOLATIONS: &[&str] = &[
     "use_rename_to_a_raw_identifier",
 ];
 
-/// Shapes the identity pair rule accepts; `known_escape_*` are documented escapes.
+/// Shapes the identity pair rule accepts.
 const IDENTITY_KEY_PAIR_CLEAN: &[&str] = &[
     "generate_takes_no_bytes",
-    "known_escape_inferred_try_into",
-    "known_escape_into_from_a_key_pair",
-    "known_escape_macro_built_path",
-    "known_escape_trait_function_with_an_inferred_type",
     "mentions_in_comments_and_strings",
     "methods_of_a_pair_take_it_apart",
     "other_types_in_a_macro_argument",

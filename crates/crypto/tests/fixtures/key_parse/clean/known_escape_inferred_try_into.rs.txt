@@ -1,6 +1,0 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-// The target type is inferred, so no key type name is in the source: a review item.
-fn other(bytes: &[u8]) {
-    let key: PublicKey = bytes.try_into().unwrap();
-    drop(key);
-}

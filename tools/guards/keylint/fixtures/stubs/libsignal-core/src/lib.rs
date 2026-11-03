@@ -3,9 +3,9 @@
 
 /// Curve25519 keys as libsignal-core names them.
 pub mod curve {
-    /// Why a key could not be built.
+    /// Why a key could not be built (`libsignal_core::curve::CurveError`).
     #[derive(Debug)]
-    pub struct BadKey;
+    pub struct CurveError;
 
     /// Stand-in for the public key.
     #[derive(Clone, Debug)]
@@ -45,8 +45,8 @@ pub mod curve {
         ///
         /// # Errors
         /// Never in the stand-in.
-        pub fn deserialize(bytes: &[u8]) -> Result<Self, BadKey> {
-            bytes.try_into().map(Self).map_err(|_| BadKey)
+        pub fn deserialize(bytes: &[u8]) -> Result<Self, CurveError> {
+            bytes.try_into().map(Self).map_err(|_| CurveError)
         }
 
         /// Stand-in for the byte view.
@@ -56,11 +56,31 @@ pub mod curve {
         }
     }
 
+    /// Same head as `impl TryFrom<&[u8]> for PublicKey` in libsignal b2a5c30 `rust/core/src/curve.rs`.
     impl TryFrom<&[u8]> for PublicKey {
-        type Error = BadKey;
+        type Error = CurveError;
 
-        fn try_from(bytes: &[u8]) -> Result<Self, BadKey> {
+        fn try_from(bytes: &[u8]) -> Result<Self, CurveError> {
             Self::deserialize(bytes)
+        }
+    }
+
+    /// Same head as `impl TryFrom<&[u8]> for PrivateKey` in libsignal b2a5c30 `rust/core/src/curve.rs`.
+    impl TryFrom<&[u8]> for PrivateKey {
+        type Error = CurveError;
+
+        fn try_from(bytes: &[u8]) -> Result<Self, CurveError> {
+            bytes.try_into().map(Self).map_err(|_| CurveError)
+        }
+    }
+
+    /// Same head as `impl TryFrom<PrivateKey> for KeyPair` in libsignal b2a5c30 `rust/core/src/curve.rs`
+    /// (the real one derives the public half).
+    impl TryFrom<PrivateKey> for KeyPair {
+        type Error = CurveError;
+
+        fn try_from(value: PrivateKey) -> Result<Self, CurveError> {
+            Ok(Self::new(PublicKey([0; 33]), value))
         }
     }
 

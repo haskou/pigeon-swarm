@@ -14,7 +14,9 @@
   · amended 2026-10-31 by card PS-832 (section 9: two dev-only edges to `pigeon-crypto` for its `test-support`
   feature, `cli -> crypto` and `crypto -> crypto`; never product edges)
   · amended 2026-11-01 by card PS-879 (section 11: the Win32 leaf `pigeon-win32`, the one crate that may hold
-  `unsafe`; `platform` stays the leaf of the product graph apart from it. Section 10 is reserved by card PS-913)
+  `unsafe`; `platform` stays the leaf of the product graph apart from it)
+  · amended 2026-11-02 by card PS-913 (section 10: the attacker class of the guards and the seven rows of residual
+  that sit outside the repository; no rule of this ADR changes)
 - Author: TD-PS106 (technical-director) · Reviewer: code-reviewer
 - Spec: `docs/architecture/v1-design.md` §2.1 (crates), §2.2 (dependency rules),
   §3.4.4 (memory hardening)
@@ -31,6 +33,8 @@
   Section 11 by `Rule::UnsafeLeaf` (`tools/guards/src/unsafeleaf.rs`, `rules::WIN32_CRATE`, `WIN32_SYS_FEATURES`,
   `WIN32_EXTRA_LINTS`) and, for the single dependent, `Rule::Direction` over `ALLOWED_EDGES`; the compiler holds
   the rest (rustc error E0453).
+  Section 10 is a record of decisions, not a rule that code checks: review holds it (the guard guide, "Attacker
+  class", and the review guide, "Escape versus residual").
 
 ## 1. Context
 
@@ -393,10 +397,55 @@ of the workspace, but `cargo nextest run -p <crate>` does not. The security revi
    in its own `[dev-dependencies]`, so a new crate cannot add tests that derive outside the holder.
 4. **Changing this table** needs the same review as section 3 and the sync test fails when only one side changes.
 
-## 10. Reserved
+## 10. The attacker class of the guards and the residual that sits outside the repository (amendment, card PS-913)
 
-Section 10 is reserved by card PS-913 (the attacker class of the guards and the residual rows). This file has no
-text under the number until that card lands it; the next amendment after PS-913 continues from section 12.
+**Attacker class (user decision 2026-11-01).** The guards of this repository hold against a careless or check-gaming contributor, and an input shape that such a contributor can produce is an escape that blocks and is closed in code; a deliberate writer to the repository, or code that already runs on the host, the Docker daemon, a build script or a procedural macro on the gate path, is outside what any repository file can stop, is recorded as a residual row with the user's sign-off, and is left to independent review, dependency review and a gate run from a clean clone.
+
+**Status: rows 1 to 5 signed by the user on 2026-11-01, to be reviewed again in the M5 hardening card (PS-911). Row 6 changed wording on 2026-11-02 and row 7 is new: both signed by the user on 2026-11-03 (delegated to the safest option on security-lead review SL-ASK-M11), and so is the addition to ADR 0002 R7 (section 2.10). Rows 1, 4 and 5 gained facts on 2026-11-02 (`DEV_DOCKER_ARGS`; `cargo install`; registry and git volumes reused).**
+
+**Context.** Card PS-859 planned to make every clippy run read the build the product ships, with a held entry
+script and SHA-256 pins on every gate file. The user dropped it on 2026-11-01 (the SL-GUARDS re-scope, decision D1):
+the held entry, `Rule::ClippyRows` and the digest table are not in the repository, and the useful part of the work
+is plain clippy rows in the `justfile` (card PS-912). What remains true is the attacker class above. A guard names a
+fact the diff cannot show or a silent harm to an app user that review could miss; it does not try to stop someone
+who writes the repository on purpose, or who already runs code where the gate runs. This section lists those things.
+It is not a place for an input shape that defeats a stated bound: such a shape is an escape, it blocks the card and
+is closed in code (the review guide, "Escape versus residual"). Every row below is a cost the design still allows,
+with the attacker it needs and the test that pins the bound, or the statement that no test can.
+
+**Decision.** The seven rows are accepted as residual, each only with the user's sign-off on that row.
+
+| Row | What is outside the repository | Attacker and cost | Test that pins the bound | User sign-off |
+| --- | --- | --- | --- | --- |
+| 1. Host shell | The shell that starts `./dev`: a function or alias on the host that replaces the wrapper or `docker` itself runs before any file of the repository. | Code execution as the developer on the host, which already reads every secret and source the gate protects. | None exists: no process inside the gate runs before the host shell. `./dev` forwards into the container the names of its own list (the `ENV_FLAGS` loop and the fixed `-e` lines of `dev`), so a `RUSTFLAGS` of the host shell does not reach it by that route; but `dev` also appends `DEV_DOCKER_ARGS` raw to `docker run`, so `DEV_DOCKER_ARGS="-e RUSTFLAGS=..."` on the host reaches the container, and `tools/dev/clean-clone-ci.sh` passes the variable through (row 7). Both are properties of the scripts that review reads, not tests. | 2026-11-01 |
+| 2. Docker daemon | Its configuration, a registry mirror, an image tag that is rebuilt under the same name. | Control of the daemon host (root on it), or of the registry the tag is pulled from. | None exists for the daemon. For a rebuilt tag, the wasm image is keyed on the content of its base image and `tools/dev/wasm/selftest.sh` pins that selection (the cases `the same base image id must keep the tag` and `a rebuilt base under the same tag (new id) must change the derived tag`); the key-type lint image is selected by the tag of its base image and carries the hash of its recipe (`tools/dev/keylint-image-selftest.sh`). Both run in `just ci-selftest`. | 2026-11-01 |
+| 3. Base images | Trust in the publisher of each base image at the digest the Dockerfiles pin. | The publisher, or whoever can publish under that digest (a broken hash function). | The base image reference is a digest on a line of `tools/dev/Dockerfile`, `Dockerfile`, `e2e/cli/Dockerfile` and (the Node image) `tools/dev/wasm/Dockerfile`: a changed base is an edit that a reviewer reads in the diff. No test can judge the publisher. | 2026-11-01 |
+| 4. Fetches during an image build | `rustup component add`, `rustup target add`, `rustup toolchain install`, `cargo install` and the apt mirrors fetch at build time: in `tools/dev/Dockerfile` (components, targets, apt), `tools/guards/keylint/Dockerfile` (the pinned nightly with `rustc-dev`, which the `guards` recipe runs), `tools/refactor/Dockerfile` (the pinned nightly and `cargo install` of `cargo-public-api`) and `tools/dev/wasm/Dockerfile` (targets, `cargo install` of `wasm-bindgen-cli`, apt). None of these is pinned by digest, and the digest-pinned base image does not cover them. | The operator of the rustup distribution server, of an apt mirror or of the crates.io registry (for `cargo install`), or a network position between them and the builder. | Partial: the toolchain channel is pinned (`rust-toolchain.toml`, which must equal the Rust version of `tools/dev/Dockerfile`; `RUSTUP_AUTO_INSTALL=0` there makes a mismatch fail instead of downloading another toolchain) and the Python packages are hash-pinned (`tools/dev/requirements.txt`, `tools/dev/requirements-build.txt`, installed with `--require-hashes`); the version of each installed tool is a build argument (`NIGHTLY`, `CARGO_PUBLIC_API`, `WASM_BINDGEN_VERSION`); and the key-type lint (`tools/guards/keylint/run.sh`) compares the `rustc -vV` commit of the fetched nightly with the pinned `RUSTC_COMMIT` and stops on a difference. The fetched components, targets and apt packages are not compared with a digest; no test can. | 2026-11-01 |
+| 5. Named volumes | The registry, git, target and `sccache` volumes. The extracted registry source in the registry volume is not re-verified against `Cargo.lock` after the first extraction. | Whoever can write to the Docker volumes of the host, which is the Docker daemon operator of row 2. | Partial: `cargo build --locked` checks the lock file and the checksums of the registry index at download, and the milestone gate runs from a clean clone with a new target volume (the gate guide, "M1 gate"), so it starts from no earlier build output; the registry and git volumes are reused by that run. A modified extracted source in a reused registry volume is not detected; no test can. | 2026-11-01 |
+| 6. An edit of a gate file, visible in the diff | A gate file edited by anyone: the `justfile` (its stage list `ci_stages` and its recipe bodies), `deny.toml`, `clippy.toml`, a script under `tools/` that no self-test reads, a guard rule or its table. | A shape that defeats a guard and leaves the rule, its fixture and the gate file untouched is an escape and blocks. An edit of the gate file itself, by anyone, is this row: a contributor whose change the one reviewer of a two-step card does not read closely, or a reviewer who approves a change they did not diff. | An edit of a guard rule is pinned by its fixtures (`tools/guards/tests`, `tools/guards/fixtures`). The gate files are not pinned: `ci_stages` is read only by `tools/dev/product-artifact-check.sh` and `tools/dev/wasm/checks.sh`, and only for the words `product` and `wasm`, so removing `guards`, `clippy` or `deny` from it, or an entry added to `ignore` in `deny.toml`, turns no test red, and a clean clone runs the same `justfile`: one edit, nothing red. The gate report compares the stages run with the previous gate (the gate guide, "M1 gate"). Review alone holds it, and the two-step lane has one reviewer: security-lead reads every edit of a gate script, `clippy.toml` or `deny.toml`, and every new build script, procedural macro, `allow`, `expect` or `cfg(clippy)`. | Signed 2026-11-01 as a digest row. New wording: Signed by the user, 2026-11-03: delegated to the safest option on security-lead review SL-ASK-M11. |
+| 7. `--cap-lints` in the environment of the build | The environment of the build. `--cap-lints allow` or `--cap-lints warn` in `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` (separator `0x1f`), `CARGO_BUILD_RUSTFLAGS` or `CARGO_TARGET_<host>_RUSTFLAGS` lifts `forbid(unsafe_code)` for every member, the leaf rule of section 11 item 5 included (a member's `unsafe` then compiles), because the cap lowers every lint (probed by SL-PS913 on `rustc` 1.99.1). | Code or configuration on the gate that can set a build variable: the host shell, `DEV_DOCKER_ARGS` (`dev` appends it raw to `docker run`, so `-e RUSTFLAGS=...` reaches the container, and `tools/dev/clean-clone-ci.sh` passes it through), a container or daemon setting, a runner variable. This row is the environment route only. The repository-file route is not residual: a spelling of the flag in a build file that `Rule::LintSuppression` does not read (it misses `$LEVEL`, `${LEVEL}` and the `0x1f` form, and does not read the Dockerfiles of the wasm, key-type lint and refactor images or the scripts under `tools/dev/wasm` and `tools/guards/keylint`) is an escape that a check-gaming contributor can produce; it blocks and is closed in code by card PS-918, and a flag assembled at run time is row 6. | `only_the_lint_cap_lifts_the_forbid_from_outside_the_manifests` (`tools/guards/tests/unsafe_leaf.rs`) sets `RUSTFLAGS` on a probe and pins that `--cap-lints allow` and `--cap-lints warn` lift the forbid and that `-A`, `-W`, `-D` and `--force-warn unsafe_code` do not, so a `rustc` change is seen. It does not set the other three variables; card PS-918 extends it to them. No test can read the environment of a gate run on another machine. | Signed by the user, 2026-11-03: delegated to the safest option on security-lead review SL-ASK-M11. |
+
+**Consequences.**
+
+1. Each row has its own sign-off line. Rows 1 to 5 and the first wording of row 6 were signed in the card record of
+   PS-859 (2026-11-01); the new wording of row 6, row 7 and the R7 addition were signed on 2026-11-03 (delegated to the safest option on
+   security-lead review SL-ASK-M11) and are recorded in the card record of PS-913. A row without the user's sign-off is
+   not residual: until it is signed it is an open ask on the card, and the user may decide to close it in code.
+2. A new thing outside the repository that a gate row depends on is a new row here, or an escape: it is not
+   added to the text of `docs/dev.md` alone.
+3. `docs/dev.md`, "Residual outside the repository", states the rows in the developer guide and points here.
+4. This section never closes an escape. A shape that a careless or check-gaming contributor can produce is fixed in
+   code with a permanent fixture, whatever its cost.
+5. ADR 0002 section 2.10, R7, carries the consequence of a rolled-back profile file for the persisted sessions (the
+   same sign-off applies).
+
+**Source.** User decision 2026-11-01 (SL-GUARDS re-scope on the closed card PS-859, decision D1) and the user's
+sign-off of the same day on the six rows of the first wording, on condition that card PS-911 reviews them again;
+row 7: the review of card PS-879 by security-lead (SL-PS879, round 2), the producer ruling of the same card and the
+probes of SL-PS913; rows 4, 6 and 7 as corrected by the review SL-PS913;
+`tools/guards/tests/unsafe_leaf.rs`; section 11 item 5 of this ADR; `tools/dev/wasm/selftest.sh`,
+`tools/dev/keylint-image-selftest.sh`; `rust-toolchain.toml`. Review rules: the guard guide, "Attacker class", and
+the review guide, "Escape versus residual".
 
 ## 11. The Win32 leaf `pigeon-win32` (amendment, card PS-879)
 
@@ -479,11 +528,14 @@ option A (safe wrappers only) does not reach the DACL or WER calls and option B 
    `unsafe` opts in with `#[allow(unsafe_code)]` on its own `mod`, so the portable half cannot hold one) and
    `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` added at `deny`, and nothing
    else. Flags from outside the manifests were probed too (the same test file, `RUSTFLAGS` on the probe): `-A unsafe_code`,
-   `-A warnings`, `-W unsafe_code` and `-D unsafe_code` do not lift the `forbid`, and neither does
-   `CARGO_ENCODED_RUSTFLAGS`, and neither does `--force-warn unsafe_code`; only the cap does, `--cap-lints allow`
-   and `--cap-lints warn` alike, because it caps every lint. `Rule::LintSuppression` already refuses both in the `justfile`, cargo config files, scripts, the
-   `dev` script and the dev `Dockerfile` (ADR 0002 section 5), and the test pins the probe result so a `rustc`
-   change that alters it is seen.
+   `-A warnings`, `-W unsafe_code`, `-D unsafe_code` and `--force-warn unsafe_code` in `RUSTFLAGS` do not lift the
+   `forbid`; only the cap does, `--cap-lints allow` and `--cap-lints warn` alike, because it caps every lint, and
+   it does so through every variable that carries rustc flags (`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`,
+   `CARGO_BUILD_RUSTFLAGS`, `CARGO_TARGET_<host>_RUSTFLAGS`; probed by SL-PS913). The test sets `RUSTFLAGS` only and
+   pins that result so a `rustc` change is seen; card PS-918 extends it to the other three. `Rule::LintSuppression`
+   refuses the literal spellings of the cap in the `justfile`, cargo config files, scripts, the `dev` script and the
+   dev `Dockerfile` (ADR 0002 section 5); the spellings it misses are an escape closed by card PS-918, and the
+   environment of the build is row 7 of section 10.
 6. **A closed `windows-sys` feature list.** The leaf's one binding dependency is `windows-sys` 0.61.2 (the version
    already in `Cargo.lock`), `default-features = false`, with exactly the features of
    `rules::WIN32_SYS_FEATURES`, one per Win32 module the crate calls (`Win32_Foundation`, `Win32_Security`,

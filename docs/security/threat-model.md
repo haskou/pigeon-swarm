@@ -126,6 +126,11 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   value together. This attacker can only roll the whole file back to an older valid copy, which is the accepted risk R7
   above. The roll back is bounded by the version floor of the node: a rolled-back device holds a superseded write key
   or grant, and the node refuses it ([ADR 0021 §2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission)).
+  That bound covers the registration and the write permission only, not the persisted session ratchets in the same
+  file, which a rolled-back file rolls back too, so that later sends reuse message keys (an observer of the mailbox sees which
+  leading blocks two payloads share, the peer refuses the repeated counters, and a blob already read opens again if a
+  node serves it again; no one can forge a new message; a residual of R7, with its cost, in
+  [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
 The argument holds only for a backend that authenticates the record name together with the value. The web store has no
 such page authentication, so it must bind the record name into the AEAD of each record. That is the work of the web
@@ -189,7 +194,9 @@ The other accepted risks of the password derivation, all from
   process.
 - R6: Unicode table drift. If a password normalizes differently after a table change, the user sees "wrong password"
   and can recover only from the seed, which may be lost.
-- R7: a file can be rolled back to an older valid copy (also in section 2.2).
+- R7: a file can be rolled back to an older valid copy (also in section 2.2). A rollback of the profile file also rolls
+  back the persisted session ratchets, which the version floor of the node does not bound: later sends reuse message keys
+  and an old blob can open again, with no forgery (the cost is in the R7 row of ADR 0002 §2.10).
 - R8: a header raised on one reading of the machine can meet a smaller machine later; the last resort is the seed,
   never a silently weaker derivation.
 

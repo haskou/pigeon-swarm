@@ -2,7 +2,8 @@
 # ADR 0002 — Password KDF (Argon2id), header limits, memory handling, normalization
 
 - Status: **Accepted** (2026-10-22: PS-067 Done; amended by PS-107, see section 10)
-- Date: 2026-10-22
+- Date: 2026-10-22 · amended 2026-11-02 by card PS-913 (section 2.10, R7: the consequence of a rolled-back profile
+  file for the persisted sessions, a residual row, signed by the user on 2026-11-03)
 - Author: CE-PS067, reworked as CE-PS067-r2 after review SL-PS067, addendum PS-107 (CE-PS107) after review SL-PS067-r2
   (crypto-engineer) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §3.3, §3.4, §9
@@ -579,6 +580,17 @@ Accepted risks (each is to be repeated in the threat model, spec §9):
   (2.5). If the allocation really cannot succeed, the last resort is the seed (spec §3.5), not a silent
   weaker derivation.
 - **R7 file rollback** to an older valid blob (2.3).
+  **Residual row added 2026-11-02 (card PS-913, from the review SL-PS484 of card PS-484). Signed by the user, 2026-11-03: delegated to the safest option on security-lead review SL-ASK-M11.** The profile file also holds the persisted session records (one row per device address, ADR 0011,
+  "Session persistence"), so restoring an old copy of the profile file rolls every ratchet back to the state of that
+  copy. A later send then encrypts under a message key that an earlier send already used.
+  Cost, read by SL-PS913 in the pinned libsignal (`b2a5c30`, `double_ratchet.rs`, `triple_ratchet.rs`): the message cipher is AES-256-CBC with an HMAC, so reusing the key and IV for two padded plaintexts shows an observer how many leading 16-byte blocks they have in common; the first block that differs changes every later ciphertext block, the XOR of the plaintexts does not leak and there is no forgery. The leak depends on the kind of message. A plain ratchet message (every message of the responder, and every message of the initiator after it decrypted a reply) starts with the padding version and the payload length, so only two payloads of the same length that share their first 11 bytes share any block. A session-starting message carries the CB1 binding from byte 6 of its padded plaintext, an `XEdDSA` signature that is randomized and made again for each message, so its first block holds 10 fresh bytes and two such messages share nothing beyond the header, although the peer still refuses the repeated counter. The number of
+  messages affected is at most the number sent on that chain since the copy was taken (a post-quantum epoch started
+  from fresh randomness after the restore gives other keys). A peer that received those counters refuses each of them (libsignal `DuplicatedMessage`, `CryptoError::DuplicateMessage` here), so those messages do not open (a counter it never received opens). A restored copy also rolls back its receiving chains, so a blob it had already read opens again if a node serves it again. The harm is the leak above, lost messages and old messages shown again; no one can forge a new message. The observer is any swarm node of the mailbox, by its role, at no extra
+  cost, because there is no outer layer until sealed sender (Phase 2). Attacker: whoever can put an old copy of the
+  file back (the user restoring a backup, or a local writer of the profile directory who lacks the database key and
+  can therefore only roll back, not edit). The version floor of the node does not bound it: the floor refuses a
+  superseded write key or grant (ADR 0021 section 2.6), and a ratchet state is neither (the same sentence is in
+  `docs/security/threat-model.md`, sections 2.2 and 2.4). Tests that pin the bound (`crates/sdk/src/profile/first_message/tests/sessions/rolled_back_profile.rs`, a real profile and real libsignal): `a_restored_profile_copy_reuses_a_message_key_and_the_peer_refuses_the_repeat` (plain ratchet messages: payloads of the same length with a common start share their leading blocks, the repeated counter is refused, the next counter opens); `a_restored_session_starting_copy_shares_nothing_beyond_the_header`; `a_restored_copy_opens_a_blob_it_had_already_read`. The store has no monotonic counter (2.3) and a password-only profile has nowhere else to keep one, so no proportional fix exists in v1 for the key reuse and the replay, and that part of the row stands without a closing card. The leak is closed by PS-951 (M1.3), which puts fresh bytes in the first block of every plain ratchet message; when it lands the leak sentences leave this row.
 
 ## 3. Consequences
 

@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # M1 security review
 
-This page holds the security review of milestone M1. Today it holds one part: the classification of the limit cards
-planned for M2 against the surfaces M1 ships. The final M1 review extends this page with the review of seed derivation,
+This page holds the security review of milestone M1. Today it holds two parts: the classification of the limit cards
+planned for M2 against the surfaces M1 ships, and the [review of slice M1.1](#slice-m11-g0-review-before-its-demo). Each
+later slice adds its own short review here. The final M1 review extends this page with the review of seed derivation,
 the password and factor combination, the `DeviceList` merge and every custom construction of M1.
 
 ## Classification of M2 limit cards on the surfaces M1 ships
@@ -287,3 +288,178 @@ node. An app user cannot reach a test gap.
 - *Reopens when:* `crates/node/src` gains a non-test `send_request` on `/pigeon/mailbox/1` before Gate M1, or QUIC comes
   back as a default listener in M1.
 - *Card:* stays in slice M2.5. Gate M2 depends on it: yes.
+
+## Slice M1.1 (G0): review before its demo
+
+The demo of this slice is that the guards the first demo relies on run green. This review looks across the eight cards
+of the slice, at the seams between them; it does not replace their card reviews. It read the tree at the commit that
+closes the slice. No file under `crates/crypto/src` changed in the slice: the session record, the provenance byte and the
+key adapter are as they were, and what changed is what holds them.
+
+**Verdict.** No critical or high finding is open. The demo may run, on the condition below. One medium, two lows that are
+escapes and one note are open; each names its fix.
+
+**Condition of the demo.** Run `just guards` and `just ci-selftest` on a new target volume with the compiler cache off
+(`DEV_VOL_TARGET=<new volume> DEV_SCCACHE=0`). The evidence of the slice mixes owner logs on reused volumes, and a source
+edit with an old modification time leaves a stale green on a reused volume. `ci-selftest` belongs in the demo because the
+compiler oracle of
+[ADR 0004 section 10](../adr/0004-crate-graph.md#10-the-attacker-class-of-the-guards-and-the-residual-that-sits-outside-the-repository-amendment-card-ps-913),
+row 7, lives there and not in `just ci`.
+
+### Custom constructions touched
+
+| Construction | Touched how | Matches the spec |
+|---|---|---|
+| CB1 session record and provenance byte ([ADR 0011 section 2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020), R1, R2) | What may write a row or build a record: refused writers, clippy entries, a test-only planting function. The layout and the import did not change | Yes. Finding S1 is about the residual that covers it, not the rules |
+| Key parse rules ([ADR 0001 section 2.9](../adr/0001-seed-and-identity-derivation.md#29-a1-accountid-a2-computed-only-from-a-canonical-key)) | The holder of inferred conversions and macro literals moved from a syntax scan to the key-type lint. `keys/curve.rs` did not change | Yes |
+| Restored profile ([ADR 0002 section 2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)) | A residual row and three tests. No new construction | The row is true for what it lists and incomplete: finding S1 |
+| Guards: the flag scan and its compiler oracle, the key-type lint, the clippy entries and their reviewed sites | Guards, not cryptography | Yes, with findings S2 and S3 |
+
+### Checklist: CB1 session record and provenance byte
+
+- **DoS cost before rejection.** Local only. A record comes from the `SQLCipher` database, and the attacker classes here
+  cannot write it without the database key. The prefix refusal compares 11 bytes before any SQL. An import and a commit
+  each parse and re-encode the record once.
+- **Bypass paths.** The five public writers refuse the `session.v1.` namespace before SQL, by value, so a hand-built name
+  fails too (`a_hand_built_name_in_the_namespace_is_refused_by_every_writer`). `RecordWriter` is private to the crate. The
+  name is compared byte for byte, the key column uses the default `BINARY` collation, and the table reads only the name
+  derived from the address (`a_name_in_another_case_is_another_name_and_the_table_does_not_read_it`). Deletes stay open on
+  purpose: no record means the next send starts from a verified bundle. The clippy entries do not follow a re-export:
+  finding S2.
+- **Revocation and expiry timing.** `delete_key_rows_in` exists, and its caller and the start-up sweep land in slice M1.3,
+  so this item stays open until then. It is not on the surface of this demo. A restored profile undoes a deletion: finding
+  S1.
+- **Bootstrap and stale state.** A row with a missing or unknown byte, another address, or a cut or non-canonical record
+  counts as no record, and the send starts a new state from a verified bundle (R2, R4). A failure to read is an error, not
+  an empty answer.
+- **Secrets in env, disk or logs.** The record has no `Debug`, `Display`, `Clone` or `Serialize`; compile-fail cases in
+  `crates/crypto/tests/ui/fail/` prove each. The hand-written `ZeroizeOnDrop` marker is bound to the field
+  type by `an_exported_record_wipes_its_bytes_on_drop`, which destructures the field.
+  `the_refusal_names_neither_the_row_nor_the_value` holds the new error.
+- **Canonical form.** Provenance (1), device id (1), name (129), then a libsignal record that must re-encode to the same
+  bytes. The address field must equal the row's address. The compare of a commit is over the exact bytes, in constant time.
+
+### Checklist: key parse rules
+
+- **DoS cost before rejection.** The length and the type byte are checked before libsignal parses and before the
+  canonical check.
+- **Bypass paths.** Three holders: the syntax rules for names inside `pigeon-crypto`, the key-type lint for every member
+  outside `src/keys`, and the keys digest inside `src/keys`, which walks every file there
+  (`the_digest_covers_every_adapter_file_and_the_layout`). Moving a shape from the crypto tests to the key-type lint loses
+  no coverage on a card: the selector runs the lint for every member source path.
+- **Revocation and expiry timing.** Not applicable: a parse rule has no time.
+- **Bootstrap and stale state.** A libsignal bump is held by the `currency` stage, and the lint judges types, not impls,
+  so a conversion added by a bump is refused with no new row.
+- **Secrets in env, disk or logs.** The errors of the parser carry no key bytes.
+- **Canonical form.** Exactly 33 bytes, type `0x05`, read by libsignal, canonical point, and re-serialization equal to
+  the input (`keys/curve.rs`).
+
+### Checklist: the guards
+
+Cost before rejection and revocation timing do not apply: these run on the gate, on repository files.
+
+- **Bypass paths.** The flag scan reads a closed list of files, and its oracle does not run every position: finding S3. The key-type lint
+  reports through the compiler's error path and not as a lint, so a lint cap does not silence it, and its `cargo-config`
+  stage refuses a cargo configuration that is not the reviewed value. The clippy entries: finding S2.
+- **Bootstrap and stale state.** The lint starts each run from a clean slate of the members. The tests of the guard tool
+  and of the crates do not: hence the condition of the demo.
+- **Secrets in env, disk or logs.** Reasons, digests and fixtures hold no secret.
+- **Canonical form of every hashed input.** A reviewed site digests the text of its node and what its paths resolve to,
+  and refuses a part of the node written elsewhere. A string row is length-prefixed, so two lists of texts cannot share a
+  digest by where they are cut. The self-test pin is over the bytes of the file.
+
+### Seams read with no new finding
+
+- **Page splice and the byte.** The `SQLCipher` page authentication holds no version, so older pages of the same database
+  can be spliced in, and a planted hot journal looks like the easy way to do it, because the journal mode is `DELETE`. This
+  was reasoned and not probed. It stays low: a splice can only bring back a value that was committed, so it cannot raise a
+  byte above what the row once held, and a spliced session page next to a current contact page is stopped by
+  `active_device`.
+- **The planting function and the entries.** Only `pigeon-sdk` has an allowed edge to the store, it does not re-export
+  `sessions` today, and each call site is a reviewed row. The class left open is finding S2.
+- **The lint-suppression rule and the key-type lint.** They hold different things and neither relies on the other. A lint
+  cap is the row 7 case for clippy and does nothing to the key-type lint.
+- **Pins.** The libsignal revision that the R7 cost and the conversion stubs cite is the one in `Cargo.lock`. The R7 cost
+  is pinned by three tests on real libsignal, so a bump that changes it fails them.
+- **The selector.** The store became an owner of a banned path in this slice, and the owner list has its row.
+- **Limit classification.** The recovery residual (L11) is hosted in slice M1.3 and the recovery demo runs in slice M1.2,
+  so that demo runs before the row is signed. It uses a throwaway seed and is not gate evidence, so this does not block
+  it; the review of slice M1.2 states it.
+
+### Findings
+
+**S1, MEDIUM: a restored profile brings back a revoked key, and the signed row does not say so.**
+
+- *What was read.* The store refusal proves that a `0x02` byte only comes from a commit. A restore is not a code route: it
+  puts back committed rows that the revocation rule deleted, together with the older `DeviceList` of the contact, in the
+  same file. `Profile::seal_for_device` then finds the key active in the held list, finds `0x02`, and sends with no fetch
+  (rule R4). The start-up sweep sees only the restored revoked set, so it deletes nothing. The R7 row says that the harm
+  "is the leak above, lost messages and old messages shown again", and this is not in that list. Reasoned from the code and
+  the rules, not probed: the deletion of revoked rows has not landed yet.
+- *Exploit.* Bob revokes a stolen device. Alice has learned it and has deleted its row. A local writer of her profile
+  folder, or Alice herself with a backup, puts back an older copy. Her next send to Bob seals a copy for the revoked key,
+  with no fetch that could teach her the revocation. The thief reads every counter above the ones the stolen device had
+  already used.
+- *Bound.* The node does not bound it. The copy goes to the mailbox of the revoked device, which only that device can
+  rotate, and a revoked device keeps reading its own mailboxes
+  ([ADR 0021 section 2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission), residual 1, the F07
+  window). The rotation after an own-device revoke protects the mailboxes of the remaining devices, not this one. The first
+  verified list that reaches Alice ends it, and the `0x02` send path fetches none.
+- *Why medium.* The harm is the F07 window that ADR 0021 accepts for a contact that has not learned a revocation; the
+  restore reopens it for a contact that has. It needs the theft of the device and, in addition, a rollback, so it is
+  strictly harder than the stale-contact exposure of the send path, which is rated high. The honest case, a user who
+  restores a backup while a contact's device is stolen, is user-reachable, so it cannot wait on a hardening list.
+- *Fix.* Correct the harm sentence of R7 and of the threat model, and add a test that pins the bound once the deletion of
+  revoked rows has landed. A residual needs that no proportional
+  fix exists, and one does, so this is decided (security first, 2026-11-03): the first send to each device after each profile
+  open runs the R3 fetch whatever the byte says, and no answer keeps the message queued. The cost is one list fetch per device
+  per run and a first send that waits while offline. The same fetch narrows the stale-contact exposure of the send path. This
+  changes R4 (spec decision log). It belongs in slice M1.3, with the stale-contact residual row, and before Gate M1.
+
+**S2, LOW and an escape: the clippy entries do not follow a re-export.**
+
+- *What was read and run.* The entries on `from_stored_bytes`, `write_record`, the two `confirm_send_ready` and
+  `plant_row_for_a_test` sit in the `clippy.toml` of the crates with an allowed edge to the owner. Clippy reads the file of
+  the crate it lints, and it does not judge a `pub use`. `pigeon-client` and `pigeon-sdk-node` have none of these entries,
+  `pigeon-cli` lacks two of them, and `pigeon-sdk` has no pin of its public surface. A probe in a small workspace on the
+  pinned clippy showed all three facts: a middle crate with the entry and `pub use leaf::banned` is green; a top crate with
+  no entry that calls `mid::banned()` is green; a top crate with an entry for `leaf::banned`, reached only through the
+  middle crate, is refused.
+- *Exploit.* A contributor who is refused in `pigeon-sdk` adds one `pub use` there and makes the call from `pigeon-client`.
+  The graph guard, clippy and the suppression scan all pass, and a flipped byte imports as send-ready with no R3. No code
+  does this today.
+- *Fix.* Move the five entries to the shared ban list, `tools/guards/clippy-bans.toml`. A member then gets each entry for
+  its resolved closure, so a re-export or a new edge needs no hand entry, and deleting an entry fails the rule. The shared
+  list also gives each entry a permanent proof that it fires, where the controls of these entries so far ran once as
+  mutations. The list needs a way to exempt the crate that owns an item. An escape cannot wait on a hardening list: this
+  goes on a card in M1, before the send-path cards widen the public surface of the SDK.
+
+**S3, LOW and an escape: a flag file named on the `ci` recipe reaches no oracle.**
+
+- *What was read.* The holder of the flag rule draws three lines: constant text in a read file is a spelling and a finding,
+  a flag in a file that a build file names is held by the compiler oracle, and only run-time assembly is row 6. Row 7 says
+  the same of `RUSTFLAGS=@file`. The oracle runs each clippy row with the environment of whoever starts `ci-selftest`, and
+  the live checks of the card-tier stage run through `tools/dev/ci-crate.sh`. A top-level export in `tools/dev/ci-stages.sh`
+  is therefore seen, because that script is sourced there. The `ci` recipe line of the `justfile`, and the bodies of
+  `ci_run_stages` and `ci_stage_invoke`, are run by no self-test with a real compiler.
+- *Exploit.* A contributor prefixes the recipe line,
+  `RUSTFLAGS=@tools/dev/x.args CI_STAGE_CMD=... bash tools/dev/ci-stages.sh`, and adds that file with `--cap-lints allow`.
+  The scan finds no cap word in the line and does not read the file; the row comparison reads only the clippy recipes;
+  `just ci-selftest` is another recipe, so the oracle stays green. Every stage of `just ci`, the gate included, then runs
+  under the cap, and rustc accepts a flag file in this variable (probed on the flag rule's card). A banned call or a source
+  `allow(unsafe_code)` that reached the tree goes unseen at the gate. Not probed end to end. The card tier is a separate
+  path and still refuses them, which is why this stays low.
+- *The unread scripts.* No stage sources or runs scripts by a glob or a directory walk, so a new script in a new folder
+  needs an edit of a gate file to run. The scripts outside the read list today (`tools/guards/key-bans/rustdoc.sh`,
+  `tools/refactor/public-api.sh`, `e2e/flows/*/run.sh`) are not stages whose lint result the gate relies on; a cap there
+  hides nothing from the clippy rows. The hardening row about a new subdirectory stays low for this reason; its words "the
+  oracle still fires" hold only for a variable exported by the caller.
+- *Fix.* Close the positions the oracle does not run. The scan treats a `RUSTFLAGS`-family name followed by `@`, and
+  `--config` followed by a path, in a read file as a finding, on the same positive form as the cap rule; or the clippy
+  stage itself runs the planted oracle case. This goes on a card in M1 with its holder note first, not on the hardening
+  list.
+
+**S4, note: an ignored test names a dropped card.** `module_aliases_of_a_guarded_crate_are_reported` in
+`crates/crypto/tests/source_rules.rs` is ignored as a known limit and says a later card turns it on, and that card was
+dropped. The limit concerns the guarded imports, not the key parse rules, and clippy entries hold what those imports
+reach. The card in slice M1.4 that deletes the import rule should delete this test and its table too.

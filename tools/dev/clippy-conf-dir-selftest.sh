@@ -342,6 +342,7 @@ rows_probe_write() {
     {
         printf '[workspace]\nresolver = "3"\nmembers = ["crates/node", "crates/cli", "crates/platform", "crates/win32"]\n\n'
         awk '/^\[workspace.package\]/ { inside = 1 } inside && /^$/ { exit } inside' "$root/Cargo.toml"
+        printf '\n[workspace.lints.rust]\nunsafe_code = "forbid"\n'
         printf '\n[workspace.dependencies]\n'
         grep -E '^(tempfile|zeroize) = ' "$root/Cargo.toml"
     } >"$probe/Cargo.toml"
@@ -349,10 +350,10 @@ rows_probe_write() {
         mkdir -p "$probe/crates/$crate/src"
         printf '//! Probe crate of the clippy rows self-test.\npub const PROBE: u8 = 1;\n' >"$probe/crates/$crate/src/lib.rs"
         printf 'disallowed-methods = [{ path = "std::process::exit", reason = "planted ban" }]\n' >"$probe/crates/$crate/clippy.toml"
-        printf '[package]\nname = "pigeon-%s"\nversion.workspace = true\nedition.workspace = true\npublish.workspace = true\n' "$crate" >"$probe/crates/$crate/Cargo.toml"
+        printf '[package]\nname = "pigeon-%s"\nversion.workspace = true\nedition.workspace = true\npublish.workspace = true\n\n[lints]\nworkspace = true\n' "$crate" >"$probe/crates/$crate/Cargo.toml"
     done
     for crate in node cli; do
-        printf '\n[features]\ntest-support = []\n\n[dev-dependencies]\npigeon-%s = { path = ".", features = ["test-support"] }\n' "$crate" >>"$probe/crates/$crate/Cargo.toml"
+        printf '\n[dependencies]\npigeon-platform = { path = "../platform" }\n\n[features]\ntest-support = []\n\n[dev-dependencies]\npigeon-%s = { path = ".", features = ["test-support"] }\n' "$crate" >>"$probe/crates/$crate/Cargo.toml"
     done
     cp -R "$root/crates/win32" "$probe/crates/win32"
     (cd "$probe" && cargo generate-lockfile --offline) || return 1
@@ -371,8 +372,15 @@ rows_plant_win32_unsafe() {
     printf '//! An unsafe block with no safety comment.\n#[allow(dead_code)]\npub(crate) fn planted(pointer: *const u8) -> u8 {\n    unsafe { *pointer }\n}\n' >"$sys/planted.rs"
 }
 
+# A source `allow(unsafe_code)` under the inherited workspace `forbid`: only a cap can lift the
+# E0453 refusal, so every row that builds the probe platform is the compiler oracle of row 7.
+rows_plant_platform_allow_unsafe() {
+    printf '\nstatic PLANTED_ZERO: u8 = 0;\n\n/// Reads a byte.\n#[allow(unsafe_code)]\npub fn planted() -> u8 {\n    // SAFETY: planted; reads a static through a raw pointer.\n    unsafe { core::ptr::read(&raw const PLANTED_ZERO) }\n}\n' >>"$rows_ws/crates/platform/src/lib.rs"
+}
+
 # rows_probe_run_row <row text>: sets rows_status and rows_output. Its own target folder and no compiler
-# wrapper: nothing of a planted build reaches the shared target volume or the shared cache.
+# wrapper: nothing of a planted build reaches the shared target volume or the shared cache. The inherited
+# environment is kept, so a cap exported by the caller reaches every row (the negative control of row 7).
 rows_probe_run_row() {
     rows_status=0
     rows_output=$(cd "$rows_ws" && env -u CLIPPY_CONF_DIR RUSTC_WRAPPER= CARGO_TARGET_DIR="$rows_target" bash -c "$1" 2>&1) || rows_status=$?
@@ -406,8 +414,25 @@ rows_probe_case() {
     [[ $bad -eq 1 ]] || echo "ok: clippy rows, $name: red on [${red:-none}], green on every other row"
 }
 
+# rows_cap_control <name> <RUSTFLAGS value>: the negative control of the cap oracle. The planted source
+# `allow(unsafe_code)` is built by the `workspace` row with the cap exported in RUSTFLAGS; the row must go
+# green, which proves the oracle sees the cap: with such a cap exported to the whole self-test, the oracle
+# case above fails on that row. A cap that no longer lifts the forbid makes this control fail instead.
+rows_cap_control() {
+    local name=$1 flags=$2
+    rm -rf "$rows_ws/crates"
+    cp -R "$rows_clean" "$rows_ws/crates"
+    rows_plant_platform_allow_unsafe
+    RUSTFLAGS=$flags rows_probe_run_row "${CLIPPY_ROWS[0]#*|}"
+    if [[ $rows_status -eq 0 ]]; then
+        echo "ok: clippy rows, $name: the workspace row is green under the exported cap, so the oracle case fails on it"
+    else
+        fail "clippy rows, $name: the workspace row is red under the exported cap, the oracle has nothing to catch: $(printf '%s\n' "$rows_output" | head -n 5)"
+    fi
+}
+
 clippy_rows_probe_checks() {
-    local root=$1
+    local root=$1 cap_flag
     rows_ws=$work/rows/ws
     rows_clean=$work/rows/clean
     rows_target=$work/rows/target
@@ -428,6 +453,18 @@ clippy_rows_probe_checks() {
         "macos" "planted ban" rows_plant_call platform '#[cfg(target_os = "macos")]'
     rows_probe_case "win32: unsafe block without a SAFETY comment in src/sys" \
         "win32" "undocumented_unsafe_blocks" rows_plant_win32_unsafe
+    # The cap oracle of ADR 0004 section 10 row 7: the inherited forbid refuses the source
+    # `allow(unsafe_code)` with E0453. A lint cap exported by the caller (at level deny in RUSTFLAGS, or an
+    # `@argfile` in RUSTFLAGS that holds it) turns a row green, and rows_probe_case then fails: that is
+    # the negative control, not a second way to pass.
+    rows_probe_case "platform: a source allow(unsafe_code) under the inherited forbid" \
+        "workspace wasm node cli node-release cli-release windows macos" "E0453" rows_plant_platform_allow_unsafe
+    # The flag is assembled at run time: the lint-suppression rule reads this file as a build file and would
+    # take the written flag for a cap of the build (ADR 0004 section 10, row 6: a flag assembled at run time).
+    cap_flag="--cap-$(printf '%s' lints)"
+    printf '%s\n' "$cap_flag=allow" >"$work/rows/cap.args"
+    rows_cap_control "negative control, RUSTFLAGS with the cap at level deny" "$cap_flag deny"
+    rows_cap_control "negative control, RUSTFLAGS=@argfile holding the cap" "@$work/rows/cap.args"
 }
 
 # The entry point: `bash tools/dev/clippy-conf-dir-selftest.sh`, run through ./dev (needs cargo, just and the

@@ -253,8 +253,8 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     ReviewedStrings {
         crate_name: "pigeon-guards",
         path: "tools/guards/src/lintflags.rs",
-        count: 25,
-        sha256: "b2f5169b7c19f6b6fef3a1f48e21856198a9b4067fca831894b22c743c1a5889",
+        count: 52,
+        sha256: "16d77c176e3522d19ea6d4d38538da49455d1bb0c24fd55d76320d1acd0d4873",
         reason: "planted command lines (`cargo clippy -- -A clippy::...`) that the flag scanner reads as text",
     },
     ReviewedStrings {
@@ -337,8 +337,8 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     ReviewedStrings {
         crate_name: "pigeon-guards",
         path: "tools/guards/tests/fixtures.rs",
-        count: 21,
-        sha256: "c79972f0e54ed13ebcb8f6f0bd7c34a9efc8ba1de0732c5d83ba16c67d369392",
+        count: 30,
+        sha256: "881c2208f0fcfadbc056d9ec263539096001f757034760f3f1128cf6106ee75c",
         reason: "expected violation texts of the fixture tests",
     },
     ReviewedStrings {

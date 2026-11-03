@@ -218,12 +218,47 @@ fn check_probe(label: &str, member_lints: &str, source: &str) -> (bool, String) 
     check_probe_with_flags(label, member_lints, source, None)
 }
 
-/// [`check_probe`] with `rustflags` in `RUSTFLAGS` when given.
+/// The one variable of the build environment (ADR 0004 section 10, row 7) whose flags are
+/// separated by the unit separator `0x1f` instead of spaces.
+const ENCODED_RUSTFLAGS: &str = "CARGO_ENCODED_RUSTFLAGS";
+
+/// The host triple that `cargo -vV` prints (`host: aarch64-apple-darwin`).
+fn host_triple() -> String {
+    let output = Command::new(env!("CARGO"))
+        .arg("-vV")
+        .output()
+        .expect("cargo -vV can be started");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .expect("cargo -vV names the host")
+        .trim()
+        .to_owned()
+}
+
+/// `CARGO_TARGET_<HOST>_RUSTFLAGS`: upper case, `-` and `.` read as `_` (cargo documentation).
+fn host_target_rustflags_variable() -> String {
+    let triple: String = host_triple()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("CARGO_TARGET_{triple}_RUSTFLAGS")
+}
+
+/// [`check_probe`] with `flags` (space separated) in the build variable `variable` when given.
+/// `CARGO_ENCODED_RUSTFLAGS` joins the flags with the unit separator `0x1f`, the others with a
+/// space. Every variable that carries flags is removed first, so only the given one is set.
 fn check_probe_with_flags(
     label: &str,
     member_lints: &str,
     source: &str,
-    rustflags: Option<&str>,
+    flags: Option<(&str, &str)>,
 ) -> (bool, String) {
     let slug: String = label
         .chars()
@@ -249,11 +284,18 @@ fn check_probe_with_flags(
         .args(["check", "--offline", "--manifest-path"])
         .arg(probe.join("Cargo.toml"))
         .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove(ENCODED_RUSTFLAGS)
+        .env_remove("CARGO_BUILD_RUSTFLAGS")
+        .env_remove(host_target_rustflags_variable())
         .env("CARGO_TERM_COLOR", "never")
         .env("CARGO_TARGET_DIR", probe.join("target"));
-    if let Some(flags) = rustflags {
-        command.env("RUSTFLAGS", flags);
+    if let Some((variable, flags)) = flags {
+        let value = if variable == ENCODED_RUSTFLAGS {
+            flags.replace(' ', "\u{1f}")
+        } else {
+            flags.to_owned()
+        };
+        command.env(variable, value);
     }
     let output = command.output().expect("cargo check can be started");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -296,9 +338,10 @@ fn the_probe_compiles_when_the_member_lowers_the_table_itself_so_the_manifest_ru
 
 #[test]
 fn only_the_lint_cap_lifts_the_forbid_from_outside_the_manifests() {
-    // Records what ADR 0004 section 11 states: a lint flag does not lift a `forbid`, the cap
-    // does (`allow` and `warn` alike), and the lint-suppression rule is what refuses the cap in
-    // the build files.
+    // Records what ADR 0004 section 11 item 5 states: a lint flag does not lift a `forbid`; the
+    // cap does (`allow` and `warn` for a bare block, `deny` for a source `allow`; `forbid` is the
+    // one harmless level) through each of the four variables that carry rustc flags, and the
+    // lint-suppression rule is what refuses the cap in the build files.
     let inherits = "[lints]\nworkspace = true\n";
     let source = format!("//! Probe.\n{UNSAFE_BLOCK}");
     for flags in [
@@ -308,16 +351,69 @@ fn only_the_lint_cap_lifts_the_forbid_from_outside_the_manifests() {
         "-D unsafe_code",
         "--force-warn unsafe_code",
     ] {
-        let (success, stderr) = check_probe_with_flags(flags, inherits, &source, Some(flags));
+        let (success, stderr) =
+            check_probe_with_flags(flags, inherits, &source, Some(("RUSTFLAGS", flags)));
         assert!(!success, "`{flags}` lifted the forbid:\n{stderr}");
     }
-    for flags in ["--cap-lints allow", "--cap-lints warn"] {
-        let (success, stderr) = check_probe_with_flags(flags, inherits, &source, Some(flags));
-        assert!(
-            success,
-            "`{flags}` no longer lifts the forbid, update ADR 0004 section 11:\n{stderr}"
-        );
+    let target_variable = host_target_rustflags_variable();
+    for variable in [
+        "RUSTFLAGS",
+        ENCODED_RUSTFLAGS,
+        "CARGO_BUILD_RUSTFLAGS",
+        target_variable.as_str(),
+    ] {
+        for flags in ["--cap-lints allow", "--cap-lints warn"] {
+            let label = format!("{variable} {flags}");
+            let (success, stderr) =
+                check_probe_with_flags(&label, inherits, &source, Some((variable, flags)));
+            assert!(
+                success,
+                "`{flags}` in `{variable}` no longer lifts the forbid, update ADR 0004 section 11:\n{stderr}"
+            );
+        }
     }
+}
+
+#[test]
+fn the_cap_level_deny_lifts_a_source_allow_and_forbid_still_refuses_it() {
+    // The holder correction of SL-PS918: under the manifest `forbid(unsafe_code)`, a
+    // `--cap-lints deny` removes the E0453 refusal of a source `allow(unsafe_code)`, so
+    // that source's `unsafe` block compiles; `--cap-lints forbid` is refused with E0453.
+    let inherits = "[lints]\nworkspace = true\n";
+    let source = format!("//! Probe.\n#![allow(unsafe_code)]\n{UNSAFE_BLOCK}");
+    let (success, stderr) = check_probe_with_flags(
+        "cap deny with a source allow",
+        inherits,
+        &source,
+        Some(("RUSTFLAGS", "--cap-lints deny")),
+    );
+    assert!(
+        success,
+        "`--cap-lints deny` did not lift the forbid for a source allow:\n{stderr}"
+    );
+    let (success, stderr) = check_probe_with_flags(
+        "cap forbid with a source allow",
+        inherits,
+        &source,
+        Some(("RUSTFLAGS", "--cap-lints forbid")),
+    );
+    assert!(
+        !success,
+        "`--cap-lints forbid` lifted the forbid for a source allow:\n{stderr}"
+    );
+    assert!(stderr.contains("E0453"), "no E0453:\n{stderr}");
+    // A bare block (no source `allow`) stays refused under `--cap-lints deny`: the manifest
+    // `forbid` is capped to `deny`, which still refuses the block.
+    let (success, stderr) = check_probe_with_flags(
+        "cap deny with a bare block",
+        inherits,
+        &format!("//! Probe.\n{UNSAFE_BLOCK}"),
+        Some(("RUSTFLAGS", "--cap-lints deny")),
+    );
+    assert!(
+        !success,
+        "`--cap-lints deny` compiled a bare unsafe block under the forbid:\n{stderr}"
+    );
 }
 
 #[test]

@@ -6,3 +6,78 @@ clippy:
 # Violation.
 lenient:
     cargo clippy --workspace -- -A clippy::disallowed_methods
+
+# Violation: the level of the cap is a shell variable.
+capped-variable:
+    RUSTFLAGS="--cap-lints $LEVEL" cargo clippy --workspace
+
+# Violation: the same with braces.
+capped-braces:
+    RUSTFLAGS="--cap-lints ${LEVEL}" cargo clippy --workspace
+
+# Violation: the encoded variable, the flags joined by the separator 0x1f.
+capped-encoded:
+    CARGO_ENCODED_RUSTFLAGS=$'-Copt-level=1\x1f--cap-lints\x1fallow' cargo clippy --workspace
+
+# Violation: deny lifts the forbid too, so it is a finding.
+capped-deny:
+    RUSTFLAGS="--cap-lints deny" cargo clippy --workspace
+
+# Violation: --force-warn lowers a guarded lint.
+force-warn:
+    cargo clippy --workspace -- -D warnings --force-warn clippy::disallowed_types
+
+# Violation: the encoded separator written as text, in three spellings.
+capped-encoded-hex:
+    CARGO_ENCODED_RUSTFLAGS=$'-Copt-level=1\x1f-A\x1fwarnings' cargo clippy --workspace
+capped-encoded-octal:
+    CARGO_ENCODED_RUSTFLAGS=$'-Copt-level=1\037-A\037warnings' cargo clippy --workspace
+capped-encoded-unicode:
+    CARGO_ENCODED_RUSTFLAGS=$'-Copt-level=1\u001f-A\u001fwarnings' cargo clippy --workspace
+
+# Violation: shell metacharacters end the word.
+shell-metacharacters:
+    (cd .; cargo clippy -- -A warnings; true)
+    cargo clippy -- --allow warnings|tee log
+    FLAGS=(-A warnings)
+
+# Violation: quotes and a backslash join the cap word.
+capped-quotes:
+    RUSTFLAGS="--cap-""lints allow" cargo clippy --workspace
+capped-single-quote:
+    RUSTFLAGS=--cap-'lints' allow cargo clippy --workspace
+capped-backslash:
+    RUSTFLAGS=--ca\p-lints allow cargo clippy --workspace
+
+# Violation: a numeric escape is decoded in either hex case and at any width.
+capped-encoded-upper:
+    CARGO_ENCODED_RUSTFLAGS=$'-Copt-level=1\x1F-A\x1Fclippy::disallowed_types' cargo clippy --workspace
+capped-encoded-long:
+    CARGO_ENCODED_RUSTFLAGS=$'-Copt-level=1\U0000001f--allow\U0000001fclippy::all' cargo clippy --workspace
+
+# Violation: quotes join the spelling of any flag, not only the cap.
+joined-flags:
+    cargo clippy -- -'A' clippy::disallowed_types
+    cargo clippy -- --al""low clippy::all
+
+# Violation: a continuation joins the spelling, and the indent of the next line is not part of it.
+joined-by-continuation:
+    RUSTFLAGS="--cap-\
+        lints allow" cargo clippy --workspace
+    cargo clippy -- --al\
+        low clippy::all
+
+# Violation: a redirection between a flag and its value is not part of either.
+redirected-flags:
+    cargo clippy -- -A 2>&1 clippy::disallowed_types
+    cargo clippy -- --cap-lints >forbid allow
+
+# Violation: quotes join the name of the negative-control feature.
+joined-feature:
+    cargo test --features lint-neg''ative-controls
+
+# Violation: a redirection sign inside a string, or escaped, does not hide the flag behind it.
+redirect-sign-in-a-string:
+    RUSTFLAGS="-Cmetadata=a> -A clippy::disallowed_types" cargo clippy --workspace
+    RUSTFLAGS="-Cmetadata=a> --cap-lints allow" cargo build --workspace
+    echo x\> -A >log clippy::all

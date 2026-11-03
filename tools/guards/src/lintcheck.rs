@@ -27,11 +27,19 @@ const ROOT_FLAG_FILES: &[&str] = &[
     "dev",
     "Dockerfile",
     "tools/dev/Dockerfile",
+    // The other images the gate builds and runs (PS-918): an `ENV RUSTFLAGS=…` there
+    // reaches every build inside the image, like the one in the dev image.
+    "tools/dev/wasm/Dockerfile",
+    "tools/guards/keylint/Dockerfile",
+    "tools/refactor/Dockerfile",
+    "e2e/cli/Dockerfile",
 ];
 
 /// Directories (relative to the workspace root) whose `*.sh` files run in CI
-/// (`tools/dev/ci-stages.sh` and its neighbours).
-const SCRIPT_DIRECTORIES: &[&str] = &["tools/dev"];
+/// (`tools/dev/ci-stages.sh` and its neighbours; the wasm and key-type lint
+/// harnesses, PS-918). Only the files directly inside are read, never the
+/// fixtures and sources below them.
+const SCRIPT_DIRECTORIES: &[&str] = &["tools/dev", "tools/dev/wasm", "tools/guards/keylint"];
 
 /// Reports the suppressions in one Rust source file of `crate_name`.
 /// `relative_path` is relative to the crate directory and uses `/`. A guarded
@@ -79,7 +87,7 @@ pub(crate) fn check_source(crate_name: &str, relative_path: &str, src: &str, rep
 ///
 /// # Errors
 /// If the root manifest or a member manifest cannot be read. Optional build
-/// files (`justfile`, cargo config, scripts, `dev`, `Dockerfile`) are skipped when absent.
+/// files (`justfile`, cargo config, scripts, `dev`, the `Dockerfile`s) are skipped when absent.
 pub(crate) fn check_configuration(
     workspace_root: &Path,
     members: &[Member<'_>],

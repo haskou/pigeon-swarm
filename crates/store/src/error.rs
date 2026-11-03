@@ -8,6 +8,12 @@ use thiserror::Error;
 /// Everything the store can fail with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum StoreError {
+    /// A generic writer (`Database::put`, `put_if_absent`, `replace_if` or the
+    /// two of a `Transaction`) was given a name in the namespace of the sessions
+    /// table (`session.v1.` and what follows). Nothing was written. The error
+    /// carries neither the name nor the value (PS-952, ADR 0011 section 2.6).
+    #[error("the record name is reserved for the sessions table")]
+    ReservedRecordName,
     /// No `<db>.rootkey` file: there is no profile here.
     #[error("no profile was found")]
     NoProfile,

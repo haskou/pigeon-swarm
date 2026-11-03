@@ -36,7 +36,7 @@
 # Crates whose source can invalidate the ban rows that member clippy.toml files name
 # (CORRECTION F5): the owner of every `pigeon_<x>::` path in a member clippy.toml. A self-test
 # compares this list with the files in both directions (`gs_check_owner_list`).
-GS_OWNER_CRATES="core crypto platform"
+GS_OWNER_CRATES="core crypto platform store"
 
 # Closed list of workspace members, compared with the root Cargo.toml by `gs_check_member_list`.
 GS_MEMBER_DIRS="crates/proto crates/crypto crates/store crates/net crates/core crates/platform crates/win32 crates/image crates/sdk crates/sdk-node crates/cli crates/node apps/client"

@@ -12,7 +12,7 @@
 use pigeon_core::registration::FirstRecords;
 use pigeon_crypto::{session::record::SessionRecordAddress, write_grant::WriteGrant};
 use pigeon_net::directory::{DirectoryRequest, RecordKind};
-use pigeon_store::sessions::row_name;
+use pigeon_store::sessions::{plant_row_for_a_test, row_name};
 
 use super::*;
 use crate::{directory::DirectoryClient, error::SdkError, scripted::MemoryDirectory, test_signing};
@@ -148,10 +148,13 @@ impl Party {
     }
 
     fn plant_row_at(&self, device: &RemoteDevice, value: &[u8]) {
-        self.profile
-            .database
-            .put(&row_name(&SessionRecordAddress::of(device).unwrap()), value)
-            .unwrap();
+        let name = row_name(&SessionRecordAddress::of(device).unwrap());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (PS-952): the one place the first-message tests plant a session row the table would never write (a damaged value, another device's row); the generic writers refuse the sessions namespace (ADR 0011 section 2.6, SL-PS881 F2)"
+        )]
+        let planted = plant_row_for_a_test(&self.profile.database, &name, value);
+        planted.unwrap();
     }
 
     fn session_row_count(&self) -> usize {

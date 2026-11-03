@@ -482,10 +482,7 @@ fn the_established_path_treats_a_damaged_stored_record_as_no_session() {
     let mut inbox = bob.inbox();
     open_first(&bob, &mut inbox, &first, None).unwrap();
     let address = SessionRecordAddress::of(&alice.remote).unwrap();
-    inbox
-        .sessions
-        .write_record(&address, &[0x03, 0, 0, 0])
-        .unwrap();
+    inbox.sessions.plant(&address, &[0x03, 0, 0, 0]);
 
     assert_eq!(
         inbox.open_established(&bob, &first, &alice.remote).err(),

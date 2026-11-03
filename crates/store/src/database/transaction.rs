@@ -25,8 +25,9 @@
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};
 use zeroize::Zeroizing;
 
-use super::{Database, put_if_absent_on, replace_if_on};
+use super::{Database, put_if_absent_on, put_on, replace_if_on};
 use crate::error::StoreError;
+use crate::sessions::refuse_reserved_name;
 
 /// The statement of [`Transaction::delete_name_range`]. `name` is the primary key
 /// of `records` with the default `BINARY` collation, so both bounds compare bytes
@@ -41,16 +42,23 @@ pub struct Transaction<'connection> {
     connection: &'connection Connection,
 }
 
-/// The read and the two compare-and-swap writes every record module is built
-/// on, for a [`Database`] (each on its own) and for a [`Transaction`] (writes
-/// all or none, reads see the transaction's own writes). A function that reads
-/// and writes takes one `RecordWriter`, so both go through the same handle.
+/// The read and the writes every record module is built on, for a [`Database`]
+/// (each on its own) and for a [`Transaction`] (writes all or none, reads see
+/// the transaction's own writes). A function that reads and writes takes one
+/// `RecordWriter`, so both go through the same handle.
+///
+/// This is the one raw writer of the crate and it is crate-private: it checks no
+/// name. The public writers of [`Database`] and [`Transaction`] refuse the
+/// sessions namespace first (PS-952), so a row of that table is written only
+/// through the sessions module, which owns its meaning.
 pub(crate) trait RecordWriter {
     /// As [`Database::get`].
     fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError>;
-    /// As [`Database::put_if_absent`].
+    /// As [`Database::put`], without the check of the name.
+    fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError>;
+    /// As [`Database::put_if_absent`], without the check of the name.
     fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError>;
-    /// As [`Database::replace_if`].
+    /// As [`Database::replace_if`], without the check of the name.
     fn replace_if(&self, name: &str, expected: &[u8], value: &[u8]) -> Result<bool, StoreError>;
 }
 
@@ -59,12 +67,16 @@ impl RecordWriter for Database {
         Self::get(self, name)
     }
 
+    fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
+        put_on(&self.connection, name, value)
+    }
+
     fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
-        Self::put_if_absent(self, name, value)
+        put_if_absent_on(&self.connection, name, value)
     }
 
     fn replace_if(&self, name: &str, expected: &[u8], value: &[u8]) -> Result<bool, StoreError> {
-        Self::replace_if(self, name, expected, value)
+        replace_if_on(&self.connection, name, expected, value)
     }
 }
 
@@ -77,6 +89,10 @@ impl RecordWriter for Transaction<'_> {
             })
             .optional()?;
         Ok(value.map(Zeroizing::new))
+    }
+
+    fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
+        put_on(self.connection, name, value)
     }
 
     fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
@@ -103,8 +119,11 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the sessions table (nothing is written; a closure that returns the
+    /// error rolls the whole transaction back), [`StoreError::Sqlite`].
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
+        refuse_reserved_name(name)?;
         <Self as RecordWriter>::put_if_absent(self, name, value)
     }
 
@@ -112,6 +131,7 @@ impl Transaction<'_> {
     ///
     /// # Errors
     ///
+    /// [`StoreError::ReservedRecordName`] as for [`Transaction::put_if_absent`],
     /// [`StoreError::Sqlite`].
     pub fn replace_if(
         &self,
@@ -119,6 +139,7 @@ impl Transaction<'_> {
         expected: &[u8],
         value: &[u8],
     ) -> Result<bool, StoreError> {
+        refuse_reserved_name(name)?;
         <Self as RecordWriter>::replace_if(self, name, expected, value)
     }
 }

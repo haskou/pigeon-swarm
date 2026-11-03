@@ -48,18 +48,70 @@ use pigeon_crypto::session::record::{
 use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::StoreError;
 
-/// The prefix of a row name; the address of the device follows.
-const NAME_PREFIX: &str = "session.v1.";
+/// The prefix of a row name; the address of the device follows. Every name that
+/// starts with it is reserved for this table (see [`refuse_reserved_name`]).
+pub(crate) const NAME_PREFIX: &str = "session.v1.";
 
 /// The byte right after the `.` that ends a [`SessionRecordKeyPrefix`]: the first
 /// name after every name that starts with the prefix has it in place of the `.`.
 const END_OF_KEY_RANGE: char = '/';
 
-/// The name of the row of `address`. Names are not secret; a test that plants
-/// or inspects a row through [`Database::put`] and [`Database::get`] uses it.
+/// The name of the row of `address`. Names are not secret; a test that inspects
+/// a row through [`Database::get`] uses it. [`Database::put`] and the other
+/// generic writers refuse this name (PS-952): a test plants a row with
+/// [`plant_row_for_a_test`].
 #[must_use]
 pub fn row_name(address: &SessionRecordAddress) -> String {
     format!("{NAME_PREFIX}{}", address.as_str())
+}
+
+/// Refuses a record name in the namespace of this table (PS-952).
+///
+/// The first byte of a stored session value says how far the session was
+/// verified, and `Session::import_record` takes the byte as it finds it. A
+/// generic writer that could store `session.v1.<address>` could therefore plant
+/// a row that imports as send-ready without the device-list fetch that rule R3
+/// demands (ADR 0011 section 2.6, SL-PS881 F2). Rows share the table of every
+/// record and names are text, so the compiler cannot forbid this value: the
+/// public writers of `Database` and `Transaction` call this first, before any
+/// SQL. The crate-private `RecordWriter` does not, and only [`SessionRows`]
+/// (through `Session::commit_record`) and [`plant_row_for_a_test`] use it for
+/// these names.
+///
+/// The comparison is byte-exact: `SESSION.V1.x` is another name, which
+/// [`SessionTable`] never reads (R1).
+///
+/// # Errors
+///
+/// [`StoreError::ReservedRecordName`].
+pub(crate) fn refuse_reserved_name(name: &str) -> Result<(), StoreError> {
+    if name.starts_with(NAME_PREFIX) {
+        Err(StoreError::ReservedRecordName)
+    } else {
+        Ok(())
+    }
+}
+
+/// Stores `value` under `name` in `database` without the check of
+/// [`Database::put`], so a test can plant a row the sessions table would never
+/// write (a damaged value, a send-ready byte, a neighbour name).
+///
+/// For tests only. It is a public function because the `sdk` tests plant rows
+/// too and the store has no test-support feature. The crate clippy files of
+/// `pigeon-sdk` and `pigeon-store` ban it and allow it at reviewed sites only.
+/// No other crate has an allowed edge to the store (`tools/guards` rules, ADR
+/// 0004), so none needs the entry; a card that adds such an edge adds the
+/// clippy entry too (PS-952).
+///
+/// # Errors
+///
+/// [`StoreError::Sqlite`].
+pub fn plant_row_for_a_test(
+    database: &Database,
+    name: &str,
+    value: &[u8],
+) -> Result<(), StoreError> {
+    RecordWriter::put(database, name, value)
 }
 
 /// The record of `address` as the table reads it, `None` for a missing row.

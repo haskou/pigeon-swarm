@@ -186,7 +186,8 @@ case_48_core_and_platform_sources_select_self_tests_and_sdk_does_not() {
     expect_row crates/platform/src/a.rs "self-tests scan keylint"
     expect_row crates/core/tests/a.rs "self-tests scan keylint"
     expect_row crates/sdk/src/a.rs "scan keylint"
-    expect_row crates/store/src/a.rs "scan keylint"
+    expect_row crates/store/src/a.rs "self-tests scan keylint"
+    expect_row crates/net/src/a.rs "scan keylint"
 }
 case_49_the_owner_and_member_lists_match_the_files_in_both_directions() {
     local out
@@ -194,15 +195,15 @@ case_49_the_owner_and_member_lists_match_the_files_in_both_directions() {
     out=$(gs_check_member_list "$root") || fail "member list drift in the real tree: $out"
     # Planted: a member clippy.toml that names a crate without an owner row.
     local tree=$work/owners
-    mkdir -p "$tree/crates/core" "$tree/crates/crypto" "$tree/crates/platform" "$tree/crates/store"
+    mkdir -p "$tree/crates/core" "$tree/crates/crypto" "$tree/crates/platform" "$tree/crates/net"
     printf 'disallowed-methods = [{ path = "pigeon_core::a::b" }]\n' >"$tree/crates/crypto/clippy.toml"
-    printf 'disallowed-methods = [{ path = "pigeon_crypto::a::b" }, { path = "pigeon_platform::c" }]\n' >"$tree/crates/core/clippy.toml"
+    printf 'disallowed-methods = [{ path = "pigeon_crypto::a::b" }, { path = "pigeon_platform::c" }, { path = "pigeon_store::d" }]\n' >"$tree/crates/core/clippy.toml"
     out=$(gs_check_owner_list "$tree") || fail "a consistent planted tree was refused: $out"
-    printf 'disallowed-methods = [{ path = "pigeon_store::a::b" }]\n' >"$tree/crates/platform/clippy.toml"
+    printf 'disallowed-methods = [{ path = "pigeon_net::a::b" }]\n' >"$tree/crates/platform/clippy.toml"
     if out=$(gs_check_owner_list "$tree"); then
-        fail "pigeon_store:: named in a member clippy.toml without an owner row was accepted"
-    elif ! grep -q 'pigeon_store' <<<"$out"; then
-        fail "the owner-list refusal does not name pigeon_store: $out"
+        fail "pigeon_net:: named in a member clippy.toml without an owner row was accepted"
+    elif ! grep -q 'pigeon_net' <<<"$out"; then
+        fail "the owner-list refusal does not name pigeon_net: $out"
     fi
     printf 'disallowed-methods = [{ path = "pigeon_core::a::b" }]\n' >"$tree/crates/platform/clippy.toml"
     rm -f "$tree/crates/core/clippy.toml"

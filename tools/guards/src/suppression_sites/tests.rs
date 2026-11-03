@@ -7,7 +7,8 @@ use super::*;
 /// the banned AEAD, cipher, MAC, KDF and raw-output sites of `pigeon-crypto`: 31 rows, 38 sites;
 /// PS-491 adds the two promotion sites of `confirm_send_ready` (core and sdk): 33 rows, 40 sites;
 /// PS-881 adds the three reads of `from_stored_bytes` (the store table and the two core test
-/// stores): 36 rows, 43 sites.
+/// stores): 36 rows, 43 sites; PS-952 adds the two test sites of `plant_row_for_a_test` (sdk and
+/// store): 38 rows, 45 sites.
 fn rows() -> Vec<(String, String)> {
     table()
         .expect("the checked-in table parses")
@@ -20,10 +21,10 @@ fn rows() -> Vec<(String, String)> {
 #[test]
 fn the_checked_in_table_parses_and_has_the_migrated_rows() {
     let table = table().expect("the checked-in table parses");
-    assert_eq!(table.rows.len(), 36);
+    assert_eq!(table.rows.len(), 38);
     assert_eq!(
         table.rows.iter().map(|row| row.sites.len()).sum::<usize>(),
-        43
+        45
     );
     assert_eq!(table.gated.len(), 2);
 }

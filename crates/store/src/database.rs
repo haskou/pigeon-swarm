@@ -28,6 +28,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension as _, ffi};
 use zeroize::Zeroizing;
 
 use crate::error::StoreError;
+use crate::sessions::refuse_reserved_name;
 
 mod transaction;
 
@@ -120,13 +121,11 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the sessions table (nothing is written), [`StoreError::Sqlite`].
     pub fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
-        self.connection.execute(
-            "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
-            (name, value),
-        )?;
-        Ok(())
+        refuse_reserved_name(name)?;
+        put_on(&self.connection, name, value)
     }
 
     /// Stores `value` under `name` only when no value is stored there yet.
@@ -140,8 +139,10 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the sessions table (nothing is written), [`StoreError::Sqlite`].
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
+        refuse_reserved_name(name)?;
         put_if_absent_on(&self.connection, name, value)
     }
 
@@ -156,13 +157,15 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlite`].
+    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
+    /// the sessions table (nothing is written), [`StoreError::Sqlite`].
     pub fn replace_if(
         &self,
         name: &str,
         expected: &[u8],
         value: &[u8],
     ) -> Result<bool, StoreError> {
+        refuse_reserved_name(name)?;
         replace_if_on(&self.connection, name, expected, value)
     }
 
@@ -217,6 +220,17 @@ impl Database {
     pub fn pragma(&self, pragma: &'static str) -> Result<String, StoreError> {
         read_pragma(&self.connection, pragma)
     }
+}
+
+/// The statement of [`Database::put`], on any connection state (also inside a
+/// [`Transaction`]). It checks no name: the callers are [`Database::put`], which
+/// refuses the sessions namespace first, and the crate-private `RecordWriter`.
+fn put_on(connection: &Connection, name: &str, value: &[u8]) -> Result<(), StoreError> {
+    connection.execute(
+        "INSERT INTO records (name, value) VALUES (?1, ?2) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+        (name, value),
+    )?;
+    Ok(())
 }
 
 /// The statement of [`Database::put_if_absent`], on any connection state (also

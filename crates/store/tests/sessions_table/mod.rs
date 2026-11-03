@@ -18,6 +18,8 @@ use pigeon_store::sessions::{SessionRows, SessionTable, delete_in, row_name};
 
 use super::Profile;
 
+mod reserved_names;
+
 const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
 /// A device of the account of `SEED` with a fresh key, as a contact reads it
@@ -270,7 +272,7 @@ mod key_rows {
     use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
     use pigeon_store::database::{Database, Transaction};
     use pigeon_store::error::StoreError;
-    use pigeon_store::sessions::{delete_key_rows_in, row_name};
+    use pigeon_store::sessions::{delete_key_rows_in, plant_row_for_a_test, row_name};
 
     use super::{Profile, SEED};
 
@@ -317,7 +319,12 @@ mod key_rows {
 
     fn plant(database: &Database, names: &[String]) {
         for name in names {
-            database.put(name, VALUE).unwrap();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "reviewed site (PS-952): the one place the key-row tests plant hand-built session rows, which the generic writers refuse (ADR 0011 section 2.6, SL-PS881 F2)"
+            )]
+            let planted = plant_row_for_a_test(database, name, VALUE);
+            planted.unwrap();
         }
     }
 

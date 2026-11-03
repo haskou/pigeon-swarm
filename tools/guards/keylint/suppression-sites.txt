@@ -80,6 +80,8 @@ row pigeon-sdk src/linking/existing/step_four/listing.rs disallowed_methods
 site linking::existing::step_four::listing::publish_listing let_statement 0bacd0d9cc7df8bcd5edd3b5dceacce47c24e548806e835f139b01a792bb13b5
 row pigeon-sdk src/profile/device_send/confirmation.rs disallowed_methods
 site profile::device_send::confirmation::{impl#1}::confirm_bound_session let_statement 8730fe6e66e49b96548dfd313ac3a0b13b9e457bc8a3eb6f92a43cc7e2891690
+row pigeon-sdk src/profile/first_message/tests/sessions.rs disallowed_methods
+site profile::first_message::tests::sessions::{impl#0}::plant_row_at let_statement 35c9a81116b21ad797a6dec02f01a7e044bcc6585e16bfa6a06f57bf78796fde
 row pigeon-sdk src/profile/own_observation.rs disallowed_methods
 site profile::own_observation::{impl#1}::observe_kept let_statement a422272d2adf188141971bc89a156d3de91e9b70ddba4c55b878a3f1d3b3866b
 row pigeon-sdk src/recovery/finish/rounds.rs disallowed_methods
@@ -95,3 +97,5 @@ row pigeon-sdk tests/support/mod.rs disallowed_methods
 site support::signed_device_list let_statement 5ef3b32867a8c2362222a8c82ef2c49bb6127d297aff6d28142f7171bb4081fd
 row pigeon-store src/sessions.rs disallowed_methods
 site sessions::read_from let_statement 1d29e3e38e331cf7d3a056de31a1383f5d544ce9f25e336dd557b5da322b9d1a
+row pigeon-store tests/sessions_table/mod.rs disallowed_methods
+site sessions_table::key_rows::plant let_statement fd2ba03327b29bc0c4adc56b4773b37f12663e4b5f8c66dad20c3d083dccd1d2

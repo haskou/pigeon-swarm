@@ -194,6 +194,17 @@ impl SessionRecordStore for MemorySessions {
     }
 }
 
+impl MemorySessions {
+    /// Stores `bytes` as the row of `address` with no check, the way a damaged
+    /// or edited database would hold it. A test that needs a value
+    /// `Session::commit_record` would never write (a send-ready byte with no
+    /// fetch, a byte of a future version) plants it here: `write_record` is
+    /// banned in this crate (PS-952), and this is not a call of it.
+    pub fn plant(&mut self, address: &SessionRecordAddress, bytes: &[u8]) {
+        self.0.insert(address.as_str().to_owned(), bytes.to_vec());
+    }
+}
+
 /// An inbox with the sessions table of its device (PS-484: the inbox keeps no
 /// device-bound session of its own).
 pub struct TestInbox {

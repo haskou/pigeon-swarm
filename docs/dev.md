@@ -333,11 +333,11 @@ packages you name and everything that depends on them:
    | `docs/adr/0004-crate-graph.md`, `deny.toml` | scan, self-tests |
    | `Cargo.lock`, any `clippy.toml` or `.clippy.toml` outside `tools/guards` | all three |
    | `docs/**`, `design/**`, `site/**`, `.config/nextest.toml` | scan |
-   | `crates/core`, `crates/crypto`, `crates/platform` under `src`, `tests`, `benches`, `examples` | all three |
+   | `crates/core`, `crates/crypto`, `crates/platform`, `crates/store` under `src`, `tests`, `benches`, `examples` | all three |
    | any other member (`crates/<x>`, `apps/<x>`, a closed list compared with the root `Cargo.toml`) under `src`, `tests`, `benches`, `examples` | scan, keylint |
    | `justfile`, `dev`, `tools/dev`, `tools/refactor`, Dockerfiles, `e2e`, every other path | all three |
 
-   The three crates of the owner row are the owners of every `pigeon_<x>::` item that a
+   The four crates of the owner row are the owners of every `pigeon_<x>::` item that a
    member `clippy.toml` bans: renaming one of them leaves the ban unreachable, which clippy
    reports as a warning that `-D warnings` does not turn into an error, and only the
    guard tool's own tests see it (`clippy_bans`). The selector's self-test compares that

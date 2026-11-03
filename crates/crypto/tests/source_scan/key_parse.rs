@@ -72,7 +72,7 @@
 //! argument; as `Self::f` and `<Self>::f` inside an impl for the type, an alias
 //! or a reference to it; and as a value (`.map(T::f)`).
 //!
-//! # Conversions the compiler picks, and review items
+//! # Conversions the compiler picks, and macro literals
 //!
 //! A syntax scan cannot see a conversion whose target the compiler infers
 //! (`let key: PublicKey = bytes.try_into()?`, `.into()` on a `KeyPair`,
@@ -82,15 +82,9 @@
 //! it judges the type the compiler assigned to every expression, so it needs no
 //! type name in the source. Its cases, one per `From` and `TryFrom` impl that has a
 //! key type as its target, are in
-//! `tools/guards/keylint/fixtures/violations/crates/crypto/src/cases/conversions.rs`.
-//!
-//! One shape stays a review item for the security review of any change that
-//! touches key bytes (PS-426); PS-439 owns it:
-//!
-//! - a struct literal of the pair type between the tokens of a macro argument
-//!   (`assert!(KeyPair { public_key, private_key }.is_ok())`): the scan sees
-//!   `KeyPair::new` and the like in macro tokens, but a brace group after a
-//!   type name is not told from a block there.
+//! `tools/guards/keylint/fixtures/violations/crates/crypto/src/cases/conversions.rs`;
+//! the struct literals of a key type between the tokens of a macro (PS-439) are in
+//! `tools/guards/keylint/fixtures/violations/crates/crypto/src/cases/macro_literals.rs`.
 //!
 //! A libsignal bump is held by the `currency` stage of
 //! `tools/guards/keylint/run.sh` (ADR 0001 section 2.9): a public type of the key

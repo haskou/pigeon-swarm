@@ -1790,10 +1790,9 @@ fn the_pair_constructor_new_and_the_struct_literal_are_refused_for_key_pairs_onl
 }
 
 /// PS-426: the token scan of macro arguments finds `KeyPair::new` (it reads
-/// `<name> :: <function>`) even in a nested group, and a struct literal in a
-/// macro argument is the documented review item (module docs of `key_parse`).
+/// `<name> :: <function>`) even in a nested group.
 #[test]
-fn key_pair_new_in_a_macro_argument_is_reported_and_a_struct_literal_there_is_a_review_item() {
+fn key_pair_new_in_a_macro_argument_is_reported() {
     let reported = "fn other(a: u8) { assert!(wrap(KeyPair::new(a, a)).is_ok()); }";
     let uses = key_parse::uses_of(
         &[("x.rs".to_owned(), reported.to_owned())],
@@ -1801,13 +1800,6 @@ fn key_pair_new_in_a_macro_argument_is_reported_and_a_struct_literal_there_is_a_
     )
     .expect("judged");
     assert_eq!(uses.len(), 1);
-    let review_item = "fn other(a: u8) { assert!(KeyPair { a, a }.is_ok()); }";
-    let uses = key_parse::uses_of(
-        &[("x.rs".to_owned(), review_item.to_owned())],
-        &KEY_PAIR_ASSEMBLY,
-    )
-    .expect("judged");
-    assert_eq!(uses, [], "pinned: not decidable from tokens");
 }
 
 const CALL: &str = "pub fn other() { let _ = PublicKey::deserialize(bytes); }";

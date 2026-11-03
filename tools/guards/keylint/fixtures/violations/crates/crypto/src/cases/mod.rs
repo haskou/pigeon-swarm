@@ -10,6 +10,7 @@ mod declared_elsewhere;
 mod inferred;
 mod items;
 mod literals;
+mod macro_literals;
 pub(crate) mod macros;
 mod nodes;
 mod release_only;

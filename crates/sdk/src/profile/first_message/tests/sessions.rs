@@ -18,6 +18,7 @@ use super::*;
 use crate::{directory::DirectoryClient, error::SdkError, scripted::MemoryDirectory, test_signing};
 
 mod confirmation;
+mod rolled_back_profile;
 mod send_conflict;
 
 /// The provenance byte of a session started here from a bundle, or confirmed.
@@ -401,9 +402,8 @@ async fn a_row_copied_under_the_address_of_another_device_is_refused() {
         "Bob's record did not send"
     );
     assert_eq!(open(&carol, &to_carol).unwrap().as_slice(), b"to carol");
-    assert_eq!(
-        alice.row_for(&bob).unwrap(),
-        bobs_row,
+    assert!(
+        alice.row_for(&bob).unwrap() == bobs_row,
         "Bob's row is intact"
     );
 }
@@ -440,7 +440,10 @@ async fn a_device_the_held_list_revokes_gets_no_send_on_its_send_ready_record() 
         matches!(refused, Err(SdkError::PeerBundle(_))),
         "{refused:?}"
     );
-    assert_eq!(alice.row_for(&bob).unwrap(), row_before);
+    assert!(
+        alice.row_for(&bob).unwrap() == row_before,
+        "the refused send left the row as it was"
+    );
     assert_eq!(requests_made(&bob.served), requests_before);
 }
 

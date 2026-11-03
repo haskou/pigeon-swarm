@@ -16,6 +16,8 @@
 gated pigeon-crypto src/keys/mod.rs disallowed_types keys
 gated pigeon-crypto src/keys/mod.rs disallowed_methods keys
 
+row pigeon-core src/inbox/tests.rs disallowed_methods
+site inbox::tests::{impl#1}::read_record let_statement 0bace519913ab6c1ff5925365ea6d93ca15643ea4ddf34aec1753cae3de1d8ce
 row pigeon-core src/joined_list.rs disallowed_methods
 site joined_list::sign_join let_statement 0544fdffac0116938fb672b705ec0e167ee9d0220f6f664f2ccd319aa07d240a
 row pigeon-core src/linked_list.rs disallowed_methods
@@ -28,6 +30,8 @@ row pigeon-core src/registration.rs disallowed_methods
 site registration::first_records let_statement 99d23b2ecfd826739906a49cd7e939d68f0204c81706aa2aa04b3e830d5ae7cf
 row pigeon-core src/revoked_list.rs disallowed_methods
 site revoked_list::revoked_device_list let_statement 803ac43b6ed1d0088bd2d56b79a2b97886b4e54155b82da56cfb28f37e4d388c
+row pigeon-core tests/support/mod.rs disallowed_methods
+site support::{impl#1}::read_record let_statement 0bace519913ab6c1ff5925365ea6d93ca15643ea4ddf34aec1753cae3de1d8ce
 row pigeon-crypto src/derive.rs disallowed_types
 site derive::expand_label fn_item f5b6ede59050b2ae65dcf2c4f087e87ceb3008b26b65829a574ee31761e0b3d5
 row pigeon-crypto src/factor.rs disallowed_methods
@@ -89,3 +93,5 @@ site test_signing::device_list let_statement 5ef3b32867a8c2362222a8c82ef2c49bb61
 site test_signing::device_list_with_intent let_statement 43b535963f3f619f78e53d9189e7a32fe7c8954373ad30a35b07400938bc0280
 row pigeon-sdk tests/support/mod.rs disallowed_methods
 site support::signed_device_list let_statement 5ef3b32867a8c2362222a8c82ef2c49bb6127d297aff6d28142f7171bb4081fd
+row pigeon-store src/sessions.rs disallowed_methods
+site sessions::read_from let_statement 1d29e3e38e331cf7d3a056de31a1383f5d544ce9f25e336dd557b5da322b9d1a

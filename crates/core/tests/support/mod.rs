@@ -174,10 +174,14 @@ impl SessionRecordStore for MemorySessions {
         &self,
         address: &SessionRecordAddress,
     ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
-        Ok(self
-            .0
-            .get(address.as_str())
-            .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone()))))
+        let stored = self.0.get(address.as_str());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (PS-881): the in-memory sessions table of a core test, the port without a database; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6, SL-RULE483 F1)"
+        )]
+        let record = stored
+            .map(|bytes| ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.clone())));
+        Ok(record)
     }
 
     fn write_record(

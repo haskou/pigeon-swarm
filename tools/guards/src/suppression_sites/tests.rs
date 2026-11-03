@@ -5,7 +5,9 @@ use super::*;
 
 /// The files with a row, as `(package, file)`: PS-833 migrates 16 rows (17 sites), PS-863 adds
 /// the banned AEAD, cipher, MAC, KDF and raw-output sites of `pigeon-crypto`: 31 rows, 38 sites;
-/// PS-491 adds the two promotion sites of `confirm_send_ready` (core and sdk): 33 rows, 40 sites.
+/// PS-491 adds the two promotion sites of `confirm_send_ready` (core and sdk): 33 rows, 40 sites;
+/// PS-881 adds the three reads of `from_stored_bytes` (the store table and the two core test
+/// stores): 36 rows, 43 sites.
 fn rows() -> Vec<(String, String)> {
     table()
         .expect("the checked-in table parses")
@@ -18,10 +20,10 @@ fn rows() -> Vec<(String, String)> {
 #[test]
 fn the_checked_in_table_parses_and_has_the_migrated_rows() {
     let table = table().expect("the checked-in table parses");
-    assert_eq!(table.rows.len(), 33);
+    assert_eq!(table.rows.len(), 36);
     assert_eq!(
         table.rows.iter().map(|row| row.sites.len()).sum::<usize>(),
-        40
+        43
     );
     assert_eq!(table.gated.len(), 2);
 }

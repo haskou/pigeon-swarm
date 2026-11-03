@@ -172,6 +172,7 @@ disallowed-methods = [
   { path = "pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition::observe_kept", reason = "applies the intended change of a gated keep: only Profile::observe_kept, after check_intended_change and the removed-device refusal (ADR 0027 section 2.3, PS-829)" },
   { path = "pigeon_core::outbound::OutboundConversation::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only Profile::confirm_bound_session, which takes the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3, SL-RULE483 F2, PS-491)" },
   { path = "pigeon_crypto::session::Session::confirm_send_ready", reason = "promotes a bound session to 0x02 for any RemoteDevice, a fetched list or not: only OutboundConversation::confirm_send_ready, which the sdk reaches only behind the FetchedDeviceList of the R3 fetch (ADR 0011 section 2.6 R3, SL-RULE483 F2, PS-491)" },
+  { path = "pigeon_crypto::session::record::ExportedSessionRecord::from_stored_bytes", reason = "builds a record from stored bytes whose provenance byte could have been flipped to send-ready, with no R3: only the reviewed sessions tables hand back the bytes Session::commit_record wrote, unchanged (pigeon-store, the two core test stores; ADR 0011 section 2.6, SL-RULE483 F1, PS-881)" },
 ]
 disallowed-types = [
   { path = "libsignal_core::curve::PublicKey", reason = "a Curve25519 public key outside the key adapter has several encodings; hold a CurvePublicKey (PS-785)" },

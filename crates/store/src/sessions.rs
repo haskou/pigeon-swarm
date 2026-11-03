@@ -70,7 +70,12 @@ fn read_from(
     let stored = reader
         .get(&row_name(address))
         .map_err(|_| SessionStoreFailure)?;
-    Ok(stored.map(ExportedSessionRecord::from_stored_bytes))
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-881): the one place a stored session row becomes an exported record; it hands back the bytes Session::commit_record wrote, unchanged (ADR 0011 section 2.6, SL-RULE483 F1)"
+    )]
+    let record = stored.map(ExportedSessionRecord::from_stored_bytes);
+    Ok(record)
 }
 
 /// The sessions of a [`Database`], read only. Every write is refused.

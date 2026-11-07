@@ -175,7 +175,7 @@ fn now_ms() -> u64 {
 /// The new device: its temporary identity, published at `address`.
 struct NewDevice {
     identity: TemporaryIdentity,
-    code: String,
+    code: zeroize::Zeroizing<String>,
 }
 
 async fn new_device_publishing(address: &str) -> NewDevice {
@@ -320,7 +320,7 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
             account: &existing.account,
             identity_doc: &existing.doc,
             identity_doc_bytes: &existing.identity_doc,
-            held_device_list: &existing.verified_list,
+            held_device_list: &held_list(&existing),
         })
         .await
         .unwrap()
@@ -485,7 +485,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
             account: &existing.account,
             identity_doc: &existing.doc,
             identity_doc_bytes: &existing.identity_doc,
-            held_device_list: &existing.verified_list,
+            held_device_list: &held_list(&existing),
         })
         .await;
     assert!(matches!(
@@ -531,7 +531,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
             account: &existing.account,
             identity_doc: &existing.doc,
             identity_doc_bytes: &existing.identity_doc,
-            held_device_list: &existing.verified_list,
+            held_device_list: &held_list(&existing),
         })
         .await
         .unwrap()
@@ -559,4 +559,9 @@ fn fresh_device_public_key() -> DeviceAuthPublicKey {
         .unwrap()
         .public_key()
         .unwrap()
+}
+
+/// The first list of the account as the form step four holds it.
+fn held_list(existing: &Existing) -> pigeon_sdk::VerifiedOwnList {
+    pigeon_sdk::VerifiedOwnList::verify(existing.device_list.clone(), existing.doc.keys()).unwrap()
 }

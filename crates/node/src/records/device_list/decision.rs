@@ -7,11 +7,13 @@
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
+use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceList, Signed};
 
 use super::format::RecordFormat;
 use super::ports::PublishOutcome;
 use crate::records::RecordStoreError;
+use crate::records::verification_gate::refused_or_busy;
 
 /// What the store holds for one account.
 #[derive(Debug, PartialEq)]
@@ -82,20 +84,24 @@ pub(super) fn peek(record: &[u8]) -> Result<Header, RecordError> {
 
 /// Decides what to answer and what to store for `record`, a list that `peek`
 /// accepted (`header` is its result), against `stored`, the row as the
-/// transaction read it.
+/// transaction read it. A signature is checked only through `slot` (the gated
+/// entries of `pigeon-crypto`): above the floor always, at or below it only for
+/// a list with a new tombstone (PS-397, spec 4.5).
 ///
 /// # Errors
 ///
 /// [`RecordStoreError::ImpossibleVerdict`] when the crypto layer answers
-/// something the checks above exclude.
+/// something the checks above exclude; [`RecordStoreError::VerificationsBusy`]
+/// when the gate is full.
 pub(super) fn decide(
     stored: Option<&StoredList>,
     record: &[u8],
     header: Header,
     keys: &AccountKeys,
+    slot: &mut Slot<'_>,
 ) -> Result<Verdict, RecordStoreError> {
     let Some(stored) = stored else {
-        return first_list(record, keys);
+        return first_list(record, keys, slot);
     };
     let Some(format) = stored
         .format
@@ -110,16 +116,22 @@ pub(super) fn decide(
         }));
     }
     if header.version > floor {
-        Ok(above_the_floor(stored, record, keys, format))
+        above_the_floor(stored, record, keys, format, slot)
     } else {
-        at_or_below_the_floor(stored, record, keys)
+        at_or_below_the_floor(stored, record, keys, slot)
     }
 }
 
 /// The first list of an account: there is no floor and no join to conflict with.
-fn first_list(record: &[u8], keys: &AccountKeys) -> Result<Verdict, RecordStoreError> {
-    match DeviceListJoin::accept(record, keys, None) {
-        Err(error) => Ok(Verdict::answer(PublishOutcome::Invalid(error))),
+fn first_list(
+    record: &[u8],
+    keys: &AccountKeys,
+    slot: &mut Slot<'_>,
+) -> Result<Verdict, RecordStoreError> {
+    match DeviceListJoin::accept_gated(record, keys, None, slot) {
+        Err(gated) => Ok(Verdict::answer(PublishOutcome::Invalid(refused_or_busy(
+            gated,
+        )?))),
         Ok(AcceptOutcome::Accepted(join)) => Ok(accepted(
             record,
             join,
@@ -133,35 +145,44 @@ fn first_list(record: &[u8], keys: &AccountKeys) -> Result<Verdict, RecordStoreE
 }
 
 /// A list above the floor: accepted, or refused as `CONFLICT` while its
-/// tombstones are learned (PS-343).
+/// tombstones are learned (PS-343). A list found to be a `CONFLICT` holds its
+/// permit too: the revival is found after the signatures (spec 4.5).
 fn above_the_floor(
     stored: &StoredList,
     record: &[u8],
     keys: &AccountKeys,
     format: RecordFormat,
-) -> Verdict {
-    match DeviceListJoin::accept(record, keys, Some(&stored.join)) {
-        Err(error) => Verdict::answer(PublishOutcome::Invalid(error)),
-        Ok(AcceptOutcome::Accepted(join)) => accepted(record, join, format),
-        Ok(AcceptOutcome::Conflict) => Verdict::answer(PublishOutcome::Conflict),
-        Ok(AcceptOutcome::ConflictLearned(join)) => {
-            Verdict::learning(PublishOutcome::Conflict, join, stored.format)
-        }
-    }
+    slot: &mut Slot<'_>,
+) -> Result<Verdict, RecordStoreError> {
+    Ok(
+        match DeviceListJoin::accept_gated(record, keys, Some(&stored.join), slot) {
+            Err(gated) => Verdict::answer(PublishOutcome::Invalid(refused_or_busy(gated)?)),
+            Ok(AcceptOutcome::Accepted(join)) => accepted(record, join, format),
+            Ok(AcceptOutcome::Conflict) => Verdict::answer(PublishOutcome::Conflict),
+            Ok(AcceptOutcome::ConflictLearned(join)) => {
+                Verdict::learning(PublishOutcome::Conflict, join, stored.format)
+            }
+        },
+    )
 }
 
 /// A list at or below the floor, an equal-version fork included: answered
-/// `STALE`, and its new tombstones are learned (PS-318).
+/// `STALE`, and its new tombstones are learned (PS-318). The gate is asked only
+/// for a list with a new tombstone, inside `learn_from_stale_gated`: a replay
+/// takes no permit.
 fn at_or_below_the_floor(
     stored: &StoredList,
     record: &[u8],
     keys: &AccountKeys,
+    slot: &mut Slot<'_>,
 ) -> Result<Verdict, RecordStoreError> {
     let stale = PublishOutcome::Stale {
         current: stored.join.version(),
     };
-    match DeviceListJoin::learn_from_stale(record, keys, &stored.join) {
-        Err(error) => Ok(Verdict::answer(PublishOutcome::Invalid(error))),
+    match DeviceListJoin::learn_from_stale_gated(record, keys, &stored.join, slot) {
+        Err(gated) => Ok(Verdict::answer(PublishOutcome::Invalid(refused_or_busy(
+            gated,
+        )?))),
         Ok(StaleOutcome::NothingNew) => Ok(Verdict::answer(stale)),
         Ok(StaleOutcome::Learned(join)) => Ok(Verdict::learning(stale, join, stored.format)),
         // The version was compared with the same floor just above.

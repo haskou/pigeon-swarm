@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::AccountKeys;
+use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::RecordStoreError;
@@ -44,8 +45,9 @@ impl AccountKeyLookup for ReplacesTheAccountAfterLookup {
     fn account_keys(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
+        slot: &mut Slot<'_>,
     ) -> Result<Option<AccountKeys>, RecordStoreError> {
-        let keys = self.docs.account_keys(account_id)?;
+        let keys = self.docs.account_keys(account_id, slot)?;
         if !self.replaced.swap(true, Ordering::SeqCst) {
             let _ = self.docs.remove_account(account_id)?;
             let outcome = self.docs.publish(&self.replacement)?;
@@ -68,7 +70,9 @@ fn alice_recreated(node: &Node) -> (Arc<ReplacesTheAccountAfterLookup>, Vec<u8>)
 fn a_device_list_verified_under_replaced_keys_is_refused_and_not_stored() {
     let node = Node::new();
     let (lookup, replacement) = alice_recreated(&node);
-    let racing = SqliteDeviceListStore::open(&node.path, lookup, Arc::new(BundlePurge)).unwrap();
+    let racing =
+        SqliteDeviceListStore::open(&node.path, lookup, Arc::new(BundlePurge), node.gate.clone())
+            .unwrap();
     let list = node.alice.list(1, &set_of(&[&Device::new(1)]));
 
     let outcome = racing.publish(&list).unwrap();
@@ -89,7 +93,7 @@ fn a_device_list_verified_under_replaced_keys_is_refused_and_not_stored() {
 fn a_profile_verified_under_replaced_keys_is_refused_and_not_stored() {
     let node = Node::new();
     let (lookup, replacement) = alice_recreated(&node);
-    let racing = SqliteProfileStore::open(&node.path, lookup).unwrap();
+    let racing = SqliteProfileStore::open(&node.path, lookup, node.gate.clone()).unwrap();
 
     let outcome = racing.publish(&node.alice.profile(1, "Alice")).unwrap();
 
@@ -109,7 +113,9 @@ fn a_profile_verified_under_replaced_keys_is_refused_and_not_stored() {
 fn a_device_list_for_an_account_removed_before_the_lock_is_unknown_account() {
     let node = Node::new();
     let lookup = Arc::new(RemovesTheAccountAfterLookup(node.docs.clone()));
-    let racing = SqliteDeviceListStore::open(&node.path, lookup, Arc::new(BundlePurge)).unwrap();
+    let racing =
+        SqliteDeviceListStore::open(&node.path, lookup, Arc::new(BundlePurge), node.gate.clone())
+            .unwrap();
 
     let outcome = racing
         .publish(&node.alice.list(1, &set_of(&[&Device::new(1)])))
@@ -123,7 +129,7 @@ fn a_device_list_for_an_account_removed_before_the_lock_is_unknown_account() {
 fn a_profile_for_an_account_removed_before_the_lock_is_unknown_account() {
     let node = Node::new();
     let lookup = Arc::new(RemovesTheAccountAfterLookup(node.docs.clone()));
-    let racing = SqliteProfileStore::open(&node.path, lookup).unwrap();
+    let racing = SqliteProfileStore::open(&node.path, lookup, node.gate.clone()).unwrap();
 
     let outcome = racing.publish(&node.alice.profile(1, "Alice")).unwrap();
 
@@ -138,8 +144,9 @@ impl AccountKeyLookup for RemovesTheAccountAfterLookup {
     fn account_keys(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
+        slot: &mut Slot<'_>,
     ) -> Result<Option<AccountKeys>, RecordStoreError> {
-        let keys = self.0.account_keys(account_id)?;
+        let keys = self.0.account_keys(account_id, slot)?;
         let _ = self.0.remove_account(account_id)?;
         Ok(keys)
     }

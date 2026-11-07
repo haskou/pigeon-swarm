@@ -112,9 +112,7 @@ pub fn build(
         limits: LinkingLimits {
             publish_rate: config.linking_publish_rate()?,
             linking_reserve_bytes: intro_limits.linking_reserve_bytes(),
-            // The request limiter's total of parked buckets (ND5).
-            max_tracked_prefixes: usize::try_from(config.max_incoming_connections)
-                .unwrap_or(usize::MAX),
+            max_tracked_prefixes: linking_bucket_cap(config),
         },
     }));
     let reads = MailboxReadAuth::new(store.clone(), challenges)?;
@@ -134,4 +132,32 @@ pub fn build(
     .serving_intro(intro.clone())
     .serving_linking(linking);
     Ok(MailboxV1Parts { service, intro })
+}
+
+/// How many source prefixes the publish rate of the linking bundles tracks:
+/// `--max-incoming-connections` (ND5, ADR 0025 row 2026-10-31). It is not the
+/// total of parked request buckets (`--max-parked-request-buckets`, PS-222),
+/// which the operator may set far higher, and not a new setting.
+fn linking_bucket_cap(config: &Config) -> usize {
+    usize::try_from(config.max_incoming_connections).unwrap_or(usize::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser as _;
+
+    use super::*;
+
+    #[test]
+    fn the_linking_bucket_cap_stays_the_incoming_total() {
+        let config = Config::try_parse_from([
+            "pigeon-node",
+            "--max-incoming-connections",
+            "100",
+            "--max-parked-request-buckets",
+            "5000",
+        ])
+        .unwrap();
+        assert_eq!(linking_bucket_cap(&config), 100);
+    }
 }

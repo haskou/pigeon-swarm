@@ -18,7 +18,19 @@
 //!
 //! So what is stored was decided on the very row it replaces, as ADR 0014
 //! section 2.5 step 6 requires, but the cost of the signatures is paid outside.
+//!
+//! **One slot, one permit (PS-397, holder note H4).** The caller passes the
+//! [`Slot`] of the request. The decision asks it right before its first
+//! signature, and the permit it gets stays with the slot until this function
+//! returns, the commit included. So a decision made again under the write lock
+//! finds the slot holding its permit and never waits for one, and no request
+//! waits for a permit while it holds the write lock, which would let a request
+//! that holds a permit wait for the lock while the holder of the lock waits for
+//! a permit. What a request holds across the lock is one permit, which is
+//! backpressure and not a cycle: its signature was valid and its record above
+//! the floor, and the lock wait is bounded (residual R1 of the spec).
 
+use pigeon_crypto::signature_gate::Slot;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::RecordStoreError;
@@ -46,10 +58,17 @@ pub(super) trait Publication {
     /// Reads the row of the account through `connection`.
     fn read(&self, connection: &Connection) -> Result<Self::Row, RecordStoreError>;
 
-    /// Decides on `row`: the cheap checks, then the signatures. Holds no lock.
+    /// Decides on `row`: the cheap checks, then the signatures, which ask `slot`
+    /// right before the first one. Holds no lock of its own; when it runs again
+    /// under the write lock `slot` already holds its permit and does not wait.
+    ///
+    /// # Errors
+    /// [`RecordStoreError::VerificationsBusy`] when the gate is full: nothing was
+    /// decided.
     fn decide(
         &self,
         row: &Self::Row,
+        slot: &mut Slot<'_>,
     ) -> Result<Decided<Self::Change, Self::Answer>, RecordStoreError>;
 
     /// Inside the write transaction, before the row is read again: the checks
@@ -83,14 +102,16 @@ pub(super) trait Publication {
 ///
 /// # Errors
 /// [`RecordStoreError`] when the database fails or a stored row is corrupt;
-/// nothing was changed.
+/// [`RecordStoreError::VerificationsBusy`] when the gate is full. Nothing was
+/// changed.
 pub(super) fn publish<P: Publication>(
     database: &RecordDatabase,
     publication: &P,
+    slot: &mut Slot<'_>,
 ) -> Result<P::Answer, RecordStoreError> {
     let snapshot = publication.read(&database.reader())?;
     super::probe::reached();
-    let change = match publication.decide(&snapshot)? {
+    let change = match publication.decide(&snapshot, slot)? {
         Decided::Answer(answer) => return Ok(answer),
         Decided::Write(change) => change,
     };
@@ -104,7 +125,7 @@ pub(super) fn publish<P: Publication>(
     let (row, change) = if current == snapshot {
         (snapshot, change)
     } else {
-        match publication.decide(&current)? {
+        match publication.decide(&current, slot)? {
             Decided::Answer(answer) => return Ok(answer),
             Decided::Write(change) => (current, change),
         }

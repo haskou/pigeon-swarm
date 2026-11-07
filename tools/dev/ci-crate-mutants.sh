@@ -10,9 +10,21 @@
 # text replacement to the copy of ci-crate.sh and runs the copied self-test. A
 # non-zero exit kills the mutant. The repository files are never modified.
 #
-# Run:  bash tools/dev/ci-crate-mutants.sh   (just ci-crate-mutants)
+# Layout of each copy (SL-PS953 finding 2): <scratch>/<id>/tools/dev/ holds the copied scripts and
+# <scratch>/<id>/justfile the justfile, because the self-test reads `$here/../../justfile` when `just`
+# is installed (inside ./dev). Without that layout the copy failed for a reason unrelated to the plant
+# and every mutant was reported killed. Row M0 runs first (the no-op control, old text = new text): it
+# must report SURVIVED; a red baseline means the runner is broken and exits 2, so a mutant can only be
+# killed by its own plant.
+#
+# Run:  bash tools/dev/ci-crate-mutants.sh   (just ci-crate-mutants; `./dev just ci-crate-mutants` runs
+#       it with `just` installed, the mode in which the layout matters); the producer runs it, it
+#       starts the whole self-test once per mutant.
 # Exit: 0 every mutant killed, 1 at least one survived, 2 a mutation no longer
-#       applies (the script changed: update the table below, never skip it).
+#       applies (the script changed: update the table below, never skip it) or the baseline
+#       (the unmodified copies) is red.
+# Negative control: CI_CRATE_MUTANTS_PLANT=no-justfile leaves the justfile out of the layout; the run
+#       must stop at the baseline with exit 2.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -125,6 +137,32 @@ MUTANTS = [
      "crates/cli/src/main.rs 'mod guide_tests;'", "crates/cli/src/guide_tests.rs ''"),
     ("M37", "node guide_tests entry anchors only the file again (SL-PS670R1 R2 F2)",
      "crates/node/src/lib.rs 'mod guide_tests;'", "crates/node/src/guide_tests.rs ''"),
+    # Review mode (PS-953, SL-HOLD-PS953). The holder's mutants M1 to M9 are numbered M38 to M46 here,
+    # because the ids M1 to M37 are taken; its tenth, the audit clean of tools/guards/keylint, is a patch
+    # for tools/dev/mutate.sh. Cases 1 to 17 of the self-test kill them.
+    ("M38", "review plan: the clean stage dropped (holder M1; case 1)",
+     '        cc_review_clean "$CC_REVIEW_TARGET" "${CC_REVIEW_NAMES[@]}" || return 1\n', ''),
+    ("M39", "review run: clean over the closure, not every package (holder M2; case 2)",
+     'if ! cc_review_clean "$CC_REVIEW_TARGET" "${CC_REVIEW_NAMES[@]}"; then',
+     'if ! cc_review_clean "$CC_REVIEW_TARGET" "${CC_CLOSURE[@]}"; then'),
+    ("M40", "review clean: cargo clean status masked (holder M3; case 7)",
+     'cc_exec cargo clean --locked -p "$name" || return 1',
+     'cc_exec cargo clean --locked -p "$name"'),
+    ("M41", "review sweep: narrowed to target/debug (holder M4; case 5)",
+     '    if os.path.basename(directory) != ".fingerprint":\n        continue\n',
+     '    if directory != os.path.join(target, "debug", ".fingerprint"):\n        continue\n'),
+    ("M42", "review clean: post-check dropped (holder M5; case 6)",
+     '    cc_exec cc_check_fingerprints "$target" "$@"\n', '    true\n'),
+    ("M43", "review nextest: --no-fail-fast dropped (holder M6; case 1)",
+     '--locked --workspace --no-fail-fast --no-tests=fail', '--locked --workspace --no-tests=fail'),
+    ("M44", "review nextest filter: package() instead of rdeps() (holder M7; case 1)",
+     '        kind=rdeps\n', '        kind=package\n'),
+    ("M45", "owner nextest filter: rdeps() instead of package() (holder M8; case 14)",
+     'local expr="" kind=package pkg term', 'local expr="" kind=rdeps pkg term'),
+    ("M46", "review nextest status masked (holder M9; case 8)",
+     '--no-fail-fast --no-tests=fail -E "$expr"', '--no-fail-fast --no-tests=fail -E "$expr" || true'),
+    ("M47", "node request_limiter tests scan entry dropped (PS-974)",
+     "cc_scan '(package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))' crates/node/src/request_limiter.rs 'mod tests;' 'crates/node/src/request_limiter/tests.rs'\n", ''),
 ]
 
 # Mutations of the self-test itself (SL-PS670R1 R2): the completeness guard and
@@ -154,40 +192,72 @@ SELFTEST_MUTANTS = [
      '    if false; then\n        fail "scan anchors: a module declaration'),
 ]
 
+PLANT = os.environ.get("CI_CRATE_MUTANTS_PLANT", "")
+
+
+def make_layout(ident):
+    """Copy the scripts to <work>/<id>/tools/dev and the justfile to <work>/<id>/justfile."""
+    target = os.path.join(work, ident)
+    scripts = os.path.join(target, "tools", "dev")
+    os.makedirs(scripts)
+    for copied in ("ci-crate.sh", "ci-crate-selftest.sh", "ci-stages.sh"):
+        shutil.copy(os.path.join(here, copied), os.path.join(scripts, copied))
+    if PLANT != "no-justfile":
+        shutil.copy(os.path.join(repo_root, "justfile"), os.path.join(target, "justfile"))
+    return scripts
+
+
+def run_selftest(scripts):
+    """Run the copied self-test against the real repository; returns (exit code, output)."""
+    try:
+        run = subprocess.run(
+            ["bash", os.path.join(scripts, "ci-crate-selftest.sh")],
+            cwd=repo_root, env=dict(os.environ, CI_CRATE_SELFTEST_ROOT=repo_root),
+            capture_output=True, text=True, timeout=SELF_TEST_SECONDS, check=False)
+        return run.returncode, run.stdout + run.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "timeout"
+
+
+# Row M0, the no-op control, goes first through the same path as every mutant: old text = new text, so
+# the copied self-test must PASS and the row must report SURVIVED. Killed (or stale) means the runner
+# cannot judge any mutant (a broken layout, a red copy): exit 2 before the rest runs.
+NO_OP = ("M0", "no-op control: old text = new text, must survive", CLIPPY_FIRST, CLIPPY_FIRST, "ci-crate.sh")
+ROWS = [NO_OP] + [m + ("ci-crate.sh",) for m in MUTANTS] + [m + ("ci-crate-selftest.sh",) for m in SELFTEST_MUTANTS]
+
 survivors = []
 stale = []
-for ident, label, old, new, name in [m + ("ci-crate.sh",) for m in MUTANTS] + [m + ("ci-crate-selftest.sh",) for m in SELFTEST_MUTANTS]:
-    target = os.path.join(work, ident)
-    os.makedirs(target)
-    for copied in ("ci-crate.sh", "ci-crate-selftest.sh", "ci-stages.sh"):
-        shutil.copy(os.path.join(here, copied), os.path.join(target, copied))
-    path = os.path.join(target, name)
+for ident, label, old, new, name in ROWS:
+    scripts = make_layout(ident)
+    path = os.path.join(scripts, name)
     with open(path, encoding="utf-8") as handle:
         text = handle.read()
     # Mutations M9-M11 share one anchor; the anchor must exist exactly once.
     if text.count(old) != 1:
         stale.append("%s: %d matches of the planted text" % (ident, text.count(old)))
         print("%-4s STALE    %s" % (ident, label))
+        if ident == "M0":
+            sys.stderr.write("M0 anchor is stale (update tools/dev/ci-crate-mutants.sh)\n")
+            sys.exit(2)
         continue
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(text.replace(old, new))
-    try:
-        run = subprocess.run(
-            ["bash", os.path.join(target, "ci-crate-selftest.sh")],
-            cwd=repo_root, env=dict(os.environ, CI_CRATE_SELFTEST_ROOT=repo_root),
-            capture_output=True, text=True, timeout=SELF_TEST_SECONDS, check=False)
-        code, output = run.returncode, run.stdout + run.stderr
-    except subprocess.TimeoutExpired:
-        code, output = 124, "timeout"
+    code, output = run_selftest(scripts)
     if code == 0:
-        survivors.append(ident)
         print("%-4s SURVIVED %s" % (ident, label))
+        if ident != "M0":
+            survivors.append(ident)
         continue
     first = next((line for line in output.splitlines() if "FAIL" in line), "exit %d" % code)
+    if ident == "M0":
+        sys.stderr.write("M0 baseline RED (exit %d): the unmodified copies of the self-test fail, so no mutant can "
+                         "be judged (%d FAIL lines; first: %s)\n" % (
+                             code, sum("FAIL" in line for line in output.splitlines()), first.strip()[:160]))
+        sys.exit(2)
     print("%-4s killed   %s  [%s]" % (ident, label, first.strip()[:100]))
 
 print()
-total = len(MUTANTS) + len(SELFTEST_MUTANTS)
+total = len(ROWS) - 1
 print("mutants: %d, killed: %d, survived: %d, stale: %d" % (
     total, total - len(survivors) - len(stale), len(survivors), len(stale)))
 if stale:

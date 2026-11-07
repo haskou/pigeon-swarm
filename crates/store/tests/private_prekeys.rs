@@ -14,7 +14,6 @@ mod kdf_slots;
 
 use kdf_slots::exclusive_memory_lock;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_crypto::clock::Clock;
@@ -25,7 +24,7 @@ use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::{
-    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
+    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
 };
 use pigeon_crypto::password::Password;
 use pigeon_crypto::prekey_batch::generate_one_time_prekeys;
@@ -35,6 +34,7 @@ use pigeon_crypto::prekeys::{
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use pigeon_store::private_prekeys::{self, HeldPrekeys};
@@ -46,14 +46,6 @@ struct UnknownMemory;
 impl MemoryProbe for UnknownMemory {
     fn read(&self) -> Option<MemInfo> {
         None
-    }
-}
-
-struct CountingClock(AtomicU64);
-
-impl MonotonicClock for CountingClock {
-    fn now(&self) -> Duration {
-        Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
     }
 }
 
@@ -71,7 +63,7 @@ fn real_keys() -> (RootKey, DatabaseKey, WrappedDatabaseKey) {
     let password = Password::for_set("private prekeys test password").unwrap();
     let (memory, clock, gate) = (
         UnknownMemory,
-        CountingClock(AtomicU64::new(0)),
+        ManualMonotonicClock::stepping(Duration::from_millis(1)),
         UpgradeGate::new(),
     );
     let environment = UnlockEnvironment {

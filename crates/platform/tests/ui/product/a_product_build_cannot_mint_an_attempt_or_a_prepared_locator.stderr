@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `for_tests` found for struct `PreparedLocator` in the current scope
+  --> tests/ui/product/a_product_build_cannot_mint_an_attempt_or_a_prepared_locator.rs:11:38
+   |
+11 |     let _prepared = PreparedLocator::for_tests(KeyLocator::default());
+   |                                      ^^^^^^^^^ associated function or constant not found in `PreparedLocator`
+
+error[E0599]: no associated function or constant named `for_tests` found for struct `RecordedAttempt<'lock>` in the current scope
+  --> tests/ui/product/a_product_build_cannot_mint_an_attempt_or_a_prepared_locator.rs:15:37
+   |
+15 |     let _attempt = RecordedAttempt::for_tests(&mut lock, KeyLocator::default());
+   |                                     ^^^^^^^^^ associated function or constant not found in `RecordedAttempt<'_>`

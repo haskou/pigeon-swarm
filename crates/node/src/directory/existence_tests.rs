@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use libp2p::PeerId;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
+use super::publish_shares::PublishShares;
 use super::service::{ClientIdentityDocs, DirectoryService};
-use super::test_support::users_limits;
+use super::test_support::{ROOMY_SHARE, users_limits};
 use crate::intro::CombinedPurge;
 use crate::linking::{DirectoryStoredAccounts, StoredAccounts as _, StoredAccountsError};
 use crate::records::bundle::SqliteBundleStore;
@@ -75,10 +76,12 @@ impl IdentityDocStore for CountingDocs {
 fn service_over(docs: Arc<CountingDocs>) -> (DirectoryService, tempfile::TempDir) {
     let files = tempfile::tempdir().unwrap();
     let path = files.path().join("directory.db");
-    let keys = Arc::new(SqliteIdentityDocStore::open(&path).unwrap());
+    let gate = crate::records::verification_gate::roomy_gate_for_tests();
+    let keys = Arc::new(SqliteIdentityDocStore::open(&path, gate.clone()).unwrap());
     let purge = Arc::new(CombinedPurge::new());
-    let device_lists = Arc::new(SqliteDeviceListStore::open(&path, keys.clone(), purge).unwrap());
-    let profiles = Arc::new(SqliteProfileStore::open(&path, keys.clone()).unwrap());
+    let device_lists =
+        Arc::new(SqliteDeviceListStore::open(&path, keys.clone(), purge, gate.clone()).unwrap());
+    let profiles = Arc::new(SqliteProfileStore::open(&path, keys.clone(), gate.clone()).unwrap());
     let bundles = Arc::new(
         SqliteBundleStore::open(
             &path,
@@ -86,6 +89,7 @@ fn service_over(docs: Arc<CountingDocs>) -> (DirectoryService, tempfile::TempDir
             device_lists.clone(),
             &PeerId::random(),
             users_limits(),
+            gate,
         )
         .unwrap(),
     );
@@ -94,6 +98,7 @@ fn service_over(docs: Arc<CountingDocs>) -> (DirectoryService, tempfile::TempDir
         device_lists,
         profiles,
         bundles,
+        PublishShares::new(ROOMY_SHARE),
     );
     (service, files)
 }

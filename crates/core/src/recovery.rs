@@ -5,62 +5,22 @@
 //!
 //! Pure construction, like [`crate::registration`]: nothing is sent and nothing
 //! is stored. The account already has an `IdentityDoc` and a `DeviceList`, so
-//! the new device signs neither a first document nor a first list: it signs
-//! `DeviceList` v+1 that keeps every entry of the list it fetched and adds its
-//! own key under its device id, and then its own bundle. The device id was
-//! chosen by the caller, once, as [`crate::device_id::lowest_free_device_id`]
-//! of the verified list, and is the id of the [`Account`] passed in.
+//! the new device signs neither a first document nor a first list: the list
+//! that adds its key under its device id is signed by
+//! [`crate::own_list::sign_own_list`] with `OwnListChange::ListRecovering`, and
+//! this module signs the device's own bundle. The device id was chosen by the
+//! caller, once, as [`crate::device_id::lowest_free_device_id`] of the verified
+//! list, and is the id of the [`Account`] passed in.
 
 use pigeon_crypto::{
     clock::Clock,
     device_auth::DeviceAuthKey,
     device_bundle::sign_device_bundle,
-    error::RecordError,
-    identity_records::{RecordSigner, device_list::DeviceSet},
     prekeys::{PrivatePrekeys, generate_static_prekeys_with_registration_id},
 };
 use pigeon_proto::directory::DeviceBundle;
 
 use crate::{account::Account, error::CoreError, registration::FIRST_VERSION};
-
-/// The signed `DeviceList` that lists `account`'s device key, and the version
-/// it was signed at.
-///
-/// `listed` is the join of every list the caller holds for the account; the
-/// new list keeps all of it (a revoked key stays revoked) and adds
-/// `device_key` under the device id of `account`. `version_floor` is the
-/// highest version known to exist: the version of the fetched list, or the
-/// floor a node reported with `STALE` when that is higher. The new list is one
-/// above it (ADR 0014 section 2.9). Every call signs afresh, so a caller keeps
-/// the bytes it publishes and does not call this again for one version.
-///
-/// # Errors
-/// [`CoreError::Record`] with `DeviceIdTaken` when an active key of `listed`
-/// holds the id of `account` (another device took it meanwhile),
-/// `DeviceKeyKnown` for a key that is listed already, `DeviceListFull` at the
-/// cap of entries, and `VersionExhausted` when `version_floor` is `u64::MAX`;
-/// [`CoreError::Crypto`] when a key cannot be derived.
-pub fn recovery_device_list(
-    account: &Account,
-    device_key: &DeviceAuthKey,
-    listed: &DeviceSet,
-    version_floor: u64,
-) -> Result<(Vec<u8>, u64), CoreError> {
-    let version = version_floor
-        .checked_add(1)
-        .ok_or(RecordError::VersionExhausted)?;
-    let mut devices = listed.clone();
-    devices.add(account.device_id(), device_key.public_key()?)?;
-    let identity = account.identity()?;
-    let identity_pq = account.identity_pq()?;
-    let signer = RecordSigner::new(&identity, &identity_pq)?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (PS-401): lists the recovering device; the typed seed is its proof (flow F08)"
-    )]
-    let bytes = signer.device_list(version, &devices)?;
-    Ok((bytes, version))
-}
 
 /// A recovering device's bundle with the private halves that go with it. No
 /// `Debug`, `Clone` or `Serialize`: the private prekeys are secrets.

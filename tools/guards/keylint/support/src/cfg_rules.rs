@@ -4,7 +4,9 @@
 //! `any` and `not`. Any other predicate (`debug_assertions`, `target_os`, another feature, an
 //! unreadable form) makes a branch of the adapter that only some builds compile, and a branch that the
 //! four analysed units (default or all features, normal or `--test`) do not all see is a branch the
-//! lint cannot vouch for.
+//! lint cannot vouch for. The default-feature workspace runs are unified with `test-support` through the
+//! dev-dependency of the crate on itself; the shipped branch `not(feature = "test-support")` is compiled by
+//! the audit pass of the library alone and by the product rows (PS-964).
 //!
 //! The driver turns the token stream of every `cfg(...)`, `cfg_attr(...)` and `cfg!(...)` it finds in a
 //! file of `src/keys` (parsed with the compiler's parser, every branch, also macro bodies) into text and

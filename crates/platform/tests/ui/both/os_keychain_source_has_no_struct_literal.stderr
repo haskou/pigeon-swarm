@@ -1,0 +1,5 @@
+error: cannot construct `OsKeychainSource` with struct literal syntax due to private fields
+ --> tests/ui/both/os_keychain_source_has_no_struct_literal.rs:6:19
+  |
+6 |     let _source = OsKeychainSource {};
+  |                   ^^^^^^^^^^^^^^^^

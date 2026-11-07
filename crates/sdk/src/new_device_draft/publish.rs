@@ -27,7 +27,9 @@
 //!    peer id of the node (`profile::pending_publication`); then the private
 //!    prekeys are sealed and kept; only then the first request leaves. A
 //!    published bundle therefore never lacks its private keys.
-//! 4. The bundle, then the batch, are sent; then the record is deleted.
+//! 4. The bundle, then the batch, are sent; then the record is deleted
+//!    (`profile::pending_publication::send_publication`, the one sender the
+//!    recovery uses too).
 //!
 //! # A stop in the middle
 //!
@@ -71,7 +73,7 @@ use crate::{
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         Profile, ProfileError,
-        pending_publication::{PendingPublication, PublicationState},
+        pending_publication::{PendingPublication, PublicationState, send_publication},
     },
 };
 
@@ -261,7 +263,7 @@ pub(crate) async fn publish_through<N: DirectoryNode>(
             false,
         ),
     };
-    let receipt = send(directory, profile, pending).await?;
+    let receipt = send_publication::<_, PublishKeysError>(directory, profile, pending).await?;
     Ok(PublishedKeys {
         account_id: *facts.account_id.as_bytes(),
         one_time_prekeys_stored: receipt.stored,
@@ -337,29 +339,6 @@ fn start<N: DirectoryNode>(
     )?;
     // The record first, the keys second, the request third: see the table of
     // `profile::pending_publication`.
-    profile.keep_pending_publication(&built.pending)?;
-    profile.keep_private_prekeys(&built.private_prekeys)?;
+    profile.keep_publication::<PublishKeysError>(&built.pending, &built.private_prekeys)?;
     Ok(built.pending)
-}
-
-/// Step 4: the bundle, the batch, then the record is deleted.
-async fn send<N: DirectoryNode>(
-    directory: &mut DirectoryClient<N>,
-    profile: &Profile,
-    pending: PendingPublication,
-) -> Result<crate::directory::PrekeyReceipt, PublishKeysError> {
-    // A removed device publishes no bundle, a resumed publication included
-    // (ADR 0027 section 2.4).
-    profile.refuse_sending_when_removed()?;
-    let (bundle, batch) = pending.into_messages();
-    directory
-        .publish_bundle(bundle)
-        .await
-        .map_err(SdkError::from)?;
-    let receipt = directory
-        .publish_prekeys(batch)
-        .await
-        .map_err(SdkError::from)?;
-    profile.finish_publication()?;
-    Ok(receipt)
 }

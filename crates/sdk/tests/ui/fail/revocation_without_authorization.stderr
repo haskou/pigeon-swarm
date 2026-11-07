@@ -1,15 +1,15 @@
-error[E0061]: this function takes 5 arguments but 4 arguments were supplied
- --> tests/ui/fail/revocation_without_authorization.rs:9:13
-  |
-9 |     let _ = sign_revocation(account, key, listed, 1);
-  |             ^^^^^^^^^^^^^^^ ------- argument #1 of type `UserAuthorization` is missing
-  |
-note: function defined here
- --> src/revocation.rs
-  |
-  | pub fn sign_revocation(
-  |        ^^^^^^^^^^^^^^^
+error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+  --> tests/ui/fail/revocation_without_authorization.rs:13:22
+   |
+13 |     let _ = identity.publish_device_revocation(directory, key).await;
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^ --------- argument #1 of type `UserAuthorization` is missing
+   |
+note: method defined here
+  --> src/identity/revoke.rs
+   |
+   |     pub async fn publish_device_revocation<N: DirectoryNode>(
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
 help: provide the argument
-  |
-9 |     let _ = sign_revocation(/* UserAuthorization */, account, key, listed, 1);
-  |                             ++++++++++++++++++++++++
+   |
+13 |     let _ = identity.publish_device_revocation(/* UserAuthorization */, directory, key).await;
+   |                                                ++++++++++++++++++++++++

@@ -29,12 +29,16 @@
 //! [`Profile::store_linked_device_grants`]), or when a kept list revokes the
 //! key.
 
+use pigeon_core::{
+    error::CoreError,
+    own_list::{VerifiedJoin, VerifiedOwnList},
+};
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
     error::RecordError,
     identity_records::device_list::{
-        DeviceSet, DeviceStatus, VerifiedDeviceList, observation::intended::IntendedDeviceList,
+        DeviceSet, DeviceStatus, observation::intended::IntendedDeviceList,
     },
 };
 use pigeon_store::{
@@ -64,18 +68,47 @@ pub(in crate::profile) enum Mark {
 
 /// What the next own `DeviceList` is built from (the rule in the module
 /// documentation). Public data.
+///
+/// The fields are private and [`Profile::next_list_base`] is the only maker,
+/// and it always joins the list this device kept: no caller passes a floor,
+/// and no caller can build a base that leaves the kept list out (card PS-816,
+/// H4). The join is what the signer takes ([`ListBase::join`]); the effective
+/// devices, with the offered keys revoked, are only for decisions.
 pub(crate) struct ListBase {
-    /// The join of the kept list and the lists given, with every offered key
-    /// revoked: the devices to sign.
-    pub(crate) devices: DeviceSet,
-    /// The highest version among the kept list and the lists given: the new
-    /// list is one above it.
-    pub(crate) version_floor: u64,
+    /// The join of the kept list and the lists given: the set the signer
+    /// signs over, and the highest version among them as its floor.
+    join: VerifiedJoin,
+    /// `join` with every offered key revoked: the devices the next list
+    /// holds, for the decisions that compare it with a served list.
+    devices: DeviceSet,
     /// The offered keys whose tombstones `devices` carries (the failure rule
     /// of A9): the one change of the next list that its signer records as
     /// intended besides the operation's own (ADR 0027 section 2.3), never a
     /// change of a joined list.
-    pub(crate) offered_revoked: Vec<DeviceAuthPublicKey>,
+    offered_revoked: Vec<DeviceAuthPublicKey>,
+}
+
+impl ListBase {
+    /// The join the signer signs over.
+    pub(crate) const fn join(&self) -> &VerifiedJoin {
+        &self.join
+    }
+
+    /// The devices the next list holds: the join with every offered key
+    /// revoked.
+    pub(crate) const fn devices(&self) -> &DeviceSet {
+        &self.devices
+    }
+
+    /// The highest version known to exist: the new list is one above it.
+    pub(crate) const fn version_floor(&self) -> u64 {
+        self.join.version_floor()
+    }
+
+    /// The offered keys the next list revokes.
+    pub(crate) fn offered_revoked(&self) -> &[DeviceAuthPublicKey] {
+        &self.offered_revoked
+    }
 }
 
 impl Keep<'_> {
@@ -107,8 +140,13 @@ impl Profile {
     /// version among them.
     ///
     /// `lists` are the verified lists the caller holds and fetched for
-    /// `account_id`; the profile adds the list it kept. Nothing is signed or
-    /// written.
+    /// `account_id`; the profile adds the list it kept. `listing` is the key
+    /// that an earlier round **of the publication in progress** listed and
+    /// kept (`None` in its first round): that kept list recorded it as
+    /// offered, and the failure rule does not revoke it while the publication
+    /// lists it again. A key a new linking offers is never passed here before
+    /// its own list is kept, so a key that an earlier, failed linking offered
+    /// is revoked (ADR 0025 A9 point 2). Nothing is signed or written.
     ///
     /// # Errors
     /// The errors of [`Profile::published_records`]; [`SdkError::PeerRecord`]
@@ -120,27 +158,32 @@ impl Profile {
     pub(crate) fn next_list_base(
         &self,
         account_id: &AccountId,
-        lists: &[&VerifiedDeviceList],
+        lists: &[&VerifiedOwnList],
+        listing: Option<&DeviceAuthPublicKey>,
     ) -> Result<ListBase, SdkError> {
         let kept = self.published_records(account_id)?;
-        let mut devices = DeviceSet::new();
-        let mut version_floor = 0;
-        let known = kept
+        let known: Vec<&VerifiedOwnList> = kept
             .iter()
-            .map(PublishedRecords::device_list)
-            .chain(lists.iter().copied());
-        for list in known {
-            devices = devices.merge(list.devices())?;
-            version_floor = version_floor.max(list.version());
-        }
-        let offered_revoked: Vec<DeviceAuthPublicKey> =
-            self.offered_keys()?.keys().copied().collect();
+            .map(PublishedRecords::kept_list)
+            .chain(lists.iter().copied())
+            .collect();
+        let join = VerifiedJoin::of(account_id, &known).map_err(|error| match error {
+            CoreError::Record(record) => SdkError::PeerRecord(record),
+            other => SdkError::Core(other),
+        })?;
+        let offered_revoked: Vec<DeviceAuthPublicKey> = self
+            .offered_keys()?
+            .keys()
+            .copied()
+            .filter(|key| Some(key) != listing)
+            .collect();
+        let mut devices = join.devices().clone();
         for key in &offered_revoked {
             devices.revoke(key).map_err(SdkError::OwnRecordInvalid)?;
         }
         Ok(ListBase {
+            join,
             devices,
-            version_floor,
             offered_revoked,
         })
     }
@@ -175,7 +218,7 @@ impl Profile {
     }
 
     /// As [`Profile::keep_published_records`], for the join that reconcile or
-    /// a recovery round signs again (`pigeon_core::joined_list::sign_join`):
+    /// a recovery round signs again (`pigeon_core::own_list::OwnListChange::Rejoin`):
     /// `device_list` carries, as its signer recorded it, the one change of the
     /// keep that raises no notice, the tombstones of the offered keys (ADR
     /// 0027 section 2.3, the failure rule). Every other change of the join
@@ -270,7 +313,7 @@ impl Profile {
             let kept = self.observe_kept(
                 transaction,
                 account_id,
-                &new.device_list,
+                new.device_list.list(),
                 (keep, before.as_ref()),
             )?;
             let observed = kept

@@ -11,18 +11,19 @@
 
 mod support;
 
-use std::time::Duration;
+use std::sync::LazyLock;
 
 use pigeon_crypto::error::MailboxRegistrationError;
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::local_protection::{
-    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
+    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
 };
 use pigeon_crypto::mailbox_key::{MailboxKey, MailboxPublicKey};
 use pigeon_crypto::mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor};
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::password::Password;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 
 struct NoReading;
 
@@ -32,20 +33,15 @@ impl MemoryProbe for NoReading {
     }
 }
 
-struct StoppedClock;
-
-impl MonotonicClock for StoppedClock {
-    fn now(&self) -> Duration {
-        Duration::ZERO
-    }
-}
+/// A clock that never moves; no test of this file advances it.
+static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
 
 fn root_key() -> RootKey {
     let gate = UpgradeGate::new();
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Mandatory,
         memory: &NoReading,
-        clock: &StoppedClock,
+        clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
     };

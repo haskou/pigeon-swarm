@@ -439,11 +439,21 @@ pub fn is_guarded_group(name: &str) -> bool {
     GUARDED_CLIPPY_GROUPS.contains(&name.as_str())
 }
 
-/// The cargo feature of `pigeon-crypto` that compiles the negative-control
-/// examples of its `clippy.toml`. They must not compile, so no manifest,
-/// script or config outside the crate's own definition may enable it
-/// (PS-098); only `tests/clippy_disallowed.rs` does, on the command line.
+/// The cargo feature that compiles the negative-control examples of the
+/// `clippy.toml` of a crate in [`NEGATIVE_CONTROL_CRATES`]. They must not
+/// compile, so no manifest, script or config outside those crates' own
+/// definition may enable it (PS-098); only the crate's
+/// `tests/clippy_disallowed.rs` does, on the command line.
 pub const NEGATIVE_CONTROL_FEATURE: &str = "lint-negative-controls";
+
+/// The crates whose manifest may define [`NEGATIVE_CONTROL_FEATURE`] and name
+/// it in the `required-features` of an `[[example]]`: `pigeon-crypto` (PS-098)
+/// and `pigeon-sdk` (PS-816, the fixture of its `clippy.toml` ban of the own
+/// list signer). A closed list: a third crate is a reviewed change here. The
+/// definition in every crate but `pigeon-crypto` must be exactly
+/// `lint-negative-controls = []`, so it cannot pull a dependency or a feature
+/// of another crate along.
+pub const NEGATIVE_CONTROL_CRATES: &[&str] = &[CRYPTO_CRATE, "pigeon-sdk"];
 
 /// Clippy lint groups that contain a [`GUARDED_LINTS`] lint (both are in
 /// `clippy::style`, and `clippy::all` contains `style`). Suppressing a group

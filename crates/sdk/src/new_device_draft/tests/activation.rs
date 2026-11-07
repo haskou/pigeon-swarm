@@ -4,6 +4,7 @@
 //! step that can fail has a test that names what is left (module
 //! documentation of `activate`).
 
+use crate::test_files;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -21,7 +22,7 @@ use pigeon_crypto::{
 };
 use pigeon_platform::{
     clock::SystemClock,
-    key_files::{KeyFileTarget, SiblingFile, TargetRole},
+    key_files::{KeyFileTarget, SiblingFile, StagingPromotion, TargetRole},
     profile_lock::ProfileLock,
 };
 use pigeon_store::{
@@ -227,9 +228,23 @@ fn with_mailboxes() -> Drafted {
     drafted
 }
 
+/// What the promotion of the staging database does on [`Failing`] (card
+/// PS-880).
+#[derive(Clone, Copy)]
+enum Promotion {
+    /// The real promotion.
+    Real,
+    /// Fails with the kind given before anything is renamed.
+    FailsBefore(io::ErrorKind),
+    /// Renames through the real port, then fails as a failed sync of the
+    /// directory would.
+    FailsAfterTheRename,
+}
+
 /// A file system that fails one operation and passes the rest to the real one.
 struct Failing {
     create_new: Option<io::ErrorKind>,
+    promote: Promotion,
 }
 
 impl FileSystem for Failing {
@@ -262,6 +277,44 @@ impl FileSystem for Failing {
 
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        match self.promote {
+            Promotion::Real => PlatformFiles.promote_staging(promotion),
+            Promotion::FailsBefore(kind) => Err(io::Error::from(kind)),
+            Promotion::FailsAfterTheRename => {
+                PlatformFiles.promote_staging(promotion)?;
+                Err(io::Error::from(io::ErrorKind::InvalidInput))
+            }
+        }
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -321,7 +374,6 @@ fn a_crash_after_the_rename_leaves_a_profile_that_opens_with_the_password_alone(
         let mut lock = ProfileLock::acquire(&database).unwrap();
         crate::new_device_draft::stage::build(
             &secrets,
-            &database,
             (facts.device_id, facts.seed),
             (facts.grants, &records),
             (facts.provisioning_list, facts.activation_list),
@@ -524,8 +576,8 @@ fn a_seed_of_another_account_is_refused_and_nothing_is_written() {
 fn a_profile_at_the_path_is_refused_and_left_alone() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    fs::write(&database, b"the database of someone else").unwrap();
-    fs::write(key_file_path(&database), b"their key file").unwrap();
+    test_files::write(&database, b"the database of someone else").unwrap();
+    test_files::write(key_file_path(&database), b"their key file").unwrap();
     let drafted = drafted();
 
     let result = activate(&drafted, &database);
@@ -542,12 +594,59 @@ fn a_profile_at_the_path_is_refused_and_left_alone() {
     assert!(still_holds_everything(&drafted));
 }
 
+/// Makes `link` a symbolic link to `target` with the system's `ln -s`, so this
+/// crate carries no platform cfg (spec section 2.2); `false` where the system
+/// has no `ln`.
+fn link_directory(target: &str, link: &Path) -> bool {
+    match std::process::Command::new("ln")
+        .arg("-s")
+        .arg(target)
+        .arg(link)
+        .status()
+    {
+        Ok(status) => {
+            assert!(status.success(), "ln -s failed: {status}");
+            true
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => panic!("ln -s could not run: {error}"),
+    }
+}
+
+/// Card PS-868 (SL-HOLD-PS868 case 19): the staging database is created by the
+/// store from the canonical database, so an activation through a linked
+/// directory ends with the profile in the real directory and no staging file.
+#[test]
+fn an_activation_through_a_linked_directory_ends_at_the_canonical_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let real = directory.path().join("real");
+    test_files::create_dir(&real).unwrap();
+    let link = directory.path().join("link");
+    if !link_directory("real", &link) {
+        return;
+    }
+    let drafted = drafted();
+
+    let profile = activate(&drafted, &link.join("profile.db"));
+
+    assert!(profile.is_ok());
+    let mut entries: Vec<String> = fs::read_dir(&real)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    assert_eq!(
+        entries,
+        ["profile.db", "profile.db.lock", "profile.db.rootkey"]
+    );
+}
+
 #[test]
 fn the_leftovers_of_an_earlier_attempt_are_replaced() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    fs::write(key_file_path(&database), b"a key file with no database").unwrap();
-    fs::write(staging_path(&database), b"a half-written database").unwrap();
+    test_files::write(key_file_path(&database), b"a key file with no database").unwrap();
+    test_files::write(staging_path(&database), b"a half-written database").unwrap();
     let drafted = drafted();
 
     let profile = activate(&drafted, &database);
@@ -560,8 +659,8 @@ fn the_leftovers_of_an_earlier_attempt_are_replaced() {
 fn a_staging_name_that_cannot_be_removed_stops_before_anything_is_made() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    fs::create_dir(staging_path(&database)).unwrap();
-    fs::write(staging_path(&database).join("inside"), b"x").unwrap();
+    test_files::create_dir(staging_path(&database)).unwrap();
+    test_files::write(staging_path(&database).join("inside"), b"x").unwrap();
     let drafted = drafted();
 
     let result = activate(&drafted, &database);
@@ -659,6 +758,7 @@ fn a_key_file_that_cannot_be_created_leaves_nothing_and_a_retry_succeeds() {
     let drafted = with_mailboxes();
     let failing = Failing {
         create_new: Some(io::ErrorKind::PermissionDenied),
+        promote: Promotion::Real,
     };
 
     let failed = activate_with(&drafted, &database, &failing);
@@ -676,6 +776,7 @@ fn losing_the_key_file_race_is_already_exists_and_leaves_no_staging_file() {
     let drafted = drafted();
     let failing = Failing {
         create_new: Some(io::ErrorKind::AlreadyExists),
+        promote: Promotion::Real,
     };
 
     let result = activate_with(&drafted, &database, &failing);
@@ -725,6 +826,37 @@ impl FileSystem for AnotherCreatorWinsTheKeyFile {
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         PlatformFiles.restrict_to_owner(path)
     }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
 }
 
 /// Finding E7 at the lost race (review SL-PS866 L4): the key file that is there
@@ -755,7 +887,7 @@ fn a_rename_that_fails_removes_the_key_file_and_the_staging_file() {
     // A directory at the database path that the stat does not see (it appears
     // between the stat and the rename): the rename onto it fails after the
     // staging database and the key file are made.
-    fs::create_dir(&database).unwrap();
+    test_files::create_dir(&database).unwrap();
     let drafted = drafted();
 
     let result = activate_through(
@@ -770,4 +902,419 @@ fn a_rename_that_fails_removes_the_key_file_and_the_staging_file() {
     assert!(matches!(result, Err(ActivationError::Step(_))));
     assert_eq!(names(&directory), vec!["profile.db".to_owned()]);
     assert!(still_holds_everything(&drafted));
+}
+
+// ---- PS-880 (SL-HOLD-PS880): the promotion is the last step, and durable ----
+
+/// Case 16: a promotion that fails before the rename fails the activation with
+/// no profile and no file left; the same draft then activates on the real
+/// files, so the state of a complete staging file and a key file with no
+/// database is never left behind.
+#[test]
+fn an_activation_whose_promotion_fails_returns_no_profile_and_leaves_no_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = with_mailboxes();
+    let failing = Failing {
+        create_new: None,
+        promote: Promotion::FailsBefore(io::ErrorKind::PermissionDenied),
+    };
+
+    let failed = activate_with(&drafted, &database, &failing);
+
+    assert!(
+        matches!(
+            failed,
+            Err(ActivationError::Step(StoreError::Io(
+                io::ErrorKind::PermissionDenied
+            )))
+        ),
+        "{:?}",
+        failed.err()
+    );
+    assert_eq!(names(&directory), Vec::<String>::new());
+    assert!(still_holds_everything(&drafted));
+    let profile = activate(&drafted, &database).unwrap();
+    assert_eq!(profile.device_id(), device(DEVICE));
+}
+
+/// Case 17 (mutant M14: the result of the promotion dropped): a sync that
+/// fails after the rename fails the activation, the database and its key file
+/// stay (the cleanup refuses to remove the key file of a database), the draft
+/// is intact, and the profile opens with the password; a second activation at
+/// the path finds the profile there.
+#[test]
+fn an_activation_whose_directory_sync_fails_returns_no_profile_and_the_profile_opens_with_the_password()
+ {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = drafted();
+    let failing = Failing {
+        create_new: None,
+        promote: Promotion::FailsAfterTheRename,
+    };
+
+    let failed = activate_with(&drafted, &database, &failing);
+
+    assert!(
+        matches!(
+            failed,
+            Err(ActivationError::Leftover(StoreError::Io(
+                io::ErrorKind::InvalidInput
+            )))
+        ),
+        "{:?}",
+        failed.err()
+    );
+    assert_eq!(names(&directory), ["profile.db", "profile.db.rootkey"]);
+    assert!(still_holds_everything(&drafted));
+    let opened = {
+        let _slot = exclusive_memory_lock();
+        Profile::open(&database, PASSWORD.as_bytes()).unwrap()
+    };
+    assert_eq!(opened.device_id(), device(DEVICE));
+    drop(opened);
+    assert!(matches!(
+        activate(&drafted, &database),
+        Err(ActivationError::AlreadyExists)
+    ));
+}
+
+/// A step of the activation that [`RecordingOrder`] records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recorded {
+    /// The exclusive create of the key file.
+    KeyFileCreated,
+    /// The promotion of the staging database.
+    Promoted,
+}
+
+/// The real file system that records the create of the key file and the
+/// promotion, in order, and at the promotion whether the activation still
+/// holds the draft. The activation holds the lock of the draft from its checks
+/// to the erase (`activate_in`), so the double cannot read the draft there
+/// without a deadlock; a lock that is still held at the promotion is the draft
+/// not yet erased, since the erase runs under that same lock after the last
+/// write.
+struct RecordingOrder<'drafted> {
+    drafted: &'drafted Drafted,
+    recorded: std::cell::RefCell<Vec<Recorded>>,
+    draft_held_at_the_promotion: std::cell::Cell<Option<bool>>,
+}
+
+impl<'drafted> RecordingOrder<'drafted> {
+    fn of(drafted: &'drafted Drafted) -> Self {
+        Self {
+            drafted,
+            recorded: std::cell::RefCell::new(Vec::new()),
+            draft_held_at_the_promotion: std::cell::Cell::new(None),
+        }
+    }
+}
+
+impl FileSystem for RecordingOrder<'_> {
+    fn read_bounded(
+        &self,
+        path: &Path,
+        max_len: usize,
+    ) -> Result<Vec<u8>, pigeon_platform::key_files::ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
+    }
+
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) {
+            self.recorded.borrow_mut().push(Recorded::KeyFileCreated);
+        }
+        PlatformFiles.create_new_atomically(target, bytes)
+    }
+
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        PlatformFiles.remove(target)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        self.recorded.borrow_mut().push(Recorded::Promoted);
+        let held = matches!(
+            self.drafted.items.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        );
+        self.draft_held_at_the_promotion.set(Some(held));
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
+}
+
+/// Case 18: the activation promotes once, while it still holds the draft, and
+/// erases the draft only after that.
+#[test]
+fn an_activation_promotes_once_and_only_then_erases_the_draft() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = drafted();
+    let recording = RecordingOrder::of(&drafted);
+
+    activate_with(&drafted, &database, &recording).unwrap();
+
+    let promotions = recording
+        .recorded
+        .borrow()
+        .iter()
+        .filter(|step| **step == Recorded::Promoted)
+        .count();
+    assert_eq!(promotions, 1);
+    assert_eq!(recording.draft_held_at_the_promotion.get(), Some(true));
+    assert!(holds_nothing(&drafted));
+}
+
+/// Case 19 (mutant M11: the promotion before the key file): the key file is
+/// created before the staging database is promoted, so a power loss between
+/// the two leaves no database without a key file.
+#[test]
+fn an_activation_creates_the_key_file_before_it_promotes_the_staging_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let drafted = drafted();
+    let recording = RecordingOrder::of(&drafted);
+
+    activate_with(&drafted, &database, &recording).unwrap();
+
+    assert_eq!(
+        *recording.recorded.borrow(),
+        [Recorded::KeyFileCreated, Recorded::Promoted]
+    );
+}
+
+// ---- a T1 locator left at the path (card PS-963, holder SL-HOLD-PS963-r2 5/7) ----
+
+/// The name of the T1 item of these tests: printable text, so a warning that
+/// showed it would be caught as text.
+const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
+
+/// `<db><suffix>`: the store hands out the path of no sibling file.
+fn sibling_path(database: &Path, suffix: &str) -> PathBuf {
+    let mut name = database.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+/// Leaves a canonical locator of kind `0x10` naming [`T1_NAME`] at the path of
+/// `database`, as an earlier T1 creation that crashed before its key file
+/// would.
+fn plant_a_stale_t1_locator(database: &Path) -> PathBuf {
+    let locator = sibling_path(database, ".locator-10");
+    test_files::write(&locator, [&[1, 0x10][..], T1_NAME].concat()).unwrap();
+    locator
+}
+
+/// An attempt list with eight entries of origin `0x01`, the most it holds.
+fn full_attempt_list() -> Vec<u8> {
+    let mut list = vec![1, 8];
+    for byte in 1..=8 {
+        list.extend_from_slice(&[1, 0, 24]);
+        list.extend_from_slice(&[byte; 24]);
+    }
+    list
+}
+
+/// S10: the first clear lists the name of a stale T1 locator with origin `0x02`
+/// before it removes the locator, and the activation goes on.
+#[test]
+fn an_activation_over_a_stale_t1_locator_lists_it_and_activates() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let locator = plant_a_stale_t1_locator(&database);
+    let drafted = drafted();
+
+    let profile = activate(&drafted, &database);
+
+    assert!(profile.is_ok(), "{:?}", profile.err());
+    assert!(!locator.exists(), "the stale locator is gone");
+    let listed = [&[1, 1, 2, 0, 48][..], T1_NAME].concat();
+    assert_eq!(
+        fs::read(sibling_path(&database, ".t1-attempts")).unwrap(),
+        listed
+    );
+}
+
+/// S11, mutant q28: a stale name that cannot be listed (the list is full or
+/// malformed) keeps its locator, and the activation still goes on: the list is
+/// left as it was.
+#[test]
+fn an_activation_whose_stale_name_cannot_be_listed_still_activates_and_keeps_the_locator() {
+    for list in [full_attempt_list(), vec![9, 0]] {
+        let directory = tempfile::tempdir().unwrap();
+        let database = database_path(&directory);
+        let locator = plant_a_stale_t1_locator(&database);
+        let list_path = sibling_path(&database, ".t1-attempts");
+        test_files::write(&list_path, &list).unwrap();
+        let drafted = drafted();
+
+        let profile = activate(&drafted, &database);
+
+        assert!(profile.is_ok(), "{:?}", profile.err());
+        assert_eq!(
+            fs::read(&locator).unwrap(),
+            [&[1, 0x10][..], T1_NAME].concat()
+        );
+        assert_eq!(fs::read(&list_path).unwrap(), list);
+    }
+}
+
+/// S12, mutant q28: a T1 locator that names no usable item is kept and not
+/// listed, and the activation still goes on.
+#[test]
+fn an_activation_over_an_unusable_t1_locator_still_activates_and_keeps_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let locator = sibling_path(&database, ".locator-10");
+    test_files::write(&locator, b"left by a crash").unwrap();
+    let drafted = drafted();
+
+    let profile = activate(&drafted, &database);
+
+    assert!(profile.is_ok(), "{:?}", profile.err());
+    assert_eq!(fs::read(&locator).unwrap(), b"left by a crash");
+    assert!(!sibling_path(&database, ".t1-attempts").exists());
+}
+
+/// The real file system, except that the staging database cannot be removed.
+struct StagingStays;
+
+impl FileSystem for StagingStays {
+    fn read_bounded(
+        &self,
+        path: &Path,
+        max_len: usize,
+    ) -> Result<Vec<u8>, pigeon_platform::key_files::ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
+    }
+
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
+    }
+
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        if target.role() == TargetRole::Sibling(SiblingFile::Staging) {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        PlatformFiles.remove(target)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
+}
+
+/// S13, mutant q29: a file that the first clear cannot remove is still
+/// `Leftover`, with its own error, and nothing of the draft is spent. The rest
+/// of the clear still ran (holder SL-HOLD-PS963-r2 3/7 H4r: the locators go once
+/// the key file went, here absent), so the stale T1 name is listed and its
+/// locator is gone.
+#[test]
+fn a_file_failure_in_the_first_clear_is_still_leftover() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = database_path(&directory);
+    let locator = plant_a_stale_t1_locator(&database);
+    let drafted = drafted();
+
+    let result = activate_with(&drafted, &database, &StagingStays);
+
+    assert!(
+        matches!(
+            result,
+            Err(ActivationError::Leftover(StoreError::Io(
+                io::ErrorKind::PermissionDenied
+            )))
+        ),
+        "{:?}",
+        result.err()
+    );
+    assert!(!database.exists());
+    assert!(still_holds_everything(&drafted));
+    assert!(
+        !locator.exists(),
+        "the stale locator went after its listing"
+    );
+    let listed = [&[1, 1, 2, 0, 48][..], T1_NAME].concat();
+    assert_eq!(
+        fs::read(sibling_path(&database, ".t1-attempts")).unwrap(),
+        listed
+    );
 }

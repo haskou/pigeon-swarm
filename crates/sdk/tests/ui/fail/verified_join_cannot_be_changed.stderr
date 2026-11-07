@@ -1,0 +1,5 @@
+error[E0599]: no method named `revoke` found for mutable reference `&mut VerifiedJoin` in the current scope
+ --> tests/ui/fail/verified_join_cannot_be_changed.rs:8:18
+  |
+8 |     let _ = join.revoke(key);
+  |                  ^^^^^^ method not found in `&mut VerifiedJoin`

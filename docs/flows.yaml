@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Pigeon Swarm: e2e flow registry (spec §7.2, docs/architecture/v1-design.md). One entry per flow F01-F28
-# plus `skeleton` (PS-016). Checked by `tools/flows/check_flows.py` (see "Checker rules").
+# Pigeon Swarm: e2e flow registry (spec §7.2, docs/architecture/v1-design.md). One entry per flow
+# F01-F28 (F08 is split into F08a and F08b) plus `skeleton` (PS-016). Checked by
+# `tools/flows/check_flows.py` (see "Checker rules").
 # Owner: qa-engineer. Each card that implements a flow replaces `test: pending`
 # with the identifier of its test.
 #
 # Fields of each flow
-#   id         F01..F28 or `skeleton`; unique.
+#   id         F01..F28 with F08 split into F08a and F08b, or `skeleton`; unique. A flow id
+#              may carry one lower-case suffix letter (the F08 split); F08A is not an id.
 #   title      Title in English, identical to the spec §7.2 table (the checker compares them).
 #   milestone  Milestone (M0..M5) whose gate requires the flow to have a test.
 #   card       Id of the backlog card (studio-internal) that delivers the test.
@@ -16,17 +18,21 @@
 #   Flow e2e tests live directly in `e2e/flows/`: one file or one directory
 #   per test. Its identifier is the name without extension (everything before the first
 #   dot for a file; the full name for a directory) and must match
-#   `^(f[0-9]{2}|skeleton)_[a-z0-9_]+$`, that is: the flow prefix in lower case + `_` + name.
-#   Examples: `e2e/flows/f01_create_identity.rs`, `e2e/flows/skeleton_two_cli_roundtrip/`.
+#   `^(f[0-9]{2}[a-z]?|skeleton)_[a-z0-9_]+$`, that is: the flow prefix in lower case,
+#   with at most one lower-case suffix letter, + `_` + name.
+#   Examples: `e2e/flows/f01_create_identity.rs`, `e2e/flows/f08a_recover_identity/`.
 #   Entries that start with `.` or `_` (common helpers: `_common/`) and `README.md` are ignored.
-#   The test prefix must match the id of the flow that references it (f01_* -> F01).
+#   The test prefix must match the id of the flow that references it (f01_* -> F01,
+#   f08a_* -> F08a).
 #
 # Checker rules (CI fails if)
-#   - the spec file is missing (exit 2; `--no-spec` uses the built-in F01-F28 ids and skips the titles);
+#   - the spec file is missing (exit 2; `--no-spec` uses the built-in F01-F28 ids with F08a and F08b
+#     and skips the titles);
 #   - a flow of the spec §7.2 table or `skeleton` is missing, there is one that is not in the table (e.g. a new F29
 #     in the spec requires its entry here), an id is repeated, a field is missing, or the milestone is unknown;
-#   - the spec §7.2 table cannot be read (no 7.2 section, no `| ID | Flow |` header or no `| F01 | title |` rows)
-#     or repeats an id;
+#   - the spec §7.2 table cannot be read (no 7.2 section, no `| ID | Flow |` header or no `| F01 | title |` rows),
+#     repeats an id, or has a row whose first cell looks like a flow id (an `F` followed by a digit) but does
+#     not parse as one (for example `| F08A |` or a row without its closing pipe);
 #   - the title does not match the spec §7.2 table;
 #   - there is a top-level key other than `milestones`, `closed` or `flows`, `milestones`/`closed` are not lists
 #     (use `closed: []`, not `closed:` or `closed: M0`), or a key is repeated within one flow;
@@ -37,9 +43,11 @@
 #
 # Closed milestones
 #   By default, the `closed` list of this file: the milestones whose Gate (PS-019, PS-029,
-#   PS-038, PS-046, PS-057, PS-065) is signed off. QA updates it as each gate is signed off.
+#   PS-038, PS-046, PS-057, PS-065) is signed off. A milestone in slices closes only when
+#   the Gate card of its last slice is done (a Gate card of an earlier slice does not close it).
+#   QA updates it as each gate is signed off.
 #   It can be overridden: `--closed M0,M1` or `./kw list --json | ... --kw-json -`
-#   (closed = Gate epic card of that milestone in status done).
+#   (closed = base milestone of the Gate epic card of its last slice in status done).
 #
 # Supported YAML subset (the checker uses only the Python standard library):
 # `key: value`, inline lists `[a, b]`, double-quoted strings, full-line comments.
@@ -72,12 +80,12 @@ flows:
     title: "Unlock with password + factor; a wrong factor fails"
     milestone: M1
     card: PS-023
-    test: pending
+    test: f04_unlock_with_factor
   - id: F05
     title: "Change the local password"
     milestone: M1
     card: PS-023
-    test: pending
+    test: f05_change_password
   - id: F06
     title: "Link a device by QR with confirmation of the safety number"
     milestone: M1
@@ -88,11 +96,16 @@ flows:
     milestone: M1
     card: PS-025
     test: pending
-  - id: F08
-    title: "Recover with the seed on a new device, including the account history"
+  - id: F08a
+    title: "Recover the identity with the seed on a new device"
     milestone: M1
-    card: PS-692
-    test: f08_recover_identity
+    card: PS-026
+    test: f08a_recover_identity
+  - id: F08b
+    title: "Recover the account state and history on a new device"
+    milestone: M2
+    card: PS-684
+    test: pending
   - id: F09
     title: "Verify the fingerprint; a change of a verified identity blocks sending"
     milestone: M1

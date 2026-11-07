@@ -4,11 +4,12 @@
 
 use pigeon_proto::identity_records::{IdentityDoc, NetworkId, Signed};
 
-use super::{AccountKeys, RecordCodec, RecordSigner, verify_decoded};
+use super::{AccountKeys, RecordCodec, RecordSigner, verify_decoded_with};
 use crate::account::AccountId;
 use crate::error::RecordError;
 use crate::identity::IdentityPublicKey;
 use crate::identity_pq::IdentityPqPublicKey;
+use crate::signature_gate::{Gated, Slot};
 
 /// An `IdentityDoc` whose canonical form, account binding, version and both
 /// signatures were checked. Public data.
@@ -39,12 +40,42 @@ impl VerifiedIdentityDoc {
         pinned_pq: Option<&IdentityPqPublicKey>,
         known_version: Option<u64>,
     ) -> Result<Self, RecordError> {
-        let signed = <IdentityDoc as RecordCodec>::decode(bytes)?;
+        Self::verify_with(bytes, expected_account, pinned_pq, known_version, || Ok(()))
+    }
+
+    /// [`Self::verify`] for a node: `slot` is asked after every check that needs
+    /// no signature and right before the first signature.
+    ///
+    /// # Errors
+    ///
+    /// [`Gated::Busy`] when the gate is full, with no signature run; otherwise
+    /// [`Gated::Refused`] with the error of [`Self::verify`].
+    pub fn verify_gated(
+        bytes: &[u8],
+        expected_account: &AccountId,
+        pinned_pq: Option<&IdentityPqPublicKey>,
+        known_version: Option<u64>,
+        slot: &mut Slot<'_>,
+    ) -> Result<Self, Gated<RecordError>> {
+        Self::verify_with(bytes, expected_account, pinned_pq, known_version, || {
+            slot.before_signature()
+        })
+    }
+
+    /// The one body of [`Self::verify`] and [`Self::verify_gated`].
+    fn verify_with<R: From<RecordError>>(
+        bytes: &[u8],
+        expected_account: &AccountId,
+        pinned_pq: Option<&IdentityPqPublicKey>,
+        known_version: Option<u64>,
+        before_signature: impl FnOnce() -> Result<(), R>,
+    ) -> Result<Self, R> {
+        let signed = <IdentityDoc as RecordCodec>::decode(bytes).map_err(RecordError::from)?;
         let identity = IdentityPublicKey::from_serialized(&signed.fields.identity_public_key)
             .map_err(|_| RecordError::InvalidKey)?;
         let account_id = AccountId::of(&identity);
         if account_id != *expected_account {
-            return Err(RecordError::WrongAccount);
+            return Err(RecordError::WrongAccount.into());
         }
         let identity_pq =
             IdentityPqPublicKey::from_bytes(signed.fields.identity_pq_public_key.as_slice())
@@ -54,7 +85,7 @@ impl VerifiedIdentityDoc {
             identity,
             identity_pq,
         };
-        verify_decoded(&signed, &keys, pinned_pq, known_version)?;
+        verify_decoded_with(&signed, &keys, pinned_pq, known_version, before_signature)?;
         let Signed { fields, .. } = signed;
         Ok(Self {
             keys,

@@ -118,6 +118,8 @@ fn parser_refusals() -> Vec<Case> {
         &["--max-total-bytes", "18446744073709551616"],
         &["--max-blobs-per-mailbox", "4294967296"],
         &["--max-challenges", "-1"],
+        &["--max-parked-request-buckets", "4294967296"],
+        &["--max-parked-request-buckets", "many"],
         &["--ipv4-prefix-bits", "256"],
         &["--ipv6-prefix-bits", "x"],
         &["--requests-per-second", "0"],
@@ -145,7 +147,7 @@ fn parser_refusals() -> Vec<Case> {
 
 /// Every flag that reads an environment variable: the variable and a value
 /// that the parser or the start-up validation refuses.
-const ENVIRONMENT_REFUSALS: [(&str, &str); 46] = [
+const ENVIRONMENT_REFUSALS: [(&str, &str); 51] = [
     ("PIGEON_LISTEN", "not-an-address"),
     ("PIGEON_PEERS", "/ip4/10.0.0.1/tcp/1"),
     ("PIGEON_MAX_TOTAL_BYTES", "0"),
@@ -157,6 +159,7 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 46] = [
     ("PIGEON_MAX_CHALLENGES", "0"),
     ("PIGEON_MAX_CHALLENGES_PER_PEER", "0"),
     ("PIGEON_MAX_INCOMING_CONNECTIONS", "0"),
+    ("PIGEON_MAX_PARKED_REQUEST_BUCKETS", "0"),
     ("PIGEON_MAX_PENDING_INCOMING", "0"),
     ("PIGEON_MAX_CONNECTIONS_PER_PEER", "0"),
     ("PIGEON_MAX_INCOMING_PER_PREFIX", "0"),
@@ -187,6 +190,10 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 46] = [
     ("PIGEON_LINKING_PUBLISH_PER_HOUR", "0"),
     ("PIGEON_LINKING_PUBLISH_BURST", "0"),
     ("PIGEON_PUT_REPLAY_WINDOW_SECS", "0"),
+    ("PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS", "0"),
+    ("PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS", "0"),
+    ("PIGEON_MAX_DIRECTORY_JOBS", "0"),
+    ("PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX", "0"),
     ("PIGEON_STATUS_INTERVAL_SECS", "0"),
     ("PIGEON_STATUS_MAX_AGE_SECS", "1"),
     ("PIGEON_MAX_TOTAL_BYTES", "soon"),

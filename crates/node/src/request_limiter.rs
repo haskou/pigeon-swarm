@@ -5,7 +5,8 @@
 //! A token bucket per connection: it holds up to `burst` requests, gains
 //! `per_second` of them every second, and one request spends one. A request
 //! that finds the bucket empty is not served, so a flood costs the node no
-//! store access, no signature check and no challenge.
+//! store access, no signature check and no challenge. A request on a
+//! connection that was never opened is not served either, and tracks nothing.
 //!
 //! **Reconnecting does not refill the bucket.** A bucket belongs to a
 //! connection, but the bound the spec states for a source prefix is "slots x
@@ -18,17 +19,48 @@
 //! a bound of 7 for one slot).
 //!
 //! **The parked buckets are bounded**, so reconnect churn cannot become a
-//! memory attack: at most `per_prefix` per prefix (the prefix share of
-//! incoming connections) and at most `total` over all prefixes (the total of
-//! incoming connections). Past a bound the bucket that regains fullness first
-//! is dropped, because it carries the least information: a full bucket is the
-//! same as no bucket. The residual: an attacker who controls more distinct
-//! prefixes than `total` can make a prefix's parked bucket fall out and so get
-//! a fresh burst; each such prefix still pays one connection slot, one
-//! handshake and the prefix share.
+//! memory attack: at most `per_prefix` per prefix (`--max-incoming-per-prefix`)
+//! and at most `total` over all prefixes (`--max-parked-request-buckets`, 65536
+//! by default, its own setting since PS-222). Past a bound the bucket that is
+//! full again first is dropped, and the store is indexed (the private `parked`
+//! module) so a close never scans it. A bucket that is full again is the same as no bucket:
+//! it is removed and does not count towards the total.
+//!
+//! **A dropped bucket is not a reset (PS-222, SL-HOLD-PS222).** Dropping a
+//! bucket that is not full yet raises `withheld_until` to the moment that
+//! bucket would have been full again (never lowers it). Until then a prefix
+//! with no parked bucket opens *empty*, not full, whether or not the store
+//! has room at that moment; a prefix with no parked bucket also opens empty
+//! while the store is at its total. An empty bucket earns at the configured
+//! rate like any other, so a connection started empty has served
+//! `rate x t` requests after `t`, up to the burst. With those two rules the
+//! bound `k x (burst + rate x t)` holds at any total, and the eviction
+//! escape of the security review (33 prefixes at a total of 512, each
+//! reopening with a fresh burst of 20) is closed. A connection we dialed has
+//! no source prefix and always starts full.
+//!
+//! **What is left (signed residual, spec §4.5).** An attacker who holds the
+//! store at its total makes every new source prefix start empty, with no burst.
+//! Signed text, verbatim: "first request within 100 ms dropped unanswered, then
+//! full rate; prefixes with a parked bucket, open connections and --peer
+//! unaffected; once withheld, parking costs handshakes only, no requests;
+//! handshake rate a node takes is unmeasured in the repo". The numbers,
+//! computed from the defaults (total 65536, prefix share 16, rate 10 a second,
+//! burst 20): 4097 distinct source prefixes are the first
+//! that make the store drop a bucket (65536 / 16 + 1). A parked bucket is full
+//! again after at most burst / rate = 2 s, so holding the store at its total
+//! takes 32768 handshakes a second (65536 x 10 / 20) from at least 4096
+//! prefixes; once the store is full, a connection that opens empty parks an
+//! empty bucket for 2 s without sending a request, so holding it costs
+//! handshakes, not requests. The held store costs the attacker those
+//! handshakes and the prefixes; it costs the node about 0.55 KiB per kept
+//! bucket in the worst case (computed from the standard library layouts, not
+//! measured): about 35 MiB at 65536, about 140 MiB at the ceiling 262144.
 //!
 //! The arithmetic is in integers, in millionths of a request, so a long-lived
 //! connection never drifts the way a floating-point sum would.
+
+mod parked;
 
 use std::{
     collections::HashMap,
@@ -39,6 +71,8 @@ use std::{
 use libp2p::swarm::ConnectionId;
 
 use crate::connection_gate::SourcePrefix;
+
+use parked::ParkedBuckets;
 
 /// Millionths of a request in one request.
 const MICRO_PER_REQUEST: u64 = 1_000_000;
@@ -54,8 +88,9 @@ pub struct RequestRate {
     pub burst: NonZeroU32,
 }
 
-/// How many buckets of closed connections are kept. Both numbers come from the
-/// connection limits: the prefix share and the total of incoming connections.
+/// How many buckets of closed connections are kept. The prefix share comes
+/// from the connection limits (`--max-incoming-per-prefix`), the total from
+/// its own setting (`--max-parked-request-buckets`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParkingLimits {
     /// Most parked buckets for one source prefix.
@@ -84,10 +119,12 @@ struct Tracked {
 /// The buckets of open connections and the parked buckets of closed ones.
 pub struct RequestLimiter {
     rate: RequestRate,
-    parking: ParkingLimits,
     open: HashMap<ConnectionId, Tracked>,
-    parked: HashMap<SourcePrefix, Vec<Bucket>>,
-    parked_total: usize,
+    parked: ParkedBuckets<Instant, Bucket>,
+    /// The latest moment at which a bucket the store dropped would have been
+    /// full again. Until then a prefix with no parked bucket opens empty.
+    /// Only ever raised (`max`), so a later, lighter drop cannot shorten it.
+    withheld_until: Option<Instant>,
 }
 
 impl RequestLimiter {
@@ -96,10 +133,9 @@ impl RequestLimiter {
     pub fn new(rate: RequestRate, parking: ParkingLimits) -> Self {
         Self {
             rate,
-            parking,
             open: HashMap::new(),
-            parked: HashMap::new(),
-            parked_total: 0,
+            parked: ParkedBuckets::new(parking),
+            withheld_until: None,
         }
     }
 
@@ -114,6 +150,15 @@ impl RequestLimiter {
     fn full_bucket(&self, now: Instant) -> Bucket {
         Bucket {
             micro_tokens: self.capacity(),
+            refreshed_at: now,
+        }
+    }
+
+    /// A bucket that has just started to fill: it is full again after
+    /// `burst / per_second`, like a drained one.
+    fn empty_bucket(now: Instant) -> Bucket {
+        Bucket {
+            micro_tokens: 0,
             refreshed_at: now,
         }
     }
@@ -139,46 +184,50 @@ impl RequestLimiter {
     }
 
     /// Starts tracking `connection`, which came from `source` (`None` for a
-    /// connection we dialed). It takes over the parked bucket of `source` that
-    /// holds the most requests, or a full bucket when none is parked or the
-    /// parked ones are full by now.
+    /// connection we dialed, which starts full). A connection from a prefix
+    /// takes over the fullest parked bucket of that prefix. A prefix with none
+    /// opens empty while the store is at its total or a dropped bucket is
+    /// still withheld, and full otherwise.
     pub fn open(&mut self, connection: ConnectionId, source: Option<SourcePrefix>, now: Instant) {
-        let inherited = source.and_then(|prefix| self.take_parked(&prefix, now));
-        let bucket = inherited.unwrap_or_else(|| self.full_bucket(now));
+        let bucket = match source {
+            Some(prefix) => self.bucket_of_prefix(&prefix, now),
+            None => self.full_bucket(now),
+        };
         self.open.insert(connection, Tracked { bucket, source });
     }
 
-    /// The fullest parked bucket of `prefix`, brought up to date, removed from
-    /// the parking. Fullest first, so that a member who reconnects is not
-    /// charged for what a neighbour drained; the sum over the prefix is the
-    /// same either way.
-    fn take_parked(&mut self, prefix: &SourcePrefix, now: Instant) -> Option<Bucket> {
-        let buckets = self.parked.get_mut(prefix)?;
-        let (index, _) = buckets
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, bucket)| bucket.micro_tokens)?;
-        let taken = buckets.swap_remove(index);
-        if buckets.is_empty() {
-            self.parked.remove(prefix);
+    /// The bucket a new connection from `prefix` starts with. Parked buckets
+    /// that are full again are removed first, so they cannot hold the store at
+    /// its total, and the parked bucket of the prefix is taken before the
+    /// store-wide rules apply: its prefix already paid for it.
+    fn bucket_of_prefix(&mut self, prefix: &SourcePrefix, now: Instant) -> Bucket {
+        self.parked.purge_through(now);
+        if let Some(parked) = self.parked.take(prefix) {
+            return self.refreshed(parked, now);
         }
-        self.parked_total -= 1;
-        Some(self.refreshed(taken, now))
+        if self.burst_is_withheld(now) {
+            Self::empty_bucket(now)
+        } else {
+            self.full_bucket(now)
+        }
+    }
+
+    /// Whether a prefix without a parked bucket must start empty at `now`.
+    fn burst_is_withheld(&self, now: Instant) -> bool {
+        self.parked.is_at_total() || self.withheld_until.is_some_and(|until| now < until)
     }
 
     /// Spends one request of `connection`'s allowance at time `now`. Returns
     /// `false`, and spends nothing, when the connection is over its rate.
     ///
-    /// A connection that was never opened (no `open` seen) starts with a full
-    /// bucket and no source, as one we dialed.
+    /// A connection that was never opened (no `open` seen) is refused and
+    /// tracked nowhere: a late event of a closed connection must not get a
+    /// fresh burst (SL-HOLD-PS222, E7).
     pub fn allow(&mut self, connection: ConnectionId, now: Instant) -> bool {
-        let full = self.full_bucket(now);
-        let tracked = self.open.entry(connection).or_insert(Tracked {
-            bucket: full,
-            source: None,
-        });
-        let bucket = tracked.bucket;
-        let mut bucket = self.refreshed(bucket, now);
+        let Some(tracked) = self.open.get(&connection) else {
+            return false;
+        };
+        let mut bucket = self.refreshed(tracked.bucket, now);
         let allowed = match bucket.micro_tokens.checked_sub(MICRO_PER_REQUEST) {
             Some(left) => {
                 bucket.micro_tokens = left;
@@ -206,47 +255,11 @@ impl RequestLimiter {
         if bucket.micro_tokens >= self.capacity() {
             return;
         }
-        self.parked.entry(prefix).or_default().push(bucket);
-        self.parked_total += 1;
-        self.enforce_parking_bounds(&prefix);
-    }
-
-    fn enforce_parking_bounds(&mut self, prefix: &SourcePrefix) {
-        while self.parked.get(prefix).map_or(0, Vec::len) > self.parking.per_prefix {
-            self.drop_fullest(Some(prefix));
+        self.parked.purge_through(now);
+        let full_at = self.full_at(&bucket);
+        if let Some(evicted) = self.parked.park(prefix, full_at, bucket) {
+            self.withheld_until = self.withheld_until.max(Some(evicted.full_at));
         }
-        while self.parked_total > self.parking.total {
-            self.drop_fullest(None);
-        }
-    }
-
-    /// Drops the parked bucket that regains fullness first, among the parked
-    /// buckets of `only` or, for `None`, of all prefixes.
-    fn drop_fullest(&mut self, only: Option<&SourcePrefix>) {
-        let limiter = &*self;
-        let victim = limiter
-            .parked
-            .iter()
-            .filter(|(prefix, _)| only.is_none_or(|wanted| wanted == *prefix))
-            .flat_map(|(prefix, buckets)| {
-                buckets
-                    .iter()
-                    .enumerate()
-                    .map(move |(index, bucket)| (*prefix, index, limiter.full_at(bucket)))
-            })
-            .min_by_key(|(_, _, full_at)| *full_at);
-        let Some((prefix, index, _)) = victim else {
-            // Nothing parked, so the counter is stale: make the loops end.
-            self.parked_total = 0;
-            return;
-        };
-        if let Some(buckets) = self.parked.get_mut(&prefix) {
-            buckets.swap_remove(index);
-            if buckets.is_empty() {
-                self.parked.remove(&prefix);
-            }
-        }
-        self.parked_total -= 1;
     }
 
     /// How many connections have a bucket (tests; bounded by the open
@@ -259,7 +272,7 @@ impl RequestLimiter {
     /// How many buckets are parked (tests; bounded by [`ParkingLimits`]).
     #[must_use]
     pub fn parked_buckets(&self) -> usize {
-        self.parked_total
+        self.parked.len()
     }
 }
 
@@ -271,301 +284,4 @@ fn micro_requests_in(elapsed: Duration, per_second: u64) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rate(per_second: u32, burst: u32) -> RequestRate {
-        RequestRate {
-            per_second: NonZeroU32::new(per_second).unwrap(),
-            burst: NonZeroU32::new(burst).unwrap(),
-        }
-    }
-
-    fn id(n: usize) -> ConnectionId {
-        ConnectionId::new_unchecked(n)
-    }
-
-    const PARKING: ParkingLimits = ParkingLimits {
-        per_prefix: 4,
-        total: 16,
-    };
-
-    fn limiter(per_second: u32, burst: u32) -> RequestLimiter {
-        RequestLimiter::new(rate(per_second, burst), PARKING)
-    }
-
-    fn prefix(n: u32) -> SourcePrefix {
-        SourcePrefix::V4(n)
-    }
-
-    #[test]
-    fn a_new_connection_may_send_a_full_burst_and_no_more() {
-        let mut limiter = limiter(10, 5);
-        let start = Instant::now();
-        for _ in 0..5 {
-            assert!(limiter.allow(id(1), start));
-        }
-        assert!(!limiter.allow(id(1), start));
-    }
-
-    #[test]
-    fn the_allowance_comes_back_at_the_configured_rate() {
-        let mut limiter = limiter(10, 5);
-        let start = Instant::now();
-        for _ in 0..5 {
-            assert!(limiter.allow(id(1), start));
-        }
-        // 10 per second is one request per 100 ms.
-        assert!(!limiter.allow(id(1), start + Duration::from_millis(99)));
-        assert!(limiter.allow(id(1), start + Duration::from_millis(100)));
-        assert!(!limiter.allow(id(1), start + Duration::from_millis(100)));
-        assert!(limiter.allow(id(1), start + Duration::from_millis(200)));
-    }
-
-    #[test]
-    fn a_refused_request_spends_nothing() {
-        let mut limiter = limiter(1, 1);
-        let start = Instant::now();
-        assert!(limiter.allow(id(1), start));
-        for _ in 0..1000 {
-            assert!(!limiter.allow(id(1), start + Duration::from_millis(500)));
-        }
-        // Exactly one second after the first request, one request is earned.
-        assert!(limiter.allow(id(1), start + Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn idleness_never_stores_more_than_the_burst() {
-        let mut limiter = limiter(10, 3);
-        let start = Instant::now();
-        assert!(limiter.allow(id(1), start));
-        let later = start + Duration::from_secs(3600);
-        for _ in 0..3 {
-            assert!(limiter.allow(id(1), later));
-        }
-        assert!(!limiter.allow(id(1), later));
-    }
-
-    #[test]
-    fn connections_do_not_share_an_allowance() {
-        let mut limiter = limiter(1, 1);
-        let start = Instant::now();
-        assert!(limiter.allow(id(1), start));
-        assert!(!limiter.allow(id(1), start));
-        assert!(limiter.allow(id(2), start));
-    }
-
-    #[test]
-    fn time_going_backwards_refills_nothing_and_does_not_rewind_the_bucket() {
-        let mut limiter = limiter(1, 1);
-        let start = Instant::now() + Duration::from_secs(10);
-        assert!(limiter.allow(id(1), start));
-        let earlier = start.checked_sub(Duration::from_secs(5)).unwrap();
-        assert!(!limiter.allow(id(1), earlier));
-        // Had the earlier reading rewound the bucket's clock, the five seconds
-        // back to it would count as time passed and refill the request now.
-        assert!(!limiter.allow(id(1), start + Duration::from_millis(1)));
-        assert!(limiter.allow(id(1), start + Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn a_connection_that_was_never_opened_starts_with_a_full_burst() {
-        let mut limiter = limiter(1, 2);
-        let start = Instant::now();
-        assert!(limiter.allow(id(1), start));
-        assert!(limiter.allow(id(1), start));
-        assert!(!limiter.allow(id(1), start));
-    }
-
-    /// Opens a connection from `prefix` and spends `spend` requests at `at`.
-    fn drain(
-        limiter: &mut RequestLimiter,
-        connection: usize,
-        source: SourcePrefix,
-        spend: u32,
-        at: Instant,
-    ) {
-        limiter.open(id(connection), Some(source), at);
-        for _ in 0..spend {
-            assert!(limiter.allow(id(connection), at));
-        }
-    }
-
-    #[test]
-    fn a_reconnecting_prefix_gets_the_drained_bucket_back_not_a_full_one() {
-        let mut limiter = limiter(1, 5);
-        let start = Instant::now();
-        drain(&mut limiter, 1, prefix(7), 5, start);
-        limiter.close(id(1), start);
-        assert_eq!(limiter.parked_buckets(), 1);
-        limiter.open(id(2), Some(prefix(7)), start);
-        assert_eq!(limiter.parked_buckets(), 0, "taken, not copied");
-        assert!(!limiter.allow(id(2), start), "the burst did not come back");
-        assert!(limiter.allow(id(2), start + Duration::from_secs(1)));
-    }
-
-    #[test]
-    fn reconnect_cycling_stays_within_slots_times_burst_plus_rate_times_time() {
-        // One slot, burst 5, 1 per second, a reconnect every 10 ms for 2 s.
-        let mut limiter = limiter(1, 5);
-        let start = Instant::now();
-        let mut served = 0_u32;
-        for cycle in 0..200_usize {
-            let at = start + Duration::from_millis(10 * u64::try_from(cycle).unwrap());
-            limiter.open(id(cycle), Some(prefix(7)), at);
-            for _ in 0..5 {
-                if limiter.allow(id(cycle), at) {
-                    served += 1;
-                }
-            }
-            limiter.close(id(cycle), at);
-        }
-        // 5 + 1 x 2 s = 7, plus one for the whole-request rounding at the end.
-        assert!(served <= 7, "served {served}, the bound is 7");
-        assert!(served >= 6, "the bound should be reached, served {served}");
-    }
-
-    #[test]
-    fn a_bucket_that_is_full_again_is_not_parked_and_another_prefix_is_unaffected() {
-        let mut limiter = limiter(1, 2);
-        let start = Instant::now();
-        drain(&mut limiter, 1, prefix(7), 1, start);
-        limiter.close(id(1), start + Duration::from_secs(1));
-        assert_eq!(limiter.parked_buckets(), 0, "full again after 1 s");
-        drain(&mut limiter, 2, prefix(7), 2, start);
-        limiter.close(id(2), start);
-        limiter.open(id(3), Some(prefix(8)), start);
-        assert!(limiter.allow(id(3), start));
-        assert!(
-            limiter.allow(id(3), start),
-            "another prefix has its own burst"
-        );
-    }
-
-    #[test]
-    fn a_parked_bucket_that_is_full_by_the_next_connection_is_just_full() {
-        let mut limiter = limiter(1, 2);
-        let start = Instant::now();
-        drain(&mut limiter, 1, prefix(7), 2, start);
-        limiter.close(id(1), start);
-        let later = start + Duration::from_secs(60);
-        limiter.open(id(2), Some(prefix(7)), later);
-        assert!(limiter.allow(id(2), later));
-        assert!(limiter.allow(id(2), later));
-        assert!(!limiter.allow(id(2), later), "capped at the burst");
-    }
-
-    #[test]
-    fn a_prefix_with_several_slots_keeps_one_parked_bucket_per_slot() {
-        let mut limiter = limiter(1, 3);
-        let start = Instant::now();
-        drain(&mut limiter, 1, prefix(7), 3, start);
-        drain(&mut limiter, 2, prefix(7), 3, start);
-        limiter.close(id(1), start);
-        limiter.close(id(2), start);
-        assert_eq!(limiter.parked_buckets(), 2);
-        // Both new connections inherit a drained bucket.
-        limiter.open(id(3), Some(prefix(7)), start);
-        limiter.open(id(4), Some(prefix(7)), start);
-        assert!(!limiter.allow(id(3), start));
-        assert!(!limiter.allow(id(4), start));
-    }
-
-    #[test]
-    fn a_reconnecting_member_takes_the_fullest_parked_bucket() {
-        let mut limiter = limiter(1, 4);
-        let start = Instant::now();
-        drain(&mut limiter, 1, prefix(7), 4, start); // drained by a neighbour
-        drain(&mut limiter, 2, prefix(7), 1, start); // the member: 3 left
-        limiter.close(id(1), start);
-        limiter.close(id(2), start);
-        limiter.open(id(3), Some(prefix(7)), start);
-        for _ in 0..3 {
-            assert!(limiter.allow(id(3), start));
-        }
-        assert!(!limiter.allow(id(3), start));
-    }
-
-    #[test]
-    fn closing_a_connection_we_dialed_parks_nothing() {
-        let mut limiter = limiter(1, 2);
-        let start = Instant::now();
-        limiter.open(id(1), None, start);
-        assert!(limiter.allow(id(1), start));
-        limiter.close(id(1), start);
-        limiter.close(id(1), start);
-        assert_eq!(limiter.tracked_connections(), 0);
-        assert_eq!(limiter.parked_buckets(), 0);
-    }
-
-    #[test]
-    fn parked_buckets_never_exceed_the_per_prefix_bound_and_keep_the_drained_ones() {
-        let mut limiter = RequestLimiter::new(
-            rate(1, 10),
-            ParkingLimits {
-                per_prefix: 2,
-                total: 100,
-            },
-        );
-        let start = Instant::now();
-        // Three closes for one prefix (more than its two slots): the fullest
-        // is dropped.
-        drain(&mut limiter, 1, prefix(7), 10, start); // empty
-        drain(&mut limiter, 2, prefix(7), 5, start); // half
-        drain(&mut limiter, 3, prefix(7), 1, start); // nearly full
-        for connection in 1..=3 {
-            limiter.close(id(connection), start);
-        }
-        assert_eq!(limiter.parked_buckets(), 2);
-        limiter.open(id(4), Some(prefix(7)), start);
-        let mut spent = 0;
-        while limiter.allow(id(4), start) {
-            spent += 1;
-        }
-        assert_eq!(spent, 5, "the fullest bucket (9 left) was the one dropped");
-    }
-
-    #[test]
-    fn parked_buckets_never_exceed_the_total_bound_whatever_the_number_of_prefixes() {
-        let mut limiter = RequestLimiter::new(
-            rate(1, 10),
-            ParkingLimits {
-                per_prefix: 4,
-                total: 8,
-            },
-        );
-        let start = Instant::now();
-        for n in 0..1000_u32 {
-            let connection = usize::try_from(n).unwrap();
-            drain(&mut limiter, connection, prefix(n), 1, start);
-            limiter.close(id(connection), start);
-            assert!(limiter.parked_buckets() <= 8);
-        }
-        assert_eq!(limiter.parked_buckets(), 8);
-        assert_eq!(limiter.tracked_connections(), 0);
-    }
-
-    #[test]
-    fn the_total_bound_drops_the_bucket_that_is_full_again_first() {
-        let mut limiter = RequestLimiter::new(
-            rate(1, 10),
-            ParkingLimits {
-                per_prefix: 4,
-                total: 2,
-            },
-        );
-        let start = Instant::now();
-        drain(&mut limiter, 1, prefix(1), 10, start); // empty: full at +10 s
-        drain(&mut limiter, 2, prefix(2), 1, start); // full at +1 s
-        drain(&mut limiter, 3, prefix(3), 5, start); // full at +5 s
-        for connection in 1..=3 {
-            limiter.close(id(connection), start);
-        }
-        // Prefix 2's bucket went; prefix 1 still gets its empty bucket back.
-        limiter.open(id(4), Some(prefix(1)), start);
-        assert!(!limiter.allow(id(4), start));
-        limiter.open(id(5), Some(prefix(2)), start);
-        assert!(limiter.allow(id(5), start));
-        assert_eq!(limiter.parked_buckets(), 1);
-    }
-}
+mod tests;

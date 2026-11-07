@@ -1,0 +1,5 @@
+error[E0451]: field `name` of struct `SupersededName` is private
+  --> tests/ui/fail/key_files_superseded_name_has_no_struct_literal.rs:11:22
+   |
+11 |     SupersededName { name }
+   |                      ^^^^ private field

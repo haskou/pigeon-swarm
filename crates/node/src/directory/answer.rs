@@ -16,6 +16,7 @@
 //! | `QuotaExceeded` | `QUOTA_EXCEEDED` |
 //! | `NetworkNotListed` | `NETWORK_NOT_LISTED` (10, amendment PS-353) |
 //! | a failure of the store ([`RecordStoreError`]) | `INTERNAL` |
+//! | the verification gate is full ([`RecordStoreError::VerificationsBusy`]) | no answer: the stream ends with no bytes, nothing is logged as an error (spec 4.5) |
 //! | nothing stored for a fetch | `NOT_FOUND` |
 //!
 //! `FormatRefused` is `INVALID`: the record is in a signing-domain format below
@@ -117,6 +118,22 @@ pub fn prekey_outcome(outcome: PrekeyPublishOutcome) -> DirectoryResponse {
         },
         PrekeyPublishOutcome::Stale { current } => DirectoryResponse::stale(current),
         PrekeyPublishOutcome::Refused(refusal) => DirectoryResponse::error(refusal_code(refusal)),
+    }
+}
+
+/// The answer for the result of a store call: the response, `None` for a request
+/// that is dropped because the verification gate is full, `INTERNAL` for any
+/// other failure. A full gate is a load shed, not a fault: it is never
+/// `INTERNAL` (which would log an error for every dropped request) and says
+/// nothing about the record (spec 4.5, PS-397).
+#[must_use]
+pub fn store_result(
+    result: Result<DirectoryResponse, RecordStoreError>,
+) -> Option<DirectoryResponse> {
+    match result {
+        Ok(response) => Some(response),
+        Err(RecordStoreError::VerificationsBusy) => None,
+        Err(error) => Some(store_failure(&error)),
     }
 }
 

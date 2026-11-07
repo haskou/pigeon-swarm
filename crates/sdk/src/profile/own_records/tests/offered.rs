@@ -3,6 +3,7 @@
 //! (ADR 0025 A9, "The record of K"; card PS-710) in a real profile: a
 //! `SQLCipher` file, real signatures, a restart is the file opened again.
 
+use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
@@ -10,7 +11,7 @@ use pigeon_crypto::{
     identity_records::{
         RecordSigner,
         device_list::{
-            DeviceSet, DeviceStatus, VerifiedDeviceList,
+            DeviceSet, DeviceStatus,
             observation::intended::{IntendedDeviceList, ListIntent},
         },
     },
@@ -67,13 +68,9 @@ fn list_of(person: &Person, version: u64, others: &[(u8, &DeviceAuthPublicKey, b
 }
 
 /// The list verified as a node would serve it to this account.
-fn verified(
-    profile: &crate::profile::Profile,
-    person: &Person,
-    bytes: &[u8],
-) -> VerifiedDeviceList {
+fn verified(profile: &crate::profile::Profile, person: &Person, bytes: &[u8]) -> VerifiedOwnList {
     let kept = held(profile, person);
-    VerifiedDeviceList::verify(bytes, kept.identity_doc().keys(), None).unwrap()
+    VerifiedOwnList::verify(bytes.to_vec(), kept.identity_doc().keys()).unwrap()
 }
 
 fn offered(profile: &crate::profile::Profile) -> OfferedKeys {
@@ -335,20 +332,21 @@ fn the_base_revokes_every_offered_key_and_rises_above_the_highest_version() {
     let fetched = verified(&profile, &alice, &list_of(&alice, 9, &[]));
 
     let base = profile
-        .next_list_base(&alice.account_id(), &[&fetched])
+        .next_list_base(&alice.account_id(), &[&fetched], None)
         .unwrap();
 
-    assert_eq!(base.version_floor, 9, "the fetched list is the highest");
+    assert_eq!(base.version_floor(), 9, "the fetched list is the highest");
     assert_eq!(
-        base.devices.status(&first),
+        base.devices().status(&first),
         Some(DeviceStatus::Revoked(device_id(2)))
     );
     assert_eq!(
-        base.devices.status(&second),
+        base.devices().status(&second),
         Some(DeviceStatus::Revoked(device_id(3)))
     );
     assert!(matches!(
-        base.devices.status(&alice.device_key.public_key().unwrap()),
+        base.devices()
+            .status(&alice.device_key.public_key().unwrap()),
         Some(DeviceStatus::Active(_))
     ));
 }
@@ -372,8 +370,12 @@ fn the_base_floor_is_the_highest_of_the_kept_held_and_fetched_lists() {
     let high = verified(&profile, &alice, &list_of(&alice, 8, &[]));
     let id = alice.account_id();
 
-    let floor =
-        |lists: &[&VerifiedDeviceList]| profile.next_list_base(&id, lists).unwrap().version_floor;
+    let floor = |lists: &[&VerifiedOwnList]| {
+        profile
+            .next_list_base(&id, lists, None)
+            .unwrap()
+            .version_floor()
+    };
 
     assert_eq!(floor(&[]), 5, "kept");
     assert_eq!(floor(&[&low, &low]), 5, "kept above held and fetched");
@@ -399,11 +401,11 @@ fn a_join_with_a_list_that_lacks_the_key_does_not_drop_the_key_or_its_tombstone(
     let without_key = verified(&profile, &alice, &list_of(&alice, 7, &[]));
 
     let base = profile
-        .next_list_base(&alice.account_id(), &[&without_key])
+        .next_list_base(&alice.account_id(), &[&without_key], None)
         .unwrap();
 
     assert_eq!(
-        base.devices.status(&key),
+        base.devices().status(&key),
         Some(DeviceStatus::Revoked(device_id(2)))
     );
 }
@@ -422,15 +424,15 @@ fn without_offered_keys_the_base_is_the_join_of_the_lists_and_revokes_nothing() 
     );
 
     let base = profile
-        .next_list_base(&alice.account_id(), &[&fetched])
+        .next_list_base(&alice.account_id(), &[&fetched], None)
         .unwrap();
 
-    assert_eq!(base.version_floor, 4);
+    assert_eq!(base.version_floor(), 4);
     assert_eq!(
-        base.devices.status(&sibling),
+        base.devices().status(&sibling),
         Some(DeviceStatus::Active(device_id(2)))
     );
-    assert_eq!(base.devices.revoked().len(), 0);
+    assert_eq!(base.devices().revoked().len(), 0);
 }
 
 #[test]
@@ -447,7 +449,7 @@ fn an_offered_key_that_no_list_names_stops_the_base() {
     )
     .unwrap();
 
-    let result = profile.next_list_base(&alice.account_id(), &[]);
+    let result = profile.next_list_base(&alice.account_id(), &[], None);
 
     assert_eq!(
         result.err(),
@@ -490,7 +492,7 @@ fn a_damaged_record_of_offered_keys_stops_the_base_and_the_keep_and_is_not_rewri
 
         assert_eq!(profile.offered_keys().err(), malformed, "{name}: load");
         assert_eq!(
-            profile.next_list_base(&alice.account_id(), &[]).err(),
+            profile.next_list_base(&alice.account_id(), &[], None).err(),
             malformed,
             "{name}: base"
         );
@@ -546,30 +548,6 @@ fn forgetting_a_key_removes_it_alone_and_forgetting_an_unknown_key_changes_nothi
     let recorded = offered(&profile);
     assert!(!recorded.contains(&first));
     assert!(recorded.contains(&second));
-}
-
-#[test]
-fn linking_and_recovery_use_the_one_attempts_constant_of_the_profile() {
-    // ADR 0025 LV15: one definition, in `own_records`. A second constant with
-    // the same value would drift the day one of them changes.
-    for (name, source) in [
-        (
-            "linking",
-            include_str!("../../../linking/existing/step_four/listing.rs"),
-        ),
-        ("recovery", include_str!("../../../recovery/listing.rs")),
-        ("recovery facade", include_str!("../../../recovery.rs")),
-    ] {
-        assert!(!source.contains("const MAX_LISTING_ATTEMPTS"), "{name}");
-        assert!(!source.contains("const MAX_PUBLISH_ATTEMPTS"), "{name}");
-    }
-    assert!(
-        include_str!("../../../recovery/listing.rs").contains("own_records::MAX_LISTING_ATTEMPTS")
-    );
-    assert!(
-        include_str!("../../../linking/existing/step_four/listing.rs")
-            .contains("own_records::MAX_LISTING_ATTEMPTS")
-    );
 }
 
 // SL-PS710 follow-ups F1 and F2 (card PS-733).

@@ -18,6 +18,9 @@ use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 use super::NetworkIdBytes;
 use crate::hex::{self, HexError};
 
+mod credentials;
+use credentials::{change_password, unlock};
+
 /// The default of `--one-time-prekeys`, as `clap` takes it: text that lives for
 /// the whole program. One source of truth: the SDK limit of one publish batch.
 static DEFAULT_ONE_TIME_PREKEYS: LazyLock<String> =
@@ -41,6 +44,9 @@ pub(super) mod id {
     pub(in super::super) const ANSWER: &str = "answer";
     pub(in super::super) const FINISH: &str = "finish";
     pub(in super::super) const GIVE_UP: &str = "give_up";
+    pub(in super::super) const RESUME: &str = "resume";
+    pub(in super::super) const PASSWORD_ONLY: &str = "password_only";
+    pub(in super::super) const NEW_PASSWORD_FILE: &str = "new_password_file";
 }
 
 /// The answer `mine` of `--answer`.
@@ -48,7 +54,7 @@ pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 
-/// The whole program: `pigeon-cli` and its five commands.
+/// The whole program: `pigeon-cli` and its seven commands.
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
@@ -71,6 +77,8 @@ pub(super) fn cli() -> Command {
         .subcommand(create_identity())
         .subcommand(recover())
         .subcommand(answer_change())
+        .subcommand(unlock())
+        .subcommand(change_password())
 }
 
 fn send() -> Command {
@@ -196,6 +204,22 @@ fn create_identity() -> Command {
                 )
                 .action(ArgAction::SetTrue),
         )
+        .arg(password_only())
+}
+
+/// `--password-only`: the explicit choice of tier T2 when the system key store
+/// is there but cannot answer now (ADR 0008 section 2.3 rule 3, card PS-959).
+/// It never lowers a store that answers, and without a store the profile is on
+/// T2 anyway.
+fn password_only() -> Arg {
+    Arg::new(id::PASSWORD_ONLY)
+        .long("password-only")
+        .help(
+            "When the system key store is there but cannot answer now (a locked keyring), make \
+             the profile with the password alone instead of stopping. A store that answers is \
+             still used",
+        )
+        .action(ArgAction::SetTrue)
 }
 
 fn recover() -> Command {
@@ -215,7 +239,11 @@ fn recover() -> Command {
              A recovery that stopped after this device's `DeviceList` may have reached the node \
              leaves its profile unconfirmed. `--finish` settles it (the device is listed and its \
              keys are published) and `--give-up` revokes the device and removes the profile; \
-             both read the password and the seed again.",
+             both read the password and the seed again.\n\n\
+             A recovery whose `DeviceList` the node already shows, but whose bundle or \
+             one-time prekeys are missing, is ended by `--resume`: it sends the bundle and the \
+             prekeys, the same signed bytes again when an earlier attempt had started, and signs no \
+             device list. It reads the password and the seed again.",
         )
         .arg(single_node(
             "A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. \
@@ -230,7 +258,7 @@ fn recover() -> Command {
                      `--profile`: list this device and publish its keys",
                 )
                 .action(ArgAction::SetTrue)
-                .conflicts_with(id::GIVE_UP),
+                .conflicts_with_all([id::GIVE_UP, id::RESUME]),
         )
         .arg(
             Arg::new(id::GIVE_UP)
@@ -240,8 +268,21 @@ fn recover() -> Command {
                      `--profile`: revoke this device's key and remove the profile",
                 )
                 .action(ArgAction::SetTrue)
-                .conflicts_with(id::FINISH),
+                .conflicts_with_all([id::FINISH, id::RESUME]),
         )
+        .arg(
+            Arg::new(id::RESUME)
+                .long("resume")
+                .help(
+                    "Publish the bundle and the one-time prekeys of the profile an earlier \
+                     recovery left at `--profile`, once the node lists this device: the same \
+                     signed bytes again when an earlier attempt had started; it signs no device \
+                     list",
+                )
+                .action(ArgAction::SetTrue)
+                .conflicts_with_all([id::FINISH, id::GIVE_UP]),
+        )
+        .arg(password_only().conflicts_with_all([id::FINISH, id::GIVE_UP, id::RESUME]))
 }
 
 fn answer_change() -> Command {
@@ -289,8 +330,9 @@ fn with_profile(command: Command) -> Command {
                 .help(
                     "The profile database file, with the key file `<profile>.rootkey` next to \
                      it. `create-identity` and `recover` make it (it must not exist yet; \
-                     `recover --finish` and `recover --give-up` open the unconfirmed one that a \
-                     recovery left); `send` and `receive` open it and make nothing",
+                     `recover --finish`, `recover --give-up` and `recover --resume` open the one \
+                     that a recovery left); `send`, `receive`, `unlock` and `change-password` \
+                     open it and make nothing",
                 )
                 .required(true),
         )

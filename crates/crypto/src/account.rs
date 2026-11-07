@@ -16,11 +16,17 @@ pub const ACCOUNT_ID_LEN: usize = 32;
 /// `SHA-256("pigeon.account-id.v1" || identity_public_key)`: the 32 bytes that
 /// identify an account.
 ///
-/// Public, not a secret. It can be computed only from a validated
-/// [`IdentityPublicKey`] (the hash function takes nothing else), so one
-/// identity cannot have several `AccountId`s through non-canonical key
-/// encodings. Its textual encoding is not frozen here: the UI/SDK card must
-/// pick one that is injective.
+/// Public, not a secret. It has two sources, and only the first is a proof.
+/// [`Self::of`] computes it from a validated [`IdentityPublicKey`] (the hash
+/// function takes nothing else), so one identity cannot have several
+/// `AccountId`s through non-canonical key encodings. The join of a node's stored
+/// state (`DeviceListJoin::from_stored_for_account`, then its `account_id`) gives
+/// one with no hash and no key: it is as good as that stored state, which the node
+/// verified when it stored it, and crafted state gives one from any 32 bytes. Code
+/// that must know an account belongs to a key compares with [`Self::of`].
+///
+/// Its textual encoding is not frozen here: the UI/SDK card must pick one that
+/// is injective.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AccountId([u8; ACCOUNT_ID_LEN]);
 
@@ -35,6 +41,18 @@ impl AccountId {
         hasher.update(ACCOUNT_ID_PREFIX);
         hasher.update(identity_bytes);
         Self(hasher.finalize().into())
+    }
+
+    /// The account named by bytes this crate has compared with a node's stored
+    /// join state (`DeviceListJoin::from_stored_for_account`, PS-397 holder note
+    /// H5): reading a join must verify and hash nothing. The second source of the
+    /// type's documentation: the bytes come from a fetch request, so they are a
+    /// received value, and all that vouches for them is that they equal the account
+    /// in a state the node verified at store. No hash proves them, and crafted
+    /// state (a deliberate write to the node's store) passes any 32 bytes, so this
+    /// stays inside the crate and has that one caller.
+    pub(crate) const fn from_stored_bytes(bytes: [u8; ACCOUNT_ID_LEN]) -> Self {
+        Self(bytes)
     }
 
     /// The 32 identifier bytes.

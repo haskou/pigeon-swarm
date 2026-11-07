@@ -2,6 +2,7 @@
 //! The device id a profile keeps (PS-685): a real `SQLCipher` profile with the
 //! production Argon2id, a real seed and real accounts.
 
+use crate::test_files;
 use std::path::PathBuf;
 
 use super::*;
@@ -211,7 +212,7 @@ fn a_staging_file_left_by_a_crashed_creation_is_replaced() {
     let profile = open(&path(&directory));
     let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
-    std::fs::write(staging_of(&new_path), b"left by a crash").unwrap();
+    test_files::write(staging_of(&new_path), b"left by a crash").unwrap();
 
     let database =
         create_database(&new_path, &key, Some(id(3)), (&profile.root_key, &seed())).unwrap();
@@ -230,7 +231,7 @@ fn a_creation_that_fails_at_the_rename_removes_its_staging_file() {
     let profile = open(&path(&directory));
     let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
-    std::fs::create_dir(&new_path).unwrap();
+    test_files::create_dir(&new_path).unwrap();
 
     let refused = create_database(&new_path, &key, Some(id(2)), (&profile.root_key, &seed()));
 
@@ -336,6 +337,37 @@ impl FileSystem for LosesTheCreateRace {
     fn restrict_to_owner(&self, path: &Path) -> std::io::Result<()> {
         PlatformFiles.restrict_to_owner(path)
     }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> std::io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
 }
 
 #[test]
@@ -371,7 +403,7 @@ fn a_creation_handed_the_lock_of_another_database_touches_no_staging_file() {
     let profile = open(&path(&directory));
     let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
-    std::fs::write(staging_of(&new_path), b"left by a crash").unwrap();
+    test_files::write(staging_of(&new_path), b"left by a crash").unwrap();
     let files = KeyFiles::new(&new_path, &PlatformFiles).unwrap();
     let mut lock_of_another = ProfileLock::acquire(&directory.path().join("third.db")).unwrap();
 
@@ -396,4 +428,196 @@ fn a_creation_handed_the_lock_of_another_database_touches_no_staging_file() {
         b"left by a crash"
     );
     assert!(!new_path.exists());
+}
+
+// ---- PS-880 (SL-HOLD-PS880): the creation promotes through the port ----
+
+/// What the promotion of the staging database does on [`RecordedCreation`].
+#[derive(Clone, Copy)]
+enum Promotion {
+    /// The real promotion.
+    Real,
+    /// Fails with `PermissionDenied` before anything is renamed.
+    FailsBefore,
+    /// Renames through the real port, then fails as a failed sync of the
+    /// directory would.
+    FailsAfterTheRename,
+}
+
+/// A step of the creation that [`RecordedCreation`] records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recorded {
+    /// The exclusive create of the key file.
+    KeyFileCreated,
+    /// The promotion of the staging database.
+    Promoted,
+}
+
+/// The real file system, except the promotion (as `promote` says); the
+/// create of the key file and every promotion are recorded in order.
+struct RecordedCreation {
+    promote: Promotion,
+    recorded: std::cell::RefCell<Vec<Recorded>>,
+}
+
+impl RecordedCreation {
+    fn promoting(promote: Promotion) -> Self {
+        Self {
+            promote,
+            recorded: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl FileSystem for RecordedCreation {
+    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> std::io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
+    }
+
+    fn create_new_atomically(
+        &self,
+        target: KeyFileTarget<'_>,
+        bytes: &[u8],
+    ) -> std::io::Result<()> {
+        if target.role() == TargetRole::Sibling(SiblingFile::KeyFile) {
+            self.recorded.borrow_mut().push(Recorded::KeyFileCreated);
+        }
+        PlatformFiles.create_new_atomically(target, bytes)
+    }
+
+    fn remove(&self, target: KeyFileTarget<'_>) -> std::io::Result<()> {
+        PlatformFiles.remove(target)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> std::io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> std::io::Result<()> {
+        PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> std::io::Result<()> {
+        self.recorded.borrow_mut().push(Recorded::Promoted);
+        match self.promote {
+            Promotion::Real => PlatformFiles.promote_staging(promotion),
+            Promotion::FailsBefore => Err(std::io::ErrorKind::PermissionDenied.into()),
+            Promotion::FailsAfterTheRename => {
+                PlatformFiles.promote_staging(promotion)?;
+                Err(std::io::ErrorKind::InvalidInput.into())
+            }
+        }
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
+}
+
+/// A new profile for device 2 at `path(directory)`, created over `files`.
+fn create_over(
+    directory: &tempfile::TempDir,
+    files: &dyn FileSystem,
+) -> Result<Profile, ProfileError> {
+    let _lock = exclusive_memory_lock();
+    Profile::open_in_as(
+        &path(directory),
+        PASSWORD,
+        &seed(),
+        (Some(id(2)), OpenMode::CreateNew),
+        files,
+        &Environment::for_open(),
+    )
+}
+
+/// Case 20: the error of a promotion that fails before the rename is the
+/// error of the creation, and the staging file goes.
+#[test]
+fn a_creation_whose_promotion_fails_is_the_error_of_the_promotion_and_removes_its_staging_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let files = RecordedCreation::promoting(Promotion::FailsBefore);
+
+    let refused = create_over(&directory, &files);
+
+    assert!(
+        matches!(
+            refused,
+            Err(ProfileError::Store(StoreError::Io(
+                std::io::ErrorKind::PermissionDenied
+            )))
+        ),
+        "{:?}",
+        refused.err()
+    );
+    assert!(!staging_of(&path(&directory)).exists());
+    assert!(!path(&directory).exists());
+}
+
+/// Case 21 (mutant M12: the result of the promotion dropped): a sync that
+/// fails after the rename fails the creation, and the profile it wrote opens
+/// with the password.
+#[test]
+fn a_creation_whose_directory_sync_fails_is_an_error_and_the_profile_opens_with_the_password() {
+    let directory = tempfile::tempdir().unwrap();
+    let files = RecordedCreation::promoting(Promotion::FailsAfterTheRename);
+
+    let refused = create_over(&directory, &files);
+
+    assert!(
+        matches!(
+            refused,
+            Err(ProfileError::Store(StoreError::Io(
+                std::io::ErrorKind::InvalidInput
+            )))
+        ),
+        "{:?}",
+        refused.err()
+    );
+    let reopened = {
+        let _lock = exclusive_memory_lock();
+        Profile::open(&path(&directory), PASSWORD).unwrap()
+    };
+    assert_eq!(reopened.device_id(), id(2));
+}
+
+/// Case 22: the key file is created before the staging database is promoted,
+/// so a power loss between the two leaves no database without a key file.
+#[test]
+fn a_creation_creates_the_key_file_before_it_promotes_the_staging_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let files = RecordedCreation::promoting(Promotion::Real);
+
+    create_over(&directory, &files).unwrap();
+
+    assert_eq!(
+        *files.recorded.borrow(),
+        [Recorded::KeyFileCreated, Recorded::Promoted]
+    );
 }

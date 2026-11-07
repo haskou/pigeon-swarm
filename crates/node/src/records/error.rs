@@ -7,9 +7,11 @@ use super::database::MISSING_IDENTITY_DOC_MESSAGE;
 
 /// Why a record store could not answer. A protocol refusal (`STALE`,
 /// `CONFLICT`, `INVALID`...) is not an error: it is a
-/// [`PublishOutcome`](super::device_list::PublishOutcome). These are the cases
-/// where the node must answer `INTERNAL` and an operator must look: nothing
-/// here carries a key, a signature or a record byte.
+/// [`PublishOutcome`](super::device_list::PublishOutcome). Every variant but
+/// [`RecordStoreError::VerificationsBusy`] is a case where the node must answer
+/// `INTERNAL` and an operator must look; `VerificationsBusy` is a load shed,
+/// answered with nothing at all. Nothing here carries a key, a signature or a
+/// record byte.
 #[derive(Debug, thiserror::Error)]
 pub enum RecordStoreError {
     /// The database failed (disk full, lock timeout, corruption, read-only).
@@ -43,6 +45,15 @@ pub enum RecordStoreError {
     /// the implementor of the port, which must not put a secret in it.
     #[error("a record store collaborator failed")]
     Collaborator(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// Every verification place is taken and the wait queue is full (spec 4.5,
+    /// "Verification limit and its wait queue"): no signature ran and nothing
+    /// about the record was decided or stored. **Not a failure of the node**: it
+    /// is answered with no answer at all, the stream ends like one over the
+    /// rate, never as `INTERNAL` (which would also log an error for each dropped
+    /// request) and never as `INVALID` or `STALE` (which say something about the
+    /// record).
+    #[error("every record verification place is taken and the wait queue is full")]
+    VerificationsBusy,
     /// A removal or purge helper asked to delete record rows without an open
     /// transaction. The delete flag would then be committed on its own and
     /// would let every later delete through, so the helper refuses instead.

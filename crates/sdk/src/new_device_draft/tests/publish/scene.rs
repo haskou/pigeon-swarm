@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pigeon_core::{
     account::Account,
     outbound::{OutboundConversation, SendingDevice},
-    registration::{first_records, network_ids},
+    registration::network_ids,
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -99,7 +99,7 @@ impl Scene {
         let existing_account =
             Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
         let existing_key = DeviceAuthKey::generate_for_tests().unwrap();
-        let records = first_records(
+        let records = crate::test_signing::first_records(
             &existing_account,
             &existing_key,
             network_ids(&[b"public".to_vec()]).unwrap(),
@@ -305,7 +305,7 @@ pub(super) fn contact() -> Contact {
     )
     .unwrap();
     let key = DeviceAuthKey::generate_for_tests().unwrap();
-    let records = first_records(
+    let records = crate::test_signing::first_records(
         &account,
         &key,
         network_ids(&[b"public".to_vec()]).unwrap(),

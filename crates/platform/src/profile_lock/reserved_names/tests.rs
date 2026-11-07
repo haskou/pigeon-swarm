@@ -21,6 +21,7 @@ fn every_reserved_tail_is_refused_in_mixed_case() {
         "foo-JOURNAL",
         "profile.db.CrEaTiNg",
         "profile.db.Creating-Journal",
+        "profile.db.T1-Attempts",
         "profile.db.rootkey.TMP",
         "profile.db.locator-01.Tmp-123456",
     ] {
@@ -144,7 +145,7 @@ fn every_name_kind() -> Vec<String> {
 
 #[test]
 fn the_walk_names_every_sibling_file() {
-    assert_eq!(every_sibling_file().len(), 1 + 256 + 5);
+    assert_eq!(every_sibling_file().len(), 1 + 256 + 6);
 }
 
 /// Criterion 7c: a name `p + x` of profile `p` is the name `q + y` of another

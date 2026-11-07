@@ -3,6 +3,7 @@
 //! record stores, every write one `BEGIN IMMEDIATE` transaction that re-reads
 //! the floor it compares against (ADR 0014 section 2.5 step 6).
 
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -11,8 +12,11 @@ use libp2p::PeerId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
 use pigeon_crypto::error::DirectoryError;
+use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::device_join::stand_in::StandInDeviceJoin;
-use pigeon_crypto::prekey_batch::VerifiedPrekeyBatch;
+use pigeon_crypto::identity_records::device_list::RemoteDevice;
+use pigeon_crypto::prekey_batch::{SignedPrekeyBatch, VerifiedPrekeyBatch};
+use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::directory::{DeviceBundle, DirectoryEncodingError, PrekeyBatch};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::TransactionBehavior;
@@ -28,6 +32,7 @@ use crate::records::prekeys::{
     PrekeyLimits, PrekeyPublishOutcome, PrekeyRateLimiter, TargetDevice, batch,
 };
 use crate::records::refusal::Refusal;
+use crate::records::verification_gate::refused_or_busy;
 
 /// The node's bundle and prekey store on a `SQLite` file.
 pub struct SqliteBundleStore {
@@ -35,6 +40,8 @@ pub struct SqliteBundleStore {
     keys: Arc<dyn AccountKeyLookup>,
     node_peer_id: Vec<u8>,
     pub(super) limits: PrekeyLimits,
+    /// The node's one verification gate, shared by every record store.
+    gate: Arc<VerificationGate>,
     /// Its writer is always taken before `rate` when both are needed.
     pub(super) database: RecordDatabase,
     pub(super) rate: Mutex<PrekeyRateLimiter>,
@@ -61,7 +68,8 @@ impl SqliteBundleStore {
     /// `device_lists` authorizes the writers, `keys` supplies the keys of the
     /// stored `IdentityDoc`s, `node_peer_id` is the node's own peer id that a
     /// batch must be signed for (ADR 0014 section 2.6 rule 3) and `limits` are
-    /// the validated limits of the node configuration. The `DeviceList` store
+    /// the validated limits of the node configuration, and `gate` is the node's
+    /// one verification gate (`DirectoryStores::open_for`). The `DeviceList` store
     /// of the same file is opened with a [`BundlePurge`](super::BundlePurge), which has no
     /// state, so the two stores do not need each other to open.
     ///
@@ -75,12 +83,14 @@ impl SqliteBundleStore {
         device_lists: Arc<dyn DeviceListStore>,
         node_peer_id: &PeerId,
         limits: PrekeyLimits,
+        gate: Arc<VerificationGate>,
     ) -> Result<Self, RecordStoreError> {
         Ok(Self {
             device_lists,
             keys,
             node_peer_id: node_peer_id.to_bytes(),
             limits,
+            gate,
             database: RecordDatabase::open(path)?,
             rate: Mutex::new(PrekeyRateLimiter::new(limits)),
             stand_in_join: StandInDeviceJoin::typical()
@@ -98,21 +108,17 @@ impl BundleStore for SqliteBundleStore {
             Err(error) => return Ok(refused(DirectoryError::Encoding(error))),
         };
         let account_id = bundle.account_id;
-        // Before the lock: see `AccountKeyLookup`.
-        let Some(keys) = self.keys.account_keys(&account_id)? else {
-            return Ok(BundlePublishOutcome::Refused(Refusal::UnknownAccount));
-        };
         let device_id = match device_id_of(bundle.device_id) {
             Ok(device_id) => device_id,
             Err(refusal) => return Ok(BundlePublishOutcome::Refused(refusal)),
         };
-        let Some(device) = self.device_lists.active_device(&account_id, device_id)? else {
-            return Ok(BundlePublishOutcome::Refused(Refusal::DeviceNotActive));
-        };
-        super::super::probe::reached();
-        let verified = match VerifiedDeviceBundle::verify(&bundle, &keys, &device) {
-            Ok(verified) => verified,
-            Err(error) => return Ok(refused(error)),
+        let CheckedBundle {
+            keys,
+            device,
+            verified,
+        } = match self.check_bundle(&bundle, device_id)? {
+            ControlFlow::Break(outcome) => return Ok(outcome),
+            ControlFlow::Continue(checked) => checked,
         };
         let writer_key = device.key().serialize();
         let mut connection = self.database.writer();
@@ -162,22 +168,18 @@ impl BundleStore for SqliteBundleStore {
             Err(error) => return Ok(prekeys_refused(DirectoryError::Encoding(error))),
         };
         let account_id = received.account_id;
-        let Some(keys) = self.keys.account_keys(&account_id)? else {
-            return Ok(PrekeyPublishOutcome::Refused(Refusal::UnknownAccount));
-        };
         let device_id = match device_id_of(received.device_id) {
             Ok(device_id) => device_id,
             Err(refusal) => return Ok(PrekeyPublishOutcome::Refused(refusal)),
         };
-        let Some(device) = self.device_lists.active_device(&account_id, device_id)? else {
-            return Ok(PrekeyPublishOutcome::Refused(Refusal::DeviceNotActive));
+        let CheckedBatch {
+            keys,
+            device,
+            signed,
+        } = match self.check_batch(&received, device_id)? {
+            ControlFlow::Break(outcome) => return Ok(outcome),
+            ControlFlow::Continue(checked) => checked,
         };
-        super::super::probe::reached();
-        let signed =
-            match VerifiedPrekeyBatch::verify_signature(&received, &self.node_peer_id, &device) {
-                Ok(signed) => signed,
-                Err(error) => return Ok(prekeys_refused(error)),
-            };
         let target = TargetDevice {
             account_id,
             device_id,
@@ -216,6 +218,93 @@ impl BundleStore for SqliteBundleStore {
         now: Instant,
     ) -> Result<BundleFetchOutcome, RecordStoreError> {
         fetch::fetch(self, account_id, device_id, requester, now)
+    }
+}
+
+/// A bundle that passed everything before the write lock.
+struct CheckedBundle {
+    keys: AccountKeys,
+    device: RemoteDevice,
+    verified: VerifiedDeviceBundle,
+}
+
+/// A prekey batch whose signature passed, with what the write needs to confirm.
+struct CheckedBatch {
+    keys: AccountKeys,
+    device: RemoteDevice,
+    signed: SignedPrekeyBatch,
+}
+
+impl SqliteBundleStore {
+    /// Everything a bundle needs before the write lock: the account's keys, the
+    /// active holder of the device id and the signatures. **The slot of the
+    /// request lives and dies in here**, so its permit is back before the caller
+    /// asks for the write connection: a request never waits for the write lock
+    /// holding a permit (PS-397, holder note H4, path 2).
+    ///
+    /// `Break` is an answer that needs no write.
+    fn check_bundle(
+        &self,
+        bundle: &DeviceBundle,
+        device_id: DeviceId,
+    ) -> Result<ControlFlow<BundlePublishOutcome, CheckedBundle>, RecordStoreError> {
+        let mut slot = self.gate.slot();
+        let account_id = bundle.account_id;
+        // Before the lock: see `AccountKeyLookup`.
+        let Some(keys) = self.keys.account_keys(&account_id, &mut slot)? else {
+            return Ok(ControlFlow::Break(BundlePublishOutcome::Refused(
+                Refusal::UnknownAccount,
+            )));
+        };
+        let Some(device) = self.device_lists.active_device(&account_id, device_id)? else {
+            return Ok(ControlFlow::Break(BundlePublishOutcome::Refused(
+                Refusal::DeviceNotActive,
+            )));
+        };
+        super::super::probe::reached();
+        match VerifiedDeviceBundle::verify_gated(bundle, &keys, &device, &mut slot) {
+            Ok(verified) => Ok(ControlFlow::Continue(CheckedBundle {
+                keys,
+                device,
+                verified,
+            })),
+            Err(gated) => Ok(ControlFlow::Break(refused(refused_or_busy(gated)?))),
+        }
+    }
+
+    /// [`Self::check_bundle`] for a prekey batch: the account, the writer and the
+    /// one signature, with the slot closed before the write lock.
+    fn check_batch(
+        &self,
+        received: &PrekeyBatch,
+        device_id: DeviceId,
+    ) -> Result<ControlFlow<PrekeyPublishOutcome, CheckedBatch>, RecordStoreError> {
+        let mut slot = self.gate.slot();
+        let account_id = received.account_id;
+        let Some(keys) = self.keys.account_keys(&account_id, &mut slot)? else {
+            return Ok(ControlFlow::Break(PrekeyPublishOutcome::Refused(
+                Refusal::UnknownAccount,
+            )));
+        };
+        let Some(device) = self.device_lists.active_device(&account_id, device_id)? else {
+            return Ok(ControlFlow::Break(PrekeyPublishOutcome::Refused(
+                Refusal::DeviceNotActive,
+            )));
+        };
+        super::super::probe::reached();
+        match VerifiedPrekeyBatch::verify_signature_gated(
+            received,
+            &self.node_peer_id,
+            &device,
+            &mut slot,
+        ) {
+            Ok(signed) => Ok(ControlFlow::Continue(CheckedBatch {
+                keys,
+                device,
+                signed,
+            })),
+            Err(gated) => Ok(ControlFlow::Break(prekeys_refused(refused_or_busy(gated)?))),
+        }
     }
 }
 

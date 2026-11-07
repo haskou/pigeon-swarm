@@ -155,6 +155,7 @@ stage alone while iterating:
 | `./dev just wasm` | Crypto on the web target (ADR 0005 gate G1): `cargo test --target wasm32-unknown-unknown -p pigeon-crypto` on Node 22 or later and in headless Chromium, with real libsignal cryptography. Runs in a derived image that `./dev` selects by itself (see "The wasm stage" below); the checks' own tests run first |
 | `./dev just flows` | Flow registry `docs/flows.yaml` against `e2e/` (spec section 7.4), no generated output in the tree, Markdown and HTML links resolve (`site/*.html`: local `href`/`src` targets exist, `#fragments` match an `id`; external `<a href="https://...">` links are allowed, never fetched), no Spanish or unknown file types in README, CONTRIBUTING, SECURITY, docs, `design/` and `site/` (`site/` is a required scope; `.figcraft` and images are binary), no internal card ids in README, CONTRIBUTING, SECURITY and the top-level `docs/*.md` (`check_card_ids.py`), `site/check_site.py` static checks; the checkers' unit tests run first |
 | `just clean-clone-ci` | Host only (needs git and Docker): copies the files `git ls-files --cached --others --exclude-standard` lists (tracked plus untracked-not-ignored, so it works before the first commit) into `/tmp/pigeon-clean-clone.XXXXXX`, runs `./dev just ci` there, removes the clone and exits with the CI exit code. Catches a CI that only passes because of ignored or untracked files. Without `just` on the host: `bash tools/dev/clean-clone-ci.sh`. Inside `./dev` git cannot see the worktree, so the script stops with an explicit message instead of copying everything. `CLEAN_CLONE_KEEP=1` keeps the clone; the cargo volumes are shared with the working tree unless `DEV_VOL_TARGET` says otherwise. Its self-test (host, git only): `bash tools/dev/clean-clone-ci-selftest.sh` |
+| `bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<card>` | Host only (needs Docker and the caller's `./dev` image; it starts containers, so it cannot run inside `./dev`): the Secret Service adapter against a bus in another pid namespace. A step of every slice end and every gate, and of the card tier of a card that touches `zbus`, `rustix`, `nix` or the bus adapter ("The cross-namespace test" and "Host steps at the slice end and the gate" below). Not part of `just ci` |
 | `just public-api <package>` | Host only (needs Docker). Prints the public API of one crate, one item per line, sorted, for a before/after diff of a refactor: `just public-api pigeon-crypto > before.txt`, refactor, `just public-api pigeon-crypto > after.txt`, `diff before.txt after.txt` (empty = same API). Uses `cargo-public-api` 0.52.0 and `nightly-2026-10-01` (rustdoc JSON is nightly-only), both pinned in `tools/refactor/Dockerfile`, a derived image built on first use on top of the `./dev` image (main image untouched; first build takes several minutes). Build output goes to its own volume `pigeon-target-refactor`. Without `just`: `bash tools/refactor/public-api.sh <package>`. `PUBLIC_API_ARGS` overrides the default `--omit blanket-impls,auto-trait-impls` |
 | Generated clippy sets (removed 2026-11-02) | Gone: `just clippy-sets-check`, `just clippy-sets-regenerate`, the `clippy-sets*.sh` scripts, the `[[generated]]`, `[[generated-closure]]` and `[[generated-stamp]]` tables of `tools/guards/clippy-bans.toml`, the `pigeon-guards clippy-sets` command and their tests. All 51 generated blocks were staged (`applies-to = "none"`) and none was applied, so they banned nothing, while every `Cargo.lock` change turned `just guards` red. Every `clippy.toml` of the repository was byte-identical before and after the removal. The `[[ban]]` entries and the reviewed pin table are unchanged, and the list reader still refuses a table it does not know, so a leftover `[[generated]]` fails `just guards`. The pinned nightly of `tools/refactor/Dockerfile` stays for `just public-api` and the key-type lint |
 | `just loc [--strict] [--limit N] [dir ...]` | Non-test lines per Rust file under `crates/` and `apps/`, largest first; files over 400 are marked `OVER 400` (`--strict` exits 1 on them). Blank lines and test code (`#[cfg(test)]` items, files they declare, `tests/` and `benches/` directories) are not counted; comments are. A parse problem or an empty scan is an error, never a zero. Tests run in `just flows` (`tools/refactor/test_loc.py`) |
@@ -179,11 +180,11 @@ DEV_WASM=1 ./dev just ci             # the wasm image is built on top of it
 
 `./dev` uses the derived image for `just guards`, `just guards-keylint`, `just guards-card`, `just ci`, `just ci-crate` and `bash tools/guards/keylint/run.sh` (`DEV_KEYLINT=1` forces it, `DEV_KEYLINT=0` forbids it; `KEYLINT_IMAGE_REPO` renames the repository). It never builds it: when the image is missing, or was built from an older recipe (`Dockerfile` or `pin.env` changed), `./dev` stops and prints `bash tools/guards/keylint/image.sh`, so the lint cannot pass in an image that lacks the driver. The selection is `tools/dev/keylint-image.sh`; its docker-free test is `tools/dev/keylint-image-selftest.sh` (`just ci-selftest`). Products never use the image: they build on the stable toolchain. In any other image `run.sh` fails with the reason, because a lint that cannot run never passes. `KEYLINT_STAGES="build"` (a subset of `selftest toolchain cargo-config build workspace release-clippy audit doctests currency`) runs part of it while iterating (an unknown stage name is refused with exit 2, and a subset run ends with a `PARTIAL` line naming the skipped stages and exit 3, so it never reads as a pass of the lint); `./dev` passes `KEYLINT_STAGES`, `KEYLINT_TARGET` and `KEYLINT_WS_TARGET` into the container; `KEYLINT_TARGET` and `KEYLINT_WS_TARGET` move the two build folders (default `/target/keylint` and `/target/keylint-ws`, in the card volume). The first run builds libsignal and the other dependencies for the nightly (`check` for `--all-features` and for default features, plus the build the doctests need): expect many minutes, then a warm volume makes it fast.
 
-**Stages.** `selftest` (docker-free checks of `lib.sh` and `image.sh` with planted bad input) then `toolchain` (the pin equals the nightly of `tools/refactor/Dockerfile`; `rustc -vV` reports the pinned commit; the three components are installed) then `cargo-config` (cargo decodes the configuration of the repository root, with the stable and with the pinned cargo, and must print `{}`; planted configurations must each be refused; below) then `build` (`cargo fmt --check` on stable, build and `clippy -D warnings --all-targets` on the nightly under `held_cargo`, the driver's `--keylint-pin` equals the pinned commit, the planted crates of the unstable gates, and the driver's own tests, in their own target folder: fixture workspaces with a planted violation for every escape, and a control for each fail-closed condition below) then `workspace` (`cargo check --workspace --all-targets` with the driver as `RUSTC_WORKSPACE_WRAPPER`, for all features and for default features, each in the dev profile and in the release profile; before each run the members are cleaned so cargo cannot skip a fresh unit, and every unit of every member (library, library with `--test`, binaries, tests, benches, examples, build scripts) must have filed a report) then `release-clippy` (the clippy rows of `just clippy`, workspace and the wasm run of `pigeon-platform`, in the release profile, and the canary of the stable gates) then `audit` (the audit clippy pass, below) then `doctests` (`cargo test --doc` with the driver as rustdoc's `--test-builder`; every library whose doctests ran must have a report) then `currency`.
+**Stages.** `selftest` (docker-free checks of `lib.sh` and `image.sh` with planted bad input, and the scan of the shell scripts under `tools/guards/keylint`, `tools/dev` and, when present, `tools/studio` by `shell_pipes.py`: every grep that stops at its first match (`-q`, `-l`, `-L`, `-m` and their long forms) must name its input (a file, `<` or `<<<`), because under `pipefail` a reader that stops early kills the writer of a pipe and a match reads as no match; every function that reads a pipe (after a `|`, or in the body of a group, loop, `if` or `case` that follows one, unless the call has a `<` redirect of its own) must be on the reviewed list in `lib.sh` with a drain proof in `selftest.sh`, and a listed function that is no longer piped into is refused; a text the scan cannot read to its end (an unterminated quote or substitution, a nesting deeper than the limit, a shell that reads its script from input) is a problem, never a pass; `tools/studio` is no part of a clean checkout, so it is scanned only when the folder is there and a link that does not resolve is refused) then `toolchain` (the pin equals the nightly of `tools/refactor/Dockerfile`; `rustc -vV` reports the pinned commit; the three components are installed) then `cargo-config` (cargo decodes the configuration of the repository root, with the stable and with the pinned cargo, and must print `{}`; planted configurations must each be refused; below) then `build` (`cargo fmt --check` on stable, build and `clippy -D warnings --all-targets` on the nightly under `held_cargo`, the driver's `--keylint-pin` equals the pinned commit, the planted crates of the unstable gates, and the driver's own tests, in their own target folder: fixture workspaces with a planted violation for every escape, and a control for each fail-closed condition below) then `workspace` (`cargo check --workspace --all-targets` with the driver as `RUSTC_WORKSPACE_WRAPPER`, for all features and for default features, each in the dev profile and in the release profile; before each run the members are cleaned so cargo cannot skip a fresh unit, and every unit of every member (library, library with `--test`, binaries, tests, benches, examples, build scripts) must have filed a report) then `release-clippy` (the clippy rows of `just clippy`, workspace and the wasm run of `pigeon-platform`, in the release profile, and the canary of the stable gates) then `audit` (the audit clippy pass, below) then `doctests` (`cargo test --doc` with the driver as rustdoc's `--test-builder`; every library whose doctests ran must have a report) then `currency`.
 
 **The adapter rules (ADR 0001, the typed key funnel).** Two checks hold what the digest of `crates/crypto/tests/keys_digest.rs` cannot, in place of the Rust-source rules that `tests/keys_inputs/` and `tests/keys_clippy_rows.rs` used to carry.
 - *Definition-site check.* In the `workspace` stage the driver enumerates every macro expansion of the crate (bang, attribute and derive; every link of a chain) and every item owned by the `keys` module. An expansion whose call site is in `src/keys` must resolve to a macro of a trusted origin (the adapter defines none, see below): `std`, `core` and `alloc` (crate name and source path under the sysroot) and the registry crates of `tools/guards/keylint/trusted-macro-crates.toml` (the macro is defined in the locked crates.io source under `$CARGO_HOME/registry/src`, with the same name and version in the root `Cargo.lock`). The name of a macro never decides. **The adapter defines no macro** (criterion 16): the parser pass refuses every `macro_rules!` and `macro` item in every `cfg` branch of every file of `src/keys`, and the tokens `macro_rules` and `macro` in any token stream (macro arguments, attribute arguments, the bodies of other macros), because a macro of the adapter can split a `cfg` identifier from its group in a matcher and rebuild the attribute in its body (`#[cfg_attr(all(), $name $predicate)]` called with `cfg (test), (not(debug_assertions))`, or `$pound [$name $predicate]` called with `#`), which no reading of the body or of the call can see. A macro written anywhere in the crate, a sibling `#[macro_export]` or a `#[macro_use]` module included, is not an origin either; only `std`, `core`, `alloc` and the reviewed registry crates are. The review of a new entry of `trusted-macro-crates.toml` checks that the crate's macros never split and rejoin an ident with a tt. The `probes` of the key newtypes (`implements!`) live in the `cfg(test)` module `crates/crypto/src/key_probes.rs`, outside `src/keys`. `include!`, `include_str!` and `include_bytes!` in `src/keys`, an item of the `keys` module defined in a file outside `src/keys` (a `path` attribute), and a `cfg`, `cfg_attr` or `cfg!` predicate outside the closed set (`test`, `feature = "test-support"`, `pigeon_keys_audit`) are errors; `pigeon_keys_audit` is accepted only in the one `cfg_attr` of `src/keys/mod.rs`. The rule is positive: every `cfg` and `cfg_attr` identifier in any token stream of `src/keys` (attribute arguments, macro arguments, the matchers and bodies of `macro_rules!`) must be directly followed by a parenthesis group (`cfg!` may have a `!` first), and an attribute inside a `macro_rules!` body must not start with `$`. A predicate forwarded through a macro (`#[cfg $p]`, `#[$name(..)]` with the name `cfg` passed by the call, `cfg! $p`) is therefore an error, not an unread branch. A parser pass over every `.rs` file of `src/keys` records each macro invocation as `file:offset`, and `pigeon-keylint adapter-sites` requires the parsed invocations and the expansion call sites to match over both feature runs. Findings are driver errors; any condition the driver cannot decide fails the run.
-- *Audit clippy pass.* The `audit` stage runs `cargo clippy` a second time on `pigeon-crypto` four times (`audit::PASSES`: the default features and `--features test-support`, each in the dev and in the release profile, always `--all-targets`; the default-feature runs are the only ones that compile `cfg(not(feature = "test-support"))`, the product itself, and the release runs the only ones that compile `cfg(not(debug_assertions))`; `--features test-support` and not `--all-features`, because `lint-negative-controls` compiles deliberate violations of every row; a test of the support crate fails when the crate gains a feature nobody classified) with `--cfg pigeon_keys_audit` (which removes the one `cfg_attr(not(pigeon_keys_audit), allow(...))` of `src/keys/mod.rs`) and a generated `clippy.toml`: the committed one without the rows whose `reason` carries the adapter tag (the key bans). The generator reads its output back and fails unless it is exactly the committed file minus those rows, and it refuses a tagged row whose path does not start with `libsignal_` (a free-text edit of a `reason` must not switch a non-key ban off inside `src/keys`). The adapter therefore has to satisfy every other row of `crates/crypto/clippy.toml` (the `argon2`, `password_hash` and `ml_dsa` rows, for instance) without a suppression. `tools/dev/clippy-conf-dir-selftest.sh` names the Rust helper that sets `CLIPPY_CONF_DIR` for this pass as its one exception. The cfg is declared in the `unexpected_cfgs` check-cfg of the root `Cargo.toml`.
+- *Audit clippy pass.* The `audit` stage runs `cargo clippy` a second time on `pigeon-crypto` four times (`audit::PASSES`: the default features and `--features test-support`, each in the dev and in the release profile, and always `--no-deps`, so a workspace dependency such as `pigeon-platform` keeps its own rows while the adapter and the macros expanded in it stay judged; the default-feature runs lint the library alone (`--lib`) and the test-support runs every target (`--all-targets`), because `pigeon-crypto` has a dev-dependency on itself with `test-support` and cargo unifies that feature into any run that builds a dev unit: only the `--lib` runs compile `cfg(not(feature = "test-support"))`, the product itself, and the release runs are the only ones that compile `cfg(not(debug_assertions))`; `--features test-support` and not `--all-features`, because `lint-negative-controls` compiles deliberate violations of every row; a test of the support crate fails when the crate gains a feature nobody classified) with `--cfg pigeon_keys_audit` (which removes the one `cfg_attr(not(pigeon_keys_audit), allow(...))` of `src/keys/mod.rs`) and a generated `clippy.toml`: the committed one without the rows whose `reason` carries the adapter tag (the key bans). The generator reads its output back and fails unless it is exactly the committed file minus those rows, and it refuses a tagged row whose path does not start with `libsignal_` (a free-text edit of a `reason` must not switch a non-key ban off inside `src/keys`). The adapter therefore has to satisfy every other row of `crates/crypto/clippy.toml` (the `argon2`, `password_hash` and `ml_dsa` rows, for instance) without a suppression. `tools/dev/clippy-conf-dir-selftest.sh` names the Rust helper that sets `CLIPPY_CONF_DIR` for this pass as its one exception. The cfg is declared in the `unexpected_cfgs` check-cfg of the root `Cargo.toml`.
 - Adding a trusted registry crate or changing the closed cfg set is a reviewed change: the security lead reads the macros that would then run inside the adapter.
 
 **Release-profile code (criterion 15).** Code under `cfg(not(debug_assertions))` is compiled by no dev-profile run, so the type lint, the clippy rows and the audit pass would never see it. `run.sh` therefore also runs the workspace check with the driver in the release profile (all features and default features; the macro coverage of the adapter is judged over all four runs), `release-clippy` runs the clippy rows of `just clippy` with `--release` (the same two commands as the `clippy` recipe), and the audit pass has the release runs above. The mechanism is the compiler, not a spelling rule: a build script or a proc macro can switch a cfg on the profile without writing `debug_assertions`, and the release profile compiles that too. `lib.sh` pins the four release runs in the text of `run.sh` (`selftest.sh` refuses a `run.sh` without one). Cost: two more workspace checks, one more workspace clippy and three more crypto clippy runs per `just guards`.
@@ -194,7 +195,7 @@ DEV_WASM=1 ./dev just ci             # the wasm image is built on top of it
 
 A row is `package`, exact `version`, registry `source`, lock `checksum`, `class`, `reason` and `evidence`; the file is parsed strictly (an unknown key or class, a second row for the same package and version, a non-registry source, a malformed checksum, an empty reason or evidence, and a row for `paste`, `pastey` or `rustversion` are refused, and so is an empty file). The classes are `proc-macro` (a procedural-macro crate whose macros expand in member code), `declarative` (a library whose `macro_rules!` macros expand in member code) and `expansion-closure` (a crate in the lock closure of a reviewed procedural-macro crate: it is loaded when the macro runs, so a procedural-macro row brings a row for every package of its closure). The `reason` states what the macros can and cannot do and the `evidence` names the hits of the fixed risky-pattern list (`clippy`, `format_ident`, `Ident::new`, `parse_str`, `from_str`, parsing into a token stream, `env::`, `env!`, `option_env!`, `std::fs`, `include_`, `current_exe`, `args(`, `SystemTime`, `Instant`, `RUSTC_WORKSPACE_WRAPPER`, `CLIPPY`, `rustc_version`, `version_check`, `autocfg`) read at their lines, with the build script and its directives named; a grep that finds nothing is not evidence. The judgement of the union of every run is made by `pigeon-keylint macro-origin` at the end of the `workspace` stage: an expansion without a row, a row whose version, source or checksum differs from the lock (changed), a row nothing expanded (stale), a duplicate or malformed row, a closure package without a row, a run that expanded nothing locally, and rows that differ between runs all fail the run itself, not only a test.
 
-The driver runs in the dev and release profiles of the workspace (all and default features), on `pigeon-platform` for wasm32, in the doctests and, as built, in every product and wasm row: the new `workspace` step `product and wasm build rows` runs `cargo check --locked` for the artifact build of the justfile `product` recipe (dev and release), each member alone as `tools/dev/product-member-check.sh` does (`pmc_plan`: `--lib` and `--bins`, no feature switch) and the two wasm test targets of `tools/dev/wasm/wasm-test.sh`, each with a clean slate of the members and a report required. Cargo unifies features per invocation, so these builds expand macros that no workspace run does (fixture `f10`). The list of rows is `tools/guards/keylint/macro-origin-runs.tsv`, compared with the recipes by `keylint_macro_runs_verdict` in `lib.sh` before anything runs (a row without a recipe and a recipe without a row both fail; `selftest.sh` plants each), and `keylint_macro_origin_wired` requires `KEYLINT_MACRO_ORIGIN=judge` on every driver run of `run.sh`. The driver refuses to start without the variable: `judge` fails on an unlisted expansion, `collect` only records (the driver's tests use it; the helper refuses to pass a `collect` run). The product and wasm rows use `judge-only`: the macro-origin rule alone, without the key lint and the suppression-site rule, because a product feature set is another set of nodes than the workspace runs compile and the pinned digests of the suppression rule describe those; exactly one driver line of `run.sh` may use it, and `keylint_macro_origin_wired` refuses it anywhere else.
+The driver runs in the dev and release profiles of the workspace (all and default features), on `pigeon-platform` for wasm32, in the doctests and, as built, in every product and wasm row: the new `workspace` step `product and wasm build rows` runs `cargo check --locked` for the artifact build of the justfile `product` recipe (dev and release), each member alone as `tools/dev/product-member-check.sh` does (`pmc_plan`: `--lib` and `--bins`, no feature switch) and the two wasm test targets of `tools/dev/wasm/wasm-test.sh`, each with a clean slate of the members and a report required. Cargo unifies features per invocation, so these builds expand macros that no workspace run does (fixture `f10`). The list of rows is `tools/guards/keylint/macro-origin-runs.tsv`, compared with the recipes by `keylint_macro_runs_verdict` in `lib.sh` before anything runs (a row without a recipe and a recipe without a row both fail; `selftest.sh` plants each), and `keylint_macro_origin_wired` requires `KEYLINT_MACRO_ORIGIN=judge` on every driver run of `run.sh` except the one of the product rows. The driver refuses to start without the variable: `judge` fails on an unlisted expansion, `collect` only records (the driver's tests use it; the helper refuses to pass a `collect` run). The product and wasm rows use `judge-product`: the macro-origin rule and the key-type rule, without the suppression-site rule, because a product feature set is another set of nodes than the workspace runs compile and the pinned digests of the suppression rule describe those, while the key rule has no pins. The key rule must run on the rows: every workspace run (default features included) builds the dev units, where the dependency of `pigeon-crypto` on itself with `test-support` switches that feature on, so the default workspace runs do not compile `cfg(not(feature = "test-support"))` and a key type held only there (by inference, in a generic argument or across an await) outside the adapter would pass them; the rows, which build each library alone, and the audit pass (`--lib`), compile that shipped branch. Exactly one driver line of `run.sh` may use `judge-product`, and `keylint_macro_origin_wired` refuses it anywhere else. The key rule on the rows does not feed the adapter macro-site comparison of the workspace runs, which stays fail-closed for an adapter macro call that only a shipped-only branch holds.
 
 *Update procedure for a row.* A new macro crate (or a version bump of one) fails the run with the name, version and where it expanded. Read the release for the same claims the existing rows make (no identifier, path or cfg built from input pieces that reaches an attribute, a cfg predicate or a macro call; no output that depends on the environment, the command line, files, time or the compiler; no cfg written that names clippy; the build script read and its outputs named), apply the risky-pattern list to the source in `$CARGO_HOME/registry/src` (the environment and identity words, and the text-to-token API classes: `parse_str`, `.parse::<T>()` and a typed `.parse()?`, `meta.value()?.parse`, `LitStr` with `.value()`, `.parse` and `parse_with`, `require_str_lit`-style helpers, `from_str` on a token stream, `parse2`, `parse_quote`, `Ident::new`, `format_ident!`, and `stringify!`), read every hit at its line and name it in `evidence` with the position its output reaches (attribute, cfg predicate, macro path, path, type, expression or binding name), write the row with the lock's version, source and checksum, and have the security lead review the diff. Do not add a row to make a run pass without that reading. `paste`, `pastey` and `rustversion` stay without a row: replace the dependency.
 
@@ -241,9 +242,19 @@ Not covered here, and each a separate guard: an environment that only a `justfil
 ## Card tier: `just ci-crate`
 
 `./dev just ci` is the release tier: every stage over the whole workspace. A card
-that touches one crate does not need all of it. `./dev just ci-crate <package>...`
-(package names as `cargo -p` takes them, for example `pigeon-sdk`) checks the
-packages you name and everything that depends on them:
+that touches one crate does not need all of it. The card tier has two modes (handbook,
+Definition of Done, step 2):
+
+- **Owner mode**, `./dev just ci-crate <package>...` (package names as `cargo -p` takes
+  them, for example `pigeon-sdk`): fmt, clippy on the packages you name and everything
+  that depends on them (`--all-targets`, which covers the `cargo check --all-targets` of
+  the dependents, so an API break costs no round), and the tests of the packages you
+  name plus the workspace-scanning tests. It does **not** run the tests of the
+  dependents: its output says so, and it is not review evidence.
+- **Review mode**, `./dev just ci-crate-review <package>...` (below): the dependents'
+  tests, once, by the reviewer, on a forced rebuild.
+
+Owner mode checks the packages you name and everything that depends on them:
 
 1. **The set.** `tools/dev/ci-crate.sh` reads `cargo metadata` and takes the named
    packages plus every workspace member that reaches one of them through a normal,
@@ -273,7 +284,7 @@ packages you name and everything that depends on them:
    | `fmt` | `cargo fmt -p <set> --check` |
    | `clippy` | `cargo clippy --locked --all-targets -p <set> -- -D warnings`; with `pigeon-platform` in the set also its `wasm32-unknown-unknown` run, as in `just clippy` |
    | `members` | `bash tools/dev/product-member-check.sh <set>`: each crate of the set checked ALONE, one `cargo check -p <crate> --locked --lib --bins` each (`--lib` or `--bins` only when the crate has that target), no dev targets and no feature switch, so a name gated behind a feature that only another crate enables cannot compile in a crate that never enables it. Always runs, after `clippy`, whatever the set |
-   | `test` | `nextest-groups-check.py`, then one `cargo nextest run --workspace -E 'rdeps(<package>) \| ... \| <scan terms>'` with one term per package you named, plus the workspace-scanning tests (below) |
+   | `test` | `nextest-groups-check.py`, then one `cargo nextest run --workspace -E 'package(<package>) \| ... \| <scan terms>'` with one term per package you named (not their dependents, which are the reviewer's run), plus the workspace-scanning tests (below) |
    | `doc` | `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps -p <set>` |
    | `guards` | `just guards-card`: the selector's self-test, then the guard families the changed files can turn red (below); `guards-scan` on every card |
    | `reuse`, `flows` | the recipes of the same name, whole repository (they are cheap) |
@@ -318,7 +329,7 @@ packages you name and everything that depends on them:
    (`tools/dev/guards-select-selftest.sh`, also a step of `just ci-selftest`). It prints the
    base commit, the number of changed files, one `RAN` or `SKIP` line per family (paths
    only, never git configuration, remote URLs or git's own messages) and the seconds each
-   family took. The gate does not select: `just guards`, and with it `just ci` and the
+   family took, and the cross-namespace reminder when a changed path asks for it (item 7). The gate does not select: `just guards`, and with it `just ci` and the
    clean-clone run, runs all three families whatever changed, so a skip on a card is a
    deferral to the gate and never an exemption.
 
@@ -412,23 +423,119 @@ packages you name and everything that depends on them:
    | `docs/guide/node.md` | `pigeon-node` |
    | `docs/adr/` (ADR text and `docs/adr/vectors/`) | `pigeon-crypto` and `pigeon-proto` |
 
+7. **The cross-namespace host step.** A card whose diff touches `zbus`, `rustix` or `nix` (a row of `Cargo.toml` or
+   `Cargo.lock`), the bus adapter `crates/platform/**/bus.rs`, the test `crates/platform/**/cross_namespace.rs` or the
+   runner (`tools/dev/secret-service/cross-ns.sh`, `cross-ns-daemons.sh`, `count-check.sh`) also runs
+   `bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<card>` on the host ("The cross-namespace test"), once on
+   the final tree, and its hand-back and its review carry the result. A card on the full tier for these paths (a lock
+   change always is, item 6) runs it by hand too: `just ci` does not. The stage `guards` prints the reminder: a line
+   `guards-card: REMIND cross-ns (<path>)`, at the start and again at the end of a green run, for each of these changed
+   paths: the root `Cargo.toml` and `Cargo.lock`, `crates/<x>/Cargo.toml`, `apps/<x>/Cargo.toml`,
+   `crates/platform/**/bus.rs`, `crates/platform/**/cross_namespace.rs` and the three scripts above, and also when the changed set cannot be read (the cases where every family runs).
+   The list is wider than the rule on purpose: a path match cannot see which package of the `zbus`, `rustix` or `nix`
+   closure an edit moved (a `zvariant`-only lock bump changes the bus without naming `zbus`), so every card that gets
+   the reminder runs the host step.
+   The reminder changes no selection and no exit code, and the gate (`just guards`) has none: the gate runs the host step
+   from the section "Host steps at the slice end and the gate". `tools/dev/guards-select-selftest.sh` holds the table (cases 51-54) with a mutation control
+   for every row.
+
+### Review mode: `just ci-crate-review`
+
+`./dev just ci-crate-review <package>...` (name every crate the diff changes; the reviewer
+reads no changed-file list and the script calls no git) is the reviewer's run of the
+dependents' tests (user decision 2026-11-01). `./dev just ci-crate-review-plan` prints
+its commands. In this order, stopping at the first failure of steps 1 to 3:
+
+1. The docker-free self-test (as in owner mode).
+2. The target root gets cargo's `CACHEDIR.TAG` if it has none (the root of a docker volume has
+   none, and `cargo clean -p` refuses it).
+3. `cargo clean -p` of every package of the metadata whose source is null: the workspace
+   members and any path dependency outside the workspace, not only the closure of the named
+   packages. Then a sweep that removes `<package>-*` from every `.fingerprint` folder below the
+   metadata `target_directory`: the debug and release folders, the wasm and other triple
+   folders, and the nested builds of trybuild (`tests/trybuild/debug` and
+   `tests/trybuild/<triple>/debug`, which `cargo clean -p` never reaches, and which include
+   the generated `<member>-tests` packages). Then a check that no such entry is left; if one is,
+   the run fails with exit 1 and names the path. The exit status of `cargo clean` proves
+   nothing (a clean of the wrong folder removes nothing and exits 0), so the check is the
+   post-condition. A new workspace member or path dependency needs no edit of the script; metadata
+   it must not sweep on (no members, no `source` key, a relative or empty target directory, the
+   filesystem root, a `..` part, a package name outside `[a-z0-9_-]`) stops with exit 2.
+4. `nextest-groups-check.py`, then `cargo nextest run --locked --workspace --no-fail-fast
+   --no-tests=fail -E 'rdeps(<package>) | ... | <scan terms>'`: the tests of the named packages
+   and of every dependent, and the workspace-scanning ones. A test that runs after a failed
+   clean is never started.
+5. `cargo clippy --locked --all-targets -p <packages> -- -D warnings`, through the same stage
+   as owner mode (so it runs with the clippy configuration directory variable removed); with
+   `pigeon-platform` named, also its wasm row.
+
+Steps 4 and 5 are stages with a PASS/FAIL line each (`review_test`, `review_clippy`), and
+the run exits 1 when one fails. A run with a test override (`CI_CRATE_METADATA`,
+`CI_CRATE_JUST`) prints "not a review result". The approve table of a reviewer names
+`ci-crate-review`. The result binds one tree: a source edit after the run means a rerun.
+
+**Why a clean is needed.** Cargo decides that a unit is fresh from the mtime of its sources
+against the build time it recorded. A source edit with an old mtime (`rsync -a` copy-back,
+`touch -d`, a restored copy) therefore leaves a stale green on a reused target volume (probe
+SL-ASK-RERUN F1: `touch -d 2020` returned exit 0, a plain `touch` exit 101). A clean of the
+members alone is not enough: a `#[derive(Debug)]` added to a secret type with an old mtime
+stayed green in a trybuild compile-fail case, because trybuild keeps its own build output under
+`<target>/tests/trybuild` (finding S1 of SL-HOLD-PS953). The live self-test
+(`./dev just ci-crate-live-selftest`) plants an old-mtime edit in a crate under test, in a
+compile-fail case, in a pass case, in an included file and in the input of a build script, shows
+each green without the recipe or with the member clean alone, and red at the broken test, by name,
+with it.
+
+**What stays owner-tier on a reused volume.** The doc, members, product and wasm stages are not
+in review mode: an old-mtime edit can leave them stale on a reused volume, and the gate from a new
+volume holds them, failing loud (ADR 0004 section 10, row 5). Two reviewer duties no script holds:
+name every crate the diff changes, and look for a new nested `cargo` whose target directory is
+outside the target root (none today: `clippy_disallowed`, the sdk `node_process` and the cli
+`notice_support` helpers use the outer target, and the three trybuild users are swept).
+
+**The same hole in the other targets.** The key-type lint and the guard tool write into
+reused target folders too, and each now cleans first:
+
+- `tools/guards/keylint/run.sh`, stage `build`: `cargo clean --package` of the packages of the
+  keylint workspace in the driver folder and in the folder of the driver's own tests, before the
+  build, the clippy run and the tests; a refused clean ends the run (`keylint_clean_members`
+  and `keylint_build_cleans_first` in `lib.sh`, self-tested in `selftest.sh`).
+- Stage `audit`: `support/src/audit.rs` runs `cargo clean -p pigeon-crypto` (with `--release` in
+  the release profile) before each of its four clippy runs, and ends the pass when a clean fails;
+  `run.sh` tags the target root first.
+- `just guards-self-tests` and `just guards-scan` depend on a private recipe, `_guards-clean`,
+  that runs `tools/dev/guards-clean.sh`: it tags the target root and cleans `pigeon-guards` (one package,
+  no nested build). The recipe is that one variable-free line so the dry-run pin of the guards path
+  (`tools/dev/guards-select-selftest.sh`, case 40: the clean line, then the five command lines) holds.
+- Checked and without a hole: the keylint workspace rows (they clean the members of each profile
+  and target first), the doctests (members cleaned by the same runs) and the release clippy rows
+  (`held_stable_clippy` removes every package first).
+
+**R0**, the cost of the review run: measured once on one card (2026-11-04), `./dev just ci-crate-review pigeon-store pigeon-core`, on the card volume (a clone of the warm `pigeon-target`), sccache on, two other containers running on the host: 1103 s in all, of which `review_test` 1039 s (the rebuild of the 13 workspace packages after the clean, then 2123 tests: `pigeon-core` has dependents in sdk, node, cli and sdk-node) and `review_clippy` 43 s. The sweep found one `.fingerprint` folder (`target/debug`): the volume held no nested trybuild build, so any trybuild case built cold inside `review_test`. The earlier 62 s (SL-PS952) predates the sweep and the forced rebuild. The cost is the price of a result that an old-mtime edit cannot make stale; a leaf crate has fewer dependents and costs less. Run it once, on the final tree.
+
 Self-tests: `bash tools/dev/ci-crate-selftest.sh` (docker-free; fake metadata with
 dev, build and target-specific edges, planted bugs in the set computation, the golden
 plan of every command line, and `cc_main` run end to end with a fake command runner:
 each command prefix failing in turn must turn its own stage red, exit codes 0, 1
-and 2; part of `just ci-selftest`), `bash tools/dev/ci-crate-mutants.sh` (docker-free;
-mutates a copy of `ci-crate.sh` in 37 ways and a copy of the self-test in 10 (47 mutants in all; a
+and 2, and the review mode with a fake cargo: the golden plan, the clean of every member and of a
+path dependency outside the closure, the sweep over every kind of `.fingerprint` folder, a surviving
+fingerprint, a failed clean, the unsafe metadata refusals and the exit codes; part of
+`just ci-selftest`), `bash tools/dev/ci-crate-mutants.sh` (docker-free;
+mutates a copy of `ci-crate.sh` in 47 ways and a copy of the self-test in 10 (57 mutants in all; a
 dropped guard marker or anchor control), for example a masked clippy
 status, `fmt` without `--check`, dropped build or target edges, dropped scan terms; the self-test must
-fail for every one, and the runner exits 1 listing any survivor; `just
-ci-crate-mutants`) and `./dev just ci-crate-live-selftest` (a scratch workspace
+fail for every one, and the runner exits 1 listing any survivor; the copies sit in the layout
+`<scratch>/<id>/tools/dev` plus `<scratch>/<id>/justfile` (the self-test reads `../../justfile` when `just`
+is installed, as inside `./dev`), and a first no-op row M0 (old text = new text) must report `SURVIVED`,
+else the runner exits 2 before any mutant is judged; `just ci-crate-mutants`) and `./dev just ci-crate-live-selftest` (a scratch workspace
 with the real toolchain: a planted failing dependent test, a planted clippy warning,
 an unformatted file and a broken doc link in a dependent are caught; nextest's
 `rdeps()` set is inside the closure for the scratch workspace, with an optional
 dependent that only `--all-features` finds, and for `pigeon-crypto`, `pigeon-sdk` and
 `pigeon-node` of this repository; a planted unregistered `pigeon.` literal in a
 crate outside `rdeps(pigeon-proto)` turns the `test` stage red, while `rdeps()` alone
-stays green).
+stays green; the owner mode leaves the failing dependent test unseen; and the review cases on a
+reused target directory described above).
 
 ## Test memory: nextest threads and groups
 
@@ -561,6 +668,93 @@ everyone's image, so these recipes run in a derived image,
   `./dev cargo tree --target wasm32-unknown-unknown -p pigeon-crypto -i getrandom@<version>`.
 - Docker-free self-test of the checks, with planted-bug controls:
   `bash tools/dev/wasm/selftest.sh` (also run by `just wasm` and `just ci-selftest`).
+
+## The secret-service stage
+
+`just ci` runs the stage `secret-service` after `wasm` (`./dev just secret-service` runs it alone). It checks the
+Linux T1 adapter of `pigeon-platform` against a real `dbus-daemon` and `gnome-keyring-daemon`
+(ADR 0008 section 2.3 rule 5 (d)), and proves that every `zbus` ban of `crates/platform/clippy.toml` fires.
+
+`./dev` picks the same derived image as for the wasm stage, `tools/dev/wasm/Dockerfile`, which also carries the two daemons
+(test daemons only, in no product and not in the main image), `python3-dbus` and a listener under a second uid. `DEV_WASM=1
+./dev just ci-crate ...` runs it on the card tier, when `pigeon-crypto`, `pigeon-platform`, `pigeon-sdk` or `pigeon-cli` is in the set.
+
+The tests are `#[ignore]` so that `cargo test` never touches a keyring, and they panic outside the stage:
+- `tools/dev/secret-service/run.sh` fails, with a hint, when a tool is missing. It never skips: a green stage that ran
+  nothing would hide a broken T1 tier, which users would meet as a silent T2 or a false "restore from seed".
+- Every test process runs in the session of `tools/dev/secret-service/session.sh`, the cargo target runner: its own home,
+  runtime directory and session bus, so no test sees the keyring of another test or of a developer.
+- `tools/dev/secret-service/control.py` plants, locks and reads items past the adapter, so the oracle shares no code with it.
+- `tools/dev/secret-service/count-check.sh` fails the stage unless nextest ran exactly the `ss_expected_tests` tests and each
+  passed; a new daemon test raises that number in the same change. `tools/dev/secret-service/selftest.sh` plants the
+  bugs of these checks, without Docker.
+
+### The cross-namespace test
+
+`just secret-service` runs the daemons in the pid namespace of the test, where the peer of the bus has a real pid. A client
+under Flatpak, bubblewrap, firejail or in a container reaches the bus from another pid namespace, where the kernel reports
+the peer as pid 0 (ADR 0008 section 2.7). `tools/dev/secret-service/cross-ns.sh` proves the adapter in that case: the
+`dbus-daemon` and the `gnome-keyring-daemon` (`cross-ns-daemons.sh`) run in one container, the test runs in a second
+container with its own pid namespace, the one test of `ss_cross_ns_module` asserts that the peer has pid 0 and that the
+store is `Present` and round-trips a value, and `count-check.sh` fails the run unless exactly `ss_cross_ns_expected_tests`
+tests ran and passed. A change to the peer-credential read, the bus adapter or the crates that make it (`zbus`, `rustix`,
+`nix`) can break this case while `just secret-service` stays green.
+
+It is a **host step** (review SL-PS982, finding F-B): one container has one pid namespace, `./dev` has no `CAP_SYS_ADMIN`
+and no docker socket, so no recipe, stage or `just ci` runs it and nothing runs it for you. From the repository root, on
+the host:
+
+```sh
+DEV_VOL_TARGET=pigeon-target-<card> bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<card>
+```
+
+- `--prefix` is the studio form `pigeon-<card>` (for example `pigeon-ps988`) and names every container and the bus volume
+  (`<prefix>-ss-daemons`, `<prefix>-ss-owner`, `<prefix>-ss-test`, `<prefix>-ss-bus`). A name that already exists stops the
+  run before anything starts.
+- `DEV_VOL_TARGET` is the card's target volume (a clone of the warm `pigeon-target`), so the test build is warm. The run
+  builds the wasm image of `./dev` when it is missing and holds one build slot while the test compiles.
+- It removes its containers and the volume on exit, also after a failure. It prints
+  `cross-ns: 1 daemon test passed against a bus in another pid namespace` on success; any other last line is a failure.
+
+### Host steps at the slice end and the gate
+
+Two steps need the host and are in no recipe: they are done by hand, and their result goes into the gate report or the
+card's hand-back.
+
+1. `bash tools/dev/clean-clone-ci.sh` (`just clean-clone-ci`): the full `just ci` from a clean clone, on a new target volume.
+2. `bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<name>` as above, with a target volume of the run.
+
+Both run at **every slice end and at every gate** (milestone and release), after the last card of the slice or milestone is
+integrated, whether or not a card of it touched the Secret Service. The report names the result of each.
+
+## The fuzz stages
+
+The harness of the Secret Service reply path lives in `fuzz/`, its own workspace with its own `Cargo.lock` and
+`fuzz/deny.toml`, so `libfuzzer-sys` and the libFuzzer C++ runtime never enter the product workspace. What it fuzzes, its
+oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
+
+- `./dev just fuzz-check` is the stage `fuzz-check` of `just ci` (after `shellcheck`): `cargo fmt --check`, clippy with
+  `-D warnings` on every target, `cargo deny`, the parity check, then the harness tests under nextest
+  (`tools/dev/fuzz/check.sh`). `./dev just fuzz-check build` compiles and links the tests without running them.
+- `just fuzz-run <seconds> <target>...` runs on the host only. It builds `tools/dev/fuzz/Dockerfile` on the `./dev` image
+  (adds `cargo-fuzz` 0.13.2), then runs the named targets one after the other in one container, `pigeon-fuzz-run`, which
+  holds one build slot. Stable toolchain, `--sanitizer none --debug-assertions`, `-timeout=30`, `-rss_limit_mb=2048`. The
+  build, the corpus and the artifacts stay on the volumes `pigeon-target-fuzz` and `pigeon-fuzz-out`, never in the
+  repository, which is mounted read only. Inside the container the repository is first copied to a snapshot, the parity
+  check runs on that snapshot, and every target is built from it; the lock the parity read is kept and each build is
+  compared with it byte for byte, so a change of the shared tree during the run never mixes in. Before each target its
+  output folder on `pigeon-fuzz-out` (corpus, artifacts, log) is emptied, and the seeds are written by the target itself
+  into the empty corpus folder: a result is always one fresh run. `secret_service_reply` prints the executions and the
+  time of each operation once a minute (`pigeon-fuzz: operations …`), the source of the per-operation rows of
+  `docs/security/fuzzing.md`.
+- The parity check (`tools/dev/fuzz/checks.sh`) runs before any fuzzing and in `just ci-selftest`: the zbus closure of
+  `fuzz/Cargo.lock` must equal the product lock in version, source and checksum, zbus must resolve the same features in
+  both workspaces, `pigeon-platform` must resolve no feature in the fuzz workspace, and no manifest may set a panic abort.
+  A bump of zbus or of any package of its closure fails the parity until `fuzz/Cargo.lock` follows and the run is repeated.
+- A run fails on a nonzero fuzzer exit, on a log without final stats, on fewer executed units than seeds and on an empty
+  or missing seed folder; a missing status file is exit 125 and named on stderr. No check of these scripts hides a
+  command's stderr. `just fuzz-run 30 canary` is the control: it must fail and name its artifact.
+- `tools/dev/fuzz/selftest.sh` (in `just ci-selftest`) plants each failure of these checks, without Docker.
 
 ## What is in the image
 
@@ -1089,8 +1283,9 @@ patch (exit 2) and a taken snapshot volume name (exit 71).
 
 When work on a card runs in its own git worktree, the tree sits next to the
 main one at `<main>-wt/ps-NNN` (for example `../new-pigeon-swarm-wt/ps-627`),
-on branch `card/PS-NNN`, cut from a clean `main`. `./dev` is tracked, so every
-worktree has its own copy, and that copy behaves like this:
+on branch `card/PS-NNN`, cut from the branch checked out in the clean main tree
+(a slice branch, or `main`). `./dev` is tracked, so every worktree has its own
+copy, and that copy behaves like this:
 
 - **Mount.** The worktree it belongs to is mounted at `/w`, exactly like the
   main tree. A source path is `/w/...` in every tree, so the compiler-cache
@@ -1164,17 +1359,18 @@ worktree has its own copy, and that copy behaves like this:
 The worktrees are made and removed by the maintainer who integrates the work,
 with `tools/studio/worktree.sh create PS-NNN`, `remove PS-NNN [--volume]
 [--abandon]` and `list` (studio tooling, not part of the product tree).
-`create` refuses a main that is not clean, an existing branch or folder
+`create` refuses a main tree that is not clean and one with a detached HEAD (it
+reads the branch checked out there), an existing branch or folder
 (compared case-insensitively, as on APFS), a symlinked `<main>-wt` and a studio
-path that is tracked in `main`; it writes an absolute gitdir into the worktree
-whatever `worktree.useRelativePaths` says and checks that `./dev` can classify
-it. `remove` refuses a worktree with changes, one whose current directory is
-inside it (by identity, so an other-case spelling does not help; a current
-directory it cannot resolve is refused too), one with
-studio outputs that were not integrated (content or file mode), one with
-ignored files that nothing covers, or whose branch is not merged. Git deletes
-ignored files together with a worktree and `git status` does not show them, so
-`remove` lists them (`git status --ignored`) and lets only these go: the linked
+path that is tracked in that branch; it writes an absolute gitdir into the
+worktree whatever `worktree.useRelativePaths` says and checks that `./dev` can
+classify it. `remove` refuses a worktree with changes, one whose current
+directory is inside it (by identity, so an other-case spelling does not help; a
+current directory it cannot resolve is refused too), one with studio outputs
+that were not integrated (content or file mode), one with ignored files that
+nothing covers, or whose branch is not merged into the branch checked out in the
+main tree. Git deletes ignored files together with a worktree and `git status`
+does not show them, so `remove` lists them (`git status --ignored`) and lets only these go: the linked
 studio paths while each is still the symlink `create` made (its target is the
 same file as the path in main; an editor that saves through a rename turns the
 link into a regular file that holds the edit, and that is refused), everything under the top-level `internal/` and `spikes/` (the

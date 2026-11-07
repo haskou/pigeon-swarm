@@ -8,7 +8,9 @@
 
 mod kdf_slots;
 
-use std::{fs, process};
+mod test_files;
+
+use std::process;
 
 use kdf_slots::{take_slot, try_take_in};
 
@@ -16,7 +18,7 @@ use kdf_slots::{take_slot, try_take_in};
 /// binaries apart, the test name the tests of this binary.
 fn test_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("pigeon-cli-kdf-slots-{}-{name}", process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    test_files::create_dir_all(&dir).unwrap();
     dir
 }
 
@@ -28,7 +30,7 @@ fn two_slots_can_be_held_at_once_and_a_third_take_gets_nothing() {
 
     assert!(first.is_some() && second.is_some(), "two slots are free");
     assert!(try_take_in(&dir).is_none(), "both slots are held");
-    fs::remove_dir_all(&dir).unwrap();
+    test_files::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -40,7 +42,7 @@ fn the_slot_of_a_dropped_guard_is_free_again() {
     drop(first);
 
     assert!(try_take_in(&dir).is_some());
-    fs::remove_dir_all(&dir).unwrap();
+    test_files::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

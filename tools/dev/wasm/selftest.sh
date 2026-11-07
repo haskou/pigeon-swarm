@@ -172,7 +172,7 @@ done
 uncalled_checks() {
     local checks=$1 stage=$2 name missing=0
     while read -r name; do
-        if ! grep -v '^[[:space:]]*#' "$stage" | grep -qw "$name"; then
+        if ! grep -v '^[[:space:]]*#' "$stage" | grep -w "$name" >/dev/null; then
             echo "wasm: $name is defined in $checks but $stage never calls it" >&2
             missing=1
         fi
@@ -196,6 +196,7 @@ done
 unset DEV_WASM
 ok "just ci" wasm_image_wanted just ci
 ok "just wasm" wasm_image_wanted just wasm
+ok "just secret-service" wasm_image_wanted just secret-service
 ok "just with flags before the recipe" wasm_image_wanted just --timestamp ci
 declined "cargo build" wasm_image_wanted cargo build
 declined "just test" wasm_image_wanted just test

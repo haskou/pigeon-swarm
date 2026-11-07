@@ -25,11 +25,11 @@ warm, plus the flows.
 | --- | --- | --- |
 | `skeleton` (PS-016) | `flows/skeleton_two_cli_roundtrip/flow.sh` | two CLIs, a mailbox, a canary; sourced by `harness/run.sh` |
 | F01 (PS-022, PS-407) | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
-| F08 (PS-026, PS-692) | `flows/f08_recover_identity/flow.sh` | recover an identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08_recover_identity/run.sh` (alone, Docker only) |
+| F08a (PS-026, PS-692) | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/run.sh` (alone, Docker only). F08b (account state and history, M2, PS-684) is pending |
 
-`harness/run.sh` runs all three. F08 reuses F01's functions under its own prefix
+`harness/run.sh` runs all three. F08a reuses F01's functions under its own prefix
 (`E2E_F08_PREFIX`, default `pigeon-f08`) and runs after F01 has been cleaned up;
-`flows/f08_recover_identity/run.sh` runs it alone (Docker only). F06
+`flows/f08a_recover_identity/run.sh` runs it alone (Docker only). F06
 (`flows/f06_link_device`) is a cargo test with its own `run.sh`, not part of
 `harness/run.sh`.
 

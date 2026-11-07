@@ -23,22 +23,23 @@
 //!
 //! # Order, and what a failure leaves
 //!
-//! 1. A path that holds anything (a database file, a directory, a link, and
-//!    any entry whose state cannot be read) is refused, with
-//!    [`ActivationError::AlreadyExists`] when it is there and
-//!    [`ActivationError::Step`] when the stat failed; nothing is read, written
-//!    or removed. An entry that cannot be inspected is never taken for a path
-//!    that is free, because step 1 then removes the key file next to it.
-//!    Otherwise the profile lock of the path is taken (cards PS-865, PS-866:
-//!    the key file and the staging database are created, renamed and removed
-//!    only under it), the path is looked at again under the lock, and the
-//!    leftovers of an earlier activation that did not finish are removed: a
-//!    key file without a database, and a staging database. A creator in
-//!    flight in another process holds the same lock, so its key file is never
-//!    taken for a leftover. Before step 5 no profile exists, so none of those
-//!    can be a profile. The lock is held from here to the end: the open of
-//!    step 5 is handed it and the profile keeps it, so no other handle takes
-//!    it in between (holder decision SL-HOLD865, finding E7).
+//! 1. A path that holds anything (a database file, a directory, a link, and any entry whose state
+//!    cannot be read) is refused, with [`ActivationError::AlreadyExists`] when it is there and
+//!    [`ActivationError::Step`] when the stat failed; nothing is read, written or removed. An entry
+//!    that cannot be inspected is never taken for a path that is free, because step 1 then removes
+//!    the key file next to it. Otherwise the profile lock of the path is taken (cards PS-865,
+//!    PS-866: the key file and the staging database are created, renamed and removed only under
+//!    it), the path is looked at again under the lock, and the leftovers of an earlier activation
+//!    that did not finish are removed: a key file without a database, a staging database, and the
+//!    locators; the name of a T1 locator is listed before its file goes, and one that cannot be
+//!    listed is kept with a warning (card PS-963). A creator in flight in another process holds the
+//!    same lock, so its key file is never taken for a leftover. Before step 5 no profile exists, so
+//!    none of those can be a profile. The lock is held from here to the end: the open of step 5 is
+//!    handed it and the profile keeps it, so no other handle takes it in between (holder decision
+//!    SL-HOLD865, finding E7). Right after the clearing the attempt list of the path is cleaned up
+//!    (card PS-959, P3), then the tier is selected (ADR 0008 section 2.3 rule 3): on T1 the draft's
+//!    root key is re-wrapped onto the OS credential store under a recorded attempt, which holds the
+//!    lock through steps 2 and 3 (`stage`).
 //! 2. The database is built **under a staging name** (`<database>.creating`):
 //!    the device id, the account binding with the seed sealed under the root
 //!    key in one transaction (PS-826), the device state (`store_new`, the
@@ -54,11 +55,14 @@
 //!    `create` have no transaction form, so the staging database is the unit
 //!    of atomicity: a failure in any of these steps leaves a staging file and
 //!    nothing else.
-//! 3. The key file is created exclusively. A failure leaves the staging file;
+//! 3. The key file is created exclusively (on T1 from the re-wrap only, never the draft's
+//!    password-only wrap). A failure leaves the staging file;
 //!    losing the race to another creator is [`ActivationError::AlreadyExists`]
 //!    and leaves that creator's key file alone.
 //! 4. One rename moves the staging database to the database path, never onto
-//!    a database file. A failure leaves the key file and the staging file.
+//!    a database file, and is synced before it counts (`KeyFiles::promote_staging`,
+//!    card PS-880). A failure before the rename leaves the key file and the
+//!    staging file; a failed sync after it leaves the database and its key file.
 //! 5. The draft is erased (every key is on disk now), the password the drafter
 //!    held is dropped, and the profile is opened like on any start, with the
 //!    password alone (as [`Profile::open`], the sealed seed of step 2, with
@@ -67,22 +71,21 @@
 //!    After a crash between step 4 and this open the profile reopens the same
 //!    way.
 //!
-//! On a failure of steps 2 to 4 the files this call made are removed, the
-//! draft is intact, and the same call can be made again. If a removal fails
-//! too the error is [`ActivationError::Leftover`]: the next activation at the
-//! path removes the same leftovers in step 1.
+//! On a failure of steps 2 to 4 the files this call made are removed, the draft is intact, and the
+//! same call can be made again. If a removal fails too the error is [`ActivationError::Leftover`]:
+//! the next activation at the path removes the same leftovers in step 1. After a failed sync of
+//! step 4 the database is there, so its key file is kept: `Leftover`, and the profile opens with
+//! the password.
 //!
 //! # Residual
 //!
-//! When both removals fail, and after a crash between steps 3 and 4, the key
-//! file and the staging database stay on disk. Together they are the whole
-//! profile (the root key, the device key `K`, the mailbox keys and the account
-//! binding) under the password, until the next activation at that path removes
-//! them. A wipe of the draft in memory cannot remove them: after such a
-//! failure a wipe leaves a profile at rest that no listing admitted. The
-//! attacker needs the files and the password; the files are owner-only and the
-//! password is Argon2id-protected (ADR 0002). It is a residual for ADR 0025
-//! section 2.8.5, not a fixed property.
+//! When both removals fail, and after a crash between steps 3 and 4, the key file and the staging
+//! database stay on disk. Together they are the whole profile (the root key, the device key `K`,
+//! the mailbox keys and the account binding) under the password, until the next activation at that
+//! path removes them. A wipe of the draft in memory cannot remove them: after such a failure a wipe
+//! leaves a profile at rest that no listing admitted. The attacker needs the files and the
+//! password; the files are owner-only and the password is Argon2id-protected (ADR 0002). It is a
+//! residual for ADR 0025 section 2.8.5, not a fixed property.
 
 use std::{fs, io, path::Path};
 
@@ -93,22 +96,22 @@ use pigeon_crypto::{
     identity_records::device_list::VerifiedDeviceList,
     seed::Seed,
 };
-use pigeon_platform::profile_lock::{LockError, ProfileLock};
+use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::StoreError,
-    key_files::{FileSystem, KeyFiles, PlatformFiles},
+    key_files::{FileSystem, PlatformFiles},
 };
 
 use super::{
     carried,
     drafter::MemoryDrafter,
     secrets::{Secrets, locked},
-    stage::build,
+    stage::{ProfileContent, write_profile},
 };
 use crate::{
     linking::{Linked, ReceivedCarriedGrant},
-    profile::{Profile, ProfileError, activation_records::ActivationRecords},
+    profile::{FirstRunChoice, Profile, ProfileError, activation_records::ActivationRecords},
 };
 
 /// Why a draft was not activated. No variant carries a key, the password or
@@ -150,6 +153,15 @@ pub enum ActivationError {
     /// leftovers first.
     #[error("the profile could not be written and a leftover could not be removed")]
     Leftover(#[source] StoreError),
+    /// The key protection of the new profile could not be set up (ADR 0008
+    /// section 2.3 rule 3, card PS-959): the OS credential store cannot answer
+    /// now or refused the set-up before anything was written but the record of
+    /// its attempt, or the re-wrap of the draft failed. Nothing of the profile
+    /// was written and the draft is intact: retry, or activate with the
+    /// password-only choice. `ProfileError::key_store_class` tells retry from
+    /// restore.
+    #[error("the key protection of the profile could not be set up")]
+    KeyProtection(#[source] ProfileError),
     /// The profile is written and the draft is erased, but opening it failed
     /// (or it holds another device id than the listing gave). Open it with
     /// `Profile::open_or_create_as_device`.
@@ -252,13 +264,30 @@ impl MemoryDrafter {
         linked: &Linked,
         database_path: &Path,
     ) -> Result<Profile, ActivationError> {
-        self.activate_in(
+        self.activate_in(&LinkedFacts::of(linked), database_path, &platform_ports())
+    }
+
+    /// As [`MemoryDrafter::activate`], with the caller's first-run choice for
+    /// the new profile (ADR 0008 section 2.3 rule 3, card PS-959): with
+    /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up that the
+    /// OS credential store cannot serve now, and that wrote nothing but the
+    /// record of its attempt, writes the draft's password-only profile instead.
+    ///
+    /// # Errors
+    ///
+    /// As [`MemoryDrafter::activate`]; with [`FirstRunChoice::FollowSelection`]
+    /// also [`ActivationError::KeyProtection`] for a store that cannot answer.
+    pub fn activate_with_choice(
+        &self,
+        linked: &Linked,
+        database_path: &Path,
+        choice: FirstRunChoice,
+    ) -> Result<Profile, ActivationError> {
+        self.activate_in_with_choice(
             &LinkedFacts::of(linked),
             database_path,
-            &Ports {
-                files: &PlatformFiles,
-                stat: &platform_stat,
-            },
+            &platform_ports(),
+            choice,
         )
     }
 
@@ -270,6 +299,17 @@ impl MemoryDrafter {
         database_path: &Path,
         ports: &Ports<'_>,
     ) -> Result<Profile, ActivationError> {
+        self.activate_in_with_choice(facts, database_path, ports, FirstRunChoice::FollowSelection)
+    }
+
+    /// As [`MemoryDrafter::activate_in`], with the first-run choice.
+    pub(crate) fn activate_in_with_choice(
+        &self,
+        facts: &LinkedFacts<'_>,
+        database_path: &Path,
+        ports: &Ports<'_>,
+        choice: FirstRunChoice,
+    ) -> Result<Profile, ActivationError> {
         let shared = self.live_items().ok_or(ActivationError::Erased)?;
         let (password, lock) = {
             let mut secrets = locked(&shared);
@@ -277,13 +317,30 @@ impl MemoryDrafter {
             check_listing(&secrets, facts)?;
             check_seed(&secrets, facts.seed)?;
             carried::check_networks(facts.grants, facts.networks)?;
-            let lock = write_profile(&secrets, database_path, facts, ports)?;
+            let content = ProfileContent {
+                secrets: &secrets,
+                device_id: facts.device_id,
+                seed: facts.seed,
+                grants: facts.grants,
+                records: &facts.records(),
+                lists: (facts.provisioning_list, facts.activation_list),
+            };
+            let lock = write_profile(&content, database_path, ports, (self.environment(), choice))?;
             // Every key is on disk: the memory copies go.
             secrets.erase();
             (password, lock)
         };
         self.slots().release(&shared);
         open_activated(database_path, &password, facts, lock)
+    }
+}
+
+/// The ports of a product activation: the platform file system and the stat of
+/// the path without following a link.
+fn platform_ports() -> Ports<'static> {
+    Ports {
+        files: &PlatformFiles,
+        stat: &platform_stat,
     }
 }
 
@@ -344,69 +401,4 @@ fn account_of(seed: &Seed) -> Result<AccountId, ActivationError> {
         .public_key()
         .map_err(|_| ActivationError::SeedMismatch)?;
     Ok(AccountId::of(&public))
-}
-
-/// The first half of step 1: only a path that is certainly free goes on.
-fn refuse_anything_at(
-    database_path: &Path,
-    stat: &dyn Fn(&Path) -> io::Result<fs::Metadata>,
-) -> Result<(), ActivationError> {
-    match stat(database_path) {
-        Ok(_) => Err(ActivationError::AlreadyExists),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(ActivationError::Step(StoreError::from(error))),
-    }
-}
-
-/// Steps 1 to 4 of the module documentation. Returns the profile lock of
-/// `database_path`, held since before the path was looked at again, for the
-/// open of step 5.
-fn write_profile(
-    secrets: &Secrets,
-    database_path: &Path,
-    facts: &LinkedFacts<'_>,
-    ports: &Ports<'_>,
-) -> Result<ProfileLock, ActivationError> {
-    refuse_anything_at(database_path, ports.stat)?;
-    // Every file of the new profile is written and removed under its lock
-    // (cards PS-865, PS-866), and the path is looked at again once it is held.
-    let mut lock = ProfileLock::acquire(database_path).map_err(lock_failure)?;
-    refuse_anything_at(database_path, ports.stat)?;
-    let key_files = KeyFiles::new(database_path, ports.files).map_err(ActivationError::Step)?;
-    key_files
-        .clear_incomplete_creation(&mut lock)
-        .map_err(ActivationError::Leftover)?;
-    match build(
-        secrets,
-        database_path,
-        (facts.device_id, facts.seed),
-        (facts.grants, &facts.records()),
-        (facts.provisioning_list, facts.activation_list),
-        (&key_files, &mut lock),
-    ) {
-        Ok(()) => Ok(lock),
-        // Another creator's key file is theirs; only the staging file is ours.
-        Err(StoreError::AlreadyExists) => {
-            key_files
-                .remove_staging(&mut lock)
-                .map_err(ActivationError::Leftover)?;
-            Err(ActivationError::AlreadyExists)
-        }
-        Err(error) => match key_files.clear_incomplete_creation(&mut lock) {
-            Ok(()) => Err(ActivationError::Step(error)),
-            Err(leftover) => {
-                tracing::warn!(%leftover, "a file of an activation that failed could not be removed");
-                Err(ActivationError::Leftover(error))
-            }
-        },
-    }
-}
-
-/// The activation error of a profile lock that could not be taken: a held lock
-/// means another handle has a profile at the path open, or is making one.
-fn lock_failure(error: LockError) -> ActivationError {
-    match error {
-        LockError::AlreadyHeld => ActivationError::AlreadyExists,
-        LockError::Io(error) => ActivationError::Step(StoreError::from(error)),
-    }
 }

@@ -6,6 +6,8 @@
 //! <db>.rootkey           version 1 ‖ wrapped root key (80 or 94) ‖ wrapped database key (61)
 //! <db>.locator-<kk>      version 1 ‖ kind byte ‖ the kind's locator; at most 4096 bytes
 //!                        (<kk> = the kind id in two lower-case hex digits, e.g. `locator-01`)
+//! <db>.t1-attempts       the T1 attempt list (format of `pigeon_platform::key_files`,
+//!                        rules in module `attempts`, card PS-967)
 //! ```
 //!
 //! Both are outside `SQLCipher` because they are read before it opens; none
@@ -26,16 +28,29 @@
 //!   its locator. A locator of another kind left by a crash is removed only
 //!   after an unlock of that key file ([`KeyFiles::remove_other_locators`]);
 //!   every rewrite takes the profile lock of this database (PS-862);
+//! - a locator of kind `0x10` goes only after its name is listed in the attempt
+//!   list with origin `0x02`, and its item goes through
+//!   [`KeyFiles::clean_up_attempts`] (module `superseded`, card PS-843); the
+//!   removal of a profile and the clearing of a creation list it once their key
+//!   file is gone, and the removal then removes its item ([`ProfileRemoved`],
+//!   card PS-963); a move
+//!   onto T1 is [`KeyFiles::change_kind_to_t1`], from the `pigeon-crypto` token of
+//!   a checked T1 re-wrap, written only over the key file it was checked against
+//!   (card PS-973);
 //! - every creation, overwrite or removal of a key file, a locator or the
 //!   database file goes through a method here that takes `&mut ProfileLock` of
 //!   this database and refuses the lock of another database before any file
 //!   operation ([`KeyFiles::create`], [`KeyFiles::replace_root_key`],
-//!   [`KeyFiles::change_kind`], [`KeyFiles::remove_other_locators`],
+//!   [`KeyFiles::change_kind`], [`KeyFiles::change_kind_to_t1`],
+//!   [`KeyFiles::remove_other_locators`],
 //!   [`KeyFiles::remove_profile`], [`KeyFiles::clear_incomplete_creation`],
-//!   [`KeyFiles::remove_staging`], [`KeyFiles::promote_staging`]); the
+//!   [`KeyFiles::remove_staging`], [`KeyFiles::promote_staging`],
+//!   [`KeyFiles::record_attempt`], [`KeyFiles::create_t1`],
+//!   [`KeyFiles::clean_up_attempts`]); the
 //!   [`FileSystem`] mutators take only a
-//!   `pigeon_platform::key_files::KeyFileTarget` minted from that lock (card
-//!   PS-865, holder decision SL-HOLD865);
+//!   `pigeon_platform::key_files::KeyFileTarget` or `StagingPromotion` minted
+//!   from that lock (cards PS-865 and PS-880, holder decisions SL-HOLD865 and
+//!   SL-HOLD-PS880);
 //! - the files are named after the canonical path of the database, the base
 //!   of the lock, for reads, writes and modes alike, so every spelling of one
 //!   database through a symlink names one key file (card PS-865, finding E11;
@@ -51,19 +66,27 @@ use std::path::{Path, PathBuf};
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
-use pigeon_platform::key_files::{self as platform_files, KeyFileTarget, ReadError, SiblingFile};
+use pigeon_platform::key_files::{KeyFileTarget, ReadError, SiblingFile};
 use pigeon_platform::profile_lock::{ProfileLock, canonical_database_path};
 
 use crate::error::StoreError;
 
+mod attempts;
+mod file_system;
 mod locator;
 mod modes;
 mod removal;
 mod rewrite;
 mod staging;
+mod superseded;
 
+pub use attempts::CleanUpReport;
+pub use file_system::{FileSystem, PlatformFiles};
 pub use locator::{LOCATOR_MAX_LEN, Locator};
 pub use modes::ReportedKeyFile;
+pub use removal::ProfileRemoved;
+pub use rewrite::KindChanged;
+pub use superseded::SupersededName;
 
 /// The newest format version of `<db>.rootkey`: the one the writer writes and
 /// the highest the reader accepts (ADR 0012 AG4).
@@ -145,98 +168,6 @@ fn wrap_error(error: LocalProtectionError) -> StoreError {
         LocalProtectionError::FormatVersionBelowFloor
         | LocalProtectionError::FormatVersionUnknown => StoreError::Protection(error),
         _ => StoreError::KeyFileMalformed,
-    }
-}
-
-/// The file operations the order of section 2.10 is made of. The product
-/// uses [`PlatformFiles`]; the crash tests wrap it to stop after any step.
-///
-/// The three mutators take a [`KeyFileTarget`], which only the held profile
-/// lock of the database mints, and no path (card PS-865, finding E1): an
-/// implementation can pass the target on to [`PlatformFiles`] or refuse it,
-/// and tells targets apart by `KeyFileTarget::role`, never by a path.
-pub trait FileSystem {
-    /// Reads a file, refusing more than `max_len` bytes.
-    ///
-    /// # Errors
-    ///
-    /// As `pigeon_platform::key_files::read_bounded`.
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError>;
-    /// Replaces the file of `target` atomically, owner-only.
-    ///
-    /// # Errors
-    ///
-    /// Any I/O failure; the file is then unchanged.
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()>;
-    /// Creates the file of `target` atomically, owner-only, failing if it
-    /// exists.
-    ///
-    /// # Errors
-    ///
-    /// [`io::ErrorKind::AlreadyExists`], or any I/O failure.
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()>;
-    /// Removes the file of `target` (a missing file is fine).
-    ///
-    /// # Errors
-    ///
-    /// Any other I/O failure.
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()>;
-    /// Whether only the owner may read or write the file (always `true`
-    /// where the profile ACL protects it).
-    ///
-    /// # Errors
-    ///
-    /// The file's metadata cannot be read.
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool>;
-    /// Sets the file back to owner-only (0600 on unix; nothing elsewhere).
-    ///
-    /// # Errors
-    ///
-    /// The permissions cannot be changed.
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()>;
-    /// Whether a regular file is at `path`, a link followed (`false` when
-    /// nothing or a directory is there): the look at the database path under
-    /// the lock (card PS-866; a port, so a double can fail it, SL-PS865 INFO).
-    ///
-    /// # Errors
-    ///
-    /// Any failure to read the entry other than its absence.
-    fn is_regular_file(&self, path: &Path) -> io::Result<bool> {
-        match std::fs::metadata(path) {
-            Ok(metadata) => Ok(metadata.is_file()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
-    }
-}
-
-/// The real file system, through `pigeon_platform::key_files`.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PlatformFiles;
-
-impl FileSystem for PlatformFiles {
-    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-        platform_files::read_bounded(path, max_len)
-    }
-
-    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        platform_files::write_atomically(target, bytes)
-    }
-
-    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-        platform_files::create_new_atomically(target, bytes)
-    }
-
-    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
-        platform_files::remove(target)
-    }
-
-    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
-        platform_files::is_owner_only(path)
-    }
-
-    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
-        platform_files::restrict_to_owner(path)
     }
 }
 
@@ -343,8 +274,11 @@ impl<'a> KeyFiles<'a> {
     /// # Errors
     ///
     /// [`StoreError::LockOfAnotherDatabase`] before anything is read, when
-    /// `lock` is not the lock of this database; [`StoreError::AlreadyExists`]
-    /// (nothing written), [`StoreError::KindMismatch`] or [`StoreError::Io`].
+    /// `lock` is not the lock of this database;
+    /// [`StoreError::T1LocatorNeedsAnAttempt`] for a locator of kind `0x10`,
+    /// whose one writer is [`KeyFiles::create_t1`] (card PS-967);
+    /// [`StoreError::AlreadyExists`] (nothing written),
+    /// [`StoreError::KindMismatch`] or [`StoreError::Io`].
     pub fn create(
         &self,
         lock: &mut ProfileLock,
@@ -352,16 +286,46 @@ impl<'a> KeyFiles<'a> {
         locator: Option<&Locator>,
     ) -> Result<(), StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
+        attempts::refuse_a_bare_t1_locator(locator)?;
         check_pair(key_file, locator)?;
+        self.write_new_profile(lock, key_file, locator)
+    }
+
+    /// The writes of [`KeyFiles::create`], after its checks: the key file is
+    /// read first and only `NotFound` goes on, then the files. It never reads or
+    /// writes the locator of kind `0x10` (card PS-963, holder SL-HOLD-PS963-r2
+    /// 2/7 W5: it refuses one, and a stale one is a stray the next unlock lists).
+    fn write_new_profile(
+        &self,
+        lock: &mut ProfileLock,
+        key_file: &KeyFile,
+        locator: Option<&Locator>,
+    ) -> Result<(), StoreError> {
+        self.refuse_an_existing_key_file()?;
+        self.write_the_files_of_a_new_profile(lock, key_file, locator)
+    }
+
+    /// [`StoreError::AlreadyExists`] unless the key file is absent: any other
+    /// answer of its read, an error included, may be an existing profile.
+    fn refuse_an_existing_key_file(&self) -> Result<(), StoreError> {
         match self
             .files
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
-            Err(ReadError::NotFound) => {}
-            Ok(_) | Err(ReadError::TooLarge | ReadError::Io(_)) => {
-                return Err(StoreError::AlreadyExists);
-            }
+            Err(ReadError::NotFound) => Ok(()),
+            Ok(_) | Err(ReadError::TooLarge | ReadError::Io(_)) => Err(StoreError::AlreadyExists),
         }
+    }
+
+    /// The locator (if the kind has one), then the key file, created
+    /// exclusively; the shared tail of [`KeyFiles::create`] and
+    /// [`KeyFiles::create_t1`] once the key file was found absent.
+    fn write_the_files_of_a_new_profile(
+        &self,
+        lock: &mut ProfileLock,
+        key_file: &KeyFile,
+        locator: Option<&Locator>,
+    ) -> Result<(), StoreError> {
         if let Some(locator) = locator {
             self.files.write_atomically(
                 Self::locator_target(lock, locator.kind()),

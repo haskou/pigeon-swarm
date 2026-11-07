@@ -32,6 +32,16 @@
 //! peer id and the address of the node). A copy that is edited cannot be
 //! accepted by a node: both messages are verified there under the device key.
 //!
+//! # Who writes the record, and who sends it
+//!
+//! Two paths keep and send a publication: the linking tail
+//! (`new_device_draft::publish`, card PS-817) and the recovery
+//! (`recovery::publication`, card PS-738). Both write through
+//! [`Profile::keep_publication`] (the record, then the private prekeys, in that
+//! order) and send through [`send_publication`] (the removed-device refusal, the
+//! bundle, the batch, then the deletion of the record), so each rule exists
+//! once.
+//!
 //! # The address of the node
 //!
 //! The batch is signed for one node only (ADR 0014 section 2.6), so a retry
@@ -50,13 +60,19 @@
 //! bytes, is [`ProfileError::PendingPublicationMalformed`] and is never read
 //! as "no record".
 
+use pigeon_crypto::prekeys::PrivatePrekeys;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_store::private_prekeys;
+use pigeon_store::{error::StoreError, private_prekeys};
 
 use super::{Profile, ProfileError};
 
-/// The name of the record in the database.
-const RECORD_NAME: &str = "publication.pending.v1";
+mod send;
+
+pub(crate) use send::send_publication;
+
+/// The name of the record in the database. Crate-visible so that a test can
+/// damage the record by its name.
+pub(crate) const RECORD_NAME: &str = "publication.pending.v1";
 
 /// The layout version byte.
 const FORMAT: u8 = 1;
@@ -122,8 +138,12 @@ impl PendingPublication {
     }
 
     fn encode(&self) -> Result<Vec<u8>, ProfileError> {
+        // 1 to 255 bytes, as `decode` requires: a record written here must be
+        // one that is read back.
         let peer_id_len = u8::try_from(self.node_peer_id.len())
-            .map_err(|_| ProfileError::PendingPublicationMalformed)?;
+            .ok()
+            .filter(|length| *length != 0)
+            .ok_or(ProfileError::PendingPublicationMalformed)?;
         let address = self.node_address.as_bytes();
         let address_len = u16::try_from(address.len())
             .ok()
@@ -149,7 +169,21 @@ impl PendingPublication {
         Ok(record)
     }
 
+    /// Reads a stored record: the structure first ([`Self::parse`]), then the
+    /// canonical-form gate ([`Self::require_canonical`]). Each layer refuses
+    /// with [`ProfileError::PendingPublicationMalformed`] on its own, so a test
+    /// can show that each one fires without the other covering for it.
     fn decode(record: &[u8]) -> Result<Self, ProfileError> {
+        let pending = Self::parse(record)?;
+        Self::require_canonical(&pending, record)?;
+        Ok(pending)
+    }
+
+    /// Reads the structure of a record: the format byte, a peer id of 1 to 255
+    /// bytes, an address of 1 to [`MAX_NODE_ADDRESS_BYTES`] bytes of UTF-8
+    /// (checked before the address is copied), the bundle length and the two
+    /// inner messages. It does not re-encode: [`Self::require_canonical`] does.
+    fn parse(record: &[u8]) -> Result<Self, ProfileError> {
         let malformed = || ProfileError::PendingPublicationMalformed;
         let (&format, rest) = record.split_first().ok_or_else(malformed)?;
         let (&peer_id_len, rest) = rest.split_first().ok_or_else(malformed)?;
@@ -170,18 +204,21 @@ impl PendingPublication {
         let bundle_len =
             usize::try_from(u32::from_be_bytes(*bundle_len)).map_err(|_| malformed())?;
         let (bundle, batch) = rest.split_at_checked(bundle_len).ok_or_else(malformed)?;
-        let pending = Self {
+        Ok(Self {
             node_peer_id: node_peer_id.to_vec(),
             node_address: node_address.to_owned(),
             bundle: DeviceBundle::decode(bundle).map_err(|_| malformed())?,
             batch: PrekeyBatch::decode(batch).map_err(|_| malformed())?,
-        };
-        // Canonical form: the record is exactly what `encode` writes, so one
-        // publication has one stored encoding.
+        })
+    }
+
+    /// Canonical form: `record` is exactly what [`Self::encode`] writes for
+    /// `pending`, so one publication has one stored encoding.
+    fn require_canonical(pending: &Self, record: &[u8]) -> Result<(), ProfileError> {
         if pending.encode()? == record {
-            Ok(pending)
+            Ok(())
         } else {
-            Err(malformed())
+            Err(ProfileError::PendingPublicationMalformed)
         }
     }
 }
@@ -192,7 +229,7 @@ impl Profile {
     ///
     /// # Errors
     /// [`ProfileError::PendingPublicationMalformed`] for a record that is not
-    /// exactly what [`Profile::keep_pending_publication`] writes;
+    /// exactly what [`Profile::keep_publication`] writes;
     /// [`ProfileError::Store`] when the record or the held prekeys cannot be
     /// read.
     pub(crate) fn publication_state(&self) -> Result<PublicationState, ProfileError> {
@@ -218,18 +255,58 @@ impl Profile {
         }
     }
 
-    /// Writes `pending`, replacing a stale record. Call it **before** the
-    /// private prekeys are kept and before any request leaves.
+    /// Keeps a publication before its first request: the record of `pending`,
+    /// then the sealed `private_prekeys`, in this order (the table of the module
+    /// documentation). If the record cannot be written nothing is kept; if the
+    /// keys cannot be kept the record stays and reads as stale, because nothing
+    /// was sent ([`PublicationState::Fresh`]). The only call the linking tail and
+    /// the recovery use to keep a publication.
+    ///
+    /// `E` is the caller's own error type, so each path keeps the variants it had.
+    ///
+    /// # Errors
+    /// [`ProfileError::PendingPublicationMalformed`] for messages that cannot
+    /// be encoded, [`ProfileError::Store`] when the record cannot be written;
+    /// [`StoreError::PrivatePrekeysAlreadyHeld`], [`StoreError::Protection`]
+    /// when the set cannot be sealed (more than the cap, a repeated id) and
+    /// [`StoreError::Sqlite`]; in each case the record stays.
+    pub(crate) fn keep_publication<E>(
+        &self,
+        pending: &PendingPublication,
+        private_prekeys: &PrivatePrekeys,
+    ) -> Result<(), E>
+    where
+        E: From<ProfileError> + From<StoreError>,
+    {
+        self.write_pending_publication(pending)?;
+        self.keep_private_prekeys(private_prekeys)?;
+        Ok(())
+    }
+
+    /// Writes `pending`, replacing a stale record. The record half of
+    /// [`Profile::keep_publication`], the only caller: no product path writes
+    /// the record without the keys that go with it.
     ///
     /// # Errors
     /// [`ProfileError::PendingPublicationMalformed`] for messages that cannot
     /// be encoded; [`ProfileError::Store`] when the write fails.
+    fn write_pending_publication(&self, pending: &PendingPublication) -> Result<(), ProfileError> {
+        self.database.put(RECORD_NAME, &pending.encode()?)?;
+        Ok(())
+    }
+
+    /// Writes the record alone, to stand for a stop between the two writes of
+    /// [`Profile::keep_publication`]. Tests only: product code keeps a
+    /// publication through `keep_publication`.
+    ///
+    /// # Errors
+    /// The errors of the record write.
+    #[cfg(test)]
     pub(crate) fn keep_pending_publication(
         &self,
         pending: &PendingPublication,
     ) -> Result<(), ProfileError> {
-        self.database.put(RECORD_NAME, &pending.encode()?)?;
-        Ok(())
+        self.write_pending_publication(pending)
     }
 
     /// Deletes the record: the node took both messages.
@@ -237,8 +314,8 @@ impl Profile {
     /// # Errors
     /// [`ProfileError::Store`] when the delete fails; the record then stays and
     /// the next publication sends the same bytes again, which the node answers
-    /// as applied.
-    pub(crate) fn finish_publication(&self) -> Result<(), ProfileError> {
+    /// as applied. Private to this module: its one caller is [`send_publication`].
+    fn finish_publication(&self) -> Result<(), ProfileError> {
         self.database.delete(RECORD_NAME)?;
         Ok(())
     }

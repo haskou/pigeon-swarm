@@ -10,9 +10,9 @@ use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::identity_pq::IdentityPqKey;
-use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::profile::ProfileContent;
+use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::intro_read_proof::IntroReadProof;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
@@ -64,6 +64,11 @@ impl Account {
 
     pub fn id(&self) -> [u8; 32] {
         *self.signer().keys().account_id().as_bytes()
+    }
+
+    /// The keys the stores verify this account's records under.
+    pub fn keys(&self) -> AccountKeys {
+        self.signer().keys().clone()
     }
 
     /// The identity public key as it is serialized in a linking bundle: the

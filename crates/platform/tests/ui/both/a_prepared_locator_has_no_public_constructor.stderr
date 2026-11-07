@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+  --> tests/ui/both/a_prepared_locator_has_no_public_constructor.rs:10:38
+   |
+10 |     let _prepared = PreparedLocator::new(KeyLocator::default());
+   |                                      ^^^ private associated function
+   |
+  ::: src/keystore/attempt.rs
+   |
+   |     pub(in crate::keystore) const fn new(locator: KeyLocator) -> Self {
+   |     ----------------------------------------------------------------- private associated function defined here

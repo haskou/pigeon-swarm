@@ -1,0 +1,13 @@
+error[E0603]: module `sealed` is private
+ --> tests/ui/fail/monotonic_clock_marker_is_private.rs:7:34
+  |
+7 | impl pigeon_platform::monotonic::sealed::Sealed for StopsWhileSuspended {}
+  |                                  ^^^^^^  ------ trait `Sealed` is not publicly re-exported
+  |                                  |
+  |                                  private module
+  |
+note: the module `sealed` is defined here
+ --> $WORKSPACE/crates/platform/src/monotonic.rs
+  |
+  | mod sealed {
+  | ^^^^^^^^^^

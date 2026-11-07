@@ -24,8 +24,32 @@ const WRAPPED: &[(&str, &str)] = &[
 /// generators: `libcrux-ml-dsa`, the second ML-DSA implementation (ADR 0012
 /// section 2.8 condition 2, `tests/deny_ml_dsa_bans.rs`), and `clap_derive`
 /// (PS-837: no derive-generated lint suppression over user code), tested at the
-/// end of this file.
-const NOT_RNG_BANS: &[&str] = &["libcrux-ml-dsa", "clap_derive"];
+/// end of this file; and the T1 store crates and `zbus` of PS-839 (ADR 0008 section
+/// 2.3 rule 5, `tests/deny_t1_store_bans.rs`); and `tokio-stream` (PS-765: its
+/// `IntervalStream` hands out a tokio `Instant` past the clock rule of the sdk), tested
+/// below `clap_derive`.
+const NOT_RNG_BANS: &[&str] = &[
+    "libcrux-ml-dsa",
+    "clap_derive",
+    "tokio-stream",
+    "keyring",
+    "keyring-core",
+    "dbus-secret-service-keyring-store",
+    "zbus-secret-service-keyring-store",
+    "apple-native-keyring-store",
+    "windows-native-keyring-store",
+    "linux-keyutils-keyring-store",
+    "db-keystore",
+    "secret-service",
+    "oo7",
+    "linux-keyutils",
+    "dbus",
+    "libdbus-sys",
+    "dbus-secret-service",
+    "zbus-secret-service",
+    "zbus",
+    "zruntime",
+];
 
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -237,6 +261,81 @@ fn a_direct_dependency_on_clap_derive_fails_cargo_deny() {
     assert!(
         report.contains("crate 'clap_derive = 0.0.0' is explicitly banned"),
         "{report}"
+    );
+}
+
+/// PS-765 (SL-HOLD-PS765 H4): the root policy bans the crate `tokio-stream`, so a direct
+/// dependency on it fails; the crate is not in the lockfile today, so the ban is the only
+/// control of the clock rule over its `IntervalStream`.
+#[test]
+fn a_direct_dependency_on_tokio_stream_fails_cargo_deny() {
+    let root_policy = repository_root().join("deny.toml");
+    let scratch = Scratch::new("tokio-stream");
+    scratch.krate("tokio-stream", &[]);
+    scratch.krate("ours", &[path_dependency("tokio-stream")]);
+    let output = scratch.check_bans("ours", &root_policy);
+    let report = text(&output);
+    assert!(!output.status.success(), "tokio-stream passed:\n{report}");
+    assert!(
+        report.contains("crate 'tokio-stream = 0.0.0' is explicitly banned"),
+        "{report}"
+    );
+}
+
+/// A `tokio-util` stub with the feature names the policy mentions, plus `codec`, a feature
+/// that reads no clock.
+fn tokio_util_stub(scratch: &Scratch) {
+    scratch.krate_with_features("tokio-util", "time = []\ncodec = []\n", &[]);
+}
+
+/// A crate that asks `tokio-util` for the given features.
+fn tokio_util_user(scratch: &Scratch, features: &[&str]) {
+    let quoted: Vec<String> = features
+        .iter()
+        .map(|feature| format!("\"{feature}\""))
+        .collect();
+    scratch.krate(
+        "ours",
+        &[format!(
+            "tokio-util = {{ path = \"../tokio-util\", default-features = false, features = [{}] }}",
+            quoted.join(", ")
+        )],
+    );
+}
+
+/// PS-765 (SL-HOLD-PS765 H4b): the root policy denies the `time` feature of `tokio-util`,
+/// whose `DelayQueue::deadline` and `Expired::deadline` read a clock past every row of the
+/// clock rule; asking for it fails with the feature-ban error.
+#[test]
+fn a_tokio_util_with_the_time_feature_fails_cargo_deny() {
+    let root_policy = repository_root().join("deny.toml");
+    let scratch = Scratch::new("tokio-util-time");
+    tokio_util_stub(&scratch);
+    tokio_util_user(&scratch, &["codec", "time"]);
+    let output = scratch.check_bans("ours", &root_policy);
+    let report = text(&output);
+    assert!(
+        !output.status.success(),
+        "tokio-util time passed:\n{report}"
+    );
+    assert!(
+        report.contains("feature 'time' for crate 'tokio-util = 0.0.0' is explicitly denied"),
+        "{report}"
+    );
+}
+
+/// Positive control for the ban above: `tokio-util` without `time` passes, so a broken
+/// harness cannot report "denied" for every input.
+#[test]
+fn a_tokio_util_without_the_time_feature_passes_cargo_deny() {
+    let scratch = Scratch::new("tokio-util-codec");
+    tokio_util_stub(&scratch);
+    tokio_util_user(&scratch, &["codec"]);
+    let output = scratch.check_bans("ours", &repository_root().join("deny.toml"));
+    assert!(
+        output.status.success(),
+        "tokio-util without time fails:\n{}",
+        text(&output)
     );
 }
 

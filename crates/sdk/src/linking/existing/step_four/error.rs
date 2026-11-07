@@ -5,6 +5,7 @@
 use crate::{
     error::{SdkError, TransportError},
     linking::LinkingError,
+    own_list::OwnListError,
     profile::ProfileError,
 };
 
@@ -74,4 +75,19 @@ pub enum StepFourError {
     /// mailboxes of the new device until they are given again.
     #[error("the device is listed but its grants could not be stored")]
     GrantsNotStored(#[source] ProfileError),
+}
+
+impl From<OwnListError> for StepFourError {
+    fn from(error: OwnListError) -> Self {
+        match error {
+            OwnListError::DeadlineOver => Self::DeadlineOver,
+            OwnListError::ConflictNotResolved => Self::DeviceListConflict,
+            OwnListError::StaleNotConfirmed => Self::StaleNotConfirmed,
+            OwnListError::VersionFloorNotReached => Self::VersionFloorNotReached,
+            OwnListError::Refused(error) => Self::Refused(error),
+            OwnListError::OutcomeUnknown => Self::OutcomeUnknown,
+            OwnListError::Signing(error) => Self::Sdk(error.into()),
+            other => Self::Sdk(other.into()),
+        }
+    }
 }

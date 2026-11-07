@@ -104,6 +104,20 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
         reason: "the test that runs `cargo clippy` on a probe: the subcommand name and `-D clippy::{lint}` flags as `Command` arguments, the file name `clippy.toml` in assertions and `expect` messages; no macro of a dependency, no attribute",
     },
     ReviewedStrings {
+        crate_name: "pigeon-sdk",
+        path: "tests/clippy_disallowed.rs",
+        count: 13,
+        sha256: "9c41fdd652a69e13581250926b983b87ea18d970051beba8550595f82c65cb16",
+        reason: "same reviewed reason as the pigeon-crypto row above (the test that runs the lint tool on a probe: the subcommand name and lint flags as `Command` arguments, the lint configuration file name in assertions, `expect` messages and the `read_to_string` of that file in the coverage checks; no macro of a dependency, no attribute); worded without the tool name so that this file's own count stays at its reviewed value (PS-978: the row said 11 for the 13 literals the file has)",
+    },
+    ReviewedStrings {
+        crate_name: "pigeon-sdk",
+        path: "tests/key_protection_bans.rs",
+        count: 12,
+        sha256: "afda2cfee66ba3b736e4e0ffffeb4d9e8f8a748b91497e6423fe6a08f62ce0ae",
+        reason: "the test of the key-protection bans, same shape as the sdk lint-probe test row above (PS-978, PS-959): the subcommand name and lint flags as `Command` arguments, the lint configuration file name in `read_to_string`, `expect` and assertion messages; read one by one, none stands in a macro that parses text into tokens and none in an attribute; worded without the tool name so that this file's own count stays at its reviewed value",
+    },
+    ReviewedStrings {
         crate_name: "pigeon-guards",
         path: "tools/guards/keylint/support/src/pinned_sites.rs",
         count: 1,

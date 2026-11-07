@@ -70,14 +70,17 @@ disk_guard_free_kib() {
 }
 
 # disk_guard_evaluate <min-gb> <volume>: df output on stdin.
+# Reads all of stdin first, before any return: a caller that pipes into this function runs under
+# `set -o pipefail`, and a function that returns before it has read the pipe kills the writer with
+# SIGPIPE, so the pipeline fails whatever the function returned (PS-965, found at the threshold 0).
 disk_guard_evaluate() {
+  _dg_df=$(cat)
   _dg_min=$1
   _dg_volume=$2
   case "$_dg_min" in
     '' | *[!0-9]*) echo "dev: DEV_MIN_FREE_GB must be a whole number of GiB, got '$_dg_min'" >&2; return 2 ;;
   esac
   [ "$_dg_min" -eq 0 ] && return 0
-  _dg_df=$(cat)
   if ! _dg_free_kib=$(printf '%s\n' "$_dg_df" | disk_guard_free_kib); then
     return 2
   fi

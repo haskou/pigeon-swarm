@@ -12,6 +12,7 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::device_join::DeviceListJoin;
+use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::Connection;
 
@@ -81,6 +82,7 @@ impl AccountKeyLookup for NoKeys {
     fn account_keys(
         &self,
         _account_id: &[u8; ACCOUNT_ID_BYTES],
+        _slot: &mut Slot<'_>,
     ) -> Result<Option<AccountKeys>, RecordStoreError> {
         Ok(None)
     }
@@ -146,7 +148,13 @@ fn expected() -> Vec<(String, String)> {
 }
 
 fn docs(path: &Path) -> Arc<SqliteIdentityDocStore> {
-    Arc::new(SqliteIdentityDocStore::open(path).unwrap())
+    Arc::new(
+        SqliteIdentityDocStore::open(
+            path,
+            crate::records::verification_gate::roomy_gate_for_tests(),
+        )
+        .unwrap(),
+    )
 }
 
 #[test]
@@ -159,7 +167,15 @@ fn the_identity_doc_store_opening_first_creates_the_whole_schema() {
 #[test]
 fn the_device_list_store_opening_first_creates_the_whole_schema_and_the_triggers() {
     let schema = schema_after(|path| {
-        drop(SqliteDeviceListStore::open(path, Arc::new(NoKeys), Arc::new(NoPurge)).unwrap());
+        drop(
+            SqliteDeviceListStore::open(
+                path,
+                Arc::new(NoKeys),
+                Arc::new(NoPurge),
+                crate::records::verification_gate::roomy_gate_for_tests(),
+            )
+            .unwrap(),
+        );
     });
 
     assert_eq!(schema, expected());
@@ -168,7 +184,14 @@ fn the_device_list_store_opening_first_creates_the_whole_schema_and_the_triggers
 #[test]
 fn the_profile_store_opening_first_creates_the_whole_schema() {
     let schema = schema_after(|path| {
-        drop(SqliteProfileStore::open(path, Arc::new(NoKeys)).unwrap());
+        drop(
+            SqliteProfileStore::open(
+                path,
+                Arc::new(NoKeys),
+                crate::records::verification_gate::roomy_gate_for_tests(),
+            )
+            .unwrap(),
+        );
     });
 
     assert_eq!(schema, expected());
@@ -184,6 +207,7 @@ fn the_bundle_store_opening_first_creates_the_whole_schema() {
                 Arc::new(NoLists),
                 &libp2p::PeerId::random(),
                 users_limits(),
+                crate::records::verification_gate::roomy_gate_for_tests(),
             )
             .unwrap(),
         );
@@ -197,7 +221,14 @@ fn opening_the_file_again_changes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("directory.db");
     drop(docs(&path));
-    drop(SqliteProfileStore::open(&path, Arc::new(NoKeys)).unwrap());
+    drop(
+        SqliteProfileStore::open(
+            &path,
+            Arc::new(NoKeys),
+            crate::records::verification_gate::roomy_gate_for_tests(),
+        )
+        .unwrap(),
+    );
 
     let connection = Connection::open(&path).unwrap();
     let count: i64 = connection
@@ -211,7 +242,15 @@ fn opening_the_file_again_changes_nothing() {
 fn a_row_for_an_account_without_a_document_aborts_with_the_unknown_account_marker() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("directory.db");
-    drop(SqliteDeviceListStore::open(&path, Arc::new(NoKeys), Arc::new(NoPurge)).unwrap());
+    drop(
+        SqliteDeviceListStore::open(
+            &path,
+            Arc::new(NoKeys),
+            Arc::new(NoPurge),
+            crate::records::verification_gate::roomy_gate_for_tests(),
+        )
+        .unwrap(),
+    );
     let connection = Connection::open(&path).unwrap();
 
     let aborted = connection

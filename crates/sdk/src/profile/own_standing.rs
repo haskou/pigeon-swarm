@@ -104,15 +104,11 @@ impl Profile {
     /// a standby device may make. A removed device revokes nothing (removed in
     /// the observed set, or in the join of the lists).
     ///
-    /// The revoke operation (card PS-025) calls this before it signs.
+    /// The revocation entries (card PS-816) call this before they sign.
     ///
     /// # Errors
     /// [`SdkError::OwnKeyStandby`], [`SdkError::OwnDeviceRemoved`]; the errors
     /// of [`Profile::own_key_standing`].
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "called by the revoke operation of card PS-025")
-    )]
     pub(crate) fn refuse_revoking_unless_allowed(
         &self,
         account_id: &AccountId,

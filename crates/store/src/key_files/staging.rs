@@ -11,19 +11,74 @@
 //! staging database is the whole profile, and the rename creates the database
 //! file. The removal goes through targets minted from the lock
 //! (`pigeon_platform::key_files::SiblingFile::Staging` and
-//! `StagingJournal`); the rename has no target form (a target names one file
-//! and holds the lock alone, so two at once cannot exist), so it is made here
-//! from the canonical database path of [`KeyFiles`], after the lock check.
+//! `StagingJournal`). A target names one file and the rename names two, so
+//! the rename goes through its own lock-bound form,
+//! `pigeon_platform::key_files::StagingPromotion` (card PS-880, holder
+//! decision SL-HOLD-PS880): both names come from the canonical database of
+//! the lock, and the platform syncs the staging file before the rename and
+//! the directory after it, so a promotion that returned is on the disk
+//! (review SL-PS866 F1). This module spells no path for it.
+//!
+//! The staging database is also created here, by [`KeyFiles::create_staging_database`]
+//! (card PS-868, SL-PS866 F2): the name comes from the canonical database path
+//! and the closed [`SiblingFile`], never from a path another crate spells, so the
+//! file a creation builds is the file `remove_staging` removes and
+//! `promote_staging` renames. `Database::create` and `SiblingFile::suffix` are
+//! banned by `clippy.toml` in every crate that could build the name again.
 
-use pigeon_platform::{key_files::SiblingFile, profile_lock::ProfileLock};
+use std::io;
+
+use pigeon_crypto::local_protection::database_key::DatabaseKey;
+use pigeon_platform::key_files::{RecordedAttempt, SiblingFile};
+use pigeon_platform::profile_lock::ProfileLock;
 
 use super::KeyFiles;
-use crate::error::StoreError;
+use crate::{database::Database, error::StoreError};
 
 /// The staging database and its rollback journal.
 const STAGING_FILES: [SiblingFile; 2] = [SiblingFile::Staging, SiblingFile::StagingJournal];
 
 impl KeyFiles<'_> {
+    /// Creates the staging database `<db>.creating` of this database, empty and
+    /// keyed with `key`, owner-only, and returns it open: the creation of a
+    /// profile and the activation of a new device write their records into it,
+    /// close it, and `promote_staging` renames it onto the database path. The
+    /// caller removes what an earlier attempt left first
+    /// ([`KeyFiles::remove_staging`]): a staging file that is there is never
+    /// reused.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when
+    /// `lock` is not the lock of this database; [`StoreError::DatabaseFile`]
+    /// with the existing file or directory untouched when the staging name is
+    /// taken; otherwise the errors of [`Database::create`] (the new file is
+    /// removed again).
+    pub fn create_staging_database(
+        &self,
+        lock: &mut ProfileLock,
+        key: &DatabaseKey,
+    ) -> Result<Database, StoreError> {
+        self.refuse_the_lock_of_another_database(lock)?;
+        Database::create(&self.sibling(SiblingFile::Staging), key)
+    }
+
+    /// [`KeyFiles::create_staging_database`] under the lock `attempt` holds: the
+    /// staging database of a T1 creation is built while its recorded attempt
+    /// lives, between the set-up of the item and [`KeyFiles::create_t1`] (holder
+    /// SL-HOLD-PS967 note 7/6 item 1). The lock stays held by the attempt.
+    ///
+    /// # Errors
+    ///
+    /// As [`KeyFiles::create_staging_database`].
+    pub fn create_staging_database_for_attempt(
+        &self,
+        attempt: &mut RecordedAttempt<'_>,
+        key: &DatabaseKey,
+    ) -> Result<Database, StoreError> {
+        self.create_staging_database(attempt.lock_mut(), key)
+    }
+
     /// Removes the staging database and its journal (a missing file is not a
     /// failure): what a creation removes before it builds its database, and
     /// after a build that failed. The key file is not touched.
@@ -38,23 +93,32 @@ impl KeyFiles<'_> {
         self.remove_staging_files(lock)
     }
 
-    /// Renames the staging database onto the database path, in one step: the
-    /// last write of a creation, after its key file. A database file that is
-    /// already there is never replaced (a rename would replace it on unix): it
-    /// is a profile.
+    /// Renames the staging database onto the database path, in one step, and
+    /// makes the rename durable before it returns: the last write of a
+    /// creation, after its key file. A database file that is already there is
+    /// never replaced (a rename would replace it on unix): it is a profile.
+    /// The rename goes through [`FileSystem::promote_staging`](super::FileSystem::promote_staging)
+    /// with a promotion minted from `lock` (card PS-880).
     ///
     /// # Errors
     ///
     /// [`StoreError::LockOfAnotherDatabase`] before any file operation, when
     /// `lock` is not the lock of this database; [`StoreError::DatabaseFile`]
-    /// with nothing renamed when a database file is there;
-    /// [`StoreError::Io`] when the database path cannot be read or the rename
-    /// fails (the staging database then stays where it was).
+    /// with nothing renamed when a database file is there, or appears at the
+    /// rename (`AlreadyExists` of the port); [`StoreError::Io`] when the
+    /// database path cannot be read or the promotion fails. A failure before
+    /// the rename leaves the staging database where it was; a failure of the
+    /// sync after it leaves the database at its path, and the key file beside
+    /// it opens it.
     pub fn promote_staging(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
         self.refuse_the_lock_of_another_database(lock)?;
         self.refuse_a_database_file()?;
-        std::fs::rename(self.sibling(SiblingFile::Staging), &self.database)?;
-        Ok(())
+        self.files
+            .promote_staging(lock.staging_promotion())
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::AlreadyExists => StoreError::DatabaseFile,
+                _ => StoreError::from(error),
+            })
     }
 
     /// The staging files, each tried; the first failure is returned after the

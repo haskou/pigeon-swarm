@@ -52,5 +52,88 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo install --locked "wasm-bindgen-cli@${WASM_BINDGEN_VERSION}" \
  && rm -rf /tmp/wasm-bindgen-cli-build \
  && wasm-bindgen --version && wasm-bindgen-test-runner --version
+# The stage `secret-service` (PS-839, ADR 0008 section 2.3 rule 5 (d)): `dbus` and `gnome-keyring` are test
+# daemons of this image only, never a dependency of a product or of the main image; `python3-dbus` is the
+# oracle of tools/dev/secret-service/control.py. The Debian package can leave gnome-keyring-daemon with
+# `cap_ipc_lock+ep`, and `no-new-privileges` of ./dev makes such a file refuse to execute (EPERM), so a capability
+# comes off when it is there, and the check after it holds either way.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends dbus gnome-keyring python3-dbus libcap2-bin \
+ && rm -rf /var/lib/apt/lists/* \
+ && { test -z "$(getcap /usr/bin/gnome-keyring-daemon)" || setcap -r /usr/bin/gnome-keyring-daemon; } \
+ && test -z "$(getcap /usr/bin/gnome-keyring-daemon)" \
+ && gnome-keyring-daemon --version \
+ && dbus-run-session -- true \
+ && python3 -I -c 'import dbus'
+# A listener of another uid for the case `a_socket_of_another_uid_gets_no_bytes` (holder case D27): a socket
+# file and an abstract name that any process can reach, and a world-readable count of the bytes received. It
+# serves one connection at a time, reading to the end, so a byte sent after a closed connection is counted
+# after everything that connection sent. Inline, so that the image tag, a hash of this file, covers it.
+COPY <<'EOF' /usr/local/bin/pigeon-foreign-uid-listener.py
+import os
+import select
+import socket
+
+DIRECTORY = "/tmp/pigeon-foreign-uid"
+ABSTRACT_NAME = "pigeon-foreign-uid-bus"
+
+
+def publish(count):
+    temporary = f"{DIRECTORY}/bytes.new"
+    with open(temporary, "w", encoding="ascii") as file:
+        file.write(str(count))
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, f"{DIRECTORY}/bytes")
+
+
+def listening(address):
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(address)
+    listener.listen(16)
+    return listener
+
+
+os.makedirs(DIRECTORY, mode=0o755, exist_ok=True)
+at_path = listening(f"{DIRECTORY}/bus")
+os.chmod(f"{DIRECTORY}/bus", 0o777)
+at_name = listening("\0" + ABSTRACT_NAME)
+total = 0
+publish(total)
+while True:
+    ready, _, _ = select.select([at_path, at_name], [], [])
+    for listener in ready:
+        connection, _ = listener.accept()
+        with connection:
+            while True:
+                received = connection.recv(65536)
+                if not received:
+                    break
+                total += len(received)
+                publish(total)
+EOF
 # The entrypoint is the base image's: it starts as root and drops to the caller's
-# uid/gid (DEV_UID/DEV_GID), so Node and Chromium never run as root.
+# uid/gid (DEV_UID/DEV_GID), so Node and Chromium never run as root. This one first
+# names the caller's uid in the container's /etc/passwd (dbus-daemon answers no client
+# of a uid it cannot look up, and the host uid has no entry here), then starts the
+# listener above under a uid of its own, and waits until it is up.
+COPY <<'EOF' /usr/local/bin/pigeon-test-entrypoint
+#!/bin/sh
+set -eu
+foreign_uid=64999
+if [ "${DEV_UID:-0}" != 0 ] && ! getent passwd "$DEV_UID" >/dev/null; then
+  echo "pigeon-dev:x:$DEV_UID:${DEV_GID:-$DEV_UID}::/tmp/dev-home:/bin/sh" >>/etc/passwd
+fi
+if [ "${DEV_UID:-0}" != "$foreign_uid" ]; then
+  setpriv --reuid="$foreign_uid" --regid="$foreign_uid" --clear-groups \
+    python3 -I /usr/local/bin/pigeon-foreign-uid-listener.py </dev/null >/dev/null 2>&1 &
+  waited=0
+  until [ -e /tmp/pigeon-foreign-uid/bytes ] || [ "$waited" -ge 100 ]; do
+    sleep 0.05
+    waited=$((waited + 1))
+  done
+fi
+exec /usr/local/bin/dev-entrypoint "$@"
+EOF
+RUN chmod 0755 /usr/local/bin/pigeon-test-entrypoint \
+ && chmod 0644 /usr/local/bin/pigeon-foreign-uid-listener.py
+ENTRYPOINT ["/usr/local/bin/pigeon-test-entrypoint"]

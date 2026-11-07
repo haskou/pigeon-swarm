@@ -10,7 +10,7 @@ use super::source::browser_millis;
 #[cfg(unix)]
 use super::source::timespec;
 use super::{
-    ElapsedClock, MonotonicClock, Reading, SuspendCountingClock, TimeSource,
+    ElapsedClock, ManualMonotonicClock, MonotonicClock, Reading, SuspendCountingClock, TimeSource,
     UNREADABLE_READING_STEP,
 };
 
@@ -316,4 +316,67 @@ fn an_impossible_browser_time_value_counts_as_unreadable() {
     ] {
         assert_eq!(browser_millis::to_duration(invalid), None, "{invalid}");
     }
+}
+
+// ---- The test double `ManualMonotonicClock` (PS-765, holder SL-HOLD-PS765 H2) ----
+
+#[test]
+fn the_stopped_double_reads_zero_at_every_read() {
+    let clock = ManualMonotonicClock::stopped();
+
+    for _ in 0..5 {
+        assert_eq!(clock.now(), Duration::ZERO);
+    }
+}
+
+#[test]
+fn the_stepping_double_moves_one_step_per_read() {
+    let step = Duration::from_millis(7);
+    let clock = ManualMonotonicClock::stepping(step);
+
+    let readings: Vec<Duration> = (0..4).map(|_| clock.now()).collect();
+
+    assert_eq!(
+        readings,
+        [
+            Duration::ZERO,
+            step,
+            Duration::from_millis(14),
+            Duration::from_millis(21)
+        ]
+    );
+}
+
+#[test]
+fn advancing_the_manual_double_moves_every_holder_of_the_handle() {
+    let handle = ManualMonotonicClock::stopped();
+    let held_by_the_code_under_test: Arc<dyn MonotonicClock> = Arc::new(handle.clone());
+    assert_eq!(held_by_the_code_under_test.now(), Duration::ZERO);
+
+    handle.advance(LV10);
+    assert_eq!(held_by_the_code_under_test.now(), LV10);
+    handle.advance(SUSPEND);
+
+    assert_eq!(held_by_the_code_under_test.now(), LV10 + SUSPEND);
+    assert_eq!(handle.now(), LV10 + SUSPEND);
+}
+
+#[test]
+fn the_manual_double_never_decreases() {
+    let clock = ManualMonotonicClock::stepping(Duration::from_secs(1));
+    let mut last = Duration::ZERO;
+    for _ in 0..3 {
+        clock.advance(Duration::ZERO);
+        let now = clock.now();
+        assert!(now >= last, "{now:?} after {last:?}");
+        last = now;
+    }
+
+    // At the top of the range the time saturates instead of wrapping to zero.
+    clock.advance(Duration::MAX);
+    let at_the_top = clock.now();
+    clock.advance(Duration::from_secs(1));
+
+    assert!(clock.now() >= at_the_top);
+    assert_eq!(clock.now(), Duration::from_nanos(u64::MAX));
 }

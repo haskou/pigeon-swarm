@@ -1,0 +1,5 @@
+error[E0599]: no variant, associated function, or constant named `default` found for enum `FirstRunChoice` in the current scope
+ --> tests/ui/fail/first_run_choice_has_no_default.rs:8:21
+  |
+8 |     FirstRunChoice::default()
+  |                     ^^^^^^^ variant, associated function, or constant not found in `FirstRunChoice`

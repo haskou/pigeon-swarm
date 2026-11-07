@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::chunks::{FULL_CHUNK_LEN, TAG_LEN, chunk_count_for_plaintext};
 use super::error::HistoryError;
@@ -19,9 +20,7 @@ use super::{HEADER_LEN, HistoryHeader};
 use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::kdf::UnlockBudget;
 use crate::local_protection::hedge_key::HedgeKey;
-use crate::local_protection::{
-    MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
-};
+use crate::local_protection::{PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only};
 use crate::password::Password;
 use crate::random::tests::{counting, with_planted_r};
 use crate::seed::Seed;
@@ -220,20 +219,12 @@ impl MemoryProbe for NoProbe {
     }
 }
 
-struct StillClock;
-
-impl MonotonicClock for StillClock {
-    fn now(&self) -> Duration {
-        Duration::ZERO
-    }
-}
-
 /// The public writer with a real hedge key, derived from a real root key (the
 /// 256 MiB Argon2id of the password-only wrap, as the local-protection tests do).
 #[test]
 fn the_public_writer_seals_with_a_hedge_key_derived_from_a_root_key() {
     let _lock = crate::test_support::exclusive_memory_lock();
-    let (probe, clock, gate) = (NoProbe, StillClock, UpgradeGate::new());
+    let (probe, clock, gate) = (NoProbe, ManualMonotonicClock::stopped(), UpgradeGate::new());
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
         memory: &probe,

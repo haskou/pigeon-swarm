@@ -178,6 +178,24 @@ disallowed-methods = [
   { path = "crypto_common::Generate::try_generate", reason = "OS draw through SysRng outside the ADR 0013 section 3.6 path; ML-DSA keys come from the seed (ADR 0012 section 2.8 condition 6)" },
   { path = "crypto_common::KeyInit::generate_key", reason = "deprecated key generation from a caller RNG; `allow(deprecated)` would silence its only warning; ML-DSA keys come from the seed (review SL-R-PS265 F3)" },
   # ---- crate-specific entries: edit only below this line (PS-748) ----
+  # ---- PS-868 file bans: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read this block) ----
+  { path = "pigeon_platform::profile_lock::ProfileLock::sibling_target", reason = "mints a target at a file beside the database from a lock; only pigeon_store names the files of a profile (PS-868, SL-HOLD865 E5)" },
+  { path = "pigeon_platform::profile_lock::ProfileLock::database_target", reason = "mints a target at the database from a lock; only pigeon_store names the files of a profile (PS-868, SL-HOLD865 E5)" },
+  { path = "pigeon_platform::key_files::write_atomically", reason = "replaces a key file or a locator; only pigeon_store calls it, under the profile lock (PS-868)" },
+  { path = "pigeon_platform::key_files::create_new_atomically", reason = "creates a key file or a locator; only pigeon_store calls it, under the profile lock (PS-868)" },
+  { path = "pigeon_platform::key_files::remove", reason = "removes a key file or a locator; only pigeon_store calls it, under the profile lock (PS-868)" },
+  { path = "pigeon_platform::key_files::create_new_private", reason = "returns a writable handle at a path; only pigeon_store creates a database file (PS-868, SL-HOLD865 E6)" },
+  { path = "pigeon_platform::key_files::restrict_to_owner", reason = "changes the mode of a key file; only pigeon_store calls it, after an unlock (PS-868)" },
+  { path = "pigeon_platform::key_files::SiblingFile::suffix", reason = "renders the name of a file beside the database as text; ask pigeon_store, which names it from the canonical database (PS-868, SL-PS866 F2)" },
+  { path = "pigeon_platform::profile_lock::ProfileLock::staging_promotion", reason = "mints the promotion of the staging database onto the database path from a lock; only pigeon_store renames it, after its refusals (PS-880, SL-HOLD-PS880)" },
+  { path = "pigeon_platform::key_files::promote_staging", reason = "renames the staging database onto the database path, replacing a database on unix; only pigeon_store calls it, after refusing a database file (PS-880, SL-HOLD-PS880)" },
+  # ---- PS-868 file bans: end ----
+  # ---- PS-967 attempt bans: begin (hand-written; the cases of tools/guards/tests/clippy_bans.rs read this block with the PS-868 block) ----
+  { path = "pigeon_platform::key_files::record_attempt", reason = "writes a name into the attempt list of a profile and mints the recorded attempt; only pigeon_store records an attempt, under the profile lock (PS-967, SL-HOLD-PS967 8/6)" },
+  { path = "pigeon_platform::key_files::retire_attempts", reason = "drops names from the attempt list of a profile, so a clean-up would never remove their items; only pigeon_store retires an entry (PS-967, SL-HOLD-PS967 8/6)" },
+  { path = "pigeon_platform::key_files::record_superseded_name", reason = "lists a T1 name with origin 0x02 in the attempt list of a profile, so a clean-up removes its item; only pigeon_store lists the name it read from the profile own T1 locator, under the profile lock (PS-843, SL-HOLD-PS843-r2 2/6 W2)" },
+  { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it (PS-967, SL-HOLD-PS967 7/6 item 1)" },
+  # ---- PS-967 attempt bans: end ----
   { path = "pigeon_platform::keystore::FactorSource::raw_output", reason = "the raw output of a factor source is read only in factor.rs (card PS-863); use derive_factor" },
   { path = "pigeon_platform::keystore::RawOutput::bytes", reason = "the raw output of a factor source is read only in factor.rs (card PS-863); use derive_factor" },
   { path = "signal_crypto::aes_256_cbc_encrypt", reason = "AES-CBC with a chosen key and no authentication: use a typed sealer of local_protection (PS-863)" },

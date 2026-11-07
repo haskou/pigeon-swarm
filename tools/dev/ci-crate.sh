@@ -42,6 +42,9 @@
 #   3. Tests that read a document of docs/: pigeon-cli and pigeon-node
 #      `guide_tests::` compare docs/guide/{cli,node}.md with the program, so a
 #      guide edit alone (a docs-only card) is checked.
+#      pigeon-node `request_limiter::tests::the_stated_prefix_count_...` reads the
+#      one document docs/architecture/v1-design.md (the spec states the numbers
+#      the test computes), so a spec edit alone is checked.
 # Not on the list, with the reason, in the completeness guard of
 # ci-crate-selftest.sh (every .rs file under crates/ and apps/ with a marker such as
 # `"../../` is either covered by a scan entry or on a reviewed exclusion list
@@ -51,7 +54,28 @@
 # file or module would otherwise leave the term empty. The live self-test proves
 # every term selects at least one test in this repository.
 #
-# Use:   bash tools/dev/ci-crate.sh [--plan] <package>...
+# Two modes (PS-953, SL-HOLD-PS953; handbook Definition of Done, step 2):
+#   owner   (default)  fmt, clippy on the closure, members, `package(<given>)` plus the
+#                      scan terms, doc and the cheap global stages. The tests of the
+#                      DEPENDENTS are not run: the banner says so, and the run is not review
+#                      evidence. Clippy on the closure covers the cargo check of the handbook.
+#   review  (--review) the dependents' tests, once, by the reviewer, on a forced rebuild:
+#                      1 self-test, 2 tag the target root, 3 `cargo clean -p` of EVERY
+#                      package of the metadata whose source is null (workspace members, the
+#                      generated `<member>-tests` packages, path dependencies outside the
+#                      workspace), then the fingerprint sweep and its post-check, 4 nextest
+#                      `rdeps(<given>)` plus the scan terms with --no-fail-fast and
+#                      --no-tests=fail, 5 clippy on the given packages. Steps 1 to 3 stop at
+#                      the first failure. It reads no changed-file list and calls no git.
+# Why the clean is not enough alone: cargo decides that a unit is fresh from the mtime of
+# its sources against the build time it recorded, so an edit with an old mtime (rsync -a,
+# touch -d, a restored copy) leaves a stale green on a reused target volume. `cargo clean
+# -p` reaches only the main target directory; trybuild keeps its own build output below
+# <target>/tests/trybuild, so every `.fingerprint` folder under the metadata target
+# directory is swept of `<package>-*` too, and the sweep is checked afterwards, because
+# the exit status of `cargo clean` proves nothing (it can remove nothing and exit 0).
+#
+# Use:   bash tools/dev/ci-crate.sh [--plan] [--review] <package>...
 #        `--plan` prints the closure, the stage list and every command without
 #        running anything (the self-test drives it this way).
 #        CI_CRATE_METADATA=<file> reuses `cargo metadata` output instead of
@@ -74,6 +98,11 @@ cc_here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tools/dev/ci-stages.sh
 source "$cc_here/ci-stages.sh"
 
+# The mode of this run: owner (the default) or review. Stages read it; cc_main sets it.
+CC_MODE=owner
+# What a run calls its result in the loud override warning.
+CC_RESULT_NAME=card-tier
+
 # Dispatches one stage to the card-tier implementation. Redefined AFTER the
 # source on purpose: ci-stages.sh installs its own `just <stage>` dispatcher,
 # and its keep-going runner and PASS/FAIL summary are exactly what we want.
@@ -83,7 +112,7 @@ ci_stage_invoke() {
 
 # Usage line, for exit-2 diagnostics.
 cc_usage() {
-    echo "usage: bash tools/dev/ci-crate.sh [--plan] <package>..." >&2
+    echo "usage: bash tools/dev/ci-crate.sh [--plan] [--review] <package>..." >&2
 }
 
 # Rejects the guard tool's package names early. tools/guards is a separate
@@ -333,6 +362,7 @@ cc_scan '(package(pigeon-sdk) & binary(f06_link_device))' crates/sdk/tests/f06_l
 cc_scan '(package(pigeon-cli) & binary(notices))' crates/cli/tests/notices.rs '' 'crates/cli/tests/notice_support/node_process.rs'
 cc_scan '(package(pigeon-cli) & test(guide_tests::))' crates/cli/src/main.rs 'mod guide_tests;' 'crates/cli/src/guide_tests.rs'
 cc_scan '(package(pigeon-node) & test(guide_tests::))' crates/node/src/lib.rs 'mod guide_tests;' 'crates/node/src/guide_tests.rs'
+cc_scan '(package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))' crates/node/src/request_limiter.rs 'mod tests;' 'crates/node/src/request_limiter/tests.rs'
 
 # Fails loudly when an anchor of a scan term is gone (a renamed test file or
 # module would leave the term selecting nothing, or make nextest refuse it).
@@ -356,21 +386,32 @@ cc_check_scan_anchors() {
 # The nextest run of the card tier. Split from the stage so the live self-test
 # (a scratch workspace, no repository files) can run exactly this command.
 cc_nextest() {
-    # One rdeps() term per package GIVEN on the command line, not per closure
-    # member: nextest expands rdeps itself, and the closure is what it yields.
+    # One term per package GIVEN on the command line, not per closure member: in
+    # review mode nextest expands rdeps itself, and the closure is what it yields.
     # The workspace-scanning tests are added after them, whatever the packages.
     cc_check_scan_anchors || return 1
-    local expr="" pkg term
+    local expr="" kind=package pkg term
+    # The owner runs the given packages only: the dependents' tests are the reviewer's run
+    # (handbook Definition of Done, step 2; the review mode in the header).
+    if [[ $CC_MODE == review ]]; then
+        kind=rdeps
+    fi
     for pkg in "${CC_GIVEN[@]}"; do
         if [[ -n $expr ]]; then
             expr+=" | "
         fi
-        expr+="rdeps($pkg)"
+        expr+="$kind($pkg)"
     done
     for term in "${CC_SCAN_TERMS[@]}"; do
         expr+=" | $term"
     done
-    cc_exec cargo nextest run --locked --workspace --no-tests=pass -E "$expr"
+    if [[ $CC_MODE == review ]]; then
+        # --no-fail-fast: one red test must not hide the rest; --no-tests=fail: a filter that
+        # selects nothing must not pass.
+        cc_exec cargo nextest run --locked --workspace --no-fail-fast --no-tests=fail -E "$expr"
+    else
+        cc_exec cargo nextest run --locked --workspace --no-tests=pass -E "$expr"
+    fi
 }
 
 cc_stage_test() {
@@ -423,7 +464,17 @@ cc_stage_wasm() {
     cc_exec "${CI_CRATE_JUST:-just}" wasm
 }
 
-# Fixed cheap stages plus the two conditional ones, in dependency order: a
+cc_stage_secret-service() {
+    # Skipping silently would report a green card whose T1 adapter never met a real
+    # daemon; the fix is the same image as the wasm stage (docs/dev.md).
+    if [[ ${CC_PLAN:-0} -ne 1 ]] && ! command -v dbus-run-session >/dev/null; then
+        echo "secret-service stage needs the test daemons: run DEV_WASM=1 ./dev just ci-crate <packages>" >&2
+        return 1
+    fi
+    cc_exec "${CI_CRATE_JUST:-just}" secret-service
+}
+
+# Fixed cheap stages plus the conditional ones, in dependency order: a
 # compile error should be reported before the slow product/wasm builds. `members`
 # follows clippy: it is a plain `cargo check` per crate and a name that only
 # compiles through unified features is a compile error there.
@@ -435,6 +486,12 @@ cc_select_stages() {
     if cc_has_any pigeon-crypto pigeon-platform; then
         CC_STAGES+=(wasm)
     fi
+    # The sdk opens a profile on T1 through the product path (PS-959, holder H14):
+    # an sdk-only card meets the real daemon too, and so does a cli-only card, whose
+    # create-identity binary runs on the stage keyring (PS-994).
+    if cc_has_any pigeon-crypto pigeon-platform pigeon-sdk pigeon-cli; then
+        CC_STAGES+=(secret-service)
+    fi
 }
 
 # Real runs only: the overrides replace the repository's metadata and the
@@ -445,7 +502,7 @@ cc_warn_overrides() {
     local variable
     for variable in CI_CRATE_METADATA CI_CRATE_JUST CI_CRATE_SELFTEST_RUNNING; do
         if [[ -n ${!variable:-} ]]; then
-            echo "ci-crate: WARNING $variable is set (${!variable}): test override, this run is not a card-tier result" >&2
+            echo "ci-crate: WARNING $variable is set (${!variable}): test override, this run is not a $CC_RESULT_NAME result" >&2
         fi
     done
 }
@@ -471,12 +528,234 @@ cc_run_selftest() {
     echo "ci-crate: selftest passed in $((SECONDS - started)) s"
 }
 
-cc_main() {
-    local plan=0
-    if [[ ${1:-} == --plan ]]; then
-        plan=1
-        shift
+# ---------------------------------------------------------------------------
+# Review mode and tool clean (PS-953, SL-HOLD-PS953). See the header for the why.
+# ---------------------------------------------------------------------------
+
+# Reads a cargo metadata file and prints the review inputs: the metadata target directory on
+# the first line, then the name of every package to clean, one per line, sorted: every
+# workspace member and every other package whose source is null (a path dependency outside
+# the workspace; the generated `<member>-tests` packages of trybuild are swept by name, see
+# cc_walk_fingerprints). A new member or path dependency needs no edit of this script.
+# Exit 2, with a message, on input a sweep must not run on: no members, no packages array, a
+# package without a `source` key, no target directory, a relative one, the filesystem root,
+# a `..` part, or a package name outside [a-z0-9_-] (it would become a glob or an option).
+cc_review_inputs() {
+    python3 -I - "$1" <<'PY'
+import json
+import re
+import sys
+
+path = sys.argv[1]
+
+
+def die(message):
+    sys.stderr.write("ci-crate: review: %s\n" % message)
+    sys.exit(2)
+
+
+try:
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+except (OSError, ValueError) as exc:
+    die("cannot read cargo metadata %s: %s" % (path, exc))
+if not isinstance(data, dict):
+    die("%s: cargo metadata is not a JSON object" % path)
+members = data.get("workspace_members")
+if not isinstance(members, list) or not members:
+    die("%s: cargo metadata has no workspace_members" % path)
+packages = data.get("packages")
+if not isinstance(packages, list) or not packages:
+    die("%s: cargo metadata has no packages array" % path)
+target = data.get("target_directory")
+if not isinstance(target, str) or not target:
+    die("%s: cargo metadata has no target_directory" % path)
+if not target.startswith("/") or target.rstrip("/") == "" or ".." in target.split("/") or "\n" in target:
+    die("%s: unsafe target_directory %r (want an absolute path, not the root, no .. part)" % (path, target))
+
+safe_name = re.compile(r"^[a-z0-9_][a-z0-9_-]*$")
+names = set()
+member_ids = set(members)
+member_found = set()
+for package in packages:
+    if not isinstance(package, dict) or not isinstance(package.get("name"), str):
+        die("%s: a package entry without a name" % path)
+    if "source" not in package:
+        die("%s: package %s has no source key" % (path, package["name"]))
+    is_member = package.get("id") in member_ids
+    if is_member:
+        member_found.add(package["id"])
+    if package["source"] is None or is_member:
+        if not safe_name.match(package["name"]):
+            die("%s: unsafe package name %r" % (path, package["name"]))
+        names.add(package["name"])
+if member_found != member_ids:
+    die("%s: workspace_members without a package entry: %d" % (path, len(member_ids - member_found)))
+sys.stdout.write(target.rstrip("/") + "\n")
+sys.stdout.write("\n".join(sorted(names)) + "\n")
+PY
+}
+
+# Writes the cache directory tag cargo itself writes into a target directory it creates. The root of a
+# docker volume has none, and `cargo clean -p` refuses a directory without it (the same text as
+# tools/guards/keylint/run.sh, held_stable_clippy). An existing tag is left alone.
+cc_tag_target_root() {
+    local directory=$1
+    mkdir -p "$directory" || return 1
+    if [[ ! -e $directory/CACHEDIR.TAG ]]; then
+        printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n' >"$directory/CACHEDIR.TAG"
     fi
+}
+
+# cc_walk_fingerprints <sweep|check> <target directory> <package>...
+# sweep: removes `<package>-*` from every `.fingerprint` folder below the target directory: the main
+#        debug and release folders, the wasm and other triple folders, and the nested builds of
+#        trybuild (`tests/trybuild/debug`, `tests/trybuild/<triple>/debug`), which `cargo clean -p`
+#        never reaches. A prefix may also remove a longer package name: that only rebuilds it.
+# check: fails (exit 1, the path named) when one of them is still there. The exit status of
+#        `cargo clean` proves nothing, so this is the post-condition of the whole clean.
+# The walk never follows a link and never enters a `.fingerprint` folder.
+cc_walk_fingerprints() {
+    python3 -I - "$@" <<'PY'
+import os
+import shutil
+import sys
+
+mode, target, names = sys.argv[1], sys.argv[2], sys.argv[3:]
+if mode not in ("sweep", "check") or not os.path.isabs(target) or not names:
+    sys.stderr.write("ci-crate: fingerprint walk: bad arguments\n")
+    sys.exit(2)
+prefixes = tuple(name + "-" for name in names)
+
+
+def walk_error(error):
+    sys.stderr.write("ci-crate: cannot read %s\n" % error.filename)
+    sys.exit(1)
+
+
+folders = removed = 0
+survivors = []
+for directory, subdirectories, _ in os.walk(target, onerror=walk_error):
+    if os.path.basename(directory) != ".fingerprint":
+        continue
+    subdirectories[:] = []
+    folders += 1
+    for entry in sorted(os.listdir(directory)):
+        if not entry.startswith(prefixes):
+            continue
+        path = os.path.join(directory, entry)
+        if mode == "check":
+            survivors.append(path)
+            continue
+        try:
+            if os.path.islink(path) or not os.path.isdir(path):
+                os.unlink(path)
+            else:
+                shutil.rmtree(path)
+        except OSError as exc:
+            sys.stderr.write("ci-crate: cannot remove %s: %s\n" % (path, exc))
+            sys.exit(1)
+        removed += 1
+if survivors:
+    for path in survivors:
+        sys.stderr.write("ci-crate: a package fingerprint survived the sweep: %s\n" % path)
+    sys.exit(1)
+print("ci-crate: %s: %d .fingerprint folders under %s, %d entries removed" % (mode, folders, target, removed))
+PY
+}
+
+cc_sweep_fingerprints() {
+    cc_walk_fingerprints sweep "$@"
+}
+
+cc_check_fingerprints() {
+    cc_walk_fingerprints check "$@"
+}
+
+# Steps 2 and 3 of the review mode: tag the target root, `cargo clean -p` of every package, sweep,
+# post-check. cc_review_clean <target directory> <package>...  Stops at the first failure: a test
+# that runs after a failed clean would be a stale green.
+cc_review_clean() {
+    local target=$1 name
+    shift
+    cc_exec cc_tag_target_root "$target" || return 1
+    for name in "$@"; do
+        cc_exec cargo clean --locked -p "$name" || return 1
+    done
+    cc_exec cc_sweep_fingerprints "$target" "$@" || return 1
+    cc_exec cc_check_fingerprints "$target" "$@"
+}
+
+# Reads the review inputs of a metadata file into CC_REVIEW_TARGET and CC_REVIEW_NAMES. Called in
+# the current shell, not in `$(...)`: a usage error must exit this run with 2.
+cc_read_review_inputs() {
+    local inputs name
+    inputs=$(cc_review_inputs "$1") || exit 2
+    CC_REVIEW_TARGET=${inputs%%$'\n'*}
+    CC_REVIEW_NAMES=()
+    while IFS= read -r name; do
+        if [[ -n $name ]]; then
+            CC_REVIEW_NAMES+=("$name")
+        fi
+    done < <(printf '%s\n' "${inputs#*$'\n'}")
+}
+
+# Clippy on the GIVEN packages through the card-tier clippy stage itself, so the
+# one place that starts clippy (and drops the configuration directory variable) is the
+# only place. The closure is shadowed for the call: the host row and the wasm row follow the
+# given packages.
+cc_stage_review_clippy() {
+    local -a CC_CLOSURE=("${CC_GIVEN[@]}")
+    cc_stage_clippy
+}
+
+# The tests of the review mode: the same stage as the card tier, read in review mode by cc_nextest.
+cc_stage_review_test() {
+    cc_stage_test
+}
+
+# The review run. cc_review_main <metadata file> <plan: 0|1>
+cc_review_main() {
+    local metadata=$1 plan=$2
+    CC_MODE=review
+    CC_RESULT_NAME=review
+    cc_read_review_inputs "$metadata"
+    if [[ $plan -eq 1 ]]; then
+        printf 'mode: review\n'
+        printf 'given: %s\n' "${CC_GIVEN[*]}"
+        printf 'stages: review_test review_clippy\n'
+        cc_review_clean "$CC_REVIEW_TARGET" "${CC_REVIEW_NAMES[@]}" || return 1
+        cc_stage_review_test || return 1
+        cc_stage_review_clippy || return 1
+        return 0
+    fi
+    cc_warn_overrides
+    echo "ci-crate-review: given: ${CC_GIVEN[*]}"
+    echo "ci-crate-review: removes the build output and fingerprints of ${#CC_REVIEW_NAMES[@]} packages first, then tests the dependents and lints the given crates; the result binds this tree: a source edit after this run means a rerun"
+    cc_run_selftest || return 1
+    if ! cc_review_clean "$CC_REVIEW_TARGET" "${CC_REVIEW_NAMES[@]}"; then
+        echo "ci-crate-review: the clean or its post-check failed: no test ran" >&2
+        return 1
+    fi
+    ci_run_stages review_test review_clippy || return 1
+}
+
+cc_main() {
+    local plan=0 review=0
+    CC_MODE=owner
+    CC_RESULT_NAME=card-tier
+    while [[ ${1:-} == --* ]]; do
+        case $1 in
+            --plan) plan=1 ;;
+            --review) review=1 ;;
+            *)
+                echo "ci-crate: unknown option: $1" >&2
+                cc_usage
+                return 2
+                ;;
+        esac
+        shift
+    done
     if [[ $# -eq 0 ]]; then
         echo "ci-crate: no package given" >&2
         cc_usage
@@ -517,6 +796,10 @@ cc_main() {
     done
 
     CC_PLAN=$plan
+    if [[ $review -eq 1 ]]; then
+        cc_review_main "$metadata" "$plan"
+        return
+    fi
     cc_select_stages
 
     if [[ $plan -eq 1 ]]; then
@@ -532,6 +815,7 @@ cc_main() {
     cc_warn_overrides
     printf 'ci-crate: crates: %s\n' "${CC_CLOSURE[*]}"
     printf 'ci-crate: stages: %s\n' "${CC_STAGES[*]}"
+    echo "ci-crate: owner mode: the tests of the dependents are NOT run and this is not review evidence (the reviewer runs just ci-crate-review)"
     cc_run_selftest || return 1
     ci_run_stages "${CC_STAGES[@]}" || return 1
 }

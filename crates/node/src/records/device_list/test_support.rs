@@ -18,6 +18,7 @@ use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::seed::Seed;
+use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceList, RecordSignature, Signed};
 use rusqlite::{Connection, params};
 
@@ -61,10 +62,16 @@ impl Account {
     pub(super) fn keys(&self) -> AccountKeys {
         let doc = self.signer().identity_doc(1, Vec::new()).unwrap();
         let account = *self.signer().keys().account_id();
-        VerifiedIdentityDoc::verify(&doc, &account, None, None)
-            .unwrap()
-            .keys()
-            .clone()
+        VerifiedIdentityDoc::verify_gated(
+            &doc,
+            &account,
+            None,
+            None,
+            &mut crate::records::verification_gate::roomy_gate_for_tests().slot(),
+        )
+        .unwrap()
+        .keys()
+        .clone()
     }
 
     pub(super) fn account_bytes(&self) -> [u8; ACCOUNT_ID_BYTES] {
@@ -142,6 +149,7 @@ impl AccountKeyLookup for KeyBook {
     fn account_keys(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
+        _slot: &mut Slot<'_>,
     ) -> Result<Option<AccountKeys>, RecordStoreError> {
         Ok(lock(&self.0).get(account_id).cloned())
     }
@@ -338,7 +346,11 @@ impl Fixture {
 /// Stores `account`'s first `IdentityDoc` in the file at `path`, as the node's
 /// `IdentityDoc` store does.
 fn store_the_identity_doc(path: &std::path::Path, account: &Account) {
-    let docs = SqliteIdentityDocStore::open(path).unwrap();
+    let docs = SqliteIdentityDocStore::open(
+        path,
+        crate::records::verification_gate::roomy_gate_for_tests(),
+    )
+    .unwrap();
     let doc = account.signer().identity_doc(1, Vec::new()).unwrap();
     assert!(matches!(
         docs.publish(&doc).unwrap(),
@@ -351,7 +363,13 @@ fn open(
     keys: &Arc<KeyBook>,
     bundles: &Arc<BundleSpy>,
 ) -> SqliteDeviceListStore {
-    SqliteDeviceListStore::open(path, keys.clone(), bundles.clone()).unwrap()
+    SqliteDeviceListStore::open(
+        path,
+        keys.clone(),
+        bundles.clone(),
+        crate::records::verification_gate::roomy_gate_for_tests(),
+    )
+    .unwrap()
 }
 
 fn raw(path: &std::path::Path) -> Connection {

@@ -38,6 +38,7 @@ pub mod prekeys;
 mod probe;
 pub mod profile;
 mod refusal;
+pub mod verification_gate;
 mod versioned;
 mod write_path;
 
@@ -49,6 +50,8 @@ mod database_tests;
 mod delete_guard_tests;
 #[cfg(test)]
 mod delete_lock_tests;
+#[cfg(test)]
+pub(crate) mod gate_tests;
 #[cfg(test)]
 mod opening_tests;
 #[cfg(test)]

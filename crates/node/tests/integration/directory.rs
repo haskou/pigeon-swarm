@@ -14,17 +14,24 @@
 
 use crate::common;
 
-use std::{sync::Arc, time::Instant};
+use std::{
+    num::NonZeroUsize,
+    sync::Arc,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
 
 use clap::Parser as _;
 use common::records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX};
 use common::{NodeProcess, TestClient, WAIT, is_probe_answer, peer_of, probe_request};
 use libp2p::{Multiaddr, PeerId, identity::Keypair};
 use pigeon_crypto::clock::Clock;
+use pigeon_crypto::identity_records::profile::VerifiedProfile;
+use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_node::{
     config::Config,
-    directory::DirectoryStores,
+    directory::{DIRECTORY_DB_FILE, DirectoryStores},
     mailbox_v1,
     node::{Node, NodeEvent},
     store::SqliteMailboxStore,
@@ -287,6 +294,12 @@ async fn serve_both(extra_args: &[&str]) -> Served {
         .unwrap()
         .serving_directory(stores.service())
         .serving_mailbox_v1(mailbox_v1.service);
+    run_node(node, data).await
+}
+
+/// Runs `node` until the returned [`Served`] is dropped and waits until it
+/// listens.
+async fn run_node(node: Node, data: tempfile::TempDir) -> Served {
     let (stop, stopped) = oneshot::channel::<()>();
     let (events, mut report) = mpsc::unbounded_channel();
     tokio::spawn(node.run(
@@ -470,4 +483,135 @@ async fn a_node_without_a_directory_service_answers_nothing_on_the_protocol() {
         .directory_request(peer, fetch(RecordKind::Profile, &Account::alice()))
         .await;
     assert!(answer.is_err());
+}
+
+/// Verifications held on other threads until it is dropped: the one permit of a
+/// gate of one permit and one waiting place, and the place.
+struct FullGate {
+    releases: Vec<std::sync::mpsc::Sender<()>>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl FullGate {
+    /// The longest a wait for the gate's counts lasts; it only stops a hang.
+    const HANG_GUARD: Duration = Duration::from_secs(30);
+
+    fn fill(gate: &Arc<VerificationGate>, account: &Account) -> Self {
+        let mut full = Self {
+            releases: Vec::new(),
+            threads: Vec::new(),
+        };
+        full.hold(gate, account);
+        Self::wait_until(|| gate.permits_out_for_tests() == 1);
+        full.hold(gate, account);
+        Self::wait_until(|| gate.queued_for_tests() == 1);
+        full
+    }
+
+    fn hold(&mut self, gate: &Arc<VerificationGate>, account: &Account) {
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (gate, keys, record) = (gate.clone(), account.keys(), account.profile(1, "holder"));
+        self.threads.push(thread::spawn(move || {
+            let mut slot = gate.slot();
+            VerifiedProfile::verify_gated(&record, &keys, None, &mut slot).unwrap();
+            // Returns when the sender is dropped: the release.
+            let _ = released.recv();
+        }));
+        self.releases.push(release);
+    }
+
+    fn wait_until(condition: impl Fn() -> bool) {
+        let deadline = Instant::now() + Self::HANG_GUARD;
+        while !condition() {
+            assert!(Instant::now() < deadline, "the gate did not fill");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+impl Drop for FullGate {
+    fn drop(&mut self) {
+        self.releases.clear();
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// An in-process node that serves the directory over `gate`, which the test
+/// holds: a node of the product builds its own from its flags and has nothing a
+/// test could fill.
+async fn serve_directory_over(gate: &Arc<VerificationGate>) -> Served {
+    let data = tempfile::tempdir().unwrap();
+    let config = Config::try_parse_from([
+        "pigeon-node",
+        "--listen",
+        LISTEN_TCP,
+        "--data-dir",
+        data.path().to_str().unwrap(),
+        "--allow-new-identities",
+        "--max-identities",
+        "10",
+        "--served-network",
+        SERVED_NETWORK_HEX,
+    ])
+    .unwrap();
+    config.validate().unwrap();
+    let keypair = Keypair::generate_ed25519();
+    let peer_id = PeerId::from(keypair.public());
+    let stores = DirectoryStores::open(
+        &config.data_dir.join(DIRECTORY_DB_FILE),
+        &peer_id,
+        config.identity_admission.policy().unwrap(),
+        config.prekey_limits().unwrap(),
+        gate,
+        config.publish_share().unwrap(),
+    )
+    .unwrap();
+    let node = Node::with_identity(&config, keypair)
+        .unwrap()
+        .serving_directory(stores.service());
+    run_node(node, data).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_publish_over_a_full_queue_gets_no_answer_on_the_wire() {
+    let gate = Arc::new(VerificationGate::for_tests(
+        NonZeroUsize::MIN,
+        NonZeroUsize::MIN,
+    ));
+    let node = serve_directory_over(&gate).await;
+    let alice = Account::alice();
+    let mut client = TestClient::new();
+    let peer = client.connect(&node.addr).await;
+    let first = alice.doc(1, &[SERVED_NETWORK]);
+    assert_eq!(
+        client
+            .directory_request(peer, publish(RecordKind::IdentityDoc, first))
+            .await
+            .unwrap(),
+        DirectoryResponse::PublishRecord { version: 1 }
+    );
+    let update = alice.doc(2, &[SERVED_NETWORK]);
+    let full = FullGate::fill(&gate, &alice);
+
+    // The publish needs a signature check and finds no place: the stream ends
+    // with no answer (an `INTERNAL` would be an `Ok`), and a fetch is answered.
+    let dropped = client
+        .directory_request(peer, publish(RecordKind::IdentityDoc, update.clone()))
+        .await;
+    let fetched = client
+        .directory_request(peer, fetch(RecordKind::IdentityDoc, &alice))
+        .await;
+
+    assert!(dropped.is_err(), "the publish was answered: {dropped:?}");
+    assert!(matches!(fetched, Ok(DirectoryResponse::FetchRecord { .. })));
+    drop(full);
+    assert_eq!(
+        client
+            .directory_request(peer, publish(RecordKind::IdentityDoc, update))
+            .await
+            .unwrap(),
+        DirectoryResponse::PublishRecord { version: 2 }
+    );
 }

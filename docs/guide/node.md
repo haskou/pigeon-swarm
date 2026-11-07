@@ -95,7 +95,8 @@ meaning and what validation refuses.
 | `--challenge-ttl-secs <n>` | `PIGEON_CHALLENGE_TTL_SECS` | 30 | Seconds a read challenge stays valid. 1 to 300. |
 | `--max-challenges <n>` | `PIGEON_MAX_CHALLENGES` | 65536 | Most read challenges open at once over all peers. 1 to 262144. |
 | `--max-challenges-per-peer <n>` | `PIGEON_MAX_CHALLENGES_PER_PEER` | 16 | Most read challenges open for one peer. At least 1, at most `--max-challenges`. |
-| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 512 | Most established incoming connections over all sources. Greater than zero. |
+| `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 512 | Most established incoming connections over all sources. Greater than zero, and at most 262144: above that no `--max-parked-request-buckets` is valid (it must be at least this value and at most 262144), so the node refuses to start. |
+| `--max-parked-request-buckets <n>` | `PIGEON_MAX_PARKED_REQUEST_BUCKETS` | 65536 | Most request buckets of closed connections kept over all source prefixes (see the paragraph after this table). At least `--max-incoming-connections`, at most 262144: raise it when you raise that one past 65536. |
 | `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming connections still in their handshake. Greater than zero. |
 | `--max-connections-per-peer <n>` | `PIGEON_MAX_CONNECTIONS_PER_PEER` | 4 | Most established connections to one peer, both directions. At least 1, at most `--max-incoming-connections`. |
 | `--max-incoming-per-prefix <n>` | `PIGEON_MAX_INCOMING_PER_PREFIX` | 16 | Most incoming connections from one source prefix. At least 1, at most `--max-incoming-connections`. |
@@ -119,11 +120,126 @@ meaning and what validation refuses.
 | `--intro-prefix-burst <n>` | `PIGEON_INTRO_PREFIX_BURST` | 20 | Intro tickets one source prefix may take over all devices at once after being idle. 1 to 100, and not above `--intro-prefix-per-hour`. |
 | `--linking-publish-per-hour <n>` | `PIGEON_LINKING_PUBLISH_PER_HOUR` | 10 | Temporary device-linking bundles one source prefix may publish per hour (ADR 0025 section 2.6.6). One token is spent for every publish that gets past the checks of its size, structure, time and source prefix, whatever the answer. 1 to 60. |
 | `--linking-publish-burst <n>` | `PIGEON_LINKING_PUBLISH_BURST` | 5 | Linking publishes one source prefix may make at once after being idle. 1 to 20, and not above `--linking-publish-per-hour`. |
+| `--max-concurrent-record-verifications <n>` | `PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS` | half of the cores the machine reports, rounded up, at most 64; 1 when the node cannot tell | Most record signature checks that run at once for the directory (see [Limits on record verification](#limits-on-record-verification)). 1 to 256. |
+| `--max-queued-record-verifications <n>` | `PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS` | 64 | Requests that wait, in arrival order, for a verification place when every one is taken; a request that finds the queue full is dropped without an answer. 1 to 1024; zero is refused. |
+| `--max-directory-jobs <n>` | `PIGEON_MAX_DIRECTORY_JOBS` | 256 | Directory requests in flight for each of two classes, publishes and fetches; a request over its class bound is dropped without an answer. 1 to 2048, and greater than `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. |
+| `--max-concurrent-publishes-per-prefix <n>` | `PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX` | 2, or the verification limit when that is smaller | Publish requests one source prefix may have in flight, from the moment the node takes the request until the answer is taken; a publish over the share is dropped without an answer. At least 1 and at most `--max-concurrent-record-verifications`. See [Limits on record verification](#limits-on-record-verification). |
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 
+**Request buckets of closed connections.** A connection that closes keeps its
+request bucket, under its source prefix, until the bucket would be full again,
+so reconnecting does not bring back the burst. `--max-parked-request-buckets`
+bounds those kept buckets over all prefixes (the prefix share is
+`--max-incoming-per-prefix`); the node keeps them in memory only, and a restart
+clears them. When an attacker holds the store at its total, a source prefix that
+has no kept bucket starts with an empty bucket and earns requests at
+`--requests-per-second`, with no burst, until its bucket would have been full
+(`--request-burst` divided by `--requests-per-second` seconds). At the defaults,
+4097 distinct source prefixes are the first that make the store drop a bucket
+(4096 fill it), and holding it full takes 32768 handshakes a second (computed
+from the defaults, not measured on a node). Each kept bucket costs about 0.55 KiB
+of memory in the worst case, so the store takes about 35 MiB at the default
+65536 and about 140 MiB at the ceiling 262144 (computed from the standard
+library layouts, not measured). Connections you dial yourself always start with a full bucket.
+
 `--help` prints the same list from the program itself, and `--version` prints
 the version.
+
+## Limits on record verification
+
+Publishing an identity record (an identity document, a profile, a device list, a
+device bundle or a batch of one-time prekeys) makes the node check signatures, and
+an ML-DSA signature check is the most expensive thing the directory does. Three
+settings bound that work so a flood of publishes cannot starve the node.
+
+**The limit and its queue.** At most `--max-concurrent-record-verifications`
+requests hold a verification place at once. A request that finds every place
+taken waits in a queue of `--max-queued-record-verifications` places, served in
+arrival order, and a request that finds the queue full is **dropped without an
+answer**: the stream ends with no bytes, like a request over the request rate, and
+the node logs no error for it. Nothing about the record was decided or stored, so
+the sender can send it again. The node does not tell the sender why, because an
+answer would say something about the record that was never checked.
+
+**What takes a place and what does not.** A fetch never takes a place and is
+never queued, even when every place is taken and the queue is full, and neither
+does an answer that needs no signature check: a record that does not decode, a
+version at or below the stored one for an identity document or a profile, a
+byte-identical retry of those, an unknown account, a writer that is not the
+active holder of a device, a first identity document that a closed or full node
+refuses. A device bundle and a batch of one-time prekeys take a place even when
+they turn out to be stale or identical, because the node checks their signature
+before it compares the version (checking the version first would tell a stranger
+the stored version of every device). A device list below the stored version takes
+a place only when it carries a revocation the node has not learned yet, and a
+device list that is refused as a `CONFLICT` takes one. A publish for an account
+whose key is not in the node's memory (after a start, after a removal of the
+account, or when the memory of keys is full) takes one too, whatever the
+answer. One request holds at most one place, kept from its first signature until
+it is stored, and a place is given back as soon as the record is stored or refused;
+a device bundle or a batch of one-time prekeys gives its place back before it asks
+for the database write lock.
+
+**A revocation can be dropped.** A device list that revokes a key is a publish
+like any other: when the queue is full it is dropped, and the revoked key stays
+active on this node until the list is sent again. A client that sees no answer
+should send it again.
+
+**The job bound.** `--max-directory-jobs` bounds the requests being worked on, for
+each of the two classes (publishes and fetches) on its own, so a flood of
+publishes never takes a place a fetch needs. A request over the bound of its class
+is dropped without an answer before any work starts. The bound must exceed the
+limit plus the queue, and the node refuses to start otherwise. A publish can be
+dropped at this bound even while the queue has room: a publish that is waiting for
+the database write lock holds its job until it is stored, and a flood of valid,
+public device bundles can fill the bound that way. At the defaults the requests
+held by the two classes are at most 32 MiB (512 requests of up to 64 KiB). The
+node allows one blocking thread for each job of both classes and one more for the
+intro sweep, so no job ever waits in an unbounded queue of the runtime.
+
+**Choosing values.** The default limit leaves half of the cores to the event loop
+and the fetches, since the checks run on threads that compete with it. A node
+that serves many accounts may raise it up to 256; raise
+`--max-directory-jobs` with it, or the node refuses to start. The limit is per
+node, not per sender: how many publishes one source prefix may have in flight is
+the next setting.
+
+**The share of one source prefix.** `--max-concurrent-publishes-per-prefix` is how
+many publish requests (an identity document, a profile, a device list, a device
+bundle or a batch of one-time prekeys) one source prefix may have in flight at once,
+counted from the moment the node takes the request until the answer is taken.
+The default is 2, or `--max-concurrent-record-verifications` when that is smaller
+(a node with one verification place gets a share of one and starts); a value above
+that limit is refused at start, because it would limit nothing, and so is zero. A
+source prefix is the IPv4 address or the IPv6 /56 the connection came from, the same
+unit as `--max-incoming-per-prefix`; the share is by prefix and not by peer, because
+a client picks a new peer identity for every connection. A publish over its share is
+**dropped without an answer** like one over the queue, before it takes a job or a
+place in the verification queue, so one prefix can never fill the queue that every
+other prefix waits in. A fetch takes no share and is served while a prefix holds its
+whole share. Every publish counts against its own prefix until its answer is
+taken: one that is answered without a verification place (a version at or below the
+stored one of an identity document or a profile, a retry of those, an invalid record
+refused before its signature) never waits for a place, and one that takes a place (a
+stale or identical device bundle or batch of prekeys, a record whose signature is
+invalid) queues like any other publish. A connection that closes while its request is still being worked on does not free the
+place. A connection the node dialed itself, and a request that outlived its
+connection, share one bucket, and a configured `--peer` has no exemption: that
+exemption is from the request rate only.
+
+**What the share does not bound.** An attacker with many prefixes (a single IPv6
+customer holds at least a /56 of its own) has one share for each, so against many
+prefixes the global limit and the job bound are the protection, not this share:
+to hold every verification place and queue place an attacker needs
+(limit + queue) / share prefixes, 34 at the defaults on 8 cores and 640 at the top
+values, and 128 prefixes fill the publish jobs; one IPv6 /48 holds 256 /56 prefixes.
+This stays so: the share is no bound against an attacker with many addresses.
+Clients that reach the node through one address (a reverse proxy, a NAT or a
+co-tenant) also share one share: behind a proxy that presents every client as one
+address, 2 in flight is the limit for all of them together, and an operator in
+that position should raise the flag, up to `--max-concurrent-record-verifications`.
+The prefix is the address the transport saw, cut as the connection gate cuts it.
 
 ## Mailbox registrations and upgrading
 
@@ -327,8 +443,8 @@ the first refusal is the answer (section 2.6.1):
    answer, so a stream of bad bundles costs the sender its allowance. The refusals
    of the first two points spend none. A prefix has a bucket only while it is not
    full; the buckets are kept in memory, never written to disk or logged, and
-   bounded by the same number as the request-rate buckets of closed connections
-   (`--max-incoming-connections`): at that bound a prefix that has no bucket yet
+   bounded by `--max-incoming-connections` (not by the parked request buckets,
+   which have their own setting): at that bound a prefix that has no bucket yet
    gets `QUOTA_EXCEEDED` until a bucket is full again and dropped, so a source
    that rotates through prefixes cannot push out and reset the limit of another
    (a prefix that already has a bucket is counted as usual).

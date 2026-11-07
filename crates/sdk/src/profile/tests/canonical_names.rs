@@ -112,6 +112,31 @@ fn every_entry(directory: &Path) -> Vec<String> {
     entries
 }
 
+/// Card PS-868 (SL-HOLD-PS868 case 18): the creation builds its staging database
+/// through the store, which names it after the canonical database. A creation
+/// through a linked directory therefore ends with the profile in the real
+/// directory and no staging file left in it.
+#[test]
+fn a_creation_through_a_linked_directory_ends_at_the_canonical_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let real = directory.path().join("real");
+    test_files::create_dir(&real).unwrap();
+    let link = directory.path().join("link");
+    if !symlink("real", &link) {
+        return;
+    }
+
+    {
+        let _slot = exclusive_memory_lock();
+        drop(Profile::open_or_create(&link.join("profile.db"), PASSWORD.as_bytes(), SEED).unwrap());
+    }
+
+    assert_eq!(
+        every_entry(&real),
+        ["profile.db", "profile.db.lock", "profile.db.rootkey"]
+    );
+}
+
 /// Review SL-PS865 item 1, exploit A at the level of the profile: beside the
 /// profile `profile.db`, no profile can be opened or created at a name of one
 /// of its files (`profile.db-wal`, `profile.db.rootkey`, `profile.db.lock`),

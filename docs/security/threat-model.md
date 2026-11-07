@@ -112,6 +112,20 @@ How much the disk alone is worth depends on the tier below. The attacker can rol
 should recommend a long password and OS disk encryption with encrypted swap
 ([ADR 0002 §2.10, R2](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
+**A password change does not revoke an old key-file copy.** Changing the password only re-wraps the root key ([spec
+§3.3](../architecture/v1-design.md#33-local-key-protection)): the root key and the database key stay the same, and the
+database key is carried over byte for byte inside the key file (`crates/sdk/src/profile/key_protection/change.rs`). A
+copy of the key file made before the change (a backup, a synchronised folder, a disk image) is still wrapped under the
+old password. That copy together with the old password unwraps the root key and then the database key, and so opens the
+database file of the profile, a copy of it made before the change or after it. The new password protects only the key
+file that is on disk now. On a profile that uses the OS credential store (tier T1) opening also needs the factor of that
+store, which the change leaves as it is, so a thief of the old key file and the old password who has no access to that
+store cannot open it. On a profile of tier T2 (the password alone) the old key file and the old password are enough. This
+is by design (user decision 2026-10-23, row U6 of `design/client/NOTES.md` section 7): a normal password change only re-wraps the root key. For a suspected
+compromise there is an option that rotates the root key and rekeys the database; it is decided but not in this build.
+Until it ships, an old key-file copy together with the old password stays an open residual. The user text says the same
+(`docs/guide/cli.md`, `change-password`).
+
 **Mailbox records bind their version, network and sender by record name only (native store).** The own-mailbox record
 (`mailbox.own.v1.<network>`), the write-key record (`mailbox.write-key.v1.<mailbox id>.<version>`) and the received-grant
 record (`grant.v1.<sender device address>.<network>`) are sealed under the root key, and the seal binds each private key
@@ -147,6 +161,23 @@ verbatim: "an unencrypted Secret Service collection (an empty login password, au
 under `~/.local/share/keyrings`) reduces T1 to T2, although the UI says "protected by your system login"; and other
 processes of the same user can read the item, because Secret Service and Credential Manager have no per-app access
 control (the macOS Keychain asks only for items created by another signed app)".
+
+**T1 on Linux, residual signed by the user on 2026-11-04** ([ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)),
+verbatim: "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator."
+
+**T1 on Linux, another Secret Service provider** ([ADR 0008 §2.7 and §3](../adr/0008-keystore-second-factor.md#3-consequences)):
+each store holds a mark that the name of every T1 item carries, so when the bus name is owned by a new
+provider with its own collections and the item is in the old store, unlock reports a temporary failure, not a lost key,
+and the record of the item is kept. A swap inside one operation cannot mix the two stores: every call after the
+first goes to the process that answered the first one, and an item is created only in a store that holds the mark of
+its name. A real loss that also takes the mark (a deleted or rebuilt login keyring) then
+reads as temporary for good; the restore stays the secondary action. Residual R4, signed by the user on 2026-11-05,
+verbatim: "After a Secret Service provider swap, a superseded or late-landed T1 item stays in the old store, named by a kept record, and is removed when that store answers again. While the old store is unreachable, an old copy of the wrap plus the password plus the old store files opens the root key: the exposure of T1 before the re-wrap."
+
+**T1 attempt names** ([ADR 0008 §2.10](../adr/0008-keystore-second-factor.md#210-ps-093-the-locator-file)):
+the name of each T1 item is written to a per-profile attempt list in the profile folder before the item is created, so
+an item whose creation answered late is still found and removed. The names are not secret: they hold the boot, the
+store mark and a clock, process id and counter, never a value or profile data.
 
 What same-user malware can do with the chip, per tier
 ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-ps-189-same-user-malware-and-the-chip-threat-note)):
@@ -414,16 +445,30 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
 
 - *Attacker:* a source prefix is the unit of the limits (IPv4 /32, IPv6 /56). An IPv6 attacker holds many /56 prefixes,
   and an IPv4 attacker many addresses, so each prefix gets a fresh share of 16 connections. An IPv4-mapped IPv6 address
-  is counted as its IPv4 address, so the mapped form is not a way around the IPv4 limit. In addition, an attacker with
-  more distinct prefixes than the incoming total (512) can make the kept request bucket of a prefix fall out and get a
-  fresh burst, paying one slot, one handshake and the prefix share each time
-  ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Source prefix grouping" and "Reconnecting does not bring back the burst").
+  is counted as its IPv4 address, so the mapped form is not a way around the IPv4 limit. In addition, an attacker who
+  holds the kept-bucket store at its total (`--max-parked-request-buckets`, default 65536) makes every source prefix that
+  has no kept bucket start with an empty bucket, with no burst. Signed residual (user decision 2026-11-04), verbatim:
+  "first request within 100 ms dropped unanswered, then full rate; prefixes with a parked bucket, open connections and --peer unaffected; once withheld, parking costs handshakes only, no requests; handshake rate a node takes is unmeasured in the repo"
+  ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Source prefix grouping", "Reconnecting does not
+  bring back the burst" and "Residual, kept request buckets").
 - *Bound today:* prefixes are scarcer than keys, not unforgeable. The prefix limit raises the price of an attack and
   does not forbid it. The same prefix is the requester of the one-time prekey limit, so the same residual applies there
   ([ADR 0014 §2.7](../adr/0014-identity-record-transport.md#27-one-time-prekey-rate-limit-user-decision-2026-10-24)).
-- *Closes it:* nothing closes the class, because a prefix is cheap for whoever owns a large IPv6 allocation. The
-  parked-bucket part is to be bounded by its own validated setting and an index instead of a full scan, so that a full
-  store gives a new connection an empty bucket.
+  For the kept buckets, at the defaults (total 65536, prefix share 16, 10 requests a second, burst 20), 4097 distinct
+  source prefixes are the first that make the store drop a bucket (65536 / 16 + 1), and keeping the store at its total
+  takes 32768 handshakes a second (65536 x 10 / 20), because a kept bucket is full again after at most 2 s. Once the
+  store is full, a connection that opens empty keeps an empty bucket for 2 s without sending a request, so holding the
+  store costs handshakes and prefixes, not requests. Each kept bucket costs the node about 0.55 KiB of memory in the
+  worst case (one bucket per prefix; computed from the standard library layouts, not measured): about 35 MiB at the
+  default 65536 and about 140 MiB at the ceiling 262144. These numbers are computed from the defaults, not measured on
+  a node. A restart clears the kept buckets.
+- *Closes it:* nothing closes the class, because a prefix is cheap for whoever owns a large IPv6 allocation. The fresh
+  burst after a dropped bucket is closed: the kept buckets have their own validated total (default 65536, not below
+  `--max-incoming-connections`, at most 262144), the store is indexed so closing a connection never scans it, and
+  dropping a bucket is no reset, so while the store is at its total, and until a dropped bucket would have been full, a
+  prefix with no kept bucket opens with an empty bucket. A prefix with `k` slots is therefore served at most
+  `k x (burst + rate x t)` requests over `t` at any total. What is left of the kept buckets is the signed residual
+  above; the setting does not close the prefix-scarcity class.
 
 **Stream count.**
 

@@ -81,6 +81,10 @@ PAC_MARKERS=(
     at_unix_secs
     FixedClock
     ManualClock
+    # The monotonic clock double (PS-765, SL-HOLD-PS765 H2): the one `MonotonicClock`
+    # besides the platform clock, which the trait seal otherwise keeps unique. Its
+    # constructors (`stopped`, `stepping`) are too generic to search alone.
+    ManualMonotonicClock
     # The module of the operation counters (PS-652); every symbol of its hooks
     # and of its thread-local carries `10work_count` in its path.
     work_count
@@ -90,6 +94,11 @@ PAC_MARKERS=(
     # The OS-only device authentication key constructor for tests (PS-750); the
     # product constructors are `generate_hedged` and `open_sealed`.
     generate_for_tests
+    # The test constructor and the two counts of the signature gate (PS-961); the
+    # product constructor is `VerificationGate::new`, which the node calls once.
+    for_tests
+    permits_out_for_tests
+    queued_for_tests
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -98,6 +107,7 @@ PAC_SYNC_EXCLUDED=(
     "WIDENED_MODE:a constant, it emits no symbol"
     "ALL_PERMISSION_BITS:a constant, it emits no symbol"
     "widen:a private helper of widen_permission_bits, its name is too short to search without false hits"
+    "test_opening:a module with one empty trait and a blanket impl, it emits no symbol; the feature list of the artifact line is its check"
 )
 
 # The crates whose source `sync` reads, relative to the root.
@@ -427,7 +437,7 @@ pac_check_wiring() {
     fi
     local root=$1 status=0 dockerfile subcommand body line
     local body_pattern='^[[:space:]]+bash[[:space:]]+tools/dev/product-(artifact|member)-check(-selftest)?\.sh([[:space:]][A-Za-z0-9_./ -]*)?$'
-    if ! grep -E '^ci_stages := ' "$root/justfile" | grep -qw 'product'; then
+    if ! grep -E '^ci_stages := ' "$root/justfile" | grep -w 'product' >/dev/null; then
         pac_say "FAIL: 'product' is not in ci_stages of $root/justfile"
         status=1
     fi

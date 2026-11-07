@@ -1,0 +1,13 @@
+error[E0603]: module `seal` is private
+ --> tests/ui/both/a_product_crate_cannot_name_the_seal.rs:3:32
+  |
+3 | use pigeon_platform::keystore::seal::Sealed;
+  |                                ^^^^  ------ trait `Sealed` is not publicly re-exported
+  |                                |
+  |                                private module
+  |
+note: the module `seal` is defined here
+ --> src/keystore.rs
+  |
+  | mod seal {
+  | ^^^^^^^^

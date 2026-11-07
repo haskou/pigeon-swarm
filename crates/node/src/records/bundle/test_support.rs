@@ -24,6 +24,7 @@ use pigeon_crypto::prekey_batch::{
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
+use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
@@ -229,6 +230,8 @@ pub(in crate::records) struct Node {
     pub(in crate::records) store: SqliteBundleStore,
     pub(in crate::records) peer: PeerId,
     pub(in crate::records) path: PathBuf,
+    /// The one verification gate of this node's stores.
+    pub(in crate::records) gate: Arc<VerificationGate>,
     start: Instant,
     _files: tempfile::TempDir,
 }
@@ -239,9 +242,18 @@ impl Node {
     }
 
     pub(in crate::records) fn with_limits(limits: PrekeyLimits) -> Self {
+        Self::with_gate(
+            limits,
+            crate::records::verification_gate::roomy_gate_for_tests(),
+        )
+    }
+
+    /// As [`with_limits`](Self::with_limits), with the verification `gate` that
+    /// every store of the node shares: a test that fills the gate passes its own.
+    pub(in crate::records) fn with_gate(limits: PrekeyLimits, gate: Arc<VerificationGate>) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("directory.db");
-        let docs = Arc::new(SqliteIdentityDocStore::open(&path).unwrap());
+        let docs = Arc::new(SqliteIdentityDocStore::open(&path, gate.clone()).unwrap());
         let alice = Account::of(SEED_ALICE);
         let bob = Account::of(SEED_BOB);
         for account in [&alice, &bob] {
@@ -249,11 +261,19 @@ impl Node {
             let _ = docs.publish(&doc).unwrap();
         }
         let lists = Arc::new(
-            SqliteDeviceListStore::open(&path, docs.clone(), Arc::new(BundlePurge)).unwrap(),
+            SqliteDeviceListStore::open(&path, docs.clone(), Arc::new(BundlePurge), gate.clone())
+                .unwrap(),
         );
         let peer = PeerId::random();
-        let store =
-            SqliteBundleStore::open(&path, docs.clone(), lists.clone(), &peer, limits).unwrap();
+        let store = SqliteBundleStore::open(
+            &path,
+            docs.clone(),
+            lists.clone(),
+            &peer,
+            limits,
+            gate.clone(),
+        )
+        .unwrap();
         Self {
             alice,
             bob,
@@ -262,6 +282,7 @@ impl Node {
             store,
             peer,
             path,
+            gate,
             start: Instant::now(),
             _files: directory,
         }
@@ -282,6 +303,7 @@ impl Node {
             self.lists.clone(),
             &self.peer,
             limits,
+            self.gate.clone(),
         )
         .unwrap()
     }

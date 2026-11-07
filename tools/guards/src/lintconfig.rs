@@ -251,15 +251,25 @@ fn finish_table(
     }
 }
 
-/// Lines of `manifest` that enable [`NEGATIVE_CONTROL_FEATURE`] of
-/// `pigeon-crypto`: the examples behind it must not compile, so only the
-/// crate's own manifest may name it, and only as the definition of the
-/// feature (`[features]`, the key itself) and in `required-features` of an
-/// example. Any other mention (a dependency's `features`, another feature, a
-/// `default` array, metadata) is a finding. `is_crypto_manifest` says whose
-/// manifest this is.
+/// Lines of `manifest`, the manifest of `crate_name` (the label of the
+/// manifest: a package name or the workspace label), that enable
+/// [`NEGATIVE_CONTROL_FEATURE`]: the examples behind it must not compile, so
+/// only the manifest of a crate in `negative_control_crates` (the closed list
+/// [`crate::rules::NEGATIVE_CONTROL_CRATES`]) may name it, and
+/// only as the definition of the feature (`[features]`, the key itself) and in
+/// `required-features` of an `[[example]]`. Any other mention (a dependency's
+/// `features`, another feature, a `default` array, `[[test]]` metadata) is a
+/// finding. For every such crate but `pigeon-crypto` the definition must also
+/// be exactly `[]`, so it cannot pull a dependency or a feature of another
+/// crate along.
 #[must_use]
-pub fn negative_control_enabling(manifest: &str, is_crypto_manifest: bool) -> Vec<ConfigHit> {
+pub fn negative_control_enabling(
+    manifest: &str,
+    crate_name: &str,
+    negative_control_crates: &[&str],
+) -> Vec<ConfigHit> {
+    let may_name_it = negative_control_crates.contains(&crate_name);
+    let may_pull_more = crate_name == crate::rules::CRYPTO_CRATE;
     let mut hits = Vec::new();
     let mut table = String::new();
     for (index, raw) in manifest.lines().enumerate() {
@@ -274,14 +284,17 @@ pub fn negative_control_enabling(manifest: &str, is_crypto_manifest: bool) -> Ve
         if !line.contains(NEGATIVE_CONTROL_FEATURE) {
             continue;
         }
-        let defines_it = table == "features"
-            && key_parts(line.split('=').next().unwrap_or_default()) == [NEGATIVE_CONTROL_FEATURE];
+        let (key, value) = line.split_once('=').unwrap_or((line, ""));
+        let defines_it = table == "features" && key_parts(key) == [NEGATIVE_CONTROL_FEATURE];
+        let defines_it_empty = defines_it && value.split_whitespace().collect::<String>() == "[]";
         let is_example_requirement = table == "example" && line.starts_with("required-features");
-        if !(is_crypto_manifest && (defines_it || is_example_requirement)) {
+        let allowed = may_name_it
+            && (is_example_requirement || (defines_it && (may_pull_more || defines_it_empty)));
+        if !allowed {
             hits.push(ConfigHit {
                 line: index + 1,
                 detail: format!(
-                    "`{NEGATIVE_CONTROL_FEATURE}` is enabled or named here; the examples behind it must never compile, so only `tests/clippy_disallowed.rs` of pigeon-crypto may turn it on, on the command line"
+                    "`{NEGATIVE_CONTROL_FEATURE}` is enabled or named here; the examples behind it must never compile, so only `tests/clippy_disallowed.rs` of pigeon-crypto or pigeon-sdk may turn it on, on the command line, and only their own manifest may define it (`pigeon-sdk` as exactly `[]`)"
                 ),
             });
         }
@@ -292,6 +305,7 @@ pub fn negative_control_enabling(manifest: &str, is_crypto_manifest: bool) -> Ve
 #[cfg(test)]
 mod tests {
     use super::{manifest_suppressions, negative_control_enabling};
+    use crate::rules::NEGATIVE_CONTROL_CRATES;
 
     fn manifest_lines(text: &str) -> Vec<usize> {
         manifest_suppressions(text)
@@ -435,18 +449,52 @@ foo = { version = "1", features = ["a", "b"], default-features = false }
         assert!(manifest_lines("").is_empty(), "nothing to find in nothing");
     }
 
-    fn feature_lines(text: &str, is_crypto: bool) -> Vec<usize> {
-        negative_control_enabling(text, is_crypto)
+    fn feature_lines(text: &str, crate_name: &str) -> Vec<usize> {
+        negative_control_enabling(text, crate_name, NEGATIVE_CONTROL_CRATES)
             .iter()
             .map(|hit| hit.line)
             .collect()
     }
 
     #[test]
-    fn only_the_crypto_manifest_may_define_the_negative_control_feature() {
+    fn only_the_crypto_and_sdk_manifests_may_define_the_negative_control_feature() {
         let defined = "[features]\nlint-negative-controls = [\"dep:argon2\"]\n\n[[example]]\nname = \"x\"\nrequired-features = [\"lint-negative-controls\"]\n";
-        assert!(feature_lines(defined, true).is_empty(), "the definition");
-        assert_eq!(feature_lines(defined, false), vec![2, 6]);
+        assert!(
+            feature_lines(defined, "pigeon-crypto").is_empty(),
+            "the definition"
+        );
+        for other in [
+            "pigeon-core",
+            "pigeon-cli",
+            "pigeon-sdk-node",
+            "(workspace)",
+        ] {
+            assert_eq!(feature_lines(defined, other), vec![2, 6], "{other}");
+        }
+    }
+
+    #[test]
+    fn the_sdk_manifest_may_define_the_feature_only_as_an_empty_list() {
+        let allowed = "[features]\nlint-negative-controls = []\n\n[[example]]\nname = \"x\"\nrequired-features = [\"lint-negative-controls\"]\n";
+        assert!(feature_lines(allowed, "pigeon-sdk").is_empty(), "the pass");
+        let spaced = "[features]\nlint-negative-controls = [ ]  # nothing\n";
+        assert!(feature_lines(spaced, "pigeon-sdk").is_empty(), "spaced");
+        for (text, line) in [
+            (
+                "[features]\nlint-negative-controls = [\"pigeon-crypto/lint-negative-controls\"]\n",
+                2,
+            ),
+            ("[features]\nlint-negative-controls = [\"dep:argon2\"]\n", 2),
+            ("[features]\nlint-negative-controls = [\n]\n", 2),
+            (
+                "[features]\nlint-negative-controls = [\n  \"pigeon-crypto/test-support\",\n]\n",
+                2,
+            ),
+            ("[features]\nlint-negative-controls = true\n", 2),
+            ("[features]\nlint-negative-controls\n", 2),
+        ] {
+            assert_eq!(feature_lines(text, "pigeon-sdk"), vec![line], "{text}");
+        }
     }
 
     #[test]
@@ -475,7 +523,40 @@ foo = { version = "1", features = ["a", "b"], default-features = false }
                 3,
             ),
         ] {
-            assert_eq!(feature_lines(text, true), vec![line], "{text}");
+            assert_eq!(feature_lines(text, "pigeon-crypto"), vec![line], "{text}");
+            assert_eq!(feature_lines(text, "pigeon-sdk"), vec![line], "{text}");
         }
+    }
+
+    #[test]
+    fn a_crate_outside_the_list_cannot_enable_the_feature_of_the_sdk() {
+        for (text, line) in [
+            (
+                "[dependencies]\npigeon-sdk = { path = \"../sdk\", features = [\"lint-negative-controls\"] }\n",
+                2,
+            ),
+            (
+                "[features]\nfixture = [\"pigeon-sdk/lint-negative-controls\"]\n",
+                2,
+            ),
+            ("[features]\nlint-negative-controls = []\n", 2),
+        ] {
+            for outside in ["pigeon-core", "pigeon-cli", "pigeon-sdk-node"] {
+                assert_eq!(
+                    feature_lines(text, outside),
+                    vec![line],
+                    "{outside}: {text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_of_negative_control_crates_is_exactly_crypto_and_sdk() {
+        assert_eq!(
+            NEGATIVE_CONTROL_CRATES,
+            ["pigeon-crypto", "pigeon-sdk"],
+            "a third crate is a reviewed change of the closed list"
+        );
     }
 }

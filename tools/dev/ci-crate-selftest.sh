@@ -345,6 +345,200 @@ live_nextest_rdeps_only() {
     cc_exec cargo nextest run --locked --workspace --no-tests=pass -E 'rdeps(pigeon-live-other)'
 }
 
+# ---------------------------------------------------------------------------
+# Live review cases (PS-953, SL-HOLD-PS953 cases 18 to 24 and 29): a scratch workspace with a crate under
+# test, a dependent with trybuild cases, an included file and a build script, on a REUSED target directory.
+# An edit with an old mtime must stay green without the review recipe (the controls) and turn red, at the
+# broken test by name, with it. The recipe here is the real one minus the self-test and the group check:
+# cc_review_clean, then the dependents' tests, then clippy on the given crate.
+# ---------------------------------------------------------------------------
+
+# The dependents' tests of the review mode: rdeps(<given>) with --no-fail-fast and --no-tests=fail.
+live_review_nextest() {
+    CC_MODE=review cc_nextest
+}
+
+live_rv_write_workspace() {
+    local root_dir=$1 trybuild_version
+    trybuild_version=$(python3 -I - "$root_dir/Cargo.lock" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+match = re.search(r'\[\[package\]\]\nname = "trybuild"\nversion = "([0-9.]+)"', text)
+if not match:
+    sys.exit("no trybuild in the lockfile")
+print(match.group(1))
+PY
+) || { live_fail "review cases: no trybuild version in the lockfile"; return 1; }
+    mkdir -p "$live_ws/a/src" "$live_ws/b/src" "$live_ws/b/tests/ui/fail" "$live_ws/b/tests/ui/pass" "$live_ws/b/data" "$live_ws/.config"
+    cp "$root_dir/Cargo.lock" "$root_dir/rust-toolchain.toml" "$live_ws/"
+    printf '[workspace]\nresolver = "3"\nmembers = ["a", "b"]\n' >"$live_ws/Cargo.toml"
+    printf '[package]\nname = "pigeon-rv-a"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n' >"$live_ws/a/Cargo.toml"
+    printf '[package]\nname = "pigeon-rv-b"\nversion = "0.0.0"\nedition = "2024"\npublish = false\nbuild = "build.rs"\n\n[dependencies]\npigeon-rv-a = { path = "../a" }\n\n[dev-dependencies]\ntrybuild = "=%s"\n' \
+        "$trybuild_version" >"$live_ws/b/Cargo.toml"
+    # Two nested-cargo tests must not run at once: trybuild shares one project folder.
+    printf '[test-groups]\nnested = { max-threads = 1 }\n\n[[profile.default.overrides]]\nfilter = "binary(ui)"\ntest-group = "nested"\n' >"$live_ws/.config/nextest.toml"
+    cat >"$live_ws/b/build.rs" <<'RS'
+//! Reads data/input.txt and hands its value to the crate.
+fn main() {
+    println!("cargo:rerun-if-changed=data/input.txt");
+    let value = std::fs::read_to_string("data/input.txt").expect("input file");
+    println!("cargo:rustc-env=RV_BUILD_VALUE={}", value.trim());
+}
+RS
+    cat >"$live_ws/b/src/lib.rs" <<'RS'
+//! Dependent of the live review cases.
+
+/// The value the build script read.
+pub const BUILD_VALUE: &str = env!("RV_BUILD_VALUE");
+
+/// The text of an included file.
+pub const INCLUDED: &str = include_str!("../data/one.txt");
+RS
+    cat >"$live_ws/b/tests/dependents.rs" <<'RS'
+#[test]
+fn value_is_one() {
+    assert_eq!(pigeon_rv_a::one(), 1);
+}
+
+#[test]
+fn doc_is_one() {
+    assert_eq!(pigeon_rv_b::INCLUDED.trim(), "1");
+}
+
+#[test]
+fn build_input_is_one() {
+    assert_eq!(pigeon_rv_b::BUILD_VALUE, "1");
+}
+RS
+    cat >"$live_ws/b/tests/ui.rs" <<'RS'
+#[test]
+fn secret_has_no_debug() {
+    trybuild::TestCases::new().compile_fail("tests/ui/fail/*.rs");
+}
+
+#[test]
+fn pass_case_compiles() {
+    trybuild::TestCases::new().pass("tests/ui/pass/*.rs");
+}
+RS
+    printf 'fn main() {\n    let secret = pigeon_rv_a::Secret;\n    println!("{:?}", secret);\n}\n' >"$live_ws/b/tests/ui/fail/secret_no_debug.rs"
+    printf 'fn main() {\n    assert_eq!(pigeon_rv_a::one(), 1);\n}\n' >"$live_ws/b/tests/ui/pass/uses_one.rs"
+    live_rv_write_good
+    # Prunes the lockfile to the scratch members; needs no network.
+    (cd "$live_ws" && cargo metadata --offline --format-version 1 >/dev/null) || { live_fail "review cases: cannot prepare the scratch workspace"; return 1; }
+}
+
+# The good sources of the members, with the mtime of now.
+live_rv_write_good() {
+    # shellcheck disable=SC2016 # the backticks are Rust doc text for printf, not a command substitution
+    printf '//! Crate under test.\n\n/// The value the dependents rely on.\n#[must_use]\npub fn one() -> u32 {\n    1\n}\n\n/// A type without `Debug`.\npub struct Secret;\n' >"$live_ws/a/src/lib.rs"
+    printf '1\n' >"$live_ws/b/data/one.txt"
+    printf '1\n' >"$live_ws/b/data/input.txt"
+    printf 'fn main() {\n    assert_eq!(pigeon_rv_a::one(), 1);\n}\n' >"$live_ws/b/tests/ui/pass/uses_one.rs"
+}
+
+# live_rv_old_edit <file> <old> <new>: the edit of a source whose mtime is set back to 2020 (rsync -a, touch -d,
+# a restored copy), so cargo's freshness check sees nothing newer than its last build.
+live_rv_old_edit() {
+    live_replace "$1" "$2" "$3"
+    python3 -I -c 'import os, sys; os.utime(sys.argv[1], (1577836800, 1577836800))' "$1"
+}
+
+# The expected stderr of the compile-fail case, written by trybuild itself.
+live_rv_overwrite() {
+    TRYBUILD=overwrite cargo nextest run --locked --workspace -E 'binary(ui)'
+}
+
+# Steps 2 and 3 of the recipe, then the dependents' tests, then clippy on the given crate.
+live_review_recipe() {
+    cargo metadata --format-version 1 --locked --all-features >"$live_scratch/rv-metadata.json" || return 1
+    cc_read_review_inputs "$live_scratch/rv-metadata.json"
+    cc_review_clean "$CC_REVIEW_TARGET" "${CC_REVIEW_NAMES[@]}" || return 1
+    live_review_nextest || return 1
+    cc_stage_review_clippy
+}
+
+# What the recipe did before the sweep: the main target only, by member clean (the hole of finding S1).
+live_rv_member_clean_then_tests() {
+    local name
+    cargo metadata --format-version 1 --locked --all-features >"$live_scratch/rv-metadata.json" || return 1
+    cc_read_review_inputs "$live_scratch/rv-metadata.json"
+    cc_tag_target_root "$CC_REVIEW_TARGET" || return 1
+    for name in "${CC_REVIEW_NAMES[@]}"; do
+        cargo clean --locked -p "$name" || return 1
+    done
+    live_review_nextest
+}
+
+# live_rv_red_by_name <label> <test name>: the stage log of the last live_stage names the failed test.
+live_rv_red_by_name() {
+    if ! grep -E "^ +FAIL " "$live_scratch/stage.log" | grep -F "$2" >/dev/null; then
+        live_fail "$1: the red run does not name $2 as a failed test"
+    fi
+}
+
+live_review_cases() {
+    local root_dir=$1 saved_ws=$live_ws
+    echo "== live: the review recipe on a reused target directory (old-mtime edits) =="
+    live_ws=$live_scratch/rv
+    mkdir -p "$live_ws"
+    if ! live_rv_write_workspace "$root_dir"; then
+        live_ws=$saved_ws
+        return
+    fi
+    live_set pigeon-rv-a
+    live_stage "setup: expected stderr of the compile-fail case" pass live_rv_overwrite
+    live_stage "case 24 review_recipe_is_green_on_a_good_tree_and_rebuilds_members: first run" pass live_review_recipe
+    live_stage "case 24 second run, same tree" pass live_review_recipe
+    grep -q 'Compiling pigeon-rv-a' "$live_scratch/stage.log" \
+        || live_fail "case 24: the second review run did not rebuild pigeon-rv-a (the clean removed nothing)"
+    grep -q 'Compiling pigeon-rv-b' "$live_scratch/stage.log" \
+        || live_fail "case 24: the second review run did not rebuild pigeon-rv-b"
+
+    # Cases 18 and 19: a dependent's test and a changed value in the crate under test.
+    live_rv_old_edit "$live_ws/a/src/lib.rs" '    1
+}' '    2
+}'
+    live_stage "case 18 old_mtime_edit_stays_green_without_the_review_recipe (control)" pass live_review_nextest
+    live_stage "case 19 review_recipe_fails_at_the_broken_dependent_test_by_name" fail live_review_recipe
+    live_rv_red_by_name "case 19" value_is_one
+    live_rv_write_good
+    live_stage "restored tree is green again" pass live_review_recipe
+
+    # Cases 20 and 21: a compile-fail case lifted by an edit with an old mtime.
+    live_rv_old_edit "$live_ws/a/src/lib.rs" 'pub struct Secret;' '#[derive(Debug)]
+pub struct Secret;'
+    live_stage "case 20 member_clean_alone_keeps_a_lifted_compile_fail_case_green (control)" pass live_rv_member_clean_then_tests
+    live_stage "case 21 review_recipe_fails_a_compile_fail_case_lifted_by_an_old_mtime_edit" fail live_review_recipe
+    live_rv_red_by_name "case 21" secret_has_no_debug
+    live_rv_write_good
+    live_stage "restored tree is green again" pass live_review_recipe
+
+    # Case 22: a pass case edited with an old mtime.
+    live_rv_old_edit "$live_ws/b/tests/ui/pass/uses_one.rs" 'assert_eq!(pigeon_rv_a::one(), 1);' 'let _wrong: u32 = "text";'
+    live_stage "case 22 review_recipe_fails_a_pass_case_edited_with_an_old_mtime" fail live_review_recipe
+    live_rv_red_by_name "case 22" pass_case_compiles
+    live_rv_write_good
+    live_stage "restored tree is green again" pass live_review_recipe
+
+    # Case 23: an included file edited with an old mtime.
+    live_rv_old_edit "$live_ws/b/data/one.txt" '1' '2'
+    live_stage "case 23 review_recipe_fails_on_an_included_file_with_an_old_mtime" fail live_review_recipe
+    live_rv_red_by_name "case 23" doc_is_one
+    live_rv_write_good
+    live_stage "restored tree is green again" pass live_review_recipe
+
+    # Case 29: the input of a build script edited with an old mtime.
+    live_rv_old_edit "$live_ws/b/data/input.txt" '1' '2'
+    live_stage "case 29 review_recipe_reruns_a_build_script_whose_input_has_an_old_mtime" fail live_review_recipe
+    live_rv_red_by_name "case 29" build_input_is_one
+    live_rv_write_good
+    live_stage "restored tree is green again" pass live_review_recipe
+    live_ws=$saved_ws
+}
+
 selftest_live() {
     local tool
     for tool in cargo cargo-nextest cargo-clippy; do
@@ -370,14 +564,15 @@ selftest_live() {
     live_set pigeon-live-a
     [[ ${CC_CLOSURE[*]} == "pigeon-live-a pigeon-live-b pigeon-live-c pigeon-live-d" ]] \
         || live_fail "closure of the scratch crate: '${CC_CLOSURE[*]}'"
-    live_stage "baseline" pass cc_stage_fmt cc_stage_clippy cc_nextest cc_stage_doc
+    live_stage "baseline" pass cc_stage_fmt cc_stage_clippy live_review_nextest cc_stage_doc
 
     # Planted failing dependent test: a changes, only b's test notices.
     live_replace "$live_ws/a/src/lib.rs" '    1
 }' '    2
 }'
     live_stage "a's own tests stay green (why dependents must run)" pass live_nextest_a_alone
-    live_stage "planted failing dependent test" fail cc_nextest
+    live_stage "planted failing dependent test (review mode)" fail live_review_nextest
+    live_stage "owner mode runs the given package only: the failing dependent test stays unseen" pass cc_nextest
     live_write_good
 
     # Planted clippy warning, two steps away from the crate under test.
@@ -407,7 +602,7 @@ pub fn documented() {}
 RS
     live_stage "planted broken doc link in a dependent" fail cc_stage_doc
     live_write_good
-    live_stage "bugs undone" pass cc_stage_fmt cc_stage_clippy cc_nextest cc_stage_doc
+    live_stage "bugs undone" pass cc_stage_fmt cc_stage_clippy live_review_nextest cc_stage_doc
 
     echo "== live: nextest rdeps() is inside the closure (scratch workspace) =="
     # The scratch closure was read with --all-features: it must contain d, which
@@ -456,6 +651,8 @@ RS
         echo "ok: control rejects a closure that lost a member ($(head -n 1 "$live_scratch/control.err"))"
     fi
 
+    live_review_cases "$root_dir"
+
     CC_SCAN_TERMS=("${real_scan_terms[@]}") CC_SCAN_ANCHORS=("${real_scan_anchors[@]}")
     CC_SCAN_NEEDLES=("${real_scan_needles[@]}") CC_SCAN_COVERS=("${real_scan_covers[@]}")
     live_scan_terms_select_tests "$root_dir"
@@ -491,21 +688,22 @@ fixture=$work/metadata.json
 # dependents and no dependencies: it needs no product or wasm stage.
 cat >"$fixture" <<'JSON'
 {
+  "target_directory": "/target",
   "packages": [
-    {"name": "pigeon-platform", "id": "path+file:///w/crates/platform#pigeon-platform@0.0.0"},
-    {"name": "pigeon-proto", "id": "path+file:///w/crates/proto#pigeon-proto@0.0.0"},
-    {"name": "pigeon-crypto", "id": "path+file:///w/crates/crypto#pigeon-crypto@0.0.0"},
-    {"name": "pigeon-net", "id": "path+file:///w/crates/net#pigeon-net@0.0.0"},
-    {"name": "pigeon-core", "id": "path+file:///w/crates/core#pigeon-core@0.0.0"},
-    {"name": "pigeon-sdk", "id": "path+file:///w/crates/sdk#pigeon-sdk@0.0.0"},
-    {"name": "pigeon-node", "id": "path+file:///w/crates/node#pigeon-node@0.0.0"},
-    {"name": "pigeon-cli", "id": "path+file:///w/crates/cli#pigeon-cli@0.0.0"},
-    {"name": "pigeon-client", "id": "path+file:///w/crates/client#pigeon-client@0.0.0"},
-    {"name": "pigeon-sdk-node", "id": "path+file:///w/crates/sdk-node#pigeon-sdk-node@0.0.0"},
-    {"name": "pigeon-image", "id": "path+file:///w/crates/image#pigeon-image@0.0.0"},
-    {"name": "pigeon-codegen", "id": "path+file:///w/crates/codegen#pigeon-codegen@0.0.0"},
-    {"name": "pigeon-winshim", "id": "path+file:///w/crates/winshim#pigeon-winshim@0.0.0"},
-    {"name": "serde", "id": "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.0"}
+    {"name": "pigeon-platform", "id": "path+file:///w/crates/platform#pigeon-platform@0.0.0", "source": null},
+    {"name": "pigeon-proto", "id": "path+file:///w/crates/proto#pigeon-proto@0.0.0", "source": null},
+    {"name": "pigeon-crypto", "id": "path+file:///w/crates/crypto#pigeon-crypto@0.0.0", "source": null},
+    {"name": "pigeon-net", "id": "path+file:///w/crates/net#pigeon-net@0.0.0", "source": null},
+    {"name": "pigeon-core", "id": "path+file:///w/crates/core#pigeon-core@0.0.0", "source": null},
+    {"name": "pigeon-sdk", "id": "path+file:///w/crates/sdk#pigeon-sdk@0.0.0", "source": null},
+    {"name": "pigeon-node", "id": "path+file:///w/crates/node#pigeon-node@0.0.0", "source": null},
+    {"name": "pigeon-cli", "id": "path+file:///w/crates/cli#pigeon-cli@0.0.0", "source": null},
+    {"name": "pigeon-client", "id": "path+file:///w/crates/client#pigeon-client@0.0.0", "source": null},
+    {"name": "pigeon-sdk-node", "id": "path+file:///w/crates/sdk-node#pigeon-sdk-node@0.0.0", "source": null},
+    {"name": "pigeon-image", "id": "path+file:///w/crates/image#pigeon-image@0.0.0", "source": null},
+    {"name": "pigeon-codegen", "id": "path+file:///w/crates/codegen#pigeon-codegen@0.0.0", "source": null},
+    {"name": "pigeon-winshim", "id": "path+file:///w/crates/winshim#pigeon-winshim@0.0.0", "source": null},
+    {"name": "serde", "id": "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.0", "source": "registry+https://github.com/rust-lang/crates.io-index"}
   ],
   "workspace_members": [
     "path+file:///w/crates/platform#pigeon-platform@0.0.0",
@@ -830,61 +1028,82 @@ plan_run() {
 plan_run pigeon-cli
 [[ $plan_code -eq 0 ]] || fail "plan pigeon-cli: exit $plan_code: $plan_out"
 grep -qx 'crates: pigeon-cli' <<<"$plan_out" || fail "plan pigeon-cli: crates line"
-grep -qx 'stages: fmt clippy members test doc guards reuse flows product' <<<"$plan_out" \
+grep -qx 'stages: fmt clippy members test doc guards reuse flows product secret-service' <<<"$plan_out" \
     || fail "plan pigeon-cli: stages line"
 grep -qx -- '+ echo product' <<<"$plan_out" || fail "plan pigeon-cli: no product line"
+# PS-994: the cli holds the create-identity daemon tests, so a cli-only card runs the stage too.
+grep -qx -- '+ echo secret-service' <<<"$plan_out" || fail "plan pigeon-cli: no secret-service line"
 grep -qF -- 'env RUSTDOCFLAGS=-Dwarnings cargo doc' <<<"$plan_out" \
     || fail "plan pigeon-cli: doc line lacks RUSTDOCFLAGS"
-grep -qF -- '-E rdeps(pigeon-cli)' <<<"$plan_out" || fail "plan pigeon-cli: nextest line"
+grep -qF -- '-E package(pigeon-cli)' <<<"$plan_out" || fail "plan pigeon-cli: nextest line"
 if grep -q 'wasm' <<<"$plan_out"; then
     fail "plan pigeon-cli: wasm stage must be absent"
 fi
 
 plan_run pigeon-platform
 [[ $plan_code -eq 0 ]] || fail "plan pigeon-platform: exit $plan_code: $plan_out"
-grep -qx 'stages: fmt clippy members test doc guards reuse flows product wasm' <<<"$plan_out" \
+grep -qx 'stages: fmt clippy members test doc guards reuse flows product wasm secret-service' <<<"$plan_out" \
     || fail "plan pigeon-platform: stages line"
 grep -qF -- 'cargo clippy -p pigeon-platform --target wasm32-unknown-unknown' <<<"$plan_out" \
     || fail "plan pigeon-platform: wasm clippy line"
 grep -qx -- '+ echo wasm' <<<"$plan_out" || fail "plan pigeon-platform: no wasm line"
+grep -qx -- '+ echo secret-service' <<<"$plan_out" || fail "plan pigeon-platform: no secret-service line"
 grep -qx -- '+ echo product' <<<"$plan_out" || fail "plan pigeon-platform: no product line"
 
-# proto is not a product crate itself, but node and cli depend on it.
+# PS-959 (holder H14, G3): an sdk-only card runs the secret-service stage, which holds the T1 profile tests
+# of the sdk, and no wasm stage. The product stage runs too, by the closure rule: cli depends on sdk.
+plan_run pigeon-sdk
+[[ $plan_code -eq 0 ]] || fail "plan pigeon-sdk: exit $plan_code: $plan_out"
+grep -qx 'stages: fmt clippy members test doc guards reuse flows product secret-service' <<<"$plan_out" \
+    || fail "plan pigeon-sdk: stages line"
+grep -qx -- '+ echo product' <<<"$plan_out" || fail "plan pigeon-sdk: no product line"
+grep -qx -- '+ echo secret-service' <<<"$plan_out" || fail "plan pigeon-sdk: no secret-service line"
+if grep -qx -- '+ echo wasm' <<<"$plan_out"; then
+    fail "plan pigeon-sdk: wasm stage must be absent"
+fi
+
+# proto is not a product crate itself, but node and cli depend on it; sdk depends on it too, so the
+# secret-service stage (gated on sdk since PS-959) runs as well. Never wasm: neither crypto nor platform
+# is in the closure.
 plan_run pigeon-proto
 [[ $plan_code -eq 0 ]] || fail "plan pigeon-proto: exit $plan_code: $plan_out"
-grep -qx 'stages: fmt clippy members test doc guards reuse flows product' <<<"$plan_out" \
-    || fail "plan pigeon-proto: product must run, wasm must not"
+grep -qx 'stages: fmt clippy members test doc guards reuse flows product secret-service' <<<"$plan_out" \
+    || fail "plan pigeon-proto: product and secret-service must run, wasm must not"
 if grep -q 'wasm' <<<"$plan_out"; then
     fail "plan pigeon-proto: wasm stage must be absent"
 fi
 
-# net is reached by node and cli through sdk, so product runs too.
+# net is reached by node and cli through sdk, so product and secret-service run too.
 plan_run pigeon-net
 [[ $plan_code -eq 0 ]] || fail "plan pigeon-net: exit $plan_code: $plan_out"
-grep -qx 'stages: fmt clippy members test doc guards reuse flows product' <<<"$plan_out" \
-    || fail "plan pigeon-net: product must run, wasm must not"
+grep -qx 'stages: fmt clippy members test doc guards reuse flows product secret-service' <<<"$plan_out" \
+    || fail "plan pigeon-net: product and secret-service must run, wasm must not"
+if grep -q 'wasm' <<<"$plan_out"; then
+    fail "plan pigeon-net: wasm stage must be absent"
+fi
 
 # A leaf with no dependents and no dependencies needs neither conditional stage.
 plan_run pigeon-image
 [[ $plan_code -eq 0 ]] || fail "plan pigeon-image: exit $plan_code: $plan_out"
 grep -qx 'stages: fmt clippy members test doc guards reuse flows' <<<"$plan_out" \
     || fail "plan pigeon-image: stages line"
-if grep -Eq '^\+ echo (product|wasm)$' <<<"$plan_out"; then
+if grep -Eq '^\+ echo (product|wasm|secret-service)$' <<<"$plan_out"; then
     fail "plan pigeon-image: product and wasm must be absent"
 fi
 # PS-782: the member check is not gated: even a leaf without dependents is checked alone.
 grep -qx -- '+ bash tools/dev/product-member-check.sh pigeon-image' <<<"$plan_out" \
     || fail "plan pigeon-image: no member check line: $plan_out"
 
-# One rdeps() term per GIVEN package, not per closure member: sdk is in the
+# One package() term per GIVEN package, not per closure member (the owner runs the given
+# packages, not their dependents, PS-953): sdk is in the
 # closure of both but must not get a term of its own.
 plan_run pigeon-proto pigeon-net
 [[ $plan_code -eq 0 ]] || fail "plan two packages: exit $plan_code: $plan_out"
 grep -qx 'crates: pigeon-cli pigeon-client pigeon-codegen pigeon-net pigeon-node pigeon-proto pigeon-sdk pigeon-sdk-node pigeon-winshim' <<<"$plan_out" \
     || fail "plan two packages: crates line"
-grep -qF -- '-E rdeps(pigeon-proto) | rdeps(pigeon-net) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))' <<<"$plan_out" \
+grep -qF -- '-E package(pigeon-proto) | package(pigeon-net) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::)) | (package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))' <<<"$plan_out" \
     || fail "plan two packages: nextest expression"
-if grep -qF 'rdeps(pigeon-sdk)' <<<"$plan_out"; then
+if grep -qE -- '(-E |[|] )package[(]pigeon-sdk[)]' <<<"$plan_out"; then
     fail "plan two packages: nextest gained a closure-member term"
 fi
 
@@ -901,6 +1120,7 @@ scan_all=(
     '(package(pigeon-cli) & binary(notices))'
     '(package(pigeon-cli) & test(guide_tests::))'
     '(package(pigeon-node) & test(guide_tests::))'
+    '(package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))'
 )
 [[ ${#CC_SCAN_TERMS[@]} -eq ${#scan_all[@]} ]] \
     || fail "scan terms: ${#CC_SCAN_TERMS[@]} entries in ci-crate.sh, ${#scan_all[@]} expected here"
@@ -919,8 +1139,8 @@ if grep -qx 'crates: .*pigeon-proto.*' <<<"$plan_out"; then
     fail "scan terms: the crate set of pigeon-crypto gained pigeon-proto (the case no longer proves the point)"
 fi
 plan_run pigeon-image
-if ! grep -qF -- "-E rdeps(pigeon-image) | ${scan_all[0]} | ${scan_all[1]} | ${scan_all[2]} | ${scan_all[3]} | ${scan_all[4]}" <<<"$plan_out"; then
-    fail "scan terms pigeon-image: expression is not rdeps then the scan terms: $plan_out"
+if ! grep -qF -- "-E package(pigeon-image) | ${scan_all[0]} | ${scan_all[1]} | ${scan_all[2]} | ${scan_all[3]} | ${scan_all[4]}" <<<"$plan_out"; then
+    fail "scan terms pigeon-image: expression is not package() then the scan terms: $plan_out"
 fi
 
 # Anchors (SL-PS670R1 F2): a missing anchor file or needle must stop the test
@@ -960,7 +1180,7 @@ CC_SCAN_NEEDLES[0]=$saved_needle
 module_entries=0
 for ((entry = 0; entry < ${#CC_SCAN_TERMS[@]}; entry++)); do
     case ${CC_SCAN_TERMS[entry]} in
-    *'test(signing_domains::)'* | *'test(guide_tests::)'*) ;;
+    *'test(signing_domains::)'* | *'test(guide_tests::)'* | *'test(request_limiter::tests::'*) ;;
     *) continue ;;
     esac
     module_entries=$((module_entries + 1))
@@ -980,8 +1200,8 @@ for ((entry = 0; entry < ${#CC_SCAN_TERMS[@]}; entry++)); do
     fi
     CC_SCAN_ANCHORS[entry]=$saved_anchor
 done
-if [[ $module_entries -ne 3 ]]; then
-    fail "scan anchors: expected 3 module entries (signing_domains, cli and node guide_tests), found $module_entries"
+if [[ $module_entries -ne 4 ]]; then
+    fail "scan anchors: expected 4 module entries (signing_domains, cli and node guide_tests, node request_limiter tests), found $module_entries"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1027,7 +1247,14 @@ scan_exclusions=(
     'crates/crypto/tests/mailbox_vectors.rs|one fixed ADR vector file: an ADR edit names pigeon-crypto'
     'crates/crypto/src/password.rs|reads Cargo.lock only; a Cargo.lock change is on the full tier'
     'crates/platform/src/key_log.rs|reads Cargo.lock and re-runs its own test binary via current_exe; a Cargo.lock change is on the full tier'
+    'crates/crypto/tests/os_keychain_daemon.rs|runs the oracle script tools/dev/secret-service/control.py; the test that does is ignored outside the stage secret-service, a stage of pigeon-crypto'
+    'crates/platform/src/keystore/secret_service/pure_tests.rs|current_exe() re-runs this test binary in a child that lowers RLIMIT_NPROC; it reads no repository file'
+    'crates/platform/src/keystore/secret_service/daemon_tests/harness.rs|runs the oracle script tools/dev/secret-service/control.py and re-runs its own test binary via current_exe; ignored outside the stage secret-service, a stage of pigeon-platform'
     'crates/crypto/tests/clippy_disallowed.rs|runs cargo on the crate'\''s own manifest and on scratch crates, and reads Cargo.lock'
+    'crates/sdk/tests/clippy_disallowed.rs|runs cargo on the crate'\''s own manifest and on scratch crates, and reads Cargo.lock'
+    'crates/sdk/tests/key_protection_bans.rs|runs cargo clippy on the crate'\''s own manifest and reads the crate'\''s own clippy.toml via CARGO_MANIFEST_DIR; reads no other crate'
+    'crates/sdk/tests/os_keychain_profile_daemon.rs|runs the oracle script tools/dev/secret-service/control.py and, for the link test, builds pigeon-node through tests/support/node_process.rs; every test is ignored outside the stage secret-service, a stage of pigeon-sdk'
+    'crates/cli/tests/create_identity_key_store.rs|runs the oracle script tools/dev/secret-service/control.py through CARGO_MANIFEST_DIR and the pigeon-cli binary of its own crate; every test is ignored outside the stage secret-service, which a card tier on pigeon-cli runs (PS-994)'
     # Closed allowlist (SL-PS670R1 R3): a file that names CARGO_MANIFEST_DIR, a
     # `".."` literal, ParentDir, ancestors(), current_dir(), current_exe() or
     # file!() is a marker file. These read only their own crate, or only name
@@ -1046,11 +1273,8 @@ scan_exclusions=(
     'crates/node/tests/integration/surface_guards/scanner.rs|names path = ".." in doc comments; scans text given to it'
     'crates/platform/src/key_files.rs|Path::new("..") as a path the key-file code must refuse; reads no repository file'
     'crates/proto/src/identity_records/fields.rs|writes the text ".." into an error message; reads no file'
-    'crates/sdk/src/linking/existing/tests/clock.rs|walks the crate'\''s own src via CARGO_MANIFEST_DIR and include_str of the crate'\''s own existing.rs; reads no other crate'
     'crates/sdk/src/linking/source_tests.rs|include_str of the linking module'\''s own sources and walks the crate'\''s own src/linking via CARGO_MANIFEST_DIR; reads no other crate'
     'crates/sdk/src/profile/own_observation/tests/source.rs|walks the crate'\''s own src via CARGO_MANIFEST_DIR for the own-device notice call-order rules (PS-804); reads no other crate, and its sibling modules fetch_paths, send_paths and exemption only read through it'
-    'crates/sdk/src/profile/own_records/tests/offered.rs|include_str of the crate'\''s own recovery and linking listing sources; reads no other crate'
-    'crates/sdk/src/linking_code/tests.rs|include_str of the crate'\''s own linking_code.rs source; reads no other crate'
     'crates/store/tests/key_files.rs|".." as a path the key-file code must refuse; works in a scratch directory'
     'crates/crypto/tests/keys_digest.rs|reads the crate'\''s own src/keys and tests/fixtures via CARGO_MANIFEST_DIR; scratch copies in a temp dir; reads no other crate'
     'crates/sdk/src/new_device_draft/tests/activation_lock.rs|current_exe() re-runs this test binary as the second process of the race (card PS-866); it reads no file outside the crate'
@@ -1192,19 +1416,20 @@ echo "== golden plan: every command line verbatim =="
 export CI_CRATE_JUST=echo
 golden_platform=$(cat <<'EOF'
 crates: pigeon-cli pigeon-client pigeon-core pigeon-crypto pigeon-node pigeon-platform pigeon-sdk pigeon-sdk-node
-stages: fmt clippy members test doc guards reuse flows product wasm
+stages: fmt clippy members test doc guards reuse flows product wasm secret-service
 + cargo fmt -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node --check
 + cargo clippy --locked --all-targets -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node -- -D warnings
 + cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
 + bash tools/dev/product-member-check.sh pigeon-cli pigeon-client pigeon-core pigeon-crypto pigeon-node pigeon-platform pigeon-sdk pigeon-sdk-node
 + python3 -I tools/dev/nextest-groups-check.py
-+ cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-platform) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
++ cargo nextest run --locked --workspace --no-tests=pass -E package(pigeon-platform) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::)) | (package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node
 + echo guards-card
 + echo reuse
 + echo flows
 + echo product
 + echo wasm
++ echo secret-service
 EOF
 )
 plan_run pigeon-platform
@@ -1219,17 +1444,18 @@ fi
 # lines, no wasm clippy run and no wasm stage.
 golden_cli=$(cat <<'EOF'
 crates: pigeon-cli
-stages: fmt clippy members test doc guards reuse flows product
+stages: fmt clippy members test doc guards reuse flows product secret-service
 + cargo fmt -p pigeon-cli --check
 + cargo clippy --locked --all-targets -p pigeon-cli -- -D warnings
 + bash tools/dev/product-member-check.sh pigeon-cli
 + python3 -I tools/dev/nextest-groups-check.py
-+ cargo nextest run --locked --workspace --no-tests=pass -E rdeps(pigeon-cli) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::))
++ cargo nextest run --locked --workspace --no-tests=pass -E package(pigeon-cli) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::)) | (package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli
 + echo guards-card
 + echo reuse
 + echo flows
 + echo product
++ echo secret-service
 EOF
 )
 plan_run pigeon-cli
@@ -1247,6 +1473,14 @@ code=0
 out=$(PATH=$work/no-tools cc_stage_wasm 2>&1) || code=$?
 [[ $code -ne 0 ]] || fail "wasm without node: stage passed"
 grep -qF 'run DEV_WASM=1 ./dev just ci-crate' <<<"$out" || fail "wasm without node: no hint: $out"
+
+echo "== secret-service stage fails loudly without the test daemons =="
+# A skipped stage would report a green card whose T1 adapter never met a real daemon.
+CC_PLAN=0
+code=0
+out=$(PATH=$work/no-tools cc_stage_secret-service 2>&1) || code=$?
+[[ $code -ne 0 ]] || fail "secret-service without daemons: stage passed"
+grep -qF 'run DEV_WASM=1 ./dev just ci-crate' <<<"$out" || fail "secret-service without daemons: no hint: $out"
 
 echo "== keep-going: a failing stage does not stop later stages =="
 # Driving the real cargo/nextest commands would need a toolchain, so a fake
@@ -1324,6 +1558,8 @@ EOF
 mkdir -p "$work/fake-bin"
 printf '#!/bin/sh\nexit 0\n' >"$work/fake-bin/node"
 chmod +x "$work/fake-bin/node"
+printf '#!/bin/sh\nexit 0\n' >"$work/fake-bin/dbus-run-session"
+chmod +x "$work/fake-bin/dbus-run-session"
 
 # main_run <fail-prefix> <pkg>... sets main_code and main_out (stderr included:
 # the override warnings are on stderr) and starts from an empty command log.
@@ -1355,8 +1591,8 @@ $(diff <(printf '%s\n' "$log_want") "$work/main-exec.log")"
 fi
 
 # One row per command of the plan: make just that command red and the stage that
-# owns it must be the ONLY red stage. Counting the PASS lines (ten stages minus
-# the red one) and requiring the last command to be `just wasm` is what proves
+# owns it must be the ONLY red stage. Counting the PASS lines (eleven stages minus
+# the red one) and requiring the last command to be `just secret-service` is what proves
 # keep-going really went on after the red stage instead of stopping there.
 while IFS='|' read -r prefix stage; do
     main_run "$prefix" pigeon-platform
@@ -1368,10 +1604,10 @@ while IFS='|' read -r prefix stage; do
         || fail "e2e $stage: want exactly 1 FAIL line: $summary"
     grep -q "^FAIL  $stage " <<<"$main_out" \
         || fail "e2e $stage: the red stage is not $stage: $summary"
-    [[ $(grep -c '^PASS ' <<<"$main_out") -eq 9 ]] \
-        || fail "e2e $stage: want 9 PASS lines: $summary"
-    [[ $(tail -n 1 "$work/main-exec.log") == "just wasm" ]] \
-        || fail "e2e $stage: the wasm stage did not run after the red stage"
+    [[ $(grep -c '^PASS ' <<<"$main_out") -eq 10 ]] \
+        || fail "e2e $stage: want 10 PASS lines: $summary"
+    [[ $(tail -n 1 "$work/main-exec.log") == "just secret-service" ]] \
+        || fail "e2e $stage: the secret-service stage did not run after the red stage"
 done <<'ROWS'
 cargo fmt|fmt
 cargo clippy --locked|clippy
@@ -1385,6 +1621,7 @@ just reuse|reuse
 just flows|flows
 just product|product
 just wasm|wasm
+just secret-service|secret-service
 ROWS
 # PS-830: the groups check is a gate of the test stage, not a hint: when it is red
 # the card tier fails and nextest does not start (a heavy test outside its group
@@ -1516,6 +1753,379 @@ env -u CI_CRATE_SELFTEST_RUNNING STUB_EXIT=1 CC_SCRIPT="$step_dir/ci-crate.sh" E
 if grep -q '^selftest-stub$' "$work/main-exec.log"; then
     fail "selftest step plan: plan mode started the self-test"
 fi
+
+# ---------------------------------------------------------------------------
+# Review mode (PS-953, SL-HOLD-PS953): cases 1 to 17 of the holder, docker-free. A fake cargo records
+# its calls; the tag, the sweep and the post-check run for real on a scratch target directory.
+# ---------------------------------------------------------------------------
+echo "== review mode: plan, clean, sweep, stages =="
+export CI_CRATE_JUST=echo
+
+review_names="pigeon-cli pigeon-client pigeon-codegen pigeon-core pigeon-crypto pigeon-image pigeon-net pigeon-node pigeon-platform pigeon-proto pigeon-sdk pigeon-sdk-node pigeon-winshim"
+review_scan_tail='(package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::)) | (package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))'
+
+# review_golden <target directory> <given package> <wasm row: 0|1>: the whole review plan, written out.
+review_golden() {
+    local target=$1 given=$2 wasm=$3 name
+    printf 'mode: review\n'
+    printf 'given: %s\n' "$given"
+    printf 'stages: review_test review_clippy\n'
+    printf '+ cc_tag_target_root %s\n' "$target"
+    for name in $review_names; do
+        printf '+ cargo clean --locked -p %s\n' "$name"
+    done
+    printf '+ cc_sweep_fingerprints %s %s\n' "$target" "$review_names"
+    printf '+ cc_check_fingerprints %s %s\n' "$target" "$review_names"
+    printf '+ python3 -I tools/dev/nextest-groups-check.py\n'
+    printf '+ cargo nextest run --locked --workspace --no-fail-fast --no-tests=fail -E rdeps(%s) | %s\n' "$given" "$review_scan_tail"
+    printf '+ cargo clippy --locked --all-targets -p %s -- -D warnings\n' "$given"
+    if [[ $wasm -eq 1 ]]; then
+        printf '+ cargo clippy -p %s --target wasm32-unknown-unknown --locked --no-deps -- -D warnings\n' "$given"
+    fi
+}
+
+# Case 1: the plan is the contract. A reviewer reads the exact commands.
+review_plan_run() {
+    plan_code=0
+    plan_out=$(cc_main --plan --review "$@" 2>&1) || plan_code=$?
+}
+review_plan_run pigeon-platform
+if [[ $plan_code -ne 0 ]]; then
+    fail "review_plan_is_the_golden_plan: exit $plan_code: $plan_out"
+elif [[ $plan_out != "$(review_golden /target pigeon-platform 1)" ]]; then
+    fail "review_plan_is_the_golden_plan (platform): plan differs (want '<' then the real output):
+$(diff <(review_golden /target pigeon-platform 1) <(printf '%s\n' "$plan_out"))"
+fi
+review_plan_run pigeon-image
+if [[ $plan_code -ne 0 ]]; then
+    fail "review_plan_is_the_golden_plan (image): exit $plan_code: $plan_out"
+elif [[ $plan_out != "$(review_golden /target pigeon-image 0)" ]]; then
+    fail "review_plan_is_the_golden_plan (image): plan differs:
+$(diff <(review_golden /target pigeon-image 0) <(printf '%s\n' "$plan_out"))"
+fi
+
+# Case 12: the plan reads no changed-file list and never calls git. A fake git that records and fails sits
+# first in PATH; a file planted next to the run changes nothing.
+mkdir -p "$work/rv-git-bin"
+printf '#!/bin/sh\necho "$*" >>"%s/rv-git.log"\nexit 1\n' "$work" >"$work/rv-git-bin/git"
+chmod +x "$work/rv-git-bin/git"
+: >"$work/rv-git.log"
+printf 'planted\n' >"$work/rv-changed-file.txt"
+review_git_out=$(PATH="$work/rv-git-bin:$PATH" cc_main --plan --review pigeon-platform 2>&1) \
+    || fail "review_plan_ignores_the_changed_files_and_never_calls_git: plan failed: $review_git_out"
+[[ $review_git_out == "$(review_golden /target pigeon-platform 1)" ]] \
+    || fail "review_plan_ignores_the_changed_files_and_never_calls_git: the plan changed with a planted file"
+[[ ! -s $work/rv-git.log ]] || fail "review_plan_ignores_the_changed_files_and_never_calls_git: git was called: $(<"$work/rv-git.log")"
+if declare -f cc_review_main cc_review_clean cc_read_review_inputs cc_review_inputs cc_stage_review_test cc_stage_review_clippy cc_walk_fingerprints \
+    | grep -E '(^|[^a-z_-])git([^a-z_-]|$)' >/dev/null; then
+    fail "review_plan_ignores_the_changed_files_and_never_calls_git: the review functions name git"
+fi
+
+# Case 13: review clippy is the card-tier clippy stage over the given packages, no clippy command of its
+# own: the one place that starts clippy is the one place that drops the configuration directory variable.
+review_clippy_body=$(declare -f cc_stage_review_clippy)
+if ! grep -q 'cc_stage_clippy' <<<"$review_clippy_body" || grep -q 'cargo' <<<"$review_clippy_body"; then
+    fail "review_clippy_runs_without_the_clippy_conf_dir_variable: cc_stage_review_clippy is not a plain call of cc_stage_clippy: $review_clippy_body"
+fi
+
+# Case 14: the owner runs the given packages, not their dependents.
+plan_run pigeon-platform
+if grep -qF 'rdeps(' <<<"$plan_out" || grep -qF -- '--no-fail-fast' <<<"$plan_out"; then
+    fail "owner_plan_runs_given_packages_and_scan_terms_only: the owner plan carries a dependents run: $plan_out"
+fi
+grep -qF -- "-E package(pigeon-platform) | $review_scan_tail" <<<"$plan_out" \
+    || fail "owner_plan_runs_given_packages_and_scan_terms_only: the owner nextest expression is not package() then the scan terms"
+grep -qF -- 'cargo clippy --locked --all-targets -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node -- -D warnings' <<<"$plan_out" \
+    || fail "owner_plan_runs_given_packages_and_scan_terms_only: owner clippy is not on the closure"
+if grep -q 'cargo clean' <<<"$plan_out"; then
+    fail "owner_plan_runs_given_packages_and_scan_terms_only: the owner plan cleans"
+fi
+
+# Case 15: a real owner run says it is not review evidence; a real review run does not say it.
+grep -qF 'owner mode: the tests of the dependents are NOT run and this is not review evidence' <<<"$green_out" \
+    || fail "owner_mode_says_it_is_not_review_evidence: no banner in a real owner run"
+
+# --- the end-to-end review runs: a fake cargo, real tag, clean order, sweep and post-check ---
+mkdir -p "$work/rv-bin" "$work/rv-cwd/tools/dev"
+cat >"$work/rv-bin/cargo" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$RV_CARGO_LOG"
+case "$1" in
+    metadata) cat "$RV_FIXTURE" ;;
+    clean)
+        case " $* " in
+            *" ${RV_FAIL_CLEAN:-@none@} "*) echo "error: fake cargo: clean refused" >&2; exit 101 ;;
+        esac
+        ;;
+    nextest) exit "${RV_NEXTEST_RC:-0}" ;;
+    clippy) exit "${RV_CLIPPY_RC:-0}" ;;
+esac
+exit 0
+EOF
+chmod +x "$work/rv-bin/cargo"
+# The group check reads the whole repository (12 s); a stub stands in, the scan anchors read the real crates.
+printf 'import sys\nsys.exit(0)\n' >"$work/rv-cwd/tools/dev/nextest-groups-check.py"
+ln -s "$PWD/crates" "$work/rv-cwd/crates"
+cat >"$work/rv-driver.sh" <<'EOF'
+set -euo pipefail
+# shellcheck source=/dev/null
+source "$CC_SCRIPT"
+cd "$RV_CWD"
+cc_main "$@"
+EOF
+
+# rv_variant <out> <target directory> <python statements that edit data>: the fixture with another target directory.
+rv_variant() {
+    python3 -I - "$fixture" "$1" "$2" "$3" <<'PY'
+import json
+import sys
+
+source, out, target, edit = sys.argv[1:5]
+with open(source, encoding="utf-8") as handle:
+    data = json.load(handle)
+data["target_directory"] = target
+exec(edit, {"data": data})
+with open(out, "w", encoding="utf-8") as handle:
+    json.dump(data, handle)
+PY
+}
+
+# rv_fingerprints <target directory>: a target directory shaped like a reused volume, with a stale entry of
+# a member and of its generated tests package in every kind of folder, and one of a registry crate.
+rv_fingerprints() {
+    local folder
+    for folder in debug release wasm32-unknown-unknown/debug tests/trybuild/debug tests/trybuild/x86_64-unknown-linux-gnu/debug; do
+        mkdir -p "$1/$folder/.fingerprint/pigeon-core-aaaa" "$1/$folder/.fingerprint/pigeon-core-tests-bbbb" \
+            "$1/$folder/.fingerprint/pigeon-platform-cccc" "$1/$folder/.fingerprint/serde-dddd"
+        printf 'stale\n' >"$1/$folder/.fingerprint/pigeon-core-aaaa/lib-pigeon_core.json"
+    done
+}
+
+# rv_run <fixture> <option or package>...: a real run of the script in a child shell, fake cargo, own target.
+rv_code=0
+rv_out=""
+rv_run() {
+    local metadata=$1
+    shift
+    rv_code=0
+    : >"$work/rv-cargo.log"
+    rv_out=$(CC_SCRIPT="$here/ci-crate.sh" RV_CWD="$work/rv-cwd" RV_CARGO_LOG="$work/rv-cargo.log" RV_FIXTURE="$metadata" \
+        CI_CRATE_METADATA="$metadata" CI_CRATE_SELFTEST_RUNNING=1 PATH="$work/rv-bin:$PATH" \
+        bash "$work/rv-driver.sh" "$@" 2>&1) || rv_code=$?
+}
+
+rv_target=$work/rv-target
+rv_variant "$work/rv-fixture.json" "$rv_target" ''
+
+# Case 2 and 8 (green): a green review of the leaf crate cleans every member, the ones outside its closure too.
+rm -rf "$rv_target"
+rv_fingerprints "$rv_target"
+rv_run "$work/rv-fixture.json" --review pigeon-image
+[[ $rv_code -eq 0 ]] || fail "review green run: exit $rv_code, want 0: $rv_out"
+grep -qx 'ci: all stages passed' <<<"$rv_out" || fail "review green run: no 'ci: all stages passed': $rv_out"
+grep -q '^PASS  review_test ' <<<"$rv_out" || fail "review green run: no PASS review_test line: $rv_out"
+grep -q '^PASS  review_clippy ' <<<"$rv_out" || fail "review green run: no PASS review_clippy line: $rv_out"
+rv_cleaned=$(grep '^clean ' "$work/rv-cargo.log" | sed 's/^clean --locked -p //' | tr '\n' ' ')
+[[ $rv_cleaned == "$review_names " ]] \
+    || fail "review_clean_names_every_member_outside_the_closure: cleaned '$rv_cleaned', want '$review_names '"
+[[ $(grep -c '^clean ' "$work/rv-cargo.log") -eq 13 ]] || fail "review_clean_names_every_member_outside_the_closure: not 13 clean calls"
+if grep '^clean ' "$work/rv-cargo.log" | grep 'serde' >/dev/null; then
+    fail "review_clean_names_every_member_outside_the_closure: a registry crate was cleaned"
+fi
+[[ $(grep -n -m1 -E 'nextest|clippy' "$work/rv-cargo.log" | cut -d: -f1) -gt 13 ]] \
+    || fail "review green run: a test or clippy command ran before the 13 cleans: $(<"$work/rv-cargo.log")"
+grep -qxF 'nextest run --locked --workspace --no-fail-fast --no-tests=fail -E rdeps(pigeon-image) | '"$review_scan_tail" "$work/rv-cargo.log" \
+    || fail "review green run: the nextest call differs: $(grep nextest "$work/rv-cargo.log")"
+grep -qx 'clippy --locked --all-targets -p pigeon-image -- -D warnings' "$work/rv-cargo.log" \
+    || fail "review green run: the clippy call differs: $(grep clippy "$work/rv-cargo.log")"
+[[ -f $rv_target/CACHEDIR.TAG ]] || fail "review green run: the target root was not tagged"
+# Case 5 on the real tree of the run: no member entry is left, the registry crate stays, in every folder.
+if find "$rv_target" -path '*/.fingerprint/pigeon-*' | grep . >/dev/null; then
+    fail "review_sweep_reaches_every_nested_fingerprint_folder: entries survived: $(find "$rv_target" -path '*/.fingerprint/pigeon-*' | tr '\n' ' ')"
+fi
+[[ $(find "$rv_target" -path '*/.fingerprint/serde-dddd' | wc -l | tr -d ' ') -eq 5 ]] \
+    || fail "review_sweep_reaches_every_nested_fingerprint_folder: a registry crate entry was removed"
+grep -qF 'WARNING CI_CRATE_METADATA is set' <<<"$rv_out" || fail "review_with_a_test_override_prints_not_a_review_result: no warning"
+grep -qF 'is not a review result' <<<"$rv_out" || fail "review_with_a_test_override_prints_not_a_review_result: the warning does not say review: $rv_out"
+if grep -qF 'owner mode' <<<"$rv_out"; then
+    fail "owner_mode_says_it_is_not_review_evidence: a review run printed the owner banner"
+fi
+
+# Case 3: a path dependency outside the workspace is cleaned; case 4: a new member needs no script edit.
+rv_variant "$work/rv-path.json" "$rv_target" 'data["packages"].append({"name": "pigeon-extra-path", "id": "path+file:///x/extra#pigeon-extra-path@0.0.0", "source": None})'
+rv_run "$work/rv-path.json" --review pigeon-image
+[[ $rv_code -eq 0 ]] || fail "review_clean_covers_a_path_dependency_outside_the_workspace: exit $rv_code: $rv_out"
+grep -qx 'clean --locked -p pigeon-extra-path' "$work/rv-cargo.log" \
+    || fail "review_clean_covers_a_path_dependency_outside_the_workspace: not cleaned: $(grep '^clean ' "$work/rv-cargo.log" | tr '\n' ' ')"
+rv_variant "$work/rv-member.json" "$rv_target" 'data["packages"].append({"name": "pigeon-newmember", "id": "path+file:///w/crates/newmember#pigeon-newmember@0.0.0", "source": None}); data["workspace_members"].append("path+file:///w/crates/newmember#pigeon-newmember@0.0.0")'
+rv_run "$work/rv-member.json" --review pigeon-image
+[[ $rv_code -eq 0 ]] || fail "a_new_member_in_metadata_is_cleaned_without_a_script_edit: exit $rv_code: $rv_out"
+grep -qx 'clean --locked -p pigeon-newmember' "$work/rv-cargo.log" \
+    || fail "a_new_member_in_metadata_is_cleaned_without_a_script_edit: not cleaned"
+
+# Case 5 on its own: every kind of folder, planted fresh.
+rm -rf "$rv_target"
+rv_fingerprints "$rv_target"
+cc_sweep_fingerprints "$rv_target" pigeon-core pigeon-platform >/dev/null \
+    || fail "review_sweep_reaches_every_nested_fingerprint_folder: the sweep failed"
+if find "$rv_target" -path '*/.fingerprint/pigeon-*' | grep . >/dev/null; then
+    fail "review_sweep_reaches_every_nested_fingerprint_folder: entries survived the sweep: $(find "$rv_target" -path '*/.fingerprint/pigeon-*' | tr '\n' ' ')"
+fi
+[[ $(find "$rv_target" -path '*/.fingerprint/serde-dddd' | wc -l | tr -d ' ') -eq 5 ]] \
+    || fail "review_sweep_reaches_every_nested_fingerprint_folder: serde entries are not all kept"
+
+# Case 6: a member fingerprint that survives the sweep fails the clean and names the path (the sweep is
+# neutralised in a subshell: the planted bug; the post-check is the real one).
+rm -rf "$rv_target"
+rv_fingerprints "$rv_target"
+rv_survivor_code=0
+rv_survivor_out=$(
+    # shellcheck disable=SC2329 # replaces the sourced function that cc_review_clean calls
+    cc_sweep_fingerprints() { :; }
+    export CC_MANIFEST=""
+    PATH="$work/rv-bin:$PATH" RV_CARGO_LOG="$work/rv-cargo.log" RV_FIXTURE="$fixture" cc_review_clean "$rv_target" pigeon-core pigeon-platform 2>&1
+) || rv_survivor_code=$?
+[[ $rv_survivor_code -ne 0 ]] || fail "review_fails_when_a_member_fingerprint_survives_the_sweep: the clean passed"
+grep -qF "survived the sweep: $rv_target/" <<<"$rv_survivor_out" \
+    || fail "review_fails_when_a_member_fingerprint_survives_the_sweep: the surviving path is not named: $rv_survivor_out"
+
+# Case 7: a clean that fails stops the run before any test or clippy command.
+rm -rf "$rv_target"
+rv_fingerprints "$rv_target"
+RV_FAIL_CLEAN=pigeon-core rv_run "$work/rv-fixture.json" --review pigeon-image
+[[ $rv_code -eq 1 ]] || fail "review_stops_before_tests_when_the_member_clean_fails: exit $rv_code, want 1: $rv_out"
+if grep -Eq '^(nextest|clippy) ' "$work/rv-cargo.log"; then
+    fail "review_stops_before_tests_when_the_member_clean_fails: a test or clippy command ran: $(<"$work/rv-cargo.log")"
+fi
+grep -qF 'no test ran' <<<"$rv_out" || fail "review_stops_before_tests_when_the_member_clean_fails: no message: $rv_out"
+[[ $(find "$rv_target" -path '*/.fingerprint/pigeon-core-aaaa' | wc -l | tr -d ' ') -eq 5 ]] \
+    || fail "review_stops_before_tests_when_the_member_clean_fails: the sweep ran after a refused clean"
+
+# Case 8: a red test or a red clippy exits 1 on its own stage, the other stage still runs.
+RV_NEXTEST_RC=1 rv_run "$work/rv-fixture.json" --review pigeon-image
+[[ $rv_code -eq 1 ]] || fail "review_red_test_or_clippy_exits_one_on_its_own_stage: red test: exit $rv_code: $rv_out"
+grep -q '^FAIL  review_test ' <<<"$rv_out" || fail "review_red_test_or_clippy_exits_one_on_its_own_stage: red test is not FAIL review_test: $rv_out"
+grep -q '^PASS  review_clippy ' <<<"$rv_out" || fail "review_red_test_or_clippy_exits_one_on_its_own_stage: clippy did not run after the red test"
+RV_CLIPPY_RC=1 rv_run "$work/rv-fixture.json" --review pigeon-image
+[[ $rv_code -eq 1 ]] || fail "review_red_test_or_clippy_exits_one_on_its_own_stage: red clippy: exit $rv_code: $rv_out"
+grep -q '^FAIL  review_clippy ' <<<"$rv_out" || fail "review_red_test_or_clippy_exits_one_on_its_own_stage: red clippy is not FAIL review_clippy: $rv_out"
+grep -q '^PASS  review_test ' <<<"$rv_out" || fail "review_red_test_or_clippy_exits_one_on_its_own_stage: the test stage is not PASS"
+
+# Cases 9 and 10: metadata a sweep must not run on is refused with exit 2, and nothing is cleaned or swept.
+rv_refused() { # rv_refused <label> <python edit> <message fragment>
+    rv_variant "$work/rv-bad.json" "$rv_target" "$2"
+    rm -rf "$rv_target"
+    rv_fingerprints "$rv_target"
+    rv_run "$work/rv-bad.json" --review pigeon-image
+    [[ $rv_code -eq 2 ]] || fail "$1: exit $rv_code, want 2: $rv_out"
+    grep -qF -- "$3" <<<"$rv_out" || fail "$1: message lacks '$3': $rv_out"
+    if [[ -s $work/rv-cargo.log ]] && grep -Eq '^(clean|nextest|clippy) ' "$work/rv-cargo.log"; then
+        fail "$1: a command ran: $(<"$work/rv-cargo.log")"
+    fi
+    [[ $(find "$rv_target" -path '*/.fingerprint/pigeon-core-aaaa' | wc -l | tr -d ' ') -eq 5 ]] || fail "$1: the target was swept"
+}
+rv_refused review_refuses_metadata_without_members_or_target_directory 'del data["workspace_members"]' 'no workspace_members'
+rv_refused review_refuses_metadata_without_members_or_target_directory 'del data["target_directory"]' 'no target_directory'
+rv_refused review_refuses_metadata_without_members_or_target_directory 'data["packages"] = []' 'no packages'
+rv_refused review_refuses_metadata_without_members_or_target_directory 'del data["packages"][0]["source"]' 'has no source key'
+rv_refused review_refuses_a_relative_target_directory_or_unsafe_member_name 'data["target_directory"] = "target"' 'unsafe target_directory'
+rv_refused review_refuses_a_relative_target_directory_or_unsafe_member_name 'data["target_directory"] = ""' 'no target_directory'
+rv_refused review_refuses_a_relative_target_directory_or_unsafe_member_name 'data["target_directory"] = "/"' 'unsafe target_directory'
+rv_refused review_refuses_a_relative_target_directory_or_unsafe_member_name 'data["target_directory"] = "/tmp/../etc"' 'unsafe target_directory'
+rv_refused review_refuses_a_relative_target_directory_or_unsafe_member_name 'data["packages"][0]["name"] = "pigeon-x;touch"' 'unsafe package name'
+rv_refused review_refuses_a_relative_target_directory_or_unsafe_member_name 'data["packages"][0]["name"] = "-x"' 'unsafe package name'
+
+# Case 11: the target root is tagged when it has no tag, and an existing tag is left alone.
+rv_tag_dir=$work/rv-tag
+rm -rf "$rv_tag_dir"
+cc_tag_target_root "$rv_tag_dir" || fail "review_tags_a_target_root_without_cachedir_tag: the tag function failed"
+grep -qx 'Signature: 8a477f597d28d172789f06886806bc55' "$rv_tag_dir/CACHEDIR.TAG" \
+    || fail "review_tags_a_target_root_without_cachedir_tag: no signature line"
+printf 'kept\n' >"$rv_tag_dir/CACHEDIR.TAG"
+cc_tag_target_root "$rv_tag_dir"
+[[ $(<"$rv_tag_dir/CACHEDIR.TAG") == kept ]] || fail "review_tags_a_target_root_without_cachedir_tag: an existing tag was overwritten"
+
+# Case 17: no package, an unknown package, the guard tool and an unknown option are usage errors (exit 2).
+rv_run "$work/rv-fixture.json" --review
+[[ $rv_code -eq 2 ]] || fail "review_without_a_package_or_with_guards_exits_two: no package: exit $rv_code: $rv_out"
+rv_run "$work/rv-fixture.json" --review pigeon-guards
+[[ $rv_code -eq 2 ]] || fail "review_without_a_package_or_with_guards_exits_two: guards: exit $rv_code: $rv_out"
+grep -qF 'tools/guards is its own workspace: use just guards' <<<"$rv_out" || fail "review_without_a_package_or_with_guards_exits_two: no hint: $rv_out"
+rv_run "$work/rv-fixture.json" --review pigeon-missing
+[[ $rv_code -eq 2 ]] || fail "review_without_a_package_or_with_guards_exits_two: unknown package: exit $rv_code: $rv_out"
+rv_run "$work/rv-fixture.json" --reviw pigeon-image
+[[ $rv_code -eq 2 ]] || fail "review_without_a_package_or_with_guards_exits_two: unknown option: exit $rv_code: $rv_out"
+if [[ -s $work/rv-cargo.log ]] && grep -Eq '^(clean|nextest|clippy) ' "$work/rv-cargo.log"; then
+    fail "review_without_a_package_or_with_guards_exits_two: a command ran"
+fi
+
+# Case 27: the recipes that build the guard tool depend on a private recipe that runs tools/dev/guards-clean.sh
+# (one variable-free line, so the dry-run pin of case 40 in guards-select-selftest.sh holds), and the script tags
+# the target root and then cleans the guard tool package. The texts are the contract (the guard tool is one
+# package, no nested build).
+guard_recipes_clean_first() { # guard_recipes_clean_first <justfile text> <script text>: prints each problem, returns 1 on any
+    python3 -I - "$1" "$2" <<'PY'
+import sys
+
+lines = sys.argv[1].splitlines()
+script = [line.strip() for line in sys.argv[2].splitlines() if line.strip() and not line.strip().startswith("#")]
+problems = []
+
+
+def recipe(name):
+    """The header line and the body lines of one recipe, comments dropped."""
+    start = [i for i, line in enumerate(lines) if line.startswith(name + ":")]
+    if len(start) != 1:
+        problems.append("recipe %s: %d definitions" % (name, len(start)))
+        return None, []
+    body = []
+    for line in lines[start[0] + 1:]:
+        if line and not line.startswith((" ", "\t")):
+            break
+        if line.strip() and not line.strip().startswith("#"):
+            body.append(line.strip())
+    return lines[start[0]], body
+
+
+for name in ("guards-self-tests", "guards-scan"):
+    header, _ = recipe(name)
+    if header is not None and header.split(":", 1)[1].split() != ["_guards-clean"]:
+        problems.append("recipe %s does not depend on _guards-clean alone: %s" % (name, header))
+_, body = recipe("_guards-clean")
+if body != ["bash tools/dev/guards-clean.sh"]:
+    problems.append("_guards-clean is not the one line bash tools/dev/guards-clean.sh: %s" % body)
+tag = [i for i, line in enumerate(script) if "CACHEDIR.TAG" in line and line.startswith("printf ")]
+clean = [i for i, line in enumerate(script) if line == "cargo clean --manifest-path tools/guards/Cargo.toml --locked --package pigeon-guards"]
+if len(tag) != 1 or len(clean) != 1 or tag[0] > clean[0]:
+    problems.append("guards-clean.sh does not tag the target root and then clean pigeon-guards")
+for problem in problems:
+    sys.stderr.write(problem + "\n")
+sys.exit(1 if problems else 0)
+PY
+}
+justfile_text=$(<justfile)
+guard_clean_text=$(<tools/dev/guards-clean.sh)
+guard_recipes_clean_first "$justfile_text" "$guard_clean_text" 2>"$work/guard-recipes.err" \
+    || fail "guard_recipes_clean_the_guard_tool_first: $(<"$work/guard-recipes.err")"
+for guard_planted in \
+    "${justfile_text//guards-self-tests: _guards-clean/guards-self-tests:}" \
+    "${justfile_text//guards-scan: _guards-clean/guards-scan:}" \
+    "${justfile_text//bash tools\/dev\/guards-clean.sh/true}"; do
+    if [[ $guard_planted == "$justfile_text" ]]; then
+        fail "guard_recipes_clean_the_guard_tool_first: control: a planted justfile is the unchanged justfile"
+    elif guard_recipes_clean_first "$guard_planted" "$guard_clean_text" 2>/dev/null; then
+        fail "guard_recipes_clean_the_guard_tool_first: control: a justfile that does not clean first passed"
+    fi
+done
+for guard_planted in \
+    "${guard_clean_text//cargo clean --manifest-path tools\/guards\/Cargo.toml --locked --package pigeon-guards/true}" \
+    "${guard_clean_text//CACHEDIR.TAG/CACHEDIR.TXT}"; do
+    if [[ $guard_planted == "$guard_clean_text" ]]; then
+        fail "guard_recipes_clean_the_guard_tool_first: control: a planted script is the unchanged script"
+    elif guard_recipes_clean_first "$justfile_text" "$guard_planted" 2>/dev/null; then
+        fail "guard_recipes_clean_the_guard_tool_first: control: a script that does not clean first passed"
+    fi
+done
 
 clippy_conf_dir_fake_checks
 

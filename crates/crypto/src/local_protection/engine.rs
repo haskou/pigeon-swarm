@@ -80,6 +80,24 @@ pub(crate) enum Target {
     FloorPinned,
 }
 
+/// The `m` and `pinned` a new wrap of the root key is written with (ADR 0002
+/// section 2.5): a new root key starts at the floor, unpinned; a re-wrap onto
+/// another kind carries those of the wrap whose tag just verified (section
+/// 2.7, holder SL-HOLD-PS973 F2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Carried {
+    pub(crate) memory_kib: u32,
+    pub(crate) pinned: bool,
+}
+
+impl Carried {
+    /// A new root key: the spec floor, `pinned` clear.
+    pub(crate) const NEW: Self = Self {
+        memory_kib: FLOOR_KIB,
+        pinned: false,
+    };
+}
+
 /// The `none` kind of tier T2.
 pub(super) const fn kind_none() -> FactorKindId {
     FactorKindId::NONE
@@ -126,18 +144,21 @@ pub(crate) fn create_with(
     )?;
     secrets.require_new_password()?;
     let root_key = RootKey::generate(hedge);
-    let wrapped = wrap_new(&root_key, secrets, kind, environment)?;
+    let wrapped = wrap_root_key(&root_key, secrets, kind, Carried::NEW, environment)?;
     Ok((root_key, wrapped))
 }
 
-/// Wraps a root key made just before under `secrets` at the floor, `pinned`
-/// clear: the T1 set-up makes the root key first, then the T1 value from its
-/// `HK`, then the factor (ADR 0013 row 20, card PS-211). The pair is checked
-/// again here, before any derivation.
-pub(crate) fn wrap_new(
+/// Wraps `root_key` under `secrets` and `kind` with the `m` and `pinned` of
+/// `carried`: [`Carried::NEW`] for a root key made just before (the T1 set-up
+/// makes the root key, then the T1 value from its `HK`, then the factor; ADR
+/// 0013 row 20, card PS-211), or the values of [`open_password_only`] for a
+/// re-wrap of an existing one (card PS-973). The pair is checked again here,
+/// before any derivation.
+pub(crate) fn wrap_root_key(
     root_key: &RootKey,
     secrets: &Secrets<'_>,
     kind: FactorKindId,
+    carried: Carried,
     environment: &UnlockEnvironment<'_>,
 ) -> Result<WrappedRootKey, LocalProtectionError> {
     check_mode(
@@ -149,8 +170,8 @@ pub(crate) fn wrap_new(
     let parameters = Parameters {
         mode: secrets.mode(),
         kind,
-        memory_kib: FLOOR_KIB,
-        pinned: false,
+        memory_kib: carried.memory_kib,
+        pinned: carried.pinned,
     };
     let (wrapped, _) = write(
         root_key,
@@ -287,6 +308,25 @@ pub(crate) fn strengthen(
         .ok()
     });
     Ok(raised.map_or(unpinned, |(wrapped, _)| wrapped))
+}
+
+/// The proving open of a re-wrap onto another kind (card PS-973, holder
+/// SL-HOLD-PS973 H2 s2): opens the password-only `current` with `password`,
+/// never through the raise path of [`unlock`] and never taking the upgrade
+/// gate, and returns its root key with the `m` and the authenticated `pinned`
+/// the new wrap carries (ADR 0002 sections 2.5 and 2.7).
+pub(crate) fn open_password_only(
+    current: &WrappedRootKey,
+    password: &Password,
+    environment: &UnlockEnvironment<'_>,
+) -> Result<(RootKey, Carried), LocalProtectionError> {
+    let proving = Secrets::PasswordOnly { password };
+    let (wrap, header, root_key) = open_password_wrap(current, &proving, &proving, environment)?;
+    let carried = Carried {
+        memory_kib: header.memory_kib(),
+        pinned: wrap.pinned,
+    };
+    Ok((root_key, carried))
 }
 
 /// Opens a password-mode wrap for a re-wrap: allowed pair, a password mode,

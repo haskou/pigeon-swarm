@@ -7,9 +7,8 @@
 //! not decided here.
 
 use std::{
-    num::{NonZeroU32, NonZeroU64},
+    num::{NonZeroU32, NonZeroUsize},
     path::PathBuf,
-    time::Duration,
 };
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
@@ -18,27 +17,31 @@ use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 mod builder;
 mod connection_limits;
 mod definition;
+mod derived;
 mod extract;
 mod id;
 mod identity_admission;
 mod intro;
 mod linking;
+mod verification_limits;
 mod write;
 
+pub use connection_limits::MAX_PARKED_REQUEST_BUCKETS_CAP;
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
+pub use verification_limits::VerificationArgs;
 pub use write::WriteArgs;
 
 use crate::{
-    challenge::ChallengeLimits,
+    directory::PublishShareError,
     intro::{
         IntroLimits, IntroLimitsError,
         sweep::{ExpirySweepInterval, SweepIntervalError},
     },
-    records::prekeys::{PrekeyLimits, PrekeyLimitsError},
-    registration::AdmissionPolicy,
-    request_limiter::RequestRate,
-    store::StoreLimits,
+    records::{
+        prekeys::{PrekeyLimits, PrekeyLimitsError},
+        verification_gate::{VerificationLimits, VerificationLimitsError},
+    },
 };
 
 /// Largest `--challenge-ttl-secs`: user decision of 2026-10-22 (spec §1, §4.5).
@@ -130,6 +133,12 @@ pub struct Config {
     /// stream exists.
     pub max_incoming_connections: u32,
 
+    /// Most request buckets of closed connections kept over all source
+    /// prefixes (`crate::request_limiter`, PS-222; user decision 2026-11-04,
+    /// security-lead holder SL-HOLD-PS222). Not below
+    /// `--max-incoming-connections`, at most 262144.
+    pub max_parked_request_buckets: u32,
+
     /// Most incoming connections still in their handshake over all sources
     /// (user decision 2026-10-23, spec §4.5).
     pub max_pending_incoming: u32,
@@ -199,6 +208,10 @@ pub struct Config {
 
     /// The write check of a `Put`: the replay window (PS-497).
     pub write: WriteArgs,
+
+    /// The limit on concurrent record signature verifications, its wait queue
+    /// and the bound of directory jobs (PS-397).
+    pub verification: VerificationArgs,
 
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
@@ -310,6 +323,9 @@ impl Config {
             .map_err(|error| error.to_string())?;
         self.linking_publish_rate()
             .map_err(|error| error.to_string())?;
+        self.verification_limits()
+            .map_err(|error| error.to_string())?;
+        self.publish_share().map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -319,46 +335,6 @@ impl Config {
             );
         }
         Ok(())
-    }
-
-    /// The request rate of one connection.
-    #[must_use]
-    pub const fn request_rate(&self) -> RequestRate {
-        RequestRate {
-            per_second: self.requests_per_second,
-            burst: self.request_burst,
-        }
-    }
-
-    /// The quota handed to the store.
-    #[must_use]
-    pub const fn store_limits(&self) -> StoreLimits {
-        StoreLimits {
-            max_total_bytes: self.max_total_bytes,
-            max_blobs_per_mailbox: self.max_blobs_per_mailbox,
-        }
-    }
-
-    /// The limits of the read-challenge book.
-    #[must_use]
-    pub const fn challenge_limits(&self) -> ChallengeLimits {
-        ChallengeLimits {
-            ttl: Duration::from_secs(self.challenge_ttl_secs),
-            max_outstanding: self.max_challenges,
-            max_per_peer: self.max_challenges_per_peer,
-        }
-    }
-
-    /// Who may register new mailboxes. [`AdmissionPolicy::Closed`] unless
-    /// `--allow-new-mailboxes` and a valid `--max-mailboxes` are both given.
-    #[must_use]
-    pub fn admission_policy(&self) -> AdmissionPolicy {
-        match self.max_mailboxes.and_then(NonZeroU64::new) {
-            Some(max_mailboxes) if self.allow_new_mailboxes => {
-                AdmissionPolicy::Open { max_mailboxes }
-            }
-            _ => AdmissionPolicy::Closed,
-        }
     }
 
     /// The limits of the one-time prekeys (ADR 0014 section 2.7), validated as
@@ -388,6 +364,29 @@ impl Config {
             .limits(self.max_total_bytes, self.max_blobs_per_mailbox)
     }
 
+    /// The limit on concurrent record verifications, its queue and the bound of
+    /// directory jobs (spec 4.5, PS-397), validated as a set.
+    ///
+    /// # Errors
+    /// [`VerificationLimitsError`] naming the flag that is out of range or the
+    /// pair that is inconsistent; [`Config::validate`] refuses such a
+    /// configuration before this is called.
+    pub fn verification_limits(&self) -> Result<VerificationLimits, VerificationLimitsError> {
+        self.verification.limits()
+    }
+
+    /// The share of publish requests one source prefix may have in flight (PS-399):
+    /// `--max-concurrent-publishes-per-prefix`, or 2 clamped to the verification
+    /// limit when the flag is not given.
+    ///
+    /// # Errors
+    /// [`PublishShareError`] when the share is zero or above the verification
+    /// limit; [`Config::validate`] refuses such a configuration before this is
+    /// called.
+    pub fn publish_share(&self) -> Result<NonZeroUsize, PublishShareError> {
+        self.verification.publish_share()
+    }
+
     /// The time between two sweeps of expired intro blobs (PS-515).
     ///
     /// # Errors
@@ -397,40 +396,26 @@ impl Config {
     pub fn intro_expiry_sweep_interval(&self) -> Result<ExpirySweepInterval, SweepIntervalError> {
         self.intro.expiry_sweep_interval()
     }
-
-    /// Redial period as a [`Duration`].
-    #[must_use]
-    pub const fn redial_interval(&self) -> Duration {
-        Duration::from_secs(self.redial_secs)
-    }
-
-    /// Time limit of one mailbox request as a [`Duration`].
-    #[must_use]
-    pub const fn request_timeout(&self) -> Duration {
-        Duration::from_secs(self.request_timeout_secs)
-    }
-
-    /// Period of the health status refresh as a [`Duration`].
-    #[must_use]
-    pub const fn status_interval(&self) -> Duration {
-        Duration::from_secs(self.status_interval_secs)
-    }
-
-    /// Idle connection timeout as a [`Duration`].
-    #[must_use]
-    pub const fn idle_connection_timeout(&self) -> Duration {
-        Duration::from_secs(self.idle_timeout_secs)
-    }
 }
 
 #[cfg(test)]
 mod flag_tests;
 
 #[cfg(test)]
+mod parked_total_tests;
+
+#[cfg(test)]
+mod verification_limits_tests;
+
+#[cfg(test)]
 mod tests {
+    use std::{num::NonZeroU64, time::Duration};
+
     use super::*;
+    use crate::challenge::ChallengeLimits;
     use crate::connection_gate::PrefixLengths;
     use crate::mailbox_v1::replay::ReplayWindow;
+    use crate::registration::AdmissionPolicy;
 
     fn peer_id_text() -> String {
         PeerId::random().to_string()

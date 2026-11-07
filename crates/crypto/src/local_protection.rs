@@ -401,11 +401,11 @@ mod tests {
     //! cryptography, and fixed values make the raise policy deterministic.
 
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
     use pigeon_platform::capability::Presence;
     use pigeon_platform::memory::{MemInfo, MemoryProbe};
+    use pigeon_platform::monotonic::ManualMonotonicClock;
 
     use super::engine::{self, Secrets};
     use super::factor_modes::GatedFactor;
@@ -442,29 +442,6 @@ mod tests {
             } else {
                 readings.first().copied().flatten()
             }
-        }
-    }
-
-    /// Every reading is `step` later than the previous one, so every measured
-    /// Argon2 call takes exactly `step`.
-    struct SteppingClock {
-        step: Duration,
-        calls: AtomicU64,
-    }
-
-    impl SteppingClock {
-        fn new(step_millis: u64) -> Self {
-            Self {
-                step: Duration::from_millis(step_millis),
-                calls: AtomicU64::new(0),
-            }
-        }
-    }
-
-    impl MonotonicClock for SteppingClock {
-        fn now(&self) -> Duration {
-            let call = self.calls.fetch_add(1, Ordering::SeqCst);
-            self.step * u32::try_from(call).expect("few calls")
         }
     }
 
@@ -521,7 +498,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -577,7 +554,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
@@ -611,7 +588,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -633,7 +610,7 @@ mod tests {
         // total / 8 = 320 MiB caps the raise; 100 ms per derivation fits the budget.
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(Some(plenty(2560 * MIB))),
-            SteppingClock::new(100),
+            ManualMonotonicClock::stepping(Duration::from_millis(100)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -675,7 +652,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(100),
+            ManualMonotonicClock::stepping(Duration::from_millis(100)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -722,7 +699,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(Some(plenty(2560 * MIB))),
-            SteppingClock::new(100),
+            ManualMonotonicClock::stepping(Duration::from_millis(100)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -773,7 +750,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -837,7 +814,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let (none, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &none, &clock, &gate);
@@ -888,7 +865,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -923,7 +900,7 @@ mod tests {
     fn an_unlock_reports_the_kind_of_the_wrap_that_opened() {
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -949,7 +926,7 @@ mod tests {
         // total / 8 = 320 MiB caps the raise; 100 ms per derivation fits the budget.
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(Some(plenty(2560 * MIB))),
-            SteppingClock::new(100),
+            ManualMonotonicClock::stepping(Duration::from_millis(100)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -983,7 +960,7 @@ mod tests {
     fn a_no_password_wrap_is_desktop_and_hardware_only() {
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -1029,7 +1006,7 @@ mod tests {
     fn two_no_password_wraps_never_share_a_key() {
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -1053,7 +1030,7 @@ mod tests {
     fn a_wrap_of_another_mode_is_refused_by_the_password_only_entry_points() {
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -1082,7 +1059,7 @@ mod tests {
     fn the_wrapped_form_round_trips_and_bounds_its_length() {
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -1107,7 +1084,7 @@ mod tests {
     fn creation_and_password_change_refuse_a_password_built_for_unlock() {
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -1153,7 +1130,7 @@ mod tests {
         use crate::random::{WRAP_NONCE_DOMAIN, WRAP_SALT_DOMAIN, length_prefix};
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -1227,7 +1204,7 @@ mod tests {
         use crate::random::tests::with_planted_r;
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -1268,7 +1245,7 @@ mod tests {
         let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
@@ -1349,7 +1326,7 @@ mod tests {
         let seed = Seed::from_provisioning(KAT_SEED).expect("canonical");
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
@@ -1402,34 +1379,53 @@ mod tests {
         use crate::factor::test_source::{StoreBehaviour, T1TestStore};
         use crate::random::tests::{counting, derive_with, with_planted_r};
 
-        /// Sets T1 up through `store` with `typed` (a password built for a new wrap).
+        /// Sets T1 up through `store` with `typed` (a password built for a new wrap),
+        /// with an attempt recorded under a held lock of its own. Holder
+        /// SL-HOLD-PS967 5/6 (crypto, `the_set_up_returns_the_recorded_attempt_it_was_given`):
+        /// the set-up hands back the very attempt it was given, its name byte-equal.
         fn set_up_os_keychain(
             store: &T1TestStore,
             typed: &str,
             environment: &UnlockEnvironment<'_>,
         ) -> (RootKey, WrappedRootKey, KeyLocator) {
-            create_with_os_keychain(
+            let (_directory, mut lock) = T1TestStore::held_lock();
+            let attempt = pigeon_platform::keystore::RecordedAttempt::for_tests(
+                &mut lock,
+                T1TestStore::recorded_name(),
+            );
+            let (root_key, wrapped, returned) = create_with_os_keychain(
                 &password(typed),
                 store,
+                attempt,
                 &Seed::from_provisioning(KAT_SEED).expect("canonical"),
                 &clock_at_millis(1_792_800_000_123),
                 environment,
             )
-            .expect("set-up")
+            .expect("set-up");
+            assert_eq!(
+                returned.locator().bytes(),
+                T1TestStore::recorded_name().bytes(),
+                "the set-up returns the recorded attempt it was given"
+            );
+            (root_key, wrapped, returned.locator().clone())
         }
 
-        /// Card PS-211 criterion 2 (ADR 0013 row 20): the set-up makes the root key
-        /// first and stores exactly `hedged(S = HK of that root key, X = empty,
-        /// "pigeon.random.os-keychain-value.v1", empty)`; with `R` planted, the stored
-        /// value is recomputed from the returned root key alone. The store is asked
-        /// to create once and read back twice (ADR 0008 section 2.8 rule 2), and the
-        /// wrap opens with the password and the stored value.
+        /// Card PS-211 criterion 2 (ADR 0013 row 20, amended by card PS-973): the
+        /// set-up makes the root key first and stores a value hedged with the `HK`
+        /// of that root key and the process context of the row 20 domain, never the
+        /// derivation with an empty context; the exact derivation, with a process
+        /// state of the test's own, is
+        /// `os_keychain::tests::the_t1_value_is_row_20_with_the_process_context`
+        /// (this one goes through the product's process state, whose counter a
+        /// test does not know). The store is asked to create once and read back
+        /// twice (ADR 0008 section 2.8 rule 2), and the wrap opens with the
+        /// password and the stored value.
         #[test]
         fn t1_stores_the_hedged_value_of_the_new_root_key_and_the_wrap_opens_with_it() {
             let _lock = exclusive_memory_lock();
             let (probe, clock, gate) = (
                 ScriptedProbe::fixed(None),
-                SteppingClock::new(1),
+                ManualMonotonicClock::stepping(Duration::from_millis(1)),
                 UpgradeGate::new(),
             );
             let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
@@ -1440,14 +1436,15 @@ mod tests {
             });
 
             let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
-            let expected: [u8; 32] = derive_with(
+            let without_context: [u8; 32] = derive_with(
                 &r,
                 crate::random::OS_KEYCHAIN_VALUE_DOMAIN,
                 hedge_key.expose(),
                 &[],
                 &[],
             );
-            assert_eq!(store.stored(), Some(expected));
+            let stored = store.stored().expect("an item");
+            assert_ne!(stored, without_context, "the row 20 context is not empty");
             assert_eq!(
                 (
                     store.create_calls(),
@@ -1480,7 +1477,7 @@ mod tests {
             let _lock = exclusive_memory_lock();
             let (probe, clock, gate) = (
                 ScriptedProbe::fixed(None),
-                SteppingClock::new(1),
+                ManualMonotonicClock::stepping(Duration::from_millis(1)),
                 UpgradeGate::new(),
             );
             let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);
@@ -1544,7 +1541,7 @@ mod tests {
         let _lock = exclusive_memory_lock();
         let (probe, clock, gate) = (
             ScriptedProbe::fixed(None),
-            SteppingClock::new(1),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = environment(PasswordRule::Mandatory, &probe, &clock, &gate);

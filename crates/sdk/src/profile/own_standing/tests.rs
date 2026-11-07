@@ -12,20 +12,11 @@ use pigeon_crypto::{
 use super::OwnKeyStanding;
 use crate::{
     error::SdkError,
-    profile::own_observation::tests::{Scene, new_key},
+    profile::own_observation::tests::{Scene, key_larger_than, new_key},
 };
 
 fn verified(scene: &Scene, version: u64, devices: &DeviceSet) -> VerifiedDeviceList {
     VerifiedDeviceList::verify(&scene.list(version, devices), &scene.keys(), None).unwrap()
-}
-
-fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
-    loop {
-        let candidate = new_key();
-        if candidate.serialize() > key.serialize() {
-            return candidate;
-        }
-    }
 }
 
 /// A scene whose own key is listed at its id, and a list in which a larger key

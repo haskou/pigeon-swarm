@@ -325,3 +325,77 @@ fn a_count_over_the_cap_is_refused_before_the_entries_are_read() {
         Err(RecordError::InvalidJoinState)
     );
 }
+
+/// Stored state read with the account's raw bytes: H5 of the PS-397 holder.
+fn stored_state(fixture: &Fixture) -> (DeviceListJoin, Vec<u8>) {
+    let join = fixture
+        .accept(3, &fixture.second_revoked(), None)
+        .expect("accepted");
+    let bytes = join.to_bytes();
+    (join, bytes)
+}
+
+#[test]
+fn a_join_read_for_raw_account_bytes_is_the_join_read_for_the_account() {
+    let fixture = Fixture::new();
+    let (join, bytes) = stored_state(&fixture);
+    let account = *fixture.alice.keys().account_id();
+    let read = DeviceListJoin::from_stored_for_account(&bytes, account.as_bytes()).expect("reads");
+    assert_eq!(read, join);
+    assert_eq!(
+        read,
+        DeviceListJoin::from_bytes(&bytes, &account).expect("reads")
+    );
+    assert_eq!(read.account_id(), &account);
+    assert_eq!(read.to_bytes(), bytes);
+}
+
+#[test]
+fn a_join_read_for_the_raw_bytes_of_another_account_is_refused() {
+    let fixture = Fixture::new();
+    let (_, bytes) = stored_state(&fixture);
+    let other = *TestAccount::of(SEED_V2).keys().account_id();
+    assert_eq!(
+        DeviceListJoin::from_stored_for_account(&bytes, other.as_bytes()),
+        Err(RecordError::InvalidJoinState)
+    );
+}
+
+#[test]
+fn a_damaged_state_read_for_raw_account_bytes_is_refused() {
+    let fixture = Fixture::new();
+    let (_, bytes) = stored_state(&fixture);
+    let account = *fixture.alice.keys().account_id();
+    let mut wrong_format = bytes.clone();
+    wrong_format[0] ^= 1;
+    for (case, damaged) in [
+        ("format", wrong_format.as_slice()),
+        ("truncated", &bytes[..bytes.len() - 1]),
+        ("empty", &[]),
+    ] {
+        assert_eq!(
+            DeviceListJoin::from_stored_for_account(damaged, account.as_bytes()),
+            Err(RecordError::InvalidJoinState),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn reading_a_join_for_raw_account_bytes_verifies_and_hashes_nothing() {
+    use crate::work_count;
+
+    let fixture = Fixture::new();
+    let (_, bytes) = stored_state(&fixture);
+    let account = *fixture.alice.keys().account_id();
+    work_count::reset();
+    let read = DeviceListJoin::from_stored_for_account(&bytes, account.as_bytes()).expect("reads");
+    let active = read.active_device(device(1));
+    let counts = work_count::take();
+    assert_eq!(counts.classical_signature_checks, 0);
+    assert_eq!(counts.post_quantum_signature_checks, 0);
+    assert_eq!(counts.hashed_bytes, 0);
+    let active = active.expect("device 1 is active");
+    assert_eq!(active.account_id(), &account);
+    assert_eq!(active.key(), &public(&fixture.first));
+}

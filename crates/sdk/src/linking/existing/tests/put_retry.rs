@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_v1::ErrorCode;
 
 use super::*;
@@ -179,13 +180,13 @@ async fn the_retry_waits_the_interval_before_each_new_ticket() {
     let mut scene = full_queue(2);
     let wait = Duration::from_millis(40);
     scene.device.put_retry_interval = wait;
-    let started = std::time::Instant::now();
+    let started = SystemClock.now();
 
     scene.send(vec![]).await.expect("stored");
 
-    assert!(
-        started.elapsed() >= wait * 2,
-        "two refusals, two waits: {:?}",
-        started.elapsed()
-    );
+    let waited = SystemClock
+        .now()
+        .duration_since(started)
+        .expect("the wall clock did not go back during the test");
+    assert!(waited >= wait * 2, "two refusals, two waits: {waited:?}");
 }

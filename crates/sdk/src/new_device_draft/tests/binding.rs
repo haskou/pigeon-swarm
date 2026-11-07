@@ -9,6 +9,7 @@
 //! property of the signature (`MemoryDrafter::activate(&Linked, path)`): the
 //! seed and the id are read from the `Linked`, so no test can state it.
 
+use crate::test_files;
 use std::{fs, io};
 
 use pigeon_crypto::device_auth::DeviceAuthKey;
@@ -144,9 +145,9 @@ fn a_listed_draft_is_activated_under_the_listed_id() {
 fn a_directory_at_the_database_path_is_refused_and_the_key_file_stays() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    fs::create_dir(&database).unwrap();
+    test_files::create_dir(&database).unwrap();
     let key_file = super::activation::key_file_path(&database);
-    fs::write(&key_file, b"the only key file").unwrap();
+    test_files::write(&key_file, b"the only key file").unwrap();
     let drafted = drafted();
 
     let result = activate(&drafted, &database);
@@ -161,7 +162,7 @@ fn a_database_path_that_cannot_be_inspected_is_refused_and_the_key_file_stays() 
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
     let key_file = super::activation::key_file_path(&database);
-    fs::write(&key_file, b"the only key file").unwrap();
+    test_files::write(&key_file, b"the only key file").unwrap();
     let drafted = drafted();
 
     let result = activate_through(

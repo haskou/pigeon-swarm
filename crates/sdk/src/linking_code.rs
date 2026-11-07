@@ -43,7 +43,7 @@ use std::fmt;
 pub use check_code::{CHECK_CODE_BYTES, CHECK_CODE_SYMBOLS, CheckCode};
 
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, AccountId},
@@ -92,22 +92,17 @@ pub enum LinkingCodeError {
 /// The content of one invitation code.
 ///
 /// Public data except for the nonce, which `Debug` leaves out so that a log
-/// line never carries it.
+/// line never carries it. The nonce is the one secret of the code (ADR 0025
+/// section 2.8.3, N4): its field is a [`Zeroizing`] array, wiped when the code
+/// goes away, and the type is what a test holds (PS-960), not a hand-written
+/// `Drop`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct LinkingCode {
     node_address: Multiaddr,
     node_peer_id: PeerId,
     account_id: [u8; ACCOUNT_ID_LEN],
     fingerprint: LinkingFingerprint,
-    nonce: [u8; LINKING_NONCE_BYTES],
-}
-
-/// The nonce is the one secret of the code (ADR 0025 section 2.8.3, N4): it is
-/// wiped when the code goes away. The other fields are public data.
-impl Drop for LinkingCode {
-    fn drop(&mut self) {
-        self.nonce.zeroize();
-    }
+    nonce: Zeroizing<[u8; LINKING_NONCE_BYTES]>,
 }
 
 impl fmt::Debug for LinkingCode {
@@ -138,7 +133,7 @@ impl LinkingCode {
             node_peer_id,
             account_id: *account_id.as_bytes(),
             fingerprint,
-            nonce,
+            nonce: Zeroizing::new(nonce),
         })
     }
 
@@ -159,25 +154,44 @@ impl LinkingCode {
 
     /// The text of the code (and the content of its QR): `PSW1` and the
     /// base32 symbols in upper case, without separators.
+    ///
+    /// **What the text promises.** The buffer is allocated once at its final
+    /// size and wiped when it is dropped, as are the payload and symbol
+    /// buffers it was built from. The text carries the linking nonce (ADR 0025
+    /// section 2.8.3, N4) and no key or seed: whoever reads it knows the nonce,
+    /// which expires in 2 minutes and works once (spec section 3.2 step 1).
+    /// It does not promise more than that: a copy the caller makes of the text
+    /// (a QR image, the clipboard, a UI widget, a binding) is the caller's and
+    /// is not wiped, and a move of a `LinkingCode` may leave copies of its
+    /// fields on the stack, while the heap text stays where it was written.
     #[must_use]
-    pub fn to_text(&self) -> String {
-        let mut text = String::from(PREFIX);
-        // The payload holds the nonce, so its buffer is wiped too.
-        text.push_str(&crockford::encode(&Zeroizing::new(self.payload())));
+    pub fn to_text(&self) -> Zeroizing<String> {
+        let symbols = crockford::encode(&self.payload());
+        let mut text = Zeroizing::new(String::with_capacity(PREFIX.len() + symbols.len()));
+        text.push_str(PREFIX);
+        text.push_str(&symbols);
         text
     }
 
     /// The same text grouped by four symbols for display. [`Self::parse`] reads
-    /// it back to the same code.
+    /// it back to the same code. The text promises what [`Self::to_text`]
+    /// promises, and its buffer is allocated once as well.
     #[must_use]
-    pub fn to_display_text(&self) -> String {
+    pub fn to_display_text(&self) -> Zeroizing<String> {
         let text = self.to_text();
-        let groups: Vec<&str> = text
-            .as_bytes()
-            .chunks(DISPLAY_GROUP_SYMBOLS)
-            .filter_map(|group| std::str::from_utf8(group).ok())
-            .collect();
-        groups.join(" ")
+        let group_count = text.len().div_ceil(DISPLAY_GROUP_SYMBOLS);
+        let mut display = Zeroizing::new(String::with_capacity(
+            text.len() + group_count.saturating_sub(1),
+        ));
+        for (index, group) in text.as_bytes().chunks(DISPLAY_GROUP_SYMBOLS).enumerate() {
+            if index > 0 {
+                display.push(' ');
+            }
+            if let Ok(group) = std::str::from_utf8(group) {
+                display.push_str(group);
+            }
+        }
+        display
     }
 
     /// The node address of the code, a multiaddr whose last component is the
@@ -211,20 +225,21 @@ impl LinkingCode {
     /// The linking nonce (ADR 0025 section 2.1). It is secret from everyone
     /// who did not see the code.
     #[must_use]
-    pub const fn nonce(&self) -> &[u8; LINKING_NONCE_BYTES] {
+    pub fn nonce(&self) -> &[u8; LINKING_NONCE_BYTES] {
         &self.nonce
     }
 
-    /// The binary payload of section 2.4.
-    fn payload(&self) -> Vec<u8> {
+    /// The binary payload of section 2.4, in a buffer that is wiped on drop
+    /// and allocated once at its final size (the nonce is in it).
+    fn payload(&self) -> Zeroizing<Vec<u8>> {
         let address = self.node_address.as_ref();
-        let mut payload = Vec::with_capacity(FIXED_PAYLOAD_BYTES + address.len());
+        let mut payload = Zeroizing::new(Vec::with_capacity(FIXED_PAYLOAD_BYTES + address.len()));
         // `canonical_address` bounded the length to 255, so it fits the byte.
         payload.push(u8::try_from(address.len()).unwrap_or(u8::MAX));
         payload.extend_from_slice(address);
         payload.extend_from_slice(&self.account_id);
         payload.extend_from_slice(self.fingerprint.as_bytes());
-        payload.extend_from_slice(&self.nonce);
+        payload.extend_from_slice(self.nonce.as_slice());
         payload
     }
 
@@ -246,7 +261,7 @@ impl LinkingCode {
             node_peer_id,
             account_id: account_id.try_into().ok()?,
             fingerprint: LinkingFingerprint::from_bytes(fingerprint).ok()?,
-            nonce: nonce.try_into().ok()?,
+            nonce: Zeroizing::new(nonce.try_into().ok()?),
         })
     }
 }
@@ -268,12 +283,16 @@ pub fn check_node_address(text: &str) -> Result<(Multiaddr, PeerId), LinkingCode
 }
 
 /// The value of every kept character of `text`, or `None` for a character
-/// that is neither a separator nor a symbol (parser step 2).
-fn symbols_of(text: &str) -> Option<Vec<u8>> {
-    text.chars()
-        .filter(|&character| !is_separator(character))
-        .map(crockford::symbol_value)
-        .collect()
+/// that is neither a separator nor a symbol (parser step 2). The symbols are
+/// the nonce in another form, so the buffer is wiped on drop, also on a
+/// refusal half way, and allocated once: a kept character is at least one byte
+/// of `text`, which the caller has bounded to [`MAX_CODE_INPUT_BYTES`].
+fn symbols_of(text: &str) -> Option<Zeroizing<Vec<u8>>> {
+    let mut symbols = Zeroizing::new(Vec::with_capacity(text.len()));
+    for character in text.chars().filter(|&character| !is_separator(character)) {
+        symbols.push(crockford::symbol_value(character)?);
+    }
+    Some(symbols)
 }
 
 /// The characters the parser drops: space, tab, CR, LF and NBSP.
@@ -282,7 +301,7 @@ const fn is_separator(character: char) -> bool {
 }
 
 /// Checks the `psw1` prefix (parser step 3) and decodes what follows (step 4).
-fn payload_after_prefix(symbols: &[u8]) -> Option<Vec<u8>> {
+fn payload_after_prefix(symbols: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let prefix = PREFIX
         .chars()
         .map(crockford::symbol_value)

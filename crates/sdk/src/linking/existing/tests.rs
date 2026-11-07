@@ -12,6 +12,7 @@ use pigeon_crypto::{
     local_protection::MonotonicClock,
 };
 use pigeon_platform::clock::ManualClock;
+use zeroize::Zeroizing;
 
 use super::*;
 use crate::error::TransportError;
@@ -30,7 +31,7 @@ mod authorization;
 mod clock;
 mod put_retry;
 mod removed;
-pub(super) mod scene;
+pub(in crate::linking) mod scene;
 
 const NONCE: [u8; LINKING_NONCE_BYTES] = [8; LINKING_NONCE_BYTES];
 
@@ -39,7 +40,7 @@ struct Scene {
     monotonic: Arc<ManualMonotonic>,
     existing: Existing,
     new: NewDevice,
-    code: String,
+    code: Zeroizing<String>,
     connector: ScriptedConnector,
     device: ExistingDevice,
     /// The profile of the existing device (the account of `SEED`, device 1):
@@ -71,7 +72,7 @@ fn scene_with_bundle_at(listed: &[Vec<u8>], offset_secs: i64) -> Scene {
     let (address, peer) = node_address();
     let code = code_text(&address, &new.bundle, NONCE);
     let connector = ScriptedConnector::serving(&peer, &new.bundle);
-    let monotonic = ManualMonotonic::new();
+    let monotonic = Arc::new(ManualMonotonic::stopped());
     let device = ExistingDevice::new(
         Arc::clone(&clock) as Arc<dyn Clock>,
         Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,

@@ -12,7 +12,7 @@
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Libp2pConnector,
+    Libp2pConnector, RecoveryError,
     recovery::{Finish, GateResult, Removal},
 };
 use zeroize::Zeroizing;
@@ -33,6 +33,16 @@ const fn removal_word(removal: Removal) -> &'static str {
     match removal {
         Removal::NothingWasSent => "nothing-was-sent",
         Removal::KeyRevoked => "key-revoked",
+    }
+}
+
+/// What a refused `--finish` or `--give-up` is to the user: a profile whose
+/// listing is confirmed already is told about `recover --resume`; any other
+/// error is passed on as it is.
+fn settle_refused(error: RecoveryError) -> CommandError {
+    match error {
+        RecoveryError::ListingAlreadyConfirmed => CommandError::ListingConfirmed,
+        other => CommandError::Recovery(other),
     }
 }
 
@@ -66,7 +76,8 @@ pub async fn finish(
             args.one_time_prekeys,
             &SystemClock,
         )
-        .await?;
+        .await
+        .map_err(settle_refused)?;
     match outcome {
         Finish::Recovered(recovered) => {
             tracing::info!(
@@ -109,7 +120,8 @@ pub async fn give_up(
             password,
             GateResult::PasswordVerified,
         )
-        .await?;
+        .await
+        .map_err(settle_refused)?;
     tracing::info!(
         reason = removal_word(removal),
         "recovery given up: profile removed"
@@ -125,9 +137,10 @@ pub async fn give_up(
         .map_err(CommandError::Output)
 }
 
-/// What `recover --finish` prints once the device is listed: the account id and
-/// the version of the list that lists this device, one line each.
-fn write_finished(
+/// What `recover --finish` and `recover --resume` print once the device is
+/// listed and published: the account id and the version of the list that lists
+/// this device, one line each.
+pub(super) fn write_finished(
     out: &mut impl std::io::Write,
     account_id: &str,
     device_list_version: u64,
@@ -150,6 +163,18 @@ fn write_given_up(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_confirmed_listing_is_told_about_resume_and_any_other_error_is_passed_on() {
+        let confirmed = settle_refused(RecoveryError::ListingAlreadyConfirmed).to_string();
+        let other = settle_refused(RecoveryError::GateRefused);
+
+        assert!(confirmed.contains("`recover --resume`"), "{confirmed}");
+        assert!(
+            matches!(other, CommandError::Recovery(RecoveryError::GateRefused)),
+            "{other}"
+        );
+    }
 
     #[test]
     fn each_removal_has_its_own_reason_and_its_own_word_for_scripts() {

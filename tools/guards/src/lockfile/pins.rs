@@ -47,6 +47,18 @@ const LIBSIGNAL_SOURCE: &str = "git+https://github.com/signalapp/libsignal?rev=b
 /// key bans of PS-785 (generated from their rustdoc JSON by `key-bans/generate.py`): a
 /// bump of either fails until the set is generated again.
 pub const REVIEWED_PINS: &[PinRow] = &[
+    // PS-839 (holder SL-HOLD-PS839-r2 item 8): the entry points of the `zbus` rows of
+    // `crates/platform/clippy.toml` were read at these versions.
+    PinRow {
+        package: "zbus",
+        versions: &["6.2.1"],
+        source: PinSource::CratesIo,
+    },
+    PinRow {
+        package: "zruntime",
+        versions: &["0.2.2"],
+        source: PinSource::CratesIo,
+    },
     PinRow {
         package: "argon2",
         versions: &["0.5.3"],

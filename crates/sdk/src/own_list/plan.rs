@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What an operation does in a round, once the base of the list is known: it
+//! settles without signing, or it signs one change. The decisions of the
+//! recovery's rounds follow ADR 0025 2.8.4, point 2, in its order.
+
+use pigeon_core::own_list::OwnListChange;
+use pigeon_core::own_list::VerifiedOwnList;
+use pigeon_crypto::{
+    device::DeviceId,
+    device_auth::DeviceAuthPublicKey,
+    error::RecordError,
+    identity_records::device_list::{DeviceSet, DeviceStatus},
+};
+
+use super::{OwnListError, operation::Work};
+use crate::{
+    error::SdkError,
+    profile::{
+        Profile,
+        own_records::{Standing, standing_of},
+    },
+};
+
+/// How the signed list is kept before it leaves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeepKind {
+    /// Linking: the offered key is recorded with the list.
+    Offering,
+    /// The recovery's listing: the first keep carries the unconfirmed mark,
+    /// decided by no record being held.
+    Listing,
+    /// A join signed again (reconcile and the recovery's rounds).
+    Joined,
+    /// Bytes with no intended change (a revocation).
+    Plain,
+}
+
+/// What a round does.
+pub(super) enum Plan {
+    /// Sign this change and keep it as `keep`.
+    Sign(OwnListChange, KeepKind),
+    /// Nothing is signed: the node serves what the operation wants.
+    Settled { version: u64 },
+    /// The served list shows the key listed alone under its id: the listing
+    /// is confirmed.
+    Confirm,
+    /// A verified served list shows the key revoked.
+    KeyRevoked,
+}
+
+/// The plan of `work` over the effective devices of the base and the list the
+/// round was built from. `listed` is the key and the id of the list this run
+/// signed and kept for a linking or a recovery's listing, if any: the first
+/// round lists the key strictly, every later one lists it again as it is.
+pub(super) fn plan(
+    work: &Work<'_>,
+    devices: &DeviceSet,
+    served: &VerifiedOwnList,
+    profile: &Profile,
+    listed: Option<(DeviceAuthPublicKey, DeviceId)>,
+) -> Result<Plan, OwnListError> {
+    match work {
+        Work::Linking { offered, .. } => Ok(Plan::Sign(
+            listing_change(listed, OwnListChange::ListLinked(*offered.key())),
+            KeepKind::Offering,
+        )),
+        Work::Listing { device_key } => {
+            let key = device_key.public_key().map_err(SdkError::from)?;
+            Ok(Plan::Sign(
+                listing_change(listed, OwnListChange::ListRecovering(key)),
+                KeepKind::Listing,
+            ))
+        }
+        Work::RevokeChosen(key) => revocation(
+            OwnListChange::RevokeChosen(*key),
+            key,
+            devices,
+            served,
+            profile,
+        ),
+        Work::RevokeOwn => {
+            let key = own_key(profile)?;
+            revocation(
+                OwnListChange::RevokeOwn(key),
+                &key,
+                devices,
+                served,
+                profile,
+            )
+        }
+        Work::Reconcile => {
+            if devices == served.devices() {
+                Ok(Plan::Settled {
+                    version: served.version(),
+                })
+            } else {
+                Ok(Plan::Sign(OwnListChange::Rejoin, KeepKind::Joined))
+            }
+        }
+        Work::Finish => decide(false, devices, served, profile),
+        Work::GiveUp => decide(true, devices, served, profile),
+    }
+}
+
+/// The change of a round that lists a key: `first` while this run kept no
+/// list of it, the key listed again as it is afterwards.
+const fn listing_change(
+    listed: Option<(DeviceAuthPublicKey, DeviceId)>,
+    first: OwnListChange,
+) -> OwnListChange {
+    match listed {
+        Some((key, device_id)) => OwnListChange::ListedAgain { key, device_id },
+        None => first,
+    }
+}
+
+fn own_key(profile: &Profile) -> Result<DeviceAuthPublicKey, OwnListError> {
+    Ok(profile
+        .device()
+        .auth_key()
+        .public_key()
+        .map_err(SdkError::from)?)
+}
+
+/// A revocation is signed unless the served list shows the key revoked
+/// already. A device that is on standby revokes only its own key, and a removed
+/// one revokes nothing, whatever list shows it (ADR 0011 section 2.6 point 4,
+/// ADR 0027 section 2.4).
+fn revocation(
+    change: OwnListChange,
+    target: &DeviceAuthPublicKey,
+    devices: &DeviceSet,
+    served: &VerifiedOwnList,
+    profile: &Profile,
+) -> Result<Plan, OwnListError> {
+    let own_key = own_key(profile)?;
+    match devices.status(&own_key) {
+        Some(DeviceStatus::Standby(_)) if *target != own_key => {
+            return Err(SdkError::OwnKeyStandby.into());
+        }
+        Some(DeviceStatus::Revoked(_)) => return Err(SdkError::OwnDeviceRemoved.into()),
+        _ => {}
+    }
+    if matches!(
+        served.devices().status(target),
+        Some(DeviceStatus::Revoked(_))
+    ) {
+        return Ok(Plan::Settled {
+            version: served.version(),
+        });
+    }
+    Ok(Plan::Sign(change, KeepKind::Plain))
+}
+
+/// The decision of ADR 0025 2.8.4, point 2, in its order, on `join` (the kept
+/// list joined to the served one) and `served`. Giving up is cases 2 and 3 for
+/// every key that is listed: it always signs the join with the key revoked.
+fn decide(
+    give_up: bool,
+    join: &DeviceSet,
+    served: &VerifiedOwnList,
+    profile: &Profile,
+) -> Result<Plan, OwnListError> {
+    let own_key = own_key(profile)?;
+    let device_id: DeviceId = profile.device_id();
+    let served_standing = standing_of(served.devices(), device_id, &own_key);
+    if served_standing == Standing::Revoked {
+        return Ok(Plan::KeyRevoked);
+    }
+    let publish = |change| Ok(Plan::Sign(change, KeepKind::Joined));
+    match standing_of(join, device_id, &own_key) {
+        // The kept list always lists the key: a join without it is corruption.
+        Standing::Absent => Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice).into()),
+        Standing::Shared => publish(OwnListChange::RevokeOwn(own_key)),
+        Standing::Alone if give_up => publish(OwnListChange::RevokeOwn(own_key)),
+        Standing::Alone if served_standing == Standing::Alone => Ok(Plan::Confirm),
+        Standing::Revoked | Standing::Alone => publish(OwnListChange::Rejoin),
+    }
+}

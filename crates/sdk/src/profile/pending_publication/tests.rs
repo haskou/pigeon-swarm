@@ -14,7 +14,10 @@ use pigeon_crypto::{
 };
 use pigeon_platform::clock::SystemClock;
 
-use super::{MAX_NODE_ADDRESS_BYTES, PendingPublication, PublicationState, RECORD_NAME};
+use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
+use pigeon_store::error::StoreError;
+
+use super::{FORMAT, MAX_NODE_ADDRESS_BYTES, PendingPublication, PublicationState, RECORD_NAME};
 use crate::{
     kdf_slots::{KdfSlot, exclusive_memory_lock},
     profile::{Profile, ProfileError},
@@ -177,8 +180,11 @@ fn damaged_records(valid: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
     let mut format = valid.to_vec();
     format[0] = 2;
     records.push(("another format byte", format));
+    // A well-formed record in every other field: the peer id is cut out, so the
+    // lengths that follow line up and only the empty peer id is wrong.
     let mut no_peer = valid.to_vec();
     no_peer[1] = 0;
+    no_peer.drain(2..2 + NODE.len());
     records.push(("an empty peer id", no_peer));
     records.push(("garbage", vec![0xAB; 64]));
     let address_at = 2 + NODE.len();
@@ -224,6 +230,20 @@ fn an_address_over_the_cap_is_not_written_and_one_at_the_cap_is() {
 }
 
 #[test]
+fn a_publication_for_an_empty_peer_id_is_not_written() {
+    let disk = disk();
+    let (pending, _private) = publication(&disk.profile);
+    let (bundle, batch) = pending.into_messages();
+    let no_peer = PendingPublication::new(Vec::new(), ADDRESS.to_owned(), bundle, batch);
+
+    assert!(matches!(
+        disk.profile.keep_pending_publication(&no_peer),
+        Err(ProfileError::PendingPublicationMalformed)
+    ));
+    assert!(disk.profile.database.get(RECORD_NAME).unwrap().is_none());
+}
+
+#[test]
 fn a_damaged_record_is_refused_whatever_the_keys_and_is_never_read_as_no_record() {
     let disk = disk();
     let (pending, private) = publication(&disk.profile);
@@ -251,4 +271,188 @@ fn a_damaged_record_is_refused_whatever_the_keys_and_is_never_read_as_no_record(
             "{shape}: refused with the keys kept"
         );
     }
+}
+
+#[test]
+fn the_record_is_exactly_its_public_messages_and_holds_no_other_byte() {
+    let disk = disk();
+    let (pending, private) = publication(&disk.profile);
+    disk.profile
+        .keep_publication::<ProfileError>(&pending, &private)
+        .unwrap();
+
+    // Every field of the record, by name and type: a field added to it stops
+    // this test from compiling, and a byte added to its encoding fails the
+    // comparison below. The private halves are not among them.
+    let PendingPublication {
+        node_peer_id,
+        node_address,
+        bundle,
+        batch,
+    } = pending;
+    let (node_peer_id, node_address, bundle, batch): (Vec<u8>, String, DeviceBundle, PrekeyBatch) =
+        (node_peer_id, node_address, bundle, batch);
+    let mut expected = vec![FORMAT, u8::try_from(node_peer_id.len()).unwrap()];
+    expected.extend_from_slice(&node_peer_id);
+    expected.extend_from_slice(&u16::try_from(node_address.len()).unwrap().to_be_bytes());
+    expected.extend_from_slice(node_address.as_bytes());
+    let bundle = bundle.encode().unwrap();
+    expected.extend_from_slice(&u32::try_from(bundle.len()).unwrap().to_be_bytes());
+    expected.extend_from_slice(&bundle);
+    expected.extend_from_slice(&batch.encode().unwrap());
+
+    let stored = disk.profile.database.get(RECORD_NAME).unwrap().unwrap();
+    assert_eq!(stored.as_slice(), expected.as_slice());
+}
+
+#[test]
+fn a_set_that_cannot_be_kept_leaves_the_record_and_reads_as_fresh() {
+    let disk = disk();
+    let (pending, mut private) = publication(&disk.profile);
+    // The batch holds two keys; 99 more put the set above the cap of 100 held
+    // one-time prekeys, which sealing the set refuses.
+    let (_, more) = generate_one_time_prekeys(99, &|_| false).unwrap();
+    private.add_one_time_prekeys(more);
+
+    let kept = disk
+        .profile
+        .keep_publication::<ProfileError>(&pending, &private);
+
+    assert!(matches!(
+        kept,
+        Err(ProfileError::Store(StoreError::Protection(_)))
+    ));
+    assert!(
+        disk.profile.database.get(RECORD_NAME).unwrap().is_some(),
+        "the record was written first"
+    );
+    assert!(matches!(
+        disk.profile.publication_state().unwrap(),
+        PublicationState::Fresh
+    ));
+}
+
+// The two layers of `decode`, each on its own. `decode` refuses a record when
+// either layer does, so a test through `decode` cannot tell which layer fired
+// (PS-993: each layer must be shown to fire without the other covering for it).
+
+/// A record that is well formed in every field but the one under test: the
+/// address field is replaced by `address`, and its length field follows.
+fn record_with_address(valid: &[u8], address: &[u8]) -> Vec<u8> {
+    let address_at = 2 + NODE.len();
+    let old_len = usize::from(u16::from_be_bytes([
+        valid[address_at],
+        valid[address_at + 1],
+    ]));
+    let mut record = valid[..address_at].to_vec();
+    record.extend_from_slice(&u16::try_from(address.len()).unwrap().to_be_bytes());
+    record.extend_from_slice(address);
+    record.extend_from_slice(&valid[address_at + 2 + old_len..]);
+    record
+}
+
+#[test]
+fn the_parser_reads_the_valid_encoding_back_as_the_publication_that_was_written() {
+    let disk = disk();
+    let (pending, _private) = publication(&disk.profile);
+    let valid = pending.encode().unwrap();
+
+    assert_eq!(PendingPublication::parse(&valid).unwrap(), pending);
+}
+
+#[test]
+fn the_parser_refuses_a_format_byte_other_than_the_current_one() {
+    let disk = disk();
+    let (pending, _private) = publication(&disk.profile);
+    let mut record = pending.encode().unwrap();
+    record[0] = FORMAT + 1;
+
+    assert!(matches!(
+        PendingPublication::parse(&record),
+        Err(ProfileError::PendingPublicationMalformed)
+    ));
+}
+
+#[test]
+fn the_parser_refuses_an_empty_peer_id() {
+    let disk = disk();
+    let (pending, _private) = publication(&disk.profile);
+    // The peer id is cut out, so every length that follows still lines up and
+    // only the empty peer id is wrong.
+    let mut record = pending.encode().unwrap();
+    record[1] = 0;
+    record.drain(2..2 + NODE.len());
+
+    assert!(matches!(
+        PendingPublication::parse(&record),
+        Err(ProfileError::PendingPublicationMalformed)
+    ));
+}
+
+#[test]
+fn the_parser_refuses_an_address_of_length_zero() {
+    let disk = disk();
+    let (pending, _private) = publication(&disk.profile);
+    let record = record_with_address(&pending.encode().unwrap(), b"");
+
+    assert!(matches!(
+        PendingPublication::parse(&record),
+        Err(ProfileError::PendingPublicationMalformed)
+    ));
+}
+
+#[test]
+fn the_parser_refuses_an_address_one_byte_over_the_cap_and_reads_one_at_the_cap() {
+    let disk = disk();
+    let (pending, _private) = publication(&disk.profile);
+    let valid = pending.encode().unwrap();
+    let at_cap = record_with_address(&valid, "a".repeat(MAX_NODE_ADDRESS_BYTES).as_bytes());
+    let over_cap = record_with_address(&valid, "a".repeat(MAX_NODE_ADDRESS_BYTES + 1).as_bytes());
+
+    assert!(PendingPublication::parse(&at_cap).is_ok());
+    assert!(matches!(
+        PendingPublication::parse(&over_cap),
+        Err(ProfileError::PendingPublicationMalformed)
+    ));
+}
+
+#[test]
+fn the_canonical_gate_accepts_the_exact_encoding() {
+    let disk = disk();
+    let (pending, _private) = publication(&disk.profile);
+    let valid = pending.encode().unwrap();
+
+    assert!(PendingPublication::require_canonical(&pending, &valid).is_ok());
+}
+
+#[test]
+fn the_canonical_gate_refuses_the_valid_encoding_with_one_trailing_byte() {
+    let disk = disk();
+    let (pending, _private) = publication(&disk.profile);
+    let mut record = pending.encode().unwrap();
+    record.push(0);
+
+    assert!(matches!(
+        PendingPublication::require_canonical(&pending, &record),
+        Err(ProfileError::PendingPublicationMalformed)
+    ));
+}
+
+#[test]
+fn the_canonical_gate_refuses_the_encoding_of_another_publication() {
+    let disk = disk();
+    let (pending, _private) = publication(&disk.profile);
+    let (bundle, batch) = pending.clone().into_messages();
+    let other = PendingPublication::new(
+        NODE.to_vec(),
+        "/ip4/127.0.0.1/tcp/4002/p2p/a-node-peer-id".to_owned(),
+        bundle,
+        batch,
+    );
+    let other_record = other.encode().unwrap();
+
+    assert!(matches!(
+        PendingPublication::require_canonical(&pending, &other_record),
+        Err(ProfileError::PendingPublicationMalformed)
+    ));
 }

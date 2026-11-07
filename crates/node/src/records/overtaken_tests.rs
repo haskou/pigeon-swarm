@@ -57,7 +57,9 @@ fn a_device_list_overtaken_before_the_lock_is_stale_and_does_not_lower_the_floor
 #[test]
 fn a_profile_overtaken_before_the_lock_is_stale_and_does_not_lower_the_floor() {
     let node = Node::new();
-    let profiles = Arc::new(SqliteProfileStore::open(&node.path, node.docs.clone()).unwrap());
+    let profiles = Arc::new(
+        SqliteProfileStore::open(&node.path, node.docs.clone(), node.gate.clone()).unwrap(),
+    );
     let overtaking = node.alice.profile(2, "Newer");
     let _hook = once_when_deciding({
         let (profiles, overtaking) = (profiles.clone(), overtaking.clone());

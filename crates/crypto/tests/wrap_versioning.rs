@@ -13,16 +13,16 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::time::Duration;
+use std::sync::LazyLock;
 
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
 use pigeon_crypto::local_protection::{
-    MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate, WrappedRootKey,
-    unlock_password_only,
+    PasswordRule, UnlockEnvironment, UpgradeGate, WrappedRootKey, unlock_password_only,
 };
 use pigeon_crypto::password::Password;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 
 const VECTORS: &str = include_str!("vectors/wrap_v1.txt");
 
@@ -34,13 +34,8 @@ impl MemoryProbe for NoReading {
     }
 }
 
-struct StoppedClock;
-
-impl MonotonicClock for StoppedClock {
-    fn now(&self) -> Duration {
-        Duration::ZERO
-    }
-}
+/// A clock that never moves; no test of this file advances it.
+static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
 
 fn row(key: &str) -> Vec<u8> {
     let prefix = format!("{key} = ");
@@ -66,7 +61,7 @@ fn the_frozen_v1_password_only_wrap_unlocks_with_its_password() {
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Mandatory,
         memory: &NoReading,
-        clock: &StoppedClock,
+        clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
     };

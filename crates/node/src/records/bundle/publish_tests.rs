@@ -54,7 +54,13 @@ fn the_served_bundle_verifies_for_a_client_under_the_active_key() {
         .and_then(|join| join.active_device(device.device_id()))
         .unwrap();
     let decoded = DeviceBundle::decode(&bundle).unwrap();
-    let verified = VerifiedDeviceBundle::verify(&decoded, &node.alice.keys(), &active).unwrap();
+    let verified = VerifiedDeviceBundle::verify_gated(
+        &decoded,
+        &node.alice.keys(),
+        &active,
+        &mut node.gate.slot(),
+    )
+    .unwrap();
     assert_eq!(verified.version(), 1);
 }
 

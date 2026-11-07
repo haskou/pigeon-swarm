@@ -2,13 +2,21 @@
 //! A device leaves its account on its own say-so (ADR 0027 sections 2.3 and
 //! 2.4; card PS-804): the own-key revocation behind the gate for an active and
 //! a standby device, the removed device that signs and sends nothing, and the
-//! deletion of the profile.
+//! deletion of the profile, its T1 item included (card PS-963).
 
-use std::{future::Future, sync::Arc};
+use crate::test_files;
+use std::{
+    future::Future,
+    io,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use pigeon_core::{account::Account, contact::ContactCard, inbox::Inbox};
 use pigeon_crypto::{
-    device_auth::DeviceAuthPublicKey,
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
@@ -16,18 +24,32 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     seed::Seed,
 };
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::{
+    capability::Presence,
+    clock::SystemClock,
+    key_files::{
+        KeyFileTarget, ReadError, RecordAttemptError, RecordedAttempt, StagingPromotion, TargetRole,
+    },
+    keystore::{
+        Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput,
+        KeyLocator, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
+        test_opening::OpenedForTests,
+    },
+};
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_store::key_files::{FileSystem, PlatformFiles, SupersededName};
 
 use super::OwnExitError;
 use crate::{
+    directory::DirectoryClient,
     error::{SdkError, TransportError},
+    linking::ListNode,
     mailbox_vault::{MailboxVault, SharedVault},
     messenger::Messenger,
     port::{NodeConnector, OutboundNode, OwnMailboxNode},
     profile::{
         AuthorizationError, UserAuthorization,
-        own_observation::tests::{Scene, device, new_key},
+        own_observation::tests::{Scene, device, key_larger_than, new_key},
     },
     revocation::RevocationError,
 };
@@ -38,17 +60,9 @@ fn authorization(scene: &Scene) -> UserAuthorization {
     UserAuthorization::for_test(&scene.profile.stored_account().unwrap())
 }
 
-fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
-    loop {
-        let candidate = new_key();
-        if candidate.serialize() > key.serialize() {
-            return candidate;
-        }
-    }
-}
-
-/// A scene whose own id is held by a larger key in the list the caller holds:
-/// the own key is standby.
+/// A scene whose own id is held by a larger key in a list the node serves:
+/// the own key is standby in the join of that list and the kept one. The list
+/// is version 2, above the kept version 1.
 fn standby() -> (Scene, DeviceSet) {
     let scene = Scene::new();
     scene.baseline();
@@ -59,6 +73,22 @@ fn standby() -> (Scene, DeviceSet) {
     (scene, listed)
 }
 
+/// A directory connection to a node that serves `bytes` as the account's list.
+fn directory_serving(bytes: Vec<u8>) -> (DirectoryClient<ListNode>, ListNode) {
+    let node = ListNode::serving(bytes);
+    (DirectoryClient::new(node.clone()), node)
+}
+
+fn kept_list_bytes(scene: &Scene) -> Vec<u8> {
+    scene
+        .profile
+        .published_records(&scene.account_id())
+        .unwrap()
+        .unwrap()
+        .device_list_bytes()
+        .to_vec()
+}
+
 fn revoked_own_key_in(scene: &Scene, bytes: &[u8]) -> bool {
     let list = VerifiedDeviceList::verify(bytes, &scene.keys(), None).unwrap();
     matches!(
@@ -67,54 +97,65 @@ fn revoked_own_key_in(scene: &Scene, bytes: &[u8]) -> bool {
     )
 }
 
-#[test]
-fn a_standby_device_signs_the_revocation_of_its_own_key() {
+#[tokio::test]
+async fn a_standby_device_publishes_the_revocation_of_its_own_key() {
     let (scene, listed) = standby();
+    let (mut directory, node) = directory_serving(scene.list(2, &listed));
 
-    let signed = scene
+    let revoked = scene
         .profile
-        .sign_own_key_revocation(authorization(&scene), &listed, 1)
+        .publish_own_key_revocation(authorization(&scene), &mut directory)
+        .await
         .unwrap();
 
-    assert!(revoked_own_key_in(&scene, &signed.bytes));
-    assert_eq!(signed.version, 2);
+    assert!(revoked.published);
+    assert_eq!(revoked.version, 3, "above the served version 2");
+    let published = node.published();
+    assert_eq!(published.len(), 1);
+    assert!(revoked_own_key_in(&scene, &published[0]));
 }
 
-#[test]
-fn an_active_device_signs_the_revocation_of_its_own_key_above_the_kept_version() {
+#[tokio::test]
+async fn an_active_device_publishes_the_revocation_of_its_own_key_above_the_kept_version() {
     let scene = Scene::new();
     scene.baseline();
+    let (mut directory, node) = directory_serving(kept_list_bytes(&scene));
 
-    let signed = scene
+    let revoked = scene
         .profile
-        .sign_own_key_revocation(authorization(&scene), &DeviceSet::new(), 0)
+        .publish_own_key_revocation(authorization(&scene), &mut directory)
+        .await
         .unwrap();
 
-    assert!(revoked_own_key_in(&scene, &signed.bytes));
-    assert_eq!(signed.version, 2, "the kept list is version 1");
+    assert_eq!(revoked.version, 2, "the kept list is version 1");
+    assert!(revoked_own_key_in(&scene, &node.published()[0]));
 }
 
-#[test]
-fn a_removed_device_signs_no_revocation() {
+#[tokio::test]
+async fn a_removed_device_publishes_no_revocation() {
     let scene = Scene::new();
     scene.baseline();
     let mut listed = scene.first_devices();
     listed.revoke(&scene.own_key()).unwrap();
+    let (mut directory, node) = directory_serving(scene.list(2, &listed));
 
     let refused = scene
         .profile
-        .sign_own_key_revocation(authorization(&scene), &listed, 1)
+        .publish_own_key_revocation(authorization(&scene), &mut directory)
+        .await
         .err();
 
     assert!(matches!(
         refused,
         Some(OwnExitError::Refused(SdkError::OwnDeviceRemoved))
     ));
+    assert_eq!(node.published(), Vec::<Vec<u8>>::new());
 }
 
-#[test]
-fn the_confirmation_of_another_account_signs_no_own_key_revocation() {
+#[tokio::test]
+async fn the_confirmation_of_another_account_publishes_no_own_key_revocation() {
     let (scene, listed) = standby();
+    let (mut directory, node) = directory_serving(scene.list(2, &listed));
     let stranger = Account::for_device(
         Seed::from_provisioning(OTHER_SEED).unwrap(),
         scene.own_id(),
@@ -123,7 +164,8 @@ fn the_confirmation_of_another_account_signs_no_own_key_revocation() {
 
     let refused = scene
         .profile
-        .sign_own_key_revocation(UserAuthorization::for_test(&stranger), &listed, 1)
+        .publish_own_key_revocation(UserAuthorization::for_test(&stranger), &mut directory)
+        .await
         .err();
 
     assert!(matches!(
@@ -132,6 +174,7 @@ fn the_confirmation_of_another_account_signs_no_own_key_revocation() {
             AuthorizationError::ForAnotherDevice
         )))
     ));
+    assert_eq!(node.requests(), Vec::new(), "nothing was fetched or sent");
 }
 
 #[test]
@@ -153,21 +196,42 @@ fn deleting_this_device_profile_removes_the_database_and_the_key_file() {
     drop(directory);
 }
 
-/// Card PS-865 finding E6: the deletion takes the locator of every kind too
-/// (here the stray locators of a T0 and a T1 kind a crashed kind change left),
-/// and leaves only the lock sidecar, which is never removed.
+/// Card PS-865 finding E6, S4 of card PS-963: the deletion takes the locator of
+/// every hardware kind too (here the stray locator of a T0 kind a crashed kind
+/// change left), asks the store nothing for a profile with no T1 locator, and
+/// leaves only the lock sidecar, which is never removed. A T1 locator that
+/// names no item is kept: S3.
 #[test]
 fn deleting_this_device_profile_leaves_no_locator_and_only_the_lock_sidecar() {
     let scene = Scene::new();
     scene.baseline();
     let authorization = authorization(&scene);
     let path = scene.path.clone();
-    for kind in ["01", "10"] {
-        std::fs::write(
-            path.with_extension(format!("db.locator-{kind}")),
-            b"left by a crash",
-        )
-        .unwrap();
+    test_files::write(path.with_extension("db.locator-01"), b"left by a crash").unwrap();
+    let Scene {
+        profile, directory, ..
+    } = scene;
+
+    profile.delete_this_device_profile(authorization).unwrap();
+
+    let mut left: Vec<String> = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["profile.db.lock"]);
+}
+
+/// Card PS-871: the temporaries a crash left beside the key file and a locator
+/// hold sealed wraps, and the deletion takes them too.
+#[test]
+fn deleting_this_device_profile_leaves_no_temporary_and_only_the_lock_sidecar() {
+    let scene = Scene::new();
+    scene.baseline();
+    let authorization = authorization(&scene);
+    let path = scene.path.clone();
+    for tail in ["db.rootkey.tmp", "db.rootkey.tmp-12", "db.locator-10.tmp-3"] {
+        test_files::write(path.with_extension(tail), b"left by a crash").unwrap();
     }
     let Scene {
         profile, directory, ..
@@ -353,18 +417,349 @@ fn a_removed_device_refuses_to_link_and_to_revoke_even_when_the_lists_still_list
     );
 }
 
-#[test]
-fn a_removed_device_signs_no_revocation_of_its_own_key_even_when_the_lists_still_list_it() {
+#[tokio::test]
+async fn a_removed_device_publishes_no_revocation_of_its_own_key_even_when_the_lists_still_list_it()
+{
     let scene = Scene::new();
     scene.remove_this_device();
+    let (mut directory, node) = directory_serving(scene.list(2, &scene.first_devices()));
 
     let refused = scene
         .profile
-        .sign_own_key_revocation(authorization(&scene), &scene.first_devices(), 1)
+        .publish_own_key_revocation(authorization(&scene), &mut directory)
+        .await
         .err();
 
     assert!(matches!(
         refused,
         Some(OwnExitError::Refused(SdkError::OwnDeviceRemoved))
     ));
+    assert_eq!(node.requests(), Vec::new(), "nothing was fetched or sent");
+}
+
+// ---- the T1 item goes with the profile (card PS-963, holder SL-HOLD-PS963-r2 5/7) ----
+
+/// A scripted `os-keychain` store for the deletion: it stands in for the
+/// credential store, never the real bus, answers `availability` and `removal`,
+/// and counts its calls.
+struct ScriptedStore {
+    availability: Availability,
+    removal: Result<Removal, FactorSourceError>,
+    calls: AtomicUsize,
+    removals: AtomicUsize,
+}
+
+impl ScriptedStore {
+    const fn answering(
+        availability: Availability,
+        removal: Result<Removal, FactorSourceError>,
+    ) -> Self {
+        Self {
+            availability,
+            removal,
+            calls: AtomicUsize::new(0),
+            removals: AtomicUsize::new(0),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    fn removals(&self) -> usize {
+        self.removals.load(Ordering::SeqCst)
+    }
+
+    fn call(&self) {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl OpenedForTests for ScriptedStore {}
+
+impl FactorSource for ScriptedStore {
+    fn kind(&self) -> FactorKind {
+        self.call();
+        FactorKind::OsKeychain
+    }
+
+    fn available(&self) -> Availability {
+        self.call();
+        self.availability
+    }
+
+    fn presence(&self, _locator: &KeyLocator) -> Presence {
+        self.call();
+        Presence::NotEnforced
+    }
+
+    fn prepare_locator(&self) -> Result<PreparedLocator, FactorSourceError> {
+        panic!("a deletion never prepares a name");
+    }
+
+    fn create<'lock>(&self, _key: NewKey<'_, 'lock>) -> Result<Created<'lock>, FactorSourceError> {
+        panic!("a deletion never creates an item");
+    }
+
+    fn remove(&self, _locator: &KeyLocator) -> Result<Removal, FactorSourceError> {
+        self.call();
+        self.removals.fetch_add(1, Ordering::SeqCst);
+        self.removal
+    }
+
+    fn raw_output(
+        &self,
+        _locator: &KeyLocator,
+        _input: HardwareInput<'_>,
+        _out: &mut RawOutput,
+    ) -> Result<usize, FactorSourceError> {
+        panic!("a deletion never reads a value");
+    }
+}
+
+/// The real file system, except that the removal of the database file fails.
+struct DatabaseStays;
+
+impl FileSystem for DatabaseStays {
+    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
+    }
+
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
+    }
+
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        if target.role() == TargetRole::Database {
+            return Err(io::Error::other("refused by the test"));
+        }
+        PlatformFiles.remove(target)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: KeyFileTarget<'lock>,
+        prepared: PreparedLocator,
+    ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: KeyFileTarget<'_>,
+        name: SupersededName,
+    ) -> Result<(), RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        PlatformFiles.restrict_to_owner(path)
+    }
+}
+
+/// The name of the T1 item of these tests: printable text, so an error or a
+/// warning that showed it would be caught as text.
+const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
+
+/// Leaves a canonical locator of kind `0x10` naming [`T1_NAME`] beside the
+/// opened profile at `path` (holder 3/7 H6r: before card PS-959 the profile opens
+/// only as T2, so the locator is planted after the open).
+fn plant_a_t1_locator(path: &Path) {
+    test_files::write(
+        path.with_extension("db.locator-10"),
+        [&[1, 0x10][..], T1_NAME].concat(),
+    )
+    .unwrap();
+}
+
+/// S1, mutant q30: a profile whose attempt list still holds an entry is not
+/// deleted, through the public path, by the explicit arm `KeyStoreNotReady`:
+/// every file stays and no store is asked (the pending check comes first).
+#[test]
+fn deleting_on_a_pending_list_returns_key_store_not_ready_and_leaves_every_file() {
+    let scene = Scene::new();
+    scene.baseline();
+    let authorization = authorization(&scene);
+    let path = scene.path.clone();
+    let list = path.with_extension("db.t1-attempts");
+    let pending = [&[1, 1, 1, 0, 24][..], &[7; 24]].concat();
+    test_files::write(&list, &pending).unwrap();
+    let Scene {
+        profile, directory, ..
+    } = scene;
+
+    let refused = profile.delete_this_device_profile(authorization).err();
+
+    assert!(
+        matches!(refused, Some(OwnExitError::KeyStoreNotReady)),
+        "{refused:?}"
+    );
+    assert!(path.exists(), "the database stays");
+    assert!(
+        path.with_extension("db.rootkey").exists(),
+        "the key file stays"
+    );
+    assert_eq!(std::fs::read(&list).unwrap(), pending);
+    drop(directory);
+}
+
+/// S2, mutant q31: once the files are gone, an item the store could not remove
+/// is the explicit arm `KeyStoreItemKept`, and its name stays listed.
+#[test]
+fn deleting_when_the_item_stays_returns_key_store_item_kept() {
+    let scene = Scene::new();
+    scene.baseline();
+    let authorization = authorization(&scene);
+    let path = scene.path.clone();
+    plant_a_t1_locator(&path);
+    let store = ScriptedStore::answering(
+        Availability::Absent,
+        Err(FactorSourceError::Temporary(TemporaryReason::StoreLocked)),
+    );
+    let Scene {
+        profile, directory, ..
+    } = scene;
+
+    let kept = profile
+        .delete_this_device_profile_through(authorization, &PlatformFiles, &store)
+        .err();
+
+    assert!(
+        matches!(kept, Some(OwnExitError::KeyStoreItemKept)),
+        "{kept:?}"
+    );
+    assert_eq!(store.removals(), 1);
+    assert!(!path.exists(), "the database is gone");
+    assert!(!path.with_extension("db.rootkey").exists());
+    assert!(!path.with_extension("db.locator-10").exists());
+    assert!(
+        path.with_extension("db.t1-attempts").exists(),
+        "the name stays listed"
+    );
+    drop(directory);
+}
+
+/// S3: a T1 locator that names no usable item is kept, through the public path,
+/// and the store is not asked (an unusable locator makes no call).
+#[test]
+fn deleting_with_an_unusable_t1_locator_returns_unusable_locator_kept() {
+    let scene = Scene::new();
+    scene.baseline();
+    let authorization = authorization(&scene);
+    let path = scene.path.clone();
+    let locator = path.with_extension("db.locator-10");
+    test_files::write(&locator, b"left by a crash").unwrap();
+    let Scene {
+        profile, directory, ..
+    } = scene;
+
+    let kept = profile.delete_this_device_profile(authorization).err();
+
+    assert!(
+        matches!(kept, Some(OwnExitError::UnusableLocatorKept)),
+        "{kept:?}"
+    );
+    assert_eq!(std::fs::read(&locator).unwrap(), b"left by a crash");
+    assert!(!path.exists());
+    assert!(!path.with_extension("db.rootkey").exists());
+    drop(directory);
+}
+
+/// S5: a file that cannot go before the key file is `FilesNotRemoved`: the key
+/// file stays, so the profile still opens and a later deletion tries again.
+#[test]
+fn a_failed_file_removal_before_the_key_file_stays_files_not_removed() {
+    let scene = Scene::new();
+    scene.baseline();
+    let authorization = authorization(&scene);
+    let path = scene.path.clone();
+    let store = ScriptedStore::answering(Availability::Present, Ok(Removal::Deleted));
+    let Scene {
+        profile, directory, ..
+    } = scene;
+
+    let refused = profile
+        .delete_this_device_profile_through(authorization, &DatabaseStays, &store)
+        .err();
+
+    assert!(
+        matches!(
+            refused,
+            Some(OwnExitError::FilesNotRemoved(io::ErrorKind::Other))
+        ),
+        "{refused:?}"
+    );
+    assert!(path.with_extension("db.rootkey").exists());
+    assert_eq!(store.removals(), 0);
+    drop(directory);
+}
+
+/// S6 (escape E14): the errors of a deletion name only their class: no byte, no
+/// path, no number.
+#[test]
+fn the_errors_of_a_deletion_name_only_the_class() {
+    for error in [
+        OwnExitError::KeyStoreNotReady,
+        OwnExitError::KeyStoreItemKept,
+        OwnExitError::UnusableLocatorKept,
+        OwnExitError::LocatorKept,
+        OwnExitError::FilesNotRemoved(io::ErrorKind::PermissionDenied),
+    ] {
+        for text in [error.to_string(), format!("{error:?}")] {
+            assert!(!text.contains('/'), "{text}");
+            assert!(!text.chars().any(|c| c.is_ascii_digit()), "{text}");
+            assert!(
+                !text.contains(std::str::from_utf8(T1_NAME).unwrap()),
+                "{text}"
+            );
+        }
+    }
+}
+
+/// S7 (escape E8): the confirmation of another account refuses the deletion
+/// before the store is asked anything, even its kind.
+#[test]
+fn deleting_with_the_confirmation_of_another_account_asks_the_source_nothing() {
+    let scene = Scene::new();
+    scene.baseline();
+    let stranger = Account::for_device(
+        Seed::from_provisioning(OTHER_SEED).unwrap(),
+        scene.own_id(),
+        RegistrationId::generate(),
+    );
+    let path = scene.path.clone();
+    plant_a_t1_locator(&path);
+    let store = ScriptedStore::answering(Availability::Present, Ok(Removal::Deleted));
+    let Scene {
+        profile, directory, ..
+    } = scene;
+
+    let refused = profile
+        .delete_this_device_profile_through(
+            UserAuthorization::for_test(&stranger),
+            &PlatformFiles,
+            &store,
+        )
+        .err();
+
+    assert!(matches!(refused, Some(OwnExitError::Revocation(_))));
+    assert_eq!(store.calls(), 0);
+    assert!(path.exists(), "the profile stays");
+    drop(directory);
 }

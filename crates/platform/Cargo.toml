@@ -12,8 +12,9 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Exposes the deterministic clock doubles `clock::FixedClock` and
-# `clock::ManualClock` and the key-file mode helpers
+# Exposes the deterministic clock doubles `clock::FixedClock`,
+# `clock::ManualClock` and `monotonic::ManualMonotonicClock` (the only
+# `MonotonicClock` besides the platform clock, PS-765) and the key-file mode helpers
 # `key_files::permission_bits` and `key_files::widen_permission_bits` (PS-613)
 # to the tests of other crates. Enable it under
 # `[dev-dependencies]` only, never in a product build.
@@ -35,6 +36,27 @@ zeroize = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["termios", "time"] }
 
+# The Secret Service adapter of the T1 tier (PS-839, ADR 0008 sections 2.3 and 2.6, holder
+# SL-HOLD-PS839-r2): `zbus` is pinned at the root with `default-rt` only, and the bans of `clippy.toml` keep
+# every connection in `keystore::secret_service::bus`. `rustix` with `net` (no new crate) opens the
+# socket; `nix` with `socket` (PS-982, ruling SL-ASK-PS023; no new crate, the version already in the
+# lockfile) reads the peer uid before the first byte, as a plain `ucred` in which pid 0 (a peer in another
+# pid namespace) is a valid value, so this crate keeps `unsafe_code = "forbid"`. Android is not
+# `target_os = "linux"`, so it gets the absent adapter and no bus client.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { workspace = true }
+rustix = { workspace = true, features = ["net"] }
+nix = { workspace = true }
+# Only for the `Serialize` bound of the one call site of `keystore::secret_service::bus`;
+# no type of this crate derives it (handbook: secret types have no `Serialize`).
+serde = { workspace = true }
+
+# The durable rename of the staging database on Windows (PS-880, ADR 0004 section 11 item 4):
+# `pigeon_win32::rename::durable_rename` with `CreateOnly` is the barrier there, since a
+# directory cannot be synced. The Win32 leaf is the only internal dependency of this crate.
+[target.'cfg(windows)'.dependencies]
+pigeon-win32 = { workspace = true }
+
 # The browser has no system clock that `std` can read (`SystemTime::now` panics
 # on `wasm32-unknown-unknown`), so `clock::SystemClock` reads JavaScript
 # `Date.now()` there (ADR 0004 section 4).
@@ -44,8 +66,14 @@ js-sys = { workspace = true }
 # Temporary cgroup v2 trees for the memory-probe tests (PS-021).
 [dev-dependencies]
 tempfile = { workspace = true }
+# The compile-fail probes of the sealed factor port (PS-839).
+trybuild = { workspace = true }
 
 # A pseudo-terminal pair, so the tests of `terminal` run against a real
 # terminal device (PS-408).
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { workspace = true, features = ["termios", "pty"] }
+
+# An adapter call on a task of another runtime (PS-839, holder case D30).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tokio = { workspace = true }

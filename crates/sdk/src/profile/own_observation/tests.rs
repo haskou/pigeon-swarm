@@ -71,6 +71,17 @@ pub(crate) fn new_key() -> DeviceAuthPublicKey {
         .unwrap()
 }
 
+/// A device key that sorts above `key`: on one id it wins over `key`, which
+/// is then on standby.
+pub(crate) fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey {
+    loop {
+        let candidate = new_key();
+        if candidate.serialize() > key.serialize() {
+            return candidate;
+        }
+    }
+}
+
 impl Scene {
     /// A new profile, with no baseline yet.
     pub(crate) fn new() -> Self {
@@ -242,6 +253,18 @@ impl Scene {
             self.profile.refuse_sending_when_removed(),
             Err(SdkError::OwnDeviceRemoved)
         );
+    }
+
+    /// Overwrites the stored record `name` with `value`, as damage would.
+    pub(crate) fn damage(&self, name: &str, value: &[u8]) {
+        self.profile.database.put(name, value).unwrap();
+    }
+
+    /// The keys of the rotation mark, or `None` when none is held.
+    pub(crate) fn rotation_mark_keys(&self) -> Option<Vec<Vec<u8>>> {
+        pigeon_store::rotation_mark::load(&self.profile.database)
+            .unwrap()
+            .map(|held| held.keys().map(|key| key.serialize().to_vec()).collect())
     }
 
     pub(crate) fn pending(&self) -> Vec<StoredNotice> {

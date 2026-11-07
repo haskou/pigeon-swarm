@@ -11,4 +11,10 @@ name = "pigeon-crypto"
 version = "0.0.0"
 dependencies = [
  "libsignal-core",
+ "pigeon-crypto",
+ "pigeon-platform",
 ]
+
+[[package]]
+name = "pigeon-platform"
+version = "0.0.0"

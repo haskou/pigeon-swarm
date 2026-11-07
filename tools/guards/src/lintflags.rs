@@ -345,14 +345,14 @@ pub fn flag_suppressions(text: &str) -> Vec<ConfigHit> {
 }
 
 /// Every finding of one word: the flag that lowers a guarded lint, and a mention of
-/// the negative-control feature of `pigeon-crypto`.
+/// the negative-control feature of `pigeon-crypto` or `pigeon-sdk`.
 fn findings(word: &str, next: Option<&str>) -> Vec<Finding> {
     let mut found: Vec<Finding> = flag_finding(word, next).into_iter().collect();
     if word.contains(NEGATIVE_CONTROL_FEATURE) {
         found.push(Finding {
             kind: NEGATIVE_CONTROL_FEATURE.to_owned(),
             detail: format!(
-                "`{NEGATIVE_CONTROL_FEATURE}` is named in a build file; the examples behind it must never compile, so only `tests/clippy_disallowed.rs` of pigeon-crypto may turn it on"
+                "`{NEGATIVE_CONTROL_FEATURE}` is named in a build file; the examples behind it must never compile, so only `tests/clippy_disallowed.rs` of pigeon-crypto or pigeon-sdk may turn it on"
             ),
         });
     }

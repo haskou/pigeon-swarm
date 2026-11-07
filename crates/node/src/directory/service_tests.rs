@@ -9,7 +9,9 @@ use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, Reco
 use pigeon_proto::directory::DeviceBundle;
 
 use super::answer::NETWORK_NOT_LISTED_CODE;
-use super::test_support::{Account, Device, Fixture, SERVED, fetch, open_admission, publish};
+use super::test_support::{
+    Account, Device, Fixture, SERVED, answer, fetch, open_admission, publish,
+};
 use crate::records::RecordPublishOutcome;
 use crate::records::identity_doc::{IdentityAdmission, IdentityDocStore as _};
 
@@ -272,13 +274,15 @@ fn node_with_device() -> (Fixture, Account, Device) {
 }
 
 fn fetch_bundle(node: &Fixture, requester: u32, alice: &Account) -> DirectoryResponse {
-    node.service.handle(
+    answer(
+        &node.service,
         &Fixture::requester(requester),
         DirectoryRequest::FetchBundle {
             account_id: alice.id(),
             device_id: 1,
         },
     )
+    .expect("a fetch is answered")
 }
 
 fn served(response: DirectoryResponse) -> (DeviceBundle, Option<u32>) {
@@ -359,14 +363,16 @@ fn a_connection_with_no_ip_source_is_served_the_bundle_without_a_prekey() {
         source: None,
         ..Fixture::requester(1)
     };
-    let answer = node.service.handle(
+    let fetched = answer(
+        &node.service,
         &requester,
         DirectoryRequest::FetchBundle {
             account_id: alice.id(),
             device_id: 1,
         },
-    );
-    assert_eq!(served(answer).1, None);
+    )
+    .expect("a fetch is answered");
+    assert_eq!(served(fetched).1, None);
 }
 
 #[test]

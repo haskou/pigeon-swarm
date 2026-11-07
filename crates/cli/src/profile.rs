@@ -14,7 +14,10 @@ use pigeon_platform::{
     key_files::file_is_owner_only,
     terminal::{Echo, SecretLines},
 };
-use pigeon_sdk::{Account, Profile, ProfileError, SharedVault};
+use pigeon_sdk::{
+    Account, Profile, ProfileError, SharedVault,
+    profile::{FirstRunChoice, KeyProtection, KeyStoreClass},
+};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -84,17 +87,94 @@ pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, 
         }
         None => input.password().ok_or(CommandError::NoPassword)?,
     };
-    let opened = Profile::open(&args.profile, password);
+    let opened = open_with_password(&args.profile, password);
     input.wipe_password();
-    let profile = opened.map_err(|error| match error {
+    opened
+}
+
+/// Opens the profile at `path` with `password`, prints the T2 banner of a
+/// profile that has one, and maps the refusals of the SDK to the errors of the
+/// commands. The one place a command opens a profile with a password it holds.
+///
+/// # Errors
+/// As [`unlock_profile`], less the password sources.
+fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandError> {
+    let profile = Profile::open(path, password).map_err(|error| match error {
         ProfileError::SeedNotStored => CommandError::ProfileKeepsNoSeed,
         ProfileError::ListingUnconfirmed => CommandError::ProfileUnconfirmed {
-            profile: args.profile.clone(),
+            profile: path.to_path_buf(),
         },
         other => CommandError::Profile(other),
     })?;
     tracing::info!("profile opened");
+    if let Some(note) = open_note(profile.key_protection()?) {
+        eprintln!("pigeon-cli: {note}");
+    }
     Ok(profile)
+}
+
+/// The T1 notice of ADR 0008 section 2.3 (the table), shown once when a profile
+/// is made on tier T1.
+pub const T1_NOTICE: &str =
+    "This device has no hardware key store. Your key is protected by your system login only.";
+
+/// The persistent T2 banner of ADR 0008 section 2.3 (the table), shown when a
+/// profile is made on tier T2 and at every open of one.
+pub const T2_BANNER: &str = "No hardware or system key store. Your data depends on your password alone. Use a long password.";
+
+/// The retryable message of ADR 0008 section 2.3 rule 1: the key store cannot
+/// answer now, and the user is not sent to the seed.
+pub const RETRY_TEXT: &str = "The key store is not available right now; unlock it and try again";
+
+/// The key-loss message of ADR 0008 section 2.3 rule 1.
+pub const RESTORE_TEXT: &str = "The device key is unavailable; restore from your seed";
+
+/// What is said when a profile was just made on `protection`: the T1 notice or
+/// the T2 banner (none for a tier this build names no text for).
+#[must_use]
+pub const fn creation_note(protection: KeyProtection) -> Option<&'static str> {
+    match protection {
+        KeyProtection::OsKeychain => Some(T1_NOTICE),
+        KeyProtection::PasswordOnly => Some(T2_BANNER),
+        _ => None,
+    }
+}
+
+/// What is said at every open of a profile on `protection`: the T2 banner is
+/// persistent (ADR 0008 section 2.3 rule 6), the T1 notice is shown once.
+#[must_use]
+pub const fn open_note(protection: KeyProtection) -> Option<&'static str> {
+    match protection {
+        KeyProtection::PasswordOnly => Some(T2_BANNER),
+        _ => None,
+    }
+}
+
+/// What is said when the caller chose the password-only tier for a store that
+/// cannot answer (`--password-only`): the T2 warning, because ADR 0008 section
+/// 2.3 rule 3 offers the lower tier only with that tier's warning. The creation
+/// note still names the tier the profile got.
+#[must_use]
+pub const fn choice_note(choice: FirstRunChoice) -> Option<&'static str> {
+    match choice {
+        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer => Some(T2_BANNER),
+        FirstRunChoice::FollowSelection => None,
+    }
+}
+
+/// The retry or the restore text of ADR 0008 section 2.3 rule 1 for the first
+/// profile error in the source chain of `error`, chosen by its class
+/// ([`ProfileError::key_store_class`]), never by its message; `None` when no
+/// key-store failure is in the chain.
+#[must_use]
+pub fn key_store_text(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
+    std::iter::successors(Some(error), |error| error.source())
+        .find_map(|error| error.downcast_ref::<ProfileError>())
+        .and_then(ProfileError::key_store_class)
+        .map(|class| match class {
+            KeyStoreClass::Temporary => RETRY_TEXT,
+            KeyStoreClass::KeyLost => RESTORE_TEXT,
+        })
 }
 
 /// The reporter of the notices of a profile that was just opened.
@@ -133,18 +213,26 @@ pub struct OpenedProfile {
 /// [`CommandError::Input`] when the password cannot be read;
 /// [`CommandError::Prompt`] when the terminal fails or the user cancels;
 /// [`CommandError::PasswordMismatch`] when the two entries differ;
-/// [`CommandError::Profile`] when the profile exists or the password cannot be
-/// set.
+/// [`CommandError::Profile`] when the profile exists, the password cannot be
+/// set or, with [`FirstRunChoice::FollowSelection`], the key store cannot
+/// answer now.
+///
+/// With `choice` the password-only choice, the T2 warning ([`choice_note`]) is
+/// written to `notes` before the password is read.
 pub fn new_profile_password(
     args: &ProfileArgs,
+    choice: FirstRunChoice,
     stdin: &mut impl SecretLines,
     notes: &mut impl Write,
 ) -> Result<Zeroizing<Vec<u8>>, CommandError> {
+    if let Some(note) = choice_note(choice) {
+        writeln!(notes, "{note}")?;
+    }
     let password = match &args.password_file {
         Some(path) => read_password_file(path)?,
         None => ask_new_password(stdin, notes)?,
     };
-    Profile::check_new(&args.profile, &password)?;
+    Profile::check_new_with_choice(&args.profile, &password, choice)?;
     Ok(password)
 }
 
@@ -261,6 +349,9 @@ fn read_password_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CommandError> {
     Ok(read_first_line(file)?)
 }
 
+mod credentials;
+pub use credentials::{PASSWORD_CHANGED, change_password_command, unlock_command};
+
 // One copy of the slot module serves the unit tests and the integration tests
 // (PS-657); the path is relative to `src/`.
 #[cfg(test)]
@@ -274,6 +365,8 @@ mod tests {
     use super::kdf_slots::exclusive_memory_lock;
     use super::*;
     use crate::{input::read_input, scripted::Scripted};
+
+    mod credentials;
 
     const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
     const PASSWORD: &str = "unit test password";
@@ -453,8 +546,8 @@ mod tests {
     /// A password file the way a careful user makes it: owner-only.
     fn private_file(path: &Path, text: &str) {
         use std::os::unix::fs::PermissionsExt as _;
-        std::fs::write(path, text).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        crate::test_files::write(path, text).unwrap();
+        crate::test_files::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 
     fn new_password(
@@ -462,7 +555,7 @@ mod tests {
         stdin: &mut Scripted,
         notes: &mut Vec<u8>,
     ) -> Result<Zeroizing<Vec<u8>>, CommandError> {
-        new_profile_password(args, stdin, notes)
+        new_profile_password(args, FirstRunChoice::FollowSelection, stdin, notes)
     }
 
     #[test]
@@ -547,9 +640,12 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let password_file = directory.path().join("password");
         for mode in [0o640, 0o604, 0o644, 0o660, 0o666, 0o610] {
-            std::fs::write(&password_file, "PS408-FILE-PASSWORD\n").unwrap();
-            std::fs::set_permissions(&password_file, std::fs::Permissions::from_mode(mode))
-                .unwrap();
+            crate::test_files::write(&password_file, "PS408-FILE-PASSWORD\n").unwrap();
+            crate::test_files::set_permissions(
+                &password_file,
+                std::fs::Permissions::from_mode(mode),
+            )
+            .unwrap();
 
             let error = new_password(
                 &args(&directory, Some(password_file.clone())),
@@ -585,8 +681,11 @@ mod tests {
         let password_file = directory.path().join("password");
         for mode in [0o600, 0o400] {
             private_file(&password_file, "from the file\n");
-            std::fs::set_permissions(&password_file, std::fs::Permissions::from_mode(mode))
-                .unwrap();
+            crate::test_files::set_permissions(
+                &password_file,
+                std::fs::Permissions::from_mode(mode),
+            )
+            .unwrap();
 
             let password = new_password(
                 &args(&directory, Some(password_file.clone())),
@@ -772,5 +871,86 @@ the seed line
         assert_eq!(password.as_slice(), b"from the file");
         assert_eq!(stdin.rest(), b"the seed line\n");
         assert_eq!(stdin.echoes, Vec::<Echo>::new());
+    }
+
+    /// K39: the T1 notice, and with it the T2 banner, the retry and the restore
+    /// texts, are the texts of ADR 0008.
+    #[test]
+    fn the_t1_notice_is_the_adr_text() {
+        // Read at run time, not `include_str!`: the ADR is outside the crate, and the
+        // source-scope guard refuses an include that leaves it (as the guide test does).
+        let adr = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/adr/0008-keystore-second-factor.md"
+        ))
+        .expect("docs/adr/0008-keystore-second-factor.md must exist");
+        // The ADR is hard-wrapped markdown: the retry sentence breaks across two lines.
+        let adr = adr.split_whitespace().collect::<Vec<_>>().join(" ");
+
+        assert!(adr.contains(&format!("notice: \"{T1_NOTICE}\"")));
+        assert!(adr.contains(&format!("persistent banner: \"{T2_BANNER}\"")));
+        assert!(adr.contains(&format!("(\"{RETRY_TEXT}\")")));
+        assert!(adr.contains(&format!("\"{RESTORE_TEXT}\"")));
+    }
+
+    #[test]
+    fn the_t2_banner_shows_at_creation_and_at_every_open() {
+        assert_eq!(creation_note(KeyProtection::PasswordOnly), Some(T2_BANNER));
+        assert_eq!(open_note(KeyProtection::PasswordOnly), Some(T2_BANNER));
+        assert_eq!(creation_note(KeyProtection::OsKeychain), Some(T1_NOTICE));
+        assert_eq!(
+            open_note(KeyProtection::OsKeychain),
+            None,
+            "the T1 notice is shown once"
+        );
+    }
+
+    /// K42: the explicit password-only choice is shown with the T2 warning
+    /// before the password is read; without it nothing is said.
+    #[test]
+    fn the_password_only_flag_prints_the_t2_warning() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut chosen_notes = Vec::new();
+        let mut followed_notes = Vec::new();
+
+        new_profile_password(
+            &args(&directory, None),
+            FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
+            &mut Scripted::piped(b"the new password\n"),
+            &mut chosen_notes,
+        )
+        .unwrap();
+        new_profile_password(
+            &args(&directory, None),
+            FirstRunChoice::FollowSelection,
+            &mut Scripted::piped(b"the new password\n"),
+            &mut followed_notes,
+        )
+        .unwrap();
+
+        assert_eq!(
+            String::from_utf8(chosen_notes).unwrap(),
+            format!("{T2_BANNER}\n")
+        );
+        assert_eq!(followed_notes, Vec::<u8>::new());
+    }
+
+    #[test]
+    fn key_loss_shows_the_restore_text_and_temporary_does_not() {
+        let temporary = CommandError::Profile(ProfileError::KeyStoreSetUp(
+            pigeon_sdk::profile::SetUpRefusal::AttemptListFull,
+        ));
+        let key_loss = CommandError::Profile(ProfileError::Protection(
+            pigeon_crypto::error::LocalProtectionError::Factor(
+                pigeon_crypto::factor::FactorError::KeyLost(
+                    pigeon_platform::keystore::KeyLossReason::KeyMissing,
+                ),
+            ),
+        ));
+        let other = CommandError::Profile(ProfileError::AlreadyExists);
+
+        assert_eq!(key_store_text(&temporary), Some(RETRY_TEXT));
+        assert_eq!(key_store_text(&key_loss), Some(RESTORE_TEXT));
+        assert_eq!(key_store_text(&other), None);
     }
 }

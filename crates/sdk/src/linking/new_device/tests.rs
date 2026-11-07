@@ -52,7 +52,7 @@ async fn scene() -> Scene {
     let (address, peer) = node_address();
     let connector = ScriptedConnector::serving(&peer, &placeholder.bundle);
     let node = connector.sibling();
-    let monotonic = ManualMonotonic::new();
+    let monotonic = Arc::new(ManualMonotonic::stopped());
     let linking = NewDeviceLinking::publish(
         connector,
         &[address],

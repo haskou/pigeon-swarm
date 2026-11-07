@@ -16,7 +16,7 @@ use std::{
     collections::VecDeque,
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -218,6 +218,12 @@ enum Fault {
     ServeOtherListBack,
     /// The node takes the `DeviceList` and refuses the bundle.
     RefuseBundle,
+    /// The bundle reaches the node, whose answer is lost on the wire.
+    LoseBundleAnswer,
+    /// The batch never reaches the node: the request is lost on the wire.
+    LoseBatchRequest,
+    /// The batch reaches the node, whose answer is lost on the wire.
+    LoseBatchAnswer,
     /// The node refuses the `DeviceList` as `INTERNAL` without storing it.
     InternalWithoutStoring,
     /// The node takes the `DeviceList` and then answers `INTERNAL`: a failure
@@ -226,13 +232,15 @@ enum Fault {
 }
 
 /// Opens connections that carry out `fault`; `stale_answers` counts the `STALE`
-/// answers it gave, `list_publishes` the `DeviceList` publications it saw and
-/// `requests` every request that went through.
+/// answers it gave, `list_publishes` the `DeviceList` publications it saw,
+/// `requests` every request that went through and `published` the bundles and
+/// the batches that left the device, as sent (a fault may stop them on the way).
 struct FaultConnector {
     fault: Fault,
     stale_answers: Arc<AtomicUsize>,
     list_publishes: Arc<AtomicUsize>,
     requests: Arc<AtomicUsize>,
+    published: Arc<Mutex<Vec<DirectoryRequest>>>,
 }
 
 impl FaultConnector {
@@ -242,11 +250,30 @@ impl FaultConnector {
             stale_answers: Arc::new(AtomicUsize::new(0)),
             list_publishes: Arc::new(AtomicUsize::new(0)),
             requests: Arc::new(AtomicUsize::new(0)),
+            published: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
     fn requests_sent(&self) -> usize {
         self.requests.load(Ordering::SeqCst)
+    }
+
+    /// The `PublishBundle` requests that left the device, in order.
+    fn bundles_sent(&self) -> Vec<DirectoryRequest> {
+        self.published_matching(|request| matches!(request, DirectoryRequest::PublishBundle(_)))
+    }
+
+    /// The `PublishPrekeys` requests that left the device, in order.
+    fn batches_sent(&self) -> Vec<DirectoryRequest> {
+        self.published_matching(|request| matches!(request, DirectoryRequest::PublishPrekeys(_)))
+    }
+
+    fn published_matching(&self, wanted: fn(&DirectoryRequest) -> bool) -> Vec<DirectoryRequest> {
+        let sent = self.published.lock().unwrap();
+        sent.iter()
+            .filter(|request| wanted(request))
+            .cloned()
+            .collect()
     }
 }
 
@@ -269,6 +296,7 @@ impl DirectoryConnector for FaultConnector {
             stale_answers: Arc::clone(&self.stale_answers),
             list_publishes: Arc::clone(&self.list_publishes),
             requests: Arc::clone(&self.requests),
+            published: Arc::clone(&self.published),
             served_after_stale,
             next_list_fetch: None,
             list_taken: false,
@@ -282,6 +310,7 @@ struct FaultNode {
     stale_answers: Arc<AtomicUsize>,
     list_publishes: Arc<AtomicUsize>,
     requests: Arc<AtomicUsize>,
+    published: Arc<Mutex<Vec<DirectoryRequest>>>,
     /// For `Fault::StaleServing`: the lists still to serve, one per `STALE`.
     served_after_stale: VecDeque<(u64, Vec<u8>)>,
     /// What the next fetch of the `DeviceList` gets instead of the real node's
@@ -310,6 +339,12 @@ impl DirectoryNode for FaultNode {
         request: DirectoryRequest,
     ) -> Result<DirectoryResponse, TransportError> {
         self.requests.fetch_add(1, Ordering::SeqCst);
+        if matches!(
+            request,
+            DirectoryRequest::PublishBundle(_) | DirectoryRequest::PublishPrekeys(_)
+        ) {
+            self.published.lock().unwrap().push(request.clone());
+        }
         let publishes_list = matches!(
             request,
             DirectoryRequest::PublishRecord {
@@ -362,6 +397,9 @@ impl DirectoryNode for FaultNode {
             (Fault::RefuseBundle, DirectoryRequest::PublishBundle(_)) => {
                 return Ok(DirectoryResponse::error(ErrorCode::Internal));
             }
+            (Fault::LoseBatchRequest, DirectoryRequest::PublishPrekeys(_)) => {
+                return Err(TransportError::TimedOut);
+            }
             (
                 Fault::ServeOtherListBack,
                 DirectoryRequest::FetchRecord {
@@ -373,7 +411,15 @@ impl DirectoryNode for FaultNode {
             }
             _ => {}
         }
+        let lost_answer = matches!(
+            (&self.fault, &request),
+            (Fault::LoseBundleAnswer, DirectoryRequest::PublishBundle(_))
+                | (Fault::LoseBatchAnswer, DirectoryRequest::PublishPrekeys(_))
+        );
         let response = self.inner.request(request).await?;
+        if lost_answer {
+            return Err(TransportError::TimedOut);
+        }
         if publishes_list {
             self.list_taken = true;
             if matches!(self.fault, Fault::LoseListAnswer) {
@@ -1062,3 +1108,5 @@ mod device_list_reconcile;
 mod finish;
 #[path = "recovery/resume.rs"]
 mod resume;
+#[path = "recovery/resume_publication.rs"]
+mod resume_publication;

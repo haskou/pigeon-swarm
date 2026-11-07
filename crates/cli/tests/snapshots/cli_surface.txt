@@ -13,6 +13,8 @@ Commands:
   create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
   recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
   answer-change    Answer one own-device change that the profile reported: `mine` or `not-mine`
+  unlock           Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
+  change-password  Change the local password of the profile
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -35,6 +37,8 @@ Commands:
   create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
   recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
   answer-change    Answer one own-device change that the profile reported: `mine` or `not-mine`
+  unlock           Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
+  change-password  Change the local password of the profile
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -60,6 +64,8 @@ Commands:
   create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
   recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
   answer-change    Answer one own-device change that the profile reported: `mine` or `not-mine`
+  unlock           Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
+  change-password  Change the local password of the profile
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -100,6 +106,8 @@ Commands:
   create-identity  Create a new identity: make a seed, show it once, ask for one group of it back, create the profile, then publish the identity records and one-time prekeys on `--node`
   recover          Recover an existing account on this device from its recovery seed: find the account on `--node`, show it, make the profile, list this device in a new `DeviceList` and publish its bundle and one-time prekeys
   answer-change    Answer one own-device change that the profile reported: `mine` or `not-mine`
+  unlock           Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
+  change-password  Change the local password of the profile
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -176,7 +184,7 @@ Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NE
 
 Options:
       --profile <PROFILE>
-          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
       --password-file <PASSWORD_FILE>
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
@@ -207,7 +215,7 @@ Encrypt the message from standard input for the contact card and store it in the
 Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
 
 Options:
-      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
       --network <NETWORK>              The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes)
@@ -229,7 +237,7 @@ Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NE
 
 Options:
       --profile <PROFILE>
-          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
       --password-file <PASSWORD_FILE>
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
@@ -288,7 +296,7 @@ Register an inbox on `--node`, write the contact card, wait for one message and 
 Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
 
 Options:
-      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
       --network <NETWORK>              The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). The device keeps one mailbox, with keys of its own, per network
@@ -308,7 +316,7 @@ Register an inbox on `--node`, write the contact card, wait for one message and 
 Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
 
 Options:
-      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
       --network <NETWORK>              The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). The device keeps one mailbox, with keys of its own, per network
@@ -328,7 +336,7 @@ Register an inbox on `--node`, write the contact card, wait for one message and 
 Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --card-out <CARD_OUT>
 
 Options:
-      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
       --network <NETWORK>              The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). The device keeps one mailbox, with keys of its own, per network
@@ -378,7 +386,7 @@ Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --
 
 Options:
       --profile <PROFILE>
-          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
       --password-file <PASSWORD_FILE>
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
@@ -397,6 +405,9 @@ Options:
       --allow-non-terminal-seed-output
           Write the seed to a standard output that is not a terminal (a pipe, a file). Without this flag the command refuses before it asks for the password
 
+      --password-only
+          When the system key store is there but cannot answer now (a locked keyring), make the profile with the password alone instead of stopping. A store that answers is still used
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -412,7 +423,7 @@ Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --
 
 Options:
       --profile <PROFILE>
-          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>
@@ -423,6 +434,8 @@ Options:
           How many one-time prekeys to publish (one batch holds at most 100) [default: 100]
       --allow-non-terminal-seed-output
           Write the seed to a standard output that is not a terminal (a pipe, a file). Without this flag the command refuses before it asks for the password
+      --password-only
+          When the system key store is there but cannot answer now (a locked keyring), make the profile with the password alone instead of stopping. A store that answers is still used
   -h, --help
           Print help (see more with '--help')
 
@@ -440,7 +453,7 @@ Usage: pigeon-cli create-identity [OPTIONS] --profile <PROFILE> --node <NODE> --
 
 Options:
       --profile <PROFILE>
-          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
       --password-file <PASSWORD_FILE>
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
@@ -458,6 +471,9 @@ Options:
 
       --allow-non-terminal-seed-output
           Write the seed to a standard output that is not a terminal (a pipe, a file). Without this flag the command refuses before it asks for the password
+
+      --password-only
+          When the system key store is there but cannot answer now (a locked keyring), make the profile with the password alone instead of stopping. A store that answers is still used
 
   -h, --help
           Print help (see a summary with '-h')
@@ -500,11 +516,13 @@ The only command that reads a seed. Standard input is the password line (unless 
 
 A recovery that stopped after this device's `DeviceList` may have reached the node leaves its profile unconfirmed. `--finish` settles it (the device is listed and its keys are published) and `--give-up` revokes the device and removes the profile; both read the password and the seed again.
 
+A recovery whose `DeviceList` the node already shows, but whose bundle or one-time prekeys are missing, is ended by `--resume`: it sends the bundle and the prekeys, the same signed bytes again when an earlier attempt had started, and signs no device list. It reads the password and the seed again.
+
 Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
 
 Options:
       --profile <PROFILE>
-          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
       --password-file <PASSWORD_FILE>
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
@@ -522,6 +540,12 @@ Options:
 
       --give-up
           Give up the unconfirmed profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile
+
+      --resume
+          Publish the bundle and the one-time prekeys of the profile an earlier recovery left at `--profile`, once the node lists this device: the same signed bytes again when an earlier attempt had started; it signs no device list
+
+      --password-only
+          When the system key store is there but cannot answer now (a locked keyring), make the profile with the password alone instead of stopping. A store that answers is still used
 
   -h, --help
           Print help (see a summary with '-h')
@@ -538,7 +562,7 @@ Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
 
 Options:
       --profile <PROFILE>
-          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --node <NODE>
@@ -549,6 +573,10 @@ Options:
           Settle the unconfirmed profile that an earlier recovery left at `--profile`: list this device and publish its keys
       --give-up
           Give up the unconfirmed profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile
+      --resume
+          Publish the bundle and the one-time prekeys of the profile an earlier recovery left at `--profile`, once the node lists this device: the same signed bytes again when an earlier attempt had started; it signs no device list
+      --password-only
+          When the system key store is there but cannot answer now (a locked keyring), make the profile with the password alone instead of stopping. A store that answers is still used
   -h, --help
           Print help (see more with '--help')
 
@@ -564,11 +592,13 @@ The only command that reads a seed. Standard input is the password line (unless 
 
 A recovery that stopped after this device's `DeviceList` may have reached the node leaves its profile unconfirmed. `--finish` settles it (the device is listed and its keys are published) and `--give-up` revokes the device and removes the profile; both read the password and the seed again.
 
+A recovery whose `DeviceList` the node already shows, but whose bundle or one-time prekeys are missing, is ended by `--resume`: it sends the bundle and the prekeys, the same signed bytes again when an earlier attempt had started, and signs no device list. It reads the password and the seed again.
+
 Usage: pigeon-cli recover [OPTIONS] --profile <PROFILE> --node <NODE>
 
 Options:
       --profile <PROFILE>
-          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
       --password-file <PASSWORD_FILE>
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
@@ -586,6 +616,12 @@ Options:
 
       --give-up
           Give up the unconfirmed profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile
+
+      --resume
+          Publish the bundle and the one-time prekeys of the profile an earlier recovery left at `--profile`, once the node lists this device: the same signed bytes again when an earlier attempt had started; it signs no device list
+
+      --password-only
+          When the system key store is there but cannot answer now (a locked keyring), make the profile with the password alone instead of stopping. A store that answers is still used
 
   -h, --help
           Print help (see a summary with '-h')
@@ -631,7 +667,7 @@ Usage: pigeon-cli answer-change [OPTIONS] --profile <PROFILE> --change <CHANGE> 
 
 Options:
       --profile <PROFILE>
-          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
       --password-file <PASSWORD_FILE>
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
@@ -658,7 +694,7 @@ Answer one own-device change that the profile reported: `mine` or `not-mine`
 Usage: pigeon-cli answer-change [OPTIONS] --profile <PROFILE> --change <CHANGE> --answer <ANSWER>
 
 Options:
-      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
       --change <CHANGE>                The change id the notice printed: `own-device notice (change N)`
       --answer <ANSWER>                `mine` if you made the change on another of your devices, `not-mine` if you did not (someone else then holds the recovery seed) [possible values: mine, not-mine]
@@ -678,7 +714,7 @@ Usage: pigeon-cli answer-change [OPTIONS] --profile <PROFILE> --change <CHANGE> 
 
 Options:
       --profile <PROFILE>
-          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish` and `recover --give-up` open the unconfirmed one that a recovery left); `send` and `receive` open it and make nothing
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
 
       --password-file <PASSWORD_FILE>
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused

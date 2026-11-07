@@ -22,11 +22,14 @@ pub enum MacroOrigin {
     /// fixture tests of the other rules. The unit report says it was not judged, and the helper
     /// refuses a run that holds such a report, so a run of the lint cannot use this mode.
     Collect,
-    /// Judge the macro origins like [`Self::Judge`] and run no other rule: for the product and wasm
-    /// build rows of `run.sh`, whose feature sets differ from every workspace run (cargo unifies
-    /// features per invocation) and so would meet code the pinned sites of the suppression rule and
-    /// the key lint never judged. The report holds an empty suppression section.
-    JudgeOnly,
+    /// Judge the macro origins and the key types like [`Self::Judge`] and run no suppression-site rule: for
+    /// the product and wasm build rows of `run.sh`, whose feature sets differ from every workspace run
+    /// (cargo unifies features per invocation, and the adapter crate's dev-dependency on itself turns
+    /// `test-support` on in every workspace run). The pinned digests of the suppression rule describe the
+    /// workspace feature sets, so that rule would refuse code the workspace runs already judged; the key rule
+    /// has no pins and judges the shipped branch only here (PS-964). The report holds an empty suppression
+    /// section.
+    JudgeProduct,
 }
 
 /// The folder the unit reports go to and the key list.
@@ -41,7 +44,7 @@ pub struct Settings {
     pub rows_text: String,
     /// The table parsed from [`Self::rows_text`] (PS-833).
     pub table: Table,
-    /// `KEYLINT_MACRO_ORIGIN`: `judge`, `judge-only` or `collect` (PS-855). Required, so a missing variable fails.
+    /// `KEYLINT_MACRO_ORIGIN`: `judge`, `judge-product` or `collect` (PS-855). Required, so a missing variable fails.
     pub macro_origin: MacroOrigin,
 }
 
@@ -76,11 +79,11 @@ impl Settings {
             .map_err(|error| format!("{}: {error}", rows_file.display()))?;
         let macro_origin = match std::env::var("KEYLINT_MACRO_ORIGIN").as_deref() {
             Ok("judge") => MacroOrigin::Judge,
-            Ok("judge-only") => MacroOrigin::JudgeOnly,
+            Ok("judge-product") => MacroOrigin::JudgeProduct,
             Ok("collect") => MacroOrigin::Collect,
             Ok(other) => {
                 return Err(format!(
-                    "KEYLINT_MACRO_ORIGIN must be `judge`, `judge-only` or `collect`, got `{other}`"
+                    "KEYLINT_MACRO_ORIGIN must be `judge`, `judge-product` or `collect`, got `{other}`"
                 ));
             }
             Err(_) => {

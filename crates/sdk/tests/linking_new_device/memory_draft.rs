@@ -11,7 +11,7 @@
 
 use pigeon_platform::{
     memory::{MemInfo, MemoryProbe},
-    monotonic::SuspendCountingClock,
+    monotonic::ManualMonotonicClock,
 };
 use pigeon_sdk::new_device_draft::{DraftEnvironment, MemoryDrafter};
 use pigeon_store::error::StoreError;
@@ -42,7 +42,7 @@ impl Capturing {
     pub(super) fn new() -> Arc<Self> {
         let environment = DraftEnvironment::with_ports(
             Box::new(UnknownMemory),
-            Box::new(SuspendCountingClock::start()),
+            Box::new(ManualMonotonicClock::stopped()),
         );
         Arc::new(Self {
             inner: MemoryDrafter::new(PASSWORD, environment).unwrap(),
@@ -131,7 +131,7 @@ async fn a_second_task_keeps_running_while_the_reply_derives_the_keys() {
     let ticks = Arc::new(AtomicUsize::new(0));
     let environment = DraftEnvironment::with_ports(
         Box::new(UnknownMemory),
-        Box::new(SuspendCountingClock::start()),
+        Box::new(ManualMonotonicClock::stopped()),
     );
     let drafter = Arc::new(Observing {
         inner: MemoryDrafter::new(PASSWORD, environment).unwrap(),
@@ -213,7 +213,11 @@ pub(super) async fn the_existing_device_lists_the_new_key(
             account: &scene.world.existing.account,
             identity_doc: &scene.world.existing.verified_doc,
             identity_doc_bytes: &scene.world.existing.identity_doc,
-            held_device_list: &scene.world.existing.verified_list,
+            held_device_list: &pigeon_sdk::VerifiedOwnList::verify(
+                scene.world.existing.device_list.clone(),
+                scene.world.existing.verified_doc.keys(),
+            )
+            .unwrap(),
         })
         .await
         .expect("A6 to A9")

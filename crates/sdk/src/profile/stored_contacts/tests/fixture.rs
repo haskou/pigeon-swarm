@@ -4,10 +4,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pigeon_core::{
-    account::Account,
-    registration::{first_records, network_ids},
-};
+use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
@@ -54,9 +51,10 @@ impl Person {
         let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[PUBLIC.to_vec()]).unwrap();
-        let first_bundle = first_records(&account, &device_key, networks, &TestClock)
-            .unwrap()
-            .device_bundle;
+        let first_bundle =
+            crate::test_signing::first_records(&account, &device_key, networks, &TestClock)
+                .unwrap()
+                .device_bundle;
         Self {
             account,
             device_key,

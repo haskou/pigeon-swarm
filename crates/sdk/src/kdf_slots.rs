@@ -14,13 +14,9 @@
 //! a profile ran alone, the group of 2 never filled, and the signing and
 //! database work of each test was serialized with its key derivation.
 
-use std::{
-    cell::Cell,
-    fs::{File, OpenOptions},
-    path::Path,
-    thread,
-    time::Duration,
-};
+use crate::test_files;
+
+use std::{cell::Cell, fs::File, path::Path, thread, time::Duration};
 
 /// How many derivations may run at once; the `max-threads` of the nextest
 /// group `argon2-heavy`.
@@ -105,11 +101,7 @@ fn slot_file(index: usize) -> File {
 /// can hold both slots on one thread and neither takes nor waits on the shared
 /// files of the other tests.
 fn slot_file_in(dir: &Path, index: usize) -> File {
-    OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join(format!("pigeon-sdk-argon2-slot-{index}.lock")))
+    test_files::open_lock_file(dir.join(format!("pigeon-sdk-argon2-slot-{index}.lock")))
         .expect("open a slot file in the temporary directory")
 }
 
@@ -126,7 +118,7 @@ fn try_take_in(dir: &Path) -> Option<KdfSlot> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf, process};
+    use std::{path::PathBuf, process};
 
     use super::*;
 
@@ -135,7 +127,7 @@ mod tests {
     fn test_dir(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("pigeon-sdk-kdf-slots-{}-{name}", process::id()));
-        fs::create_dir_all(&dir).expect("create the test slot directory");
+        test_files::create_dir_all(&dir).expect("create the test slot directory");
         dir
     }
 
@@ -161,7 +153,7 @@ mod tests {
             "the slot of the dropped guard is free"
         );
         drop(second);
-        fs::remove_dir_all(&dir).expect("remove the test slot directory");
+        test_files::remove_dir_all(&dir).expect("remove the test slot directory");
     }
 
     /// A second take on the same thread would wait for a lock that only its own

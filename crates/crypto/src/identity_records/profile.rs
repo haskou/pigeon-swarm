@@ -13,9 +13,10 @@
 use pigeon_proto::identity_records::{ImageFormat, ImageReference, Profile, Signed, Thumbnail};
 use sha2::{Digest, Sha256};
 
-use super::{AccountKeys, RecordCodec, RecordSigner, verify_decoded};
+use super::{AccountKeys, RecordCodec, RecordSigner, verify_decoded_with};
 use crate::account::AccountId;
 use crate::error::RecordError;
+use crate::signature_gate::{Gated, Slot};
 
 /// What a `Profile` says, without its account and version.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -55,8 +56,35 @@ impl VerifiedProfile {
         keys: &AccountKeys,
         known_version: Option<u64>,
     ) -> Result<Self, RecordError> {
-        let signed: Signed<Profile> = <Profile as RecordCodec>::decode(bytes)?;
-        verify_decoded(&signed, keys, None, known_version)?;
+        Self::verify_with(bytes, keys, known_version, || Ok(()))
+    }
+
+    /// [`Self::verify`] for a node: `slot` is asked after every check that needs
+    /// no signature and right before the first signature.
+    ///
+    /// # Errors
+    ///
+    /// [`Gated::Busy`] when the gate is full, with no signature run; otherwise
+    /// [`Gated::Refused`] with the error of [`Self::verify`].
+    pub fn verify_gated(
+        bytes: &[u8],
+        keys: &AccountKeys,
+        known_version: Option<u64>,
+        slot: &mut Slot<'_>,
+    ) -> Result<Self, Gated<RecordError>> {
+        Self::verify_with(bytes, keys, known_version, || slot.before_signature())
+    }
+
+    /// The one body of [`Self::verify`] and [`Self::verify_gated`].
+    fn verify_with<R: From<RecordError>>(
+        bytes: &[u8],
+        keys: &AccountKeys,
+        known_version: Option<u64>,
+        before_signature: impl FnOnce() -> Result<(), R>,
+    ) -> Result<Self, R> {
+        let signed: Signed<Profile> =
+            <Profile as RecordCodec>::decode(bytes).map_err(RecordError::from)?;
+        verify_decoded_with(&signed, keys, None, known_version, before_signature)?;
         let Signed { fields, .. } = signed;
         Ok(Self {
             account_id: keys.account_id,

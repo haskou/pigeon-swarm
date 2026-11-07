@@ -23,13 +23,46 @@
 //!   gate of `crypto` can refuse first (ADR 0008 section 2.9 rule 1, card
 //!   PS-226).
 //! - Errors carry a class and a reason, never bytes (section 2.3 rule 1).
-//! - [`FactorSource::remove`] is asked only to undo a failed creation or to
-//!   complete an explicit re-wrap, never because an unlock failed (section
-//!   2.3 rule 1).
+//! - [`FactorSource::remove`] is asked only to undo a failed creation, to
+//!   finish a recorded set-up attempt (card PS-966) or to complete an explicit
+//!   re-wrap, never because an unlock failed (section 2.3 rule 1).
+//! - A T1 item is created only under the name of a [`RecordedAttempt`]: a T1
+//!   adapter prepares the name ([`PreparedLocator`]), the durable write of the
+//!   attempt list records it and mints the attempt
+//!   (`crate::key_files::record_attempt`), and only then is it stored (module
+//!   `attempt`, cards PS-966 and PS-967).
+//! - [`FactorSource`] is sealed: every adapter lives in this crate, so a
+//!   product crate cannot pass an in-memory or file store where the UI says
+//!   "protected by your system login" (section 2.3 rule 5 (a)). The T1 store
+//!   comes from one function, [`os_keychain_source`], which takes no argument
+//!   and does no I/O.
 
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::capability::Presence;
+
+#[cfg(any(test, not(target_os = "linux")))]
+mod absent;
+mod attempt;
+mod os_keychain;
+#[cfg(target_os = "linux")]
+mod secret_service;
+mod selection;
+#[cfg(feature = "test-support")]
+pub mod test_opening;
+
+pub use crate::key_files::RecordedAttempt;
+pub use attempt::{Created, NewKey, PreparedLocator, Removal, retires_the_record};
+pub use os_keychain::{OsKeychainSource, os_keychain_source};
+pub use selection::{FirstRunTier, hardware_availability, select_first_run_tier};
+
+/// The seal of [`FactorSource`] (ADR 0008 section 2.3 rule 5 (a)): `pub` in a
+/// private module, so another crate can neither name nor implement it.
+mod seal {
+    /// Implemented only by the adapters of this crate and, in a test build
+    /// only, through [`super::test_opening`].
+    pub trait Sealed {}
+}
 
 /// A factor kind of ADR 0008 section 2.8, with its byte id (the value stored
 /// in the wrap header and covered by its AAD, section 2.9).
@@ -209,7 +242,8 @@ impl KeyLocator {
         &self.bytes
     }
 
-    /// Replaces the locator bytes (an adapter's [`FactorSource::create`]).
+    /// Replaces the locator bytes (the T0 [`NewKey::Hardware`] of
+    /// [`FactorSource::create`]).
     pub fn set(&mut self, bytes: Vec<u8>) {
         self.bytes = bytes;
     }
@@ -284,7 +318,10 @@ pub enum Availability {
 /// One object answers for one kind: its [`Self::kind`], the presence report of
 /// its key and the raw output all come from it, so `crypto` never takes a
 /// presence claim from anywhere but the adapter that produces the factor.
-pub trait FactorSource: Send + Sync {
+///
+/// Sealed: no crate outside this one can implement it in a product build.
+/// `&dyn FactorSource` stays usable everywhere.
+pub trait FactorSource: seal::Sealed + Send + Sync {
     /// The kind this adapter implements.
     fn kind(&self) -> FactorKind;
 
@@ -298,45 +335,71 @@ pub trait FactorSource: Send + Sync {
     /// cannot tell.
     fn presence(&self, locator: &KeyLocator) -> Presence;
 
-    /// Creates the key (T0: the hardware makes it, `value` is `None`) or
-    /// stores `value` (T1: the [`T1Value`] made by `crypto`, section 2.7 rule
-    /// 3), and writes the state that finds it into `locator`.
+    /// The name under which the next T1 [`Self::create`] stores its value (ADR
+    /// 0008 section 2.10, holder SL-HOLD-PS966 H1, holder SL-HOLD-PS967 T3). The
+    /// caller records it durably (`crate::key_files::record_attempt`, through
+    /// `pigeon-store` `KeyFiles`), which consumes the [`PreparedLocator`] and mints
+    /// the [`RecordedAttempt`] that `create` takes, so a `create` whose reply is
+    /// lost still leaves a name a later clean-up can remove.
     ///
-    /// Adapter contract (card PS-211, binding cards PS-839 and PS-840):
-    /// - on success `locator` is set and not empty (`crypto` refuses an empty
-    ///   one as an adapter fault, and cannot remove an item it cannot name);
-    /// - every call makes a new key or item (create-new, never overwrite)
-    ///   under a name unique to it, so it never replaces the item of another
-    ///   profile or of an earlier set-up;
-    /// - on an error nothing is left behind: no key, no item.
+    /// Adapter contract (cards PS-966 and PS-967, binding cards PS-839 and
+    /// PS-840):
+    /// - a T0 adapter answers [`TemporaryReason::WrongAdapter`] with no I/O: the
+    ///   hardware names its key at `create`, and no name of it is ever recorded;
+    /// - a T1 adapter returns a name that no earlier call returned, in the one
+    ///   canonical encoding of its locator, and stores nothing secret.
+    ///
+    /// # Errors
+    ///
+    /// [`FactorSourceError`] of the class the binding card pins; never key loss.
+    fn prepare_locator(&self) -> Result<PreparedLocator, FactorSourceError>;
+
+    /// Creates the key ([`NewKey::Hardware`]: the hardware makes it and the
+    /// adapter writes the state that finds it into the locator) or stores the
+    /// value ([`NewKey::Stored`]: the [`T1Value`] made by `crypto`, section 2.7
+    /// rule 3, under exactly the name of the recorded attempt). A T1 attempt is
+    /// taken by value and handed back only on success, in [`Created::Stored`];
+    /// on an error it is dropped (its record is already durable, holder
+    /// SL-HOLD-PS967 T2), so one attempt reaches one `create`.
+    ///
+    /// Adapter contract (cards PS-211 and PS-966, binding cards PS-839 and
+    /// PS-840):
+    /// - T0: on success the locator is set and not empty;
+    /// - T1: the item gets exactly the name of the attempt and the adapter never
+    ///   makes a name of its own; an empty or non-canonical name is refused before
+    ///   any call to the store; a name already present in the store is refused,
+    ///   so one name is created at most once;
+    /// - every call makes a new key or item (create-new, never overwrite), so it
+    ///   never replaces the item of another profile or of an earlier set-up;
+    /// - an error that the store answered leaves nothing behind. An error that
+    ///   came from a bound (the store did not answer in time) may leave an item
+    ///   that lands later: for T1 the recorded name finds it.
     ///
     /// # Errors
     ///
     /// [`FactorSourceError`] of the class the binding card pins.
-    fn create(
-        &self,
-        locator: &mut KeyLocator,
-        value: Option<&T1Value>,
-    ) -> Result<(), FactorSourceError>;
+    fn create<'lock>(&self, key: NewKey<'_, 'lock>) -> Result<Created<'lock>, FactorSourceError>;
 
     /// Deletes the key or the stored item that `locator` names (T0: the
-    /// hardware key; T1: the credential-store item).
+    /// hardware key; T1: the credential-store item), and says what it found.
     ///
     /// Never asked because an unlock failed (ADR 0008 section 2.3 rule 1).
     /// `crypto` asks it to undo a creation that failed after [`Self::create`]
-    /// succeeded, so a failed set-up leaves no item behind (section 2.8 rule
-    /// 2, card PS-211). Completing an explicit re-wrap away from the kind
-    /// (section 2.3 rule 7 (c), section 2.10 "Changing the kind") is the
-    /// other use; that caller lands in the store and SDK re-wrap flow.
+    /// succeeded (section 2.8 rule 2, card PS-211). The caller asks it for each
+    /// recorded set-up attempt that no live locator holds (card PS-966) and to
+    /// complete an explicit re-wrap away from the kind (section 2.3 rule 7 (c),
+    /// section 2.10 "Changing the kind").
     ///
-    /// Adapter contract (binding cards PS-839 and PS-840): an empty `locator`
-    /// is refused with an error and removes nothing (it names no item); a key
-    /// or item that no longer exists is success, not an error.
+    /// Adapter contract (binding cards PS-839 and PS-840, card PS-966): an
+    /// empty or non-canonical `locator` is refused with an error and removes
+    /// nothing; [`Removal::AbsentFinal`] only when the store proves the item is
+    /// absent and that it can no longer appear; [`Removal::AbsentPending`] when
+    /// it is absent now but may still land or be in another store.
     ///
     /// # Errors
     ///
     /// [`FactorSourceError`] of the class the binding card pins.
-    fn remove(&self, locator: &KeyLocator) -> Result<(), FactorSourceError>;
+    fn remove(&self, locator: &KeyLocator) -> Result<Removal, FactorSourceError>;
 
     /// Asks the hardware for the raw output over `input` and writes it into
     /// `out`; returns the number of bytes written, which `crypto` requires to

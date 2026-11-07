@@ -82,6 +82,7 @@ pub mod mailbox_vault;
 pub mod messenger;
 pub mod new_device_draft;
 pub mod node_roles;
+pub(crate) mod own_list;
 pub mod own_recheck;
 pub mod peer;
 pub mod port;
@@ -91,6 +92,8 @@ pub(crate) mod registration;
 pub mod revocation;
 #[cfg(test)]
 mod scripted;
+#[cfg(test)]
+mod test_files;
 #[cfg(test)]
 mod test_signing;
 pub(crate) mod transport;
@@ -107,11 +110,12 @@ pub use mailbox_vault::{DatabaseVault, MailboxVault, SharedVault};
 pub use messenger::{Messenger, Receiver};
 pub use node_roles::NodeRoles;
 pub use peer::{HeldDeviceList, HeldIdentityDoc, PeerPins, ResolvedPeer, resolve_peer};
-pub use pigeon_core::{account::Account, contact::ContactCard};
+pub use pigeon_core::{account::Account, contact::ContactCard, own_list::VerifiedOwnList};
 pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
 pub use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
 };
+pub use pigeon_crypto::random::check_generator;
 pub use pigeon_crypto::{
     device::DeviceId, device_fingerprint::DeviceFingerprint, registration_id::RegistrationId,
 };
@@ -126,4 +130,4 @@ pub use profile::{
     own_observation::{AnswerError, OwnDeviceEvent, OwnDeviceEvents},
 };
 pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
-pub use revocation::{RevocationError, RevokedDeviceList, sign_revocation};
+pub use revocation::{RevocationError, Revoked};

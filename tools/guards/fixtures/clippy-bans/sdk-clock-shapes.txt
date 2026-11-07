@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# `<file under workspace/sdk-clock/src/shapes> <the paths its hits name, each once, in any order>` (PS-765,
+# SL-HOLD-PS765 cases 10 to 25). The test compares this list with the directory in both directions, the
+# union of the paths with the clock rows of the sdk member configuration in both directions (a row
+# without a plant and a plant without a row each fail), and each file with the real linter run.
+std_path std::time::Instant::now std::time::Instant
+use_rename std::time::Instant::now std::time::Instant
+fn_value std::time::Instant::now std::time::Instant
+qualified_path std::time::Instant::now std::time::Instant
+type_alias std::time::Instant::now std::time::Instant
+local_macro std::time::Instant::now std::time::Instant
+tokio_now tokio::time::Instant::now tokio::time::Instant
+sleep_deadline tokio::time::Sleep::deadline
+interval_tick tokio::time::Interval::tick
+interval_poll_tick tokio::time::Interval::poll_tick
+tokio_elapsed tokio::time::Instant::elapsed tokio::time::Sleep::deadline
+std_elapsed std::time::Instant::elapsed
+fn_takes_std_instant std::time::Instant
+fn_takes_tokio_instant tokio::time::Instant
+time_now time::Instant::now
+async_io_timer async_io::Timer
+web_time_now std::time::Instant::now std::time::Instant

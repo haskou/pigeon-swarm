@@ -192,7 +192,8 @@ fn the_floor_is_the_one_of_the_file_not_of_the_handle() {
         .profiles
         .publish(&node.alice.profile(7, "Alice"))
         .unwrap();
-    let restarted = super::SqliteProfileStore::open(&node.path, node.docs.clone()).unwrap();
+    let restarted =
+        super::SqliteProfileStore::open(&node.path, node.docs.clone(), node.gate.clone()).unwrap();
 
     let outcome = restarted.publish(&node.alice.profile(6, "Alice")).unwrap();
 

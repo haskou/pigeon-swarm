@@ -73,6 +73,10 @@ mod reply;
 mod sent_accounts;
 
 #[cfg(test)]
+pub(crate) use existing::tests::scene::{ListNode, Publish};
+pub(crate) use pending::Deadline;
+
+#[cfg(test)]
 mod source_tests;
 #[cfg(test)]
 pub(crate) mod test_support;

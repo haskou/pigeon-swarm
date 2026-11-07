@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A workspace whose adapter crate carries the self dev-dependency of the real one and holds a libsignal key type,
+# by inference, only in a branch that the feature `test-support` removes (PS-964, SL-HOLD-PS964 F2). A run that
+# builds the dev unit turns the feature on and never compiles the branch; only a build of the library alone does.
+[workspace]
+members = ["crates/crypto"]
+resolver = "3"

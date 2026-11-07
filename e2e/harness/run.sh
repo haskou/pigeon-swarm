@@ -20,12 +20,12 @@
 #   E2E_ALLOW_STALE_IMAGES=1  with E2E_SKIP_BUILD=1: run such images with a warning
 #   E2E_F01_PREFIX=pigeon-f01  name prefix of the containers, volumes and network of
 #                        the F01 flow (see e2e/flows/f01_create_identity/run.sh)
-#   E2E_F08_PREFIX=pigeon-f08  the same for the F08 flow (see
-#                        e2e/flows/f08_recover_identity/run.sh); it must differ
+#   E2E_F08_PREFIX=pigeon-f08  the same for the F08a flow (see
+#                        e2e/flows/f08a_recover_identity/run.sh); it must differ
 #                        from the F01 prefix
 #   E2E_KEEP=1           leave the stack up (and the volumes) for debugging
 #   E2E_IMAGE=pigeon-node:e2e   tag of the node image
-#   E2E_CLI_IMAGE=pigeon-cli:e2e  tag of the CLI image of the skeleton, F01 and F08 flows
+#   E2E_CLI_IMAGE=pigeon-cli:e2e  tag of the CLI image of the skeleton, F01 and F08a flows
 #   E2E_ARTIFACTS=e2e/artifacts output dir; one subdirectory per run
 #   E2E_NODE_MEM=256m    memory limit per node container
 #   E2E_CAPTURE_GRACE=2  seconds to wait before stopping the capture (queued frames)
@@ -47,12 +47,12 @@ cd "$ROOT"
 # capture sidecar, run after the skeleton flow. Its parsers are sourced above.
 # shellcheck source=../flows/f01_create_identity/flow.sh
 . e2e/flows/f01_create_identity/flow.sh
-# Flow F08 (PS-692): recover an identity from its seed with the CLI; it reuses the
-# functions of F01 under its own prefix and runs after F01 (f08_use_prefix).
-# shellcheck source=../flows/f08_recover_identity/parse.sh
-. e2e/flows/f08_recover_identity/parse.sh
-# shellcheck source=../flows/f08_recover_identity/flow.sh
-. e2e/flows/f08_recover_identity/flow.sh
+# Flow F08a (PS-026, PS-692): recover the identity from its seed with the CLI; it
+# reuses the functions of F01 under its own prefix and runs after F01 (f08_use_prefix).
+# shellcheck source=../flows/f08a_recover_identity/parse.sh
+. e2e/flows/f08a_recover_identity/parse.sh
+# shellcheck source=../flows/f08a_recover_identity/flow.sh
+. e2e/flows/f08a_recover_identity/flow.sh
 
 E2E_NODES="${E2E_NODES:-4}"
 E2E_NODE_MODE="${E2E_NODE_MODE:-real}"
@@ -95,12 +95,12 @@ log "$(printf '%s\n' "$CONTROL_LOG" | tail -n 1)"
 # The parsers of flow F01: self-test, then its planted-bug control (by name).
 f01_selftests
 f01_prefix_ok "$F01_PREFIX" || die "F01: E2E_F01_PREFIX='$F01_PREFIX' is not usable (reason above)"
-# The same for F08: its parsers, and a prefix of its own that cannot be F01's.
-e2e/flows/f08_recover_identity/selftest.sh || die "F08 parser self-test failed"
+# The same for F08a: its parsers, and a prefix of its own that cannot be F01's.
+e2e/flows/f08a_recover_identity/selftest.sh || die "F08a parser self-test failed"
 F01_RUN_PREFIX=$F01_PREFIX
 F08_RUN_PREFIX="${E2E_F08_PREFIX:-pigeon-f08}"
-f01_prefix_ok "$F08_RUN_PREFIX" || die "F08: E2E_F08_PREFIX='$F08_RUN_PREFIX' is not usable (reason above)"
-if [ "$F08_RUN_PREFIX" = "$F01_RUN_PREFIX" ]; then die "F08: E2E_F08_PREFIX and E2E_F01_PREFIX are both '$F01_RUN_PREFIX': the flows would collide"; fi
+f01_prefix_ok "$F08_RUN_PREFIX" || die "F08a: E2E_F08_PREFIX='$F08_RUN_PREFIX' is not usable (reason above)"
+if [ "$F08_RUN_PREFIX" = "$F01_RUN_PREFIX" ]; then die "F08a: E2E_F08_PREFIX and E2E_F01_PREFIX are both '$F01_RUN_PREFIX': the flows would collide"; fi
 
 NODES=""
 i=1
@@ -132,7 +132,7 @@ teardown() {
   rc=$(trap_exit_status "$rc")
   skeleton_cleanup
   f08_remove_late
-  f01_cleanup || log "F01/F08 cleanup left resources (reason above)"
+  f01_cleanup || log "F01/F08a cleanup left resources (reason above)"
   if [ "${E2E_KEEP:-0}" = 1 ]; then
     log "E2E_KEEP=1: stack left up. Tear down: docker compose -p $PROJECT -f e2e/compose.yml --profile '*' down -v"
   else
@@ -351,14 +351,14 @@ skeleton_cleanup
 # before the teardown check looks for leftovers.
 if [ "$FAILS" = 0 ]; then f01_run; f01_scan; else log "F01 flow not run: earlier checks failed"; fi
 f01_cleanup || fail "F01: cleanup could not remove everything the flow created (reason above)"
-# Flow F08 (PS-692): its own node, network and capture under its own prefix, run
+# Flow F08a (PS-026, PS-692): its own node, network and capture under its own prefix, run
 # after F01 has been cleaned up; scanned and removed here too.
 if [ "$FAILS" = 0 ]; then
-  f08_use_prefix "$F08_RUN_PREFIX" || fail "F08: cannot start, F01 left resources behind (reason above)"
+  f08_use_prefix "$F08_RUN_PREFIX" || fail "F08a: cannot start, F01 left resources behind (reason above)"
 fi
-if [ "$FAILS" = 0 ]; then f01_preflight; f08_run; f08_scan; else log "F08 flow not run: earlier checks failed"; fi
+if [ "$FAILS" = 0 ]; then f01_preflight; f08_run; f08_scan; else log "F08a flow not run: earlier checks failed"; fi
 f08_remove_late
-f01_cleanup || fail "F08: cleanup could not remove everything the flow created (reason above)"
+f01_cleanup || fail "F08a: cleanup could not remove everything the flow created (reason above)"
 mkdir -p "$E2E_ARTIFACTS"
 rm -f "$E2E_ARTIFACTS/latest"
 ln -s "$RUN_ID" "$E2E_ARTIFACTS/latest" || log "could not update $E2E_ARTIFACTS/latest"
@@ -394,15 +394,15 @@ if [ "${E2E_KEEP:-0}" != 1 ]; then
   if [ "$leak_rc" -gt 1 ]; then die "volume leak check got malformed docker output (reason above)"; fi
   nd=0
   for v in $newdangling; do nd=$((nd + 1)); done
-  # The F01 and F08 flows' own containers, volumes and network, looked up by name
+  # The F01 and F08a flows' own containers, volumes and network, looked up by name
   # (in subshells: only the names change, f08_set_names).
   f01_left=$( f08_set_names "$F01_RUN_PREFIX"; f08_leftover_count ) || die "F01 leftover check could not list docker resources (reason above)"
-  f08_left=$( f08_set_names "$F08_RUN_PREFIX"; f08_leftover_count ) || die "F08 leftover check could not list docker resources (reason above)"
+  f08_left=$( f08_set_names "$F08_RUN_PREFIX"; f08_leftover_count ) || die "F08a leftover check could not list docker resources (reason above)"
   f01_left=$((f01_left + f08_left))
   nets_now=$(docker network ls --format '{{.Name}}')
   net=$(printf '%s\n' "$nets_now" | grep -c -x -F -- "$NETWORK" || true)
   if ck_count_ok "$left" 0 && ck_count_ok "$stray" 0 && ck_count_ok "$vols" 0 && ck_count_ok "$used" 0 && ck_count_ok "$nd" 0 && ck_count_ok "$net" 0 && ck_count_ok "$f01_left" 0; then
-    pass "teardown clean: no containers, volumes or network left (checked by label, name, image ancestor, used volume names, new dangling volumes, the F01 and F08 flows' names)"
+    pass "teardown clean: no containers, volumes or network left (checked by label, name, image ancestor, used volume names, new dangling volumes, the F01 and F08a flows' names)"
   else
     log "FAILED: teardown left containers=$left stray-containers=$stray labelled-volumes=$vols used-volumes=$used new-dangling-volumes=$nd network=$net f01-f08-leftovers=$f01_left"
     [ -z "$newdangling" ] || log "new dangling volumes (NOT removed, inspect them yourself): $(printf '%s' "$newdangling" | tr '\n' ' ')"

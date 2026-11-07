@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `pigeon-cli`: headless client and bot runner (`create-identity`, `recover`,
-//! `send`, `receive` and `answer-change`).
+//! `send`, `receive`, `answer-change`, `unlock` and `change-password`).
 //!
 //! The first statement of `main` is [`startup::secure_process`]: core dumps are
-//! disabled and `SSLKEYLOGFILE` is refused before the command line is parsed,
-//! before the runtime starts and before any transport exists (PS-097, PS-016
-//! criterion 4). `tests/process_guards.rs` pins that order.
+//! disabled, the random generator is health-checked (a broken one aborts the
+//! process, ADR 0013 section 3.7, PS-934) and `SSLKEYLOGFILE` is refused before
+//! the command line is parsed, before the runtime starts and before any
+//! transport exists (PS-097, PS-016 criterion 4). `tests/process_guards.rs` and
+//! `tests/generator_check.rs` pin that order.
 
 mod args;
 mod commands;
@@ -20,8 +22,10 @@ mod profile;
 #[cfg(test)]
 mod scripted;
 mod startup;
+#[cfg(test)]
+mod test_files;
 
-use std::process::ExitCode;
+use std::{io::Write, process::ExitCode};
 
 use clap::Parser as _;
 use pigeon_platform::{
@@ -31,7 +35,10 @@ use pigeon_platform::{
 use zeroize::Zeroizing;
 
 use crate::{
-    args::{Cli, Command, CreateIdentityArgs, ProfileArgs, RecoverArgs, RecoverMode},
+    args::{
+        ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ProfileArgs, RecoverArgs,
+        RecoverMode, UnlockArgs,
+    },
     input::Input,
 };
 
@@ -69,6 +76,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("pigeon-cli: {err}");
+            // ADR 0008 section 2.3 rule 1: retry or restore, by the class of the
+            // failure, never by its message (card PS-959).
+            if let Some(text) = profile::key_store_text(err.as_ref()) {
+                eprintln!("pigeon-cli: {text}");
+            }
             ExitCode::FAILURE
         }
     }
@@ -106,7 +118,30 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             notices.report();
             Ok(commands::answer_change(args, &profile)?)
         }
+        Command::Unlock(args) => unlock(args),
+        Command::ChangePassword(args) => change_password(args),
     }
+}
+
+/// `unlock` (flow F04): opens the profile with the password, and the factor of
+/// the system key store when the key file asks for it, and says on standard
+/// output how its key is protected. No node is contacted.
+fn unlock(args: &UnlockArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = read_input(&args.profile)?;
+    let line = profile::unlock_command(&args.profile, &mut input)?;
+    writeln!(std::io::stdout(), "{line}").map_err(commands::CommandError::Output)?;
+    Ok(())
+}
+
+/// `change-password` (flow F05): the current password, then the new one, without
+/// echo on a terminal. No node is contacted.
+fn change_password(args: &ChangePasswordArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let mut stdin = UnbufferedStdin::new().map_err(commands::CommandError::Terminal)?;
+    let mut notes = std::io::stderr().lock();
+    profile::change_password_command(args, &mut stdin, &mut notes)?;
+    writeln!(std::io::stdout(), "{}", profile::PASSWORD_CHANGED)
+        .map_err(commands::CommandError::Output)?;
+    Ok(())
 }
 
 /// Standard input, split into the password line (unless `--password-file`
@@ -141,12 +176,19 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
     let mut stdin = UnbufferedStdin::new().map_err(commands::CommandError::Terminal)?;
     create::check_answer_can_be_hidden(stdin.is_terminal(), hidden_input_supported())?;
     let mut notes = std::io::stderr().lock();
-    let password = profile::new_profile_password(&args.profile, &mut stdin, &mut notes)?;
+    let password =
+        profile::new_profile_password(&args.profile, args.first_run, &mut stdin, &mut notes)?;
     let confirmed = create::confirm_identity(&mut stdin, &mut seed_output, &mut notes)?;
     let identity = confirmed
-        .open_profile(&args.profile.profile, &password)
+        .open_profile_with_choice(&args.profile.profile, &password, args.first_run)
         .map_err(commands::CommandError::from)?;
     tracing::info!("profile created");
+    let protection = identity
+        .key_protection()
+        .map_err(commands::CommandError::from)?;
+    if let Some(note) = profile::creation_note(protection) {
+        writeln!(notes, "{note}").map_err(commands::CommandError::Terminal)?;
+    }
     runtime()?.block_on(commands::publish_identity(args, &identity))?;
     Ok(())
 }
@@ -156,8 +198,9 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
 /// is asked for) and are wiped when this function returns. A plain recovery reads
 /// the password and checks that the profile can be made (it must not exist), then
 /// reads the seed; the account is looked up on the node and shown before anything
-/// is written, and the profile is made from the verified account. `--finish` and
-/// `--give-up` read the password of the profile that exists, then the seed.
+/// is written, and the profile is made from the verified account. `--finish`,
+/// `--give-up` and `--resume` read the password of the profile that exists, then
+/// the seed.
 fn recover(args: &RecoverArgs) -> Result<(), Box<dyn std::error::Error>> {
     let mut stdin = UnbufferedStdin::new().map_err(commands::CommandError::Terminal)?;
     profile::check_seed_can_be_typed(stdin.is_terminal(), hidden_input_supported())?;
@@ -170,6 +213,7 @@ fn recover(args: &RecoverArgs) -> Result<(), Box<dyn std::error::Error>> {
             RecoverMode::Recover => commands::recover(args, &password, seed, &mut notes).await,
             RecoverMode::Finish => commands::finish(args, &password, seed, &mut notes).await,
             RecoverMode::GiveUp => commands::give_up(args, &password, seed, &mut notes).await,
+            RecoverMode::Resume => commands::resume(args, &password, seed, &mut notes).await,
         }
     })?;
     Ok(())
@@ -190,8 +234,10 @@ fn read_recovery_secrets(
 ) -> Result<RecoverySecrets, commands::CommandError> {
     let mut notes = std::io::stderr().lock();
     let password = match args.mode {
-        RecoverMode::Recover => profile::new_profile_password(&args.profile, stdin, &mut notes),
-        RecoverMode::Finish | RecoverMode::GiveUp => {
+        RecoverMode::Recover => {
+            profile::new_profile_password(&args.profile, args.first_run, stdin, &mut notes)
+        }
+        RecoverMode::Finish | RecoverMode::GiveUp | RecoverMode::Resume => {
             profile::existing_profile_password(&args.profile, stdin, &mut notes)
         }
     }

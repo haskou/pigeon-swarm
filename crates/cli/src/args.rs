@@ -9,7 +9,7 @@ mod tests;
 use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-use pigeon_sdk::NoticeAnswer;
+use pigeon_sdk::{NoticeAnswer, profile::FirstRunChoice};
 
 /// `pigeon-cli`: headless Pigeon Swarm client (skeleton).
 ///
@@ -59,7 +59,8 @@ pub enum Command {
     /// (unless `--password-file` supplies it), then the seed line. The profile
     /// keeps the seed sealed in itself, so every later `send` and `receive`
     /// needs the password alone. `--finish` and `--give-up` settle a profile
-    /// that an earlier recovery left unconfirmed.
+    /// that an earlier recovery left unconfirmed, and `--resume` publishes the
+    /// bundle and the one-time prekeys of a profile whose listing is confirmed.
     Recover(RecoverArgs),
     /// Answer one own-device change that the profile reported: `mine` ("I did
     /// this on another of my devices") or `not-mine`.
@@ -68,6 +69,26 @@ pub enum Command {
     /// does not change. It is the only way to end a notice; there is no
     /// dismiss. Opens the profile with the password alone, like `send`.
     AnswerChange(AnswerChangeArgs),
+    /// Unlock the profile with the local password, and with the factor of the
+    /// system key store when the profile is protected by it, and say how its key
+    /// is protected.
+    ///
+    /// Contacts no node and changes nothing. The password is the first line of
+    /// standard input, or the first line of `--password-file`. A wrong password
+    /// and a wrong factor give one refusal; a key store that cannot answer now
+    /// says to unlock it and try again, and one that lost the key says to restore
+    /// from the seed.
+    Unlock(UnlockArgs),
+    /// Change the local password of the profile.
+    ///
+    /// Standard input is the current password line, then the new password line
+    /// (unless `--password-file` and `--new-password-file` supply them); on a
+    /// terminal both are asked without echo and the new one twice. The profile,
+    /// its key and the key store item stay as they are; after the change the old
+    /// password no longer opens the key file on disk, but a copy of the key file
+    /// made earlier still opens with it (the root key and the database key do not
+    /// change). Contacts no node.
+    ChangePassword(ChangePasswordArgs),
 }
 
 /// Where the profile of this device is and how to unlock it.
@@ -145,6 +166,11 @@ pub struct CreateIdentityArgs {
     /// password, because a redirected seed lands in a file, a log or a pipe
     /// buffer that this program cannot wipe (card PS-409).
     pub allow_non_terminal_seed_output: bool,
+    /// The first-run choice of the new profile: `--password-only` gives
+    /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], its absence
+    /// [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3 rule 3, card
+    /// PS-959).
+    pub first_run: FirstRunChoice,
 }
 
 /// What `recover` does with its profile.
@@ -158,13 +184,17 @@ pub enum RecoverMode {
     /// `--give-up`: revoke the device of an unconfirmed profile and remove the
     /// profile.
     GiveUp,
+    /// `--resume`: publish the bundle and the one-time prekeys of a profile
+    /// whose listing the node already shows, sending the same signed bytes
+    /// again when an earlier attempt had started (card PS-738). Signs nothing.
+    Resume,
 }
 
 /// Arguments of `recover`.
 #[derive(Debug)]
 pub struct RecoverArgs {
     /// The profile that keeps this device. A plain recovery makes it, so it must
-    /// not exist yet; `--finish` and `--give-up` open the unconfirmed profile
+    /// not exist yet; `--finish`, `--give-up` and `--resume` open the profile
     /// that an earlier recovery left. The password is the first line of
     /// standard input (before the seed line), or the first line of
     /// `--password-file`.
@@ -174,10 +204,16 @@ pub struct RecoverArgs {
     pub node: String,
     /// How many one-time prekeys to publish (one batch holds at most 100). A
     /// recovery that lists this device or finishes its listing publishes them;
-    /// `--give-up` publishes none.
+    /// `--give-up` publishes none, and `--resume` ignores the number when it
+    /// sends again a batch an earlier attempt signed.
     pub one_time_prekeys: usize,
     /// What to do with the profile.
     pub mode: RecoverMode,
+    /// The first-run choice of the profile a plain recovery makes:
+    /// `--password-only` gives [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`],
+    /// its absence [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3
+    /// rule 3, card PS-959). The settling flags make no profile and refuse it.
+    pub first_run: FirstRunChoice,
 }
 
 /// Arguments of `answer-change`.
@@ -189,6 +225,23 @@ pub struct AnswerChangeArgs {
     pub change: u64,
     /// `mine` or `not-mine`.
     pub answer: NoticeAnswer,
+}
+
+/// Arguments of `unlock`.
+#[derive(Debug)]
+pub struct UnlockArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+}
+
+/// Arguments of `change-password`.
+#[derive(Debug)]
+pub struct ChangePasswordArgs {
+    /// The profile of this device; its password is the current one.
+    pub profile: ProfileArgs,
+    /// Read the new password from the first line of this file instead of from
+    /// standard input. Owner-only like `--password-file`.
+    pub new_password_file: Option<PathBuf>,
 }
 
 /// The bytes of one network id given on the command line. A type of its own

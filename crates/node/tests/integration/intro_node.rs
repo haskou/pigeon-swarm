@@ -31,11 +31,13 @@ use common::{
 use libp2p::PeerId;
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey, intro_queue_key,
+    signature_gate::VerificationGate,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::{
     challenge::ChallengeBook,
     connection_gate::SourcePrefix,
+    directory::{Admitted, DirectoryStores},
     intro::{
         IntroPorts, IntroService, IntroStore, PutOutcome, QueueKind, Requester, ReserveOutcome,
         adapters::{
@@ -352,10 +354,14 @@ impl RacingNode {
         .unwrap();
         let path = dir.path().join("directory.db");
         let peer = PeerId::random();
+        let limits = config.verification_limits().unwrap();
+        // A test gate: the product builds its own in `DirectoryStores::open_for`.
+        let gate = Arc::new(VerificationGate::for_tests(limits.limit(), limits.queue()));
         let docs = Arc::new(
             SqliteIdentityDocStore::open_with_admission(
                 &path,
                 config.identity_admission.policy().unwrap(),
+                gate.clone(),
             )
             .unwrap(),
         );
@@ -365,8 +371,9 @@ impl RacingNode {
             repurge,
             window: Mutex::new(None),
         });
-        let lists =
-            Arc::new(SqliteDeviceListStore::open(&path, docs.clone(), racing.clone()).unwrap());
+        let lists = Arc::new(
+            SqliteDeviceListStore::open(&path, docs.clone(), racing.clone(), gate.clone()).unwrap(),
+        );
         let bundles = Arc::new(
             SqliteBundleStore::open(
                 &path,
@@ -374,10 +381,12 @@ impl RacingNode {
                 lists.clone(),
                 &peer,
                 config.prekey_limits().unwrap(),
+                gate.clone(),
             )
             .unwrap(),
         );
-        let profiles = Arc::new(SqliteProfileStore::open(&path, docs.clone()).unwrap());
+        let profiles =
+            Arc::new(SqliteProfileStore::open(&path, docs.clone(), gate.clone()).unwrap());
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let challenges =
             Arc::new(ChallengeBook::new(config.challenge_limits(), clock.clone()).unwrap());
@@ -397,11 +406,28 @@ impl RacingNode {
             .unwrap(),
         );
         combined.bind_intro(intro.clone()).unwrap();
+        // The one map of publishes in flight of a node comes from a set of stores
+        // (a service cannot make its own); this test wires its stores by hand
+        // around the racing purge, so the map comes from a second, idle set on a
+        // file of its own.
+        let shares_dir = dir.path().join("shares");
+        std::fs::create_dir(&shares_dir).unwrap();
+        let shares = DirectoryStores::open(
+            &shares_dir.join("directory.db"),
+            &peer,
+            config.identity_admission.policy().unwrap(),
+            config.prekey_limits().unwrap(),
+            &gate,
+            config.publish_share().unwrap(),
+        )
+        .unwrap()
+        .publish_shares();
         let directory = pigeon_node::directory::DirectoryService::new(
             pigeon_node::directory::service::ClientIdentityDocs::of(docs),
             lists,
             profiles,
             bundles,
+            shares,
         );
         Self {
             _dir: dir,
@@ -413,13 +439,20 @@ impl RacingNode {
     }
 
     fn send(&self, request: DirectoryRequest) -> DirectoryResponse {
-        self.directory.handle(
-            &pigeon_node::directory::Requester {
-                source: Some(SourcePrefix::V4(1)),
-                at: Instant::now(),
-            },
-            request,
-        )
+        let requester = pigeon_node::directory::Requester {
+            source: Some(SourcePrefix::V4(1)),
+            at: Instant::now(),
+        };
+        let Admitted { request, share } = self
+            .directory
+            .admit(&requester, request)
+            .expect("one request at a time is within the share");
+        let response = self
+            .directory
+            .handle(&requester, request)
+            .expect("the default gate never drops a test request");
+        drop(share);
+        response
     }
 
     fn make_custodian(&self, account: &Account, device: &Device) {

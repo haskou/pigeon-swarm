@@ -12,7 +12,6 @@ mod kdf_slots;
 
 use kdf_slots::exclusive_memory_lock;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use pigeon_crypto::kdf::UnlockBudget;
@@ -20,10 +19,11 @@ use pigeon_crypto::local_protection::database_key::{
     WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::{
-    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
+    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
 };
 use pigeon_crypto::password::Password;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::batch_sequence::{MAX_NODE_PEER_ID_BYTES, highest_sent, raise_if, record_sent};
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
@@ -36,14 +36,6 @@ struct UnknownMemory;
 impl MemoryProbe for UnknownMemory {
     fn read(&self) -> Option<MemInfo> {
         None
-    }
-}
-
-struct CountingClock(AtomicU64);
-
-impl MonotonicClock for CountingClock {
-    fn now(&self) -> Duration {
-        Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
     }
 }
 
@@ -62,7 +54,7 @@ impl Profile {
         let password = Password::for_set("batch sequence test password").unwrap();
         let (memory, clock, gate) = (
             UnknownMemory,
-            CountingClock(AtomicU64::new(0)),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = UnlockEnvironment {

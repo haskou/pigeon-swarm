@@ -57,10 +57,11 @@ fn an_identical_retry_with_a_bad_key_is_answered_as_applied_and_decompresses_no_
         .active_device(&node.alice.bytes(), device.device_id())
         .unwrap()
         .unwrap();
-    let digest = *VerifiedPrekeyBatch::verify_signature(
+    let digest = *VerifiedPrekeyBatch::verify_signature_gated(
         &PrekeyBatch::decode(&request).unwrap(),
         &node.peer.to_bytes(),
         &holder,
+        &mut node.gate.slot(),
     )
     .unwrap()
     .body_digest();

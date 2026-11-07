@@ -11,6 +11,14 @@ test-support = []
 [dependencies]
 # The stand-in of a libsignal crate, so the row tagged for the adapter is a libsignal path like the real ones.
 libsignal-core = { path = "../../../stubs/libsignal-core" }
+# A workspace member the adapter crate depends on, like pigeon-platform in the real tree.
+pigeon-platform = { path = "../platform" }
+
+[dev-dependencies]
+# The crate itself with `test-support`, the same line as `crates/crypto/Cargo.toml` (PS-832): cargo unifies the
+# feature into every run that builds a dev unit, so only a run of the library alone compiles the shipped
+# branch (PS-964).
+pigeon-crypto = { path = ".", features = ["test-support"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }

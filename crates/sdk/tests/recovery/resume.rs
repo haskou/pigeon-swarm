@@ -179,45 +179,10 @@ async fn a_resume_after_a_resume_that_finished_is_refused_before_any_request() {
     assert_eq!(connector.requests_sent(), 0);
 }
 
-/// Known limit (follow-up of PS-693): once the bundle step started, the
-/// profile holds private prekeys for a bundle whose public bytes were not
-/// kept, so the step cannot be repeated with the same bytes. The resume says so
-/// before it sends anything and keeps the profile.
-#[tokio::test]
-async fn a_resume_after_the_bundle_step_started_is_refused_before_any_request_and_keeps_the_profile()
- {
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let error = activate_via(
-        &FaultConnector::new(Fault::RefuseBundle),
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
-    )
-    .await
-    .err()
-    .unwrap();
-    assert!(matches!(error, RecoveryError::Sdk(_)));
-    let connector = FaultConnector::new(Fault::Forward);
-
-    let error = resume_via(
-        &connector,
-        &address,
-        &first.seed,
-        &recovered_path(&directory),
-    )
-    .await
-    .err()
-    .unwrap();
-
-    assert!(matches!(
-        error,
-        RecoveryError::Sdk(SdkError::Store(StoreError::PrivatePrekeysAlreadyHeld))
-    ));
-    assert_eq!(connector.requests_sent(), 0);
-    assert!(recovered_path(&directory).exists());
-}
+// The old limit of this place (once the bundle step started, the resume
+// refused the profile with `PrivatePrekeysAlreadyHeld`) is gone: the signed
+// bytes are kept, and the resume sends them again. The same scene, flipped, is
+// `resume_publication::a_recovery_stopped_after_the_bundle_was_refused_resumes_with_the_same_bytes_and_ends_with_bundle_and_prekeys_served`.
 
 #[tokio::test]
 async fn a_recovery_that_failed_before_any_request_leaves_the_path_free_and_a_resume_finds_nothing()
@@ -281,7 +246,9 @@ async fn a_profile_that_never_sent_its_list_is_not_resumed_and_the_id_is_not_bur
     .err()
     .unwrap();
 
-    assert!(matches!(error, RecoveryError::ListingNotConfirmed));
+    // No recovery made this profile (it has no mark), so the resume stops at
+    // that fact before it asks what the list shows (card PS-738, H9).
+    assert!(matches!(error, RecoveryError::NotARecoveryLeftover));
     assert_eq!(connector.requests_sent(), 0);
     assert_eq!(served_list(&address, &first.seed).await.version(), 1);
     assert!(recovered_path(&directory).exists());
@@ -293,7 +260,8 @@ async fn a_profile_that_never_sent_its_list_is_not_resumed_and_the_id_is_not_bur
 }
 
 #[tokio::test]
-async fn a_list_that_holds_another_key_under_the_id_of_the_profile_is_not_confirmed() {
+async fn a_resume_on_a_profile_no_recovery_made_is_refused_though_the_list_holds_another_key_under_its_id()
+ {
     let (_node, address) = node();
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
@@ -332,7 +300,10 @@ async fn a_list_that_holds_another_key_under_the_id_of_the_profile_is_not_confir
     .err()
     .unwrap();
 
-    assert!(matches!(error, RecoveryError::ListingNotConfirmed));
+    // As above: no recovery made this profile. The list that holds another key
+    // under the id is proven for a profile a recovery made by
+    // `a_larger_key_that_holds_the_id_of_the_profile_is_not_confirmed`.
+    assert!(matches!(error, RecoveryError::NotARecoveryLeftover));
     assert_eq!(connector.requests_sent(), 0);
 }
 

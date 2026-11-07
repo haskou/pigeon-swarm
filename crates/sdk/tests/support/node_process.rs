@@ -16,8 +16,10 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{OnceLock, mpsc},
-    time::{Duration, Instant},
+    time::Duration,
 };
+
+use pigeon_platform::clock::{Clock as _, SystemClock};
 
 /// How long to wait for a node to say where it listens.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -106,8 +108,8 @@ impl NodeProcess {
 
     /// The loopback TCP address of the node, ending in `/p2p/<peer-id>`.
     pub fn address(&self) -> String {
-        let deadline = Instant::now() + START_TIMEOUT;
-        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        let deadline = SystemClock.now() + START_TIMEOUT;
+        while let Ok(left) = deadline.duration_since(SystemClock.now()) {
             let Ok(line) = self.stdout.recv_timeout(left) else {
                 break;
             };

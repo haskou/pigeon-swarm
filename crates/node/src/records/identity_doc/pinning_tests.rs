@@ -7,8 +7,8 @@ use pigeon_crypto::error::RecordError;
 
 use super::IdentityDocStore as _;
 use crate::records::delete_guard;
-use crate::records::device_list::AccountKeyLookup as _;
 use crate::records::fixtures::{Directory, account_id_of, doc_claiming};
+use crate::records::verification_gate::keys_of;
 use crate::records::{RecordPublishOutcome, RecordStoreError};
 
 #[test]
@@ -24,7 +24,7 @@ fn a_document_signed_by_another_identity_cannot_take_over_a_stored_account() {
         RecordPublishOutcome::Invalid(RecordError::WrongAccount)
     );
     assert_eq!(
-        node.docs.account_keys(&node.alice.account_bytes()).unwrap(),
+        keys_of(&*node.docs, &node.alice.account_bytes()).unwrap(),
         Some(node.alice.keys())
     );
 }
@@ -62,7 +62,7 @@ fn a_higher_version_with_another_post_quantum_key_is_refused_as_a_changed_pin() 
         Some(first)
     );
     assert_eq!(
-        node.docs.account_keys(&node.alice.account_bytes()).unwrap(),
+        keys_of(&*node.docs, &node.alice.account_bytes()).unwrap(),
         Some(node.alice.keys())
     );
 }
@@ -88,7 +88,7 @@ fn the_lookup_has_no_keys_before_the_first_document() {
     let node = Directory::new();
 
     assert_eq!(
-        node.docs.account_keys(&node.alice.account_bytes()).unwrap(),
+        keys_of(&*node.docs, &node.alice.account_bytes()).unwrap(),
         None
     );
 }
@@ -101,11 +101,11 @@ fn the_lookup_gives_the_keys_of_the_stored_document_to_a_cold_handle() {
     let restarted = node.another_docs_handle();
 
     assert_eq!(
-        restarted.account_keys(&node.alice.account_bytes()).unwrap(),
+        keys_of(&restarted, &node.alice.account_bytes()).unwrap(),
         Some(node.alice.keys())
     );
     assert_eq!(
-        restarted.account_keys(&node.bob.account_bytes()).unwrap(),
+        keys_of(&restarted, &node.bob.account_bytes()).unwrap(),
         None
     );
 }
@@ -120,7 +120,7 @@ fn a_stored_document_that_does_not_decode_is_an_error_not_missing_keys() {
     let restarted = node.another_docs_handle();
 
     assert!(matches!(
-        restarted.account_keys(&node.alice.account_bytes()),
+        keys_of(&restarted, &node.alice.account_bytes()),
         Err(RecordStoreError::CorruptRecord)
     ));
     assert!(matches!(
@@ -143,7 +143,7 @@ fn a_stored_document_with_a_corrupted_signature_gives_no_keys() {
     let restarted = node.another_docs_handle();
 
     assert!(matches!(
-        restarted.account_keys(&node.alice.account_bytes()),
+        keys_of(&restarted, &node.alice.account_bytes()),
         Err(RecordStoreError::CorruptRecord)
     ));
 }
@@ -168,7 +168,7 @@ fn a_stored_document_filed_under_another_account_is_an_error() {
     let restarted = node.another_docs_handle();
 
     assert!(matches!(
-        restarted.account_keys(&node.bob.account_bytes()),
+        keys_of(&restarted, &node.bob.account_bytes()),
         Err(RecordStoreError::CorruptRecord)
     ));
 }

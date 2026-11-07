@@ -24,7 +24,8 @@
 //! bundle also earmarks 256 KiB of the reserve (ADR 0025 R8, PS-601), so a
 //! bundle the reserve cannot hold is `QUOTA_EXCEEDED` at publish. A bundle whose
 //! derived account already has a stored `IdentityDoc` is `DENIED` at step 10.
-//! The tracked buckets are bounded by `--max-incoming-connections` (ND5).
+//! The tracked buckets are bounded by `--max-incoming-connections` (ND5), not
+//! by the total of parked request buckets (`--max-parked-request-buckets`).
 //!
 //! **The gate.** Only a [`VerifiedLinkingBundle`] opens a binding: the publish
 //! handler runs the order of ADR 0025 §2.6.1 (cheap structure and time first,

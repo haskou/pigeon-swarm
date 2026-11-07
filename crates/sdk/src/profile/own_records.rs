@@ -20,6 +20,7 @@
 //! [`SdkError::PeerRecord`]: the bytes are ones this device signed, so a
 //! failure is local corruption or tampering, not a peer misbehaving.
 
+use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
@@ -39,7 +40,8 @@ use crate::{error::SdkError, identity::AccountCreation};
 pub(super) mod listing;
 mod offered_keys;
 
-pub(crate) use listing::{ServedOwnList, Standing, standing_of};
+pub(crate) use listing::{Standing, standing_of};
+pub(crate) use offered_keys::ListBase;
 
 /// How many versions of the `DeviceList` one own publication signs, and so
 /// keeps here: the first list and at most two more after a `STALE` that a
@@ -51,10 +53,11 @@ pub(crate) use listing::{ServedOwnList, Standing, standing_of};
 /// can cause with `STALE` answers (one signature, one kept record, one request
 /// and one verified fetch per round).
 ///
-/// One value for both loops that publish the own `DeviceList` against the same
-/// node rule: the linking on the existing device (`MAX_PUBLISH_ATTEMPTS` of
-/// the ADR text) and the recovery from the seed. It is re-exported as
-/// `recovery::MAX_LISTING_ATTEMPTS`.
+/// One value for every publication of the own `DeviceList` against the same
+/// node rule, spent by the one publication (`own_list::publish_own_device_list`):
+/// the linking on the existing device (`MAX_PUBLISH_ATTEMPTS` of the ADR
+/// text), the recovery from the seed, reconcile and the revocations. It is
+/// re-exported as `recovery::MAX_LISTING_ATTEMPTS`.
 pub const MAX_LISTING_ATTEMPTS: usize = 3;
 
 /// The own `IdentityDoc` and `DeviceList` as published, verified, with the
@@ -63,8 +66,7 @@ pub const MAX_LISTING_ATTEMPTS: usize = 3;
 pub struct PublishedRecords {
     identity_doc: VerifiedIdentityDoc,
     identity_doc_bytes: Vec<u8>,
-    device_list: VerifiedDeviceList,
-    device_list_bytes: Vec<u8>,
+    device_list: VerifiedOwnList,
     unsettled_offered_keys: Vec<DeviceAuthPublicKey>,
 }
 
@@ -84,6 +86,13 @@ impl PublishedRecords {
     /// The `DeviceList`, verified.
     #[must_use]
     pub const fn device_list(&self) -> &VerifiedDeviceList {
+        self.device_list.list()
+    }
+
+    /// The `DeviceList`, verified, with the bytes it verified from: the form
+    /// the shared publication joins (`own_list::publish_own_device_list`).
+    #[must_use]
+    pub const fn kept_list(&self) -> &VerifiedOwnList {
         &self.device_list
     }
 
@@ -95,7 +104,7 @@ impl PublishedRecords {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn device_list_bytes(&self) -> &[u8] {
-        &self.device_list_bytes
+        self.device_list.bytes()
     }
 
     /// The `IdentityDoc` and the `DeviceList` bytes, in that order, to hand
@@ -112,7 +121,7 @@ impl PublishedRecords {
         if !self.is_settled() {
             return Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState));
         }
-        Ok((&self.identity_doc_bytes, &self.device_list_bytes))
+        Ok((&self.identity_doc_bytes, self.device_list.bytes()))
     }
 
     /// The keys this kept list lists as active whose linking is **not settled**
@@ -148,13 +157,12 @@ impl PublishedRecords {
         let identity_doc =
             VerifiedIdentityDoc::verify(identity_doc_bytes, account_id, pinned_pq, None)
                 .map_err(SdkError::OwnRecordInvalid)?;
-        let device_list = VerifiedDeviceList::verify(device_list_bytes, identity_doc.keys(), None)
+        let device_list = VerifiedOwnList::verify(device_list_bytes.to_vec(), identity_doc.keys())
             .map_err(SdkError::OwnRecordInvalid)?;
         Ok(Self {
             identity_doc,
             identity_doc_bytes: identity_doc_bytes.to_vec(),
             device_list,
-            device_list_bytes: device_list_bytes.to_vec(),
             unsettled_offered_keys: Vec::new(),
         })
     }
@@ -166,7 +174,7 @@ impl PublishedRecords {
         };
         Ok(OwnRecords::new(
             signed(self.identity_doc.version(), &self.identity_doc_bytes)?,
-            signed(self.device_list.version(), &self.device_list_bytes)?,
+            signed(self.device_list.version(), self.device_list.bytes())?,
         ))
     }
 

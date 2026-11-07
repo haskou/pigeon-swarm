@@ -225,11 +225,11 @@ recipe_body() { # recipe_body <name>: the indented lines of a justfile recipe
         inside && /^[ \t]+[^ \t#]/ { print }
     ' "$root/justfile"
 }
-recipe_body product | grep -qxF '    bash tools/dev/product-member-check.sh' \
+recipe_body product | grep -xF '    bash tools/dev/product-member-check.sh' >/dev/null \
     || fail "the product recipe does not run product-member-check.sh alone on a line"
-recipe_body product | grep -qxF '    bash tools/dev/product-member-check-selftest.sh' \
+recipe_body product | grep -xF '    bash tools/dev/product-member-check-selftest.sh' >/dev/null \
     || fail "the product recipe does not run the self-test of product-member-check.sh"
-recipe_body ci-selftest | grep -qxF '    bash tools/dev/product-member-check-selftest.sh' \
+recipe_body ci-selftest | grep -xF '    bash tools/dev/product-member-check-selftest.sh' >/dev/null \
     || fail "the ci-selftest recipe does not run product-member-check-selftest.sh"
 
 if [[ $failures -ne 0 ]]; then

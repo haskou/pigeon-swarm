@@ -79,8 +79,11 @@ impl<C: NodeConnector> Messenger<C> {
     }
 
     /// As [`Messenger::new`], timing the wait for a reply (value LV10 of ADR
-    /// 0025) on `monotonic` instead of the platform clock: for a host that has
-    /// its own monotonic source, and for a test that moves time by hand.
+    /// 0025) on `monotonic` instead of the platform clock: for a test that moves
+    /// time by hand. `MonotonicClock` is sealed (PS-765), so a product build
+    /// accepts only the clocks of `pigeon-platform`; a host with a monotonic
+    /// source of its own cannot pass it, and a new target gets its source in
+    /// `pigeon-platform` (reopening this needs an ADR).
     ///
     /// `monotonic` times only a linking state that the messenger makes itself.
     /// When `vault` is a profile, the state is the profile's and keeps the

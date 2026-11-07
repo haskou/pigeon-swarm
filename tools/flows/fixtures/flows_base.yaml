@@ -45,10 +45,15 @@ flows:
     milestone: M1
     card: PS-025
     test: pending
-  - id: F08
-    title: "Recover with the seed on a new device, including the account history"
+  - id: F08a
+    title: "Recover the identity with the seed on a new device"
     milestone: M1
     card: PS-026
+    test: pending
+  - id: F08b
+    title: "Recover the account state and history on a new device"
+    milestone: M2
+    card: PS-684
     test: pending
   - id: F09
     title: "Verify the fingerprint; a change of a verified identity blocks sending"

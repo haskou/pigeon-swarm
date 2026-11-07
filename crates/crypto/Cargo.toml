@@ -58,6 +58,11 @@ required-features = ["lint-negative-controls"]
 name = "forbidden_chosen_key_calls"
 required-features = ["lint-negative-controls"]
 
+# PS-868: the platform key-file minting and mutators, banned in every member.
+[[example]]
+name = "forbidden_key_file_calls"
+required-features = ["lint-negative-controls"]
+
 # PS-611: the test-only constructor of `TemporaryIdentity` at a chosen
 # registration id; absent from a product build.
 [[test]]
@@ -135,6 +140,9 @@ zeroize = { workspace = true }
 # this package; a product build never activates dev-dependencies. A dev-only edge
 # (ADR 0004 section 9, `tools/guards` rule `direction`).
 pigeon-crypto = { path = ".", features = ["test-support"] }
+# The test opening of the sealed factor port (PS-839, ADR 0008 section 2.3 rule 5 (a)): the
+# counting adapters of `src/factor/test_source.rs` exist only under `cfg(test)`.
+pigeon-platform = { workspace = true, features = ["test-support"] }
 proptest = { version = "1.7", default-features = false, features = ["std"] }
 quote = "1.0.40"
 serde = { workspace = true }

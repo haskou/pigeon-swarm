@@ -18,7 +18,7 @@ use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_node::{
     config::Config,
     connection_gate::SourcePrefix,
-    directory::{DirectoryStores, Requester},
+    directory::{Admitted, DirectoryStores, Requester},
     intro::IntroService,
     mailbox_v1::{self, MailboxV1Service, Peers},
     node::{Node, NodeEvent},
@@ -127,13 +127,20 @@ impl IntroNode {
 
     /// Sends `request` to the directory as a requester from prefix 1.
     pub fn directory_request(&self, request: DirectoryRequest) -> DirectoryResponse {
-        self.directory.service().handle(
-            &Requester {
-                source: Some(SourcePrefix::V4(1)),
-                at: Instant::now(),
-            },
-            request,
-        )
+        let service = self.directory.service();
+        let requester = Requester {
+            source: Some(SourcePrefix::V4(1)),
+            at: Instant::now(),
+        };
+        // The share is held until the answer is back, as the node's job holds it.
+        let Admitted { request, share } = service
+            .admit(&requester, request)
+            .expect("one request at a time is within the share");
+        let response = service
+            .handle(&requester, request)
+            .expect("the roomy test gate never drops a request");
+        drop(share);
+        response
     }
 
     fn published(&self, request: &DirectoryRequest) {

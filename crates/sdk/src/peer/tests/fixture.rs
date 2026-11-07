@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_core::{
     account::Account,
-    registration::{FirstRecords, first_records, network_ids},
+    registration::{FirstRecords, network_ids},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -78,7 +78,8 @@ impl Person {
     /// The first records of the account, signed, and one real one-time prekey.
     pub(super) fn first_records(&self) -> FirstRecords {
         let networks = network_ids(&[b"public".to_vec()]).unwrap();
-        first_records(&self.account, &self.device_key, networks, &TestClock).unwrap()
+        crate::test_signing::first_records(&self.account, &self.device_key, networks, &TestClock)
+            .unwrap()
     }
 
     pub(super) fn served(&self) -> Served {

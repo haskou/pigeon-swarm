@@ -182,7 +182,7 @@ pub enum SdkError {
 }
 
 impl SdkError {
-    /// The error of signing a join of lists (`pigeon_core::joined_list::sign_join`):
+    /// The error of signing an own list (`pigeon_core::own_list::sign_own_list`):
     /// a record that cannot be built is the own record's fault, as before the
     /// signer moved to core. Maps only; it signs nothing.
     pub(crate) fn from_join_signing(error: CoreError) -> Self {

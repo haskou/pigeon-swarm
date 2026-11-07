@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/own_list_signer_refuses_a_device_set.rs:9:36
+  |
+9 |     let _ = sign_own_list(account, set, &[], OwnListChange::Rejoin);
+  |             -------------          ^^^ expected `&VerifiedJoin`, found `&DeviceSet`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected reference `&VerifiedJoin`
+             found reference `&DeviceSet`
+note: function defined here
+ --> $WORKSPACE/crates/core/src/own_list.rs
+  |
+  | pub fn sign_own_list(
+  |        ^^^^^^^^^^^^^

@@ -4,34 +4,39 @@
 //! keys and the database are always real; only the file system is doubled, and
 //! only in the tests that need one operation to fail.
 
+use crate::test_files;
 use std::{
     fmt::{Debug, Write as _},
     io,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use pigeon_crypto::{
     error::{LocalProtectionError, PasswordError},
-    local_protection::MonotonicClock,
     prekeys::MAX_PREKEY_ID,
 };
 use pigeon_platform::{
     key_files::{
-        KeyFileTarget, ReadError, SiblingFile, TargetRole, permission_bits, widen_permission_bits,
+        KeyFileTarget, ReadError, SiblingFile, StagingPromotion, TargetRole, permission_bits,
+        widen_permission_bits,
     },
     memory::{MemInfo, MemoryProbe},
+    monotonic::ManualMonotonicClock,
+    profile_lock::ProfileLock,
 };
 use tracing::{Event, Level, Metadata, field::Field, field::Visit, span};
 
 mod authorization;
 mod canonical_names;
+mod change_password;
 mod device_id;
 mod key_file_lock;
+mod key_protection;
 mod removal;
 mod root_key_hedge;
 mod single_open;
@@ -184,7 +189,7 @@ fn a_seed_that_is_not_canonical_is_refused_before_any_file_is_written() {
 fn a_database_file_without_a_key_file_is_refused_and_no_key_file_is_written() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    std::fs::write(&path, b"someone else's file").unwrap();
+    test_files::write(&path, b"someone else's file").unwrap();
 
     let error = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED)
         .err()
@@ -217,7 +222,7 @@ fn a_missing_database_file_is_refused_and_not_silently_recreated() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    std::fs::remove_file(&path).unwrap();
+    test_files::remove_file(&path).unwrap();
 
     let error = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED)
         .err()
@@ -281,7 +286,7 @@ fn a_new_profile_is_not_checked_over_an_existing_one() {
 fn a_database_file_alone_stops_the_check_of_a_new_profile() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
-    std::fs::write(&path, b"someone else's file").unwrap();
+    test_files::write(&path, b"someone else's file").unwrap();
 
     let error = Profile::check_new(&path, PASSWORD.as_bytes())
         .err()
@@ -416,19 +421,12 @@ impl MemoryProbe for RoomForOneStep {
 }
 
 /// A clock that advances one millisecond per reading: a fast unlock.
-struct FastClock(AtomicU64);
-
-impl MonotonicClock for FastClock {
-    fn now(&self) -> Duration {
-        Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
-    }
+fn fast_clock() -> ManualMonotonicClock {
+    ManualMonotonicClock::stepping(Duration::from_millis(1))
 }
 
 fn raising_environment() -> Environment {
-    Environment::with_ports(
-        Box::new(RoomForOneStep),
-        Box::new(FastClock(AtomicU64::new(0))),
-    )
+    Environment::with_ports(Box::new(RoomForOneStep), Box::new(fast_clock()))
 }
 
 /// The real file system that can be told to fail its writes, and counts the
@@ -475,6 +473,37 @@ impl FileSystem for WritesFail {
 
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -582,10 +611,7 @@ fn a_failed_write_of_the_raised_wrap_only_warns_and_the_unlock_succeeds() {
 // ---- PS-248: the mode of the key files and of the database ----------------------
 
 fn quiet_environment() -> Environment {
-    Environment::with_ports(
-        Box::new(UnknownMemory),
-        Box::new(FastClock(AtomicU64::new(0))),
-    )
+    Environment::with_ports(Box::new(UnknownMemory), Box::new(fast_clock()))
 }
 
 /// ADR 0008 section 2.10: a wider mode found at read is not refused; it is
@@ -726,6 +752,37 @@ impl FileSystem for ModeFaults {
             return Err(io::Error::other("the mode cannot be changed"));
         }
         PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
     }
 }
 

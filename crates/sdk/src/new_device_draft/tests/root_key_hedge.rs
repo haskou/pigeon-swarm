@@ -3,7 +3,7 @@
 //! account's seed (ADR 0013 section 3.2, row 3; card PS-284).
 //! `crate::hedge_probe` explains how a clock before 1970 shows the hedge.
 
-use pigeon_platform::monotonic::SuspendCountingClock;
+use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::{UnknownMemory, seed};
 use crate::{
@@ -20,7 +20,7 @@ fn drafter(wall_clock: Box<dyn pigeon_platform::clock::Clock>) -> MemoryDrafter 
         "a password for the new device",
         DraftEnvironment::with_ports(
             Box::new(UnknownMemory),
-            Box::new(SuspendCountingClock::start()),
+            Box::new(ManualMonotonicClock::stopped()),
         )
         .with_wall_clock(wall_clock),
     )

@@ -2,35 +2,29 @@
 //! The rounds of the finishing and the giving up (ADR 0025 section 2.8.4, the
 //! recovery paragraph, point 2): read the list a node serves, decide in the
 //! order of the ADR, sign the join and publish it with the `STALE` rounds of
-//! LV15, read again, until a verified served list settles the key.
+//! LV15, read again, until a verified served list settles the key. The rounds
+//! are the shared publication of the own list
+//! ([`crate::own_list::publish_own_device_list`], card PS-816); the decision
+//! of each round is `own_list::plan`.
 
-use pigeon_core::{account::Account, joined_list::sign_join};
+use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId,
-    device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
-    error::RecordError,
-    identity_records::{
-        device_list::{DeviceSet, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
-    },
+    account::AccountId, error::RecordError, identity_records::identity_doc::VerifiedIdentityDoc,
 };
-use pigeon_net::directory::{ErrorCode, RecordKind};
 
 use super::super::{
-    candidate::RecoveryCandidate,
-    error::RecoveryError,
-    fetch::{device_list_error, fetch_if_held},
-    listing::{ListingContext, served_after_stale},
+    TypedSeedProof, candidate::RecoveryCandidate, error::RecoveryError, listing::ListingContext,
 };
 use crate::{
     directory::DirectoryClient,
-    error::{SdkError, TransportError},
-    identity::Refusal,
+    error::SdkError,
+    own_list::{
+        OwnListError, OwnListOperation, OwnListOutcome, fetch_served, publish_own_device_list,
+    },
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         Profile,
-        own_records::{MAX_LISTING_ATTEMPTS, ServedOwnList, Standing, standing_of},
+        own_records::{Standing, standing_of},
     },
 };
 
@@ -48,16 +42,6 @@ pub(in crate::recovery) enum Settled {
 pub(in crate::recovery) enum Intent {
     Finish,
     GiveUp,
-}
-
-/// What to do after reading the lists (ADR 0025 2.8.4, point 2).
-enum Decision {
-    /// Case 1: the verified served list revokes the key.
-    KeyRevoked,
-    /// Case 4: the verified served list lists the key alone under its id.
-    Confirm,
-    /// Cases 2, 3 and 5, and the giving up: sign and publish these devices.
-    Publish(DeviceSet),
 }
 
 /// What the rounds need of the candidate once its seed became the account of
@@ -117,16 +101,9 @@ impl Unfinished {
 /// The rounds of ADR 0025 2.8.4 point 2: read the served list, decide, publish,
 /// read again, until a verified served list settles the key.
 ///
-/// `already_published` is the number of lists of this device that left before
-/// the call and count against [`MAX_LISTING_ATTEMPTS`] (LV15): the finishing
-/// and the giving up pass `0`; the recovery that meets `CONFLICT` passes the
-/// lists it sent already, so one publication of the own list signs at most
-/// [`MAX_LISTING_ATTEMPTS`] versions in all. With none left, the rounds still
-/// settle on what the node serves, but a decision to publish ends with
-/// [`RecoveryError::VersionFloorNotReached`] before anything is signed.
-///
 /// # Errors
-/// [`RecoveryError::VersionFloorNotReached`] as described;
+/// [`RecoveryError::VersionFloorNotReached`] when the bound of lists (LV15) was
+/// signed and the decision is to publish another;
 /// [`RecoveryError::StaleNotConfirmed`] and [`RecoveryError::DeviceListConflict`]
 /// when a refusal is not explained by a newer verified served list;
 /// [`RecoveryError::DeviceListMissing`] and [`RecoveryError::DeviceList`] for
@@ -134,81 +111,30 @@ impl Unfinished {
 pub(in crate::recovery) async fn settle<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
+    proof: TypedSeedProof,
     intent: Intent,
-    already_published: usize,
 ) -> Result<Settled, RecoveryError> {
-    let profile = context.profile;
-    // A removed device publishes nothing (ADR 0027 section 2.4).
-    profile.refuse_sending_when_removed()?;
-    let own_key = context.device_key.public_key().map_err(SdkError::from)?;
-    let device_id = profile.device_id();
-    let mut served = fetch_served(directory, context).await?;
-    let mut publishes = already_published;
-    loop {
-        let base = profile.next_list_base(context.account_id, &[served.list()])?;
-        match decide(intent, &base.devices, served.list(), device_id, &own_key)? {
-            Decision::KeyRevoked => return Ok(Settled::KeyRevoked),
-            Decision::Confirm => {
-                profile.confirm_listing(context.account_id, context.keys, &served)?;
-                return Ok(Settled::Confirmed {
-                    list_version: served.list().version(),
-                });
-            }
-            Decision::Publish(devices) => {
-                if publishes >= MAX_LISTING_ATTEMPTS {
-                    return Err(RecoveryError::VersionFloorNotReached);
+    let operation = match intent {
+        Intent::Finish => OwnListOperation::RecoveryFinish(proof),
+        Intent::GiveUp => OwnListOperation::RecoveryGiveUp(proof),
+    };
+    let outcome =
+        publish_own_device_list(directory, context.profile, &context.subject(), operation)
+            .await
+            .map_err(|error| match error {
+                // The join is the profile's own record: a refusal to sign it is
+                // the own record's fault.
+                OwnListError::Signing(error) => {
+                    RecoveryError::Sdk(SdkError::from_join_signing(error))
                 }
-                publishes += 1;
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "reviewed site (PS-401): the decided join of the account's own signed lists (kept, fetched, served), signed again by the recovery that finishes or gives up; the seed is its proof"
-                )]
-                let signed = sign_join(
-                    context.account,
-                    &devices,
-                    base.version_floor,
-                    &base.offered_revoked,
-                );
-                let signed = signed.map_err(SdkError::from_join_signing)?;
-                profile.keep_joined_records(
-                    context.account_id,
-                    context.identity_doc_bytes,
-                    &signed,
-                )?;
-                served = match directory
-                    .publish_record(RecordKind::DeviceList, signed.into_bytes())
-                    .await
-                {
-                    Ok(_) => fetch_served(directory, context).await?,
-                    Err(TransportError::DirectoryRefused {
-                        code: ErrorCode::Stale,
-                        current,
-                    }) => {
-                        served_after_stale(
-                            directory,
-                            context.account_id,
-                            context.keys,
-                            base.version_floor,
-                            current,
-                        )
-                        .await?
-                    }
-                    // The node holds a revocation the join lacks: the rounds
-                    // go on, as after `STALE`, on the list it then serves, which
-                    // `decide` joins to the kept list. A served list that is no
-                    // newer explains nothing and ends the rounds (the same rule
-                    // as `DeviceIdentity::reconcile_device_list`, card PS-400).
-                    Err(TransportError::DirectoryRefused {
-                        code: ErrorCode::Conflict,
-                        ..
-                    }) => {
-                        let fresh = fetch_served(directory, context).await?;
-                        Refusal::Conflict.confirmed_by(fresh.list(), served.list())?;
-                        fresh
-                    }
-                    Err(error) => return Err(error.into()),
-                };
-            }
+                other => other.into(),
+            })?;
+    match outcome {
+        OwnListOutcome::Confirmed { list_version } => Ok(Settled::Confirmed { list_version }),
+        OwnListOutcome::KeyRevoked => Ok(Settled::KeyRevoked),
+        // The rounds end on a served list that settles the key.
+        OwnListOutcome::Published { .. } | OwnListOutcome::Settled { .. } => {
+            Err(SdkError::OwnRecordInvalid(RecordError::InvalidJoinState).into())
         }
     }
 }
@@ -218,78 +144,17 @@ pub(in crate::recovery) async fn settle<N: DirectoryNode>(
 /// key in any state. A listed key is never removed this way.
 ///
 /// # Errors
-/// [`RecoveryError::LeftoverIsListed`]; the errors of [`fetch_served`].
+/// [`RecoveryError::LeftoverIsListed`]; the errors of the served fetch.
 pub(super) async fn ensure_leftover_unlisted<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &ListingContext<'_>,
 ) -> Result<(), RecoveryError> {
     let own_key = context.device_key.public_key().map_err(SdkError::from)?;
-    let served = fetch_served(directory, context).await?;
-    match standing_of(
-        served.list().devices(),
-        context.profile.device_id(),
-        &own_key,
-    ) {
+    let served = fetch_served(directory, context.profile, &context.subject()).await?;
+    match standing_of(served.devices(), context.profile.device_id(), &own_key) {
         Standing::Absent => Ok(()),
         Standing::Revoked | Standing::Shared | Standing::Alone => {
             Err(RecoveryError::LeftoverIsListed)
         }
     }
-}
-
-/// The verified list a node serves for the account, with its bytes: the list
-/// that confirms the listing is observed from them
-/// ([`Profile::confirm_listing`]).
-///
-/// # Errors
-/// [`RecoveryError::DeviceListMissing`] when the node serves none;
-/// [`RecoveryError::DeviceList`] for a list that does not verify.
-async fn fetch_served<N: DirectoryNode>(
-    directory: &mut DirectoryClient<N>,
-    context: &ListingContext<'_>,
-) -> Result<ServedOwnList, RecoveryError> {
-    let bytes = fetch_if_held(
-        directory,
-        RecordKind::DeviceList,
-        *context.account_id.as_bytes(),
-    )
-    .await?
-    .ok_or(RecoveryError::DeviceListMissing)?;
-    ServedOwnList::verify(bytes, context.keys).map_err(device_list_error)
-}
-
-/// The decision of ADR 0025 2.8.4, point 2, in its order, on `join` (the kept
-/// list joined to the served one) and `served`. Giving up is cases 2 and 3 for
-/// every key that is listed: it always signs the join with the key revoked.
-fn decide(
-    intent: Intent,
-    join: &DeviceSet,
-    served: &VerifiedDeviceList,
-    device_id: DeviceId,
-    own_key: &DeviceAuthPublicKey,
-) -> Result<Decision, RecoveryError> {
-    let served_standing = standing_of(served.devices(), device_id, own_key);
-    if served_standing == Standing::Revoked {
-        return Ok(Decision::KeyRevoked);
-    }
-    match standing_of(join, device_id, own_key) {
-        // The kept list always lists the key: a join without it is corruption.
-        Standing::Absent => Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice).into()),
-        Standing::Revoked => Ok(Decision::Publish(join.clone())),
-        Standing::Shared => Ok(Decision::Publish(revoked(join, own_key)?)),
-        Standing::Alone => match intent {
-            Intent::GiveUp => Ok(Decision::Publish(revoked(join, own_key)?)),
-            Intent::Finish if served_standing == Standing::Alone => Ok(Decision::Confirm),
-            Intent::Finish => Ok(Decision::Publish(join.clone())),
-        },
-    }
-}
-
-/// `devices` with `key` revoked.
-fn revoked(devices: &DeviceSet, key: &DeviceAuthPublicKey) -> Result<DeviceSet, RecoveryError> {
-    let mut revoked = devices.clone();
-    revoked
-        .revoke(key)
-        .map_err(|error| SdkError::OwnRecordInvalid(error).into())
-        .map(|()| revoked)
 }

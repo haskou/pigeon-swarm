@@ -347,7 +347,7 @@ fn staging_database(directory: &tempfile::TempDir) -> (Database, super::Drafted)
     let draft = drafted();
     let database = {
         let secrets = locked(&draft.items);
-        Database::create(
+        crate::test_files::create_database(
             &directory.path().join("staging.db"),
             secrets.database_key.as_ref().unwrap(),
         )

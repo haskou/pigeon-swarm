@@ -114,7 +114,7 @@ assert_clippy_recipes() {
     found=$(grep -cE '^    [^#]*cargo clippy ' "$justfile" || true)
     [[ $found -eq $expected ]] || { echo "the justfile runs clippy on $found lines, the reviewed rows make $expected"; return 1; }
     for recipe in $(just --justfile "$justfile" --summary); do
-        if just --justfile "$justfile" --show "$recipe" | grep -qE '^    [^#]*cargo clippy '; then
+        if just --justfile "$justfile" --show "$recipe" | grep -E '^    [^#]*cargo clippy ' >/dev/null; then
             ran=$((ran + 1))
             env PATH="$clippy_env_dir/bin:$PATH" CLIPPY_ENV_LOG="$log" CLIPPY_CONF_DIR="$clippy_env_dir/conf" \
                 just --justfile "$justfile" --working-directory "$clippy_env_dir" "$recipe" \
@@ -250,6 +250,9 @@ clippy_conf_dir_fake_checks() {
     # The `guards` recipe ends with the key-type lint (PS-796): a no-op stand-in for its script.
     mkdir -p "$clippy_env_dir/tools/guards/keylint"
     : >"$clippy_env_dir/tools/guards/keylint/run.sh"
+    # The recipes that build the guard tool clean it first (PS-953): a no-op stand-in for that script.
+    mkdir -p "$clippy_env_dir/tools/dev"
+    : >"$clippy_env_dir/tools/dev/guards-clean.sh"
     cat >"$clippy_env_dir/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 # Fake cargo: every `cargo clippy` call writes "<variable or unset>|<arguments>".

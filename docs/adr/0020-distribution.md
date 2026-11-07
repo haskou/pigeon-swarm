@@ -333,7 +333,7 @@ Negative / accepted:
 | F4 | Packaging cards per platform after the client exists (M4): macOS, Windows, Linux first | devops-engineer, client-engineer | 3 each | each re-reads its vendor facts |
 | F5 | Mobile ADR: keystore adapters, push, background behaviour, gateway | security-lead with technical-director | 5 | when Q2 places mobile |
 | F6 | Store compliance pack: privacy answers, UGC and account-deletion design, permissions text | security-lead, ux-designer | 3 | before the first store submission |
-| F7 | Flatpak versus the Linux hardware tier | security-lead | 1 | before any Flatpak card |
+| F7 | Flatpak versus the Linux hardware tier | security-lead | 1 | before any Flatpak card. Flatpak separates the pid namespace, so the bus peer has pid 0: T1 there depends on card PS-982 (the peer check reads the uid only, ADR 0008 section 2.7) and on the Secret portal question of 4.3 |
 | F8 | Update ADR (U1): canonical record form, downgrade protection, credential handling (section 5) | crypto-engineer, security-lead | 3 | only if Q6 says yes |
 
 No mutation control applies to this ADR: it adds no code and no rule that fires. F3 carries its own negative controls.

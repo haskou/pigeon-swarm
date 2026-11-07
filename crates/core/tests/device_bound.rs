@@ -17,8 +17,8 @@ use pigeon_core::{
     envelope::Envelope,
     error::CoreError,
     inbox::Inbox,
-    joined_list::sign_join,
     outbound::OutboundConversation,
+    own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
     padding,
     registration::{FIRST_VERSION, network_ids},
 };
@@ -28,7 +28,7 @@ use pigeon_crypto::{
     error::CryptoError,
     identity_records::{
         RecordSigner,
-        device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList},
+        device_list::{RemoteDevice, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
     session::{
@@ -56,16 +56,17 @@ fn second_device_of(owner: &Peer) -> RemoteDevice {
         VerifiedIdentityDoc::verify(&doc_bytes, &owner.account.account_id().unwrap(), None, None)
             .unwrap();
     let second_id = DeviceId::new(2).unwrap();
-    let mut devices = DeviceSet::new();
-    devices
-        .add(owner.remote.device_id(), *owner.remote.key())
-        .unwrap();
+    let first = VerifiedOwnList::verify(owner.device_list.clone(), doc.keys()).unwrap();
+    let join = VerifiedJoin::of(&owner.account.account_id().unwrap(), &[&first]).unwrap();
     let second_key = DeviceAuthKey::generate_for_tests().unwrap();
-    devices
-        .add(second_id, second_key.public_key().unwrap())
-        .unwrap();
-    let joined_list = sign_join(&owner.account, &devices, FIRST_VERSION, &[]).unwrap();
-    let list = VerifiedDeviceList::verify(joined_list.bytes(), doc.keys(), None).unwrap();
+    let linked = sign_own_list(
+        &owner.account,
+        &join,
+        &[],
+        OwnListChange::ListLinked(second_key.public_key().unwrap()),
+    )
+    .unwrap();
+    let list = VerifiedDeviceList::verify(linked.intended().bytes(), doc.keys(), None).unwrap();
     list.active_device(second_id).unwrap()
 }
 

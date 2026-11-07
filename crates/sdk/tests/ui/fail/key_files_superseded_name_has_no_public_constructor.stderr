@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+  --> tests/ui/fail/key_files_superseded_name_has_no_public_constructor.rs:11:21
+   |
+11 |     SupersededName::new(name)
+   |                     ^^^ private associated function
+   |
+  ::: $WORKSPACE/crates/store/src/key_files/superseded.rs
+   |
+   |     pub(in crate::key_files::superseded) const fn new(name: KeyLocator) -> Self {
+   |     --------------------------------------------------------------------------- private associated function defined here

@@ -187,19 +187,16 @@ pub struct Outcome {
     pub macros: MacroSection,
 }
 
-/// Applies the rules to one analysed unit.
+/// Applies the rules to one analysed unit. The product-row mode runs every rule but the suppression-site
+/// rule: the key rule judges each product build as built, and the pinned digests of the suppression rule
+/// describe the feature sets of the workspace runs (PS-855, PS-964).
 pub fn run(tcx: TyCtxt<'_>, settings: &Settings, unit: &Unit) -> Outcome {
     let mut reporter = Reporter::new(tcx, unit.base.clone());
-    if settings.macro_origin == MacroOrigin::JudgeOnly {
-        let macros = macro_origin::run(tcx, settings, &mut reporter);
-        return Outcome {
-            violations: reporter.count,
-            adapter: None,
-            suppressions: SuppressionSection::empty(crate::BUILT_WITH, &settings.rows_text),
-            macros,
-        };
-    }
-    let suppressions = suppressions::run(tcx, settings, unit, &mut reporter);
+    let suppressions = if settings.macro_origin == MacroOrigin::JudgeProduct {
+        SuppressionSection::empty(crate::BUILT_WITH, &settings.rows_text)
+    } else {
+        suppressions::run(tcx, settings, unit, &mut reporter)
+    };
     let macros = macro_origin::run(tcx, settings, &mut reporter);
     let (violations, adapter) = key_rules(tcx, settings, unit, reporter);
     Outcome {

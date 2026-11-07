@@ -9,8 +9,8 @@ use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
 use super::IdentityDocStore as _;
 use crate::records::RecordStoreError;
-use crate::records::device_list::AccountKeyLookup as _;
 use crate::records::fixtures::Directory;
+use crate::records::verification_gate::keys_of;
 
 /// Every `(table, column)` the statements of `run` read on the reader
 /// connection of the store, as `SQLite` reports it to an authorizer.
@@ -112,7 +112,7 @@ fn a_row_that_does_not_decode_still_exists_because_nothing_is_decoded() {
     assert!(node.docs.has_document(&alice).unwrap());
     // The decoding lookup refuses the same row: the two differ in what they read.
     assert!(matches!(
-        node.docs.account_keys(&alice),
+        keys_of(&*node.docs, &alice),
         Err(RecordStoreError::CorruptRecord)
     ));
 }

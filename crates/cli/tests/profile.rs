@@ -14,6 +14,8 @@
 
 mod kdf_slots;
 
+mod test_files;
+
 use std::{
     fs,
     io::Write as _,
@@ -169,8 +171,8 @@ fn the_password_can_come_from_a_file_instead_of_standard_input() {
 /// Writes `PASSWORD` to `path` with the given mode.
 fn write_password_file(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt as _;
-    fs::write(path, format!("{PASSWORD}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    test_files::write(path, format!("{PASSWORD}\n")).unwrap();
+    test_files::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
 #[test]

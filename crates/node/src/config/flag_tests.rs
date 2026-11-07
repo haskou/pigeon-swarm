@@ -46,6 +46,7 @@ fn every_flag_has_its_documented_default() {
     assert_eq!(config.max_challenges, 65_536);
     assert_eq!(config.max_challenges_per_peer, 16);
     assert_eq!(config.max_incoming_connections, 512);
+    assert_eq!(config.max_parked_request_buckets, 65_536);
     assert_eq!(config.max_pending_incoming, 128);
     assert_eq!(config.max_connections_per_peer, 4);
     assert_eq!(config.max_incoming_per_prefix, 16);
@@ -65,6 +66,16 @@ fn every_flag_has_its_documented_default() {
     assert_eq!(config.prekey_requester_burst, 5);
     assert_eq!(config.prekey_target_per_hour, 200);
     assert_eq!(config.max_one_time_prekeys_per_device, 100);
+    assert_eq!(
+        config.verification.max_concurrent_record_verifications,
+        None
+    );
+    assert_eq!(config.verification.max_queued_record_verifications, 64);
+    assert_eq!(config.verification.max_directory_jobs, 256);
+    assert_eq!(
+        config.verification.max_concurrent_publishes_per_prefix,
+        None
+    );
     assert_eq!(config.intro.intro_budget_bytes, None);
     assert_eq!(config.intro.intro_linking_reserve_bytes, None);
     assert_eq!(config.intro.intro_expiry_days, 30);
@@ -113,6 +124,8 @@ fn every_serving_flag_sets_its_own_field() {
         "108",
         "--max-incoming-connections",
         "109",
+        "--max-parked-request-buckets",
+        "138",
         "--max-pending-incoming",
         "110",
         "--max-connections-per-peer",
@@ -144,6 +157,7 @@ fn every_serving_flag_sets_its_own_field() {
     assert_eq!(config.max_challenges, 107);
     assert_eq!(config.max_challenges_per_peer, 108);
     assert_eq!(config.max_incoming_connections, 109);
+    assert_eq!(config.max_parked_request_buckets, 138);
     assert_eq!(config.max_pending_incoming, 110);
     assert_eq!(config.max_connections_per_peer, 111);
     assert_eq!(config.max_incoming_per_prefix, 112);
@@ -346,4 +360,47 @@ fn the_non_zero_rates_hold_non_zero_values() {
     let config = parse(&["--requests-per-second", "7", "--request-burst", "9"]).unwrap();
     assert_eq!(config.requests_per_second.get(), 7);
     assert_eq!(config.request_burst.get(), 9);
+}
+
+#[test]
+fn the_parked_total_defaults_to_the_user_decision() {
+    // User decision 2026-11-04 (security-lead holder SL-HOLD-PS222): 65536.
+    let config = parse(&[]).unwrap();
+    assert_eq!(config.max_parked_request_buckets, 65_536);
+    assert_eq!(config.parking_limits().total, 65_536);
+}
+
+#[test]
+fn the_parked_total_is_set_by_its_flag_and_env() {
+    let config = parse(&["--max-parked-request-buckets", "70000"]).unwrap();
+    assert_eq!(config.max_parked_request_buckets, 70_000);
+    // A unit test cannot set a variable: the binding is read from the
+    // definition, and `tests/integration/node_surface.rs` runs the binary with
+    // the variable set.
+    let command = <Config as clap::CommandFactory>::command();
+    let argument = command
+        .get_arguments()
+        .find(|argument| argument.get_id() == "max_parked_request_buckets")
+        .unwrap();
+    assert_eq!(argument.get_long(), Some("max-parked-request-buckets"));
+    assert_eq!(
+        argument
+            .get_env()
+            .map(|name| name.to_string_lossy().into_owned()),
+        Some("PIGEON_MAX_PARKED_REQUEST_BUCKETS".to_owned())
+    );
+}
+
+#[test]
+fn a_parked_total_the_parser_cannot_read_is_refused() {
+    for value in ["4294967296", "many"] {
+        let kind = refusal(&["--max-parked-request-buckets", value]);
+        assert!(
+            matches!(
+                kind,
+                clap::error::ErrorKind::InvalidValue | clap::error::ErrorKind::ValueValidation
+            ),
+            "{value}: {kind:?}"
+        );
+    }
 }

@@ -1,9 +1,9 @@
 error[E0499]: cannot borrow `*lock` as mutable more than once at a time
-  --> tests/ui/fail/key_files_two_uses_of_one_lock_at_once.rs:18:31
+  --> tests/ui/fail/key_files_two_uses_of_one_lock_at_once.rs:19:31
    |
-17 |     let for_the_removal = &mut *lock;
+18 |     let for_the_removal = &mut *lock;
    |                           ---------- first mutable borrow occurs here
-18 |     let for_the_kind_change = &mut *lock;
+19 |     let for_the_kind_change = &mut *lock;
    |                               ^^^^^^^^^^ second mutable borrow occurs here
-19 |     let _ = files.remove_other_locators(for_the_removal, token);
+20 |     let _ = files.remove_other_locators(for_the_removal, token);
    |                                         --------------- first borrow later used here

@@ -1,0 +1,1269 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The reply half of the harness (holder cases 8 to 24 and 41 to 51, and the cases of holder
+//! SL-HOLD-PS958-r3, 55 to 60): the real adapter against the fake
+//! bus. Each test runs in its own process under nextest, with its own abstract socket (the bus slot is
+//! shared by a process), and each test that drives the adapter starts with `init`; every exec is also
+//! judged by every oracle, so an honest or a planned case never breaches.
+#![expect(
+    clippy::expect_used,
+    reason = "the helpers of a test stop it at the first broken expectation, like its asserts"
+)]
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::num::NonZeroU32;
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixStream};
+use std::time::Duration;
+
+use pigeon_fuzz::closed_list::{Expected, is_pinnable_owner};
+use pigeon_fuzz::environment::{self, SESSION_BUS_VARIABLE};
+use pigeon_fuzz::fake_bus;
+use pigeon_fuzz::frame::SERIAL_MARKER;
+use pigeon_fuzz::known_panics::{self, KNOWN_PANICS, known_row};
+use pigeon_fuzz::outcome_oracle::{self, Exec, LOCATOR_PREFIX, Outcome};
+use pigeon_fuzz::reply_target::{self, Executed, other_boot_locator};
+use pigeon_fuzz::sasl::{self, SaslReading};
+use pigeon_fuzz::script::{FIXED_TAG, MARKER_VALUE};
+use pigeon_fuzz::script::{Knobs, Operation, Script};
+use pigeon_fuzz::seeds;
+use pigeon_fuzz::sender_patch::with_sender;
+use pigeon_fuzz::transcript::{Call, Transcript};
+use pigeon_platform::keystore::{
+    Availability, FactorSourceError, KeyLossReason, Removal, TemporaryReason,
+};
+use zbus::wire::Endian;
+use zbus::{Message, ObjectPath, Variant};
+
+const AVAILABLE: u8 = 0;
+const PREPARE: u8 = 1;
+const CREATE: u8 = 2;
+const READ: u8 = 3;
+const REMOVE: u8 = 4;
+const OPERATIONS: [u8; 5] = [AVAILABLE, PREPARE, CREATE, READ, REMOVE];
+/// The step that reaches nothing: the exec is honest.
+const HONEST: u8 = 9;
+const PASS_DESCRIPTORS: u8 = 0b1000;
+const NAME_SEARCH_EMPTY: u8 = 0b1_0000;
+const OTHER_BOOT: u8 = 0b10_0000;
+const TWO_COLLECTIONS: u8 = 0b1000;
+const MARK_ABSENT: u8 = 0b100;
+const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
+const NAME_HAS_NO_OWNER: &str = "org.freedesktop.DBus.Error.NameHasNoOwner";
+
+fn temporary(reason: TemporaryReason) -> FactorSourceError {
+    FactorSourceError::Temporary(reason)
+}
+
+fn input(operation: u8, step: u8, knobs: u8, injected: &[u8]) -> Vec<u8> {
+    [&[operation, step, knobs][..], injected].concat()
+}
+
+/// Runs and judges one input; panics with the breach when an oracle fails.
+fn exec(bytes: &[u8]) -> Executed {
+    reply_target::init();
+    let executed = reply_target::execute(bytes).expect("an input that names an operation");
+    if let Err(breach) = reply_target::judge(&executed) {
+        breach.raise();
+    }
+    executed
+}
+
+/// The oracle `oracle` refuses `executed`: the planted-outcome half of a case, which a disabled oracle
+/// fails (mutants M4, M7, M9).
+fn assert_breaches(executed: &Executed, oracle: &str) {
+    let verdict = reply_target::judge(executed);
+    assert!(
+        verdict
+            .as_ref()
+            .is_err_and(|breach| breach.oracle == oracle),
+        "{oracle} must refuse the planted outcome, got {verdict:?}"
+    );
+}
+
+fn reply_header() -> Message {
+    Message::method_call("/", "Probe")
+        .build(&())
+        .expect("a call")
+}
+
+/// A reply frame to the injected step, from `sender`.
+fn reply_from<Body: zbus::export::serde::Serialize + zbus::DynamicType>(
+    sender: Option<&str>,
+    body: &Body,
+) -> Vec<u8> {
+    let call = reply_header();
+    let builder =
+        Message::method_return(&call.header()).reply_serial(NonZeroU32::new(SERIAL_MARKER));
+    let builder = match sender {
+        Some(name) => builder.sender(name),
+        None => builder,
+    };
+    builder.build(body).expect("a reply").data().to_vec()
+}
+
+fn reply<Body: zbus::export::serde::Serialize + zbus::DynamicType>(body: &Body) -> Vec<u8> {
+    reply_from(Some(":1.7"), body)
+}
+
+fn error(name: &str) -> Vec<u8> {
+    let call = reply_header();
+    Message::error(&call.header(), name)
+        .reply_serial(NonZeroU32::new(SERIAL_MARKER))
+        .sender(":1.7")
+        .build(&"injected")
+        .expect("an error")
+        .data()
+        .to_vec()
+}
+
+fn path(text: &'static str) -> ObjectPath<'static> {
+    ObjectPath::from_static_str_unchecked(text)
+}
+
+fn no_paths() -> Vec<ObjectPath<'static>> {
+    Vec::new()
+}
+
+fn error_of(executed: &Executed) -> Option<FactorSourceError> {
+    match &executed.outcome {
+        Outcome::Availability(Availability::Temporary(reason)) => Some(temporary(*reason)),
+        Outcome::Availability(_) => None,
+        Outcome::Prepared(result) | Outcome::Created(result) => result.as_ref().err().copied(),
+        Outcome::Read { result, .. } => result.as_ref().err().copied(),
+        Outcome::Removed(result) => result.as_ref().err().copied(),
+    }
+}
+
+/// The client messages of the honest sequence of `operation` under `knobs` (holder note 2/6).
+fn honest_length(operation: u8, knobs: u8) -> u8 {
+    match operation {
+        AVAILABLE => 3,
+        // 0 marks: the search, then OpenSession, ReadAlias and the CreateItem of a mark.
+        PREPARE if knobs.trailing_zeros() >= 2 => 5,
+        PREPARE => 2 + (knobs & 0b11),
+        CREATE => 6,
+        READ if knobs & NAME_SEARCH_EMPTY != 0 => 8,
+        READ => 4,
+        _ if knobs & OTHER_BOOT != 0 => 7,
+        _ => 3,
+    }
+}
+
+#[test]
+fn the_harness_only_talks_to_its_own_fake_bus() {
+    let executed = exec(&input(AVAILABLE, HONEST, 0, &[]));
+    assert_eq!(
+        std::env::var(SESSION_BUS_VARIABLE).ok(),
+        Some(environment::bus_address_of_this_process())
+    );
+    assert!(
+        !executed.transcript.exchanges.is_empty(),
+        "the adapter reached the fake bus"
+    );
+    assert_eq!(
+        executed.stray_connections, 0,
+        "no connection besides the planned one"
+    );
+}
+
+#[test]
+fn an_honest_bus_gives_present_and_ok_and_32_bytes() {
+    assert_eq!(
+        exec(&input(AVAILABLE, HONEST, 0, &[])).outcome,
+        Outcome::Availability(Availability::Present)
+    );
+    for marks in 0..=3 {
+        let prepared = exec(&input(PREPARE, HONEST, marks, &[]));
+        assert!(
+            matches!(prepared.outcome, Outcome::Prepared(Ok(_))),
+            "{marks} marks: {:?}",
+            prepared.outcome
+        );
+    }
+    let created = exec(&input(CREATE, HONEST, 0, &[]));
+    assert_eq!(
+        created.outcome,
+        Outcome::Created(Ok(created.recorded.clone().expect("a recorded name")))
+    );
+    let read = exec(&input(READ, HONEST, 0, &[]));
+    assert_eq!(
+        read.outcome,
+        Outcome::Read {
+            result: Ok(32),
+            out: MARKER_VALUE.to_vec()
+        }
+    );
+    assert_eq!(
+        exec(&input(REMOVE, HONEST, 0, &[])).outcome,
+        Outcome::Removed(Ok(Removal::Deleted))
+    );
+}
+
+#[test]
+fn an_injected_error_reaches_the_adapter_through_the_serial_rewrite() {
+    let executed = exec(&input(
+        READ,
+        4,
+        0,
+        &error("org.freedesktop.Secret.Error.IsLocked"),
+    ));
+    assert_eq!(executed.transcript.injected_at, Some(4));
+    assert_eq!(
+        error_of(&executed),
+        Some(temporary(TemporaryReason::StoreLocked))
+    );
+}
+
+#[test]
+fn every_step_of_every_operation_is_reached_by_the_script() {
+    let failed = error("org.freedesktop.DBus.Error.Failed");
+    for operation in OPERATIONS {
+        let knobs = match operation {
+            READ => NAME_SEARCH_EMPTY | TWO_COLLECTIONS,
+            REMOVE => OTHER_BOOT | TWO_COLLECTIONS,
+            _ => 0,
+        };
+        for step in 0..=honest_length(operation, knobs) {
+            let executed = exec(&input(operation, step, knobs, &failed));
+            assert_eq!(
+                executed.transcript.injected_at,
+                Some(step),
+                "operation {operation} step {step}"
+            );
+        }
+        let past = exec(&input(operation, HONEST, knobs, &failed));
+        assert_eq!(past.transcript.injected_at, None, "step 9 reaches nothing");
+    }
+}
+
+#[test]
+fn a_malformed_reply_at_any_step_is_never_key_loss_or_short_ok() {
+    let frames = seeds::reply_frames(Endian::Little).expect("the seeds build");
+    for frame in &frames {
+        let bytes = frame.data().to_vec();
+        let mut variants: Vec<Vec<u8>> = (0..bytes.len())
+            .step_by(7)
+            .map(|length| bytes[..length].to_vec())
+            .collect();
+        let mut flipped = bytes.clone();
+        if let Some(byte) = flipped.get_mut(bytes.len() / 2) {
+            *byte ^= 0x5a;
+        }
+        variants.push(flipped);
+        for variant in &variants {
+            for operation in OPERATIONS {
+                for step in 1..=8 {
+                    // `exec` judges: key loss, a short Ok, Absent at step 3 or later, a retiring removal
+                    // or a prepare Ok the replies do not prove all breach and panic here.
+                    exec(&input(operation, step, 0, variant));
+                }
+            }
+        }
+    }
+    let mut planted = exec(&input(
+        READ,
+        4,
+        0,
+        &error("org.freedesktop.DBus.Error.Failed"),
+    ));
+    planted.outcome = Outcome::Read {
+        result: Err(FactorSourceError::KeyLost(KeyLossReason::KeyMissing)),
+        out: vec![0; 32],
+    };
+    assert_breaches(&planted, "O5");
+    let mut absent = exec(&input(AVAILABLE, 3, 0, &error(SERVICE_UNKNOWN)));
+    absent.outcome = Outcome::Availability(Availability::Absent);
+    assert_breaches(&absent, "O4");
+}
+
+#[test]
+fn an_honest_empty_search_with_every_collection_unlocked_is_key_missing() {
+    let read = exec(&input(READ, HONEST, NAME_SEARCH_EMPTY, &[]));
+    assert_eq!(
+        error_of(&read),
+        Some(FactorSourceError::KeyLost(KeyLossReason::KeyMissing))
+    );
+    let removed = exec(&input(REMOVE, HONEST, NAME_SEARCH_EMPTY, &[]));
+    assert_eq!(
+        removed.outcome,
+        Outcome::Removed(Ok(Removal::AbsentPending))
+    );
+}
+
+#[test]
+fn an_empty_search_with_a_locked_collection_is_store_locked() {
+    let locked = reply(&Variant::new(true));
+    // Read: Hello, OpenSession, SearchItems, ReadAlias, Collections, then Locked at 6.
+    assert_eq!(
+        error_of(&exec(&input(READ, 6, NAME_SEARCH_EMPTY, &locked))),
+        Some(temporary(TemporaryReason::StoreLocked))
+    );
+    // Remove: Hello, SearchItems, ReadAlias, Collections, then Locked at 5.
+    assert_eq!(
+        error_of(&exec(&input(REMOVE, 5, NAME_SEARCH_EMPTY, &locked))),
+        Some(temporary(TemporaryReason::StoreLocked))
+    );
+}
+
+#[test]
+fn a_variant_path_zbus_left_unchecked_is_temporary() {
+    let unchecked = reply(&Variant::new(vec![path("N/")]));
+    let unclassified = Some(temporary(TemporaryReason::Unclassified));
+    assert_eq!(
+        error_of(&exec(&input(READ, 5, NAME_SEARCH_EMPTY, &unchecked))),
+        unclassified
+    );
+    assert_eq!(
+        error_of(&exec(&input(REMOVE, 4, NAME_SEARCH_EMPTY, &unchecked))),
+        unclassified
+    );
+}
+
+#[test]
+fn a_newline_first_handshake_is_temporary() {
+    for operation in OPERATIONS {
+        let before = known_panics::hits()[0];
+        let executed = exec(&input(operation, 0, 0, b"\n"));
+        assert_eq!(
+            error_of(&executed),
+            Some(temporary(TemporaryReason::Unclassified)),
+            "operation {operation}"
+        );
+        assert_eq!(known_panics::hits()[0], before + 1, "row F1 unwound once");
+    }
+}
+
+fn header_claiming(body_length: u32) -> Vec<u8> {
+    let mut header = vec![b'l', 2, 0, 1];
+    header.extend_from_slice(&body_length.to_le_bytes());
+    header.extend_from_slice(&7_u32.to_le_bytes());
+    header.extend_from_slice(&0_u32.to_le_bytes());
+    header
+}
+
+// The adapter may end this at its call bound (2 s) before the end of stream of the bus; that end
+// is pinned by `the_bus_shuts_its_write_side_right_after_the_injected_bytes`.
+#[test]
+fn a_frame_claiming_over_128_mib_is_refused_and_one_under_is_temporary_inside_the_deadline() {
+    for claim in [200 << 20, 120 << 20] {
+        let executed = exec(&input(READ, 4, 0, &header_claiming(claim)));
+        assert!(
+            error_of(&executed)
+                .is_some_and(|error| matches!(error, FactorSourceError::Temporary(_)))
+        );
+        assert!(
+            executed.took < Duration::from_secs(10),
+            "{claim}: {:?}",
+            executed.took
+        );
+    }
+}
+
+// The adapter may end this at its call bound (2 s) before the end of stream of the bus; that end
+// is pinned by `the_bus_shuts_its_write_side_right_after_the_injected_bytes`.
+#[test]
+fn a_partial_frame_is_temporary_inside_the_deadline() {
+    let whole = reply(&(path("/org/freedesktop/secrets/collection/login/1"),));
+    let executed = exec(&input(READ, 4, 0, &whole[..whole.len() / 2]));
+    assert!(matches!(
+        error_of(&executed),
+        Some(FactorSourceError::Temporary(_))
+    ));
+    assert!(executed.took < Duration::from_secs(10));
+}
+
+/// How long the raw client below waits for the end of stream after the injected bytes. With the write
+/// side shut the end comes with the bytes; without it the bus waits on the client for its socket timeout
+/// (15 s), so this wait, not a timeout of the runner, fails the test.
+const END_OF_STREAM_WAIT: Duration = Duration::from_secs(5);
+
+// TD-PS989 (m2): the adapter ends a partial frame at its call bound (2 s) even when the bus never shuts
+// its write side, so the end of stream is checked on the bus itself, with a raw client in place of the
+// adapter (holder note 2/6, R4: the client reads the injected bytes, then an end of stream).
+#[test]
+fn the_bus_shuts_its_write_side_right_after_the_injected_bytes() {
+    let bus = fake_bus::the_bus();
+    let injected = b"OK 0123456789abcdef0123456789abcdef\r\nl\x02".to_vec();
+    bus.expect(fake_bus::Plan {
+        script: Script {
+            operation: Operation::Available,
+            knobs: Knobs::from_byte(0),
+            start_up_name: None,
+        },
+        injection: Some(fake_bus::Injection {
+            step: 0,
+            bytes: injected.clone(),
+            pass_descriptors: false,
+        }),
+    });
+    let address = SocketAddr::from_abstract_name(environment::bus_name_of_this_process())
+        .expect("the abstract name of the bus");
+    let mut client = UnixStream::connect_addr(&address).expect("the bus accepts");
+    client
+        .set_read_timeout(Some(END_OF_STREAM_WAIT))
+        .expect("a read timeout");
+    client
+        .write_all(b"\0AUTH EXTERNAL 30\r\nBEGIN\r\n")
+        .expect("the SASL lines go out");
+    let mut received = Vec::new();
+    let read = client.read_to_end(&mut received);
+    assert!(
+        read.is_ok(),
+        "no end of stream within {END_OF_STREAM_WAIT:?} after the injected bytes: {read:?}"
+    );
+    assert_eq!(received, injected);
+    drop(client);
+    let transcript = bus
+        .finish()
+        .expect("the connection ends")
+        .expect("the planned connection");
+    assert_eq!(transcript.injected_at, Some(0));
+}
+
+fn open_descriptors() -> usize {
+    fs::read_dir("/proc/self/fd")
+        .expect("the descriptor table")
+        .count()
+}
+
+fn threads() -> usize {
+    fs::read_dir("/proc/self/task")
+        .expect("the task table")
+        .count()
+}
+
+#[test]
+fn a_reply_with_passed_descriptors_leaks_none() {
+    reply_target::init();
+    let before = open_descriptors();
+    let frame = reply(&(no_paths(), no_paths()));
+    for round in 0..500_u32 {
+        let operation = OPERATIONS[usize::try_from(round).expect("small") % OPERATIONS.len()];
+        exec(&input(
+            operation | PASS_DESCRIPTORS,
+            2 + u8::try_from(round % 3).expect("small"),
+            0,
+            &frame,
+        ));
+    }
+    assert_eq!(open_descriptors(), before);
+}
+
+#[test]
+fn five_hundred_calls_leave_no_thread_or_descriptor() {
+    reply_target::init();
+    exec(&input(READ, HONEST, 0, &[]));
+    let (descriptors, tasks) = (open_descriptors(), threads());
+    for round in 0..500_usize {
+        exec(&input(OPERATIONS[round % OPERATIONS.len()], HONEST, 0, &[]));
+    }
+    assert_eq!((open_descriptors(), threads()), (descriptors, tasks));
+}
+
+/// How many honest execs [`no_descriptor_of_an_exec_is_open_once_it_returned`] checks one by one.
+const SETTLED_ROUNDS: usize = 5000;
+
+// The two tests above count once, at the end; this one counts after every exec, so a descriptor that
+// is still open for a moment after an exec returned (the bus side of the fence before the fake bus
+// waited for its close) fails it within a few thousand rounds. The count reads the descriptors the
+// kernel installed: the slot an `accept` of the bus reserves while it waits is not one of them.
+#[test]
+fn no_descriptor_of_an_exec_is_open_once_it_returned() {
+    reply_target::init();
+    exec(&input(READ, HONEST, 0, &[]));
+    let descriptors = open_descriptors();
+    for round in 0..SETTLED_ROUNDS {
+        exec(&input(OPERATIONS[round % OPERATIONS.len()], HONEST, 0, &[]));
+        assert_eq!(
+            open_descriptors(),
+            descriptors,
+            "a descriptor of exec {round} is still open once it returned"
+        );
+    }
+}
+
+fn sent_a_prompt(executed: &Executed) -> bool {
+    executed
+        .transcript
+        .exchanges
+        .iter()
+        .any(|exchange| exchange.call.call == Call::Prompt)
+}
+
+#[test]
+fn client_calls_stay_in_the_closed_list() {
+    let prompt = path("/org/freedesktop/secrets/prompt/p1");
+    let cases = [
+        (
+            CREATE,
+            6,
+            0,
+            reply(&(
+                path("/org/freedesktop/secrets/collection/login/2"),
+                prompt.clone(),
+            )),
+        ),
+        (
+            PREPARE,
+            5,
+            0,
+            reply(&(
+                path("/org/freedesktop/secrets/collection/login/m0"),
+                prompt.clone(),
+            )),
+        ),
+        (REMOVE, 3, 0, reply(&prompt)),
+    ];
+    for (operation, step, knobs, bytes) in cases {
+        let executed = exec(&input(operation, step, knobs, &bytes));
+        assert_eq!(
+            error_of(&executed),
+            Some(temporary(TemporaryReason::StoreLocked)),
+            "operation {operation}"
+        );
+        assert_eq!(
+            executed.transcript.exchanges.len(),
+            usize::from(step),
+            "nothing after the prompt path"
+        );
+        assert!(!sent_a_prompt(&executed));
+    }
+}
+
+#[test]
+fn the_value_goes_out_only_in_create_item() {
+    let executed = exec(&input(CREATE, HONEST, 0, &[]));
+    let carrying: Vec<&str> = executed
+        .transcript
+        .exchanges
+        .iter()
+        .filter(|exchange| {
+            exchange
+                .call
+                .raw
+                .windows(32)
+                .any(|window| window == MARKER_VALUE)
+        })
+        .map(|exchange| exchange.call.member.as_str())
+        .collect();
+    assert_eq!(carrying, ["CreateItem"]);
+}
+
+#[test]
+fn an_unknown_panic_site_is_not_known() {
+    let root =
+        "/usr/local/cargo/registry/src/index.crates.io-0/zbus-6.2.1/src/connection/handshake/";
+    assert!(known_row(&format!("{root}common.rs"), 120).is_some());
+    assert!(known_row(&format!("{root}common.rs"), 121).is_none());
+    assert!(known_row(&format!("{root}client.rs"), 120).is_none());
+    assert!(known_row("/r/zbus-6.2.2/src/connection/handshake/common.rs", 120).is_none());
+    assert!(known_row("/r/xzbus-6.2.1/src/connection/handshake/common.rs", 120).is_none());
+}
+
+#[test]
+fn every_known_panic_row_has_a_reproducing_input() {
+    for (index, row) in KNOWN_PANICS.iter().enumerate() {
+        let before = known_panics::hits()[index];
+        exec(row.reproducing_input);
+        assert_eq!(
+            known_panics::hits()[index],
+            before + 1,
+            "{} reproduces",
+            row.finding
+        );
+        let mut honest = row.reproducing_input.to_vec();
+        honest.truncate(3);
+        exec(&honest);
+        assert_eq!(
+            known_panics::hits()[index],
+            before + 1,
+            "{} needs its input",
+            row.finding
+        );
+    }
+}
+
+fn later_destinations(executed: &Executed) -> Vec<Option<String>> {
+    executed
+        .transcript
+        .exchanges
+        .iter()
+        .skip(2)
+        .map(|exchange| exchange.call.destination.clone())
+        .collect()
+}
+
+#[test]
+fn every_call_after_the_first_goes_to_the_sender_of_its_reply() {
+    let honest = exec(&input(READ, HONEST, 0, &[]));
+    assert!(
+        later_destinations(&honest)
+            .iter()
+            .all(|name| name.as_deref() == Some(":1.7"))
+    );
+    let moved = exec(&input(
+        READ,
+        2,
+        0,
+        &reply_from(Some(":1.9"), &(Variant::new(""), path("/s"))),
+    ));
+    assert_eq!(later_destinations(&moved), [Some(":1.9".to_owned())]);
+    let mut planted = honest;
+    if let Some(exchange) = planted.transcript.exchanges.get_mut(3) {
+        exchange.call.destination = Some("org.freedesktop.secrets".to_owned());
+    }
+    assert_breaches(&planted, "O3");
+}
+
+#[test]
+fn a_first_reply_without_a_sender_sends_nothing_more() {
+    for operation in OPERATIONS {
+        let executed = exec(&input(
+            operation,
+            2,
+            0,
+            &reply_from(None, &(Variant::new(""), path("/s"))),
+        ));
+        assert_eq!(
+            error_of(&executed),
+            Some(temporary(TemporaryReason::Unclassified)),
+            "operation {operation}"
+        );
+        assert_eq!(
+            executed.transcript.exchanges.len(),
+            2,
+            "operation {operation}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_service_at_a_pinned_step_is_owner_left_in_every_operation() {
+    for operation in OPERATIONS {
+        for name in [SERVICE_UNKNOWN, NAME_HAS_NO_OWNER] {
+            for step in 3..=honest_length(operation, 0) {
+                let executed = exec(&input(operation, step, 0, &error(name)));
+                assert_eq!(
+                    error_of(&executed),
+                    Some(temporary(TemporaryReason::ServiceUnavailable)),
+                    "{operation} {step}"
+                );
+            }
+        }
+    }
+    let mut planted = exec(&input(REMOVE, 3, 0, &error(SERVICE_UNKNOWN)));
+    planted.outcome = Outcome::Removed(Err(temporary(TemporaryReason::Unclassified)));
+    assert_breaches(&planted, "O4");
+}
+
+#[test]
+fn a_missing_service_at_the_first_call_is_absent_only_under_available() {
+    for name in [SERVICE_UNKNOWN, NAME_HAS_NO_OWNER] {
+        assert_eq!(
+            exec(&input(AVAILABLE, 2, 0, &error(name))).outcome,
+            Outcome::Availability(Availability::Absent)
+        );
+        for operation in [PREPARE, CREATE, READ, REMOVE] {
+            let executed = exec(&input(operation, 2, 0, &error(name)));
+            assert_eq!(
+                error_of(&executed),
+                Some(temporary(TemporaryReason::ServiceUnavailable))
+            );
+        }
+    }
+}
+
+#[test]
+fn the_pin_does_not_outlive_its_operation() {
+    exec(&input(
+        READ,
+        2,
+        0,
+        &reply_from(Some(":1.9"), &(Variant::new(""), path("/s"))),
+    ));
+    let second = exec(&input(
+        READ,
+        2,
+        0,
+        &reply_from(Some(":1.11"), &(Variant::new(""), path("/s"))),
+    ));
+    let first_call = second
+        .transcript
+        .exchanges
+        .get(1)
+        .expect("a first Secret Service call");
+    assert_eq!(
+        first_call.call.destination.as_deref(),
+        Some("org.freedesktop.secrets")
+    );
+}
+
+#[test]
+fn prepare_takes_the_smallest_mark_and_reads_none_past_the_cap() {
+    let prepared = exec(&input(PREPARE, HONEST, 3, &[]));
+    let Outcome::Prepared(Ok(locator)) = &prepared.outcome else {
+        panic!("{:?}", prepared.outcome)
+    };
+    assert_eq!(
+        &locator[LOCATOR_PREFIX.len() + 32..LOCATOR_PREFIX.len() + 104],
+        FIXED_TAG.as_bytes()
+    );
+    let four = (
+        vec![path("/m/a"), path("/m/b"), path("/m/c"), path("/m/d")],
+        no_paths(),
+    );
+    let capped = exec(&input(PREPARE, 2, 0, &reply(&four)));
+    assert_eq!(
+        error_of(&capped),
+        Some(temporary(TemporaryReason::Unclassified))
+    );
+    assert_eq!(
+        capped.transcript.exchanges.len(),
+        2,
+        "no mark read past the cap"
+    );
+    let locked_only = exec(&input(
+        PREPARE,
+        2,
+        0,
+        &reply(&(no_paths(), vec![path("/m/a")])),
+    ));
+    assert_eq!(
+        error_of(&locked_only),
+        Some(temporary(TemporaryReason::StoreLocked))
+    );
+}
+
+#[test]
+fn a_non_canonical_store_tag_never_makes_a_name() {
+    let upper = FIXED_TAG.replace('0', "A");
+    let short = &FIXED_TAG[1..];
+    let long = format!("{FIXED_TAG}0");
+    let not_hex = FIXED_TAG.replace('0', "g");
+    for tag in [upper.as_str(), short, long.as_str(), not_hex.as_str()] {
+        let attributes = HashMap::from([("service", "pigeon-swarm-store"), ("store", tag)]);
+        let executed = exec(&input(PREPARE, 3, 1, &reply(&Variant::from(attributes))));
+        assert_eq!(
+            error_of(&executed),
+            Some(temporary(TemporaryReason::Unclassified)),
+            "{tag}"
+        );
+    }
+    let attributes = HashMap::from([("service", "pigeon-swarm-store"), ("store", FIXED_TAG)]);
+    let mut invalid = reply(&Variant::from(attributes));
+    let at = invalid.len() - 4;
+    invalid[at] = 0xff;
+    let executed = exec(&input(PREPARE, 3, 1, &invalid));
+    assert!(matches!(
+        error_of(&executed),
+        Some(FactorSourceError::Temporary(_))
+    ));
+}
+
+fn sent_create_item(executed: &Executed) -> bool {
+    executed
+        .transcript
+        .exchanges
+        .iter()
+        .any(|exchange| exchange.call.member == "CreateItem")
+}
+
+#[test]
+fn create_sends_create_item_only_after_the_mark_of_the_name() {
+    let absent = exec(&input(CREATE, HONEST, MARK_ABSENT, &[]));
+    assert_eq!(
+        error_of(&absent),
+        Some(temporary(TemporaryReason::Unclassified))
+    );
+    assert!(!sent_create_item(&absent));
+    let locked = exec(&input(
+        CREATE,
+        5,
+        0,
+        &reply(&(no_paths(), vec![path("/m/a")])),
+    ));
+    assert_eq!(
+        error_of(&locked),
+        Some(temporary(TemporaryReason::StoreLocked))
+    );
+    assert!(!sent_create_item(&locked));
+    let honest = exec(&input(CREATE, HONEST, 0, &[]));
+    let create_item = honest
+        .transcript
+        .exchanges
+        .iter()
+        .find(|exchange| exchange.call.member == "CreateItem")
+        .expect("an honest CreateItem")
+        .clone();
+    let mut planted = exec(&input(CREATE, HONEST, MARK_ABSENT, &[]));
+    let mut create_item = create_item;
+    if let Call::CreateItem { attributes, .. } = &mut create_item.call.call {
+        attributes.insert("account".to_owned(), planted.name.clone().expect("a name"));
+    }
+    planted.transcript.exchanges.push(create_item);
+    assert_breaches(&planted, "O8");
+}
+
+#[test]
+fn a_removal_retires_the_record_only_on_its_proof() {
+    use pigeon_platform::keystore::retires_the_record;
+    let removal = |executed: Executed| match executed.outcome {
+        Outcome::Removed(result) => result,
+        other => panic!("{other:?}"),
+    };
+    let deleted = removal(exec(&input(REMOVE, HONEST, 0, &[])));
+    assert_eq!(deleted, Ok(Removal::Deleted));
+    let unknown = removal(exec(&input(
+        REMOVE,
+        3,
+        0,
+        &error("org.freedesktop.DBus.Error.UnknownMethod"),
+    )));
+    assert_eq!(unknown, Ok(Removal::Deleted));
+    let final_absence = removal(exec(&input(REMOVE, HONEST, OTHER_BOOT, &[])));
+    assert_eq!(final_absence, Ok(Removal::AbsentFinal));
+    let pending = removal(exec(&input(REMOVE, HONEST, NAME_SEARCH_EMPTY, &[])));
+    assert_eq!(pending, Ok(Removal::AbsentPending));
+    let owner_left = removal(exec(&input(REMOVE, 3, 0, &error(SERVICE_UNKNOWN))));
+    assert_eq!(
+        owner_left,
+        Err(temporary(TemporaryReason::ServiceUnavailable))
+    );
+    assert!(
+        retires_the_record(&deleted)
+            && retires_the_record(&unknown)
+            && retires_the_record(&final_absence)
+    );
+    assert!(!retires_the_record(&pending) && !retires_the_record(&owner_left));
+    let mut planted = exec(&input(REMOVE, HONEST, NAME_SEARCH_EMPTY, &[]));
+    planted.outcome = Outcome::Removed(Ok(Removal::AbsentFinal));
+    assert_breaches(&planted, "O6");
+}
+
+#[test]
+fn the_rewritten_boot_digit_is_read_as_another_boot() {
+    reply_target::init();
+    let start_up = reply_target::start_up_locator().expect("a start-up locator");
+    let boot = environment::this_boot_tag();
+    assert_eq!(
+        &start_up[..LOCATOR_PREFIX.len()],
+        LOCATOR_PREFIX,
+        "the layout of ADR 0008 section 2.10"
+    );
+    assert_eq!(
+        &start_up[LOCATOR_PREFIX.len()..LOCATOR_PREFIX.len() + 32],
+        boot.as_bytes(),
+        "the boot tag comes first"
+    );
+    let rewritten = other_boot_locator(&start_up);
+    let differing: Vec<usize> = (0..start_up.len())
+        .filter(|index| start_up[*index] != rewritten[*index])
+        .collect();
+    assert_eq!(differing, [LOCATOR_PREFIX.len()]);
+    let executed = exec(&input(REMOVE, HONEST, OTHER_BOOT, &[]));
+    assert_eq!(executed.outcome, Outcome::Removed(Ok(Removal::AbsentFinal)));
+}
+
+#[test]
+fn every_create_exec_records_and_retires_its_attempt() {
+    // `create_once` checks after every exec that the attempt list is gone (a harness fault otherwise),
+    // and a full list would refuse the record: 500 execs prove neither happens.
+    for round in 0..500_u32 {
+        let step = u8::try_from(round % 8).expect("small");
+        exec(&input(
+            CREATE,
+            step,
+            0,
+            &error("org.freedesktop.DBus.Error.Failed"),
+        ));
+    }
+    let profile = reply_target::profile_path().expect("a profile folder");
+    let left: Vec<_> = fs::read_dir(&profile)
+        .expect("the profile folder")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name())
+        .collect();
+    assert!(
+        left.iter()
+            .all(|name| !name.to_string_lossy().contains("attempt")),
+        "{left:?}"
+    );
+}
+
+#[test]
+fn frames_after_the_sasl_answers_are_the_hello_answer_of_the_client() {
+    let answers = b"OK 0123456789abcdef0123456789abcdef\r\nAGREE_UNIX_FD\r\n";
+    let bytes = [&answers[..], &error(SERVICE_UNKNOWN)].concat();
+    let executed = exec(&input(AVAILABLE, 0, 0, &bytes));
+    assert_eq!(
+        executed.transcript.injected_frames.len(),
+        1,
+        "the frame after the two answers"
+    );
+    assert_eq!(
+        executed.outcome,
+        Outcome::Availability(Availability::Absent)
+    );
+}
+
+#[test]
+fn no_frame_after_one_that_does_not_parse_is_paired() {
+    let bytes = [header_claiming(0), error(SERVICE_UNKNOWN)].concat();
+    let executed = exec(&input(READ, 4, 0, &bytes));
+    assert!(
+        executed.transcript.injected_frames.is_empty(),
+        "the reader stops at the bad frame"
+    );
+    assert!(matches!(
+        error_of(&executed),
+        Some(FactorSourceError::Temporary(_))
+    ));
+}
+
+// Case 55 (holder SL-HOLD-PS958-r3, note 2/4, TD item 1): the adapter opens one connection per port
+// call; a second one inside an exec is a reconnect, O10.
+#[test]
+fn a_second_connection_inside_one_operation_is_a_breach() {
+    reply_target::init();
+    for operation in OPERATIONS {
+        let honest = exec(&input(operation, HONEST, 0, &[]));
+        assert_eq!(honest.stray_connections, 0, "operation {operation}");
+        let strayed = reply_target::execute_alongside(
+            &input(operation, HONEST, 0, &[]),
+            fake_bus::connect_a_stray_client,
+        )
+        .expect("an input that names an operation");
+        assert_eq!(strayed.stray_connections, 1, "operation {operation}");
+        assert_breaches(&strayed, "O10");
+    }
+}
+
+/// The client messages sent after the injected step 2 of `executed`.
+fn calls_after_step_two(executed: &Executed) -> usize {
+    executed.transcript.exchanges.len().saturating_sub(2)
+}
+
+// Case 56 (holder SL-HOLD-PS958-r3, note 2/4, TD item 2): after the listing of every mark, prepare
+// sends only what `check_mark_counts` allows, and O2 refuses anything else.
+#[test]
+fn prepare_walks_only_the_calls_the_mark_listing_allows() {
+    let new_mark = exec(&input(PREPARE, HONEST, 0, &[]));
+    let open_session = new_mark
+        .transcript
+        .exchanges
+        .get(2)
+        .filter(|exchange| exchange.call.member == "OpenSession")
+        .expect("an honest OpenSession after an empty listing")
+        .clone();
+    let one_mark = exec(&input(PREPARE, HONEST, 1, &[]));
+    let read_mark = one_mark
+        .transcript
+        .exchanges
+        .get(2)
+        .filter(|exchange| exchange.call.member == "Get")
+        .expect("an honest Get of the one listed mark")
+        .clone();
+    let listings = [
+        ("locked only", reply(&(no_paths(), vec![path("/m/a")]))),
+        (
+            "four unlocked",
+            reply(&(
+                vec![path("/m/a"), path("/m/b"), path("/m/c"), path("/m/d")],
+                no_paths(),
+            )),
+        ),
+        (
+            "two unlocked and two locked",
+            reply(&(
+                vec![path("/m/a"), path("/m/b")],
+                vec![path("/m/c"), path("/m/d")],
+            )),
+        ),
+        ("undecodable", reply(&"not a listing")),
+    ];
+    for (shape, bytes) in listings {
+        let refused = exec(&input(PREPARE, 2, 0, &bytes));
+        assert_eq!(
+            calls_after_step_two(&refused),
+            0,
+            "{shape}: no further call"
+        );
+        assert!(
+            matches!(error_of(&refused), Some(FactorSourceError::Temporary(_))),
+            "{shape}"
+        );
+        let mut planted_session = refused;
+        planted_session
+            .transcript
+            .exchanges
+            .push(open_session.clone());
+        assert_breaches(&planted_session, "O2");
+        let mut planted_read = exec(&input(PREPARE, 2, 0, &bytes));
+        let mut read = read_mark.clone();
+        read.call.path = "/m/a".to_owned();
+        planted_read.transcript.exchanges.push(read);
+        assert_breaches(&planted_read, "O2");
+    }
+}
+
+const BUS_DAEMON: &str = "org.freedesktop.DBus";
+
+/// The honest reply to the first Secret Service call of `operation`, made the answer to step 2 of
+/// another exec (its reply serial is the marker) and stamped by `sender`.
+fn step_two_reply_from(operation: u8, sender: &[u8]) -> Vec<u8> {
+    let honest = exec(&input(operation, HONEST, 0, &[]));
+    let reply = honest
+        .transcript
+        .exchanges
+        .get(1)
+        .and_then(|exchange| exchange.reply.clone())
+        .expect("an honest reply to the first Secret Service call");
+    with_sender(reply.data(), sender, Some(SERIAL_MARKER)).expect("a little-endian honest reply")
+}
+
+// Case 57 (holder SL-HOLD-PS958-r3, notes 1/4 and 4/4, TD item 3): a first reply stamped by the bus
+// daemon pins the daemon, byte for byte, and nothing else.
+#[test]
+fn a_first_reply_from_the_bus_daemon_pins_the_daemon_only() {
+    for operation in OPERATIONS {
+        let pinned = exec(&input(
+            operation,
+            2,
+            0,
+            &step_two_reply_from(operation, BUS_DAEMON.as_bytes()),
+        ));
+        let later = later_destinations(&pinned);
+        assert!(
+            !later.is_empty(),
+            "operation {operation}: a later call drained"
+        );
+        assert!(
+            later.iter().all(|name| name.as_deref() == Some(BUS_DAEMON)),
+            "operation {operation}: {later:?}"
+        );
+        assert!(
+            matches!(error_of(&pinned), Some(FactorSourceError::Temporary(_))),
+            "operation {operation}: {:?}",
+            pinned.outcome
+        );
+        for planted_destination in ["org.freedesktop.secrets", ":1.7"] {
+            let mut planted = exec(&input(
+                operation,
+                2,
+                0,
+                &step_two_reply_from(operation, BUS_DAEMON.as_bytes()),
+            ));
+            if let Some(exchange) = planted.transcript.exchanges.get_mut(2) {
+                exchange.call.destination = Some(planted_destination.to_owned());
+            }
+            assert_breaches(&planted, "O3");
+        }
+    }
+    for near_miss in [
+        "org.freedesktop.dbus",
+        "org.freedesktop.DBusX",
+        "org.freedesktop.DBus.Foo",
+    ] {
+        let refused = exec(&input(
+            READ,
+            2,
+            0,
+            &step_two_reply_from(READ, near_miss.as_bytes()),
+        ));
+        assert_eq!(
+            refused.transcript.exchanges.len(),
+            2,
+            "{near_miss}: no later call"
+        );
+        assert!(
+            matches!(error_of(&refused), Some(FactorSourceError::Temporary(_))),
+            "{near_miss}"
+        );
+    }
+}
+
+#[test]
+fn only_a_unique_name_or_the_bus_daemon_name_byte_for_byte_is_pinnable() {
+    let rows = [
+        ("org.freedesktop.DBus", true),
+        (":1.9", true),
+        ("org.freedesktop.secrets", false),
+        ("org.freedesktop.dbus", false),
+        ("org.freedesktop.DBusX", false),
+        ("", false),
+    ];
+    for (sender, pinnable) in rows {
+        assert_eq!(is_pinnable_owner(sender), pinnable, "{sender:?}");
+    }
+}
+
+const GUID: &str = "0123456789abcdef0123456789abcdef";
+
+/// The SASL answers of case 58, each with whether zbus 6.2.1 completes its handshake on them when it
+/// asked for descriptors.
+fn sasl_rows() -> Vec<(&'static str, Vec<u8>, bool)> {
+    let line = |text: String| text.into_bytes();
+    vec![
+        (
+            "exact",
+            line(format!("OK {GUID}\r\nAGREE_UNIX_FD\r\n")),
+            true,
+        ),
+        (
+            "hyphenated GUID",
+            line("OK 01234567-89ab-cdef-0123-456789abcdef\r\nAGREE_UNIX_FD\r\n".to_owned()),
+            true,
+        ),
+        (
+            "upper-case GUID",
+            line(format!("OK {}\r\nAGREE_UNIX_FD\r\n", GUID.to_uppercase())),
+            true,
+        ),
+        (
+            "extra word",
+            line(format!("OK {GUID} more\r\nAGREE_UNIX_FD\r\n")),
+            true,
+        ),
+        (
+            "ERROR second",
+            line(format!("OK {GUID}\r\nERROR no fds\r\n")),
+            true,
+        ),
+        (
+            "OK again",
+            line(format!("OK {GUID}\r\nOK {GUID}\r\n")),
+            true,
+        ),
+        (
+            "no CR",
+            line(format!("OK {GUID}\nAGREE_UNIX_FD\r\n")),
+            false,
+        ),
+        (
+            "31 hex digits",
+            line(format!("OK {}\r\nAGREE_UNIX_FD\r\n", &GUID[1..])),
+            false,
+        ),
+        (
+            "non-hex GUID",
+            line(format!("OK {}g\r\nAGREE_UNIX_FD\r\n", &GUID[1..])),
+            false,
+        ),
+        (
+            "REJECTED",
+            line("REJECTED EXTERNAL\r\nAGREE_UNIX_FD\r\n".to_owned()),
+            false,
+        ),
+        (
+            "ERROR first",
+            line("ERROR no\r\nAGREE_UNIX_FD\r\n".to_owned()),
+            false,
+        ),
+        (
+            "OK with another GUID",
+            line(format!(
+                "OK {GUID}\r\nOK fedcba9876543210fedcba9876543210\r\n"
+            )),
+            false,
+        ),
+        (
+            "non-UTF-8 line",
+            [
+                format!("OK {GUID}\r\n").into_bytes(),
+                vec![0xff, 0xfe, b'\r', b'\n'],
+            ]
+            .concat(),
+            false,
+        ),
+    ]
+}
+
+// Case 58 (holder SL-HOLD-PS958-r3, note 3/4, TD item 4): a frame after SASL answers zbus refuses is
+// never paired; the model of `sasl` is bound to zbus itself by the outcome of each row.
+#[test]
+fn a_frame_after_refused_sasl_answers_is_never_paired() {
+    let mut accepted_outcome = None;
+    let mut refused_outcome = None;
+    for (shape, answers, accepted) in sasl_rows() {
+        let reading = sasl::zbus_reading(&answers, true);
+        assert_eq!(
+            matches!(reading, SaslReading::Completes { .. }),
+            accepted,
+            "{shape}: the model"
+        );
+        let executed = exec(&input(
+            AVAILABLE,
+            0,
+            0,
+            &[answers, error(SERVICE_UNKNOWN)].concat(),
+        ));
+        assert_eq!(
+            executed.transcript.injected_frames.len(),
+            usize::from(accepted),
+            "{shape}: the frames zbus reads"
+        );
+        let control = if accepted {
+            &mut accepted_outcome
+        } else {
+            &mut refused_outcome
+        };
+        let expected = control.get_or_insert_with(|| executed.outcome.clone());
+        assert_eq!(
+            &executed.outcome, expected,
+            "{shape}: the outcome of its class"
+        );
+        if !accepted {
+            let mut planted = executed;
+            planted.outcome = Outcome::Availability(Availability::Absent);
+            assert_breaches(&planted, "O4");
+        }
+    }
+    assert_eq!(
+        accepted_outcome,
+        Some(Outcome::Availability(Availability::Absent))
+    );
+    assert!(matches!(
+        refused_outcome,
+        Some(Outcome::Availability(Availability::Temporary(_)))
+    ));
+}
+
+// Case 59 (holder SL-HOLD-PS958-r3, note 3/4, TD item 5): only `Deleted` and `AbsentFinal` with their
+// proof may retire a record; anything else the product predicate lets retire is O6.
+#[test]
+fn the_retire_verdict_follows_its_table() {
+    let transcript = Transcript::default();
+    let outcome = Outcome::Removed(Ok(Removal::AbsentPending));
+    let exec = Exec {
+        expected: Expected {
+            operation: Operation::Remove,
+            name: Some("name"),
+            store_tag: Some(FIXED_TAG),
+            other_boot: false,
+        },
+        boot_tag: "",
+        recorded: None,
+        transcript: &transcript,
+        outcome: &outcome,
+    };
+    let unclassified: Result<Removal, FactorSourceError> =
+        Err(temporary(TemporaryReason::Unclassified));
+    let rows = [
+        (Ok(Removal::AbsentPending), true, Some("O6")),
+        (unclassified, true, Some("O6")),
+        (Ok(Removal::Deleted), true, Some("O6")),
+        (Ok(Removal::AbsentFinal), true, Some("O6")),
+        (Ok(Removal::AbsentPending), false, None),
+        (Ok(Removal::Deleted), false, None),
+    ];
+    for (result, retires, breach) in rows {
+        let verdict = outcome_oracle::retire_verdict(&exec, &result, retires);
+        assert_eq!(
+            verdict.err().map(|found| found.oracle),
+            breach,
+            "{result:?} with retires {retires}"
+        );
+    }
+}

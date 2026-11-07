@@ -10,7 +10,7 @@ use std::{
 use pigeon_crypto::{
     account::AccountId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    local_protection::{create_password_only_with_seed, database_key::create_database_key},
+    local_protection::database_key::create_database_key,
     password::Password,
     registration_id::RegistrationId,
     seed::Seed,
@@ -23,7 +23,10 @@ use super::vault::MemoryVault;
 use crate::{
     linking::{DeviceDraft, DeviceDrafter, DraftError},
     mailbox_vault::SharedVault,
-    profile::environment::DraftEnvironment,
+    profile::{
+        environment::{DraftEnvironment, Environment},
+        key_protection::draft_root_key,
+    },
 };
 
 /// Makes the [`MemoryDraft`] of a new device, and activates it.
@@ -111,21 +114,26 @@ impl MemoryDrafter {
         &self.slots
     }
 
+    /// The environment of this drafter: its activation runs the set-up, the
+    /// clean-up and the first open of the profile in it (one T1 store, holder
+    /// SL-HOLD-PS959-r3 A2).
+    pub(super) const fn environment(&self) -> &Environment {
+        self.environment.environment()
+    }
+
     fn make(&self, seed: &Seed) -> Result<Secrets, DraftError> {
         let typed = self.slots.typed_password().ok_or(DraftError)?;
         let password = Password::for_set(&typed).map_err(|_| DraftError)?;
         // Argon2id at the spec floor: about a second and 256 MiB (ADR 0002).
-        let environment = self.environment.environment();
-        let (root_key, wrapped_root_key) = environment
-            .with(|unlock_environment| {
-                create_password_only_with_seed(
-                    &password,
-                    seed,
-                    environment.wall_clock(),
-                    unlock_environment,
-                )
-            })
-            .map_err(|_| DraftError)?;
+        // Password only: a draft holds no item of the credential store; a link
+        // on T1 re-wraps this root key at its activation (card PS-959, holder
+        // SL-HOLD-PS959-r3 A5).
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the password-only root key of a draft, re-wrapped onto T1 at its activation when the store answers (card PS-959, holder SL-HOLD-PS959-r3 A5)"
+        )]
+        let made = draft_root_key(&password, seed, self.environment.environment());
+        let (root_key, wrapped_root_key) = made.map_err(|_| DraftError)?;
         let (database_key, wrapped_database_key) =
             create_database_key(&root_key).map_err(|_| DraftError)?;
         // Hedged: the profile is unlocked here, so `HK` is in hand, and the

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::profile::VerifiedProfile;
+use pigeon_crypto::signature_gate::{Slot, VerificationGate};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, Transaction};
 
@@ -17,6 +18,7 @@ use crate::records::RecordStoreError;
 use crate::records::database::RecordDatabase;
 use crate::records::device_list::AccountKeyLookup;
 use crate::records::identity_doc::{KeyCheck, check_keys};
+use crate::records::verification_gate::refused_or_busy;
 use crate::records::versioned::{
     self, FloorVerdict, Header, RecordPublishOutcome, RecordTable, StoredRecord, check_floor,
 };
@@ -25,6 +27,8 @@ use crate::records::write_path::{self, Decided, Publication};
 /// The node's `Profile` store on a `SQLite` file.
 pub struct SqliteProfileStore {
     keys: Arc<dyn AccountKeyLookup>,
+    /// The node's one verification gate, shared by every record store.
+    gate: Arc<VerificationGate>,
     database: RecordDatabase,
 }
 
@@ -39,13 +43,19 @@ impl std::fmt::Debug for SqliteProfileStore {
 impl SqliteProfileStore {
     /// Opens (and creates, if needed) the store in the database at `path`,
     /// the file of the `IdentityDoc` store. `keys` supplies the keys of the
-    /// stored `IdentityDoc`s.
+    /// stored `IdentityDoc`s and `gate` is the node's one verification gate
+    /// (`DirectoryStores::open_for`).
     ///
     /// # Errors
     /// [`RecordStoreError::Database`] when the file cannot be opened or set up.
-    pub fn open(path: &Path, keys: Arc<dyn AccountKeyLookup>) -> Result<Self, RecordStoreError> {
+    pub fn open(
+        path: &Path,
+        keys: Arc<dyn AccountKeyLookup>,
+        gate: Arc<VerificationGate>,
+    ) -> Result<Self, RecordStoreError> {
         Ok(Self {
             keys,
+            gate,
             database: RecordDatabase::open(path)?,
         })
     }
@@ -57,9 +67,12 @@ impl ProfileStore for SqliteProfileStore {
             Ok(header) => header,
             Err(error) => return Ok(RecordPublishOutcome::Invalid(error)),
         };
+        // One slot for the whole request: a cold lookup of the keys and the
+        // signature check share one permit.
+        let mut slot = self.gate.slot();
         // Before the lock: see `AccountKeyLookup`. The write path re-checks the
         // keys inside the transaction.
-        let Some(keys) = self.keys.account_keys(&header.account_id)? else {
+        let Some(keys) = self.keys.account_keys(&header.account_id, &mut slot)? else {
             return Ok(RecordPublishOutcome::UnknownAccount);
         };
         let publication = ProfilePublication {
@@ -67,7 +80,7 @@ impl ProfileStore for SqliteProfileStore {
             header,
             keys: &keys,
         };
-        write_path::publish(&self.database, &publication)
+        write_path::publish(&self.database, &publication, &mut slot)
     }
 
     fn fetch(
@@ -109,6 +122,7 @@ impl Publication for ProfilePublication<'_> {
     fn decide(
         &self,
         row: &Self::Row,
+        slot: &mut Slot<'_>,
     ) -> Result<Decided<Pending, RecordPublishOutcome>, RecordStoreError> {
         let format = match check_floor(row.as_ref(), self.record, self.header) {
             FloorVerdict::Settled(outcome) => return Ok(Decided::Answer(outcome)),
@@ -116,12 +130,14 @@ impl Publication for ProfilePublication<'_> {
         };
         let floor = row.as_ref().map(|stored| stored.floor);
         Ok(
-            match VerifiedProfile::verify(self.record, self.keys, floor) {
+            match VerifiedProfile::verify_gated(self.record, self.keys, floor, slot) {
                 Ok(verified) => Decided::Write(Pending {
                     format,
                     version: verified.version(),
                 }),
-                Err(error) => Decided::Answer(RecordPublishOutcome::Invalid(error)),
+                Err(gated) => {
+                    Decided::Answer(RecordPublishOutcome::Invalid(refused_or_busy(gated)?))
+                }
             },
         )
     }

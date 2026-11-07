@@ -65,14 +65,33 @@ mod source;
 #[cfg(test)]
 mod tests;
 
+/// The seal of [`MonotonicClock`] (PS-765, holder SL-HOLD-PS765 H1): the module is
+/// private, so no crate outside this one can name `Sealed`, and a `MonotonicClock`
+/// impl outside it fails with E0277 (the supertrait is missing) whatever the
+/// spelling: a `use` rename, a nested path, a `macro_rules!` or a procedural
+/// macro, because the compiler checks the impl after expansion.
+mod sealed {
+    /// Implemented for [`super::SuspendCountingClock`] and, under `cfg(test)` or
+    /// the `test-support` feature, for `ManualMonotonicClock`. Nothing
+    /// else implements it: there is no blanket impl and none for `Arc`, `Box` or
+    /// `&T`, so a wrapper around a real clock is not a clock either.
+    pub trait Sealed {}
+}
+
 /// A monotonic time source: the Argon2 duration of the raise policy (ADR
 /// 0002 section 2.5: "the monotonic time of the Argon2 call just performed")
 /// and the deadlines of device linking (ADR 0025 sections 2.8.4 and 2.8.5,
 /// values LV10 and LV12).
 ///
-/// The production implementation is [`SuspendCountingClock`]; a deadline must
-/// never be measured on a clock that stops while the device is suspended.
-pub trait MonotonicClock: Send + Sync {
+/// The trait is sealed (PS-765): the only product implementation is
+/// [`SuspendCountingClock`], and the only other one is the test double
+/// `ManualMonotonicClock`, which exists under `cfg(test)` or the
+/// `test-support` feature and never in a product build. A deadline must never
+/// be measured on a clock that stops while the device is suspended, and the
+/// compiler now refuses a clock written anywhere else. A target that needs
+/// another source adds it to this crate; a host cannot pass its own clock (ADR
+/// 0004 section 4, holder SL-HOLD-PS765, criterion 4).
+pub trait MonotonicClock: Send + Sync + sealed::Sealed {
     /// Time since an arbitrary fixed origin; never decreases.
     fn now(&self) -> Duration;
 }
@@ -106,9 +125,84 @@ impl SuspendCountingClock {
     }
 }
 
+impl sealed::Sealed for SuspendCountingClock {}
+
 impl MonotonicClock for SuspendCountingClock {
     fn now(&self) -> Duration {
         self.elapsed.now()
+    }
+}
+
+/// The deterministic [`MonotonicClock`] of tests: it shows the time a test sets and
+/// moves only when a test says so ([`Self::advance`]) or by a fixed step per read
+/// ([`Self::stepping`]).
+///
+/// It takes no closure and no time source, so it cannot be built into a clock
+/// that wraps a real one. It exists only under `cfg(test)` or the `test-support`
+/// feature, which other crates enable in their `[dev-dependencies]` only (rule
+/// `platform-test-support`); a product artifact carries no `ManualMonotonicClock`
+/// symbol (`tools/dev/product-artifact-check.sh`). Clones share one time, so a
+/// test keeps a handle, gives a clone to the code under test and advances the
+/// handle (PS-765, holder SL-HOLD-PS765 H2). Not a secret.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone)]
+pub struct ManualMonotonicClock {
+    /// The time shown, in nanoseconds, shared by every clone.
+    nanos: std::sync::Arc<AtomicU64>,
+    /// How far each read moves the time after it returns, in nanoseconds.
+    step_nanos: u64,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl ManualMonotonicClock {
+    /// A clock that shows zero at every read until [`Self::advance`] moves it.
+    #[must_use]
+    pub fn stopped() -> Self {
+        Self::stepping(Duration::ZERO)
+    }
+
+    /// A clock whose first read shows zero and whose every read moves it by
+    /// `step` afterwards: the n-th read (from zero) shows `n * step`.
+    #[must_use]
+    pub fn stepping(step: Duration) -> Self {
+        Self {
+            nanos: std::sync::Arc::new(AtomicU64::new(0)),
+            step_nanos: Self::saturating_nanos(step),
+        }
+    }
+
+    /// Moves the time of this clock, and of every clone of it, forward by `by`.
+    /// The time saturates at `u64::MAX` nanoseconds (about 584 years) and never
+    /// decreases.
+    pub fn advance(&self, by: Duration) {
+        let by = Self::saturating_nanos(by);
+        self.nanos
+            .update(Ordering::SeqCst, Ordering::SeqCst, |shown| {
+                shown.saturating_add(by)
+            });
+    }
+
+    /// Whole nanoseconds of `duration`, `u64::MAX` beyond that.
+    fn saturating_nanos(duration: Duration) -> u64 {
+        u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl sealed::Sealed for ManualMonotonicClock {}
+
+#[cfg(any(test, feature = "test-support"))]
+impl MonotonicClock for ManualMonotonicClock {
+    fn now(&self) -> Duration {
+        let step = self.step_nanos;
+        // `update` returns the value before the update: the read shows it, and
+        // the update moves the stored time by one step for the next read.
+        let shown = self
+            .nanos
+            .update(Ordering::SeqCst, Ordering::SeqCst, |shown| {
+                shown.saturating_add(step)
+            });
+        Duration::from_nanos(shown)
     }
 }
 

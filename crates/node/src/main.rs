@@ -71,8 +71,20 @@ fn main() -> ExitCode {
     if hardening == Hardening::Unsupported {
         tracing::warn!("this platform cannot disable core dumps for the node process");
     }
+    // The runtime is built before `run` validates the configuration, and its
+    // blocking-thread cap depends on a validated value: the two directory job
+    // bounds and the sweep (PS-397, spec 4.5). The tokio default of 512 would let
+    // a job past its bound wait in an unbounded pending queue.
+    let limits = match config.verification_limits() {
+        Ok(limits) => limits,
+        Err(err) => {
+            eprintln!("pigeon-node: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let outcome = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
+        .max_blocking_threads(limits.blocking_threads())
         .build()
         .map_err(Box::<dyn std::error::Error>::from)
         .and_then(|runtime| runtime.block_on(run(config)));

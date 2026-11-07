@@ -1,30 +1,51 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The platform side of opening a profile: memory reading, a monotonic clock
-//! and the one raise attempt of this process (ADR 0002 section 2.5). Kept out
-//! of `profile.rs` (PS-685) to keep that file under the size limit.
+//! The platform side of opening a profile: memory reading, a monotonic clock,
+//! the one raise attempt of this process (ADR 0002 section 2.5), the T1 store
+//! of this target and the first-run choice of the caller (ADR 0008 section 2.3
+//! rules 3 and 5, card PS-959). Kept out of `profile.rs` (PS-685) to keep that
+//! file under the size limit.
+//!
+//! The T1 store is a field no caller fills (holder SL-HOLD-PS959 H2 and
+//! SL-HOLD-PS959-r3 A2): every constructor takes it from
+//! [`os_keychain_source`], which takes no argument, so neither a product caller
+//! nor an integration test can hand a profile another store. This one field is
+//! the source of every set-up, every T1 unlock and every clean-up of the
+//! attempt list. The unit tests of this crate get a store that answers
+//! `Absent` and refuses every call instead (`UnitKeyStore`), so no unit test
+//! reaches a session bus, also on a machine that has one; a test that needs a
+//! counting store installs one on its own thread (`test_environment::with_key_store`),
+//! and every environment made on that thread while it runs takes it.
 //! [`DraftEnvironment`], the public name under which a new device's draft takes
 //! the same environment (PS-711, review SL-PS711 F9), lives here too.
 //!
 //! The monotonic clock is `pigeon_platform::monotonic::SuspendCountingClock`,
 //! which counts the time the device is suspended (card PS-233); the `Instant`
-//! of `std` does not on Linux, Android, macOS and iOS.
+//! of `std` does not on Linux, Android, macOS and iOS. Its `start` is banned in
+//! `clippy.toml` and called at exactly three reviewed statements of this crate:
+//! the two below and `ExistingDevice::with_platform_clock` (PS-765).
 
 use pigeon_crypto::{
     kdf::UnlockBudget,
     local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
 };
+#[cfg(not(test))]
+use pigeon_platform::keystore::os_keychain_source;
 use pigeon_platform::{
     clock::{Clock, SystemClock},
+    keystore::FactorSource,
     memory::MemoryProbe,
     monotonic::SuspendCountingClock,
 };
 
+use super::key_protection::FirstRunChoice;
+
 /// The platform side of the unlock chain: memory reading, a monotonic clock
 /// and the one raise attempt of this process (ADR 0002 section 2.5).
 ///
-/// The password rule is [`PasswordRule::Mandatory`]: this client only writes
-/// password-only profiles, so a wrap of another mode is refused (ADR 0008
-/// section 2.9 rule 1) instead of being read.
+/// The password rule is [`PasswordRule::Mandatory`]: every wrap this client
+/// writes or reads has a password (tier T2 password only, tier T1 password and
+/// factor), so a no-password wrap is refused (ADR 0008 section 2.9 rule 1)
+/// instead of being read.
 pub(crate) struct Environment {
     memory: Box<dyn MemoryProbe>,
     clock: Box<dyn MonotonicClock>,
@@ -32,6 +53,13 @@ pub(crate) struct Environment {
     /// time from (ADR 0013 section 3.2, rows 3 and 26).
     wall_clock: Box<dyn Clock>,
     gate: UpgradeGate,
+    /// The T1 store of this target (see the module documentation): never a
+    /// parameter of a constructor.
+    os_keychain: Box<dyn FactorSource>,
+    /// What a first run does when the T1 store cannot answer (ADR 0008 section
+    /// 2.3 rule 3): [`FirstRunChoice::FollowSelection`] unless the caller of a
+    /// `_with_choice` entry asked for the password-only tier.
+    first_run_choice: FirstRunChoice,
 }
 
 impl Environment {
@@ -40,9 +68,17 @@ impl Environment {
     /// new device's draft takes this one through [`DraftEnvironment::system`],
     /// and its tests pass their own ports.
     pub(crate) fn system() -> Self {
+        // The `expect` sits on this one statement, not on the function: the keylint suppression-site rule
+        // pins the statement (owner, node kind and digest, PS-765). It also proves `clippy.toml` still
+        // bans `SuspendCountingClock::start` for every other call in this crate.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 sections 2.8.4 and 2.8.5, PS-765)"
+        )]
+        let clock = SuspendCountingClock::start();
         Self::with_ports(
             Box::new(pigeon_platform::memory::SystemMemoryProbe),
-            Box::new(SuspendCountingClock::start()),
+            Box::new(clock),
         )
     }
 
@@ -64,7 +100,7 @@ impl Environment {
     pub(super) fn for_open() -> Self {
         Self::with_ports(
             Box::new(super::test_environment::UnknownMemory),
-            Box::new(SuspendCountingClock::start()),
+            Box::new(pigeon_platform::monotonic::ManualMonotonicClock::stopped()),
         )
     }
 
@@ -74,20 +110,48 @@ impl Environment {
     /// a confirmation. The advisory memory check of section 2.4 is skipped too:
     /// the profile is open, so the machine has derived the same key already.
     pub(crate) fn without_raise() -> Self {
-        Self::with_ports(
-            Box::new(UnreadMemory),
-            Box::new(SuspendCountingClock::start()),
-        )
+        // The `expect` sits on this one statement, not on the function: the keylint suppression-site rule
+        // pins the statement (owner, node kind and digest, PS-765). It also proves `clippy.toml` still
+        // bans `SuspendCountingClock::start` for every other call in this crate.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 sections 2.8.4 and 2.8.5, PS-765)"
+        )]
+        let clock = SuspendCountingClock::start();
+        Self::with_ports(Box::new(UnreadMemory), Box::new(clock))
     }
 
-    /// An environment over the given ports, with a raise attempt not yet taken.
+    /// An environment over the given ports, with a raise attempt not yet taken,
+    /// the T1 store of this build and a first run that follows the selection.
     pub(crate) fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
         Self {
             memory,
             clock,
             wall_clock: Box::new(SystemClock),
             gate: UpgradeGate::new(),
+            os_keychain: os_keychain_of_this_build(),
+            first_run_choice: FirstRunChoice::FollowSelection,
         }
+    }
+
+    /// This environment with `choice` as the first-run choice: the explicit
+    /// input of the `_with_choice` entries, never derived from an error (ADR
+    /// 0008 section 2.3 rules 1 and 3, holder SL-HOLD-PS959-r3 A3).
+    pub(crate) const fn with_first_run_choice(mut self, choice: FirstRunChoice) -> Self {
+        self.first_run_choice = choice;
+        self
+    }
+
+    /// The first-run choice of this call.
+    pub(crate) const fn first_run_choice(&self) -> FirstRunChoice {
+        self.first_run_choice
+    }
+
+    /// The T1 store of this environment: the one source of the set-up, the T1
+    /// unlock and the clean-up of a profile (holder SL-HOLD-PS959-r3 A2). Only
+    /// `key_protection` calls its methods (the bans of `clippy.toml`).
+    pub(crate) fn os_keychain(&self) -> &dyn FactorSource {
+        self.os_keychain.as_ref()
     }
 
     /// This environment with `wall_clock` as the clock of the root key hedge
@@ -118,6 +182,32 @@ impl Environment {
         })
     }
 }
+
+/// The T1 store of a product build: the adapter of this target, from the one
+/// source function (ADR 0008 section 2.3 rule 5 (a)).
+#[cfg(not(test))]
+fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
+    Box::new(os_keychain_source())
+}
+
+/// The T1 store of the unit tests of this crate: absent, and every call refused
+/// as temporary, so no unit test reaches a session bus (holder SL-HOLD-PS959-r3
+/// A2), unless the test installed a counting store on its thread
+/// (`test_environment::with_key_store`).
+#[cfg(test)]
+fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
+    super::test_environment::key_store_of_this_thread()
+}
+
+/// Pins of the constructors (holder SL-HOLD-PS959-r3 6/8): none takes a T1
+/// store, so no caller can pass one.
+const _: fn() -> Environment = Environment::system;
+const _: fn() -> Environment = Environment::for_open;
+const _: fn() -> Environment = Environment::without_raise;
+const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> Environment = Environment::with_ports;
+const _: fn() -> DraftEnvironment = DraftEnvironment::system;
+const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> DraftEnvironment =
+    DraftEnvironment::with_ports;
 
 /// A memory reading that reports nothing: no advisory check and no raise.
 struct UnreadMemory;
@@ -157,7 +247,8 @@ impl DraftEnvironment {
         Self(self.0.with_wall_clock(wall_clock))
     }
 
-    /// The shared environment the draft runs its key derivation in.
+    /// The shared environment the draft runs its key derivation in, and its
+    /// activation its set-up, its clean-up and its first open.
     pub(crate) const fn environment(&self) -> &Environment {
         &self.0
     }

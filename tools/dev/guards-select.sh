@@ -29,6 +29,17 @@
 # Output: base sha, changed count, one RAN or SKIP line per family (paths only, never git
 # configuration, remote URLs or git's own messages), then the seconds per family.
 #
+# The cross-namespace reminder (card PS-988, review SL-PS982 finding F-B). The test of the Secret Service
+# adapter against a bus in another pid namespace (`tools/dev/secret-service/cross-ns.sh`, ADR 0008 section
+# 2.7) needs CAP_SYS_ADMIN and the docker socket, so it is a host step and no recipe runs it. The selector
+# is the one place of the card tier that sees the changed paths, so it prints a REMIND line (at the start,
+# and again at the end of a green run) when a changed path is on the closed list `gs_cross_ns_for_path`, or
+# when the changed set cannot be trusted. It never changes the selection, a recipe or the exit code. The
+# list over-approximates on purpose: a path match cannot see which package of the `zbus`, `rustix` or `nix`
+# closure a lock or manifest edit moved (a `zvariant` bump changes the bus without naming `zbus`), and a
+# reminder that is too wide costs one host run, one that is too narrow hides a T1 regression. The gate
+# (`just guards`, `just ci`) has no selector and prints no reminder: docs/dev.md lists the host step there.
+#
 # Use (from the repository root, through ./dev in the toolchain container): bash tools/dev/guards-select.sh
 # Exit codes: 0 every selected family passed, 1 one failed (later families do not run), 2 usage error.
 # Docker-free self-test: bash tools/dev/guards-select-selftest.sh (first step of `just guards-card`).
@@ -36,7 +47,7 @@
 # Crates whose source can invalidate the ban rows that member clippy.toml files name
 # (CORRECTION F5): the owner of every `pigeon_<x>::` path in a member clippy.toml. A self-test
 # compares this list with the files in both directions (`gs_check_owner_list`).
-GS_OWNER_CRATES="core crypto platform store"
+GS_OWNER_CRATES="core crypto platform sdk store"
 
 # Closed list of workspace members, compared with the root Cargo.toml by `gs_check_member_list`.
 GS_MEMBER_DIRS="crates/proto crates/crypto crates/store crates/net crates/core crates/platform crates/win32 crates/image crates/sdk crates/sdk-node crates/cli crates/node apps/client"
@@ -101,6 +112,55 @@ gs_families_for_path() {
         fi
     done
     return 0
+}
+
+# Status 0 when a change to the path asks for the host step cross-ns.sh (the closed list below), status 1
+# otherwise. Pure: no file is read. A path of a shape the table cannot read (empty, absolute, `..`, a
+# trailing slash, a double slash) asks for it too, as `gs_families_for_path` selects every family for it.
+#   Cargo.lock, Cargo.toml     the root lock and manifest: every version, feature and source of the closure
+#   crates/<x>/Cargo.toml      a member manifest: it can name `zbus`, `rustix` or `nix` or switch their features
+#   apps/<x>/Cargo.toml        the same for the client
+#   crates/platform/<dir>/bus.rs  the Secret Service bus adapter, wherever it sits below the platform crate
+#   crates/platform/<dir>/cross_namespace.rs  the test that the host step runs
+#   tools/dev/secret-service/cross-ns.sh, cross-ns-daemons.sh, count-check.sh  the runner, its bus side and the
+#                              count check it ends with: an edit there can turn the host step green without a test
+gs_cross_ns_for_path() {
+    case $1 in
+        '' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*) return 0 ;;
+        Cargo.lock) return 0 ;;
+        Cargo.toml) return 0 ;;
+        crates/*/Cargo.toml) return 0 ;;
+        apps/*/Cargo.toml) return 0 ;;
+        crates/platform/*/bus.rs) return 0 ;;
+        crates/platform/*/cross_namespace.rs) return 0 ;;
+        tools/dev/secret-service/cross-ns.sh) return 0 ;;
+        tools/dev/secret-service/cross-ns-daemons.sh) return 0 ;;
+        tools/dev/secret-service/count-check.sh) return 0 ;;
+    esac
+    return 1
+}
+
+# Sets GS_CROSS_NS_REASON to the first changed path on the list, to a fixed text when the changed set is
+# unknown, and to the empty text otherwise.
+gs_cross_ns_select() {
+    local path
+    GS_CROSS_NS_REASON=
+    if [[ -n ${GS_FAIL_REASON:-} ]]; then
+        GS_CROSS_NS_REASON="changed set unknown, $GS_FAIL_REASON"
+        return 0
+    fi
+    for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}"; do
+        if gs_cross_ns_for_path "$path"; then
+            printf -v GS_CROSS_NS_REASON '%q' "$path"
+            return 0
+        fi
+    done
+}
+
+# Prints the REMIND line when gs_cross_ns_select found a reason. Fixed text plus the reason: never git output.
+gs_cross_ns_report() {
+    [[ -n $GS_CROSS_NS_REASON ]] || return 0
+    printf 'guards-card: REMIND cross-ns (%s): host step, run by hand: DEV_VOL_TARGET=<card volume> bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-<card> (docs/dev.md, "The cross-namespace test")\n' "$GS_CROSS_NS_REASON"
 }
 
 # Status 0 when an ignored path under crates, apps or tools/guards is build output or tool litter: a
@@ -402,10 +462,13 @@ gs_main() {
     cd "$GS_ROOT" || return 1
     gs_changed_paths
     gs_select
+    gs_cross_ns_select
     gs_report
+    gs_cross_ns_report
     [[ $GS_RUN_self_tests -eq 0 ]] || gs_run_family self-tests guards-self-tests || return 1
     [[ $GS_RUN_scan -eq 0 ]] || gs_run_family scan guards-scan || return 1
     [[ $GS_RUN_keylint -eq 0 ]] || gs_run_family keylint guards-keylint || return 1
+    gs_cross_ns_report
 }
 
 # Executed directly (not sourced): select and run.

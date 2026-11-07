@@ -12,10 +12,11 @@ use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
 use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
 use pigeon_sdk::NoticeAnswer;
+use pigeon_sdk::profile::FirstRunChoice;
 
 use super::{
-    AnswerChangeArgs, Cli, Command, CreateIdentityArgs, ReceiveArgs, RecoverArgs, RecoverMode,
-    SendArgs,
+    AnswerChangeArgs, ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ReceiveArgs,
+    RecoverArgs, RecoverMode, SendArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -63,6 +64,20 @@ fn answer_change(arguments: &[&str]) -> AnswerChangeArgs {
     }
 }
 
+fn unlock(arguments: &[&str]) -> UnlockArgs {
+    match parse(arguments).expect("a valid `unlock`").command {
+        Command::Unlock(args) => args,
+        other => panic!("not an `unlock`: {other:?}"),
+    }
+}
+
+fn change_arguments(arguments: &[&str]) -> ChangePasswordArgs {
+    match parse(arguments).expect("a valid `change-password`").command {
+        Command::ChangePassword(args) => args,
+        other => panic!("not a `change-password`: {other:?}"),
+    }
+}
+
 fn path(text: &str) -> PathBuf {
     PathBuf::from(text)
 }
@@ -77,7 +92,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_five_commands() {
+fn the_program_has_exactly_the_seven_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -88,10 +103,12 @@ fn the_program_has_exactly_the_five_commands() {
         names,
         [
             "answer-change",
+            "change-password",
             "create-identity",
             "receive",
             "recover",
-            "send"
+            "send",
+            "unlock"
         ]
     );
 }
@@ -743,6 +760,24 @@ fn recover_makes_a_profile_unless_a_settling_flag_is_given() {
     assert_eq!(finish.mode, RecoverMode::Finish);
     let give_up = recover(&["recover", "--profile", "p", "--node", NODE, "--give-up"]);
     assert_eq!(give_up.mode, RecoverMode::GiveUp);
+    let resume = recover(&["recover", "--profile", "p", "--node", NODE, "--resume"]);
+    assert_eq!(resume.mode, RecoverMode::Resume);
+}
+
+#[test]
+fn recover_refuses_resume_beside_either_settling_flag() {
+    for other in ["--finish", "--give-up"] {
+        let error = refusal(&[
+            "recover",
+            "--profile",
+            "p",
+            "--node",
+            NODE,
+            "--resume",
+            other,
+        ]);
+        assert_eq!(error.kind(), ErrorKind::ArgumentConflict, "{other}");
+    }
 }
 
 #[test]
@@ -757,6 +792,50 @@ fn recover_refuses_finish_and_give_up_together() {
         "--give-up",
     ]);
     assert_eq!(error.kind(), ErrorKind::ArgumentConflict);
+}
+
+#[test]
+fn only_the_password_only_flag_gives_the_password_only_choice() {
+    assert_eq!(
+        create_identity(&create_base()).first_run,
+        FirstRunChoice::FollowSelection
+    );
+    let mut arguments = create_base();
+    arguments.push("--password-only");
+    assert_eq!(
+        create_identity(&arguments).first_run,
+        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer
+    );
+    let plain = recover(&["recover", "--profile", "p", "--node", NODE]);
+    assert_eq!(plain.first_run, FirstRunChoice::FollowSelection);
+    let chosen = recover(&[
+        "recover",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--password-only",
+    ]);
+    assert_eq!(
+        chosen.first_run,
+        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer
+    );
+}
+
+#[test]
+fn recover_refuses_the_password_only_flag_beside_a_settling_flag() {
+    for other in ["--finish", "--give-up", "--resume"] {
+        let error = refusal(&[
+            "recover",
+            "--profile",
+            "p",
+            "--node",
+            NODE,
+            "--password-only",
+            other,
+        ]);
+        assert_eq!(error.kind(), ErrorKind::ArgumentConflict, "{other}");
+    }
 }
 
 #[test]
@@ -850,4 +929,75 @@ fn answer_change_refuses_a_change_that_is_not_a_number() {
         "mine",
     ]);
     assert_eq!(error.kind(), ErrorKind::ValueValidation);
+}
+
+#[test]
+fn unlock_takes_a_profile_and_an_optional_password_file_and_nothing_else() {
+    let plain = unlock(&["unlock", "--profile", "p"]);
+    let with_file = unlock(&["unlock", "--profile", "p", "--password-file", "f"]);
+
+    assert_eq!(plain.profile.profile, path("p"));
+    assert_eq!(plain.profile.password_file, None);
+    assert_eq!(with_file.profile.password_file, Some(path("f")));
+}
+
+#[test]
+fn unlock_has_no_node_no_network_and_no_first_run_flag() {
+    for flag in [
+        vec!["--node", NODE],
+        vec!["--network", "7075626c6963"],
+        vec!["--password-only"],
+        vec!["--new-password-file", "n"],
+    ] {
+        let mut arguments = vec!["unlock", "--profile", "p"];
+        arguments.extend(flag.iter().copied());
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::UnknownArgument,
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn unlock_needs_a_profile() {
+    assert_eq!(
+        refusal(&["unlock"]).kind(),
+        ErrorKind::MissingRequiredArgument
+    );
+}
+
+#[test]
+fn change_password_takes_a_profile_and_two_optional_password_files() {
+    let plain = change_arguments(&["change-password", "--profile", "p"]);
+    let with_files = change_arguments(&[
+        "change-password",
+        "--profile",
+        "p",
+        "--password-file",
+        "old",
+        "--new-password-file",
+        "new",
+    ]);
+
+    assert_eq!(plain.new_password_file, None);
+    assert_eq!(with_files.profile.password_file, Some(path("old")));
+    assert_eq!(with_files.new_password_file, Some(path("new")));
+}
+
+#[test]
+fn change_password_has_no_node_and_no_password_flag_with_a_value() {
+    for flag in [
+        vec!["--node", NODE],
+        vec!["--password", "secret"],
+        vec!["--new-password", "secret"],
+    ] {
+        let mut arguments = vec!["change-password", "--profile", "p"];
+        arguments.extend(flag.iter().copied());
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::UnknownArgument,
+            "{arguments:?}"
+        );
+    }
 }

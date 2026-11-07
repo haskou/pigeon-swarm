@@ -42,6 +42,25 @@ impl Profile {
         }
     }
 
+    /// The private prekeys the profile holds, opened, for a publication that is
+    /// sent again (card PS-738): the set whose public halves the kept batch
+    /// names. Read before the first request, so a set that does not open sends
+    /// nothing.
+    ///
+    /// # Errors
+    /// [`StoreError::PrivatePrekeysChanged`] when none is held (the state said
+    /// there were, so another handle removed them), the errors of opening the
+    /// held set.
+    pub(crate) fn load_held_private_prekeys(&self) -> Result<PrivatePrekeys, StoreError> {
+        private_prekeys::load(
+            &self.database,
+            &self.root_key,
+            self.device.registration_id(),
+            self.device_id,
+        )?
+        .ok_or(StoreError::PrivatePrekeysChanged)
+    }
+
     /// Seals `prekeys` under the root key and keeps them in the profile. Call
     /// it before the public halves are sent: if this fails nothing is sent, and
     /// if the send fails afterwards the keys are kept, which is safe.

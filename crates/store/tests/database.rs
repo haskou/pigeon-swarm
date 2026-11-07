@@ -13,11 +13,11 @@
 mod kdf_slots;
 
 use kdf_slots::exclusive_memory_lock;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
@@ -25,17 +25,33 @@ use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, create_database_key, open_database_key,
 };
+use pigeon_crypto::local_protection::factor_modes::os_keychain::create_with_os_keychain;
+use pigeon_crypto::local_protection::factor_modes::{FactorAccess, unlock_with_factor};
 use pigeon_crypto::local_protection::{
-    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UnlockedKind, UpgradeGate,
-    WrappedRootKey, change_password, create_password_only, unlock_password_only,
+    PasswordRule, RootKey, UnlockEnvironment, UnlockedKind, UpgradeGate, WrappedRootKey,
+    change_password, create_password_only, unlock_password_only,
 };
 use pigeon_crypto::password::Password;
-use pigeon_platform::key_files::{KeyFileTarget, ReadError};
+use pigeon_crypto::seed::Seed;
+use pigeon_platform::capability::Presence;
+use pigeon_platform::clock::SystemClock;
+use pigeon_platform::key_files::{
+    AttemptList, AttemptOrigin, KeyFileTarget, ReadError, RecordAttemptError, SiblingFile,
+    StagingPromotion, TargetRole,
+};
+use pigeon_platform::keystore::test_opening::OpenedForTests;
+use pigeon_platform::keystore::{
+    Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput, KeyLocator,
+    KeyLossReason, NewKey, PreparedLocator, RawOutput, Removal, T1Value,
+};
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
-use pigeon_store::key_files::{FileSystem, KeyFile, KeyFiles, Locator, PlatformFiles};
+use pigeon_store::key_files::{
+    FileSystem, KeyFile, KeyFiles, Locator, PlatformFiles, SupersededName,
+};
 
 /// `<db>.locator-<kk>`, derived here from the database path by the names of
 /// ADR 0008 section 2.10: the store hands out the path of no key file (PS-862,
@@ -64,18 +80,10 @@ impl MemoryProbe for UnknownMemory {
     }
 }
 
-struct CountingClock(AtomicU64);
-
-impl MonotonicClock for CountingClock {
-    fn now(&self) -> Duration {
-        Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
-    }
-}
-
 fn with_environment<R>(run: impl FnOnce(&UnlockEnvironment<'_>) -> R) -> R {
     let (memory, clock, gate) = (
         UnknownMemory,
-        CountingClock(AtomicU64::new(0)),
+        ManualMonotonicClock::stepping(Duration::from_millis(1)),
         UpgradeGate::new(),
     );
     let environment = UnlockEnvironment {
@@ -510,6 +518,39 @@ impl FileSystem for CountingFiles {
         self.count();
         PlatformFiles.restrict_to_owner(path)
     }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        self.count();
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        self.count();
+        PlatformFiles.record_superseded_name(target, name)
+    }
 }
 
 /// The kind token of a real unlock of `key_file` (password only, kind `0x20`).
@@ -545,7 +586,9 @@ fn hardware_key_file() -> KeyFile {
 
 /// ADR 0008 section 2.10 (card PS-247): after a real unlock of a password-only
 /// key file, the stray locators a crashed kind change left behind go, with the
-/// kind taken from the unlock itself.
+/// kind taken from the unlock itself. The stray T1 locator is canonical: its
+/// name is listed first, then it goes (card PS-843, the flip of holder
+/// SL-HOLD-PS843-r2 4/6).
 #[test]
 fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
     let directory = tempfile::tempdir().unwrap();
@@ -554,15 +597,15 @@ fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
     files.create(&mut profile_lock, &key_file, None).unwrap();
-    for stray in [0x01, 0x10] {
-        std::fs::write(locator_path(&database, stray), b"left by a crash").unwrap();
-    }
+    std::fs::write(locator_path(&database, 0x01), b"left by a crash").unwrap();
+    plant_t1_locator(&database, &t1_name(1));
 
     files
         .remove_other_locators(&mut profile_lock, unlocked_kind_of(&key_file))
         .unwrap();
     assert!(!locator_path(&database, 0x01).exists());
     assert!(!locator_path(&database, 0x10).exists());
+    assert_eq!(listed(&database), [(SUPERSEDED, t1_name(1))]);
 }
 
 /// Card PS-247 criterion 1: an unlock token of another kind (here a real
@@ -695,4 +738,670 @@ fn a_locator_removal_with_the_lock_of_another_database_is_refused_before_any_fil
     assert_eq!(counting.operations.get(), 0, "no read, write or remove");
     assert!(locator_path(&two, 0x01).exists());
     assert!(locator_path(&two, 0x10).exists());
+}
+
+// ---- PS-843 (SL-HOLD-PS843-r2 4/6 D1 to D14): a stray T1 locator is listed first ----
+
+/// The origin byte `0x02` of a superseded name.
+const SUPERSEDED: AttemptOrigin = AttemptOrigin::SupersededLiveName;
+
+/// The name of a T1 item: the payload of a locator of kind `0x10`.
+fn t1_name(byte: u8) -> Vec<u8> {
+    vec![byte; 160]
+}
+
+/// Writes a canonical locator of kind `0x10` naming `name` (version 1, kind byte),
+/// as a crash in a kind change or a creation leaves it.
+fn plant_t1_locator(database: &Path, name: &[u8]) {
+    let mut bytes = vec![1, 0x10];
+    bytes.extend_from_slice(name);
+    std::fs::write(locator_path(database, 0x10), bytes).unwrap();
+}
+
+/// `<db>.t1-attempts`.
+fn list_path(database: &Path) -> PathBuf {
+    let mut name = database.as_os_str().to_owned();
+    name.push(".t1-attempts");
+    PathBuf::from(name)
+}
+
+/// The `(origin, name)` entries of a list, in order.
+type Entries = Vec<(AttemptOrigin, Vec<u8>)>;
+
+/// The `(origin, name)` entries of the list of `database`; empty when there is
+/// no list.
+fn listed(database: &Path) -> Entries {
+    let Ok(bytes) = std::fs::read(list_path(database)) else {
+        return Vec::new();
+    };
+    AttemptList::decode(&bytes)
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|entry| (entry.origin(), entry.name().bytes().to_vec()))
+        .collect()
+}
+
+/// The canonical bytes of a list of `(origin, name)` entries (layout v1 of ADR
+/// 0008 section 2.10), to plant one.
+fn list_bytes(entries: &[(u8, Vec<u8>)]) -> Vec<u8> {
+    let mut bytes = vec![1, u8::try_from(entries.len()).unwrap()];
+    for (origin, name) in entries {
+        bytes.push(*origin);
+        bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_be_bytes());
+        bytes.extend_from_slice(name);
+    }
+    bytes
+}
+
+/// A T2 profile (real Argon2id) at `profile.db` in a new directory, with the token
+/// of a real unlock of its key file.
+struct T2Profile {
+    _directory: tempfile::TempDir,
+    database: PathBuf,
+    key_file: KeyFile,
+    token: UnlockedKind,
+}
+
+impl T2Profile {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("profile.db");
+        let (_, _, key_file) = real_keys();
+        let mut lock = ProfileLock::acquire(&database).unwrap();
+        KeyFiles::new(&database, &PlatformFiles)
+            .unwrap()
+            .create(&mut lock, &key_file, None)
+            .unwrap();
+        let token = unlocked_kind_of(&key_file);
+        Self {
+            _directory: directory,
+            database,
+            key_file,
+            token,
+        }
+    }
+
+    /// `remove_other_locators` through `files`, with the token of the real unlock.
+    fn remove_strays(&self, files: &dyn FileSystem) -> Result<(), StoreError> {
+        let mut lock = ProfileLock::acquire(&self.database).unwrap();
+        KeyFiles::new(&self.database, files)
+            .unwrap()
+            .remove_other_locators(&mut lock, self.token)
+    }
+}
+
+/// The real file system that watches the T1 stray path (card PS-843): at the
+/// record of a superseded name it notes whether the locator of kind `0x10` is still
+/// there, at the removal of that locator the entries listed then; it can fail the
+/// record (`Io`) or the removal of one locator kind.
+struct Watching {
+    database: PathBuf,
+    record_fails: bool,
+    removal_fails_for: Option<u8>,
+    locator_there_at_record: RefCell<Vec<bool>>,
+    listed_at_t1_removal: RefCell<Vec<Entries>>,
+}
+
+impl Watching {
+    fn new(database: &Path) -> Self {
+        Self {
+            database: database.to_path_buf(),
+            record_fails: false,
+            removal_fails_for: None,
+            locator_there_at_record: RefCell::new(Vec::new()),
+            listed_at_t1_removal: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl FileSystem for Watching {
+    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
+    }
+
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
+    }
+
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        if target.role() == TargetRole::Sibling(SiblingFile::Locator(0x10)) {
+            self.listed_at_t1_removal
+                .borrow_mut()
+                .push(listed(&self.database));
+        }
+        if let Some(kind) = self.removal_fails_for
+            && target.role() == TargetRole::Sibling(SiblingFile::Locator(kind))
+        {
+            return Err(io::Error::other("read-only file system"));
+        }
+        PlatformFiles.remove(target)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: KeyFileTarget<'lock>,
+        prepared: PreparedLocator,
+    ) -> Result<pigeon_platform::key_files::RecordedAttempt<'lock>, RecordAttemptError> {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(&self, target: KeyFileTarget<'_>, names: &[KeyLocator]) -> io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: KeyFileTarget<'_>,
+        name: SupersededName,
+    ) -> Result<(), RecordAttemptError> {
+        self.locator_there_at_record
+            .borrow_mut()
+            .push(locator_path(&self.database, 0x10).exists());
+        if self.record_fails {
+            return Err(RecordAttemptError::Io(io::ErrorKind::Other));
+        }
+        PlatformFiles.record_superseded_name(target, name)
+    }
+}
+
+/// D1, mutant n2: a canonical stray of a T2 profile is listed with origin `0x02`,
+/// its payload exactly, and then its file goes.
+#[test]
+fn a_stray_t1_locator_is_listed_as_superseded_and_then_its_file_goes() {
+    let profile = T2Profile::new();
+    plant_t1_locator(&profile.database, &t1_name(1));
+
+    profile.remove_strays(&PlatformFiles).unwrap();
+
+    assert_eq!(listed(&profile.database), [(SUPERSEDED, t1_name(1))]);
+    assert!(!locator_path(&profile.database, 0x10).exists());
+}
+
+/// D2, mutant n1: the locator of kind `0x10` is still there when its name is
+/// recorded, and the list holds the name when that locator is removed.
+#[test]
+fn the_name_is_listed_while_the_stray_locator_is_still_there() {
+    let profile = T2Profile::new();
+    plant_t1_locator(&profile.database, &t1_name(1));
+    let watching = Watching::new(&profile.database);
+
+    profile.remove_strays(&watching).unwrap();
+
+    assert_eq!(*watching.locator_there_at_record.borrow(), [true]);
+    assert_eq!(
+        *watching.listed_at_t1_removal.borrow(),
+        [vec![(SUPERSEDED, t1_name(1))]]
+    );
+}
+
+/// D3, mutant n1: a name that cannot be listed (the record fails, the list is
+/// full, the list is malformed) keeps its locator byte-identical and the list
+/// byte-equal, and the error is that of the listing.
+#[test]
+fn a_stray_whose_name_cannot_be_listed_keeps_its_locator() {
+    let profile = T2Profile::new();
+    plant_t1_locator(&profile.database, &t1_name(1));
+    let locator_before = std::fs::read(locator_path(&profile.database, 0x10)).unwrap();
+    let failing = Watching {
+        record_fails: true,
+        ..Watching::new(&profile.database)
+    };
+    assert_eq!(
+        profile.remove_strays(&failing),
+        Err(StoreError::Io(io::ErrorKind::Other))
+    );
+    assert!(!list_path(&profile.database).exists());
+    assert!(failing.listed_at_t1_removal.borrow().is_empty());
+
+    let full = list_bytes(&(10..18).map(|byte| (1, t1_name(byte))).collect::<Vec<_>>());
+    let malformed = [1, 2, 1, 0, 1, b'a', 1, 0, 1, b'a'].to_vec();
+    for (list, expected) in [
+        (full, StoreError::AttemptListFull),
+        (malformed, StoreError::AttemptListMalformed),
+    ] {
+        std::fs::write(list_path(&profile.database), &list).unwrap();
+
+        assert_eq!(profile.remove_strays(&PlatformFiles), Err(expected));
+
+        assert_eq!(
+            std::fs::read(locator_path(&profile.database, 0x10)).unwrap(),
+            locator_before
+        );
+        assert_eq!(std::fs::read(list_path(&profile.database)).unwrap(), list);
+    }
+}
+
+/// D4, mutant n25: a stray T1 locator that cannot be listed does not stop the
+/// removal of the hardware strays.
+#[test]
+fn a_stray_that_cannot_be_listed_still_lets_the_other_strays_go() {
+    let profile = T2Profile::new();
+    plant_t1_locator(&profile.database, &t1_name(1));
+    for kind in [0x01, 0x04] {
+        std::fs::write(locator_path(&profile.database, kind), b"left by a crash").unwrap();
+    }
+    let failing = Watching {
+        record_fails: true,
+        ..Watching::new(&profile.database)
+    };
+
+    assert!(profile.remove_strays(&failing).is_err());
+
+    assert!(!locator_path(&profile.database, 0x01).exists());
+    assert!(!locator_path(&profile.database, 0x04).exists());
+    assert!(locator_path(&profile.database, 0x10).exists());
+}
+
+/// D5, mutant n25: a hardware stray that cannot be removed still lets the T1 name
+/// be listed and its file go, and the other hardware strays go too; the failure is
+/// returned after the last.
+#[test]
+fn a_failed_hardware_locator_removal_still_lists_the_t1_name() {
+    let profile = T2Profile::new();
+    plant_t1_locator(&profile.database, &t1_name(1));
+    for kind in [0x01, 0x02, 0x04] {
+        std::fs::write(locator_path(&profile.database, kind), b"left by a crash").unwrap();
+    }
+    let failing = Watching {
+        removal_fails_for: Some(0x01),
+        ..Watching::new(&profile.database)
+    };
+
+    assert!(matches!(
+        profile.remove_strays(&failing),
+        Err(StoreError::Io(_))
+    ));
+
+    assert_eq!(listed(&profile.database), [(SUPERSEDED, t1_name(1))]);
+    assert!(!locator_path(&profile.database, 0x10).exists());
+    assert!(locator_path(&profile.database, 0x01).exists());
+    assert!(!locator_path(&profile.database, 0x02).exists());
+    assert!(!locator_path(&profile.database, 0x04).exists());
+}
+
+/// D6, mutant n6: a stray already listed with `0x02` is not written again and its
+/// file goes; one listed with `0x01` (a set-up whose drop failed) becomes `0x02`
+/// in the same place.
+#[test]
+fn a_stray_already_listed_is_not_written_again_and_its_file_goes() {
+    let profile = T2Profile::new();
+    let before = list_bytes(&[(1, t1_name(7)), (2, t1_name(1))]);
+    std::fs::write(list_path(&profile.database), &before).unwrap();
+    plant_t1_locator(&profile.database, &t1_name(1));
+
+    profile.remove_strays(&PlatformFiles).unwrap();
+
+    assert_eq!(std::fs::read(list_path(&profile.database)).unwrap(), before);
+    assert!(!locator_path(&profile.database, 0x10).exists());
+
+    let attempt_first = list_bytes(&[(1, t1_name(1)), (1, t1_name(7))]);
+    std::fs::write(list_path(&profile.database), attempt_first).unwrap();
+    plant_t1_locator(&profile.database, &t1_name(1));
+
+    profile.remove_strays(&PlatformFiles).unwrap();
+
+    assert_eq!(
+        listed(&profile.database),
+        [
+            (SUPERSEDED, t1_name(1)),
+            (AttemptOrigin::Attempt, t1_name(7))
+        ]
+    );
+    assert!(!locator_path(&profile.database, 0x10).exists());
+}
+
+/// A T1 store kept in memory for the tests (card PS-843): it stands in for the
+/// OS credential store, not for cryptography. `pigeon-crypto` makes the T1
+/// value, the root key and the wrap; this only stores the value under the
+/// recorded name, hands it back, and counts every removal with its name.
+struct MemoryKeychain {
+    name: Vec<u8>,
+    item: Mutex<Option<zeroize::Zeroizing<[u8; T1Value::LEN]>>>,
+    removed: Mutex<Vec<Vec<u8>>>,
+}
+
+impl MemoryKeychain {
+    fn new(name: Vec<u8>) -> Self {
+        Self {
+            name,
+            item: Mutex::new(None),
+            removed: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn removed(&self) -> Vec<Vec<u8>> {
+        self.removed.lock().unwrap().clone()
+    }
+}
+
+impl OpenedForTests for MemoryKeychain {}
+
+impl FactorSource for MemoryKeychain {
+    fn kind(&self) -> FactorKind {
+        FactorKind::OsKeychain
+    }
+
+    fn available(&self) -> Availability {
+        Availability::Present
+    }
+
+    fn presence(&self, _locator: &KeyLocator) -> Presence {
+        Presence::NotEnforced
+    }
+
+    fn prepare_locator(&self) -> Result<PreparedLocator, FactorSourceError> {
+        Ok(PreparedLocator::for_tests(KeyLocator::new(
+            self.name.clone(),
+        )))
+    }
+
+    fn create<'lock>(&self, key: NewKey<'_, 'lock>) -> Result<Created<'lock>, FactorSourceError> {
+        let NewKey::Stored { attempt, value } = key else {
+            panic!("a T1 store is given a recorded attempt and the value");
+        };
+        assert_eq!(attempt.locator().bytes(), self.name, "the recorded name");
+        *self.item.lock().unwrap() = Some(zeroize::Zeroizing::new(*value.bytes()));
+        Ok(Created::Stored(attempt))
+    }
+
+    fn remove(&self, locator: &KeyLocator) -> Result<Removal, FactorSourceError> {
+        self.removed.lock().unwrap().push(locator.bytes().to_vec());
+        if locator.bytes() == self.name {
+            self.item.lock().unwrap().take();
+        }
+        Ok(Removal::Deleted)
+    }
+
+    fn raw_output(
+        &self,
+        locator: &KeyLocator,
+        input: HardwareInput<'_>,
+        out: &mut RawOutput,
+    ) -> Result<usize, FactorSourceError> {
+        assert!(matches!(input, HardwareInput::Stored), "T1 has no input");
+        assert_eq!(locator.bytes(), self.name, "the locator names the item");
+        let item = self.item.lock().unwrap();
+        let value = item
+            .as_ref()
+            .ok_or(FactorSourceError::KeyLost(KeyLossReason::KeyMissing))?;
+        out.buffer_mut().copy_from_slice(&value[..]);
+        Ok(T1Value::LEN)
+    }
+}
+
+/// The seed of the T1 profile of D7 (a canonical provisioning payload).
+const T1_SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+
+/// D7, mutant n3: a live T1 profile, made through the attempt chain (record, the
+/// real set-up of `pigeon-crypto`, `create_t1`) and unlocked for real, keeps its
+/// locator of kind `0x10` byte-identical, lists nothing, and asks the store
+/// nothing; the stray hardware locator goes.
+#[test]
+fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    let keychain = MemoryKeychain::new(t1_name(3));
+    let password = Password::for_set("store test password").unwrap();
+    let seed = Seed::from_provisioning(T1_SEED).unwrap();
+    let mut lock = ProfileLock::acquire(&database).unwrap();
+    let wrapped = {
+        let _memory = exclusive_memory_lock();
+        let attempt = files
+            .record_attempt(&mut lock, keychain.prepare_locator().unwrap())
+            .unwrap();
+        let (root_key, wrapped, attempt) = with_environment(|environment| {
+            create_with_os_keychain(
+                &password,
+                &keychain,
+                attempt,
+                &seed,
+                &SystemClock,
+                environment,
+            )
+            .unwrap()
+        });
+        let (_, database_key) = create_database_key(&root_key).unwrap();
+        let key_file = KeyFile {
+            root_key: wrapped.clone(),
+            database_key,
+        };
+        files.create_t1(attempt, &key_file).unwrap();
+        wrapped
+    };
+    assert!(
+        !list_path(&database).exists(),
+        "the set-up dropped its entry"
+    );
+    let token = {
+        let _memory = exclusive_memory_lock();
+        let name = KeyLocator::new(t1_name(3));
+        let unlocked = with_environment(|environment| {
+            unlock_with_factor(
+                &wrapped,
+                Some(&Password::for_unlock("store test password").unwrap()),
+                FactorAccess::new(&keychain, &name),
+                RamPolicy::Checked,
+                environment,
+            )
+            .unwrap()
+        });
+        unlocked.kind()
+    };
+    assert_eq!(token.id(), 0x10);
+    let live_locator = std::fs::read(locator_path(&database, 0x10)).unwrap();
+    std::fs::write(locator_path(&database, 0x01), b"left by a crash").unwrap();
+
+    files.remove_other_locators(&mut lock, token).unwrap();
+
+    assert_eq!(
+        std::fs::read(locator_path(&database, 0x10)).unwrap(),
+        live_locator
+    );
+    assert!(!locator_path(&database, 0x01).exists());
+    assert!(!list_path(&database).exists(), "nothing listed");
+    assert!(keychain.removed().is_empty(), "the store is asked nothing");
+}
+
+/// D8, mutant n4: an unusable stray of kind `0x10` is not listed and stays byte
+/// for byte, with exactly `LocatorUnusable`.
+#[test]
+fn an_unusable_stray_t1_locator_is_not_listed_and_stays() {
+    let profile = T2Profile::new();
+    let mut too_long = vec![1, 0x10];
+    too_long.resize(4097, 7);
+    let unusable: [Vec<u8>; 8] = [
+        b"left by a crash".to_vec(),
+        Vec::new(),
+        vec![1],
+        vec![1, 0x10],
+        [vec![0, 0x10], t1_name(1)].concat(),
+        [vec![2, 0x10], t1_name(1)].concat(),
+        [vec![1, 0x01], t1_name(1)].concat(),
+        too_long,
+    ];
+    for bytes in unusable {
+        std::fs::write(locator_path(&profile.database, 0x10), &bytes).unwrap();
+
+        assert_eq!(
+            profile.remove_strays(&PlatformFiles),
+            Err(StoreError::LocatorUnusable),
+            "{:?}",
+            &bytes[..bytes.len().min(4)]
+        );
+
+        assert_eq!(
+            std::fs::read(locator_path(&profile.database, 0x10)).unwrap(),
+            bytes
+        );
+        assert!(!list_path(&profile.database).exists(), "nothing listed");
+    }
+}
+
+/// D9: a stray of 4095 and of 4096 bytes is listed whole, its payload exactly.
+#[test]
+fn a_stray_t1_locator_at_the_size_cap_is_listed_whole() {
+    let profile = T2Profile::new();
+    for (file_len, byte) in [(4095_usize, 5_u8), (4096, 6)] {
+        let name = vec![byte; file_len - 2];
+        plant_t1_locator(&profile.database, &name);
+
+        profile.remove_strays(&PlatformFiles).unwrap();
+
+        assert_eq!(listed(&profile.database).last(), Some(&(SUPERSEDED, name)));
+        assert!(!locator_path(&profile.database, 0x10).exists());
+    }
+}
+
+/// D10, mutant n24: a token from before a re-wrap lists nothing.
+#[test]
+fn a_stale_token_lists_nothing() {
+    let profile = T2Profile::new();
+    plant_t1_locator(&profile.database, &t1_name(1));
+    let locator_before = std::fs::read(locator_path(&profile.database, 0x10)).unwrap();
+    let old = Password::for_unlock("store test password").unwrap();
+    let new = Password::for_set("a new store password").unwrap();
+    let rewrapped = {
+        let _lock = exclusive_memory_lock();
+        with_environment(|environment| {
+            change_password(&profile.key_file.root_key, &old, &new, environment).unwrap()
+        })
+    };
+    let mut lock = ProfileLock::acquire(&profile.database).unwrap();
+    KeyFiles::new(&profile.database, &PlatformFiles)
+        .unwrap()
+        .replace_root_key(&mut lock, &rewrapped)
+        .unwrap();
+    drop(lock);
+
+    assert_eq!(
+        profile.remove_strays(&PlatformFiles),
+        Err(StoreError::UnlockTokenMismatch)
+    );
+
+    assert!(!list_path(&profile.database).exists());
+    assert_eq!(
+        std::fs::read(locator_path(&profile.database, 0x10)).unwrap(),
+        locator_before
+    );
+}
+
+/// D11, mutant n24: a token of another kind (a real unlock of a T2 key file, for a
+/// `macos-se` profile) lists nothing.
+#[test]
+fn a_token_of_another_kind_lists_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    let mut lock = ProfileLock::acquire(&database).unwrap();
+    files
+        .create(
+            &mut lock,
+            &hardware_key_file(),
+            Some(&Locator::new(0x01, vec![0x01; 284]).unwrap()),
+        )
+        .unwrap();
+    plant_t1_locator(&database, &t1_name(1));
+    let locator_before = std::fs::read(locator_path(&database, 0x10)).unwrap();
+    let (_, _, other_profile) = real_keys();
+
+    assert_eq!(
+        files.remove_other_locators(&mut lock, unlocked_kind_of(&other_profile)),
+        Err(StoreError::UnlockTokenMismatch)
+    );
+
+    assert!(!list_path(&database).exists());
+    assert_eq!(
+        std::fs::read(locator_path(&database, 0x10)).unwrap(),
+        locator_before
+    );
+}
+
+/// D12: the lock of another database lists nothing and does no file operation.
+#[test]
+fn a_lock_of_another_database_lists_nothing() {
+    let profile = T2Profile::new();
+    plant_t1_locator(&profile.database, &t1_name(1));
+    let locator_before = std::fs::read(locator_path(&profile.database, 0x10)).unwrap();
+    let other = profile.database.with_file_name("other.db");
+    let mut lock_of_other = ProfileLock::acquire(&other).unwrap();
+    let counting = CountingFiles::default();
+
+    assert_eq!(
+        KeyFiles::new(&profile.database, &counting)
+            .unwrap()
+            .remove_other_locators(&mut lock_of_other, profile.token),
+        Err(StoreError::LockOfAnotherDatabase)
+    );
+
+    assert_eq!(counting.operations.get(), 0);
+    assert!(!list_path(&profile.database).exists());
+    assert_eq!(
+        std::fs::read(locator_path(&profile.database, 0x10)).unwrap(),
+        locator_before
+    );
+}
+
+/// D13, the counting-source test of criterion 2: the listed stray is removed by
+/// the next clean-up, the source asked once with the exact name, and the
+/// `Deleted` answer retires the entry, so the list goes.
+#[test]
+fn the_listed_stray_is_removed_by_the_next_clean_up() {
+    let profile = T2Profile::new();
+    plant_t1_locator(&profile.database, &t1_name(1));
+    profile.remove_strays(&PlatformFiles).unwrap();
+    let keychain = MemoryKeychain::new(t1_name(9));
+
+    let mut lock = ProfileLock::acquire(&profile.database).unwrap();
+    let report = KeyFiles::new(&profile.database, &PlatformFiles)
+        .unwrap()
+        .clean_up_attempts(&mut lock, &keychain)
+        .unwrap();
+
+    assert_eq!(keychain.removed(), [t1_name(1)]);
+    assert_eq!(report.retired, 1);
+    assert!(!list_path(&profile.database).exists());
+}
+
+/// D14: a profile whose stray name is listed and not yet removed is not removed
+/// (`KeyStoreNotReady`, card PS-967), so the name keeps its record.
+#[test]
+fn a_profile_with_a_listed_stray_is_not_removed() {
+    let profile = T2Profile::new();
+    plant_t1_locator(&profile.database, &t1_name(1));
+    profile.remove_strays(&PlatformFiles).unwrap();
+
+    let mut lock = ProfileLock::acquire(&profile.database).unwrap();
+    assert_eq!(
+        KeyFiles::new(&profile.database, &PlatformFiles)
+            .unwrap()
+            .remove_profile(&mut lock, &MemoryKeychain::new(t1_name(1))),
+        Err(StoreError::KeyStoreNotReady)
+    );
+
+    assert_eq!(listed(&profile.database), [(SUPERSEDED, t1_name(1))]);
+    assert!(key_file_exists(&profile.database));
+}
+
+fn key_file_exists(database: &Path) -> bool {
+    let mut name = database.as_os_str().to_owned();
+    name.push(".rootkey");
+    PathBuf::from(name).exists()
 }

@@ -31,6 +31,19 @@ const FOREIGN_FLAGS: [&str; 1] = ["--node"];
 /// pins the values, so a change of either side fails until both are updated.
 const PROSE_DEFAULTS: [(&str, &str); 1] = [("--listen", "TCP and QUIC on any interface, port 0")];
 
+/// Flags with no `clap` default because the value is computed from the machine
+/// when the flag is not given: the flag and what its cell must start with
+/// instead of `none`. A default computed from the host cannot be a `clap`
+/// default, which the surface snapshot would pin as one machine's value. The
+/// test that pins the list refuses a flag that has a `clap` default.
+const COMPUTED_DEFAULTS: [(&str, &str); 2] = [
+    ("--max-concurrent-record-verifications", "half of the cores"),
+    (
+        "--max-concurrent-publishes-per-prefix",
+        "2, or the verification limit",
+    ),
+];
+
 /// The values `--listen` has when it is not given (pinned, see
 /// [`PROSE_DEFAULTS`]).
 const LISTEN_DEFAULTS: [&str; 2] = ["/ip4/0.0.0.0/tcp/0", "/ip4/0.0.0.0/udp/0/quic-v1"];
@@ -62,7 +75,7 @@ fn expected_settings() -> BTreeMap<String, Setting> {
             let default = if matches!(argument.get_action(), ArgAction::SetTrue) {
                 "off".to_owned()
             } else if defaults.is_empty() {
-                "none".to_owned()
+                computed_default(&flag)
             } else if let [only] = defaults.as_slice() {
                 only.clone()
             } else {
@@ -74,6 +87,15 @@ fn expected_settings() -> BTreeMap<String, Setting> {
             Some((flag, Setting { env, default }))
         })
         .collect()
+}
+
+/// What the cell of a flag with no `clap` default must start with: its
+/// computed-default wording, or `none`.
+fn computed_default(flag: &str) -> String {
+    COMPUTED_DEFAULTS
+        .iter()
+        .find(|(listed, _)| *listed == flag)
+        .map_or_else(|| "none".to_owned(), |(_, wording)| (*wording).to_owned())
 }
 
 /// What the cell of a multi-valued default must start with.
@@ -362,6 +384,28 @@ fn a_multi_valued_default_has_its_wording_and_values_pinned() {
         .map(|value| value.to_string_lossy().into_owned())
         .collect();
     assert_eq!(defaults, LISTEN_DEFAULTS);
+}
+
+#[test]
+fn a_computed_default_is_a_flag_without_a_clap_default() {
+    let mut root = Config::command();
+    root.build();
+    for (flag, _) in COMPUTED_DEFAULTS {
+        let argument = root
+            .get_arguments()
+            .find(|argument| {
+                argument
+                    .get_long()
+                    .map(|long| format!("--{long}"))
+                    .as_deref()
+                    == Some(flag)
+            })
+            .unwrap_or_else(|| panic!("{flag} exists"));
+        assert!(
+            argument.get_default_values().is_empty(),
+            "{flag} has a default of its own, so it needs no entry in COMPUTED_DEFAULTS"
+        );
+    }
 }
 
 #[test]

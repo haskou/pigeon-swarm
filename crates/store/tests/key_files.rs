@@ -11,19 +11,44 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod kdf_slots;
+
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
+use kdf_slots::exclusive_memory_lock;
 use pigeon_crypto::error::LocalProtectionError;
-use pigeon_crypto::local_protection::WrappedRootKey;
+use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
-use pigeon_platform::key_files::{
-    KeyFileTarget, ReadError, TargetRole, is_owner_only, permission_bits, widen_permission_bits,
+use pigeon_crypto::local_protection::database_key::{
+    DatabaseKey, create_database_key, open_database_key,
 };
+use pigeon_crypto::local_protection::{
+    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, create_password_only,
+};
+use pigeon_crypto::password::Password;
+use pigeon_platform::capability::Presence;
+use pigeon_platform::key_files::{
+    KeyFileTarget, ReadError, StagingPromotion, TargetRole, is_owner_only, permission_bits,
+    widen_permission_bits,
+};
+use pigeon_platform::keystore::test_opening::OpenedForTests;
+use pigeon_platform::keystore::{
+    Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput, KeyLocator,
+    NewKey, PreparedLocator, RawOutput, Removal,
+};
+use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_platform::profile_lock::{LockError, ProfileLock};
+use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
-use pigeon_store::key_files::{FileSystem, KeyFile, KeyFiles, Locator, PlatformFiles};
+use pigeon_store::key_files::{
+    FileSystem, KeyFile, KeyFiles, KindChanged, Locator, PlatformFiles, ProfileRemoved,
+};
 
 /// A password-mode wrap naming `kind` (mode 0x01 for a factor kind, 0x03 for
 /// `none`), floor header, fixed nonce and sealed bytes.
@@ -70,16 +95,102 @@ fn sibling(database: &Path, suffix: &str) -> PathBuf {
 }
 
 /// Creates the key files of a new profile at `database` under its lock, taken
-/// and released around the call, as a profile creation does.
+/// and released around the call, as a profile creation does. A locator of kind
+/// `0x10` goes the T1 way (card PS-967): its payload is recorded in the attempt
+/// list and the files are written from the attempt (`KeyFiles::create_t1`).
 fn create(
     database: &Path,
     key_file: &KeyFile,
     locator: Option<&Locator>,
 ) -> Result<(), StoreError> {
     let mut lock = ProfileLock::acquire(database).unwrap();
-    KeyFiles::new(database, &PlatformFiles)
-        .unwrap()
-        .create(&mut lock, key_file, locator)
+    let files = KeyFiles::new(database, &PlatformFiles).unwrap();
+    match locator {
+        Some(locator) if locator.kind() == 0x10 => {
+            let prepared = PreparedLocator::for_tests(KeyLocator::new(locator.payload().to_vec()));
+            let attempt = files.record_attempt(&mut lock, prepared)?;
+            files.create_t1(attempt, key_file)
+        }
+        _ => files.create(&mut lock, key_file, locator),
+    }
+}
+
+/// The `os-keychain` source a kind change is given (card PS-843). It stands in for
+/// the credential store, not for cryptography: it answers `Deleted` to every
+/// removal and counts the calls; `never_asked` panics at any call, for a kind
+/// change between other kinds, which asks the source nothing.
+struct Keychain {
+    asked_to_remove: AtomicUsize,
+    may_be_asked: bool,
+}
+
+impl Keychain {
+    const fn deleting() -> Self {
+        Self {
+            asked_to_remove: AtomicUsize::new(0),
+            may_be_asked: true,
+        }
+    }
+
+    const fn never_asked() -> Self {
+        Self {
+            asked_to_remove: AtomicUsize::new(0),
+            may_be_asked: false,
+        }
+    }
+
+    fn asked(&self) {
+        assert!(
+            self.may_be_asked,
+            "a kind change between other kinds asks the source nothing"
+        );
+    }
+
+    fn removals(&self) -> usize {
+        self.asked_to_remove.load(Ordering::SeqCst)
+    }
+}
+
+impl OpenedForTests for Keychain {}
+
+impl FactorSource for Keychain {
+    fn kind(&self) -> FactorKind {
+        self.asked();
+        FactorKind::OsKeychain
+    }
+
+    fn available(&self) -> Availability {
+        self.asked();
+        Availability::Present
+    }
+
+    fn presence(&self, _locator: &KeyLocator) -> Presence {
+        self.asked();
+        Presence::NotEnforced
+    }
+
+    fn prepare_locator(&self) -> Result<PreparedLocator, FactorSourceError> {
+        panic!("a kind change never prepares a name");
+    }
+
+    fn create<'lock>(&self, _key: NewKey<'_, 'lock>) -> Result<Created<'lock>, FactorSourceError> {
+        panic!("a kind change never creates an item");
+    }
+
+    fn remove(&self, _locator: &KeyLocator) -> Result<Removal, FactorSourceError> {
+        self.asked();
+        self.asked_to_remove.fetch_add(1, Ordering::SeqCst);
+        Ok(Removal::Deleted)
+    }
+
+    fn raw_output(
+        &self,
+        _locator: &KeyLocator,
+        _input: HardwareInput<'_>,
+        _out: &mut RawOutput,
+    ) -> Result<usize, FactorSourceError> {
+        panic!("a kind change never reads a value");
+    }
 }
 
 #[test]
@@ -378,6 +489,37 @@ impl FileSystem for CrashingFiles {
         self.step()?;
         PlatformFiles.restrict_to_owner(path)
     }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
 }
 
 /// ADR 0008 section 2.10 "Changing the kind": a crash before step 1, between
@@ -385,6 +527,9 @@ impl FileSystem for CrashingFiles {
 /// locator; the stray locator stays (it goes only after a real unlock under
 /// the file's kind, PS-247: `tests/database.rs`,
 /// `the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind`).
+/// After step 2 a failure is no error (card PS-843, holder SL-HOLD-PS843-r2 2/6
+/// W5): the old locator that could not go is reported as `OldFactorKept`, and its
+/// name is already listed, so the source is asked to remove nothing before it.
 #[test]
 fn a_crash_between_any_two_steps_of_a_kind_change_leaves_an_openable_pair() {
     // T1 (0x10) to T0 (0x01): (0) write locator-01, (1) write rootkey, (2) remove locator-10.
@@ -398,14 +543,21 @@ fn a_crash_between_any_two_steps_of_a_kind_change_leaves_an_openable_pair() {
             operations: Cell::new(0),
         };
         let mut profile_lock = ProfileLock::acquire(&database).unwrap();
+        let source = Keychain::deleting();
         let result = KeyFiles::new(&database, &crashing).unwrap().change_kind(
             &mut profile_lock,
             &wrap_of_kind(0x01),
             Some(&locator(0x01)),
+            &source,
         );
+        match crash_at {
+            0 | 1 => assert!(result.is_err(), "crash at {crash_at}"),
+            2 => assert_eq!(result, Ok(KindChanged::OldFactorKept)),
+            _ => assert_eq!(result, Ok(KindChanged::Complete)),
+        }
         assert_eq!(
-            result.is_err(),
-            crash_at != usize::MAX,
+            source.removals(),
+            usize::from(crash_at == usize::MAX),
             "crash at {crash_at}"
         );
 
@@ -436,25 +588,33 @@ fn a_move_from_password_only_to_a_factor_and_back_keeps_the_order() {
     files
         .create(&mut profile_lock, &key_file(0x20), None)
         .unwrap();
+    let source = Keychain::never_asked();
     assert_eq!(
-        files.change_kind(&mut profile_lock, &wrap_of_kind(0x20), None),
+        files.change_kind(&mut profile_lock, &wrap_of_kind(0x20), None, &source),
         Err(StoreError::KindMismatch),
         "no change"
     );
     assert_eq!(
-        files.change_kind(&mut profile_lock, &wrap_of_kind(0x10), None),
+        files.change_kind(&mut profile_lock, &wrap_of_kind(0x01), None, &source),
         Err(StoreError::KindMismatch),
         "locator missing"
     );
-    files
-        .change_kind(&mut profile_lock, &wrap_of_kind(0x10), Some(&locator(0x10)))
-        .unwrap();
-    assert_eq!(files.read_for_unlock().unwrap().0.factor_kind(), 0x10);
-    files
-        .change_kind(&mut profile_lock, &wrap_of_kind(0x20), None)
-        .unwrap();
+    assert_eq!(
+        files.change_kind(
+            &mut profile_lock,
+            &wrap_of_kind(0x01),
+            Some(&locator(0x01)),
+            &source
+        ),
+        Ok(KindChanged::Complete)
+    );
+    assert_eq!(files.read_for_unlock().unwrap().0.factor_kind(), 0x01);
+    assert_eq!(
+        files.change_kind(&mut profile_lock, &wrap_of_kind(0x20), None, &source),
+        Ok(KindChanged::Complete)
+    );
     assert_eq!(files.read_for_unlock().unwrap().1, None);
-    assert!(!locator_path(&database, 0x10).exists());
+    assert!(!locator_path(&database, 0x01).exists());
 }
 
 #[test]
@@ -497,9 +657,15 @@ fn a_kind_change_keeps_the_database_key() {
     original.database_key =
         WrappedDatabaseKey::from_bytes(&[[1].as_slice(), &[0x5a; 60]].concat()).unwrap();
     files.create(&mut profile_lock, &original, None).unwrap();
-    files
-        .change_kind(&mut profile_lock, &wrap_of_kind(0x10), Some(&locator(0x10)))
-        .unwrap();
+    assert_eq!(
+        files.change_kind(
+            &mut profile_lock,
+            &wrap_of_kind(0x01),
+            Some(&locator(0x01)),
+            &Keychain::never_asked()
+        ),
+        Ok(KindChanged::Complete)
+    );
     assert!(files.read_for_unlock().unwrap().0.database_key == original.database_key);
 }
 
@@ -569,7 +735,8 @@ fn creating_again_never_touches_the_live_locator() {
 }
 
 /// A locator left by a creation that crashed before its key file is replaced
-/// by the next creation (no key file names it).
+/// by the next creation (no key file names it); its name is listed first, so its
+/// item is not lost (card PS-963, holder SL-HOLD-PS963-r2 8/7 item 2).
 #[test]
 fn a_crashed_creation_leaves_a_locator_that_the_next_creation_replaces() {
     let directory = tempfile::tempdir().unwrap();
@@ -578,6 +745,20 @@ fn a_crashed_creation_leaves_a_locator_that_the_next_creation_replaces() {
     std::fs::write(locator_path(&database, 0x10), [1, 0x10, 1, 2, 3]).unwrap();
     create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
     assert_eq!(files.read_for_unlock().unwrap().1, Some(locator(0x10)));
+    assert_eq!(listed_names(&database), [vec![1, 2, 3]]);
+}
+
+/// The names the attempt list of `database` holds, in order; empty with no list.
+fn listed_names(database: &Path) -> Vec<Vec<u8>> {
+    let Ok(bytes) = std::fs::read(sibling(database, ".t1-attempts")) else {
+        return Vec::new();
+    };
+    pigeon_platform::key_files::AttemptList::decode(&bytes)
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|entry| entry.name().bytes().to_vec())
+        .collect()
 }
 
 /// PS-248 (ADR 0008 section 2.10): a wider mode is not refused at read; the
@@ -708,6 +889,37 @@ impl FileSystem for OnePathUntightenable {
         self.tightened.set(self.tightened.get() + 1);
         PlatformFiles.restrict_to_owner(path)
     }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
 }
 
 /// Review PS-248 finding 2: a key file that cannot be tightened must not skip
@@ -751,9 +963,13 @@ fn a_failed_restrict_of_the_key_file_still_tightens_the_locator() {
 
 /// The real file system, counting every call of every operation, reads
 /// included: a refusal "before any read, write or remove" leaves it at zero.
+/// The promotions of the staging database are counted on their own too (card
+/// PS-880), so a refusal after the look at the database path can show that
+/// the rename was never asked.
 #[derive(Default)]
 struct CountingFiles {
     calls: Cell<usize>,
+    promotions: Cell<usize>,
 }
 
 impl CountingFiles {
@@ -797,6 +1013,39 @@ impl FileSystem for CountingFiles {
         self.count();
         PlatformFiles.is_regular_file(path)
     }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        self.count();
+        self.promotions.set(self.promotions.get() + 1);
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
 }
 
 /// Two profiles side by side in one directory (`one.db` of kind T1 with its
@@ -832,7 +1081,12 @@ fn a_kind_change_with_the_lock_of_another_database_is_refused_before_any_file_op
     let files_of_two = KeyFiles::new(&two, &counting).unwrap();
 
     assert_eq!(
-        files_of_two.change_kind(&mut lock_of_one, &wrap_of_kind(0x01), Some(&locator(0x01))),
+        files_of_two.change_kind(
+            &mut lock_of_one,
+            &wrap_of_kind(0x01),
+            Some(&locator(0x01)),
+            &Keychain::never_asked()
+        ),
         Err(StoreError::LockOfAnotherDatabase)
     );
     assert_eq!(counting.calls.get(), 0, "no read, write or remove");
@@ -873,6 +1127,7 @@ fn a_kind_change_with_the_lock_of_a_same_named_database_elsewhere_is_refused() {
             &mut lock_elsewhere,
             &wrap_of_kind(0x10),
             Some(&locator(0x10)),
+            &Keychain::never_asked(),
         ),
         Err(StoreError::LockOfAnotherDatabase)
     );
@@ -912,6 +1167,37 @@ impl FileSystem for SecondOpener {
 
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -969,10 +1255,19 @@ fn no_second_lock_of_the_database_can_be_taken_while_a_kind_change_runs() {
         refused_while_running: RefCell::new(Vec::new()),
     };
 
-    KeyFiles::new(&database, &second_opener)
-        .unwrap()
-        .change_kind(&mut profile_lock, &wrap_of_kind(0x01), Some(&locator(0x01)))
-        .unwrap();
+    let source = Keychain::deleting();
+    assert_eq!(
+        KeyFiles::new(&database, &second_opener)
+            .unwrap()
+            .change_kind(
+                &mut profile_lock,
+                &wrap_of_kind(0x01),
+                Some(&locator(0x01)),
+                &source
+            ),
+        Ok(KindChanged::Complete)
+    );
+    assert_eq!(source.removals(), 1, "the old item goes");
 
     let attempts = second_opener.refused_while_running.into_inner();
     assert!(!attempts.is_empty(), "the kind change read its key file");
@@ -1057,10 +1352,12 @@ fn removing_a_profile_removes_every_file_but_the_lock_sidecar() {
     profile_with_every_file(&database);
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
 
-    KeyFiles::new(&database, &PlatformFiles)
-        .unwrap()
-        .remove_profile(&mut profile_lock)
-        .unwrap();
+    assert_eq!(
+        KeyFiles::new(&database, &PlatformFiles)
+            .unwrap()
+            .remove_profile(&mut profile_lock, &Keychain::deleting()),
+        Ok(ProfileRemoved::Complete)
+    );
 
     assert_eq!(files_left(&database), [".lock"]);
 }
@@ -1079,7 +1376,7 @@ fn removing_a_profile_with_the_lock_of_another_database_is_refused_before_any_fi
     assert_eq!(
         KeyFiles::new(&database, &counting)
             .unwrap()
-            .remove_profile(&mut lock_of_one),
+            .remove_profile(&mut lock_of_one, &Keychain::never_asked()),
         Err(StoreError::LockOfAnotherDatabase)
     );
     assert_eq!(counting.calls.get(), 0, "no read, write or remove");
@@ -1140,14 +1437,46 @@ impl FileSystem for RecordingRemovals {
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         PlatformFiles.restrict_to_owner(path)
     }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
 }
 
-/// Removes the profile at `database` through `files` under its lock.
-fn remove_through(database: &Path, files: &dyn FileSystem) -> Result<(), StoreError> {
+/// Removes the profile at `database` through `files` under its lock, with a
+/// source that removes its T1 item (card PS-963).
+fn remove_through(database: &Path, files: &dyn FileSystem) -> Result<ProfileRemoved, StoreError> {
     let mut profile_lock = ProfileLock::acquire(database).unwrap();
     KeyFiles::new(database, files)
         .unwrap()
-        .remove_profile(&mut profile_lock)
+        .remove_profile(&mut profile_lock, &Keychain::deleting())
 }
 
 /// The order of the module documentation of the removal: the database files,
@@ -1159,7 +1488,10 @@ fn the_database_files_go_first_then_the_key_file_then_every_locator() {
     profile_with_every_file(&database);
     let recording = RecordingRemovals::failing("nothing fails");
 
-    remove_through(&database, &recording).unwrap();
+    assert_eq!(
+        remove_through(&database, &recording),
+        Ok(ProfileRemoved::Complete)
+    );
 
     assert_eq!(
         recording.removed.into_inner(),
@@ -1227,7 +1559,8 @@ fn a_key_file_that_cannot_be_removed_keeps_every_locator() {
 }
 
 /// A locator that cannot be removed does not stop the removal of the others;
-/// the failure is still reported.
+/// the key file is gone, so the outcome reports the kept locator and is no
+/// error (card PS-963, holder SL-HOLD-PS963-r2 3/7 H3r).
 #[test]
 fn a_locator_that_cannot_be_removed_does_not_keep_the_others() {
     let directory = tempfile::tempdir().unwrap();
@@ -1237,7 +1570,7 @@ fn a_locator_that_cannot_be_removed_does_not_keep_the_others() {
 
     let result = remove_through(&database, &recording);
 
-    assert_eq!(result, Err(StoreError::Io(io::ErrorKind::Other)));
+    assert_eq!(result, Ok(ProfileRemoved::LocatorKept));
     assert!(!key_file_path(&database).exists());
     assert!(!locator_path(&database, 0x10).exists());
     assert!(locator_path(&database, 0x01).exists());
@@ -1245,7 +1578,10 @@ fn a_locator_that_cannot_be_removed_does_not_keep_the_others() {
 
 /// Card PS-865 finding E5: while a profile is removed, no second lock of its
 /// database can be taken, so no other process opens or creates the profile
-/// between two removals.
+/// between two removals. The double tries at every read and every removal:
+/// card PS-963 adds the reads of the T1 steps (pending list and locator `0x10`
+/// before the files; key file, locator `0x10` and list at the listing; list and
+/// key file at the clean-up) to the ten removals.
 #[test]
 fn no_second_lock_of_the_database_can_be_taken_while_a_profile_is_removed() {
     let directory = tempfile::tempdir().unwrap();
@@ -1256,10 +1592,17 @@ fn no_second_lock_of_the_database_can_be_taken_while_a_profile_is_removed() {
         refused_while_running: RefCell::new(Vec::new()),
     };
 
-    remove_through(&database, &second_opener).unwrap();
+    assert_eq!(
+        remove_through(&database, &second_opener),
+        Ok(ProfileRemoved::Complete)
+    );
 
     let attempts = second_opener.refused_while_running.into_inner();
-    assert_eq!(attempts.len(), 10, "one attempt per removal");
+    assert_eq!(
+        attempts.len(),
+        17,
+        "ten removals and seven reads, one attempt each"
+    );
     assert!(attempts.iter().all(|refused| *refused), "{attempts:?}");
 }
 
@@ -1312,7 +1655,10 @@ fn a_removal_through_a_symlinked_database_removes_the_files_of_its_target() {
         return;
     }
 
-    remove_through(&link, &PlatformFiles).unwrap();
+    assert_eq!(
+        remove_through(&link, &PlatformFiles),
+        Ok(ProfileRemoved::Complete)
+    );
 
     assert_eq!(files_left(&database), [".lock"]);
     assert!(matches!(
@@ -1357,7 +1703,9 @@ fn an_incomplete_creation_is_removed_only_while_no_database_file_is_there() {
 
     std::fs::remove_file(&database).unwrap();
     files.clear_incomplete_creation(&mut profile_lock).unwrap();
-    assert_eq!(files_left(&database), [".lock"]);
+    // The name of the T1 locator is listed before its file goes (card PS-963).
+    assert_eq!(files_left(&database), [".lock", ".t1-attempts"]);
+    assert_eq!(listed_names(&database), [vec![0x10; 284]]);
 }
 
 /// The same cleanup with the lock of another database touches nothing.
@@ -1475,7 +1823,8 @@ fn leave_staging_files(database: &Path) {
 
 /// The cleanup of an activation that did not finish removes its staging
 /// database and the journal of it, the key file and every locator, under the
-/// lock of the database; the lock sidecar stays.
+/// lock of the database; the lock sidecar stays, and the attempt list that names
+/// the item of the T1 locator (card PS-963).
 #[test]
 fn clearing_an_incomplete_creation_removes_the_staging_files_the_key_file_and_every_locator() {
     let directory = tempfile::tempdir().unwrap();
@@ -1489,7 +1838,8 @@ fn clearing_an_incomplete_creation_removes_the_staging_files_the_key_file_and_ev
         .clear_incomplete_creation(&mut profile_lock)
         .unwrap();
 
-    assert_eq!(files_left(&database), [".lock"]);
+    assert_eq!(files_left(&database), [".lock", ".t1-attempts"]);
+    assert_eq!(listed_names(&database), [vec![0x10; 284]]);
 }
 
 /// With the lock of another database the cleanup makes no call through the
@@ -1552,6 +1902,37 @@ impl FileSystem for DatabaseCheck {
 
     fn is_regular_file(&self, _path: &Path) -> io::Result<bool> {
         (self.answer)()
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -1678,7 +2059,8 @@ fn promoting_with_the_lock_of_another_database_moves_nothing() {
 }
 
 /// A database file that is already there is never replaced by the rename: it
-/// is a profile, and the staging database stays for the cleanup.
+/// is a profile, and the staging database stays for the cleanup. The refusal
+/// comes before the port is asked for the rename (card PS-880).
 #[test]
 fn promoting_onto_a_database_file_is_refused_and_replaces_nothing() {
     let directory = tempfile::tempdir().unwrap();
@@ -1686,13 +2068,15 @@ fn promoting_onto_a_database_file_is_refused_and_replaces_nothing() {
     std::fs::write(&database, b"the database of someone else").unwrap();
     std::fs::write(sibling(&database, ".creating"), b"the built database").unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
+    let counting = CountingFiles::default();
 
     assert_eq!(
-        KeyFiles::new(&database, &PlatformFiles)
+        KeyFiles::new(&database, &counting)
             .unwrap()
             .promote_staging(&mut profile_lock),
         Err(StoreError::DatabaseFile)
     );
+    assert_eq!(counting.promotions.get(), 0);
     assert_eq!(
         std::fs::read(&database).unwrap(),
         b"the database of someone else"
@@ -1757,7 +2141,10 @@ fn a_staging_file_that_cannot_be_cleared_still_clears_the_key_file() {
         .clear_incomplete_creation(&mut profile_lock);
 
     assert_eq!(result, Err(StoreError::Io(io::ErrorKind::Other)));
-    assert_eq!(files_left(&database), [".creating", ".lock"]);
+    assert_eq!(
+        files_left(&database),
+        [".creating", ".lock", ".t1-attempts"]
+    );
 }
 
 /// A staging database that stays does not keep its journal, which would lie
@@ -1776,4 +2163,405 @@ fn a_staging_file_that_cannot_be_removed_still_tries_its_journal() {
 
     assert_eq!(result, Err(StoreError::Io(io::ErrorKind::Other)));
     assert_eq!(files_left(&database), [".creating", ".lock"]);
+}
+
+// ---- PS-868 (SL-PS866 F2): the store creates the staging database ----
+
+/// Unknown memory: no advisory check and never a raise.
+struct UnknownMemory;
+
+impl MemoryProbe for UnknownMemory {
+    fn read(&self) -> Option<MemInfo> {
+        None
+    }
+}
+
+/// A root key and the wrapped database key it seals, from the real chain
+/// (Argon2id at the production parameters, AES-GCM). No doubles.
+fn real_keys() -> (RootKey, WrappedDatabaseKey) {
+    let _slot = exclusive_memory_lock();
+    let password = Password::for_set("store staging test password").unwrap();
+    let (memory, clock, gate) = (
+        UnknownMemory,
+        ManualMonotonicClock::stepping(Duration::from_millis(1)),
+        UpgradeGate::new(),
+    );
+    let environment = UnlockEnvironment {
+        password_rule: PasswordRule::Optional,
+        memory: &memory,
+        clock: &clock,
+        budget: UnlockBudget::DEFAULT,
+        upgrade_gate: &gate,
+    };
+    let (root_key, _wrapped_root) = create_password_only(&password, &environment).unwrap();
+    let (_database_key, wrapped) = create_database_key(&root_key).unwrap();
+    (root_key, wrapped)
+}
+
+/// A database key of the real chain; the derivation runs once per process.
+fn database_key() -> DatabaseKey {
+    static KEYS: OnceLock<(RootKey, WrappedDatabaseKey)> = OnceLock::new();
+    let (root_key, wrapped) = KEYS.get_or_init(real_keys);
+    open_database_key(root_key, wrapped).unwrap()
+}
+
+/// The name of the staging database is the name of the database and
+/// `.creating`, the file the removal and the rename of the store name too.
+#[test]
+fn the_staging_name_is_the_database_name_and_creating() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let mut lock = ProfileLock::acquire(&database).unwrap();
+
+    let staging = KeyFiles::new(&database, &PlatformFiles)
+        .unwrap()
+        .create_staging_database(&mut lock, &database_key())
+        .unwrap();
+    drop(staging);
+
+    assert_eq!(files_left(&database), [".creating", ".lock"]);
+}
+
+/// The lock of another database is refused before any file operation: nothing
+/// is created, in the directory of either database.
+#[test]
+fn creating_the_staging_database_with_the_lock_of_another_database_creates_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let two = directory.path().join("two.db");
+    let mut lock_of_one = ProfileLock::acquire(&directory.path().join("one.db")).unwrap();
+    let before = directory_listing(directory.path());
+
+    let refused = KeyFiles::new(&two, &PlatformFiles)
+        .unwrap()
+        .create_staging_database(&mut lock_of_one, &database_key());
+
+    assert_eq!(refused.err(), Some(StoreError::LockOfAnotherDatabase));
+    assert_eq!(directory_listing(directory.path()), before);
+}
+
+/// The staging database of a T1 creation is built under the lock its recorded
+/// attempt holds (holder SL-HOLD-PS967 note 7/6 item 1); an attempt under the
+/// lock of another database creates nothing.
+#[test]
+fn the_staging_database_of_an_attempt_is_built_under_the_lock_it_holds() {
+    let directory = tempfile::tempdir().unwrap();
+    let one = directory.path().join("one.db");
+    let mut lock_of_one = ProfileLock::acquire(&one).unwrap();
+    let files_of_one = KeyFiles::new(&one, &PlatformFiles).unwrap();
+    let mut attempt = files_of_one
+        .record_attempt(
+            &mut lock_of_one,
+            PreparedLocator::for_tests(KeyLocator::new(vec![1; 24])),
+        )
+        .unwrap();
+    let before = directory_listing(directory.path());
+
+    let refused = KeyFiles::new(&directory.path().join("two.db"), &PlatformFiles)
+        .unwrap()
+        .create_staging_database_for_attempt(&mut attempt, &database_key());
+    assert_eq!(refused.err(), Some(StoreError::LockOfAnotherDatabase));
+    assert_eq!(directory_listing(directory.path()), before);
+
+    let staging = files_of_one
+        .create_staging_database_for_attempt(&mut attempt, &database_key())
+        .unwrap();
+    drop(staging);
+    drop(attempt);
+
+    let mut creating = one.into_os_string();
+    creating.push(".creating");
+    assert!(PathBuf::from(creating).exists());
+}
+
+/// Every spelling of the database through a linked directory ends at the
+/// canonical database: the staging file is in the real directory, owner-only
+/// on unix, and the link holds no file of its own.
+#[test]
+fn the_staging_database_is_created_at_the_staging_sibling_of_the_canonical_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let real = directory.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    let link = directory.path().join("link");
+    if !symlink("real", &link) {
+        // No links on this platform: nothing to spell twice.
+        return;
+    }
+    let spelled = link.join("profile.db");
+    let mut lock = ProfileLock::acquire(&spelled).unwrap();
+
+    let staging = KeyFiles::new(&spelled, &PlatformFiles)
+        .unwrap()
+        .create_staging_database(&mut lock, &database_key())
+        .unwrap();
+    drop(staging);
+
+    let canonical = real.canonicalize().unwrap().join("profile.db");
+    let created = sibling(&canonical, ".creating");
+    assert!(created.is_file(), "{created:?}");
+    assert_eq!(
+        directory_listing(&real),
+        ["profile.db.creating", "profile.db.lock"]
+    );
+    if let Ok(bits) = permission_bits(&created) {
+        assert_eq!(bits & 0o077, 0, "owner-only, got {bits:o}");
+    }
+}
+
+/// A staging file an earlier attempt left is never reused: the creation fails
+/// with the bytes unchanged, and succeeds once `remove_staging` ran.
+#[test]
+fn a_stale_staging_database_is_refused_until_it_is_removed() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let mut lock = ProfileLock::acquire(&database).unwrap();
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    std::fs::write(sibling(&database, ".creating"), b"a half-written database").unwrap();
+
+    let refused = files.create_staging_database(&mut lock, &database_key());
+
+    assert_eq!(refused.err(), Some(StoreError::DatabaseFile));
+    assert_eq!(
+        std::fs::read(sibling(&database, ".creating")).unwrap(),
+        b"a half-written database"
+    );
+    files.remove_staging(&mut lock).unwrap();
+    assert!(
+        files
+            .create_staging_database(&mut lock, &database_key())
+            .is_ok()
+    );
+}
+
+/// A directory at the staging name is an error, and it stays with what it holds.
+#[test]
+fn a_directory_at_the_staging_name_is_an_error_and_stays() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let mut lock = ProfileLock::acquire(&database).unwrap();
+    let staging_name = sibling(&database, ".creating");
+    std::fs::create_dir(&staging_name).unwrap();
+    std::fs::write(staging_name.join("inside"), b"x").unwrap();
+
+    let refused = KeyFiles::new(&database, &PlatformFiles)
+        .unwrap()
+        .create_staging_database(&mut lock, &database_key());
+
+    assert!(refused.is_err());
+    assert!(staging_name.is_dir());
+    assert_eq!(std::fs::read(staging_name.join("inside")).unwrap(), b"x");
+}
+
+/// The database created is the file `promote_staging` renames: a record put
+/// into it reads back at the database path, and no `.creating` is left.
+#[test]
+fn the_staging_database_created_is_the_file_promote_renames() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let mut lock = ProfileLock::acquire(&database).unwrap();
+    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    let staging = files
+        .create_staging_database(&mut lock, &database_key())
+        .unwrap();
+    staging.put("ps868.record", b"staged").unwrap();
+    drop(staging);
+
+    files.promote_staging(&mut lock).unwrap();
+
+    let opened = Database::open(&database, &database_key()).unwrap();
+    assert_eq!(
+        opened
+            .get("ps868.record")
+            .unwrap()
+            .as_deref()
+            .map(Vec::as_slice),
+        Some(b"staged".as_slice())
+    );
+    assert_eq!(files_left(&database), ["", ".lock"]);
+}
+
+/// The creation touches the staging name and nothing else of the profile: the
+/// key file, the locators and the database path stay as they were.
+#[test]
+fn creating_the_staging_database_touches_no_other_file_of_the_profile() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
+    let key_file_bytes = std::fs::read(key_file_path(&database)).unwrap();
+    let locator_bytes = std::fs::read(locator_path(&database, 0x10)).unwrap();
+    let mut lock = ProfileLock::acquire(&database).unwrap();
+
+    let staging = KeyFiles::new(&database, &PlatformFiles)
+        .unwrap()
+        .create_staging_database(&mut lock, &database_key())
+        .unwrap();
+    drop(staging);
+
+    assert_eq!(
+        std::fs::read(key_file_path(&database)).unwrap(),
+        key_file_bytes
+    );
+    assert_eq!(
+        std::fs::read(locator_path(&database, 0x10)).unwrap(),
+        locator_bytes
+    );
+    assert!(!database.exists(), "no database file at the database path");
+    assert_eq!(
+        files_left(&database),
+        [".creating", ".locator-10", ".lock", ".rootkey"]
+    );
+}
+
+// ---- PS-880 (SL-HOLD-PS880): the promotion goes through the port ----
+
+/// The real file system, except the promotion of the staging database: it
+/// fails with `kind` before anything is renamed, or, with `after_the_rename`,
+/// renames through the real port first and then fails, as a failed sync of the
+/// directory would.
+struct FailingPromotion {
+    kind: io::ErrorKind,
+    after_the_rename: bool,
+}
+
+impl FileSystem for FailingPromotion {
+    fn read_bounded(&self, path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
+        PlatformFiles.read_bounded(path, max_len)
+    }
+
+    fn write_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.write_atomically(target, bytes)
+    }
+
+    fn create_new_atomically(&self, target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
+        PlatformFiles.create_new_atomically(target, bytes)
+    }
+
+    fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()> {
+        PlatformFiles.remove(target)
+    }
+
+    fn is_owner_only(&self, path: &Path) -> io::Result<bool> {
+        PlatformFiles.is_owner_only(path)
+    }
+
+    fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
+        PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        if self.after_the_rename {
+            PlatformFiles.promote_staging(promotion)?;
+        }
+        Err(io::Error::from(self.kind))
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
+}
+
+/// A profile of kind T2 at `database` with its key file and a staging
+/// database, as an activation leaves them right before the promotion; returns
+/// the bytes of the key file.
+fn profile_before_the_promotion(database: &Path) -> Vec<u8> {
+    create(database, &key_file(0x20), None).unwrap();
+    std::fs::write(sibling(database, ".creating"), b"the built database").unwrap();
+    std::fs::read(key_file_path(database)).unwrap()
+}
+
+/// The promotion of `database` through `files`, under its lock.
+fn promote_through(database: &Path, files: &dyn FileSystem) -> Result<(), StoreError> {
+    let mut profile_lock = ProfileLock::acquire(database).unwrap();
+    KeyFiles::new(database, files)
+        .unwrap()
+        .promote_staging(&mut profile_lock)
+}
+
+/// Case 11 (mutant M7: the store renames past the port): the error of the port
+/// is the error of the promotion, and nothing moves.
+#[test]
+fn a_failure_at_the_promotion_port_is_the_error_of_the_promotion_and_moves_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    profile_before_the_promotion(&database);
+    let failing = FailingPromotion {
+        kind: io::ErrorKind::PermissionDenied,
+        after_the_rename: false,
+    };
+
+    let result = promote_through(&database, &failing);
+
+    assert_eq!(result, Err(StoreError::Io(io::ErrorKind::PermissionDenied)));
+    assert_eq!(files_left(&database), [".creating", ".lock", ".rootkey"]);
+}
+
+/// Case 14 (mutant M9): a database that appears at the rename (`CreateOnly` on
+/// Windows reports `AlreadyExists`) is a database file, as one found before.
+#[test]
+fn a_destination_that_appears_at_the_promotion_is_a_database_file_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    profile_before_the_promotion(&database);
+    let failing = FailingPromotion {
+        kind: io::ErrorKind::AlreadyExists,
+        after_the_rename: false,
+    };
+
+    let result = promote_through(&database, &failing);
+
+    assert_eq!(result, Err(StoreError::DatabaseFile));
+    assert_eq!(files_left(&database), [".creating", ".lock", ".rootkey"]);
+}
+
+/// Case 15 (escape E15): a sync that fails after the rename is an error, the
+/// database is at its path, and the cleanup of an incomplete creation then
+/// refuses to remove the key file that opens it.
+#[test]
+fn a_directory_sync_that_fails_after_the_rename_keeps_the_key_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let key_file_bytes = profile_before_the_promotion(&database);
+    let failing = FailingPromotion {
+        kind: io::ErrorKind::InvalidInput,
+        after_the_rename: true,
+    };
+
+    let result = promote_through(&database, &failing);
+
+    assert_eq!(result, Err(StoreError::Io(io::ErrorKind::InvalidInput)));
+    assert_eq!(std::fs::read(&database).unwrap(), b"the built database");
+    let mut profile_lock = ProfileLock::acquire(&database).unwrap();
+    assert_eq!(
+        KeyFiles::new(&database, &PlatformFiles)
+            .unwrap()
+            .clear_incomplete_creation(&mut profile_lock),
+        Err(StoreError::DatabaseFile)
+    );
+    assert_eq!(
+        std::fs::read(key_file_path(&database)).unwrap(),
+        key_file_bytes
+    );
+    assert_eq!(files_left(&database), ["", ".lock", ".rootkey"]);
 }

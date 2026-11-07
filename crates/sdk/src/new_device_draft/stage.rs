@@ -1,19 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Steps 2 to 4 of the activation order (module documentation of `activate`):
-//! the staging database, the key file, the rename. The rename and every
+//! Steps 1 to 4 of the activation order (module documentation of `activate`):
+//! the clearing of an earlier attempt, the tier, the staging database, the key
+//! file, the rename. The creation of the staging database, the rename and every
 //! removal of what an activation that did not finish leaves are store calls
-//! under the profile lock (`KeyFiles::promote_staging`, `remove_staging`,
-//! `clear_incomplete_creation`; card PS-866).
+//! under the profile lock (`KeyFiles::create_staging_database`,
+//! `promote_staging`, `remove_staging`, `clear_incomplete_creation`; cards
+//! PS-866 and PS-868): this module spells no path of the staging database.
+//!
+//! On T1 (card PS-959, holder SL-HOLD-PS959-r3 A5) the draft's root key is
+//! re-wrapped onto the OS credential store under a recorded attempt, the staging
+//! database is built under the lock that attempt holds, and the key file is
+//! written from the re-wrap alone: the draft's password-only wrap is never
+//! written. The clean-up of the attempt list runs after each clearing, also one
+//! that failed, never before one (holder P3, finding F6).
 
-use std::{
-    ffi::OsString,
-    path::{Path, PathBuf},
-};
+use std::{fs, io, path::Path};
 
 use pigeon_crypto::{
-    device::DeviceId, identity_records::device_list::VerifiedDeviceList, seed::Seed,
+    device::DeviceId,
+    identity_records::device_list::VerifiedDeviceList,
+    local_protection::{WrappedRootKey, database_key::WrappedDatabaseKey},
+    password::Password,
+    seed::Seed,
 };
-use pigeon_platform::{key_files::SiblingFile, profile_lock::ProfileLock};
+use pigeon_platform::profile_lock::{LockError, ProfileLock};
 use pigeon_store::{
     database::Database,
     device_state::DeviceState,
@@ -23,6 +33,7 @@ use pigeon_store::{
 };
 
 use super::{
+    activate::{ActivationError, Ports},
     carried,
     secrets::{SealedMailbox, Secrets},
 };
@@ -30,77 +41,257 @@ use crate::{
     error::SdkError,
     linking::ReceivedCarriedGrant,
     profile::{
-        activation_records::ActivationRecords, device_id::RECORD_NAME,
-        own_observation::write_activation_baseline, stored_seed,
+        FirstRunChoice, ProfileError,
+        activation_records::ActivationRecords,
+        device_id::RECORD_NAME,
+        environment::Environment,
+        key_protection::{DraftKeys, LinkedKeyFiles, begin_linked_t1, clean_up_under_lock},
+        own_observation::write_activation_baseline,
+        stored_seed,
     },
 };
 
-/// Steps 2 to 4: the staging database, the key file, the rename.
+/// What the activation writes into the profile of the new device.
+pub(super) struct ProfileContent<'a> {
+    /// The draft.
+    pub(super) secrets: &'a Secrets,
+    /// The device id of the linking.
+    pub(super) device_id: DeviceId,
+    /// The seed of the linked account, sealed with the account binding.
+    pub(super) seed: &'a Seed,
+    /// The grants the provisioning carried.
+    pub(super) grants: &'a [ReceivedCarriedGrant],
+    /// The records of the linking.
+    pub(super) records: &'a ActivationRecords,
+    /// The `DeviceList` of the provisioning and the one that lists the device.
+    pub(super) lists: (&'a VerifiedDeviceList, &'a VerifiedDeviceList),
+}
+
+/// How the build of steps 2 to 4 failed.
+enum BuildFailure {
+    /// The tier or the T1 set-up refused before the staging database was made:
+    /// nothing is written but, on T1, the record of the attempt.
+    KeyProtection(ProfileError),
+    /// A step of the store failed.
+    Store(StoreError),
+}
+
+impl From<StoreError> for BuildFailure {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+/// Steps 1 to 4 of the module documentation of `activate`, under the choice of
+/// the caller. Returns the profile lock of `database_path`, held since before
+/// the path was looked at again, for the open of step 5.
+pub(super) fn write_profile(
+    content: &ProfileContent<'_>,
+    database_path: &Path,
+    ports: &Ports<'_>,
+    (environment, choice): (&Environment, FirstRunChoice),
+) -> Result<ProfileLock, ActivationError> {
+    refuse_anything_at(database_path, ports.stat)?;
+    // Every file of the new profile is written and removed under its lock
+    // (cards PS-865, PS-866), and the path is looked at again once it is held.
+    let mut lock = ProfileLock::acquire(database_path).map_err(lock_failure)?;
+    refuse_anything_at(database_path, ports.stat)?;
+    let key_files = KeyFiles::new(database_path, ports.files).map_err(ActivationError::Step)?;
+    clear_an_earlier_attempt(&key_files, &mut lock, environment)?;
+    match build_on_its_tier(content, (&key_files, &mut lock), (environment, choice)) {
+        Ok(()) => Ok(lock),
+        Err(BuildFailure::KeyProtection(error)) => Err(ActivationError::KeyProtection(error)),
+        // Another creator's key file is theirs; only the staging file is ours.
+        Err(BuildFailure::Store(StoreError::AlreadyExists)) => {
+            key_files
+                .remove_staging(&mut lock)
+                .map_err(ActivationError::Leftover)?;
+            Err(ActivationError::AlreadyExists)
+        }
+        Err(BuildFailure::Store(error)) => {
+            let cleared = key_files.clear_incomplete_creation(&mut lock);
+            // P3: after the clearing, also one that failed (holder SL-HOLD-PS963-r2
+            // 6/7 (b)), once, before the error returns.
+            clean_up_under_lock(&key_files, &mut lock, environment);
+            match cleared {
+                Ok(()) => Err(ActivationError::Step(error)),
+                Err(leftover) => {
+                    tracing::warn!(%leftover, "a file of an activation that failed could not be removed");
+                    Err(ActivationError::Leftover(error))
+                }
+            }
+        }
+    }
+}
+
+/// The second half of step 1: the leftovers of an earlier activation at this
+/// path go, then the attempt list of the path is cleaned up (P3).
+fn clear_an_earlier_attempt(
+    key_files: &KeyFiles<'_>,
+    lock: &mut ProfileLock,
+    environment: &Environment,
+) -> Result<(), ActivationError> {
+    let cleared = key_files.clear_incomplete_creation(lock);
+    // P3: after the clearing, also one that failed, never before it (finding F6).
+    clean_up_under_lock(key_files, lock, environment);
+    match cleared {
+        Ok(()) => Ok(()),
+        // A T1 locator of an earlier attempt whose name cannot be listed stays in
+        // its file, and the activation goes on (card PS-963, holder H6r).
+        Err(
+            error @ (StoreError::LocatorUnusable
+            | StoreError::AttemptListFull
+            | StoreError::AttemptListMalformed),
+        ) => {
+            tracing::warn!(%error, "a key store locator left at this path is kept");
+            Ok(())
+        }
+        Err(error) => Err(ActivationError::Leftover(error)),
+    }
+}
+
+/// Steps 2 to 4 at the tier of the selection and `choice`: the staging
+/// database, the key file, the rename. The rename is the store's durable
+/// promotion, after the key file (card PS-880): a power loss once it returned
+/// leaves the database and its key file.
 ///
-/// `seed` is the seed of the linked account (checked against the draft's
-/// account before), sealed in step 2 with the account binding. `lock` is the
-/// profile lock of `database_path`: the key file is created and the staging
-/// database renamed under it (cards PS-865, PS-866).
+/// `lock` is the profile lock of the database `key_files` names: the staging
+/// database is created, the key file is created and the staging database renamed
+/// under it (cards PS-865, PS-866, PS-868); on T1 the attempt holds it from the
+/// record to the key file.
+fn build_on_its_tier(
+    content: &ProfileContent<'_>,
+    (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
+    (environment, choice): (&Environment, FirstRunChoice),
+) -> Result<(), BuildFailure> {
+    let secrets = content.secrets;
+    let (root_key, database_key) = draft_wraps(secrets)?;
+    let typed = secrets.password.as_ref().ok_or(StoreError::NoProfile)?;
+    let password = Password::for_set(typed)
+        .map_err(|error| BuildFailure::KeyProtection(ProfileError::Password(error)))?;
+    let draft = DraftKeys {
+        root_key: &root_key,
+        database_key: &database_key,
+        password: &password,
+    };
+    let linked = begin_linked_t1(key_files, lock, &draft, environment, choice)
+        .map_err(BuildFailure::KeyProtection)?;
+    match linked {
+        LinkedKeyFiles::OsKeychain(mut linked) => {
+            let key = secrets.database_key.as_ref().ok_or(StoreError::NoProfile)?;
+            let database = linked.create_staging_database(key_files, key)?;
+            fill_staging(&database, content)?;
+            drop(database);
+            linked.write_key_files(key_files)?;
+            Ok(key_files.promote_staging(lock)?)
+        }
+        LinkedKeyFiles::PasswordOnly => Ok(build_password_only(content, (key_files, lock))?),
+    }
+}
+
+/// Steps 2 to 4 on T2: the draft's own wraps (cards PS-866, PS-868). `seed` is
+/// the seed of the linked account (checked against the draft's account before),
+/// sealed in step 2 with the account binding. The scene of the tests that build
+/// a profile the activation would write; the activation itself goes through
+/// `build_on_its_tier`.
+#[cfg(test)]
 pub(super) fn build(
     secrets: &Secrets,
-    database_path: &Path,
     (device_id, seed): (DeviceId, &Seed),
     (grants, records): (&[ReceivedCarriedGrant], &ActivationRecords),
     lists: (&VerifiedDeviceList, &VerifiedDeviceList),
     (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
 ) -> Result<(), StoreError> {
-    let staging = staging_path(database_path);
-    stage_database(
+    let content = ProfileContent {
         secrets,
-        &staging,
-        (device_id, seed),
-        (grants, records),
+        device_id,
+        seed,
+        grants,
+        records,
         lists,
-    )?;
+    };
+    build_password_only(&content, (key_files, lock))
+}
+
+/// The T2 form of steps 2 to 4.
+fn build_password_only(
+    content: &ProfileContent<'_>,
+    (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
+) -> Result<(), StoreError> {
+    let secrets = content.secrets;
+    let key = secrets.database_key.as_ref().ok_or(StoreError::NoProfile)?;
+    let database = key_files.create_staging_database(lock, key)?;
+    fill_staging(&database, content)?;
+    drop(database);
+    let (root_key, database_key) = draft_wraps(secrets)?;
     let key_file = KeyFile {
-        root_key: secrets
-            .wrapped_root_key
-            .clone()
-            .ok_or(StoreError::NoProfile)?,
-        database_key: secrets
-            .wrapped_database_key
-            .clone()
-            .ok_or(StoreError::NoProfile)?,
+        root_key,
+        database_key,
     };
     key_files.create(lock, &key_file, None)?;
     key_files.promote_staging(lock)
 }
 
-/// Step 2: everything the profile database holds, in the staging database.
-fn stage_database(
-    secrets: &Secrets,
-    staging: &Path,
-    (device_id, seed): (DeviceId, &Seed),
-    (grants, records): (&[ReceivedCarriedGrant], &ActivationRecords),
-    (provisioning, activation): (&VerifiedDeviceList, &VerifiedDeviceList),
-) -> Result<(), StoreError> {
+/// The password-only wrap of the draft's root key and its wrapped database key.
+fn draft_wraps(secrets: &Secrets) -> Result<(WrappedRootKey, WrappedDatabaseKey), StoreError> {
+    Ok((
+        secrets
+            .wrapped_root_key
+            .clone()
+            .ok_or(StoreError::NoProfile)?,
+        secrets
+            .wrapped_database_key
+            .clone()
+            .ok_or(StoreError::NoProfile)?,
+    ))
+}
+
+/// Step 2: everything the profile database holds, in the staging database the
+/// store created under the lock.
+fn fill_staging(database: &Database, content: &ProfileContent<'_>) -> Result<(), StoreError> {
+    let secrets = content.secrets;
     let root_key = secrets.root_key()?;
-    let database_key = secrets.database_key.as_ref().ok_or(StoreError::NoProfile)?;
     let device_key = secrets.device_key.as_ref().ok_or(StoreError::NoProfile)?;
-    let database = Database::create(staging, database_key)?;
-    database.put(RECORD_NAME, &[device_id.get()])?;
+    database.put(RECORD_NAME, &[content.device_id.get()])?;
     // The account binding and the sealed seed in one transaction (PS-826,
     // spec section 3.4 invariant 2): the linked profile reopens with the
     // password alone from its first moment, with no window after the rename.
-    stored_seed::bind_with_seed(&database, root_key, seed)?;
-    DeviceState::store_new(&database, root_key, device_key, secrets.registration_id)?;
+    stored_seed::bind_with_seed(database, root_key, content.seed)?;
+    DeviceState::store_new(database, root_key, device_key, secrets.registration_id)?;
     for (network, sealed) in &secrets.mailboxes {
-        let loaded = store_mailbox(&database, secrets, network, sealed)?;
-        record_registrations(&database, secrets, &loaded)?;
+        let loaded = store_mailbox(database, secrets, network, sealed)?;
+        record_registrations(database, secrets, &loaded)?;
     }
-    carried::store(&database, root_key, grants, records)?;
+    carried::store(database, root_key, content.grants, content.records)?;
     // The first observed set of the profile, with L and T, written with the
     // rest of the profile so the staging database stays the unit of atomicity
     // (ADR 0027 section 2.6, "A newly linked device").
     let own_key = device_key.public_key().map_err(|_| StoreError::NoProfile)?;
-    write_activation_baseline(&database, provisioning, activation, &own_key)
+    let (provisioning, activation) = content.lists;
+    write_activation_baseline(database, provisioning, activation, &own_key)
         .map_err(|error| baseline_failure(&error))?;
     Ok(())
+}
+
+/// The first half of step 1: only a path that is certainly free goes on.
+fn refuse_anything_at(
+    database_path: &Path,
+    stat: &dyn Fn(&Path) -> io::Result<fs::Metadata>,
+) -> Result<(), ActivationError> {
+    match stat(database_path) {
+        Ok(_) => Err(ActivationError::AlreadyExists),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(ActivationError::Step(StoreError::from(error))),
+    }
+}
+
+/// The activation error of a profile lock that could not be taken: a held lock
+/// means another handle has a profile at the path open, or is making one.
+fn lock_failure(error: LockError) -> ActivationError {
+    match error {
+        LockError::AlreadyHeld => ActivationError::AlreadyExists,
+        LockError::Io(error) => ActivationError::Step(StoreError::from(error)),
+    }
 }
 
 /// The store error an activation reports for a baseline that could not be
@@ -149,14 +340,4 @@ fn record_registrations(
         }
     }
     Ok(())
-}
-
-/// `<db>.creating`, by the rendering of the platform's
-/// `SiblingFile::Staging`, so the path the staging database is written at is
-/// the file the store's `remove_staging` removes and `promote_staging`
-/// renames.
-pub(super) fn staging_path(database_path: &Path) -> PathBuf {
-    let mut name: OsString = database_path.as_os_str().to_owned();
-    name.push(SiblingFile::Staging.suffix());
-    name.into()
 }

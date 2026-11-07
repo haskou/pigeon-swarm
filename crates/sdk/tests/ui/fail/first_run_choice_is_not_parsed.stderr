@@ -1,0 +1,16 @@
+error[E0277]: the trait bound `FirstRunChoice: FromStr` is not satisfied
+ --> tests/ui/fail/first_run_choice_is_not_parsed.rs:9:10
+  |
+9 |     text.parse::<FirstRunChoice>().unwrap()
+  |          ^^^^^ the trait `FromStr` is not implemented for `FirstRunChoice`
+  |
+  = help: the following other types implement trait `FromStr`:
+            ByteString
+            CString
+            IpAddr
+            Ipv4Addr
+            Ipv6Addr
+            NonZero<i128>
+            NonZero<i16>
+            NonZero<i32>
+          and $N others

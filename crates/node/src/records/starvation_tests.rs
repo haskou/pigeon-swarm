@@ -136,7 +136,9 @@ fn a_device_list_is_verified_without_holding_any_lock() {
 #[test]
 fn a_profile_is_verified_without_holding_any_lock() {
     let node = Node::new();
-    let profiles = Arc::new(SqliteProfileStore::open(&node.path, node.docs.clone()).unwrap());
+    let profiles = Arc::new(
+        SqliteProfileStore::open(&node.path, node.docs.clone(), node.gate.clone()).unwrap(),
+    );
     let bobs_profile = node.bob.profile(1, "Bob");
     let other = OtherWork::when_a_signature_is_checked(bobs_work(&node, &Device::new(1), {
         let profiles = profiles.clone();

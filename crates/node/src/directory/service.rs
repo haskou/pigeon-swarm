@@ -26,6 +26,7 @@ use pigeon_proto::directory::DeviceBundle;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::answer;
+use super::publish_shares::{Admitted, AdmittedRequest, PublishShares};
 use crate::connection_gate::SourcePrefix;
 use crate::records::bundle::{BundleFetchOutcome, BundleStore};
 use crate::records::device_list::DeviceListStore;
@@ -73,30 +74,48 @@ impl ClientIdentityDocs {
     }
 }
 
-/// The directory logic of one node: the four record stores.
+/// The directory logic of one node: the four record stores and the share of
+/// publishes each source prefix may have in flight.
 #[derive(Clone)]
 pub struct DirectoryService {
     identity_docs: ClientIdentityDocs,
     device_lists: Arc<dyn DeviceListStore>,
     profiles: Arc<dyn ProfileStore>,
     bundles: Arc<dyn BundleStore>,
+    shares: PublishShares,
 }
 
 impl DirectoryService {
-    /// A service over the four stores of one node.
+    /// A service over the four stores of one node. `shares` is the one map of
+    /// that node ([`DirectoryStores::publish_shares`](super::DirectoryStores::publish_shares)):
+    /// there is no way to make a fresh one, so two services of a node count in
+    /// the same share (PS-399).
     #[must_use]
     pub fn new(
         identity_docs: ClientIdentityDocs,
         device_lists: Arc<dyn DeviceListStore>,
         profiles: Arc<dyn ProfileStore>,
         bundles: Arc<dyn BundleStore>,
+        shares: PublishShares,
     ) -> Self {
         Self {
             identity_docs,
             device_lists,
             profiles,
             bundles,
+            shares,
         }
+    }
+
+    /// Admits `request` of `requester` against the share of its source prefix, or
+    /// `None` when it is a publish and the prefix has its whole share in flight:
+    /// the caller drops it unanswered, with no job and no queue place (spec 4.5).
+    /// The admitted request is what [`DirectoryService::handle`] takes; the share
+    /// it holds ([`Admitted::share`]) is the caller's to keep until the request
+    /// is over.
+    #[must_use]
+    pub fn admit(&self, requester: &Requester, request: DirectoryRequest) -> Option<Admitted> {
+        self.shares.admit(requester, request)
     }
 
     /// Whether an `IdentityDoc` of `account_id` is stored: an existence test
@@ -112,10 +131,21 @@ impl DirectoryService {
         self.identity_docs.has_document(account_id)
     }
 
-    /// Answers `request` from `requester`. A request the stores cannot answer
-    /// because they fail is `INTERNAL`; nothing here panics on input.
+    /// Answers the admitted `request` of `requester`, keeping the place the
+    /// request holds in its share until it returns. A request the stores cannot
+    /// answer because they fail is `INTERNAL`; nothing here panics on input. `None` is
+    /// a request dropped unanswered because every verification place is taken
+    /// and the wait queue is full: nothing was decided or stored, and the node
+    /// ends the stream with no bytes, as for a request over the rate (spec 4.5).
     #[must_use]
-    pub fn handle(&self, requester: &Requester, request: DirectoryRequest) -> DirectoryResponse {
+    pub fn handle(
+        &self,
+        requester: &Requester,
+        request: AdmittedRequest,
+    ) -> Option<DirectoryResponse> {
+        // The hold of the place lives to the end of this function, so the place
+        // is not free while a store works, whatever the caller did with its share.
+        let (request, _place) = request.into_parts();
         let answered = match request {
             DirectoryRequest::PublishRecord { kind, record } => self.publish_record(kind, &record),
             DirectoryRequest::FetchRecord { kind, account_id } => {
@@ -136,7 +166,7 @@ impl DirectoryService {
             } => self.fetch_bundle(requester, &account_id, device_id),
             DirectoryRequest::Unreadable(_) => Ok(DirectoryResponse::error(ErrorCode::Invalid)),
         };
-        answered.unwrap_or_else(|error| answer::store_failure(&error))
+        answer::store_result(answered)
     }
 
     fn publish_record(

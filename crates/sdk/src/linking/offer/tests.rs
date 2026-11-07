@@ -12,6 +12,7 @@ use pigeon_crypto::{
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox_v1::{ErrorCode, LinkingBundleBytes};
+use zeroize::Zeroizing;
 
 use super::*;
 use crate::linking::test_support::{
@@ -26,7 +27,7 @@ struct Scene {
     clock: Arc<ManualClock>,
     new: NewDevice,
     peer: PeerId,
-    code: String,
+    code: Zeroizing<String>,
     connector: ScriptedConnector,
 }
 

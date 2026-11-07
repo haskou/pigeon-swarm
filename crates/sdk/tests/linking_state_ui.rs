@@ -12,7 +12,11 @@
 //!   cannot be put in front of the reader (rule A1);
 //! - the reply of kind "confirmed" sealed without the `FreshDeviceList` token
 //!   that only the R3 fetch makes, on a plain `VerifiedDeviceList`, with a
-//!   token made by hand, and the reply of kind "refused" given a list.
+//!   token made by hand, and the reply of kind "refused" given a list;
+//! - an impl of `MonotonicClock` outside `pigeon-platform` (E0277), the marker
+//!   of its seal named from outside (E0603) and a generic wrapper over a real
+//!   clock (E0277), so a clock that stops while the device is suspended has no
+//!   way into a deadline (PS-765, holder SL-HOLD-PS765 cases 1 to 3).
 //!
 //! The expected compiler output sits in the `.stderr` next to each file, so a
 //! file that stops compiling for another reason (a typo, a missing import) is

@@ -8,7 +8,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use pigeon_core::registration::{FIRST_VERSION, first_records, network_ids, one_time_prekey_batch};
+use pigeon_core::registration::{FIRST_VERSION, network_ids, one_time_prekey_batch};
 use pigeon_crypto::{
     creation::GROUP_LEN,
     device_bundle::VerifiedDeviceBundle,
@@ -25,6 +25,17 @@ use super::*;
 use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
 use crate::scripted::{MemoryDirectory, ScriptedNode};
+
+// The witness for the tests of the keep, which stand in for account creation.
+// It is declared here and not in `identity.rs` so that the impl blocks of that
+// file, whose owner paths the lint-suppression table pins, are the same in the
+// library and in its test unit (PS-960).
+impl AccountCreation {
+    /// The witness for the tests of the keep.
+    pub(crate) const fn for_tests() -> Self {
+        Self(())
+    }
+}
 
 mod observation;
 
@@ -513,7 +524,7 @@ fn the_held_ids_are_used_ids_even_when_no_used_record_names_them() {
     let created = created_identity();
     let account = &created.identity.account;
     let device_key = created.identity.profile.device().auth_key();
-    let mut records = first_records(
+    let mut records = crate::test_signing::first_records(
         account,
         device_key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -677,7 +688,7 @@ async fn records_signed_again_at_the_stored_version_stop_the_publication_before_
     let created = created_identity();
     let identity = &created.identity;
     let account_id = identity.account.account_id().unwrap();
-    let first = first_records(
+    let first = crate::test_signing::first_records(
         &identity.account,
         identity.profile.device().auth_key(),
         network_ids(&[b"public".to_vec()]).unwrap(),

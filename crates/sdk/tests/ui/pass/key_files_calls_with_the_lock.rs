@@ -6,9 +6,14 @@
 //! lock one at a time, each named by a `SiblingFile`, and handed to each
 //! mutator, the role of a target read,
 //! and the reported file shown), so the failures cannot be the harness (cards
-//! PS-842, PS-862, PS-865 and PS-866).
+//! PS-842, PS-862, PS-865 and PS-866). The kind change takes its `os-keychain`
+//! source (card PS-843), the move onto T1 the token of a checked T1 re-wrap
+//! (card PS-973), and the removal of a profile its `os-keychain` source, its
+//! outcome read (card PS-963).
+use pigeon_crypto::local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap;
 use pigeon_crypto::local_protection::{UnlockedKind, WrappedRootKey};
 use pigeon_platform::key_files::{SiblingFile, TargetRole};
+use pigeon_platform::keystore::os_keychain_source;
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::key_files::{FileSystem, KeyFile, KeyFiles, Locator, PlatformFiles};
 
@@ -18,9 +23,11 @@ fn probe(
     token: UnlockedKind,
     root_key: &WrappedRootKey,
     locator: &Locator,
+    rewrap: ExistingRootKeyT1Wrap<'_>,
 ) -> String {
     let _ = files.remove_other_locators(lock, token);
-    let _ = files.change_kind(lock, root_key, Some(locator));
+    let _ = files.change_kind(lock, root_key, Some(locator), &os_keychain_source());
+    let _ = files.change_kind_to_t1(rewrap);
     files
         .owner_only_modes(0x01)
         .into_iter()
@@ -33,7 +40,7 @@ fn create_and_remove(files: &KeyFiles<'_>, lock: &mut ProfileLock, key_file: &Ke
     let _ = files.remove_staging(lock);
     let _ = files.promote_staging(lock);
     let _ = files.clear_incomplete_creation(lock);
-    let _ = files.remove_profile(lock);
+    let _ = files.remove_profile(lock, &os_keychain_source());
 }
 
 fn targets(lock: &mut ProfileLock) -> bool {

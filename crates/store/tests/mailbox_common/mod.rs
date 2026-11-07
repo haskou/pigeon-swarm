@@ -17,13 +17,14 @@ use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::{
-    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
+    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
 };
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_crypto::password::Password;
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::MailboxId;
 use pigeon_store::database::Database;
@@ -33,14 +34,6 @@ struct UnknownMemory;
 impl MemoryProbe for UnknownMemory {
     fn read(&self) -> Option<MemInfo> {
         None
-    }
-}
-
-struct CountingClock(AtomicU64);
-
-impl MonotonicClock for CountingClock {
-    fn now(&self) -> Duration {
-        Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
     }
 }
 
@@ -58,7 +51,7 @@ pub fn real_keys(password_text: &str) -> (RootKey, DatabaseKey, WrappedDatabaseK
     let password = Password::for_set(password_text).unwrap();
     let (memory, clock, gate) = (
         UnknownMemory,
-        CountingClock(AtomicU64::new(0)),
+        ManualMonotonicClock::stepping(Duration::from_millis(1)),
         UpgradeGate::new(),
     );
     let environment = UnlockEnvironment {

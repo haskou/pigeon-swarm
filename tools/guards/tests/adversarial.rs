@@ -42,6 +42,7 @@ const FIXTURES: &[&str] = &[
     "lint-split-flags",
     "lint-macro-fragment",
     "lint-negative-control-feature",
+    "lint-negative-control-sdk-definition",
     "renamed-codec-package",
     "optional-codec-dependency",
     "target-codec-dependency",
@@ -711,20 +712,56 @@ fn a_lint_name_handed_to_a_macro_is_reported() {
 }
 
 /// The examples behind `lint-negative-controls` must never compile by
-/// default: only the crate's own definition and `required-features` are fine.
+/// default: only the own definition and `required-features` of `pigeon-crypto`
+/// and `pigeon-sdk` are fine (the sdk's definition as an empty list). The
+/// fixture's sdk manifest has the pass lines (the empty definition, line 10,
+/// and the example, line 16) and three escapes (a `default` array, another
+/// feature, a `[[test]]`), and `pigeon-core` and `pigeon-cli` plant the
+/// outside definition and the enabling through a dependency. The non-empty
+/// and the multi-line definition cannot share a manifest with the empty one
+/// (one key per manifest): the non-empty one has its own fixture,
+/// `lint-negative-control-sdk-definition` (test below), and the multi-line one
+/// stays a unit test of `negative_control_enabling`.
 #[test]
 fn the_negative_control_feature_cannot_be_enabled_outside_its_test() {
     assert_reports(
         "lint-negative-control-feature",
         &[
             (Rule::LintSuppression, "(workspace)"),
+            (Rule::LintSuppression, "pigeon-cli"),
+            (Rule::LintSuppression, "pigeon-core"),
             (Rule::LintSuppression, "pigeon-crypto"),
             (Rule::LintSuppression, "pigeon-platform"),
+            (Rule::LintSuppression, "pigeon-sdk"),
+            (Rule::LintSuppression, "pigeon-sdk"),
+            (Rule::LintSuppression, "pigeon-sdk"),
         ],
         &[
             "(workspace): justfile:3: `lint-negative-controls` is named in a build file",
+            "pigeon-cli: crates/cli/Cargo.toml:13: `lint-negative-controls` is enabled or named here",
+            "pigeon-core: crates/core/Cargo.toml:10: `lint-negative-controls` is enabled or named here",
             "pigeon-crypto: crates/crypto/Cargo.toml:14: `lint-negative-controls` is enabled or named here",
             "pigeon-platform: crates/platform/Cargo.toml:10: `lint-negative-controls` is enabled or named here",
+            "pigeon-sdk: crates/sdk/Cargo.toml:11: `lint-negative-controls` is enabled or named here",
+            "pigeon-sdk: crates/sdk/Cargo.toml:12: `lint-negative-controls` is enabled or named here",
+            "pigeon-sdk: crates/sdk/Cargo.toml:20: `lint-negative-controls` is enabled or named here",
+        ],
+    );
+}
+
+/// PS-995 (mutant m31 of PS-816): the `pigeon-sdk` definition of
+/// `lint-negative-controls` is a finding unless it is exactly `[]`, so it
+/// cannot pull another feature along. The fixture holds a non-empty definition
+/// (line 11) next to the allowed example requirement; the empty definition is
+/// the pass case of `lint-negative-control-feature`. The name matches
+/// `negative_control`, the filter the mutation run selects.
+#[test]
+fn a_non_empty_negative_control_definition_in_the_sdk_manifest_is_a_finding() {
+    assert_reports(
+        "lint-negative-control-sdk-definition",
+        &[(Rule::LintSuppression, "pigeon-sdk")],
+        &[
+            "pigeon-sdk: crates/sdk/Cargo.toml:11: `lint-negative-controls` is enabled or named here",
         ],
     );
 }

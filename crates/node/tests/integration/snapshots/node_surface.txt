@@ -34,6 +34,8 @@ Options:
           Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
           Most established incoming connections over all sources (user decision 2026-10-23, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 512]
+      --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
+          Most request buckets of closed connections kept over all source prefixes (user decision 2026-11-04, spec §4.5). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
           Most incoming connections still in their handshake over all sources (user decision 2026-10-23, spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
@@ -92,6 +94,14 @@ Options:
           `PublishLinkingBundle` tokens one source prefix may spend at once after being idle. 1 to 20, at most `--linking-publish-per-hour` [env: PIGEON_LINKING_PUBLISH_BURST=] [default: 5]
       --put-replay-window-secs <PUT_REPLAY_WINDOW_SECS>
           Seconds a `Put` timestamp may differ from this node's clock (user decision 2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
+      --max-concurrent-record-verifications <MAX_CONCURRENT_RECORD_VERIFICATIONS>
+          Most record signature checks that run at once, over everything the node verifies for the directory (spec §4.5, user rule 2026-11-04). 1 to 256. Default: half of the available parallelism rounded up, at most 64, and 1 when the node cannot tell [env: PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS=]
+      --max-queued-record-verifications <MAX_QUEUED_RECORD_VERIFICATIONS>
+          Requests that wait for a verification place when every one is taken, in arrival order (user decision 2026-10-24, spec §4.5). A request that finds the queue full is dropped unanswered. 1 to 1024; zero is refused [env: PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS=] [default: 64]
+      --max-directory-jobs <MAX_DIRECTORY_JOBS>
+          Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
+      --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
+          Publish requests one source prefix may have in flight, from admission until the answer is taken (spec §4.5). A publish over the share is dropped unanswered before it takes a job or a place in the verification queue. At least 1 and at most `--max-concurrent-record-verifications`. Default: 2, or that limit when it is smaller [env: PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX=]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -140,6 +150,8 @@ Options:
           Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
           Most established incoming connections over all sources (user decision 2026-10-23, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 512]
+      --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
+          Most request buckets of closed connections kept over all source prefixes (user decision 2026-11-04, spec §4.5). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
           Most incoming connections still in their handshake over all sources (user decision 2026-10-23, spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
@@ -198,6 +210,14 @@ Options:
           `PublishLinkingBundle` tokens one source prefix may spend at once after being idle. 1 to 20, at most `--linking-publish-per-hour` [env: PIGEON_LINKING_PUBLISH_BURST=] [default: 5]
       --put-replay-window-secs <PUT_REPLAY_WINDOW_SECS>
           Seconds a `Put` timestamp may differ from this node's clock (user decision 2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
+      --max-concurrent-record-verifications <MAX_CONCURRENT_RECORD_VERIFICATIONS>
+          Most record signature checks that run at once, over everything the node verifies for the directory (spec §4.5, user rule 2026-11-04). 1 to 256. Default: half of the available parallelism rounded up, at most 64, and 1 when the node cannot tell [env: PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS=]
+      --max-queued-record-verifications <MAX_QUEUED_RECORD_VERIFICATIONS>
+          Requests that wait for a verification place when every one is taken, in arrival order (user decision 2026-10-24, spec §4.5). A request that finds the queue full is dropped unanswered. 1 to 1024; zero is refused [env: PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS=] [default: 64]
+      --max-directory-jobs <MAX_DIRECTORY_JOBS>
+          Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
+      --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
+          Publish requests one source prefix may have in flight, from admission until the answer is taken (spec §4.5). A publish over the share is dropped unanswered before it takes a job or a place in the verification queue. At least 1 and at most `--max-concurrent-record-verifications`. Default: 2, or that limit when it is smaller [env: PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX=]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -262,6 +282,8 @@ Options:
           Most read challenges open at once for one peer; beyond it that peer's own oldest is dropped. Must not exceed `--max-challenges` [env: PIGEON_MAX_CHALLENGES_PER_PEER=] [default: 16]
       --max-incoming-connections <MAX_INCOMING_CONNECTIONS>
           Most established incoming connections over all sources (user decision 2026-10-23, spec §4.5). Over it a new connection is refused before any stream exists [env: PIGEON_MAX_INCOMING_CONNECTIONS=] [default: 512]
+      --max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>
+          Most request buckets of closed connections kept over all source prefixes (user decision 2026-11-04, spec §4.5). At least `--max-incoming-connections`, at most 262144: raise this flag when you raise that one past 65536. When the store is full a source prefix with no kept bucket starts empty and earns requests at the request rate [env: PIGEON_MAX_PARKED_REQUEST_BUCKETS=] [default: 65536]
       --max-pending-incoming <MAX_PENDING_INCOMING>
           Most incoming connections still in their handshake over all sources (user decision 2026-10-23, spec §4.5) [env: PIGEON_MAX_PENDING_INCOMING=] [default: 128]
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
@@ -320,6 +342,14 @@ Options:
           `PublishLinkingBundle` tokens one source prefix may spend at once after being idle. 1 to 20, at most `--linking-publish-per-hour` [env: PIGEON_LINKING_PUBLISH_BURST=] [default: 5]
       --put-replay-window-secs <PUT_REPLAY_WINDOW_SECS>
           Seconds a `Put` timestamp may differ from this node's clock (user decision 2026-10-24, ADR 0021 Q2: 300). A timestamp further ahead is refused everywhere; one further behind is refused unless the request comes from a node with replica treatment. 1 to 300 [env: PIGEON_PUT_REPLAY_WINDOW_SECS=] [default: 300]
+      --max-concurrent-record-verifications <MAX_CONCURRENT_RECORD_VERIFICATIONS>
+          Most record signature checks that run at once, over everything the node verifies for the directory (spec §4.5, user rule 2026-11-04). 1 to 256. Default: half of the available parallelism rounded up, at most 64, and 1 when the node cannot tell [env: PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS=]
+      --max-queued-record-verifications <MAX_QUEUED_RECORD_VERIFICATIONS>
+          Requests that wait for a verification place when every one is taken, in arrival order (user decision 2026-10-24, spec §4.5). A request that finds the queue full is dropped unanswered. 1 to 1024; zero is refused [env: PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS=] [default: 64]
+      --max-directory-jobs <MAX_DIRECTORY_JOBS>
+          Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
+      --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
+          Publish requests one source prefix may have in flight, from admission until the answer is taken (spec §4.5). A publish over the share is dropped unanswered before it takes a job or a place in the verification queue. At least 1 and at most `--max-concurrent-record-verifications`. Default: 2, or that limit when it is smaller [env: PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX=]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -517,6 +547,26 @@ exit: 2
 error: unexpected argument '-1' found
 
 Usage: pigeon-node [OPTIONS] [COMMAND]
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-parked-request-buckets 4294967296
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '4294967296' for '--max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>': 4294967296 is not in 0..=4294967295
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-parked-request-buckets many
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'many' for '--max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>': invalid digit found in string
 
 For more information, try '--help'.
 
@@ -813,6 +863,14 @@ exit: 1
 pigeon-node health: --max-incoming-connections must be greater than zero
 
 --- end ---
+=== PIGEON_MAX_PARKED_REQUEST_BUCKETS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-parked-request-buckets must not be below --max-incoming-connections
+
+--- end ---
 === PIGEON_MAX_PENDING_INCOMING=0 pigeon-node health
 exit: 1
 --- stdout ---
@@ -1058,6 +1116,38 @@ exit: 1
 
 --- stderr ---
 pigeon-node health: --put-replay-window-secs must be 1 to 300
+
+--- end ---
+=== PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-concurrent-record-verifications must be between 1 and 256
+
+--- end ---
+=== PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-queued-record-verifications must be between 1 and 1024
+
+--- end ---
+=== PIGEON_MAX_DIRECTORY_JOBS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-directory-jobs must be between 1 and 2048
+
+--- end ---
+=== PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-concurrent-publishes-per-prefix must be at least 1
 
 --- end ---
 === PIGEON_STATUS_INTERVAL_SECS=0 pigeon-node health

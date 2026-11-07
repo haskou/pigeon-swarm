@@ -9,19 +9,18 @@
 //! Argon2, so no memory lock is needed. The memory probe and the monotonic
 //! clock are platform readings, not cryptography: fixed test values.
 
-use std::time::Duration;
+use std::sync::LazyLock;
 
 use pigeon_platform::capability::{NoPasswordCapability, PlatformClass, Presence};
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::engine::{self, Secrets};
 use super::factor_modes::GatedFactor;
 use super::format::{KeySource, NONCE_LEN, SEALED_LEN, Wrap};
 use super::mode::{FactorKindId, Mode};
 use super::wrap_writer::{Parameters, wrap_key, write};
-use super::{
-    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, seal,
-};
+use super::{PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
 use crate::kdf::header::SALT_LEN;
 use crate::kdf::{RamPolicy, UnlockBudget};
@@ -37,14 +36,9 @@ impl MemoryProbe for NoReading {
     }
 }
 
-/// A clock that never moves; the no-password mode never reads it.
-struct StoppedClock;
-
-impl MonotonicClock for StoppedClock {
-    fn now(&self) -> Duration {
-        Duration::ZERO
-    }
-}
+/// A clock that never moves; the no-password mode never reads it and no test of this
+/// file advances it.
+static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
 
 /// The rule a caller on `class` passes: optional only where the platform
 /// capability offers the no-password mode.
@@ -59,7 +53,7 @@ fn environment(rule: PasswordRule, gate: &UpgradeGate) -> UnlockEnvironment<'_> 
     UnlockEnvironment {
         password_rule: rule,
         memory: &NoReading,
-        clock: &StoppedClock,
+        clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
     }

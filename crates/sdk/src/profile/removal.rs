@@ -12,25 +12,37 @@
 //! desktop client and `pigeon receive` on one profile, card PS-730) could take
 //! the lock in that gap, open or create the profile, and lose its files under
 //! it.
+//!
+//! The T1 item goes with the files (card PS-963): the store asks `source`, the
+//! `os-keychain` source, after the key file is gone. The two product callers,
+//! `Profile::delete_this_device_profile` and `recovery::discard`, pass
+//! `pigeon_platform::keystore::os_keychain_source()` inline; no public path of
+//! this crate takes a source, and the tests pass a counting double to this form.
 
-use pigeon_store::key_files::{FileSystem, KeyFiles};
+use pigeon_platform::keystore::FactorSource;
+use pigeon_store::key_files::{FileSystem, KeyFiles, ProfileRemoved};
 
-use super::{Profile, ProfileError};
+use super::{HeldLock, Profile, ProfileError};
 
 impl Profile {
     /// Closes this profile and removes its files through `files` (the
-    /// product passes `PlatformFiles`), in the order of
-    /// `KeyFiles::remove_profile`, with the profile lock this profile holds;
-    /// the lock is released after the last removal. The lock sidecar stays.
+    /// product passes `PlatformFiles`) and its T1 item through `source`, in the
+    /// order of `KeyFiles::remove_profile`, with the profile lock this profile
+    /// holds; the lock is released after the last removal. The lock sidecar
+    /// stays. The handle without the lock, which only the build of the unit
+    /// tests has (`held_lock`), removes nothing, asks `source` nothing and gets
+    /// [`ProfileError::AlreadyOpen`].
     ///
     /// # Errors
-    /// [`ProfileError::AlreadyOpen`] with nothing removed for a handle that
-    /// holds no lock (only the play of a second process in a unit test,
-    /// `Profile::sharing_the_file`: another handle holds the file);
-    /// [`ProfileError::Store`] with the first failure of the removal (the key
-    /// file stays after a failure on a database file, the locators after a
-    /// failure on the key file).
-    pub(crate) fn remove_files(self, files: &dyn FileSystem) -> Result<(), ProfileError> {
+    /// [`ProfileError::Store`] with the refusal or the first failure of the
+    /// removal, always before the key file went (the key file stays after a
+    /// failure on a database file, the locators after a failure on the key
+    /// file); after the key file the outcome is a [`ProfileRemoved`].
+    pub(crate) fn remove_files(
+        self,
+        files: &dyn FileSystem,
+        source: &dyn FactorSource,
+    ) -> Result<ProfileRemoved, ProfileError> {
         let Self {
             device,
             linking,
@@ -46,12 +58,16 @@ impl Profile {
         // removed on every platform. The lock is not released here.
         drop(database);
         drop((device, linking, events, root_key));
-        let Some(mut lock) = lock else {
-            return Err(ProfileError::AlreadyOpen);
-        };
-        KeyFiles::new(&database_path, files)?.remove_profile(&mut lock)?;
-        // Released only now, after the last removal.
-        drop(lock);
-        Ok(())
+        match lock {
+            HeldLock::Held(mut lock) => {
+                let removed =
+                    KeyFiles::new(&database_path, files)?.remove_profile(&mut lock, source)?;
+                // Released only now, after the last removal.
+                drop(lock);
+                Ok(removed)
+            }
+            #[cfg(test)]
+            HeldLock::Shared {} => Err(ProfileError::AlreadyOpen),
+        }
     }
 }

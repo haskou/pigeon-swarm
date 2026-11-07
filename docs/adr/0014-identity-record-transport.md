@@ -443,9 +443,24 @@ already passed the signature checks and that was overtaken by another write of t
 signer of that account, and it costs one more verification per overtaken write. (ii) **The busy wait holds the store's
 writer mutex.** A write that does need the write lock waits for it up to 5 seconds (`BUSY_TIMEOUT`, behind a slow
 publisher on another handle or process) with its store's writer mutex held; writes are serialized by SQLite anyway,
-and reads do not use that mutex. (iii) **The number of concurrent verifications is not yet bounded.** Since the
-signatures hold no lock, many requests can verify at once; the per-peer and global limit is card PS-381
-(node-engineer), and until it lands this point is open.
+and reads do not use that mutex. (iii) **The number of concurrent verifications is bounded by one gate per node (PS-397).** The signatures hold no
+lock, so without a bound many requests could verify at once. Every record store takes the same gate at open; a
+request takes one permit before its first signature and keeps it through the commit (path 1) or until just before
+the write lock (path 2, bundle and prekey batch), and the re-decide of path 1 reuses it, so one request never holds
+two. A request that finds every permit taken waits in a bounded FIFO queue and is dropped without an answer when the
+queue is full: the stream ends with no bytes, nothing is decided or stored, and the sender may retry. Fetches and
+answers that need no signature never take a permit. The values and the cases are in spec section 4.5. One source
+prefix may have at most 2 publishes in flight (card PS-399, clamped to the limit, taken in front of the job slot and
+the queue, so one prefix cannot fill the queue of the others). Residuals, standing under the user rule of 2026-11-04 (most
+security; values per the security-lead picks): (R1) a dropped publish is a dropped revocation, so a revoked key stays
+active on that node until the list is sent again; (R2) a publish can also be dropped at the bound of directory jobs
+with room in the queue, because a publish that waits for the write lock holds its job until it is stored; (R4) an
+attacker with many source prefixes has one share for each, so the global limit and the job bound are the protection
+against many prefixes: holding every permit and queue place takes ceil((L + Q) / share) prefixes (34 at the defaults on
+8 cores, 640 at the top values), filling the publish job class takes 128, and one /48 holds 256 /56; R4 is permanent and
+PS-216 only raises its cost; (R5) clients behind one prefix share one share (R4 and R5 are signed by the user, 2026-11-06). An update to
+an identity document verifies the received document first, against the post-quantum key pinned by the stored bytes,
+and the stored document only after that, on the same permit, so a forged classical signature costs no ML-DSA check.
 
 **Order for a prekey batch (PS-330).** A batch carries up to 100 one-time keys, and the form check of a key (type
 byte `0x05` and the decompression of the curve point, `curve_public_key`) is the expensive part of its structure: 100
@@ -1029,3 +1044,4 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 | 2026-10-29 | PS-727 (proposed; security-lead review on that card) | **The recovery after a publication that may have reached a node (decision, technical-director).** 2.4 "After a linking publication that may have reached a node" and the 2.9 `STALE` bullet: the recovery keeps its new profile (its own key and the kept list) once one of its `DeviceList` requests left the device, until a verified served list lists that key or revokes it, and signs every later list above the kept version; the rule and residual R17 are in ADR 0025 §2.8.4 and §4. Implemented by cards PS-710 and PS-693. No wire, stored or signed byte of this protocol and no node behaviour changes |
 | 2026-10-29 | PS-745 (technical-director) | Status line updated 2026-10-29 (PS-745): the condition "moves to Accepted when the security lead approves the card" is met by PS-308 Done. No rule of this ADR changes |
 | 2026-10-30 | PS-327 (technical-director; documentation only, no rule, wire or stored value changes) | 2.4 "Readers": the sentence that the node never serves a bundle that K signed holds only once the node holds a list that revokes K, which is what the order table says (between v6 and v4 K is still an active writer). 2.4 table, prekey batch row, and 2.5: the order is signature, then the floor, then key forms for a batch that will be stored, then the pool cap, as the PS-330 paragraph says. 2.5 steps 4 and 5: pointers to the PS-343 paragraph (a list refused as `CONFLICT` teaches its tombstones after step 5). 2.10: the join row names the tombstones learned from lists refused as `CONFLICT`. 2.13: the PS-330 order tests are listed, among them the stale batch with a bad key (`STALE`, no key form checked) and the identical retry with a bad key (answered as applied). Spec §3.1, §4.5 and §7.3 carry the matching sentences |
+| 2026-11-05 | PS-738 (sdk-engineer; security-lead holder SL-HOLD-PS738; residual signed by the user 2026-11-04) | **Residual of the resend of a signed bundle and batch (2.6 rules 1 to 3, 2.9).** A device that stopped after it signed its bundle and its batch sends the same bytes again (card PS-738; ADR 0025 2.8.4 point 2 case 4), which the node answers as already applied. Two cases have no way out in this version, and both **refuse and sign nothing, keeping the record and the profile**, until card PS-962 (M1.3): (O2) a resent bundle that the node answers `STALE` after a purge (the key was active, then standby while a larger key held the id, then active again, so the node holds a floor above the kept bundle, 2.6 "The purge deletes the bytes and the keys, never the floors"); (O1) a publication pending for a node that never returns, since the batch is signed for one node only (2.6 rule 3) and every other node refuses the resend with `PublicationForAnotherNode`. The device stays listed without a bundle until another of the account's devices revokes it. Signing the kept public content again above the floor reported by the node needs a written bound that this ADR does not have, and PS-962 owns it; no value is invented here. The test `a_stale_answer_to_a_resend_signs_nothing_and_keeps_the_record` pins the refusal. No wire, stored or signed byte of this protocol and no node behaviour changes |

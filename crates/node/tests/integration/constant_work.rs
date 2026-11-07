@@ -26,18 +26,20 @@
 //!   queue is owned (PS-588, SL-PS584 F2): a queue this node is the custodian of
 //!   (a database read plus the join decode), a listed account the node holds no
 //!   prekeys for, an unknown account (an empty query), and a linking queue (a map
-//!   hit). All four do identical work under two conditions: the linking queue
+//!   hit). All four do identical work: the linking queue
 //!   does the custodian lookup too and drops its answer (`queue_owner` of
 //!   `intro/service.rs`), so it pays the same join decode as a custodian queue,
 //!   and there is no difference to pin: a change to either side moves a count
-//!   (ADR 0021 section 2.14). The two conditions of the equality are:
-//!   (a) the stored join has `StandInDeviceJoin::TYPICAL_DEVICE_COUNT` = 4
+//!   (ADR 0021 section 2.14). One condition holds the equality: the
+//!   stored join has `StandInDeviceJoin::TYPICAL_DEVICE_COUNT` = 4
 //!   entries, the size of the stand-in join; at another size the decode costs
 //!   one canonical key check per entry and the counts differ (the residual of
-//!   ADR 0021 section 2.14); (b) the identity-key cache is warm. After a restart
-//!   the first lookup of a stored account runs `VerifiedIdentityDoc::verify`,
-//!   for the custodian and listed accounts only, and counts more; the test
-//!   reads the custodian queue once with a good proof before it counts.
+//!   ADR 0021 section 2.14). Nothing else is needed: the join, the active
+//!   holder and the custodian lookup read the stored state for the account the
+//!   request names and look up no key, so a cold identity-key cache after a
+//!   restart costs them nothing (PS-397, holder note H5). The reads that come
+//!   before the counting check the answers of the fixtures; none of them is
+//!   there to warm a cache, and the counts do not change without them.
 //!
 //! What counts cannot show: the cost of one operation (cache and heap layout)
 //! and the database reads, which are not counted. The custodian queue reads the

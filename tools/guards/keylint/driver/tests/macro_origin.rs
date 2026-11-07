@@ -26,7 +26,7 @@ const FIXTURES: &[&str] = &[
     "f8-out-dir-macro",
     "f9-member-proc-macro",
     "f10-feature-off-in-product",
-    "j1-judge-only",
+    "j1-product-mode",
     "p1-reviewed-macro-crate",
 ];
 
@@ -205,7 +205,7 @@ fn f10_a_branch_only_the_product_row_compiles_is_seen_by_the_product_row_alone()
         &scratch,
         "f10-feature-off-in-product",
         Some(&["check", "-p", "mo-m", "--lib", "--release"]),
-        "judge-only",
+        "judge-product",
     );
     assert_refused(&product_row, "paste 1.0.15");
 }
@@ -233,11 +233,12 @@ fn p1_a_reviewed_registry_macro_crate_passes() {
 }
 
 #[test]
-fn the_judge_only_mode_judges_origins_and_runs_no_other_rule() {
-    let scratch = Scratch::new("mo-judge-only");
-    // J1 holds a suppression no pinned site covers: the full mode refuses it, the product-row mode does
-    // not look at it, and both judge the macro origins (an unlisted crate is refused in either).
-    let full = judged(&scratch, "j1-judge-only", None);
+fn the_product_mode_judges_origins_and_keys_and_runs_no_suppression_rule() {
+    let scratch = Scratch::new("mo-product-mode");
+    // J1 holds a suppression no pinned site covers and a key type outside the adapter. The full mode
+    // refuses both; the product-row mode refuses the key type, judges the macro origins, and does not look
+    // at the suppression (an unlisted crate is refused in either mode).
+    let full = judged(&scratch, "j1-product-mode", None);
     assert!(
         !full.success
             && full
@@ -247,19 +248,32 @@ fn the_judge_only_mode_judges_origins_and_runs_no_other_rule() {
         "the full mode refuses the unpinned suppression:\n{}",
         full.stderr
     );
-    let only = judged_in_mode(&scratch, "j1-judge-only", None, "judge-only");
+    let product = judged_in_mode(&scratch, "j1-product-mode", None, "judge-product");
     assert!(
-        only.success,
-        "judge-only runs the macro-origin rule alone:\n{}",
-        only.stderr
+        !product.success
+            && product
+                .errors
+                .iter()
+                .any(|error| error.message.contains("libsignal key type")),
+        "the product mode runs the key rule:\n{}",
+        product.stderr
     );
-    assert!(only.reports.iter().all(|unit| unit.macros.judged));
     assert!(
-        only.reports
+        product
+            .errors
+            .iter()
+            .all(|error| !error.message.contains("suppression site")),
+        "the product mode runs no suppression rule:\n{}",
+        product.stderr
+    );
+    assert!(product.reports.iter().all(|unit| unit.macros.judged));
+    assert!(
+        product
+            .reports
             .iter()
             .all(|unit| unit.suppressions.entries.is_empty())
     );
-    let refused = judged_in_mode(&scratch, "f1-probe", None, "judge-only");
+    let refused = judged_in_mode(&scratch, "f1-probe", None, "judge-product");
     assert_refused(&refused, "paste 1.0.15");
 }
 

@@ -15,6 +15,7 @@ use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::profile::ProfileContent;
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::seed::Seed;
+use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::identity_records::{
     ACCOUNT_ID_BYTES, IdentityDoc, NetworkId, Profile, RecordSignature, Signed,
 };
@@ -209,6 +210,8 @@ pub(super) struct Directory {
     pub(super) profiles: SqliteProfileStore,
     pub(super) lists: SqliteDeviceListStore,
     pub(super) path: PathBuf,
+    /// The one verification gate of this node's stores.
+    pub(super) gate: Arc<VerificationGate>,
     _files: tempfile::TempDir,
 }
 
@@ -219,16 +222,35 @@ impl Directory {
 
     /// As [`new`](Self::new), for a node with an admission policy.
     pub(super) fn with_admission(admission: IdentityAdmission) -> Self {
+        Self::with_gate(
+            admission,
+            crate::records::verification_gate::roomy_gate_for_tests(),
+        )
+    }
+
+    /// As [`with_admission`](Self::with_admission), with the verification `gate`
+    /// that every store of the node shares: a test that fills the gate passes
+    /// its own.
+    pub(super) fn with_gate(admission: IdentityAdmission, gate: Arc<VerificationGate>) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("directory.db");
-        let docs = Arc::new(SqliteIdentityDocStore::open_with_admission(&path, admission).unwrap());
+        let docs = Arc::new(
+            SqliteIdentityDocStore::open_with_admission(&path, admission, gate.clone()).unwrap(),
+        );
         Self {
             alice: Account::of(SEED_ALICE),
             bob: Account::of(SEED_BOB),
-            profiles: SqliteProfileStore::open(&path, docs.clone()).unwrap(),
-            lists: SqliteDeviceListStore::open(&path, docs.clone(), Arc::new(NoBundles)).unwrap(),
+            profiles: SqliteProfileStore::open(&path, docs.clone(), gate.clone()).unwrap(),
+            lists: SqliteDeviceListStore::open(
+                &path,
+                docs.clone(),
+                Arc::new(NoBundles),
+                gate.clone(),
+            )
+            .unwrap(),
             docs,
             path,
+            gate,
             _files: directory,
         }
     }
@@ -236,7 +258,11 @@ impl Directory {
     /// Another handle on the same file with a cold key cache (the node
     /// restarted, or a second process).
     pub(super) fn another_docs_handle(&self) -> SqliteIdentityDocStore {
-        SqliteIdentityDocStore::open(&self.path).unwrap()
+        SqliteIdentityDocStore::open(
+            &self.path,
+            crate::records::verification_gate::roomy_gate_for_tests(),
+        )
+        .unwrap()
     }
 
     /// A direct connection to the file, to look at and damage rows.

@@ -20,6 +20,7 @@
 //! second test sees no shared block beyond the header. The third test is the
 //! receiver side: a profile restored to before a read opens the blob again.
 
+use crate::test_files;
 use std::{fs, path::PathBuf};
 
 use pigeon_core::error::CoreError;
@@ -75,7 +76,7 @@ impl Party {
         } = self;
         drop(profile);
         for (path, bytes) in &copy.0 {
-            fs::write(path, bytes).unwrap();
+            test_files::write(path, bytes).unwrap();
         }
         let profile = {
             let _lock = exclusive_memory_lock();

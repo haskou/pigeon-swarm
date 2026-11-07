@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # M1 security review
 
-This page holds the security review of milestone M1. Today it holds two parts: the classification of the limit cards
-planned for M2 against the surfaces M1 ships, and the [review of slice M1.1](#slice-m11-g0-review-before-its-demo). Each
-later slice adds its own short review here. The final M1 review extends this page with the review of seed derivation,
+This page holds the security review of milestone M1. Today it holds three parts: the classification of the limit cards
+planned for M2 against the surfaces M1 ships, the [review of slice M1.1](#slice-m11-g0-review-before-its-demo), and the
+[limit findings closed in slice M1.2](#slice-m12-limit-findings-closed). Each later slice adds its own short review here. The final M1 review extends this page with the review of seed derivation,
 the password and factor combination, the `DeviceList` merge and every custom construction of M1.
 
 ## Classification of M2 limit cards on the surfaces M1 ships
@@ -55,7 +55,7 @@ Costs are given as counts of operations, or in time where a measurement exists i
 | L02 | Node: in-flight byte budget and explicit stream cap for /pigeon/mailbox/1 (memory DoS) | HIGH | 1, slice M1.3 |
 | L03 | Node: verify the Register signature outside the store mutex and rate-limit Register | MEDIUM | 1, slice M1.3 |
 | L04 | Mailbox read-and-confirm (delete after delivery) replacing the client seen counter | HIGH | 1, slice M1.3 |
-| L05 | Node: decouple and index the parked request-bucket store | MEDIUM | 1, slice M1.2 |
+| L05 | Node: decouple and index the parked request-bucket store | MEDIUM | 1, slice M1.2; closed, [see slice M1.2](#l05-parked-buckets-closed) |
 | L06 | Node: global limit on concurrent record signature verifications | HIGH | 1, slice M1.2 |
 | L07 | Directory handler: per-peer limit on concurrent publish verifications | MEDIUM | 1, slice M1.2 |
 | L08 | Node: quota admit pre-flight with leases and the attachment retention setting | HIGH | 1, through the per-mailbox byte cap, slice M1.3 |
@@ -100,7 +100,8 @@ mailbox only grows until it meets its 10 000 blobs or the node meets its 1 GiB, 
 **L05, parked buckets, MEDIUM and a known escape, slice M1.2.** The parked store holds 512 buckets in total and 16 per
 prefix (`ParkingLimits`, `crates/node/src/node/request_policy.rs`). 33 prefixes hold 528, so the store evicts, and an
 evicted prefix reconnects with a fresh burst of 20 past the bound the spec states. The spec text says the eviction
-takes more prefixes than the incoming total; the real number is 33.
+takes more prefixes than the incoming total; the real number is 33. Closed in slice M1.2: see
+[L05, parked buckets: closed](#l05-parked-buckets-closed).
 
 **L06, global verification limit, HIGH, slice M1.2.** The directory jobs are queued with no bound
 (`crates/node/src/node/directory_jobs.rs`, whose module comment says so). Arrivals can reach 5 120 requests per second of
@@ -463,3 +464,48 @@ Cost before rejection and revocation timing do not apply: these run on the gate,
 `crates/crypto/tests/source_rules.rs` is ignored as a known limit and says a later card turns it on, and that card was
 dropped. The limit concerns the guarded imports, not the key parse rules, and clippy entries hold what those imports
 reach. The card in slice M1.4 that deletes the import rule should delete this test and its table too.
+
+## Slice M1.2: limit findings closed
+
+This is not the review of slice M1.2 yet. That review looks across the cards of the slice at its end and extends this
+section. Until then, this section records each limit finding of the [classification](#summary) that a card of the slice
+closed, with what closes it, what is left and what the slice end still has to confirm.
+
+### L05, parked buckets: closed
+
+**The finding.** The parked store held 512 buckets in total, so 33 source prefixes made it evict, and an evicted prefix
+reconnected with a fresh burst of 20 past the bound `k x (burst + rate x t)` that the spec states
+([L05 above](#outcome-1-moved-to-m1)).
+
+**What closes it** ([spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Reconnecting does not
+bring back the burst"):
+
+- The kept buckets have their own total, `--max-parked-request-buckets`: default 65536, not below
+  `--max-incoming-connections`, at most 262144, validated at start-up. They are no longer tied to the incoming total.
+- The store is indexed, so closing a connection never scans it. A bucket that is full again is removed and does not
+  count towards the total.
+- Dropping a bucket is no reset. Until a dropped bucket would have been full, and while the store is at its total, a
+  prefix with no kept bucket opens with an empty bucket, which earns at the request rate. The bound
+  `k x (burst + rate x t)` therefore holds at any total, and the 33-prefix escape is gone.
+- A request on a connection the node never saw open is refused. A connection the node dials starts with a full bucket.
+
+**Constructions.** This section changes no construction. The two-index store, the deadline a dropped bucket sets, the
+order in which an opening connection takes a bucket, the refusal of an unknown connection and the validation of the
+setting were each matched against spec section 4.5 on the card review of the change, read on the code.
+
+**What is left: a signed residual** (user decision 2026-11-04; spec section 4.5, "Residual, kept request buckets"). An
+attacker who holds the store at its total makes every source prefix that has no kept bucket start with an empty bucket,
+with no burst. Signed text, verbatim:
+"first request within 100 ms dropped unanswered, then full rate; prefixes with a parked bucket, open connections and --peer unaffected; once withheld, parking costs handshakes only, no requests; handshake rate a node takes is unmeasured in the repo".
+At the defaults, 4097 distinct source prefixes are the first that make the store drop a bucket, and keeping the store
+at its total takes 32768 handshakes a second; once it is full, holding it costs handshakes and prefixes, not requests.
+Each kept bucket costs the node about 0.55 KiB of memory in the worst case (one bucket per prefix): about 35 MiB at the
+default 65536 and about 140 MiB at the ceiling 262144. All of these numbers are computed from the defaults and the
+standard library layouts, not measured on a node. A restart clears the kept buckets. The prefix-scarcity class stays
+open ([threat model section 2.9](threat-model.md#29-denial-of-service-against-a-node-open-residuals), "IPv6 grouping").
+
+**Still to confirm at the slice end.** The card review read the code and did not run it, under the rule of this slice.
+The tests that pin the change, `a_connection_started_empty_earns_at_the_configured_rate` and
+`the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits` in `crates/node/src/request_limiter/tests.rs`,
+and the mutation controls written for it run at the slice end, and the review of slice M1.2 records their result. A
+failing test, or a mutation control that survives without a reason recorded on its run, reopens L05.

@@ -1,0 +1,5 @@
+error: cannot construct `RecordedAttempt<'_>` with struct literal syntax due to private fields
+ --> tests/ui/product/a_recorded_attempt_has_no_struct_literal.rs:9:20
+  |
+9 |     let _attempt = RecordedAttempt {};
+  |                    ^^^^^^^^^^^^^^^

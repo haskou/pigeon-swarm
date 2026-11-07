@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthPublicKey,
@@ -13,7 +14,7 @@ use pigeon_crypto::{
 
 use super::{
     StepFourError,
-    listing::{Known, PublishContext, publish_listing},
+    listing::{PublishContext, publish_listing},
 };
 use crate::linking::{
     GrantSender, LinkingError, PENDING_LINKING_TIMEOUT,
@@ -32,6 +33,10 @@ fn device(id: u8) -> DeviceId {
 
 fn verified(scene: &Scene, bytes: &[u8]) -> VerifiedDeviceList {
     VerifiedDeviceList::verify(bytes, scene.existing.doc.keys(), None).expect("a verified list")
+}
+
+fn verified_own(scene: &Scene, bytes: &[u8]) -> VerifiedOwnList {
+    VerifiedOwnList::verify(bytes.to_vec(), scene.existing.doc.keys()).expect("a verified list")
 }
 
 fn own_key(scene: &Scene) -> DeviceAuthPublicKey {
@@ -200,14 +205,15 @@ async fn a_conflict_with_a_newer_served_list_is_merged_and_the_key_is_listed_abo
 #[tokio::test]
 async fn a_node_that_keeps_answering_conflict_ends_the_linking_after_a_few_lists() {
     let key = permanent_key();
-    let hidden = permanent_key();
     let mut scene = confirmed(&key).await;
     scene
         .node
         .script(&[Publish::Conflict, Publish::Conflict, Publish::Conflict]);
+    // Each refusal is explained by a revocation the list just sent lacked
+    // (ADR 0014 section 2.9: the join must change), so each round goes on.
     scene.node.serve_when_stale(
         [5, 6, 7]
-            .map(|version| sibling_list_revoking(&scene, version, &hidden))
+            .map(|version| sibling_list_revoking(&scene, version, &permanent_key()))
             .to_vec(),
     );
 
@@ -304,16 +310,13 @@ async fn no_publish_request_starts_at_the_deadline() {
         clock: scene.monotonic.as_ref(),
         deadline,
     };
-    let known = Known {
-        devices: scene.existing.verified_list.devices().clone(),
-        version_floor: 1,
-        offered_revoked: Vec::new(),
-    };
+    let held = scene.existing.held_list();
     let refused = publish_listing(
         &mut scene.directory,
         &context,
         &super::OfferedListing::for_test(key),
-        known,
+        &held,
+        &held,
     )
     .await;
     assert!(matches!(refused, Err(StepFourError::DeadlineOver)));
@@ -423,7 +426,7 @@ async fn a_revocation_the_node_hides_is_not_lost_from_the_new_list() {
     held.add(device(2), sibling).expect("added");
     held.revoke(&sibling).expect("revoked");
     let held_list = scene.existing.signed_list(2, &held);
-    let held_verified = verified(&scene, &held_list);
+    let held_verified = verified_own(&scene, &held_list);
     let linked = scene
         .device
         .apply_reply(super::StepFour {

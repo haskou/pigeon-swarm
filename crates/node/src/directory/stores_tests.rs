@@ -8,7 +8,7 @@ use libp2p::PeerId;
 use pigeon_net::directory::{DirectoryResponse, ErrorCode, RecordKind};
 
 use super::stores::{DIRECTORY_DB_FILE, DirectoryOpenError, DirectoryStores};
-use super::test_support::{Account, publish};
+use super::test_support::{Account, answer, publish};
 use crate::config::{Config, IdentityAdmissionError};
 use crate::directory::Requester;
 
@@ -41,10 +41,12 @@ fn a_node_with_no_admission_flags_takes_no_first_identity() {
     let stores = DirectoryStores::open_for(&config(data.path(), &[]), &PeerId::random()).unwrap();
     let doc = Account::alice().doc(1, &["public"]);
     assert_eq!(
-        stores
-            .service()
-            .handle(&requester(), publish(RecordKind::IdentityDoc, doc)),
-        DirectoryResponse::error(ErrorCode::RegistrationClosed)
+        answer(
+            &stores.service(),
+            &requester(),
+            publish(RecordKind::IdentityDoc, doc)
+        ),
+        Some(DirectoryResponse::error(ErrorCode::RegistrationClosed))
     );
 }
 
@@ -61,19 +63,24 @@ fn the_admission_flags_are_the_policy_of_the_stores() {
     let stores =
         DirectoryStores::open_for(&config(data.path(), &flags), &PeerId::random()).unwrap();
     let service = stores.service();
-    let first = service.handle(
+    let first = answer(
+        &service,
         &requester(),
         publish(
             RecordKind::IdentityDoc,
             Account::alice().doc(1, &["public"]),
         ),
     );
-    assert_eq!(first, DirectoryResponse::PublishRecord { version: 1 });
-    let second = service.handle(
+    assert_eq!(first, Some(DirectoryResponse::PublishRecord { version: 1 }));
+    let second = answer(
+        &service,
         &requester(),
         publish(RecordKind::IdentityDoc, Account::bob().doc(1, &["public"])),
     );
-    assert_eq!(second, DirectoryResponse::error(ErrorCode::QuotaExceeded));
+    assert_eq!(
+        second,
+        Some(DirectoryResponse::error(ErrorCode::QuotaExceeded))
+    );
 }
 
 #[test]
@@ -90,17 +97,22 @@ fn the_records_survive_a_restart_of_the_stores() {
     {
         let stores =
             DirectoryStores::open_for(&config(data.path(), &flags), &PeerId::random()).unwrap();
-        let _ = stores.service().handle(
+        let _ = answer(
+            &stores.service(),
             &requester(),
             publish(RecordKind::IdentityDoc, alice.doc(1, &["public"])),
         );
     }
     let again = DirectoryStores::open_for(&config(data.path(), &flags), &PeerId::random()).unwrap();
-    let fetched = again.service().handle(
+    let fetched = answer(
+        &again.service(),
         &requester(),
         super::test_support::fetch(RecordKind::IdentityDoc, &alice),
     );
-    assert!(matches!(fetched, DirectoryResponse::FetchRecord { .. }));
+    assert!(matches!(
+        fetched,
+        Some(DirectoryResponse::FetchRecord { .. })
+    ));
 }
 
 #[test]
@@ -164,7 +176,8 @@ fn the_existence_query_tells_a_stored_identity_from_an_unknown_one() {
     let stores =
         DirectoryStores::open_for(&config(data.path(), &flags), &PeerId::random()).unwrap();
     let alice = Account::alice();
-    let _ = stores.service().handle(
+    let _ = answer(
+        &stores.service(),
         &requester(),
         publish(RecordKind::IdentityDoc, alice.doc(1, &["public"])),
     );

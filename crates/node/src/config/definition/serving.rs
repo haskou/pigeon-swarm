@@ -151,7 +151,7 @@ fn challenge_arguments() -> [Arg; 3] {
 }
 
 /// The limits of incoming connections (user decision 2026-10-23, spec section 4.5).
-fn connection_arguments() -> [Arg; 6] {
+fn connection_arguments() -> [Arg; 7] {
     [
         option(
             id::MAX_INCOMING_CONNECTIONS,
@@ -163,6 +163,19 @@ fn connection_arguments() -> [Arg; 6] {
         )
         .value_parser(value_parser!(u32))
         .default_value("512"),
+        option(
+            id::MAX_PARKED_REQUEST_BUCKETS,
+            "max-parked-request-buckets",
+            "MAX_PARKED_REQUEST_BUCKETS",
+            "PIGEON_MAX_PARKED_REQUEST_BUCKETS",
+            "Most request buckets of closed connections kept over all source prefixes (user \
+             decision 2026-11-04, spec §4.5). At least `--max-incoming-connections`, at most \
+             262144: raise this flag when you raise that one past 65536. When the store is full \
+             a source prefix with no kept bucket starts empty and earns requests at the request \
+             rate",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("65536"),
         option(
             id::MAX_PENDING_INCOMING,
             "max-pending-incoming",

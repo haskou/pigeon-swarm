@@ -80,8 +80,15 @@ class PassingCase(unittest.TestCase):
             code = check_flows.main(["--flows", str(REAL), "--e2e-dir", str(REAL_E2E)])
         self.assertEqual(code, 0, out.getvalue())
 
-    def test_real_spec_lists_f01_to_f28_in_order(self):
-        self.assertEqual([fid for fid, _ in check_flows.spec_rows(SPEC)], ["F%02d" % n for n in range(1, 29)])
+    def test_real_spec_lists_f01_to_f28_with_the_f08_split(self):
+        expected = [fid for n in range(1, 29)
+                    for fid in (["F08a", "F08b"] if n == 8 else ["F%02d" % n])]
+        self.assertEqual([fid for fid, _ in check_flows.spec_rows(SPEC)], expected)
+
+    def test_real_spec_has_the_two_f08_titles(self):
+        rows = dict(check_flows.spec_rows(SPEC))
+        self.assertEqual(rows["F08a"], "Recover the identity with the seed on a new device")
+        self.assertEqual(rows["F08b"], "Recover the account state and history on a new device")
 
 
 class OrphanTestCase(unittest.TestCase):
@@ -112,6 +119,11 @@ class PendingInClosedMilestoneCase(unittest.TestCase):
         self.assertNotIn("pending-in-closed: F01", out)  # F01 has its test
         self.assertNotIn("pending-in-closed: F02", out)  # M2 is still open
 
+    def test_pending_f08b_in_closed_m2_fails(self):
+        code, out = run(BASE, FIX / "e2e_ok", "--closed", "M2")
+        self.assertEqual(code, 1, out)
+        self.assertIn("pending-in-closed: F08b", out)
+
     def test_pending_is_fine_while_milestone_is_open(self):
         code, _ = run(BASE, FIX / "e2e_ok")
         self.assertEqual(code, 0)
@@ -121,6 +133,20 @@ class PendingInClosedMilestoneCase(unittest.TestCase):
         code, out = run(flows, FIX / "e2e_ok")
         self.assertEqual(code, 1)
         self.assertIn("pending-in-closed: F04", out)
+
+    def test_gate_card_of_a_slice_counts_for_its_milestone(self):
+        cards = [{"id": "PS-929", "epic": "Gate", "milestone": "M1.2", "status": "done"}]
+        self.assertEqual(check_flows.closed_from_kw(cards), {"M1"})
+
+    def test_gate_card_of_an_earlier_slice_does_not_close_the_milestone(self):
+        cards = [{"id": "PS-929", "epic": "Gate", "milestone": "M1.2", "status": "done"},
+                 {"id": "PS-029", "epic": "Gate", "milestone": "M1.6", "status": "review"}]
+        self.assertEqual(check_flows.closed_from_kw(cards), set())
+
+    def test_gate_card_of_an_earlier_milestone_slice_does_not_close_a_later_milestone(self):
+        cards = [{"id": "PS-019", "epic": "Gate", "milestone": "M0.4", "status": "done"},
+                 {"id": "PS-029", "epic": "Gate", "milestone": "M1.6", "status": "review"}]
+        self.assertEqual(check_flows.closed_from_kw(cards), {"M0"})
 
     def test_closed_from_kw_json_uses_done_gate_cards(self):
         cards = [{"id": "PS-019", "epic": "Gate", "milestone": "M0", "status": "done"},
@@ -164,6 +190,22 @@ class SchemaCase(unittest.TestCase):
         code, out = run(flows, FIX / "e2e_ok")
         self.assertEqual(code, 1)
         self.assertIn("prefix of another flow", out)
+
+    def test_old_f08_id_is_refused(self):
+        flows = variant([("id: F08a\n", "id: F08\n")])
+        code, out = run(flows, FIX / "e2e_ok")
+        self.assertEqual(code, 1, out)
+        self.assertIn("F08 is not a known flow id", out)
+        self.assertIn("flow F08a is missing", out)
+
+    def test_f08b_with_an_f08a_test_is_refused(self):
+        flows = variant([("id: F08b\n    title: \"Recover the account state and history on a new device\"\n"
+                          "    milestone: M2\n    card: PS-684\n    test: pending",
+                          "id: F08b\n    title: \"Recover the account state and history on a new device\"\n"
+                          "    milestone: M2\n    card: PS-684\n    test: f08a_create_identity")])
+        code, out = run(flows, FIX / "e2e_ok")
+        self.assertEqual(code, 1, out)
+        self.assertIn("F08b test 'f08a_create_identity' has the prefix of another flow", out)
 
     def test_title_must_match_spec(self):
         rows = base_rows()
@@ -218,6 +260,19 @@ class SpecDerivedIdsCase(unittest.TestCase):
         code, out = run_spec(BASE, spec_text(base_rows(), sep="|%s|%s"))  # no spaces, no closing pipe
         self.assertEqual(code, 1, out)
         self.assertIn("no flow rows", out)
+
+    def test_uppercase_suffix_in_a_spec_row_fails(self):
+        rows = base_rows()
+        rows[7] = ("F08A", rows[7][1])  # F08a is the eighth flow after skeleton
+        code, out = run_spec(BASE, spec_text(rows))
+        self.assertEqual(code, 1, out)
+        self.assertIn("looks like a flow id but does not parse", out)
+        self.assertIn("'F08A'", out)
+
+    def test_malformed_flow_row_fails(self):
+        code, out = run_spec(BASE, spec_text(base_rows(), sep="| %s | %s"))  # no closing pipe
+        self.assertEqual(code, 1, out)
+        self.assertIn("looks like a flow id but does not parse", out)
 
     def test_empty_table_fails(self):
         code, out = run_spec(BASE, spec_text([]))

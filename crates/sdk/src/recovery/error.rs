@@ -112,7 +112,8 @@ pub enum RecoveryError {
     LeftoverIsListed,
     /// The profile's listing is not unconfirmed: the node already showed the
     /// device listed (or the profile kept no recovery list to finish). Finishing
-    /// or giving up does not apply; use `resume` when the bundle is missing.
+    /// or giving up does not apply; use [`resume`](super::RecoveryCandidate::resume)
+    /// when the bundle or the one-time prekeys are missing.
     #[error("the listing of this profile is confirmed already")]
     ListingAlreadyConfirmed,
     /// A resume found that the `DeviceList` the node serves does not list the
@@ -126,6 +127,24 @@ pub enum RecoveryError {
     /// profile is the gated operation of ADR 0025 (card PS-733).
     #[error("the node's device list does not list this device under its id; nothing was sent")]
     ListingNotConfirmed,
+    /// A publication of the bundle and the one-time prekeys was started for
+    /// another node than the one the resume reached: its batch is signed for
+    /// that node only (ADR 0014 section 2.6 rules 1 and 3). Nothing was sent
+    /// and the publication is kept; resume against the node `node_address`
+    /// names (the address the first attempt connected to) and `node_peer_id`
+    /// identifies. Both are public data; the message names the address, so a
+    /// client that shows only the message (the CLI) still tells the user where
+    /// to resume.
+    #[error(
+        "the publication in progress was signed for another node, at {node_address}; nothing \
+         was sent: resume against that node"
+    )]
+    PublicationForAnotherNode {
+        /// The address of the node the publication was signed for.
+        node_address: String,
+        /// The peer id of that node.
+        node_peer_id: Vec<u8>,
+    },
     /// The node connection failed or a record could not be built or kept; the
     /// node did not serve back a list it took (`SdkError::NotServedBack`).
     ///
@@ -165,6 +184,12 @@ impl From<ReconcileError> for RecoveryError {
             }
             ReconcileError::Sdk(error) => Self::Sdk(error),
         }
+    }
+}
+
+impl From<StoreError> for RecoveryError {
+    fn from(error: StoreError) -> Self {
+        Self::Sdk(error.into())
     }
 }
 

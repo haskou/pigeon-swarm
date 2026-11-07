@@ -20,7 +20,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::cell::Cell;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
@@ -104,11 +104,7 @@ fn try_take(file: &File) -> Option<KdfSlot> {
 /// The slot file `index` of `dir`. A test passes a directory of its own so it
 /// can hold both slots on one thread without waiting on the shared files.
 fn slot_file_in(dir: &Path, index: usize) -> File {
-    OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join(format!("pigeon-cli-argon2-slot-{index}.lock")))
+    crate::test_files::open_lock_file(dir.join(format!("pigeon-cli-argon2-slot-{index}.lock")))
         .unwrap()
 }
 

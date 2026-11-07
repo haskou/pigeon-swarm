@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# `<file under workspace/file-bans/src/spellings> <path the single hit in it names>` (PS-868,
+# SL-HOLD-PS868 case 2). The test compares this list with the directory in both
+# directions and with the hits of the real linter run.
+async_block std::fs::write
+closure std::fs::write
+file_options_open std::fs::OpenOptions::open
+let_binding std::fs::rename
+local_macro std::fs::write
+open_options_open_by_path std::fs::OpenOptions::open
+platform_use_rename pigeon_platform::key_files::remove
+qualified_path std::fs::File::create
+static_function_pointer std::fs::create_dir
+store_type_alias pigeon_store::database::Database::create
+test_module std::fs::write
+type_alias std::fs::File::create
+use_function_rename std::fs::write
+use_module_rename std::fs::write
+value_in_a_map std::fs::remove_file

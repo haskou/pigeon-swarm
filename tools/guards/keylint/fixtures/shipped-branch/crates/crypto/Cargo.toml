@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "pigeon-crypto"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+libsignal-core = { path = "../../../stubs/libsignal-core" }
+
+[dev-dependencies]
+# The same line as `crates/crypto/Cargo.toml` (PS-832): every run that builds a dev unit compiles the library
+# with `test-support`.
+pigeon-crypto = { path = ".", features = ["test-support"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pigeon_keys_audit)'] }

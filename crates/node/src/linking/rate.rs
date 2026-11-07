@@ -13,8 +13,9 @@
 //! is dropped. At the cap a new source prefix is refused rather than admitted by
 //! evicting the oldest bucket: an attacker rotating prefixes could otherwise
 //! evict a victim's bucket and reset the victim's limit, which would defeat the
-//! rate in exactly the case it matters. The cap is the one of the request
-//! limiter's parked buckets (`--max-incoming-connections`), not a new setting.
+//! rate in exactly the case it matters. The cap is `--max-incoming-connections`
+//! (the total of parked request buckets has its own setting since PS-222), not
+//! a new setting.
 //!
 //! **Integer arithmetic.** A bucket holds *units*: one token is
 //! [`UNITS_PER_TOKEN`] and every millisecond adds `per_hour` units, so the

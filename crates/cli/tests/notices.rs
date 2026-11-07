@@ -16,6 +16,7 @@
 
 mod kdf_slots;
 mod notice_support;
+mod test_files;
 
 use std::{
     io::Write as _,

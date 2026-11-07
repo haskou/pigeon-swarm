@@ -9,11 +9,11 @@
 use std::{any::Any, path::PathBuf};
 
 use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
-use pigeon_sdk::NoticeAnswer;
+use pigeon_sdk::{NoticeAnswer, profile::FirstRunChoice};
 
 use super::{
-    AnswerChangeArgs, Command, CreateIdentityArgs, NetworkIdBytes, ProfileArgs, ReceiveArgs,
-    RecoverArgs, RecoverMode, SendArgs,
+    AnswerChangeArgs, ChangePasswordArgs, Command, CreateIdentityArgs, NetworkIdBytes, ProfileArgs,
+    ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -27,7 +27,7 @@ pub(super) enum ExtractError {
     /// An argument is not defined, or holds a value of another type.
     #[error("the argument cannot be read: {0}")]
     Matches(#[from] MatchesError),
-    /// The subcommand is none of the five.
+    /// The subcommand is none of the seven.
     #[error("no such command")]
     UnknownCommand,
 }
@@ -84,6 +84,10 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "create-identity" => create_identity(&mut matches).map(Command::CreateIdentity),
         "recover" => recover(&mut matches).map(Command::Recover),
         "answer-change" => answer_change(&mut matches).map(Command::AnswerChange),
+        "unlock" => Ok(Command::Unlock(UnlockArgs {
+            profile: profile(&mut matches)?,
+        })),
+        "change-password" => change_password(&mut matches).map(Command::ChangePassword),
         _ => Err(ExtractError::UnknownCommand),
     }
 }
@@ -123,6 +127,7 @@ fn create_identity(matches: &mut ArgMatches) -> Result<CreateIdentityArgs, Extra
         networks: repeated::<Vec<u8>>(matches, id::NETWORKS)?,
         one_time_prekeys: required::<usize>(matches, id::ONE_TIME_PREKEYS)?,
         allow_non_terminal_seed_output: switch(matches, id::ALLOW_NON_TERMINAL_SEED_OUTPUT)?,
+        first_run: first_run_choice(matches)?,
     })
 }
 
@@ -132,19 +137,32 @@ fn recover(matches: &mut ArgMatches) -> Result<RecoverArgs, ExtractError> {
         node: required::<String>(matches, id::NODE)?,
         one_time_prekeys: required::<usize>(matches, id::ONE_TIME_PREKEYS)?,
         mode: recover_mode(matches)?,
+        first_run: first_run_choice(matches)?,
     })
 }
 
-/// The mode of `recover`: the two flags exclude each other (the definition
-/// refuses both), and neither means a plain recovery.
+/// The first-run choice: only the typed `--password-only` flag gives the
+/// password-only choice, so no missing flag can lower the tier.
+fn first_run_choice(matches: &mut ArgMatches) -> Result<FirstRunChoice, ExtractError> {
+    Ok(if switch(matches, id::PASSWORD_ONLY)? {
+        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer
+    } else {
+        FirstRunChoice::FollowSelection
+    })
+}
+
+/// The mode of `recover`: the three flags exclude each other (the definition
+/// refuses two of them), and none means a plain recovery.
 fn recover_mode(matches: &mut ArgMatches) -> Result<RecoverMode, ExtractError> {
-    Ok(
-        match (switch(matches, id::FINISH)?, switch(matches, id::GIVE_UP)?) {
-            (true, _) => RecoverMode::Finish,
-            (false, true) => RecoverMode::GiveUp,
-            (false, false) => RecoverMode::Recover,
-        },
-    )
+    let finish = switch(matches, id::FINISH)?;
+    let give_up = switch(matches, id::GIVE_UP)?;
+    let resume = switch(matches, id::RESUME)?;
+    Ok(match (finish, give_up, resume) {
+        (true, _, _) => RecoverMode::Finish,
+        (false, true, _) => RecoverMode::GiveUp,
+        (false, false, true) => RecoverMode::Resume,
+        (false, false, false) => RecoverMode::Recover,
+    })
 }
 
 fn answer_change(matches: &mut ArgMatches) -> Result<AnswerChangeArgs, ExtractError> {
@@ -158,5 +176,12 @@ fn answer_change(matches: &mut ArgMatches) -> Result<AnswerChangeArgs, ExtractEr
         profile: profile(matches)?,
         change: required::<u64>(matches, id::CHANGE)?,
         answer,
+    })
+}
+
+fn change_password(matches: &mut ArgMatches) -> Result<ChangePasswordArgs, ExtractError> {
+    Ok(ChangePasswordArgs {
+        profile: profile(matches)?,
+        new_password_file: optional::<PathBuf>(matches, id::NEW_PASSWORD_FILE)?,
     })
 }

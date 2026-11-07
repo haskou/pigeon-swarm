@@ -4,7 +4,8 @@
 //! alive; the store's compare-and-swap rules still have to hold when another
 //! process writes the same database, so those tests open their second handle
 //! inside [`Profile::sharing_the_file`], which skips the lock on this thread
-//! only.
+//! only: that handle holds the `Shared` form of `held_lock::HeldLock`, which
+//! exists only in this build, stores no raised wrap and removes nothing.
 
 use std::cell::Cell;
 

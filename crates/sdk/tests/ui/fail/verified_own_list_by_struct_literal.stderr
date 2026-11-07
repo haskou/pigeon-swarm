@@ -1,0 +1,9 @@
+error[E0451]: fields `bytes` and `list` of struct `VerifiedOwnList` are private
+  --> tests/ui/fail/verified_own_list_by_struct_literal.rs:9:9
+   |
+ 8 |     let _ = VerifiedOwnList {
+   |             --------------- in this type
+ 9 |         bytes: Vec::new(),
+   |         ^^^^^ private field
+10 |         list,
+   |         ^^^^ private field

@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Self-test of tools/dev/fuzz/checks.sh (docs/security/fuzzing.md, "Controls"), docker-free: the real
+# checks against the real lockfiles, then against planted copies and a fake cargo, each of which must
+# fail. Run by `just ci-selftest`; inside ./dev the live feature half of the parity check runs too.
+#
+# `FUZZ_CHECKS` names another checks file (the red control: a copy whose checks pass everything must
+# make this self-test fail). Nothing here hides a command's stderr.
+#
+# Use: bash tools/dev/fuzz/selftest.sh
+
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+root=$(cd "$here/../../.." && pwd -P)
+# shellcheck source=tools/dev/fuzz/checks.sh
+source "${FUZZ_CHECKS:-$here/checks.sh}"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+pass() { echo "ok    $1"; }
+fail() {
+    echo "FAIL  $1" >&2
+    failures=$((failures + 1))
+}
+# expect_pass <case> <command...>
+expect_pass() {
+    local name=$1
+    shift
+    if "$@" >"$work/out" 2>&1; then pass "$name"; else
+        fail "$name (it failed: $(tr '\n' ' ' <"$work/out"))"
+    fi
+}
+# expect_fail <case> <command...>
+expect_fail() {
+    local name=$1
+    shift
+    if "$@" >"$work/out" 2>&1; then fail "$name (it passed)"; else pass "$name"; fi
+}
+
+# Writes a copy of the fuzz lock with `$2` applied to the package named `$1` ("version", "checksum" or
+# "remove"); prints its path.
+planted_lock() {
+    python3 -I - "$root/fuzz/Cargo.lock" "$work/planted.lock" "$1" "$2" <<'PY'
+import re, sys
+source, target, name, change = sys.argv[1:]
+text = open(source, encoding="utf-8").read()
+blocks = text.split("\n[[package]]\n")
+hit = False
+for index, block in enumerate(blocks):
+    if re.search(rf'^name = "{re.escape(name)}"$', block, re.M):
+        hit = True
+        if change == "version":
+            blocks[index] = re.sub(r'^version = "([^"]*)"$', r'version = "\g<1>9"', block, count=1, flags=re.M)
+        elif change == "checksum":
+            blocks[index] = re.sub(r'^checksum = "([0-9a-f])', lambda m: 'checksum = "' + ("1" if m.group(1) != "1" else "2"), block, count=1, flags=re.M)
+        else:
+            blocks[index] = None
+        break
+if not hit:
+    sys.exit(f"planted_lock: {name} is not in the fuzz lock")
+open(target, "w", encoding="utf-8").write("\n[[package]]\n".join(b for b in blocks if b is not None))
+PY
+    echo "$work/planted.lock"
+}
+
+# 25
+expect_pass "25 parity_passes_on_equal_locks" fuzz_parity_locks "$root/Cargo.lock" "$root/fuzz/Cargo.lock"
+
+# 26, 27, 28
+for package in zbus zruntime winnow zcheapstr rustix; do
+    planted=$(planted_lock "$package" version)
+    expect_fail "26 parity_fails_on_another_version_of_any_closure_package ($package)" \
+        fuzz_parity_locks "$root/Cargo.lock" "$planted"
+done
+planted=$(planted_lock zcheapstr checksum)
+expect_fail "27 parity_fails_on_another_checksum" fuzz_parity_locks "$root/Cargo.lock" "$planted"
+planted=$(planted_lock winnow remove)
+expect_fail "28 parity_fails_on_a_package_missing_from_the_fuzz_lock" fuzz_parity_locks "$root/Cargo.lock" "$planted"
+
+# 29
+: >"$work/empty.lock"
+printf 'version = 4\n[[package]\nname = "zbus"\n' >"$work/malformed.lock"
+expect_fail "29 parity_fails_on_an_empty_lock" fuzz_parity_locks "$root/Cargo.lock" "$work/empty.lock"
+expect_fail "29 parity_fails_on_a_malformed_lock" fuzz_parity_locks "$root/Cargo.lock" "$work/malformed.lock"
+
+# 30, 52
+metadata() { # <file> <zbus features as JSON list> <platform features as JSON list>
+    printf '{"resolve":{"nodes":[{"id":"registry+https://github.com/rust-lang/crates.io-index#zbus@6.2.1","features":%s},{"id":"path+file:///w/crates/platform#pigeon-platform@0.0.0","features":%s}]}}\n' "$2" "$3" >"$1"
+}
+metadata "$work/root.json" '["async-io","default-rt"]' '["test-support"]'
+metadata "$work/fuzz.json" '["default-rt","async-io"]' '[]'
+expect_pass "30 parity_passes_on_equal_resolved_zbus_features" fuzz_parity_features "$work/root.json" "$work/fuzz.json"
+metadata "$work/other.json" '["async-io","default-rt","tracing"]' '[]'
+expect_fail "30 parity_fails_on_other_resolved_zbus_features" fuzz_parity_features "$work/root.json" "$work/other.json"
+metadata "$work/featured.json" '["async-io","default-rt"]' '["test-support"]'
+expect_fail "52 parity_fails_when_the_fuzz_build_enables_a_platform_feature" \
+    fuzz_parity_features "$work/root.json" "$work/featured.json"
+
+# 40
+mkdir -p "$work/tree/a" "$work/tree/b/.cargo"
+printf '[package]\nname = "a"\n' >"$work/tree/a/Cargo.toml"
+expect_pass "40 no_panic_abort_passes_on_unwinding_manifests" fuzz_no_panic_abort "$work/tree"
+printf '[profile.release]\npanic = "abort"\n' >"$work/tree/b/Cargo.toml"
+expect_fail "40 parity_fails_on_a_panic_abort_profile" fuzz_no_panic_abort "$work/tree"
+printf "[profile.release]\npanic = 'abort'\n" >"$work/tree/b/Cargo.toml"
+expect_fail "40 parity_fails_on_a_single_quoted_panic_abort" fuzz_no_panic_abort "$work/tree"
+rm "$work/tree/b/Cargo.toml"
+expect_fail "40 a_failing_search_is_not_read_as_no_abort" fuzz_no_panic_abort "$work/no-such-folder"
+printf '[build]\nrustflags = ["-Cpanic=abort"]\n' >"$work/tree/b/.cargo/config.toml"
+expect_fail "40 parity_fails_on_a_panic_abort_flag_in_a_cargo_config" fuzz_no_panic_abort "$work/tree"
+expect_pass "40 the_repository_sets_no_panic_abort" fuzz_no_panic_abort "$root"
+
+# 53: the lock the fuzz build used must be the checked one.
+cp "$root/fuzz/Cargo.lock" "$work/built.lock"
+expect_pass "53 the_build_lock_equal_to_the_checked_one_passes" fuzz_same_lock "$root/fuzz/Cargo.lock" "$work/built.lock"
+printf '\n' >>"$work/built.lock"
+expect_fail "53 a_build_lock_other_than_the_checked_one_fails" fuzz_same_lock "$root/fuzz/Cargo.lock" "$work/built.lock"
+
+# 35, 36
+for seconds in "" 0 -1 1h 01; do
+    expect_fail "35 seconds_must_be_a_positive_integer ('$seconds')" fuzz_check_seconds "$seconds"
+done
+expect_pass "35 thirty_seconds_are_accepted" fuzz_check_seconds 30
+expect_fail "36 an_unknown_target_is_refused" fuzz_check_target zbus
+for target in zbus_message secret_service_reply canary; do
+    expect_pass "36 a_known_target_is_accepted ($target)" fuzz_check_target "$target"
+done
+
+# 31 to 34, 37, 38: a fake cargo that writes seeds, a log and an exit status as told.
+mkdir -p "$work/bin"
+cat >"$work/bin/cargo" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$FAKE_ARGS"
+index=0
+while [[ $index -lt ${FAKE_SEEDS:-0} ]]; do
+    index=$((index + 1))
+    : >"$PIGEON_FUZZ_SEED_DIR/seed-$index"
+done
+echo "fake fuzzer stderr line" >&2
+echo "#42	DONE   cov: 7 ft: 9 corp: 3/12b exec/s: 1"
+[[ -n ${FAKE_NO_STATS-} ]] || echo "stat::number_of_executed_units: ${FAKE_UNITS:-0}"
+exit "${FAKE_EXIT:-0}"
+FAKE
+chmod +x "$work/bin/cargo"
+run_fake() { # <exit> <seeds> <units> [no stats]
+    rm -rf "$work/out-run"
+    FUZZ_CARGO=$work/bin/cargo FAKE_ARGS=$work/args FAKE_EXIT=$1 FAKE_SEEDS=$2 FAKE_UNITS=$3 \
+        FAKE_NO_STATS=${4-} fuzz_run_target canary 5 "$work/out-run" "$root/fuzz"
+}
+expect_pass "31 a_clean_run_with_every_seed_executed_passes" run_fake 0 3 5
+expect_fail "31 a_nonzero_fuzzer_exit_fails_the_run" run_fake 77 3 5
+expect_fail "32 fewer_executed_units_than_seeds_fails_the_run" run_fake 0 3 2
+expect_fail "33 a_log_without_stats_fails_the_run" run_fake 0 3 5 yes
+expect_fail "34 an_empty_seed_directory_fails_the_run" run_fake 0 0 5
+# The caller's output is kept in a file and read below (cases 37, 38), never dropped; the run itself
+# was judged by case 31.
+run_fake 0 3 5 >"$work/caller" 2>&1 || true
+if grep -q -- '--sanitizer none' "$work/args" && grep -q -- '--debug-assertions' "$work/args"; then
+    pass "37 the_run_passes_sanitizer_none_and_debug_assertions"
+else
+    fail "37 the_run_passes_sanitizer_none_and_debug_assertions ($(cat "$work/args"))"
+fi
+if grep -q 'fake fuzzer stderr line' "$work/caller"; then
+    pass "38 fuzzer_stderr_reaches_the_caller"
+else
+    fail "38 fuzzer_stderr_reaches_the_caller"
+fi
+
+# 54: every run starts from an empty output folder, so a corpus file or an artifact of an earlier run
+# never counts for this one.
+plant_stale_run() {
+    rm -rf "$work/out-run"
+    mkdir -p "$work/out-run/canary/corpus" "$work/out-run/canary/artifacts"
+    : >"$work/out-run/canary/corpus/seed-stale"
+    : >"$work/out-run/canary/artifacts/crash-stale"
+}
+run_fake_on_stale() { # <seeds>
+    plant_stale_run
+    FUZZ_CARGO=$work/bin/cargo FAKE_ARGS=$work/args FAKE_EXIT=0 FAKE_SEEDS=$1 FAKE_UNITS=5 \
+        fuzz_run_target canary 5 "$work/out-run" "$root/fuzz"
+}
+expect_fail "54 a_stale_seed_of_an_earlier_run_is_no_seed_of_this_one" run_fake_on_stale 0
+expect_pass "54 a_run_over_a_stale_folder_passes_on_its_own_seeds" run_fake_on_stale 3
+if [[ ! -e $work/out-run/canary/corpus/seed-stale && ! -e $work/out-run/canary/artifacts/crash-stale ]]; then
+    pass "54 the_stale_corpus_and_artifacts_are_gone"
+else
+    fail "54 the_stale_corpus_and_artifacts_are_gone ($(find "$work/out-run" -type f | tr '\n' ' '))"
+fi
+
+# 61, 62 (PS-1011): an output folder the run user cannot write (a fresh volume mounted where the image
+# had no /fuzz-out: root-owned 0755) is refused with its fix, and a run whose output folder cannot be
+# made stops before the fuzzer starts. A read-only mode plants it for any user but root, who writes
+# through it: as root the plant proves nothing, so the case fails.
+mkdir -p "$work/locked" "$work/writable"
+chmod 0555 "$work/locked"
+if [[ $(id -u) -eq 0 ]]; then
+    fail "61 an_output_folder_the_run_user_cannot_write_is_refused (root writes through mode 0555: run as a user)"
+else
+    expect_fail "61 an_output_folder_the_run_user_cannot_write_is_refused" \
+        fuzz_check_output_folder "$work/locked"
+    if grep -q 'docker volume rm pigeon-fuzz-out' "$work/out"; then
+        pass "61 the_refusal_names_the_fix"
+    else
+        fail "61 the_refusal_names_the_fix ($(tr '\n' ' ' <"$work/out"))"
+    fi
+    run_fake_on_locked() {
+        rm -f "$work/args"
+        FUZZ_CARGO=$work/bin/cargo FAKE_ARGS=$work/args FAKE_EXIT=0 FAKE_SEEDS=3 FAKE_UNITS=5 \
+            fuzz_run_target canary 5 "$work/locked" "$root/fuzz"
+    }
+    expect_fail "62 a_run_whose_output_folder_cannot_be_made_fails" run_fake_on_locked
+    if [[ ! -e $work/args ]]; then
+        pass "62 the_fuzzer_does_not_start_without_its_output_folder"
+    else
+        fail "62 the_fuzzer_does_not_start_without_its_output_folder (it ran: $(cat "$work/args"))"
+    fi
+    # 62, the emptying half: a target folder of an earlier run inside a read-only output folder cannot
+    # be removed, so the run stops there and the fuzzer never starts on a stale corpus.
+    mkdir -p "$work/stale-locked/canary"
+    : >"$work/stale-locked/canary/x"
+    chmod 0555 "$work/stale-locked"
+    run_fake_on_stale_locked() {
+        rm -f "$work/args"
+        FUZZ_CARGO=$work/bin/cargo FAKE_ARGS=$work/args FAKE_EXIT=0 FAKE_SEEDS=3 FAKE_UNITS=5 \
+            fuzz_run_target canary 5 "$work/stale-locked" "$root/fuzz"
+    }
+    expect_fail "62 a_run_whose_earlier_output_cannot_be_removed_fails" run_fake_on_stale_locked
+    if [[ ! -e $work/args ]]; then
+        pass "62 the_fuzzer_does_not_start_when_the_earlier_output_stays"
+    else
+        fail "62 the_fuzzer_does_not_start_when_the_earlier_output_stays (it ran: $(cat "$work/args"))"
+    fi
+    # The trap removes the work folder: give the plant its write bit back first.
+    chmod 0755 "$work/stale-locked"
+fi
+expect_fail "61 a_missing_output_folder_is_refused" fuzz_check_output_folder "$work/absent"
+expect_pass "61 a_writable_output_folder_passes" fuzz_check_output_folder "$work/writable"
+if [[ -z $(find "$work/writable" -mindepth 1 -print -quit) ]]; then
+    pass "61 the_write_probe_leaves_nothing"
+else
+    fail "61 the_write_probe_leaves_nothing ($(find "$work/writable" -mindepth 1 | tr '\n' ' '))"
+fi
+
+# The live feature half needs cargo and the registry: inside ./dev (`just ci-selftest`). On a host
+# without cargo it fails, unless FUZZ_SELFTEST_HOST=1 says the run is the docker-free part only.
+if command -v cargo >/dev/null; then
+    expect_pass "25 the_live_parity_passes" fuzz_parity "$root"
+elif [[ ${FUZZ_SELFTEST_HOST-} == 1 ]]; then
+    echo "host  25 the_live_parity_passes: not run, FUZZ_SELFTEST_HOST=1 and no cargo (just ci-selftest runs it)"
+else
+    fail "25 the_live_parity_passes: no cargo (run through ./dev, or set FUZZ_SELFTEST_HOST=1 on a host)"
+fi
+
+if [[ $failures -ne 0 ]]; then
+    echo "fuzz selftest: $failures FAILED" >&2
+    exit 1
+fi
+echo "fuzz selftest: all passed"

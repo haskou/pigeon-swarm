@@ -9,20 +9,21 @@
 //! `TestSource` (software ECDH with the ADR 0008 section 2.11 device scalar);
 //! the memory probe and the clocks are platform readings with fixed values.
 
-use std::time::Duration;
+use std::sync::LazyLock;
 
 use pigeon_platform::capability::Presence;
 use pigeon_platform::keystore::{
     FactorKind, FactorSourceError, KeyLocator, KeyLossReason, TemporaryReason,
 };
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::*;
 use crate::clock::tests::clock_at_millis;
 use crate::factor::FactorError;
 use crate::factor::test_source::{Behaviour, TestSource};
 use crate::kdf::UnlockBudget;
-use crate::local_protection::{MonotonicClock, UpgradeGate};
+use crate::local_protection::UpgradeGate;
 
 /// The ADR 0008 section 2.11 device scalar (`40 41 .. 5f`).
 const DEVICE_SCALAR: [u8; 32] = [
@@ -40,19 +41,14 @@ impl MemoryProbe for NoReading {
     }
 }
 
-struct StoppedClock;
-
-impl MonotonicClock for StoppedClock {
-    fn now(&self) -> Duration {
-        Duration::ZERO
-    }
-}
+/// A clock that never moves; no test of this file advances it.
+static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
 
 fn environment(rule: PasswordRule, gate: &UpgradeGate) -> UnlockEnvironment<'_> {
     UnlockEnvironment {
         password_rule: rule,
         memory: &NoReading,
-        clock: &StoppedClock,
+        clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
     }

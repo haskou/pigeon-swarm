@@ -1,0 +1,11 @@
+error[E0451]: fields `_lock`, `staging` and `database` of struct `StagingPromotion` are private
+  --> tests/ui/fail/staging_promotion_made_by_hand.rs:10:9
+   |
+ 9 |     StagingPromotion {
+   |     ---------------- in this type
+10 |         _lock: lock,
+   |         ^^^^^ private field
+11 |         staging: PathBuf::from("profile.db.creating"),
+   |         ^^^^^^^ private field
+12 |         database: PathBuf::from("profile.db"),
+   |         ^^^^^^^^ private field

@@ -50,7 +50,7 @@ struct Scene {
 /// A device that sent a provisioning to a new device that opened it.
 async fn linking() -> Scene {
     let clock = manual_clock();
-    let monotonic = ManualMonotonic::new();
+    let monotonic = Arc::new(ManualMonotonic::stopped());
     let existing = Existing::new(clock.as_ref());
     let new = NewDevice::new(clock.as_ref(), millis_now(clock.as_ref()));
     let (address, peer) = node_address();

@@ -16,12 +16,15 @@
 //!
 //! [`IdentityAdmissionArgs::policy`]: crate::config::IdentityAdmissionArgs::policy
 
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
 use libp2p::PeerId;
+use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
+use super::publish_shares::{PublishShareError, PublishShares};
 use super::service::{ClientIdentityDocs, DirectoryService};
 use crate::config::{Config, IdentityAdmissionError};
 use crate::intro::{CombinedPurge, IntroPurgeAlreadyBound, IntroService};
@@ -33,6 +36,7 @@ use crate::records::identity_doc::{
 };
 use crate::records::prekeys::{PrekeyLimits, PrekeyLimitsError};
 use crate::records::profile::SqliteProfileStore;
+use crate::records::verification_gate::VerificationLimitsError;
 
 /// The file of the directory records in the data directory.
 pub const DIRECTORY_DB_FILE: &str = "directory.db";
@@ -47,6 +51,13 @@ pub enum DirectoryOpenError {
     /// The one-time prekey limits are out of range.
     #[error("invalid one-time prekey limits: {0}")]
     Limits(#[from] PrekeyLimitsError),
+    /// The limit on concurrent record verifications, its queue or the job bound
+    /// is out of range.
+    #[error("invalid record verification limits: {0}")]
+    Verification(#[from] VerificationLimitsError),
+    /// The share of publishes per source prefix is out of range.
+    #[error("invalid share of publishes per source prefix: {0}")]
+    PublishShare(#[from] PublishShareError),
     /// The database could not be opened or set up.
     #[error("cannot open the directory records: {0}")]
     Store(#[from] RecordStoreError),
@@ -61,13 +72,21 @@ pub struct DirectoryStores {
     /// The one purge hook of the `DeviceList` store; the intro half is bound
     /// when the node serves intro queues.
     purge: Arc<CombinedPurge>,
+    /// The one map of publishes in flight per source prefix, shared by every
+    /// service of this node (PS-399).
+    shares: PublishShares,
 }
 
 impl DirectoryStores {
     /// Opens the stores at `path` for the node `node_peer_id` (the peer id a
     /// batch of one-time prekeys must be signed for, ADR 0014 section 2.6 rule
-    /// 3), with `admission` for the first documents that clients submit and the
-    /// validated `limits`.
+    /// 3), with `admission` for the first documents that clients submit, the
+    /// validated `limits` and the node's one verification `gate`: every store
+    /// takes the same `Arc`, so a publish through any of them draws on one limit
+    /// (PS-397, built once in [`DirectoryStores::open_for`]). `publishes_per_prefix`
+    /// is the validated share of publishes one source prefix may have in flight
+    /// ([`publish_share`](super::publish_shares::publish_share), PS-399): the one
+    /// map that counts them is built here, so every service of this node shares it.
     ///
     /// # Errors
     /// [`RecordStoreError`] when the file cannot be opened or set up.
@@ -76,16 +95,25 @@ impl DirectoryStores {
         node_peer_id: &PeerId,
         admission: IdentityAdmission,
         limits: PrekeyLimits,
+        gate: &Arc<VerificationGate>,
+        publishes_per_prefix: NonZeroUsize,
     ) -> Result<Self, RecordStoreError> {
         let identity_docs = Arc::new(SqliteIdentityDocStore::open_with_admission(
-            path, admission,
+            path,
+            admission,
+            gate.clone(),
         )?);
-        let profiles = Arc::new(SqliteProfileStore::open(path, identity_docs.clone())?);
+        let profiles = Arc::new(SqliteProfileStore::open(
+            path,
+            identity_docs.clone(),
+            gate.clone(),
+        )?);
         let purge = Arc::new(CombinedPurge::new());
         let device_lists = Arc::new(SqliteDeviceListStore::open(
             path,
             identity_docs.clone(),
             purge.clone(),
+            gate.clone(),
         )?);
         let bundles = Arc::new(SqliteBundleStore::open(
             path,
@@ -93,6 +121,7 @@ impl DirectoryStores {
             device_lists.clone(),
             node_peer_id,
             limits,
+            gate.clone(),
         )?);
         Ok(Self {
             identity_docs,
@@ -100,6 +129,7 @@ impl DirectoryStores {
             profiles,
             bundles,
             purge,
+            shares: PublishShares::new(publishes_per_prefix),
         })
     }
 
@@ -108,12 +138,27 @@ impl DirectoryStores {
     ///
     /// # Errors
     /// [`DirectoryOpenError`] when the admission flags make no policy, the
-    /// prekey limits are out of range, or the database cannot be opened.
+    /// prekey limits, the verification limits or the share of publishes per source
+    /// prefix are out of range, or the database cannot be opened.
     pub fn open_for(config: &Config, node_peer_id: &PeerId) -> Result<Self, DirectoryOpenError> {
         let admission = config.identity_admission.policy()?;
         let limits = config.prekey_limits()?;
+        let verification = config.verification_limits()?;
+        let publishes_per_prefix = config.publish_share()?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one gate of a node, built here from validated configuration (PS-397, SL-HOLD-PS397 H3); a store that built its own would have its own limit"
+        )]
+        let gate = VerificationGate::new(verification.limit(), verification.queue());
         let path = config.data_dir.join(DIRECTORY_DB_FILE);
-        Ok(Self::open(&path, node_peer_id, admission, limits)?)
+        Ok(Self::open(
+            &path,
+            node_peer_id,
+            admission,
+            limits,
+            &Arc::new(gate),
+            publishes_per_prefix,
+        )?)
     }
 
     /// The bundle and prekey store: the intro custodian lookup reads it.
@@ -148,6 +193,15 @@ impl DirectoryStores {
         self.purge.bind_intro(service)
     }
 
+    /// The one map of publishes in flight per source prefix of this node, for a
+    /// service built over other handles of the same stores
+    /// ([`DirectoryService::new`]). It is the node's own `Arc`: a service built
+    /// with it counts in the same share as [`DirectoryStores::service`].
+    #[must_use]
+    pub fn publish_shares(&self) -> PublishShares {
+        self.shares.clone()
+    }
+
     /// The service that answers directory requests over these stores. A client
     /// reaches the `IdentityDoc` store only through its admission policy.
     #[must_use]
@@ -157,6 +211,7 @@ impl DirectoryStores {
             self.device_lists.clone(),
             self.profiles.clone(),
             self.bundles.clone(),
+            self.shares.clone(),
         )
     }
 }

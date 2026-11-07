@@ -131,6 +131,7 @@ fn store_authorized_then(
         authority,
         &node.peer,
         users_limits(),
+        node.gate.clone(),
     )
     .unwrap()
 }

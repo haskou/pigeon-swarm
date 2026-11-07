@@ -17,6 +17,7 @@ use super::{
     id,
     identity_admission::IdentityAdmissionArgs,
     intro::IntroArgs,
+    verification_limits::VerificationArgs,
     write::WriteArgs,
 };
 
@@ -45,6 +46,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         max_challenges: required::<usize>(matches, id::MAX_CHALLENGES)?,
         max_challenges_per_peer: required::<usize>(matches, id::MAX_CHALLENGES_PER_PEER)?,
         max_incoming_connections: required::<u32>(matches, id::MAX_INCOMING_CONNECTIONS)?,
+        max_parked_request_buckets: required::<u32>(matches, id::MAX_PARKED_REQUEST_BUCKETS)?,
         max_pending_incoming: required::<u32>(matches, id::MAX_PENDING_INCOMING)?,
         max_connections_per_peer: required::<u32>(matches, id::MAX_CONNECTIONS_PER_PEER)?,
         max_incoming_per_prefix: required::<u32>(matches, id::MAX_INCOMING_PER_PREFIX)?,
@@ -64,6 +66,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         )?,
         intro: IntroArgs::from_matches(matches)?,
         write: WriteArgs::from_matches(matches)?,
+        verification: VerificationArgs::from_matches(matches)?,
         status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
         status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
     })

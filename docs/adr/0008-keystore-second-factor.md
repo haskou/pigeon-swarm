@@ -126,19 +126,46 @@ Rules:
    first run shows the retryable message of rule 1 and offers the lower tier only as an explicit user choice,
    with that tier's warning.
 4. **Linux without D-Bus Secret Service and without a TPM is T2.** The kernel keyring is not a valid T1 (K8).
-5. **Tests (T1, T2 and both error classes of rule 1):** the T1 and T2 paths run in CI on Linux against a `gnome-keyring` or `oo7` test daemon. T0 runs on
+5. **Tests (T1, T2 and both error classes of rule 1):** the T1 and T2 paths run in CI on Linux against a `gnome-keyring` test daemon. T0 runs on
    macOS and Windows runners with real hardware (a Secure Enclave may not be exposed in virtualized CI; unverified).
    Failure to reach a T0 runner is never turned into a mock: the real-hardware check stays a manual gate item.
-   **[PS-093] No mock keyring store in release builds.** `keyring-core` 1.0.1 (under `keyring` 4.2.0) compiles
-   its `mock` store **without a feature flag** (docs.rs, 2026-10-23), so a feature switch cannot keep it out.
-   Rules for the T1 adapter card: (a) the store is chosen by `cfg(target_os)` in one function that names only the
-   native store (`apple-native-keyring-store`, `windows-native-keyring-store`, `dbus-secret-service-keyring-store`
-   or `zbus-secret-service-keyring-store`); no runtime injection of a store, and `set_default_store` is never
-   called with anything else; (b) `crates/platform/clippy.toml` gets `disallowed-types`/`disallowed-methods`
-   entries for `keyring_core::mock` (and the `sample` store), each with a negative-control example (the PS-098
-   pattern), so the mock can be named only under `#[cfg(test)]`; (c) the `sample`, `db-keystore` and
-   `linux-keyutils-keyring-store` features are never enabled, checked by a guard on the resolved feature set of
-   the release build; (d) the T1 tests in CI use a real Secret Service daemon (above), not the mock;
+   **[PS-093, rewritten by PS-839] No mock store and no store crate in any build.** Linux has no store crate: the
+   adapter in `crates/platform/src/keystore/secret_service.rs` speaks the Secret Service protocol over `zbus`
+   directly (2.6), so `keyring_core` and its `mock` store are not in the lockfile. Rules for the T1 adapters:
+   (a) the store is chosen by `cfg(target_os)` in one function, `keystore::os_keychain_source`, and the port is
+   sealed, so no product crate can plant a store and none is injected at run time; a test double exists only
+   through the `test-support` feature, under `[dev-dependencies]`. macOS and Windows name their native store
+   (`apple-native-keyring-store`, `windows-native-keyring-store`), added by their own card; until then they
+   report `Absent`; (b) `crates/platform/clippy.toml` bans every way into a bus, 14 `disallowed-methods` rows on
+   `zbus`; the two reviewed call sites in `keystore/secret_service/bus.rs` carry an `expect` listed in
+   `tools/guards/keylint/suppression-sites.txt`, and `tools/dev/secret-service/ban-control.sh` proves each row fires;
+   (c) `deny.toml` bans `keyring`, `keyring-core`, the store crates, `secret-service`, `oo7`, `linux-keyutils`,
+   `db-keystore`, `dbus`, `libdbus-sys`, `dbus-secret-service` and `zbus-secret-service` outright, and allows `zbus`
+   only below `pigeon-platform` and `zruntime` only below `zbus`, with negative controls in
+   `tools/guards/tests/deny_t1_store_bans.rs`; the card of a native store takes its row out in the same change;
+   (d) the T1 tests in CI use a real Secret Service daemon: the stage `secret-service` runs them against
+   `dbus-daemon` and `gnome-keyring-daemon` in the derived test image, fails when one is missing and checks the
+   exact number of tests. **[PS-959]** Flow F04 (unlock with password and factor) is proven on T1 only by the
+   profile tests of that stage (`crates/sdk/tests/os_keychain_profile_daemon.rs`, which go through the product
+   entries and count one item per profile by its account attribute); a run of F04 that ends on T2 (the dev image
+   has no session bus) proves the password path only, and `crates/sdk/tests/no_session_bus.rs` fails when the
+   product-path tests of the sdk could reach a real store. **[PS-959] The end-to-end F04 image** (holder
+   SL-HOLD-PS959 S1 to S7; card PS-023 builds it): (S1) a test-only sidecar container runs `dbus-daemon` and
+   `gnome-keyring-daemon` as uid 65532, the uid of the CLI (the adapter's peer check refuses any other), on a base
+   pinned by digest; it is a test image and never a product artifact, the distroless CLI image stays unchanged and
+   no fake keyring is used anywhere; (S2) the sidecar has no network, a read-only root file system, every
+   capability dropped, `no-new-privileges` and pids and memory caps, and its bus listens on a `unix:path` only (no
+   `tcp`, which the adapter refuses too); (S3) the bus socket lies on a named volume (never a bind mount), mounted
+   read-only at `/run/user/65532` in the CLI container, with `DBUS_SESSION_BUS_ADDRESS` unset so the default
+   resolution of the product is exercised and the product has no test switch; the keyring home is a second
+   volume the CLI never mounts, unlocked with a random login password per run that is never printed; (S4) F04
+   asserts T1 positively: `<profile>.locator-10` present, kind `0x10` in the key file, one item for the profile
+   in the oracle and the T1 notice on standard error, so a broken sidecar (answering `Absent`, giving T2 and a
+   password-only unlock) fails F04 instead of passing it; (S5) a wrong factor (the oracle overwrites the item)
+   ends with the text of `WrongPasswordOrFactor`, not the retry text, and the profile opens once the value is
+   restored; a locked keyring ends with the retry text; (S6) a canary: the T1 value, read through the oracle,
+   is absent in raw and in hex from the profile volume, the CLI streams, the node's disk and the packet capture,
+   with a planted control that must be found; (S7) every flow run without the sidecar stays on T2, unchanged;
    **[PS-093]** (e) **the T1 item stays on this device.** Windows: `windows-native-keyring-store` 1.1.0 creates
    credentials with `CRED_PERSIST_ENTERPRISE` by default, which roams to the user's other computers; the adapter
    sets persistence to local (`CRED_PERSIST_LOCAL_MACHINE`), and a test reads the stored credential's `Persist`
@@ -161,7 +188,8 @@ Rules:
    allows it, the UI says so (T1 notice), and the value alone is not enough to open the database (the password
    is still required). It is recorded here so that no reviewer reads it as an oversight. **[PS-093] Conditions of
    the exception** (PS-018 security re-review):
-   (a) the T1 value exists only in the OS credential store and in `crypto`'s zeroizing buffers: never in an
+   (a) the T1 value exists only in the OS credential store and in `crypto`'s zeroizing buffers (on Linux also in
+   the buffers named by the signed residual of (b)): never in an
    environment variable, a file (the locator file of 2.10 included), a log, an error, a cache for a retry, or a
    mock or file-backed store;
    (b) **threat model** (security-lead). **Done:** card PS-189 carried it into `docs/security/threat-model.md` section
@@ -169,10 +197,17 @@ Rules:
    Secret Service collection (an empty login password, autologin, a collection stored in clear under
    `~/.local/share/keyrings`) reduces T1 to T2, although the UI says "protected by your system login"; and other
    processes of the same user can read the item, because Secret Service and Credential Manager have no per-app
-   access control (the macOS Keychain asks only for items created by another signed app);
+   access control (the macOS Keychain asks only for items created by another signed app).
+   **[PS-839] Signed residual of the Linux adapter** (signed by the user 2026-11-04, on security-lead holder
+   SL-HOLD-PS839-r2): "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator.";
    (c) after an explicit re-wrap away from T1 (2.9 rule 3), the superseded item is deleted, only once the new wrap
    and its locator are durable (2.10 "Changing the kind"); this is the completion of an explicit user action, so
-   2.3 rule 1 still holds.
+   2.3 rule 1 still holds;
+   (d) **[PS-963]** when the profile is removed (the deletion of this device's profile, the discard of a recovery),
+   its T1 item goes with it: once the database and the key file are gone, `remove_profile` lists the item's name with
+   origin `0x02` before its locator file goes and removes the item through the clean-up of the attempt list (2.10
+   "[PS-963] The T1 item goes with the profile"). A store that is not ready at the start refuses the removal with
+   nothing removed; what stays when the store stops answering in between is the residual of section 3.
 
 ### 2.4 Windows and Linux (designs; validation is a card each)
 
@@ -219,7 +254,8 @@ The port of 2.7 does not depend on D1 or D3: both routes of D1 write into the sa
 | macOS Security framework | `security-framework` 3.7.0 | route B only; no CryptoKit blob support |
 | Windows | `windows` 0.62.2 | a newer release may exist when coding |
 | Linux TPM | `tss-esapi` 7.7.0 | needs `tpm2-tss` 4.1.3 or later |
-| T1 stores | `keyring` 4.2.0 with `apple-native-keyring-store`, `windows-native-keyring-store`, `secret-service` 5.2.0 | software only; `keyring-core` 1.0.1 underneath (its `mock` store, 2.3 rule 5) |
+| T1 stores, macOS and Windows | `apple-native-keyring-store`, `windows-native-keyring-store` under `keyring` 4.2.0 | software only; research, their own card decides and takes their rows out of `deny.toml` (2.3 rule 5 (c)) |
+| **[PS-839]** T1 store, Linux | `zbus` **=6.2.1**, `default-features = false`, features exactly `default-rt`, `target_os = "linux"` only; `zruntime` 0.2.2 below it | compiled and run against `dbus-daemon` 1.14.10 and `gnome-keyring` 42.1. Tracing off, plain session (signed residual, 2.3 rule 7 (b)). No `dbus-secret-service`, `libdbus` or store crate. The lockfile gains `endi` 1.1.1, `memoffset` 0.9.1, `ordered-stream` 0.2.0, `serde_repr` 0.1.21, `uds_windows` 1.2.1, `zbus_macros` 6.2.1, `zbus_utils` 6.1.0 and `zcheapstr` 1.2.0; no build script runs in a unit of ours. The exact versions of `zbus` and `zruntime` are rows of the pin table of `Rule::ClippyBans` |
 | Not used | `apple-security-framework` (stale), `linux-keyutils` (session-bound) | |
 | **[PS-093]** Peer point (`crypto`) | `p256` **=0.14.0**, `default-features = false`, features `arithmetic`, `group-digest` | compiled and run (2.11); see below |
 
@@ -270,8 +306,9 @@ pub trait FactorSource: Send + Sync {
     fn kind(&self) -> FactorKind;
     fn available(&self) -> Availability;
     fn presence(&self, locator: &KeyLocator) -> Presence;           // [PS-210] 2.9 rule 1, asked before raw_output
-    fn create(&self, locator: &mut KeyLocator, value: Option<&T1Value>) -> Result<(), FactorSourceError>; // [PS-210] rule 5
-    fn remove(&self, locator: &KeyLocator) -> Result<(), FactorSourceError>; // [PS-211] undo of a failed creation (2.8 rule 2), 2.3 rule 7 (c)
+    fn prepare_locator(&self) -> Result<PreparedLocator, FactorSourceError>; // [PS-966] T1 names the item first; [PS-967] T0: Temporary(WrongAdapter)
+    fn create<'lock>(&self, key: NewKey<'_, 'lock>) -> Result<Created<'lock>, FactorSourceError>; // [PS-210] rule 5; [PS-967] T1 consumes the RecordedAttempt, returns it on Ok
+    fn remove(&self, locator: &KeyLocator) -> Result<Removal, FactorSourceError>; // [PS-211] undo (2.8 rule 2), 2.3 rule 7 (c); [PS-966] typed
     fn raw_output(&self, locator: &KeyLocator, input: HardwareInput<'_>, out: &mut RawOutput)
         -> Result<usize, FactorSourceError>;                       // [PS-210] the count written (rule 1)
 }
@@ -326,7 +363,105 @@ Rules:
 | macOS SE | CryptoKit refuses the blob (`init(dataRepresentation:)` throws); `SecureEnclave.isAvailable` false on an install whose header says `macos-se` | any other error, including an unrecognized CryptoKit error |
 | Windows TPM | `NTE_BAD_KEYSET` (the named key does not exist) after the provider opened | provider not ready or busy, `TPM_E_*` lockout or retry codes, any unrecognized code |
 | Linux TPM | `TPM_RC_INTEGRITY` when loading the key blobs (cleared TPM or another TPM) | `TPM_RC_RETRY`, `TPM_RC_YIELDED`, `TPM_RC_TESTING`, `EBUSY`, `EACCES` on `/dev/tpmrm0`, any unrecognized code |
-| T1 store | the item does not exist (`NoEntry`) in an unlocked store | store locked, no storage access, no D-Bus session or Secret Service, platform failure |
+| T1 store | the item does not exist in a store that has a default collection and lists at least one collection, every one unlocked (`KeyMissing`) | store locked, no storage access, no D-Bus session or Secret Service, no default collection, no collection listed, platform failure |
+
+**[PS-839] T1 on Linux, pinned.** The adapter opens one connection per port call and asks for no prompt.
+- **Bounds:** each bus call waits at most **2 s** and each port operation at most **10 s**, the handshake
+  included (five calls of 2 s; user decision 2026-11-04 on the pick of security-lead holder SL-HOLD-PS839-r2, a
+  usability value with no security impact). **[PS-966]** `create` makes six calls under the same 10 s (ruling
+  SL-ASK-PS966 C1, which amends holder SL-HOLD-PS966 H7 from five to six calls for `create` only; the bounds do not
+  change). An absence proof over many collections can need more
+  calls and stops at the same deadline, as `Temporary(ServiceUnavailable)`. The constants are `CALL_BOUND` and
+  `OPERATION_DEADLINE` in `keystore/secret_service/bus.rs`. A call never blocks the caller past them: it runs on a
+  scoped worker, and at the deadline the socket is shut down and the worker joined. A worker thread the OS refuses is
+  `Temporary(Unclassified)`, never a panic.
+- **The bus:** the address must be `unix:path=` or `unix:abstract=` in every entry, or the whole address is
+  refused; an unset address means `$XDG_RUNTIME_DIR/bus`, else `/run/user/<euid>/bus`. The peer uid of the socket must
+  equal the euid before the first byte is sent. **[PS-982]** Only the uid is compared and the pid is never read: a
+  peer in another pid namespace (Flatpak, bubblewrap, firejail, a container without a shared pid namespace) has pid 0
+  in `SO_PEERCRED` and the same uid, and is accepted on the uid alone. The credentials are read through `nix`
+  `PeerCredentials`, whose `ucred` holds a plain `pid_t`; `rustix` 1.1.5 `socket_peercred` and `zbus`
+  `Connection::peer_creds`, which build a non-zero `Pid` from that 0 (undefined behaviour,
+  [rustix issue 1698](https://github.com/bytecodealliance/rustix/issues/1698)), are banned in the crate's
+  `clippy.toml` (ruling SL-ASK-PS023, findings F1 and F3). The same `Pid` is built from an `SCM_CREDENTIALS`
+  message, which the kernel sends only to a receiver with `SO_PASSCRED` set and which `zbus` drains on every read of
+  the bus socket: the setters of that option (`rustix` `set_socket_passcred`, `nix` `setsockopt`; the crate reads
+  socket options with `getsockopt` only) and `rustix` `recvmsg` are banned too (review SL-PS982, finding F-A). `tools/dev/secret-service/cross-ns.sh` runs the adapter
+  against a bus in another container with its own pid namespace. **[PS-966]** The first call of an operation goes to
+  `org.freedesktop.secrets`; every later call goes to the unique name in the sender header of the first reply (set by
+  the bus daemon, no extra call), never to the well-known name again (ruling SL-ASK-PS966, finding MEDIUM). Without it
+  the bus routes each message to the current owner, so a provider that takes the name inside one operation would
+  answer part of it: a search in the old store and a `Delete` or a mark search in the new one, which reads as
+  `Deleted`, `AbsentFinal` or key loss while the item sits in the old store. An owner that leaves mid-operation
+  answers `ServiceUnknown` or `NameHasNoOwner` to the pinned calls; on a pinned call these names mean the owner left
+  (`OwnerLeft` in `keystore/secret_service/classify.rs`), which is `Temporary(ServiceUnavailable)` in every operation,
+  `available()` included, and the record is kept (review SL-PS966 item 1). `available()` never reads it as `Absent`:
+  the service answered a call ago, and a first-run `Absent` would set up T2 for good (2.3 rule 3). On the first call of
+  an operation the same names still mean no service, `Absent` under `available()`. A first reply without a sender, or
+  a first call that failed, sends nothing more (`Temporary(Unclassified)`). Not closed by the pin: one provider that switches its backing database under one connection between two
+  calls of one operation; a window of milliseconds that still needs the later reboot sequence, inside the physical
+  limits of R4 (section 3), no row of its own.
+- **`available()`:** no reachable bus or no peer of this uid (no socket, a refused address, `ENOENT`, `ECONNREFUSED`, a
+  peer of another uid, `ServiceUnknown`, `NameHasNoOwner` on the first call) is `Absent`; **[PS-966]** the same names on
+  a call to the pinned owner are `Temporary(ServiceUnavailable)` (The bus, above). No default collection is
+  `Temporary(Unclassified)`, a locked default collection `Temporary(StoreLocked)`, anything else `Temporary`. Only an
+  unlocked default collection is `Present`.
+- **`prepare_locator`, `create`, `remove`, `raw_output`:** the same failures are `Temporary(ServiceUnavailable)`, never `Absent` and never key
+  loss; so are a timed-out call, the deadline and a full backlog (`EAGAIN`). `IsLocked` and a prompt path other than
+  `/` are `Temporary(StoreLocked)`, and `Prompt` is never called. No match proves absence only in a store that has a
+  default collection and lists at least one collection, every one unlocked. **[PS-966]** A proven absence is
+  `KeyLost(KeyMissing)` on a read only when the store holds the mark of the name's store tag, and
+  `Temporary(Unclassified)` otherwise; on `remove` it is `AbsentFinal` only when the name's boot tag is not the current
+  boot and the store holds the mark of its store tag, and `AbsentPending` otherwise. No match with any collection locked, or a match only in the locked list, is
+  `Temporary(StoreLocked)`, also without a default collection. No match with no default collection or with no collection
+  listed is `Temporary(Unclassified)`: nothing is removed and no restore is asked for. Two or more matches are
+  `Temporary(Unclassified)`, and nothing is read or removed. `UnknownMethod` (the object is gone) is `Deleted` on `remove` and `Temporary` on a read. `NoSession` is
+  `Temporary(AdapterFault)`. A malformed locator is `KeyLost(KeyRejected)` on a read and `Temporary(AdapterFault)` on
+  `remove`. Anything else is `Temporary(Unclassified)`.
+- **Create:** a service-wide search for the name comes first and any hit refuses, then `CreateItem` with
+  `replace = false`. **[PS-966]** `create` takes a `NewKey::Stored` with a `RecordedAttempt` and stores under exactly
+  its name: it never makes a name and writes no locator. **[PS-967]** The attempt is taken by value and handed back
+  in `Created::Stored` only on success; on an error it is dropped, because its entry is already durable. An empty or non-canonical name, a T0 `NewKey::Hardware`, and a
+  name whose boot tag is not the current boot are `Temporary(AdapterFault)` before any bus call (a name of another
+  boot could land after a removal judged its absence final). A name is created at most once: the search refuses a name
+  already in the store, and every attempt prepares a new one. A `CreateItem` the store carries out with its reply past
+  a bound (or after the worker gave up: a routed call has no time bound inside one boot, holder SL-HOLD-PS966 F1)
+  returns `Temporary(ServiceUnavailable)` and leaves an item under the recorded name, never a second value under a known
+  locator; the next clean-up of that name deletes it. Before `CreateItem` the store that answers must hold the mark of
+  the name's store tag (ruling SL-ASK-PS966 C1): no mark of that tag is `Temporary(Unclassified)` and the mark only in
+  the locked list is `Temporary(StoreLocked)`, with no `CreateItem` sent and the record kept. So no item lands in a
+  store other than the one of its mark, and a proven absence in the store of the mark stays a proof after a swap
+  between `prepare` and `create`. The bounds are unchanged: `create` is six calls (handshake, `OpenSession`,
+  `ReadAlias`, `SearchItems` of the name, `SearchItems` of the mark of the name, `CreateItem`), every one after the
+  first pinned to the owner of the first reply, and nothing retries inside an operation.
+- **[PS-966] Prepare and the store mark:** `prepare_locator` makes a new name, of the layout of 2.10, and stores no T1
+  item. **[PS-967]** It returns the name as a `PreparedLocator` (no caller-supplied locator any more, so the check of an
+  empty locator is gone); a boot id that is not canonical is `Temporary(AdapterFault)` before any bus call. Each store holds a mark: one item with exactly the attributes
+  `service=pigeon-swarm-store` and `store=<72 lowercase hex digits>`, the label `Pigeon Swarm store mark` and an empty
+  secret; it holds no secret, protects no wrap, and Pigeon never deletes it. `prepare` searches the marks service-wide:
+  more than `STORE_MARK_CAP` = 3 marks (ruling SL-ASK-PS966 (a): the handshake and the mark search leave three of the
+  five call bounds to read tags; a test in `bus.rs` pins the cap to the deadline) (locked and unlocked together) is `Temporary(Unclassified)` before any mark is read,
+  marks only in the locked list are `Temporary(StoreLocked)`, two or more unlocked marks (a race, a late landing) are all
+  valid and the name takes the smallest tag, and with no mark `prepare` creates one in the default collection. At most
+  five calls: the handshake, the mark search, then the tags of the marks or `OpenSession`, `ReadAlias` and the mark's
+  `CreateItem`. The mark tells a provider swap from a loss: a name prepared in another store is never key loss and its
+  absence never final here (holder F4). A store with more than three marks refuses every new T1 set-up for good
+  (marks grow only by blind creates after an empty search: a mark `CreateItem` that lands late, a race of two
+  profiles); reads and removals do not depend on the cap, the exact mark search has none (LOW, recorded by
+  SL-ASK-PS966).
+- **[PS-967] The type chain** (holder SL-HOLD-PS967 notes 1/6 and 7/6): `prepare_locator` returns a `PreparedLocator`,
+  made only by a T1 adapter of `platform` (no public constructor in a product build, no `Clone`, `Copy` or `Default`);
+  every T0 adapter and the absent source answer `Temporary(WrongAdapter)` and do no I/O. `KeyFiles::record_attempt(&mut
+  lock, prepared)` of `pigeon-store` writes the name into the attempt list of 2.10 and returns the `RecordedAttempt<'lock>`,
+  which owns the exclusive borrow of the profile lock and the name, so the lock can be neither dropped nor used for
+  another write while the attempt lives. `create` consumes the attempt and returns it in `Created::Stored`;
+  `KeyFiles::create_t1(attempt, key_file)` re-reads the list (a name no longer listed is `AttemptNotListed`, and nothing
+  is written), writes the locator `0x10`, then the key file, and only then drops the entry. The staging database of
+  the creation is built under the lock the attempt holds (`create_staging_database_for_attempt`). `KeyFiles::create`
+  and `change_kind` refuse a bare T1 locator (`T1LocatorNeedsAnAttempt`). Outside `pigeon-store`, the two list
+  writers `pigeon_platform::key_files::record_attempt` and `retire_attempts` and the reborrow
+  `RecordedAttempt::lock_mut` are banned by a hand-written block of the member lint files, right after the PS-868
+  block and byte-equal in all seven (checked by `tools/guards/tests/clippy_bans.rs`).
 
 ### 2.8 [PS-093] Kinds, constructions and labels (one construction per kind)
 
@@ -337,7 +472,7 @@ Rules:
 | `0x02` | `windows-tpm` | T0 | peer point, DST `pigeon.factor.windows-tpm.peer.v1`, 65 B | PCP ECDH x-coordinate, 32 B big-endian (reversed from CNG's little-endian, 2.4) | `pigeon.factor.windows-tpm.v1` (28 B) |
 | `0x03` | `windows-tpm-rsa` | T0 | `SHA-256("pigeon.factor.windows-tpm-rsa.input.v1")`, 32 B | RSA-2048 PKCS#1 v1.5 signature (SHA-256 `DigestInfo`), 256 B big-endian | `pigeon.factor.windows-tpm-rsa.v1` (32 B) |
 | `0x04` | `linux-tpm` | T0 | message `pigeon.factor.linux-tpm.input.v1` (32 ASCII bytes) | `TPM2_HMAC` (SHA-256) by the TPM-resident key, 32 B | `pigeon.factor.linux-tpm.v1` (26 B) |
-| `0x10` | `os-keychain` | T1 | at creation only: 32 B **[PS-211]** drawn through the hedged derivation of ADR 0013 §3.2 (row 20: `R` from the OS CSPRNG, `S` = the client hedge key `HK` of the root key, which the set-up makes first, domain `pigeon.random.os-keychain-value.v1`, empty context), refused when all zero (rule 2), given to the store | the stored 32 B | `pigeon.factor.os-keychain.v1` (28 B) |
+| `0x10` | `os-keychain` | T1 | at creation only: 32 B **[PS-211]** drawn through the hedged derivation of ADR 0013 §3.2 (row 20: `R` from the OS CSPRNG, `S` = the client hedge key `HK` of the root key, which the set-up makes first, domain `pigeon.random.os-keychain-value.v1`, **[PS-973]** context = u64 BE process start time ‖ u64 BE counter of the domain, empty before PS-973), refused when all zero (rule 2), given to the store; **[PS-973]** "creation" is also the re-wrap of an existing root key onto T1 (2.10 "Changing the kind"), which draws a new value each time | the stored 32 B | `pigeon.factor.os-keychain.v1` (28 B) |
 | `0x20` | `none` | T2 | — | — (no adapter is called) | no factor; unlock label `pigeon.unlock.pwonly.v1` (2.9) |
 | other | — | — | refused before any adapter call, HKDF or AEAD | — | — |
 
@@ -408,8 +543,171 @@ Rules:
 - **What it holds:** a format version byte, the kind byte, and the kind's locator: the Secure Enclave
   `dataRepresentation` blob (`macos-se`), the CNG key name (`windows-tpm`, `windows-tpm-rsa`), the TPM public and
   private blobs of the HMAC key and the id of the fixed primary-key template (`linux-tpm`), the service and account
-  names of the credential-store item (`os-keychain`). Nothing for `none`. **Never** a peer point, an input, a raw
+  names of the credential-store item (`os-keychain`; **[PS-839, rewritten by PS-966]** on Linux the 160 ASCII bytes
+  `pigeon-swarm-t1:` followed by 144 lowercase hex digits, the one encoding, unique per attempt and holding no profile
+  data: the boot tag (32 digits, the canonical lowercase UUID of `/proc/sys/kernel/random/boot_id` with exactly one
+  trailing line feed stripped and the hyphens removed), the store tag (72 digits, the tag of the store mark of 2.7:
+  the boot tag of the boot that made the mark, then its clock, process id and counter), then the clock (16), process id
+  (8) and process counter (16) of the attempt; no randomness. The item has the attributes `service=pigeon-swarm` and
+  `account=<the 144 digits>` and the label `Pigeon Swarm device key`. The 56-byte layout of PS-839 is refused
+  (`KeyLost(KeyRejected)` on a read) with no migration: it never shipped, `create_with_os_keychain` has no caller
+  outside `crates/crypto`, so refusing it orphans nothing (ruling SL-ASK-PS966); the profile flow card PS-959 writes
+  the 160-byte layout only). Nothing for `none`. **Never** a peer point, an input, a raw
   output, a factor or a wrap key.
+- **[PS-966] T1 set-up order** (holder SL-HOLD-PS966 H2, user decision 2026-11-05, option A): (1) `prepare_locator`
+  names the item; (2) the caller appends that name to the durable attempt list of the profile (the write rules above:
+  0600, `O_CREAT | O_EXCL` temporary, `fsync`, rename, directory `fsync`), at most **8** entries per profile (user
+  decision 2026-11-05; a full list makes a new T1 set-up `Temporary` until a clean-up retires an entry), and that write
+  mints the `RecordedAttempt` (no public constructor in a product build, no `Clone`, no `Copy`, consumed by value, it
+  owns the recorded locator); (3) `create_with_os_keychain` stores, reads back twice and wraps; (4) the locator file and
+  the wrap are written; (5) the name is dropped from the list. The profile lock is held through set-up and clean-up.
+  A clean-up removes only names on the list, never the name the live locator `0x10` holds (it skips it and drops it from
+  the list), never by service-only search, age, pattern or sweep, and never because an unlock failed; it runs after a
+  successful unlock, before the open returns (**[PS-959]**, finding F7 of holder SL-HOLD-PS959-r3: the result of the
+  open is fixed before the run and the run cannot change it; no list is no bus call, a stalled store costs one
+  operation bound of 10 s because the first error stops the run, and 8 × 10 s needs two or more entries that are not
+  live and a store slow inside every bound), stops at its first error and is never key loss. An entry is retired only on `Deleted` or
+  `AbsentFinal`, and kept on `AbsentPending` and on every error. The attempt names are not secret. The list, its
+  encoding and the clean-up are card PS-967; the profile removal refused while an entry is not retired is PS-967 and
+  PS-963.
+- **[PS-967] The attempt list file** (holder SL-HOLD-PS967 notes 2/6 to 4/6 and 7/6, ruling 8/6, user decisions
+  2026-11-05). `pigeon-platform` owns this one format, because the `RecordedAttempt` is minted right after the durable
+  write of exactly these bytes; no other crate encodes it.
+  - *Name and mode:* `<database>.t1-attempts`, beside the database (a reserved name of the profile lock), mode
+    **0600**, written by the write rules of this section (temporary, `fsync`, rename, directory `fsync`).
+  - *Layout v1:* `version 0x01 ‖ count u8 in 1..=8 ‖ count × (origin u8 ‖ length u16 big-endian in 1..=4096 ‖ name)`.
+    Origin `0x01` is an attempt; `0x02` is a T1 name whose locator goes, written only by
+    `record_superseded_name` (**[PS-843]**, below), whose one store caller is `PlatformFiles` and whose callers in
+    `KeyFiles` are the stray path of `remove_other_locators`, the kind change (away from T1, and onto T1 over a stale
+    locator) and, since **[PS-963]**, the listing of a locator `0x10` without a key file (profile removal, clearing an
+    incomplete creation, `record_attempt`, `create_t1`). Entries keep their append order.
+  - *Bound and canonical form:* a file above `ATTEMPT_LIST_MAX_LEN` = 32794 bytes (2 + 8 × (3 + 4096)) is refused
+    before parsing. One encoding: count 0 (an empty list is no file), a count that differs from the entries, a
+    truncated entry, a byte after the last entry, an unknown version or origin, an empty or longer name and two equal
+    names are refused. A malformed list is never rewritten or removed: recording, retiring, the clean-up and the
+    profile removal refuse it (`AttemptListMalformed`), and it is kept byte for byte.
+  - *The writers:* `record_attempt` appends (a full list is `AttemptListFull`, which makes the set-up
+    `Temporary`, and a listed name is `AttemptAlreadyListed`; nothing is written) and `retire_attempts` drops exactly the
+    names it is given; removing the last entry removes the file and its temporaries. Both read the file themselves
+    under the lock and take no list from the caller. Each reaches the file only through the attempt-list target of the
+    profile lock, which the raw mutators of `key_files` refuse (`InvalidInput`). The third writer,
+    `record_superseded_name`, is the PS-843 bullet below.
+  - *Live rule:* an entry is live when the key file has kind `0x10` and the payload of the locator `0x10` equals its
+    name. No key file means no live name. A key file that does not decode, or kind `0x10` with a locator that cannot
+    be used, is an unknown state: the clean-up fails and removes nothing. A key file of any other kind holds no live
+    name, so a listed name in a stray locator `0x10` is removed.
+  - *Clean-up order* (`KeyFiles::clean_up_attempts(&mut lock, source)`): (1) a source of another kind than
+    `os-keychain` is refused (`KindMismatch`) before any read; (2) no list is done; (3) a malformed list is refused;
+    (4) the live rule; (5) a live entry is dropped with no store call; (6) the other entries in list order: retired on
+    `Deleted` or `AbsentFinal`, kept on `AbsentPending`, and the run stops at the first error, which keeps that entry
+    and every later one; (7) one `retire_attempts` write at the end, whose failure keeps every entry. The caller of
+    PS-959 always passes `os_keychain_source()`.
+  - *Profile removal:* `remove_profile(lock, source)` refuses with `KeyStoreNotReady` while any entry other than the
+    live name is left (user decision 2026-11-05), and, since **[PS-963]**, while the store of a usable locator `0x10`
+    answers `Temporary`; nothing is written or removed on either refusal. Then it drops a live entry, removes the
+    files, lists the T1 name and removes its item (the PS-963 bullet below).
+  - *Clearing an incomplete creation keeps the list:* `clear_incomplete_creation` refuses nothing for a pending list
+    and drops, rewrites or removes no entry; a name it finds already listed stays as it is, with its origin. Its one
+    write lists the unlisted name of the locator `0x10` it removes, with origin `0x02` (card PS-963), before that file
+    goes; a list it cannot write (full, malformed) keeps that locator, and activation goes on. The next creation at
+    that path inherits the entries, and its clean-up removes their items.
+  - *A failed set-up holds its slot until a later boot:* a set-up that failed after its item may exist keeps its entry;
+    a clean-up in the same boot gets `AbsentPending` and keeps it, one in a later boot retires it (the INFO of review
+    SL-PS966, accepted). `create_t1` answers `Ok` when only the final drop fails: the entry stays live and the next
+    clean-up drops it with no call.
+- **[PS-959] The profile flow** (holder notes SL-HOLD-PS959, -r2 and -r3; producer decisions Q0 A, Q1 A and Q2 A).
+  One crate-private module of the sdk, `profile::key_protection`, is the only product caller of the root-key
+  creation, unlock and re-wrap functions (with `ExistingRootKeyT1Wrap::into_attempt`, which the link needs for its
+  `create_t1`), of the T1 store (`available`, `prepare_locator`) and of the attempt-list steps (`record_attempt`,
+  `create_t1`, `create_staging_database_for_attempt`, `clean_up_attempts`); the `crates/sdk/clippy.toml` block
+  "PS-959 key-protection bans" holds every other site out, and bans `FactorSource::{create, remove, raw_output}`,
+  `change_kind` and `change_kind_to_t1` with no product site at all, so the sdk never removes an item and adds no
+  kind change. `change_password` and `change_password_with_factor` have one product site, `profile::key_protection::change`
+  (card PS-023, flow F05, holder SL-HOLD-PS959 H1): the password change dispatches by the kind byte exactly as the
+  unlock does, so no other path of the sdk can re-wrap a root key. It re-wraps under the same factor and the same
+  locator, so it stores nothing in and removes nothing from the credential store.
+  - *Tier of a first run* (2.3 rule 3): the creation of a profile, the activation of a recovery and the activation of
+    a linked device each ask the selection once; `Temporary` refuses with nothing written but, on T1, the record of the
+    attempt. The caller's explicit `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer` creates T2 in the same call only
+    after a refusal before any write (a store that cannot answer at the selection, `prepare_locator` or `create`; a
+    full, malformed or already-listed list; a record no longer listed; an unusable stale locator `0x10`), never on a
+    store that answered and never once `create_t1` began writing.
+  - *Order* (2.10 [PS-966]): the clean-up, `prepare_locator`, `record_attempt`, the T1 wrap, the database key, then
+    `create_t1`, all under one borrow of the profile lock, which the attempt holds from its record to its key file.
+    A link re-wraps the draft root key with `rewrap_onto_os_keychain` and writes the key file from that wrap and the
+    draft database-key wrap: the draft T2 wrap is never written on T1, and the draft holds no item.
+  - *Clean-up*: after a successful unlock and the removal of the stray locators (never after a refused open, a
+    creation or a confirmation by password), before each T1 record, and after each clearing of an activation (also
+    one that failed, never before one: a run before the clearing would drop a live name whose locator the clearing
+    then removes). It never fails the open or the set-up it runs in and logs only a class and counts.
+  - *Unlock* (2.7 rule 4): by the kind byte of the key file, `none` with the password, `os-keychain` with the
+    password and the factor over the locator the store read, any other kind `Temporary(WrongAdapter)`.
+  - *Classes* (2.3 rule 1): `ProfileError::key_store_class` answers `Temporary` or `KeyLost` by call site: the
+    refusals of a creation are `KeyStoreSetUp`, `Temporary`; an unusable locator met at an unlock is `KeyLost`.
+- **[PS-843] Superseded names** (holder SL-HOLD-PS843-r2 notes 2/6, 3/6 and 7/6, producer decision Q1 A). A locator
+  `0x10` that no longer opens the profile still names a T1 item; it never goes before its name is on the attempt list.
+  - *The writer* `pigeon_platform::key_files::record_superseded_name(target, name)`: the target must be the attempt
+    list (`WrongTarget`) and the name 1 to 4096 bytes (`Malformed`), both before any I/O; it reads and decodes the file
+    itself under the lock (malformed or above the cap: `Malformed`, byte-equal); a name listed with `0x02` is `Ok` with
+    no write; a name listed with `0x01` is rewritten in place to `0x02`, also in a full list; a new name in a list of 8
+    is `Full`, byte-equal; otherwise it is appended with `0x02`. It writes only through the atomic write of this section
+    and answers `Ok` only after it returned. **The `0x01` -> `0x02` rewrite is required:** a T1 creation whose final
+    drop failed leaves its live name as `0x01`; after a later change away, that name protected a durable wrap, and the
+    remove-anyway of card PS-969 drops only `0x01` entries, so it could otherwise forget an item that opens an old wrap.
+  - *The pin of the name:* the store hands the writer a `SupersededName` (private field, no `Clone`, `Copy`,
+    `Default` or `Debug`, no test mint) through the required port method `FileSystem::record_superseded_name`; its one
+    minting site is the store helper `list_the_stray_t1_name`, which takes no name and whose signature is pinned by a
+    constant (since **[PS-963]** a private core `list_the_t1_locator_name` with two pinned entries, below). The writer is banned outside `pigeon_store` and `pigeon_platform` by the PS-967 block of every other
+    `clippy.toml`, which holds four entries since this card.
+  - *Precondition of the helper:* the key file reads and decodes and its header kind is not `0x10` (else an error and
+    nothing written: a missing, unreadable, oversized or undecodable key file, or kind `0x10`). This is the entry
+    `list_the_stray_t1_name`; since **[PS-963]** the entry `list_the_t1_name_without_a_key_file` takes the opposite
+    precondition: the key file is not found (a key file that is there, whatever its bytes, is `AlreadyExists`; a read
+    error is `Io`; nothing written). Then locator `0x10`:
+    none is nothing to list; above 4096 bytes, another version, another inner kind or an empty payload is unusable
+    (`LocatorUnusable`, nothing written, the file kept byte for byte); one that decodes has exactly its payload listed.
+  - *The stray path* (`remove_other_locators`, after the lock check and the token check of PS-247): under a header kind
+    other than `0x10`, the stray's name is listed, and its file is removed only after that write returned; a name that
+    cannot be listed keeps the file and returns its data-free error; every other stray kind is still tried, and the
+    first failure is returned after the last. No store call: the item goes at the next clean-up, by the one retire rule
+    of the list.
+- **[PS-963] The T1 item goes with the profile** (holder SL-HOLD-PS963 as amended by SL-HOLD-PS963-r2 notes 1/7 to
+  9/7). A locator `0x10` with no key file beside it still names an item; its name is listed before the file goes.
+  - *One mint core* (W1): `list_the_t1_locator_name(lock, expected)` in `key_files/superseded.rs` is still the one
+    site that mints `SupersededName`, with no name parameter, behind two `pub(super)` entries, each pinned by a
+    constant of type `fn(&KeyFiles, &mut ProfileLock) -> Result<StrayT1, StoreError>`: `list_the_stray_t1_name`
+    (PS-843, byte for byte) and `list_the_t1_name_without_a_key_file`. The second refuses a key file that is there,
+    then reads locator `0x10` as the PS-843 precondition does (none: nothing to list; unusable: `LocatorUnusable`,
+    the file kept byte for byte); a name already on the list, of either origin, is left as it is with no write
+    (note 8/7 item 3: after a crash before the key file, the name never protected a durable wrap).
+  - *Settle* (W2): `remove_profile` and `clear_incomplete_creation` list through that entry and remove the locator
+    `0x10` only after the listing returned; a name that cannot be listed keeps the file and returns the error. With
+    no locator `0x10` the target is still removed, which only sweeps its write temporaries (card PS-871; note 9/7
+    decision a: the writers of locator `0x10` write only the name of a listed attempt and retire it only after the
+    rename, so no name is lost).
+  - *Record* (W3): `record_attempt`, after the lock check and before the append, lists a stale locator `0x10` with no
+    key file (never removes it); an unusable or unlistable one is that error, nothing minted, the list byte for byte.
+    Under a key file of another kind it only reads locator `0x10` and refuses an unusable one; a decodable one is not
+    listed (no listing without an unlock token, PS-843). With seven entries and a stale name, the stale name is listed
+    and the attempt is then `AttemptListFull`; no name is lost.
+  - *Create* (W4, W5): `create_t1` runs the entry again after the list re-read and the key file check, before the
+    locator write (idempotent: a listed name, no write). `KeyFiles::create` takes no source, refuses a bare `0x10`
+    and never reads or writes locator `0x10`.
+  - *Removal order* (H2r), under the lock: (1) the lock of another database; (2) a source of another kind than
+    `os-keychain` (`KindMismatch`); (3) the pending check, read only (`KeyStoreNotReady`, or the list's error); (4) a
+    bounded read of locator `0x10`: none or unusable makes no store call, an I/O error is `Io`, one that decodes asks
+    `available()` once and `Temporary` is `KeyStoreNotReady`; (5) the live entry dropped (or the list temporaries
+    swept); (6) the database and its sidecars; (7) the key file, the commit point; (8) the hardware locators
+    `0x01` to `0x04`, each tried; (9) settle; (10) when a name was listed, `clean_up_attempts(lock, source)`, at most
+    one store removal. It answers the `#[must_use]` `ProfileRemoved`: `Complete`, `T1ItemKept` (the item or its name
+    stays), `UnusableT1LocatorKept`, or `LocatorKept` (a locator file stays); an error before step 7 leaves the
+    profile openable. The sdk maps each outcome by an explicit arm (`OwnExitError::KeyStoreNotReady`,
+    `KeyStoreItemKept`, `UnusableLocatorKept`, `LocatorKept`); the discard of a recovery logs only its constant class.
+    Both product sites pass `os_keychain_source()` inline.
+  - *Clearing order* (H4r): the lock, the database-file refusal, staging, the key file, and only once the key file
+    went the hardware locators then settle. No source, no store call, no live drop. A T1 listing error
+    (`LocatorUnusable`, `AttemptListFull`, `AttemptListMalformed`) outranks a hardware `Io`; activation logs those
+    three and goes on, and returns every other error as `Leftover`.
 - **Where and how:** next to the database (the exact name is PS-021's), outside SQLCipher because it is read before
   the database opens. Created with mode **0600** (`O_CREAT | O_EXCL`, mode 0600, then write, `fsync`, atomic
   rename, `fsync` of the directory), in the per-user data directory; on Windows under the user's profile, whose
@@ -426,10 +724,38 @@ Rules:
 - **Changing the kind** (an explicit re-wrap, 2.9 rule 3), in this order: (1) create the new key and write the
   new kind's locator (atomic, durable); (2) write the new wrap whose header names the new kind (the atomic replace
   of ADR 0002 §2.5, durable); (3) only then remove the old kind's locator, and the old T1 item or hardware key
-  (2.3 rule 7 (c)). A crash at any point leaves a header whose kind has its locator: before step 2 the old wrap
-  and the old locator still open; after it, the new ones do. A locator of another kind left by a crash is removed
-  only after a successful unlock under the header's kind, as the completion of that explicit action. PS-021
-  implements this order and tests a crash between each step.
+  (2.3 rule 7 (c)). **[PS-843]** Away from T1, step 3 is: (3a) list the old T1 name with origin `0x02` (the PS-843
+  writer, the header now of the new kind), (3b) remove the locator `0x10`, (3c) run the clean-up with the
+  `os-keychain` source `change_kind` is given (required, asked only when the old kind is `0x10`). Every refusal comes
+  before step 1 with nothing written: a source of another kind (`KindMismatch`), a malformed list, a full list that
+  does not hold the old name, an old locator with no name. After step 2 the kind change never answers an error: it
+  answers `Complete` when nothing of the old kind is left (the old name no longer listed), and `OldFactorKept` when a
+  locator or a listed name is left for the next unlock or clean-up. **[PS-966]** An old T1 name whose removal is not
+  `Deleted` or `AbsentFinal` stays on the attempt list for the next clean-up (residual R4 of section 3 after a provider
+  swap). **[PS-843]** A move onto T1 goes only through `change_kind_to_t1` from a `RecordedAttempt` (the bare form
+  refuses a locator `0x10`). The wrap it is given must be the T1 wrap of the profile's **existing** root key, so the
+  stored database key still opens (holder SL-HOLD-PS959-r3 F5), not the T1 set-up of a new profile, which makes a new
+  root key. **[PS-973]** That wrap comes only from `pigeon_crypto::local_protection::factor_modes::os_keychain::rewrap_onto_os_keychain`
+  (holder SL-HOLD-PS973): it refuses a password not built for a new wrap, an adapter of another kind, an attempt with no
+  name and a current wrap that is not password only (T2) before any derivation; it opens the current wrap with the
+  password (the proving open of a password change, ADR 0002 §2.7: no raise, no upgrade gate), so a typo never becomes
+  the password of the T1 wrap; it checks that the root key opens the given wrapped database key; only then does it draw
+  the T1 value (ADR 0013 row 20, with the process context), store it under the name of the attempt, read it back twice
+  and write the new wrap with the `m` of the current header and its authenticated `pinned` flag (ADR 0002 §2.5: every
+  re-wrap carries `pinned` unchanged), removing the stored item on any failure after `create`, as the set-up does. It
+  returns the token `ExistingRootKeyT1Wrap` (private fields, no constructor, test mint, `Clone` or `Debug`): the new
+  wrap, the current wrap it opened, the wrapped database key it checked and the attempt. `change_kind_to_t1` takes only
+  that token, and compares the stored wrapped root key and the stored wrapped database key, byte for byte, with the two
+  the token was checked against: any difference (the token of another profile, a key file rewritten after the re-wrap,
+  for example by a password change) is `StoreError::WrapOfAnotherKeyFile`, before the stray listing and before any
+  write. Before step 1 it checks the lock, the locator cap of the name, an old kind that is not
+  `0x10`, that binding, a wrap of kind `0x10` and that the name is still listed, then lists a stale locator `0x10` (of a crash, under
+  the old header) with origin `0x02`, and writes nothing if it cannot; after step 2 the old T0 locator is removed and the
+  entry of the attempt dropped, neither failure an error. A crash at any point leaves a header whose kind has its
+  locator: before step 2 the old wrap and the old locator still open; after it, the new ones do. A locator of another
+  kind left by a crash is removed only after a successful unlock under the header's kind, as the completion of that
+  explicit action; a locator `0x10` is listed first (PS-843 bullet above). PS-021 implements this order and tests a
+  crash between each step.
 - **Lifetime:** never deleted, truncated or rewritten automatically (2.3 rule 1), except the completion of an
   explicit re-wrap just described.
 
@@ -557,20 +883,57 @@ Negative / accepted:
   vectors, the double derivation at creation and the per-platform tests are the defence.
 - **[PS-093]** T1 is only as strong as the user's login collection: an unencrypted Secret Service collection
   makes it T2, and any process of the same user can read the item (2.3 rule 7 (b)).
-- **[PS-211] Residual: an orphan T1 item after a failed set-up.** *Causes:* (1) the set-up fails after
-  `FactorSource::create` stored the item and the rollback `remove` fails too (the set-up still returns its own
-  error); (2) a faulty adapter reports success from `create` but leaves the locator empty, so no item can be named,
-  read back or removed (`AdapterFault`, 2.8 rule 2). *Bound:* at most one orphan item of 32 bytes per failed set-up.
-  Its exposure is that of a live T1 item to the same user (2.3 rule 7 (b)); it protects no wrap (no wrap was written
-  for it), is never read (no locator names it) and is never reused (every `create` makes a new item under a unique
-  name). *Tests* (`crates/crypto/src/local_protection/factor_modes/os_keychain/tests.rs`):
-  `a_failed_removal_does_not_replace_the_set_ups_error` (exactly one item remains) and
-  `a_store_that_leaves_the_locator_empty_is_an_adapter_fault_and_is_not_asked_again`. *Requirements on the adapter
-  cards PS-839 and PS-840* (also in the `create` and `remove` docs of `crates/platform/src/keystore.rs`): a unique
-  item name per `create`; create-new only, never overwrite; a `create` error leaves nothing behind; `remove` refuses
-  an empty locator; a missing item is success for `remove`. *Requirement on the card that calls the set-up from the
-  profile flow:* the locator is persisted before the wrap or atomically with it, with a crash test per step as for
-  the 2.10 re-wrap; otherwise a crash between the two is key loss, not an orphan.
+- **[PS-211, rewritten by PS-966] No orphan T1 item after a failed set-up.** The causes of the PS-211 residual are
+  retired by the attempt record of 2.10 (user decision 2026-11-05, option A of security-lead holder SL-HOLD-PS966):
+  (1) a failed rollback `remove` keeps the record, and the next clean-up of the recorded name deletes the item; (2) an
+  empty locator cannot reach `create`: the caller holds the prepared, recorded locator, and the set-up refuses an
+  attempt that names no item before the store is asked; (3) a `CreateItem` that the store runs with its reply past the
+  bound leaves the item under the recorded name, deleted by the clean-up when it lands, or retired only on proven
+  absence from another boot in the same store. *Tests:* `a_failed_removal_does_not_replace_the_set_ups_error`,
+  `an_attempt_that_names_no_item_is_an_adapter_fault_and_the_store_is_not_asked` and
+  `a_set_up_whose_create_stalls_keeps_the_record_and_returns_temporary`
+  (`crates/crypto/src/local_protection/factor_modes/os_keychain/tests.rs`);
+  `a_create_routed_before_a_stop_lands_after_the_resume`,
+  `a_stalled_create_leaves_an_item_that_a_remove_of_the_recorded_name_deletes`,
+  `a_failed_rollback_remove_is_finished_by_a_later_remove_of_the_recorded_name` and
+  `a_remove_of_an_absent_name_of_this_boot_is_pending`
+  (`crates/platform/src/keystore/secret_service/daemon_tests.rs`). *Requirements on the adapter cards PS-839 and
+  PS-840* (also in the port docs of `crates/platform/src/keystore.rs`): `prepare_locator` names, `create` stores under
+  exactly the recorded name and never makes one, create-new only, `remove` refuses an empty locator and answers
+  `Deleted`, `AbsentFinal` only when the item can no longer appear, or `AbsentPending`. *Requirement on the card that
+  calls the set-up from the profile flow (PS-959):* the 160-byte locator layout of 2.10 only, the order of 2.10, with the locator persisted before the wrap or
+  atomically with it, and a crash test per step (c1 record written, `CreateItem` not sent; c2 sent, no reply; c3
+  created, crash before the wrap; c4 wrap durable, name still listed; c5 rollback removal failed).
+- **[PS-839, rewritten by PS-966] Another Secret Service provider.** The bus name `org.freedesktop.secrets` is owned
+  by a new provider with its own collections while the item is in the old store. The new store holds no mark of the
+  old one (2.7), so the read is `Temporary(Unclassified)`, not key loss, and a removal is `AbsentPending`: the record
+  is kept and retried, and nothing is wiped. A consequence the user accepted with option A: a real loss that also
+  takes the mark (a deleted or rebuilt login keyring) reads `Temporary` for good instead of `KeyLost`, and the restore
+  stays the secondary action of 2.3 rule 1. A swap inside one operation cannot mix the two stores: every call after the
+  first goes to the owner of the first reply (2.7, The bus), and `create` refuses a store without the mark of the name.
+  *Tests* (`crates/platform/src/keystore/secret_service/daemon_tests.rs`):
+  `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`, `a_provider_swap_inside_a_removal_keeps_the_record`,
+  `a_create_whose_store_lacks_the_mark_of_the_name_sends_no_create_item`.
+- **[PS-966] Residual R4, signed by the user on 2026-11-05** (security-lead holder SL-HOLD-PS966 note 2), verbatim:
+  "After a Secret Service provider swap, a superseded or late-landed T1 item stays in the old store, named by a kept record, and is removed when that store answers again. While the old store is unreachable, an old copy of the wrap plus the password plus the old store files opens the root key: the exposure of T1 before the re-wrap."
+  *Test:* `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`.
+- **[PS-963] Residual of the profile removal, signed by the user on 2026-11-07** (security-lead holder SL-HOLD-PS963-r2
+  note 7/7 Q1, option A), verbatim: "When a user deletes this device profile on Linux and the key store locks, stops answering or the process dies after the database and key file are gone and before the T1 item is removed, the T1 item stays in the login keyring and its name stays beside the removed profile, on the attempt list of that path or in its locator file. A store that is not ready at the start refuses the deletion with nothing removed, so this needs the store to change state within that window, or no store to be present. The deletion reports that the item was kept; a crash reports nothing. The item goes at the next clean-up at that path: a T1 creation, an activation, or an unlock of a new profile there. If none runs there, or the store never answers again (no Secret Service, the folder moved to another system), the item and its name stay, and the in-app removal of a later profile at that path is refused until the user deletes the files by hand. Who gains: someone holding an old backup of the database and key file, who knows the password and can read the keyring of that user; that backup then opens with T1 reduced to T2, password only under Argon2id, never below. No transaction spans the file system and the key store. Removing the item first would close this, but a failed file removal would leave a database nothing can unlock, with no retry."
+  *Tests* (`crates/store/tests/key_file_removal.rs`): R4
+  `an_absent_store_still_removes_the_files_and_keeps_the_name_listed`, R5
+  `a_store_that_fails_after_it_answered_keeps_the_name_listed`, R15
+  `the_name_is_on_the_disk_at_every_crash_point_of_a_removal`, R16
+  `a_name_kept_by_a_removal_is_removed_by_the_next_t1_creation_at_that_path`.
+- **[PS-959] Residual of a failed T1 set-up, confirmed by the user on 2026-11-07** (security-lead holder
+  SL-HOLD-PS959-r3 note 8/8 Q2, option A; it replaces the residual text of 2026-11-04 on PS-959, which option A made
+  false), verbatim: "A T1 set-up that fails after its item may exist (process killed, store stalled, a later write failed) leaves one 32-byte item in the OS credential store, named by an entry of the attempt list of that profile path. A clean-up removes it at the next T1 creation or the next successful unlock at that path; if neither runs there again, the item and its entry stay. Bound: one item per failed set-up, at most 8 entries per path; a full list makes a T1 set-up Temporary and the password-only choice still creates T2. The item protects no durable wrap and is never read; its exposure is that of a T1 item to the same user (ADR 0008 section 2.3 rule 7 (b))."
+  *Tests* (`crates/sdk/src/profile/tests/key_protection.rs`): c1
+  `a_crash_after_the_record_before_create_item_leaves_a_listed_name_and_no_item`, c2
+  `a_create_item_without_a_reply_leaves_an_item_the_next_clean_up_deletes`, c3
+  `a_crash_after_create_before_the_wrap_leaves_an_item_the_next_clean_up_deletes`, c4
+  `a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call`, c5
+  `a_failed_rollback_removal_is_finished_by_the_next_clean_up`, C3
+  `a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2`.
 
 ## 4. Alternatives rejected
 
@@ -682,3 +1045,12 @@ the node image (one-time pull).
 | 2026-10-30 | PS-327 (technical-director) | 2.3 rule 7 (b) note marked done (PS-189 put it into `docs/security/threat-model.md` section 2.3); the 2.12 threat-model text is now the last risk bullet of spec §9, which links the threat model. No rule changes |
 | 2026-10-31 | PS-210 | Implementation record of 2.7-2.11, no change to a kind, label, DST, construction or vector: the port lives in `crates/platform/src/keystore.rs` and gains `presence(&locator)` (2.9 rule 1, asked before `raw_output`) and the written count as the return of `raw_output` (2.7 rule 1); `create` takes the sealed `T1Value` (2.7 rule 5); the factor module `crates/crypto/src/factor.rs` with `p256` =0.14.0 (`arithmetic`, `group-digest`; resolved with `elliptic-curve` 0.14.3, `hash2curve` 0.14.0, `primeorder` 0.14.0, `primefield` 0.14.0); the tests named in 2.8 rules 2 and 3 and the peer-point rows of 2.11 bound in the crate; the factor modes of the root-key wrap take the adapter, never a presence value |
 | 2026-10-31 | PS-211 | 2.8 row `0x10`: the T1 value is the hedged derivation of ADR 0013 row 20 (`S` = `HK`, domain `pigeon.random.os-keychain-value.v1`, known answer `os-keychain-value` in `crates/crypto/tests/vectors/hedge_kat.txt`, OpenSSL oracle `hedge_kat_openssl.sh`), not a bare OS draw; the length, the label, the construction and the vectors of 2.11 are unchanged. The set-up `pigeon_crypto::local_protection::factor_modes::os_keychain::create_with_os_keychain` runs: password and adapter-kind checks, the root key (seed-hedged), the T1 value from its `HK`, the all-zero refusal, `FactorSource::create`, the read-back twice through the PS-210 gate (equal to the factor of the drawn value), then the wrap; on a failure after `create` (load, another value, two different read-backs, the wrap) it removes the item it stored through the new port method `FactorSource::remove(&locator)` (2.8 rule 2: no T1 item is left) and returns its own error, also when the removal fails (the orphan item is then the residual of §3, "Residual: an orphan T1 item after a failed set-up", producer decision 2026-11-01; the removal's outcome is matched exhaustively, never dropped); `remove` is asked only to undo a failed creation and for 2.3 rule 7 (c), never on an unlock failure (2.3 rule 1). A `create` that succeeds with an empty locator is an `AdapterFault` with no read-back and no removal (nothing names the item). The adapter contract for the binding cards PS-839 and PS-840 is in the `create` and `remove` docs of `crates/platform/src/keystore.rs`: a non-empty locator, a unique item per `create`, nothing left on a `create` error, `remove` refuses an empty locator and treats a missing item as success. `create_with_factor` refuses an `os-keychain` adapter, so no caller-made value reaches a wrap (2.7 rule 3); 2.7 rule 3 points at ADR 0013 row 20 |
+| 2026-11-04 | PS-839 | The Linux T1 adapter: 2.3 rule 5 (a)-(d) rewritten (no store crate on Linux, sealed port, `zbus` bans, deny rows, real daemons), rule 7 (b) gains the residual the user signed on 2026-11-04 (rule 7 (a) names it), 2.6 row split with the exact versions, 2.7 pins the T1 error names and the bounds (2 s per call, 10 s per operation), 2.10 pins the locator bytes. No change to a kind, label, DST, construction or vector |
+| 2026-11-05 | PS-839 (rework, security review SL-PS839) | 2.7: absence is proven only with a default collection and at least one listed collection, every one unlocked (security pick A on the user question), and a refused worker thread is temporary. 2.7 no longer calls the stalled `CreateItem` an orphan of 2.10: the case is open, PS-966 looks for a fix, no residual row. Section 3 gains the provider residual the user signed on 2026-11-05, with its pinning test. No change to a kind, label, DST, construction or vector |
+| 2026-11-05 | PS-966 | User decision 2026-11-05, option A of security-lead holder SL-HOLD-PS966. 2.7: the port gains `prepare_locator`; `create` takes `NewKey` (`Hardware` for T0, `Stored` with a `RecordedAttempt` for T1) and the T1 adapter stores under exactly the recorded name; `remove` returns `Removal` (`Deleted`, `AbsentFinal`, `AbsentPending`, exhaustive at every caller, `retires_the_record`); the stalled `CreateItem` case is closed by the record; the store mark tells a provider swap from a loss. 2.10: the T1 locator is 160 bytes (boot tag, store tag, clock, process id, counter), the set-up order prepare, record, create, the attempt list cap of 8 per profile (user decision), the clean-up rules, and the re-wrap step 3 keeps a record that is not retired. Section 3: the PS-211 residual is rewritten with its causes 1 to 3 retired, the provider row is rewritten (`Temporary`, not key loss), and residual R4 is added as the user signed it. Ruling SL-ASK-PS966 (security-only, applied by the producer): `STORE_MARK_CAP` = 3; `create` checks the mark of the name before `CreateItem` (six calls, same bounds, H7 amended); every call after the first of an operation goes to the unique sender of the first reply; the 56-byte PS-839 layout never shipped and PS-959 writes only the 160-byte one. The attempt list and its clean-up are card PS-967. No change to a kind, label, DST, construction or vector |
+| 2026-11-05 | PS-967 | Security-lead holder SL-HOLD-PS967 notes 1/6 to 7/6 and ruling 8/6, user decisions 2026-11-05 (clearing an incomplete creation keeps the list; the profile removal refuses while an entry is not retired). 2.7: `prepare_locator` returns a `PreparedLocator` (T0 adapters and the absent source answer `Temporary(WrongAdapter)`), `create` takes `NewKey<'_, 'lock>`, consumes the `RecordedAttempt` and returns it in `Created::Stored`; new bullet on the type chain `PreparedLocator` -> `KeyFiles::record_attempt` -> `RecordedAttempt` holding the lock -> `create` -> `KeyFiles::create_t1`, and on the ban block of the member lint files. 2.10: new bullet on the attempt list file (name, layout v1, 32794-byte bound, canonical rules, the two writers, live rule, clean-up order, removal refusal, clearing keeps the list, a failed set-up holds its slot until a later boot; `platform` owns the format). Spec 3.3 unchanged (the cap of 8 is already there). No change to a kind, label, DST, construction or vector |
+| 2026-11-06 | PS-843 | Security-lead holder SL-HOLD-PS843 as amended by SL-HOLD-PS843-r2 notes 1/6 to 7/6, producer decision Q1 A (list first). 2.10: new bullet "[PS-843] Superseded names" (the third writer of the attempt list, `record_superseded_name`, with the required `0x01` -> `0x02` rewrite; the `SupersededName` pin through the required port method `FileSystem::record_superseded_name` and one minting site with no name parameter; the helper precondition; the stray path lists the name before the file goes and asks the store nothing); the attempt-list bullet names the writer of origin `0x02` and its callers; "Changing the kind" gains steps 3a to 3c away from T1 (no error after step 2, `KindChanged::Complete` or `OldFactorKept`, the source required on `change_kind`) and the token form onto T1 `change_kind_to_t1` (a stale locator `0x10` listed first; its wrap must be the T1 wrap of the existing root key, from a crypto operation of a separate card, finding F5 of holder SL-HOLD-PS959-r3). The PS-967 block of every `clippy.toml` holds four entries (`record_superseded_name` added). No change to a kind, label, DST, construction or vector |
+| 2026-11-06 | PS-973 | Security-lead holder SL-HOLD-PS973 notes 1/7 to 7/7 (findings F1 to F4). 2.8 row `0x10`: the T1 value takes the process context of ADR 0013 row 20 as amended (start time ‖ counter), and "creation" includes the re-wrap of an existing root key onto T1. 2.10 "Changing the kind": the T1 wrap of the existing root key comes only from `rewrap_onto_os_keychain` (s1 refusals before any derivation, the proving open with the password, the database-key check, the shared T1 draw, store and read-back, the new wrap at the current `m` with the authenticated `pinned`, the same undo as the set-up), which returns the token `ExistingRootKeyT1Wrap`; `change_kind_to_t1` takes that token and refuses with `WrapOfAnotherKeyFile`, before the stray listing and any write, a key file whose wrapped root key or wrapped database key is not byte-equal to the ones the token was checked against. No change to a kind, label, DST, construction or length; the `os-keychain-value` known answer of ADR 0013 is recomputed |
+| 2026-11-06 | PS-963 | Security-lead holder SL-HOLD-PS963 as amended by SL-HOLD-PS963-r2 notes 1/7 to 9/7. 2.3 rule 7 gains (d): the T1 item goes with the profile. 2.10: the profile removal also refuses while the store of a usable locator `0x10` answers `Temporary`, and lists the name before the file goes; clearing an incomplete creation lists the name of the locator `0x10` it removes (note 7/7 Q2 as corrected by note 9/7 decision b, security-only, replaces the no-write clause of ruling 8/6 Q4); the `0x02` writer gains the callers without a key file; the PS-843 helper becomes one private mint core with two pinned entries; new bullet "[PS-963] The T1 item goes with the profile" (W1 to W5, H2r, H4r, the record stale step, the `create_t1` listing, the temporaries sweep). Section 3 gains the residual of note 7/7 Q1, pending the user's signature |
+| 2026-11-06 | PS-959 | Security-lead holder notes SL-HOLD-PS959, -r2 and -r3 1/8 to 8/8 (r3 wins), producer decisions Q0 A, Q1 A and Q2 A. 2.3 rule 5 (d): flow F04 is proven on T1 only by the sdk profile tests of the stage `secret-service`, and `no_session_bus` makes the T2 premise of the other tests loud; the end-to-end F04 image is fixed as holder S1 to S7 (a test-only sidecar with `dbus-daemon` and `gnome-keyring-daemon` as uid 65532, no network or capabilities, the socket on a read-only named volume with `DBUS_SESSION_BUS_ADDRESS` unset, T1 asserted positively, wrong factor, canary, T2 unchanged without it), the distroless CLI image unchanged and no fake keyring; card PS-023 builds it. 2.10: the clean-up runs after a successful unlock, before the open returns, with the result of the open fixed before it (finding F7, numbers stated); new bullet "[PS-959] The profile flow" (one crate-private module, its bans, the tier of a first run on create, recover and link with the explicit password-only choice, the order under one lock borrow, the link re-wrap of the draft root key, the three clean-up placements, the unlock by kind, the classes by call site). Section 3: the residual of a failed T1 set-up (Q2 A text), pending the user's confirmation. No change to a kind, label, construction or vector |
+| 2026-11-07 | PS-929 | The user signed the residual of the profile removal (SL-HOLD-PS963-r2 note 7/7 Q1, with the clearing text of note 9/7 Q2) and confirmed the residual of a failed T1 set-up (SL-HOLD-PS959-r3 note 8/8 Q2); section 3 rows marked signed and confirmed, both now in force. |

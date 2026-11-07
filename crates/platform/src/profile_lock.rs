@@ -39,7 +39,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
-mod reserved_names;
+pub(crate) mod reserved_names;
 
 /// Suffix of the sidecar file that carries the lock, appended to the database
 /// path. A key-file target never names it (`key_files::KeyFileTarget`).

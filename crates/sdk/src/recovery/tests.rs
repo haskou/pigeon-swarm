@@ -11,7 +11,7 @@ use std::sync::{
 
 use pigeon_core::{
     account::Account,
-    registration::{FIRST_VERSION, first_records, network_ids},
+    registration::{FIRST_VERSION, network_ids},
 };
 use pigeon_crypto::{
     clock::Clock,
@@ -24,8 +24,10 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::{DirectoryResponse, ErrorCode};
 
+mod key_protection;
 mod leftover;
 mod removed;
+mod resend;
 
 use super::*;
 use crate::{error::TransportError, port::DirectoryConnector, scripted::ScriptedNode};
@@ -85,7 +87,7 @@ fn id(value: u8) -> DeviceId {
 /// lists one device under each of `ids`.
 fn records(seed: &str, version: u64, ids: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let account = account_of(seed);
-    let first = first_records(
+    let first = crate::test_signing::first_records(
         &account,
         &DeviceAuthKey::generate_for_tests().unwrap(),
         network_ids(&[b"public".to_vec()]).unwrap(),

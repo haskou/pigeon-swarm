@@ -1,0 +1,10 @@
+error[E0624]: method `into_paths` is private
+ --> tests/ui/fail/staging_promotion_paths_are_private.rs:7:38
+  |
+7 |     let _ = lock.staging_promotion().into_paths();
+  |                                      ^^^^^^^^^^ private method
+  |
+ ::: $WORKSPACE/crates/platform/src/key_files/promotion.rs
+  |
+  |     pub(crate) fn into_paths(self) -> (PathBuf, PathBuf) {
+  |     ---------------------------------------------------- private method defined here

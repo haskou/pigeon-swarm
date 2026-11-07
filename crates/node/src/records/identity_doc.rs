@@ -69,6 +69,7 @@ use super::versioned::{Header, RecordPublishOutcome};
 
 pub use admission::{AdmissionRefusal, IdentityAdmission, NoServedNetwork, ServedNetworks};
 pub(super) use admitted::create_table as create_admitted_table;
+use pinned::refusal_before_a_signature;
 pub(super) use pinned::{KeyCheck, check_keys};
 pub use sqlite::SqliteIdentityDocStore;
 

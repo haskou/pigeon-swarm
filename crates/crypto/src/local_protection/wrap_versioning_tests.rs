@@ -12,17 +12,16 @@
 //! 256 MiB floor), so each unlock holds `exclusive_memory_lock`. The memory
 //! probe and the monotonic clock are platform readings, not cryptography.
 
-use std::time::Duration;
+use std::sync::LazyLock;
 
 use pigeon_platform::capability::Presence;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::engine::{self, Secrets};
 use super::factor_modes::GatedFactor;
 use super::format::{FORMAT_VERSION, MIN_FORMAT_VERSION};
-use super::{
-    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey,
-};
+use super::{PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey};
 use crate::error::LocalProtectionError;
 use crate::kdf::{RamPolicy, UnlockBudget};
 use crate::password::Password;
@@ -40,13 +39,8 @@ impl MemoryProbe for NoReading {
     }
 }
 
-struct StoppedClock;
-
-impl MonotonicClock for StoppedClock {
-    fn now(&self) -> Duration {
-        Duration::ZERO
-    }
-}
+/// A clock that never moves; no test of this file advances it.
+static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
 
 fn row<const N: usize>(key: &str) -> [u8; N] {
     let prefix = format!("{key} = ");
@@ -71,7 +65,7 @@ fn with_environment<T>(run: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
     let environment = UnlockEnvironment {
         password_rule: PasswordRule::Optional,
         memory: &NoReading,
-        clock: &StoppedClock,
+        clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
     };

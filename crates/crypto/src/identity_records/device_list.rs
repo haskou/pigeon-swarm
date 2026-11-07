@@ -46,7 +46,7 @@ mod merge;
 pub mod observation;
 
 use self::entry::{Entry, KeyBytes};
-use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded};
+use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded_with};
 use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
@@ -274,12 +274,25 @@ impl VerifiedDeviceList {
         keys: &AccountKeys,
         known: Option<&Self>,
     ) -> Result<Self, RecordError> {
+        Self::verify_with(bytes, keys, known, || Ok(()))
+    }
+
+    /// The body of [`Self::verify`], with `before_signature` called right before
+    /// the first signature (`DeviceListJoin::accept_gated`).
+    pub(super) fn verify_with<R: From<RecordError>>(
+        bytes: &[u8],
+        keys: &AccountKeys,
+        known: Option<&Self>,
+        before_signature: impl FnOnce() -> Result<(), R>,
+    ) -> Result<Self, R> {
         if known.is_some_and(|known| known.account_id != keys.account_id) {
-            return Err(RecordError::WrongAccount);
+            return Err(RecordError::WrongAccount.into());
         }
-        let signed: Signed<DeviceList> = <DeviceList as RecordCodec>::decode(bytes)?;
+        let signed: Signed<DeviceList> =
+            <DeviceList as RecordCodec>::decode(bytes).map_err(RecordError::from)?;
         let received = DeviceSet::from_entries(&signed.fields.devices)?;
-        verify_decoded(&signed, keys, None, known.map(|known| known.version))?;
+        let known_version = known.map(|known| known.version);
+        verify_decoded_with(&signed, keys, None, known_version, before_signature)?;
         let devices = merge::join_known(known.map(|known| &known.devices), received)?;
         Ok(Self {
             account_id: keys.account_id,

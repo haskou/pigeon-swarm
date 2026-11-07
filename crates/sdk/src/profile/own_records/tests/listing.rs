@@ -3,7 +3,7 @@
 //! card PS-733) in a real profile: a `SQLCipher` file, real signatures. The
 //! lists name the profile's own device key, since the mark is about it.
 
-use pigeon_core::account::Account;
+use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
@@ -25,7 +25,7 @@ use crate::{
     identity::DeviceIdentity,
     profile::{
         Profile, ProfileError,
-        own_records::{ServedOwnList, Standing, standing_of},
+        own_records::{Standing, standing_of},
     },
 };
 
@@ -83,8 +83,8 @@ fn served(person: &Person, profile: &Profile, bytes: &[u8]) -> VerifiedDeviceLis
 }
 
 /// `bytes` as a node serves them, for the confirmation of the listing.
-fn served_own(person: &Person, profile: &Profile, bytes: &[u8]) -> ServedOwnList {
-    ServedOwnList::verify(bytes.to_vec(), held(profile, person).identity_doc().keys()).unwrap()
+fn served_own(person: &Person, profile: &Profile, bytes: &[u8]) -> VerifiedOwnList {
+    VerifiedOwnList::verify(bytes.to_vec(), held(profile, person).identity_doc().keys()).unwrap()
 }
 
 /// Confirms the listing of `profile` on `bytes` as served.
@@ -428,15 +428,16 @@ fn a_marked_record_planted_over_a_confirmed_one_is_a_store_level_change_the_swap
 fn the_next_list_after_a_confirmation_below_the_kept_version_is_above_the_kept_version() {
     let (_disk, profile, alice) = marked();
     let below_bytes = list_of(&alice, 1, &[(1, own_key(&profile), false)]);
-    let below = served(&alice, &profile, &below_bytes);
+    let below = served_own(&alice, &profile, &below_bytes);
     confirm(&alice, &profile, &below_bytes).unwrap();
 
     let base = profile
-        .next_list_base(&alice.account_id(), &[&below])
+        .next_list_base(&alice.account_id(), &[&below], None)
         .unwrap();
 
     assert_eq!(
-        base.version_floor, 2,
+        base.version_floor(),
+        2,
         "the kept version, not the served one"
     );
 }

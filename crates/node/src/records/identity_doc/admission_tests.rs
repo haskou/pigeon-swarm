@@ -7,10 +7,10 @@
 use super::{AdmissionRefusal, IdentityDocStore as _};
 use crate::records::RecordPublishOutcome;
 use crate::records::delete_guard;
-use crate::records::device_list::AccountKeyLookup as _;
 use crate::records::fixtures::{
     Account, Directory, SEED_CAROL, Signature, doc_with_bad_signature, open_admission,
 };
+use crate::records::verification_gate::keys_of;
 
 const SERVED: &str = "public";
 
@@ -64,7 +64,7 @@ fn a_node_that_does_not_allow_new_identities_refuses_a_first_document_as_registr
 
     assert_eq!(outcome, refused(AdmissionRefusal::RegistrationClosed));
     assert_eq!(node.docs.fetch(&alice).unwrap(), None);
-    assert_eq!(node.docs.account_keys(&alice).unwrap(), None);
+    assert_eq!(keys_of(&*node.docs, &alice).unwrap(), None);
     assert_eq!(admitted_count(&node), 0);
 }
 
@@ -73,13 +73,13 @@ fn a_first_document_that_lists_a_served_network_is_admitted_and_served() {
     let node = open_node();
     let alice = node.alice.account_bytes();
     let doc = node.alice.doc(1, &["other", SERVED]);
-    assert_eq!(node.docs.account_keys(&alice).unwrap(), None);
+    assert_eq!(keys_of(&*node.docs, &alice).unwrap(), None);
 
     let outcome = node.docs.publish_from_client(&doc).unwrap();
 
     assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 1 });
     assert_eq!(node.docs.fetch(&alice).unwrap(), Some(doc));
-    assert!(node.docs.account_keys(&alice).unwrap().is_some());
+    assert!(keys_of(&*node.docs, &alice).unwrap().is_some());
     assert_eq!(admitted_count(&node), 1);
 }
 
@@ -234,6 +234,7 @@ fn the_count_survives_a_restart() {
     let restarted = super::SqliteIdentityDocStore::open_with_admission(
         &node.path,
         open_admission(1, &[SERVED]),
+        node.gate.clone(),
     )
     .unwrap();
 
@@ -487,6 +488,7 @@ fn a_file_with_admitted_rows_and_no_counter_gets_the_counter_seeded_on_open() {
     let reopened = super::SqliteIdentityDocStore::open_with_admission(
         &node.path,
         open_admission(2, &[SERVED]),
+        node.gate.clone(),
     )
     .unwrap();
 

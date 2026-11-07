@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Outside the fixture workspace on purpose (PS-765): clippy lints workspace members only, so
+# the `Instant` this crate spells is never reported, and the member `sdk-clock` that uses its
+# value never spells the type (case 20 of SL-HOLD-PS765). Its own `[workspace]` keeps cargo from
+# looking for the one of `tools/guards` when the folder is used in place.
+[package]
+name = "clock-producer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]

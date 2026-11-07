@@ -3,7 +3,7 @@
 # The root-key and device-auth-key rows carry the process context (start time 1792800000123 ms || counter 5, each u64 BE; PS-746): OpenSSL 4.1.0, 2026-10-29, also checked with Python hmac.
 # The device-auth-key, device-auth-key-nonce and private-prekeys-nonce rows (PS-238): OpenSSL 4.1.0, 2026-10-29, also checked with Python hmac.
 # The seed-nonce row (PS-826): OpenSSL 4.1.0, 2026-10-30, also checked with Python hmac.
-# The os-keychain-value row (PS-211, ADR 0013 row 20): OpenSSL 4.1.0, 2026-10-31, also checked with Python hmac.
+# The os-keychain-value row (PS-211, ADR 0013 row 20; PS-973: with the process context start time 1792800000123 ms || counter 5): OpenSSL 4.1.0, 2026-11-06, also checked with Python hmac.
 # The received-write-key-nonce row (PS-864, ADR 0013 row 30): OpenSSL 4.1.0, 2026-11-01, also checked with Python hmac.
 root-key = 410e615801c9b31bac166576a89c68bd1ddb7d65b143398386af806d8981319a
 hedge-key = b1e316efcad6870c4cbb86d083160a21c7a28f697ae1d12157963235443c4fc8
@@ -18,4 +18,4 @@ device-auth-key-nonce = a671e55a14408fc30c0e0a67
 private-prekeys-nonce = 4dadad396b7bd4a44085eef3
 seed-nonce = 9993e53ee4c68458ddd6734d
 received-write-key-nonce = 792375b44b4330bc990850bf
-os-keychain-value = dd9094f7cac73b7e583c7c18311f651d650e529abcc98f65ccebb5f6b072ea27
+os-keychain-value = e328398a63706340c75098f3022556b4870a2f0501796ce7b91b8495d44db500

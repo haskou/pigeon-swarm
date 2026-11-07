@@ -18,9 +18,13 @@
 //!   no field of a request selects it.
 //! - [`answer`]: one function per kind of store outcome, each variant to one
 //!   wire answer.
+//! - [`publish_shares`]: the share of publish requests one source prefix may have
+//!   in flight (PS-399): the type that admits a request, and the one thing the
+//!   service handles.
 //! - [`stores`]: opens the four stores on the one database file.
 
 pub mod answer;
+pub mod publish_shares;
 pub mod service;
 pub mod stores;
 
@@ -29,11 +33,19 @@ mod answer_tests;
 #[cfg(test)]
 mod existence_tests;
 #[cfg(test)]
+mod gate_tests;
+#[cfg(test)]
 mod service_tests;
+#[cfg(test)]
+mod share_tests;
 #[cfg(test)]
 mod stores_tests;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
+pub use publish_shares::{
+    Admitted, AdmittedRequest, DEFAULT_PUBLISHES_PER_PREFIX, PublishShareError, PublishShares,
+    ShareHold, publish_share,
+};
 pub use service::{DirectoryService, Requester};
 pub use stores::{DIRECTORY_DB_FILE, DirectoryOpenError, DirectoryStores};

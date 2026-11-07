@@ -76,8 +76,10 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 filter = """
 (package(pigeon-crypto) & (binary(clippy_disallowed) | binary(secret_types_ui)))
 | (package(pigeon-node) & binary(linking_gate_ui))
+| (package(pigeon-platform) & binary(factor_source_seal_ui))
 | (package(pigeon-cli) & (binary(notices) | test(/^notices::tests::/) | test(/^commands::tests::/)))
-| (package(pigeon-sdk) & (binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(linking_invitation) | binary(linking_provisioning) | binary(linking_new_device) | binary(linking_existing_device) | binary(linking_state_ui) | binary(recovery) | binary(f06_link_device)))
+| (package(pigeon-cli) & binary(generator_check))
+| (package(pigeon-sdk) & (binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(linking_invitation) | binary(linking_provisioning) | binary(linking_new_device) | binary(linking_existing_device) | binary(linking_state_ui) | binary(recovery) | binary(f06_link_device) | binary(clippy_disallowed) | binary(key_protection_bans) | binary(os_keychain_profile_daemon)))
 | (package(pigeon-sdk) & (test(/^profile::own_observation::tests::exemption::/) | test(/^profile::own_observation::tests::source::/)))
 """
 test-group = "nested-cargo"
@@ -85,16 +87,19 @@ slow-timeout = { period = "60s", terminate-after = 12 }
 
 [[profile.default.overrides]]
 filter = """
-(package(pigeon-cli) & (binary(profile) | binary(kdf_slots_semantics) | test(/^profile::tests::/)))
+(package(pigeon-cli) & (binary(profile) | binary(kdf_slots_semantics) | binary(create_identity_key_store) | test(/^profile::tests::/)))
 | (package(pigeon-crypto) & (
-    binary(factor_vectors) | binary(mailbox_keys) | binary(prekey_removal)
+    binary(factor_vectors) | binary(mailbox_keys) | binary(os_keychain_daemon) | binary(prekey_removal)
     | binary(public_surface) | binary(wrap_versioning)
     | test(/^history::seal_tests::/) | test(/^kdf::combine::tests::/)
     | test(/^kdf::vectors::/) | test(/^local_protection::tests::/)
     | test(/^local_protection::wrap_versioning_tests::/) | test(/^mailbox_scalar::tests::/)
+    | test(/^local_protection::factor_modes::os_keychain::rewrap::tests::/)
   ))
 | (package(pigeon-sdk) & (
-    test(/^identity::tests::/) | test(/^kdf_slots::/) | test(/^profile::tests::/)
+    binary(argon2id_raise_on_open)
+    | test(/^profile::key_protection::/)
+    | test(/^identity::tests::/) | test(/^kdf_slots::/) | test(/^profile::tests::/)
     | test(/^profile::first_message::tests::/) | test(/^profile::own_records::tests::/)
     | test(/^profile::received_grants::tests::/)
     | test(/^profile::linked_grants::tests::/)
@@ -114,6 +119,7 @@ filter = """
     | test(/^profile::own_observation::tests::/)
     | test(/^profile::own_exit::tests::/)
     | test(/^profile::own_standing::tests::/)
+    | test(/^own_list::tests::/) | test(/^revocation::tests::/)
     | test(/^recovery::tests::/)
     | test(/^profile::test_environment::/) | test(/^profile::sharing::/) | test(/^scripted::/)
     | test(/^profile::stored_contacts::tests::/)
@@ -121,7 +127,7 @@ filter = """
   ))
 | (package(pigeon-store) & (
     binary(batch_sequence) | binary(contacts) | binary(database) | binary(device_state)
-    | binary(kdf_slots_semantics)
+    | binary(kdf_slots_semantics) | binary(key_file_attempts) | binary(key_files)
     | binary(own_mailboxes) | binary(own_records) | binary(private_prekeys)
     | binary(profile_records) | binary(received_grants) | binary(transaction)
     | test(/^device_state::tests::/)

@@ -14,9 +14,7 @@ use std::{
 use pigeon_crypto::{
     clock::Clock,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
-    identity_records::{
-        device_list::VerifiedDeviceList, linking_bundle::temporary::LINKING_NONCE_BYTES,
-    },
+    identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
     local_protection::MonotonicClock,
     secret_payload::SecretPayload,
     session::linking::responder::BoundProvisioning,
@@ -86,6 +84,16 @@ struct ListState {
     fetches_allowed: usize,
     advance_on_stale: Option<(Arc<ManualMonotonic>, Duration)>,
     served_on_stale: VecDeque<Vec<u8>>,
+    served_after_publish: VecDeque<Vec<u8>>,
+}
+
+impl ListState {
+    /// Serves the next list of `serve_after_publish`, if one is left.
+    fn serve_next_after_publish(&mut self) {
+        if let Some(list) = self.served_after_publish.pop_front() {
+            self.list = Some(list);
+        }
+    }
 }
 
 /// A directory connection that holds one `DeviceList`, answers the publish
@@ -94,7 +102,7 @@ struct ListState {
 pub(crate) struct ListNode(Arc<Mutex<ListState>>);
 
 impl ListNode {
-    fn serving(list: Vec<u8>) -> Self {
+    pub(crate) fn serving(list: Vec<u8>) -> Self {
         Self(Arc::new(Mutex::new(ListState {
             list: Some(list),
             script: VecDeque::new(),
@@ -103,6 +111,7 @@ impl ListNode {
             fetches_allowed: usize::MAX,
             advance_on_stale: None,
             served_on_stale: VecDeque::new(),
+            served_after_publish: VecDeque::new(),
         })))
     }
 
@@ -160,6 +169,14 @@ impl ListNode {
         self.state().served_on_stale = lists.into();
     }
 
+    /// Another list is served once the next publish requests are over, however
+    /// the node answered them (a sibling device published at the same time):
+    /// each `Accept`, `Lost` or `Hang` answer is followed by the next of these
+    /// lists, in order, which replaces the list the answer stored.
+    pub(crate) fn serve_after_publish(&self, lists: Vec<Vec<u8>>) {
+        self.state().served_after_publish = lists.into();
+    }
+
     /// Moves `clock` forward by `by` each time a publish is refused as `STALE`
     /// (time passes while the node thinks).
     pub(crate) fn advance_when_stale(&self, clock: &Arc<ManualMonotonic>, by: Duration) {
@@ -202,6 +219,7 @@ impl DirectoryNode for ListNode {
                     match answer {
                         Publish::Accept => {
                             state.list = Some(record);
+                            state.serve_next_after_publish();
                             return Ok(DirectoryResponse::PublishRecord { version: 0 });
                         }
                         Publish::Stale(floor) => {
@@ -224,12 +242,14 @@ impl DirectoryNode for ListNode {
                             if stored {
                                 state.list = Some(record);
                             }
+                            state.serve_next_after_publish();
                             return Err(TransportError::TimedOut);
                         }
                         Publish::Hang { stored } => {
                             if stored {
                                 state.list = Some(record);
                             }
+                            state.serve_next_after_publish();
                             true
                         }
                     }
@@ -342,7 +362,7 @@ impl Scene {
     pub(crate) async fn linking_listing(listed: &[Vec<u8>], grants: Vec<CarriedGrant>) -> Self {
         let lock = exclusive_memory_lock();
         let clock = manual_clock();
-        let monotonic = ManualMonotonic::new();
+        let monotonic = Arc::new(ManualMonotonic::stopped());
         let existing = Existing::listing_networks(SEED, listed, clock.as_ref());
         let directory_dir = tempfile::tempdir().expect("directory");
         let profile = Profile::open_or_create(
@@ -485,14 +505,14 @@ impl Scene {
 
     /// Step four against the scripted directory.
     pub(crate) async fn apply(&mut self) -> Result<Option<LinkedDevice>, StepFourError> {
-        let held = self.existing.verified_list.clone();
+        let held = self.existing.held_list();
         self.apply_held(&held).await
     }
 
     /// Step four with `held` as the list this device holds.
     pub(crate) async fn apply_held(
         &mut self,
-        held: &VerifiedDeviceList,
+        held: &pigeon_core::own_list::VerifiedOwnList,
     ) -> Result<Option<LinkedDevice>, StepFourError> {
         self.device
             .apply_reply(StepFour {

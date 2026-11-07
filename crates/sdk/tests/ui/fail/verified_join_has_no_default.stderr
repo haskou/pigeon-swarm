@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `default` found for struct `VerifiedJoin` in the current scope
+ --> tests/ui/fail/verified_join_has_no_default.rs:7:27
+  |
+7 |     let _ = VerifiedJoin::default();
+  |                           ^^^^^^^ associated function or constant not found in `VerifiedJoin`
+  |
+note: if you're trying to build a new `VerifiedJoin`, consider using `VerifiedJoin::of` which returns `Result<VerifiedJoin, CoreError>`
+ --> $WORKSPACE/crates/core/src/own_list.rs
+  |
+  |     pub fn of(account_id: &AccountId, lists: &[&VerifiedOwnList]) -> Result<Self, CoreError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

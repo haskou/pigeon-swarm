@@ -44,8 +44,9 @@ pub struct LinkingLimits {
     /// Bytes of the intro budget reserved for temporary linking queues
     /// (`--intro-linking-reserve-bytes`).
     pub linking_reserve_bytes: u64,
-    /// Most publish buckets tracked: the request limiter's total of parked
-    /// buckets (`--max-incoming-connections`), so no new setting (ND5).
+    /// Most publish buckets tracked: `--max-incoming-connections`, so no new
+    /// setting (ND5). Not the total of parked request buckets, which has its
+    /// own setting since PS-222.
     pub max_tracked_prefixes: usize,
 }
 

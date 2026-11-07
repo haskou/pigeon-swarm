@@ -36,15 +36,22 @@ pub const PENDING_LINKING_TIMEOUT: Duration = Duration::from_mins(10);
 /// the time is over, for the pending state and for step 4 (A9), where no
 /// `DeviceList` publish request may start at or after it.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Deadline {
+pub(crate) struct Deadline {
     sent_at: Duration,
 }
 
 impl Deadline {
+    /// A deadline for a linking whose provisioning was sent at the monotonic
+    /// reading `sent_at`, for the tests of the publication.
+    #[cfg(test)]
+    pub(crate) const fn sent_at(sent_at: Duration) -> Self {
+        Self { sent_at }
+    }
+
     /// How long is left at the monotonic reading `now`, or `None` when the
     /// timeout is over (exactly [`PENDING_LINKING_TIMEOUT`] after the send
     /// counts as over). A reading below the send time is not yet over.
-    pub(super) fn remaining_at(self, now: Duration) -> Option<Duration> {
+    pub(crate) fn remaining_at(self, now: Duration) -> Option<Duration> {
         let waited = now.saturating_sub(self.sent_at);
         PENDING_LINKING_TIMEOUT
             .checked_sub(waited)

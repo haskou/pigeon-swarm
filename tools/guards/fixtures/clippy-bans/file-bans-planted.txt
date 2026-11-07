@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Every path the `file-bans` member of workspace/ plants exactly once in `src/forms.rs`
+# (PS-868, SL-HOLD-PS868 case 1; PS-967, SL-HOLD-PS967 8/6 case 3; PS-843): the 31 forms of the
+# PS-868 block and the 4 of the PS-967 block that tools/guards/tests/clippy_bans.rs reads
+# from the real sdk configuration file. The test compares the union of both blocks, this
+# file and the hits in both directions. One path per line, in block order.
+std::fs::write
+std::fs::remove_file
+std::fs::remove_dir
+std::fs::remove_dir_all
+std::fs::rename
+std::fs::copy
+std::fs::hard_link
+std::fs::soft_link
+std::fs::create_dir
+std::fs::create_dir_all
+std::fs::set_permissions
+std::fs::File::create
+std::fs::File::create_new
+std::fs::File::set_permissions
+std::fs::OpenOptions::open
+std::fs::DirBuilder::create
+std::os::unix::fs::symlink
+std::os::unix::fs::chown
+std::os::unix::fs::lchown
+std::os::unix::fs::fchown
+pigeon_platform::profile_lock::ProfileLock::sibling_target
+pigeon_platform::profile_lock::ProfileLock::database_target
+pigeon_platform::key_files::write_atomically
+pigeon_platform::key_files::create_new_atomically
+pigeon_platform::key_files::remove
+pigeon_platform::key_files::create_new_private
+pigeon_platform::key_files::restrict_to_owner
+pigeon_platform::key_files::SiblingFile::suffix
+pigeon_platform::profile_lock::ProfileLock::staging_promotion
+pigeon_platform::key_files::promote_staging
+pigeon_store::database::Database::create
+pigeon_platform::key_files::record_attempt
+pigeon_platform::key_files::retire_attempts
+pigeon_platform::key_files::record_superseded_name
+pigeon_platform::key_files::RecordedAttempt::lock_mut

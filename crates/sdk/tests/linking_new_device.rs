@@ -37,10 +37,7 @@ use std::{
     time::Duration,
 };
 
-use pigeon_core::{
-    account::Account,
-    registration::{first_records, network_ids},
-};
+use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     clock::Clock,
@@ -60,6 +57,7 @@ use pigeon_crypto::{
 };
 use pigeon_net::directory::RecordKind;
 use pigeon_platform::clock::SystemClock;
+use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
 use pigeon_proto::{
     identity_records::NetworkId,
     mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes},
@@ -83,25 +81,6 @@ const NETWORK: &[u8] = b"public";
 /// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
 const NETWORK_HEX: &str = "7075626c6963";
 const SEED_TEXT: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-
-/// A monotonic clock the test moves by hand.
-struct ManualMonotonic(Mutex<Duration>);
-
-impl ManualMonotonic {
-    fn new() -> Arc<Self> {
-        Arc::new(Self(Mutex::new(Duration::ZERO)))
-    }
-
-    fn advance(&self, by: Duration) {
-        *self.0.lock().unwrap() += by;
-    }
-}
-
-impl MonotonicClock for ManualMonotonic {
-    fn now(&self) -> Duration {
-        *self.0.lock().unwrap()
-    }
-}
 
 /// A node that takes mailboxes and identities of the network.
 fn spawn_node() -> (NodeProcess, String) {
@@ -252,7 +231,7 @@ impl Existing {
         let account = Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[NETWORK.to_vec()]).unwrap();
-        let records = first_records(&account, &device_key, networks, &SystemClock).unwrap();
+        let records = support::first_records(&account, &device_key, networks, &SystemClock);
         let verified_doc = VerifiedIdentityDoc::verify(
             &records.identity_doc,
             &account.account_id().unwrap(),
@@ -481,7 +460,7 @@ struct Scene {
     existing_monotonic: Arc<ManualMonotonic>,
     existing_device: LinkingHolder,
     linking: NewDeviceLinking<Libp2pConnector>,
-    code: String,
+    code: zeroize::Zeroizing<String>,
     wiped: Arc<Wiped>,
     drafter: TestDrafter,
 }
@@ -492,8 +471,8 @@ impl Scene {
     async fn accepted() -> Self {
         let world = World::new().await;
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-        let monotonic = ManualMonotonic::new();
-        let existing_monotonic = ManualMonotonic::new();
+        let monotonic = Arc::new(ManualMonotonic::stopped());
+        let existing_monotonic = Arc::new(ManualMonotonic::stopped());
         let mut linking = NewDeviceLinking::publish(
             Libp2pConnector,
             &world.addresses[..1],
@@ -710,7 +689,11 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
             account: &scene.world.existing.account,
             identity_doc: &scene.world.existing.verified_doc,
             identity_doc_bytes: &scene.world.existing.identity_doc,
-            held_device_list: &scene.world.existing.verified_list,
+            held_device_list: &pigeon_sdk::VerifiedOwnList::verify(
+                scene.world.existing.device_list.clone(),
+                scene.world.existing.verified_doc.keys(),
+            )
+            .unwrap(),
         })
         .await
         .expect("A6 to A9")
@@ -1209,7 +1192,7 @@ async fn a_cancel_before_the_poll_reads_nothing() {
         connector,
         &world.addresses[..1],
         Arc::new(SystemClock),
-        ManualMonotonic::new() as Arc<dyn MonotonicClock>,
+        Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
     )
     .await
     .unwrap();
@@ -1222,7 +1205,7 @@ async fn a_cancel_before_the_poll_reads_nothing() {
 async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
     let world = World::new().await;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let existing_monotonic = ManualMonotonic::new();
+    let existing_monotonic = Arc::new(ManualMonotonic::stopped());
     let handle: Arc<Mutex<Option<CancelHandle>>> = Arc::default();
     let hook_handle = Arc::clone(&handle);
     let connector = ReadingLinks {
@@ -1237,7 +1220,7 @@ async fn a_cancel_that_arrives_while_the_queue_is_read_accepts_nothing() {
         connector,
         &world.addresses[..1],
         Arc::clone(&clock),
-        ManualMonotonic::new() as Arc<dyn MonotonicClock>,
+        Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
     )
     .await
     .unwrap();
@@ -1291,7 +1274,7 @@ async fn a_cancel_during_the_poll_wipes_and_withdraws_the_invitation() {
         Libp2pConnector,
         &world.addresses[..1],
         Arc::clone(&clock),
-        ManualMonotonic::new() as Arc<dyn MonotonicClock>,
+        Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
     )
     .await
     .unwrap();
@@ -1299,7 +1282,10 @@ async fn a_cancel_during_the_poll_wipes_and_withdraws_the_invitation() {
     linking.cancel_handle().cancel();
     assert_eq!(linking.poll().await, Ok(Watch::Cancelled));
     assert_eq!(linking.state(), LinkingState::Over);
-    let existing = LinkingHolder::new(clock, ManualMonotonic::new() as Arc<dyn MonotonicClock>);
+    let existing = LinkingHolder::new(
+        clock,
+        Arc::new(ManualMonotonic::stopped()) as Arc<dyn MonotonicClock>,
+    );
     let refused = existing
         .lock()
         .await

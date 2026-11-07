@@ -29,21 +29,6 @@ const NOT_OBSERVED: &[(&str, &str, &str)] = &[
         "recovery before any profile exists: there is no observed set to observe into",
     ),
     (
-        "recovery/listing.rs",
-        "served_after_stale",
-        "recovery before its listing is confirmed: no anchor, so nothing is observed (ADR 0027 2.6); a served list that confirms is observed by confirm_listing after the baseline",
-    ),
-    (
-        "recovery/listing.rs",
-        "read_back",
-        "the served bytes equal the bytes just kept, and confirm_listing observes them after the baseline it writes",
-    ),
-    (
-        "recovery/finish/rounds.rs",
-        "fetch_served",
-        "recovery rounds before the listing is confirmed: no anchor (ADR 0027 2.6); the list that confirms is observed by confirm_listing after the baseline",
-    ),
-    (
         "linking/new_device/listing.rs",
         "fetch_list",
         "the new device's wait before its activation (ADR 0025 2.8.5): no profile anchor exists until the activation writes the baseline from these lists",
@@ -65,7 +50,7 @@ const NOT_OBSERVED: &[(&str, &str, &str)] = &[
 const VERIFICATIONS: &[&str] = &[
     "verify_device_list(",
     "VerifiedDeviceList::verify(",
-    "ServedOwnList::verify(",
+    "VerifiedOwnList::verify(",
 ];
 
 /// A fetch that is not observed: (file, function).

@@ -255,8 +255,7 @@ async fn a_conflict_the_recovery_meets_ends_with_one_merged_v_plus_1_and_no_revo
 }
 
 #[tokio::test]
-async fn a_conflict_no_served_list_explains_ends_the_recovery_after_one_merge_try_and_keeps_the_profile()
- {
+async fn a_conflict_no_served_list_explains_ends_the_recovery_at_once_and_keeps_the_profile() {
     let (_node, address) = node();
     let first = first_device(&address).await;
     let _hidden = node_that_holds_a_hidden_revocation(&address, &first).await;
@@ -273,10 +272,10 @@ async fn a_conflict_no_served_list_explains_ends_the_recovery_after_one_merge_tr
     .err()
     .unwrap();
 
-    // v3 refused, then the merge (v4, the same join) refused: the served list
-    // is still v2, so nothing explains the node and nothing more is signed.
+    // v3 refused: the served list is still v2, so nothing explains the node
+    // and signing the same join again would only burn a version.
     assert!(matches!(error, RecoveryError::DeviceListConflict));
-    assert_eq!(connector.publishes(), 2);
+    assert_eq!(connector.publishes(), 1);
     assert_eq!(served_list(&address, &first.seed).await.version(), 2);
     assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(3));
 }
@@ -592,10 +591,11 @@ async fn a_merge_never_lists_the_recovering_key_beside_another_active_key_under_
     assert!(!recovered_path(&directory).exists());
 }
 
-/// Opens connections to the real node through which two siblings publish just
-/// before the first two `DeviceList`s of the device, so the node answers
-/// `STALE` to both, and the third is answered `CONFLICT` without reaching the
-/// node (as `Fault::Conflict` does).
+/// Opens connections to the real node through which siblings publish just
+/// before the first three `DeviceList`s of the device, so the node answers
+/// `STALE` to the first two, and the third is answered `CONFLICT` without
+/// reaching the node (as `Fault::Conflict` does) while the node serves the
+/// newer list published before it.
 struct RacingConnector {
     /// Lists published to the node right before each of the first publications
     /// of the device, in order.
@@ -663,9 +663,9 @@ impl DirectoryNode for RacingNode {
 async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_conflict() {
     let (_node, address) = node();
     let first = first_device(&address).await;
-    // Two genuine newer lists, one published before each of the first two
+    // Three genuine newer lists, one published before each of the first three
     // publications of the device: v2 adds a sibling under id 3, v3 another
-    // under id 4. The device chose id 2 and keeps it.
+    // under id 4, v4 another under id 5. The device chose id 2 and keeps it.
     let mut v2 = first
         .identity
         .published_records()
@@ -677,10 +677,13 @@ async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_co
     v2.add(id(3), fresh_key()).unwrap();
     let mut v3 = v2.clone();
     v3.add(id(4), fresh_key()).unwrap();
+    let mut v4 = v3.clone();
+    v4.add(id(5), fresh_key()).unwrap();
     let connector = RacingConnector {
         before_publication: Arc::new(Mutex::new(VecDeque::from([
             sign(&first.seed, 2, &v2),
             sign(&first.seed, 3, &v3),
+            sign(&first.seed, 4, &v4),
         ]))),
         publishes: Arc::new(AtomicUsize::new(0)),
     };
@@ -696,8 +699,9 @@ async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_co
     .err()
     .unwrap();
 
-    // STALE, STALE, CONFLICT: the bound (LV15) is spent, so the merge reads
-    // the list the node serves and signs nothing more.
+    // STALE, STALE, CONFLICT with a newer list that changes the join: the
+    // bound (LV15) is spent, so the merge reads the list the node serves and
+    // signs nothing more.
     assert!(
         matches!(error, RecoveryError::VersionFloorNotReached),
         "{error:?}"
@@ -707,6 +711,6 @@ async fn a_recovery_signs_at_most_the_bound_in_all_when_stale_rounds_end_in_a_co
         connector.publishes.load(Ordering::SeqCst),
         MAX_LISTING_ATTEMPTS
     );
-    assert_eq!(served_list(&address, &first.seed).await.version(), 3);
+    assert_eq!(served_list(&address, &first.seed).await.version(), 4);
     assert_profile_is_kept_unconfirmed(&directory, &first.seed, id(2));
 }

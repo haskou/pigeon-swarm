@@ -77,6 +77,30 @@ fn a_total_challenge_limit_above_the_cap_stops_the_node_at_startup() {
 }
 
 #[test]
+fn a_node_refuses_to_start_with_a_parked_total_below_the_incoming_total() {
+    let stderr = refused_start_stderr(&[
+        "--max-incoming-connections",
+        "600",
+        "--max-parked-request-buckets",
+        "599",
+    ]);
+    assert!(
+        stderr
+            .contains("--max-parked-request-buckets must not be below --max-incoming-connections"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_parked_total_above_the_ceiling_stops_the_node_at_startup() {
+    let stderr = refused_start_stderr(&["--max-parked-request-buckets", "262145"]);
+    assert!(
+        stderr.contains("--max-parked-request-buckets must not exceed 262144"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_per_peer_challenge_limit_above_the_total_stops_the_node_at_startup() {
     let data_dir = tempfile::tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))

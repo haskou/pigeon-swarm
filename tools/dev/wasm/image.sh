@@ -22,8 +22,8 @@
 # stage fails with a message instead of running); DEV_WASM_IMAGE_REPO renames the
 # image (default pigeon-dev-wasm). ./dev's PLATFORM carries over. Docker-free self-test: tools/dev/wasm/selftest.sh.
 
-# True (0) when the command line needs Node and Chromium: `just` followed,
-# anywhere, by the recipe `ci` or `wasm`, or DEV_WASM=1.
+# True (0) when the command line needs Node and Chromium or the test daemons: `just`
+# followed, anywhere, by the recipe `ci`, `wasm` or `secret-service`, or DEV_WASM=1.
 wasm_image_wanted() {
   case "${DEV_WASM:-}" in
     1) return 0 ;;
@@ -34,7 +34,7 @@ wasm_image_wanted() {
   [ "${1:-}" = "just" ] || return 1
   shift
   for arg in "$@"; do
-    case "$arg" in ci|wasm) return 0 ;; esac
+    case "$arg" in ci|wasm|secret-service) return 0 ;; esac
   done
   return 1
 }
@@ -75,7 +75,7 @@ wasm_image_tag() {
 # Fails, naming the target and the toolchain $2, unless $1 (a `rustup target list
 # --installed` output) holds wasm32-unknown-unknown.
 wasm_target_present() {
-  if printf '%s\n' "$1" | grep -qx 'wasm32-unknown-unknown'; then return 0; fi
+  if printf '%s\n' "$1" | grep -x 'wasm32-unknown-unknown' >/dev/null; then return 0; fi
   echo "dev: the ${2:-default} toolchain of the wasm image is missing the wasm32-unknown-unknown target; remove the stale pigeon-dev-wasm image and run ./dev again to rebuild it" >&2
   return 1
 }

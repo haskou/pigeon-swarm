@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `StagingPromotion<'lock>` in the current scope
+ --> tests/ui/fail/staging_promotion_cannot_be_cloned.rs:8:23
+  |
+8 |     let _ = promotion.clone();
+  |                       ^^^^^ method not found in `StagingPromotion<'_>`

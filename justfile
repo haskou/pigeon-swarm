@@ -18,7 +18,7 @@ default:
 unexport CLIPPY_CONF_DIR
 
 # Stages `just ci` runs, in spec §7.4 order. Adding a stage is one word here.
-ci_stages := "fmt clippy deny reuse guards flows doc test product wasm shellcheck"
+ci_stages := "fmt clippy deny reuse guards flows doc test product wasm secret-service shellcheck fuzz-check"
 
 # Unlike a dependency chain it keeps going after a red stage and streams every
 # stage's output (tools/dev/ci-stages.sh).
@@ -36,6 +36,8 @@ ci-selftest:
     bash tools/dev/disk-guard-selftest.sh
     bash tools/dev/mutate-selftest.sh
     bash tools/dev/wasm/selftest.sh
+    bash tools/dev/secret-service/selftest.sh
+    bash tools/dev/fuzz/selftest.sh
     bash tools/dev/keylint-image-selftest.sh
     bash tools/dev/guards-select-selftest.sh
     bash tools/dev/sccache-selftest.sh
@@ -45,12 +47,14 @@ ci-selftest:
     bash tools/dev/ci-crate-selftest.sh
     bash tools/dev/clippy-conf-dir-selftest.sh
 
-# Card tier (PS-624): fmt, clippy, tests and doc of the named packages and all their
+# Card tier, owner mode (PS-624, PS-953): fmt and clippy of the named packages and all their
 # reverse dependents (`cargo metadata --all-features`, a superset of the nextest
-# `rdeps()` set), a standalone `cargo check` of each of those crates (`members`, PS-782),
-# then the cheap global stages (guards, reuse, flows); `product` and `wasm` only when a package
-# they cover is in that set. Keeps going after a red stage. The full `just ci` is
-# unchanged and stays the release tier. Example: `./dev just ci-crate pigeon-sdk`.
+# `rdeps()` set; clippy on that set covers the `cargo check` of the handbook), a standalone
+# `cargo check` of each of those crates (`members`, PS-782), the tests of the NAMED packages
+# plus the workspace-scanning ones, doc, then the cheap global stages (guards, reuse, flows);
+# `product`, `wasm` and `secret-service` only when a package they cover is in that set. Keeps going after a red
+# stage. The tests of the dependents are the reviewer's run, `ci-crate-review`. The full
+# `just ci` is unchanged and stays the release tier. Example: `./dev just ci-crate pigeon-sdk`.
 # With crypto or platform in the set run `DEV_WASM=1 ./dev just ci-crate ...` (wasm image).
 # It first runs the docker-free `ci-crate` self-test (about 15 s, PS-790) and stops when it
 # fails: marker-file drift fails on the card that causes it. `ci-crate-plan` does not.
@@ -60,6 +64,21 @@ ci-crate +packages:
 # Prints the crates and commands `ci-crate` would run, runs nothing.
 ci-crate-plan +packages:
     bash tools/dev/ci-crate.sh --plan {{ packages }}
+
+# Card tier, review mode (PS-953): the dependents' tests, once, by the reviewer, on a forced rebuild.
+# Runs the self-test, then `cargo clean -p` of every package of the metadata whose source is null
+# (the members, the generated `<member>-tests` packages and path dependencies) with a sweep of their
+# fingerprints in every `.fingerprint` folder under the target directory (trybuild keeps its own
+# build there) and a check that none is left, then nextest `rdeps(<package>)` plus the workspace-scanning
+# tests with --no-fail-fast, then clippy on the named packages. Name every crate the diff changes. The
+# result binds one tree: a source edit after the run means a rerun. Example:
+# `./dev just ci-crate-review pigeon-store pigeon-sdk`.
+ci-crate-review +packages:
+    bash tools/dev/ci-crate.sh --review {{ packages }}
+
+# Prints the commands `ci-crate-review` would run, runs nothing.
+ci-crate-review-plan +packages:
+    bash tools/dev/ci-crate.sh --plan --review {{ packages }}
 
 # The card tier against a scratch workspace with the real toolchain: a planted failing
 # dependent test and a planted clippy warning in a dependent must be caught, and the
@@ -140,6 +159,28 @@ wasm:
     bash tools/dev/wasm/selftest.sh
     bash tools/dev/wasm/wasm-test.sh
 
+# The Linux T1 adapter against a real `dbus-daemon` and `gnome-keyring-daemon`, and the negative control of
+# its bans (ADR 0008 section 2.3 rule 5 (d), PS-839). Needs the wasm image, which carries the test daemons
+# and a listener of another uid: `./dev` picks it for this recipe (docs/dev.md, "The secret-service stage").
+# Fails without the daemons and never skips. The checks' own tests run first.
+secret-service:
+    bash tools/dev/secret-service/selftest.sh
+    bash tools/dev/secret-service/run.sh
+
+# The fuzz harness of the Secret Service reply path (docs/security/fuzzing.md): format, lints, licences,
+# the parity of its zbus closure with the product and the harness tests, on stable in the toolchain
+# container (tools/dev/fuzz/check.sh). `mode` is `full` (the ci stage: the tests run) or `build` (the
+# tests are compiled and linked, not run). It runs no fuzzer: that is `fuzz-run`.
+fuzz-check mode="full":
+    bash tools/dev/fuzz/check.sh {{ quote(mode) }}
+
+# Fuzzes each named target for <seconds> (no default), one after the other in one container, after the
+# parity check (docs/security/fuzzing.md, "Running"). HOST ONLY: it builds and starts the derived image
+# tools/dev/fuzz/Dockerfile. Targets: zbus_message, secret_service_reply, canary (the control, which must
+# fail). Without just: `bash tools/dev/fuzz/run.sh <seconds> <target>...`.
+fuzz-run seconds +targets:
+    bash tools/dev/fuzz/run.sh {{ quote(seconds) }} {{ targets }}
+
 # Flow registry (spec section 7.4), no generated output in the tree, Markdown and HTML links resolve (site/ included), no Spanish left in docs and design, no card ids in public docs, landing-page static checks.
 # Checkers' own tests first, so a broken checker cannot pass. Closed milestones
 # come from `closed:` in docs/flows.yaml (the board is not reachable from ./dev).
@@ -210,14 +251,23 @@ reuse:
 # `guards-card` instead.
 guards: guards-self-tests guards-scan guards-keylint
 
+# Clean first (PS-953, SL-HOLD-PS953 A2): cargo decides that a unit is fresh from the mtime of its sources
+# against the build time it recorded, so an edit with an old mtime (rsync -a, touch -d, a restored copy)
+# would leave a stale guard tool on a reused target volume. The recipes that build the guard tool depend on
+# this one. `cargo clean` refuses a target root without cargo's cache directory tag, and the root of a
+# docker volume has none: the script writes it (tools/dev/guards-clean.sh; one line, so case 40 of
+# the guards-select self-test keeps its variable-free pin). The guard tool is one package with no nested build.
+_guards-clean:
+    bash tools/dev/guards-clean.sh
+
 # The guard tool's own checks and fixture tests, first, so a broken guard cannot pass.
-guards-self-tests:
+guards-self-tests: _guards-clean
     cargo fmt --manifest-path tools/guards/Cargo.toml --check
     cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings
     cargo nextest run --manifest-path tools/guards/Cargo.toml --locked
 
 # The guard tool over the real workspace (spec §2.2, ADR 0004).
-guards-scan:
+guards-scan: _guards-clean
     cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members
 
 # The key-type lint (PS-796): a rustc driver on the pinned analysis nightly that refuses libsignal key

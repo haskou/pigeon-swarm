@@ -9,15 +9,16 @@
 //! Argon2, so no memory lock is needed. The memory probe and the monotonic
 //! clock are platform readings, not cryptography: fixed test values.
 
-use std::time::Duration;
+use std::sync::LazyLock;
 
 use pigeon_platform::capability::Presence;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 
 use super::engine::{self, Secrets};
 use super::factor_modes::GatedFactor;
 use super::mode::FactorKindId;
-use super::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate, WrappedRootKey};
+use super::{PasswordRule, UnlockEnvironment, UpgradeGate, WrappedRootKey};
 use crate::kdf::{RamPolicy, UnlockBudget};
 
 /// No memory reading: nothing to raise.
@@ -29,20 +30,15 @@ impl MemoryProbe for NoReading {
     }
 }
 
-/// A clock that never moves; the no-password mode never reads it.
-struct StoppedClock;
-
-impl MonotonicClock for StoppedClock {
-    fn now(&self) -> Duration {
-        Duration::ZERO
-    }
-}
+/// A clock that never moves; the no-password mode never reads it and no test of this
+/// file advances it.
+static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
 
 fn desktop(gate: &UpgradeGate) -> UnlockEnvironment<'_> {
     UnlockEnvironment {
         password_rule: PasswordRule::Optional,
         memory: &NoReading,
-        clock: &StoppedClock,
+        clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
     }

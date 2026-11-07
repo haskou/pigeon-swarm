@@ -25,10 +25,13 @@
 //!
 //! 3. [`RecoveryCandidate::resume`] goes on with a recovery that stopped after
 //!    the node took `DeviceList` v+1 (a lost answer, a list not served back, a
-//!    stop before the bundle): the kept profile is opened, the bundle and the
-//!    one-time prekeys are published, and nothing is signed, so the device
-//!    keeps its id and the list is not published twice (card PS-693). A kept
-//!    profile whose list the node does not hold is the gated finishing and
+//!    stop before or in the middle of the bundle step): the kept profile is
+//!    opened, the bundle and the one-time prekeys are published, and no
+//!    `DeviceList` is signed, so the device keeps its id and the list is not
+//!    published twice (card PS-693). The signed bundle and batch are kept in
+//!    the profile before the first request of the step, so a step that had
+//!    started is finished by sending the same bytes again (card PS-738). A
+//!    kept profile whose list the node does not hold is the gated finishing and
 //!    giving up below, not this call.
 //! 4. A recovery that ended after a `DeviceList` of its own may have reached a
 //!    node keeps its profile, marked **unconfirmed** (ADR 0025 2.8.4, the
@@ -39,9 +42,11 @@
 //!
 //! The account state and the history are recovered from the swarms by a later
 //! card (PS-684). Module graph: `error`, `fetch`, `gate` ← `candidate` ←
-//! `listing` ← `discard` ← `activate` ← `resume` ← `finish`.
+//! `listing` ← `discard` ← `publication` ← `activate` ← `resume` ← `finish`.
 //!
 //! [`AccountId`]: pigeon_crypto::account::AccountId
+
+use pigeon_crypto::account::AccountId;
 
 mod activate;
 mod candidate;
@@ -51,10 +56,34 @@ mod fetch;
 mod finish;
 mod gate;
 mod listing;
+mod publication;
 mod resume;
 
 #[cfg(test)]
 mod tests;
+
+/// The proof that the person typed the recovery seed of the account: the
+/// recovery makes one when it holds the seed it parsed, and nothing outside
+/// `crate::recovery` can (the tuple field is private), so the publication of
+/// the lists of a recovery cannot be asked for by any other code (card PS-816,
+/// H3). It holds the account it was made for and no seed. No `Debug`, `Clone`,
+/// `Copy` or `Default`.
+#[must_use = "a proof of the typed seed is consumed by the publication it gates"]
+pub(crate) struct TypedSeedProof(AccountId);
+
+impl TypedSeedProof {
+    /// Spends the proof for a publication of `account_id`.
+    pub(crate) fn spend_for(self, account_id: &AccountId) -> bool {
+        self.0 == *account_id
+    }
+
+    /// A proof for tests that publish the lists of a recovery on a profile of
+    /// their own. The product has no such call.
+    #[cfg(test)]
+    pub(crate) const fn for_test(account_id: AccountId) -> Self {
+        Self(account_id)
+    }
+}
 
 pub use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
 pub use activate::Recovered;

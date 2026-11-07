@@ -54,7 +54,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, OnceLock},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use pigeon_core::outbound::{OutboundConversation, SendingDevice};
@@ -66,7 +66,10 @@ use pigeon_crypto::{
     write_grant::WriteGrant,
 };
 use pigeon_net::directory::RecordKind;
-use pigeon_platform::{clock::SystemClock, monotonic::SuspendCountingClock};
+use pigeon_platform::{
+    clock::{Clock as _, SystemClock},
+    monotonic::ManualMonotonicClock,
+};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     Account, Confirmation, ContactCard, InboxOutcome, Libp2pConnector, LinkingCode,
@@ -382,12 +385,17 @@ impl Flow {
 
     /// Step 1, the invitation: the new device publishes it on its node and
     /// shows the text code that a QR code carries.
-    async fn invite(&self) -> (NewDeviceLinking<Libp2pConnector>, String) {
+    async fn invite(
+        &self,
+    ) -> (
+        NewDeviceLinking<Libp2pConnector>,
+        zeroize::Zeroizing<String>,
+    ) {
         let linking = NewDeviceLinking::publish(
             Libp2pConnector,
             &self.addresses[NEW_DEVICE_NODE..=NEW_DEVICE_NODE],
             Arc::new(SystemClock),
-            Arc::new(SuspendCountingClock::start()),
+            Arc::new(ManualMonotonicClock::stopped()),
         )
         .await
         .expect("the invitation is published");
@@ -531,7 +539,7 @@ impl Flow {
                 account: &existing.account,
                 identity_doc: records.identity_doc(),
                 identity_doc_bytes: identity_doc,
-                held_device_list: records.device_list(),
+                held_device_list: records.kept_list(),
             })
             .await
             .expect("A6 to A9")
@@ -764,7 +772,7 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
 /// the file is read again until it decodes, because it appears while it is
 /// written.
 async fn card_written(path: &Path) -> ContactCard {
-    let deadline = Instant::now() + CLI_WAIT;
+    let deadline = SystemClock.now() + CLI_WAIT;
     loop {
         if let Ok(bytes) = std::fs::read(path)
             && let Ok(card) = ContactCard::decode(&bytes)
@@ -772,7 +780,7 @@ async fn card_written(path: &Path) -> ContactCard {
             return card;
         }
         assert!(
-            Instant::now() < deadline,
+            SystemClock.now() < deadline,
             "the restarted device wrote no card"
         );
         tokio::time::sleep(Duration::from_millis(200)).await;

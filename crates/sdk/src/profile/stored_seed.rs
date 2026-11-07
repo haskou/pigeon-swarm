@@ -38,7 +38,7 @@ use pigeon_store::{
     account_binding, database::Database, error::StoreError, key_files::PlatformFiles,
 };
 
-use super::{Environment, OpenMode, Profile, ProfileError};
+use super::{Environment, HeldLock, OpenMode, Profile, ProfileError};
 
 /// Where an open takes the seed from.
 #[derive(Clone, Copy)]
@@ -108,7 +108,7 @@ impl Profile {
             return Err(StoreError::LockOfAnotherDatabase.into());
         }
         Self::open_from(
-            Some(lock),
+            HeldLock::Held(lock),
             (database_path, password),
             SeedSource::Stored,
             (None, OpenMode::OpenExisting),

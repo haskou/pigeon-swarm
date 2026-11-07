@@ -8,6 +8,7 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::AccountKeys;
+use pigeon_crypto::signature_gate::Slot;
 use rusqlite::{Connection, Transaction};
 
 use super::decision::{Change, Header, StoredList, decide};
@@ -59,14 +60,15 @@ impl Publication for DeviceListPublication<'_> {
     type Answer = PublishOutcome;
 
     fn read(&self, connection: &Connection) -> Result<Self::Row, RecordStoreError> {
-        read_row(connection, self.keys.account_id())
+        read_row(connection, self.keys.account_id().as_bytes())
     }
 
     fn decide(
         &self,
         row: &Self::Row,
+        slot: &mut Slot<'_>,
     ) -> Result<Decided<Pending, PublishOutcome>, RecordStoreError> {
-        let verdict = decide(row.as_ref(), self.record, self.header, self.keys)?;
+        let verdict = decide(row.as_ref(), self.record, self.header, self.keys, slot)?;
         Ok(match verdict.change {
             None => Decided::Answer(verdict.outcome),
             Some(change) => {

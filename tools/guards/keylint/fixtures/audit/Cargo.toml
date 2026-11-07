@@ -2,5 +2,5 @@
 # The audit pass fixture: a workspace whose pigeon-crypto holds an adapter that is clean under the audit clippy
 # pass. driver/tests/audit.rs copies it, plants a violation in src/keys and requires the pass to fire.
 [workspace]
-members = ["crates/crypto"]
+members = ["crates/crypto", "crates/platform"]
 resolver = "3"

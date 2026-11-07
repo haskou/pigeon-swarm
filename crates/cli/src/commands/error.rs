@@ -70,17 +70,21 @@ pub enum CommandError {
     #[error("the recovery seed must be text")]
     SeedNotText,
     /// The recovery stopped after the profile was written, so the profile at
-    /// `profile` is kept but unconfirmed. It is never removed by hand: ADR 0025
-    /// 2.8.4 point 3 removes an unconfirmed profile only through a list that
-    /// revokes its key, which `RecoveryCandidate::finish` or `give_up` signs
-    /// behind the gate, and a key that stays listed without a holder is what
-    /// that rule avoids. `recover --finish` and `recover --give-up` are those
-    /// two operations; a second plain `recover` on the same path is refused.
+    /// `profile` is kept. It is never removed by hand: ADR 0025 2.8.4 point 3
+    /// removes an unconfirmed profile only through a list that revokes its key,
+    /// which `RecoveryCandidate::finish` or `give_up` signs behind the gate, and
+    /// a key that stays listed without a holder is what that rule avoids.
+    /// `recover --finish` and `recover --give-up` are those two operations while
+    /// the node does not show the device listed; `recover --resume` ends a
+    /// recovery whose list the node shows and whose bundle or prekeys are
+    /// missing (card PS-738). A second plain `recover` on the same path is
+    /// refused.
     #[error(
-        "{reason}; the profile at {profile} is unconfirmed and is kept: leave the file \
-         where it is and settle it with `recover --finish` (list this device and publish its \
-         keys) or `recover --give-up` (revoke this device and remove the profile), with the \
-         same --profile and --node, the password and the seed"
+        "{reason}; the profile at {profile} is kept: leave the file where it is and, with the \
+         same --profile and --node, the password and the seed, settle it with `recover \
+         --finish` (list this device and publish its keys) or `recover --give-up` (revoke this \
+         device and remove the profile) while the node does not show this device listed, or \
+         with `recover --resume` (publish its bundle and keys; signs no device list) once it does"
     )]
     UnconfirmedProfile {
         /// Why the recovery stopped, in words.
@@ -104,13 +108,23 @@ pub enum CommandError {
     /// there, or an earlier recovery left it unconfirmed.
     #[error(
         "a profile already exists at {profile}; a recovery makes its profile on a path that has \
-         none. If an earlier recovery left it unconfirmed, settle it with `recover --finish` or \
-         `recover --give-up`"
+         none. If an earlier recovery left it, settle it with `recover --finish` or `recover \
+         --give-up`, or with `recover --resume` when only its bundle and keys are missing"
     )]
     RecoverPathTaken {
         /// The profile file.
         profile: PathBuf,
     },
+    /// `recover --finish` or `recover --give-up` found a profile whose listing
+    /// is confirmed already: the node shows the device listed, so there is
+    /// nothing to finish or give up. What may be left is the bundle and the
+    /// one-time prekeys, which `recover --resume` publishes (card PS-738).
+    #[error(
+        "the listing of this profile is confirmed already, so `recover --finish` and `recover \
+         --give-up` do not apply; if its bundle and one-time prekeys are missing, publish them \
+         with `recover --resume`, with the same --profile and --node, the password and the seed"
+    )]
+    ListingConfirmed,
     /// `recover --finish` ended with the profile removed: the node's list
     /// revokes this device's key, or the profile never sent anything. The
     /// device is not recovered; a plain `recover` on the same path makes a new

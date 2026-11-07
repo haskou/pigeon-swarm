@@ -53,7 +53,7 @@ async fn party(word: &str, one_time_prekeys: usize) -> Party {
     let account = profile.account(&seed).unwrap();
     let key = profile.device().auth_key();
     let mut served = DirectoryClient::new(MemoryDirectory::default());
-    let mut records: FirstRecords = first_records(
+    let mut records: FirstRecords = crate::test_signing::first_records(
         &account,
         key,
         network_ids(&[b"public".to_vec()]).unwrap(),

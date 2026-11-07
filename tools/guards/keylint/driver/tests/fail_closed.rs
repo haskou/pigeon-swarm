@@ -71,7 +71,7 @@ fn a_missing_or_unknown_macro_origin_mode_fails_the_build() {
     );
     assert_refused(
         &unknown,
-        "KEYLINT_MACRO_ORIGIN must be `judge`, `judge-only` or `collect`",
+        "KEYLINT_MACRO_ORIGIN must be `judge`, `judge-product` or `collect`",
     );
 }
 

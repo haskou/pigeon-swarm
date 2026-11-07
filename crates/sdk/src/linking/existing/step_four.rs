@@ -15,23 +15,21 @@
 mod error;
 mod listing;
 
-use pigeon_core::account::Account;
+use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{
-    account::AccountId,
-    device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
-    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
-    write_grant::ReceivedWriteGrant,
+    account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,
+    identity_records::identity_doc::VerifiedIdentityDoc, write_grant::ReceivedWriteGrant,
 };
 
 pub use error::StepFourError;
-use listing::{Known, Listed, PublishContext, fetch_list, publish_listing};
+use listing::{Listed, PublishContext, fetch_list, publish_listing};
 
 use super::ExistingDevice;
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
     linking::{CarriedGrant, GrantSender, PendingLinking},
+    own_list::OwnListSubject,
     port::DirectoryNode,
     profile::Profile,
 };
@@ -50,7 +48,7 @@ pub struct StepFour<'step, N: DirectoryNode> {
     pub identity_doc_bytes: &'step [u8],
     /// The `DeviceList` this device holds, joined to the one fetched so a node
     /// that serves an older list cannot hide a revocation.
-    pub held_device_list: &'step VerifiedDeviceList,
+    pub held_device_list: &'step VerifiedOwnList,
 }
 
 /// The witness of linking step A9 (ADR 0025 section 2.8.4; ADR 0027 section
@@ -164,20 +162,26 @@ impl ExistingDevice {
         let account_id = step.account.account_id().map_err(SdkError::from)?;
         check_authorized_account(pending, &account_id, &step)?;
         let keys = step.identity_doc.keys();
-        let fresh = fetch_list(step.directory, step.profile, &account_id, keys)
+        let fetch_subject = OwnListSubject {
+            account: step.account,
+            account_id: &account_id,
+            keys,
+            identity_doc_bytes: step.identity_doc_bytes,
+        };
+        let fresh = fetch_list(step.directory, step.profile, &fetch_subject)
             .await
             .map_err(StepFourError::Fetch)?;
         // A standby device links nothing and a removed one signs nothing (ADR
         // 0011 section 2.6 point 4, ADR 0027 section 2.3): refused before the
         // reply is read, with the pending state ended like any refusal.
-        if let Err(refusal) = step
-            .profile
-            .refuse_linking_unless_active(&account_id, &[&fresh, step.held_device_list])
-        {
+        if let Err(refusal) = step.profile.refuse_linking_unless_active(
+            &account_id,
+            &[fresh.list(), step.held_device_list.list()],
+        ) {
             self.finish_pending();
             return Err(refusal.into());
         }
-        let Some(accepted) = self.accept_reply(&fresh, step.identity_doc)? else {
+        let Some(accepted) = self.accept_reply(fresh.list(), step.identity_doc)? else {
             return Ok(None);
         };
         let (device_key, grants) = accepted.into_parts();
@@ -245,14 +249,13 @@ fn check_authorized_account<N: DirectoryNode>(
 async fn list_and_store<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     context: &PublishContext<'_>,
-    fetched: &VerifiedDeviceList,
-    held: &VerifiedDeviceList,
+    fetched: &VerifiedOwnList,
+    held: &VerifiedOwnList,
     offered: &OfferedListing,
     grants: &[ReceivedWriteGrant],
 ) -> Result<Listed, StepFourError> {
     let device_key = offered.key();
-    let known = Known::of(context.profile, context.account_id, fetched, held)?;
-    let listed = publish_listing(directory, context, offered, known).await?;
+    let listed = publish_listing(directory, context, offered, fetched, held).await?;
     let sender = GrantSender::of_device(context.account_id, device_key);
     context
         .profile

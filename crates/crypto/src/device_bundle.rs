@@ -43,6 +43,7 @@ use crate::identity_records::device_list::RemoteDevice;
 use crate::keys::bundle::{self as bundle_keys, BundleParts, KyberPart, OneTimePart, SignedPart};
 use crate::keys::{CurvePublicKey, KemPublicKey, SIGNATURE_LEN};
 use crate::prekeys::{MAX_PREKEY_ID, PublicBundle};
+use crate::signature_gate::{Gated, Slot};
 
 /// Signs the static part of `bundle` (its one-time prekey, if any, is left
 /// out: one-time prekeys travel in batches, `crate::prekey_batch`) as
@@ -99,19 +100,46 @@ impl VerifiedDeviceBundle {
         keys: &AccountKeys,
         device: &RemoteDevice,
     ) -> Result<Self, DirectoryError> {
-        bundle.validate()?;
+        Self::verify_with(bundle, keys, device, || Ok(()))
+    }
+
+    /// [`Self::verify`] for a node: `slot` is asked after steps 1 to 3 of the
+    /// module documentation and right before the first signature of step 4.
+    ///
+    /// # Errors
+    ///
+    /// [`Gated::Busy`] when the gate is full, with no signature run; otherwise
+    /// [`Gated::Refused`] with the error of [`Self::verify`].
+    pub fn verify_gated(
+        bundle: &DeviceBundle,
+        keys: &AccountKeys,
+        device: &RemoteDevice,
+        slot: &mut Slot<'_>,
+    ) -> Result<Self, Gated<DirectoryError>> {
+        Self::verify_with(bundle, keys, device, || slot.before_signature())
+    }
+
+    /// The one body of [`Self::verify`] and [`Self::verify_gated`].
+    fn verify_with<R: From<DirectoryError>>(
+        bundle: &DeviceBundle,
+        keys: &AccountKeys,
+        device: &RemoteDevice,
+        before_signature: impl FnOnce() -> Result<(), R>,
+    ) -> Result<Self, R> {
+        bundle.validate().map_err(DirectoryError::from)?;
         let checked = CheckedKeys::of(bundle)?;
         if bundle.account_id != *keys.account_id().as_bytes()
             || device.account_id() != keys.account_id()
             || checked.identity != *keys.identity_public_key()
         {
-            return Err(DirectoryError::WrongAccount);
+            return Err(DirectoryError::WrongAccount.into());
         }
         if bundle.device_id != device.device_id().get() || checked.device_key != *device.key() {
-            return Err(DirectoryError::DeviceNotActive);
+            return Err(DirectoryError::DeviceNotActive.into());
         }
         let signature =
             DeviceAuthSignature::from_bytes(&bundle.signature).map_err(|_| invalid_signature())?;
+        before_signature()?;
         checked
             .device_key
             .verify(&bundle.signed_message(), &signature)

@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Adversarial fixture (SL-PS098): the negative-control feature of pigeon-crypto is enabled by default, redefined elsewhere and passed on a recipe line.
+# Adversarial fixture (SL-PS098, SL-ASK-PS816): the negative-control feature of pigeon-crypto is enabled by default, redefined elsewhere (platform, core), enabled through a dependency (cli) and passed on a recipe line; pigeon-sdk defines it as an empty list and names it in the required-features of an example, which is the one pass case.
 [workspace]
 resolver = "3"
 members = [
     "crates/proto",
     "crates/platform",
     "crates/crypto",
+    "crates/core",
+    "crates/sdk",
+    "crates/cli",
 ]

@@ -11,10 +11,11 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, ThreadId},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use pigeon_crypto::seed::Seed;
+use pigeon_platform::clock::{Clock as _, SystemClock};
 use tokio::runtime::Handle;
 
 use super::super::{DeviceDraft, DeviceDrafter, DraftError, draft::draft_off_the_worker};
@@ -50,8 +51,8 @@ impl DeviceDrafter for Scripted {
     fn draft(&self, _seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
         *self.ran_on.lock().expect("lock") = Some(thread::current().id());
         if self.wait_for_second_task {
-            let deadline = Instant::now() + WAIT_FOR_SECOND_TASK;
-            while !self.second_task.load(Ordering::SeqCst) && Instant::now() < deadline {
+            let deadline = SystemClock.now() + WAIT_FOR_SECOND_TASK;
+            while !self.second_task.load(Ordering::SeqCst) && SystemClock.now() < deadline {
                 thread::sleep(Duration::from_millis(1));
             }
             self.second_task_ran

@@ -86,7 +86,14 @@ impl ExistingDevice {
     /// used for this deadline.
     #[must_use]
     pub(crate) fn with_platform_clock(clock: Arc<dyn Clock>) -> Self {
-        Self::new(clock, Arc::new(SuspendCountingClock::start()))
+        // The `expect` sits on this one statement, not on the function: the keylint
+        // suppression-site rule pins the statement (owner, node kind and digest, PS-765).
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "one of the three product starts of the suspend-counting clock (ADR 0025 section 2.8.4, value LV10, PS-765)"
+        )]
+        let monotonic = SuspendCountingClock::start();
+        Self::new(clock, Arc::new(monotonic))
     }
 
     /// The linking in progress, if any and not timed out. A linking whose
@@ -186,7 +193,7 @@ impl ExistingDevice {
         own: &OwnDevice<'_>,
         grants: Vec<CarriedGrant>,
     ) -> Result<ProvisioningReceipt, LinkingError> {
-        authorization.spend_for(own.account)?;
+        let _spent = authorization.spend_for(own.account)?;
         let own_account = own.account.account_id()?;
         if profile.account_id() != &own_account || profile.device_id() != own.account.device_id() {
             return Err(LinkingError::ProfileOfAnotherDevice);
@@ -270,4 +277,4 @@ pub use route::InboxOutcome;
 pub use step_four::{LinkedDevice, OfferedListing, StepFour, StepFourError};
 
 #[cfg(test)]
-mod tests;
+pub(in crate::linking) mod tests;

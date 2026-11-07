@@ -15,8 +15,8 @@ use pigeon_net::directory::ErrorCode;
 use pigeon_store::offered_keys::OfferedKeys;
 
 use super::{
-    super::listing::{Known, PublishContext, publish_listing},
-    confirmed, device, grants_held, publishes, sibling_lists, verified,
+    super::listing::{PublishContext, publish_listing},
+    confirmed, device, grants_held, publishes, sibling_lists, verified, verified_own,
 };
 use crate::{
     linking::{
@@ -455,7 +455,7 @@ async fn the_next_list_is_signed_above_the_highest_of_the_kept_held_and_fetched_
         scene
             .node
             .serve(scene.existing.signed_list(fetched_version, &devices));
-        let held = verified(&scene, &scene.existing.signed_list(held_version, &devices));
+        let held = verified_own(&scene, &scene.existing.signed_list(held_version, &devices));
         scene.link_again(Vec::new()).await;
         let second = permanent_key();
         let grants = [write_grant(b"public")];
@@ -541,19 +541,14 @@ async fn a_publication_that_cannot_start_signs_and_records_nothing() {
         clock: scene.monotonic.as_ref(),
         deadline,
     };
-    let known = Known::of(
-        &scene.profile,
-        &account_id,
-        &scene.existing.verified_list,
-        &scene.existing.verified_list,
-    )
-    .expect("known");
+    let held = scene.existing.held_list();
 
     let failed = publish_listing(
         &mut scene.directory,
         &context,
         &super::super::OfferedListing::for_test(key),
-        known,
+        &held,
+        &held,
     )
     .await;
 

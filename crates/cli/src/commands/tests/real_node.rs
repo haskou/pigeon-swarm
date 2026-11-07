@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `recover`, `recover --finish` and `recover --give-up` against a real
+//! `recover`, `recover --finish`, `recover --give-up` and `recover --resume` against a real
 //! `pigeon-node`, with real seeds, records, signatures and profiles (Argon2id at
 //! its production cost). The fixture is `tests/notice_support`; the module is in
 //! the nested-cargo group of `.config/nextest.toml` because it starts the node
@@ -7,13 +7,13 @@
 
 use pigeon_sdk::{Account, Profile, RegistrationId};
 
-use super::super::{CommandError, finish, give_up, recover};
+use super::super::{CommandError, finish, give_up, recover, resume};
 use crate::{
     args::{ProfileArgs, RecoverArgs, RecoverMode},
     hex,
     notice_support::{OneDevice, PASSWORD, account_with_one_device},
 };
-use pigeon_sdk::RecoveryError;
+use pigeon_sdk::{RecoveryError, error::SdkError};
 use zeroize::Zeroizing;
 
 /// The fixture starts the node binary with a nested cargo (`notice_support`,
@@ -36,6 +36,7 @@ fn args(account: &OneDevice, profile: std::path::PathBuf, mode: RecoverMode) -> 
         node: account.address.clone(),
         one_time_prekeys: 2,
         mode,
+        first_run: pigeon_sdk::profile::FirstRunChoice::FollowSelection,
     }
 }
 
@@ -184,15 +185,117 @@ fn finishing_and_giving_up_a_profile_that_is_confirmed_are_refused_and_keep_it()
     .unwrap_err();
 
     for error in [finishing, giving_up] {
-        assert!(
-            matches!(
-                error,
-                CommandError::Recovery(RecoveryError::ListingAlreadyConfirmed)
-            ),
-            "{error}"
-        );
+        assert!(matches!(error, CommandError::ListingConfirmed), "{error}");
     }
     Profile::open(&profile, NEW_PASSWORD).unwrap();
+}
+
+/// One more one-time prekey than a batch holds (the limit of `--one-time-prekeys`):
+/// the SDK builds the batch after the list is taken and before the bundle is
+/// sent, so a recovery asked for this many stops there. The node holds the list;
+/// the profile is kept with the listing confirmed and no key published.
+const MORE_PREKEYS_THAN_A_BATCH_HOLDS: usize = 101;
+
+/// Runs a recovery on `profile` that stops at the bundle step (see
+/// [`MORE_PREKEYS_THAN_A_BATCH_HOLDS`]) and returns the error `recover` gave.
+fn recovery_that_stopped_at_the_bundle_step(
+    account: &OneDevice,
+    profile: &std::path::Path,
+) -> CommandError {
+    let mut recovering = args(account, profile.to_path_buf(), RecoverMode::Recover);
+    recovering.one_time_prekeys = MORE_PREKEYS_THAN_A_BATCH_HOLDS;
+    run(recover(
+        &recovering,
+        NEW_PASSWORD,
+        seed_bytes(account),
+        &mut Vec::new(),
+    ))
+    .unwrap_err()
+}
+
+#[test]
+fn recover_resume_ends_a_recovery_whose_bundle_step_stopped() {
+    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    let stopped = recovery_that_stopped_at_the_bundle_step(&account, &profile);
+    assert!(
+        matches!(stopped, CommandError::UnconfirmedProfile { .. }),
+        "{stopped}"
+    );
+    let mut notes = Vec::new();
+
+    run(resume(
+        &args(&account, profile.clone(), RecoverMode::Resume),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut notes,
+    ))
+    .unwrap();
+
+    let shown = String::from_utf8(notes).unwrap();
+    assert!(shown.contains(&account_id_text(&account)), "{shown}");
+    assert!(shown.contains("no device list is signed"), "{shown}");
+    assert!(!shown.contains(&account.seed), "the seed is never shown");
+    Profile::open(&profile, NEW_PASSWORD).unwrap();
+}
+
+#[test]
+fn recover_resume_on_a_finished_profile_sends_nothing() {
+    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    run(recover(
+        &args(&account, profile.clone(), RecoverMode::Recover),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut Vec::new(),
+    ))
+    .unwrap();
+
+    let error = run(resume(
+        &args(&account, profile.clone(), RecoverMode::Resume),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut Vec::new(),
+    ))
+    .unwrap_err();
+
+    // The keys are held and no publication is pending: the profile published
+    // already, and the refusal comes before any request (SDK tests prove the
+    // count; here the typed refusal and the profile that still opens).
+    assert!(
+        matches!(
+            error,
+            CommandError::Recovery(RecoveryError::Sdk(SdkError::Store(_)))
+        ),
+        "{error}"
+    );
+    Profile::open(&profile, NEW_PASSWORD).unwrap();
+}
+
+#[test]
+fn the_confirmed_listing_refusal_and_the_kept_profile_message_name_recover_resume() {
+    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+
+    let stopped = recovery_that_stopped_at_the_bundle_step(&account, &profile);
+    let refused = run(finish(
+        &args(&account, profile.clone(), RecoverMode::Finish),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut Vec::new(),
+    ))
+    .unwrap_err();
+
+    for error in [stopped, refused] {
+        let text = error.to_string();
+        assert!(text.contains("`recover --resume`"), "{text}");
+    }
 }
 
 #[test]

@@ -15,7 +15,7 @@ use pigeon_core::{
     account::Account,
     envelope::Envelope,
     frame::{self, FRAME_OVERHEAD_BYTES, FRAME_VERSION, FrameLayout},
-    registration::{first_records, network_ids},
+    registration::network_ids,
 };
 use pigeon_crypto::{
     clock::Clock,
@@ -43,6 +43,8 @@ use pigeon_crypto::{
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 
+use zeroize::Zeroizing;
+
 use super::{
     payload::{CarriedGrant, GrantSender},
     provisioning::OwnDevice,
@@ -59,31 +61,31 @@ pub(super) fn manual_clock() -> Arc<ManualClock> {
 }
 
 /// The existing device: account (which holds the seed), device key and the records it signed.
-pub(super) struct Existing {
+pub(crate) struct Existing {
     /// The seed text of the account, for [`Existing::profile`]; test data only.
     seed_text: [u8; 64],
-    pub(super) account: Account,
-    pub(super) device_key: DeviceAuthKey,
-    pub(super) identity_doc: Vec<u8>,
-    pub(super) device_list: Vec<u8>,
-    pub(super) verified_list: VerifiedDeviceList,
-    pub(super) doc: VerifiedIdentityDoc,
+    pub(crate) account: Account,
+    pub(crate) device_key: DeviceAuthKey,
+    pub(crate) identity_doc: Vec<u8>,
+    pub(crate) device_list: Vec<u8>,
+    pub(crate) verified_list: VerifiedDeviceList,
+    pub(crate) doc: VerifiedIdentityDoc,
 }
 
 impl Existing {
-    pub(super) fn new(clock: &dyn Clock) -> Self {
+    pub(crate) fn new(clock: &dyn Clock) -> Self {
         Self::with_seed(SEED, clock)
     }
 
     /// An existing device of the account of `seed_bytes`, whose `IdentityDoc`
     /// lists the one network `public`.
-    pub(super) fn with_seed(seed_bytes: &[u8; 64], clock: &dyn Clock) -> Self {
+    pub(crate) fn with_seed(seed_bytes: &[u8; 64], clock: &dyn Clock) -> Self {
         Self::listing_networks(seed_bytes, &[b"public".to_vec()], clock)
     }
 
     /// An existing device of the account of `seed_bytes`, whose `IdentityDoc`
     /// lists exactly `listed` (at most 64 networks).
-    pub(super) fn listing_networks(
+    pub(crate) fn listing_networks(
         seed_bytes: &[u8; 64],
         listed: &[Vec<u8>],
         clock: &dyn Clock,
@@ -92,7 +94,8 @@ impl Existing {
             Account::from_seed_bytes(seed_bytes, RegistrationId::generate()).expect("account");
         let device_key = DeviceAuthKey::generate_for_tests().expect("device key");
         let networks = network_ids(listed).expect("networks");
-        let records = first_records(&account, &device_key, networks, clock).expect("records");
+        let records = crate::test_signing::first_records(&account, &device_key, networks, clock)
+            .expect("records");
         let doc = VerifiedIdentityDoc::verify(
             &records.identity_doc,
             &account.account_id().expect("account id"),
@@ -113,11 +116,18 @@ impl Existing {
         }
     }
 
+    /// The first list of the account as the form step four holds it: the
+    /// verified list with the bytes it verified from.
+    pub(crate) fn held_list(&self) -> pigeon_core::own_list::VerifiedOwnList {
+        pigeon_core::own_list::VerifiedOwnList::verify(self.device_list.clone(), self.doc.keys())
+            .expect("the first list verifies")
+    }
+
     /// A real profile of this device's account (device id 1), made with
     /// Argon2id at its production cost inside the slot of the memory budget:
     /// the profile `send` runs its removed-state refusal on (ADR 0027 section
     /// 2.4). Keep the folder for as long as the profile is used.
-    pub(super) fn profile(&self) -> (tempfile::TempDir, crate::profile::Profile) {
+    pub(crate) fn profile(&self) -> (tempfile::TempDir, crate::profile::Profile) {
         const PASSWORD: &[u8] = b"linking unit test profile password";
         let directory = tempfile::tempdir().expect("profile directory");
         let _slot = crate::kdf_slots::exclusive_memory_lock();
@@ -133,7 +143,7 @@ impl Existing {
     /// A `DeviceList` of this account, signed by its keys, that lists
     /// `listed` under the id of this device (and so not this device's key), at
     /// `version`.
-    pub(super) fn device_list_listing(&self, listed: &DeviceAuthKey, version: u64) -> Vec<u8> {
+    pub(crate) fn device_list_listing(&self, listed: &DeviceAuthKey, version: u64) -> Vec<u8> {
         let mut devices = DeviceSet::new();
         devices
             .add(
@@ -146,7 +156,7 @@ impl Existing {
 
     /// A `DeviceList` of this account that lists this device's key and then
     /// revokes it, at `version`.
-    pub(super) fn device_list_revoking_this_device(&self, version: u64) -> Vec<u8> {
+    pub(crate) fn device_list_revoking_this_device(&self, version: u64) -> Vec<u8> {
         let mut devices = DeviceSet::new();
         let key = self.device_key.public_key().expect("public key");
         devices.add(self.account.device_id(), key).expect("added");
@@ -158,7 +168,7 @@ impl Existing {
     /// device's key and a fresh one both claim this device's id: the larger
     /// key holds the id and the smaller is on standby. Returns the list and
     /// the key on standby.
-    pub(super) fn device_list_with_a_standby_key(
+    pub(crate) fn device_list_with_a_standby_key(
         &self,
         version: u64,
     ) -> (Vec<u8>, DeviceAuthPublicKey) {
@@ -181,7 +191,7 @@ impl Existing {
     }
 
     /// A `DeviceList` of this account, signed by its keys, at `version`.
-    pub(super) fn signed_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
+    pub(crate) fn signed_list(&self, version: u64, devices: &DeviceSet) -> Vec<u8> {
         let identity = self.account.identity().expect("identity");
         let identity_pq = self.account.identity_pq().expect("identity pq");
         crate::test_signing::device_list(
@@ -192,7 +202,7 @@ impl Existing {
         .expect("signed")
     }
 
-    pub(super) fn own(&self) -> OwnDevice<'_> {
+    pub(crate) fn own(&self) -> OwnDevice<'_> {
         OwnDevice {
             account: &self.account,
             device_key: &self.device_key,
@@ -656,7 +666,7 @@ pub(super) fn code_text(
     address: &str,
     bundle: &VerifiedLinkingBundle,
     nonce: [u8; LINKING_NONCE_BYTES],
-) -> String {
+) -> Zeroizing<String> {
     LinkingCode::new(address, bundle.account_id(), bundle.fingerprint(), nonce)
         .expect("code")
         .to_text()
@@ -854,25 +864,12 @@ pub(super) fn through_a_session(payload: &SecretPayload, clock: &Arc<ManualClock
         .to_vec()
 }
 
-/// A monotonic clock the tests move by hand; it never moves on its own and
-/// is independent of the wall clock, as the real one is.
-pub(super) struct ManualMonotonic(Mutex<std::time::Duration>);
-
-impl ManualMonotonic {
-    pub(super) fn new() -> Arc<Self> {
-        Arc::new(Self(Mutex::new(std::time::Duration::ZERO)))
-    }
-
-    pub(super) fn advance(&self, by: std::time::Duration) {
-        *self.0.lock().expect("monotonic") += by;
-    }
-}
-
-impl pigeon_crypto::local_protection::MonotonicClock for ManualMonotonic {
-    fn now(&self) -> std::time::Duration {
-        *self.0.lock().expect("monotonic")
-    }
-}
+/// The monotonic clock the tests move by hand: the platform double, which never
+/// moves on its own and is independent of the wall clock, as the real one is. A
+/// test keeps an `Arc` of it and hands a clone of the `Arc` to the code under
+/// test as an `Arc<dyn MonotonicClock>` (PS-765: no clock is written in this
+/// crate, the trait is sealed).
+pub(crate) use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
 
 /// A write grant for `network` with a fresh write key.
 pub(super) fn write_grant(network: &[u8]) -> WriteGrant {

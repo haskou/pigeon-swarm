@@ -19,8 +19,14 @@ FLOW_FIELDS = ("id", "title", "milestone", "card", "test")
 TOP_KEYS = ("milestones", "closed", "flows")
 LIST_KEYS = ("milestones", "closed")
 # Used only with --no-spec; otherwise the ids come from the 7.2 table of the spec.
-BUILTIN_IDS = ["skeleton"] + ["F%02d" % n for n in range(1, 29)]
-TEST_NAME = re.compile(r"^(f[0-9]{2}|skeleton)_[a-z0-9_]+$")
+# F08 is split into F08a (identity, M1) and F08b (account state and history, M2).
+BUILTIN_IDS = ["skeleton"] + [
+    flow_id
+    for n in range(1, 29)
+    for flow_id in (["F08a", "F08b"] if n == 8 else ["F%02d" % n])
+]
+# A flow id may carry one lower-case suffix letter: f08a_* -> F08a.
+TEST_NAME = re.compile(r"^(f[0-9]{2}[a-z]?|skeleton)_[a-z0-9_]+$")
 CARD = re.compile(r"^PS-[0-9]+$")
 MILESTONE = re.compile(r"^M[0-9]+$")
 PENDING = "pending"
@@ -117,7 +123,8 @@ def discover_tests(e2e_dir):
 
 
 SPEC_SECTION = re.compile(r"^#{1,6}[ \t]+7\.2\b.*$", re.M)
-SPEC_ROW = re.compile(r"^\| (F[0-9]{2}) \| (.*?) \|[ \t]*$", re.M)
+# One lower-case suffix letter: F01, F08a. F08A does not parse and is reported, never skipped.
+SPEC_ROW = re.compile(r"^\| (F[0-9]{2}[a-z]?) \| (.*?) \|[ \t]*$")
 # The English table header (PS-089): a table in another language or layout is not taken.
 SPEC_HEADER = re.compile(r"^\| ID \| Flow \|[ \t]*$", re.M)
 DEFAULT_SPEC = ROOT / "docs" / "architecture" / "v1-design.md"
@@ -127,7 +134,9 @@ def spec_rows(spec_path):
     """Rows (id, title) of the flow table in section 7.2 of the spec, or None if the spec file is not there.
 
     Returns None only for a missing file; a section or table that cannot be parsed (no 7.2 heading, no
-    English "| ID | Flow |" header in the section, no rows) gives [] so check() fails.
+    English "| ID | Flow |" header in the section, no rows) gives [] so check() fails. A row whose first
+    cell looks like a flow id but does not parse is returned as (cell, None), so check() fails loudly
+    instead of skipping the row.
     """
     if not spec_path.is_file():
         return None
@@ -141,12 +150,43 @@ def spec_rows(spec_path):
     header = SPEC_HEADER.search(section)
     if not header:
         return []
-    return SPEC_ROW.findall(section[header.end():])
+    rows = []
+    for line in section[header.end():].splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        match = SPEC_ROW.match(line)
+        if match:
+            rows.append((match.group(1), match.group(2)))
+            continue
+        cells = line.split("|")
+        first = cells[1].strip() if len(cells) > 2 else ""
+        if re.match(r"^F[0-9]", first):
+            rows.append((first, None))
+    return rows
+
+
+def _slice_key(milestone):
+    """Order of a board milestone: M1.9 before M1.10; a bare M1 counts as slice 0."""
+    base, _, rest = milestone.partition(".")
+    slices = tuple(int(part) if part.isdigit() else 0 for part in rest.split(".")) if rest else (0,)
+    return (base, slices)
 
 
 def closed_from_kw(kw_json):
-    """Milestones whose Gate card (epic Gate) is done, from `./kw list --json`."""
-    return {c["milestone"] for c in kw_json if c.get("epic") == "Gate" and c.get("status") == "done"}
+    """Milestones whose Gate card (epic Gate) is done, from `./kw list --json`.
+
+    A milestone in slices (M1.1 .. M1.6) is closed only by the Gate card of its last
+    slice: a Gate card of an earlier slice belongs to its base milestone (M1.3 -> M1)
+    but does not close it.
+    """
+    last = {}
+    for card in kw_json:
+        if card.get("epic") != "Gate":
+            continue
+        base = card["milestone"].split(".")[0]
+        if base not in last or _slice_key(card["milestone"]) >= _slice_key(last[base]["milestone"]):
+            last[base] = card
+    return {base for base, card in last.items() if card.get("status") == "done"}
 
 
 def check(doc, tests, closed, rows=None, clashes=None):
@@ -164,6 +204,11 @@ def check(doc, tests, closed, rows=None, clashes=None):
         else:
             titles = {}
             for fid, title in rows:
+                if title is None:
+                    errors.append("spec: section 7.2 row %r looks like a flow id but does not parse "
+                                  "(want '| F01 | title |' or '| F08a | title |'); no flow rows are taken "
+                                  "from it" % fid)
+                    continue
                 if fid in titles:
                     errors.append("spec: section 7.2 lists %s twice" % fid)
                 titles.setdefault(fid, title)
@@ -192,7 +237,7 @@ def check(doc, tests, closed, rows=None, clashes=None):
         seen[fid] = flow
         if fid not in expected_ids:
             errors.append("schema: %s is not a known flow id (%s or skeleton)"
-                          % (fid, "spec 7.2 table" if titles is not None else "F01-F28"))
+                          % (fid, "spec 7.2 table" if titles is not None else "F01-F28 with F08 split into F08a and F08b"))
         if flow["milestone"] not in milestones:
             errors.append("schema: %s has unknown milestone %s" % (fid, flow["milestone"]))
         if not CARD.match(flow["card"]):
@@ -240,10 +285,10 @@ def main(argv=None):
                     help="spec whose 7.2 table gives the expected flow ids and titles (default: %(default)s); "
                          "a missing file is a usage error (exit 2)")
     ap.add_argument("--no-spec", action="store_true",
-                    help="do not read the spec: ids from the built-in F01-F28 list, titles not compared")
+                    help="do not read the spec: ids from the built-in F01-F28 list (F08a/F08b), titles not compared")
     ap.add_argument("--closed", help="comma-separated closed milestones (overrides 'closed:' in flows.yaml)")
     ap.add_argument("--kw-json", metavar="FILE", help="output of `./kw list --json` ('-' = stdin); "
-                    "closed = milestones whose Gate card is done (overrides 'closed:')")
+                    "closed = milestones whose last-slice Gate card is done (overrides 'closed:')")
     args = ap.parse_args(argv)
 
     try:
@@ -261,7 +306,8 @@ def main(argv=None):
 
     if args.no_spec:
         rows = None
-        print("flows: --no-spec: titles not compared, ids taken from the built-in F01-F28 list", file=sys.stderr)
+        print("flows: --no-spec: titles not compared, ids taken from the built-in F01-F28 list "
+              "(F08 split into F08a and F08b)", file=sys.stderr)
     else:
         rows = spec_rows(args.spec)
         if rows is None:

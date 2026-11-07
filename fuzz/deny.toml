@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# cargo-deny policy of the fuzz harness workspace (fuzz/, docs/security/fuzzing.md), run by
+# `just fuzz-check` (tools/dev/fuzz/check.sh). The [licenses] section is the root one plus one exception:
+# NCSA for `libfuzzer-sys` only. Sources: crates.io only. Duplicate versions warn: the workspace is not a
+# product, and its zbus closure is pinned equal to the product one by tools/dev/fuzz/checks.sh.
+
+[graph]
+all-features = true
+
+[advisories]
+unmaintained = "workspace"
+yanked = "warn"
+ignore = []
+
+[licenses]
+# Licences whose terms allow distribution of the combined work under
+# AGPL-3.0-only. Not on the list (fail): GPL-2.0-only, the old OpenSSL and
+# SSLeay licences, CDDL, EPL, SSPL, BUSL and any non-free or unknown licence.
+# Adding a licence here needs a technical-director review.
+allow = [
+    "AGPL-3.0-only",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "LGPL-2.1-or-later",
+    "MPL-2.0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "MIT-0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.93
+# The list is written ahead of the dependencies that will need it.
+unused-allowed-license = "allow"
+
+# libFuzzer (LLVM) is under NCSA. Allowed for the fuzz harness only: it is a test tool, never linked
+# into a product artefact, and NCSA is a permissive licence compatible with AGPL-3.0-only.
+[[licenses.exceptions]]
+crate = "libfuzzer-sys"
+allow = ["NCSA"]
+
+[licenses.private]
+# Our own crates are checked like any other (they say AGPL-3.0-only).
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# `pigeon-platform` and its leaf `pigeon-win32` come by path, unpublished, as in the product workspace.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

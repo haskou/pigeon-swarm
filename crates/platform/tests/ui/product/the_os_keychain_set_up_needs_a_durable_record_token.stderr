@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `for_tests` found for struct `RecordedAttempt<'lock>` in the current scope
+  --> tests/ui/product/the_os_keychain_set_up_needs_a_durable_record_token.rs:13:37
+   |
+13 |     let _attempt = RecordedAttempt::for_tests(&mut lock, KeyLocator::default());
+   |                                     ^^^^^^^^^ associated function or constant not found in `RecordedAttempt<'_>`

@@ -53,3 +53,23 @@ rand = { workspace = true }
 tempfile = { workspace = true }
 # The compile-fail tests of the linking state and of the reply seal (PS-730).
 trybuild = { workspace = true }
+
+# The negative controls of the device-list signer bans in `clippy.toml` (PS-816):
+# `examples/forbidden_device_list_signers.rs` is built only with this feature,
+# by `tests/clippy_disallowed.rs`, which runs clippy on it and counts the errors.
+# No dependency: it only keeps the example out of a plain `cargo build`.
+[features]
+lint-negative-controls = []
+
+[[example]]
+name = "forbidden_device_list_signers"
+required-features = ["lint-negative-controls"]
+
+# The negative control of the `with_trusted_revocations` ban (PS-960). It sits
+# under `tests/` because the crypto scan of that function reads
+# `crates/sdk/examples` and admits calls only in `crates/sdk/src`; Cargo does
+# not discover `tests/clippy_controls/` by itself, so the path is explicit.
+[[example]]
+name = "forbidden_trusted_revocations"
+path = "tests/clippy_controls/forbidden_trusted_revocations.rs"
+required-features = ["lint-negative-controls"]

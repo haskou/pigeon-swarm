@@ -14,14 +14,13 @@ pub mod node_process;
 use std::{
     fs::{File, OpenOptions},
     path::PathBuf,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
+use pigeon_core::registration::FirstRecords;
 use pigeon_crypto::clock::Clock;
+use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::identity_records::{RecordSigner, device_list::DeviceSet};
 use pigeon_crypto::{
     kdf::UnlockBudget,
@@ -33,6 +32,8 @@ use pigeon_crypto::{
     password::Password,
 };
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     Account, DatabaseVault, DeviceState, InboxOutcome, Libp2pConnector, Messenger, Profile,
     RegistrationId, SharedVault, UserAuthorization, linking::LinkingGuard,
@@ -47,23 +48,17 @@ impl MemoryProbe for UnknownMemory {
     }
 }
 
-struct CountingClock(AtomicU64);
-
-impl MonotonicClock for CountingClock {
-    fn now(&self) -> Duration {
-        Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
-    }
-}
-
 /// Serializes the 256 MiB Argon2 matrices across test processes (the same
 /// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
 fn exclusive_memory_lock() -> File {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-        .unwrap();
+    let mut options = OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-868): the lock file of the heavy tests, not a file of a profile"
+    )]
+    let opened = options.open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"));
+    let file = opened.unwrap();
     file.lock().unwrap();
     file
 }
@@ -99,7 +94,7 @@ pub fn root_key() -> &'static RootKey {
         let password = Password::for_set("sdk test device password").unwrap();
         let (memory, clock, gate) = (
             UnknownMemory,
-            CountingClock(AtomicU64::new(0)),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = UnlockEnvironment {
@@ -109,7 +104,12 @@ pub fn root_key() -> &'static RootKey {
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &gate,
         };
-        create_password_only(&password, &environment).unwrap().0
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a fixture root key for the integration tests, never a profile (card PS-959, SL-HOLD-PS959-r3 H13 test site)"
+        )]
+        let made = create_password_only(&password, &environment).unwrap();
+        made.0
     })
 }
 
@@ -124,7 +124,13 @@ impl TestProfile {
     pub fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let (database_key, wrapped_database_key) = create_database_key(root_key()).unwrap();
-        Database::create(&Self::path_in(&directory), &database_key).unwrap();
+        let path = Self::path_in(&directory);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (PS-868): a test profile is a bare database in a temporary directory"
+        )]
+        let created = Database::create(&path, &database_key);
+        drop(created.unwrap());
         Self {
             directory,
             wrapped_database_key,
@@ -226,4 +232,24 @@ pub fn signed_device_list(account: &Account, version: u64, devices: &DeviceSet) 
     )]
     let list = signer.device_list(version, devices);
     list.unwrap()
+}
+
+/// The first records of `account` as the device whose authentication key is
+/// `device_key`, listing `networks`: the way a test plays a device that has
+/// just been created. This is the one place the integration tests call
+/// `registration::first_records`, which `crates/sdk/clippy.toml` bans (PS-960);
+/// the unit tests use `test_signing`, which an integration test cannot reach
+/// because it is `cfg(test)` inside the library.
+pub fn first_records(
+    account: &Account,
+    device_key: &DeviceAuthKey,
+    networks: Vec<NetworkId>,
+    clock: &dyn Clock,
+) -> FirstRecords {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-960): test helper that signs the first records of a test account"
+    )]
+    let records = pigeon_core::registration::first_records(account, device_key, networks, clock);
+    records.unwrap()
 }

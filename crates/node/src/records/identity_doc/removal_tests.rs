@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use pigeon_crypto::identity_records::AccountKeys;
+use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::{IdentityDocStore as _, SqliteIdentityDocStore};
@@ -14,6 +15,7 @@ use crate::records::device_list::{
 };
 use crate::records::fixtures::{Directory, NoBundles, new_key, set_of};
 use crate::records::profile::{ProfileStore as _, SqliteProfileStore};
+use crate::records::verification_gate::keys_of;
 use crate::records::{RecordPublishOutcome, RecordStoreError};
 
 /// Everything Alice has on the node.
@@ -44,7 +46,7 @@ fn removing_an_account_removes_its_document_profile_and_device_list() {
     assert_eq!(node.profiles.fetch(&alice).unwrap(), None);
     assert_eq!(node.lists.fetch(&alice).unwrap(), None);
     assert_eq!(node.rows("device_lists", &alice), 0);
-    assert_eq!(node.docs.account_keys(&alice).unwrap(), None);
+    assert_eq!(keys_of(&*node.docs, &alice).unwrap(), None);
 }
 
 #[test]
@@ -82,7 +84,7 @@ fn removing_an_account_leaves_the_other_accounts_alone() {
     assert!(node.docs.fetch(&bob).unwrap().is_some());
     assert!(node.profiles.fetch(&bob).unwrap().is_some());
     assert!(node.lists.fetch(&bob).unwrap().is_some());
-    assert_eq!(node.docs.account_keys(&bob).unwrap(), Some(node.bob.keys()));
+    assert_eq!(keys_of(&*node.docs, &bob).unwrap(), Some(node.bob.keys()));
 }
 
 #[test]
@@ -154,7 +156,7 @@ fn a_failure_while_removing_keeps_every_row_of_the_account() {
     assert!(matches!(result, Err(RecordStoreError::Database(_))));
     assert_eq!(node.rows("device_lists", &alice), 1);
     assert_eq!(node.rows("identity_docs", &alice), 1);
-    assert!(node.docs.account_keys(&alice).unwrap().is_some());
+    assert!(keys_of(&*node.docs, &alice).unwrap().is_some());
 }
 
 /// The key lookup of a node whose account is removed right after the lookup
@@ -167,8 +169,9 @@ impl AccountKeyLookup for RemovesAfterLookup {
     fn account_keys(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
+        slot: &mut Slot<'_>,
     ) -> Result<Option<AccountKeys>, RecordStoreError> {
-        let keys = self.docs.account_keys(account_id)?;
+        let keys = self.docs.account_keys(account_id, slot)?;
         let _ = self.docs.remove_account(account_id)?;
         Ok(keys)
     }
@@ -184,6 +187,7 @@ fn a_device_list_checked_just_before_its_account_was_removed_is_not_stored() {
             docs: node.docs.clone(),
         }),
         Arc::new(NoBundles),
+        node.gate.clone(),
     )
     .unwrap();
 
@@ -204,6 +208,7 @@ fn a_profile_checked_just_before_its_account_was_removed_is_not_stored() {
         Arc::new(RemovesAfterLookup {
             docs: node.docs.clone(),
         }),
+        node.gate.clone(),
     )
     .unwrap();
 

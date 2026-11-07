@@ -23,7 +23,9 @@
 //! once more before it seals (defence in depth).
 //!
 //! Tier T1 (`os-keychain`), whose factor input `crypto` draws itself, is set
-//! up through [`os_keychain`] (card PS-211), over the same gate.
+//! up through [`os_keychain`] (card PS-211), over the same gate: for a new
+//! root key, or as the re-wrap of the existing root key of a password-only
+//! profile, whose token `pigeon-store` writes onto T1 (card PS-973).
 
 pub mod os_keychain;
 #[cfg(test)]

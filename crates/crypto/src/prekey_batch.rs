@@ -38,6 +38,7 @@ use crate::identity_records::device_list::RemoteDevice;
 use crate::keys::{CurvePublicKey, SIGNATURE_LEN, generate_pair};
 use crate::prekeys::{MAX_PREKEY_ID, OneTimePrekeySecret, PrivateOneTimePrekeys};
 use crate::random::AbortingRng;
+use crate::signature_gate::{Gated, Slot};
 
 /// Draws per key before [`generate_one_time_prekeys`] gives up. A device that
 /// marks a fraction `f` of the 2^24 ids as used fails one key with odds
@@ -197,20 +198,50 @@ impl VerifiedPrekeyBatch {
         node_peer_id: &[u8],
         device: &RemoteDevice,
     ) -> Result<SignedPrekeyBatch, DirectoryError> {
-        let message = batch.signed_message(node_peer_id)?;
+        Self::verify_signature_with(batch, node_peer_id, device, || Ok(()))
+    }
+
+    /// [`Self::verify_signature`] with `slot` asked after the structural rules,
+    /// the account and the writer, right before the signature.
+    ///
+    /// # Errors
+    ///
+    /// [`Gated::Busy`] when the gate is full, with no signature run; otherwise
+    /// [`Gated::Refused`] with the error of [`Self::verify_signature`].
+    pub fn verify_signature_gated(
+        batch: &PrekeyBatch,
+        node_peer_id: &[u8],
+        device: &RemoteDevice,
+        slot: &mut Slot<'_>,
+    ) -> Result<SignedPrekeyBatch, Gated<DirectoryError>> {
+        Self::verify_signature_with(batch, node_peer_id, device, || slot.before_signature())
+    }
+
+    /// The one body of [`Self::verify_signature`] and
+    /// [`Self::verify_signature_gated`].
+    fn verify_signature_with<R: From<DirectoryError>>(
+        batch: &PrekeyBatch,
+        node_peer_id: &[u8],
+        device: &RemoteDevice,
+        before_signature: impl FnOnce() -> Result<(), R>,
+    ) -> Result<SignedPrekeyBatch, R> {
+        let message = batch
+            .signed_message(node_peer_id)
+            .map_err(DirectoryError::from)?;
         if batch.account_id != *device.account_id().as_bytes() {
-            return Err(DirectoryError::WrongAccount);
+            return Err(DirectoryError::WrongAccount.into());
         }
         if batch.device_id != device.device_id().get() {
-            return Err(DirectoryError::DeviceNotActive);
+            return Err(DirectoryError::DeviceNotActive.into());
         }
         let signature = DeviceAuthSignature::from_bytes(&batch.signature)
             .map_err(|_| DirectoryError::InvalidSignature)?;
+        before_signature()?;
         device
             .key()
             .verify(&message, &signature)
             .map_err(|_| DirectoryError::InvalidSignature)?;
-        let encoded = batch.encode()?;
+        let encoded = batch.encode().map_err(DirectoryError::from)?;
         #[cfg(feature = "test-support")]
         crate::work_count::record_hashed_bytes(encoded.len());
         Ok(SignedPrekeyBatch {

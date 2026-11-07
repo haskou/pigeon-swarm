@@ -4,9 +4,9 @@
 //!
 //! Every file of a profile is named after its database `<db>`: the lock
 //! sidecar `<db>.lock`, the files of `key_files::SiblingFile` (the key file,
-//! the locators, the `SQLite` sidecars, the staging database and its journal),
-//! and the temporary files of an atomic write, `<file>.tmp` and
-//! `<file>.tmp-<n>`. A database whose own name were one of these, say
+//! the locators, the `SQLite` sidecars, the staging database and its journal,
+//! the attempt list), and the temporary files of an atomic write, `<file>.tmp`
+//! and `<file>.tmp-<n>`. A database whose own name were one of these, say
 //! `<other>.rootkey`, would get the lock `<other>.rootkey.lock`, which is not
 //! the lock of `<other>`; with it, the removal of that "profile" would remove
 //! the live key file of `<other>` while another process holds the lock of
@@ -31,7 +31,7 @@
 //!   `AUX .db` as the device `AUX` (`RtlIsDosDeviceName_U`);
 //! - it does not end, in any ASCII case, in a reserved tail: `.lock`,
 //!   `.rootkey`, `.locator-<2 hex>`, `-wal`, `-shm`, `-journal`, `.creating`,
-//!   `.tmp`, `.tmp-<digits>`.
+//!   `.t1-attempts`, `.tmp`, `.tmp-<digits>`.
 //!
 //! With the closed set of `SiblingFile`, this keeps every name a key-file
 //! target or a temporary file can take apart from every file of every other
@@ -52,15 +52,17 @@ const NUMBERED_DEVICE_STEMS: [&str; 2] = ["COM", "LPT"];
 
 /// Tails compared as they are, ignoring ASCII case: the lock sidecar, the key
 /// file, the `SQLite` sidecars (`-journal` also ends `.creating-journal`), the
-/// staging database of an activation, and the fixed temporary file of an
-/// atomic write (`key_files::write_atomically`).
-const FIXED_TAILS: [&str; 7] = [
+/// staging database of an activation, the attempt list of T1 set-ups (card
+/// PS-967), and the fixed temporary file of an atomic write
+/// (`key_files::write_atomically`).
+const FIXED_TAILS: [&str; 8] = [
     super::LOCK_SUFFIX,
     ".rootkey",
     "-wal",
     "-shm",
     "-journal",
     ".creating",
+    ".t1-attempts",
     ".tmp",
 ];
 
@@ -107,8 +109,9 @@ fn has_device_stem(name: &[u8]) -> bool {
 
 /// Whether `name` ends, ignoring ASCII case, in a tail of a file beside a
 /// profile: a fixed tail, `.locator-` and two hex digits, or `.tmp-` and one
-/// or more decimal digits.
-fn ends_in_reserved_tail(name: &[u8]) -> bool {
+/// or more decimal digits. Also the rule of `key_files::write_user_file`, which
+/// refuses a user file with such a tail (card PS-868).
+pub(crate) fn ends_in_reserved_tail(name: &[u8]) -> bool {
     FIXED_TAILS
         .iter()
         .any(|tail| ends_with_ignoring_ascii_case(name, tail.as_bytes()))

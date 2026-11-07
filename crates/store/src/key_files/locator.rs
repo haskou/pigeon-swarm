@@ -10,7 +10,10 @@ use crate::error::StoreError;
 const FORMAT_VERSION: u8 = 1;
 /// Largest locator file (ADR 0008 section 2.10).
 pub const LOCATOR_MAX_LEN: usize = 4096;
-/// The kinds that have a locator (ADR 0008 section 2.8: T0 and T1).
+/// The kinds that have a locator (ADR 0008 section 2.8: T0 and T1). For the
+/// checks of [`Locator::new`] and the stray loop of an unlock; a removal loops
+/// over the hardware kinds alone and lists the locator of kind `0x10` first
+/// (card PS-963).
 pub(super) const KINDS_WITH_A_LOCATOR: [u8; 5] = [0x01, 0x02, 0x03, 0x04, 0x10];
 
 /// A factor locator (ADR 0008 section 2.10): the kind and the platform's

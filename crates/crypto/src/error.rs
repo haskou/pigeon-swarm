@@ -215,6 +215,12 @@ pub enum LocalProtectionError {
     /// edited wrap. The three are not told apart on purpose.
     #[error("the password or the device key is wrong")]
     WrongPasswordOrFactor,
+    /// A re-wrap onto another kind was given a wrapped database key that the
+    /// root key just opened does not open: the two come from different
+    /// profiles, or the file was edited (card PS-973, holder SL-HOLD-PS973 H2
+    /// s3). Checked before the key store is asked anything; nothing was stored.
+    #[error("the database key belongs to another root key")]
+    DatabaseKeyOfAnotherRootKey,
     /// The private prekeys to seal hold more one-time prekeys than the
     /// spec allows a device (spec section 4.5: at most 100 per device,
     /// `MAX_HELD_ONE_TIME_PREKEYS`). Nothing was sealed.

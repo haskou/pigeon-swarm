@@ -10,6 +10,8 @@ use pigeon_crypto::error::{CryptoError, LocalProtectionError, PasswordError, See
 use pigeon_platform::profile_lock::{LockError, ProfileLock};
 use pigeon_store::error::StoreError;
 
+use super::{held_lock::HeldLock, key_protection::SetUpRefusal};
+
 /// Why a profile could not be opened or created. No variant carries the
 /// password, the seed or a key.
 #[derive(Debug, thiserror::Error)]
@@ -82,6 +84,12 @@ pub enum ProfileError {
     /// The key file or the database could not be used.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The T1 set-up of a new profile was refused before it wrote anything but
+    /// the record of its attempt (ADR 0008 section 2.10, card PS-959): temporary,
+    /// so the user retries, or takes the password-only choice
+    /// ([`FirstRunChoice`](super::FirstRunChoice)), which creates a T2 profile.
+    #[error(transparent)]
+    KeyStoreSetUp(SetUpRefusal),
     /// The profile keeps no sealed seed: it was made before PS-826 and no open
     /// with its seed has sealed it yet. Open it once with the seed (that open
     /// seals it), then the password alone opens it. Nothing was written.
@@ -101,12 +109,12 @@ fn lock_error(error: LockError) -> ProfileError {
 
 /// Takes the single-open lock of the profile file, except inside
 /// [`Profile::sharing_the_file`] in a unit test.
-pub(super) fn take_the_lock(database_path: &Path) -> Result<Option<ProfileLock>, ProfileError> {
+pub(super) fn take_the_lock(database_path: &Path) -> Result<HeldLock, ProfileError> {
     #[cfg(test)]
     if super::sharing::is_on() {
-        return Ok(None);
+        return Ok(HeldLock::Shared {});
     }
     ProfileLock::acquire(database_path)
-        .map(Some)
+        .map(HeldLock::Held)
         .map_err(lock_error)
 }

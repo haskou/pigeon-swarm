@@ -80,6 +80,11 @@ impl Node {
         let gate_limits = config
             .gate_limits()
             .map_err(|err| NodeError::Build(err.to_string()))?;
+        let job_bound = config
+            .verification_limits()
+            .map_err(|err| NodeError::Build(err.to_string()))?
+            .directory_jobs()
+            .get();
         let mut swarm = build_swarm_with_identity(
             keypair,
             config.request_timeout(),
@@ -102,7 +107,7 @@ impl Node {
             ),
             redial_interval: config.redial_interval(),
             request_policy: RequestPolicy::new(config, &gate_limits),
-            directory: DirectoryJobs::none(),
+            directory: DirectoryJobs::none(job_bound),
             mailbox_v1: None,
             connected: HashSet::new(),
         })
@@ -277,13 +282,25 @@ impl Node {
     }
 
     fn send_directory_answer(&mut self, finished: Finished) {
-        let sent = self
-            .swarm
-            .behaviour_mut()
-            .directory
-            .send_response(finished.channel, finished.response);
-        if sent.is_err() {
-            tracing::warn!("directory response not sent: the requester went away");
+        let Finished {
+            channel,
+            response,
+            slot,
+        } = finished;
+        // A request dropped by a full verification gate has no answer: the
+        // channel is dropped, which ends the stream with no bytes (spec 4.5). No
+        // log line: a flood must not also flood the log.
+        if let Some(response) = response {
+            let sent = self
+                .swarm
+                .behaviour_mut()
+                .directory
+                .send_response(channel, response);
+            if sent.is_err() {
+                tracing::warn!("directory response not sent: the requester went away");
+            }
         }
+        // The job slot returns only now, with the answer taken by the swarm.
+        drop(slot);
     }
 }

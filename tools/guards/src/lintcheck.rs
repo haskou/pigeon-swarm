@@ -109,7 +109,8 @@ pub(crate) fn check_configuration(
         let mut hits = lintconfig::manifest_suppressions(&text);
         hits.extend(lintconfig::negative_control_enabling(
             &text,
-            *label == rules::CRYPTO_CRATE,
+            label,
+            rules::NEGATIVE_CONTROL_CRATES,
         ));
         report_hits(report, label, workspace_root, manifest, &hits);
         clippycfg::check_manifest(label, &shown_path(workspace_root, manifest), &text, report);

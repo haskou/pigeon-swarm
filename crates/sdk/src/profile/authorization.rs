@@ -10,7 +10,7 @@
 //! holds in memory since it opened is not a proof, because it stays in memory
 //! for as long as the profile is open. The entry points that act on the
 //! account's behalf take the proof **by value** (`ExistingDevice::send` and
-//! [`crate::revocation::sign_revocation`]), so a call without it does not
+//! [`crate::DeviceIdentity::publish_device_revocation`]), so a call without it does not
 //! compile, and a proof serves one operation: it is not `Clone`, `Copy` or
 //! `Default`, and it has no public constructor or field.
 //!
@@ -28,12 +28,13 @@
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, error::CryptoError, kdf::RamPolicy,
-    local_protection::unlock_password_only, password::Password,
+    account::AccountId, device::DeviceId, error::CryptoError, kdf::RamPolicy, password::Password,
 };
 use pigeon_store::key_files::{KeyFiles, PlatformFiles};
 
-use super::{Environment, Profile, ProfileError, stored_seed::open_stored};
+use super::{
+    Environment, Profile, ProfileError, key_protection::unlock_root_key, stored_seed::open_stored,
+};
 
 /// How the user proved to be present. Only the password exists in this build;
 /// the enum leaves the place of the user presence result (see the module).
@@ -55,6 +56,27 @@ pub struct UserAuthorization {
     account_id: AccountId,
     device_id: DeviceId,
     method: AuthorizationMethod,
+}
+
+/// An authorization that an operation has spent for one account and device:
+/// the witness the publication of a revocation carries
+/// (`own_list::OwnListOperation`), so the one shared publication of the own
+/// `DeviceList` cannot be asked to revoke a key without the password having
+/// been checked (card PS-816, H3). Only [`UserAuthorization::spend_for`] makes
+/// one (private constructor); it has no `Debug`, `Clone`, `Copy` or `Default`,
+/// so it serves one publication.
+#[must_use = "a spent authorization is the witness of one publication"]
+pub(crate) struct SpentAuthorization {
+    account_id: AccountId,
+    device_id: DeviceId,
+}
+
+impl SpentAuthorization {
+    /// Consumes the witness for a publication of `account_id` by the device
+    /// `device_id`: whether it was spent for exactly that account and device.
+    pub(crate) fn consume_for(self, account_id: &AccountId, device_id: DeviceId) -> bool {
+        self.account_id == *account_id && self.device_id == device_id
+    }
 }
 
 /// Why an authorization could not serve an operation.
@@ -90,9 +112,15 @@ impl UserAuthorization {
     /// # Errors
     /// [`AuthorizationError::ForAnotherDevice`] for another account or device id;
     /// [`AuthorizationError::Crypto`] when the account id cannot be derived.
-    pub(crate) fn spend_for(self, account: &Account) -> Result<(), AuthorizationError> {
+    pub(crate) fn spend_for(
+        self,
+        account: &Account,
+    ) -> Result<SpentAuthorization, AuthorizationError> {
         if account.account_id()? == self.account_id && account.device_id() == self.device_id {
-            Ok(())
+            Ok(SpentAuthorization {
+                account_id: self.account_id,
+                device_id: self.device_id,
+            })
         } else {
             Err(AuthorizationError::ForAnotherDevice)
         }
@@ -118,7 +146,8 @@ impl Profile {
     /// require (spec section 3.2).
     ///
     /// The password opens the wrap in the profile's key file again (Argon2id,
-    /// about a second and 256 MiB), so a person who finds the app unlocked
+    /// about a second and 256 MiB; on a T1 profile with the factor of the OS
+    /// credential store too), so a person who finds the app unlocked
     /// cannot link or revoke without it. The wrap is not rewritten and its
     /// parameters are not raised here: that belongs to the unlock at open.
     /// Call it on a blocking thread, like [`Profile::open`].
@@ -135,16 +164,17 @@ impl Profile {
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let password = Password::for_unlock(typed)?;
         let files = KeyFiles::new(&self.database_path, &PlatformFiles)?;
-        let (key_file, _locator) = files.read_for_unlock()?;
-        let environment = Environment::without_raise();
-        let unlocked = environment.with(|unlock_environment| {
-            unlock_password_only(
-                &key_file.root_key,
-                &password,
-                RamPolicy::Checked,
-                unlock_environment,
-            )
-        })?;
+        let (key_file, locator) = files.read_for_unlock()?;
+        // By the kind of the key file, as at an open (ADR 0008 section 2.7 rule
+        // 4): a T1 profile confirms with the password and the factor. Nothing is
+        // cleaned up or removed here (holder SL-HOLD-PS959-r3 P1).
+        let unlocked = unlock_root_key(
+            &key_file,
+            locator.as_ref(),
+            &password,
+            RamPolicy::Checked,
+            &Environment::without_raise(),
+        )?;
         // The wrap that the password opened is the one of **this** profile only
         // if its root key opens the seed sealed in this profile's database. A
         // key file copied in from another profile, and a path that now leads to

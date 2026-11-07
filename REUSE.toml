@@ -29,6 +29,7 @@ path = [
     "crates/**",
     "apps/**",
     "e2e/**",
+    "fuzz/**",
     "site/**",
     "tools/guards/**",
     "tools/dev/**",
@@ -68,6 +69,7 @@ SPDX-License-Identifier = "AGPL-3.0-only"
 path = [
     "Cargo.lock",
     "tools/guards/Cargo.lock",
+    "fuzz/Cargo.lock",
     "tools/dev/selftest/Cargo.lock",
     "LICENSE",
     ".gitignore",

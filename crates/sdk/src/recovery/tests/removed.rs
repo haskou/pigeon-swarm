@@ -4,13 +4,15 @@
 //! prekeys, which `activate`, `finish` and `resume` all end with, sends
 //! nothing.
 
-use pigeon_platform::clock::SystemClock;
-
+use super::TestClock;
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
     profile::own_observation::tests::Scene,
-    recovery::{RecoveryError, activate::publish_device_keys},
+    recovery::{
+        RecoveryError,
+        publication::{KeysRequest, ToPublish, publish_device_keys},
+    },
     scripted::ScriptedNode,
 };
 
@@ -23,11 +25,14 @@ async fn a_removed_device_publishes_no_bundle_and_no_prekeys() {
 
     let published = publish_device_keys(
         &mut directory,
-        &account,
-        scene.profile.device().auth_key(),
         &scene.profile,
-        1,
-        &SystemClock,
+        ToPublish::Fresh,
+        &KeysRequest {
+            account: &account,
+            node_address: "/ip4/127.0.0.1/tcp/4001/p2p/a-scripted-node",
+            one_time_prekeys: 1,
+            clock: &TestClock,
+        },
     )
     .await;
 

@@ -17,9 +17,10 @@
 //! 0008 section 2.10, checked by PS-095) and a directory cannot be opened for
 //! `fsync`; steps 1 to 3 are the same.
 //!
-//! Nothing here interprets the bytes: the formats belong to `pigeon-crypto`
-//! and `pigeon-store`. This module only reads with a size cap, writes
-//! atomically, removes, and reports or tightens the mode.
+//! Nothing here interprets the bytes of a key file or a locator (the formats of
+//! `pigeon-crypto` and `pigeon-store`); the attempt list is the one exception
+//! (module `attempt_list`, ADR 0008 section 2.10). This module reads with a size
+//! cap, writes atomically, removes, and reports or tightens the mode.
 //!
 //! **Every mutation is bound to the profile lock (card PS-865, holder decision
 //! SL-HOLD865).** [`write_atomically`], [`create_new_atomically`] and
@@ -28,20 +29,37 @@
 //! or removing it under another open of the profile is key loss, so no code
 //! may do either without holding the lock of that very database. The reads,
 //! the mode report and [`restrict_to_owner`] change no content and keep a
-//! path. The forms that take a path are private to this module.
+//! path. The forms that take a path are private to this module. A rewrite and
+//! a removal also clear the temporaries of their file (module `temporaries`).
+//! The rename of the staging database onto the database path takes a
+//! [`StagingPromotion`], minted from the lock too, and syncs before and after
+//! (module `promotion`, card PS-880).
 //!
 //! [`ProfileLock`]: crate::profile_lock::ProfileLock
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod attempt_list;
+mod promotion;
+mod read;
 mod target;
+mod temporaries;
+mod user_file;
 
+pub use attempt_list::{
+    ATTEMPT_LIST_MAX_LEN, AttemptEntry, AttemptList, AttemptOrigin, MAX_ATTEMPTS,
+    MalformedAttemptList, RecordAttemptError, RecordedAttempt, record_attempt,
+    record_superseded_name, retire_attempts,
+};
+pub use promotion::{StagingPromotion, promote_staging};
+pub use read::{ReadError, read_bounded};
 #[cfg(test)]
 pub(crate) use target::every_sibling_file;
 pub use target::{KeyFileTarget, SiblingFile, TargetRole};
+pub use user_file::write_user_file;
 
 /// How many names of temporary files [`create_new_atomically`] tries before it
 /// gives up: each failed try found a file of that name already there (a
@@ -54,50 +72,18 @@ const MAX_TEMPORARY_ATTEMPTS: u32 = 1024;
 /// already used is skipped.
 static NEXT_TEMPORARY_NUMBER: AtomicU64 = AtomicU64::new(0);
 
-/// Why a key file could not be read.
-#[derive(Debug)]
-pub enum ReadError {
-    /// The file does not exist.
-    NotFound,
-    /// The file is larger than the caller's cap; nothing past the cap was read.
-    TooLarge,
-    /// Any other I/O failure (permission, device).
-    Io(io::Error),
-}
-
-/// Reads `path` whole, refusing a file larger than `max_len` bytes before
-/// reading past the cap (ADR 0008 section 2.10: 4096 for locators).
-///
-/// # Errors
-///
-/// [`ReadError::NotFound`], [`ReadError::TooLarge`] or [`ReadError::Io`].
-pub fn read_bounded(path: &Path, max_len: usize) -> Result<Vec<u8>, ReadError> {
-    let file = File::open(path).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => ReadError::NotFound,
-        _ => ReadError::Io(error),
-    })?;
-    let cap = u64::try_from(max_len).unwrap_or(u64::MAX).saturating_add(1);
-    let mut bytes = Vec::new();
-    file.take(cap)
-        .read_to_end(&mut bytes)
-        .map_err(ReadError::Io)?;
-    if bytes.len() > max_len {
-        return Err(ReadError::TooLarge);
-    }
-    Ok(bytes)
-}
-
 /// Replaces the file of `target` with `bytes` atomically and durably,
 /// owner-only (see the module documentation for the steps).
 ///
-/// A temporary file left by an earlier crash (`<file>.tmp`) is removed first:
-/// it never held a committed value, the rename is the commit.
+/// The temporaries an earlier crash left (`<file>.tmp`, `<file>.tmp-<n>`) of a
+/// key file or a locator are removed first: the rename is the commit, and a
+/// numbered one can keep the wrap this write replaces (module `temporaries`).
 ///
 /// # Errors
 ///
 /// Any I/O failure; the file is then unchanged.
 pub fn write_atomically(target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-    write_atomically_at(&target.into_path(), bytes)
+    write_atomically_at(&temporaries::swept_path(target)?, bytes)
 }
 
 /// Like [`write_atomically`], but fails with [`io::ErrorKind::AlreadyExists`]
@@ -109,18 +95,19 @@ pub fn write_atomically(target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<(
 /// [`io::ErrorKind::AlreadyExists`], or any I/O failure of the write or the
 /// link; the file is then absent or unchanged.
 pub fn create_new_atomically(target: KeyFileTarget<'_>, bytes: &[u8]) -> io::Result<()> {
-    create_new_atomically_at(&target.into_path(), bytes)
+    create_new_atomically_at(&target.into_path()?, bytes)
 }
 
-/// Removes the file of `target` and makes the removal durable. A missing file
-/// is not an error (the removal is the completion of an explicit re-wrap, ADR
-/// 0008 section 2.10, and may be repeated after a crash).
+/// Removes the file of `target` and makes the removal durable, the temporaries
+/// of a key file or a locator first (module `temporaries`). A missing file is
+/// not an error (the removal is the completion of an explicit re-wrap, ADR 0008
+/// section 2.10, and may be repeated after a crash).
 ///
 /// # Errors
 ///
-/// Any other I/O failure.
+/// Any other I/O failure; after a failure on a temporary the file is kept.
 pub fn remove(target: KeyFileTarget<'_>) -> io::Result<()> {
-    remove_at(&target.into_path())
+    remove_at(&temporaries::swept_path(target)?)
 }
 
 /// [`write_atomically`] on a path: private, so only a lock-bound target
@@ -141,14 +128,15 @@ fn write_atomically_at(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// several callers on one path exactly one link succeeds and the file then
 /// holds that caller's bytes; every other caller gets
 /// [`io::ErrorKind::AlreadyExists`] and never a missing-file error, because
-/// no caller touches the temporary file of another.
+/// no caller touches the temporary file of another: only a rewrite or a removal
+/// sweeps them, and that holds the profile lock, as the target of a create does.
 ///
 /// Needs hard links: FAT and exFAT volumes are **not supported** for the
 /// profile directory (the link fails, so creation fails cleanly and nothing
 /// is overwritten). The result of the link is what counts: once it
 /// succeeded, a temporary file that cannot be removed is left behind and is
 /// not an error. A crash between the write and the link leaves one such
-/// file; nothing reads it and no later call removes it.
+/// file; nothing reads it, and the next rewrite or removal removes it.
 ///
 /// # Errors
 ///
@@ -179,9 +167,7 @@ fn write_unique_temporary(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let base = temporary_path(path)?;
     for _ in 0..MAX_TEMPORARY_ATTEMPTS {
         let number = NEXT_TEMPORARY_NUMBER.fetch_add(1, Ordering::Relaxed);
-        let mut name = base.clone().into_os_string();
-        name.push(format!("-{number}"));
-        let temporary = PathBuf::from(name);
+        let temporary = temporaries::numbered_path(&base, &number.to_string());
         match create_new_private(&temporary) {
             Ok(file) => {
                 // The handle is closed inside `write_and_sync` before any
@@ -356,11 +342,7 @@ fn create_exclusive(path: &Path) -> io::Result<File> {
 
 #[cfg(unix)]
 fn sync_directory(path: &Path) -> io::Result<()> {
-    let directory = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    File::open(directory)?.sync_all()
+    File::open(temporaries::directory_of(path))?.sync_all()
 }
 
 #[cfg(not(unix))]
@@ -441,6 +423,37 @@ mod tests {
         write_atomically_at(&path, b"second").expect("replace");
         assert_eq!(read_bounded(&path, 4096).expect("read"), b"second");
         assert!(!temporary_path(&path).expect("named").exists());
+    }
+
+    /// Card PS-979 (mutant m2 of PS-967): the rename is durable only once its
+    /// directory is synced, so a directory that cannot be opened for the sync
+    /// fails the write. Mode 0o300 lets the temporary be created and renamed
+    /// but refuses the read-only open of the directory. Root opens a directory
+    /// of any mode, so the test asserts it is not running as root instead of
+    /// skipping: it can never pass without proving the sync.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_whose_directory_cannot_be_synced_fails() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("profile.db.t1-attempts");
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o300)).expect("chmod");
+        let mode_binds = fs::read_dir(directory.path()).is_err();
+        let written = write_atomically_at(&path, b"list");
+        // Restored before any assertion, so the temporary directory is removed.
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700))
+            .expect("chmod back");
+
+        assert!(
+            mode_binds,
+            "run as a user the directory mode binds, not root"
+        );
+        assert_eq!(
+            written
+                .expect_err("the sync cannot open the directory")
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 
     #[cfg(unix)]
@@ -591,6 +604,16 @@ mod tests {
         let mut lock = ProfileLock::acquire(&directory.path().join("profile")).expect("lock");
 
         for file in target::every_sibling_file() {
+            if file == SiblingFile::AttemptList {
+                let prepared = crate::keystore::PreparedLocator::for_tests(
+                    crate::keystore::KeyLocator::new(b"mine".to_vec()),
+                );
+                let attempt = record_attempt(lock.sibling_target(file), prepared).expect("record");
+                drop(attempt);
+                let mine = [crate::keystore::KeyLocator::new(b"mine".to_vec())];
+                retire_attempts(lock.sibling_target(file), &mine).expect("retire");
+                continue;
+            }
             write_atomically(lock.sibling_target(file), b"mine").expect("write");
             remove(lock.sibling_target(file)).expect("remove");
         }

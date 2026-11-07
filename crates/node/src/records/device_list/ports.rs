@@ -8,6 +8,7 @@ use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::device_join::DeviceListJoin;
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
+use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::Connection;
 
@@ -61,14 +62,26 @@ pub enum PublishOutcome {
 /// The answer can still be out of date by the time the store has its lock (the
 /// account removed, or created again with another ML-DSA key), so the store
 /// compares the keys it used with the stored document inside its transaction.
+///
+/// **Only a publish asks for the keys** (PS-397, holder note H5): a lookup that
+/// finds no keys in memory verifies the stored document, which is a signature
+/// check, so it takes the permit of the request's `slot` and is dropped when the
+/// gate is full. A fetch, the join of an account and the custodian lookup never
+/// ask for keys: they must not wait for a permit.
 pub trait AccountKeyLookup: Send + Sync {
-    /// The keys of `account_id`, or `None` if no `IdentityDoc` is stored.
+    /// The keys of `account_id`, or `None` if no `IdentityDoc` is stored. A
+    /// lookup that hits the in-memory keys touches `slot` not at all; one that
+    /// has to verify the stored document does it through `slot`, whatever the
+    /// answer turns out to be.
     ///
     /// # Errors
     /// [`RecordStoreError`] when the lookup fails; it must not carry a secret.
+    /// [`RecordStoreError::VerificationsBusy`] when the stored document had to be
+    /// verified and the gate was full.
     fn account_keys(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
+        slot: &mut Slot<'_>,
     ) -> Result<Option<AccountKeys>, RecordStoreError>;
 }
 
@@ -152,7 +165,11 @@ pub trait DeviceListStore: Send + Sync {
     ) -> Result<Option<Vec<u8>>, RecordStoreError>;
 
     /// The node's join for the account, or `None` before its first list or
-    /// without an `IdentityDoc`.
+    /// without an `IdentityDoc` (removing an account deletes its list row in the
+    /// same transaction). Verifies no signature and takes no permit: the stored
+    /// state is read back for the account the caller names, never through its
+    /// keys, so the join, the active holder and the custodian lookup never wait
+    /// for the verification gate (PS-397, holder note H5).
     ///
     /// # Errors
     /// [`RecordStoreError::CorruptJoin`] if the stored join is not valid: a

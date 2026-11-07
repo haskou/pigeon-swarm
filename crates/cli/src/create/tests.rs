@@ -51,11 +51,7 @@ impl SeedFile {
 
     /// The program's side: appends, as a duplicate of standard output would.
     fn output(&self) -> UnbufferedStdout {
-        let file = fs::File::options()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .unwrap();
+        let file = crate::test_files::open_for_append(&self.path).unwrap();
         UnbufferedStdout::from_file(file)
     }
 

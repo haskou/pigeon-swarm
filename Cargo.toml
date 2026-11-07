@@ -59,6 +59,11 @@ libp2p = { version = "=0.57.1", default-features = false, features = [
 prost = "0.14.4"
 prost-build = "0.14.4"
 rand = "0.10.3"
+# `nix` reads the peer credentials of the Secret Service socket in `pigeon-platform` (PS-982, ruling
+# SL-ASK-PS023): `UnixCredentials` holds a plain `pid_t`, so a peer in another pid namespace (pid 0) is a
+# valid value, where `rustix` 1.1.5 `socket_peercred` builds a non-zero `Pid` from it (rustix issue 1698).
+# 0.30.1 is the version already in the lockfile (through `rtnetlink`); `socket` is the only feature used.
+nix = { version = "=0.30.1", default-features = false, features = ["socket"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 # `rustix` is the safe wrapper over `setrlimit` and `prctl` (platform crate,
 # process hardening); `process` is the only feature used.
@@ -72,6 +77,11 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 trybuild = "1.0.122"
 zeroize = "1.9.1"
+# The Secret Service adapter of `pigeon-platform`, on Linux only (PS-839, ADR 0008 section 2.6, holder
+# SL-HOLD-PS839-r2): exact pin, no default features, `default-rt` alone. No `tracing`, `proxy`, `tokio`,
+# `p2p`, `unixexec` or `ibus`. A bump goes through the pin row of `zbus` and `zruntime` in
+# tools/guards/src/lockfile/pins.rs and a new read of the reachable paths.
+zbus = { version = "=6.2.1", default-features = false, features = ["default-rt"] }
 
 # Cryptographic dependencies of `pigeon-crypto` only (PS-014; the architecture
 # guard rejects them in any other crate). ADR 0001 section 2.8 pins libsignal by

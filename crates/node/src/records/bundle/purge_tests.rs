@@ -275,7 +275,13 @@ fn node_with_probe(
         fail_after,
         seen: Mutex::new(Vec::new()),
     });
-    let lists = SqliteDeviceListStore::open(&node.path, node.docs.clone(), probe.clone()).unwrap();
+    let lists = SqliteDeviceListStore::open(
+        &node.path,
+        node.docs.clone(),
+        probe.clone(),
+        node.gate.clone(),
+    )
+    .unwrap();
     (node, lists, probe)
 }
 

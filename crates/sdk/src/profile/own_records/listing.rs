@@ -26,6 +26,7 @@
 //! [`OpenMode::OpenUnconfirmed`]: crate::profile::OpenMode::OpenUnconfirmed
 //! [`ProfileError::ListingUnconfirmed`]: crate::profile::ProfileError::ListingUnconfirmed
 
+use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
@@ -41,40 +42,8 @@ use pigeon_store::own_records::{self, Observed};
 use super::PublishedRecords;
 use crate::{
     error::SdkError,
-    peer::verify_device_list,
     profile::{Profile, own_observation::Keep},
 };
-
-/// A `DeviceList` of the profile's own account exactly as a node served it,
-/// with the list its bytes verify to (no held list joined). The confirmation
-/// of a recovery's listing takes one, so the served list that confirms is
-/// observed from its bytes after the baseline (ADR 0027 section 2.2; review
-/// SL-PS804 M1).
-pub(crate) struct ServedOwnList {
-    bytes: Vec<u8>,
-    list: VerifiedDeviceList,
-}
-
-impl ServedOwnList {
-    /// Verifies `bytes` under `keys`, the account's keys.
-    ///
-    /// # Errors
-    /// [`SdkError::PeerRecord`] for a list that does not verify.
-    pub(crate) fn verify(bytes: Vec<u8>, keys: &AccountKeys) -> Result<Self, SdkError> {
-        let list = verify_device_list(&bytes, keys, None)?;
-        Ok(Self { bytes, list })
-    }
-
-    /// The verified list.
-    pub(crate) const fn list(&self) -> &VerifiedDeviceList {
-        &self.list
-    }
-
-    /// The bytes as served, for the observation step.
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
-}
 
 /// Where a device key stands in a `DeviceList` or a join of lists, for the
 /// decisions of the recovery (ADR 0025 2.8.4, point 2).
@@ -219,7 +188,7 @@ impl Profile {
         &self,
         account_id: &AccountId,
         keys: &AccountKeys,
-        served: &ServedOwnList,
+        served: &VerifiedOwnList,
     ) -> Result<(), SdkError> {
         if !self.listing_confirmable(account_id, served.list())? {
             return Err(SdkError::OwnRecordInvalid(RecordError::UnknownDevice));

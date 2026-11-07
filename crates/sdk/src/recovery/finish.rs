@@ -11,7 +11,8 @@
 //! anything. Both fetch and verify the list a node serves, join it to the kept
 //! list and decide in the order of the ADR (`decide`); every list they sign is
 //! the join itself signed again above `max(kept, fetched)`
-//! ([`sign_join`](pigeon_core::joined_list::sign_join)), published with the `STALE`
+//! ([`sign_own_list`](pigeon_core::own_list::sign_own_list), through the shared
+//! [`publish_own_device_list`](crate::own_list::publish_own_device_list)), published with the `STALE`
 //! rounds of LV15, and every `STALE` round decides again on the new join. A
 //! profile is removed only after a verified served list shows its key revoked,
 //! or when it never kept a list (nothing ever left the device).
@@ -22,11 +23,13 @@ use pigeon_crypto::{clock::Clock, error::RecordError};
 
 use self::rounds::{Unfinished, ensure_leftover_unlisted};
 use super::{
-    activate::{Recovered, publish_device_keys},
+    TypedSeedProof,
+    activate::Recovered,
     candidate::RecoveryCandidate,
     discard::discard_new_profile,
     error::RecoveryError,
     gate::GateResult,
+    publication::{KeysRequest, publish_device_keys, to_publish},
 };
 use crate::{
     directory::DirectoryClient, error::SdkError, identity::DeviceIdentity,
@@ -82,7 +85,9 @@ impl RecoveryCandidate {
     ///    with the key revoked, published, and the profile removed as in 2;
     /// 4. the served list lists the key alone under its id: the mark is
     ///    cleared (the kept version is not lowered) and the bundle and the
-    ///    `one_time_prekeys` one-time prekeys are published;
+    ///    `one_time_prekeys` one-time prekeys are published (the signed bytes of
+    ///    an earlier attempt, when the profile kept them, are sent again and the
+    ///    number is ignored; card PS-738);
     /// 5. otherwise the join, which lists the key again, is signed above
     ///    `max(kept, fetched)` and published, and the listing is confirmed on
     ///    the list the node then serves.
@@ -111,6 +116,7 @@ impl RecoveryCandidate {
         clock: &dyn Clock,
     ) -> Result<Finish, RecoveryError> {
         gate.require()?;
+        let proof = TypedSeedProof(self.account_id);
         let Some((profile, unfinished, mut directory)) = self
             .open_for_settling(connector, database_path, password)
             .await?
@@ -120,8 +126,8 @@ impl RecoveryCandidate {
         let settled = settle(
             &mut directory,
             &unfinished.context(&profile),
+            proof,
             Intent::Finish,
-            0,
         )
         .await?;
         match settled {
@@ -130,16 +136,16 @@ impl RecoveryCandidate {
                 Ok(Finish::Removed(Removal::KeyRevoked))
             }
             Settled::Confirmed { list_version } => {
-                profile
-                    .check_room_for_publication(one_time_prekeys)
-                    .map_err(SdkError::from)?;
                 let published = publish_device_keys(
                     &mut directory,
-                    &unfinished.account,
-                    profile.device().auth_key(),
                     &profile,
-                    one_time_prekeys,
-                    clock,
+                    to_publish(&profile)?,
+                    &KeysRequest {
+                        account: &unfinished.account,
+                        node_address: &unfinished.node_address,
+                        one_time_prekeys,
+                        clock,
+                    },
                 )
                 .await?;
                 Ok(Finish::Recovered(Box::new(Recovered {
@@ -169,6 +175,7 @@ impl RecoveryCandidate {
         gate: GateResult,
     ) -> Result<Removal, RecoveryError> {
         gate.require()?;
+        let proof = TypedSeedProof(self.account_id);
         let Some((profile, unfinished, mut directory)) = self
             .open_for_settling(connector, database_path, password)
             .await?
@@ -178,8 +185,8 @@ impl RecoveryCandidate {
         match settle(
             &mut directory,
             &unfinished.context(&profile),
+            proof,
             Intent::GiveUp,
-            0,
         )
         .await?
         {

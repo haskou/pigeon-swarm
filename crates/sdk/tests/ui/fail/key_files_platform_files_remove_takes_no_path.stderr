@@ -7,7 +7,7 @@ error[E0308]: mismatched types
   |                           arguments to this method are incorrect
   |
 note: method defined here
- --> $WORKSPACE/crates/store/src/key_files.rs
+ --> $WORKSPACE/crates/store/src/key_files/file_system.rs
   |
   |     fn remove(&self, target: KeyFileTarget<'_>) -> io::Result<()>;
   |        ^^^^^^

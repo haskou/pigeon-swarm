@@ -12,17 +12,14 @@
 
 mod support;
 
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
-};
+use std::{sync::Arc, time::SystemTime};
 
 use libp2p::{Multiaddr, multiaddr::Protocol};
 use pigeon_core::{
     account::Account,
     envelope::Envelope,
     frame::{self, FrameLayout},
-    registration::{first_records, network_ids},
+    registration::network_ids,
 };
 use pigeon_crypto::{
     clock::Clock,
@@ -42,6 +39,7 @@ use pigeon_crypto::{
     write_grant::WriteGrant,
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
+use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
     Libp2pConnector, LinkingCode, LinkingError,
@@ -70,7 +68,7 @@ impl Existing {
         let account = Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[b"public".to_vec()]).unwrap();
-        let records = first_records(&account, &device_key, networks, &SystemClock).unwrap();
+        let records = support::first_records(&account, &device_key, networks, &SystemClock);
         let doc = VerifiedIdentityDoc::verify(
             &records.identity_doc,
             &account.account_id().unwrap(),
@@ -104,7 +102,7 @@ impl Existing {
 struct NewDevice {
     identity: TemporaryIdentity,
     bundle: VerifiedLinkingBundle,
-    code: String,
+    code: zeroize::Zeroizing<String>,
 }
 
 fn now_ms() -> u64 {
@@ -156,27 +154,8 @@ fn manual_clock() -> Arc<ManualClock> {
     Arc::new(ManualClock::at(SystemTime::now()))
 }
 
-/// A monotonic clock the test moves by hand.
-struct ManualMonotonic(Mutex<Duration>);
-
-impl ManualMonotonic {
-    fn new() -> Arc<Self> {
-        Arc::new(Self(Mutex::new(Duration::ZERO)))
-    }
-
-    fn advance(&self, by: Duration) {
-        *self.0.lock().unwrap() += by;
-    }
-}
-
-impl MonotonicClock for ManualMonotonic {
-    fn now(&self) -> Duration {
-        *self.0.lock().unwrap()
-    }
-}
-
 fn device(clock: &Arc<ManualClock>) -> LinkingHolder {
-    device_timed_by(clock, &ManualMonotonic::new())
+    device_timed_by(clock, &Arc::new(ManualMonotonic::stopped()))
 }
 
 fn device_timed_by(clock: &Arc<ManualClock>, monotonic: &Arc<ManualMonotonic>) -> LinkingHolder {
@@ -422,7 +401,7 @@ async fn a_second_linking_is_refused_while_one_is_pending_and_allowed_after_the_
     let second = new_device_publishing(&address).await;
     let existing = Existing::new();
     let clock = manual_clock();
-    let monotonic = ManualMonotonic::new();
+    let monotonic = Arc::new(ManualMonotonic::stopped());
     let holder = device_timed_by(&clock, &monotonic);
     let mut linking = holder.lock().await;
     let offer = linking

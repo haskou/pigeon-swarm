@@ -15,8 +15,9 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod test_files;
+
 use std::{
-    fs,
     path::PathBuf,
     process::{Command, Stdio},
 };
@@ -369,7 +370,7 @@ fn the_command_line_surface_is_byte_equal_to_the_recorded_snapshot() {
     let cases = cases();
     let actual: Vec<String> = cases.iter().map(|args| section(args)).collect();
     if std::env::var_os(RECORD_VARIABLE).is_some() {
-        fs::write(snapshot_path(), actual.concat()).expect("cannot record the snapshot");
+        test_files::write(snapshot_path(), actual.concat()).expect("cannot record the snapshot");
         // Never green: a run with the variable set must not pass as a check.
         panic!("snapshot recorded, rerun without {RECORD_VARIABLE}");
     }

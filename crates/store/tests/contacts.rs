@@ -15,7 +15,6 @@ mod kdf_slots;
 
 use kdf_slots::exclusive_memory_lock;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use pigeon_crypto::account::AccountId;
@@ -27,11 +26,12 @@ use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::{
-    MonotonicClock, PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
+    PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, create_password_only,
 };
 use pigeon_crypto::password::Password;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
+use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::contacts::{
     self, ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, RevokedKey, SignedRecord, load,
     replace,
@@ -50,14 +50,6 @@ impl MemoryProbe for UnknownMemory {
     }
 }
 
-struct CountingClock(AtomicU64);
-
-impl MonotonicClock for CountingClock {
-    fn now(&self) -> Duration {
-        Duration::from_millis(self.0.fetch_add(1, Ordering::SeqCst))
-    }
-}
-
 /// A profile database on disk with its keys, so it can be reopened.
 struct Profile {
     _directory: tempfile::TempDir,
@@ -73,7 +65,7 @@ impl Profile {
         let password = Password::for_set("contacts test password").unwrap();
         let (memory, clock, gate) = (
             UnknownMemory,
-            CountingClock(AtomicU64::new(0)),
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
             UpgradeGate::new(),
         );
         let environment = UnlockEnvironment {

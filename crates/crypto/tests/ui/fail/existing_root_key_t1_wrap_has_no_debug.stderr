@@ -1,0 +1,8 @@
+error[E0277]: `ExistingRootKeyT1Wrap<'_>` doesn't implement `Debug`
+ --> tests/ui/fail/existing_root_key_t1_wrap_has_no_debug.rs:8:14
+  |
+8 |     format!("{token:?}")
+  |              ^^^^^^^^^ `ExistingRootKeyT1Wrap<'_>` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+  |
+  = help: the trait `Debug` is not implemented for `ExistingRootKeyT1Wrap<'_>`
+  = note: required for `&ExistingRootKeyT1Wrap<'_>` to implement `Debug`

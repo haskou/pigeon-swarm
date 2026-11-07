@@ -31,7 +31,7 @@ product_top=(
     LICENSE LICENSES REUSE.toml README.md CONTRIBUTING.md SECURITY.md design
     Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml clippy.toml justfile deny.toml dev
     Dockerfile .dockerignore .gitignore .config
-    crates apps docs e2e site tools
+    crates apps docs e2e fuzz site tools
 )
 # Top-level entries that are maintainer-only tools or local state (not linted).
 # internal/ and spikes/ are kept out of git by .gitignore (PS-150), so a clean

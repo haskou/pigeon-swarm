@@ -6,29 +6,30 @@
 //! Why `IMMEDIATE`: the row is read again and rewritten. The write lock is taken
 //! before that read, so the row the decision used (floor and pinned key) is the
 //! one that gets replaced, or the decision is made again (ADR 0014 section 2.5
-//! step 6).
+//! step 6). The decision of one write is in [`publication`].
+
+mod publication;
 
 use std::collections::HashMap;
-use std::num::NonZeroU64;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
-use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, Signed};
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use pigeon_crypto::signature_gate::{Slot, VerificationGate};
+use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
+use rusqlite::TransactionBehavior;
 
-use super::admission::is_full;
-use super::{AdmissionRefusal, IdentityAdmission, IdentityDocStore, account_of, admitted, peek};
+use self::publication::IdentityDocPublication;
+use super::{IdentityAdmission, IdentityDocStore, account_of, admitted, peek};
 use crate::records::RecordStoreError;
 use crate::records::bundle;
 use crate::records::database::RecordDatabase;
 use crate::records::delete_guard;
-use crate::records::device_list::{self, AccountKeyLookup, RecordFormat};
-use crate::records::versioned::{
-    self, FloorVerdict, Header, RecordPublishOutcome, RecordTable, StoredRecord, check_floor,
-};
-use crate::records::write_path::{self, Decided, Publication};
+use crate::records::device_list::{self, AccountKeyLookup};
+use crate::records::verification_gate::refused_or_busy;
+use crate::records::versioned::{self, RecordPublishOutcome, RecordTable, StoredRecord};
+use crate::records::write_path;
 use crate::store::lock;
 
 /// How many accounts' verified keys are kept in memory. A performance bound,
@@ -63,6 +64,8 @@ struct KeyCache {
 /// the account inside their write transaction (`check_keys`).
 pub struct SqliteIdentityDocStore {
     database: RecordDatabase,
+    /// The node's one verification gate, shared by every record store.
+    gate: Arc<VerificationGate>,
     /// Who may bring a first document in through a client (PS-371).
     admission: IdentityAdmission,
     /// Taken for an instant, never while the database is read or written.
@@ -79,12 +82,13 @@ impl std::fmt::Debug for SqliteIdentityDocStore {
 
 impl SqliteIdentityDocStore {
     /// Opens (and creates, if needed) the store in the database at `path`,
-    /// the file the `DeviceList` and `Profile` stores use.
+    /// the file the `DeviceList` and `Profile` stores use. `gate` is the node's
+    /// one verification gate (`DirectoryStores::open_for`).
     ///
     /// # Errors
     /// [`RecordStoreError::Database`] when the file cannot be opened or set up.
-    pub fn open(path: &Path) -> Result<Self, RecordStoreError> {
-        Self::open_with_admission(path, IdentityAdmission::Closed)
+    pub fn open(path: &Path, gate: Arc<VerificationGate>) -> Result<Self, RecordStoreError> {
+        Self::open_with_admission(path, IdentityAdmission::Closed, gate)
     }
 
     /// As [`open`](Self::open), with the node's admission policy for the first
@@ -97,9 +101,11 @@ impl SqliteIdentityDocStore {
     pub fn open_with_admission(
         path: &Path,
         admission: IdentityAdmission,
+        gate: Arc<VerificationGate>,
     ) -> Result<Self, RecordStoreError> {
         Ok(Self {
             database: RecordDatabase::open(path)?,
+            gate,
             admission,
             verified_keys: Mutex::new(KeyCache::default()),
         })
@@ -113,19 +119,27 @@ impl SqliteIdentityDocStore {
         &self.database
     }
 
-    /// The keys of a stored document, verified. A document that does not
-    /// verify, or that is not the account's, is an error, never "no keys".
+    /// The keys of a stored document, verified through `slot`: the verification
+    /// is a signature check, so it takes the permit of the request. A document
+    /// that does not verify, or that is not the account's, is an error, never "no
+    /// keys"; a full gate is [`RecordStoreError::VerificationsBusy`], never
+    /// `CorruptRecord` (PS-397, holder note E5).
     fn verify_stored(
         stored: &StoredRecord,
         account_id: &[u8; ACCOUNT_ID_BYTES],
+        slot: &mut Slot<'_>,
     ) -> Result<AccountKeys, RecordStoreError> {
         let account = account_of(&stored.record).map_err(|_| RecordStoreError::CorruptRecord)?;
         if account.as_bytes() != account_id {
             return Err(RecordStoreError::CorruptRecord);
         }
-        VerifiedIdentityDoc::verify(&stored.record, &account, None, None)
-            .map(|verified| verified.keys().clone())
-            .map_err(|_| RecordStoreError::CorruptRecord)
+        match VerifiedIdentityDoc::verify_gated(&stored.record, &account, None, None, slot) {
+            Ok(verified) => Ok(verified.keys().clone()),
+            Err(gated) => Err(match refused_or_busy(gated) {
+                Err(busy) => busy,
+                Ok(_refusal) => RecordStoreError::CorruptRecord,
+            }),
+        }
     }
 
     /// Keeps `keys` in memory if `removals` is still the count of removals.
@@ -152,6 +166,7 @@ impl AccountKeyLookup for SqliteIdentityDocStore {
     fn account_keys(
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
+        slot: &mut Slot<'_>,
     ) -> Result<Option<AccountKeys>, RecordStoreError> {
         let removals = {
             let cache = lock(&self.verified_keys);
@@ -168,7 +183,7 @@ impl AccountKeyLookup for SqliteIdentityDocStore {
         let Some(stored) = stored else {
             return Ok(None);
         };
-        let keys = Self::verify_stored(&stored, account_id)?;
+        let keys = Self::verify_stored(&stored, account_id, slot)?;
         self.remember(keys.clone(), Some(removals));
         Ok(Some(keys))
     }
@@ -186,7 +201,7 @@ impl IdentityDocStore for SqliteIdentityDocStore {
             header,
             admission: None,
         };
-        write_path::publish(&self.database, &publication)
+        write_path::publish(&self.database, &publication, &mut self.gate.slot())
     }
 
     fn publish_from_client(&self, record: &[u8]) -> Result<RecordPublishOutcome, RecordStoreError> {
@@ -200,7 +215,7 @@ impl IdentityDocStore for SqliteIdentityDocStore {
             header,
             admission: Some(&self.admission),
         };
-        write_path::publish(&self.database, &publication)
+        write_path::publish(&self.database, &publication, &mut self.gate.slot())
     }
 
     fn fetch(
@@ -240,162 +255,5 @@ impl IdentityDocStore for SqliteIdentityDocStore {
         transaction.commit()?;
         self.forget(account_id);
         Ok(removed)
-    }
-}
-
-/// A decision to store: the keys that were verified, the version and the format.
-#[derive(Debug)]
-struct Pending {
-    keys: AccountKeys,
-    version: u64,
-    format: RecordFormat,
-}
-
-/// One received document.
-struct IdentityDocPublication<'received> {
-    store: &'received SqliteIdentityDocStore,
-    record: &'received [u8],
-    header: Header,
-    /// The policy for a first document, when a client submitted it; `None` for a
-    /// record that was admitted elsewhere (replication, a bridge).
-    admission: Option<&'received IdentityAdmission>,
-}
-
-/// `QUOTA_EXCEEDED` when `admitted` identities already fill `max_identities`.
-fn over_quota(admitted: u64, max_identities: NonZeroU64) -> Option<RecordPublishOutcome> {
-    is_full(admitted, max_identities).then_some(RecordPublishOutcome::Refused(
-        AdmissionRefusal::QuotaExceeded,
-    ))
-}
-
-impl IdentityDocPublication<'_> {
-    /// The cheap refusals of a first document that a client submitted, before
-    /// any signature is checked: the switch, the networks it lists, and the
-    /// quota as the count stands now. Final for the switch and the networks;
-    /// the quota is decided again under the write lock ([`Publication::guard`]).
-    fn refusal_of_a_first_document(
-        &self,
-    ) -> Result<Option<RecordPublishOutcome>, RecordStoreError> {
-        let Some(admission) = self.admission else {
-            return Ok(None);
-        };
-        let listed = match Signed::<IdentityDoc>::decode(self.record) {
-            Ok(signed) => signed.fields.network_ids,
-            Err(error) => return Ok(Some(RecordPublishOutcome::Invalid(error.into()))),
-        };
-        let max_identities = match admission.judge_document(&listed) {
-            Ok(max_identities) => max_identities,
-            Err(refusal) => return Ok(Some(RecordPublishOutcome::Refused(refusal))),
-        };
-        let admitted = admitted::count(&self.store.database.reader())?;
-        Ok(over_quota(admitted, max_identities))
-    }
-}
-
-impl Publication for IdentityDocPublication<'_> {
-    type Row = Option<StoredRecord>;
-    type Change = Pending;
-    type Answer = RecordPublishOutcome;
-
-    fn read(&self, connection: &Connection) -> Result<Self::Row, RecordStoreError> {
-        versioned::read(
-            connection,
-            RecordTable::IdentityDoc,
-            &self.header.account_id,
-            peek,
-        )
-    }
-
-    fn decide(
-        &self,
-        row: &Self::Row,
-    ) -> Result<Decided<Pending, RecordPublishOutcome>, RecordStoreError> {
-        let format = match check_floor(row.as_ref(), self.record, self.header) {
-            FloorVerdict::Settled(outcome) => return Ok(Decided::Answer(outcome)),
-            FloorVerdict::Above(format) => format,
-        };
-        if row.is_none()
-            && let Some(refusal) = self.refusal_of_a_first_document()?
-        {
-            return Ok(Decided::Answer(refusal));
-        }
-        // The pinned key is that of the stored document, verified here from the
-        // row the decision is made on (not from the cache, which a removal can
-        // empty at any time).
-        let pinned = match row {
-            Some(stored) => Some(SqliteIdentityDocStore::verify_stored(
-                stored,
-                &self.header.account_id,
-            )?),
-            None => None,
-        };
-        let account = match account_of(self.record) {
-            Ok(account) => account,
-            Err(error) => return Ok(Decided::Answer(RecordPublishOutcome::Invalid(error))),
-        };
-        let verified = match VerifiedIdentityDoc::verify(
-            self.record,
-            &account,
-            pinned.as_ref().map(AccountKeys::identity_pq_public_key),
-            None,
-        ) {
-            Ok(verified) => verified,
-            Err(error) => return Ok(Decided::Answer(RecordPublishOutcome::Invalid(error))),
-        };
-        Ok(Decided::Write(Pending {
-            keys: verified.keys().clone(),
-            version: verified.version(),
-            format,
-        }))
-    }
-
-    fn guard(
-        &self,
-        connection: &Connection,
-    ) -> Result<Option<RecordPublishOutcome>, RecordStoreError> {
-        // The decision used the row, and the write path compares that row with
-        // the one under the lock: there are no keys from elsewhere to re-check.
-        // What it cannot know is the count, which other first documents move:
-        // for a first document from a client the place is counted here, under
-        // the write lock, so two of them cannot both take the last one (PS-371).
-        let Some(admission) = self.admission else {
-            return Ok(None);
-        };
-        if admitted::has_document(connection, &self.header.account_id)? {
-            return Ok(None);
-        }
-        // A closed node refused every first document in `decide`, which runs
-        // again when the row changed under the lock, so only a quota is left.
-        let Some(max_identities) = admission.max_identities() else {
-            return Ok(None);
-        };
-        Ok(over_quota(admitted::count(connection)?, max_identities))
-    }
-
-    fn store(
-        &self,
-        transaction: &Transaction<'_>,
-        row: &Self::Row,
-        pending: &Pending,
-    ) -> Result<RecordPublishOutcome, RecordStoreError> {
-        versioned::write(
-            transaction,
-            RecordTable::IdentityDoc,
-            &self.header.account_id,
-            self.record,
-            pending.format,
-        )?;
-        // `row` is the row under the lock: none means this document is the first
-        // of the account, and a client's first document takes a place.
-        if row.is_none() && self.admission.is_some() {
-            admitted::record(transaction, &self.header.account_id)?;
-        }
-        Ok(RecordPublishOutcome::Accepted {
-            version: pending.version,
-        })
-    }
-
-    fn committed(&self, pending: &Pending) {
-        self.store.remember(pending.keys.clone(), None);
     }
 }

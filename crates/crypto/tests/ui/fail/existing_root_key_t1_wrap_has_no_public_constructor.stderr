@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `new` found for struct `ExistingRootKeyT1Wrap<'lock>` in the current scope
+  --> tests/ui/fail/existing_root_key_t1_wrap_has_no_public_constructor.rs:17:28
+   |
+17 |     ExistingRootKeyT1Wrap::new(wrap, replaced, database_key, attempt)
+   |                            ^^^ associated function or constant not found in `ExistingRootKeyT1Wrap<'_>`

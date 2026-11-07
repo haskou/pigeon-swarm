@@ -4,26 +4,23 @@
 
 use std::path::Path;
 
-use pigeon_core::{
-    account::Account,
-    device_id::lowest_free_device_id,
-    recovery::recovery_bundle,
-    registration::{FIRST_VERSION, one_time_prekey_batch},
-};
-use pigeon_crypto::{clock::Clock, device::DeviceId, device_auth::DeviceAuthKey};
+use pigeon_core::{account::Account, device_id::lowest_free_device_id};
+use pigeon_crypto::{clock::Clock, device::DeviceId};
 
 use super::{
+    TypedSeedProof,
     candidate::RecoveryCandidate,
     discard::discard_new_profile,
     error::RecoveryError,
-    listing::{Listing, ListingContext, publish_listing},
+    listing::{ListingContext, publish_listing},
+    publication::{KeysRequest, publish_device_keys, to_publish},
 };
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
     identity::{DeviceIdentity, Published},
-    port::{DirectoryConnector, DirectoryNode},
-    profile::Profile,
+    port::DirectoryConnector,
+    profile::{FirstRunChoice, Profile},
 };
 
 /// A device that recovered its account: its identity (the account, the profile
@@ -101,10 +98,54 @@ impl RecoveryCandidate {
         one_time_prekeys: usize,
         clock: &dyn Clock,
     ) -> Result<Recovered, RecoveryError> {
-        Profile::check_new(database_path, password)?;
+        self.activate_with_choice(
+            connector,
+            (database_path, password),
+            one_time_prekeys,
+            clock,
+            FirstRunChoice::FollowSelection,
+        )
+        .await
+    }
+
+    /// As [`RecoveryCandidate::activate`], with the caller's first-run choice
+    /// for the new profile (ADR 0008 section 2.3 rule 3, card PS-959): with
+    /// [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up that the
+    /// OS credential store cannot serve now, and that wrote nothing but the
+    /// record of its attempt, makes a T2 profile instead. `profile` is the
+    /// database path and the password.
+    ///
+    /// # Errors
+    /// As [`RecoveryCandidate::activate`]; with
+    /// [`FirstRunChoice::FollowSelection`], [`RecoveryError::Profile`] also
+    /// carries the temporary key-store errors of the set-up
+    /// (`ProfileError::key_store_class`).
+    pub async fn activate_with_choice<C: DirectoryConnector>(
+        self,
+        connector: &C,
+        (database_path, password): (&Path, &[u8]),
+        one_time_prekeys: usize,
+        clock: &dyn Clock,
+        choice: FirstRunChoice,
+    ) -> Result<Recovered, RecoveryError> {
+        Profile::check_new_with_choice(database_path, password, choice)?;
         let device_id = self.device_id()?;
-        let profile =
-            Profile::create_with_seed_as_device(database_path, password, &self.seed, device_id)?;
+        // Both forms make the profile exclusively; only the explicit choice
+        // reads the environment's first-run choice.
+        let profile = match choice {
+            FirstRunChoice::FollowSelection => {
+                Profile::create_with_seed_as_device(database_path, password, &self.seed, device_id)?
+            }
+            FirstRunChoice::PasswordOnlyIfStoreCannotAnswer => {
+                Profile::create_as_device_with_choice(
+                    database_path,
+                    password,
+                    &self.seed,
+                    device_id,
+                    choice,
+                )?
+            }
+        };
         match self
             .register(connector, &profile, one_time_prekeys, clock)
             .await
@@ -135,10 +176,7 @@ impl RecoveryCandidate {
         profile
             .check_room_for_publication(one_time_prekeys)
             .map_err(SdkError::from)?;
-        let listing = Listing {
-            devices: self.listed().clone(),
-            version_floor: self.list_version(),
-        };
+        let proof = TypedSeedProof(self.account_id);
         let account = Account::for_device(
             self.seed,
             profile.device_id(),
@@ -158,7 +196,8 @@ impl RecoveryCandidate {
                 profile,
                 identity_doc_bytes: &self.identity_doc_bytes,
             },
-            listing,
+            proof,
+            &self.list,
         )
         .await?;
 
@@ -167,11 +206,14 @@ impl RecoveryCandidate {
         // error keeps the profile.
         let published = publish_device_keys(
             &mut directory,
-            &account,
-            device_key,
             profile,
-            one_time_prekeys,
-            clock,
+            to_publish(profile)?,
+            &KeysRequest {
+                account: &account,
+                node_address: &self.node_address,
+                one_time_prekeys,
+                clock,
+            },
         )
         .await?;
         Ok(Registered {
@@ -195,44 +237,4 @@ struct Registered {
     account: Account,
     published: Published,
     device_list_version: u64,
-}
-
-/// Publishes the bundle and the one-time prekeys of the device. The node takes
-/// the bundle only after a list that names the device is stored (ADR 0014
-/// section 2.4), so this goes after the list.
-pub(super) async fn publish_device_keys<N: DirectoryNode>(
-    directory: &mut DirectoryClient<N>,
-    account: &Account,
-    device_key: &DeviceAuthKey,
-    profile: &Profile,
-    one_time_prekeys: usize,
-    clock: &dyn Clock,
-) -> Result<Published, RecoveryError> {
-    // A removed device publishes no bundle (ADR 0027 section 2.4).
-    profile.refuse_sending_when_removed()?;
-    let mut bundle = recovery_bundle(account, device_key, clock).map_err(SdkError::from)?;
-    let claims = profile.prekey_id_claims().map_err(SdkError::from)?;
-    let batch = one_time_prekey_batch(
-        account,
-        device_key,
-        &mut bundle.private_prekeys,
-        &directory.node_peer_id(),
-        FIRST_VERSION,
-        one_time_prekeys,
-        &|id| claims.is_used(id),
-    );
-    claims.finish().map_err(SdkError::from)?;
-    let batch = batch.map_err(SdkError::from)?;
-    // Sealed and stored before the first byte of the bundle leaves.
-    profile
-        .keep_private_prekeys(&bundle.private_prekeys)
-        .map_err(SdkError::from)?;
-    directory.publish_bundle(bundle.device_bundle).await?;
-    let receipt = directory.publish_prekeys(batch).await?;
-    Ok(Published {
-        account_id: *account.account_id().map_err(SdkError::from)?.as_bytes(),
-        one_time_prekeys_stored: receipt.stored,
-        one_time_prekeys_rejected: receipt.rejected,
-        private_prekeys: bundle.private_prekeys,
-    })
 }

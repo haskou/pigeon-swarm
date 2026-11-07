@@ -19,7 +19,7 @@ use pigeon_core::{
 };
 use pigeon_crypto::local_protection::{RootKey, database_key::DatabaseKey};
 use pigeon_crypto::{device::DeviceId, seed::Seed};
-use pigeon_platform::{key_files::SiblingFile, profile_lock::ProfileLock};
+use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{
     database::Database,
     error::StoreError,
@@ -200,10 +200,10 @@ pub(super) fn bind_or_check(
 ///
 /// A stale staging file from an earlier crash is replaced: it was never a
 /// profile, and no key or record was ever published from it. The staging
-/// database is named by the platform's `SiblingFile::Staging` (the name the
-/// new device's draft stages under too, `new_device_draft`), and it is removed
-/// and renamed only through the store, under the profile lock of `path` (card
-/// PS-866, holder decision SL-HOLD865, finding E7).
+/// database is created, removed and renamed only through the store, under the
+/// profile lock of `path`, which names it `SiblingFile::Staging` (the name the
+/// new device's draft stages under too, `new_device_draft`; cards PS-866 and
+/// PS-868, holder decision SL-HOLD865, finding E7).
 ///
 /// # Errors
 /// [`ProfileError::Store`] for the database, the record or the rename; the
@@ -215,7 +215,9 @@ pub(super) fn create_database(
     requested: Option<DeviceId>,
     account: (&RootKey, &Seed),
 ) -> Result<Database, ProfileError> {
-    let mut lock = super::error::take_the_lock(path)?.ok_or(ProfileError::AlreadyOpen)?;
+    let super::held_lock::HeldLock::Held(mut lock) = super::error::take_the_lock(path)? else {
+        return Err(ProfileError::AlreadyOpen);
+    };
     let files = KeyFiles::new(path, &PlatformFiles)?;
     create_database_as(path, key, (requested, false), account, (&files, &mut lock))
 }
@@ -224,7 +226,9 @@ pub(super) fn create_database(
 /// (`recovery_mark`) in the same staged file, so the fact "a recovery made this
 /// profile" is on disk from the first moment the profile exists. `account` is
 /// the root key of the profile and the seed it seals; `files` and `lock` are
-/// the key files of `path` and the profile lock the caller holds for it.
+/// the key files of `path` and the profile lock the caller holds for it. The
+/// rename is the store's durable promotion (card PS-880): a failed sync after
+/// it is an error, and the database it moved stays next to its key file.
 ///
 /// # Errors
 /// As [`create_database`], and [`StoreError::LockOfAnotherDatabase`] with no
@@ -236,12 +240,9 @@ pub(super) fn create_database_as(
     account: (&RootKey, &Seed),
     (files, lock): (&KeyFiles<'_>, &mut ProfileLock),
 ) -> Result<Database, ProfileError> {
-    let mut staging_name = path.as_os_str().to_owned();
-    staging_name.push(SiblingFile::Staging.suffix());
-    let staging = Path::new(&staging_name);
     files.remove_staging(lock)?;
     let device_id = requested.map_or_else(first, Ok)?;
-    let built = stage(staging, key, (device_id, by_recovery), account)
+    let built = stage((files, &mut *lock), key, (device_id, by_recovery), account)
         .and_then(|()| files.promote_staging(lock));
     if let Err(error) = built {
         // The staging file holds nothing a retry needs.
@@ -251,14 +252,15 @@ pub(super) fn create_database_as(
     Ok(Database::open(path, key)?)
 }
 
-/// Creates the staging database and writes the records, then closes it.
+/// Creates the staging database, which the store names and creates under the
+/// lock, and writes the records, then closes it.
 fn stage(
-    staging: &Path,
+    (files, lock): (&KeyFiles<'_>, &mut ProfileLock),
     key: &DatabaseKey,
     (device_id, by_recovery): (DeviceId, bool),
     (root_key, seed): (&RootKey, &Seed),
 ) -> Result<(), StoreError> {
-    let database = Database::create(staging, key)?;
+    let database = files.create_staging_database(lock, key)?;
     database.put(RECORD_NAME, &[device_id.get()])?;
     if by_recovery {
         recovery_mark::write(&database)?;

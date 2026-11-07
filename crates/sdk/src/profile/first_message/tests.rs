@@ -13,9 +13,7 @@ use std::{
 use pigeon_core::{
     envelope::Envelope,
     outbound::{OutboundConversation, SendingDevice},
-    registration::{
-        FIRST_VERSION, FirstRecords, first_records, network_ids, one_time_prekey_batch,
-    },
+    registration::{FIRST_VERSION, FirstRecords, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -216,7 +214,7 @@ fn sender_as_device(word: &str, device_id: u8) -> Sender {
         RegistrationId::generate(),
     );
     let key = DeviceAuthKey::generate_for_tests().unwrap();
-    let records = first_records(
+    let records = crate::test_signing::first_records(
         &account,
         &key,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -332,7 +330,7 @@ fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
     };
     let account = profile.account(&seed).unwrap();
     let key = profile.device().auth_key();
-    let mut records = first_records(
+    let mut records = crate::test_signing::first_records(
         &account,
         key,
         network_ids(&[b"public".to_vec()]).unwrap(),

@@ -3,6 +3,7 @@
 //! that the node holds it, before anything is written to disk (spec section
 //! 3.5, flow F08).
 
+use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     account::AccountId,
     identity_records::{device_list::DeviceSet, identity_doc::VerifiedIdentityDoc},
@@ -11,13 +12,10 @@ use pigeon_crypto::{
 use pigeon_net::directory::RecordKind;
 use pigeon_proto::identity_records::NetworkId;
 
-use super::{
-    error::RecoveryError,
-    fetch::{device_list_error, fetch_if_held},
-};
+use super::{error::RecoveryError, fetch::fetch_if_held};
 use crate::{
     directory::DirectoryClient, error::SdkError, peer::verify_identity_doc,
-    port::DirectoryConnector, profile::own_records::ServedOwnList,
+    port::DirectoryConnector,
 };
 
 /// An account found on a node for a typed seed, before it is activated. Holds
@@ -31,7 +29,7 @@ pub struct RecoveryCandidate {
     pub(super) identity_doc_bytes: Vec<u8>,
     /// The `DeviceList` the node served and the verifier accepted, with its
     /// bytes (a resume confirms the listing on it and observes them).
-    pub(super) list: ServedOwnList,
+    pub(super) list: VerifiedOwnList,
 }
 
 impl RecoveryCandidate {
@@ -114,7 +112,8 @@ pub async fn begin_recovery<C: DirectoryConnector>(
     let served = fetch_if_held(&mut directory, RecordKind::DeviceList, account)
         .await?
         .ok_or(RecoveryError::DeviceListMissing)?;
-    let list = ServedOwnList::verify(served, identity_doc.keys()).map_err(device_list_error)?;
+    let list =
+        VerifiedOwnList::verify(served, identity_doc.keys()).map_err(RecoveryError::DeviceList)?;
     Ok(RecoveryCandidate {
         seed,
         account_id,

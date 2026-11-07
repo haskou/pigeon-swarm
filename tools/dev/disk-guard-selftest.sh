@@ -70,6 +70,36 @@ check_evaluator() {
   return "$failed"
 }
 
+# A text of at least 1 MiB (the pipe holds 64 KiB), so a writer that loses its reader cannot finish by luck (PS-965).
+long_df_text=$(awk 'BEGIN { for (line = 0; line < 22000; line++) print "padding line of a long df text, not a df row" }')
+
+# planted_early_return_evaluate: the bug of PS-965, an evaluator that returns before it reads the pipe.
+# shellcheck disable=SC2329 # called through check_early_return's "$fn"
+planted_early_return_evaluate() { return 0; }
+
+# check_early_return <function>: the evaluator is the reader of a pipe, and a pipeline under pipefail fails when
+# its writer is killed by SIGPIPE. For each early return of the real evaluator (threshold 0, unusable threshold)
+# the writer of 1 MiB must finish (status 0) and the evaluator must keep its own status. No timing: a reader that
+# returns without reading always loses a writer of 1 MiB.
+check_early_return() {
+  local fn=$1 failed=0
+  pipeline_statuses() { # <min-gb>: "writer=<status> reader=<status>", after the evaluator's own stderr text
+    set +e
+    printf '%s\n' "$long_df_text" | "$fn" "$1" pigeon-target 2>&1
+    set -- "${PIPESTATUS[@]}"
+    echo "writer=$1 reader=$2"
+  }
+  expect_statuses() { # <label> <min-gb> <statuses>
+    local out line
+    out=$(pipeline_statuses "$2")
+    line=${out##*$'\n'}
+    if [ "$line" != "$3" ]; then echo "FAIL $1: wanted '$3', got '$line'"; failed=1; fi
+  }
+  expect_statuses "threshold 0 returns before parsing" 0 "writer=0 reader=0"
+  expect_statuses "an unusable threshold returns before parsing" abc "writer=0 reader=2"
+  return "$failed"
+}
+
 # check_wanted: which command lines trigger the check.
 check_wanted() {
   local failed=0
@@ -92,6 +122,9 @@ status=0
 
 echo "real guard: evaluation"
 if check_evaluator disk_guard_evaluate; then echo "  ok"; else status=1; fi
+
+echo "real guard: an early return still reads the pipe (1 MiB writer)"
+if check_early_return disk_guard_evaluate; then echo "  ok"; else status=1; fi
 
 echo "real guard: which commands are checked"
 if check_wanted; then echo "  ok"; else status=1; fi
@@ -134,6 +167,11 @@ else echo "  ok a failing docker stops the command and keeps its stderr"; fi
 echo "planted-bug control: the assertions must catch a guard that never refuses"
 if check_evaluator planted_bug_evaluate >/dev/null; then
   echo "FAIL control: the planted bug went unnoticed"; status=1
+else echo "  ok caught"; fi
+
+echo "planted-bug control: the early-return assertions must catch an evaluator that returns before it reads"
+if check_early_return planted_early_return_evaluate >/dev/null; then
+  echo "FAIL control: the planted early return went unnoticed"; status=1
 else echo "  ok caught"; fi
 
 if [ "$status" -eq 0 ]; then echo "disk-guard self-test: PASS"; else echo "disk-guard self-test: FAIL"; fi

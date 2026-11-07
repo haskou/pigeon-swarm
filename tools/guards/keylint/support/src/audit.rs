@@ -11,11 +11,13 @@
 //! not do: resolved paths, so a `use ... as`, `<T>::now()` or a method call is seen like any other.
 //!
 //! The pass runs [`PASSES`]: the default features and `--features test-support`, each in the dev profile and
-//! in the release profile (PS-796 SL-PS796-r4 N2, criterion 15). A `cfg(not(feature = "test-support"))`
-//! branch is the shipped product and exists only in the default-feature run; a `cfg(not(debug_assertions))`
-//! branch exists only in the release run; the closed cfg set of the adapter admits the first and refuses
-//! the second, and the release runs keep the pass honest if a cfg ever reaches the adapter by a route the
-//! parser pass cannot read.
+//! in the release profile (PS-796 SL-PS796-r4 N2, criterion 15). The default-feature runs lint the library
+//! alone (`--lib`): the crate has a dev-dependency on itself with `test-support`, so a run that builds a dev
+//! unit (`--all-targets`) compiles it with the feature on and never sees the shipped product, the
+//! `cfg(not(feature = "test-support"))` branch (PS-964). The test-support runs lint every target. A
+//! `cfg(not(debug_assertions))` branch exists only in the release runs; the closed cfg set of the adapter
+//! admits the first and refuses the second, and the release runs keep the pass honest if a cfg ever
+//! reaches the adapter by a route the parser pass cannot read.
 //!
 //! This is the one place that points clippy at another configuration directory, on purpose and for this
 //! pass only (the guard `Rule::ClippyBans` pins the self-test `tools/dev/clippy-conf-dir-selftest.sh`,
@@ -39,9 +41,10 @@ pub const CLIPPY_TOML: &str = "crates/crypto/clippy.toml";
 pub const PACKAGE: &str = "pigeon-crypto";
 
 /// The features the extra passes turn on: the ones the adapter has code behind (`feature = "test-support"`).
-/// The default-feature passes turn on none, so `not(feature = "test-support")` is compiled there (the
-/// crate does not enable its own feature from a dev-dependency). `--all-features` is not used because `lint-negative-controls` compiles deliberate violations of every
-/// `clippy.toml` row (`tests/forbidden_ml_dsa_seed_calls.rs`), which must never build clean. A test pins
+/// The default-feature passes turn on none and build the library alone, so `not(feature = "test-support")`
+/// is compiled there and only there: a run with a dev unit would enable the feature through the self
+/// dev-dependency of the crate (PS-832, PS-964). `--all-features` is not used because
+/// `lint-negative-controls` compiles deliberate violations of every `clippy.toml` row (`tests/forbidden_ml_dsa_seed_calls.rs`), which must never build clean. A test pins
 /// the feature table of the crate, so a new feature has to be classified here.
 pub const AUDIT_FEATURES: &str = "test-support";
 
@@ -69,9 +72,9 @@ impl Pass {
     }
 }
 
-/// Every run of the pass: both feature sets in both profiles. The default-feature runs see the branch
-/// `not(feature = "test-support")`, the release runs see `not(debug_assertions)`, and each branch is
-/// invisible to the other runs.
+/// Every run of the pass: both feature sets in both profiles. The default-feature runs (library only) see
+/// the branch `not(feature = "test-support")`, the release runs see `not(debug_assertions)`, and each branch
+/// is invisible to the other runs; the test-support runs also build the test targets.
 pub const PASSES: [Pass; 4] = [
     Pass {
         features: None,
@@ -303,15 +306,18 @@ pub fn verify_written(directory: &Path, generated: &Generated) -> Result<(), Aud
     }
 }
 
-/// The clippy command of one run of the pass, run in `root`: `pigeon-crypto` with every target, the
-/// features and profile of `pass`, the audit cfg set, and `configuration` as the configuration directory
-/// (this pass only).
+/// The clippy command of one run of the pass, run in `root`: `pigeon-crypto` with the library alone for the
+/// default features and every target for `test-support` (one target selection per run, see the module
+/// documentation), the features and profile of `pass`, the audit cfg set, and `configuration` as the
+/// configuration directory (this pass only). `--no-deps` keeps the generated configuration off the workspace dependencies
+/// (`pigeon-platform`), which answer to their own rows; the adapter and the code it expands stay judged.
 #[must_use]
 pub fn clippy_command(root: &Path, configuration: &Path, pass: Pass) -> Command {
     let mut command = Command::new("cargo");
     command
         .current_dir(root)
-        .args(["clippy", "--locked", "-p", PACKAGE, "--all-targets"])
+        .args(["clippy", "--locked", "-p", PACKAGE, "--no-deps"])
+        .arg(pass.features.map_or("--lib", |_| "--all-targets"))
         .args(pass.release.then_some("--release"))
         .args(
             pass.features
@@ -322,17 +328,65 @@ pub fn clippy_command(root: &Path, configuration: &Path, pass: Pass) -> Command 
     command
 }
 
-/// Runs the whole pass: generates the configuration below `directory` and runs clippy with it once per
-/// entry of [`PASSES`]. Every run is made, so one report names every run that failed.
+/// The command that removes `pigeon-crypto` from the target folder in the profile of `pass`, run in `root`.
+/// Cargo decides that a unit is fresh from the mtime of its sources against the build time it recorded, so
+/// an edit with an old mtime (`rsync -a`, `touch -d`, a restored copy) would leave the result of an earlier
+/// run standing on a reused target folder; the clean makes every run compile the adapter again (PS-953).
+#[must_use]
+pub fn clean_command(root: &Path, pass: Pass) -> Command {
+    let mut command = Command::new("cargo");
+    command
+        .current_dir(root)
+        .args(["clean", "--locked", "-p", PACKAGE])
+        .args(pass.release.then_some("--release"));
+    command
+}
+
+/// The two commands of one run of the pass, in the order they run.
+#[derive(Debug)]
+pub struct PassCommands {
+    /// Removes the package from the target folder in the profile of the run; a refusal ends the pass.
+    pub clean: Command,
+    /// The lint run itself.
+    pub lint: Command,
+}
+
+/// The commands of one run: the clean first, then the lint with the generated configuration.
+#[must_use]
+pub fn pass_commands(root: &Path, configuration: &Path, pass: Pass) -> PassCommands {
+    PassCommands {
+        clean: clean_command(root, pass),
+        lint: clippy_command(root, configuration, pass),
+    }
+}
+
+/// Runs the whole pass: generates the configuration below `directory` and, once per entry of [`PASSES`],
+/// cleans the package in the profile of the entry and then runs clippy with the configuration. A clean that
+/// fails ends the pass at once (a lint after it could judge a stale build); every lint run is made, so one
+/// report names every run that failed.
 ///
 /// # Errors
-/// The configuration cannot be generated, clippy cannot start, or clippy reports anything in some run.
+/// The configuration cannot be generated, a clean or clippy cannot start, a clean fails, or clippy reports
+/// anything in some run.
 pub fn run(root: &Path, directory: &Path) -> Result<Generated, AuditError> {
     let generated = write_configuration(root, directory)?;
     verify_written(directory, &generated)?;
     let mut failed = Vec::new();
     for pass in PASSES {
-        let status = clippy_command(root, directory, pass)
+        let PassCommands {
+            mut clean,
+            mut lint,
+        } = pass_commands(root, directory, pass);
+        let cleaned = clean
+            .status()
+            .map_err(|error| AuditError::Io(format!("cannot start cargo clean: {error}")))?;
+        if !cleaned.success() {
+            return Err(AuditError::Io(format!(
+                "cargo clean of {PACKAGE} failed ({cleaned}) before the {} run",
+                pass.label()
+            )));
+        }
+        let status = lint
             .status()
             .map_err(|error| AuditError::Io(format!("cannot start cargo clippy: {error}")))?;
         if !status.success() {
@@ -559,6 +613,47 @@ disallowed-methods = [
     }
 
     #[test]
+    fn the_audit_pass_cleans_pigeon_crypto_in_each_profile_first() {
+        for pass in PASSES {
+            let commands = pass_commands(Path::new("/root"), Path::new("/target/audit"), pass);
+            let arguments = arguments_of(&commands.clean);
+            assert_eq!(arguments.first().map(String::as_str), Some("clean"));
+            assert!(arguments.windows(2).any(|pair| pair == ["-p", PACKAGE]));
+            assert_eq!(arguments.contains(&"--release".to_owned()), pass.release);
+            assert_eq!(commands.clean.get_program(), "cargo");
+            assert_eq!(commands.clean.get_current_dir(), Some(Path::new("/root")));
+            assert_eq!(
+                commands.clean.get_envs().count(),
+                0,
+                "the clean carries no configuration directory"
+            );
+            assert_eq!(
+                format!("{:?}", commands.lint),
+                format!(
+                    "{:?}",
+                    clippy_command(Path::new("/root"), Path::new("/target/audit"), pass)
+                ),
+                "the lint run is the unchanged command"
+            );
+        }
+    }
+
+    #[test]
+    fn the_clean_of_a_profile_removes_that_profile_only() {
+        let dev = Pass {
+            features: None,
+            release: false,
+        };
+        let release = Pass {
+            features: None,
+            release: true,
+        };
+        let release_flag = "--release".to_owned();
+        assert!(!arguments_of(&clean_command(Path::new("/root"), dev)).contains(&release_flag));
+        assert!(arguments_of(&clean_command(Path::new("/root"), release)).contains(&release_flag));
+    }
+
+    #[test]
     fn the_command_sets_the_cfg_and_the_configuration_for_this_pass_only() {
         let pass = Pass {
             features: Some(AUDIT_FEATURES),
@@ -615,6 +710,51 @@ disallowed-methods = [
                 arguments.contains(&format!("--features={AUDIT_FEATURES}")),
                 pass.features.is_some(),
                 "{}",
+                pass.label()
+            );
+        }
+    }
+
+    #[test]
+    fn default_runs_compile_the_library_alone_and_test_support_runs_every_target() {
+        // The self dev-dependency of the crate turns `test-support` on for every run that builds a dev unit,
+        // so only a run of the library alone compiles the shipped branch (PS-964).
+        let selections = ["--lib", "--bins", "--tests", "--all-targets"];
+        for pass in PASSES {
+            let arguments = arguments_of(&clippy_command(
+                Path::new("/root"),
+                Path::new("/configuration"),
+                pass,
+            ));
+            let selected: Vec<&str> = arguments
+                .iter()
+                .map(String::as_str)
+                .filter(|argument| selections.contains(argument))
+                .collect();
+            let expected = if pass.features.is_some() {
+                "--all-targets"
+            } else {
+                "--lib"
+            };
+            assert_eq!(selected, [expected], "{}", pass.label());
+        }
+    }
+
+    #[test]
+    fn every_run_of_the_pass_lints_only_the_package_it_names() {
+        for pass in PASSES {
+            let arguments = arguments_of(&clippy_command(
+                Path::new("/root"),
+                Path::new("/configuration"),
+                pass,
+            ));
+            let separator = arguments
+                .iter()
+                .position(|argument| argument == "--")
+                .expect("the lint arguments follow a separator");
+            assert!(
+                arguments[..separator].contains(&"--no-deps".to_owned()),
+                "{}: {arguments:?}",
                 pass.label()
             );
         }

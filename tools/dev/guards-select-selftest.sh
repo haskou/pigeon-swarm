@@ -62,10 +62,10 @@ g() { git -C "$REPO" -c user.name=selftest -c user.email=selftest@example.invali
 new_repo() {
     repo_count=$((repo_count + 1))
     REPO=$work/repos/$repo_count
-    mkdir -p "$REPO/tools/dev" "$REPO/tools/guards/src" "$REPO/crates/sdk/src" "$REPO/crates/crypto/src" "$REPO/docs"
+    mkdir -p "$REPO/tools/dev" "$REPO/tools/guards/src" "$REPO/crates/net/src" "$REPO/crates/crypto/src" "$REPO/docs"
     printf 'fn guards() {}\n' >"$REPO/tools/guards/src/lib.rs"
     cp "$SELECTOR" "$REPO/tools/dev/guards-select.sh"
-    printf 'fn sdk() {}\n' >"$REPO/crates/sdk/src/a.rs"
+    printf 'fn net() {}\n' >"$REPO/crates/net/src/a.rs"
     printf 'fn crypto() {}\n' >"$REPO/crates/crypto/src/a.rs"
     printf 'text\n' >"$REPO/docs/a.md"
     if [[ ${1:-} == real ]]; then
@@ -121,10 +121,10 @@ expect_row() { # <path> <row>
 }
 
 case_01_a_member_source_selects_scan_and_keylint() {
-    expect_row crates/sdk/src/a.rs "scan keylint"
-    expect_row crates/sdk/tests/a.rs "scan keylint"
-    expect_row crates/sdk/benches/a.rs "scan keylint"
-    expect_row crates/sdk/examples/a.rs "scan keylint"
+    expect_row crates/net/src/a.rs "scan keylint"
+    expect_row crates/net/tests/a.rs "scan keylint"
+    expect_row crates/net/benches/a.rs "scan keylint"
+    expect_row crates/net/examples/a.rs "scan keylint"
     expect_row apps/client/src/a.rs "scan keylint"
 }
 case_02_a_docs_path_selects_scan_only() {
@@ -141,30 +141,30 @@ case_07_a_crypto_source_selects_keylint() { expect_row crates/crypto/src/a.rs "s
 case_08_the_lock_selects_every_family() { expect_row Cargo.lock "self-tests scan keylint"; }
 case_09_a_clippy_configuration_selects_every_family() {
     expect_row clippy.toml "self-tests scan keylint"
-    expect_row crates/sdk/clippy.toml "self-tests scan keylint"
+    expect_row crates/net/clippy.toml "self-tests scan keylint"
     expect_row apps/client/clippy.toml "self-tests scan keylint"
     expect_row .clippy.toml "self-tests scan keylint"
 }
 case_10_a_manifest_script_or_toolchain_file_selects_every_family() {
     local path
-    for path in crates/sdk/Cargo.toml Cargo.toml crates/win32/Cargo.toml rust-toolchain.toml rust-toolchain justfile dev \
-        tools/dev/a.sh tools/refactor/loc.py crates/sdk/build.rs docs/deep/.cargo/config.toml .gitignore docs/.gitignore \
-        crates/sdk/src/.cargo/config.toml; do
+    for path in crates/net/Cargo.toml Cargo.toml crates/win32/Cargo.toml rust-toolchain.toml rust-toolchain justfile dev \
+        tools/dev/a.sh tools/refactor/loc.py crates/net/build.rs docs/deep/.cargo/config.toml .gitignore docs/.gitignore \
+        crates/net/src/.cargo/config.toml; do
         expect_row "$path" every
     done
 }
 case_11_an_unknown_path_selects_every_family() {
     local path
-    for path in newdir/a crates/newcrate/src/a.rs crates/Crypto/src/a.rs crates/sdk/README.md crates/sdk/proto/a.proto \
-        crates/sdk/src crates/sdk/Cargo.lock docs/ crates/sdk/src/ crates/sdk/../x /abs/path ./docs/a.md; do
+    for path in newdir/a crates/newcrate/src/a.rs crates/Crypto/src/a.rs crates/net/README.md crates/net/proto/a.proto \
+        crates/net/src crates/net/Cargo.lock docs/ crates/net/src/ crates/net/../x /abs/path ./docs/a.md; do
         expect_row "$path" every
     done
 }
 case_12_an_odd_file_name_matches_its_row() {
-    expect_row 'crates/sdk/src/a b.rs' "scan keylint"
-    expect_row $'crates/sdk/src/a\nb.rs' "scan keylint"
-    expect_row $'crates/sdk/src/\xc3\xa9.rs' "scan keylint"
-    expect_row 'crates/sdk/src/-x.rs' "scan keylint"
+    expect_row 'crates/net/src/a b.rs' "scan keylint"
+    expect_row $'crates/net/src/a\nb.rs' "scan keylint"
+    expect_row $'crates/net/src/\xc3\xa9.rs' "scan keylint"
+    expect_row 'crates/net/src/-x.rs' "scan keylint"
     expect_row 'docs/-x' scan
     expect_row $'docs/a\nCargo.toml.md' scan
 }
@@ -181,11 +181,20 @@ case_13_two_rows_select_the_union_in_any_order() {
     gs_select
     [[ $GS_RUN_self_tests -eq 0 && $GS_RUN_keylint -eq 0 ]] || fail "two docs paths selected more than scan"
 }
-case_48_core_and_platform_sources_select_self_tests_and_sdk_does_not() {
+case_48_every_crate_a_clippy_toml_names_selects_self_tests_and_a_crate_none_names_does_not() {
+    # The rule (CORRECTION F5): a crate is an owner crate when a member clippy.toml names a
+    # `pigeon_<crate>::` path, because its source can invalidate that ban row; its source then
+    # selects every family. A crate that no file names selects scan and keylint only. case_49 holds
+    # the list against the files, so this case names the crates of today: core, crypto, platform and
+    # store, and sdk since PS-959 (crates/sdk/clippy.toml names pigeon_sdk::). It once listed sdk as
+    # the example of a crate that is not an owner, which was true only until that file existed
+    # (card PS-977: an sdk card stopped guards-card before any guard ran).
     expect_row crates/core/src/a.rs "self-tests scan keylint"
     expect_row crates/platform/src/a.rs "self-tests scan keylint"
     expect_row crates/core/tests/a.rs "self-tests scan keylint"
-    expect_row crates/sdk/src/a.rs "scan keylint"
+    expect_row crates/sdk/src/a.rs "self-tests scan keylint"
+    expect_row crates/sdk/tests/a.rs "self-tests scan keylint"
+    expect_row crates/sdk/examples/a.rs "self-tests scan keylint"
     expect_row crates/store/src/a.rs "self-tests scan keylint"
     expect_row crates/net/src/a.rs "scan keylint"
 }
@@ -197,7 +206,7 @@ case_49_the_owner_and_member_lists_match_the_files_in_both_directions() {
     local tree=$work/owners
     mkdir -p "$tree/crates/core" "$tree/crates/crypto" "$tree/crates/platform" "$tree/crates/net"
     printf 'disallowed-methods = [{ path = "pigeon_core::a::b" }]\n' >"$tree/crates/crypto/clippy.toml"
-    printf 'disallowed-methods = [{ path = "pigeon_crypto::a::b" }, { path = "pigeon_platform::c" }, { path = "pigeon_store::d" }]\n' >"$tree/crates/core/clippy.toml"
+    printf 'disallowed-methods = [{ path = "pigeon_crypto::a::b" }, { path = "pigeon_platform::c" }, { path = "pigeon_store::d" }, { path = "pigeon_sdk::e" }]\n' >"$tree/crates/core/clippy.toml"
     out=$(gs_check_owner_list "$tree") || fail "a consistent planted tree was refused: $out"
     printf 'disallowed-methods = [{ path = "pigeon_net::a::b" }]\n' >"$tree/crates/platform/clippy.toml"
     if out=$(gs_check_owner_list "$tree"); then
@@ -228,12 +237,12 @@ case_49_the_owner_and_member_lists_match_the_files_in_both_directions() {
 # --- cases 15-25: the git layer ------------------------------------------------------------------------
 case_15_unstaged_staged_and_committed_edits_are_each_listed() {
     new_repo
-    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    printf 'more\n' >>"$REPO/crates/net/src/a.rs"
     run_selector
     expect_families "15 unstaged" "scan keylint"
     new_repo
-    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
-    g add crates/sdk/src/a.rs
+    printf 'more\n' >>"$REPO/crates/net/src/a.rs"
+    g add crates/net/src/a.rs
     run_selector
     expect_families "15 staged" "scan keylint"
     new_repo
@@ -245,16 +254,16 @@ case_15_unstaged_staged_and_committed_edits_are_each_listed() {
 }
 case_16_an_untracked_file_is_listed() {
     new_repo
-    printf 'fn new() {}\n' >"$REPO/crates/sdk/src/new.rs"
+    printf 'fn new() {}\n' >"$REPO/crates/net/src/new.rs"
     run_selector
     expect_families "16 untracked" "scan keylint"
 }
 case_17_info_exclude_and_the_global_excludes_file_cannot_hide_an_untracked_file() {
     new_repo
-    mkdir -p "$REPO/crates/sdk/src"
-    printf 'fn hidden() {}\n' >"$REPO/crates/sdk/src/hidden.rs"
-    printf 'crates/sdk/src/hidden.rs\n' >>"$REPO/.git/info/exclude"
-    printf 'crates/sdk/src/hidden.rs\n' >"$work/global-excludes"
+    mkdir -p "$REPO/crates/net/src"
+    printf 'fn hidden() {}\n' >"$REPO/crates/net/src/hidden.rs"
+    printf 'crates/net/src/hidden.rs\n' >>"$REPO/.git/info/exclude"
+    printf 'crates/net/src/hidden.rs\n' >"$work/global-excludes"
     g config core.excludesFile "$work/global-excludes"
     [[ -z $(g status --porcelain --untracked-files=all) ]] || fail "17: control: git status should not show the file when both exclude files name it"
     run_selector
@@ -262,32 +271,32 @@ case_17_info_exclude_and_the_global_excludes_file_cannot_hide_an_untracked_file(
 }
 case_18_an_ignored_file_in_source_selects_every_family() {
     new_repo
-    mkdir -p "$REPO/crates/sdk/src/internal"
-    printf 'fn hidden() {}\n' >"$REPO/crates/sdk/src/internal/a.rs"
+    mkdir -p "$REPO/crates/net/src/internal"
+    printf 'fn hidden() {}\n' >"$REPO/crates/net/src/internal/a.rs"
     printf 'more\n' >>"$REPO/docs/a.md"
     run_selector
     expect_every "18 ignored source file"
     # Control: build output and tool litter may be ignored in source folders.
     new_repo
-    mkdir -p "$REPO/crates/sdk/target/debug" "$REPO/tools/guards/node_modules/x" "$REPO/crates/sdk/src/__pycache__"
-    printf 'x\n' >"$REPO/crates/sdk/target/debug/a.rs"
+    mkdir -p "$REPO/crates/net/target/debug" "$REPO/tools/guards/node_modules/x" "$REPO/crates/net/src/__pycache__"
+    printf 'x\n' >"$REPO/crates/net/target/debug/a.rs"
     printf 'x\n' >"$REPO/tools/guards/node_modules/x/a.js"
-    printf 'x\n' >"$REPO/crates/sdk/src/__pycache__/a.pyc"
-    printf 'x\n' >"$REPO/crates/sdk/src/.DS_Store"
+    printf 'x\n' >"$REPO/crates/net/src/__pycache__/a.pyc"
+    printf 'x\n' >"$REPO/crates/net/src/.DS_Store"
     printf 'more\n' >>"$REPO/docs/a.md"
     run_selector
     expect_families "18 ignored litter only, docs edit" "scan"
 }
 case_19_a_rename_lists_both_paths() {
     new_repo
-    g mv crates/crypto/src/a.rs crates/sdk/src/b.rs
+    g mv crates/crypto/src/a.rs crates/net/src/b.rs
     run_selector
-    expect_families "19 rename crypto to sdk" "self-tests scan keylint"
+    expect_families "19 rename crypto to net" "self-tests scan keylint"
     grep -q '^guards-card: base [0-9a-f]*, changed 2$' <<<"$OUT" || fail "19: a rename is not two changed paths (old and new): $OUT"
     new_repo
-    g mv crates/sdk/src/a.rs crates/crypto/src/b.rs
+    g mv crates/net/src/a.rs crates/crypto/src/b.rs
     run_selector
-    expect_families "19 rename sdk to crypto" "self-tests scan keylint"
+    expect_families "19 rename net to crypto" "self-tests scan keylint"
     grep -q '^guards-card: base [0-9a-f]*, changed 2$' <<<"$OUT" || fail "19: a rename is not two changed paths (old and new): $OUT"
     new_repo
     g mv crates/crypto/src/a.rs docs/moved.md
@@ -314,12 +323,12 @@ case_21_a_change_on_main_after_the_cut_does_not_select_families() {
 case_22_an_assume_unchanged_or_skip_worktree_entry_selects_every_family() {
     new_repo
     printf 'more\n' >>"$REPO/docs/a.md"
-    g update-index --assume-unchanged crates/sdk/src/a.rs
+    g update-index --assume-unchanged crates/net/src/a.rs
     run_selector
     expect_every "22 assume-unchanged"
     new_repo
     printf 'more\n' >>"$REPO/docs/a.md"
-    g update-index --skip-worktree crates/sdk/src/a.rs
+    g update-index --skip-worktree crates/net/src/a.rs
     run_selector
     expect_every "22 skip-worktree"
 }
@@ -364,7 +373,7 @@ case_24_a_tag_named_main_does_not_replace_the_branch() {
 }
 case_25_a_nested_repository_or_a_gitlink_selects_every_family() {
     new_repo
-    git init -q "$REPO/crates/sdk/src/nested"
+    git init -q "$REPO/crates/net/src/nested"
     printf 'more\n' >>"$REPO/docs/a.md"
     run_selector
     expect_every "25 nested repository directory"
@@ -631,10 +640,11 @@ $planted"
 }
 
 # --- cases 40-44: wiring ----------------------------------------------------------------------------------
-case_40_the_guards_recipe_is_the_five_command_lines_in_order_without_a_selector() {
+case_40_the_guards_recipe_is_the_clean_line_then_the_five_command_lines_in_order_without_a_selector() {
     local dry
     dry=$(just --justfile "$root/justfile" --working-directory "$root" --dry-run guards 2>&1) || fail "40: just --dry-run guards failed: $dry"
     local want=(
+        'bash tools/dev/guards-clean.sh'
         'cargo fmt --manifest-path tools/guards/Cargo.toml --check'
         'cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings'
         'cargo nextest run --manifest-path tools/guards/Cargo.toml --locked'
@@ -656,8 +666,8 @@ case_41_the_ci_stage_list_keeps_guards_and_ci_reaches_it() {
     local stages
     stages=$(just --justfile "$root/justfile" --evaluate ci_stages) || fail "41: cannot evaluate ci_stages"
     case " $stages " in *" guards "*) ;; *) fail "41: ci_stages has no word guards: $stages" ;; esac
-    just --justfile "$root/justfile" --show ci | grep -q 'ci_stages' || fail "41: the ci recipe does not pass ci_stages to the runner"
-    just --justfile "$root/justfile" --show ci | grep -q 'ci-stages.sh' || fail "41: the ci recipe does not use the stage runner"
+    just --justfile "$root/justfile" --show ci | grep 'ci_stages' >/dev/null || fail "41: the ci recipe does not pass ci_stages to the runner"
+    just --justfile "$root/justfile" --show ci | grep 'ci-stages.sh' >/dev/null || fail "41: the ci recipe does not use the stage runner"
 }
 case_42_a_docs_only_card_runs_only_scan_and_prints_the_skips() {
     new_repo
@@ -701,6 +711,99 @@ case_44_a_red_selector_self_test_turns_guards_card_red() {
     [[ $(head -n 1 <<<"$dry") == 'bash tools/dev/guards-select-selftest.sh' ]] || fail "44: the first step of guards-card is not the self-test: $dry"
 }
 
+# --- cases 51-54: the cross-namespace reminder (card PS-988) ----------------------------------------------
+# remind_lines: how many REMIND lines of the cross-ns host step the last run printed.
+remind_lines() { grep -c '^guards-card: REMIND cross-ns ' <<<"$OUT" || true; }
+
+expect_cross_ns() { # <path> <yes|no>
+    local got=no
+    if gs_cross_ns_for_path "$1"; then got=yes; fi
+    [[ $got == "$2" ]] || fail "reminder table: $(printf '%q' "$1") answers $got, want $2"
+}
+case_51_the_reminder_table_lists_the_manifests_the_lock_and_the_bus_adapter() {
+    # The table of the selector under test (a planted copy during the controls), not of the sourced one.
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    expect_cross_ns Cargo.lock yes
+    expect_cross_ns Cargo.toml yes
+    expect_cross_ns crates/platform/Cargo.toml yes
+    expect_cross_ns crates/sdk/Cargo.toml yes
+    expect_cross_ns apps/client/Cargo.toml yes
+    expect_cross_ns crates/platform/src/keystore/secret_service/bus.rs yes
+    expect_cross_ns crates/platform/src/bus.rs yes
+    expect_cross_ns crates/platform/src/keystore/secret_service/daemon_tests/cross_namespace.rs yes
+    expect_cross_ns tools/dev/secret-service/cross-ns.sh yes
+    expect_cross_ns tools/dev/secret-service/cross-ns-daemons.sh yes
+    expect_cross_ns tools/dev/secret-service/count-check.sh yes
+    expect_cross_ns tools/dev/secret-service/run.sh no
+    expect_cross_ns crates/net/src/cross_namespace.rs no
+    expect_cross_ns docs/dev.md no
+    expect_cross_ns docs/adr/0008-factor-port.md no
+    expect_cross_ns crates/platform/src/keystore/secret_service/other.rs no
+    expect_cross_ns crates/net/src/bus.rs no
+    expect_cross_ns crates/platform/src/keystore/secret_service/bus.rs.orig no
+    expect_cross_ns tools/guards/Cargo.toml no
+    expect_cross_ns tools/dev/guards-select.sh no
+    # A shape the table cannot read asks for the host step, as the family table selects every family for it.
+    expect_cross_ns '' yes
+    expect_cross_ns /abs/path yes
+    expect_cross_ns ../up/path yes
+    expect_cross_ns 'a//b' yes
+    expect_cross_ns 'crates/' yes
+    expect_cross_ns ./a yes
+    expect_cross_ns a/./b yes
+    expect_cross_ns a/../b yes
+    expect_cross_ns a/. yes
+    expect_cross_ns a/.. yes
+    expect_cross_ns . yes
+    expect_cross_ns .. yes
+    expect_cross_ns / yes
+}
+case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else() {
+    local path
+    for path in crates/platform/src/keystore/secret_service/bus.rs \
+        crates/platform/src/keystore/secret_service/daemon_tests/cross_namespace.rs \
+        tools/dev/secret-service/cross-ns.sh tools/dev/secret-service/cross-ns-daemons.sh \
+        tools/dev/secret-service/count-check.sh Cargo.lock Cargo.toml crates/net/Cargo.toml apps/client/Cargo.toml; do
+        new_repo
+        mkdir -p "$REPO/$(dirname "$path")"
+        printf 'more\n' >>"$REPO/$path"
+        run_selector
+        [[ $RC -eq 0 ]] || fail "52 $path: exit $RC, want 0: $OUT"
+        [[ $(remind_lines) -eq 2 ]] || fail "52 $path: want the reminder at the start and at the end, got $(remind_lines): $OUT"
+        grep -q "^guards-card: REMIND cross-ns ($(printf '%q' "$path")): host step, run by hand: " <<<"$OUT" || fail "52 $path: the reminder does not name the path: $OUT"
+        grep -q 'cross-ns.sh --prefix pigeon-<card>' <<<"$OUT" || fail "52 $path: the reminder does not carry the host command: $OUT"
+        [[ $(tail -n 1 <<<"$OUT") == "guards-card: REMIND cross-ns "* ]] || fail "52 $path: the last line is not the reminder: $OUT"
+    done
+    # The selection is the one of the path table, with or without the reminder.
+    new_repo
+    mkdir -p "$REPO/crates/platform/src/keystore/secret_service"
+    printf 'fn bus() {}\n' >"$REPO/crates/platform/src/keystore/secret_service/bus.rs"
+    run_selector
+    expect_families "52 bus.rs" "self-tests scan keylint"
+    # A red family stops the later ones and the exit code stays the family's: one reminder, at the start.
+    FAKE_JUST_RED=guards-scan run_selector
+    [[ $RC -eq 1 && $(ran_recipes) == "guards-self-tests guards-scan" ]] || fail "52: red scan: exit $RC, recipes '$(ran_recipes)'"
+    [[ $(remind_lines) -eq 1 ]] || fail "52: red scan: want one reminder (the start), got $(remind_lines): $OUT"
+}
+case_53_an_unlisted_path_prints_no_reminder() {
+    new_repo
+    printf 'more\n' >>"$REPO/docs/a.md"
+    printf 'more\n' >>"$REPO/crates/net/src/a.rs"
+    run_selector
+    [[ $(remind_lines) -eq 0 ]] || fail "53: a docs and a net source change printed the reminder: $OUT"
+    [[ $RC -eq 0 ]] || fail "53: exit $RC, want 0: $OUT"
+}
+case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason() {
+    new_repo
+    printf 'more\n' >>"$REPO/docs/a.md"
+    g branch -q -D main
+    run_selector
+    expect_every "54 no refs/heads/main"
+    [[ $(remind_lines) -eq 2 ]] || fail "54: want the reminder twice, got $(remind_lines): $OUT"
+    grep -q '^guards-card: REMIND cross-ns (changed set unknown, refs/heads/main does not exist): ' <<<"$OUT" || fail "54: the reminder does not carry the reason: $OUT"
+}
+
 run_case() {
     local name=$1 before=$failures
     "$name"
@@ -721,7 +824,7 @@ cases=(
     case_11_an_unknown_path_selects_every_family
     case_12_an_odd_file_name_matches_its_row
     case_13_two_rows_select_the_union_in_any_order
-    case_48_core_and_platform_sources_select_self_tests_and_sdk_does_not
+    case_48_every_crate_a_clippy_toml_names_selects_self_tests_and_a_crate_none_names_does_not
     case_49_the_owner_and_member_lists_match_the_files_in_both_directions
     case_15_unstaged_staged_and_committed_edits_are_each_listed
     case_16_an_untracked_file_is_listed
@@ -749,12 +852,16 @@ cases=(
     case_37_each_git_location_variable_selects_every_family
     case_38_any_argument_is_a_usage_error
     case_39_planted_environment_names_change_nothing
-    case_40_the_guards_recipe_is_the_five_command_lines_in_order_without_a_selector
+    case_40_the_guards_recipe_is_the_clean_line_then_the_five_command_lines_in_order_without_a_selector
     case_41_the_ci_stage_list_keeps_guards_and_ci_reaches_it
     case_50_the_studio_links_are_not_listed_and_look_alikes_select_every_family
     case_42_a_docs_only_card_runs_only_scan_and_prints_the_skips
     case_43_a_red_family_stops_the_later_ones
     case_44_a_red_selector_self_test_turns_guards_card_red
+    case_51_the_reminder_table_lists_the_manifests_the_lock_and_the_bus_adapter
+    case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else
+    case_53_an_unlisted_path_prints_no_reminder
+    case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason
 )
 for name in "${cases[@]}"; do
     run_case "$name"
@@ -777,6 +884,8 @@ PY
     before=$failures
     "$case_name" >/dev/null 2>&1
     SELECTOR=$here/guards-select.sh
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
     if [[ $failures -eq $before ]]; then
         fail "the planted bug '$label' was NOT caught by $case_name (the case is vacuous)"
     else
@@ -792,6 +901,34 @@ planted untracked-hidden-by-exclude-files case_17_info_exclude_and_the_global_ex
     'ls-files -z --others --exclude-per-directory=.gitignore >' 'ls-files -z --others --exclude-per-directory=.gitignore --exclude-standard >'
 planted git-failure-is-empty case_28_a_failing_git_call_selects_every_family_at_each_call \
     'gs_fail_closed "git diff failed"' 'GS_PATHS=()'
+# The mutation controls of the reminder (card PS-988): each row of the table, the end report and the
+# unknown-set branch is dropped in turn; the cases (which run the planted copy) must fail.
+planted reminder-bus-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
+    'crates/platform/*/bus.rs) return 0 ;;' 'crates/platform/*/bus.rs) return 1 ;;'
+planted reminder-cross-namespace-test-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
+    'crates/platform/*/cross_namespace.rs) return 0 ;;' 'crates/platform/*/cross_namespace.rs) return 1 ;;'
+planted reminder-runner-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
+    'tools/dev/secret-service/cross-ns.sh) return 0 ;;' 'tools/dev/secret-service/cross-ns.sh) return 1 ;;'
+planted reminder-daemons-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
+    'tools/dev/secret-service/cross-ns-daemons.sh) return 0 ;;' 'tools/dev/secret-service/cross-ns-daemons.sh) return 1 ;;'
+planted reminder-count-check-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
+    'tools/dev/secret-service/count-check.sh) return 0 ;;' 'tools/dev/secret-service/count-check.sh) return 1 ;;'
+planted reminder-lock-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
+    '        Cargo.lock) return 0 ;;' '        Cargo.lock) return 1 ;;'
+planted reminder-root-manifest-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
+    '        Cargo.toml) return 0 ;;' '        Cargo.toml) return 1 ;;'
+planted reminder-member-manifest-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
+    '        crates/*/Cargo.toml) return 0 ;;' '        crates/*/Cargo.toml) return 1 ;;'
+planted reminder-app-manifest-row-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
+    '        apps/*/Cargo.toml) return 0 ;;' '        apps/*/Cargo.toml) return 1 ;;'
+planted reminder-odd-shape-row-dropped case_51_the_reminder_table_lists_the_manifests_the_lock_and_the_bus_adapter \
+    $'*//*) return 0 ;;\n        Cargo.lock' $'*//*) return 1 ;;\n        Cargo.lock'
+planted reminder-end-report-dropped case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else \
+    $'guards-keylint || return 1\n    gs_cross_ns_report\n}' $'guards-keylint || return 1\n}'
+planted reminder-unknown-set-dropped case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason \
+    "GS_CROSS_NS_REASON=\"changed set unknown, \$GS_FAIL_REASON\"" 'GS_CROSS_NS_REASON='
+planted reminder-always-on case_53_an_unlisted_path_prints_no_reminder \
+    "gs_cross_ns_for_path() {" $'gs_cross_ns_for_path() {\n    return 0'
 
 if [[ $failures -ne 0 ]]; then
     echo "guards-select selftest: $failures FAILED" >&2

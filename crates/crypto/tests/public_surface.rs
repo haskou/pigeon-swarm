@@ -71,7 +71,9 @@ use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
-use pigeon_crypto::local_protection::factor_modes::os_keychain::create_with_os_keychain;
+use pigeon_crypto::local_protection::factor_modes::os_keychain::{
+    ExistingRootKeyT1Wrap, create_with_os_keychain, rewrap_onto_os_keychain,
+};
 use pigeon_crypto::local_protection::factor_modes::{
     FactorAccess, change_password_with_factor, create_with_factor, unlock_with_factor,
 };
@@ -128,6 +130,7 @@ use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
     first_message_one_time_prekey_id,
 };
+use pigeon_crypto::signature_gate::{Gated, Slot, VerificationGate};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant};
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox::MailboxId;
@@ -220,6 +223,66 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn(Duration) -> Result<UnlockBudget, KdfError> = UnlockBudget::new;
     let _: fn(UnlockBudget) -> Duration = UnlockBudget::get;
     let _: fn(&KdfError) -> bool = KdfError::is_retryable;
+}
+
+#[test]
+fn every_signature_gate_function_has_the_documented_signature() {
+    const fn shared_between_threads<T: Send + Sync>() {}
+
+    let _: fn(std::num::NonZeroUsize, std::num::NonZeroUsize) -> VerificationGate =
+        VerificationGate::new;
+    let _: for<'a> fn(&'a VerificationGate) -> Slot<'a> = VerificationGate::slot;
+    // The three that exist only with `test-support`
+    // (`tools/dev/product-artifact-check.sh`).
+    let _: fn(std::num::NonZeroUsize, std::num::NonZeroUsize) -> VerificationGate =
+        VerificationGate::for_tests;
+    let _: fn(&VerificationGate) -> usize = VerificationGate::permits_out_for_tests;
+    let _: fn(&VerificationGate) -> usize = VerificationGate::queued_for_tests;
+    let _: fn(RecordError) -> Gated<RecordError> = Gated::from;
+    let _: fn(DirectoryError) -> Gated<DirectoryError> = Gated::from;
+    // One node shares one gate between its worker threads.
+    shared_between_threads::<VerificationGate>();
+    let _: fn(
+        &[u8],
+        &AccountId,
+        Option<&IdentityPqPublicKey>,
+        Option<u64>,
+        &mut Slot<'_>,
+    ) -> Result<VerifiedIdentityDoc, Gated<RecordError>> = VerifiedIdentityDoc::verify_gated;
+    let _: fn(
+        &[u8],
+        &AccountKeys,
+        Option<u64>,
+        &mut Slot<'_>,
+    ) -> Result<VerifiedProfile, Gated<RecordError>> = VerifiedProfile::verify_gated;
+    let _: fn(
+        &[u8],
+        &AccountKeys,
+        Option<&DeviceListJoin>,
+        &mut Slot<'_>,
+    ) -> Result<AcceptOutcome, Gated<RecordError>> = DeviceListJoin::accept_gated;
+    let _: fn(
+        &[u8],
+        &AccountKeys,
+        &DeviceListJoin,
+        &mut Slot<'_>,
+    ) -> Result<StaleOutcome, Gated<RecordError>> = DeviceListJoin::learn_from_stale_gated;
+    let _: fn(
+        &pigeon_proto::directory::DeviceBundle,
+        &AccountKeys,
+        &RemoteDevice,
+        &mut Slot<'_>,
+    ) -> Result<VerifiedDeviceBundle, Gated<DirectoryError>> = VerifiedDeviceBundle::verify_gated;
+    let _: fn(
+        &pigeon_proto::directory::PrekeyBatch,
+        &[u8],
+        &RemoteDevice,
+        &mut Slot<'_>,
+    ) -> Result<SignedPrekeyBatch, Gated<DirectoryError>> =
+        VerifiedPrekeyBatch::verify_signature_gated;
+    // Read without a key lookup: the bytes are compared with the stored state.
+    let _: fn(&[u8], &[u8; ACCOUNT_ID_LEN]) -> Result<DeviceListJoin, RecordError> =
+        DeviceListJoin::from_stored_for_account;
 }
 
 /// The local-protection entry points of PS-021 (spec 3.3, ADR 0002, ADR 0008).
@@ -997,7 +1060,7 @@ fn every_provisioning_function_has_the_documented_signature() {
 #[test]
 fn every_factor_function_has_the_documented_signature() {
     use pigeon_crypto::factor::FactorError;
-    use pigeon_platform::keystore::{FactorSource, FactorSourceError, KeyLocator};
+    use pigeon_platform::keystore::{FactorSource, FactorSourceError, KeyLocator, RecordedAttempt};
 
     let _: fn(&dyn FactorSource, &KeyLocator) -> Result<Factor, FactorError> = derive_factor;
     let _: fn(&FactorError) -> bool = FactorError::is_key_loss;
@@ -1028,12 +1091,39 @@ fn every_factor_function_has_the_documented_signature() {
     ) -> Result<WrappedRootKey, LocalProtectionError> = change_password_with_factor;
     // PS-211: the T1 set-up takes the store adapter and returns the locator
     // of the item it stored; the T1 value never leaves `crypto` but to it.
-    let _: for<'a> fn(
+    // PS-966: it consumes the recorded attempt whose name the item gets.
+    // PS-967: it hands the attempt (and the profile lock it holds) back with
+    // the wrap, for `KeyFiles::create_t1`.
+    let _: for<'a, 'lock> fn(
         &Password,
         &dyn FactorSource,
+        RecordedAttempt<'lock>,
         &Seed,
         &dyn Clock,
         &UnlockEnvironment<'a>,
-    ) -> Result<(RootKey, WrappedRootKey, KeyLocator), LocalProtectionError> =
-        create_with_os_keychain;
+    ) -> Result<
+        (RootKey, WrappedRootKey, RecordedAttempt<'lock>),
+        LocalProtectionError,
+    > = create_with_os_keychain;
+    // PS-973: the T1 re-wrap of an existing root key takes the current T2 wrap
+    // and its database-key wrap (no root key in or out) and returns the token
+    // `pigeon-store` writes onto T1; the token is read by reference and gives
+    // up its attempt by value.
+    let _: for<'a, 'lock> fn(
+        &WrappedRootKey,
+        &WrappedDatabaseKey,
+        &Password,
+        &dyn FactorSource,
+        RecordedAttempt<'lock>,
+        &dyn Clock,
+        &UnlockEnvironment<'a>,
+    ) -> Result<ExistingRootKeyT1Wrap<'lock>, LocalProtectionError> = rewrap_onto_os_keychain;
+    let _: for<'a> fn(&'a ExistingRootKeyT1Wrap<'static>) -> &'a WrappedRootKey =
+        ExistingRootKeyT1Wrap::wrap;
+    let _: for<'a> fn(&'a ExistingRootKeyT1Wrap<'static>) -> &'a WrappedRootKey =
+        ExistingRootKeyT1Wrap::replaced;
+    let _: for<'a> fn(&'a ExistingRootKeyT1Wrap<'static>) -> &'a WrappedDatabaseKey =
+        ExistingRootKeyT1Wrap::database_key;
+    let _: fn(ExistingRootKeyT1Wrap<'static>) -> RecordedAttempt<'static> =
+        ExistingRootKeyT1Wrap::into_attempt;
 }

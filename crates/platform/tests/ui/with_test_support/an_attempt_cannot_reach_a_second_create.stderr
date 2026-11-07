@@ -1,0 +1,9 @@
+error[E0382]: use of moved value: `attempt`
+ --> tests/ui/with_test_support/an_attempt_cannot_reach_a_second_create.rs:8:50
+  |
+6 | fn create_twice(source: &dyn FactorSource, attempt: RecordedAttempt<'_>, value: &T1Value) {
+  |                                            ------- move occurs because `attempt` has type `RecordedAttempt<'_>`, which does not implement the `Copy` trait
+7 |     let _first = source.create(NewKey::Stored { attempt, value });
+  |                                                 ------- value moved here
+8 |     let _second = source.create(NewKey::Stored { attempt, value });
+  |                                                  ^^^^^^^ value used here after move

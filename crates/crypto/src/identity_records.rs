@@ -15,12 +15,17 @@
 //!    `IdentityDoc` it is `AccountId::of` the record's own identity key;
 //! 4. the version: higher than the one the verifier knows, or refused (spec
 //!    §3.1, [`check_newer`]);
-//! 5. both signatures over `domain || layout`, rebuilt from the decoded values
+//! 5. the pin: a PQ key other than the one the verifier pinned is refused (ADR
+//!    0012 section 2.8);
+//! 6. both signatures over `domain || layout`, rebuilt from the decoded values
 //!    (ADR 0011 section 2.1), with the keys of an [`AccountKeys`]: from a
 //!    verified `IdentityDoc` or from the account's own seed, never from an
-//!    unsigned field (ADR 0012 section 2.8). A PQ key other than the pinned one
-//!    is refused. `XEdDSA` is checked first and ML-DSA-65 only if it passed
-//!    (ADR 0014 section 2.5).
+//!    unsigned field (ADR 0012 section 2.8). `XEdDSA` is checked first and
+//!    ML-DSA-65 only if it passed (ADR 0014 section 2.5).
+//!
+//! The entries named `*_gated` are a node's: the same body with a
+//! [`Slot`](crate::signature_gate::Slot), asked between steps 5 and 6
+//! ([`crate::signature_gate`]).
 //!
 //! [`device_list::DeviceSet`] is the content of a `DeviceList` with the merge of spec
 //! §3.1: additions and revocations are unioned and a revocation always wins.
@@ -193,8 +198,8 @@ impl RecordCodec for wire_records::Profile {
     }
 }
 
-/// Steps 3 to 5 of the module documentation for a decoded record whose keys
-/// were already validated (step 2): the account, the version, then both
+/// Steps 3 to 6 of the module documentation for a decoded record whose keys
+/// were already validated (step 2): the account, the version, the pin, then both
 /// signatures over the rebuilt bytes.
 fn verify_decoded<F: RecordCodec>(
     signed: &Signed<F>,
@@ -202,11 +207,24 @@ fn verify_decoded<F: RecordCodec>(
     pinned_pq: Option<&IdentityPqPublicKey>,
     known_version: Option<u64>,
 ) -> Result<(), RecordError> {
+    verify_decoded_with(signed, keys, pinned_pq, known_version, || Ok(()))
+}
+
+/// [`verify_decoded`] with `before_signature` called after every check that
+/// needs no signature and right before the first one. `FnOnce`: one record asks
+/// once. A refusal of the hook ends the check with no signature run.
+fn verify_decoded_with<F: RecordCodec, R: From<RecordError>>(
+    signed: &Signed<F>,
+    keys: &AccountKeys,
+    pinned_pq: Option<&IdentityPqPublicKey>,
+    known_version: Option<u64>,
+    before_signature: impl FnOnce() -> Result<(), R>,
+) -> Result<(), R> {
     if signed.fields.account_id() != keys.account_id.as_bytes() {
-        return Err(RecordError::WrongAccount);
+        return Err(RecordError::WrongAccount.into());
     }
     check_newer(signed.fields.version(), known_version)?;
-    let message = signed.fields.signed_message()?;
+    let message = signed.fields.signed_message().map_err(RecordError::from)?;
     let signed_fields = message
         .strip_prefix(F::DOMAIN)
         .ok_or(RecordError::Internal)?;
@@ -215,6 +233,13 @@ fn verify_decoded<F: RecordCodec>(
         signed.signature.post_quantum(),
     )
     .map_err(|_| RecordError::InvalidSignature)?;
+    // Here and not only inside `dual_verify`: the compare needs no signature, so a
+    // record with another key is refused without holding or waiting for a permit
+    // (security-lead review of PS-961, amends PS-397 holder note H1).
+    if pinned_pq.is_some_and(|pinned| *pinned != keys.identity_pq) {
+        return Err(RecordError::PinnedKeyChanged.into());
+    }
+    before_signature()?;
     dual_verify(
         &keys.identity,
         &keys.identity_pq,
@@ -226,7 +251,8 @@ fn verify_decoded<F: RecordCodec>(
     .map_err(|error| match error {
         CryptoError::PinnedKeyChanged => RecordError::PinnedKeyChanged,
         _ => RecordError::InvalidSignature,
-    })
+    })?;
+    Ok(())
 }
 
 /// A signing step failed inside a library; the cause is dropped.
@@ -234,5 +260,7 @@ const fn signing_failure(_cause: CryptoError) -> RecordError {
     RecordError::Internal
 }
 
+#[cfg(test)]
+mod gated_tests;
 #[cfg(test)]
 mod tests;

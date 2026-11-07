@@ -8,6 +8,7 @@
 //! that a kind change writes: it never opens, it only names the kind, as in the
 //! tests of `pigeon-store`.
 
+use crate::test_files;
 use std::{
     sync::{
         atomic::AtomicBool,
@@ -19,9 +20,18 @@ use std::{
 use pigeon_crypto::{
     kdf::RamPolicy,
     local_protection::{UnlockedKind, WrappedRootKey, unlock_password_only},
+    password::Password,
 };
-use pigeon_platform::profile_lock::LockError;
-use pigeon_store::key_files::Locator;
+use pigeon_platform::{
+    capability::Presence,
+    keystore::{
+        Availability, Created, FactorKind, FactorSource, FactorSourceError, HardwareInput,
+        KeyLocator, NewKey, PreparedLocator, RawOutput, Removal, TemporaryReason,
+        test_opening::OpenedForTests,
+    },
+    profile_lock::LockError,
+};
+use pigeon_store::key_files::{KindChanged, Locator};
 
 use super::*;
 
@@ -42,7 +52,7 @@ fn stray_locator(path: &Path) -> PathBuf {
 }
 
 fn leave_a_stray_locator(path: &Path) {
-    std::fs::write(stray_locator(path), b"left by a crash").unwrap();
+    test_files::write(stray_locator(path), b"left by a crash").unwrap();
 }
 
 /// The token of a real unlock of the key file at `path` with the production
@@ -54,6 +64,10 @@ fn token_of_a_real_unlock(path: &Path) -> UnlockedKind {
         .read_for_unlock()
         .unwrap();
     let password = Password::for_unlock(PASSWORD).unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the token of a real unlock for the store test, outside the profile flow (card PS-959, SL-HOLD-PS959-r3 H13 test site)"
+    )]
     let unlocked = quiet_environment()
         .with(|environment| {
             unlock_password_only(
@@ -69,7 +83,7 @@ fn token_of_a_real_unlock(path: &Path) -> UnlockedKind {
 
 /// A structurally valid wrap of the hardware kind `macos-se` (the layout of
 /// PS-021) and the locator that kind needs.
-fn hardware_wrap_and_locator() -> (WrappedRootKey, Locator) {
+pub(super) fn hardware_wrap_and_locator() -> (WrappedRootKey, Locator) {
     let mut bytes = vec![1, STRAY_KIND, 0x01, 0, 1, 0x13];
     bytes.extend_from_slice(&262_144_u32.to_le_bytes());
     bytes.extend_from_slice(&3_u32.to_le_bytes());
@@ -126,6 +140,55 @@ fn a_handle_without_the_lock_removes_no_locator() {
     assert!(stray_locator(&path).exists());
 }
 
+/// Card PS-867 (review SL-PS867 item 1): with no live first handle, a lock of
+/// its own would be free, so an arm that took one would remove the locator.
+#[test]
+fn a_handle_without_the_lock_removes_no_locator_when_no_handle_holds_it() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let path = existing_profile(&directory);
+    leave_a_stray_locator(&path);
+
+    let sharing = Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes()));
+
+    assert!(sharing.is_ok());
+    assert!(stray_locator(&path).exists());
+}
+
+/// Card PS-867: a handle without the lock stores no raised wrap, on a profile
+/// that the injected environment would raise. No first handle is alive, so an
+/// arm that took a lock of its own would get one and store the raise; the
+/// control that this environment raises is
+/// `an_unlock_that_may_raise_stores_the_raised_wrap`.
+#[test]
+fn a_handle_without_the_lock_stores_no_raised_wrap() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let path = existing_profile(&directory);
+    let before = key_file_bytes(&directory);
+    let files = WritesFail::new(false);
+
+    let opened = Profile::sharing_the_file(|| open_with(&path, &files, &raising_environment()));
+
+    assert!(opened.is_ok());
+    assert_eq!(files.attempts.load(Ordering::SeqCst), 0);
+    assert_eq!(key_file_bytes(&directory), before);
+}
+
+/// Card PS-867: a handle without the lock creates nothing, before any
+/// derivation: no key file, no database and no lock sidecar appear.
+#[test]
+fn a_handle_without_the_lock_creates_no_profile() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+
+    let refused =
+        Profile::sharing_the_file(|| Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED));
+
+    assert!(matches!(refused, Err(ProfileError::AlreadyOpen)));
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
 #[test]
 fn a_wrong_password_removes_no_locator() {
     let _lock = exclusive_memory_lock();
@@ -178,6 +241,37 @@ impl FileSystem for RemovalFails {
 
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -268,6 +362,37 @@ impl FileSystem for Pauses {
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         PlatformFiles.restrict_to_owner(path)
     }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
+    }
 }
 
 /// While one handle is between the steps of a kind change, no other handle can
@@ -299,9 +424,14 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
             };
             let key_files = KeyFiles::new(&path, &files).unwrap();
             let mut lock = ProfileLock::acquire(&path).unwrap();
-            let result = key_files.change_kind(&mut lock, &wrap, Some(&locator));
+            let source = CountingSource::default();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the kind change under test, a store call with no product site in the sdk (card PS-959 crit 9: this cfg(test) call stays)"
+            )]
+            let result = key_files.change_kind(&mut lock, &wrap, Some(&locator), &source);
             log.lock().unwrap().push("kind change: done");
-            result
+            (result, source.calls())
         }
     });
     reached.recv().unwrap();
@@ -309,7 +439,12 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
     log.lock().unwrap().push("second handle: lock refused");
     assert!(matches!(other, Err(LockError::AlreadyHeld)));
     resume_sender.send(()).unwrap();
-    changer.join().unwrap().unwrap();
+    let (outcome, source_calls) = changer.join().unwrap();
+    assert_eq!(outcome, Ok(KindChanged::Complete));
+    assert_eq!(
+        source_calls, 0,
+        "a change away from T2 asks the T1 source nothing"
+    );
 
     assert_eq!(
         *log.lock().unwrap(),
@@ -322,7 +457,7 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
     // A locator of a third kind, left by some other crash: the removal that the
     // stale token asks for would delete it, so it must survive the refusal.
     let third_kind_locator = locator_file(&path, 0x02);
-    std::fs::write(&third_kind_locator, b"left by a crash").unwrap();
+    test_files::write(&third_kind_locator, b"left by a crash").unwrap();
     let key_files = KeyFiles::new(&path, &PlatformFiles).unwrap();
     let mut lock = ProfileLock::acquire(&path).unwrap();
     let removal = key_files.remove_other_locators(&mut lock, stale_token);
@@ -384,4 +519,187 @@ fn a_second_acquire_is_refused_while_the_removal_of_locators_runs() {
     );
     assert!(!stray_locator(&path).exists());
     assert!(ProfileLock::acquire(&path).is_ok());
+}
+
+/// A counting `os-keychain` source for the kind changes of these tests (card
+/// PS-843): it stands in for the credential store, never the real bus, and
+/// counts every call; a change between kinds other than T1 must make none.
+#[derive(Default)]
+struct CountingSource {
+    calls: AtomicUsize,
+}
+
+impl CountingSource {
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    fn call(&self) {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl OpenedForTests for CountingSource {}
+
+impl FactorSource for CountingSource {
+    fn kind(&self) -> FactorKind {
+        self.call();
+        FactorKind::OsKeychain
+    }
+
+    fn available(&self) -> Availability {
+        self.call();
+        Availability::Present
+    }
+
+    fn presence(&self, _locator: &KeyLocator) -> Presence {
+        self.call();
+        Presence::NotEnforced
+    }
+
+    fn prepare_locator(&self) -> Result<PreparedLocator, FactorSourceError> {
+        self.call();
+        Err(FactorSourceError::Temporary(TemporaryReason::WrongAdapter))
+    }
+
+    fn create<'lock>(&self, _key: NewKey<'_, 'lock>) -> Result<Created<'lock>, FactorSourceError> {
+        self.call();
+        Err(FactorSourceError::Temporary(TemporaryReason::WrongAdapter))
+    }
+
+    fn remove(&self, _locator: &KeyLocator) -> Result<Removal, FactorSourceError> {
+        self.call();
+        Ok(Removal::Deleted)
+    }
+
+    fn raw_output(
+        &self,
+        _locator: &KeyLocator,
+        _input: HardwareInput<'_>,
+        _out: &mut RawOutput,
+    ) -> Result<usize, FactorSourceError> {
+        self.call();
+        Err(FactorSourceError::Temporary(TemporaryReason::WrongAdapter))
+    }
+}
+
+// ---- PS-843 (holder SL-HOLD-PS843-r2 4/6, S1 to S3): a stray T1 locator ----
+
+/// The name a stray T1 locator of these tests holds: printable text, so a
+/// warning that showed it would be caught as text.
+const STRAY_T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
+
+/// `<db>.t1-attempts`.
+fn attempt_list_file(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap().to_os_string();
+    name.push(".t1-attempts");
+    path.with_file_name(name)
+}
+
+/// Leaves a canonical locator of kind `0x10` naming [`STRAY_T1_NAME`].
+fn leave_a_stray_t1_locator(path: &Path) {
+    let mut bytes = vec![1, 0x10];
+    bytes.extend_from_slice(STRAY_T1_NAME);
+    test_files::write(locator_file(path, 0x10), bytes).unwrap();
+}
+
+/// The bytes of the stray T1 locator and of the list, `None` where none is.
+fn stray_t1_state(path: &Path) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    (
+        std::fs::read(locator_file(path, 0x10)).ok(),
+        std::fs::read(attempt_list_file(path)).ok(),
+    )
+}
+
+/// S1: an open refused for a wrong password touches neither the stray T1 locator
+/// nor the list.
+#[test]
+fn a_refused_open_leaves_a_stray_t1_locator_untouched() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let path = existing_profile(&directory);
+    leave_a_stray_t1_locator(&path);
+    let before = stray_t1_state(&path);
+
+    let refused = Profile::open(&path, b"another password");
+
+    assert!(refused.is_err());
+    assert_eq!(stray_t1_state(&path), before);
+    assert!(before.1.is_none(), "no list was there and none is");
+}
+
+/// S2: a handle without the lock lists nothing and keeps the stray T1 locator.
+#[test]
+fn a_handle_without_a_lock_lists_nothing() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let path = existing_profile(&directory);
+    let _first = Profile::open(&path, PASSWORD.as_bytes()).unwrap();
+    leave_a_stray_t1_locator(&path);
+    let before = stray_t1_state(&path);
+
+    let sharing = Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes()));
+
+    assert!(sharing.is_ok());
+    assert_eq!(stray_t1_state(&path), before);
+}
+
+/// S3: a stray T1 locator whose name cannot be listed (a full list) does not
+/// fail the open; the two warnings (the stray, then the clean-up of the open over
+/// the same list) show neither the name, as text or hex, nor a path, nor the
+/// password; the locator and the list stay.
+#[test]
+fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no_bytes() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let path = existing_profile(&directory);
+    leave_a_stray_t1_locator(&path);
+    let mut full = vec![1, 8];
+    for byte in 1..=8_u8 {
+        full.extend_from_slice(&[1, 0, 4]);
+        full.extend_from_slice(&[byte; 4]);
+    }
+    test_files::write(attempt_list_file(&path), &full).unwrap();
+    let before = stray_t1_state(&path);
+    let seed = Seed::from_provisioning(SEED).unwrap();
+
+    let warnings = Warnings::default();
+    let opened = tracing::subscriber::with_default(warnings.clone(), || {
+        Profile::open_in(
+            &path,
+            PASSWORD.as_bytes(),
+            &seed,
+            &PlatformFiles,
+            &quiet_environment(),
+        )
+    });
+
+    assert!(opened.is_ok());
+    assert_eq!(stray_t1_state(&path), before);
+    let warnings = warnings.0.lock().unwrap();
+    // Two warnings, in this order: the stray locator that could not be listed,
+    // then the clean-up of the open, which finds the same full list and keeps all
+    // eight entries (holder SL-HOLD-PS959-r3 3/8 P1: it runs after every unlock).
+    assert_eq!(warnings.len(), 2, "expected two warnings, got {warnings:?}");
+    assert!(
+        warnings[0].contains("could not be removed") && warnings[0].contains("is full"),
+        "{:?}",
+        warnings[0]
+    );
+    assert!(
+        warnings[1].contains("retired=0")
+            && warnings[1].contains("dropped_live=0")
+            && warnings[1].contains("kept=8"),
+        "the clean-up warning carries the counts: {:?}",
+        warnings[1]
+    );
+    let name_text = String::from_utf8_lossy(STRAY_T1_NAME);
+    for warning in warnings.iter() {
+        assert!(!warning.contains(&*name_text), "{warning}");
+        assert!(!warning.contains("0123456789abcdef"), "{warning}");
+        // The hex of `pigeon-s`, the first bytes of the name.
+        assert!(!warning.contains("706967656f6e2d73"), "{warning}");
+        assert!(!warning.contains(PASSWORD), "{warning}");
+        assert!(!warning.contains('/'), "no path: {warning}");
+    }
 }

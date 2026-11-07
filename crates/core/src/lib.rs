@@ -13,11 +13,11 @@
 //! - [`frame`]: what a session-starting message carries inside its padded
 //!   plaintext: the session binding and the sender's signed records;
 //! - [`registration`]: the records and prekeys a new device publishes (F01);
-//! - [`linked_list`] and [`revoked_list`]: the `DeviceList` v+1 an account device
-//!   signs to list a linked device and to revoke one (F06, F07);
-//! - [`joined_list`]: the `DeviceList` v+1 that signs a join of lists as it is (reconcile, recovery);
-//! - [`recovery`]: the `DeviceList` v+1 and the bundle a device signs when it
-//!   recovers an existing account from the seed (F08);
+//! - [`own_list`]: the one signer of the account's own `DeviceList` v+1 (link a
+//!   device, recover, revoke, reconcile; F06, F07, F08), over a join that only
+//!   verified lists can build;
+//! - [`recovery`]: the bundle a device signs when it recovers an existing
+//!   account from the seed (F08);
 //! - [`padding`]: the padded plaintext sizes behind the blob buckets of spec section 4.5;
 //! - [`outbound`] and [`inbox`]: the sending and the receiving state machines.
 //!
@@ -33,10 +33,8 @@ pub mod envelope;
 pub mod error;
 pub mod frame;
 pub mod inbox;
-pub mod joined_list;
-pub mod linked_list;
 pub mod outbound;
+pub mod own_list;
 pub mod padding;
 pub mod recovery;
 pub mod registration;
-pub mod revoked_list;

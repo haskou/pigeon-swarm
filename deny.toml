@@ -156,6 +156,98 @@ deny = ["derive", "unstable-doc", "unstable-markdown"]
 [[bans.deny]]
 crate = "clap_derive"
 
+# ---- PS-839 (ADR 0008 section 2.3 rule 5, holder SL-HOLD-PS839-r2 H4): no store crate and no libdbus reaches
+# any build, because a store crate brings a mock store or a second path to the T1 value, and the encrypted session of
+# `dbus-secret-service` brings a non-cryptographic generator. The T1 adapter of Linux speaks to the bus through `zbus`, and
+# only `pigeon-platform` may name it. A card that brings a native store for macOS or Windows takes its row out
+# in the same change. Negative controls: tools/guards/tests/deny_t1_store_bans.rs. ----
+[[bans.deny]]
+crate = "keyring"
+
+[[bans.deny]]
+crate = "keyring-core"
+
+[[bans.deny]]
+crate = "dbus-secret-service-keyring-store"
+
+[[bans.deny]]
+crate = "zbus-secret-service-keyring-store"
+
+[[bans.deny]]
+crate = "apple-native-keyring-store"
+
+[[bans.deny]]
+crate = "windows-native-keyring-store"
+
+[[bans.deny]]
+crate = "linux-keyutils-keyring-store"
+
+[[bans.deny]]
+crate = "db-keystore"
+
+[[bans.deny]]
+crate = "secret-service"
+
+[[bans.deny]]
+crate = "oo7"
+
+[[bans.deny]]
+crate = "linux-keyutils"
+
+[[bans.deny]]
+crate = "dbus"
+
+[[bans.deny]]
+crate = "libdbus-sys"
+
+[[bans.deny]]
+crate = "dbus-secret-service"
+
+[[bans.deny]]
+crate = "zbus-secret-service"
+
+[[bans.deny]]
+crate = "zbus"
+wrappers = ["pigeon-platform"]
+
+[[bans.deny]]
+crate = "zruntime"
+wrappers = ["zbus"]
+# ---- end of PS-839 ----
+
+# PS-868 (SL-HOLD-PS868 A1): no `tokio::fs`. Every mutator of `tokio::fs` (write, rename,
+# remove_file, OpenOptions and the rest) writes a file outside the key-file store, and a
+# `clippy.toml` entry for it would name a path that does not exist while the feature is
+# off (clippy warns and exits 0, and every member would need an `[[unreachable]]` row).
+# The feature is off in every member today; the ban keeps it off, as a direct edit of a
+# manifest, as a dependency bump that asks for it and as a dev-dependency. The members
+# carry the std::fs mutators in their own `clippy.toml` (ADR 0004 section 8). Negative
+# controls: tools/guards/tests/deny_tokio_fs_ban.rs.
+[[bans.features]]
+crate = "tokio"
+deny = ["fs"]
+
+# PS-765 (SL-HOLD-PS765 H4): no `tokio-stream`. Its `wrappers::IntervalStream` wraps a tokio
+# `Interval` and hands out the `Instant` of a clock that stops while the device is suspended,
+# on a path no entry of the clock rule in `crates/sdk/clippy.toml` names. The crate is not in
+# `Cargo.lock`, and clippy says nothing about a path of a crate it never loads, so a row would
+# have no control in this repository: the ban keeps the crate out of every member, as a direct
+# dependency or through a feature. Negative control:
+# tools/guards/tests/deny_rng_bans.rs, `a_direct_dependency_on_tokio_stream_fails_cargo_deny`.
+[[bans.deny]]
+crate = "tokio-stream"
+
+# PS-765 (SL-HOLD-PS765 H4b, review finding F1): no `time` feature of `tokio-util`. With it on,
+# `DelayQueue::deadline` and `Expired::deadline` hand out the `Instant` of a tokio clock that
+# stops while the device is suspended, on paths no entry of the clock rule in
+# `crates/sdk/clippy.toml` names (a row for them would be silent while the feature is off).
+# The crate is in `Cargo.lock` without the feature; the ban keeps it off, as a direct edit of a
+# manifest and as a dependency bump that asks for it. Negative control:
+# tools/guards/tests/deny_rng_bans.rs, `a_tokio_util_with_the_time_feature_fails_cargo_deny`.
+[[bans.features]]
+crate = "tokio-util"
+deny = ["time"]
+
 # The second ML-DSA implementation stays out (it would bring six duplicate
 # libcrux crates; an M6 card that needs it revisits this).
 [[bans.deny]]

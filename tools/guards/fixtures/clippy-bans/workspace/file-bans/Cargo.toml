@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Plants one use of every file ban of `crates/sdk/clippy.toml` (PS-868) and every
+# spelling of a file mutator that a careless contributor could write; see
+# tests/clippy_bans.rs, cases 1 and 2 of SL-HOLD-PS868.
+[package]
+name = "file-bans"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+file-bans-platform = { path = "../../deps/pigeon-platform" }
+file-bans-store = { path = "../../deps/pigeon-store" }

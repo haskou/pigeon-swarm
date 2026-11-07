@@ -30,6 +30,7 @@ mod common;
 mod connection_gate;
 mod constant_work;
 mod directory;
+mod directory_publish_share;
 mod health;
 mod intro_common;
 mod intro_linking;

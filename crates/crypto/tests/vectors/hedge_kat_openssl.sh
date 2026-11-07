@@ -25,7 +25,8 @@
 # The PS-826 row: the nonce of the sealed seed (row 29) with the seed above as X and the AAD
 # label || version 1 || account id e0 e1 .. ff.
 # The PS-211 row: the T1 `os-keychain` value (ADR 0013 row 20, ADR 0008 section 2.8 row 0x10)
-# with S = HK, no X and an empty context: info = domain || 0x00.
+# with S = HK and no X; since PS-973 its context is the process context of rows 3 and 9
+# (start time || counter): info = domain || 0x00 || PROCESS_CONTEXT.
 # The PS-864 row: the nonce of the sealed received write key (row 30, ADR 0001 [A30]) with the WK
 # scalar of mailbox_key_wrap.txt as X and the AAD label || version 1 || mailbox id || WK public half.
 set -euo pipefail
@@ -48,7 +49,7 @@ plain() { # <length> <ikm hex> <info hex>: HKDF with no salt (32 zero bytes)
 }
 
 R=$(counting 160 32)
-# The process context of rows 3 and 9 (PS-746, as rows 26 and 27): u64 BE start time
+# The process context of rows 3, 9 and 20 (PS-746 and PS-973, as rows 26 and 27): u64 BE start time
 # 1792800000123 ms (0x000001a16b35087b) then u64 BE counter 5.
 PROCESS_CONTEXT=000001a16b35087b0000000000000005
 HK=$(counting 96 32)
@@ -93,7 +94,7 @@ rows() {
     echo "private-prekeys-nonce = $(hedged 12 "$R" "$HK$PREKEYS_PLAINTEXT_LEN$PREKEYS_PLAINTEXT" "$(hex_of pigeon.random.private-prekeys-nonce.v1)000025$PREKEYS_AAD")"
     echo "seed-nonce = $(hedged 12 "$R" "$HK$(hex_of "$SEED")" "$(hex_of pigeon.random.seed-nonce.v1)000035$SEED_AAD")"
     echo "received-write-key-nonce = $(hedged 12 "$R" "$HK$(vector wk-scalar)" "$(hex_of pigeon.random.received-write-key-nonce.v1)000064$RECEIVED_AAD")"
-    echo "os-keychain-value = $(hedged 32 "$R" "$HK" "$(hex_of pigeon.random.os-keychain-value.v1)00")"
+    echo "os-keychain-value = $(hedged 32 "$R" "$HK" "$(hex_of pigeon.random.os-keychain-value.v1)00$PROCESS_CONTEXT")"
 }
 
 if [ $# -eq 0 ]; then

@@ -4,15 +4,19 @@
 //!
 //! [`Profile::open_or_create`] runs the whole chain:
 //!
-//! 1. no `<db>.rootkey` yet: a new root key is made under the password and
-//!    hedged with the account's seed (ADR 0013 row 3,
-//!    `create_password_only_with_seed`), the database key is made and wrapped
-//!    under it, the key file is written, and only then the database file is
-//!    created (a database without its key file could never be opened again);
-//! 2. a key file exists: the root key is unlocked with the password (Argon2id,
-//!    ADR 0002), the parameters are raised and the key file rewritten when the
-//!    machine allows it (ADR 0002 section 2.5), and the database is opened with
-//!    the database key that the root key opens;
+//! 1. no `<db>.rootkey` yet: a new root key is made under the password, hedged
+//!    with the account's seed (ADR 0013 row 3), at the tier of the first-run
+//!    selection (ADR 0008 section 2.3 rule 3, `key_protection`): T1 through the
+//!    attempt list and the OS credential store when it answers, else T2; the
+//!    database key is made and wrapped under it, the key file is written, and
+//!    only then the database file is created (a database without its key file
+//!    could never be opened again);
+//! 2. a key file exists: the root key is unlocked by the kind of the key file
+//!    (the password, Argon2id, ADR 0002, and on T1 the factor of the store),
+//!    the parameters are raised and the key file rewritten when the machine
+//!    allows it (ADR 0002 section 2.5), the database is opened with the
+//!    database key that the root key opens, and once the open is decided the
+//!    attempt list of the path is cleaned up (ADR 0008 section 2.10);
 //! 3. the profile is bound to the account of the seed (PS-411): a new profile
 //!    holds the account id and the seed sealed under the root key from its
 //!    first moment (one transaction, PS-826), every open after it checks them.
@@ -43,10 +47,8 @@ use std::{
     sync::Arc,
 };
 
-use pigeon_crypto::{
-    account::AccountId, device::DeviceId, local_protection::RootKey, password::Password, seed::Seed,
-};
-use pigeon_platform::{clock::SystemClock, profile_lock::ProfileLock};
+use pigeon_crypto::{account::AccountId, device::DeviceId, local_protection::RootKey, seed::Seed};
+use pigeon_platform::clock::SystemClock;
 use pigeon_store::{
     database::Database,
     device_state::DeviceState,
@@ -56,16 +58,19 @@ use pigeon_store::{
 };
 
 pub use self::activation_records::GrantsPending;
+pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
 pub use self::device_send::FetchedDeviceList;
 pub use self::error::ProfileError;
 pub use self::first_message::{ProfileInbox, ReceiveError};
+pub use self::key_protection::{FirstRunChoice, KeyProtection, KeyStoreClass, SetUpRefusal};
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
 use self::{
     claims::PrekeyIdClaims,
     create::create,
     environment::Environment,
+    held_lock::HeldLock,
     held_prekeys::mark_held_ids_used,
     key_unlock::{remove_other_locators, unlock},
     own_observation::EventHub,
@@ -103,10 +108,9 @@ pub struct Profile {
     /// Seals the private prekeys the profile keeps (PS-421). Zeroizes on drop.
     root_key: RootKey,
     /// The single-open lock of the profile file. Declared last so it is
-    /// released after the database is closed. Always `Some` in the product;
-    /// only a unit test that plays a second process may open without it
-    /// (`Profile::sharing_the_file`).
-    _lock: Option<ProfileLock>,
+    /// released after the database is closed. A product build has only the
+    /// held form (`held_lock`, pinned there).
+    _lock: HeldLock,
 }
 
 impl Profile {
@@ -209,7 +213,7 @@ impl Profile {
     /// over, card PS-866) by the caller before any file of the profile is
     /// read; the profile keeps it.
     fn open_from(
-        mut lock: Option<ProfileLock>,
+        mut lock: HeldLock,
         (database_path, password): (&Path, &[u8]),
         source: SeedSource<'_>,
         request: (Option<DeviceId>, OpenMode),
@@ -221,11 +225,11 @@ impl Profile {
         let files = KeyFiles::new(database_path, file_system)?;
         let (root_key, database, token) = match files.read_for_unlock() {
             Ok(_) if mode == OpenMode::CreateNew => return Err(ProfileError::AlreadyExists),
-            Ok((key_file, _locator)) => {
+            Ok((key_file, locator)) => {
                 let (root_key, database, token) = unlock(
                     &files,
-                    lock.as_mut(),
-                    &key_file,
+                    &mut lock,
+                    (&key_file, locator.as_ref()),
                     typed,
                     database_path,
                     environment,
@@ -244,16 +248,21 @@ impl Profile {
                 // (card PS-865, finding E4). A handle without the lock (only
                 // the play of a second process in a unit test) creates
                 // nothing: another handle holds the file.
-                let creation_lock = lock.as_mut().ok_or(ProfileError::AlreadyOpen)?;
-                let (root_key, database) = create(
-                    &files,
-                    creation_lock,
-                    typed,
-                    seed,
-                    (requested, by_recovery),
-                    database_path,
-                    environment,
-                )?;
+                let (root_key, database) = match &mut lock {
+                    HeldLock::Held(creation_lock) => create(
+                        &files,
+                        creation_lock,
+                        typed,
+                        seed,
+                        (requested, by_recovery),
+                        database_path,
+                        environment,
+                    )?,
+                    #[cfg(test)]
+                    HeldLock::Shared {} => {
+                        return Err(ProfileError::AlreadyOpen);
+                    }
+                };
                 (root_key, database, None)
             }
             Err(error) => return Err(error.into()),
@@ -277,7 +286,13 @@ impl Profile {
         // request (ADR 0027 section 2.4); read from the store only.
         let events = EventHub::at_unlock(&database)?;
         // Last, so a refused open leaves every key file as it found it (PS-842).
-        remove_other_locators(&files, lock.as_mut(), token);
+        let unlocked = token.is_some();
+        remove_other_locators(&files, &mut lock, token);
+        // P1 (card PS-959): the result of the open is fixed, and the run cannot
+        // change it. A creation ran its own clean-up before its record.
+        if unlocked {
+            key_protection::clean_up_key_store(&files, &mut lock, environment);
+        }
         Ok(Self {
             device: Arc::new(device),
             linking: OwnLinking::with_platform_clock(Arc::new(SystemClock)),
@@ -296,26 +311,19 @@ impl Profile {
     /// yet and the password passes the set-time checks of ADR 0002 section 2.2.
     ///
     /// A client calls this before it shows a new seed, so the user does not
-    /// write down a seed that no profile can then hold. It derives no key.
+    /// write down a seed that no profile can then hold. It derives no key, and
+    /// asks the OS credential store only whether it answers (ADR 0008 section
+    /// 2.3 rule 3): one that cannot answer now refuses, as the creation would
+    /// ([`Profile::check_new_with_choice`] takes the password-only choice).
     ///
     /// # Errors
     /// [`ProfileError::AlreadyExists`] when a key file or a database file is
     /// there; [`ProfileError::Password`] and [`ProfileError::PasswordEncoding`]
     /// for a password that cannot be set; [`ProfileError::Store`] for a path
-    /// without a file name or an unreadable key file.
+    /// without a file name or an unreadable key file; [`ProfileError::Protection`]
+    /// with a temporary factor error for a store that cannot answer now.
     pub fn check_new(database_path: &Path, password: &[u8]) -> Result<(), ProfileError> {
-        let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
-        let files = KeyFiles::new(database_path, &PlatformFiles)?;
-        match files.read_for_unlock() {
-            Ok(_) => return Err(ProfileError::AlreadyExists),
-            Err(StoreError::NoProfile) => {}
-            Err(error) => return Err(error.into()),
-        }
-        if database_path.exists() {
-            return Err(ProfileError::AlreadyExists);
-        }
-        Password::for_set(typed)?;
-        Ok(())
+        Self::check_new_with_choice(database_path, password, FirstRunChoice::FollowSelection)
     }
 
     /// The one-time prekey ids this device has used (ADR 0014 section 2.6
@@ -376,7 +384,9 @@ mod device_send;
 pub(crate) mod environment;
 mod error;
 mod first_message;
+mod held_lock;
 mod held_prekeys;
+pub(crate) mod key_protection;
 mod key_unlock;
 mod linked_grants;
 mod linking_route;
@@ -385,6 +395,7 @@ pub mod own_exit;
 pub mod own_observation;
 pub mod own_records;
 pub(crate) mod own_standing;
+mod password_change;
 pub(crate) mod pending_publication;
 mod received_grants;
 mod recovery_mark;
@@ -395,7 +406,7 @@ mod sharing;
 mod stored_contacts;
 pub(crate) mod stored_seed;
 #[cfg(test)]
-mod test_environment;
+pub(crate) mod test_environment;
 #[cfg(test)]
 mod tests;
 mod vault;

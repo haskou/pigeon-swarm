@@ -308,10 +308,11 @@ fn a_served_key_with_the_bundle_starts_a_session_bundle() {
         .and_then(|join| join.active_device(device.device_id()))
         .unwrap();
     let decoded = pigeon_proto::directory::DeviceBundle::decode(&bundle).unwrap();
-    let verified = pigeon_crypto::device_bundle::VerifiedDeviceBundle::verify(
+    let verified = pigeon_crypto::device_bundle::VerifiedDeviceBundle::verify_gated(
         &decoded,
         &node.alice.keys(),
         &holder,
+        &mut node.gate.slot(),
     )
     .unwrap();
     assert!(

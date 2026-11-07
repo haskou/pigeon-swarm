@@ -19,6 +19,7 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::device_join::DeviceListJoin;
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
+use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 
@@ -67,6 +68,8 @@ pub(in crate::records) fn delete_row(
 pub struct SqliteDeviceListStore {
     keys: Arc<dyn AccountKeyLookup>,
     purge: Arc<dyn DevicePurge>,
+    /// The node's one verification gate, shared by every record store.
+    gate: Arc<VerificationGate>,
     database: RecordDatabase,
 }
 
@@ -81,7 +84,8 @@ impl std::fmt::Debug for SqliteDeviceListStore {
 impl SqliteDeviceListStore {
     /// Opens (and creates, if needed) the store in the database at `path`.
     /// `keys` supplies the keys of the stored `IdentityDoc`s and `purge` removes
-    /// the bundle and the pool of a key that stops being active.
+    /// the bundle and the pool of a key that stops being active. `gate` is the
+    /// node's one verification gate (`DirectoryStores::open_for`).
     ///
     /// The database is opened as every record store opens it
     /// (`RecordDatabase::open`): WAL mode with `synchronous = FULL`, every
@@ -95,10 +99,12 @@ impl SqliteDeviceListStore {
         path: &Path,
         keys: Arc<dyn AccountKeyLookup>,
         purge: Arc<dyn DevicePurge>,
+        gate: Arc<VerificationGate>,
     ) -> Result<Self, RecordStoreError> {
         Ok(Self {
             keys,
             purge,
+            gate,
             database: RecordDatabase::open(path)?,
         })
     }
@@ -140,13 +146,16 @@ impl DeviceListStore for SqliteDeviceListStore {
             Ok(header) => header,
             Err(error) => return Ok(PublishOutcome::Invalid(error)),
         };
+        // One slot for the whole request: the lookup of the keys (a cold one
+        // verifies the stored document) and the decision share one permit.
+        let mut slot = self.gate.slot();
         // Before the lock: see `AccountKeyLookup`. The write path re-checks the
         // keys inside the transaction.
-        let Some(keys) = self.keys.account_keys(&header.account_id)? else {
+        let Some(keys) = self.keys.account_keys(&header.account_id, &mut slot)? else {
             return Ok(PublishOutcome::UnknownAccount);
         };
         let publication = DeviceListPublication::new(self, record, header, &keys);
-        write_path::publish(&self.database, &publication)
+        write_path::publish(&self.database, &publication, &mut slot)
     }
 
     fn fetch(
@@ -168,11 +177,9 @@ impl DeviceListStore for SqliteDeviceListStore {
         &self,
         account_id: &[u8; ACCOUNT_ID_BYTES],
     ) -> Result<Option<DeviceListJoin>, RecordStoreError> {
-        let Some(keys) = self.keys.account_keys(account_id)? else {
-            return Ok(None);
-        };
+        // No key lookup: see `DeviceListStore::join`.
         let connection = self.database.reader();
-        Ok(read_row(&connection, keys.account_id())?.map(|stored| stored.join))
+        Ok(read_row(&connection, account_id)?.map(|stored| stored.join))
     }
 }
 
@@ -190,34 +197,39 @@ pub(in crate::records) fn active_device_in(
     account_id: &AccountId,
     device_id: DeviceId,
 ) -> Result<Option<RemoteDevice>, RecordStoreError> {
-    Ok(read_row(connection, account_id)?.and_then(|stored| stored.join.active_device(device_id)))
+    Ok(read_row(connection, account_id.as_bytes())?
+        .and_then(|stored| stored.join.active_device(device_id)))
 }
 
 /// The row of `account_id`, with every check of a write: the join in its
 /// canonical form, the format a format, the record at the join's version. A row
 /// that fails one is an error, never "no row" and never repaired.
+///
+/// The account is the bytes the caller names, compared with the account inside
+/// the stored state (`DeviceListJoin::from_stored_for_account`): no key is looked
+/// up or verified, so a read never takes a verification permit (PS-397, H5).
 pub(super) fn read_row(
     connection: &Connection,
-    account_id: &AccountId,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
 ) -> Result<Option<StoredList>, RecordStoreError> {
     let row: Option<(Vec<u8>, i64, Vec<u8>)> = connection
         .query_row(
             "SELECT record, format, join_state FROM device_lists WHERE account_id = ?1",
-            [account_id.as_bytes().as_slice()],
+            [account_id.as_slice()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
     let Some((record, format, join_state)) = row else {
         return Ok(None);
     };
-    let join = DeviceListJoin::from_bytes(&join_state, account_id)
+    let join = DeviceListJoin::from_stored_for_account(&join_state, account_id)
         .map_err(RecordStoreError::CorruptJoin)?;
     let format = u8::try_from(format)
         .ok()
         .and_then(RecordFormat::new)
         .ok_or(RecordStoreError::InconsistentRow)?;
     let header = peek(&record).map_err(|_| RecordStoreError::InconsistentRow)?;
-    if header.version != join.version() || header.account_id != *account_id.as_bytes() {
+    if header.version != join.version() || header.account_id != *account_id {
         return Err(RecordStoreError::InconsistentRow);
     }
     Ok(Some(StoredList {

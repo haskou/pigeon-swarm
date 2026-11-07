@@ -88,7 +88,12 @@ pub(super) fn with_stored_set(
     if stored.is_empty() {
         return Ok(newest);
     }
-    Ok(newest.with_trusted_revocations(stored)?)
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviewed site (PS-960): the one place the stored tombstones of a verified contact are applied, no signature checked (module rule)"
+    )]
+    let applied = newest.with_trusted_revocations(stored);
+    Ok(applied?)
 }
 
 /// Checks that a contact record with the newest list `newest_bytes` and the

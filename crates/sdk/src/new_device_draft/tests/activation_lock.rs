@@ -12,6 +12,7 @@
 //! description, `pigeon_platform::profile_lock`). Real profiles, real
 //! Argon2id, real `SQLCipher` databases, real key files.
 
+use crate::test_files;
 use std::{
     cell::{Cell, RefCell},
     fs,
@@ -21,7 +22,7 @@ use std::{
 };
 
 use pigeon_platform::{
-    key_files::{KeyFileTarget, ReadError, SiblingFile, TargetRole},
+    key_files::{KeyFileTarget, ReadError, SiblingFile, StagingPromotion, TargetRole},
     profile_lock::{LockError, ProfileLock},
 };
 use pigeon_store::key_files::{FileSystem, PlatformFiles};
@@ -90,6 +91,37 @@ impl FileSystem for StopsAfterTheKeyFile {
 
     fn restrict_to_owner(&self, path: &Path) -> io::Result<()> {
         PlatformFiles.restrict_to_owner(path)
+    }
+
+    fn promote_staging(&self, promotion: StagingPromotion<'_>) -> io::Result<()> {
+        PlatformFiles.promote_staging(promotion)
+    }
+
+    fn record_attempt<'lock>(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'lock>,
+        prepared: pigeon_platform::keystore::PreparedLocator,
+    ) -> Result<
+        pigeon_platform::key_files::RecordedAttempt<'lock>,
+        pigeon_platform::key_files::RecordAttemptError,
+    > {
+        PlatformFiles.record_attempt(target, prepared)
+    }
+
+    fn retire_attempts(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        names: &[pigeon_platform::keystore::KeyLocator],
+    ) -> std::io::Result<()> {
+        PlatformFiles.retire_attempts(target, names)
+    }
+
+    fn record_superseded_name(
+        &self,
+        target: pigeon_platform::key_files::KeyFileTarget<'_>,
+        name: pigeon_store::key_files::SupersededName,
+    ) -> Result<(), pigeon_platform::key_files::RecordAttemptError> {
+        PlatformFiles.record_superseded_name(target, name)
     }
 }
 
@@ -186,13 +218,13 @@ fn lock_sidecar(database: &Path) -> PathBuf {
 /// path can succeed, so a drop followed at once by a new acquire, which no
 /// probe in one thread can catch between the two, fails the activation.
 fn only_the_held_lock_stays_usable(database: &Path) {
-    fs::rename(lock_sidecar(database), moved_lock_sidecar(database)).unwrap();
-    fs::create_dir(lock_sidecar(database)).unwrap();
+    test_files::rename(lock_sidecar(database), moved_lock_sidecar(database)).unwrap();
+    test_files::create_dir(lock_sidecar(database)).unwrap();
 }
 
 fn put_the_lock_sidecar_back(database: &Path) {
-    fs::remove_dir(lock_sidecar(database)).unwrap();
-    fs::rename(moved_lock_sidecar(database), lock_sidecar(database)).unwrap();
+    test_files::remove_dir(lock_sidecar(database)).unwrap();
+    test_files::rename(moved_lock_sidecar(database), lock_sidecar(database)).unwrap();
 }
 
 /// The handover: the one lock that the second look at the path runs under is
@@ -247,8 +279,8 @@ fn the_lock_of_the_write_is_the_lock_of_the_opened_profile_with_no_new_acquire()
 fn a_database_that_appears_before_the_lock_is_taken_is_refused_under_it() {
     let directory = tempfile::tempdir().unwrap();
     let database = database_path(&directory);
-    fs::write(&database, b"the database of another creator").unwrap();
-    fs::write(key_file_path(&database), b"their key file").unwrap();
+    test_files::write(&database, b"the database of another creator").unwrap();
+    test_files::write(key_file_path(&database), b"their key file").unwrap();
     let drafted = drafted();
     let looks = Cell::new(0_u32);
     let first_look_sees_nothing = |path: &Path| {

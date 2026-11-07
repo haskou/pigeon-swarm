@@ -57,7 +57,7 @@ async fn step_four_for_another_account_is_refused() {
             account: &account_b.account,
             identity_doc: &account_b.doc,
             identity_doc_bytes: &account_b.identity_doc,
-            held_device_list: &account_b.verified_list,
+            held_device_list: &account_b.held_list(),
         })
         .await;
     assert!(matches!(
@@ -81,7 +81,7 @@ async fn step_four_for_the_account_with_the_profile_of_another_is_refused() {
             account: &scene.existing.account,
             identity_doc: &scene.existing.doc,
             identity_doc_bytes: &scene.existing.identity_doc,
-            held_device_list: &scene.existing.verified_list,
+            held_device_list: &scene.existing.held_list(),
         })
         .await;
     assert!(matches!(
@@ -105,7 +105,7 @@ async fn step_four_for_another_device_of_the_account_is_refused() {
             account: &second_device,
             identity_doc: &scene.existing.doc,
             identity_doc_bytes: &scene.existing.identity_doc,
-            held_device_list: &scene.existing.verified_list,
+            held_device_list: &scene.existing.held_list(),
         })
         .await;
     assert!(matches!(
@@ -130,7 +130,7 @@ async fn after_a_refusal_the_authorized_account_still_links_the_device() {
             account: &account_b.account,
             identity_doc: &account_b.doc,
             identity_doc_bytes: &account_b.identity_doc,
-            held_device_list: &account_b.verified_list,
+            held_device_list: &account_b.held_list(),
         })
         .await;
     assert!(refused.is_err());

@@ -57,12 +57,16 @@ use crate::{
     directory::DirectoryClient,
     error::SdkError,
     port::{DirectoryConnector, DirectoryNode},
-    profile::{Profile, ProfileError, own_records::PublishedRecords},
+    profile::{
+        FirstRunChoice, KeyProtection, Profile, ProfileError, own_records::PublishedRecords,
+    },
 };
 
 mod reconcile;
+mod revoke;
 
-pub(crate) use reconcile::Refusal;
+pub(crate) use revoke::publish_revocation;
+
 pub use reconcile::{ReconcileError, Reconciled};
 
 /// The witness that the list being kept is the first one of a new account:
@@ -71,15 +75,6 @@ pub use reconcile::{ReconcileError, Reconciled};
 /// without a notice. Only [`DeviceIdentity::publish_through`] makes one, and
 /// nothing outside this module can: the field is private.
 pub struct AccountCreation(());
-
-#[cfg(test)]
-impl AccountCreation {
-    /// The witness for the tests of the keep, which stand in for account
-    /// creation.
-    pub(crate) const fn for_tests() -> Self {
-        Self(())
-    }
-}
 
 /// A seed that was made and not yet confirmed by the user.
 pub struct PendingIdentity {
@@ -160,7 +155,32 @@ impl ConfirmedIdentity {
         database_path: &Path,
         password: &[u8],
     ) -> Result<DeviceIdentity, ProfileError> {
-        let profile = Profile::open_or_create_with_seed(database_path, password, &self.seed)?;
+        self.open_profile_with_choice(database_path, password, FirstRunChoice::FollowSelection)
+    }
+
+    /// As [`ConfirmedIdentity::open_profile`], with the caller's first-run
+    /// choice for the new profile (ADR 0008 section 2.3 rule 3, card PS-959):
+    /// with [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`], a T1 set-up
+    /// that the OS credential store cannot serve now, and that wrote nothing but
+    /// the record of its attempt, makes a T2 profile instead. Use
+    /// [`Profile::check_new_with_choice`] with the same choice first.
+    ///
+    /// # Errors
+    /// As [`ConfirmedIdentity::open_profile`]; with
+    /// [`FirstRunChoice::FollowSelection`] also the temporary key-store errors
+    /// of the set-up ([`ProfileError::key_store_class`]).
+    pub fn open_profile_with_choice(
+        self,
+        database_path: &Path,
+        password: &[u8],
+        choice: FirstRunChoice,
+    ) -> Result<DeviceIdentity, ProfileError> {
+        let profile = Profile::open_or_create_with_seed_and_choice(
+            database_path,
+            password,
+            &self.seed,
+            choice,
+        )?;
         let registration_id = profile.device().registration_id();
         let account = Account::for_device(self.seed, profile.device_id(), registration_id);
         Ok(DeviceIdentity { account, profile })
@@ -220,6 +240,16 @@ impl DeviceIdentity {
     /// [`SdkError::Crypto`] if the identity key cannot be derived.
     pub fn account_id(&self) -> Result<[u8; 32], SdkError> {
         Ok(*self.account.account_id()?.as_bytes())
+    }
+
+    /// The tier that protects the root key of this device's profile, as its key
+    /// file names it (ADR 0008 section 2.3): what a client tells the user after
+    /// the creation, the T1 notice or the T2 banner.
+    ///
+    /// # Errors
+    /// As [`Profile::key_protection`].
+    pub fn key_protection(&self) -> Result<KeyProtection, ProfileError> {
+        self.profile.key_protection()
     }
 
     /// The `IdentityDoc` and `DeviceList` this device published, as the exact
@@ -286,12 +316,22 @@ impl DeviceIdentity {
         self.profile
             .check_room_for_publication(request.one_time_prekeys)?;
         let device_key = self.profile.device().auth_key();
+        // The one product call of `first_records` (PS-960): the first list has
+        // one device and no tombstone, so a second path that signed it could
+        // pass a fork of the own records for a first publication. The keep
+        // below refuses a profile that already holds own records
+        // (`OwnRecordsNotNewer`).
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reviewed site (PS-960): the first records of a new account, signed once, here"
+        )]
+        let first = first_records(&self.account, device_key, networks, clock);
         let FirstRecords {
             identity_doc,
             device_list,
             device_bundle,
             mut private_prekeys,
-        } = first_records(&self.account, device_key, networks, clock)?;
+        } = first?;
         // The predicate records each id it accepts, so an id another process
         // took meanwhile is drawn again (PS-417). Recorded before the batch is
         // sent: an id recorded and never sent costs one of 2^24 values, an id

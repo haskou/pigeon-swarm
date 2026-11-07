@@ -14,7 +14,9 @@ use thiserror::Error;
 pub enum FeatureMode {
     /// `--all-features`: every feature of every member.
     All,
-    /// No feature flag: each member's `default` feature and what it enables.
+    /// No feature flag: each member's `default` feature and what it enables. The run is still unified: it
+    /// builds the dev units, and a member's dev-dependency on itself (`pigeon-crypto` with `test-support`)
+    /// switches that feature on, so the run does not compile `cfg(not(feature = "test-support"))` (PS-964).
     Default,
 }
 

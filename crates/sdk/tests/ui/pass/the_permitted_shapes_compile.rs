@@ -4,22 +4,27 @@
 //! permitted shapes (a reader that asks the one state, the state taken from its
 //! owner, the confirmed reply sealed with the token and the refused one with no
 //! list, the send and the revocation given the confirmation of
-//! `Profile::authorize`) are accepted, so the failures cannot be the harness. A caller with a database and root key of
+//! `Profile::authorize`, and the join of verified lists the one signer of the
+//! own `DeviceList` takes) are accepted, so the failures cannot be the harness. The clocks of
+//! a deadline compile as trait objects from the platform clock and from the test double. A caller with a database and root key of
 //! its own builds its messenger over `DatabaseVault`.
 use std::{sync::Arc, time::Duration};
 
+use pigeon_core::own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list};
 use pigeon_crypto::{
-    clock::Clock, device_auth::DeviceAuthPublicKey, local_protection::RootKey,
-    write_grant::WriteGrant,
+    account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey,
+    local_protection::RootKey, write_grant::WriteGrant,
 };
+use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock, SuspendCountingClock};
 use pigeon_sdk::{
-    Account, DatabaseVault, Messenger, Profile, Receiver, SharedVault, UserAuthorization,
-    sign_revocation,
+    Account, DatabaseVault, DeviceIdentity, Messenger, Profile, Receiver, SharedVault,
+    UserAuthorization,
+    directory::DirectoryClient,
     linking::{
         AcceptedProvisioning, ExistingDevice, FreshDeviceList, InboxOutcome, LinkingGuard,
         OwnLinking,
     },
-    port::{NodeConnector, OwnMailboxNode},
+    port::{DirectoryNode, NodeConnector, OwnMailboxNode},
     profile::{FetchedDeviceList, ProfileInbox},
 };
 
@@ -59,14 +64,25 @@ async fn gated<N: pigeon_sdk::port::LinkingNode>(
     }
 }
 
-fn revokes(
+async fn revokes<N: DirectoryNode>(
     profile: &Profile,
-    account: &Account,
+    identity: &DeviceIdentity,
+    directory: &mut DirectoryClient<N>,
     key: &DeviceAuthPublicKey,
-    listed: &pigeon_crypto::identity_records::device_list::DeviceSet,
 ) {
     let authorization: UserAuthorization = profile.authorize(b"password").unwrap();
-    let _ = sign_revocation(authorization, account, key, listed, 1);
+    let _ = identity
+        .publish_device_revocation(authorization, directory, key)
+        .await;
+}
+
+/// The one signer takes the join of verified lists, which only
+/// `VerifiedJoin::of` builds from `VerifiedOwnList`s.
+fn joins(account: &Account, account_id: &AccountId, list: &VerifiedOwnList) {
+    if let Ok(join) = VerifiedJoin::of(account_id, &[list]) {
+        let _ = (join.devices(), join.version_floor());
+        let _ = sign_own_list(account, &join, &[], OwnListChange::Rejoin);
+    }
 }
 
 fn _device_type_is_still_nameable(_device: &ExistingDevice) {}
@@ -90,6 +106,16 @@ fn own_storage<C: NodeConnector>(
 ) -> Messenger<C> {
     let vault = SharedVault::new(DatabaseVault::new(database, root_key));
     Messenger::new(connector, account, vault, clock)
+}
+
+/// The clock of a deadline is held and passed as a trait object (PS-765, case 4 of
+/// SL-HOLD-PS765): the platform clock from `start` and the test double both coerce, and the
+/// trait object is still callable. The trait is sealed, so these are the only two clocks.
+fn clocks() -> (Arc<dyn MonotonicClock>, Arc<dyn MonotonicClock>) {
+    let production: Arc<dyn MonotonicClock> = Arc::new(SuspendCountingClock::start());
+    let double: Arc<dyn MonotonicClock> = Arc::new(ManualMonotonicClock::stopped());
+    let _: fn(&(dyn MonotonicClock + 'static)) -> Duration = <dyn MonotonicClock>::now;
+    (production, double)
 }
 
 fn main() {}

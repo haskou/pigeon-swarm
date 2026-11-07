@@ -60,7 +60,7 @@ fn the_clean_adapter_passes_and_a_row_tagged_for_the_adapter_is_not_enforced_the
 }
 
 /// Ways to reach a banned item that a text scan could miss: (name, planted source, what clippy names).
-const BANNED_SHAPES: [(&str, &str, &str); 4] = [
+const BANNED_SHAPES: [(&str, &str, &str); 5] = [
     (
         "direct path",
         "pub fn planted() {\n    let _ = std::time::SystemTime::now();\n}\n",
@@ -80,6 +80,11 @@ const BANNED_SHAPES: [(&str, &str, &str); 4] = [
         "method syntax",
         "pub fn planted(started: std::time::Instant) {\n    let _ = started.elapsed();\n}\n",
         "Instant::elapsed",
+    ),
+    (
+        "macro of a dependency",
+        "pub fn planted() {\n    let _ = pigeon_platform::wall_clock!();\n}\n",
+        "SystemTime::now",
     ),
 ];
 
@@ -114,6 +119,40 @@ fn every_shape_of_a_banned_call_that_is_not_a_key_row_is_reported_by_the_audit_p
             .expect("cargo clippy starts");
         assert!(normal.status.success(), "{shape}: {}", stderr_of(&normal));
     }
+}
+
+/// The call the crypto configuration bans, planted in a function of `source_file` (a path below the
+/// scratch workspace).
+fn plant_banned_call(source_file: &Path) {
+    append(
+        source_file,
+        "\npub fn planted() {\n    let _ = std::time::SystemTime::now();\n}\n",
+    );
+}
+
+#[test]
+fn a_banned_call_in_a_workspace_dependency_is_not_judged_by_the_audit_pass() {
+    // The pass checks `src/keys` of the crypto package under the crypto configuration. A path dependency
+    // has its own rules and its own configuration; judging it here would fire on the platform crate's own
+    // legitimate calls (PS-868 R1).
+    let scratch = Scratch::new("audit-dependency");
+    let workspace = scratch.workspace("audit");
+    plant_banned_call(&workspace.join("crates/platform/src/lib.rs"));
+    let output = audit_pass(&scratch, &workspace, "dependency");
+    assert!(output.status.success(), "{}", stderr_of(&output));
+}
+
+#[test]
+fn a_banned_call_in_the_adapter_is_reported_beside_one_in_a_workspace_dependency() {
+    let scratch = Scratch::new("audit-both");
+    let workspace = scratch.workspace("audit");
+    plant_banned_call(&workspace.join("crates/platform/src/lib.rs"));
+    plant_banned_call(&adapter_file(&workspace, "uses.rs"));
+    let output = audit_pass(&scratch, &workspace, "both");
+    let stderr = stderr_of(&output);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("src/keys/uses.rs"), "{stderr}");
+    assert!(!stderr.contains("platform/src/lib.rs"), "{stderr}");
 }
 
 #[test]
@@ -202,6 +241,54 @@ fn a_banned_call_only_in_the_release_branch_is_reported_by_the_release_runs() {
     assert!(message.contains("default release"), "{message}");
     assert!(message.contains("test-support release"), "{message}");
     assert!(!message.contains(" dev"), "{message}");
+}
+
+#[test]
+fn a_banned_call_in_a_unit_test_of_the_adapter_is_reported_by_the_test_support_runs_only() {
+    // The default runs lint the library alone, the shipped product; `cfg(test)` code is built by the test
+    // targets, which only the test-support runs lint (PS-964).
+    let message = failure_with_gate("unit-test", "test");
+    assert!(message.contains("test-support dev"), "{message}");
+    assert!(message.contains("test-support release"), "{message}");
+    assert!(!message.contains("default"), "{message}");
+}
+
+/// The line of the real adapter crate that makes every run with a dev unit compile it with `test-support`.
+const SELF_DEV_DEPENDENCY: &str = "pigeon-crypto = { path = \".\", features = [\"test-support\"] }";
+
+/// The lines of the `[dev-dependencies]` table of a manifest.
+fn dev_dependency_lines(manifest: &str) -> Vec<&str> {
+    manifest
+        .lines()
+        .skip_while(|line| line.trim() != "[dev-dependencies]")
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .map(str::trim)
+        .collect()
+}
+
+#[test]
+fn the_audit_fixture_carries_the_self_dev_dependency_of_the_real_crate() {
+    // Without it the fixture builds the library with the feature off in every run, and the tests of the
+    // gates above prove nothing about the unification the real tree has.
+    let scratch = Scratch::new("audit-self-dev-dependency");
+    let workspace = scratch.workspace("audit");
+    let manifest =
+        fs::read_to_string(workspace.join("crates/crypto/Cargo.toml")).expect("manifest");
+    assert!(
+        dev_dependency_lines(&manifest).contains(&SELF_DEV_DEPENDENCY),
+        "{manifest}"
+    );
+    let lock = fs::read_to_string(workspace.join("Cargo.lock")).expect("lock");
+    assert!(
+        lock.contains(" \"pigeon-crypto\",\n"),
+        "the lock lists the edge: {lock}"
+    );
+    // The real manifest, when this folder sits in the repository, still holds the line the fixture copies.
+    let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../crates/crypto/Cargo.toml");
+    if let Ok(real) = fs::read_to_string(real) {
+        assert!(dev_dependency_lines(&real).contains(&SELF_DEV_DEPENDENCY));
+    }
 }
 
 /// `cargo clippy --workspace --all-targets` of the scratch workspace, the shape of the `clippy` recipe

@@ -5,7 +5,12 @@
   and QA verifies it" is met by PS-234 Done, 2026-10-23). Section 5.1 records a **user decision of 2026-10-23** (no
   user-supplied entropy).
 - Date: 2026-10-23 · amended 2026-10-29 by card PS-745 — Status line updated 2026-10-29 (PS-745): the condition
-  "moves to Accepted when the technical director approves the card and QA verifies it" is met by PS-234 Done
+  "moves to Accepted when the technical director approves the card and QA verifies it" is met by PS-234 Done ·
+  amended 2026-11-04 by card PS-934: the CLI's start-up health check is its own card, section 3.7 states how a
+  refusal reaches the CLI, section 7 lists the cards · amended 2026-11-06 by card PS-973 (security-lead holder
+  SL-HOLD-PS973 3/7, pick A): row 20 takes the process context of rows 3, 9, 26 and 27 for every T1 value, made at
+  the T1 set-up and at the re-wrap of an existing root key onto T1; its domain, length and value format are unchanged
+  and its known answer is recomputed
 - Author: SL-PS234 (security-lead) · Reviewer: technical-director (card PS-234)
 - Spec: `docs/architecture/v1-design.md` §1 (decision log), §3.2 (devices, linking), §3.3 (local key protection),
   §3.4 (invariants on secrets), §4.5 (mailboxes, challenges)
@@ -17,8 +22,9 @@
   (the T1 value, row 20); **layout, lengths, keys and vectors are unchanged**. The cards that amend those texts:
   PS-235 (ADR 0002 §2.6/§2.7, ADR 0001 §2.6/[A8]) and PS-211 (ADR 0008 §2.8 row `0x10`)
 - Implementation: **PS-235** (crypto-engineer: the hedged derivation, the health check and the abort, section 7),
-  **PS-236** (technical-director: the guard over every product crate), PS-211 (row 20), PS-254 and PS-255 (health
-  check and trap handling in the CLI, the Node.js binding, the desktop client and the web Worker); follow-up cards
+  **PS-236** (technical-director: the guard over every product crate), PS-211 (row 20), PS-934 (health check in the
+  CLI), PS-254 and PS-255 (health check and trap handling in the Node.js binding, the desktop client and the web
+  Worker); follow-up cards
   PS-238 to PS-242 (F1 to F4, F6; section 7); F5 is decided (no hedge for libsignal key generation in v1, user
   decision 2026-10-23)
 - Versions read from source on 2026-10-23 (cargo volumes `pigeon-cargo-git` and `pigeon-cargo-registry`, through
@@ -184,7 +190,7 @@ designs it.
 | 17 | OpenMLS: leaf and path secrets, HPKE ephemeral keys, signature keys | — | phase 3 | `openmls_rust_crypto` provider generator (section 3.5) | Requirements for the MLS cards in section 3.5 (F4) | — | — | — | PS-241 |
 | 18 | libp2p internals: node identity, Noise ephemeral keys; QUIC connection ids, stateless-reset key, address-validation tokens; TLS certificate key | 32 / varies | inside libp2p, `quinn-proto`, `rcgen` | Identity and Noise: `StdRng` seeded from `ThreadRng`; QUIC: `rand::rng()` (`ThreadRng`) in `quinn-proto` `cid_generator.rs`, `token.rs`, `config/mod.rs` l.187, except the reset key, which `libp2p-quic` `config.rs` l.167-172 derives from the node keypair (`derive_secret`); TLS certificate key: `rcgen` `KeyPair::generate_for` with `ring` `SystemRandom` (OS) (section 3.5) | OS through rand's `ThreadRng` or `ring`; covered by D2 rule 3 and the health check; node identity persistence by PS-103 | — | — | — | — |
 | 19 | `SQLCipher` per-page IVs and file salt | 16 | inside `SQLCipher` | OpenSSL 3.6 `RAND_bytes` (`sqlite3.c`, `sqlcipher_openssl_random`) | OS through OpenSSL's DRBG (reseeds on fork); not hedged (third-party) | — | — | — | — |
-| 20 | T1 `os-keychain` factor value (ADR 0008 §2.3 rule 3, §2.8 row `0x10`) | 32 | `crypto/src/local_protection/factor_modes/os_keychain.rs` `create_with_os_keychain` (made once, when the T1 tier is set up; PS-211) | `random::hedged` (`R` from the aborting draw path, section 3.6) | Hedged; drawn by `pigeon-crypto` and handed to the `platform` store adapter. The set-up flow makes the root key **before** the T1 value (the root key takes no input from the factor), so `HK` always exists | `HK` / — | `pigeon.random.os-keychain-value.v1` | empty | PS-211 (with PS-210) |
+| 20 | T1 `os-keychain` factor value (ADR 0008 §2.3 rule 3, §2.8 row `0x10`) | 32 | `crypto/src/local_protection/factor_modes/os_keychain.rs` `create_with_os_keychain` (when the T1 tier is set up for a new root key; PS-211) and `rewrap_onto_os_keychain` (each time an existing root key is re-wrapped onto T1: a move of a password-only profile, the link of a new device; PS-973), one shared draw | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6) | Hedged; drawn by `pigeon-crypto` and handed to the `platform` store adapter. Both flows have the root key **before** the T1 value (the root key takes no input from the factor), so `HK` always exists. **Amended by PS-973:** the re-wrap of an existing root key repeats `HK`, so under a constant `R` an empty context would give the same value at every retry and every later move, and a superseded item would open the new wrap | `HK` / — | `pigeon.random.os-keychain-value.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter (as rows 3, 9, 26 and 27; a value made many times, section 3.2). Before PS-973: empty | PS-211 (with PS-210), PS-973 |
 | 21 | ML-DSA signing randomness `rnd` (ADR 0012 §2.8 condition 7) | 32 | `crypto/src/identity_pq.rs` `IdentityPqKey::sign` | `random::nonzero_block` | OS: drawn by `pigeon-crypto` through the aborting path (an all-zero block aborts, §3.7) and handed to `sign_randomized` in a one-shot generator; **hedged by FIPS 204 itself** (ρ″ = H(K ‖ rnd ‖ μ)), as row 15 is by libsignal | — | — | — | PS-265 |
 | 22 | History object id (ADR 0019 §2.4) | 32 | `crypto/src/history/object_id.rs` `fresh` (PS-387) | `random::nonzero_block` for `R` | Hedged, bound to the plaintext | `HK` / u32 BE len(plaintext) ‖ plaintext | `pigeon.random.history-object-id.v1` | format version ‖ cipher id ‖ key version ‖ u64 BE process start time (ms) ‖ u64 BE process counter | F1 (PS-387) |
 | 23 | AES-GCM nonce of the wrapped device auth key (PS-117) | 12 | `crypto/src/local_protection/device_key_wrap.rs` `DeviceAuthKey::wrap` | `random::hedged` (`R` from the aborting draw path, section 3.6; PS-238) | Hedged, bound to plaintext and AAD | `HK` / device auth key (32) | `pigeon.random.device-auth-key-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.device-auth-key.v1` ‖ version ‖ u32 BE registration_id) | PS-238 |
@@ -199,9 +205,9 @@ designs it.
 Rows 5 and 6 cover both wrap modes (password modes and the no-password mode); the mode byte in `context` and the AAD
 keeps their outputs independent.
 
-Rows 3, 9, 26 and 27 share one context and one helper (`crates/crypto/src/random/process_context.rs`, PS-746; audit
-finding AUD-CRY L5, verdict real LOW by SL-AUDL5, 2026-10-29). The **process start time** is read once per process, from
-the first value of any of the four domains, through the `pigeon_platform::clock` port; the **counter** is per domain (a
+Rows 3, 9, 20, 26 and 27 share one context and one helper (`crates/crypto/src/random/process_context.rs`, PS-746; audit
+finding AUD-CRY L5, verdict real LOW by SL-AUDL5, 2026-10-29; row 20 since PS-973). The **process start time** is read once
+per process, from the first value of any of the five domains, through the `pigeon_platform::clock` port; the **counter** is per domain (a
 root key does not consume a mailbox-key value), starts at 0 and counts the values of that domain made by this process.
 The context is 16 bytes, `u64 BE start time (ms) ‖ u64 BE counter`, appended to `info` after `domain ‖ 0x00` exactly as in
 rows 26 and 27. Why rows 3 and 9: the same seed gives the same root key and the same `HK` on every profile of one account,
@@ -212,6 +218,18 @@ repeated value is still unpredictable to anyone without the seed. The domain str
 (the `context` was empty), the label and the value format do not, and no key made before PS-746 is re-derived (a root key
 and a device key are stored, never recomputed). A clock that reads before 1970 on the first value of the process refuses
 the value (`CryptoError::ClockBeforeEpoch`; for a root key `LocalProtectionError::Internal`).
+
+Why row 20 (PS-973, security-lead holder SL-HOLD-PS973 3/7, finding F4): a profile that moves onto T1, or a new device
+that links onto T1, re-wraps its **existing** root key, so `HK` is the same at every retry, every restart and every later
+move onto T1. With an empty context a generator that repeats `R` would draw the same T1 value each time, and an item a
+later move supersedes (ADR 0008 §2.3 rule 7 (c), a kept old factor, an entry still on the attempt list, a keyring backup)
+would be a valid factor of the new wrap. Section 3.2 gives one context shape per domain, so the set-up of a new root key
+takes the same context as the re-wrap. The counter makes the values distinct inside one process and the start time
+across restarts; a clone or a VM resumed twice is residual risk R4 (section 6), as for rows 3 and 9, and adds no new
+residual (the clones share the whole profile). The domain stays `.v1` (the PS-746 precedent: the derivation changes, the
+label and the value format do not, and no stored T1 value is ever recomputed); ADR 0001 [A10] and the registry are
+unchanged. Under a constant `R` the salt of row 5 (its context is the preamble) and the nonce of row 6 repeat across two
+re-wraps of one root key, but the wrap key differs because the factor differs, so no (key, nonce) pair repeats.
 
 Rows 26 and 27 (added by PS-492 from ADR 0021 §2.9; domains registered by ADR 0001 [A21]) are the keys of a mailbox: the
 mailbox key and the write key, both drawn on the device. Row 10 is withdrawn: the mailbox id is derived from the mailbox
@@ -241,7 +259,8 @@ reveals nothing about `HK` or the root key.
   not constant) **at that moment** is not detected; that is residual risk R1 (section 6).
 - **Hedged root key, repeated `R` (PS-746).** With a seed in memory the root key (row 3) is hedged with the seed and the
   process context (start time ‖ root-key counter), so two root keys made from one seed never repeat inside one process
-  or across restarts even when the generator repeats `R`. The same context is in row 9. A clone of a running VM, or a VM
+  or across restarts even when the generator repeats `R`. The same context is in row 9, and since PS-973 in row 20, so
+  two T1 values of one root key (two re-wraps onto T1) never repeat either. A clone of a running VM, or a VM
   resumed twice, repeats the context too: that is residual risk R4 (section 6), which this change does not remove.
 - **libsignal and OpenMLS internals (rows 14, 17)** are drawn inside the libraries; section 3.5.
 - **Third-party transports and storage (rows 18, 19)** use their own generators; section 3.5.
@@ -356,9 +375,15 @@ is used.
 - **On every hedged draw** (section 3.2), an all-zero `R` is refused the same way. Nothing else is kept between
   draws (no stored previous output).
 - **Refusal** is the failure of section 3.6: poison flag and abort in `pigeon-crypto` (a trap on the web, handled by
-  the Worker host), exit with a non-zero status and the fixed message in the node and the CLI.
-- **Who calls it at start.** Node: PS-240. CLI and Node.js binding: PS-254. Desktop client and web Worker: PS-255.
-  `pigeon-crypto`'s own first-draw check: PS-235.
+  the Worker host), exit with a non-zero status and the fixed message in the node. The CLI reaches only the
+  `pigeon-crypto` abort: it calls `pigeon_sdk::check_generator` (a re-export of `pigeon_crypto::random::check_generator`,
+  because the CLI has no dependency on `pigeon-crypto`, ADR 0004), so a refusal ends the CLI with `SIGABRT` on Unix
+  (shell status 134) and exactly the line of section 3.6, with no prefix of the CLI. There is no second, returning path:
+  the call has no result to swallow.
+- **Who calls it at start.** Node: PS-240. CLI: PS-934, as the first call of `main` after `harden_process` (which
+  draws nothing, and a refusal is an abort, so core dumps must already be off) and before the `SSLKEYLOGFILE`
+  guard, the command-line parser, the logger, the runtime and any read of standard input. Node.js binding: PS-254.
+  Desktop client and web Worker: PS-255. `pigeon-crypto`'s own first-draw check: PS-235.
 - **What it is not.** It catches a stuck or zero-filling source (the RDRAND and RDSEED cases, an unfilled buffer, a
   broken backend), not low entropy; no test can measure the entropy of 64 bytes. Low entropy is what the hedging of
   section 3.2 covers where a secret exists, and residual risk R1 where none does.
@@ -464,7 +489,7 @@ path (3.6).
 | DoS cost paid before rejection | One OS draw of 32 bytes and two HMAC-SHA-256 per value. The only remote trigger is a node challenge (row 12, after PS-240), issued after the connection and request limits of PS-128 and the challenge caps of PS-166; the cost is of the order of today's `SysRng` draw | Two 32-byte draws once per process; not remotely triggerable | None; abort is immediate |
 | Bypass paths | Direct `OsRng`/`SysRng`/`ThreadRng` calls in other crates (PS-236 guard, plus rule 3.8.4); library-internal generators (section 3.5: libsignal keys, unhedged by decision F5, OpenMLS PS-241, libp2p, `SQLCipher`); on the web a page script replacing `crypto.getRandomValues` (covered by the dedicated Worker and CSP of gate G6, PS-072); the outbound side: weak keys made by a **peer's** device hurt that peer's sessions and are outside our control | A library that seeds its own generator before the check runs (OpenMLS provider; requirement 3.5 (d)); a binary that skips the explicit call still gets the `OnceLock` check on the first `pigeon-crypto` draw | On wasm32 the abort is a trap that leaves the Worker alive: closed by the poison flag and the Worker host (3.6). A caught panic from a library's own `unwrap_err` (OpenMLS, `ThreadRng` in libp2p) is not routed through C3; listed in residual risk R3 |
 | Revocation and expiry timing | `HK` lives while the profile is unlocked and is zeroized on lock; a password change does not change the root key, so `HK` is unchanged (correct: its secret did not change). `NHK` follows the node secret's lifetime (PS-103) | Valid for the life of the process; a source that breaks later is caught only by the per-draw all-zero check | — |
-| Bootstrap and stale-state recovery | First secrets (seed, root key without a seed, node identity) cannot be hedged (3.4). A cloned running VM duplicates `HK` and may repeat `R`: values then repeat **across** the clones (same profile in both), while counters and the plaintext and AAD binding keep them distinct **inside** each clone. The root key (row 3) and the device auth key (row 9) carry the process context of rows 26 and 27 (start time read once ‖ per-domain counter, PS-746), so a restart, a second draft or a re-link under the same seed gets a new value; a VM resumed twice repeats the context (R4) | Runs again at every start, so a restored snapshot is checked when its process restarts, not when a running process is resumed | — |
+| Bootstrap and stale-state recovery | First secrets (seed, root key without a seed, node identity) cannot be hedged (3.4). A cloned running VM duplicates `HK` and may repeat `R`: values then repeat **across** the clones (same profile in both), while counters and the plaintext and AAD binding keep them distinct **inside** each clone. The root key (row 3) and the device auth key (row 9) carry the process context of rows 26 and 27 (start time read once ‖ per-domain counter, PS-746), so a restart, a second draft or a re-link under the same seed gets a new value; so does the T1 value (row 20, PS-973), so a second re-wrap of one root key onto T1 gets a new factor; a VM resumed twice repeats the context (R4) | Runs again at every start, so a restored snapshot is checked when its process restarts, not when a running process is resumed | — |
 | Secrets reaching env, disk or logs | `HK`, `NHK` and `R` live in zeroizing secret types, never logged or stored; derived salts and nonces are public by design and stored in the wraps | Failure message is fixed text; the drawn blocks are zeroized | Fixed text written with `write_all`, no error detail, no bytes; on the web no text, and the Worker host terminates the Worker, dropping its memory (3.6) |
 | Canonical form of every hashed input | `R` 32 bytes; `S` and `X` fixed length per domain (or u32 BE length prefix); `info = domain ‖ 0x00 ‖ context`, domains registered and NUL-free; context fields fixed length or u16 BE length-prefixed in table order | No hashing | No hashing |
 
@@ -559,7 +584,11 @@ Residual risks (G4):
   also carries D2 rule 3 (rule 3.8.7).
 - **PS-211** (crypto-engineer, with PS-210): row 20, the hedged T1 value (domain `pigeon.random.os-keychain-value.v1`,
   KAT), the root key made before it, and the amended ADR 0008 §2.8 row `0x10` text.
-- **Start-up health check per binary** (section 3.7): node **PS-240**; CLI and Node.js binding **PS-254**
+  **Amended by PS-973 (2026-11-06, security-lead holder SL-HOLD-PS973 3/7, finding F4):** row 20 takes the process
+  context of rows 3, 9, 26 and 27 for every T1 value; `rewrap_onto_os_keychain` re-wraps an existing root key onto T1
+  through the same draw; the `os-keychain-value` known answer is recomputed (OpenSSL 4.1.0 and Python `hmac`).
+- **Start-up health check per binary** (section 3.7): node **PS-240**; CLI **PS-934** (sdk-engineer; split from PS-254,
+  user decision 2026-11-03, because the CLI ships in M1); Node.js binding **PS-254**
   (sdk-engineer); desktop client and web Worker **PS-255** (client-engineer), which also carries the Worker-host
   trap handling of section 3.6.
 

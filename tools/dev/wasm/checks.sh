@@ -107,7 +107,7 @@ wasm_check_runtime() {
 # the browser twice and never Node).
 wasm_check_wiring() {
     local root=$1 tests="$1/crates/crypto/tests"
-    if ! grep -E '^ci_stages := ' "$root/justfile" | grep -qw 'wasm'; then
+    if ! grep -E '^ci_stages := ' "$root/justfile" | grep -w 'wasm' >/dev/null; then
         echo "wasm: 'wasm' is not in ci_stages of $root/justfile" >&2
         return 1
     fi
@@ -119,11 +119,11 @@ wasm_check_wiring() {
         fi
     done
     # Comment lines do not count: a commented-out configure call would still match.
-    if ! grep -v '^[[:space:]]*//' "$tests/wasm_browser.rs" | grep -q 'wasm_bindgen_test_configure!(run_in_browser)'; then
+    if ! grep -v '^[[:space:]]*//' "$tests/wasm_browser.rs" | grep 'wasm_bindgen_test_configure!(run_in_browser)' >/dev/null; then
         echo "wasm: wasm_browser.rs does not ask for the browser" >&2
         return 1
     fi
-    if grep -v '^[[:space:]]*//' "$tests/wasm_node.rs" | grep -q 'run_in_browser'; then
+    if grep -v '^[[:space:]]*//' "$tests/wasm_node.rs" | grep 'run_in_browser' >/dev/null; then
         echo "wasm: wasm_node.rs asks for the browser, so Node would never run" >&2
         return 1
     fi

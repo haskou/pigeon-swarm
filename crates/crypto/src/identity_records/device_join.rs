@@ -48,7 +48,7 @@
 //!    node calls [`DeviceListJoin::accept`] for it);
 //! 2. the **new tombstones**: keys the list revokes that the join holds as not
 //!    revoked, and keys it revokes that the join does not hold, while the join
-//!    has room under [`MAX_DEVICE_ENTRIES`] (the first ones in key order). No
+//!    has room under `MAX_DEVICE_ENTRIES` (the first ones in key order). No
 //!    new tombstone is [`StaleOutcome::NothingNew`], and **no signature is
 //!    verified**: a replay, or a list the node already learned from, costs a
 //!    decode and map lookups;
@@ -87,31 +87,24 @@
 //! received list gets (exact length, count cap, key order, canonical keys,
 //! device ids, closed states), so a damaged row is refused, never trusted.
 
-use pigeon_proto::identity_records::{
-    ACCOUNT_ID_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry, DeviceList, DeviceState,
-    MAX_DEVICE_ENTRIES,
-};
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, DeviceEntry, DeviceList, DeviceState};
 
 use self::stale::{new_tombstones, with_tombstones};
 use super::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
-use super::{AccountKeys, RecordCodec, verify_decoded};
+use super::{AccountKeys, RecordCodec, verify_decoded_with};
 use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
+use crate::signature_gate::{Gated, Slot};
 
-/// Format byte of the stored state.
-const STATE_FORMAT: u8 = 0x01;
-/// State byte of a listed key (the `DeviceList` layout's value, ADR 0011 section 2.2).
-const STATE_LISTED: u8 = 0x01;
-/// State byte of a revoked key.
-const STATE_REVOKED: u8 = 0x02;
-/// Bytes before the entries: format, account, version, count.
-const HEADER_BYTES: usize = 1 + ACCOUNT_ID_BYTES + 8 + 2;
-/// Bytes of one entry: key, device id, state.
-const ENTRY_BYTES: usize = DEVICE_AUTH_PUBLIC_KEY_BYTES + 1 + 1;
-
-const _: () = assert!(MAX_DEVICE_ENTRIES <= u16::MAX as usize);
+// The layout and the planted steps of the tests below `device_join`.
+#[cfg(test)]
+use self::state::{ENTRY_BYTES, HEADER_BYTES};
+#[cfg(test)]
+use super::verify_decoded;
+#[cfg(test)]
+use pigeon_proto::identity_records::{DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES};
 
 /// What a node learns from a `DeviceList` that is not newer than its floor
 /// ([`DeviceListJoin::learn_from_stale`]). Public data.
@@ -181,8 +174,45 @@ impl DeviceListJoin {
         keys: &AccountKeys,
         current: Option<&Self>,
     ) -> Result<AcceptOutcome, RecordError> {
+        Self::accept_with(bytes, keys, current, || Ok(()))
+    }
+
+    /// [`Self::accept`] with `slot` asked right before the first signature. A
+    /// list that turns out to be a `CONFLICT` holds its permit too: the revival
+    /// is found after the signatures (PS-397 criterion 6).
+    ///
+    /// # Errors
+    ///
+    /// [`Gated::Busy`] when the gate is full, with no signature run; otherwise
+    /// [`Gated::Refused`] with the error of [`Self::accept`].
+    pub fn accept_gated(
+        bytes: &[u8],
+        keys: &AccountKeys,
+        current: Option<&Self>,
+        slot: &mut Slot<'_>,
+    ) -> Result<AcceptOutcome, Gated<RecordError>> {
+        Self::accept_with(bytes, keys, current, || slot.before_signature())
+    }
+
+    /// The one body of [`Self::accept`] and [`Self::accept_gated`].
+    fn accept_with<R: From<RecordError>>(
+        bytes: &[u8],
+        keys: &AccountKeys,
+        current: Option<&Self>,
+        before_signature: impl FnOnce() -> Result<(), R>,
+    ) -> Result<AcceptOutcome, R> {
         let known = current.map(|join| &join.0);
-        let joined = VerifiedDeviceList::verify(bytes, keys, known)?;
+        let joined = VerifiedDeviceList::verify_with(bytes, keys, known, before_signature)?;
+        Ok(Self::decide(bytes, joined, current)?)
+    }
+
+    /// The revival rule of [`Self::accept`], for a list whose signatures verified
+    /// and its join.
+    fn decide(
+        bytes: &[u8],
+        joined: VerifiedDeviceList,
+        current: Option<&Self>,
+    ) -> Result<AcceptOutcome, RecordError> {
         let Some(current) = current else {
             return Ok(AcceptOutcome::Accepted(Self(joined)));
         };
@@ -223,13 +253,42 @@ impl DeviceListJoin {
         keys: &AccountKeys,
         current: &Self,
     ) -> Result<StaleOutcome, RecordError> {
+        Self::learn_with(bytes, keys, current, || Ok(()))
+    }
+
+    /// [`Self::learn_from_stale`] with `slot` asked only for a list with a new
+    /// tombstone, right before its signatures: a replay or a list the node
+    /// already learned from takes no permit.
+    ///
+    /// # Errors
+    ///
+    /// [`Gated::Busy`] when the gate is full, with no signature run and nothing
+    /// learned; otherwise [`Gated::Refused`] with the error of
+    /// [`Self::learn_from_stale`].
+    pub fn learn_from_stale_gated(
+        bytes: &[u8],
+        keys: &AccountKeys,
+        current: &Self,
+        slot: &mut Slot<'_>,
+    ) -> Result<StaleOutcome, Gated<RecordError>> {
+        Self::learn_with(bytes, keys, current, || slot.before_signature())
+    }
+
+    /// The one body of [`Self::learn_from_stale`] and
+    /// [`Self::learn_from_stale_gated`].
+    fn learn_with<R: From<RecordError>>(
+        bytes: &[u8],
+        keys: &AccountKeys,
+        current: &Self,
+        before_signature: impl FnOnce() -> Result<(), R>,
+    ) -> Result<StaleOutcome, R> {
         if current.account_id() != keys.account_id() {
-            return Err(RecordError::WrongAccount);
+            return Err(RecordError::WrongAccount.into());
         }
-        let signed = <DeviceList as RecordCodec>::decode(bytes)?;
+        let signed = <DeviceList as RecordCodec>::decode(bytes).map_err(RecordError::from)?;
         let received = DeviceSet::from_entries(&signed.fields.devices)?;
         if signed.fields.account_id != *keys.account_id().as_bytes() {
-            return Err(RecordError::WrongAccount);
+            return Err(RecordError::WrongAccount.into());
         }
         if signed.fields.version > current.version() {
             return Ok(StaleOutcome::NotStale);
@@ -239,8 +298,10 @@ impl DeviceListJoin {
         if tombstones.is_empty() {
             return Ok(StaleOutcome::NothingNew);
         }
-        verify_decoded(&signed, keys, None, None)?;
-        current.with_learned(&tombstones).map(StaleOutcome::Learned)
+        verify_decoded_with(&signed, keys, None, None, before_signature)?;
+        Ok(current
+            .with_learned(&tombstones)
+            .map(StaleOutcome::Learned)?)
     }
 
     /// This join with `tombstones` (from `new_tombstones` over this join)
@@ -298,22 +359,7 @@ impl DeviceListJoin {
     /// The persistent state, in the layout of the module documentation.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let entries = self.devices().entries();
-        let mut bytes = Vec::with_capacity(HEADER_BYTES + entries.len() * ENTRY_BYTES);
-        bytes.push(STATE_FORMAT);
-        bytes.extend_from_slice(self.account_id().as_bytes());
-        bytes.extend_from_slice(&self.version().to_be_bytes());
-        let count = u16::try_from(entries.len()).unwrap_or(u16::MAX);
-        bytes.extend_from_slice(&count.to_be_bytes());
-        for entry in &entries {
-            bytes.extend_from_slice(&entry.auth_public_key);
-            bytes.push(entry.device_id);
-            bytes.push(match entry.state {
-                DeviceState::Listed => STATE_LISTED,
-                DeviceState::Revoked => STATE_REVOKED,
-            });
-        }
-        bytes
+        state::encode(self.account_id(), self.version(), self.devices())
     }
 
     /// Reads stored state back for the account `account_id`, with every
@@ -324,45 +370,29 @@ impl DeviceListJoin {
     /// [`RecordError::InvalidJoinState`] for any length, format, count, order,
     /// key, device id, state or account problem; nothing is partially read.
     pub fn from_bytes(bytes: &[u8], account_id: &AccountId) -> Result<Self, RecordError> {
-        let (header, body) = bytes
-            .split_at_checked(HEADER_BYTES)
-            .ok_or(RecordError::InvalidJoinState)?;
-        let (format, header) = header.split_at(1);
-        let (stored_account, header) = header.split_at(ACCOUNT_ID_BYTES);
-        let (version, count) = header.split_at(8);
-        let count = usize::from(u16::from_be_bytes(
-            count
-                .try_into()
-                .map_err(|_| RecordError::InvalidJoinState)?,
-        ));
-        if format != [STATE_FORMAT]
-            || stored_account != account_id.as_bytes()
-            || count > MAX_DEVICE_ENTRIES
-            || body.len() != count * ENTRY_BYTES
-        {
-            return Err(RecordError::InvalidJoinState);
-        }
-        let entries = body
-            .as_chunks::<ENTRY_BYTES>()
-            .0
-            .iter()
-            .map(entry_from_state)
-            .collect::<Result<Vec<_>, _>>()?;
-        let ascending = entries
-            .windows(2)
-            .all(|pair| pair[0].auth_public_key < pair[1].auth_public_key);
-        if !ascending {
-            return Err(RecordError::InvalidJoinState);
-        }
-        let devices =
-            DeviceSet::from_entries(&entries).map_err(|_| RecordError::InvalidJoinState)?;
-        let version = u64::from_be_bytes(
-            version
-                .try_into()
-                .map_err(|_| RecordError::InvalidJoinState)?,
-        );
+        Self::from_stored_for_account(bytes, account_id.as_bytes())
+    }
+
+    /// [`Self::from_bytes`] for a reader that holds the account's bytes as a
+    /// fetch request named them, and no [`AccountKeys`]: the bytes are compared
+    /// with the account in the stored state and no key is looked up, hashed or
+    /// verified (PS-397 holder note H5). A fetch must not wait for a signature
+    /// gate, and the custodian lookup runs on the node's event loop. Every check
+    /// of the module documentation applies, and bytes that name another account
+    /// are refused, so the join's account is one the node verified when it
+    /// stored the state. That is all that vouches for it: no hash proves this
+    /// [`AccountId`], as the type's documentation says.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::InvalidJoinState`] as for [`Self::from_bytes`].
+    pub fn from_stored_for_account(
+        bytes: &[u8],
+        account_id: &[u8; ACCOUNT_ID_BYTES],
+    ) -> Result<Self, RecordError> {
+        let (version, devices) = state::decode(bytes, account_id)?;
         Ok(Self(VerifiedDeviceList::stored(
-            *account_id,
+            AccountId::from_stored_bytes(*account_id),
             version,
             devices,
         )))
@@ -382,23 +412,9 @@ fn revives_a_revoked_key(received: &[DeviceEntry], known: &DeviceSet) -> bool {
         .any(|entry| entry.state == DeviceState::Listed && revoked.contains(&entry.auth_public_key))
 }
 
-/// One stored entry; the key and the id are checked by `DeviceSet::from_entries`.
-fn entry_from_state(chunk: &[u8; ENTRY_BYTES]) -> Result<DeviceEntry, RecordError> {
-    let (key, rest) = chunk.split_at(DEVICE_AUTH_PUBLIC_KEY_BYTES);
-    let (device_id, state) = match *rest {
-        [device_id, STATE_LISTED] => (device_id, DeviceState::Listed),
-        [device_id, STATE_REVOKED] => (device_id, DeviceState::Revoked),
-        _ => return Err(RecordError::InvalidJoinState),
-    };
-    Ok(DeviceEntry {
-        auth_public_key: key.try_into().map_err(|_| RecordError::InvalidJoinState)?,
-        device_id,
-        state,
-    })
-}
-
 pub(in crate::identity_records) mod stale;
 pub mod stand_in;
+mod state;
 
 #[cfg(test)]
 mod conflict_tests;

@@ -17,21 +17,17 @@ use pigeon_core::{
     error::CoreError,
     frame::{self, FRAME_OVERHEAD_BYTES, FRAME_VERSION, FrameError},
     inbox::Inbox,
-    joined_list::sign_join,
     outbound::{OutboundConversation, SendingDevice},
+    own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
     padding::{
         self, BUCKET_BYTES, HEADER_BYTES, MAX_PAYLOAD_BYTES, PADDED_PLAINTEXT_BYTES, PaddingError,
     },
-    registration::{FIRST_VERSION, network_ids},
+    registration::{first_records, network_ids},
 };
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::DeviceAuthKey,
-    identity_records::{
-        RecordSigner,
-        device_list::{DeviceSet, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
-    },
+    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
     prekeys::generate_prekeys_with_registration_id,
     registration_id::RegistrationId,
     seed::Seed,
@@ -66,30 +62,28 @@ struct Measured {
 fn measured_sender() -> Measured {
     let account = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-    let signer_identity = account.identity().unwrap();
-    let signer_pq = account.identity_pq().unwrap();
-    let signer = RecordSigner::new(&signer_identity, &signer_pq).unwrap();
     let networks = network_ids(&[b"net-0001".to_vec()]).unwrap();
-    let identity_doc = signer.identity_doc(FIRST_VERSION, networks).unwrap();
-    let mut devices = DeviceSet::new();
-    devices
-        .add(account.device_id(), device_key.public_key().unwrap())
-        .unwrap();
-    devices
-        .add(
-            DeviceId::new(2).unwrap(),
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap(),
-        )
-        .unwrap();
-    let device_list = sign_join(&account, &devices, FIRST_VERSION - 1, &[])
-        .unwrap()
-        .into_bytes();
-    let doc =
-        VerifiedIdentityDoc::verify(&identity_doc, &account.account_id().unwrap(), None, None)
-            .unwrap();
+    let first = first_records(&account, &device_key, networks, &TestClock).unwrap();
+    let doc = VerifiedIdentityDoc::verify(
+        &first.identity_doc,
+        &account.account_id().unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    let first_list = VerifiedOwnList::verify(first.device_list, doc.keys()).unwrap();
+    let join = VerifiedJoin::of(&account.account_id().unwrap(), &[&first_list]).unwrap();
+    let second = DeviceAuthKey::generate_for_tests().unwrap();
+    let device_list = sign_own_list(
+        &account,
+        &join,
+        &[],
+        OwnListChange::ListLinked(second.public_key().unwrap()),
+    )
+    .unwrap()
+    .into_intended()
+    .into_bytes();
+    let identity_doc = first.identity_doc;
     let own_list = VerifiedDeviceList::verify(&device_list, doc.keys(), None).unwrap();
     Measured {
         account,

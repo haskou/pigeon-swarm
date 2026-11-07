@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# The per-test session of the Secret Service tests (PS-839, holder SL-HOLD-PS839 C1), used as the
+# cargo target runner by run.sh: every test process gets its own home, its own runtime directory and
+# its own session bus, so no test sees the keyring of another test or of a developer. A listing
+# (`--list`, which nextest also sends through the runner) runs bare.
+#
+# The tests start and stop the keyring themselves (tools/dev/secret-service/control.py). They panic
+# without PIGEON_SECRET_SERVICE_SESSION, so a run outside this script cannot pass.
+set -euo pipefail
+
+for argument in "$@"; do
+    if [[ $argument == --list ]]; then
+        exec "$@"
+    fi
+done
+
+# Every keyring daemon left by the test, stopped ones too (SIGKILL needs no SIGCONT). A signal to a
+# process of another uid fails, so the listener of the other uid is safe whatever its name.
+ss_kill_keyrings() {
+    local entry name
+    for entry in /proc/[0-9]*; do
+        if IFS= read -r name <"$entry/comm"; then
+            if [[ $name == gnome-keyring-d* ]]; then
+                kill -KILL "${entry#/proc/}" || true
+            fi
+        fi
+    done
+}
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/pigeon-secret-service.XXXXXX")
+mkdir -m 700 "$scratch/runtime" "$scratch/home"
+status=0
+env HOME="$scratch/home" \
+    XDG_RUNTIME_DIR="$scratch/runtime" \
+    XDG_DATA_HOME="$scratch/home/data" \
+    XDG_CONFIG_HOME="$scratch/home/config" \
+    XDG_CACHE_HOME="$scratch/home/cache" \
+    PIGEON_SECRET_SERVICE_SESSION=1 \
+    dbus-run-session -- "$@" || status=$?
+ss_kill_keyrings
+rm -rf "$scratch"
+exit "$status"

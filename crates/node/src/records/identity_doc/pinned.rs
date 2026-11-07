@@ -14,6 +14,9 @@
 //! node verified the document when it stored it, and a signature check here
 //! would be done under the write lock.
 
+use pigeon_crypto::account::AccountId;
+use pigeon_crypto::error::RecordError;
+use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 use rusqlite::Connection;
@@ -58,4 +61,38 @@ pub(in crate::records) fn check_keys(
     } else {
         KeyCheck::KeysReplaced
     })
+}
+
+/// What a received `IdentityDoc` must pass before the node spends any signature
+/// on it, **including the one that verifies the stored document** (PS-397, spec
+/// 4.5): the account its own identity key hashes to, the form of its ML-DSA key,
+/// and the ML-DSA key pinned by the stored document, compared as bytes. `None`
+/// when it passes all three.
+///
+/// Without this, a request with a bad key form or another ML-DSA key would take
+/// a verification permit and cost one ML-DSA check of the stored document before
+/// its own refusal, and answers that need no signature check must never take a
+/// permit. The stored document is decoded and compared, not verified, as in
+/// [`check_keys`]; one that does not decode is left to the verification of the
+/// stored row, which refuses the account as corrupt.
+///
+/// The `InvalidKey` branch is unreachable from the wire today: the decoded
+/// field is an array of the exact length and `IdentityPqPublicKey::from_bytes`
+/// checks the length only. It stays so that a stricter key check later cannot
+/// reach the stored document's verification first.
+pub(super) fn refusal_before_a_signature(
+    received: &[u8],
+    account: &AccountId,
+    stored: Option<&[u8]>,
+) -> Option<RecordError> {
+    let fields = Signed::<IdentityDoc>::decode(received).ok()?.fields;
+    if fields.account_id != *account.as_bytes() {
+        return Some(RecordError::WrongAccount);
+    }
+    if IdentityPqPublicKey::from_bytes(fields.identity_pq_public_key.as_slice()).is_err() {
+        return Some(RecordError::InvalidKey);
+    }
+    let pinned = Signed::<IdentityDoc>::decode(stored?).ok()?.fields;
+    (pinned.identity_pq_public_key != fields.identity_pq_public_key)
+        .then_some(RecordError::PinnedKeyChanged)
 }

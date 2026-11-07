@@ -59,7 +59,7 @@ keylint_same_commit() {
 # The wasm32 run of pigeon-platform needs the target of the nightly (A10 of PS-833); the text is
 # `rustup target list --installed`.
 keylint_wasm_target_present() {
-  if ! printf '%s\n' "$1" | grep -qx 'wasm32-unknown-unknown'; then
+  if ! grep -qx 'wasm32-unknown-unknown' <<<"$1"; then
     echo "keylint: the nightly lacks the wasm32-unknown-unknown target; use the image of tools/guards/keylint/image.sh" >&2
     return 1
   fi
@@ -69,7 +69,7 @@ keylint_wasm_target_present() {
 keylint_components_present() {
   local installed=$1 missing=0 component
   for component in rustc-dev llvm-tools clippy; do
-    if ! printf '%s\n' "$installed" | grep -q "^${component}"; then
+    if ! grep -q "^${component}" <<<"$installed"; then
       echo "keylint: the nightly lacks the $component component; use the image of tools/guards/keylint/image.sh" >&2
       missing=1
     fi
@@ -88,7 +88,7 @@ keylint_driver_matches() {
 
 # Exactly one `Doc-tests` section must be in a doctest log, or cargo did not run the doctests.
 keylint_log_ran_doctests() {
-  if ! printf '%s\n' "$1" | grep -q 'Doc-tests '; then
+  if ! grep -q 'Doc-tests ' <<<"$1"; then
     echo "keylint: the doctest log has no Doc-tests section" >&2
     return 1
   fi
@@ -111,7 +111,7 @@ keylint_release_runs_present() {
   local text=$1 needle missing=0 code
   code=$(printf '%s\n' "$text" | grep -v '^[[:space:]]*#' || true)
   for needle in "${KEYLINT_RELEASE_RUNS[@]}"; do
-    if ! printf '%s\n' "$code" | grep -qF -- "$needle"; then
+    if ! grep -qF -- "$needle" <<<"$code"; then
       echo "keylint: run.sh has no release-profile run '$needle'" >&2
       missing=1
     fi
@@ -136,7 +136,7 @@ keylint_suppression_runs_present() {
   local text=$1 needle missing=0 code
   code=$(printf '%s\n' "$text" | grep -v '^[[:space:]]*#' || true)
   for needle in "${KEYLINT_SUPPRESSION_RUNS[@]}"; do
-    if ! printf '%s\n' "$code" | grep -qF -- "$needle"; then
+    if ! grep -qF -- "$needle" <<<"$code"; then
       echo "keylint: run.sh has no suppression-site run '$needle'" >&2
       missing=1
     fi
@@ -185,13 +185,13 @@ keylint_holder_function_present() {
   fi
   flat=" $(printf '%s' "$body" | tr '\n' ' ' | sed 's/\\//g' | tr -s ' ') "
   for needle in "${KEYLINT_HOLDER_ELEMENTS[@]}"; do
-    if ! printf '%s' "$flat" | grep -qF -- "$needle"; then
+    if ! grep -qF -- "$needle" <<<"$flat"; then
       echo "keylint: held_cargo of run.sh lacks '${needle# }'" >&2
       missing=1
     fi
   done
   code=$(keylint_code_of "$text")
-  if ! printf '%s\n' "$code" | grep -q '^allowed_features=-Zallow-features=[a-z_,]\{1,\}$'; then
+  if ! grep -q '^allowed_features=-Zallow-features=[a-z_,]\{1,\}$' <<<"$code"; then
     echo "keylint: run.sh has no allowed_features=-Zallow-features=<gates> line" >&2
     missing=1
   fi
@@ -283,7 +283,7 @@ keylint_canary_present() {
   local text=$1 code pattern proof_calls missing=0
   code=$(keylint_code_of "$text")
   for pattern in "${KEYLINT_CANARY_CALLS[@]}"; do
-    if ! printf '%s\n' "$code" | grep -qE -- "$pattern"; then
+    if ! grep -qE -- "$pattern" <<<"$code"; then
       echo "keylint: run.sh lacks the planted-crate, canary or cargo-configuration line matching '$pattern'" >&2
       missing=1
     fi
@@ -346,7 +346,7 @@ keylint_stable_holder_present() {
   fi
   flat=" $(printf '%s' "$body" | tr '\n' ' ' | sed 's/\\//g' | tr -s ' ') "
   for needle in "${KEYLINT_STABLE_HOLDER_ELEMENTS[@]}"; do
-    if ! printf '%s' "$flat" | grep -qF -- "$needle"; then
+    if ! grep -qF -- "$needle" <<<"$flat"; then
       echo "keylint: held_stable_clippy of run.sh lacks '${needle# }'" >&2
       missing=1
     fi
@@ -354,7 +354,7 @@ keylint_stable_holder_present() {
   # No other clippy call outside the holders and the canary's proof: a plain `cargo clippy` of the stage would
   # run whatever an alias names and accept whatever the environment opens.
   code=$(keylint_code_without_functions "$text" held_cargo held_stable_clippy canary_plain_clippy | sed 's/held_cargo clippy//g')
-  if printf '%s\n' "$code" | grep -qE 'cargo[ -]clippy'; then
+  if grep -qE 'cargo[ -]clippy' <<<"$code"; then
     echo "keylint: run.sh runs clippy outside held_cargo, held_stable_clippy and canary_plain_clippy: $(printf '%s\n' "$code" | grep -E 'cargo[ -]clippy' | head -n 1)" >&2
     missing=1
   fi
@@ -369,7 +369,7 @@ keylint_cargo_config_stage_present() {
   body=$(keylint_function_code "$text" cargo_config_get)
   # shellcheck disable=SC2016 # the needles are literal run.sh text, `$` must not expand
   for needle in 'cd "$1" || exit 1' '[ "$2" = stable ] || export RUSTUP_TOOLCHAIN="$nightly"' 'RUSTC_BOOTSTRAP=1 cargo -Zunstable-options config get "$@"'; do
-    if ! printf '%s\n' "$body" | grep -qF -- "$needle"; then
+    if ! grep -qF -- "$needle" <<<"$body"; then
       echo "keylint: cargo_config_get of run.sh lacks '$needle'" >&2
       missing=1
     fi
@@ -378,12 +378,12 @@ keylint_cargo_config_stage_present() {
 $(keylint_function_code "$text" check_cargo_config)"
   # shellcheck disable=SC2016 # the needles are literal run.sh text, `$` must not expand
   for needle in 'for channel in stable pinned; do' 'cargo_config_get "$config_root" "$channel" --format json' 'cargo_config_get "$config_root" "$channel" --show-origin | keylint_config_offenders'; do
-    if ! printf '%s\n' "$body" | grep -qF -- "$needle"; then
+    if ! grep -qF -- "$needle" <<<"$body"; then
       echo "keylint: check_cargo_config of run.sh lacks '$needle'" >&2
       missing=1
     fi
   done
-  if printf '%s\n' "$body" | grep -qE '2>|&>'; then
+  if grep -qE '2>|&>' <<<"$body"; then
     echo "keylint: the cargo-configuration check of run.sh redirects stderr: cargo's own messages must stay visible" >&2
     missing=1
   fi
@@ -447,7 +447,7 @@ keylint_refusal_verdict() {
     echo "keylint: planted crate '$name' compiled (exit 0): a gate outside the allowed row is not refused" >&2
     return 1
   fi
-  if ! printf '%s\n' "$output" | grep -qF -- "$expected"; then
+  if ! grep -qF -- "$expected" <<<"$output"; then
     echo "keylint: planted crate '$name' failed, but not with the expected text '$expected'" >&2
     printf '%s\n' "$output" >&2
     return 1
@@ -511,12 +511,12 @@ keylint_config_control_verdict() {
     echo "keylint: the planted cargo configuration '$name' passed: cargo decodes '$key' there and the stage does not refuse it" >&2
     return 1
   fi
-  if ! printf '%s\n' "$output" | grep -qF -- "$key"; then
+  if ! grep -qF -- "$key" <<<"$output"; then
     echo "keylint: the planted cargo configuration '$name' failed without naming the key '$key'" >&2
     printf '%s\n' "$output" >&2
     return 1
   fi
-  if printf '%s\n' "$output" | grep -qF -- "$marker"; then
+  if grep -qF -- "$marker" <<<"$output"; then
     echo "keylint: the planted cargo configuration '$name' printed a value (the text '$marker')" >&2
     return 1
   fi
@@ -544,7 +544,7 @@ keylint_macro_runs_expected() {
   while IFS= read -r arguments; do
     [ -z "$arguments" ] || rows+=$(printf 'artifact\tproduct-binaries\t%s' "$arguments")$'\n'
   done < <(printf '%s\n' "$justfile_code" | sed -n -E 's/^[[:space:]]+bash tools\/dev\/product-artifact-check\.sh build (.+)$/\1/p')
-  if printf '%s\n' "$justfile_code" | grep -qE '^[[:space:]]+bash tools/dev/product-member-check\.sh$'; then
+  if grep -qE '^[[:space:]]+bash tools/dev/product-member-check\.sh$' <<<"$justfile_code"; then
     rows+=$(printf 'members\teach-member-alone\t--lib --bins')$'\n'
   fi
   # shellcheck disable=SC2016 # `$test_file` is literal wasm-test.sh text
@@ -556,11 +556,11 @@ keylint_macro_runs_expected() {
   while IFS= read -r test; do
     [ -z "$test" ] || rows+=$(printf 'wasm\t%s\t-p %s --test %s' "${test//_/-}" "$package" "$test")$'\n'
   done < <(printf '%s\n' "$wasm_code" | sed -n -E 's/^run_target ([a-z_]+) (node|browser)$/\1/p')
-  if ! printf '%s' "$rows" | grep -q '^artifact'; then
+  if ! grep -q '^artifact' <<<"$rows"; then
     echo "keylint: the justfile has no 'product-artifact-check.sh build' line, so no product artifact row is derived" >&2
     return 1
   fi
-  if ! printf '%s' "$rows" | grep -q '^wasm'; then
+  if ! grep -q '^wasm' <<<"$rows"; then
     echo "keylint: tools/dev/wasm/wasm-test.sh has no 'run_target <test> <mode>' line, so no wasm row is derived" >&2
     return 1
   fi
@@ -590,11 +590,12 @@ keylint_macro_runs_verdict() {
 
 # Every driver run of run.sh is a judging run (PS-855): a logical line (continuations joined) that sets
 # the driver as the workspace wrapper, or passes it to rustdoc as the test builder, also sets
-# KEYLINT_MACRO_ORIGIN to `judge` or `judge-only`, because the driver refuses to start without the
-# variable and a `collect` run never passes the helper. `judge-only` (the macro-origin rule alone, no key
-# rule and no suppression rule) is for the product and wasm build rows only, whose feature sets no
-# workspace run compiles: exactly one driver line has it, the one of `product_run`, which passes the
-# row's cargo arguments as "$@". Run.sh must have at least the workspace, wasm platform, product and
+# KEYLINT_MACRO_ORIGIN to `judge` or `judge-product`, because the driver refuses to start without the
+# variable and a `collect` run never passes the helper. `judge-product` (the macro-origin rule and the key
+# rule, no suppression-site rule) is for the product and wasm build rows only, whose feature sets no
+# workspace run compiles (the workspace runs all build a dev unit and so unify `test-support` on): exactly
+# one driver line has it, the one of `product_run`, which passes the row's cargo arguments as "$@". Run.sh
+# must have at least the workspace, wasm platform, product and
 # doctest runs, call the run-list comparison and the product rows, and call the helper that judges the
 # union of every run's reports.
 keylint_macro_origin_wired() {
@@ -606,12 +607,12 @@ keylint_macro_origin_wired() {
     case $line in
       *'RUSTC_WORKSPACE_WRAPPER="$driver"'* | *'--test-builder $driver'*)
         runs=$((runs + 1))
-        if [[ $line =~ KEYLINT_MACRO_ORIGIN=(judge|judge-only)([[:space:]]|$) ]]; then
-          if [ "${BASH_REMATCH[1]}" = judge-only ]; then
+        if [[ $line =~ KEYLINT_MACRO_ORIGIN=(judge|judge-product)([[:space:]]|$) ]]; then
+          if [ "${BASH_REMATCH[1]}" = judge-product ]; then
             only=$((only + 1))
             case $line in
               *'cargo check --locked "$@"'*) ;;
-              *) echo "keylint: run.sh uses KEYLINT_MACRO_ORIGIN=judge-only outside the product rows: '${line:0:120}'" >&2; problems=1 ;;
+              *) echo "keylint: run.sh uses KEYLINT_MACRO_ORIGIN=judge-product outside the product rows: '${line:0:120}'" >&2; problems=1 ;;
             esac
           fi
         else
@@ -626,12 +627,12 @@ keylint_macro_origin_wired() {
     problems=1
   fi
   if [ "$only" -ne 1 ]; then
-    echo "keylint: run.sh has $only judge-only driver runs; the product rows are exactly one" >&2
+    echo "keylint: run.sh has $only judge-product driver runs; the product rows are exactly one" >&2
     problems=1
   fi
   # shellcheck disable=SC2016 # the needles are literal run.sh text
   for needle in 'check_product_rows' '"$helper" macro-origin --root "$root"' 'keylint_macro_runs_verdict'; do
-    if ! printf '%s\n' "$code" | grep -qF -- "$needle"; then
+    if ! grep -qF -- "$needle" <<<"$code"; then
       echo "keylint: run.sh has no '$needle'" >&2
       problems=1
     fi
@@ -678,4 +679,154 @@ keylint_finish() {
     return 3
   fi
   echo "keylint: all stages passed"
+}
+
+# The clean-first rule of the build stage and the audit pass (PS-953, SL-HOLD-PS953 A2). Cargo decides that a
+# unit is fresh from the mtime of its sources against the build time it recorded, so an edit with an old mtime
+# (rsync -a, touch -d, a restored copy) leaves a stale green on a reused target volume. Every build or lint
+# that writes into a reused target folder removes its own packages from it first.
+
+# The names of the packages in the output of `cargo metadata --no-deps --format-version 1` (the compact
+# form cargo prints: `"name":"<name>","version"` opens a package, a dependency entry has no version
+# after its name), one per line. Fails when it finds none, or one that is not a plain package name (it
+# would become an option of the clean).
+keylint_member_names() {
+  local names name
+  names=$(printf '%s\n' "$1" | grep -o '"name":"[^"]*","version"' | sed 's/^"name":"//; s/","version"$//' || true)
+  if [ -z "$names" ]; then
+    echo "keylint: the cargo metadata names no package" >&2
+    return 1
+  fi
+  for name in $names; do
+    case $name in
+      -* | *[!a-z0-9_-]*) echo "keylint: the package name '$name' is not a plain name" >&2; return 1 ;;
+    esac
+  done
+  printf '%s\n' "$names"
+}
+
+# Writes the cache directory tag cargo itself writes into a target folder it creates: `cargo clean` refuses a
+# folder without it, and the root of a docker volume has none. An existing tag is left alone.
+keylint_tag_target() {
+  mkdir -p "$1" || return 1
+  [ -e "$1/CACHEDIR.TAG" ] || printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n' > "$1/CACHEDIR.TAG"
+}
+
+# `keylint_clean_members <cargo function> <manifest> <target dir>`: `cargo clean --package` of every package of
+# the workspace of <manifest> in <target dir>. It stops at the first refusal (a build after a failed clean
+# would be a stale green) and returns 1; the cargo function is a parameter so the self-test can drive it.
+keylint_clean_members() {
+  local cargo_function=$1 manifest=$2 target_dir=$3 metadata names name
+  metadata=$("$cargo_function" metadata --no-deps --format-version 1 --locked --manifest-path "$manifest") \
+    || { echo "keylint: cargo metadata of $manifest failed" >&2; return 1; }
+  names=$(keylint_member_names "$metadata") || return 1
+  keylint_tag_target "$target_dir" || return 1
+  for name in $names; do
+    "$cargo_function" clean --locked --manifest-path "$manifest" --package "$name" --target-dir "$target_dir" \
+      || { echo "keylint: cargo clean of $name in $target_dir failed" >&2; return 1; }
+  done
+}
+
+# run.sh cleans first: the driver and helper build folder and the folder of the driver's own tests are cleaned
+# (a refusal exits) before the line that compiles into them, and the audit pass tags its target root before the
+# helper runs it (the helper cleans there, see support/src/audit.rs). Takes the text of run.sh.
+keylint_build_cleans_first() {
+  local text=$1 code problems=0 clean_held clean_test build_line test_line tag_line audit_line
+  code=$(keylint_code_of "$text")
+  # shellcheck disable=SC2016 # the patterns are literal run.sh text, `$` must not expand
+  {
+    clean_held=$(printf '%s\n' "$code" | grep -n '^  keylint_clean_members nightly_cargo "\$manifest" "\$target" || exit 1$' | head -n 1 | cut -d: -f1 || true)
+    clean_test=$(printf '%s\n' "$code" | grep -n '^  keylint_clean_members nightly_cargo "\$manifest" "\$test_target" || exit 1$' | head -n 1 | cut -d: -f1 || true)
+    build_line=$(printf '%s\n' "$code" | grep -n 'held_cargo build ' | head -n 1 | cut -d: -f1 || true)
+    test_line=$(printf '%s\n' "$code" | grep -n 'nightly_cargo test ' | head -n 1 | cut -d: -f1 || true)
+    tag_line=$(printf '%s\n' "$code" | grep -n '^  keylint_tag_target "\$stable_target" || exit 1$' | head -n 1 | cut -d: -f1 || true)
+    audit_line=$(printf '%s\n' "$code" | grep -n '"\$helper" audit-pass ' | head -n 1 | cut -d: -f1 || true)
+  }
+  if [ -z "$clean_held" ] || [ -z "$build_line" ] || [ "$clean_held" -ge "$build_line" ]; then
+    echo "keylint: run.sh does not clean the driver build folder before it builds into it" >&2
+    problems=1
+  fi
+  if [ -z "$clean_test" ] || [ -z "$test_line" ] || [ "$clean_test" -ge "$test_line" ]; then
+    echo "keylint: run.sh does not clean the test build folder before it tests into it" >&2
+    problems=1
+  fi
+  if [ -z "$tag_line" ] || [ -z "$audit_line" ] || [ "$tag_line" -ge "$audit_line" ]; then
+    echo "keylint: run.sh does not tag the target root before the audit pass" >&2
+    problems=1
+  fi
+  [ "$problems" -eq 0 ]
+}
+
+# The shell scripts under tools/ run with `set -o pipefail`, and a reader that stops before the end of its input
+# closes the pipe: the writer is killed by SIGPIPE, the pipeline status is the writer's, and a refusal reads a match
+# as no match (PS-965). A writer of more than the pipe buffer (64 KiB) decides it by timing: 24 of 1500 runs in the
+# dev image, and a planted shape passed a refusal about 1 run in 300. The silent harm is a refusal that lets a
+# planted shape through, which a review reads as correct, so a scan keeps the shape out (holder B3 of SL-PS964,
+# amended by SL-PS965 to a positive form rule). tools/guards/keylint/shell_pipes.py reads the scripts with a small
+# shell lexer, so quotes, `$(...)`, here-documents and comments are read as the shell reads them, and holds two rules:
+#
+# 1. Every grep that stops at its first match (-q, --quiet, --silent, -l, -L, -m, --max-count, --files-with-matches,
+#    --files-without-match) names its input: a file operand, a `<` redirect or a `<<<` here-string. Text in a variable
+#    is read with a here-string, the output of a command with `grep <flags> >/dev/null`. No pipe is needed for the
+#    rule to hold: a wrapper, a redirect before the flag, a loop or a function body cannot hide the shape.
+# 2. A shell function defined under the scanned scripts that reads a pipe is on the list below, and each listed
+#    function has a drain proof in the selftest (a writer of 1 MiB finishes at every early return of the function).
+#    An unlisted function is refused; a listed function that is no longer piped into is refused (a stale row). A
+#    function in the body of a group, loop, `if` or `case` after a pipe reads it too, unless the call has a `<`
+#    redirect of its own.
+# A text the scan cannot read to its end is a problem, never a pass: an unterminated quote or substitution, a
+# nesting deeper than the limit, and a shell that reads its script from input (`bash <<EOF`, `bash -s`).
+KEYLINT_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+
+# The reviewed pipe readers (rule 2), each with its drain proof in selftest.sh: disk_guard_evaluate reads its input
+# before any return (tools/dev/disk-guard.sh), disk_guard_free_kib starts with `cat`, keylint_config_offenders is one
+# awk program that reads to the end.
+KEYLINT_PIPE_READERS=(disk_guard_evaluate disk_guard_free_kib keylint_config_offenders)
+# Defined in tools/studio, which is no part of a clean checkout (.gitignore): listed, and allowed to be absent.
+KEYLINT_PIPE_READERS_OF_STUDIO=(has_path)
+
+# The scripts the rules cover, one per line: tools/guards/keylint/*.sh and tools/dev/**/*.sh of the repository root
+# $1, and tools/studio/*.sh when that folder is there. tools/studio is gitignored (a clean clone has none) and is a
+# link to the one real folder in a card worktree: absent is accepted, a link that does not resolve or a folder
+# without a script is refused. A missing keylint or dev folder, or one without a script, is refused too, so an empty
+# list cannot pass.
+keylint_quiet_grep_scripts() {
+  local root=$1 found
+  [ -d "$root/tools/guards/keylint" ] || { echo "keylint: no folder tools/guards/keylint under '$root'" >&2; return 1; }
+  found=$(find -L "$root/tools/guards/keylint" -maxdepth 1 -type f -name '*.sh' | LC_ALL=C sort)
+  [ -n "$found" ] || { echo "keylint: no shell script in tools/guards/keylint" >&2; return 1; }
+  printf '%s\n' "$found"
+  [ -d "$root/tools/dev" ] || { echo "keylint: no folder tools/dev under '$root'" >&2; return 1; }
+  found=$(find -L "$root/tools/dev" -type f -name '*.sh' | LC_ALL=C sort)
+  [ -n "$found" ] || { echo "keylint: no shell script in tools/dev" >&2; return 1; }
+  printf '%s\n' "$found"
+  if [ -L "$root/tools/studio" ] && [ ! -e "$root/tools/studio" ]; then
+    echo "keylint: tools/studio is a link that does not resolve" >&2
+    return 1
+  fi
+  if [ -d "$root/tools/studio" ]; then
+    found=$(find -L "$root/tools/studio" -maxdepth 1 -type f -name '*.sh' | LC_ALL=C sort)
+    [ -n "$found" ] || { echo "keylint: no shell script in tools/studio" >&2; return 1; }
+    printf '%s\n' "$found"
+  fi
+}
+
+# Scans the scripts of the repository root $1 (keylint_quiet_grep_scripts) with shell_pipes.py and fails, naming
+# `file:line: reason: command`, on every problem it prints.
+keylint_quiet_grep_scan() {
+  local root=$1 scripts script problems arguments=() files=() name
+  command -v python3 > /dev/null || { echo "keylint: python3 is not installed; the scan of tools/ needs it" >&2; return 1; }
+  scripts=$(keylint_quiet_grep_scripts "$root") || return 1
+  while IFS= read -r script; do files+=("$script"); done <<< "$scripts"
+  for name in "${KEYLINT_PIPE_READERS[@]}"; do arguments+=(--allow "$name"); done
+  for name in "${KEYLINT_PIPE_READERS_OF_STUDIO[@]}"; do arguments+=(--allow-absent "$name"); done
+  problems=$(python3 -B -I "$KEYLINT_LIB_DIR/shell_pipes.py" "${arguments[@]}" "${files[@]}") || {
+    echo "keylint: the scan of tools/ failed to run" >&2
+    return 1
+  }
+  if [ -n "$problems" ]; then
+    printf '%s\n' "${problems//"$root"\//}" >&2
+    echo "keylint: a grep that stops at its first match must name its input (a file, < or <<<), and a function that reads a pipe must be reviewed: under pipefail the writer dies of SIGPIPE and a match reads as no match" >&2
+    return 1
+  fi
 }

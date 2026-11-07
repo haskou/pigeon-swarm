@@ -195,6 +195,33 @@ const CONTROLS: &[Control] = &[
         ],
         allowed_lint: None,
     },
+    // PS-868: the key-file minting and mutators of the platform; PS-880: the
+    // promotion of the staging database; PS-967: the two writers of the attempt
+    // list and the reborrow of the lock a recorded attempt holds; PS-843: the
+    // writer of a superseded T1 name.
+    Control {
+        name: "forbidden_key_file_calls",
+        target: Target::Example,
+        lint: "disallowed_methods",
+        noun: "method",
+        entries: &[
+            "pigeon_platform::profile_lock::ProfileLock::sibling_target",
+            "pigeon_platform::profile_lock::ProfileLock::database_target",
+            "pigeon_platform::key_files::write_atomically",
+            "pigeon_platform::key_files::create_new_atomically",
+            "pigeon_platform::key_files::remove",
+            "pigeon_platform::key_files::create_new_private",
+            "pigeon_platform::key_files::restrict_to_owner",
+            "pigeon_platform::key_files::SiblingFile::suffix",
+            "pigeon_platform::profile_lock::ProfileLock::staging_promotion",
+            "pigeon_platform::key_files::promote_staging",
+            "pigeon_platform::key_files::record_attempt",
+            "pigeon_platform::key_files::retire_attempts",
+            "pigeon_platform::key_files::record_superseded_name",
+            "pigeon_platform::key_files::RecordedAttempt::lock_mut",
+        ],
+        allowed_lint: None,
+    },
 ];
 
 fn crate_directory() -> PathBuf {
@@ -343,6 +370,11 @@ fn the_forbidden_chosen_key_calls_are_refused_by_clippy() {
 #[test]
 fn the_forbidden_factor_raw_calls_are_refused_by_clippy() {
     assert_named_control_fires("forbidden_factor_raw_calls");
+}
+
+#[test]
+fn the_forbidden_key_file_calls_are_refused_by_clippy() {
+    assert_named_control_fires("forbidden_key_file_calls");
 }
 
 #[test]

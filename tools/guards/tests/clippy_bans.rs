@@ -17,6 +17,29 @@
 //!   `[[unreachable]]` row of the list.
 //! - `the_repository_satisfies_the_clippy_ban_rule`: `Rule::ClippyBans` on the
 //!   repository (member files, pin table, list against `Cargo.lock`).
+//! - `each_file_ban_fires_exactly_once_in_the_fixture` and
+//!   `every_spelling_of_a_file_mutator_is_reported` (PS-868): the hand-written
+//!   block of file bans in `crates/sdk/<member configuration>` against the fixture
+//!   member `file-bans`, whose stubs of `pigeon_platform` and `pigeon_store` hold
+//!   the item paths of the block. Whether the paths resolve in the real crates is
+//!   held by the real-workspace test above and by the mutation control M10 of the
+//!   card. No string literal of this file names the tool: the member
+//!   configuration file name is taken from `LIST_PATH` (the literals that name it
+//!   are pinned by `REVIEWED_ATOM_STRINGS`, `src/clippycfg/atomstrings.rs`).
+//! - `every_sdk_clock_row_fires_on_its_planted_use` (PS-765, SL-HOLD-PS765 H3,
+//!   cases 10 to 26): the clock rows of the sdk member configuration (the entries whose
+//!   reason starts with the clock rule prefix, `SuspendCountingClock::start` apart),
+//!   read verbatim, against the fixture member `sdk-clock`, which names the real
+//!   `tokio`, `time`, `async-io` and `web-time`. Each file of `src/shapes` must report
+//!   the paths of `sdk-clock-shapes.txt`, and the paths of that file must be the rows,
+//!   both directions. `SuspendCountingClock::start` has no plant: its three `expect`
+//!   sites are its control (an unfulfilled `expect` fails clippy under `-D warnings`).
+//! - `every_member_holds_the_attempt_bans_right_after_the_file_bans` and
+//!   `a_misplaced_or_diverging_attempt_block_is_refused` (PS-967, SL-HOLD-PS967
+//!   8/6): the block of attempt bans opens on the line right after the PS-868
+//!   block in the seven member files that hold both, is byte-equal in all of
+//!   them, and names no path twice; each refusal is shown on planted text. The
+//!   two file-ban tests above read the union of both blocks.
 //!
 //! Mutation controls (producer-run): one `[[ban]]` removed from the list fails
 //! the first test (list, `planted.txt` and hits differ); a bumped row of
@@ -24,8 +47,8 @@
 //! list fails the first (alias: no hit) or the parser (rename key).
 
 use pigeon_guards::clippybans::{
-    ARRAY_KEYS, BanList, Lint, Run, coverage_problems, entries_reaching, locked_closure,
-    parse_list, read_clippy_json, render_array, stale_rows, unexpected_warnings,
+    ARRAY_KEYS, BanList, LIST_PATH, Lint, Run, coverage_problems, entries_reaching, locked_closure,
+    parse_config, parse_list, read_clippy_json, render_array, stale_rows, unexpected_warnings,
 };
 use pigeon_guards::{Options, Rule, check_workspace};
 use std::collections::BTreeSet;
@@ -109,7 +132,13 @@ fn copy_directory(from: &Path, to: &Path) {
 }
 
 /// The members of the fixture workspace.
-const MEMBERS: [&str; 3] = ["bans", "build-script", "never-spelled"];
+const MEMBERS: [&str; 5] = [
+    "bans",
+    "build-script",
+    "never-spelled",
+    "file-bans",
+    "sdk-clock",
+];
 
 /// Writes the repository lock, lets cargo add the fixture packages to it (the
 /// versions stay the reviewed ones), and writes one `clippy.toml` per member
@@ -397,4 +426,691 @@ fn the_repository_satisfies_the_clippy_ban_rule() {
         report.members.len() + 1,
         "the root file and one file per member are compared"
     );
+}
+
+// ---- PS-868 (SL-HOLD-PS868): the hand-written block of file bans ----
+
+/// The line that opens the block of file bans in a member configuration file.
+const FILE_BAN_BEGIN: &str = "  # ---- PS-868 file bans: begin";
+/// The line that closes it.
+const FILE_BAN_END: &str = "  # ---- PS-868 file bans: end ----";
+/// The member whose configuration file holds the block the fixture is judged by.
+const BLOCK_MEMBER_DIRECTORY: &str = "crates/sdk";
+
+/// The name of the member configuration file, taken from the name of the shared
+/// list (`<tool>-bans.toml`) so that no literal of this file names the tool.
+fn member_configuration_name() -> String {
+    let list_name = Path::new(LIST_PATH)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("the list path has a file name");
+    let tool = list_name
+        .split('-')
+        .next()
+        .expect("split yields at least one part");
+    format!("{tool}.toml")
+}
+
+/// The member configuration text of `directory` under the repository root.
+fn member_configuration(directory: &str) -> String {
+    let path = repository_root()
+        .join(directory)
+        .join(member_configuration_name());
+    fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+// ---- PS-967 (SL-HOLD-PS967 8/6): the block of attempt bans ----
+
+/// The line that opens the block of attempt bans, the line right after
+/// [`FILE_BAN_END`] in every member file of [`ATTEMPT_BAN_MEMBERS`].
+const ATTEMPT_BAN_BEGIN: &str = "  # ---- PS-967 attempt bans: begin";
+/// The line that closes it.
+const ATTEMPT_BAN_END: &str = "  # ---- PS-967 attempt bans: end ----";
+/// The members whose configuration file holds both blocks; the attempt block of
+/// each is byte-equal to the one of [`BLOCK_MEMBER_DIRECTORY`].
+const ATTEMPT_BAN_MEMBERS: [&str; 7] = [
+    "crates/cli",
+    "crates/core",
+    "crates/crypto",
+    "crates/node",
+    "crates/sdk-node",
+    "crates/sdk",
+    "apps/client",
+];
+
+/// The text between the marker lines of the PS-868 block and of the PS-967 block
+/// of a member configuration, each line followed by a newline.
+struct BanBlocks {
+    file_bans: String,
+    attempt_bans: String,
+}
+
+/// The line indices `(begin, end)` of the one block of `name` in `lines`, or what
+/// is wrong with its markers.
+fn marker_lines(
+    lines: &[&str],
+    (begin, end): (&str, &str),
+    name: &str,
+) -> Result<(usize, usize), String> {
+    let indices = |is_marker: &dyn Fn(&str) -> bool| -> Vec<usize> {
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| is_marker(line))
+            .map(|(index, _)| index)
+            .collect()
+    };
+    let begins = indices(&|line| line.starts_with(begin));
+    let ends = indices(&|line| line == end);
+    match (begins.as_slice(), ends.as_slice()) {
+        ([], []) => Err(format!("the {name} block is missing")),
+        ([], [_, ..]) => Err(format!("the {name} block is closed before it is opened")),
+        ([_, _, ..], _) => Err(format!("the {name} block is opened twice")),
+        ([_], []) => Err(format!("the {name} block is never closed")),
+        ([_], [_, _, ..]) => Err(format!("the {name} block is closed twice")),
+        ([opened], [closed]) if closed < opened => {
+            Err(format!("the {name} block is closed before it is opened"))
+        }
+        ([opened], [closed]) => Ok((*opened, *closed)),
+    }
+}
+
+/// The lines strictly between `begin` and `end`, each followed by a newline.
+fn body(lines: &[&str], (begin, end): (usize, usize)) -> String {
+    lines[begin + 1..end]
+        .iter()
+        .flat_map(|line| [*line, "\n"])
+        .collect()
+}
+
+/// Both blocks of a member configuration `text`, or what is wrong with their
+/// markers or their order: the PS-967 block opens on the line right after the
+/// PS-868 block closes.
+fn ban_blocks(text: &str) -> Result<BanBlocks, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let file_bans = marker_lines(&lines, (FILE_BAN_BEGIN, FILE_BAN_END), "PS-868")?;
+    let attempt_bans = marker_lines(&lines, (ATTEMPT_BAN_BEGIN, ATTEMPT_BAN_END), "PS-967")?;
+    if attempt_bans.0 < file_bans.1 {
+        return Err("the PS-967 block opens before the PS-868 block closes".to_owned());
+    }
+    if attempt_bans.0 != file_bans.1 + 1 {
+        return Err("a line stands between the PS-868 end and the PS-967 begin".to_owned());
+    }
+    Ok(BanBlocks {
+        file_bans: body(&lines, file_bans),
+        attempt_bans: body(&lines, attempt_bans),
+    })
+}
+
+/// The `(path, reason)` entries of a block body.
+fn block_entries(body: &str) -> Vec<(String, String)> {
+    let config = parse_config(&format!("{} = [\n{body}]\n", ARRAY_KEYS.0))
+        .unwrap_or_else(|problem| panic!("the block does not parse: {problem:?}"));
+    config
+        .methods
+        .shared
+        .into_iter()
+        .map(|entry| (entry.path, entry.reason))
+        .collect()
+}
+
+/// The paths named twice, within one block or across the two, one line each.
+fn duplicate_path_problems(blocks: &BanBlocks) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    block_entries(&blocks.file_bans)
+        .into_iter()
+        .chain(block_entries(&blocks.attempt_bans))
+        .filter(|(path, _)| !seen.insert(path.clone()))
+        .map(|(path, _)| format!("a path is named twice: {path}"))
+        .collect()
+}
+
+/// The members of `members` (`(directory, text)`) whose blocks are malformed or
+/// out of order, name a path twice, or whose PS-967 block is not byte-equal to the
+/// one of [`BLOCK_MEMBER_DIRECTORY`], one line each.
+fn attempt_ban_problems(members: &[(&str, String)]) -> Vec<String> {
+    let reference = members
+        .iter()
+        .find(|(directory, _)| *directory == BLOCK_MEMBER_DIRECTORY)
+        .and_then(|(_, text)| ban_blocks(text).ok())
+        .map(|blocks| blocks.attempt_bans);
+    let mut problems = Vec::new();
+    for (directory, text) in members {
+        match ban_blocks(text) {
+            Err(problem) => problems.push(format!("{directory}: {problem}")),
+            Ok(blocks) => {
+                problems.extend(
+                    duplicate_path_problems(&blocks)
+                        .into_iter()
+                        .map(|problem| format!("{directory}: {problem}")),
+                );
+                if reference.as_ref() != Some(&blocks.attempt_bans) {
+                    problems.push(format!(
+                        "{directory}: the PS-967 block differs from the one of {BLOCK_MEMBER_DIRECTORY}"
+                    ));
+                }
+            }
+        }
+    }
+    problems
+}
+
+/// The entries of both blocks of `text`, PS-868 first: the bans the fixture
+/// member `file-bans` is judged by.
+fn file_ban_block(text: &str) -> Vec<(String, String)> {
+    let blocks = ban_blocks(text).unwrap_or_else(|problem| panic!("{problem}"));
+    let mut entries = block_entries(&blocks.file_bans);
+    entries.extend(block_entries(&blocks.attempt_bans));
+    entries
+}
+
+/// The texts of every member of [`ATTEMPT_BAN_MEMBERS`].
+fn attempt_ban_member_texts() -> Vec<(&'static str, String)> {
+    ATTEMPT_BAN_MEMBERS
+        .iter()
+        .map(|directory| (*directory, member_configuration(directory)))
+        .collect()
+}
+
+/// `text` with the line `from` replaced by the lines `to` (no line when empty).
+fn with_line_replaced(text: &str, from: &str, to: &[&str]) -> String {
+    assert!(
+        text.contains(from),
+        "the line to plant over is missing: {from}"
+    );
+    text.lines()
+        .flat_map(|line| {
+            if line == from {
+                to.to_vec()
+            } else {
+                vec![line]
+            }
+        })
+        .flat_map(|line| [line, "\n"])
+        .collect()
+}
+
+/// The sdk member configuration with `text` in place of its own, the six others
+/// read from the repository.
+fn with_sdk_text(text: &str) -> Vec<(&'static str, String)> {
+    with_member_text(BLOCK_MEMBER_DIRECTORY, |_| text.to_owned())
+}
+
+#[test]
+fn every_member_holds_the_attempt_bans_right_after_the_file_bans() {
+    let members = attempt_ban_member_texts();
+    assert_eq!(members.len(), 7);
+
+    let problems = attempt_ban_problems(&members);
+
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The lines of the PS-967 block of the sdk member file, markers included.
+fn attempt_block_lines(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let (begin, end) = marker_lines(&lines, (ATTEMPT_BAN_BEGIN, ATTEMPT_BAN_END), "PS-967")
+        .expect("the real sdk block");
+    lines[begin..=end]
+        .iter()
+        .map(|line| (*line).to_owned())
+        .collect()
+}
+
+/// Negative controls of SL-HOLD-PS967 8/6 cases 1, 2, 4 and 5: each planted text
+/// goes through the parser; no real file is edited.
+#[test]
+fn a_misplaced_or_diverging_attempt_block_is_refused() {
+    let sdk = member_configuration(BLOCK_MEMBER_DIRECTORY);
+    let block = attempt_block_lines(&sdk);
+    let block: Vec<&str> = block.iter().map(String::as_str).collect();
+    let (begin, end) = (block[0], block[block.len() - 1]);
+    let first_ban = block[1];
+    let first_file_ban = sdk
+        .lines()
+        .skip_while(|line| !line.starts_with(FILE_BAN_BEGIN))
+        .nth(1)
+        .expect("a PS-868 entry");
+    let file_begin = sdk
+        .lines()
+        .find(|line| line.starts_with(FILE_BAN_BEGIN))
+        .expect("the PS-868 begin");
+    let without_block = block
+        .iter()
+        .skip(1)
+        .fold(with_line_replaced(&sdk, begin, &[]), |text, line| {
+            with_line_replaced(&text, line, &[])
+        });
+    let mut block_then_file_begin = block.clone();
+    block_then_file_begin.push(file_begin);
+    let mut file_begin_then_block = vec![file_begin];
+    file_begin_then_block.extend(&block);
+    let refused = [
+        // Case 1: missing, opened twice, never closed, closed before opened.
+        (without_block.clone(), "the PS-967 block is missing"),
+        (
+            with_line_replaced(&sdk, begin, &[begin, begin]),
+            "the PS-967 block is opened twice",
+        ),
+        (
+            with_line_replaced(&sdk, end, &[]),
+            "the PS-967 block is never closed",
+        ),
+        (
+            with_line_replaced(&with_line_replaced(&sdk, end, &[]), begin, &[end, begin]),
+            "the PS-967 block is closed before it is opened",
+        ),
+        // Case 2: before the PS-868 end, nested in it, a line between.
+        (
+            with_line_replaced(&without_block, file_begin, &block_then_file_begin),
+            "the PS-967 block opens before the PS-868 block closes",
+        ),
+        (
+            with_line_replaced(&without_block, file_begin, &file_begin_then_block),
+            "the PS-967 block opens before the PS-868 block closes",
+        ),
+        (
+            with_line_replaced(&sdk, begin, &["  # a line between", begin]),
+            "a line stands between the PS-868 end and the PS-967 begin",
+        ),
+        // Case 4: one path in both blocks, a path twice in one.
+        (
+            with_line_replaced(&sdk, first_ban, &[first_ban, first_file_ban]),
+            "a path is named twice: ",
+        ),
+        (
+            with_line_replaced(&sdk, first_ban, &[first_ban, first_ban]),
+            "a path is named twice: ",
+        ),
+    ];
+    for (text, expected) in refused {
+        let problems = attempt_ban_problems(&with_sdk_text(&text));
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.starts_with(&format!("crates/sdk: {expected}"))),
+            "{expected}: {problems:?}"
+        );
+    }
+
+    // Case 1 in each other member (the block missing there), and case 5: one
+    // member whose block differs by one byte of a reason.
+    let one_byte_off = first_ban.replacen("only", "Only", 1);
+    for directory in ATTEMPT_BAN_MEMBERS {
+        if directory == BLOCK_MEMBER_DIRECTORY {
+            continue;
+        }
+        let missing = with_member_text(directory, |text| {
+            block.iter().fold(text.to_owned(), |text, line| {
+                with_line_replaced(&text, line, &[])
+            })
+        });
+        assert_eq!(
+            attempt_ban_problems(&missing),
+            [format!("{directory}: the PS-967 block is missing")]
+        );
+        let diverging = with_member_text(directory, |text| {
+            with_line_replaced(text, first_ban, &[&one_byte_off])
+        });
+        assert_eq!(
+            attempt_ban_problems(&diverging),
+            [format!(
+                "{directory}: the PS-967 block differs from the one of {BLOCK_MEMBER_DIRECTORY}"
+            )]
+        );
+    }
+}
+
+/// The texts of every member of [`ATTEMPT_BAN_MEMBERS`], the one of `directory`
+/// passed through `plant`.
+fn with_member_text(
+    directory: &str,
+    plant: impl Fn(&str) -> String,
+) -> Vec<(&'static str, String)> {
+    attempt_ban_member_texts()
+        .into_iter()
+        .map(|(member, text)| {
+            if member == directory {
+                (member, plant(&text))
+            } else {
+                (member, text)
+            }
+        })
+        .collect()
+}
+
+fn file_ban_planted() -> BTreeSet<String> {
+    let text = fs::read_to_string(fixture_root().join("file-bans-planted.txt"))
+        .expect("the list of planted file bans");
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Prepares the fixture workspace with the block of the real member file as the
+/// configuration of `file-bans`, and runs the linter on that member alone.
+fn run_file_bans(scratch: &Scratch, block: &[(String, String)]) -> (bool, Run, String) {
+    prepare(&scratch.workspace(), &BanList::default(), &[], &[]);
+    let pairs: Vec<(&str, &str)> = block
+        .iter()
+        .map(|(path, reason)| (path.as_str(), reason.as_str()))
+        .collect();
+    let config = format!(
+        "allow-unwrap-in-tests = true\nallow-expect-in-tests = true\n{}{}",
+        render_array(ARRAY_KEYS.0, &pairs, &[]),
+        render_array(ARRAY_KEYS.1, &[], &[])
+    );
+    fs::write(
+        scratch
+            .workspace()
+            .join("file-bans")
+            .join(member_configuration_name()),
+        config,
+    )
+    .expect("write the member configuration");
+    run_clippy(
+        &scratch.workspace(),
+        &["--package", "file-bans", "--all-targets"],
+    )
+}
+
+#[test]
+fn each_file_ban_fires_exactly_once_in_the_fixture() {
+    let block = file_ban_block(&member_configuration(BLOCK_MEMBER_DIRECTORY));
+    let entries: BTreeSet<String> = block.iter().map(|(path, _)| path.clone()).collect();
+    assert_eq!(entries.len(), block.len(), "a path is in the blocks twice");
+    let planted = file_ban_planted();
+    // SL-HOLD-PS967 8/6 case 3: the union of both blocks and the planted uses of
+    // workspace/file-bans/src/forms.rs, both directions, each with its control.
+    let problems = row_plant_problems(&entries, &planted);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    for ban in &entries {
+        let mut one_ban_short = entries.clone();
+        one_ban_short.remove(ban);
+        assert_eq!(
+            row_plant_problems(&one_ban_short, &planted),
+            [format!("plant without a row: {ban}")]
+        );
+        let mut one_plant_short = planted.clone();
+        one_plant_short.remove(ban);
+        assert_eq!(
+            row_plant_problems(&entries, &one_plant_short),
+            [format!("row without a plant: {ban}")]
+        );
+    }
+    let scratch = Scratch::new("file-bans");
+
+    let (success, run, stderr) = run_file_bans(&scratch, &block);
+
+    assert!(success, "the linter failed on the fixture:\n{stderr}");
+    assert!(
+        run.config_warnings.is_empty(),
+        "a ban is unusable: {:?}",
+        run.config_warnings
+    );
+    let in_forms = |hit: &pigeon_guards::clippybans::Hit| {
+        hit.package == "file-bans" && hit.file.ends_with("src/forms.rs")
+    };
+    let problems = coverage_problems(planted.iter().map(String::as_str), &run.hits, in_forms);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // A block entry without a planted use is reported as missing.
+    let missing = coverage_problems(
+        planted
+            .iter()
+            .map(String::as_str)
+            .chain(["std::fs::no_such_function"]),
+        &run.hits,
+        in_forms,
+    );
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].contains("no_such_function") && missing[0].contains("was not reported"));
+}
+
+/// `(file stem under spellings, path of its single hit)` of `file-bans-spellings.txt`.
+fn spellings() -> Vec<(String, String)> {
+    let text = fs::read_to_string(fixture_root().join("file-bans-spellings.txt"))
+        .expect("the list of spellings");
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let (file, path) = line
+                .split_once(' ')
+                .unwrap_or_else(|| panic!("a row is `<file> <path>`: {line}"));
+            (file.to_owned(), path.to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn every_spelling_of_a_file_mutator_is_reported() {
+    let block = file_ban_block(&member_configuration(BLOCK_MEMBER_DIRECTORY));
+    let spellings = spellings();
+    let directory = fixture_root().join("workspace/file-bans/src/spellings");
+    let on_disk: BTreeSet<String> = fs::read_dir(&directory)
+        .expect("the spellings directory")
+        .map(|entry| {
+            entry
+                .expect("directory entry")
+                .path()
+                .file_stem()
+                .expect("a file name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let listed: BTreeSet<String> = spellings.iter().map(|(file, _)| file.clone()).collect();
+    assert_eq!(
+        on_disk, listed,
+        "file-bans-spellings.txt and the spellings directory differ"
+    );
+    let scratch = Scratch::new("spellings");
+
+    let (success, run, stderr) = run_file_bans(&scratch, &block);
+
+    assert!(success, "the linter failed on the fixture:\n{stderr}");
+    for (file, path) in &spellings {
+        let suffix = format!("src/spellings/{file}.rs");
+        let hits: Vec<&str> = run
+            .hits
+            .iter()
+            .filter(|hit| hit.package == "file-bans" && hit.file.ends_with(&suffix))
+            .map(|hit| hit.path.as_str())
+            .collect();
+        assert_eq!(
+            hits,
+            [path.as_str()],
+            "the spelling in {file} must be reported once, as `{path}`"
+        );
+    }
+}
+
+// ---- PS-765 (SL-HOLD-PS765 H3): the clock rule rows of the sdk ----
+
+/// What the reason of every row of the clock rule starts with.
+const CLOCK_ROW_PREFIX: &str = "clock rule (PS-765): ";
+/// The row that has no plant: the three reviewed `expect` sites are its control.
+const START_ROW: &str = "pigeon_platform::monotonic::SuspendCountingClock::start";
+
+/// The clock rows of a member configuration, `(methods, types)`, as `(path, reason)`.
+struct ClockRows {
+    methods: Vec<(String, String)>,
+    types: Vec<(String, String)>,
+}
+
+impl ClockRows {
+    /// The paths of every row, `SuspendCountingClock::start` included.
+    fn paths(&self) -> BTreeSet<String> {
+        self.methods
+            .iter()
+            .chain(&self.types)
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+}
+
+/// The entries below the marker of `directory`'s member configuration whose reason starts
+/// with [`CLOCK_ROW_PREFIX`], read verbatim.
+fn clock_rows(directory: &str) -> ClockRows {
+    let config = parse_config(&member_configuration(directory))
+        .unwrap_or_else(|problem| panic!("the member configuration does not parse: {problem:?}"));
+    let of = |array: &pigeon_guards::clippybans::Array| -> Vec<(String, String)> {
+        array
+            .own
+            .iter()
+            .filter(|entry| entry.reason.starts_with(CLOCK_ROW_PREFIX))
+            .map(|entry| (entry.path.clone(), entry.reason.clone()))
+            .collect()
+    };
+    ClockRows {
+        methods: of(&config.methods),
+        types: of(&config.types),
+    }
+}
+
+/// `(file stem, paths its hits must name)` of `sdk-clock-shapes.txt`.
+fn clock_shapes() -> Vec<(String, BTreeSet<String>)> {
+    let text = fs::read_to_string(fixture_root().join("sdk-clock-shapes.txt"))
+        .expect("the list of clock shapes");
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let mut words = line.split(' ');
+            let file = words
+                .next()
+                .unwrap_or_else(|| panic!("a row is `<file> <path>...`: {line}"));
+            let paths: BTreeSet<String> = words.map(str::to_owned).collect();
+            assert!(!paths.is_empty(), "a shape without a path: {line}");
+            (file.to_owned(), paths)
+        })
+        .collect()
+}
+
+/// The differences between the rows and the planted paths, one line each.
+fn row_plant_problems(rows: &BTreeSet<String>, planted: &BTreeSet<String>) -> Vec<String> {
+    let without_plant = rows
+        .difference(planted)
+        .map(|path| format!("row without a plant: {path}"));
+    let without_row = planted
+        .difference(rows)
+        .map(|path| format!("plant without a row: {path}"));
+    without_plant.chain(without_row).collect()
+}
+
+#[test]
+fn every_sdk_clock_row_fires_on_its_planted_use() {
+    let rows = clock_rows(BLOCK_MEMBER_DIRECTORY);
+    let all_paths = rows.paths();
+    assert!(
+        all_paths.contains(START_ROW),
+        "the start row is missing from the member configuration"
+    );
+    let fixture_paths: BTreeSet<String> = all_paths
+        .iter()
+        .filter(|path| path.as_str() != START_ROW)
+        .cloned()
+        .collect();
+    let shapes = clock_shapes();
+    let planted: BTreeSet<String> = shapes
+        .iter()
+        .flat_map(|(_, paths)| paths.iter().cloned())
+        .collect();
+
+    let problems = row_plant_problems(&fixture_paths, &planted);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // Each direction fails on its own: a row nothing plants, and a plant no row names.
+    let some_row = fixture_paths.iter().next().expect("the rows are not empty");
+    let mut one_row_short = fixture_paths.clone();
+    one_row_short.remove(some_row);
+    assert_eq!(
+        row_plant_problems(&one_row_short, &planted),
+        [format!("plant without a row: {some_row}")]
+    );
+    let mut one_plant_short = planted.clone();
+    one_plant_short.remove(some_row);
+    assert_eq!(
+        row_plant_problems(&fixture_paths, &one_plant_short),
+        [format!("row without a plant: {some_row}")]
+    );
+
+    let directory = fixture_root().join("workspace/sdk-clock/src/shapes");
+    let on_disk: BTreeSet<String> = fs::read_dir(&directory)
+        .expect("the shapes directory")
+        .map(|entry| {
+            entry
+                .expect("directory entry")
+                .path()
+                .file_stem()
+                .expect("a file name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let listed: BTreeSet<String> = shapes.iter().map(|(file, _)| file.clone()).collect();
+    assert_eq!(
+        on_disk, listed,
+        "sdk-clock-shapes.txt and the shapes directory differ"
+    );
+
+    let scratch = Scratch::new("sdk-clock");
+    let (success, run, stderr) = run_clock_rows(&scratch, &rows);
+    assert!(success, "the linter failed on the fixture:\n{stderr}");
+    assert!(
+        run.config_warnings.is_empty(),
+        "a row is unusable: {:?}",
+        run.config_warnings
+    );
+    for (file, expected) in &shapes {
+        let suffix = format!("src/shapes/{file}.rs");
+        let reported: BTreeSet<String> = run
+            .hits
+            .iter()
+            .filter(|hit| hit.package == "sdk-clock" && hit.file.ends_with(&suffix))
+            .map(|hit| hit.path.clone())
+            .collect();
+        assert_eq!(&reported, expected, "the hits of {file}");
+    }
+}
+
+/// The entries as the borrowed pairs `render_array` takes.
+fn borrowed(entries: &[(String, String)]) -> Vec<(&str, &str)> {
+    entries
+        .iter()
+        .map(|(path, reason)| (path.as_str(), reason.as_str()))
+        .collect()
+}
+
+/// Prepares the fixture workspace with the clock rows (the start row left out: nothing
+/// in the fixture resolves it) as the configuration of `sdk-clock`, and runs the linter
+/// on that member alone.
+fn run_clock_rows(scratch: &Scratch, rows: &ClockRows) -> (bool, Run, String) {
+    prepare(&scratch.workspace(), &BanList::default(), &[], &[]);
+    let kept = |entries: &[(String, String)]| -> Vec<(String, String)> {
+        entries
+            .iter()
+            .filter(|(path, _)| path != START_ROW)
+            .cloned()
+            .collect()
+    };
+    let (methods, types) = (kept(&rows.methods), kept(&rows.types));
+    let config = format!(
+        "allow-unwrap-in-tests = true\nallow-expect-in-tests = true\n{}{}",
+        render_array(ARRAY_KEYS.0, &borrowed(&methods), &[]),
+        render_array(ARRAY_KEYS.1, &borrowed(&types), &[])
+    );
+    fs::write(
+        scratch
+            .workspace()
+            .join("sdk-clock")
+            .join(member_configuration_name()),
+        config,
+    )
+    .expect("write the member configuration");
+    run_clippy(
+        &scratch.workspace(),
+        &["--package", "sdk-clock", "--all-targets"],
+    )
 }

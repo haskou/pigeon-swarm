@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::kdf_slots::exclusive_memory_lock;
+use crate::test_files;
 
 fn created(directory: &tempfile::TempDir, seed: &[u8]) -> Profile {
     let _lock = exclusive_memory_lock();
@@ -25,7 +26,7 @@ fn the_right_password_gives_an_authorization_for_this_account_and_device() {
 
     assert_eq!(authorization.method(), AuthorizationMethod::Password);
     let account = profile.stored_account().unwrap();
-    assert_eq!(authorization.spend_for(&account), Ok(()));
+    assert!(authorization.spend_for(&account).is_ok());
 }
 
 #[test]
@@ -63,10 +64,10 @@ fn an_authorization_of_one_profile_does_not_serve_the_account_of_another() {
     let authorization = authorize(&first, PASSWORD.as_bytes()).unwrap();
 
     let account_of_second = second.stored_account().unwrap();
-    assert_eq!(
+    assert!(matches!(
         authorization.spend_for(&account_of_second),
         Err(AuthorizationError::ForAnotherDevice)
-    );
+    ));
 }
 
 #[test]
@@ -99,7 +100,7 @@ fn a_key_file_of_another_profile_gives_no_authorization_for_this_one() {
         Profile::open_or_create(&database_path(&other_directory), other_password, OTHER_SEED)
             .unwrap();
     }
-    std::fs::copy(
+    test_files::copy(
         other_directory.path().join("profile.db.rootkey"),
         own_directory.path().join("profile.db.rootkey"),
     )

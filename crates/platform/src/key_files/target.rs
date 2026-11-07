@@ -16,7 +16,7 @@
 //! The suffix is closed because an open one escapes the lock (review SL-PS865
 //! r2 A): with the lock of `<dir>/profile`, a suffix `x.rootkey` would name
 //! `<dir>/profilex.rootkey`, the live key file of another profile whose lock
-//! is held elsewhere. The seven forms of [`SiblingFile`] and the database
+//! is held elsewhere. The eight forms of [`SiblingFile`] and the database
 //! name rule of `profile_lock::reserved_names` together keep every name a
 //! target can take apart from every file of every other profile (collision
 //! table of SL-RESCOPE865 note 3; pinned by the closure test of
@@ -30,8 +30,15 @@
 //! the lock, so the lock cannot be dropped while a target of it lives, and a
 //! rewrite mints its targets one after the other. A test double tells targets
 //! apart by [`KeyFileTarget::role`].
+//!
+//! The attempt list `<db>.t1-attempts` (card PS-967) is written only by the two
+//! writers of module `attempt_list`: a target of it is refused by
+//! [`KeyFileTarget::into_path`], the one place a target becomes a path for the
+//! raw mutators, and reaches its writers through
+//! [`KeyFileTarget::into_attempt_list`] alone (holder SL-HOLD-PS967 note 2/6).
 
 use std::fmt;
+use std::io;
 use std::path::PathBuf;
 
 use crate::profile_lock::ProfileLock;
@@ -71,12 +78,16 @@ pub enum SiblingFile {
     Staging,
     /// The rollback journal of the staging database, `<db>.creating-journal`.
     StagingJournal,
+    /// The durable list of T1 set-up attempts, `<db>.t1-attempts` (ADR 0008
+    /// section 2.10, card PS-967): written only by
+    /// `pigeon_platform::key_files::record_attempt` and `retire_attempts`.
+    AttemptList,
 }
 
 impl SiblingFile {
     /// The suffix this file appends to the database path, exactly one of
     /// `.rootkey`, `.locator-<kk>` (lowercase hex), `-wal`, `-shm`,
-    /// `-journal`, `.creating` and `.creating-journal`.
+    /// `-journal`, `.creating`, `.creating-journal` and `.t1-attempts`.
     #[must_use]
     pub fn suffix(self) -> String {
         match self {
@@ -87,6 +98,7 @@ impl SiblingFile {
             Self::Journal => "-journal".to_owned(),
             Self::Staging => ".creating".to_owned(),
             Self::StagingJournal => ".creating-journal".to_owned(),
+            Self::AttemptList => ".t1-attempts".to_owned(),
         }
     }
 }
@@ -101,18 +113,45 @@ pub enum TargetRole {
     Sibling(SiblingFile),
 }
 
-impl KeyFileTarget<'_> {
+impl<'lock> KeyFileTarget<'lock> {
     /// Which file this target names.
     #[must_use]
     pub fn role(&self) -> TargetRole {
         self.role
     }
 
-    /// The path the mutators of this crate act on, taken as the target is
+    /// The path the raw mutators of this crate act on, taken as the target is
     /// consumed: a target serves one mutation. Crate-private: no other crate
     /// turns a target back into a path.
-    pub(crate) fn into_path(self) -> PathBuf {
-        self.path
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::InvalidInput`] for the attempt list, which only its own
+    /// writers change (module `attempt_list`); nothing is touched.
+    pub(crate) fn into_path(self) -> io::Result<PathBuf> {
+        if self.role == TargetRole::Sibling(SiblingFile::AttemptList) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the attempt list has its own writers",
+            ));
+        }
+        Ok(self.path)
+    }
+
+    /// The held lock and the path of an attempt-list target, for the two writers
+    /// of module `attempt_list`: the lock moves into the attempt the write mints,
+    /// so the attempt holds the very lock its list was written under. `None` for
+    /// a target of any other file.
+    pub(super) fn into_attempt_list(self) -> Option<(&'lock mut ProfileLock, PathBuf)> {
+        // The field keeps its leading underscore (no other code of a target
+        // reads it, and the sdk probe `key_file_target_made_by_hand` names it);
+        // the pattern renames it here.
+        let Self {
+            _lock: lock,
+            path,
+            role,
+        } = self;
+        (role == TargetRole::Sibling(SiblingFile::AttemptList)).then_some((lock, path))
     }
 
     /// The path, for the tests of this module.
@@ -175,7 +214,8 @@ fn next_sibling_file(file: Option<SiblingFile>) -> Option<SiblingFile> {
         Some(SiblingFile::Shm) => Some(SiblingFile::Journal),
         Some(SiblingFile::Journal) => Some(SiblingFile::Staging),
         Some(SiblingFile::Staging) => Some(SiblingFile::StagingJournal),
-        Some(SiblingFile::StagingJournal) => None,
+        Some(SiblingFile::StagingJournal) => Some(SiblingFile::AttemptList),
+        Some(SiblingFile::AttemptList) => None,
     }
 }
 
@@ -209,6 +249,7 @@ mod tests {
             (SiblingFile::Journal, "-journal"),
             (SiblingFile::Staging, ".creating"),
             (SiblingFile::StagingJournal, ".creating-journal"),
+            (SiblingFile::AttemptList, ".t1-attempts"),
         ] {
             assert_eq!(file.suffix(), suffix, "{file:?}");
         }

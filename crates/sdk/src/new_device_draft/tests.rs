@@ -10,6 +10,7 @@ mod binding;
 mod carried_grants;
 mod erase;
 mod holders;
+mod key_protection;
 mod publish;
 mod root_key_hedge;
 mod vault;
@@ -17,7 +18,7 @@ mod vault;
 use pigeon_crypto::seed::Seed;
 use pigeon_platform::{
     memory::{MemInfo, MemoryProbe},
-    monotonic::SuspendCountingClock,
+    monotonic::ManualMonotonicClock,
 };
 use pigeon_proto::identity_records::NetworkId;
 
@@ -54,7 +55,7 @@ pub(super) fn drafter() -> MemoryDrafter {
         "a password for the new device",
         DraftEnvironment::with_ports(
             Box::new(UnknownMemory),
-            Box::new(SuspendCountingClock::start()),
+            Box::new(ManualMonotonicClock::stopped()),
         ),
     )
     .expect("a password that can be set")

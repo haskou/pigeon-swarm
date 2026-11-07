@@ -9,6 +9,8 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod test_files;
+
 use std::{
     fs,
     io::Write as _,
@@ -32,7 +34,7 @@ fn cli() -> Command {
 /// Makes `path` readable by its owner only, as a password file must be (PS-408).
 fn restrict_to_owner(path: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt as _;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    test_files::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 fn blocked_on_stdin() -> Child {
@@ -185,7 +187,7 @@ fn standard_input_without_a_password_line_stops_the_command() {
 fn a_password_file_and_an_empty_standard_input_reach_the_profile_without_any_seed_line() {
     let directory = tempfile::tempdir().unwrap();
     let password_file = directory.path().join("password");
-    fs::write(&password_file, b"a password\n").unwrap();
+    test_files::write(&password_file, b"a password\n").unwrap();
     restrict_to_owner(&password_file);
     let mut child = cli()
         .args(["send", "--profile", "/nonexistent/profile.db"])

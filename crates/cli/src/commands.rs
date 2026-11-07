@@ -3,7 +3,7 @@
 
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::{clock::SystemClock, key_files::write_user_file};
 use pigeon_sdk::{
     ChangeId, ContactCard, DeviceIdentity, InboxOutcome, Libp2pConnector, Messenger, NetworkId,
     NodeRoles, NoticeAnswer, Profile, ProfileError, PublishRequest, RecoveryCandidate,
@@ -21,7 +21,9 @@ use crate::{
 
 mod error;
 pub use error::CommandError;
+mod resume;
 mod settle;
+pub use resume::resume;
 pub use settle::{finish, give_up};
 
 /// How often `receive` asks the node for new blobs: the shortest the SDK
@@ -49,12 +51,19 @@ fn network(bytes: &[u8]) -> Result<NetworkId, CommandError> {
 }
 
 fn write_card(path: &Path, card: &ContactCard) -> Result<(), CommandError> {
-    let file_error = |source| CommandError::File {
+    let bytes = card.encode().map_err(SdkError::from)?;
+    write_card_bytes(path, &bytes)
+}
+
+/// Writes the encoded card at the path the user typed. `write_user_file`
+/// refuses a path that is a key file, a database or a link to one before any
+/// file operation, so `--card-out` cannot truncate a profile (card PS-868,
+/// SL-HOLD-PS868 A4).
+fn write_card_bytes(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
+    write_user_file(path, bytes).map_err(|source| CommandError::File {
         path: path.display().to_string(),
         source,
-    };
-    let bytes = card.encode().map_err(SdkError::from)?;
-    fs::write(path, bytes).map_err(file_error)
+    })
 }
 
 fn read_card(path: &Path) -> Result<ContactCard, CommandError> {
@@ -197,6 +206,10 @@ fn found_account_note(mode: RecoverMode, account_id: &str) -> String {
         }
         RecoverMode::Finish => "Settling the unconfirmed profile of this device on it.",
         RecoverMode::GiveUp => "Giving up the unconfirmed profile of this device on it.",
+        RecoverMode::Resume => {
+            "Publishing the bundle and the one-time prekeys of the profile of this device; \
+             no device list is signed."
+        }
     };
     format!("Account found on the node: {account_id}\n{next}\n")
 }
@@ -255,12 +268,12 @@ pub async fn recover(
     // device, read before the candidate is consumed.
     let device_id = candidate.device_id()?;
     let recovered = candidate
-        .activate(
+        .activate_with_choice(
             &Libp2pConnector,
-            &args.profile.profile,
-            password,
+            (&args.profile.profile, password),
             args.one_time_prekeys,
             &SystemClock,
+            args.first_run,
         )
         .await
         .map_err(|error| settled_or_failed(error, &args.profile.profile))?;
@@ -287,8 +300,9 @@ const KEY_CANNOT_STAY_LISTED: &str = "the list the node serves revokes this devi
 /// (ADR 0025 2.8.4, the recovery paragraph): whether the profile is still on
 /// disk. A profile the recovery left behind is unconfirmed, whatever stopped the
 /// recovery (a refusal, a timeout, a list not served back), and the message tells
-/// the user to keep it and to settle it with `--finish` or `--give-up`. Without a
-/// profile nothing left the device and the error is passed on as it is.
+/// the user to keep it and to settle it with `--finish` or `--give-up`, or with
+/// `--resume` when only the bundle and the prekeys are missing. Without a profile
+/// nothing left the device and the error is passed on as it is.
 fn settled_or_failed(error: RecoveryError, profile: &Path) -> CommandError {
     // A path that already held a profile is refused before anything is made: that
     // profile is not one this recovery left.
@@ -376,6 +390,7 @@ mod tests {
             node: "not an address".to_owned(),
             one_time_prekeys: 1,
             mode: RecoverMode::Recover,
+            first_run: pigeon_sdk::profile::FirstRunChoice::FollowSelection,
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -399,8 +414,32 @@ mod tests {
     fn directory_with_a_profile() -> (tempfile::TempDir, std::path::PathBuf) {
         let directory = tempfile::tempdir().unwrap();
         let profile = directory.path().join("phone.db");
-        fs::write(&profile, b"stands for the profile").unwrap();
+        crate::test_files::write(&profile, b"stands for the profile").unwrap();
         (directory, profile)
+    }
+
+    /// `--card-out` at a key file of a profile must not truncate it (card
+    /// PS-868, SL-HOLD-PS868 case 26).
+    #[test]
+    fn a_card_out_at_a_key_file_is_refused_and_the_key_file_stays() {
+        let directory = tempfile::tempdir().unwrap();
+        let key_file = directory.path().join("phone.db.rootkey");
+        crate::test_files::write(&key_file, b"the wrapped keys").unwrap();
+
+        let error = write_card_bytes(&key_file, b"a contact card").unwrap_err();
+
+        assert!(matches!(error, CommandError::File { .. }), "{error}");
+        assert_eq!(fs::read(&key_file).unwrap(), b"the wrapped keys");
+    }
+
+    #[test]
+    fn a_card_out_at_an_ordinary_path_is_written() {
+        let directory = tempfile::tempdir().unwrap();
+        let card = directory.path().join("card.bin");
+
+        write_card_bytes(&card, b"a contact card").unwrap();
+
+        assert_eq!(fs::read(&card).unwrap(), b"a contact card");
     }
 
     #[test]
@@ -413,11 +452,12 @@ mod tests {
             error.to_string(),
             format!(
                 "the list the node serves revokes this device's key, or another device took \
-                 the device id this device chose; the profile at {} is unconfirmed and is \
-                 kept: leave the file where it is and settle it with `recover --finish` (list \
-                 this device and publish its keys) or `recover --give-up` (revoke this device \
-                 and remove the profile), with the same --profile and --node, the password and \
-                 the seed",
+                 the device id this device chose; the profile at {} is kept: leave the file \
+                 where it is and, with the same --profile and --node, the password and the \
+                 seed, settle it with `recover --finish` (list this device and publish its \
+                 keys) or `recover --give-up` (revoke this device and remove the profile) \
+                 while the node does not show this device listed, or with `recover --resume` \
+                 (publish its bundle and keys; signs no device list) once it does",
                 profile.display()
             )
         );
@@ -425,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_that_leaves_an_unconfirmed_profile_names_the_file_and_both_ways_to_settle_it() {
+    fn a_refusal_that_leaves_a_kept_profile_names_the_file_and_the_three_ways_to_go_on() {
         let (_directory, profile) = directory_with_a_profile();
         for (refusal, reason) in [
             (
@@ -447,9 +487,13 @@ mod tests {
                 text.starts_with(&format!("{reason}; the profile at ")),
                 "{text}"
             );
-            assert!(text.contains("is unconfirmed and is kept"), "{text}");
+            assert!(
+                text.contains("is kept: leave the file where it is"),
+                "{text}"
+            );
             assert!(text.contains("`recover --finish`"), "{text}");
             assert!(text.contains("`recover --give-up`"), "{text}");
+            assert!(text.contains("`recover --resume`"), "{text}");
             assert!(!text.contains("remove the file"), "{text}");
             assert!(!text.contains("try again"), "{text}");
         }
@@ -496,6 +540,7 @@ mod tests {
         let recover = found_account_note(RecoverMode::Recover, &account);
         let finish = found_account_note(RecoverMode::Finish, &account);
         let give_up = found_account_note(RecoverMode::GiveUp, &account);
+        let resume = found_account_note(RecoverMode::Resume, &account);
 
         assert!(recover.starts_with(&format!("Account found on the node: {account}\n")));
         assert!(recover.contains("not your account, stop now (Ctrl-C): nothing has been made yet"));
@@ -507,7 +552,12 @@ mod tests {
             give_up.contains(&account) && give_up.contains("Giving up"),
             "{give_up}"
         );
+        assert!(
+            resume.contains(&account) && resume.contains("no device list is signed"),
+            "{resume}"
+        );
         assert!(!finish.contains("nothing has been made yet"), "{finish}");
+        assert!(!resume.contains("nothing has been made yet"), "{resume}");
     }
 
     #[test]
@@ -527,6 +577,11 @@ mod tests {
             assert!(text.contains("`recover --finish`"), "{text}");
             assert!(text.contains("`recover --give-up`"), "{text}");
         }
+        let taken = CommandError::RecoverPathTaken {
+            profile: profile.to_path_buf(),
+        }
+        .to_string();
+        assert!(taken.contains("`recover --resume`"), "{taken}");
     }
 
     fn answer_text(change: u64, answer: NoticeAnswer) -> String {

@@ -1116,7 +1116,8 @@ where no witness's head lies; "final" means final under ADR 0024 §2.5 (votes of
 membership gate takes additions at finality and removals at once, join bundles are delivered at finality and a new
 `pnet` key is used from finality (V7 as amended by ADR 0024 §2.10); S5 stays a validity rule and is narrowed through
 the witnesses (ADR 0024 §2.9); checkpoint item kind `0x03` (admission with witness status), the spine operation *grant
-witness status* and the V2 check "at least one witness" are added (ADR 0024 §2.3); the height vote records, kept
+witness status* and the V2 checks "at least one witness" and "at most `MAX_WITNESSES` witnesses" in the state after
+each entry are added (ADR 0024 §2.3, ADR 0024 §2.16); the height vote records, kept
 competitors and incomplete messages below the last final entry are pruned (ADR 0024 §2.15); test 1 f is ADR 0024 test
 W1, and tests 14, 16 and 17 hold when no witness has voted at that height; tests 1 a and 2 a hold as written only
 without witness information (their witness outcome is ADR 0024 test W6 e). **Which seals a node keeps, and when it
@@ -1335,8 +1336,11 @@ threshold first. An entry justified or final before the seal reaches the witness
 **Between spine entries** the order decides, identically on every node. Two complete siblings with **different
 operations** need an approver in the intersection of their approver sets that approved both: an equivocation, a move
 (R3) or a shared stolen key. Two complete **versions of one operation** (R2) need none of these, and O3 prefers the
-larger checkpoint. While no approver equivocates or moves and no key is stolen, no conflicting spine entry exists and
-every quorum-signed operation is final outright. A move is the price of progress after a split vote; a conflict it
+larger checkpoint. While no approver equivocates or moves and no key is stolen, no conflicting spine entry exists.
+Every quorum-signed operation stands against every side entry as a matter of validity (S5) only. It is final only
+under ADR 0024 §2.5: a seal of an administrator that reaches the witnesses before an entry is justified beats that
+entry when it needs that administrator's approval and omits its seal (ADR 0024 §2.9). A move is the price of
+progress after a split vote; a conflict it
 causes is decided by the order (O2 favours latest votes) until PS-552 finality, which takes over every conflicting
 quorum-signed pair. Against a stolen key, finality cannot be reached from administrator signatures alone: finding G1.
 
@@ -1527,8 +1531,9 @@ signed with a stolen key that was decisive, and no rule computed from administra
 
 **Decision (producer, 2026-10-25): option B**, designed before PS-042 is built (security first; no shortcut that a
 later version must redo). **Design: ADR 0024** (Proposed): it adds the attestations, the finality certificates and the
-seal witnessing on top of this section, and narrows S5 to entries that are not yet final. Test 1 f below is a refusal
-test. ADR 0024 found that a witness quorum of "more than half" is
+seal witnessing on top of this section, and narrows S5 through the witnesses: the sealed key's approvals count for
+nothing in every entry that is not yet justified when the seal reaches the witnesses (ADR 0024 §2.9). Test 1 f below
+is a refusal test. ADR 0024 found that a witness quorum of "more than half" is
 not safe against one thief-hosted witness when the number of witnesses is odd (ADR 0024 D1), so the quorum was asked
 (Q-W1) and decided as more than two thirds, and that "never attest two siblings at one height", read literally, freezes finality after any
 split (D2), so witnesses vote in epochs under the rules of Casper FFG.
@@ -1611,7 +1616,8 @@ Applied in ADR 0022 §2.8 by PS-550; ADR 0022 applies.
 6. The one-administrator row "seal without handover", R4 and the share analysis: the freeze binds everyone except a seed
    holder of the sole administrator, who keeps the power to sign spine entries and to rewrite history at heights where
    its key alone met the threshold, until the finality witnessed by member nodes of PS-552 (G1 option B, decided) voids
-   its approvals in entries that are not yet final; hand over first remains the protection.
+   its approvals in entries that are not yet justified when the seal reaches the witnesses (ADR 0024 §2.9); hand over
+   first remains the protection.
 7. R13, R16 and the timing note for R13 (S12b): replaced by S2, S3 and S5. The fork `T -> Q1` against `T -> E -> Q2`
    cannot arise as such: `E` takes no height. Two complete siblings at one height need an equivocation, a move (R3) or
    a stolen key; the order decides until PS-552 finality.
@@ -1844,3 +1850,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-11-07 | PS-1039 (technical-director TD-PS1039; finding L1 of SL-RULE-PS1026) | 2.7 "Answer to ADR 0023 §2.7": a replacement that met its threshold stands against every admission and every seal as side entries and is final only under ADR 0024 §2.5 (before: "final against every seal and admission"); it states the outcome of ADR 0024 §2.9 (a seal of the replaced administrator that reaches the witnesses before the replacement is justified beats a replacement that needs that administrator's approval and omits its seal, through H4 c and H10 a, so a seal of `A` that reaches the witnesses first freezes a one-administrator network, as ADR 0023 §2.7 rows 1 and 3 say) and the order as Fork choice lists it, "O2, O4 and O5 are not a defence against a compromised key, and nor is O1" (before: "O1, O4 and O5"). No rule changed: the Answer now matches the rules it points to |
 | 2026-11-07 | PS-1044 (technical-director TD-PS1044; TD-PS1039 follow-up) | 2.7 "Finality", Property: states its scope, validity (S5): a spine entry that met its threshold stands against every side entry, no admission and no seal can invalidate it, none takes its height, and it is never judged again because of a seal that it does not list (before: "is final against every side entry: no admission and no seal ... can remove it from the canonical spine or invalidate it"); a new paragraph "Head and finality are outside this property" points to ADR 0024 §2.9 (§2.5, §2.6 H4 c and H10 a): a seal that reaches the witnesses before an entry is justified beats that entry when it needs that administrator's approval and omits its seal (it loses the provisional head and does not become final, even when it met its threshold first), and an entry justified or final first beats the later seal. No rule changed: the Property now matches the rules it points to, as the Answer to ADR 0023 §2.7 does |
 | 2026-11-07 | PS-1034 (technical-director TD-PS1034; C7 of SL-RULE-PS1023) | 2.6 bundle point 3: a swarm node that withholds a one-time prekey lowers the initial message to the no-one-time-prekey case of PQXDH; one that swaps it for its own makes the first message undeliverable (ADR 0014 §2.6 and SL-RULE-PS1023 C7: under an id the receiver does not hold, libsignal refuses it with `InvalidPreKeyId`; under an id it holds, the DH differs and decryption fails); it learns no key in either case (before: swap and withhold both lowered the initial message to the no-one-time-prekey case). Text of SL-RULE-PS1023 C7; no wire, stored or signed value changes: the point now matches ADR 0014 §2.6 |
+| 2026-11-07 | PS-1046 (technical-director TD-PS1046; TD-PS1044 follow-up, SL-PS1044-REV INFO-3, TD-PS1042-REV item 8) | 2.7 "Finality", Between spine entries: "no conflicting spine entry exists" (without an equivocation, a move or a stolen key) is its own sentence; every quorum-signed operation stands against every side entry as a matter of validity (S5) only; it is final only under ADR 0024 §2.5, and a seal of an administrator that reaches the witnesses before an entry is justified beats that entry when it needs that administrator's approval and omits its seal (ADR 0024 §2.9) (before: "every quorum-signed operation is final outright"). G1 decision and consequence 6: the sealed key's approvals count for nothing in entries that are not yet justified when the seal reaches the witnesses (ADR 0024 §2.9) (before: "not yet final"). Requirements on PS-552 item 8 keeps "not yet final" byte for byte: it is the requirement as asked, which ADR 0024 §2.9 quotes and sharpens to justified (ADR 0024 section 11, row 8). Amended by ADR 0024 block: the V2 checks "at least one witness" and "at most `MAX_WITNESSES` witnesses" in the state after each entry (ADR 0024 §2.3, ADR 0024 §2.16; before: only the first). No rule, value or wire text changed |

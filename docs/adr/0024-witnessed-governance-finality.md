@@ -32,8 +32,11 @@
 
 ## 1. Context
 
-ADR 0011 §2.7 makes every quorum-signed spine entry final against every side entry (admissions and seals). It leaves
-one case open, finding G1: two conflicting spine entries that both meet their threshold. They exist only if some
+ADR 0011 §2.7 makes every quorum-signed spine entry stand against every side entry (admissions and seals) as a
+matter of validity (S5) only, and points here for finality: an entry is final only under this ADR's §2.5, and a seal
+of an administrator that reaches the witnesses before an entry is justified beats that entry when it needs that
+administrator's approval and omits its seal (this ADR's §2.9). Between spine entries, ADR 0011 §2.7 leaves one case
+open, finding G1: two conflicting spine entries that both meet their threshold. They exist only if some
 approver approved both: an administrator that equivocates, an honest administrator that moved its vote (R3), or one key
 held by two parties, a seed holder and the user. Against a stolen key that was decisive at some height (every network's
 creator at its first heights, and every sole administrator), no rule computed from administrator signatures alone can
@@ -1591,6 +1594,7 @@ of that row for PS-552: W3, W9 (a witness never breaks H1 or H2), W14 (the move 
 | 2026-11-07 | PS-1027 (security lead SL-PS1027-RULE, CX3) | J4 source justification against J7 self-verified certificates and the bootstrap row after 2.15 pruning: no edit here; routed to the independent review W-R (PS-562), with the certificate canonical shape |
 | 2026-11-07 | PS-1027 (producer ruling CX2) | Section 7 changes are applied by PS-545 (criterion added in tasks.yaml) |
 | 2026-11-07 | PS-1042 (security lead SL-PS1042; finding F1 MEDIUM of SL-PS1027-RULE; review TD-PS1042-REV) | Witness cap: `MAX_WITNESSES = 64`, derived in 2.16 from the 64 KiB control-plane message (spec §4.3), the `2 q(n)` votes of a finality certificate (J4, J7) and 515 bytes per vote (2.4), with `CERTIFICATE_FRAMING_BYTES` at most 21 246 bytes (no framing: 94 at most); WS4 gains the V2 check "at most `MAX_WITNESSES` witnesses", which covers `0x03` listings and grants; WS3 refuses a list that would pass it; verification at most 86 `verify_strict` per finality certificate, a certificate link whose distinct voters differ from `q(n)` refused before signature work, more than `q(MAX_WITNESSES)` votes on a link refused at decode, a certificate whose `n` cannot be computed yet neither verified nor kept, a sender ships exactly `q(n)` per link (LOW of SL-PS1042-PICK); sync ships every entry a certificate names (the spine, the part above the last final entry, kept competitors) before any certificate and the certificates in ascending order of their point (2.15), and a dropped relayed certificate makes the node sync from the relaying peer (MEDIUM and LOW of TD-PS1042-REV); batches: the connect exchange and sync carry every head, vote and certificate whole, in messages of at most 64 KiB, since the heads alone reach 122 880 bytes at the cap (MEDIUM of SL-PS1042-PICK); the 2.16 derivation states `q(3k) = q(3k + 1) = 2k + 1`, `q(3k + 2) = 2k + 2`; 2.17 item 5, 2.18 DoS, bypass and bootstrap rows, W10 cap, boundary, grant-alone, full-vote, certificate, bootstrap and above-`F` cases, W17 batches case, nine mutation controls, the W-1, W-10 and W-13 rows (W-1 depends on PS-1042). Before: no cap, so a certificate passed 64 KiB above 94 witnesses and finality sync stopped for new and stale nodes |
+| 2026-11-07 | PS-1046 (technical-director TD-PS1046; TD-PS1044 follow-up) | Section 1, Context: ADR 0011 §2.7 makes every quorum-signed spine entry stand against every side entry as a matter of validity (S5) only and points here for finality: an entry is final only under this ADR's §2.5, and a seal of an administrator that reaches the witnesses before an entry is justified beats that entry when it needs that administrator's approval and omits its seal (this ADR's §2.9) (before: "final against every side entry (admissions and seals)"). No rule, value or wire text changed |
 
 ## Appendix A. The checkers behind sections 2.5, 2.7 and 9
 

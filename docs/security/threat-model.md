@@ -397,7 +397,8 @@ is implemented; its questions Q1, Q2 and Q3 are recommendations pending a user d
 as settled. The paragraphs below hold under that design.
 
 **What a node reclaim does.** A local command on the host (`pigeon-node owner reclaim`, run with
-`docker exec -it <container>`; the name is not final yet) needs no network access and no key of any account. In one write transaction it moves the node into a *reclaim pending* state, in which the node has no remote
+`docker exec -it <container>`; the name is not final yet) needs no network access and no key of any account. In one
+write transaction it moves the node into a *reclaim pending* state, in which the node has no remote
 owner from the commit on; it drops any earlier unredeemed reclaim code and stores the verifier of a fresh one, never the
 code. Only after the commit does it print the code, on its own standard output and never in the node's log
 ([ADR 0023 §2.1](../adr/0023-node-reclaim-and-administrator-replacement.md#21-the-host-reclaim-command)). The new
@@ -445,7 +446,8 @@ Each addition carries a node ownership attestation from a node that is a member 
 added account's own consent ([ADR 0023 §2.5, item 3](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule);
 [ADR 0023 §2.6](../adr/0023-node-reclaim-and-administrator-replacement.md#26-the-addition-proofs-node-ownership-attestation-and-administrator-consent-custom-constructions)).
 As recommended pending Q1, an administrator approves an addition only when the added account is a verified contact,
-compared over a channel independent of the old account
+compared over a channel independent of the old account, with one exception: the user's own new local account, the one
+created on the device that holds the old account in its closing state, needs no comparison there
 ([ADR 0023 §2.5, item 5](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule)).
 The approval screen shows the whole operation
 ([ADR 0023 §2.5, item 6](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule)).
@@ -498,7 +500,8 @@ each with its mitigation there):
   device from voting unless Q3(c) holds (both above). Mitigation
   ([ADR 0023 §3](../adr/0023-node-reclaim-and-administrator-replacement.md#3-the-single-administrator-residual-and-its-mitigation)):
   hand over first, prepared, before any other step that alerts the seed holder and before the seal (sealing the only
-  administrator freezes the network), and count the handover done only when the client shows it final; keep at least two administrators on separate accounts; after a loss, a new network.
+  administrator freezes the network), and count the handover done only when the client shows it final; keep at least
+  two administrators on separate accounts; after a loss, a new network.
 - **R5, network keys already known.** `pnet` keys delivered to the old owner before the reclaim, or by a join request
   approved after it, are known to the seed holder (the `pnet` layer and the sealed rendezvous records; not the
   membership gate). In a deadlocked network (two administrators, A's key lost) or a lost one, the key cannot be rotated.
@@ -872,7 +875,17 @@ merging, the membership gate, the hardware factor derivations and the sealed ren
 self-certifying mailbox id, the registration record, the write proof, the write grants and the intro tickets) is one
 more, proposed in [ADR 0021](../adr/0021-mailbox-write-permission.md) and named in the storage-abuse risk of
 spec §9. The temporary bundle, code, provisioning and answer of device linking are another, proposed in
-[ADR 0025](../adr/0025-device-linking-bundle.md) (section 2.11 above).
+[ADR 0025](../adr/0025-device-linking-bundle.md) (section 2.11 above). Node reclaim and administrator replacement
+add three more, proposed in [ADR 0023](../adr/0023-node-reclaim-and-administrator-replacement.md) (section 2.6 above):
+the node ownership attestation, a new object signed by a member node's per-network key, and the administrator consent,
+a new identity-key signing domain, both in
+[ADR 0023 §2.6](../adr/0023-node-reclaim-and-administrator-replacement.md#26-the-addition-proofs-node-ownership-attestation-and-administrator-consent-custom-constructions);
+and the reclaim code, a secret handled like the first-start code
+([ADR 0023 §2.1](../adr/0023-node-reclaim-and-administrator-replacement.md#21-the-host-reclaim-command),
+[§2.2](../adr/0023-node-reclaim-and-administrator-replacement.md#22-redeeming-the-reclaim-code)). Their checklist is
+[ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code).
+ADR 0023 is **Proposed** and nothing in it is implemented; the security lead reviewed it in two rounds, r1 and r2
+([ADR 0023 §12, the rework rows of 2026-10-25](../adr/0023-node-reclaim-and-administrator-replacement.md#12-amendments)).
 
 ## 4. Change log
 
@@ -881,3 +894,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | Date | Source | Change |
 |---|---|---|
 | 2026-11-07 | [ADR 0023 §7, row F8](../adr/0023-node-reclaim-and-administrator-replacement.md#7-proposed-cards-and-criteria) | Section 2.6: paragraphs on node reclaim and administrator replacement added at its end (what each does and does not do, and residuals R1, R5, R7, R10 and R11), restating ADR 0023 (Proposed). Section 4 (this change log) added. No other text changed |
+| 2026-11-07 | [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code) | Section 3: the three ADR 0023 custom constructions (node ownership attestation, administrator consent, reclaim code) listed with their ADR anchors and review state. Section 2.6: the Q1 clause names the ADR 0023 §2.5 item 5 exception for the user's own new local account; two lines rewrapped to the page width. No other text changed |

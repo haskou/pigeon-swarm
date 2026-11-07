@@ -180,10 +180,16 @@ least `q(n) − 1` other witnesses at the moment it signs a vote (H10 a, rule W-
   administrators*. Its canonical bytes name a list of per-network `PeerId`s, strictly ascending, not empty, each a member
   without witness status in the state before the operation, at most `MAX_WITNESS_GRANTS_PER_OPERATION`: a named constant
   that PS-563 derives from the 64 KiB control-plane message (spec §4.3) with a compile-time check, as PS-042 derives
-  `MAX_ADMINISTRATOR_ADDITIONS_PER_OPERATION` (ADR 0023 §2.6), and feeds into `MAX_CHECKPOINT_ITEMS`. There is no
-  operation that removes witness status without expelling the node.
-- **WS4. At least one witness.** A spine entry whose state after it has no witness is invalid (V2 gains this check), as
-  a change of administrators that empties the administrator set is refused (ADR 0023 §2.6).
+  `MAX_ADMINISTRATOR_ADDITIONS_PER_OPERATION` (ADR 0023 §2.6), and feeds into `MAX_CHECKPOINT_ITEMS`. A grant whose
+  list, added to the witnesses of the state before the operation, would pass `MAX_WITNESSES` (2.16) is refused with
+  these list checks, before any signature work. There is no operation that removes witness status without
+  expelling the node.
+- **WS4. At least one witness, at most `MAX_WITNESSES`.** A spine entry whose state after it has no witness is invalid
+  (V2 gains this check), as a change of administrators that empties the administrator set is refused (ADR 0023
+  §2.6). A spine entry whose state after it has more than `MAX_WITNESSES` witnesses (2.16) is invalid too (a second
+  V2 check): it covers every way a witness is added, `0x03` listings (WS2), grants (WS3), both in one entry, and
+  additions over several entries. The count follows from the parent's state and the entry's own items, so the
+  check runs before any signature work.
 - **WS5. The counted set is fixed by a final entry.** The witnesses that count for a link are the set in force at its
   target's parent, and the link counts only once the entry that last changed that set is final and lies at or below the
   link's source (2.5, J2). Whatever a branch
@@ -900,10 +906,11 @@ Once an entry `F` is final (the node holds its certificate):
   needs them to rebuild the counted sets), plus at most one evidence pair per witness. The votes kept at `e*` are the
   latest advance proof (2.16). Votes below `e*` are refused before verification.
 - **Side entries of closed epochs.** The listed ones stay: they are the log. Unlisted ones were void already (V6).
-- **What sync ships instead:** the spine from genesis with its listed side entries; the certificates above; the part
-  above the last final entry (entries, kept competitors, height vote records, votes with target epoch at least `e*`);
-  the latest head of each witness of `W(F)` with the evidence pairs and the floor head (H10 b); the open epoch's side
-  entries and every seal kept under 2.9 ("Seal keeping"), held for the witnesses included.
+- **What sync ships instead**, in this order: first every entry a certificate can name, that is the spine from genesis
+  with its listed side entries and the part above the last final entry (entries, kept competitors, height vote
+  records, votes with target epoch at least `e*`); then the certificates above, in ascending order of the point each
+  certifies (2.16); then the latest head of each witness of `W(F)` with the evidence pairs and the floor head (H10 b);
+  the open epoch's side entries and every seal kept under 2.9 ("Seal keeping"), held for the witnesses included.
 - Administrators' clients drop their per-height vote record (R4) at heights up to the last final entry.
 
 ### 2.16 Bounds and verification cost
@@ -935,13 +942,59 @@ Once an entry `F` is final (the node holds its certificate):
   otherwise it is dropped before verification. Each of its votes passes the cheap steps of 2.4 first, and the
   certificate costs at most `q(n)` verifications per link, `n` the size of the counted set of that link (J2, J4); a
   finality certificate has two links (J7), so at most `2 q(n)` with `n` the larger of the two sets; a justified point
-  has one link.
+  has one link. Every set has at most `MAX_WITNESSES` witnesses (WS4), which bounds both (witness cap, below).
 - **Votes kept:** target epochs `e*` and `e* + 1`, so at most four per witness (about 2 KiB), however long a split lasts.
 - **Verification:** at most one `verify_strict` per (witness, target epoch, content), and at most two per (witness,
   target epoch). Everything else is refused by the cheap steps of 2.4.
 - **Certificates:** `q(n)` votes per link, `n` the size of the counted set of that link; two links for a finality
   certificate (J7), one for a justified point. One is kept per change of the witness set, plus the last finalized and
   the highest justified points.
+- **Witness cap, `MAX_WITNESSES`.** No state holds more than `MAX_WITNESSES` witnesses (WS4), so every counted set has
+  `n ≤ MAX_WITNESSES`. The cap comes from the largest object that grows with `n` and must travel whole in one message,
+  a finality certificate (the batches that grow with `n` travel in several messages, "Batches" below): `q(n)` votes
+  per link and two links (J4, J7), each vote at most 515 bytes with its signature (2.4: 451 signed bytes at a 255-byte
+  `network_id`, plus 64). Its two links may be counted over two sets (J2), each at most the cap, so it carries at most
+  `2 q(MAX_WITNESSES)` votes, and it must fit one control-plane message (spec §4.3): `2 q(MAX_WITNESSES) × 515 +
+  CERTIFICATE_FRAMING_BYTES ≤ 65 536`, where `CERTIFICATE_FRAMING_BYTES` is every byte of the certificate message
+  besides its votes (the certificate's canonical shape, PS-562, and the control-plane envelope, PS-563).
+  - **Derivation.** `q(n) = floor(2n / 3) + 1` rises at two of every three steps: for every `k ≥ 0`, `q(3k) = q(3k +
+    1) = 2k + 1` and `q(3k + 2) = 2k + 2`. So the largest `n` with an odd quorum `2k + 1` is `3k + 1` (`≡ 1 (mod 3)`),
+    and an even quorum `2k + 2` has the one `n = 3k + 2` (`≡ 2 (mod 3)`). With no framing at all the largest `n` is
+    94: `q(94) = 63`, 126 votes, 64 890 bytes, 646 bytes left; `n = 95` gives `q = 64`, 128 votes and 65 920 bytes,
+    above the cap.
+  - **Value: `MAX_WITNESSES = 64`.** `q(64) = 43`, at most 86 votes and 44 290 bytes of votes per finality
+    certificate, so `CERTIFICATE_FRAMING_BYTES` may be at most 21 246 bytes. Decided 2026-11-07 (security-lead pick
+    SL-PS1042-PICK, applied by the producer): a round value below the largest (94), so that the cap does not depend on
+    the encoding still to be fixed (about a third of the message is left for it), and low because lowering a cap later
+    makes existing states invalid while raising it is a versioned relaxation. PS-563 fixes it as a named constant with
+    a compile-time check of the inequality above against the framing constant of the certificate encoding.
+  - **Verification cost.** At most `2 q(MAX_WITNESSES)` = 86 `verify_strict` per finality certificate and
+    `q(MAX_WITNESSES)` = 43 per certificate of a justified point and per advance proof. A certificate is refused
+    before any signature work when the number of distinct voters on one of its links differs from `q(n)` (fewer or
+    more) or one voter appears twice on a link. At decode, before any state is read, a certificate with more than two
+    links or more than `q(MAX_WITNESSES)` = 43 votes on a link is refused, so a certificate whose `n` the node cannot
+    compute yet (the link's target or `C(T)` not held, or `C(T)` not final) costs no more; such a certificate is
+    neither verified nor kept. Sync therefore ships every entry a certificate names (the spine, the entries above the
+    last final entry and the kept competitors) before any certificate, and the certificates in ascending order of the
+    point each certifies (height, then epoch), so the set changes come in the order they happened (2.15); the node
+    takes each certificate after the earlier ones of the same sync, so every certificate of a sync has its `n` when it
+    arrives, including a finalizing link whose target lies above the last final entry and a highest justified point on
+    a kept competitor. A certificate relayed ahead of what the node holds is dropped, and the node then syncs from the
+    relaying peer, as for an entry a vote names (2.4, step 7), under the request rate of spec §4.5; that sync ships
+    the missing entries and certificates in the order above, the dropped certificate with them. So the bound holds for
+    a forged certificate too, without a store of pending certificates. The sending side matches it: a node that ships
+    or relays a certificate puts exactly `q(n)` votes of distinct voters on each link, any valid ones it holds, never
+    every vote it holds for that link. Votes kept stay at most four per witness: 256 votes, 131 840 bytes (about 129
+    KiB) at the cap; the witness mesh of W-12 is at most 63 links per witness.
+  - **Batches.** The connect exchange and sync carry objects whose total grows with `n`: per witness the latest head,
+    the evidence pair and the floor head, four heads of at most 480 bytes (2.4: 416 signed bytes plus 64), 1 920
+    bytes, so 122 880 bytes at the cap, which fits one message only up to 34 witnesses (W-10); and the votes at `e*`
+    and `e* + 1`, up to 131 840 bytes. They never travel as one message: every head, vote and certificate travels
+    whole, in its own message or in a message of whole objects of at most 64 KiB (spec §4.3), never split across
+    messages, and the receiver checks each object on its own (2.4 and this section), so one refused object costs no
+    other. Tested at `MAX_WITNESSES` with every evidence pair present (W17).
+  - **Cost.** A network at the cap admits no further witness, by `0x03` (WS2) or by a grant (WS3), until a witness is
+    expelled; members without witness status are not capped by this rule.
 - **Spine:** the bounds of ADR 0011 §2.7 stand, with "the order" meaning 2.7 here; nothing is kept below the last final
   entry except the log (2.15).
 - Every vote, certificate and approval travels under the 64 KiB control-plane cap and the per-connection request rate
@@ -956,9 +1009,9 @@ ADR 0011 §2.7 points to this ADR for each of these (its "Amended by ADR 0024" b
    K1 to K4.
 3. "Final" means final under 2.5 (finality witnessed by member nodes).
 4. S5 is narrowed through the witnesses (2.9).
-5. New: checkpoint item kind `0x03`, the spine operation *grant witness status*, and the V2 check "at least one witness"
-   (WS2 to WS4). No link crosses a set change that is not final, and none spans one (J2); justification and
-   finality are monotone (P7).
+5. New: checkpoint item kind `0x03`, the spine operation *grant witness status*, and the V2 checks "at least one
+   witness" and "at most `MAX_WITNESSES` witnesses" (WS2 to WS4, 2.16). No link crosses a set change that is not
+   final, and none spans one (J2); justification and finality are monotone (P7).
 6. Bounds and pruning: 2.15 and 2.16. The height vote record is kept only above the last final entry.
 7. Tests: 1 f is made concrete (W1); 14, 16 and 17 hold when no witness has voted; the PS-552 parts of 19 are W3 and W4.
 8. Finding G1 is resolved by this design (Proposed; quorum decided, Q-W1).
@@ -984,10 +1037,10 @@ pruning. The governance log stays marked for external review (spec §4.6).
 
 | Item | Result |
 |---|---|
-| DoS cost paid before rejection | A vote is refused, before any signature work, for: wrong length (both length bytes checked before decoding, at most 515 bytes with the signature), a rebuild mismatch, another `network_id`, a non-canonical `PeerId`, a target epoch outside the open window (outside an advance proof), an unknown or inconsistent source or target, a voter outside the set in force at the target's parent, a duplicate, a third vote for one target epoch. Then one `verify_strict`, at most twice per (witness, target epoch). Epochs open only with `q(n)` voters, so a dishonest minority cannot raise the window; an advance proof is checked only above the node's `e*` and costs at most `q(n)` verifications. After finality, approvals, siblings and incomplete messages at final heights are refused before verification (2.15). Head messages: counter check before verification, one per new counter; floor heads, refusals and answers: the floor check (intended target epoch above the held floor, or byte-identical) and the outstanding-request check before verification, one verification per new floor head; relayed copies coalesced to one unsent head per witness on each link, sent after votes (2.4). A peer that relays a failing signature is disconnected (W-9). Votes and heads travel only between members on the gated control plane, under the request rate of spec §4.5. The seal query of the relief from R3 (2.11): the client asks each member node at most once per needed administrator and per change of its provisional head or per start, never while an earlier request for that administrator is unanswered at that node (at most needed administrators x member nodes in flight, whatever the head-change rate), falls back on every answer that fails S1, and drops a byte-identical failed answer without signature work; each node asked pays one lookup in the per-connection bucket (ADR 0022 §2.7 path 6) |
-| Bypass paths | Votes travel only on the network's own control plane, behind `pnet` and the membership gate on every transport (ADR 0003 §3.3: TCP with `pnet`, QUIC when the policy turns it on; `/p2p-circuit` only when the relay and the peer are members; every other transport denied). A bridge cannot carry a vote into another network (`network_id` is signed, and the voter must be in that network's counted set). Clients are not members and cannot vote; a gateway serves certificates to clients, which verify them before showing "final". Outbound side: the node's own votes pass the same validator before they are stored and sent, there is no local fast path, and no administration action signs or selects a vote (2.2). The ownership attestation of ADR 0023 §2.6 is signed by the same key under another domain and can never be read as a vote |
+| DoS cost paid before rejection | A vote is refused, before any signature work, for: wrong length (both length bytes checked before decoding, at most 515 bytes with the signature), a rebuild mismatch, another `network_id`, a non-canonical `PeerId`, a target epoch outside the open window (outside an advance proof), an unknown or inconsistent source or target, a voter outside the set in force at the target's parent, a duplicate, a third vote for one target epoch. A grant or a `0x03` listing that would pass `MAX_WITNESSES` is refused before signature work (WS3, WS4), and a certificate is refused before signature work when a link's distinct voters differ from `q(n)`, and at decode with more than `q(MAX_WITNESSES)` votes on a link, so it costs at most `2 q(MAX_WITNESSES)` verifications and fits one control-plane message (2.16). Then one `verify_strict`, at most twice per (witness, target epoch). Epochs open only with `q(n)` voters, so a dishonest minority cannot raise the window; an advance proof is checked only above the node's `e*` and costs at most `q(n)` verifications. After finality, approvals, siblings and incomplete messages at final heights are refused before verification (2.15). Head messages: counter check before verification, one per new counter; floor heads, refusals and answers: the floor check (intended target epoch above the held floor, or byte-identical) and the outstanding-request check before verification, one verification per new floor head; relayed copies coalesced to one unsent head per witness on each link, sent after votes (2.4). A peer that relays a failing signature is disconnected (W-9). Votes and heads travel only between members on the gated control plane, under the request rate of spec §4.5. The seal query of the relief from R3 (2.11): the client asks each member node at most once per needed administrator and per change of its provisional head or per start, never while an earlier request for that administrator is unanswered at that node (at most needed administrators x member nodes in flight, whatever the head-change rate), falls back on every answer that fails S1, and drops a byte-identical failed answer without signature work; each node asked pays one lookup in the per-connection bucket (ADR 0022 §2.7 path 6) |
+| Bypass paths | Votes travel only on the network's own control plane, behind `pnet` and the membership gate on every transport (ADR 0003 §3.3: TCP with `pnet`, QUIC when the policy turns it on; `/p2p-circuit` only when the relay and the peer are members; every other transport denied). The witness cap has no side door: it is a check on the state after every spine entry (WS4), so `0x03` listings, grants, both in one entry and additions over several entries all meet it. A bridge cannot carry a vote into another network (`network_id` is signed, and the voter must be in that network's counted set). Clients are not members and cannot vote; a gateway serves certificates to clients, which verify them before showing "final". Outbound side: the node's own votes pass the same validator before they are stored and sent, there is no local fast path, and no administration action signs or selects a vote (2.2). The ownership attestation of ADR 0023 §2.6 is signed by the same key under another domain and can never be read as a vote |
 | Revocation and expiry timing | An expelled witness is closed by the gate as soon as the expulsion is on the provisional head, except for a governance-only connection until the expulsion is final (G1′), and leaves the counted set from the first counted set after the expulsion is final (WS5); a withholding thief-hosted witness can keep its expulsion from becoming final where fewer than `q(n)` others remain (Q-W2). A seal acts at each witness on receipt (2.9). A new `pnet` key is used from finality (K2). Certificates never expire. No vote carries a time and no rule reads a clock (P6) |
-| Bootstrap and stale-state recovery | A new member receives the spine from genesis, the certificates of every witness-set change, of the last finalized and of the highest justified points, the part above the last final entry and the latest heads; it validates from genesis, rebuilds the counted sets and computes the same final entries (J6) and, from the heads, the same provisional head and gate set as its peers (2.4, L2 structural). A node that is behind refuses votes on entries it lacks and catches up by sync: certificates for the points it missed, an advance proof for the epochs it missed (2.16), even during a split and with a dishonest witness present; a node that held a losing branch switches when a certificate arrives (L4). A witness restarts by H6 and H9 (heads pulled and re-signed); a restored witness by H6, H7 and H9; every new member connection exchanges latest heads, so a node that missed the gossip converges at its next connection. Conflicting certificates (A-W broken): J8 |
+| Bootstrap and stale-state recovery | A new member receives the spine from genesis and the part above the last final entry with the kept competitors, then the certificates of every witness-set change, of the last finalized and of the highest justified points in ascending order of their points, so every entry a certificate names is held before it (2.15, 2.16), then the latest heads; it validates from genesis, rebuilds the counted sets and computes the same final entries (J6) and, from the heads, the same provisional head and gate set as its peers (2.4, L2 structural). A node that is behind refuses votes on entries it lacks and catches up by sync: certificates for the points it missed, an advance proof for the epochs it missed (2.16), even during a split and with a dishonest witness present; a node that held a losing branch switches when a certificate arrives (L4). A witness restarts by H6 and H9 (heads pulled and re-signed); a restored witness by H6, H7 and H9; every new member connection exchanges latest heads, so a node that missed the gossip converges at its next connection. The connect exchange and sync travel in messages of whole objects of at most 64 KiB (2.16, "Batches"), so a new or stale node converges at `MAX_WITNESSES` witnesses with every evidence pair present; a certificate relayed ahead of what a node holds makes it sync from the relaying peer (2.16). Conflicting certificates (A-W broken): J8 |
 | Secrets reaching env, disk or logs | The witness key stays on the node's disk (PS-103) and never appears in a vote, a log, an error or a metric. Votes, certificates and evidence are public to the network's members. Logs name entry ids, heights, epochs and witnesses' `PeerId`s, never key bytes. Join bundles and `pnet` keys travel E2EE as before, and only to nodes allowed by G3 and K1 |
 | Canonical form of every hashed or signed input | Fixed field lengths and two length bytes, one encoding, rebuilt and compared; `network_id` 1 to 255 bytes with its length byte; canonical Ed25519 `PeerId` (ADR 0003 §3.3 rule 6); heights and the previous id checked against the held entries; deterministic Ed25519 with `verify_strict`, so no second valid signature and no small-order key; entry ids over rebuilt signed messages only (ADR 0011 §2.7); kind `0x03` items in the checkpoint's (kind, key) order and one kind per admission; the grant list strictly ascending; seniority taken from the log only |
 
@@ -1156,7 +1209,24 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
   and `d`.
 - **W10. Witness-set inflation.** Two administrators: a stolen key admits 50 nodes with threshold 1: listed only as
   `0x01`; the counted set does not change; a `0x03` listing without the majority is invalid. One administrator: the seed
-  holder's `0x03` nodes count only on links whose target is above the final entry that lists them.
+  holder's `0x03` nodes count only on links whose target is above the final entry that lists them. **Cap:** with
+  `MAX_WITNESSES − 1` = 63 witnesses, an entry that lists one `0x03` admission is valid, and so is one with a grant of
+  one, and the state after it holds `MAX_WITNESSES` (boundary case); with `MAX_WITNESSES − 1` witnesses, a grant of
+  two, as a spine operation on its own, is refused at its first approval with zero verifications (counting verifier;
+  grant-alone case); with `MAX_WITNESSES` witnesses, an entry that lists one `0x03` admission is invalid, and with
+  `MAX_WITNESSES − 1` an entry that lists one `0x03` admission and a grant of one is invalid, both refused with zero
+  verifications; a finality certificate at the cap, `2 q(MAX_WITNESSES)` votes of 515 bytes with a 255-byte
+  `network_id`, fits one control-plane message with its framing; at `n = MAX_WITNESSES`, a node that holds valid votes
+  from all 64 witnesses on both links ships `q(n)` = 43 per link, and the receiver accepts the certificate (full-vote
+  case); a link with `q(n) − 1` or `q(n) + 1` distinct voters, or one voter twice, is refused with zero verifications;
+  a link with `q(MAX_WITNESSES) + 1` = 44 votes is refused at decode before any store lookup (counting store; decode
+  case); a certificate whose `C(T)` the node does not hold costs zero verifications, is not kept, and is accepted when
+  sync brings it after the certificates of the set changes; a bootstrapping node that first receives, by relay, the
+  certificate of a point above two set changes it does not hold yet drops it, syncs from the relaying peer and, after
+  that one sync with certificates in ascending order, holds the same final entries and counted sets as its peers
+  (bootstrap case); a new node whose last finality certificate has a finalizing link that targets an entry above `F`,
+  and whose highest justified point lies on a kept competitor, holds after one sync the same final entries,
+  provisional head and gate set as its peers (above-`F` case).
 - **W11. Counted set and no spanning.** A branch's own `0x03` admissions, grants and expulsions above `F` neither vote
   nor are removed from the count until final; a link that crosses a set change that is not final is not counted (J2,
   J3).
@@ -1182,7 +1252,10 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
   proof above `e*` costs at most `q(n)` verifications, one at or below `e*` is dropped unverified. **Head flood:** one
   witness signs heads far above the per-link rate (rising counters, alternating entries): honest votes and heads are
   still delivered, and each link's head backlog stays at most one per witness plus evidence pairs (2.4, per-link
-  coalescing).
+  coalescing). **Batches at the cap:** `MAX_WITNESSES` witnesses, each with its latest head, an evidence pair and a
+  floor head (122 880 bytes of heads), and four votes each (131 840 bytes): the connect exchange and sync send only
+  messages of whole objects of at most 64 KiB, and a new node and a stale node end with the same latest heads, floor
+  heads, evidence pairs, votes and provisional head as their peers (2.16).
 - **W18. Canonical form.** A wrong `network_id` length, a non-canonical `PeerId`, trailing bytes, heights or a previous
   id that do not match the held entries, a small-order key or `R`, a non-canonical `S`: refused. Domain tests in
   `crates/proto/src/signing_domains.rs` ([A19]) cover the new domain.
@@ -1291,7 +1364,16 @@ provisional head instead of applying the keeping set of 2.9 (W6 c fails: `R_t` b
 with pending seals only (W6 c's read-back case fails: the first read-back returns "none" and a hand-over follows); apply R3 without the relief of 2.11 (W27 a and b fail: nothing at `h` becomes final); relieve on condition b alone (W27 c's stale-head case moves); drop condition b (W27 c's case of the seal held while `X` is still the provisional head moves); leave out the seal query (W27 a's case of `C` not a contact of `A` freezes); fall back to another member node only on "none" (W27 a's case of the gateway answering with seal bytes that fail S1 freezes); wait for each answer before asking the next member node (W27 a's case of the silent gateway freezes); ask a member node again within one round (W27 a's round-bound case counts more requests than member nodes per head change); ask a member node again while its earlier request for that administrator is unanswered (W27 a's flipping-head case finds two unanswered requests at one node); drop condition c (W27 c's justified case moves); drop the ancestor clause of condition a (W27 e fails: `C`'s client refuses at `h + 1` until the checkpoint is final); count a held seal for condition a without verifying it under the pinned keys (W27 c's case of the seal that fails verification moves); let the freed vote move without user action to any entry, not only S4's checkpoint that lists the seal (W27 c's case of `W` fails: `C`'s client approves it alone); relieve an entry that does not need the sealed administrator (W27 c's W6 f case moves); let R2 approve a version of the relieved entry's operation without the user (W27 a fails: `C`'s client approves it alone); let S4 refuse a checkpoint for any seal the client holds, also one held for the witnesses (W6 f fails: `B`'s client approves nothing above `R`); drop the S4 refusal (W6 f's epoch-state check fails: the checkpoint at `R`'s parent that omits `A`'s seal is approved); remove the stay candidate from the provisional head (W5 fails);
 let the gate admit additions before finality (W12 fails); switch to a rotation's key before finality (W12 fails);
 verify approvals at final heights (W13's counting verifier fails); let a witness choose by O5 at a batch (W15 fails);
-drop the epoch floor of H6 (W16 fails); accept `0x03` with the admission threshold only (W10 fails).
+drop the epoch floor of H6 (W16 fails); accept `0x03` with the admission threshold only (W10 fails); drop the V2 cap
+check of WS4 and keep only the list check of WS3 (W10's `0x03` cap cases fail); drop the list check of WS3 and keep
+the V2 check (W10's grant-alone case counts approval verifications); refuse at `MAX_WITNESSES` instead of above it,
+`≥` for `>` (W10's boundary case fails); verify a link whose distinct voters differ from `q(n)` (W10's voter-count
+cases count verifications); drop the decode cap of `q(MAX_WITNESSES)` votes per link (W10's decode case counts a store
+lookup); send the connect exchange or sync as one message (W17's batches case: the message passes 64 KiB and is
+refused, and the new node does not converge); ship every held vote on a link (W10's full-vote case at `MAX_WITNESSES`
+is refused at decode); ship sync certificates in descending order (W10's bootstrap case drops them and does not
+converge after one sync); ship the certificates before the part above the last final entry (W10's above-`F` case: the
+certificates are dropped and the gate set differs).
 
 ## 7. Spec text for PS-545
 
@@ -1395,18 +1477,18 @@ and points):
 |---|---|---|---|---|---|
 | W-S | PS-561. **Spike: witness finality model.** Covers H10 (acknowledged intent, signed floor heads, detection from verified own objects, the strong wait) and its residual; floor attacks (bare, forged and replayed floors); W-12 links; **evaluates option (2) of Q-W3, store-and-forward signed acknowledgements, against option (1) and reports the share of runs with finality and the finality latency under churn for both**. Inputs: the counting checker and the delivery models whose rules, adversary, metrics and pseudocode are in Appendix A (the scripts themselves were throwaway session files and are not artifacts; the spike rebuilds them from Appendix A). The model also covers per-link rate and head coalescing, eclipse, the real connect exchange, and the restore rule chosen in Q-W3. An exhaustive bounded model (TLA+ with TLC or Apalache, or a deterministic Rust model checker, in `spikes/`) of: J1 to J8 with witness-set changes (P1 with at most `m(n)` dishonest witnesses, accountable safety with `m(n) + 1`, P7); P8 and gate-set convergence across nodes under every delivery order, loss, duplication, restarts with the store kept or restored, and `F` advancing; head distribution (relay, sync, exchange on connect, rising counters, evidence pairs, replay by a dishonest witness); the seal rule H4 c with a justified source (a seal never freezes finality, W23); the seal-keeping rule of 2.9 with the case of W6 c: an unjustified replacement of `A` already holds most witness heads when `A`'s seal arrives, and the seal wins and the witnesses keep filtering, under every delivery order of the seal against the head messages and votes, with restarts; and a removal of `A` justified but not final that a later-epoch justified point overtakes, where the kept seal must still filter (Appendix A v3.1 generates seal-needing entries but states no seal-drop condition, so the rebuild models seal keeping as 2.9 states it); H5 pacing (`e*` never decreases, votes only above own target epochs), H6, H7 and H9 restore floors; advance proofs and G1′; epochs to finality under adversarial delivery for `n` from 1 to 7; storage per witness. Bounds: trees of up to 5 entries, 3 set changes, `n` up to 5, 6 epochs, 3 restarts. A counterexample amends this ADR before PS-563 builds it | security-lead | technical-director | 8 | — |
 | W-R | PS-562. Independent security review of ADR 0024 before Accepted | security-lead (another agent) | technical-director | 3 | W-S |
-| W-1 | PS-563. **PS-042 split: witnessed finality (ADR 0024).** The vote (domain registered in `NODE_KEY_SIGNING_DOMAINS` and ADR 0001 [A4] under [A19], bytes, known-answer vectors, `verify_strict`), J1 to J8 (J2 set-change rule), H1 to H10 (advance proofs; acknowledged intent, signed floor heads stored apart from the latest head, detection from verified own objects, the strong restore wait), W-12 links, L1 to L4, WS1 to WS6 (kind `0x03`, the grant operation with `MAX_WITNESS_GRANTS_PER_OPERATION` and its compile-time check, at least one witness), the gate and key rules G1 to G3 and K1 to K4 as the governance side of PS-044, pruning, bounds; head messages (H9, L2, second domain; storage, relay, sync and exchange on connect, rising counters, evidence pairs), tests W1 to W26 and the mutation controls of section 6, reported, the per-link head coalescing of 2.4 | node-engineer | security-lead | 8 (with W-8, W-9, W-10 and W-12) | PS-042 (spine part), W-S, W-R |
+| W-1 | PS-563. **PS-042 split: witnessed finality (ADR 0024).** The vote (domain registered in `NODE_KEY_SIGNING_DOMAINS` and ADR 0001 [A4] under [A19], bytes, known-answer vectors, `verify_strict`), J1 to J8 (J2 set-change rule), H1 to H10 (advance proofs; acknowledged intent, signed floor heads stored apart from the latest head, detection from verified own objects, the strong restore wait), W-12 links, L1 to L4, WS1 to WS6 (kind `0x03`, the grant operation with `MAX_WITNESS_GRANTS_PER_OPERATION` and its compile-time check, at least one witness, at most `MAX_WITNESSES` witnesses with its compile-time check, the certificate voter-count and decode checks, the sync order and the W10 cap cases, 2.16), the gate and key rules G1 to G3 and K1 to K4 as the governance side of PS-044, pruning, bounds; head messages (H9, L2, second domain; storage, relay, sync and exchange on connect, rising counters, evidence pairs), tests W1 to W26 and the mutation controls of section 6, reported, the per-link head coalescing of 2.4 | node-engineer | security-lead | 8 (with W-8, W-9, W-10 and W-12) | PS-042 (spine part), W-S, W-R, PS-1042 |
 | W-2 | PS-042 criteria 5 and 6 recast: "S5 as narrowed by PS-552" reads ADR 0024 §2.9; ADR 0011 tests 14, 16 and 17 run with no witness vote; test 1 f is W1 | node-engineer | security-lead | 0 (text) | — |
 | W-3 | PS-044 criteria: rotation keys to the nodes of `M` (K1), switch at finality (K2), wipe of losing keys (K3), join bundles at finality (G3) | node-engineer | security-lead | +1 on PS-044 | W-1 |
 | W-4 | PS-040 criterion: no administration action or UI-overridable value touches the witness role or the node key (2.2); restore behaviour H6; a host command that declares a restored backup before the node starts (H10 c) | node-engineer | security-lead | +1 on PS-040 | — |
 | W-12 | Criterion of PS-563. Witness links (H10 a): every witness keeps a member connection (direct or relayed circuit) to every other witness of `W(F)`; the connection limits of spec §4.5 that the owner can lower (PS-128) are refused at validation when they leave no room for these links; test that a witness with only non-witness peers still collects acknowledgements after the rule restores its links | node-engineer | security-lead | inside W-1 | W-1 |
-| W-13 | PS-564. Witness links at scale: the full witness mesh of W-12 needs `n − 1` links per witness against the connection limits of spec §4.5 (PS-128) at large `n`; decide the bound or a relayed alternative | network-engineer | security-lead | 1 | W-12 |
+| W-13 | PS-564. Witness links at scale: the full witness mesh of W-12 needs `n − 1` links per witness against the connection limits of spec §4.5 (PS-128) at large `n` (at most `MAX_WITNESSES`, 2.16); decide the bound or a relayed alternative | network-engineer | security-lead | 1 | W-12 |
 | W-11 | PS-565. Node guide (`docs/guide/node.md`): never restore a witness's data directory from a backup; after a loss of state, expel the node and admit it again with a new key; if a backup was restored anyway, declare it with the host command before starting (R-W12) | node-engineer | security-lead | 1 | W-4 |
 | W-5 | PS-566. Client and SDK: show "waiting for witnesses" and "final" from a verified certificate; the handover flow waits for finality; the key-exposure signal for admissions and grants approved by the own key that no device recorded (2.13); the witness choice when approving an admission (`0x03` or `0x01`) and the grant operation | sdk-engineer | security-lead | 3 | W-1 |
 | W-6 | PS-567. UX: the administration screen's witness set, quorum and how many may be offline; "waiting for witnesses" states; the H8 evidence view; the warning while the witness set has fewer than four nodes (Q-W2: one dishonest witness can stop finality for good; the exit is a new network); the always-on guidance for witnesses and a warning on a witness that is often offline (Q-W3 option (1): every vote needs `q(n) − 1` other witnesses reachable at once) | ux-designer | security-lead | 3 | — |
 | W-7 | PS-568. Threat model §2.6: what witnessed finality does and does not do (R-W1, R-W3, R-W4, R-W11) | security-lead | technical-director | 1 | this ADR reviewed |
 | W-9 | Criterion of PS-563. Relay hygiene: a member peer that relays a vote, head message, certificate or advance proof whose signature fails `verify_strict` is disconnected and its prefix charged (honest relays verify before relaying), so forged batches cost the sender its connection; test with a counting verifier | node-engineer | security-lead | inside W-1 | W-1 |
-| W-10 | Criterion of PS-563. Connect exchange size: a head message is at most 480 bytes with its signature (about 0.47 KiB); per witness the exchange carries the latest head, the floor head and possibly an evidence pair, about 1.9 KiB, so it reaches 64 KiB near 34 witnesses with pairs and near 68 with the two heads only; chunk it or send a digest of counters first | node-engineer | security-lead | inside W-1 | W-1 |
+| W-10 | Criterion of PS-563. Connect exchange size: a head message is at most 480 bytes with its signature (about 0.47 KiB); per witness the exchange carries the latest head, the floor head and possibly an evidence pair, about 1.9 KiB, so it reaches 64 KiB near 34 witnesses with pairs and near 68 with the two heads only; chunk it or send a digest of counters first; the rule is in 2.16 ("Batches": whole objects, messages of at most 64 KiB; 122 880 bytes of heads at `MAX_WITNESSES`), tested in W17 | node-engineer | security-lead | inside W-1 | W-1 |
 | W-8 | Criterion of PS-563. Membership gate criterion (ADR 0003 §3.3): the governance-only connection class of G1′, with its negative control (a non-governance stream on it is refused) | node-engineer | security-lead | inside W-1 | W-1 |
 
 No other spike is needed: the vote uses Ed25519 `verify_strict` as ADR 0010 §2.3.5 already does, and the domain rules of
@@ -1508,6 +1590,7 @@ of that row for PS-552: W3, W9 (a witness never breaks H1 or H2), W14 (the move 
 | 2026-11-07 | PS-1027 (security lead SL-PS1027-RULE, CX1) | 2.16 counts a certificate per link, as J7 defines it: `q(n)` votes and at most `q(n)` verifications per link, `n` the size of the counted set of that link (J2, J4); a finality certificate has two links, so at most `2 q(n)` with `n` the larger set; a justified point has one; J7 unchanged (before: `q(n)` votes and at most `q(n)` verifications per certificate, half the J7 count) |
 | 2026-11-07 | PS-1027 (security lead SL-PS1027-RULE, CX3) | J4 source justification against J7 self-verified certificates and the bootstrap row after 2.15 pruning: no edit here; routed to the independent review W-R (PS-562), with the certificate canonical shape |
 | 2026-11-07 | PS-1027 (producer ruling CX2) | Section 7 changes are applied by PS-545 (criterion added in tasks.yaml) |
+| 2026-11-07 | PS-1042 (security lead SL-PS1042; finding F1 MEDIUM of SL-PS1027-RULE; review TD-PS1042-REV) | Witness cap: `MAX_WITNESSES = 64`, derived in 2.16 from the 64 KiB control-plane message (spec §4.3), the `2 q(n)` votes of a finality certificate (J4, J7) and 515 bytes per vote (2.4), with `CERTIFICATE_FRAMING_BYTES` at most 21 246 bytes (no framing: 94 at most); WS4 gains the V2 check "at most `MAX_WITNESSES` witnesses", which covers `0x03` listings and grants; WS3 refuses a list that would pass it; verification at most 86 `verify_strict` per finality certificate, a certificate link whose distinct voters differ from `q(n)` refused before signature work, more than `q(MAX_WITNESSES)` votes on a link refused at decode, a certificate whose `n` cannot be computed yet neither verified nor kept, a sender ships exactly `q(n)` per link (LOW of SL-PS1042-PICK); sync ships every entry a certificate names (the spine, the part above the last final entry, kept competitors) before any certificate and the certificates in ascending order of their point (2.15), and a dropped relayed certificate makes the node sync from the relaying peer (MEDIUM and LOW of TD-PS1042-REV); batches: the connect exchange and sync carry every head, vote and certificate whole, in messages of at most 64 KiB, since the heads alone reach 122 880 bytes at the cap (MEDIUM of SL-PS1042-PICK); the 2.16 derivation states `q(3k) = q(3k + 1) = 2k + 1`, `q(3k + 2) = 2k + 2`; 2.17 item 5, 2.18 DoS, bypass and bootstrap rows, W10 cap, boundary, grant-alone, full-vote, certificate, bootstrap and above-`F` cases, W17 batches case, nine mutation controls, the W-1, W-10 and W-13 rows (W-1 depends on PS-1042). Before: no cap, so a certificate passed 64 KiB above 94 witnesses and finality sync stopped for new and stale nodes |
 
 ## Appendix A. The checkers behind sections 2.5, 2.7 and 9
 

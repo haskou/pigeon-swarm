@@ -3,13 +3,13 @@
 
 - Status: **Accepted**: security-lead approval, round 2, 2026-10-25; user decision D1 = H with M as fallback,
   2026-10-25 (section 8.1). Custom construction: **yes, small** (a new length-prefixed
-  section of the provisioning payload of ADR 0025 §2.8.2, parsed by the new device). The independent security-lead
-  review of card PS-603 is done; code may follow once the public network id is fixed in the spec (section 4.2,
-  "The public network is refused").
-- Closes, once decided, follow-up **F-R2a** of ADR 0025 §2.13 and the second caveat of ADR 0025 §2.14.
+  section of the provisioning payload of ADR 0025 §2.8.2, parsed by the new device). Code (card PS-608) may follow
+  once the public network id is fixed in the spec (card PS-605; section 4.2, "The public network is refused").
+- Closes follow-up **F-R2a** of ADR 0025 §2.13 and the second caveat of ADR 0025 §2.14.
 - **Amends (option H, decided by the user 2026-10-25):** ADR 0025 §2.7 (a new check E7a before the gate), §2.8.2 (a trailer after the
   grant entries), §2.8.3 (N3 parses it; a new step N9 on where the new device sends), §2.8.4 (which network carries
-  the reply). The exact text is in section 9. Nothing of what card PS-594 builds changes (section 6).
+  the reply); applied there (section 9). Nothing of what card PS-594 builds changes (section 6).
+- History: the decision log of section 12; earlier wording in git 79d8b74.
 - Date: 2026-10-25
 
 ## 1. Context
@@ -93,77 +93,29 @@ private networks, for the same reason. The design below covers both.
 
 ## 3. Options
 
-Five options. The first three are the ones the card asks to weigh; H and M answer the gap as section 1.2 restates it.
+Five options: P and G are rejected and U is not chosen (D1, 8.1); H is chosen with M as its fallback. H and M
+answer the gap as section 1.2 restates it.
 
 ### 3.1 Option P: the `pnet` key and a membership certificate in the provisioning
 
-**How.** The existing device puts, for each private network, the network's PSK and a membership certificate (its own,
-or one delegated to the new device) into the provisioning payload. The new device then dials the network's
-node-to-node endpoint as a member.
-
-**Why it cannot be built as stated.**
-
-- The existing device **has neither**: it is a client (section 1.2). Only a node owner receives the PSK and a
-  certificate, "E2EE-encrypted to its owner's identity" (spec §4.6, joining step 3), and the certificate names the
-  owner's **node**, not a device.
-- A certificate for a device would have to name a `PeerId` the device keeps: that makes a stable client key, which
-  ADR 0018 §3.1 rejects (it links every connection of the device at every node, across IP changes), and it makes the
-  device a member of the gated swarm, which ADR 0003 §3.1 and §3.7 reserve for nodes. A "delegated" certificate
-  needs a new governance operation that only administrators can sign (option G).
-- It contradicts spec §4.3 ("The client never holds the `pnet` key").
-
-**If it were built anyway.**
-
-| | Who can decrypt or see the credential | |
-|---|---|---|
-| PSK and certificate in transit | only the new device (libsignal session to the temporary identity); the public node sees 256 KiB of ciphertext | |
-| At rest | every linked device of every member account holds the PSK of each of its networks | |
-
-| Actor | Before | After |
-|---|---|---|
-| Public node of the code | ADR 0025 R7 | unchanged (constant size, encrypted) |
-| Private gateway | the client's IP, mailbox traffic | the device's **stable** per-network `PeerId`, on every connection, linkable across IPs |
-| Other members | nothing about the device | its stable `PeerId` in the governance log (if a certificate is issued) |
-| Network administrators | nothing | must sign a certificate per device (G below) |
-| Anyone who steals one phone | the account's data (threat model §2.6) | **also the PSK of every network of the account**: pnet no longer hides that network's nodes from that thief (spec §4.2, "What an outsider sees") |
-
-**What the private node learns:** the device's stable `PeerId` and, through the log, that the account added a device.
-**Revocation when the device is removed:** removing the device must expel its certificate and **rotate the network's
-PSK** (spec §4.6: expelling rotates the key, by a majority of administrators), for every network of the account,
-every time any member removes any device. **Cost:** a governance redesign (M3), a PSK on every client, an ADR 0018 and
-spec §4.3 reversal. **Rejected.**
+**Rejected.** The existing device would put each network's PSK and a membership certificate into the provisioning.
+It has neither: it is a client (section 1.2), only a node owner receives them (spec §4.6, joining step 3), and the
+certificate names a node. A device certificate needs a stable client key, which ADR 0018 §3.1 rejects, a membership
+of the gated swarm, which ADR 0003 §3.1 and §3.7 reserve for nodes, and a governance operation (G); it contradicts
+spec §4.3 ("The client never holds the `pnet` key"), puts the PSK of every network on every device a thief can take,
+and makes every device removal rotate the PSK of every network of the account (spec §4.6).
 
 ### 3.2 Option G: admission of the new device through the network's governance
 
-**How.** The existing device asks the network's administrators to admit the new device (a new governance operation,
-"admit device", signed up to the admission threshold), and the nodes then accept the device.
-
-| Actor | Before | After |
-|---|---|---|
-| Public node of the code | ADR 0025 R7 | unchanged |
-| Private gateway, other members | nothing about the device | **every member node** replicates the log (spec §4.6), so every node learns, permanently (the log is append-only and hash-chained), that the account added a device, and when |
-| Network administrators | nothing | learn every device addition of every member account and must approve it |
-| New device | — | still knows no node address: G admits it but does not tell it where to connect (section 1.2) |
-
-**What the private node learns:** that the account adds a device, written into a log that every node keeps.
-**Revocation:** a governance operation (expel needs a majority, spec §4.6). **Cost:** a new governance operation in M3;
-approval latency (hours or days for a human administrator) against the 10-minute pending-linking timeout of the
-existing device (ADR 0025 LV10); the reachability gap remains. And it gates something nothing gates today: a client
-endpoint admits any `PeerId` (ADR 0018 O8). **Rejected.**
+**Rejected.** The network's administrators would admit the new device by a new governance operation. Every member
+node would learn, permanently in the replicated log (spec §4.6), that the account added a device, and when; a human
+approval takes longer than the 10-minute pending linking (ADR 0025 LV10); it gates a client endpoint, which admits any
+`PeerId` (ADR 0018 O8); and the new device would still know no node address (section 1.2).
 
 ### 3.3 Option U: v1 does not support linking for private-only accounts
 
-**How.** The existing device refuses to send a provisioning when the account has no public network (before the
-password gate: "this account cannot link a device in v1"), and the new device of a mixed account reaches its private
-networks only after the user enters a node address by hand (option M).
-
-| Actor | Before | After |
-|---|---|---|
-| Everyone | — | unchanged; nothing is learned because nothing is sent |
-
-**What the private node learns:** nothing. **Revocation:** nothing new. **Cost:** none to build (one refusal); a
-private-only account stays on one device in v1 (and loses its account when that device is lost, unless it restores
-from the seed, spec §3.5), which is the usability cost; the spec §3.2 sentence of section 9 states it.
+**Not chosen** (D1, 8.1). The existing device would refuse to link an account without a public network, and a mixed
+account would reach its private networks only through M: a private-only account would stay on one device in v1.
 
 ### 3.4 Option M: the user enters a node address on the new device
 
@@ -171,15 +123,15 @@ from the seed, spec §3.5), which is the usability cost; the spec §3.2 sentence
 device finds no reachable node of the account's networks, it asks the user for a node address; the existing device
 offers to show the address of its own gateway of that network as a QR or text (a `pigeon://` address, spec §4.3).
 
-| Actor | Before | After |
-|---|---|---|
-| Public node of the code | ADR 0025 R7 | unchanged |
-| Private gateway | — | as option H (section 4.6) |
-| Bystander | — | sees the address on screen: the IP and `PeerId` of a private-network node (not a secret, but the network keeps them unlisted, spec §4.3.1 item 4) |
+| Actor | After |
+|---|---|
+| Public node of the code | unchanged from ADR 0025 R7 |
+| Private gateway | as option H (section 4.6) |
+| Bystander | sees the address on screen: the IP and `PeerId` of a private-network node (not a secret, but the network keeps them unlisted, spec §4.3.1 item 4) |
 
 **What the private node learns:** as H. **Revocation:** nothing (an address is not a credential). **Cost:** a second
-transfer by the user inside the LV10 window (10 minutes), a screen on each device, an address on screen. Viable alone;
-recommended as the **fallback** of H (section 4.4, step N9).
+transfer by the user inside the LV10 window (10 minutes), a screen on each device, an address on screen. It is the
+**fallback** of H (D1, section 4.4, step N9).
 
 ### 3.5 Option H (recommended; chosen by the user on 2026-10-25): client-endpoint hints inside the provisioning
 
@@ -202,8 +154,6 @@ Details in section 4; per-actor table in 4.6; revocation in 4.7; cost in section
 | What a private node learns beyond a normal device addition | a stable device `PeerId` | everything, in a permanent log | nothing | as H | **nothing (4.6)** |
 | Device removal | PSK rotation by majority | governance expel | — | — | **nothing to revoke (4.7)** |
 | Contradicts | spec §4.3, ADR 0003 §3.7, ADR 0018 §3.1 | ADR 0018 O8 (adds a gate where none exists) | — | — | **nothing, provided N9 sends class U and class N to different nodes when two are reachable (4.4, ADR 0021 §2.13, Q3); with one reachable node it uses it on separate connections, as that rule allows, and the linkage is residual H-R6** |
-| Changes PS-594 | no | no | no | no | **no** |
-| Changes PS-024 | — | — | one refusal | a screen on each device | **payload trailer, E7a, N3, N9** |
 
 ## 4. Option H in detail
 
@@ -252,7 +202,7 @@ unchanged. Every integer is one byte; there are no varints.
   choice for the network that has no gateway rule. The reader compares each `network_id` with the public network id
   and refuses the whole blob on a match, before it reads that entry's addresses. **Open point:** the byte value of the
   public network id is not yet defined in the spec (spec §4.2 does not give it). It must be fixed there, by the card
-  that owns the spec, before PS-024 is Ready; this ADR does not choose a value.
+  that owns the spec (PS-605), before PS-608 is Ready; this ADR does not choose a value.
 - **Caps before allocation.** Each count and each length is checked against its cap before anything is read or copied
   (handbook: every network input is size-limited before parsing; the whole plaintext is already bounded at 258 048
   bytes).
@@ -269,9 +219,10 @@ unchanged. Every integer is one byte; there are no varints.
   under 1 %.
 - **The provisioning stays 258 048 bytes** (LV8). The trailer changes nothing that the public node of the code or any
   observer can see.
-- **Version.** `provisioning_version` stays `0x01`: the layout is amended before any code exists (PS-024 is in
-  Backlog). If PS-024 has shipped version 1 without the trailer by the time this is decided, the trailer comes as
-  version `0x02` instead and version `0x01` is refused.
+- **Version.** A payload with the trailer has `provisioning_version` `0x02`, and a reader refuses any other value,
+  `0x01` included. `0x01` is the layout without the trailer that card PS-024 built (`PROVISIONING_VERSION` in
+  `crates/sdk/src/linking/payload.rs`); one version byte names one layout, so the trailer cannot reuse it. Card PS-608
+  moves the writer and the reader to `0x02`, with a test that refuses `0x01`.
 
 ### 4.3 The existing device: check E7a, before the password gate
 
@@ -335,19 +286,21 @@ No new value is invented. The option itself is the user's decision D1 (section 8
 
 ### 4.6 What each actor learns (option H against ADR 0025 as decided)
 
-"Before" is ADR 0025 under LV11 as it stands: a private-only account cannot link, and a mixed account's new device
-uses only the public network.
+Without this ADR, under LV11 of ADR 0025, a private-only account cannot link, and a mixed account's new device uses
+only the public network: the private-network gateway (the new device never came, or the linking failed), the other
+members, the network administrators and a node named in the trailer learned nothing of the new device; what the
+public node of the code learns before is in its cell.
 
-| Actor | Before | After |
-|---|---|---|
-| Public node of the code | ADR 0025 §2.11 and R7: the account adds a device, when, both devices' addresses | **unchanged**: the provisioning is still exactly 258 048 bytes and encrypted to the temporary identity; it cannot tell whether a trailer exists or how long it is |
-| Private-network gateway the new device dials | nothing (private-only: linking fails; mixed: the new device never comes) | what it learns from **any** device of the account that connects (spec §4.8 "Gateway node" row). **When two nodes are reachable (the default), the class N node** learns the new device's IP and the `DeviceList` fetch of the account (R3: this IP is interested in account A), the reply `Put` into the existing device's mailbox, whose clear header names the **temporary** `AccountId` and device 1 (an account with no record in the network), and later the new device's bundle publication (step 4, names the account): **"account A adds a device, at IP Y"**, the fact that step 4's `DeviceList` v+1 tells every node of the network anyway; and **the class U node** learns only the new device's IP and its mailbox registrations, with no account named. The two nodes can compare notes only by colluding (they are different nodes of the network; a fresh key per connection leaves nothing else to match). **When only one node is reachable** it sees both classes on separate connections with separate keys and can tie the registrations to account A by IP and time (residual H-R6). No node learns a PSK, certificate or key, or anything of the payload |
-| Other members (replicas, swarm nodes) | nothing | `DeviceList` v+1 and the new device's bundle (public records in that network, as for every linking, spec §4.7); a replica of the existing device's mailbox sees the reply blob's header (temporary `AccountId`), as ADR 0025 §2.11 says for the node that stores that mailbox |
-| Network administrators | nothing | **nothing**: no governance operation, no log entry, no approval |
-| A node named in the trailer that the new device does not reach | nothing | nothing, with one exception: a node with the **wrong peer id** at a listed address (the node left the network, moved, or the address now belongs to another host) is still dialled, so the transport handshake completes before the new device sees the mismatch and closes; that host learns the new device's IP and that it speaks the Pigeon client protocol, nothing of the account |
-| Network observer | — | that the new device's IP talks to a client endpoint (spec §4.8 scanner row: a Pigeon port, not which network) |
-| New device | — | the client endpoints of the account's gateways: the same account and owner |
-| Colluding public node of the code and private gateway | — | the code node maps the temporary `AccountId` to account A (R7); the private node holding the existing device's mailbox sees the temporary `AccountId` write to it; together they tie that mailbox to account A's existing device, which ADR 0021 otherwise hides from a node (residual H-R1). The same pair already ties it for a mailbox in the public network under ADR 0025 §2.11 |
+| Actor | After |
+|---|---|
+| Public node of the code | **unchanged** from ADR 0025 §2.11 and R7 (the account adds a device, when, both devices' addresses): the provisioning is still exactly 258 048 bytes and encrypted to the temporary identity; it cannot tell whether a trailer exists or how long it is |
+| Private-network gateway the new device dials | what it learns from **any** device of the account that connects (spec §4.8 "Gateway node" row). **When two nodes are reachable (the default), the class N node** learns the new device's IP and the `DeviceList` fetch of the account (R3: this IP is interested in account A), the reply `Put` into the existing device's mailbox, whose clear header names the **temporary** `AccountId` and device 1 (an account with no record in the network), and later the new device's bundle publication (step 4, names the account): **"account A adds a device, at IP Y"**, the fact that step 4's `DeviceList` v+1 tells every node of the network anyway; and **the class U node** learns only the new device's IP and its mailbox registrations, with no account named. The two nodes can compare notes only by colluding (they are different nodes of the network; a fresh key per connection leaves nothing else to match). **When only one node is reachable** it sees both classes on separate connections with separate keys and can tie the registrations to account A by IP and time (residual H-R6). No node learns a PSK, certificate or key, or anything of the payload |
+| Other members (replicas, swarm nodes) | `DeviceList` v+1 and the new device's bundle (public records in that network, as for every linking, spec §4.7); a replica of the existing device's mailbox sees the reply blob's header (temporary `AccountId`), as ADR 0025 §2.11 says for the node that stores that mailbox |
+| Network administrators | **nothing**: no governance operation, no log entry, no approval |
+| A node named in the trailer that the new device does not reach | nothing, with one exception: a node with the **wrong peer id** at a listed address (the node left the network, moved, or the address now belongs to another host) is still dialled, so the transport handshake completes before the new device sees the mismatch and closes; that host learns the new device's IP and that it speaks the Pigeon client protocol, nothing of the account |
+| Network observer | that the new device's IP talks to a client endpoint (spec §4.8 scanner row: a Pigeon port, not which network) |
+| New device | the client endpoints of the account's gateways: the same account and owner |
+| Colluding public node of the code and private gateway | the code node maps the temporary `AccountId` to account A (R7); the private node holding the existing device's mailbox sees the temporary `AccountId` write to it; together they tie that mailbox to account A's existing device, which ADR 0021 otherwise hides from a node (residual H-R1). The same pair already ties it for a mailbox in the public network under ADR 0025 §2.11 |
 
 **What the private network node learns, in one line:** that the account adds a device and the new device's IP (the class N node; the class U node only the IP and its registrations), which
 the `DeviceList` v+1 of step 4 and the device's later traffic reveal to it under any option that lets the device
@@ -380,16 +333,16 @@ today (threat model §2.6).
 
 - **PS-594 (crypto-engineer, node side): no change.** The bundle (ADR 0025 §2.2, §2.3), the fingerprint and code
   (§2.4), the wire on `/pigeon/mailbox/1` (§2.5), the node's publish order, witness, lifetime, fetch, close and limits
-  (§2.6), the verified linking target (§2.8.1) and the registry rows (§2.12) are untouched. PS-594 can be scheduled
-  independently of this ADR.
-- **PS-024 (sdk-engineer, the flow): changes (H decided).** The payload builder writes the trailer first and the
+  (§2.6), the verified linking target (§2.8.1) and the registry rows (§2.12) are untouched.
+- **PS-608 (sdk-engineer, the flow; on top of PS-024, Done).** The payload builder writes the trailer first and the
   grants in the remaining room (4.2); check E7a (4.3); N3 parses the trailer (4.4); step N9 with its fallback
   (4.4); tests (section 7, item 7).
-- **ADR 0010 §2.3.1 parser.** H reuses the `client_addresses` entry parser (shape, class, canonical bytes). If PS-024
-  runs before the rendezvous card (PS-030) builds it, PS-024 builds that parser where PS-030 can reuse it, in
+- **ADR 0010 §2.3.1 parser.** H reuses the `client_addresses` entry parser (shape, class, canonical bytes). If PS-608
+  runs before the rendezvous card (PS-030) builds it, PS-608 builds that parser where PS-030 can reuse it, in
   `crates/net`, so the two never diverge (requirement on the scheduling, not a new rule).
-- **Cost of H:** about 1 point inside PS-024 (a length-prefixed section, one check, one step, their tests); no node
-  change; no governance change; no spec value.
+- **Cost of H:** card PS-608, 3 points on the board (a length-prefixed section, one check, one step, their tests); no node
+  change; no governance change; no new spec value (the public network id it refuses is a spec value that card PS-605
+  fixes, 4.2).
 
 ## 7. Custom-construction checklist for the security lead
 
@@ -406,7 +359,7 @@ today (threat model §2.6).
 6a. Class U and class N go to different hinted nodes when two are reachable (ADR 0021 §2.13, Q3); the existing device
    lists at least two distinct nodes per network when it knows them (4.1, 4.4).
 6b. The trailer never lists the public network id (4.2).
-7. **Tests PS-024 must ship** (real libsignal, no fake crypto; each refusal with a planted-bug control that skips the
+7. **Tests PS-608 must ship** (real libsignal, no fake crypto; each refusal with a planted-bug control that skips the
    check and is then accepted): `a_trailer_network_absent_from_the_identity_doc_refuses_the_provisioning`,
    `trailer_networks_out_of_order_refuse_the_provisioning`, `a_duplicate_trailer_network_refuses_the_provisioning`,
    `an_address_count_of_zero_or_above_eight_refuses_the_provisioning`,
@@ -448,58 +401,21 @@ today (threat model §2.6).
 
 ## 9. Changes in other documents (D1 = H)
 
-Applied by this card: the threat model gains rows in §2.11 (section "Linking into private networks"); ADR 0025 §2.13
-and §2.14 point to this ADR at F-R2a, and its §11 records it; the ADR 0025 digest points to it.
+All applied. By card PS-603: the threat model rows in §2.11 (section "Linking into private networks"); ADR 0025 §2.13
+and §2.14 point to this ADR at F-R2a, and its §11 records it; the ADR 0025 digest points to it. By card PS-606, the
+exact texts for D1 = H, now in force there: ADR 0025 §2.7 (E7a), §2.8.2 (the trailer, and the payload length in "One
+encoding"), §2.8.3 (N3 parses the trailer; N9), §2.8.4 (the reply goes to a reached network) and §2.14 (private
+networks are reached through hints); spec §3.2 step 1 and §4.3.1 item 2. The exact texts are in git 79d8b74.
 
-Exact text for the cards that own the other documents (D1 = H, decided 2026-10-25):
-
-- **ADR 0025 §2.7**, insert after E7: "**E7a. The linking can finish** (ADR 0026 §4.3). At least one network of the
-  account's `IdentityDoc` must be one where this device holds its own write grant and that is the public network or
-  is listed with at least one address in the trailer of 2.8.2; otherwise stop before E8, with the message of ADR 0026
-  §4.3. No seed is sent for a linking that cannot finish."
-- **ADR 0025 §2.8.2**, after the entry table: "After the last entry comes the **trailer of client-endpoint hints**
-  (ADR 0026 §4.2): `hint_network_count (1) || [network_id_length (1) || network_id || address_count (1) ||
-  [address_length (1) || address] x address_count] x hint_network_count`. The payload is exactly `87 + sum of entry
-  lengths + trailer length` bytes. The trailer is planned before the grants." In the "One encoding" bullet, replace
-  "the payload is exactly `87 + sum of entry lengths` bytes" with "the payload is exactly `87 + sum of entry lengths +
-  trailer length` bytes (ADR 0026 §4.2)".
-- **ADR 0025 §2.8.3 N3**, append: "and the trailer of ADR 0026 §4.2 (counts of at most the networks of the frame's
-  `IdentityDoc` other than the public network, order, each network in the `IdentityDoc` and not the public network id
-  (a byte value that spec §4.2 must still define before PS-024 is Ready), each address under ADR 0010 §2.3.1)". After N8, add: "**N9.** Reach the account's networks through the trailer,
-  keeping up to two distinct nodes per network (class N to the first, class U to the second; one node only when only
-  one is reachable), and send the reply on a reached network (ADR 0026 §4.4)."
-- **ADR 0025 §2.8.4**, in "When the new device sends it", replace "by `Put` into the existing device's mailbox with
-  the grant whose sender is the existing device" with "by `Put` into the existing device's mailbox of a network that
-  the new device reached (ADR 0026 §4.4, N9), with the grant whose sender is the existing device for that network".
-- **ADR 0025 §2.14**, replace the bullet "Private-only accounts cannot finish linking (follow-up F-R2a, 2.13)" with:
-  "**Private networks are reached through hints (ADR 0026).** The provisioning carries client-endpoint addresses of
-  the account's private-network nodes; the new device uses them for R3, the reply and its mailboxes. No credential is
-  involved: a client never holds the `pnet` key and a client endpoint admits any `PeerId`."
-- **Spec §3.2**, in step 1, after "a node of a private network refuses the linking requests at its gate.", add: "The
-  existing device puts into the provisioning the client-endpoint addresses of a few nodes of each of the account's
-  private networks, so the new device can reach them; no network key or certificate is carried, because a client
-  never holds them (ADR 0026)."
-- **Spec §4.3.1**, item 2, append: "A linking provisioning carries the client-endpoint addresses of a few nodes of
-  each of the account's private networks, chosen by the existing device from its known nodes (ADR 0026)."
-- **Spec §4.8**, in the row "Node of a linking code", no change (the provisioning size is constant). No new row: the
-  private gateway learns what the "Gateway node" row already lists.
-
-Option U was **not chosen** (D1, 8.1); its text is withdrawn.
+Spec §4.8 needs no change: the provisioning size is constant, so the row "Node of a linking code" stays as it is,
+and there is no new row, because the private gateway learns what the "Gateway node" row already lists.
 
 ## 10. Compliance with the card
 
-| Card requirement | Where |
-|---|---|
-| Design how a new device receives or proves the right to reach those networks | 1.2 (the right already exists per account; the gap is reachability), 3.5, section 4 |
-| Credential in the provisioning; admission by the existing device; v1 does not support it | 3.1 (P), 3.2 (G), 3.3 (U), plus M (3.4) and H (3.5) |
-| For each: who can decrypt or see, per-actor before/after, what the private node learns, revocation, cost | 3.1 to 3.4, 4.6, 4.7, section 6 |
-| Threat model rows | `docs/security/threat-model.md` §2.11, "Linking into private networks"; section 5 |
-| ADR amendment or new ADR | this ADR; pointers in ADR 0025 §2.13, §2.14, §11 |
-| ADR 0018 §3.1 and stable-key linkage | 1.3, 4.4 (fresh key per connection, class U and N apart); P rejected for the stable key |
-| No hand-rolled primitive; custom construction flagged | section 7 |
-| Does it change PS-594 | section 6: no |
-| Independent security-lead review, at most two rounds | in the card's Review column (reviewer: security-lead) |
-| User decision recorded | D1 = H with M as fallback, user 2026-10-25 (8.1) |
+Design card PS-603 (Done) is answered by sections 1.2 (the right already exists per account; the gap is
+reachability), 3 and 4, the threats of section 5 and the threat model §2.11 (`docs/security/threat-model.md`,
+"Linking into private networks"), the effect on cards in section 6, the checklist of section 7 and the user decision
+D1 (8.1); the table that mapped each card requirement is in git 79d8b74.
 
 ## 11. References
 
@@ -517,3 +433,9 @@ Option U was **not chosen** (D1, 8.1); its text is withdrawn.
 | 2026-10-25 | PS-603 (rework after security-lead review SL-R6, round 1 of 2) | N9 keeps up to two distinct hinted nodes per network, class N to one and class U to the other (ADR 0021 §2.13, Q3), and the existing device prefers two nodes (1.3, 3.6, 4.1, 4.4, 4.5 HV4 and HV5, 4.6, 7 item 6a, new residual H-R6); the trailer refuses the public network id and its count is capped at the non-public networks (4.2, HV3, 7 item 6b, H-T4, section 9 N3); H-T6 no longer claims the `/p2p` check proves membership, new residual H-R5, and 4.6 says a wrong-peer-id host learns the new device's IP; the dial order is bytewise and irrelevant to security (4.1); two tests added (7 item 7) |
 | 2026-10-25 | PS-603 (rework after security-lead review SL-R7, round 2 of 2) | Status set to Accepted (security-lead approval, round 2; D1 = H with M as fallback). The public network id is no longer cited as defined by spec §4.2: its byte value must be fixed in the spec before PS-024 is Ready (4.2, 4.4, section 9). H-R6 names the cross-network case and the follow-up to ADR 0021 §2.13. Four tests added (7 item 7). N9: "the first two" is by position in the list; step 4 goes to the class N node of each reached network (4.4) |
 | 2026-10-30 | PS-606 (review SL-PS606, fix before Done) | Notes only, nothing decided. Section 9 quotes the spec §3.2 sentence "a node of a private network refuses the linking requests at its gate"; PS-606 rewrote it to the text of ADR 0025 §2.14 "Refusals under (a)" (PS-616: the handler answers `DENIED`, the client endpoint has no gate), so the quote in section 9 no longer matches the spec. **Open point:** 4.2 "Version" assumed that no code existed, but PS-024 already parses `provisioning_version` `0x01` without the trailer, so whether the trailer keeps `0x01` or comes as `0x02` is open for card PS-608 (criterion 6). The code cards of this ADR are now PS-608 (formerly PS-024, PS-683 duplicates it) |
+| 2026-11-07 | PS-1029 (technical-director TD-PS1029) | Body rewritten as the decision in force; no rule added, dropped or changed in meaning; headings and section numbers, sections 1 and 2, 3.4 "How", 3.5, the 3.6 rows P to H, 4.1 to 4.5 (but the 4.2 "Open point" card and the 4.2 "Version" bullet, K1), 4.7, section 5, section 7 (but the card of item 7), section 8 (the user decision D1 and residuals H-R1 to H-R6) and section 11 unchanged; contradictions K1 and K2 listed on the card with both texts, K1 ruled by the security lead, K2 by the producer (rows below) |
+| 2026-11-07 | PS-1029 (technical-director TD-PS1029, summary) | Header: "once decided" and the PS-603 review sentence cut, code card PS-608 and spec card PS-605 named, section 9 marked applied, History line added; section 3: options P and G (rejected) and U (not chosen) cut to their reasons, the Before column of the M table cut, M named the fallback of H by D1; 3.6: the rows "Changes PS-594" and "Changes PS-024" cut (section 6 states the effect on cards); history in git 79d8b74 |
+| 2026-11-07 | PS-1029 (technical-director TD-PS1029, summary) | Board and tasks.yaml win on cards and points: the code card is PS-608 (PS-024 Done, PS-683 merged into PS-608) in 4.2 "Open point", section 6 and section 7 item 7; the spec card of the public network id is PS-605; the cost of H is card PS-608 at 3 points; PS-594 is Done, its scheduling sentence cut; PS-030 is still in Backlog, so the parser requirement of section 6 stays; history in git 79d8b74 |
+| 2026-11-07 | PS-1029 (technical-director TD-PS1029, summary) | 4.6: the Before column cut, the intro keeps the state before in one sentence (the four actors that learned nothing), the public node's cell says "unchanged from ADR 0025 §2.11 and R7"; section 9 (applied by PS-603 and PS-606) cut to where each text landed, the spec §4.8 "no change" sentence kept, which also retires the stale spec §3.2 quote that the 2026-10-30 row names; section 10 (compliance with design card PS-603, Done) cut to one paragraph; history in git 79d8b74 |
+| 2026-11-07 | PS-1029 (security-lead ruling SL-PS1029-RULE, K1) | 4.2 "Version" decided: the trailer comes as `0x02` and a reader refuses any other version, `0x01` included. `0x01` is the layout without the trailer that PS-024 built (Done 2026-10-28, `PROVISIONING_VERSION` = 1), and one version byte names one layout. Decided now, after PS-024 shipped, so the fallback clause of the 2026-10-25 text applies, as card PS-608 states (SL-PS736); this closes the open point of the 2026-10-30 row. `reply_version` and the overflow `batch_version` stay `0x01` (their layouts are unchanged). Code writes and reads `0x01` today; card PS-608 (criteria 6 and 8) moves it to `0x02` |
+| 2026-11-07 | PS-1029 (producer ruling, note 2026-11-07 15:42, K2) | 6 "Cost of H": "no spec value" now says that H adds no new spec value and needs the public network id that card PS-605 fixes in the spec (4.2) |

@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0001 — Seed format and identity derivation
 
-- Status: **Accepted** (card PS-066 Done; amended in place by card PS-079, see section 9 "Amendments"; amended text is marked `[A1]` (first pass) and `[A2]` (rework after security-lead review SL-PS079); and by card PS-112 (decision SL-PS112, applied by PS-136), marked `[A3]` (rule 9 only); and by card PS-131 (SL-PS131), marked `[A4]` (registry of `pigeon.` strings and signing domains, 2.3 only); and by card PS-156, marked `[A5]` (identity-key signing domains and username hash prefixes in the same registry, 2.3 only); and by card PS-090, marked `[A6]` (the identity-key domains of ADR 0011 in the same registry, 2.3 only); and by card PS-093, marked `[A7]` (the local-protection strings of ADR 0002 and ADR 0008 in the same registry, 2.3 only); and by card PS-021, marked `[A9]` (the database-key AAD string and the kind "AEAD associated data", 2.3 only); and by card PS-234, marked `[A10]` (the hedged-randomness HKDF infos of ADR 0013 in the same registry, 2.3 only); and by card PS-308, marked `[A14]` (the swarm-key hash prefixes and the bundle and prekey-batch signing domains of ADR 0014 in the same registry, 2.3 only); and by card PS-811, marked `[A28]` (the short device fingerprint: section 2.10, one registry row in 2.3, the 2.9 encoding bullet and one open point of section 5); and by card PS-827, marked `[A29]` (the confirm domain of the temporary intro queue, one registry row in 2.3 only); and by card PS-864, marked `[A30]` (the seal of a received write key, two registry rows in 2.3 only))
-- Date: 2026-10-22 (amended 2026-10-22)
-- Author: CE-PS066, amended by CE-PS079 and CE-PS079-r2 (crypto-engineer) · Reviewer: security-lead
+- Status: **Accepted** (card PS-066 Done). The body states the decision in force; every amendment, with its tag, card and history, is in section 9 ("Decision log")
+- Date: 2026-10-22 (last amended 2026-11-07, section 9)
+- Author: CE-PS066 (crypto-engineer); the author of each amendment is named in section 9 · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §3.1, §3.2, §3.4, §3.5, §4.4
 - Inputs: spike S2 report, libsignal APIs (§2, §3, §5; studio-internal), security review of S2
 - Evidence: spike code `spikes/s2-kat/` (studio-internal, throwaway; 8 tests, all green; reproduce command in section 8)
@@ -76,7 +76,7 @@ Explicit non-rules (each one would alias different seeds or hide an error):
 4. **The error never contains the offending character** (libsignal's does, l.169). `index` is the
    0-based character index in the original input and reveals nothing about the seed.
 
-**[A1] Compatibility rule for the separator set.** The set of skipped separators in the table above
+**Compatibility rule for the separator set.** The set of skipped separators in the table above
 is part of the frozen format, because a user may have written their seed down with any of them.
 - **Widening is backward compatible and allowed**, by an addendum to this ADR: adding a separator
   that was `InvalidCharacter` before only turns a former error into an accepted input; every input
@@ -85,17 +85,17 @@ is part of the frozen format, because a user may have written their seed down wi
 - **Narrowing is never allowed**: removing a separator would make a seed that someone wrote down
   with it unreadable, which for a system with no identity backup (§3.5) is account loss. Moving a
   skipped character to "rejected", or the reverse for a kept character, is a breaking change.
-- **Pinned by a test** in `crates/crypto` (`separator_set_is_pinned`): it holds the list below as a
-  literal and asserts (a) every listed scalar is skipped and is not counted (this assertion is only
+- **Pinned by tests** in `crates/crypto`: they hold the list below as a literal and assert (a) every
+  listed scalar is skipped and is not counted (`separator_set_is_pinned`; this assertion is only
   ever extended, never edited to remove an entry), and (b) over **all** Unicode scalar values
   U+0000 to U+10FFFF, the set of scalars the normalizer skips is exactly this list, so widening has
   to edit the literal and the ADR in the same change. The pinned list has 12 scalars: U+0020, U+0009,
   U+000A, U+000D, U+00A0, U+002D, U+2010, U+2011, U+2012, U+2013, U+2014, U+2015.
-- **[A2] The test covers the whole classification, not only the skipped set.** Pinning only the
+- **The test covers the whole classification, not only the skipped set.** Pinning only the
   separators would let a change that moves a scalar between *kept* and *rejected* (for example
-  accepting a fullwidth letter, or rejecting a digit) pass unnoticed. The test is
-  renamed `normalizer_classification_is_pinned` (`separator_set_is_pinned` stays as the name of its
-  separator assertion (a)) and holds, as literals in the test file:
+  accepting a fullwidth letter, or rejecting a digit) pass unnoticed. The test
+  `normalizer_classification_is_pinned` (with `separator_set_is_pinned` as its separator
+  assertion (a)) holds, as literals in the test file:
   - KEPT (36): `0-9`, `a-z`; KEPT-LOWERCASED (26): `A-Z`, each mapped to its ASCII lowercase
     letter (the 26 pairs are listed, not computed with `to_ascii_lowercase`, so a wrong mapping
     cannot cancel itself); SKIPPED (12): the list above; REJECTED: every other scalar value.
@@ -158,25 +158,32 @@ Rules for labels:
 
 The HKDF labels above are one kind of `pigeon.` string. The other kinds are the prefix of the `AccountId`
 hash (2.9) and the domain-separation prefixes of the messages signed with the **device auth key**
-(`crates/crypto/src/device_auth.rs`, `XEdDSA`, spec §3.2). This table lists all of them side by side; it
-is the registry for every kind, and `crates/proto/src/signing_domains.rs` checks it against the code.
-**[A5]** It also lists the signing domains of the **account identity key** (records signed by the identity
-key, first `HandleEntry`, spec §3.6.4) and the hash prefixes of the username index keys (spec §3.6.4).
+(`crates/crypto/src/device_auth.rs`, `XEdDSA`, spec §3.2), and the kinds listed below. This table lists all of
+them side by side; it is the registry for every kind, and `crates/proto/src/signing_domains.rs` checks it against
+the code. It also lists:
+
+- the signing domains of the **account identity key**: the records signed by the identity key (`HandleEntry`,
+  spec §3.6.4; `IdentityDoc`, `DeviceList`, `Profile`, the governance-log operation, the MLS binding certificate;
+  ADR 0011 maps each record to its domain), and the hash prefixes of the username index keys (spec §3.6.4);
+- the local-protection strings (ADR 0002 §2.6, ADR 0008 §2.8 and §2.9): the unlock and factor HKDF infos, the
+  RFC 9380 `hash_to_curve` DSTs of the factor peer points (kind "hash-to-curve DST") and the fixed messages a TPM
+  key MACs or signs (kind "hardware input");
+- the purpose strings at the start of the associated data of an AEAD under the root key (kind "AEAD associated
+  data"; records below);
+- the strings of the sealed rendezvous record of a private network (ADR 0010 §2.3): three HKDF infos under the
+  network key, the hedged nonce domain, and the envelope domain signed with a node's per-network libp2p key (kind
+  "signing domain (node network key)", rules below);
+- the strings of the mailbox write permission (ADR 0021 §2.10): two hash prefixes, two HKDF infos, one signing
+  domain of the device auth key and, in two kinds, the domains signed with the mailbox key and with the mailbox
+  write key (rules below); two older domains are marked retired.
+
 A row whose "Defined in" cell starts with "not yet in code" is fixed by the design but not yet written in
-the code (rules below). **[A6]** It also lists the domains of the other records the identity key signs
-(`IdentityDoc`, `DeviceList`, `Profile`, the governance-log operation, the MLS binding certificate); ADR 0011 maps
-each record to its domain. **[A7]** It also lists the local-protection strings (ADR 0002 §2.6, ADR 0008
-§2.8 and §2.9): the unlock and factor HKDF infos, the RFC 9380 `hash_to_curve` DSTs of the factor peer points
-(kind "hash-to-curve DST") and the fixed messages a TPM key MACs or signs (kind "hardware input"). **[A19]** It also
-lists the strings of the sealed rendezvous record of a private network (ADR 0010 §2.3): three HKDF infos under the
-network key, the hedged nonce domain, and the envelope domain signed with a node's per-network libp2p key (kind
-"signing domain (node network key)", rules below). **[A21]** It also lists the strings of the mailbox write permission
-(ADR 0021 §2.10): two hash prefixes, two HKDF infos, one signing domain of the device auth key and, in two new kinds, the
-domains signed with the mailbox key and with the mailbox write key (rules below); two older domains are marked retired. Strings of
-these kinds and HKDF infos may have more than one dot-separated segment before the version,
-`pigeon.<segment>(.<segment>)*.v<N>` (ADR 0002 §2.6 already writes `pigeon.<purpose>[.<mode>].v<N>`); a signing
-domain of either key and a hash prefix keep the one-purpose form `pigeon.<purpose>.v<N>` (both are prefixes of
-variable data), and signing domains keep their prefix rules below.
+the code (rules below). HKDF infos, hash-to-curve DSTs, hardware inputs and AEAD associated data may have more
+than one dot-separated segment before the version, `pigeon.<segment>(.<segment>)*.v<N>` (ADR 0002 §2.6 already
+writes `pigeon.<purpose>[.<mode>].v<N>`); a signing domain of any key and a hash prefix keep the one-purpose form
+`pigeon.<purpose>.v<N>` (both are prefixes of variable data), and signing domains keep their prefix rules below.
+Tests: `every_registered_string_follows_the_label_form` (per kind), planted-bug controls
+`a_signing_domain_or_hash_prefix_may_not_use_the_segmented_form` and `malformed_segmented_labels_are_refused`.
 
 <!-- pigeon-string-registry:start -->
 | String | Bytes | Kind | Input it separates | Defined in | Use |
@@ -261,6 +268,28 @@ variable data), and signing domains keep their prefix rules below.
 | `pigeon.rendezvous-envelope.v1` | 29 | signing domain (node network key) | Ed25519 signature by a node's per-network libp2p identity key | not yet in code (PS-030, `pigeon-proto`) | **[A19]** Envelope of the sealed rendezvous record: `"pigeon.rendezvous-envelope.v1" \|\| u8 blob version \|\| name public key (32) \|\| u64 BE seq \|\| body` (ADR 0010 §2.3.5) |
 <!-- pigeon-string-registry:end -->
 
+Rules for every kind:
+
+- No registered string contains `0x00` (the form check refuses it). A hedged derivation writes
+  `info = domain ‖ 0x00 ‖ context` (ADR 0013 §3.2), so the separator ends the domain unambiguously and
+  prefix-relatedness between these infos is harmless, as for every HKDF info.
+- A hash-to-curve DST, a hardware input and an AEAD associated data string are never a prefix of a signed
+  message, so the prefix rules of signing domains do not apply to them; distinctness from every other
+  registered string does.
+- The swarm-key hash prefixes of ADR 0014 §2.3 end in `-key`, so none is a prefix of a signing domain
+  (`pigeon.profile-key.v1` against `pigeon.profile.v1`).
+- The lists are checked across every key: `all_signing_domains` feeds the prefix-free and cross-protocol checks
+  (`no_two_signing_domains_are_prefix_related`, `no_signing_domain_is_prefix_related_to_a_libsignal_signing_context`);
+  strings of the other kinds are in `OTHER_PIGEON_STRINGS`. Pins of single domains:
+  `the_device_auth_list_registers_the_session_binding_domain`, `the_device_auth_list_registers_the_intro_read_domain`,
+  `the_mailbox_key_lists_register_their_domains`.
+- Not registered here: the membership certificate, the join request and the node administration actions
+  (their design cards register them, ADR 0011 §2.2); the public-network string `pigeon.rendezvous.public.v1`
+  (ADR 0010 §2.2, spec §4.3.1), which is hashed whole into the well-known provider key and does not fit the
+  one-purpose form of a hash prefix: PS-030 registers it when it writes it, with a kind for a whole hashed
+  string or a renamed string (ADR 0010 §5); and the spike labels `pigeon.rendezvous.v1/name/` + slot and
+  `pigeon.rendezvous.v1.enc` (spike only).
+
 Rules for signing domains of the device auth key:
 
 - **No signing domain is a prefix of another** (and no two are equal). A signed message is
@@ -276,17 +305,19 @@ Rules for signing domains of the device auth key:
 - Signing domains are defined in `pigeon-proto`, next to the function that builds the signed message,
   because node and client both build it from there. A retired domain stays in the table and in the list:
   old signatures still exist.
-- Adding a signing domain (card PS-123 will add the registration one) is one row here, by addendum, and
+- Adding a signing domain is one row here, by addendum, and
   one line in `DEVICE_AUTH_SIGNING_DOMAINS` (`crates/proto/src/signing_domains.rs`). The tests in that file
   fail when two registered domains are prefix-related or equal, when a domain does not follow the form,
   when any string literal starting with `pigeon.` in a `.rs` file under `crates/` or `apps/` is not in the
   lists, and when this table and the lists differ (string, byte count or kind, in both directions).
   Prefix-relatedness between HKDF infos, or between an info and a domain, is harmless (they are
-  inputs of different functions) and is not checked; distinctness is.
+  inputs of different functions) and is not checked; distinctness is. Known escapes of the literal scan,
+  left as follow-up fixtures: a string built with `concat!` or from separate tokens, and a domain written as
+  a byte array.
 
-**[A5] Rules for signing domains of the account identity key** (spec §3.6.4):
+**Rules for signing domains of the account identity key** (spec §3.6.4):
 
-- The identity key signs records (today `HandleEntry`) as `domain || fields`, with the same rules as the
+- The identity key signs records (the identity-key rows of the table) as `domain || fields`, with the same rules as the
   device auth key: every message it signs for Pigeon starts with a registered identity-key domain; no
   identity-key domain is a prefix of another or equal to one; the form is `pigeon.<purpose>.v<N>`; a
   purpose never goes to `.v10`; a retired domain stays registered; the domain is defined in
@@ -314,12 +345,12 @@ Rules for signing domains of the device auth key:
   check that every registered string is still found in the code skips those strings; in exchange,
   `no_designed_string_is_in_the_code_yet` fails as soon as the code defines one, and
   `the_adr_marks_exactly_the_designed_strings_as_not_yet_in_code` fails when the list and the "Defined in"
-  cells disagree. So the implementing card (PS-157 for the three [A5] strings) must take the string off
+  cells disagree. So the implementing card (named in the "Defined in" cell) must take the string off
   that list, name its constant in the right list, and write the real "Defined in" cell. Registering a
   string before it is coded keeps any other card from taking a prefix-related or equal name meanwhile.
-- **[A6]** See also ADR 0011 (`docs/adr/0011-identity-signing-domains.md`): which record each identity-key domain signs, and the proof that no signing domain collides with a libsignal signing context or a protobuf message.
+- See also ADR 0011 (`docs/adr/0011-identity-signing-domains.md`): which record each identity-key domain signs, and the proof that no signing domain collides with a libsignal signing context or a protobuf message.
 
-**[A19] Rules for signing domains of the node network key** (ADR 0010 §2.3.5): a node's per-network libp2p
+**Rules for signing domains of the node network key** (ADR 0010 §2.3.5): a node's per-network libp2p
 identity key (Ed25519, ADR 0003 §3.1) signs the envelope of the sealed rendezvous record as `domain || fields`,
 with the rules of the two keys above (form `pigeon.<purpose>.v<N>`, prefix-free against every other signing domain
 of every key, never `.v10`, retired domains stay, defined in `pigeon-proto`). The list is `NODE_KEY_SIGNING_DOMAINS`
@@ -331,7 +362,7 @@ signed bytes start with the varint length of their domain and the domain (`libp2
 `a_domain_prefix_related_to_a_libp2p_context_is_reported`); every `pigeon.` domain starts with `p` (`0x70`), which
 would be the length byte of a 112-byte envelope domain, and libp2p defines none.
 
-**[A21] Rules for signing domains of the mailbox key and of the mailbox write key** (ADR 0021 §2.1, §2.10): a mailbox
+**Rules for signing domains of the mailbox key and of the mailbox write key** (ADR 0021 §2.1, §2.10): a mailbox
 key `MK` and a write key `WK` are libsignal key pairs (`XEdDSA`), never the device auth key, the identity key or any key
 derived from them or from the seed. Each has its own list in `crates/proto/src/signing_domains.rs`, with the rules of the
 device auth key: `MAILBOX_KEY_SIGNING_DOMAINS` (`pigeon.mailbox-keys.v1`, `pigeon.mailbox-read.v1`) and
@@ -340,11 +371,43 @@ domain is prefix-free against every domain of every other list (`no_identity_key
 covers all lists), never `.v10`, defined in `pigeon-proto` once coded, and starts with `p` (`0x70`), never a libsignal key
 type byte. The intro-read proof stays in `DEVICE_AUTH_SIGNING_DOMAINS`. **Retired domains.** The registry has no separate
 marker: a retired string stays in its table row and its list (rule above) and its "Use" cell says **Retired**, with the
-cards after which it is never signed again. `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are retired by
-[A21]; they stay in `crates/proto/src/challenge.rs` (`GET_PROOF_DOMAIN`, `REGISTER_PROOF_DOMAIN`) and in the device auth
-key list although nothing signs them any more (PS-498 and PS-501, done, removed the last use), and the scan keeps
+cards after which it is never signed again. `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are retired
+(ADR 0021 §2.10); they stay in `crates/proto/src/challenge.rs` (`GET_PROOF_DOMAIN`, `REGISTER_PROOF_DOMAIN`) and in the device auth
+key list although nothing signs them any more (cards PS-498 and PS-501 removed the last use), and the scan keeps
 requiring them there. `pigeon.random.mailbox-id.v1` is withdrawn: it was never
 defined in code and stays in `DESIGNED_NOT_YET_IN_CODE` so that no other card takes the name.
+
+**Records sealed under the root key** (kind "AEAD associated data"; AAD and nonce of each in its rows). Each is
+sealed with AES-256-GCM under the root key, with a hedged 12-byte nonce of its own domain (ADR 0013 §3.2). Known
+answers: rows of `crates/crypto/tests/vectors/hedge_kat.txt`, computed by `hedge_kat_openssl.sh` (OpenSSL) and
+checked with Python `hmac` (ADR 0013 rule 3.8.2).
+
+- **Private prekeys** (`crates/crypto/src/local_protection/prekey_wrap.rs`): record
+  `version || nonce (12) || ciphertext || tag (16)`, plaintext `4956 + 69 × count` bytes, `count` at most 100 (the
+  per-device cap of ADR 0014 §2.8).
+- **Mailbox key `MK` and write key `WK`** (`crates/crypto/src/local_protection/mailbox_key_wrap.rs`; ADR 0021 §2.2:
+  "inside SQLCipher"): record `u8 version || nonce (12) || ciphertext of the 32-byte scalar || tag (16)` (61 bytes).
+  The kind is the label, so a sealed `MK` is not a `WK`; the id and the public half are in the AAD, so a record
+  moved to another mailbox, or a `WK` to another registration version, does not open. After the tag, `open` derives
+  the public half and requires it to equal the one given. One nonce domain per kind: a generator that repeats `R`
+  must not repeat a nonce under the root key (ADR 0013 §3.2 D3). Frozen vector
+  `crates/crypto/tests/vectors/mailbox_key_wrap.txt` (oracle `mailbox_key_wrap_oracle.mjs`, Node `node:crypto`).
+- **Received write key** (`crates/crypto/src/local_protection/mailbox_key_wrap/received.rs`): a write key read from
+  a grant is its own type, `ReceivedWriteKey`, never a `MailboxWriteKey` (ADR 0021 section 2.5; user decision
+  2026-11-01, option A of SL-HOLD863), sealed under its own kind with the record layout of `MK` and `WK`. A sealed
+  received key does not open as an own key, nor the reverse, under one root key, mailbox id and public half. The
+  scalar is chosen by the granter: that does not weaken the nonce, because `HK` and `R` stay secret and a repeated
+  `R` with the same scalar and AAD gives the same nonce only over the same plaintext.
+- **Seed**: "The sealed seed" in 2.5.
+
+**Hedged device auth key** (ADR 0013 rows 3 and 9). `DeviceAuthKey` is built only by
+`DeviceAuthKey::generate_hedged(&RootKey, &dyn Clock)` (`S = HK`, no `X`) and `open_sealed`. The process context
+of its row and of the root-key row comes from one helper (`crates/crypto/src/random/process_context.rs`), with one
+counter per domain; `create_password_only_with_seed(…, &dyn Clock, …)` takes the clock port that reads the start
+time once. OS-only keys are never a `DeviceAuthKey` (ADR 0013 row 9 as amended by PS-750): for keys made with no
+profile unlocked, `TemporaryDeviceAuthKey::generate` makes the temporary linking key of ADR 0025 §2.1 and
+`DeviceAuthPublicKey::stand_in` a stand-in public key. Residual risk: a virtual machine resumed twice repeats the
+context too (ADR 0013 R4).
 
 Why these choices:
 
@@ -399,8 +462,7 @@ history OKM   c60c4a996f3667ffb6efc7e62c5da8c4c7dfdea8dc57895fb8a4adb26dae4780
 ```
 
 `crates/crypto` must contain these three vectors as a unit test (no mocks: real libsignal and real
-`hkdf`), and the test must pass unchanged on every libsignal bump. This replaces S2's 32 x `0x2a`
-vector, which did not exercise the 64-character seed path.
+`hkdf`), and the test must pass unchanged on every libsignal bump.
 
 Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/lib.rs`, tests
 `normalization_accepts_case_and_separators` and `normalization_rejects_everything_else_loudly`):
@@ -418,28 +480,28 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
 
 - `Seed` is the only type through which seed bytes enter or leave. Public constructors:
   `Seed::parse_typed(&str)` (2.2) and `Seed::from_provisioning(&[u8])` (strict); a new seed is made
-  only by the creation flow below. **[A2]** `Seed::generate(rng, creation::Token)` is **`pub(crate)`** (never `pub`)
+  only by the creation flow below. `Seed::generate(rng, creation::Token)` is **`pub(crate)`** (never `pub`)
   and takes the creation flow's capability token by value, so its one caller is `creation::begin`:
   `Token` has a private field and no derive (not `Clone`, `Copy` or `Default`) and is made in
-  `creation.rs` only, which has no child module outside `cfg(test)` (PS-758; it replaces the source
-  test that looked for `generate(` calls). There is **no** public
+  `creation.rs` only, which has no child module outside `cfg(test)` (holders: "The seed creation capability"
+  below). There is **no** public
   function that accepts the seed or an IKM as `&[u8]`/`[u8; N]`, and none that returns derived raw
   bytes. The HKDF helper is crate-private and takes `&[u8; 64]` plus a label constant.
-- **[A2] Exactly which items are `pub` for the seed** (this list is also the seed part of the
+- **Exactly which items are `pub` for the seed** (this list is also the seed part of the
   inventory of rule 1):
 
   | Item | Visibility | Note |
   |---|---|---|
-  | **[A8]** `creation::begin() -> Result<PendingSeed, CryptoError>` | `pub` | starts the creation flow; the only caller of `Seed::generate`; takes **no** rng (the OS CSPRNG, `OsRng.unwrap_err()`, is used inside, so no caller can pass a weak or seeded generator; **[A11]** that generator is now ADR 0013's aborting draw path `AbortingRng`: a failure aborts the process instead of panicking); `Err(Internal)` only if libsignal's output is not a canonical seed (the fallback trigger of 2.6) |
+  | `creation::begin() -> Result<PendingSeed, CryptoError>` | `pub` | starts the creation flow; the only caller of `Seed::generate`; takes **no** rng (the OS CSPRNG is used inside, through ADR 0013's aborting draw path `AbortingRng` over `OsRng`, so no caller can pass a weak or seeded generator, and a failure aborts the process instead of panicking); `Err(Internal)` only if libsignal's output is not a canonical seed (the fallback trigger of 2.6) |
   | `PendingSeed` (the type) | `pub` | no `pub` constructor, no `pub` field, no `Default`/`From`/`Clone`; only `begin` creates one |
   | `PendingSeed::expose_for_display` | `pub` | see below; the only non-encrypting exit |
-  | `PendingSeed::confirm` | `pub` | consumes `self`, returns **[A8]** `Result<Seed, ConfirmError>` (`NotDisplayed`, `Mismatch`; below) |
-  | **[A8]** `PendingSeed::confirmation_group(&self) -> usize` | `pub` | the 0-based index of the display group the user must retype; not secret (it says where to look, not what is there) |
-  | **[A8]** `creation::GROUP_COUNT` (16), `creation::GROUP_LEN` (4) | `pub` | the display grouping the confirmation asks from (spec §1 "Seed confirmation") |
-  | **[A8]** `error::AlreadyDisplayed`, `error::ConfirmError` | `pub` | errors of the two calls above; no field, no character |
+  | `PendingSeed::confirm` | `pub` | consumes `self`, returns `Result<Seed, ConfirmError>` (`NotDisplayed`, `Mismatch`; below) |
+  | `PendingSeed::confirmation_group(&self) -> usize` | `pub` | the 0-based index of the display group the user must retype; not secret (it says where to look, not what is there) |
+  | `creation::GROUP_COUNT` (16), `creation::GROUP_LEN` (4) | `pub` | the display grouping the confirmation asks from (spec §1 "Seed confirmation") |
+  | `error::AlreadyDisplayed`, `error::ConfirmError` | `pub` | errors of the two calls above; no field, no character |
   | `Seed::parse_typed`, `Seed::from_provisioning`, `Seed::identity`, `Seed::history_key`, the encrypting persist/provision functions | `pub` | as above |
-  | **[A27]** `local_protection::seed_wrap::SealedSeed::seal(&Seed, &RootKey)`, `SealedSeed::open(&self, &RootKey, &[u8; 32]) -> Result<Seed, _>` (the 32 bytes are the stored account binding of the profile) | `pub` | the persist exit (PS-826): the seed leaves only sealed under the root key, for the `SQLCipher` store; `open` returns a `Seed` again, never bytes. The bytes reach the AEAD through `Seed::seal_for_store(SeedSealing)` (`pub(crate)`), read inside `seed/block.rs`; `SeedSealing` has a private field and only `seed_wrap` builds one, in the style of `creation::Token` |
-  | `Seed::generate`, raw buffer access (**[A8]** `Seed::canonical_bytes(creation::Token)`, which only `creation` can call (PS-758), **[A11]** and `Seed::hedge_root_key_into`, which reads the block inside `seed/block.rs`, the seed-hedged root key of ADR 0013 row 3, and the in-place writer `Secret::fill_in_place`), the HKDF helper, the `PendingSeed` constructor | `pub(crate)` / `pub(in crate::creation)` | never `pub` |
+  | `local_protection::seed_wrap::SealedSeed::seal(&Seed, &RootKey)`, `SealedSeed::open(&self, &RootKey, &[u8; 32]) -> Result<Seed, _>` (the 32 bytes are the stored account binding of the profile) | `pub` | the persist exit ("The sealed seed" below): the seed leaves only sealed under the root key, for the `SQLCipher` store; `open` returns a `Seed` again, never bytes. The bytes reach the AEAD through `Seed::seal_for_store(SeedSealing)` (`pub(crate)`), read inside `seed/block.rs`; `SeedSealing` has a private field and only `seed_wrap` builds one, in the style of `creation::Token` |
+  | `Seed::generate`, raw buffer access (`Seed::canonical_bytes(creation::Token)`, which only `creation` can call, and `Seed::hedge_root_key_into`, which reads the block inside `seed/block.rs`, the seed-hedged root key of ADR 0013 row 3, and the in-place writer `Secret::fill_in_place`), the HKDF helper, the `PendingSeed` constructor | `pub(crate)` / `pub(in crate::creation)` | never `pub` |
 
   A client that **receives** a `PendingSeed` (from the SDK, which got it from `begin`) may call
   `expose_for_display` on it, once, and may call `confirm`; it **cannot construct** one and cannot
@@ -450,44 +512,43 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
   opaque value.
 - Derivations are methods: `Seed::identity() -> IdentityPrivateKey` and `Seed::history_key() -> HistoryKey`,
   both Pigeon-owned zeroizing types (spec §3.4.3).
-- **[A1] Every exit of the secret is an encrypting function, with exactly one exception.** Spec §3.4.3
-  says a secret type "only leaves through an explicit function that encrypts it" (since PS-089 it also
-  names this section's single exception). Persisting (into
+- **Every exit of the secret is an encrypting function, with exactly one exception.** Spec §3.4.3
+  says a secret type "only leaves through an explicit function that encrypts it" and names this
+  section's single exception. Persisting (into
   SQLCipher through the encrypting store) and provisioning (the payload of a libsignal message,
   §3.2 step 2) are such functions: they take the destination (store key, session) and return or
   write ciphertext; raw access is a `pub(crate)` helper used only by them and never `pub`. There is
   no bytes getter, no `AsRef<[u8]>`, no `Deref`, no `to_string`.
-- **[A1] The single non-encrypting exception is the one-time display of the seed (spec §3.5, "the seed is
+- **The single non-encrypting exception is the one-time display of the seed (spec §3.5, "the seed is
   shown only once when the account is created").** It is one function, named `expose_for_display`, with
   this contract:
   - Signature shape: `fn expose_for_display<R>(&mut self, show: impl FnOnce(&str) -> R) -> Result<R, AlreadyDisplayed>`
-    (**[A2]** `&mut self` and a `Result`, because the at-most-once rule below needs state; the
-    A1 text showed `&self -> R`). The
+    (`&mut self` and a `Result`, because the at-most-once rule below needs state). The
     closure **borrows** a `&str` that points into the zeroizing buffer (the 64 canonical bytes are
     ASCII, so the view is `core::str::from_utf8` over the buffer, no allocation, no `String`). The
     reference cannot escape the call, and there is no owned `String`/`Vec` variant.
   - **Only on a value of the creation flow, enforced by construction.** `Seed` itself has no method of
     this name. The function belongs to the typestate `PendingSeed`, a type that only the
-    creation module can build (~~`creation::begin(rng)`~~ **[A8]** `creation::begin()`, which is the only caller of `generate`); after the
+    creation module can build (`creation::begin()`, which is the only caller of `generate`); after the
     user confirms part of the seed (spec §3.5, checked inside `crates/crypto`) `PendingSeed` turns
     into a `Seed`, which has no display function. Everything the function needs from `Seed` is
-    `pub(in crate::creation)` or `pub(crate)`, never `pub`. **[PS-089, rewording of the A1 text]**
+    `pub(in crate::creation)` or `pub(crate)`, never `pub`.
     `expose_for_display` itself is `pub` (table above): a client may call it on a `PendingSeed` it
     received, but nothing outside the creation module can construct a `PendingSeed`. `trybuild`
     compile-fail tests prove that `Seed` has no such method and that a `PendingSeed` cannot be built
-    outside the creation module (A2 tests (b) and (c) below); the creation flow reaches the client only
+    outside the creation module (compile-fail tests (b) and (c) below); the creation flow reaches the client only
     through `PendingSeed`.
   - **No generic expose.** There is no `expose` for clipboard, logs, export, QR or any other use; a
-    request for one is a new ADR addendum. Since PS-758 the compiler holds it, not a grep: the
+    request for one is a new ADR addendum. The compiler holds it, not a grep: the
     `PendingSeed` fields are private (`pending_seed_fields_are_private`, E0616), `expose_for_display` is
     the one public exit and `public_items.txt` pins every public item (`tests/public_inventory.rs`), and
     the raw bytes of the seed are readable only inside `seed/block.rs` (a leaf module whose functions
     are a closed list, `the_seed_block_module_has_the_pinned_functions`) and, through
-    `Seed::canonical_bytes(creation::Token)`, by the creation flow. (**[A8]** the crate-private in-place
-    writer of the secret block, formerly `Secret::expose_mut`, is `Secret::fill_in_place`.)
+    `Seed::canonical_bytes(creation::Token)`, by the creation flow. The crate-private in-place
+    writer of the secret block is `Secret::fill_in_place`.
   - It runs at most once per `PendingSeed`: a second call returns `Err(AlreadyDisplayed)` without
     calling the closure (the display is one-time by construction, not only by UI convention).
-  - **[A2] Confirmation (spec §3.5, "the user is asked to confirm part of it").** `PendingSeed::confirm(self, answer)`
+  - **Confirmation (spec §3.5, "the user is asked to confirm part of it").** `PendingSeed::confirm(self, answer)`
     takes `self` **by value** and works only after a successful display (before it: `Err(NotDisplayed)`).
     The answer is normalized with the rules of 2.2 and compared with the seed characters at the
     asked positions using **`subtle::ConstantTimeEq`** (never `==`, `slice::eq` or `starts_with`
@@ -495,7 +556,7 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
     copied); a mismatch zeroizes and frees the buffer. **A failed confirmation restarts the creation with a new seed**: `confirm`
     consumed the `PendingSeed`, so the old seed is gone and the caller runs `creation::begin` again;
     there is no retry against the same seed (the confirmation cannot be used as an oracle for the
-    characters, and the one-time display is not reopened). **[A8]** The user retypes **one of the 16 display
+    characters, and the one-time display is not reopened). The user retypes **one of the 16 display
     groups of 4 characters** (characters `4i` to `4i+3`, `i` in `0..16`), drawn uniformly by `begin`
     from the OS CSPRNG and shown by `confirmation_group()` (user decision 2026-10-23, spec §1 "Seed
     confirmation" and §3.5); a malformed answer (wrong number of kept characters, a rejected
@@ -504,7 +565,7 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
     the client and is a review point (it may draw the text and must not store it in a long-lived
     signal, clipboard or log); the text that the UI framework renders is outside this crate's
     control, like the typed input in section 3.
-  - **[A2] Compile-fail tests (`trybuild`) for this section**, besides those listed above: (a)
+  - **Compile-fail tests (`trybuild`) for this section**, besides those listed above: (a)
     `Seed::generate` cannot be called from a dependent crate; (b) `PendingSeed` cannot be built with a
     struct literal, `Default`, `From` or `Clone`; (c) `expose_for_display` cannot be called on a
     `Seed`; (d) the `&str` of the closure cannot be returned from it (`R` cannot borrow it); (e)
@@ -512,17 +573,51 @@ Normalization vectors (reference implementation and tests in `spikes/s2-kat/src/
 - `Seed`, `IdentityPrivateKey`, `HistoryKey`: no `Debug`, `Display`, `Serialize`, `Clone`, `Copy`,
   `PartialEq`; compile-fail tests (`trybuild`, spec §3.4.3) for each.
 
+**The sealed seed** (spec §3.4 invariant 2; `crates/crypto/src/local_protection/seed_wrap.rs`; AAD and nonce in
+the 2.3 rows). The seed is sealed under the root key and kept inside `SQLCipher`, so a profile reopens with the
+password (and the keychain factor) alone. Record = `u8 version || nonce (12) || ciphertext of the 64 seed bytes ||
+tag (16)` (93 bytes). The root key is per profile, so a record of another profile fails the tag. After the tag the
+plaintext must be one canonical seed (exactly 64 bytes of `[0-9a-z]`, `Seed::from_provisioning`) whose identity
+derives the same `account_id`, else `LocalProtectionError::Malformed` (a record that opens but holds a seed of
+another account is local corruption, like a non-canonical plaintext). The bytes reach the AEAD and nothing else:
+`SeedBlock::seal_for_store(SeedSealing)` is in the closed lists of `crates/crypto/tests/source_scan/capability.rs`;
+`SeedSealing` has a private field, so only `seed_wrap` builds one; `src/seed.rs`, `src/seed/block.rs` and the sink,
+`src/local_protection/seed_wrap.rs`, are in the digest manifest `crates/crypto/tests/capability_files.txt` (a body
+edit there that copies the bytes fails the digest). The record is always written with the account binding in one
+`SQLCipher` transaction (`pigeon_store::account_binding::bind_with_sealed_seed`, through
+`crates/sdk/src/profile/stored_seed.rs` `bind_with_seed`): a new profile and the profile of a recovery in their
+staged database (`device_id::create_database_as`); a profile made before PS-826 by its first open with the seed (it
+is refused by the password-only open, `ProfileError::SeedNotStored`, until then). The activation of a linked device
+(ADR 0025 §2.8.5, step 2) calls the same helper in its staged database, so a crash between the rename (step 4) and
+the open (step 5) leaves a profile that opens with the password alone; step 5 opens with `Profile::open`.
+
+**The seed creation capability** (guard replacement plan rows C3, C4, C5). The compiler holds the creation flow,
+not source tests:
+
+| After | Held by |
+|---|---|
+| `Seed::generate(rng, creation::Token)` | `Token` has a private field and no derive; `creation.rs` makes it and has no non-test child module (a private field is visible to child modules); probes `!Clone`, `!Copy`, `!Default`; the test `the_creation_module_mints_the_token_only_where_pinned` parses the whole of `creation.rs` with `syn` against a closed list of definitions and mentions, refusing every other `mod`, item macro, `include!` and macro call, so a wrapper, a trailing module or a macro that hands one out fails (planted cases in `every_planted_way_to_hand_out_the_token_is_found`); compile-fail cases `seed_generate_is_not_public` (E0624), `creation_token_is_not_nameable` and `creation_token_cannot_be_built_outside_the_crate` (E0603) |
+| The block lives in `seed/block.rs`, a leaf module (its field is invisible to `seed::typed` and `seed::generation`, which can only write a new block through `SeedBlock::filled`); `Seed::canonical_bytes(creation::Token)` | `the_seed_block_module_has_the_pinned_functions` (closed list of functions and of the places that read or write the block) and `every_planted_way_to_read_the_seed_block_is_found`; `seed_canonical_bytes_is_not_public` (E0624) |
+| `PendingSeed` fields and constructor are private; `expose_for_display` is the one public exit | `public_items.txt` lists every public item (`tests/public_inventory.rs`); `pending_seed_fields_are_private` (E0616) and `pending_seed_struct_literal` (E0451) |
+
 ### 2.6 Wrap or re-implement `AccountEntropyPool`: **wrap for generation, parse locally**
 
 This is option (a) of the security review ("wrap") with the part of (b) that is strictly a gain:
 
 | Concern | Decision |
 |---|---|
-| **Generation** | Use libsignal's `AccountEntropyPool::generate(&mut rng)` with the OS CSPRNG (`rand::rngs::OsRng.unwrap_err()` under rand 0.9; **[A11]** now the crate's one aborting draw path `crate::random::AbortingRng` of ADR 0013 §3.6 over the same `OsRng`, health-checked at the first draw (§3.7); the seed itself is not hedged, no secret exists yet, ADR 0013 §3.4). Generation is the only place a subtle bug (modulo bias, short alphabet) could silently weaken every account; upstream does it with `rand`'s unbiased `slice::Choose` (l.39-43) and is shared with Signal. The 64 bytes are copied immediately into our own zeroizing buffer with a `core::fmt::Write` sink writing `Display` output (no heap `String`; test `generate_into_zeroizing_buffer_without_heap_string`), then the pool is dropped. **[A1]** `generate` may leave **one or more** un-wiped stack copies of the 64 bytes (the pool is returned by value, `AccountEntropyPool` is neither `Zeroize` nor wipes on drop, and the compiler may keep temporaries or duplicate moves); this cannot be fixed from outside. Mitigation: `generate`, the `Display` sink and the drop of the pool live in **one small private function** (`#[inline(never)]`, no logging, no other secret, no `.await`, nothing else in its body) so that the frame holding the copies is as short-lived as possible and is overwritten by the next calls; process hardening (`mlock`, no core dumps, spec §3.4.4) is the backstop. |
+| **Generation** | Use libsignal's `AccountEntropyPool::generate(&mut rng)` with the OS CSPRNG through the crate's one aborting draw path `crate::random::AbortingRng` of ADR 0013 §3.6 over `rand::rngs::OsRng` (rand 0.9), health-checked at the first draw (§3.7); the seed itself is not hedged, no secret exists yet, ADR 0013 §3.4. Generation is the only place a subtle bug (modulo bias, short alphabet) could silently weaken every account; upstream does it with `rand`'s unbiased `slice::Choose` (l.39-43) and is shared with Signal. The 64 bytes are copied immediately into our own zeroizing buffer with a `core::fmt::Write` sink writing `Display` output (no heap `String`; test `generate_into_zeroizing_buffer_without_heap_string`), then the pool is dropped. `generate` may leave **one or more** un-wiped stack copies of the 64 bytes (the pool is returned by value, `AccountEntropyPool` is neither `Zeroize` nor wipes on drop, and the compiler may keep temporaries or duplicate moves); this cannot be fixed from outside. Mitigation: `generate`, the `Display` sink and the drop of the pool live in **one small private function** (`#[inline(never)]`, no logging, no other secret, no `.await`, nothing else in its body) so that the frame holding the copies is as short-lived as possible and is overwritten by the next calls; process hardening (`mlock`, no core dumps, spec §3.4.4) is the backstop. |
 | **Parsing typed or received seeds** | Local code (2.2). Not libsignal's `from_str`: (i) it would put a second, un-wipeable copy of the typed secret on the stack for no gain, as the check is length 64 plus class `[0-9a-z]`; (ii) its error echoes the secret character; (iii) the normalization needs its own pass anyway. Equivalence with upstream is enforced by a test, not by calling it. |
-| **Storage / type** | `Seed` is our type: heap storage `Box<Zeroizing<[u8; 64]>>` (zeros allocated first, secret written in place, so moving a `Seed` moves a pointer and leaves no stack copies; **[A1]** the heap allocation itself comes from the locked-allocation port (rule 11), **[A2]** and once PS-080 is Done the `Box<Zeroizing<..>>` is replaced by the port's own handle type, not by a `Box` (rule 11); `Zeroizing<Box<[u8; 64]>>` does **not** compile because `Box<[u8; N]>` is not `Zeroize`, shown in the spike), no `Debug`/`Display`/`Clone`. `AccountEntropyPool` never appears in a public signature, field or error. |
+| **Storage / type** | `Seed` is our type: heap storage `Box<Zeroizing<[u8; 64]>>` (zeros allocated first, secret written in place, so moving a `Seed` moves a pointer and leaves no stack copies; the heap allocation itself comes from the locked-allocation port (rule 11), and once PS-080 is Done the `Box<Zeroizing<..>>` is replaced by the port's own handle type, not by a `Box` (rule 11); `Zeroizing<Box<[u8; 64]>>` does **not** compile because `Box<[u8; N]>` is not `Zeroize`, shown in the spike), no `Debug`/`Display`/`Clone`. `AccountEntropyPool` never appears in a public signature, field or error. |
 | **Derivations of libsignal** (SVR key, `BackupKey`) | Not used by Pigeon. Not wrapped. |
 | **Canary tests** | In `crates/crypto` (dev use of libsignal is allowed there): the equivalence test above; the vectors of 2.4; and test `libsignal_hazards_are_still_true` (Debug/Display leak, `PrivateKey`/`IdentityKeyPair` are `Copy`) so that an upstream change fails loudly and this ADR is revisited. |
+
+The test `generate_into_zeroizing_buffer_without_heap_string` checks that the pool's text lands in the caller's
+zeroizing heap block through the `fmt::Write` sink (same address, 64 alphabet bytes); the generation function names
+no heap type (a counting global allocator would need `unsafe`, which the workspace forbids). Seed generation and the
+confirmation group draw through `crate::random::AbortingRng` (over `OsRng`, poison flag, fixed line with `write_all`,
+`std::process::abort()`); a source test (`tests/source_rules.rs`) refuses `OsRng` outside `src/random.rs` and every
+library call that picks its own generator.
 
 **Fallback to (b)** (generation implemented locally too, `AccountEntropyPool` removed from product
 code and kept only in tests as a format oracle) is triggered by any of: upstream changes alphabet,
@@ -540,7 +635,7 @@ transiently present in our own buffer.
    `KeyPair`, `AccountEntropyPool` do not appear in any `pub` signature, field, trait return or error
    of `crates/crypto`. The one forced exception is the libsignal `IdentityKeyStore` implementation,
    whose trait returns `IdentityKeyPair` by value; it lives in a private module, builds the pair from
-   the seed on each call and is listed in the review. **[A1]** The rest is enforced by a compile-time public-surface check that
+   the seed on each call and is listed in the review. The rest is enforced by a compile-time public-surface check that
    needs no extra tool:
    - `crates/crypto` has `#![deny(clippy::pub_use, unreachable_pub)]` (clippy is already `-D warnings`
      with pedantic on): no `pub use` re-export, so no libsignal type becomes nameable as
@@ -549,10 +644,9 @@ transiently present in our own buffer.
      constructor to its **explicit** signature (for example
      `let _: fn(&Seed) -> IdentityPrivateKey = Seed::identity;`). A signature change, in particular
      one that mentions a libsignal type, is a compile error in that file and therefore a reviewed
-     edit. New public items must be added to the file in the same change. **[A2]** This file alone
-     does not fail when someone adds an item and forgets to bind it; the inventory test below does,
-     and the reviewer's `grep` is no longer the control.
-   - **[A2] Inventory test that fails by itself on any new public item or trait impl.** The file
+     edit. New public items must be added to the file in the same change. This file alone
+     does not fail when someone adds an item and forgets to bind it; the inventory test below does.
+   - **Inventory test that fails by itself on any new public item or trait impl.** The file
      `crates/crypto/public_items.txt` is checked in and is the complete list of the public surface of
      `crates/crypto`, one normalized line per item. The test `crates/crypto/tests/public_inventory.rs`
      parses every `.rs` file under `crates/crypto/src` with `syn` (dev-dependency only, `full`
@@ -587,7 +681,7 @@ transiently present in our own buffer.
    - `cargo-public-api` was considered and **not chosen now**: it builds on rustdoc JSON, which needs
      a nightly toolchain, and the dev image is stable-only (Rust 1.99.1, `docs/dev.md`). If the
      technical-director wants the extra check, it needs its own devops card (tool plus nightly in the
-     derived image); this ADR does not depend on it. **[A2]** If that card is ever done, its
+     derived image); this ADR does not depend on it. If that card is ever done, its
      `public-api` diff replaces the `syn` inventory as the authoritative list (the checked-in list
      becomes its output) and keeps the same rules: it fails on any difference, and the
      silent-pass fixtures above are ported to it. Until then the `syn` inventory is mandatory.
@@ -604,18 +698,18 @@ transiently present in our own buffer.
 4. **Never compare secrets with `==`.** `PrivateKey: PartialEq` is derived over a byte array (not
    constant time; `curve.rs` l.236). Our secret types do not implement `PartialEq`. To compare keys
    compare **public** keys (`PublicKey: PartialEq` on public data is fine). If equality of secret
-   bytes is ever required, use `subtle::ConstantTimeEq` (subtle 2.6) and record why. **[A2]** This is
-   now required once: the seed confirmation of 2.5 compares the user's answer with seed characters
+   bytes is ever required, use `subtle::ConstantTimeEq` (subtle 2.6) and record why. It is
+   required once: the seed confirmation of 2.5 compares the user's answer with seed characters
    with `ConstantTimeEq`.
 5. **Do not call `serialize()` on private material in product code.** `PrivateKey::serialize()`
    (`Vec<u8>`) and `IdentityKeyPair::serialize()` (`Box<[u8]>`) return unwiped heap bytes and, for
    `PrivateKey`, the clamped scalar rather than the seed-derived bytes. Tests may call them. If a
    libsignal trait ever forces it, wrap the result in `Zeroizing` on the same line.
-   **[A1]** The same holds for decryption: the `Vec<u8>` plaintext returned by libsignal
+   The same holds for decryption: the `Vec<u8>` plaintext returned by libsignal
    `message_decrypt` is wrapped as `Zeroizing::new(message_decrypt(..)?)` on the same line, in every
    call in `crates/crypto`, and in particular for the provisioning message that carries the seed
    (§3.2 step 2); `Seed::from_provisioning` reads it through that guard and the guard is dropped at
-   the end of the function. **[A2] Payload format requirement (for the linking card, spec §3.2 step 2).**
+   the end of the function. **Payload format requirement (for the linking card, spec §3.2 step 2).**
    The provisioning payload must let `Seed::from_provisioning` read the seed **directly from the
    `Zeroizing` plaintext**: the seed sits at a fixed, known place of the plaintext (for example a
    version byte followed by the 64 seed bytes, strict total length) and is copied once, by
@@ -639,26 +733,16 @@ transiently present in our own buffer.
    appear in tests; real seeds never appear in the repository.
 9. **Crates fixed by this ADR** for this purpose (spec/handbook: RustCrypto crates only when an ADR
    fixes them): `hkdf` 0.13.0, `sha2` 0.11 (0.11.1 resolved), `zeroize` 1.8.2 or newer within 1.x
-   (1.9.1 resolved), `subtle` 2.6 (**[A2]** required: seed confirmation, 2.5 and rule 4), `rand` 0.9 (the version libsignal's
+   (1.9.1 resolved), `subtle` 2.6 (required: seed confirmation, 2.5 and rule 4), `rand` 0.9 (the version libsignal's
    `generate` signature uses). They are the versions already in libsignal's tree (`Cargo.toml` l.146,
-   207, 213, 239). **[A1]** The earlier wording "the graph has one copy of each, `cargo-deny` bans
-   duplicates" was false for the whole graph. **[A2]** The A1 correction also over-claimed ("all
-   pulled in by libsignal's own tree"); the accurate statement is this. Observed, not derived:
-   `spikes/s2-kat/Cargo.lock` and `cargo tree -d --locked --offline` in `spikes/s2-kat` (run
-   2026-10-22 for this amendment) show these crates in two or more versions:
-   - `rand` 0.9.5 and 0.10.3; `rand_core` 0.6.4, 0.9.5 and 0.10.1; `getrandom` 0.2.17, 0.3.4 and
-     0.4.3; `digest` 0.10.7 and 0.11.3 with `crypto-common` 0.1.7 and 0.2.2 and `block-buffer`
-     0.10.4 and 0.12.1; `cpufeatures` 0.2.17 and 0.3.1; `syn` 2.0.119 and 3.0.9; `thiserror` and
-     `thiserror-impl` 1.0.69 and 2.0.21;
-   - also: `hashbrown`, `itertools` (three versions), `linux-raw-sys`, `r-efi`, `rustix`, `shlex`,
-     `windows-sys`.
-   The parents are **not all libsignal**: the tree shows libsignal crates, but also crates below
-   them (`argon2`, `aes-gcm-siv`, `hpke-rs`, `signal-crypto`, `spqr`) and build-dependency chains
-   (`prost-build`, `protobuf-codegen`, `protobuf-parse`, `tempfile`, `rustix`). Which crate pulls
-   which duplicate is read from `cargo tree -d -i <crate>@<version>` on the real workspace lockfile,
-   not from this paragraph, and the list above is a snapshot of the spike graph, not a contract.
-   The rule is now:
-   - **[A3]** Each of Pigeon's own crates (`crates/*`) depends directly on **one** version of each
+   207, 213, 239). The graph does not hold one copy of each crate: the spike graph
+   (`spikes/s2-kat/Cargo.lock`, `cargo tree -d --locked --offline`, run 2026-10-22) showed `rand`,
+   `rand_core`, `getrandom`, `digest`, `syn`, `thiserror` and others in two or more versions, pulled in by
+   libsignal crates, by crates below them and by build-dependency chains, not by libsignal alone. Which crate
+   pulls which duplicate is read from `cargo tree -d -i <crate>@<version>` on the real workspace lockfile,
+   not from this ADR.
+   The rule:
+   - Each of Pigeon's own crates (`crates/*`) depends directly on **one** version of each
      crate fixed above and of `hmac`, never on a second version. `rand` is split by crate:
      `pigeon-crypto` uses `rand` 0.9 (the version libsignal's `generate` and `CryptoRng` signatures
      take, under the workspace key `rand09`) and its `Cargo.toml` never names `rand` 0.10; other
@@ -669,7 +753,7 @@ transiently present in our own buffer.
      `rand::random()`: `ThreadRng` panics when an OS reseed fails and is not reseeded after fork.
      `hkdf`, `hmac`, `zeroize` and `subtle` resolve to a single version in the lockfile; `sha2`
      resolves to a single version among our crates' direct dependencies (0.11.1), and the second
-     copy (0.10.9, through `snow` under libp2p-noise) is a skipped transitive duplicate. **[A2]** The
+     copy (0.10.9, through `snow` under libp2p-noise) is a skipped transitive duplicate. The
      dev-dependencies this ADR introduces, `syn` (2.x, `full`) and `trybuild`, use a version already
      in the lockfile where one exists; if they add a new duplicate it is decided like any other
      (next point).
@@ -687,7 +771,7 @@ transiently present in our own buffer.
     `hmac`) and have the implementing card verify, with a test or a source read, what remains in the
     HKDF state after use. Not verified in this ADR.
 
-11. **[A1] `mlock` of the heap buffers of the secret types (spec §3.4.4).** The heap buffers of
+11. **`mlock` of the heap buffers of the secret types (spec §3.4.4).** The heap buffers of
     `Seed`, `IdentityPrivateKey` and `HistoryKey` are allocated through a **locked-allocation port in
     `crates/platform`** (card PS-080), the only place with platform `cfg` (handbook): a heap allocation
     that is `mlock`ed (`VirtualLock` on Windows) on creation and, on drop, zeroed first, then
@@ -699,7 +783,7 @@ transiently present in our own buffer.
     `Box<Zeroizing<..>>` (section 2.6). The port does not reach stack copies, libsignal's `Copy` types
     or libsignal-internal buffers: those stay residual risks (section 3).
 
-    **[A2] Requirements on the port (PS-080), from review SL-PS079:**
+    **Requirements on the port (PS-080):**
     - **The port returns its own handle type, not a `Box`.** A locked buffer cannot be a `Box<T>` on
       stable Rust: `Box<T, A>` with a custom allocator needs the unstable `allocator_api`, and a `Box`
       built from a raw locked pointer (`Box::from_raw`) would be freed by the global allocator when
@@ -739,11 +823,11 @@ libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev =
 `spikes/s2-kat/Cargo.lock` confirms that this form resolves `libsignal-protocol`, `-account-keys`,
 `-core` and `-debug` to that commit. Bumping libsignal requires: the vectors of 2.4 pass unchanged;
 the equivalence and hazard tests are re-read; a diff review by security-lead of
-`rust/account-keys/src/lib.rs`, `rust/core/src/curve.rs`, `rust/protocol/src/identity_key.rs`; **[A6]** every
+`rust/account-keys/src/lib.rs`, `rust/core/src/curve.rs`, `rust/protocol/src/identity_key.rs`; every
 `calculate_signature` caller in the libsignal crates of `Cargo.lock` is re-read, and any new signed message prefix
 is added to `LIBSIGNAL_SIGNING_CONTEXTS` and to ADR 0011 §2.3 (b).
 
-**[A12]** `ml-dsa` (=0.1.1) and `shake` (=0.1.0), pinned in the workspace `Cargo.toml` (ADR 0012 §2.8, PS-265). Bumping
+`ml-dsa` (=0.1.1) and `shake` (=0.1.0) are pinned in the workspace `Cargo.toml` (ADR 0012 §2.8). Bumping
 either requires: re-reading the zeroizing `Drop` bodies of `SigningKey`, `ExpandedSigningKey` and the SHAKE sponge and
 their `cfg(feature = "zeroize")` (condition 3), and whether `shake`'s `ShakeReader` gained a `ZeroizeOnDrop` impl (then
 it joins the bounds of `identity_pq` tests); the `#[doc(hidden)]` status of `SigningKey::expanded_key()` (condition 4);
@@ -753,7 +837,7 @@ vanished one); the advisories (RustSec, GHSA, OSV); then the committed ACVP and 
 
 ### 2.9 [A1] `AccountId` ([A2]: computed only from a canonical key)
 
-Spec §3.1 said only "hash of the identity public key" (it now references this section, PS-089). Frozen here (proposed by spike S4;
+Spec §3.1 references this section for the `AccountId`. Frozen here (proposed by spike S4;
 it is the same for the temporary identity of the linking QR, spec §3.2 step 1):
 
 ```
@@ -765,13 +849,13 @@ AccountId = SHA-256( "pigeon.account-id.v1" || identity_public_key )     32 byte
   that a new definition is a new label).
 - `identity_public_key` is the 33-byte serialization of the identity public key (libsignal
   `PublicKey::serialize()`: `0x05` + 32-byte X25519), i.e. the "public key" field of the vectors in 2.4.
-  **[A2]** It is the serialization of a **validated `IdentityPublicKey`** only (next block), never
+  It is the serialization of a **validated `IdentityPublicKey`** only (next block), never
   arbitrary bytes.
   The type byte is part of the input, so the input has a fixed length of 53 bytes and no ambiguity.
 - The output is the **full 32 bytes**, no truncation. The `AccountId` is public, not a secret. Its
   textual encoding (hex, base32, fingerprint grouping for the recovery confirmation screen) is **not**
   frozen here: it is a UI/SDK decision that must be injective and fixed by that card; the bytes are
-  the identifier. **[A28]** This stays open for the `AccountId`. The short fingerprint of a **device key**
+  the identifier. This stays open for the `AccountId`. The short fingerprint of a **device key**
   is fixed in 2.10: 80 bits, Crockford base32, 16 characters in groups of four, the format of the full handle
   suffix of spec §3.6.4, which is the existing 80-bit precedent (a truncation, so not an injective
   encoding of the `AccountId`). All 16 characters are always shown; the shortest-prefix display rule of the
@@ -782,9 +866,9 @@ AccountId = SHA-256( "pigeon.account-id.v1" || identity_public_key )     32 byte
   identity; changing it later means every account is addressed differently, so it is frozen like the
   rest of this ADR.
 
-**[A2] Canonical form: `AccountId` is computed only from a validated `IdentityPublicKey`.**
-(Finding SL-PS079-1, MEDIUM; handbook rule: a hash, identifier or signature computed over serialized
-external bytes first validates canonical form.)
+**Canonical form: `AccountId` is computed only from a validated `IdentityPublicKey`.**
+(Handbook rule: a hash, identifier or signature computed over serialized external bytes first validates
+canonical form.)
 
 *The problem, checked against the sources.* libsignal `PublicKey::deserialize`
 (`rust/core/src/curve.rs` l.84-104 at `b2a5c30`) accepts any 32 bytes after the type byte `0x05`, and
@@ -920,8 +1004,18 @@ EOF
 the three seeds of 2.4: seed, then identity public key (2.3), then `AccountId` equal to the vectors
 above; this test passes unchanged on every libsignal bump, like the vectors of 2.4. The
 implementing card for `crates/crypto` also gets a test that the `AccountId` of two different public
-keys differ and that the function takes a validated `IdentityPublicKey` ([A2]), never the private
+keys differ and that the function takes a validated `IdentityPublicKey`, never the private
 key and never raw bytes.
+
+**The typed key funnel** (guard replacement plan row D8). Section 2.9's rule "a hash, identifier or signature is computed only from a canonical key" is now held by the types, not by a call convention. The decision (producer, 2026-10-29, on SL-PS747 advice): clippy reports a trait-level `TryFrom` / `TryInto` hit without the target type, so a pinned row cannot tell a key parse from any other conversion; the door is closed with types instead.
+
+- **One newtype per key kind**, in `crates/crypto/src/keys/` (the key adapter), with private fields. `CurvePublicKey` is 33 bytes, type byte `0x05`, accepted only when libsignal reads it, reports it canonical and serializes it to the same bytes (no trailing byte, which libsignal's `PublicKey::deserialize` would accept). `KemPublicKey` is 1 569 bytes, type byte `0x08`, accepted only when libsignal reads it, it serializes to the same bytes and every one of the 1 024 packed 12-bit coefficients is below 3 329 (FIPS 203 section 7.2, the modulus check of `ByteDecode_12`; a decode check, not a primitive). `CurvePrivateKey` and `KemSecretKey` hold zeroizing heap storage and have no `Debug`, `Display`, `Clone` or `Serialize`. The only constructors of a public-key newtype are its canonical parser and the conversion of a key libsignal hands over, which runs the same parser on that key's serialization. The XEdDSA `s < L` rule of ADR 0011 lives in the same file.
+- **The role newtypes** (`IdentityPublicKey`, `DeviceAuthPublicKey`, `MailboxPublicKey`, `MailboxWritePublicKey`, the secret role keys) keep `from_serialized` and `serialize` and wrap these types, so no call site outside `pigeon-crypto` changed and a role value cannot be built from raw bytes (`tests/ui/fail/*_literal.rs`; probes in `crates/crypto/src/key_probes.rs`: no `From<[u8; N]>`, `Default`, `Deref`, `AsRef`).
+- **libsignal's key types appear only in `keys/`**: `clippy.toml` bans `PublicKey`, `PrivateKey`, `KeyPair`, `IdentityKey`, `IdentityKeyPair`, `kem::Key` and `kem::KeyPair` (`disallowed-types`) and every public function of `libsignal-core` and `libsignal-protocol` that takes or returns one (`disallowed-methods`, generated from rustdoc JSON by `tools/guards/key-bans/generate.py`, pinned by the `libsignal-core` row of the reviewed pin table). `src/keys/mod.rs` is the only file that may suppress those two lints, and only through its one `cfg_attr(not(pigeon_keys_audit), allow(...))` (`GATED_SUPPRESSION_EXCEPTIONS`, `AUDIT_CFG`). An edit of any file in `keys/` fails `crates/crypto/tests/keys_digest.rs` until a reviewer updates the digest; the digest test also refuses a symbolic link below `keys/` and a path that is not valid UTF-8. What the bytes alone cannot show is held by the two passes below (PS-796, user decision 2026-10-30, options O1 and O3 of SL-PS785-rescope).
+- **Holders of the adapter rules (PS-796 amendment, replaces the Rust-source rules of `tests/keys_inputs/` and `tests/keys_clippy_rows.rs`, which are retired)**:
+  - **The key-type lint driver** (`tools/guards/keylint`, the rustc driver of the pinned nightly, run by `just guards`) is the holder of "no code in `keys/` that the digest does not hash". Every macro expansion (bang, attribute and derive, each link of a chain) whose call site is in `src/keys` must resolve to a macro of a trusted origin (the adapter defines no macro: `macro_rules!` and `macro` items and tokens are refused in every file, `cfg` branch and macro argument of `src/keys`, because a macro of the adapter can split a `cfg` identifier from its group and rejoin them at the call; the key-newtype probes live in `crates/crypto/src/key_probes.rs`): `std`, `core` and `alloc` from the sysroot, and the registry crates listed in `tools/guards/keylint/trusted-macro-crates.toml` (`proptest`, `async-trait`) from the locked registry source (`Cargo.lock` package and version, source path below `$CARGO_HOME/registry/src`). Origin is decided by where the macro is defined, never by its name. `include!`, `include_str!` and `include_bytes!` in `src/keys` are errors; an item owned by the `keys` module whose definition file lies outside `src/keys` (a `path` attribute) is an error; a `cfg`, `cfg_attr` or `cfg!` predicate in `src/keys` outside the closed set `test`, `feature = "test-support"` and `pigeon_keys_audit` is an error, and `pigeon_keys_audit` is accepted only in the one `cfg_attr` of `src/keys/mod.rs`. The cfg rule is positive: every `cfg` and `cfg_attr` identifier in any token stream of `src/keys` (attribute arguments, macro arguments, `macro_rules!` matchers and bodies) must be directly followed by a parenthesis group, and an attribute in a `macro_rules!` body must not start with `$`, so a predicate forwarded through a macro is an error. The parsed invocations must match the expansion call sites (the union over both feature runs), so a macro the parser sees but the compiler never expanded, or the reverse, fails. Findings go through the driver diagnostic context and the driver fails closed.
+  - **The audit clippy pass** (`pigeon-keylint audit-pass`, a second clippy run of `just guards` with `--cfg pigeon_keys_audit`) is the holder of "the adapter obeys every non-key row of `clippy.toml`". With the cfg set the suppression in `keys/mod.rs` disappears, and the pass uses a generated `clippy.toml` that is the committed one minus the rows tagged `(PS-785)` (the key bans, whose paths must start with `libsignal_`: a tag on any other row is refused); the generated file is read back and checked row by row before it is used. The pass runs four times, the default features and `--features test-support`, each in the dev and in the release profile, so the branches `not(feature = "test-support")` (the product) and `not(debug_assertions)` are compiled by it. The same release profile is run by the key-type lint over the whole workspace and by a release run of the clippy rows (`release-clippy` stage), so no code that only a release build compiles escapes the type lint, the clippy rows or the audit pass. The cfg is declared in the root `Cargo.toml` (`unexpected_cfgs`), `tools/dev/clippy-conf-dir-selftest.sh` names the helper that sets `CLIPPY_CONF_DIR` for this pass as its one exception, and the suppression rule in `tools/guards/src/rules.rs` accepts only the `cfg_attr` form of `src/keys/mod.rs`.
+- **Held by the key-type lint driver, not by the function rows**: a key obtained from a call that names no banned type is not caught by clippy's `disallowed-methods` rows. The spike G1 cases M21b-d (inferred `TryFrom`/`TryInto` targets), T26, T04c (the `kem` alias, which clippy never reports) and T08 (struct literal) are held by the driver `tools/guards/keylint` (plan row A6), which `just guards` runs over every unit of every workspace member: it reads the type-check results, so the types a line does not spell are seen, and it refuses a libsignal key type anywhere outside the module `keys` of `pigeon-crypto`. Its planted fixtures (`tools/guards/keylint/fixtures`) cover each of the four cases.
 
 ### 2.10 [A28] Short device fingerprint (card PS-811; construction for security-lead review)
 
@@ -1050,10 +1144,10 @@ Negative / residual risks:
   creation).
 - Stack and register copies of the 32 clamped bytes inside libsignal (`deserialize`, `Copy` pairs) and
   **one or more** 64-byte copies of the pool inside `generate` cannot be wiped. Process hardening
-  (§3.4.4) is the backstop. **[A1]** `mlock` (rule 11) covers only our own heap buffers.
-- **[A1]** libsignal-internal copies of decrypted plaintext (including the provisioning message that
+  (§3.4.4) is the backstop. `mlock` (rule 11) covers only our own heap buffers.
+- libsignal-internal copies of decrypted plaintext (including the provisioning message that
   carries the seed) and of key material around `message_decrypt` are outside our control (rule 5).
-- **[A15]** libsignal prekey records at `b2a5c30` are not wiped. Our side is: the one-time, signed and
+- libsignal prekey records at `b2a5c30` are not wiped. Our side is: the one-time, signed and
   Kyber private keys are kept in `OneTimePrekeySecret` and `SignedPrekeySecret` (each a
   `Secret<[u8; 32]>` heap block) and `KyberPrekeySecret` (a `Secret<[u8; 3169]>` block: the key-type byte
   and the 3168-byte ML-KEM-1024 secret key, as `kem::Key::serialize` writes it), all wiped on drop, from
@@ -1073,15 +1167,15 @@ Negative / residual risks:
   calls `KyberPreKeyRecord::key_pair()`, which runs `kem::KeyPair::from_public_and_private` and so makes
   another plain `Box<[u8]>` copy of the secret key (`SecretKey::try_from`). Process
   hardening (§3.4.4) is the backstop.
-- **[A1]** The one-time display (2.5) hands a `&str` to client code; a closure that copies or logs it,
+- The one-time display (2.5) hands a `&str` to client code; a closure that copies or logs it,
   and the text kept by the UI framework while it is on screen, are outside this crate's control and
   are a code-review point of the client card.
-- **[A2]** A failed seed confirmation at creation discards the seed and starts again with a new one
+- A failed seed confirmation at creation discards the seed and starts again with a new one
   (2.5): the user rewrites the new seed. Chosen so that the confirmation cannot be used as an oracle
   and the one-time display stays one-time; the UX card words the screen accordingly.
-- **[A2]** A peer whose software sends a non-canonical identity key is rejected, not corrected
+- A peer whose software sends a non-canonical identity key is rejected, not corrected
   (2.9). No honest key is affected; the cost is one extra scalar multiplication per received key.
-- **[A2]** `mlock` is per page (rule 11): the port spends up to one page of `RLIMIT_MEMLOCK` per
+- `mlock` is per page (rule 11): the port spends up to one page of `RLIMIT_MEMLOCK` per
   secret, or needs a per-page count. PS-080 sizes this.
 - The UI layer holds the typed text before it reaches `parse_typed` (for example a Dioxus input
   signal); that string is outside this crate's control. The client card must clear it after submit
@@ -1093,80 +1187,62 @@ Negative / residual risks:
 
 ## 4. Alternatives rejected
 
-1. **Use `AccountEntropyPool` as the stored `Seed` (pure wrap, all paths via libsignal).** Its `Debug`
-   and `Display` print the secret, it has no `Zeroize` and no byte accessor (the only way out is
-   `to_string()` into an unwiped `String`), and its parse error echoes the character. Rejected for
-   storage and parsing; kept for generation.
-2. **Re-implement everything, including generation (option b), now.** Adds an own sampling
-   construction for the sole benefit of removing one transient stack copy; kept as the documented
-   fallback with explicit triggers (2.6).
-3. **Upstream a redacted `Debug` and `Zeroize` to libsignal (option c).** Slow, outside our control,
-   cannot be a dependency of v1. Worth filing separately; not a decision.
-4. **Decode the 64 characters to a ~331-bit integer/bytes and use that as IKM.** Needs own base-36
-   big-number code, diverges from libsignal's calls, no security gain.
-5. **Salt = constant string (for example `"pigeon"`) or salt = random stored value.** Constant adds
-   nothing over `info`; stored breaks recovery from the seed alone.
-6. **Hash the seed with SHA-256 first, or use a different KDF (PBKDF2, scrypt, Argon2) on the seed.** The seed is
-   high-entropy; slow KDFs are for passwords (spec §3.3). Extra layers only create more places to
-   disagree between devices.
-7. **Derive the identity with `info` including account data (AccountId, device).** The identity is
-   shared by all devices and is the root of `AccountId`; any extra input is circular or breaks
-   recovery.
-8. **Fold confusable characters / apply NFKC / strip any non-alphanumeric character / accept
-   lenient lengths in normalization.** Each either aliases two valid seeds (account loss), widens
-   accepted input unpredictably, or hides typos. See 2.2.
-9. **Pin libsignal by tag only.** A tag can move; the commit is the identity of what we reviewed.
-10. **Store the serialized `IdentityKeyPair` next to the seed.** Two roots to keep consistent, an
-    unwiped serialization (rule 5) and no benefit: every device has the seed (§3.2).
-
-11. **[A1] Several `expose_` functions (clipboard, export, logs) or an owned `String` return for the
-    display.** Each extra exit is an unencrypted path out of the type that the spec forbids; an owned
-    `String` is an unwiped heap copy. Rejected: one borrowed `&str` closure, creation flow only (2.5).
-12. **[A1] `AccountId` as the raw public key, a truncated hash, or `SHA-256(public key)` without a
-    prefix.** Raw key: not a hash and exposes the format type byte as identity. Truncation: adds a
-    collision question for no gain. No prefix: the same hash could be read in another context. Rejected
-    for the full, prefixed hash (2.9).
-13. **[A1] `cargo-public-api` as the guard of rule 1 now.** Needs nightly rustdoc JSON that the
-    stable-only image lacks; the compile-time surface check does the job today (2.7 rule 1).
-14. **[A2] Normalize a non-canonical identity key (clear bit 255, reduce `u` modulo `p`) and hash the
-    result, instead of rejecting it.** It would give the aliases one `AccountId`, but every other
-    place that signs, stores or compares the received bytes would still see different bytes, and a
-    record would be accepted whose signed bytes differ from the hashed bytes. Honest keys are always
-    canonical, so rejecting costs nothing. Rejected (2.9).
-15. **[A2] Keep `AccountId(&[u8])` and rely on each caller to validate.** Five entry points (`IdentityDoc`,
-    `DeviceList`, signed records, linking QR, store) would each need to remember the check; the
-    type makes the check impossible to skip. Rejected (2.9).
-16. **[A2] Let `Seed::generate` be `pub` and trust the client not to call it, or confirm the seed
-    with `==` and let the user retry on the same seed.** Both leave a path that the type system
-    does not close (a second seed generator outside the creation flow; a confirmation that works
-    as a character oracle). Rejected (2.5).
+1. **Use `AccountEntropyPool` as the stored `Seed` (pure wrap, all paths via libsignal).** Its `Debug` and `Display`
+   print the secret, it has no `Zeroize` or byte accessor and its parse error echoes the character; kept for
+   generation only.
+2. **Re-implement everything, including generation (option b), now.** An own sampling construction to remove one
+   transient stack copy; kept as the fallback of 2.6.
+3. **Upstream a redacted `Debug` and `Zeroize` to libsignal (option c).** Slow and outside our control; not a v1
+   dependency.
+4. **Decode the 64 characters to a ~331-bit integer/bytes and use that as IKM.** Own base-36 big-number code,
+   diverges from libsignal's calls, no security gain.
+5. **Salt = constant string or random stored value.** A constant adds nothing over `info`; a stored salt breaks
+   recovery from the seed alone.
+6. **Hash the seed with SHA-256 first, or a slow KDF (PBKDF2, scrypt, Argon2) on the seed.** The seed is
+   high-entropy; slow KDFs are for passwords (spec §3.3); extra layers add places for devices to disagree.
+7. **Derive the identity with `info` including account data (AccountId, device).** Circular or breaks recovery.
+8. **Fold confusables / NFKC / strip any non-alphanumeric character / lenient lengths.** Aliases seeds, widens
+   accepted input or hides typos (2.2).
+9. **Pin libsignal by tag only.** A tag can move; the commit is what we reviewed.
+10. **Store the serialized `IdentityKeyPair` next to the seed.** Two roots, an unwiped serialization (rule 5), no
+    benefit.
+11. **Several `expose_` functions or an owned `String` return for the display.** Each is an unencrypted exit the spec
+    forbids; an owned `String` is an unwiped heap copy (2.5).
+12. **`AccountId` as the raw public key, a truncated hash, or an unprefixed hash.** Not a hash, a collision question,
+    or a hash readable in another context (2.9).
+13. **`cargo-public-api` as the guard of rule 1 now.** Needs nightly rustdoc JSON that the stable-only image lacks
+    (2.7 rule 1).
+14. **Normalize a non-canonical identity key (clear bit 255, reduce `u` modulo `p`) and hash the result.** Signed,
+    stored and hashed bytes would differ; honest keys are canonical, so rejecting costs nothing (2.9).
+15. **Keep `AccountId(&[u8])` and rely on each caller to validate.** Five entry points would each have to remember;
+    the type makes the check impossible to skip (2.9).
+16. **Let `Seed::generate` be `pub`, or confirm with `==` and retry on the same seed.** A second generator outside
+    the creation flow, or a confirmation that works as a character oracle (2.5).
 
 ## 5. Open points for the next cards
 
 - UX/SDK: recovery confirmation screen showing the derived account fingerprint (typo mitigation).
 - Client: zeroize or clear the seed text input after use; display grouping of the seed.
-- History-format ADR: cipher, object format and sub-key labels under `HistoryKey`.
 - Implementing card for `crates/crypto`: check hkdf/hmac/sha2 wiping (rule 10), measure `Seed::identity()`.
-- **[A1]** PS-080: locked-allocation port in `crates/platform` (rule 11).
-- **[A1]** Card that writes `deny.toml`: `[[bans.skip]]` entries from `cargo tree -d` (rule 9).
-- **[A1]** Spec §3.4.3 should name the display exception in one line (see the amendment log); the
-  spec is not part of this card's paths. Spec §3.1 can reference 2.9 for `AccountId`. [Both applied by PS-089.]
-- **[A1]** Optional devops card: `cargo-public-api` plus nightly in a derived dev image (2.7 rule 1);
-  **[A2]** if done, it replaces the `syn` inventory as the authoritative list.
-- **[A2]** `crates/crypto` implementing card: `IdentityPublicKey` and the tests of 2.9; the inventory
+- PS-080: locked-allocation port in `crates/platform` (rule 11): handle type instead of `Box`, per-page
+  `mlock` accounting, the tests of rule 11.
+- Card that writes `deny.toml`: `[[bans.skip]]` entries from `cargo tree -d` of the real lockfile only (rule 9).
+- History-format ADR: cipher, object format and sub-key labels under `HistoryKey` (ADR 0019, Proposed).
+- Optional devops card: `cargo-public-api` plus nightly in a derived dev image (2.7 rule 1);
+  if done, it replaces the `syn` inventory as the authoritative list.
+- `crates/crypto` implementing card: `IdentityPublicKey` and the tests of 2.9; the inventory
   test and `public_items.txt` (rule 1); `normalizer_classification_is_pinned` (2.2); the seed
   confirmation with `ConstantTimeEq` (2.5).
-- **[A2]** Cards that define `IdentityDoc`, `DeviceList`, signed records and the linking QR: call
+- Cards that define `IdentityDoc`, `DeviceList`, signed records and the linking QR: call
   `IdentityPublicKey::from_serialized` at decode time and add the entry-point test of 2.9.
-- **[A2]** PS-080: handle type instead of `Box`, per-page `mlock` accounting, the tests of rule 11.
-- **[A2]** Linking card (spec §3.2 step 2): the provisioning payload format must let
+- Linking card (spec §3.2 step 2): the provisioning payload format must let
   `Seed::from_provisioning` read the seed straight from the `Zeroizing` plaintext, not through a
   protobuf `String`/`Vec` (rule 5).
-- **[A2]** `deny.toml` card: skips from `cargo tree -d` of the real lockfile only (rule 9).
-- **[A1]** `AccountId` textual encoding / fingerprint grouping (UX and SDK card; bytes are frozen in 2.9).
-  **[A28] Closed for device keys** (PS-811): the short fingerprint of a device key is fixed in 2.10 (format,
-  label, canonical input, known answers), with the 16-character Crockford format of the full handle suffix of
-  spec §3.6.4, always shown whole (2.10 rule 4; never the shortest-prefix rule of spec §3.6.6). The injective textual encoding of the `AccountId` itself stays with its UX/SDK card. Showing the device
+- `AccountId` textual encoding / fingerprint grouping (UX and SDK card; bytes are frozen in 2.9). The
+  injective textual encoding of the `AccountId` itself stays with its UX/SDK card. For device keys the
+  point is closed: the short fingerprint of a device key is fixed in 2.10 (format, label, canonical input,
+  known answers), with the 16-character Crockford format of the full handle suffix of spec §3.6.4, always
+  shown whole (2.10 rule 4; never the shortest-prefix rule of spec §3.6.6). Showing the device
   fingerprint on each Devices row and in each own-device notice is the work of the ADR 0027 cards C2 (SDK events)
   and C5 (notice screen).
 
@@ -1182,22 +1258,19 @@ Negative / residual risks:
   - `rust/core/src/curve.rs` l.231-239 (`PrivateKeyData`, `PrivateKey` derives `Clone, Copy, Eq, PartialEq`), l.242-251 (`deserialize`, clamp), l.253 (`serialize`)
   - `rust/protocol/src/identity_key.rs` l.110-115 (`IdentityKeyPair`: `Copy, Clone`), l.194 (`TryFrom<PrivateKey>`)
   - `Cargo.toml` l.146 `hkdf`, l.207 `sha2`, l.213 `subtle`, l.239 `zeroize`
-  - **[A2]** `rust/core/src/curve.rs` l.84-104 (`PublicKey::deserialize`, tolerates trailing bytes), l.165-174
+  - `rust/core/src/curve.rs` l.84-104 (`PublicKey::deserialize`, tolerates trailing bytes), l.165-174
     (`is_torsion_free`), l.176-186 (`scalar_is_in_range`), l.188 (`is_canonical`);
     `rust/core/src/curve/curve25519.rs` l.119-127 (`verify_signature`, `to_edwards`);
     `rust/protocol/src/pqxdh.rs` l.328 (the only `is_canonical` call)
-- **[A2]** curve25519-dalek 5.0.0 (cargo registry): `montgomery.rs` `to_edwards`, `backend/serial/u64/field.rs`
+- curve25519-dalek 5.0.0 (cargo registry): `montgomery.rs` `to_edwards`, `backend/serial/u64/field.rs`
   l.326-336 (`FieldElement51::from_bytes` masks the high bit, does not require a canonical value).
-- **[A2]** RFC 7748 §5 (X25519 masks the most significant bit of `u`).
+- RFC 7748 §5 (X25519 masks the most significant bit of `u`).
 - hkdf 0.13.0, hmac 0.13.0, sha2 0.11.1 sources (cargo registry): features and `Drop` as stated in rule 10.
 - Evidence code: `spikes/s2-kat/src/lib.rs`, `spikes/s2-kat/kat.py`, `spikes/s2-kat/Cargo.toml`, `spikes/s2-kat/Cargo.lock`.
 
 ## 7. Compliance with the card
 
-- Criterion 1 (IKM, salt, labels, known-answer vector): sections 2.3 and 2.4.
-- Criterion 2 (wrap or re-implement, with reasoning): sections 2.6 and 4.
-- **[A1]** Card PS-079: criterion 1 in section 2.5; criterion 2 in sections 2.2, 2.6, 2.7 and 2.9 as listed
-  in section 9. **[A2]** Rework after SL-PS079: see the A2 table in section 9.
+Merged into 9 (the rows of PS-066 and PS-079).
 
 ## 8. Reproduce
 
@@ -1217,447 +1290,66 @@ The independent computation of the vectors is `spikes/s2-kat/kat.py` (Python 3, 
 `python3 -I spikes/s2-kat/kat.py`): HKDF from `hmac`/`hashlib` per RFC 5869 (asserted against RFC 5869
 A.3), X25519 per RFC 7748 §5 (asserted against the RFC 7748 §5.2 vector).
 
-## 9. Amendments
+## 9. Decision log
 
-### 2026-10-22 — A1 (card PS-079, CE-PS079; findings SL-PS066 of security-lead)
+Each row is one decision on this ADR, oldest first. The tag (A1 to A30) is the name other documents and the code
+cite ("ADR 0001 [A23]"); the parenthesis at the end of a row names where the rule lives in the body. The full
+amendment records (finding tables, verification notes, superseded wording) are in git, commit 79d8b74; the texts a
+user decided or that were quoted verbatim are kept below the table.
 
-Status changed from Proposed to Accepted (PS-066 Done). The decisions of sections 2.3 and 2.4 (IKM,
-salt, labels, vectors) are **not** changed. Changes are marked `[A1]` in the text.
+| Date | Card | Change |
+|---|---|---|
+| 2026-10-22 | PS-066 (CE-PS066) | ADR written from spike S2; status Proposed. Card criterion 1 (IKM, salt, labels, known-answer vector): 2.3 and 2.4; criterion 2 (wrap or re-implement, with reasoning): 2.6 and 4. The three 64-character vectors of 2.4 replace S2's 32 x `0x2a` vector, which did not exercise the 64-character seed path |
+| 2026-10-22 | PS-079 (A1, CE-PS079; findings SL-PS066) | Status Accepted. Display exception `expose_for_display` (2.5, 4.11); `mlock` port (2.7 rule 11); "one or more" stack copies of `generate` (2.6, 3); separator compatibility rule (2.2); `Zeroizing` plaintext of `message_decrypt` (2.7 rule 5, 3); rule 9 rewritten; compile-time public-surface check (2.7 rule 1, 4.13); `AccountId` frozen (2.9). Card PS-079 criterion 1 in 2.5, criterion 2 in 2.2, 2.6, 2.7 and 2.9. Unverified then: the skip list, the libsignal-internal copies around `message_decrypt`, the nightly need of `cargo-public-api`; the three `AccountId` vectors computed with `python3 -I` and `shasum` |
+| 2026-10-22 | PS-079 rework (A2, CE-PS079-r2; findings SL-PS079) | `AccountId` only from a validated `IdentityPublicKey` (2.9, 4.14, 4.15; finding SL-PS079-1, MEDIUM); port handle type and per-page `mlock` (2.7 rule 11, 2.6); seed API: `pub` table, `pub(crate)` `generate`, confirmation with `ConstantTimeEq`, restart with a new seed, `&mut self` and `Result` on `expose_for_display` (the A1 text had `&self -> R`) (2.5, 2.7 rules 4 and 9, 4.16); inventory test (2.7 rule 1); whole-classification test `normalizer_classification_is_pinned` (2.2); duplicate-crate snapshot (2.7 rule 9); provisioning payload format (2.7 rule 5). Verified by reading `curve.rs` l.84-104, 165-188, `curve25519.rs` l.119-127, dalek `field.rs` l.326-336, `pqxdh.rs` l.328 (`pigeon-cargo-git`, `pigeon-cargo-registry`); canonical V1-V3 and `[L]P` computed with `python3 -I`. Spec-fix requests 1 and 2 (text below) applied by PS-089; request 3 closed by A8 |
+| 2026-10-22 | PS-089 (editorial, TD-PS089) | Spec moved to English; spec §3.4.3 names the display exception and spec §3.1 references 2.9 (spec-fix requests 1 and 2 of A2, and the section 5 open point, closed); 2.5 wording aligned with A2 |
+| 2026-10-22 | PS-112 (A3, TD-PS112; decision SL-PS112) | Rule 9: `rand` 0.9 only in `pigeon-crypto`, security-role randomness outside it from `SysRng`, `sha2` single version among direct dependencies, skips for every non-newest version (2.7 rule 9) |
+| 2026-10-22 | PS-131 (A4, SL-PS131) | Registry of every `pigeon.` string and rules for device-auth-key signing domains, checked by `crates/proto/src/signing_domains.rs` (2.3 [A4]). Search of 2026-10-22 (`grep -rn 'pigeon\.'`, every `DeviceAuthKey::sign` call): the key signed only the `Get` proof, verified in `crates/node` `challenge_auth.rs` |
+| 2026-10-22 | PS-156 (A5, CE-PS156) | Identity-key signing domains and username hash prefixes; identity-key rules, first-byte rule, `DESIGNED_NOT_YET_IN_CODE` (2.3 [A4], identity-key rules) |
+| 2026-10-23 | PS-018 (editorial, TD-PS018) | Spike S2 decided here and in ADR 0002; the spec carries the frozen values; `pigeon.mls-binding.v1`, `pigeon.rendezvous*` and `pigeon.factor.*` left to their cards |
+| 2026-10-23 | PS-090 (A6, CE-PS090; producer decisions) | Five identity-key record domains, in `IDENTITY_KEY_SIGNING_DOMAINS` and `DESIGNED_NOT_YET_IN_CODE`; ADR 0011 maps them; `calculate_signature` re-read on a libsignal bump (2.3 [A4], 2.8) |
+| 2026-10-23 | PS-093 (A7, CE-PS093) | Local-protection strings; kinds "hash-to-curve DST" and "hardware input"; segmented label form for infos, DSTs and hardware inputs (security review SL-PS093, L2); twelve rows in `OTHER_PIGEON_STRINGS` (2.3 [A4], rules for every kind) |
+| 2026-10-23 | PS-114 (A8, CE-PS114; user decision D1, producer decisions) | Seed confirmation: one of 16 display groups of 4, drawn by `begin` (user decision 2026-10-23, spec §1 and §3.5, closes spec-fix request 3 of A2); `begin()` takes no rng; `confirmation_group`, `GROUP_COUNT`, `GROUP_LEN`, error types; `Secret::expose_mut` renamed `Secret::fill_in_place`; test of the generation sink without a counting allocator, `crates/crypto/src/seed/generation.rs` (2.5, 2.6). User text below |
+| 2026-10-23 | PS-021 (A9, CE-PS021; producer decision D2) | Kind "AEAD associated data", `pigeon.store.sqlcipher.v1`; unlock infos in code (2.3 [A4]) |
+| 2026-10-23 | PS-234 (A10, SL-PS234) | Eleven hedged-randomness infos `pigeon.random.<purpose>.v1` of ADR 0013 (`root-key`, `hedge-key`, `wrap-salt`, `wrap-nonce`, `database-key`, `database-key-nonce`, `device-auth-key`, `mailbox-id`, `node-hedge-key`, `os-keychain-value`, `challenge-nonce`); `0x00` separator rule (2.3 [A4], rules for every kind) |
+| 2026-10-23 | PS-235 (A11, CE-PS235) | Seed generation and the confirmation draw through `AbortingRng`; `Seed::hedge_root_key_into`; `pigeon.random.{root-key,hedge-key,wrap-salt,wrap-nonce,database-key,database-key-nonce}.v1` in code (2.5 table, 2.6, 2.3 [A4]) |
+| 2026-10-23 | PS-265 (A12, CE-PS265) | `pigeon.identity-pq.v1`; KAT checked against OpenSSL 3.6 (`openssl kdf HKDF`, `openssl genpkey -algorithm ML-DSA-65 -pkeyopt hexseed:`) in `crates/crypto/tests/vectors/ml_dsa_65/openssl_frozen.txt`; `ml-dsa` and `shake` pin-bump checklist (2.3 [A4], 2.8) |
+| 2026-10-23 | PS-020 (A13, CE-PS020) | `pigeon.device-address.v1` (KAT checked with `shasum -a 256` and `openssl dgst -sha256`); three identity-record domains in code with their layouts (2.3 [A4]) |
+| 2026-10-24 | PS-308 (A14, TD-PS308) | Four swarm-key hash prefixes ending in `-key` and two device-auth domains of ADR 0014 (2.3 [A4], rules for every kind) |
+| 2026-10-24 | PS-332 (A15, CE-PS332), PS-366 (CE-PS366) | Residual risk of libsignal prekey records and the wiped prekey holders (3; type-binding tests in `prekeys/secrets.rs`) |
+| 2026-10-24 | PS-382 (A16, CE-PS382) | `pigeon.history.object-key.v1`, `pigeon.random.history-object-id.v1` of ADR 0019; path of the type-binding tests corrected to `prekeys/secrets.rs` (2.3 [A4], 3) |
+| 2026-10-24 | PS-117 (A17, CE-PS117-r2) | Sealed device auth key and its nonce (2.3 [A4], records sealed under the root key) |
+| 2026-10-24 | PS-420 (A18, CE-PS420) | Sealed private prekeys and their nonce (2.3 [A4], records sealed under the root key) |
+| 2026-10-24 | PS-188 (A19, SL-PS188) | Sealed rendezvous record strings; kind "signing domain (node network key)" and its rules; strings not registered (2.3 [A4]) |
+| 2026-10-24 | PS-488 (A20, SL-PS488) | `pigeon.session-binding.v1` for CB1 (user decision 2026-10-24, PS-477 Q3), pinned by `the_device_auth_list_registers_the_session_binding_domain`; no new randomness (ADR 0013 row 15) (2.3 [A4]) |
+| 2026-10-24 | PS-492 (A21, TD-PS492) | Mailbox write permission strings; mailbox-key and write-key kinds and rules; two domains retired, `pigeon.random.mailbox-id.v1` withdrawn (ADR 0013 row 10 withdrawn); pinned by `the_mailbox_key_lists_register_their_domains` and `the_device_auth_list_registers_the_intro_read_domain` (2.3 [A4]) |
+| 2026-10-24 | PS-481 (A22, CE-PS481-r2) | `pigeon.session-binding.v1` in code, `crates/proto/src/session_binding.rs`, builder `session_binding_signed_bytes` (2.3 [A4]) |
+| 2026-10-25 | PS-510 (A23, CE-PS510; security-lead review) | Sealed `MK` and `WK` and their hedged nonces; the first version drew the nonce from the OS only, the security-lead review required the hedge (2.3 [A4], records sealed under the root key) |
+| 2026-10-25 | PS-594 (A24, CE-PS594; reviewed on PS-592) | Three linking strings of ADR 0025 sections 2.12 and 8, all in code, prefix-free (no other string starts with `pigeon.l`), first-byte rule of the identity key for the bundle domain (2.3 [A4]) |
+| 2026-10-29 | PS-238 (A25, CE-PS238) | Device auth key and two nonces hedged, then with an empty context (replaced by A26); three strings in code; known answers in `crates/crypto/tests/vectors/hedge_kat.txt` by `hedge_kat_openssl.sh` (2.3 [A4], hedged device auth key) |
+| 2026-10-29 | PS-746 (A26, CE-PS746; SL-AUDL5, audit finding AUD-CRY L5) | Process context for ADR 0013 rows 3 and 9, one counter per domain, clock port; KAT rows recomputed with start time 1792800000123 ms, counter 5 (OpenSSL 4.1.0, Python `hmac`) (2.3 [A4], hedged device auth key) |
+| 2026-10-29 | PS-758 (CE-PS758) | The seed creation capability: source tests replaced by the compiler (guard replacement plan rows C3, C4, C5). Moved from this section into 2.5 by PS-1015 |
+| 2026-10-30 | PS-826 (A27, CE-PS826; security-lead review) | The sealed seed and its nonce (SL-PS817 GAP: no profile stored the seed), `SealedSeed` in the 2.5 table (2.3 [A4], 2.5 "The sealed seed") |
+| 2026-10-30 | PS-785, PS-796 (producer decision 2026-10-29 on SL-PS747 advice; user decision 2026-10-30, options O1 and O3 of SL-PS785-rescope) | The typed key funnel and the holders of the adapter rules (guard replacement plan row D8). Text moved verbatim from this section into 2.9 by PS-1015 |
+| 2026-10-31 | PS-811 (A28, CE-PS811, CE-PS811-r2; SL-PS811) | Short device fingerprint: 2.10, one registry row, the 2.9 encoding bullet, the section 5 open point closed for device keys; review fixes SL-PS811 (always 16 symbols, cost of one try, cross-account bound, no comparison); tests `crates/crypto/src/device_fingerprint/tests.rs` |
+| 2026-10-31 | PS-827 (A29, NE-PS827) | `pigeon.linking-confirm.v1` (ADR 0025 §2.8.3): prefix-free against `pigeon.linking-close.v1` (shared `pigeon.linking-c`, differs at byte 16) and `pigeon.intro-read.v1`; one encoding held by `IntroBlobNames`, `crates/proto/src/mailbox_v1/confirm_statement.rs` (2.3 [A4]) |
+| 2026-11-01 | PS-864 (A30, CE-PS864; user decision 2026-11-01, option A of SL-HOLD863) | Sealed received write key and its nonce (2.3 [A4], records sealed under the root key); prefix-free at byte 13 (`pigeon.store.`) and byte 16 (`pigeon.random.`); known answers: row `received-write-key-nonce` of `hedge_kat.txt`, rows `received-nonce` and `received-record` of `mailbox_key_wrap.txt`, tests `crates/crypto/src/local_protection/mailbox_key_wrap/tests.rs`; A25 resolution corrected (SL-PS750 F2) |
+| 2026-11-07 | PS-1015 (TD-PS1015; user decision 2026-11-07, producer amendment) | Rewrite: the body states only the decision in force, without amendment marks or card trail. Rules that lived only in this section moved into the body: 2.3 "Rules for every kind", "Records sealed under the root key", "Hedged device auth key", the known escapes of the literal scan; 2.5 "The sealed seed" and the creation capability; 2.6 the generation test and the source test; 2.9 the typed key funnel. No rule, value, vector, registry row or cited heading changed in meaning; the two wording rulings are the rows below |
+| 2026-11-07 | PS-1015 (ruling SL-PS1015-REV) | 2.3 [A4] label form: the sentence that read "Strings of these kinds and HKDF infos may have more than one dot-separated segment" and "a signing domain of either key" (after A19 and A21 it also read on the node-key and mailbox-key domains) now names its kinds: HKDF infos, hash-to-curve DSTs, hardware inputs and AEAD associated data may be segmented; a signing domain of any key and a hash prefix keep the one-purpose form, as `follows_the_form_of_its_kind` in `crates/proto/src/signing_domains.rs` applies |
+| 2026-11-07 | PS-1015 (ruling SL-PS1015-REV) | 2.7 rule 3 kept as written and true in force: root there means a root of the seed derivations of 2.3 (the seed, and `HistoryKey`); the seed is persisted only as the sealed record of 2.5; no key derived from it (`IdentityPrivateKey`, the xi of `IdentityPqKey`, `HistoryKey`) is persisted, and the in-memory `IdentityPrivateKey` of a `Session` is the cache rule 3 allows. Out of its scope: the root key of ADR 0002 (wrapped) and the keys sealed under it (2.3, Records sealed under the root key), which the seed alone does not determine |
+| 2026-11-07 | PS-1015 | Removed the amendment records of this section (finding tables, verification notes, superseded wording); summarized in the rows above; history in git 79d8b74 |
+| 2026-11-07 | PS-1015 | Removed the "Before" column of the creation capability table (2.5); history in git 79d8b74 |
+| 2026-11-07 | PS-1015 | Section 4: one line per rejected option (name and why); detail in git 79d8b74 |
+| 2026-11-07 | PS-1015 | 2.7 rule 9: the per-crate duplicate snapshot of the spike graph shortened to one sentence (it was "a snapshot, not a contract"); history in git 79d8b74 |
+| 2026-11-07 | PS-1015 | Section 5: removed the open points answered elsewhere: the spec §3.4.3 and §3.1 fixes (applied by PS-089); history in git 79d8b74 |
+| 2026-11-07 | PS-1015 | Section 7 (compliance with the card) merged into the PS-066 and PS-079 rows |
 
-| Finding | Severity | Resolution | Where |
-|---|---|---|---|
-| 1. Spec §3.4.3 says secrets leave only through an encrypting function, but `expose_` also covered the display | MEDIUM | All exits encrypt except one: `expose_for_display`, closure borrowing `&str`, only on `PendingSeed` from the creation flow (module visibility, `trybuild`), no generic expose | 2.5, 4.11 |
-| 2. `mlock` (spec §3.4.4) for the heap buffers | LOW | `Seed`, `IdentityPrivateKey`, `HistoryKey` allocated through a locked-allocation port in `crates/platform` (PS-080); unlocked fallback reported | 2.7 rule 11, 2.6, 2.7 rule 6 |
-| 3. Wording: `generate` leaves one stack copy | LOW | "one or more" stack copies; `generate` and the sink in one small `#[inline(never)]` private function | 2.6, 3 |
-| 4. Normalization compatibility | LOW | Widening the separator set is allowed by addendum, narrowing is never allowed; pinned by test `separator_set_is_pinned` over all Unicode scalars | 2.2 |
-| 5. Plaintext `Vec` of `message_decrypt` | LOW | `Zeroizing::new(message_decrypt(..)?)` on the same line; libsignal-internal copies listed as residual risk | 2.7 rule 5, 3 |
-| 6. "One copy of each crate" is false (`rand` 0.9.5/0.10.3, `rand_core` x3, `digest` x2) | LOW | Rule rewritten: one version in our own crates; `cargo-deny` with exact `[[bans.skip]]` entries per libsignal duplicate | 2.7 rule 9 |
-| 7. Rule 1 names no public-API tool | LOW | Compile-time surface check (`clippy::pub_use`, `unreachable_pub`, signature-pinning test, `trybuild`); `cargo-public-api` not chosen now (nightly), possible later by its own card | 2.7 rule 1, 4.13 |
+Texts kept verbatim from the amendment records:
 
-Additional change: `AccountId = SHA-256("pigeon.account-id.v1" || identity_public_key_33_bytes)`
-frozen with three known-answer vectors (section 2.9), previously left open by spec §3.1
-("hash of the identity public key") and proposed by spike S4.
-
-Unverified in this amendment: the `cargo-deny` skip list (taken from the spike lockfile, to be
-regenerated from the real workspace), the exact libsignal-internal copies around `message_decrypt`
-(not audited), and the claim that `cargo-public-api` needs a nightly toolchain (to be confirmed by
-the devops card if it is ever proposed). No Rust was built for this amendment; the three
-`AccountId` vectors were computed with `python3 -I` and `shasum`, not with the Rust code.
-
-**Open spec consistency point for the producer:** spec §3.4.3 read "they only leave through an explicit
-function that encrypts them" and did not mention the display at creation that §3.5 requires. This ADR
-resolves it as a single named exception; the spec text should say so in one line. [Resolved by PS-089:
-spec §3.4.3 now names the exception.]
-
-### 2026-10-22 — A2 (card PS-079 rework, CE-PS079-r2; findings SL-PS079 of security-lead)
-
-Changes are marked `[A2]` in the text. The decisions of sections 2.3 and 2.4 (IKM, salt, labels, vectors)
-and the `AccountId` definition and vectors of 2.9 are **not** changed; the three keys of 2.4 are
-canonical, so the new check accepts them (2.9 point 6).
-
-| Finding | Severity | Resolution | Where |
-|---|---|---|---|
-| 1. `AccountId` input is not checked for canonical form: libsignal `PublicKey::deserialize` accepts any 32 bytes (and trailing bytes); bit 255 and `u + p` (`u < 19`) alias the same key | MEDIUM, blocking | `AccountId` only from a validated `IdentityPublicKey` (exactly 33 bytes, type `0x05`, `PublicKey::is_canonical()`, re-serialization equal); rejected at every entry point (`IdentityDoc`, `DeviceList`, signed records, linking QR temporary identity, identity store); test data and tests with the bit-255 and `u + p` cases; V1-V3 confirmed unchanged | 2.9, 4.14, 4.15, 5 |
-| 2. A locked buffer cannot be a `Box` on stable (`allocator_api`); `Box` drop would free without `munlock`; `mlock` is per page | LOW | PS-080 port returns its own handle type; drop order zero, `munlock`, free; freeing one buffer must not unlock other secrets on the same page (page per secret or per-page count); tests listed | 2.7 rule 11, 2.6 |
-| 3. Wording of 2.5 | LOW | `Seed::generate` is `pub(crate)` (only `creation::begin` calls it); table of exactly which items are `pub`; a client may call `expose_for_display` on a received `PendingSeed` but cannot construct one; `core` and `sdk` only forward the closure; confirmation with `subtle::ConstantTimeEq`; a failed confirmation restarts with a new seed; `&mut self` and `Result` on `expose_for_display` | 2.5, 2.7 rules 4 and 9, 4.16 |
-| 4. Public-surface check must fail by itself on new `pub` items and trait impls | LOW | Inventory test `public_inventory.rs` against checked-in `public_items.txt` (`syn`, both directions, trait impls and derives counted, any `macro_rules!` or item-position macro rejected, silent-pass fixtures); `cargo-public-api` replaces it only if its devops card is done | 2.7 rule 1 |
-| 5. Separator test only pins the skipped set | INFO | `normalizer_classification_is_pinned`: whole classification kept / kept-lowercased / skipped / rejected over all 1,112,064 scalars through the real parser, with class sizes asserted | 2.2 |
-| 6. "All duplicates come from libsignal" is not shown | INFO | Observed list (`getrandom` 0.2.17/0.3.4/0.4.3, `cpufeatures` 0.2.17/0.3.1, `syn` 2.0.119/3.0.9, `thiserror` 1.0.69/2.0.21, and the earlier ones) given as a snapshot with parents that are not all libsignal; `cargo tree -d` of the real lockfile decides the skips | 2.7 rule 9 |
-| 7. Provisioning payload must allow reading the seed straight from the `Zeroizing` plaintext | INFO | Requirement on the payload format (fixed place, no protobuf `String`/`Vec`), test; open point for the linking card | 2.7 rule 5, 5 |
-
-Verified for this amendment by reading sources (`pigeon-cargo-git` at `b2a5c30`, `pigeon-cargo-registry`):
-`curve.rs` l.84-104, 165-188; `curve25519.rs` l.119-127; dalek 5.0.0 `field.rs` l.326-336; `pqxdh.rs` l.328.
-Computed with `python3 -I` (standard library): that V1-V3 keys are canonical (bit 255, `u < p`,
-`[L]P` = infinity by the RFC 7748 ladder), the alias bytes and the hashes in 2.9, and the class counts of 2.2
-(1,112,064 scalars = 36 + 26 + 12 + 1,111,990). `cargo tree -d --locked --offline` was run in
-`spikes/s2-kat` for rule 9.
-
-Unverified in this amendment: that libsignal `b2a5c30` rejects the listed small-order and twist
-encodings through `is_canonical()` (read from the code, not run; the tests of 2.9 prove it), that
-`syn` with `full` resolves to an existing version in the real workspace lockfile, the page-granular
-behaviour of `mlock`/`VirtualLock` on every platform (stated from the OS documentation, to be shown by the
-PS-080 tests), and the `cargo-deny` skip list for the real workspace. No Rust was built for this
-amendment.
-
-**Spec-fix requests for the producer (the spec is not in this card's paths):**
-1. [Applied by PS-089] Spec §3.4.3, add after "They only leave through an explicit function that encrypts them.": **"Single
+- A2, spec-fix request 1 (applied by PS-089): **"Single
    exception: the seed is shown once at account creation (§3.5) via `expose_for_display` (ADR 0001 §2.5)."**
-   (Applied in English when PS-089 translated the spec.)
-2. [Applied by PS-089] Spec §3.1, `AccountId`: reference ADR 0001 §2.9 (`SHA-256("pigeon.account-id.v1" || key)`, computed
-   only from a canonical `IdentityPublicKey`); the same canonical check applies to the temporary
-   identity of §3.2 step 1.
-3. [Still open after PS-089] Spec §3.5: the number and choice of seed positions that the user must confirm is not given;
-   ADR 0001 §2.5 does not invent it (a wrong confirmation restarts with a new seed).
-
-### 2026-10-22 — editorial (card PS-089, TD-PS089)
-
-No decision, label, vector or rule changes. The spec moved to `docs/architecture/v1-design.md` (English) and
-the spike reports to the studio-internal folder; quotes of the Spanish spec are now quotes of the English text. Spec
-§3.4.3 now names the single display exception and spec §3.1 references 2.9 (spec-fix requests 1 and 2 above).
-In 2.5 the A1 sentence that said `expose_for_display` "cannot be named from outside the creation module" was
-reworded to match A2 (the function is `pub`; a `PendingSeed` cannot be constructed outside that module). In
-2.9 a sentence that started in lower case ("within `rust/`") was fixed.
-
-### 2026-10-22 — A3 (card PS-112, TD-PS112; decision SL-PS112 of security-lead)
-
-Changes are marked `[A3]` in the text (rule 9 of section 2.7 only).
-
-| Finding | Severity | Resolution | Where |
-|---|---|---|---|
-| 1. Rule 9 says no `Cargo.toml` of ours names `rand` 0.10 and that `sha2` has one version, but node uses `rand` 0.10 (challenge nonces), libp2p requires it anyway, and `snow` pulls `sha2` 0.10.9 | LOW | `rand` 0.9 only in `pigeon-crypto`; other crates may use workspace `rand` 0.10; security-role randomness outside crypto from `SysRng`, never `ThreadRng`; `sha2` single version among our direct dependencies; skips cover every non-newest version (`deny.toml`, PS-112) | 2.7 rule 9 |
-
-### 2026-10-22 — A4 (card PS-131, SL-PS131 of security-lead)
-
-Changes are marked `[A4]` in the text (a new subsection of 2.3 only). No existing label, prefix, signed
-message or vector changes.
-
-| Point | Resolution | Where |
-|---|---|---|
-| PS-082 added the first message signed with the device auth key (`pigeon.mailbox-get.v1`), but the ADR had no registry of signing domains and no rule keeping them apart | One table of every `pigeon.` string (HKDF infos, the `AccountId` hash prefix, the signing domains of the device auth key) with its kind; rule: no signing domain is a prefix of another or equal to one; every message the key signs starts with a registered domain; domains live in `pigeon-proto`; a purpose never goes to `.v10` | 2.3 [A4] |
-| The rule needs a test that fails by itself | `crates/proto/src/signing_domains.rs`: `DEVICE_AUTH_SIGNING_DOMAINS` is the single list; tests check prefix-freeness and distinctness, the label form, that every `pigeon.` string literal in `crates/` and `apps/` is registered, that every registered string is still found in the code, and that the table above matches the lists; planted-bug controls for each check | 2.3 [A4] |
-
-Found by search on 2026-10-22 (`grep -rn 'pigeon\.'` over `crates/` and `apps/`, and every call of
-`DeviceAuthKey::sign`): the device auth key signs only the `Get` proof today (`crates/node` verifies it in
-`challenge_auth.rs`; the other `sign` calls are tests over fixed test messages). Known escapes of the literal
-scan, left as follow-up fixtures: a string built with `concat!` or from separate tokens, and a domain
-written as a byte array.
-
-### 2026-10-22 — A5 (card PS-156, CE-PS156)
-
-Changes are marked `[A5]` in the text (2.3 [A4] subsection only). No existing label, prefix, signed
-message or vector changes.
-
-| Point | Resolution | Where |
-|---|---|---|
-| PS-155 fixed the username design (spec §3.6.4): `HandleEntry` is signed by the identity key under `pigeon.handle-entry.v1`, and its index keys are SHA-256 with the prefixes `pigeon.handle-index-key.v1` and `pigeon.handle-name-key.v1`; the registry listed only device-auth-key domains. (The card title's `pigeon.handle-index.v1` is superseded by these three strings.) | Three rows in the registry, kinds "signing domain (identity key)" and "hash prefix"; rules for identity-key domains: the [A4] rules plus a first byte that is never `0x05` or `0x08` | 2.3 [A4], [A5] |
-| Can the identity key and the device auth key sign the same message? | No, they are different keys; the two domain lists are still kept prefix-free against each other | 2.3 [A5] |
-| No code uses the three strings yet, so the "still found in the code" check would fail | `DESIGNED_NOT_YET_IN_CODE` list, exempted from that check; a test fails as soon as the code defines one, and another keeps the list and the ADR "Defined in" cells in step | 2.3 [A5] |
-| The rules need tests that fail by themselves | `crates/proto/src/signing_domains.rs`: `IDENTITY_KEY_SIGNING_DOMAINS`; tests for prefix-freeness within the list and across both lists, the first-byte rule, the designed list; planted-bug controls for the first-byte rule and a cross-key prefix | 2.3 [A5] |
-
-Verified by reading libsignal `b2a5c30` in `pigeon-cargo-git`: `rust/core/src/curve.rs` (`KeyType::Djb` is
-`0x05`) and `rust/protocol/src/kem.rs` (`KeyType::Kyber1024` is `0x08`; `0x07` and `0x0A` only behind
-non-default features).
-
-### 2026-10-23 — editorial (card PS-018, TD-PS018)
-
-No decision, label, vector or rule changes. Card PS-018 maps every spike decision to an ADR: **spike S2 (libsignal
-APIs, seed and identity) is decided here and in ADR 0002 (Argon2)**, and the spec now says so. The spec carries
-the values this ADR froze: §3.1 states the input keying material of the identity derivation (the 64 ASCII bytes of
-the seed, no salt, section 2.3), the §8 S2 row records the result, and the §1 decision log has a row for the
-seed and password-KDF values. Two labels proposed by other spikes are still to be entered in the registry of
-2.3 by their own cards, not by this note: `pigeon.mls-binding.v1` (ADR 0006 §2.4, card PS-090) and the
-`pigeon.rendezvous*` and `pigeon.factor.*` labels (ADR 0010 §2.3 and ADR 0008 §2.1, cards PS-188 and PS-093).
-
-### 2026-10-23 — A6 (card PS-090, CE-PS090; decisions of the producer on PS-090)
-
-Changes are marked `[A6]` in the text (2.3 [A4] subsection only). No existing label, prefix, signed message or
-vector changes.
-
-| Point | Resolution | Where |
-|---|---|---|
-| The identity key signs more records than `HandleEntry` (spec §3.1, §4.6; ADR 0006 §2.4), and none had a domain | Five rows, kind "signing domain (identity key)": `pigeon.identity-doc.v1`, `pigeon.device-list.v1`, `pigeon.profile.v1`, `pigeon.governance-op.v1` (one domain for every governance-log operation, then a u8 operation kind), `pigeon.mls-binding.v1`; all in `IDENTITY_KEY_SIGNING_DOMAINS` and `DESIGNED_NOT_YET_IN_CODE`. The record-to-domain map, the collision proof against libsignal and protobuf and its tests are in ADR 0011 | 2.3 [A4], [A6]; ADR 0011 |
-| Membership certificate, join request, node administration actions | Not registered here; their design cards register them (ADR 0011 §2.2) | ADR 0011 §2.2 |
-| A libsignal bump could add a signed message that collides with a domain (review SL-PS090) | The bump checklist re-reads every `calculate_signature` caller | 2.8 [A6] |
-
-### 2026-10-23 — A7 (card PS-093, CE-PS093)
-
-Changes are marked `[A7]` in the text (2.3 [A4] subsection only). No existing label, prefix, signed message or
-vector changes.
-
-| Point | Resolution | Where |
-|---|---|---|
-| The keystore factor vectors of ADR 0008 §2.11 put the local-protection labels in the code (`crates/crypto/tests/factor_vectors.rs`), and the registry scan refused them | Twelve rows: the unlock infos `pigeon.unlock.v1`, `pigeon.unlock.nopw.v1` (not yet in code, PS-021) and `pigeon.unlock.pwonly.v1`; five factor infos `pigeon.factor.<kind>.v1`; two `hash_to_curve` DSTs; two fixed hardware inputs. All in `OTHER_PIGEON_STRINGS` | 2.3 [A4], [A7] |
-| A DST and a message that a TPM key MACs or signs are neither HKDF infos, hash prefixes nor signing domains | Two new kinds, "hash-to-curve DST" and "hardware input". Neither is a prefix of a signed message, so the prefix rules do not apply; distinctness from every other registered string does | 2.3 [A7] |
-| The registry test required `pigeon.<purpose>.v<N>` for every string, but ADR 0002 §2.6 (Accepted) writes `pigeon.<purpose>[.<mode>].v<N>` and card PS-093 fixes dotted labels | The one-purpose form stays for signing domains (where `.v1`/`.v10` prefix-freeness matters) and for hash prefixes (prefixes of hashed variable data; security review SL-PS093, L2); HKDF infos, DSTs and hardware inputs may have several segments. Tests: `every_registered_string_follows_the_label_form` (per kind), planted-bug controls `a_signing_domain_or_hash_prefix_may_not_use_the_segmented_form` and `malformed_segmented_labels_are_refused` | 2.3 [A7]; `crates/proto/src/signing_domains.rs` |
-
-### 2026-10-23 — A8 (card PS-114, CE-PS114; user decision D1 and producer decisions on PS-114)
-
-Changes are marked `[A8]` in the text (section 2.5 only). No label, vector, format or normalization rule
-changes. The new public items are a review point for security-lead with the card.
-
-| Point | Resolution | Where |
-|---|---|---|
-| Spec-fix request 3 of A2 (still open after PS-089): spec §3.5 gave no number or choice of confirmed seed positions | **Closed.** User decision 2026-10-23: the user retypes one of the 16 display groups of 4 characters, chosen at random by `crates/crypto` with the OS CSPRNG; the answer is normalized with the 2.2 rules and compared with `subtle::ConstantTimeEq`; a failure restarts with a new seed. Recorded in spec §1 ("Seed confirmation") and §3.5 | 2.5 confirmation; spec §1, §3.5 |
-| The client must know which group to ask for, and the A2 table listed no such item | `PendingSeed::confirmation_group(&self) -> usize`, `creation::GROUP_COUNT` = 16 and `creation::GROUP_LEN` = 4 are `pub` (not secret); `AlreadyDisplayed` and `ConfirmError` (`NotDisplayed`, `Mismatch`) are the error types | 2.5 table |
-| `creation::begin(rng)` would let a caller pass any generator, and a public rng type | `begin()` takes no rng and uses `OsRng.unwrap_err()` inside (as ADR 2.6 names); it returns `Result` so an upstream format change fails loudly (`Internal`) instead of making a non-canonical seed | 2.5 table |
-| "`fn expose_` appears exactly once" was false as written: the crate-private `Secret::expose_mut` (PS-017) also matched | Renamed `Secret::fill_in_place`; since PS-758 the three source tests that pinned `fn expose_`, the callers of `Seed::generate` and the users of the raw access are replaced by the compiler: the `PendingSeed` fields are private, `expose_for_display` is the one public exit and `public_items.txt` pins every public item, and `Seed::generate` and the raw access take `creation::Token` | 2.5 |
-| Test `generate_into_zeroizing_buffer_without_heap_string` (2.6) cannot use a counting global allocator: that needs `unsafe`, which the workspace forbids | The test checks that the pool's text lands in the caller's zeroizing heap block through the `fmt::Write` sink (same address, 64 alphabet bytes); the generation function names no heap type | 2.6 (unchanged text); `crates/crypto/src/seed/generation.rs` |
-
-### 2026-10-23 — A9 (card PS-021, CE-PS021; producer decision D2 on PS-021)
-
-Changes are marked `[A9]` in the text (2.3 [A4] subsection only). No existing label, prefix, signed message or
-vector changes.
-
-| Point | Resolution | Where |
-|---|---|---|
-| Spec §3.3: the root key "wraps the key of the SQLCipher database"; the wrap needs a purpose string in its AAD | One row `pigeon.store.sqlcipher.v1`, new kind "AEAD associated data" (a purpose string at the start of an AEAD's associated data; segmented form allowed like HKDF infos, it is never a prefix of signed data) | 2.3 [A4], [A9]; `crates/proto/src/signing_domains.rs` |
-| The unlock infos were "vector tests only" or "not yet in code" | Now defined in `crates/crypto/src/kdf/combine.rs`; `pigeon.unlock.nopw.v1` leaves `DESIGNED_NOT_YET_IN_CODE` | 2.3 [A4] |
-
-### 2026-10-23 — A10 (card PS-234, SL-PS234 of security-lead)
-
-Changes are marked `[A10]` in the text (2.3 [A4] subsection only). No existing label, prefix, signed message or
-vector changes, and rule 9 [A3] is unchanged; ADR 0013 refines it (draw path, hedging, failure, health check).
-
-| Point | Resolution | Where |
-|---|---|---|
-| ADR 0013 §3.2 hedges every Pigeon-derived salt, nonce and key with HKDF over OS bytes and a device secret; each value needs its own `info` | Eleven rows of kind "HKDF info", `pigeon.random.<purpose>.v1`: `root-key`, `hedge-key`, `wrap-salt`, `wrap-nonce`, `database-key`, `database-key-nonce`, `device-auth-key`, `mailbox-id`, `node-hedge-key`, `os-keychain-value`, `challenge-nonce`. All are designed, not yet in code: they are in `OTHER_PIGEON_STRINGS` and `DESIGNED_NOT_YET_IN_CODE`; PS-235, PS-211 and the ADR 0013 follow-up cards PS-238 to PS-240 take them off the second list when they define them | 2.3 [A4], [A10]; `crates/proto/src/signing_domains.rs`; ADR 0013 §3.3 |
-| The hedged derivation writes `info = domain ‖ 0x00 ‖ context` | No registered string contains `0x00` (the form check of [A7] already refuses it), so the separator ends the domain unambiguously; prefix-relatedness between these infos is therefore harmless, as for every HKDF info | 2.3 [A4]; ADR 0013 §3.2 |
-
-### 2026-10-23 — A11 (card PS-235, CE-PS235; ADR 0013 section 7)
-
-Changes are marked `[A11]` in the text (2.5 table, 2.6 "Generation"; and the "Defined in" cells of 2.3 [A4]). No
-label, vector, format or normalization rule changes.
-
-| Point | Resolution | Where |
-|---|---|---|
-| ADR 0013 §3.6: every draw of `pigeon-crypto` goes through one aborting path; `OsRng.unwrap_err()` panics, which `panic = "unwind"` can catch | Seed generation and the confirmation group draw through `crate::random::AbortingRng` (over `OsRng`, poison flag, fixed line with `write_all`, `std::process::abort()`); a source test refuses `OsRng` outside `src/random.rs` and every library call that picks its own generator | 2.5 [A8] row `creation::begin`, 2.6; `crates/crypto/src/random.rs`, `tests/source_rules.rs` |
-| ADR 0013 row 3: the root key is hedged with the seed when one is in memory | `Seed::hedge_root_key_into` in `seed.rs` (the raw-access rule keeps its two files) | 2.5 [A8] row "raw buffer access" |
-| The six domains `pigeon.random.{root-key,hedge-key,wrap-salt,wrap-nonce,database-key,database-key-nonce}.v1` are now in code | "Defined in" = `crates/crypto/src/random.rs` with the constant's name; off `DESIGNED_NOT_YET_IN_CODE` | 2.3 [A4] |
-
-### 2026-10-23 — A12 (card PS-265, CE-PS265; ADR 0012 §2.8 condition 10)
-
-Changes are marked `[A12]` in the text (2.3 [A4] one row, 2.8 one paragraph). No existing label, vector or format
-changes.
-
-| Point | Resolution | Where |
-|---|---|---|
-| The ML-DSA-65 identity key is derived from the seed (ADR 0012 §2.8) | HKDF info `pigeon.identity-pq.v1` (21 bytes), same shape as `pigeon.identity.v1`; KAT checked against OpenSSL 3.6 (`openssl kdf HKDF`, `openssl genpkey -algorithm ML-DSA-65 -pkeyopt hexseed:`) in `crates/crypto/tests/vectors/ml_dsa_65/openssl_frozen.txt` | 2.3 [A4] |
-| `ml-dsa` and `shake` are pinned with `=` and must be re-read on a bump | Pin-bump checklist line | 2.8 |
-
-
-### 2026-10-23 — A13 (card PS-020, CE-PS020)
-
-Changes are marked `[A13]` in the text (2.3 [A4], four rows). No existing label, vector or format changes; the
-three record domains were registered by A6 and keep their bytes, and `pigeon.device-address.v1` is new.
-
-| Point | Resolution | Where |
-|---|---|---|
-| `pigeon.device-address.v1` (24 bytes, hash prefix) is new: the device part of a libsignal address name, so a device id reused by a new key is a new address (ADR 0011 §2.6, decision S2) | New row; defined in `crates/crypto/src/address.rs`, `DEVICE_ADDRESS_PREFIX`; KAT in its tests, checked with `shasum -a 256` and `openssl dgst -sha256` | 2.3 [A4] |
-| `pigeon.identity-doc.v1`, `pigeon.device-list.v1` and `pigeon.profile.v1` are now in code, dual-signed from v1 (ADR 0012 §2.8) | "Defined in" = `crates/proto/src/identity_records.rs` with the constant's name; off `DESIGNED_NOT_YET_IN_CODE`; the "Use" cell gives the exact layout (ADR 0011 §2.2 [PS-020]) | 2.3 [A4] |
-
-
-### 2026-10-24 — A14 (card PS-308, TD-PS308)
-
-Changes are marked `[A14]` in the text (2.3 [A4], six rows). No existing label, vector or format changes. All six strings
-are designed, not yet in code (`DESIGNED_NOT_YET_IN_CODE`); PS-309 defines them in `pigeon-proto`.
-
-| Point | Resolution | Where |
-|---|---|---|
-| ADR 0014 §2.3 locates the identity records and the device bundle in the swarm from the `AccountId` (and the device id), and spec §3.6.4's pattern (one hash prefix per key purpose) applies | Four rows of kind "hash prefix": `pigeon.identity-doc-key.v1`, `pigeon.device-list-key.v1`, `pigeon.profile-key.v1`, `pigeon.device-bundle-key.v1`, each `SHA-256(prefix \|\| fixed-length input)`. They end in `-key`, so none is a prefix of a signing domain (`pigeon.profile-key.v1` against `pigeon.profile.v1`) | 2.3 [A4], [A14]; ADR 0014 §2.3 |
-| The static part of a device bundle and the batches of one-time prekeys are written by a device and must be bound to the active device key (ADR 0014 §2.4, §2.6); ADR 0011 §2.6 keeps the identity from signing them | Two rows of kind "signing domain (device auth key)": `pigeon.device-bundle.v1` and `pigeon.prekey-batch.v1`, both in `DEVICE_AUTH_SIGNING_DOMAINS`, prefix-free against the other domains of both lists. **No identity-key domain is added** | 2.3 [A4], [A14]; ADR 0014 §2.6, §2.12 |
-| PS-310 writes the two device-auth signing domains of ADR 0014 §2.6 in code | "Defined in" = `crates/proto/src/directory.rs` with the constant's name (`DEVICE_BUNDLE_DOMAIN`, `PREKEY_BATCH_DOMAIN`); both off `DESIGNED_NOT_YET_IN_CODE`. The four swarm-key prefixes stay designed for PS-309 | 2.3 [A4], [A14]; ADR 0014 §2.6, §8 |
-
-
-### 2026-10-24 — A15 (card PS-332, CE-PS332)
-
-Changes are marked `[A15]` in the text (section 3, one bullet). Residual-risk note only: no label, vector or format
-changes. Card PS-366 (CE-PS366) extended the same bullet to the signed and Kyber prekeys.
-
-| Point | Resolution | Where |
-|---|---|---|
-| libsignal's prekey records (`PreKeyRecord`, `SignedPreKeyRecord`, `KyberPreKeyRecord`) and its `Copy` key types are not wiped, and `Session::accept` copies them into the in-memory stores | One-time, signed and Kyber private keys are held in `OneTimePrekeySecret`, `SignedPrekeySecret` and `KyberPrekeySecret` (wiped) until accept (PS-366 added the last two); the libsignal-side copies are listed as residual risks with their type names; process hardening is the backstop | 3 [A15] |
-
-### 2026-10-24 — A16 (card PS-382, CE-PS382)
-
-Changes are marked `[A16]` in the text (2.3 [A4], two rows). No existing label, vector or format changes. Both strings
-are designed but not yet in code: F1 (the history format implementation) takes them off `DESIGNED_NOT_YET_IN_CODE`.
-
-| Point | Resolution | Where |
-|---|---|---|
-| ADR 0019 §2.3 derives one key per history object from `HistoryKey` | One row of kind "HKDF info": `pigeon.history.object-key.v1` (28 bytes), `HKDF-Expand` of `HistoryKey` with `info = label \|\| 0x00 \|\| header (35)` | 2.3 [A4]; ADR 0019 §2.3 |
-| ADR 0019 §2.4 hedges the object id per ADR 0013 §3.2 | One row of kind "HKDF info": `pigeon.random.history-object-id.v1` (34 bytes), IKM = `HK` \|\| u32 BE len(plaintext) \|\| plaintext; inventory row 22 of ADR 0013 | 2.3 [A4]; ADR 0019 §2.4; ADR 0013 row 22 |
-| The [A15] bullet named `prekeys.rs` for the type-binding tests, which moved when the secret holders were split out | Path corrected to `prekeys/secrets.rs` (wording only) | Section 3 [A15] |
-
-### 2026-10-24 — A17 (card PS-117, CE-PS117-r2)
-
-Changes are marked `[A17]` in the text (2.3 [A4], two rows). No existing label, vector or format changes. The first string is
-in the code (`device_key_wrap.rs`); the second is designed but not yet in code: PS-238 takes it off `DESIGNED_NOT_YET_IN_CODE`.
-
-| Point | Resolution | Where |
-|---|---|---|
-| PS-117 seals the device auth key under the root key with a purpose string in the AAD | One row of kind "AEAD associated data": `pigeon.store.device-auth-key.v1` (31 bytes), AAD = label \|\| u8 format version \|\| u32 BE `registration_id`, in the style of [A9] | 2.3 [A4]; `crates/crypto/src/local_protection/device_key_wrap.rs` |
-| The wrap nonce of that key is OS-only today and is hedged by PS-238 | One row of kind "HKDF info": `pigeon.random.device-auth-key-nonce.v1` (38 bytes), IKM = `HK` \|\| device auth key; inventory row 23 of ADR 0013 | 2.3 [A4]; ADR 0013 row 23 |
-
-### 2026-10-24 — A18 (card PS-420, CE-PS420)
-
-Changes are marked `[A18]` in the text (2.3 [A4], two rows). No existing label, vector or format changes. The first string is
-in the code (`prekey_wrap.rs`); the second is designed but not yet in code: PS-238 takes it off `DESIGNED_NOT_YET_IN_CODE`.
-
-| Point | Resolution | Where |
-|---|---|---|
-| PS-420 seals the private prekeys of a device (signed, Kyber and up to 100 one-time) under the root key, so the store can keep them across restarts | One row of kind "AEAD associated data": `pigeon.store.private-prekeys.v1` (31 bytes), AAD = label \|\| u8 format version \|\| u32 BE `registration_id` \|\| u8 `device_id`, in the style of [A9] and [A17]. The record is `version \|\| nonce (12) \|\| ciphertext \|\| tag (16)` with a plaintext of `4956 + 69 × count` bytes, `count` at most 100 (the per-device cap of ADR 0014 §2.8) | 2.3 [A4]; `crates/crypto/src/local_protection/prekey_wrap.rs` |
-| The seal nonce is OS-only today and is hedged by PS-238 | One row of kind "HKDF info": `pigeon.random.private-prekeys-nonce.v1` (38 bytes), IKM = `HK` \|\| plaintext; inventory row 24 of ADR 0013 | 2.3 [A4]; ADR 0013 row 24 |
-
-### 2026-10-24 — A19 (card PS-188, SL-PS188 of security-lead)
-
-Changes are marked `[A19]` in the text (2.3 [A4]: the intro sentence, five rows, one rules paragraph). No existing label,
-vector or format changes. All five strings are designed, not yet in code (`DESIGNED_NOT_YET_IN_CODE`); PS-030 defines
-them. A new kind, "signing domain (node network key)", with its list `NODE_KEY_SIGNING_DOMAINS`, joins the prefix-free
-check across every key.
-
-| Point | Resolution | Where |
-|---|---|---|
-| ADR 0010 §2.3 named the spike labels `pigeon.rendezvous.v1/name/` + slot and `pigeon.rendezvous.v1.enc`; neither fits the label form (a `/` in the purpose, the version not last), and R5, R6 and R3 of ADR 0010 change the inputs (fixed-width slot, defined salt, epoch) | Three rows of kind "HKDF info" under one PRK of the network key: `pigeon.rendezvous.name-key.v1` (29 bytes, `info = label \|\| 0x00 \|\| u64 BE epoch \|\| u16 BE slot`), `pigeon.rendezvous.seal-key.v1` (29) and `pigeon.rendezvous.nonce-key.v1` (30), each `info = label \|\| 0x00 \|\| u64 BE epoch`. The spike labels are not registered (spike only; the bare `pigeon.rendezvous.v1` already had no role) | 2.3 [A4], [A19]; ADR 0010 §2.3.3, §2.3.4 |
-| ADR 0010 R1 hedges the seal nonce per ADR 0013 §3.2 | One row of kind "HKDF info": `pigeon.random.rendezvous-nonce.v1` (33 bytes), IKM = nonce key \|\| padded plaintext; inventory row 25 of ADR 0013 | 2.3 [A4]; ADR 0013 row 25 |
-| The envelope inside the sealed value is signed by the node's per-network libp2p key (PS-356 review, item 6), which also signs libp2p handshakes | One row of the new kind "signing domain (node network key)": `pigeon.rendezvous-envelope.v1` (29 bytes); rules paragraph [A19] and the tests that keep it apart from the libp2p contexts | 2.3 [A4], [A19]; ADR 0010 §2.3.5 |
-| The public-network string `pigeon.rendezvous.public.v1` (ADR 0010 §2.2, spec §4.3.1) is hashed whole into the well-known provider key; it is not in code yet and does not fit the one-purpose form of a hash prefix | Not registered here: PS-030 registers it when it writes it, with a kind for a whole hashed string or a renamed string, and amends the spec sentence if renamed (follow-up in ADR 0010 §5) | ADR 0010 §5 |
-
-### 2026-10-24 — A20 (card PS-488, SL-PS488 of security-lead)
-
-Changes are marked `[A20]` in the text (2.3 [A4], one row). No existing label, vector or format changes. The string is
-designed, not yet in code (`DESIGNED_NOT_YET_IN_CODE`); the implementing card of CB1 defines it in `pigeon-proto` next to
-the function that builds the signed message.
-
-| Point | Resolution | Where |
-|---|---|---|
-| The bound reply session CB1 ships in v1 (user decision 2026-10-24, PS-477 Q3): the initiator of a session signs, with its device auth key, a statement that binds its device to the session's PQXDH base key and to the responder's device | One row of kind "signing domain (device auth key)": `pigeon.session-binding.v1` (25 bytes), message `domain \|\| initiator account_id (32) \|\| u8 device_id \|\| device_auth_public_key (33) \|\| responder account_id (32) \|\| u8 device_id \|\| device_auth_public_key (33) \|\| base_key (33)`, all fixed lengths; in `DEVICE_AUTH_SIGNING_DOMAINS`, prefix-free against every domain of every key (`no_identity_key_domain_is_prefix_related_to_a_device_auth_domain`, `no_two_signing_domains_are_prefix_related`, `no_signing_domain_is_prefix_related_to_a_libsignal_signing_context`); pinned by `the_device_auth_list_registers_the_session_binding_domain`. No new randomness: the signature randomness is ADR 0013 row 15 | 2.3 [A4]; ADR 0011 §2.6 (CB1) |
-
-### 2026-10-24 — A21 (card PS-492, TD-PS492 of technical-director)
-
-Changes are marked `[A21]` in the text (2.3 [A4]: the intro sentence, eight rows, two retired marks, one rules paragraph).
-No existing label, vector or format changes. The eight new rows are designed, not yet in code
-(`DESIGNED_NOT_YET_IN_CODE`); the implementing cards named in the "Defined in" cells define them. Source of every string: ADR 0021 §2.9 and §2.10.
-
-| Point | Resolution | Where |
-|---|---|---|
-| The mailbox key `MK` and the write key `WK` are two new key kinds (ADR 0021 §2.1) | Two new kinds, "signing domain (mailbox key)" and "signing domain (mailbox write key)", with the lists `MAILBOX_KEY_SIGNING_DOMAINS` and `MAILBOX_WRITE_KEY_SIGNING_DOMAINS`; both join the prefix-free check across every key and the cross-protocol checks (`all_signing_domains`) | 2.3 [A4], [A21]; ADR 0021 §2.10 |
-| Four signing domains: `pigeon.mailbox-keys.v1` (22) and `pigeon.mailbox-read.v1` (22) by `MK`, `pigeon.mailbox-put.v1` (21) by `WK`, `pigeon.intro-read.v1` (20) by the device auth key | Four rows; the last in `DEVICE_AUTH_SIGNING_DOMAINS`; pinned by `the_mailbox_key_lists_register_their_domains` and `the_device_auth_list_registers_the_intro_read_domain` | 2.3 [A4]; ADR 0021 §2.3 to §2.5, §2.7 |
-| Two hash prefixes: `pigeon.mailbox-id.v1` (20), `pigeon.intro-queue-key.v1` (25) | Two rows of kind "hash prefix", one-purpose form | 2.3 [A4]; ADR 0021 §2.1, §2.7 |
-| Hedged randomness for `MK` and `WK` (ADR 0021 §2.9) | Two rows of kind "HKDF info": `pigeon.random.mailbox-key.v1` (28), `pigeon.random.mailbox-write-key.v1` (34); inventory rows 26 and 27 of ADR 0013 | 2.3 [A4]; ADR 0013 rows 26, 27 |
-| The device authentication key stops signing mailbox proofs (ADR 0021 §2.1) | `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are retired: they stay registered and in code, and the last use was removed by PS-498 and PS-501 (done). The registry marks a retired string in the "Use" cell (no new kind, no new list) | 2.3 [A4], [A21] |
-| The mailbox id is derived, not drawn (ADR 0021 §2.9) | `pigeon.random.mailbox-id.v1` (27) is withdrawn: it stays registered and designed-not-in-code so no other card takes it; ADR 0013 row 10 is withdrawn | 2.3 [A4]; ADR 0013 row 10 |
-
-### 2026-10-24 — A22 (card PS-481, CE-PS481-r2 of crypto-engineer)
-
-Changes are marked `[A22]` in the text (2.3 [A4], one "Defined in" cell). No label, vector or format changes.
-
-| Point | Resolution | Where |
-|---|---|---|
-| The CB1 implementing card defines `pigeon.session-binding.v1` in `pigeon-proto` next to the function that builds the signed message | "Defined in" = `crates/proto/src/session_binding.rs` with the constant's name (`SESSION_BINDING_DOMAIN`, the builder `session_binding_signed_bytes`); off `DESIGNED_NOT_YET_IN_CODE`; pinned by `the_device_auth_list_registers_the_session_binding_domain` | 2.3 [A4], [A20], [A22] |
-
-### 2026-10-25 — A23 (card PS-510, CE-PS510)
-
-Changes are marked `[A23]` in the text (2.3 [A4], four rows: two AAD labels and two nonce infos). No existing label, vector or format changes. All four strings are in
-the code (`mailbox_key_wrap.rs`). Flagged for security-lead review (a new instance of the sealed-record pattern of [A17] and
-[A18], with a new AAD content).
-
-| Point | Resolution | Where |
-|---|---|---|
-| PS-510 seals the mailbox key `MK` and the write key `WK` under the root key so the store can keep them across restarts (ADR 0021 §2.2: "inside SQLCipher") | Two rows of kind "AEAD associated data": `pigeon.store.mailbox-key.v1` (27) and `pigeon.store.mailbox-write-key.v1` (33). Record = `u8 version \|\| nonce (12) \|\| ciphertext of the 32-byte scalar \|\| tag (16)` (61 bytes), AAD = label \|\| `u8` format version \|\| mailbox id (32) \|\| public half (33), in the style of [A9], [A17] and [A18]. The kind is the label, so a sealed `MK` is not a `WK`; the id and the public half are in the AAD, so a record moved to another mailbox, or a `WK` to another registration version, does not open. After the tag, `open` derives the public half and requires it to equal the one given. The nonce is hedged (ADR 0013 §3.2 D3, row 28) like the one of the wrapped database key: two more rows of kind "HKDF info", `pigeon.random.mailbox-key-nonce.v1` (34) and `pigeon.random.mailbox-write-key-nonce.v1` (40), IKM = `HK` ‖ scalar, context = `u16` BE len(AAD) ‖ AAD (security-lead review of PS-510) | 2.3 [A4]; `crates/crypto/src/local_protection/mailbox_key_wrap.rs`; frozen vector `crates/crypto/tests/vectors/mailbox_key_wrap.txt` (oracle `mailbox_key_wrap_oracle.mjs`, Node `node:crypto`) |
-| The seal nonce | 12 bytes, hedged with `HK`, the scalar and the AAD, as the nonce of the wrapped database key ([A10], ADR 0013 row 8), one domain per kind. The first version of this amendment drew it from the OS only; the security-lead review of PS-510 required the hedge (ADR 0013 §3.2 D3: a generator that repeats `R` must not repeat a nonce under the root key). Inventory row 28 of ADR 0013 | ADR 0013 row 28; `random.rs` `MAILBOX_KEY_NONCE_DOMAIN`, `MAILBOX_WRITE_KEY_NONCE_DOMAIN` |
-
-### 2026-10-25 — A24 (card PS-594, CE-PS594)
-
-Three rows in 2.3 [A4], from ADR 0025 section 2.12 and the exact text of its section 8: `pigeon.linking-bundle.v1` (24, signing
-domain of the identity key, `LINKING_BUNDLE_DOMAIN`), `pigeon.linking-fingerprint.v1` (29, hash prefix,
-`LINKING_FINGERPRINT_PREFIX` in `pigeon-crypto`) and `pigeon.linking-close.v1` (23, signing domain of the device auth key,
-`LINKING_CLOSE_DOMAIN`). The two domains are lines in `IDENTITY_KEY_SIGNING_DOMAINS` and `DEVICE_AUTH_SIGNING_DOMAINS` of
-`crates/proto/src/signing_domains.rs`; the prefix is in the hash-prefix list. All three are in the code, so none is in
-`DESIGNED_NOT_YET_IN_CODE`. They are prefix-free against every registered string (no other string starts with
-`pigeon.l`). The temporary identity key is a libsignal identity key, so the first-byte rule of [A5] applies to the bundle
-domain (`p`, never `0x05` or `0x08`). No existing label, vector or format changes. Custom construction (ADR 0025), reviewed by
-the security lead on PS-592.
-
-### 2026-10-29 — A25 (card PS-238, CE-PS238; ADR 0013 section 7 F1)
-
-Changes are marked `[A25]` in the text (the "Defined in" cells and two "Use" cells of 2.3 [A4]). No label, vector or format
-changes: the three strings were registered by [A10], [A17] and [A18] and are now in the code, so they left
-`DESIGNED_NOT_YET_IN_CODE`. Flagged for security-lead review (the input wording of the third row).
-
-| Point | Resolution | Where |
-|---|---|---|
-| ADR 0013 row 9: the device auth key of an unlocked profile is hedged with `HK` | `DeviceAuthKey::generate_hedged(&RootKey)`, `S = HK`, no `X`, empty context (a profile makes its key once); OS-only keys are never a `DeviceAuthKey` (ADR 0013 row 9 as amended by PS-750): for keys made with no profile unlocked, `TemporaryDeviceAuthKey::generate` makes the temporary linking key of ADR 0025 §2.1 and `DeviceAuthPublicKey::stand_in` a stand-in public key; `DeviceAuthKey` is built only by `generate_hedged` and `open_sealed` ([A30] correction). "Defined in" = `random.rs`, `DEVICE_AUTH_KEY_DOMAIN` | 2.3 [A4]; `crates/crypto/src/device_auth.rs`, `crates/store/src/device_state.rs` |
-| ADR 0013 row 23: the wrap nonce of the device auth key is hedged | `IKM = HK \|\| device auth key`, context `u16 BE len(AAD) \|\| AAD`. "Defined in" = `random.rs`, `DEVICE_AUTH_KEY_NONCE_DOMAIN` | 2.3 [A4]; `local_protection/device_key_wrap.rs` |
-| ADR 0013 row 24: the seal nonce of the private prekeys is hedged; the plaintext has a variable length | `IKM = HK \|\| u32 BE len(plaintext) \|\| plaintext` (the variable-plaintext rule of ADR 0013 §3.2, as for `pigeon.random.history-object-id.v1`), context `u16 BE len(AAD) \|\| AAD`. "Defined in" = `random.rs`, `PRIVATE_PREKEYS_NONCE_DOMAIN` | 2.3 [A4]; `local_protection/prekey_wrap.rs` |
-| Known answers | Three rows of `crates/crypto/tests/vectors/hedge_kat.txt` (`device-auth-key`, `device-auth-key-nonce`, `private-prekeys-nonce`), computed by `hedge_kat_openssl.sh` (OpenSSL) and checked with Python `hmac` | ADR 0013 rule 3.8.2 |
-
-### 2026-10-29 — A26 (card PS-746, CE-PS746; ADR 0013 rows 3 and 9, audit finding AUD-CRY L5)
-
-Changes are marked `[A26]` in the text (the "Use" cells of the two rows `pigeon.random.root-key.v1` and
-`pigeon.random.device-auth-key.v1` in 2.3 [A4]). No label, length, vector format or domain string changes: both strings stay
-`.v1`; only the `context` of the hedged derivation changes, from empty to the process context of rows 26 and 27.
-Flagged for security-lead review (a custom construction, reviewer SL-AUDL5 decided the design).
-
-| Point | Resolution | Where |
-|---|---|---|
-| The same seed gives the same root key, `HK` and device key on every profile of one account when `R` repeats; the device list refuses a key it ever listed | `context = u64 BE process start time (ms) ‖ u64 BE per-domain process counter` for ADR 0013 rows 3 and 9, the context of rows 26 and 27, through one helper (`crates/crypto/src/random/process_context.rs`). `DeviceAuthKey::generate_hedged(&RootKey, &dyn Clock)` and `create_password_only_with_seed(…, &dyn Clock, …)` take the clock port that reads the start time once | 2.3 [A4]; `crates/crypto/src/device_auth.rs`, `crates/crypto/src/local_protection.rs`, `crates/crypto/src/seed.rs` |
-| Known answers | The rows `root-key` and `device-auth-key` of `crates/crypto/tests/vectors/hedge_kat.txt` are recomputed with the context (start time 1792800000123 ms, counter 5) by `hedge_kat_openssl.sh` (OpenSSL 4.1.0) and checked with Python `hmac` | ADR 0013 rule 3.8.2 |
-| Counter of rows 26 and 27 | The mailbox-key and write-key counter was one shared counter; it is now one counter per domain (PS-746), so a key of one domain no longer consumes a value of another. Domain strings and the 16-byte context layout are unchanged | ADR 0013 rows 26 and 27; `crates/crypto/src/random/process_context.rs` |
-| Residual risk | A virtual machine resumed twice repeats the context too (ADR 0013 R4); unchanged | ADR 0013 section 6 |
-
-### PS-758: the seed creation capability (guard replacement plan rows C3, C4, C5)
-
-| Before | After | Held by |
-|---|---|---|
-| Source test: `generate(` is called from no function but `creation::begin` | `Seed::generate(rng, creation::Token)` | `Token` has a private field and no derive; `creation.rs` makes it and has no non-test child module (a private field is visible to child modules); probes `!Clone`, `!Copy`, `!Default`; the test `the_creation_module_mints_the_token_only_where_pinned` parses the whole of `creation.rs` with `syn` against a closed list of definitions and mentions, refusing every other `mod`, item macro, `include!` and macro call, so a wrapper, a trailing module or a macro that hands one out fails (planted cases in `every_planted_way_to_hand_out_the_token_is_found`); compile-fail cases `seed_generate_is_not_public` (E0624), `creation_token_is_not_nameable` and `creation_token_cannot_be_built_outside_the_crate` (E0603) |
-| Source test: raw seed access is used only by `creation.rs` and `seed.rs` | The block lives in `seed/block.rs`, a leaf module (its field is invisible to `seed::typed` and `seed::generation`, which can only write a new block through `SeedBlock::filled`); `Seed::canonical_bytes(creation::Token)` | `the_seed_block_module_has_the_pinned_functions` (closed list of functions and of the places that read or write the block) and `every_planted_way_to_read_the_seed_block_is_found`; `seed_canonical_bytes_is_not_public` (E0624) |
-| Source test: `fn expose_` appears once, in `creation.rs` | `PendingSeed` fields and constructor are private; `expose_for_display` is the one public exit | `public_items.txt` lists every public item (`tests/public_inventory.rs`); `pending_seed_fields_are_private` (E0616) and `pending_seed_struct_literal` (E0451) |
-
-### 2026-10-30 — A27 (card PS-826, CE-PS826; security-lead reviews the construction)
-
-Changes are marked `[A27]` in the text (2.3 [A4], two rows; 2.5, one row of the seed table). No existing label, vector or
-format changes. Both strings are in the code. Flagged for security-lead review: a new exit of the seed (a custom
-construction in the style of [A17] and [A18]).
-
-| Point | Resolution | Where |
-|---|---|---|
-| No profile stored the seed, so every open took it, and a linked or restarted device could not reopen its profile or build its `Account` (SL-PS817 GAP) | The seed is sealed under the root key and kept inside `SQLCipher` (spec §3.4 invariant 2), so a profile reopens with the password (and the keychain factor) alone. Record = `u8 version \|\| nonce (12) \|\| ciphertext of the 64 seed bytes \|\| tag (16)` (93 bytes) | 2.5 [A27]; `crates/crypto/src/local_protection/seed_wrap.rs` |
-| The record must not be moved between profiles or accounts | One row of kind "AEAD associated data": `pigeon.store.seed.v1` (20 bytes), AAD = label \|\| u8 format version \|\| `account_id` (32), the stored account binding of the profile. The root key is per profile, so a record of another profile fails the tag. After the tag the plaintext must be one canonical seed (exactly 64 bytes of `[0-9a-z]`, `Seed::from_provisioning`) whose identity derives the same `account_id`, else `LocalProtectionError::Malformed` (a record that opens but holds a seed of another account is local corruption, like a non-canonical plaintext) | 2.3 [A4]; `seed_wrap.rs` |
-| The seal nonce | Hedged from the first version: one row of kind "HKDF info", `pigeon.random.seed-nonce.v1` (27 bytes), IKM = `HK` \|\| the 64 seed bytes (fixed length, no prefix), context `u16 BE len(AAD) \|\| AAD`; inventory row 29 of ADR 0013 | 2.3 [A4]; ADR 0013 row 29 |
-| The bytes must reach the AEAD and nothing else | A new function of the seed block, `SeedBlock::seal_for_store(SeedSealing)`, in the closed lists of `crates/crypto/tests/source_scan/capability.rs`; `SeedSealing` has a private field, so only `seed_wrap` builds one; the digests of `src/seed.rs` and `src/seed/block.rs` in `crates/crypto/tests/capability_files.txt` change with this review, and the sink itself, `src/local_protection/seed_wrap.rs`, joins that manifest (a body edit there that copies the bytes fails the digest) | 2.5 [A27]; PS-758 table above |
-| Known answer | Row `seed-nonce` of `crates/crypto/tests/vectors/hedge_kat.txt`, computed by `hedge_kat_openssl.sh` (OpenSSL 4.1.0) and checked with Python `hmac` | ADR 0013 rule 3.8.2 |
-| Where the record is written (spec §3.4 invariant 2; ADR 0025 §2.8.5) | Always with the account binding in one `SQLCipher` transaction (`pigeon_store::account_binding::bind_with_sealed_seed`, through `crates/sdk/src/profile/stored_seed.rs` `bind_with_seed`): a new profile and the profile of a recovery in their staged database (`device_id::create_database_as`); a profile made before PS-826 by its first open with the seed (it is refused by the password-only open, `ProfileError::SeedNotStored`, until then). The activation of a linked device (ADR 0025 §2.8.5, step 2) calls the same helper in its staged database, so a crash between the rename (step 4) and the open (step 5) leaves a profile that opens with the password alone; step 5 opens with `Profile::open` | `crates/sdk/src/profile/stored_seed.rs`; `crates/sdk/src/new_device_draft/stage.rs`, `activate.rs` |
-
-### PS-785: the typed key funnel (guard replacement plan row D8)
-
-Section 2.9's rule "a hash, identifier or signature is computed only from a canonical key" is now held by the types, not by a call convention. The decision (producer, 2026-10-29, on SL-PS747 advice): clippy reports a trait-level `TryFrom` / `TryInto` hit without the target type, so a pinned row cannot tell a key parse from any other conversion; the door is closed with types instead.
-
-- **One newtype per key kind**, in `crates/crypto/src/keys/` (the key adapter), with private fields. `CurvePublicKey` is 33 bytes, type byte `0x05`, accepted only when libsignal reads it, reports it canonical and serializes it to the same bytes (no trailing byte, which libsignal's `PublicKey::deserialize` would accept). `KemPublicKey` is 1 569 bytes, type byte `0x08`, accepted only when libsignal reads it, it serializes to the same bytes and every one of the 1 024 packed 12-bit coefficients is below 3 329 (FIPS 203 section 7.2, the modulus check of `ByteDecode_12`; a decode check, not a primitive). `CurvePrivateKey` and `KemSecretKey` hold zeroizing heap storage and have no `Debug`, `Display`, `Clone` or `Serialize`. The only constructors of a public-key newtype are its canonical parser and the conversion of a key libsignal hands over, which runs the same parser on that key's serialization. The XEdDSA `s < L` rule of ADR 0011 lives in the same file.
-- **The role newtypes** (`IdentityPublicKey`, `DeviceAuthPublicKey`, `MailboxPublicKey`, `MailboxWritePublicKey`, the secret role keys) keep `from_serialized` and `serialize` and wrap these types, so no call site outside `pigeon-crypto` changed and a role value cannot be built from raw bytes (`tests/ui/fail/*_literal.rs`; probes in `crates/crypto/src/key_probes.rs`: no `From<[u8; N]>`, `Default`, `Deref`, `AsRef`).
-- **libsignal's key types appear only in `keys/`**: `clippy.toml` bans `PublicKey`, `PrivateKey`, `KeyPair`, `IdentityKey`, `IdentityKeyPair`, `kem::Key` and `kem::KeyPair` (`disallowed-types`) and every public function of `libsignal-core` and `libsignal-protocol` that takes or returns one (`disallowed-methods`, generated from rustdoc JSON by `tools/guards/key-bans/generate.py`, pinned by the `libsignal-core` row of the reviewed pin table). `src/keys/mod.rs` is the only file that may suppress those two lints, and only through its one `cfg_attr(not(pigeon_keys_audit), allow(...))` (`GATED_SUPPRESSION_EXCEPTIONS`, `AUDIT_CFG`). An edit of any file in `keys/` fails `crates/crypto/tests/keys_digest.rs` until a reviewer updates the digest; the digest test also refuses a symbolic link below `keys/` and a path that is not valid UTF-8. What the bytes alone cannot show is held by the two passes below (PS-796, user decision 2026-10-30, options O1 and O3 of SL-PS785-rescope).
-- **Holders of the adapter rules (PS-796 amendment, replaces the Rust-source rules of `tests/keys_inputs/` and `tests/keys_clippy_rows.rs`, which are retired)**:
-  - **The key-type lint driver** (`tools/guards/keylint`, the rustc driver of the pinned nightly, run by `just guards`) is the holder of "no code in `keys/` that the digest does not hash". Every macro expansion (bang, attribute and derive, each link of a chain) whose call site is in `src/keys` must resolve to a macro of a trusted origin (the adapter defines no macro: `macro_rules!` and `macro` items and tokens are refused in every file, `cfg` branch and macro argument of `src/keys`, because a macro of the adapter can split a `cfg` identifier from its group and rejoin them at the call; the key-newtype probes live in `crates/crypto/src/key_probes.rs`): `std`, `core` and `alloc` from the sysroot, and the registry crates listed in `tools/guards/keylint/trusted-macro-crates.toml` (`proptest`, `async-trait`) from the locked registry source (`Cargo.lock` package and version, source path below `$CARGO_HOME/registry/src`). Origin is decided by where the macro is defined, never by its name. `include!`, `include_str!` and `include_bytes!` in `src/keys` are errors; an item owned by the `keys` module whose definition file lies outside `src/keys` (a `path` attribute) is an error; a `cfg`, `cfg_attr` or `cfg!` predicate in `src/keys` outside the closed set `test`, `feature = "test-support"` and `pigeon_keys_audit` is an error, and `pigeon_keys_audit` is accepted only in the one `cfg_attr` of `src/keys/mod.rs`. The cfg rule is positive: every `cfg` and `cfg_attr` identifier in any token stream of `src/keys` (attribute arguments, macro arguments, `macro_rules!` matchers and bodies) must be directly followed by a parenthesis group, and an attribute in a `macro_rules!` body must not start with `$`, so a predicate forwarded through a macro is an error. The parsed invocations must match the expansion call sites (the union over both feature runs), so a macro the parser sees but the compiler never expanded, or the reverse, fails. Findings go through the driver diagnostic context and the driver fails closed.
-  - **The audit clippy pass** (`pigeon-keylint audit-pass`, a second clippy run of `just guards` with `--cfg pigeon_keys_audit`) is the holder of "the adapter obeys every non-key row of `clippy.toml`". With the cfg set the suppression in `keys/mod.rs` disappears, and the pass uses a generated `clippy.toml` that is the committed one minus the rows tagged `(PS-785)` (the key bans, whose paths must start with `libsignal_`: a tag on any other row is refused); the generated file is read back and checked row by row before it is used. The pass runs four times, the default features and `--features test-support`, each in the dev and in the release profile, so the branches `not(feature = "test-support")` (the product) and `not(debug_assertions)` are compiled by it. The same release profile is run by the key-type lint over the whole workspace and by a release run of the clippy rows (`release-clippy` stage), so no code that only a release build compiles escapes the type lint, the clippy rows or the audit pass. The cfg is declared in the root `Cargo.toml` (`unexpected_cfgs`), `tools/dev/clippy-conf-dir-selftest.sh` names the helper that sets `CLIPPY_CONF_DIR` for this pass as its one exception, and the suppression rule in `tools/guards/src/rules.rs` accepts only the `cfg_attr` form of `src/keys/mod.rs`.
-- **Held by the key-type lint driver, not by the function rows**: a key obtained from a call that names no banned type is not caught by clippy's `disallowed-methods` rows. The spike G1 cases M21b-d (inferred `TryFrom`/`TryInto` targets), T26, T04c (the `kem` alias, which clippy never reports) and T08 (struct literal) are held by the driver `tools/guards/keylint` (plan row A6), which `just guards` runs over every unit of every workspace member: it reads the type-check results, so the types a line does not spell are seen, and it refuses a libsignal key type anywhere outside the module `keys` of `pigeon-crypto`. Its planted fixtures (`tools/guards/keylint/fixtures`) cover each of the four cases.
-
-### 2026-10-31 — A28 (card PS-811, CE-PS811; security-lead reviews the construction)
-
-Changes are marked `[A28]` in the text (new section 2.10; 2.3 [A4], one row; 2.9, the textual-encoding bullet;
-section 5, the `[A1]` open point on the textual encoding, now closed for device keys). No existing label, vector or format
-changes. The string is in the code. Flagged for security-lead review: a prefixed hash truncated to 80 bits
-(handbook "custom constructions").
-
-| Point | Resolution | Where |
-|---|---|---|
-| The own-device notices (ADR 0027 §2.4) name a key by "a short fingerprint" with no format; the PS-806 design used an 8-symbol (40-bit) placeholder (SL-PS806 open point 5) | First 10 bytes (80 bits) of `SHA-256("pigeon.device-fingerprint.v1" \|\| device_auth_public_key (33))`, 16 Crockford base32 symbols in four groups of four; the 40-bit placeholder is refused | 2.10 |
-| One device key must have one fingerprint | The only function takes a validated `DeviceAuthPublicKey` (2.9 points 2 and 4); a second encoding is refused before it is hashed | 2.10 rule 1; `crates/crypto/src/device_fingerprint.rs` |
-| Domain separation | One row of kind "hash prefix", `pigeon.device-fingerprint.v1` (28 bytes), also in the test registry `crates/proto/src/signing_domains.rs` | 2.3 [A4] |
-| The `[A1]` open point "`AccountId` textual encoding / fingerprint grouping" | Closed for device keys by 2.10, with the format of the handle suffix of spec §3.6.4 as precedent; the injective text of the `AccountId` stays with its UX/SDK card | 2.9; section 5 |
-| Known answers | Vectors 1 to 3 of 2.4 as device keys, computed with OpenSSL 4.1.0 and Python `hashlib` and `base64` | 2.10; `crates/crypto/src/device_fingerprint/tests.rs` |
-| Review fixes SL-PS811 (2026-10-31, CE-PS811-r2): a prefix display could inherit the 2^20 grind of the shortest-prefix rule of spec §3.6.6; the cost of one try was overstated; the cross-account bound and the `AccountId` binding were not discussed; the type allowed comparison | Rule 4: always all 16 symbols, never a prefix or the shortest-prefix rule; display only held by the type (no `PartialEq`, `Eq`, `Hash`, no public byte accessor). Rule 3: one try = one point addition + one SHA-256; 2^80 / N for a random victim across N devices of every account whose seed the attacker holds, chosen victim unchanged; `AccountId` binding considered, not taken, kept as the v2 option. 2.9 bullet and section 5 say "full suffix, always whole". No label, input, length or vector changes | 2.10 rules 3, 4; 2.9; section 5; `crates/crypto/src/device_fingerprint.rs` |
-
-### 2026-10-31 — A29 (card PS-827, NE-PS827; security-lead reviews the construction)
-
-Changes are marked `[A29]` in the text (2.3 [A4], one row). No existing label, vector or format changes. The string is
-in the code (`crates/proto/src/mailbox_v1/domains.rs`), so it is not in `DESIGNED_NOT_YET_IN_CODE`.
-
-| Point | Resolution | Where |
-|---|---|---|
-| ADR 0025 §2.8.3 needs a confirm of the temporary intro queue, signed by the temporary device key, so a capped `ReadIntro` can page; the domain and the encoding were left to PS-827 | One row of kind "signing domain (device auth key)", `pigeon.linking-confirm.v1` (25 bytes), a line of `DEVICE_AUTH_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs` | 2.3 [A4] |
-| Prefix rules | Prefix-free against every registered string: it shares `pigeon.linking-c` with `pigeon.linking-close.v1` and differs at byte 16 (`o` against `l`); it differs from `pigeon.intro-read.v1` at byte 7. The registry tests prove it | `crates/proto/src/signing_domains.rs` |
-| One value, one encoding | Node-bound layout of the other temporary-key proofs, then the queue key, the nonce, a one-byte count and the names, each 32 bytes in strictly ascending order (the type `IntroBlobNames` refuses any other list), so a set of names has one encoding | ADR 0025 §2.8.3; `crates/proto/src/mailbox_v1/confirm_statement.rs` |
-
-### 2026-11-01 — A30 (card PS-864, CE-PS864; security-lead reviews the construction)
-
-Changes are marked `[A30]` in the text (2.3 [A4], two rows). No existing label, vector or format changes. Both strings
-are in the code, so neither is in `DESIGNED_NOT_YET_IN_CODE`. User decision 2026-11-01, option A of SL-HOLD863: a write
+- A8: User decision 2026-10-23: the user retypes one of the 16 display groups of 4 characters, chosen at random by `crates/crypto` with the OS CSPRNG; the answer is normalized with the 2.2 rules and compared with `subtle::ConstantTimeEq`; a failure restarts with a new seed. Recorded in spec §1 ("Seed confirmation") and §3.5
+- A20: The bound reply session CB1 ships in v1 (user decision 2026-10-24, PS-477 Q3): the initiator of a session signs, with its device auth key, a statement that binds its device to the session's PQXDH base key and to the responder's device
+- A30: User decision 2026-11-01, option A of SL-HOLD863: a write
 key read from a grant is its own type, `ReceivedWriteKey`, never a `MailboxWriteKey` (ADR 0021 section 2.5). It is sealed
 under its own kind.
-
-| Point | Resolution | Where |
-|---|---|---|
-| A write key read from a grant holds any 32 bytes its granter chose; sealed under the label of `WK` the record would open as an own write key, a route from network bytes to a sealable `MailboxWriteKey` (CE-PS741 Q2) | One row of kind "AEAD associated data", `pigeon.store.received-write-key.v1` (34 bytes), the layout of [A23]: record `u8 version \|\| nonce (12) \|\| ciphertext of the 32-byte scalar \|\| tag (16)` (61 bytes), AAD `label \|\| version \|\| mailbox id (32) \|\| public half (33)` (100 bytes). A sealed received key does not open as an own key, nor the reverse, under one root key, mailbox id and public half | 2.3 [A4]; `crates/crypto/src/local_protection/mailbox_key_wrap/received.rs` |
-| The seal nonce | Hedged from the first version, as [A23]: one row of kind "HKDF info", `pigeon.random.received-write-key-nonce.v1` (41 bytes), `S = HK`, `X = the 32-byte scalar`, context `u16 BE len(AAD) \|\| AAD`. Inventory row 30 of ADR 0013. The scalar is chosen by the granter: that does not weaken the nonce, because `HK` and `R` stay secret and a repeated `R` with the same scalar and AAD gives the same nonce only over the same plaintext | 2.3 [A4]; `crates/crypto/src/random.rs`; ADR 0013 row 30 |
-| Prefix rules | Prefix-free against every registered string: `pigeon.store.received-write-key.v1` differs from every other `pigeon.store.` string at byte 13; `pigeon.random.received-write-key-nonce.v1` differs from every other `pigeon.random.` string at byte 16 at the latest (`rec` against `ren` of `pigeon.random.rendezvous-nonce.v1`, `ro` of `pigeon.random.root-key.v1`). The registry tests prove it | `crates/proto/src/signing_domains.rs` |
-| Known answers | Row `received-write-key-nonce` of `crates/crypto/tests/vectors/hedge_kat.txt`, computed by `hedge_kat_openssl.sh` with OpenSSL (ADR 0013 section 3.8.2); rows `received-nonce` and `received-record` of `crates/crypto/tests/vectors/mailbox_key_wrap.txt`, computed by `mailbox_key_wrap_oracle.mjs` | `crates/crypto/src/local_protection/mailbox_key_wrap/tests.rs` |
-| SL-PS750 F2: the resolution of [A25] said `DeviceAuthKey::generate` stays OS only | Corrected in place to ADR 0013 row 9 as amended by PS-750: `DeviceAuthKey` is built only by `generate_hedged` and `open_sealed`; the OS-only keys are `TemporaryDeviceAuthKey::generate` and `DeviceAuthPublicKey::stand_in` | section 9, the row of ADR 0013 row 9 |

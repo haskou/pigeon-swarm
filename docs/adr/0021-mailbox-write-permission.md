@@ -1,13 +1,22 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0021 — A mailbox key separate from the device key, and a cryptographic write permission
 
-- Status: **Proposed** (2026-10-24; amended in place through 2026-10-30, section 11). Two user decisions of
-  2026-10-24 bind it (section 1.1); the user also decided questions Q1 to Q3 and Q6 to Q11 and the producer Q4 and Q5
-  (section 7: Q1 to Q11 are decided; Q12 to Q14, the rotation delay, the channel to the account's own devices and the grant timing of 2.6, are decided by the user on 2026-10-30). Everything else is a decision of the technical director
-  on PS-486 for the security lead to confirm or change. The whole access-control
-  scheme of section 2 is a **custom construction (CW1)** built only from `XEdDSA` (libsignal) and SHA-256 (RustCrypto
-  `sha2`, ADR 0001 rule 9): it needs the security lead's review before any code. This ADR invents none of the values
-  of section 7.
+- Status: **Accepted (design)** (user decision 2026-11-07, which delegated it to the security-lead pick once the
+  section 4 and ADR 0025 R2 rows were signed; written down by card PS-516; first written 2026-10-24 as Proposed and
+  amended in place through 2026-11-07, section 11). Two user decisions of 2026-10-24 bind it (section 1.1). **Review:** the security lead
+  reviewed the design in the rework rounds r1 to r4 of 2026-10-24 (section 11); the user decided Q1 to Q3, Q6 to Q11 and
+  (on 2026-10-30) Q12 to Q14, and the producer Q4 and Q5 (section 7); the code of each part was reviewed on its
+  own card (every row of section 11 names the card; for example PS-497, PS-554, PS-559, PS-584, PS-585, PS-601, PS-820).
+  "Design" means the rules of section 2 are decided and built where a card built them; parts that need other cards stay
+  requirements on them (2.11): the confirm (PS-162), the replication (PS-124 and the swarm card) and the open points
+  O1 to O3 (section 8). **Residuals that were named as conditions of this status and are closed:** the
+  `IntroService::open_linking_queue` gate of PS-024 (it takes only a `VerifiedLinkingBundle` witness, PS-615; ADR 0025
+  2.6.2), the `ReadIntro` stand-in verify (PS-584, 2.7 and 2.14) and the removal of `/pigeon/mailbox/0` (PS-585, 2.12).
+  The residuals that remain are the ones section 4 states, each with its bound and its test. The whole access-control
+  scheme of section 2 is still a **custom construction (CW1)** built only from `XEdDSA` (libsignal) and SHA-256
+  (RustCrypto `sha2`, ADR 0001 rule 9): changing a rule of it needs the security lead's review again. This ADR invents
+  none of the values of section 7; every other value is a decision of the technical director on PS-486, reviewed by the security
+  lead in those rounds.
 - Date: 2026-10-24
 - Author: TD-PS486 (technical-director) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §3.2 (device authentication key, linking), §4.4 (swarms), §4.5 (mailboxes,
@@ -40,6 +49,14 @@ The user's priority order for this design: security, then usability and speed, t
 a large redo in Phase 2 (no "v1 now, rework later").
 
 ### 1.2 What the code and the documents do today
+
+**Every file path and symbol in this subsection is the state of PS-486 (2026-10-24), the code this ADR replaced; it is
+kept as the context of the decision, not as a description of the tree now.** Of the paths cited here,
+`crates/proto/proto/mailbox.proto` (with its generated types, the `/pigeon/mailbox/0` wire), `crates/node/src/service.rs`
+(the `/0` handler) and `crates/sdk/src/mailbox_auth.rs` no longer exist (PS-585 retired `/pigeon/mailbox/0`; section 11,
+2026-10-25); `crates/node/src/store.rs` and `crates/node/src/challenge.rs` exist but were rewritten for the new
+protocol (purposes on every challenge, proofs on every stored blob). The built state is in 2.3 to 2.14 and the
+section 11 rows.
 
 - **Read and register.** A mailbox is registered and read with the device authentication key
   (`crates/sdk/src/mailbox_auth.rs`, `crates/sdk/src/messenger.rs`, PS-392 made it the only option). The key is in the
@@ -543,8 +560,20 @@ pool.
 mailbox quota and never drawn from it: a validated, configurable node setting, default one sixteenth of the network
 quota (user decision 2026-10-24, Q6). Inside it:
 
-- **Per queue.** Each intro queue holds at most `max_blobs_per_mailbox` blobs (Q4) and at most 1/64 of the intro
-  budget in bytes (with a 1 GiB quota: 1 MiB, that is 64 first messages of 16 KiB or 4 of 256 KiB).
+- **Per queue.** Each intro queue holds at most `max_blobs_per_mailbox` blobs (Q4) and at most
+  `max(budget / 64, 1 MiB)` in bytes (with a 1 GiB quota: 1 MiB, that is 64 first messages of 16 KiB or 4 of 256 KiB).
+  The 1 MiB floor is four largest blobs (user decision 2026-10-31, backlog audit Q1 option d): below a 64 MiB budget
+  `budget / 64` would be smaller, and the sub-cap below could not admit one largest blob.
+- **Per source prefix and queue (user decision 2026-10-30, backlog audit Q2; code PS-820).** One source prefix may hold
+  at most `1 / d` of the queue's byte cap and `max_blobs_per_mailbox / d` blobs (rounded down) of that one queue, not
+  yet confirmed. `d` is `--intro-prefix-queue-divisor`, 4 by default (a validated node setting, at least 2). One
+  prefix therefore cannot fill a queue: without a restart, filling it takes at least `d` prefixes, whatever the quota
+  (after `R` restarts a prefix holds at most its sub-cap plus `R x 256 KiB` of one queue, "After a restart" below and
+  section 4). Setting validation
+  refuses a `d` under 2, a `d` that leaves the prefix less than 256 KiB of the queue's byte cap (1 MiB / 4 at the
+  default) and a `max_blobs_per_mailbox` below `d`. Like the share below, the sub-cap is released only on confirm or
+  expiry, never on read, and it counts the linking queues too. The sub-cap is per (prefix, queue); the share below
+  still bounds the sum over all queues.
 - **Per source prefix (user decision 2026-10-24, Q11).** One source prefix (ADR 0014 §2.7, "Requester") may hold at
   most 1/64 of the intro budget at once, in bytes of intro blobs that it wrote and that are not yet confirmed, over every queue of the node,
   temporary linking queues included. The bytes are released only when the blob is confirmed or expires, never when it is read: a read does not delete the blob (spec §4.5), so a prefix that wrote into a queue of its own and read it without confirming would otherwise refill its share without limit. Without this
@@ -553,23 +582,36 @@ quota (user decision 2026-10-24, Q6). Inside it:
   memory only**, in a table of prefix to bytes and of blob to prefix and size; if an implementation prefers a
   persisted form it may store only a temporary node-local tag (a keyed hash under a random key that lives in memory
   and is dropped at restart), never the prefix on disk, so a stolen disk shows no blob-to-source link (ADR 0014 §2.7).
-  A restart starts the accounting at zero: the budget, the per-queue cap and the 30-day expiry still hold, and an
-  attacker gains one fresh allowance per restart (section 4). A prefix that is at its cap is refused with the
-  explicit "full" error of `PutIntro` (below) and nothing is deleted.
+  A prefix that is at its cap is refused with the explicit "full" error of `PutIntro` (below) and nothing is deleted.
+- **After a restart: the unknown-source share (user decisions 2026-10-30 and 2026-10-31, backlog audit Q2 option F; code
+  PS-820).** The node never writes a prefix to disk, so after a restart it holds blobs whose writer it cannot name. The
+  queue and slice totals are restored from the stored blobs, and the bytes of those blobs count as one
+  **unknown-source share** `U`, which scales every allowance down: an allowance `cap` becomes
+  `cap - min(U, cap - 256 KiB)`. It is applied to the share of a prefix over all queues (with the `U` of the whole node)
+  and to its sub-cap in one queue (with the `U` of that queue), for both slices of the budget. An allowance never falls
+  below one largest blob (256 KiB), so strangers are not locked out for the life of the restored blobs. `U` shrinks again
+  as its blobs are confirmed, expire (at most 30 days) or are deleted with a key change; it is memory only and
+  names no prefix. Temporary linking queues are not restored (their bundles are memory only), so only strangers' blobs
+  make `U`. **Bound:** across `R` restarts within 30 days a prefix holds at most its cap plus `R x 256 KiB`
+  node-wide, and at most its sub-cap plus `R x 256 KiB` in one queue (section 4 states what these allow).
+  An allowance is `max(cap - U, 256 KiB)`, so once `U` is 768 KiB or more every prefix share of a 1 MiB cap is 256 KiB
+  for as long as `U` lasts, which is up to 30 days (the PS-580 paragraph below counts what this means for a broadcast).
 - **Linking reserve.** A slice of the budget, default 1/16 of it (user decision 2026-10-24, Q10; a validated,
   configurable node setting), is reserved for temporary linking queues (below): only their blobs draw on it, and they draw on nothing else, so strangers'
   queues can never consume it and linking can never consume the rest. With a 1 GiB quota the budget is 64 MiB and
   the reserve 4 MiB: sixteen provisioning blobs of 256 KiB (the validation floor below, 1 MiB, holds four). The per-prefix cap above applies to blobs in the reserve too (one prefix counts once
   over both slices). Filling the rest of the budget therefore takes at least 60 source prefixes
-  (the reserve, 1/16 of 64, is excluded) and filling the reserve takes at least 4.
+  (the reserve, 1/16 of 64, is excluded) and filling the reserve takes at least 4; both counts assume no restart in
+  the 30 days (with restarts, see "After a restart" above and section 4).
   **Each live temporary queue earmarks 256 KiB of the reserve** (ADR 0025 §2.6.1 step 13 and R8, card PS-601): the
   node counts a queue for the larger of its stored bytes and 256 KiB, and the reserve admits a write of another queue, or
   a new temporary queue, only while the sum of those counts stays inside it. A temporary queue is therefore always
   sure of its one provisioning blob, whatever four prefixes at their share wrote into queues of their own, and a
   temporary queue the reserve cannot hold (256 KiB not free) is refused when it is published, not at `PutIntro` after
   the user typed the password. The earmark is memory only and ends with the queue (2.7, "Linking a device").
-- **Validation floor.** Setting validation refuses an intro budget below 64 x 256 KiB (16 MiB), so that the per-queue
-  and the per-prefix cap, `max(budget / 64, 256 KiB)`, always admit one blob of the largest bucket; and a linking
+- **Validation floor.** Setting validation refuses an intro budget below 64 x 256 KiB (16 MiB), so that the per-prefix
+  share, `budget / 64`, always admits one blob of the largest bucket (and the per-queue cap, `max(budget / 64, 1 MiB)`,
+  four of them, so that the sub-cap `1 / d` admits one at the default `d` of 4); and a linking
   reserve below 4 x 256 KiB (1 MiB, which is 1/16 of that minimum budget), so that a few provisioning blobs fit. The
   default derived from a network quota under 256 MiB falls under the floor: the operator sets the budget explicitly
   or the node refuses to start.
@@ -588,9 +630,10 @@ The mailbox database `mailboxes.db` has the same four settings (PS-559: `secure_
 `temp_store = MEMORY`), applied and read back at open by one shared function, so a deleted mailbox blob is not left in a free page
 or a write-ahead log either.
 
-When the budget, the reserve, the queue or the source prefix's share is full, `PutIntro` is refused with an explicit
-error and nothing is deleted early (spec §4.5). A flood of intro writes can therefore fill only the intro budget, and
-only from at least 60 source prefixes, for at most 30 days per blob unless the attacker keeps writing; it never refuses a contact's `Put` for lack of space, and strangers' queues never
+When the budget, the reserve, the queue, the source prefix's part of the queue or the source prefix's share is full,
+`PutIntro` is refused with an explicit error and nothing is deleted early (spec §4.5). A flood of intro writes can
+therefore fill only the intro budget, and only from at least 60 source prefixes (without a restart, section 4), for at
+most 30 days per blob unless the attacker keeps writing; it never refuses a contact's `Put` for lack of space, and strangers' queues never
 take the space of a linking provisioning.
 
 **Permission: a node-issued, single-use ticket.**
@@ -612,8 +655,10 @@ take the space of a linking provisioning.
    16, 64 or 256 KiB once PS-033 criterion 3 pads to the bucket; until then, longer than the 4 KiB bucket); the ticket:
    an entry with the purpose "intro ticket", the same `PeerId`, the same queue key, not expired; it consumes the ticket,
    checks that the device's active key is still the one that made this node a custodian, applies in this order the queue
-   caps (blobs and bytes), the source prefix's share (1/64 of the intro budget, over all queues) and the intro budget
-   (for a temporary linking queue, the linking reserve), and stores. No signature is verified: the ticket is a lookup.
+   caps (blobs and bytes), the source prefix's part of this queue (`1 / d` of the queue caps, with the unknown-source
+   share of a restart taken off), the source prefix's share (1/64 of the intro budget, over all queues, with the
+   unknown-source share taken off) and the intro budget (for a temporary linking queue, the linking reserve), and
+   stores. The order is the one of `Ledger::admit` (`crates/node/src/intro/ledger.rs`). No signature is verified: the ticket is a lookup.
 3. `ReadIntro(account_id, device_id, auth_proof, challenge_nonce)` by the device, after a challenge with the purpose
    "intro read" for the queue key, with an `XEdDSA` proof by the **device authentication key** that is the active
    holder of `device_id` in the node's join of the `DeviceList`s (ADR 0014 §2.4):
@@ -625,6 +670,17 @@ take the space of a linking provisioning.
    The device key is the right key here because the queue is already named by the account: using it links nothing
    new, and it lets the node refuse a revoked key and purge its queue (2.6). Confirming intro blobs follows PS-162
    (2.11).
+
+   **A queue with no owner key (PS-584).** A `ReadIntro` on a queue that has no linking binding and no custodian key
+   (an unknown account, a listed account whose prekeys this node does not hold, a revoked key, a lookup that failed) is
+   verified against a **stand-in key** whose private half was dropped when the intro service was built (the pattern of the stand-in write key of 2.5
+   and of the stand-in mailbox key of 2.4). It costs the same signature check as a bad proof on a queue that has an
+   owner, and it answers the same `DENIED`, so the answer and the work do not tell a custodian from a node that is not
+   one. The challenge is spent first in both cases, the verify runs outside the intro state lock, and the owner key is
+   read again under the lock after it (no change between the two reads). Code: `ReadIntro` in
+   `crates/node/src/intro/service/data_path.rs`; the equal work of the four cases (custodian, listed account without
+   prekeys, unknown account, linking queue) is the gate of 2.14, test `a_read_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner`
+   (`crates/node/tests/integration/constant_work.rs`).
 
 **Padding of intro blobs.** A first message is at least the 16 KiB bucket (spec §4.5). Every other message sent
 through an intro queue (a contact that lost its grant, the linking provisioning below) is padded to at least the 16
@@ -683,6 +739,13 @@ during the hour; "share free" is a larger quota or recipients that confirm as th
 | 20 | 20 | 20 | 0 / 0 | 0 s (the burst) |
 | 100 | 100 | 64 | 0 / 36 | 80 x 36 s = 2 880 s = 48 min |
 | 500 | 120 | 64 | 380 / 436 | 480 x 36 s = 17 280 s = 4 h 48 min |
+
+**After a restart (finding F2 of SL-PS820, INFO).** The table holds for a node whose intro queues hold nothing from
+before its last start. With `U` of 768 KiB or more restored (2.7, "After a restart"), the share of every prefix is 256 KiB
+whatever the quota: a sender that falls back to the intro queue delivers 16 seal-only blobs of 16 KiB per custodian
+node, not 64, until the restored blobs are confirmed or expire, up to 30 days. This tightens a legitimate broadcaster
+and an attacker alike, and the retry pacing of ADR 0022 §2.4 item 3 (a full queue backs off 5 min doubling to 30 min)
+already covers it. The table is unchanged: it states the default node in steady state.
 
 With `m` custodian nodes holding `n_1 ... n_m` of the devices, the buckets are per node and in memory, so the total is
 the sum of `min(n_j, 120, share_j)`; the table does not rely on that spread. Users behind one address, a shared
@@ -857,10 +920,13 @@ the node network key. ADR 0012 §2.2 gets rows for the new domains, the two hash
   answered. It adds no grant-timing decoupling (Q14, accepted until Phase 2).
   The delay draw is a new use of randomness: the card registers it in ADR 0013 (and its info string in ADR 0001 [A4] if it derives one) in the same change.
 - **Node intro card (`ReserveIntro`, `PutIntro`, `ReadIntro`, intro confirm).** Implements the intro storage of 2.7:
-  the budget with its validation floor, the per-queue byte cap, the per-source-prefix share of 1/64 of the budget
-  over all queues (kept in memory only, released on confirm or expiry, never on read), the linking reserve, the 30-day expiry
-  and the three-bucket limiter. Tests that must fail the write (spec §7.3): a queue over its byte cap; a prefix over
-  its share through many queues; the share counted across the linking reserve and the normal slice; the earmark of the linking
+  the budget with its validation floor, the per-queue byte cap (`max(budget / 64, 1 MiB)`), the per-(prefix, queue)
+  sub-cap of `1 / d` of it, the per-source-prefix share of 1/64 of the budget
+  over all queues (kept in memory only, released on confirm or expiry, never on read), the unknown-source share of a
+  restart, the linking reserve, the 30-day expiry
+  and the three-bucket limiter. Tests that must fail the write (spec §7.3): a queue over its byte cap; one prefix over
+  its sub-cap of a queue, so that it cannot fill the queue (PS-820); a prefix over
+  its share through many queues; a restart that gives a prefix more than its cap plus 256 KiB (PS-820); the share counted across the linking reserve and the normal slice; the earmark of the linking
   reserve (a queue is counted for the larger of its stored bytes and 256 KiB; four prefixes at their share cannot take the earmark of
   an admitted temporary queue; an invitation is refused when 256 KiB is not free; a close and the end of a grace give the earmark back); a share released
   by confirm and by expiry (and a write accepted again), and after a read without a confirm the share stays held and a write over the share is refused; no prefix in any file of the node's data directory
@@ -921,16 +987,16 @@ its requests. With the device key out of the mailbox, the connection would becom
 Symbols: `B` the blob size (up to 4 096, 16 384, 65 536 or 262 144 bytes); `t_dec(B)` the bounded read and protobuf
 decode; `t_reg` one registration lookup; `t_sha(B)` SHA-256 over the blob; `t_xv` one `XEdDSA` verification
 (libsignal); `t_dup` one digest-set lookup; `t_q` the quota check (the intro budget for intro writes); `t_w(n)` one
-transactional write of `n` bytes; `t_tk` one ticket lookup and removal in the challenge store; `t_pq` the queue caps and the source prefix share (one
-in-memory lookup, 2.7); `t_rl` the three intro buckets.
+transactional write of `n` bytes; `t_tk` one ticket lookup and removal in the challenge store; `t_pq` the queue caps, the source prefix's part of the queue and the source prefix share (a few
+in-memory lookups, 2.7); `t_rl` the three intro buckets.
 
 | Operation | Accepted | Refused at the cheapest point |
 |---|---|---|
 | Contact `Put` (edge or replica) | `t_dec(B) + t_reg + t_sha(B) + t_xv + t_dup + t_q + t_w(B + 72 + 32)` | replica flag without treatment, size: the bounded read only; timestamp: `t_dec(B)`; unknown id: `t_dec(B) + t_reg`; bad or superseded key: `t_dec(B) + t_reg + t_sha(B) + t_xv` |
 | `ReserveIntro` | `t_dec + t_rl + t_tk` (insert, one nonce draw) | over a limit or not a custodian: `t_dec + t_rl` |
-| `PutIntro` | `t_dec(B) + t_tk + t_pq + t_q + t_w(B)` (no signature) | bad ticket or wrong purpose: `t_dec(B) + t_tk`; queue cap or source prefix share: `t_dec(B) + t_tk + t_pq` |
+| `PutIntro` | `t_dec(B) + t_tk + t_pq + t_q + t_w(B)` (no signature) | bad ticket or wrong purpose: `t_dec(B) + t_tk`; queue cap, source prefix part of the queue or source prefix share: `t_dec(B) + t_tk + t_pq` |
 | Registration | `t_dec + 2 x key form + SHA-256(33) + t_xv + t_w(146)` | stale version: before the signature |
-| Read (`Get`, `ReadIntro`) | unchanged from today: one `t_xv` per read plus the challenge | `ReadIntro` with a bad proof costs the same for a custodian queue, an account the node lists without holding its prekeys, an unknown account and a linking queue (PS-588): before the fix a custodian lookup that found a join cost 80.5 us against 27.3 us (unknown) and 25.5 us (linking) in release, 3 times as much and about 2 signature checks apart, so a miss now reads one pool row and decodes a stand-in join of 4 devices (`StandInDeviceJoin`) and a linking queue makes the same lookup; after it the four medians were within 0.5 to 1.1 us of each other in release (127 to 128 us, one signature check 24 us) and within 3.3 us in debug (956 us, signature check 183 us). **The gate is equal operation counts, not a time bound (PS-656, 2026-10-28, within the user decision of 2026-10-28 to drop wall-clock tests; conditions from the security-lead review SL-PS653R1):** the four cases do the same signature checks, canonical key checks and hashed bytes, read from `pigeon_crypto::work_count` (PS-652), and `crates/node/tests/integration/constant_work.rs` fails on any difference of one count, which is stricter than the 10% bound it replaces for the counted operations only (it sees a missing or an extra signature check, key check or hashed byte, however small its time; it does not see a difference in the cost of one operation or in uncounted work, which the old bound could in principle see; that bound, 12 to 25 us, was below the scheduler noise of a loaded machine, BUG-015 and BUG-016). The equality holds under these conditions: (a) a join of `StandInDeviceJoin::TYPICAL_DEVICE_COUNT` = 4 entries, the size of the stand-in; at another size the decode costs one canonical key check per entry and the counts differ, which is the residual (about 24.5 us per device per bad-proof `ReadIntro` in release, one lookup: a bad proof is refused before the second one; measured with real joins, a hit costs 54 us at 1 device, 79 us at 2 and 127 us at 4, so an account with 1 or 2 devices is 73 or 49 us cheaper than the 127 us miss); (b) a warm identity-key cache: a lookup of a stored account whose keys are not in the cache runs `VerifiedIdentityDoc::verify`, for a custodian or a listed account only, and counts more. The cache is cold in two cases: after a restart, and at run time when `remember()` (`crates/node/src/records/identity_doc/sqlite.rs`) clears it on reaching `KEY_CACHE_ENTRIES` = 4096, so a prober can flush it by cycling 4 096 stored accounts. This residual is accepted because the fact it shows, that the node stores the account, is already public through `FetchRecord` (ADR 0014); (c) the work that is not counted: the database row reads (a custodian queue reads the `device_lists` row and the pool row; an unknown account and a linking queue read the `IdentityDoc` row, a miss, and 2 pool rows), the copy and `peek` of the `StandInListRecord`, and the cost of each operation, which stay an on-demand measurement for a human and not an assertion. The gap of 12.7 to 13.7 us in debug measured by PS-620 has no root cause found (PS-620 is dropped) and is not attributed to the cache or the heap layout; (d) a linking queue makes the same custodian lookup and drops its answer (`queue_owner` in `intro/service.rs`), so its map hit adds no residual. This is accepted: join presence is already public through `FetchRecord(DeviceList)`, and the lookup still cannot tell a custodian from a listed account without prekeys (`crates/node/tests/integration/constant_work.rs`) |
+| Read (`Get`, `ReadIntro`) | unchanged from today: one `t_xv` per read plus the challenge | `ReadIntro` on a queue with no linking binding and no custodian key is verified against a stand-in key whose private half was dropped (2.7, PS-584), so it costs the same signature check and answers the same `DENIED` as a bad proof on a queue with an owner. `ReadIntro` with a bad proof costs the same for a custodian queue, an account the node lists without holding its prekeys, an unknown account and a linking queue (PS-588): before the fix a custodian lookup that found a join cost 80.5 us against 27.3 us (unknown) and 25.5 us (linking) in release, 3 times as much and about 2 signature checks apart, so a miss now reads one pool row and decodes a stand-in join of 4 devices (`StandInDeviceJoin`) and a linking queue makes the same lookup; after it the four medians were within 0.5 to 1.1 us of each other in release (127 to 128 us, one signature check 24 us) and within 3.3 us in debug (956 us, signature check 183 us). **The gate is equal operation counts, not a time bound (PS-656, 2026-10-28, within the user decision of 2026-10-28 to drop wall-clock tests; conditions from the security-lead review SL-PS653R1):** the four cases do the same signature checks, canonical key checks and hashed bytes, read from `pigeon_crypto::work_count` (PS-652), and `crates/node/tests/integration/constant_work.rs` fails on any difference of one count, which is stricter than the 10% bound it replaces for the counted operations only (it sees a missing or an extra signature check, key check or hashed byte, however small its time; it does not see a difference in the cost of one operation or in uncounted work, which the old bound could in principle see; that bound, 12 to 25 us, was below the scheduler noise of a loaded machine, BUG-015 and BUG-016). The equality holds under these conditions: (a) a join of `StandInDeviceJoin::TYPICAL_DEVICE_COUNT` = 4 entries, the size of the stand-in; at another size the decode costs one canonical key check per entry and the counts differ, which is the residual (about 24.5 us per device per bad-proof `ReadIntro` in release, one lookup: a bad proof is refused before the second one; measured with real joins, a hit costs 54 us at 1 device, 79 us at 2 and 127 us at 4, so an account with 1 or 2 devices is 73 or 49 us cheaper than the 127 us miss); (b) a warm identity-key cache: a lookup of a stored account whose keys are not in the cache runs `VerifiedIdentityDoc::verify`, for a custodian or a listed account only, and counts more. The cache is cold in two cases: after a restart, and at run time when `remember()` (`crates/node/src/records/identity_doc/sqlite.rs`) clears it on reaching `KEY_CACHE_ENTRIES` = 4096, so a prober can flush it by cycling 4 096 stored accounts. This residual is accepted because the fact it shows, that the node stores the account, is already public through `FetchRecord` (ADR 0014); (c) the work that is not counted: the database row reads (a custodian queue reads the `device_lists` row and the pool row; an unknown account and a linking queue read the `IdentityDoc` row, a miss, and 2 pool rows), the copy and `peek` of the `StandInListRecord`, and the cost of each operation, which stay an on-demand measurement for a human and not an assertion. The gap of 12.7 to 13.7 us in debug measured by PS-620 has no root cause found (PS-620 is dropped) and is not attributed to the cache or the heap layout; (d) a linking queue makes the same custodian lookup and drops its answer (`queue_owner` in `intro/service.rs`), so its map hit adds no residual. This is accepted: join presence is already public through `FetchRecord(DeviceList)`, and the lookup still cannot tell a custodian from a listed account without prekeys (`crates/node/tests/integration/constant_work.rs`) |
 
 The quota check `t_q` of a `PutIntro` into a temporary queue reads two in-memory totals (the stored bytes of the reserve and the
 unused part of the earmarks, kept as one running sum), so the earmark of 2.7 adds no walk over the queues and no store read to it. A
@@ -1013,7 +1079,12 @@ Positive:
   nothing.
 - The node's work for an unauthorised write drops from storing up to 256 KiB to a hash and a signature check.
 
-Negative / accepted:
+Negative / accepted. A residual stays here only while its bound holds: a bound that is stated in numbers names the test
+that pins it (user decision 2026-10-30, backlog audit Q2); a design cost with no resource bound (what a node learns, what
+the client drops) names the decision that accepted it; a bound that the code does not build yet is marked as a
+requirement on its card. The two residuals the first version of this section named, a queue filled by one prefix and a
+limiter that starts again at zero after a restart, are not residuals any more: they are closed in code (2.7, per
+(prefix, queue) sub-cap and unknown-source share; PS-820), and only what is left of them is stated below.
 - **IP and timing still link** a mailbox to its owner's account at a node that also sees the owner's class N traffic
   from the same address; v1 does not hide the IP (spec §4.8). The two-connection rule removes the certain link on one
   connection, and separate nodes per class (Q3) remove it at one node when two nodes are reachable; nodes that compare
@@ -1022,22 +1093,66 @@ Negative / accepted:
   when (traffic analysis); sealed sender in Phase 2 removes it.
 - **Blocking is not enforced on the intro path** by the node; the client drops. A blocked sender can also make a new
   identity. The intro limits bound both.
-- **Intro denial of service.** An attacker with many source prefixes can use up a target device's per-target intro
-  limit, so that real strangers, and contacts that lost their grant, cannot reach that device through that node for
-  up to an hour. It can also fill the node's intro storage budget, for example by writing into queues of devices of
-  its own that never read: each such blob stays at most 30 days (2.7, "Expiry"), each queue holds at most 1/64 of the
-  budget and each source prefix at most 1/64 of it over all queues (2.7, Q11), so a fill needs at least 60 source
-  prefixes (the linking reserve is excluded), each writing 1/64 of the budget within the intro limiter, and keeping it
-  full needs steady writing from them. A node restart clears the in-memory prefix accounting, so an attacker gains one
-  extra allowance per restart, still bounded by the budget and the 30-day expiry. While
-  the budget is full, no stranger reaches any device through that node; linking is not affected (its reserve), and
-  the owner can raise the budget. Contacts that hold a valid grant are not affected in storage: their `Put`s draw on the mailbox quota, which intro writes never touch. They
-  still share the node-wide connection limits with everyone (threat model §2.9). The same class of residual as the
-  one-time prekey limit (ADR 0014 §2.7).
+- **Intro denial of service: the target's ticket limit.** An attacker with many source prefixes can use up a target
+  device's per-target intro limit, so that real strangers, and contacts that lost their grant, cannot reach that device
+  through that node for up to an hour. Cost: a burst of 5 per prefix and target, so 40 prefixes drain the 200 per hour in
+  one go, and 20 prefixes keep it drained at 10 per hour each. Pinned by
+  `a_requester_gets_a_burst_of_five_for_one_target_and_no_sixth` and `a_target_takes_200_tickets_an_hour_over_all_requesters`
+  (`crates/node/src/intro/limiter_tests.rs`). The same class of residual as the one-time prekey limit (ADR 0014 §2.7).
+- **Intro denial of service: filling the intro budget.** An attacker with many source prefixes can fill the node's intro
+  storage budget by writing into queues of devices of its own that never read. At the defaults with a 1 GiB quota
+  (budget 64 MiB, strangers' slice 60 MiB) one prefix holds at most 1 MiB over all queues and at most 256 KiB of any one
+  queue (2.7, Q11 and the sub-cap), so a prefix needs 4 queues of its own to reach its share, and a fill needs **at
+  least 60 source prefixes** (the linking reserve is excluded) with 4 tickets each. Keeping it full needs steady writing,
+  because each blob stays at most 30 days (2.7, "Expiry"). While the budget is full no stranger reaches any device
+  through that node; linking is not affected (its reserve), and the owner can raise the budget. Contacts that hold a
+  valid grant are not affected in storage: their `Put`s draw on the mailbox quota, which intro writes never touch; they
+  still share the node-wide connection limits with everyone (threat model §2.9). Pinned by
+  `a_prefix_over_its_share_through_many_queues_is_refused` and `one_prefix_cannot_fill_an_intro_queue_but_four_prefixes_do`
+  (`crates/node/tests/integration/intro_storage.rs`; unit tests `one_prefix_cannot_fill_a_queue` and
+  `a_prefix_over_its_share_through_many_queues_is_refused`, `crates/node/src/intro/`),
+  `a_blob_is_still_there_just_before_the_30_days_and_gone_just_after` (expiry) and
+  `a_full_intro_budget_leaves_a_contact_put_unaffected`. The linking reserve fills after 4 prefixes
+  (`the_linking_reserve_fills_after_four_prefixes_and_then_refuses`); the invitation the node already admitted keeps
+  its 256 KiB (ADR 0025 R8, `four_prefixes_filling_their_share_cannot_take_the_earmark_of_an_admitted_invitation`).
+- **Intro denial of service: a restart gives each prefix 256 KiB more (user decision 2026-10-31, backlog audit Q2
+  option F; PS-820).** The prefix of a blob lives in memory only, so a restart cannot say who wrote the blobs it
+  restored (2.7, "After a restart"). The bytes become the unknown-source share `U` and every allowance becomes
+  `cap - min(U, cap - 256 KiB)`, never below 256 KiB. What a prefix can hold therefore grows by at most 256 KiB per
+  restart: **at most `cap + R x 256 KiB` over all queues** (1 MiB + R x 256 KiB at the defaults; pinned for R = 0 to 3
+  by `a_prefix_holds_at_most_the_cap_plus_256_kib_after_each_restart` and for R = 0 to 6 by
+  `a_prefix_holds_at_most_the_cap_plus_256_kib_per_restart`) and, in one queue, **at most its sub-cap plus `R x 256 KiB`** in bytes and **`(R + 1) x max_blobs / d`** in blobs (see
+  "Per queue" below). The count of prefixes for a fill follows from the first bound: with `R` restarts within the 30
+  days, at least `ceil(60 MiB / (1 MiB + R x 256 KiB))` prefixes, that is 60, 48, 40 and 30 for R = 0, 1, 2 and 4, and 8
+  for a restart a day (R = 30). The same restored bytes lower the allowance of every other prefix to 256 KiB for as
+  long as `U` lasts (finding F2, INFO), so a restart also makes the fill harder for a prefix that has written nothing.
+  **Per queue (a stated residual: user decision 2026-11-01, backlog audit Q1 option a).** The per-queue half of the scaling does nothing at the defaults: the sub-cap
+  is 256 KiB, which is also the floor of every allowance, so `scaled_allowance(256 KiB, U)` is 256 KiB for any `U`
+  (the allowance table row of `an_allowance_is_the_cap_minus_the_unknown_bytes_down_to_one_largest_blob`,
+  `crates/node/src/intro/unknown_share_tests.rs`, pins that).
+  After a restart the table of (prefix, queue) is empty, so each restart gives a prefix a fresh 256 KiB in every queue:
+  after `d - 1` restarts (3 at the default) one prefix can hold a whole 1 MiB queue by itself, where without a restart
+  it needs 4 prefixes. The blob sub-cap `max_blobs / d` has no `U` term at all, so after `R` restarts a prefix may hold
+  `(R + 1) x max_blobs / d` blobs of one queue; at the default `max_blobs` of 10 000 the bytes bind first, but an
+  operator who sets a small `max_blobs` sees the queue filled by count after `d - 1` restarts. Stay inside the node-wide
+  bound above: the prefix still holds at most `cap + R x 256 KiB` over all queues. **Impact:** the strangers' path to
+  that one target device through that node is refused until the target's reader confirms the blobs or 30 days pass; four
+  prefixes do the same with no restart. **Precondition:** the restarts come from the operator or from a fault (the guide
+  names no restart policy), never from the attacker: a crash that a remote peer could trigger would make `R` attacker
+  input, and no such crash is known. **No proportional fix exists:** a floor of zero after a restart would let one
+  blob and one restart lock a queue against every stranger for up to 30 days (the same harm, cheaper), and a persisted
+  source tag would give a stolen disk the blob-to-source link (ADR 0014 §2.7). **Pinned by**
+  `at_the_default_divisor_one_prefix_fills_one_queue_in_three_restarts` (one prefix, one queue, `R` = 0 to 3 at the
+  default divisor: the bytes held are `min(1 MiB, (R + 1) x 256 KiB)` and the next byte is refused),
+  `after_three_restarts_the_queue_a_prefix_filled_refuses_every_other_prefix_too` and
+  `at_the_least_max_blobs_one_prefix_fills_one_queue_by_count_in_three_restarts` (the blob count, `(R + 1) x max_blobs / 4`)
+  (`crates/node/src/intro/ledger_restart_tests.rs`), and `at_the_default_divisor_one_prefix_fills_one_queue_over_three_real_restarts`
+  (`crates/node/tests/integration/intro_storage.rs`, real restarts of the store).
 - **A grantee that spams cannot be singled out.** All grantees of a mailbox share one write key, so garbage written by
   one of them with a forged clear header (and, under sealed sender, any garbage) cannot be attributed; a rotation gives
   the new key to every remaining grantee, the spammer included unless the owner identifies it. Bound: the per-mailbox
-  blob cap. The alternative, one write key per grantee, would give nodes a stable pseudonym per sender (section 5);
+  blob cap, pinned by `a_full_mailbox_tells_its_writer_and_nobody_else_and_deletes_nothing`
+  (`crates/node/tests/integration/mailbox_v1_put.rs`). The alternative, one write key per grantee, would give nodes a stable pseudonym per sender (section 5);
   per-contact mailboxes are the later remedy.
 - **Rotation race.** A blob signed by a write key that a replica already knows as superseded is refused there and is
   kept only by the nodes that took it before the rotation; the sender's encrypted acknowledgements detect a loss.
@@ -1050,10 +1165,13 @@ Negative / accepted:
   fallback covers the gap (Q13); and a thief who
   holds the seed unlocked is stopped only by a new account (spec §3.5, threat model §2.6).
 - **Late duplicates.** A confirmed blob that reaches a node by replication more than `H` after its confirm is stored
-  again and read as a duplicate (2.8); bounded by the per-mailbox cap.
+  again and read as a duplicate (2.8); bounded by the per-mailbox cap. **The bound is not built yet:** the confirm,
+  the confirmed set with its cap and the replication belong to PS-162, PS-124 and the swarm card (2.11), and each of
+  them must carry the test that pins this bound; until then this is a requirement, not a residual with a pin.
 - **No network binding.** Neither the registration record nor the write proof names a network, so a node that is in
   two networks could copy a registration and its blobs from one into the other. It gains no read or write power; it is
-  storage abuse, bounded by the target network's quota.
+  storage abuse, bounded by the target network's quota (pinned for the quota by `sqlite_store_quota`,
+  `crates/node/src/store/sqlite/blobs.rs`; the cross-network copy needs replication, which is not built).
 - **A write key is shared by all grantees of a mailbox**, so removing one grantee means rotating for all (2.6).
 - **Two connections per node per device** (2.13, Q5).
 - **Intro custody follows the pool**: if the custodian node is gone, unread intro blobs are lost with it, as its
@@ -1137,14 +1255,14 @@ user the same day, each option recommended by an independent security lead.
 | Q1 | The intro limiter values per requester prefix per target device and per target device over all requesters | **Decided by the user, 2026-10-24:** 10 per hour with a burst of 5 per requester per target device, and 200 per hour per target device, in buckets separate from the one-time prekey limiter (the same values, reused). At the limit a stranger cannot deliver through that node, where the prekey limit only degrades. It caps **bots** (flow F23): a bot device receives at most 200 first contacts per hour at each custodian node, so a public bot needs more custodian nodes |
 | Q2 | The replay window `W` | **Decided by the user, 2026-10-24: 300 s**, the upper bound of a read challenge's validity (spec §1, read challenge limits). A validated node setting |
 | Q3 | Should a client send class U and class N to different nodes when the network has two reachable nodes (2.13)? | **Decided by the user, 2026-10-24: yes.** By default the client sends class U and class N to different nodes when two are reachable, and to the same node only when one is reachable |
-| Q4 | The intro queue cap per device | **Decided by the producer, 2026-10-24:** the node's existing `max_blobs_per_mailbox`, inside the intro storage budget of Q6 (no new setting); a device-side "accept message requests" switch is a Phase 2 UX question. **Added in the second security review (producer, 2026-10-24):** each queue also holds at most 1/64 of the intro budget in bytes (2.7) |
+| Q4 | The intro queue cap per device | **Decided by the producer, 2026-10-24:** the node's existing `max_blobs_per_mailbox`, inside the intro storage budget of Q6 (no new setting); a device-side "accept message requests" switch is a Phase 2 UX question. **Added in the second security review (producer, 2026-10-24):** each queue also holds at most 1/64 of the intro budget in bytes (2.7). **Amended 2026-10-31 (PS-516, from PS-820):** the byte cap has a floor of 1 MiB, and one source prefix holds at most 1/4 of a queue (user decisions 2026-10-30 and 2026-10-31) |
 | Q5 | The per-prefix connection share (16) with two connections per device | **Decided by the producer, 2026-10-24:** no change in v1; recorded as a residual for households and offices behind one address |
 | Q6 | The intro storage budget per network | **Decided by the user, 2026-10-24:** a validated, configurable node setting, default one sixteenth of the network quota (with a 1 GiB quota, 64 MiB: 4 096 first messages of 16 KiB or 256 of 256 KiB) |
 | Q7 | The per-requester limit over all target devices | **Decided by the user, 2026-10-24:** 100 per hour with a burst of 20 per source prefix, a validated node setting. Bots that open many conversations (F23) are the users this limits |
 | Q8 | The repair horizon `H` of the confirmed set (2.8) | **Decided by the user, 2026-10-24:** 7 days, until the swarm card fixes its repair period, which should replace it; the cost is about 40 bytes per blob confirmed in that time, capped per mailbox (2.8) |
 | Q9 | Do unread intro blobs expire? | **Decided by the user, 2026-10-24:** yes, 30 days after the node stored them, aligned with libsignal's `MAX_UNACKNOWLEDGED_SESSION_AGE`. Contact delivery mailboxes keep no time-based expiry: the spec §4.5 rule covers delivery mailboxes only (producer ruling, 2026-10-24) |
 | Q10 | The linking reserve inside the intro budget (2.7) | **Decided by the user, 2026-10-24:** 1/16 of the intro budget, a validated, configurable node setting, never below 4 x 256 KiB (with a 1 GiB quota, 4 MiB: sixteen provisioning blobs of 256 KiB; the validation floor, 1 MiB, holds four); and a PS-024 requirement of at most 2 live temporary bundles per source prefix per node. Temporary queues live minutes, so concurrent linkings at one node are few; an attacker who wants to hold the reserve must keep publishing temporary bundles from at least 4 source prefixes and writing within the limiter |
-| Q11 | A cap per source prefix inside the intro budget (2.7) | **Decided by the user, 2026-10-24 (option a):** each source prefix may hold at most 1/64 of the intro budget at once, in bytes of intro blobs it wrote that are not yet confirmed, released only on confirm or expiry, never on read; the node keeps the prefix-to-blob link in memory only (or as a temporary node-local tag), never the prefix on disk; the cap also covers temporary linking queues. A fill of the budget then needs at least 60 source prefixes. The validation floor: a budget of at least 64 x 256 KiB and a linking reserve of at least 4 x 256 KiB (the floor holds 4 blobs; the default holds 16) |
+| Q11 | A cap per source prefix inside the intro budget (2.7) | **Decided by the user, 2026-10-24 (option a):** each source prefix may hold at most 1/64 of the intro budget at once, in bytes of intro blobs it wrote that are not yet confirmed, released only on confirm or expiry, never on read; the node keeps the prefix-to-blob link in memory only (or as a temporary node-local tag), never the prefix on disk; the cap also covers temporary linking queues. A fill of the budget then needs at least 60 source prefixes. The validation floor: a budget of at least 64 x 256 KiB and a linking reserve of at least 4 x 256 KiB (the floor holds 4 blobs; the default holds 16). **Amended 2026-10-31 (PS-516, from PS-820):** a restart no longer zeroes the accounting; the restored bytes are one unknown-source share that scales every allowance down, never below 256 KiB (2.7, "After a restart") |
 | Q12 | The bounds of the random delay before a remaining device rotates its mailbox write keys after an own-device revoke (2.6) | **Decided by the user, 2026-10-30:** uniform over **1 h to 48 h**, one draw per mailbox, from the hedged generator (ADR 0013), a validated client setting that holds the pair of bounds. The long maximum spreads the registration far from the `DeviceList` publish (2.6, "Why the delay, and what it does not hide") and lengthens the window in which the revoked device can still write into the remaining mailboxes (residual 3) |
 | Q13 | How the remaining devices of the account learn each other's rotated write keys after an own-device revoke (2.6) | **Decided by the user, 2026-10-30:** the rotating device sends the grant of its own mailbox over the ordinary own-device session (ADR 0025 option B3, provenance `0x02`, sibling active in the verified `DeviceList`), written into the sibling's intro queue (ADR 0025 §2.8.6 option C4). Fallback: a sibling that is `DENIED` asks through the owner's intro queue and gets the grant back through its own queue. 2.5 gets one sentence for the sender's own grant; store rules 1 to 5 are unchanged. Residuals: intro blobs are not replicated and expire after 30 days, so the fallback covers those cases. A custom construction (CW1): the security lead reviews it on the code card |
 | Q14 | Decoupling the timing of the grant-only messages from the registration of version + 1, which the clear sender header ties to the account and device (2.6, residual 5) | **Decided by the user, 2026-10-30:** accepted as a residual until Phase 2, when the adapted sealed sender removes the header, on the condition that the seam check PS-744 confirms that the header can be replaced without a rewrite of the wire format. The Phase 2 sealed-sender card re-checks jitter on the grant fan-out. No mechanism and no value are added in v1. Blocking a contact has the same property today |
@@ -1219,3 +1337,4 @@ hand-back.
 | 2026-10-31 | PS-827 (ADR 0025 §2.6.8) | 2.4 challenge table: the intro read purpose is also redeemed by `ConfirmLinkingIntro`, the confirm of the temporary queue of device linking (no new purpose) |
 | 2026-11-01 | PS-864 (user decision 2026-11-01, SL-HOLD863 option A, SL-ACCEPT864) | 2.2 a third sealed kind; 2.5 a key read from a grant is `ReceivedWriteKey`, never `MailboxWriteKey`, and how it is sealed, carried on and signs; 2.9 the `MK` and `WK` rows match ADR 0013 rows 26 and 27 (SL-PS741 F1); 2.10 two strings. The grant record on the wire does not change. The stored grant record is format 2 (ADR 0012 V20) |
 | 2026-11-07 | PS-1053 (technical-director TD-PS1053; TD-PS1034 follow-up) | 2.6 citation of ADR 0011 §2.6 names its list (merge list, point 1). No rule, value or wire text changes |
+| 2026-11-07 | PS-516 (merges PS-586 and PS-590; carries PS-820, PS-848 and SL-PS820) | **Status Accepted (design)** (header; user decision 2026-11-07, delegated to the security-lead pick, after the user signed the section 4 restart rows (backlog audit Q1 option a, 2026-11-01) and the ADR 0025 R2 row (2026-11-07)). **PS-820 in the text:** 2.7 "Per queue" (cap `max(budget / 64, 1 MiB)`, user decision 2026-10-31 Q1 option d), new "Per source prefix and queue" (sub-cap `1 / d`, `d` = 4, user decision 2026-10-30 Q2) and "After a restart" (the unknown-source share, `cap - min(U, cap - 256 KiB)`, bound `cap + R x 256 KiB`; replaces "a restart starts the accounting at zero"), the validation floor, the `PutIntro` check order (four checks), the PS-580 paragraph (F2, INFO: after a restart with `U` of 768 KiB or more a prefix share is 256 KiB), 2.11 node intro card tests, 2.14 `t_pq`, Q4 and Q11 notes. **Section 4:** the two residuals of the first version (queue filled by one prefix, limiter reset at restart) are closed in code; what is left is stated with its bound and the test that pins it (ticket limit, budget fill with the restart-adjusted prefix count, restart refill node-wide and per queue (the per-queue case, inert scaling at the defaults and the blob dimension, is pinned by the four tests of PS-848), grantee spam, quota); late duplicates marked as a requirement on PS-162, PS-124 and the swarm card, whose bound is not built. **PS-590:** 2.7 item 3 and the 2.14 Read row state the `ReadIntro` stand-in key (PS-584); 1.2 marks every cited path as the PS-486-era state (`mailbox.proto`, `node/src/service.rs`, `sdk/src/mailbox_auth.rs` are gone). No wire change, no new setting, no rule of 2.1 to 2.6 changes |

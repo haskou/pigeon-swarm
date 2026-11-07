@@ -462,8 +462,8 @@ is used.
      or through a dependency macro that expands to it. Cargo lists the build script of a member as a `custom-build`
      target, so the rule refuses any member build script that `APPROVED_BUILD_SCRIPTS` does not list (member, exact
      script path, reason, source), and pins the `OUT_DIR` files the listed member may `include!`
-     (`pigeon-proto`: `build.rs`, the three prost files `pigeon.mailbox.v0.rs`, `pigeon.identity.v1.rs` and
-     `pigeon.directory.v0.rs`). An `include!` of an `OUT_DIR` file that the row does not name, or in a crate with no
+     (`pigeon-proto`: `build.rs`, the three prost files `pigeon.identity.v1.rs`, `pigeon.directory.v0.rs` and
+     `pigeon.mailbox.v1.rs`; `pigeon.mailbox.v0.rs` left the list when PS-585 retired `/pigeon/mailbox/0`, ADR 0021 section 11). An `include!` of an `OUT_DIR` file that the row does not name, or in a crate with no
      listed script, is refused; every other `include!` shape the guard cannot place is a `SourceScope` violation
      already. `include_str!` and `include_bytes!` of `OUT_DIR` files are data, and `include!` in test code is exempt.
    - Both lists are enforced in both directions: an unlisted entry fails `just guards`, and

@@ -87,7 +87,7 @@ in no record, and its own write key. Only holders of the write key, which the ow
 encrypted session to the correspondents it accepts, can store a blob in the mailbox; a stranger's first message goes
 to the device's intro queue, one blob per single-use ticket that the node issues under a rate limit. The per-actor
 before and after view, the stable-key linkage and the residuals are in
-[ADR 0021](../adr/0021-mailbox-write-permission.md) (Proposed; a custom construction that the security lead reviews).
+[ADR 0021](../adr/0021-mailbox-write-permission.md) (Accepted (design); a custom construction that the security lead reviewed in the rework rounds of 2026-10-24).
 
 Not protected in v1: hiding who sends to whom, hiding the IP from the gateway, and resistance to a global observer
 ([spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn), closing paragraph). Anyone who shares two
@@ -632,17 +632,19 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
 
 - *Attacker:* anyone who knows an account can ask for intro tickets and write first messages to its devices. An
   attacker with many source prefixes can use up a device's per-target intro limit (for up to an hour), fill its intro
-  queue (until the device reads it), or fill the node's intro storage budget, for example through queues of devices of
+  queue (each source prefix holds a quarter of a queue plus 256 KiB per node restart, so without a restart a fill takes at
+  least 4 source prefixes and after 3 restarts one prefix is enough; it lasts until the device confirms the blobs or they
+  expire), or fill the node's intro storage budget, for example through queues of devices of
   its own that never read, so that real strangers, and contacts that lost their write key and fall back to this path,
   cannot reach any device through that node. That fill lasts at most 30 days per blob, the intro expiry, and needs at
-  least 60 source prefixes (each holds at most 1/64 of the budget over all queues; the linking reserve is excluded and takes 4); a node restart clears the in-memory prefix accounting once;
+  least 60 source prefixes at the default quota without a restart (each holds at most 1/64 of the budget over all queues and a quarter of one queue; the linking reserve is excluded and takes 4), and `ceil(60 MiB / (1 MiB + R x 256 KiB))` after `R` restarts within 30 days; a node restart empties the in-memory prefix tables: the blobs it restores count as one unknown-source share that scales every allowance down, never below 256 KiB, so a prefix gains at most 256 KiB per restart, node-wide and in one queue (ADR 0021 §2.7 and section 4);
   keeping it full needs steady writing within the limits below. The node
   cannot refuse a blocked sender on this path without learning who the sender is, which sealed sender will hide
   ([ADR 0021 §2.7](../adr/0021-mailbox-write-permission.md#27-a-strangers-first-message-the-intro-queue), section 4).
 - *Bound today:* one blob per single-use ticket, and only `ReserveIntro` makes tickets; tickets only within 10 per hour
   with a burst of 5 per requester prefix and per target device, 200 per hour per target device (user decision
   2026-10-24), and 100 per hour with a burst of 20 per requester prefix over all targets (user decision 2026-10-24); a
-  queue cap of `max_blobs_per_mailbox` blobs and 1/64 of the intro budget in bytes; a share of 1/64 of the budget per source prefix over all queues, released only on confirm or expiry (never on read) and kept in node memory only, never the prefix on disk (user decision 2026-10-24); a storage budget for intro blobs
+  queue cap of `max_blobs_per_mailbox` blobs and `max(1/64 of the intro budget, 1 MiB)` in bytes, of which one source prefix may hold a quarter in blobs and in bytes (a node restart gives it another 256 KiB and another quarter of the blob cap in that queue, ADR 0021 section 4); a share of 1/64 of the budget per source prefix over all queues, released only on confirm or expiry (never on read) and kept in node memory only, never the prefix on disk (user decision 2026-10-24); a storage budget for intro blobs
   that is separate from the mailbox quota, one sixteenth of the network quota by default, a validated node setting
   (user decision 2026-10-24); unread intro blobs expire after 30 days (user decision 2026-10-24; contact mailboxes keep
   no time-based expiry); and a linking reserve inside the budget (1/16 by default, user decision 2026-10-24) that strangers' queues cannot consume, so the flood
@@ -967,7 +969,7 @@ seed, the password and factor combination, the governance log, the MLS and libsi
 merging, the membership gate, the hardware factor derivations and the sealed rendezvous record
 ([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)). The mailbox access control (the
 self-certifying mailbox id, the registration record, the write proof, the write grants and the intro tickets) is one
-more, proposed in [ADR 0021](../adr/0021-mailbox-write-permission.md) and named in the storage-abuse risk of
+more, designed in [ADR 0021](../adr/0021-mailbox-write-permission.md) (Accepted (design)) and named in the storage-abuse risk of
 spec §9. The temporary bundle, code, provisioning and answer of device linking are another, proposed in
 [ADR 0025](../adr/0025-device-linking-bundle.md) (section 2.11 above). Node reclaim and administrator replacement
 add three more, proposed in [ADR 0023](../adr/0023-node-reclaim-and-administrator-replacement.md) (section 2.6 above):

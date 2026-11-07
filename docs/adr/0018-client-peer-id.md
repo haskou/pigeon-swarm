@@ -87,7 +87,7 @@ account. In C the device secret must be a new random secret local to the device,
    it in memory and drops it with the connection. It is never stored, never derived, never reused for a second node
    or a second account, and never a function of any key in a public record.
 2. One connection per node, shared by every protocol the client speaks to that node (mailbox, directory, signal).
-   Section 4.2 says what that means for linking. **Amended by ADR 0021 §2.13 (proposed, 2026-10-24): at most two
+   Section 4.2 says what that means for linking. **Amended by ADR 0021 §2.13 (Accepted (design); written 2026-10-24): at most two
    connections per node, never mixed.** Class U carries only the requests for the device's own mailboxes (`Register`,
    `Challenge`, `Get`, confirm) and signal `Listen`, which prove possession of a key only this device holds and name no
    account; class N carries everything else (directory requests, the intro requests, `Put` into other mailboxes,
@@ -238,8 +238,8 @@ Negative / accepted:
   traffic would split them for a node that cannot match IPs, at the price of more connections: each takes one of
   the 16 per-prefix slots, and a household or office behind one address of several devices would use up the slots
   with three kinds each. This ADR does not propose it for v1; a client can also send directory fetches to a node that
-  is not its gateway, which needs no new rule. It stays an upgrade path. **ADR 0021 §2.13 takes a first step (proposed,
-  2026-10-24):** two classes, own-mailbox requests and signal listens apart from everything account-named, at the cost
+  is not its gateway, which needs no new rule. It stays an upgrade path. **ADR 0021 §2.13 takes a first step (Accepted (design);
+  written 2026-10-24):** two classes, own-mailbox requests and signal listens apart from everything account-named, at the cost
   of a second connection per node per device.
 - **A node cannot recognise a returning client**, so it cannot give one a standing allowance; fair treatment of honest
   clients rests on prefixes.
@@ -314,3 +314,4 @@ Proposed sentence for spec §4.3, under "Node address and authentication", and a
 | 2026-10-24 | PS-344 (rework) | Challenge redemption binding kept on the `PeerId` (1.1, 3.2, 5, O5); client endpoint admits any `PeerId` (1, O8); 1-RTT wording and rustls defaults (4.3); prefixes scarcer, not unforgeable (3.2, 5); one-swarm-per-connection invariant (3.1, O2); label and card-id hygiene |
 | 2026-10-24 | PS-485 | **4.1 note on the mailbox key (documentation, no decision changed; technical-director).** The "not linked" cells of 4.1, in particular "after the client's IP changed" for option A, counted only the `PeerId`. The stable mailbox key (the device authentication key, listed in the public `DeviceList`, spec §3.2) links a device's mailbox reads and names its account at the node that holds the registration, in every option (spec §4.8 as corrected by PS-477). The cell and a note under the table now say so. Already noted in ADR 0011 §2.6 ("follow-up"). |
 | 2026-10-24 | PS-486 | **The mailbox key leaves the device key; two connection classes (proposal, technical-director, on the user decisions of 2026-10-24; ADR 0021, Proposed).** 3.1 item 2: at most two connections per node, class U (own-mailbox requests, signal listens) never mixed with class N (everything account-named or outbound), ADR 0021 §2.13. 4.1: the IP-change cell and the note under the table now say that a mailbox's reads are linked to each other and to no device or account, since the mailbox key is random and in no record; the PS-485 note is superseded. 4.2 mailbox-reads row and 6 (one connection per kind) updated to match. Option A and every other recommendation of section 3 are unchanged and still need the user |
+| 2026-11-07 | PS-516 | Status wording only: the two mentions of ADR 0021 section 2.13 (3.1 item 2 and the upgrade-path paragraph) said "proposed"; ADR 0021 is Accepted (design). No rule, value or decision of this ADR changes; the 2026-10-24 row above stays as history |

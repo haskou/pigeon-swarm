@@ -2,19 +2,15 @@
 # ADR 0024 — Governance finality witnessed by member nodes
 
 - Status: **Proposed** (2026-10-25, card PS-552). Reviewer: technical-director. Custom construction: it needs the spike
-  of section 9 and an independent security review before it moves to Accepted. **The witness quorum is decided
-  (Q-W1, section 10, producer decision 2026-10-25 under the user's standing rule "security first, no later rework"):
-  `q(n) = floor(2n / 3) + 1`, more than two thirds of the counted set.** Reworked the same day after the
-  technical-director review (r1: 3 HIGH, 1 MEDIUM, 2 LOW, 1 INFO). **Q-W2 decided (producer, 2026-10-25, option (A), section
-  10)**: a thief-hosted witness that withholds stops finality for good wherever fewer than `q(n)` honest witnesses remain
-  (one is enough while `n` is at most 3); no rule that keeps the margin avoids it, and this cost is accepted. **Q-W3 decided (producer, 2026-10-25, option (D), section 10; wait re-decided after review
-  r4)**: acknowledged vote intent with a per-witness intent floor and restore detection at any time (H10); after a
-  declared or detected restore the strong wait (answers from `min(q(n), n − 1)` other witnesses), whose cost (a silent
-  dishonest witness can hold a restored witness back) is accepted; the residual is stated in R-W12. **Q-W3 cost
-  re-decided after review r5: option (1)**, the lasting finality cost of acknowledged intents under churn is accepted for
-  now, with always-on guidance and a warning for churning witnesses; **this ADR stays Proposed until the spike W-S
-  passes**, and W-S evaluates store-and-forward signed acknowledgements (option (2)) and reports figures. Items that depend on the user's pending decision on ADR 0023 Q3 are marked "pending Q3(a)",
-  "pending Q3(b)" or "pending Q3(c)".
+  of section 9 and an independent security review before it moves to Accepted; **this ADR stays Proposed until the
+  spike W-S passes**. Decided by the producer on 2026-10-25 (section 10): **Q-W1**, under the user's standing rule
+  "security first, no later rework": the witness quorum `q(n) = floor(2n / 3) + 1`, more than two thirds of the counted
+  set; **Q-W2**, option (A): the finality freeze by a withholding thief-hosted witness is accepted (R-W11); **Q-W3**,
+  option (D), written as H10, with the strong wait after a declared or detected restore (residual R-W12), and its cost
+  decided as option (1): the lasting finality cost under churn is accepted for now, with always-on guidance and a
+  warning for churning witnesses (R-W2), while W-S evaluates option (2). Items that depend on the user's pending
+  decision on ADR 0023 Q3 are marked "pending Q3(a)", "pending Q3(b)" or "pending Q3(c)".
+- History: the decision log of section 13; the text before this rewrite is in git 79d8b74.
 - Date: 2026-10-25
 - Author: SL-PS552 (security-lead) · Reviewer: technical-director (card PS-552)
 - Spec: `docs/architecture/v1-design.md` §4.2 (per-network `PeerId`, membership gate), §4.3 (control plane, 64 KiB
@@ -30,9 +26,9 @@
   finality rules, the counted witness set, witness status (a checkpoint item kind and a spine operation), the
   provisional head above the last final entry, the witnesses' refusal rule for seals, and the gate and key-rotation
   rules on a reorganisation. Section 2.18 holds the checklist.
-- Non-goals: any code; the bytes of the kind values (PS-042 fixes them); the `pnet` key transition at a rotation
-  (PS-044, ADR 0003 §3.4); the delivery path of seals to nodes (PS-550, PS-528 F2); a per-network `PeerId` rotation
-  (not in v1, ADR 0003 §3.4).
+- Non-goals: any code; the bytes of the kind values (PS-563 fixes them); the `pnet` key transition at a rotation
+  (PS-044, ADR 0003 §3.4); the delivery path of seals to nodes (ADR 0022 §2.7); a per-network `PeerId` rotation (not
+  in v1, ADR 0003 §3.4).
 
 ## 1. Context
 
@@ -171,7 +167,8 @@ least `q(n) − 1` other witnesses at the moment it signs a vote (H10 a, rule W-
 ### 2.3 Witness status and the counted set
 
 - **WS1. Genesis.** The genesis entry names the creator's node (its per-network `PeerId`) as the first member and the
-  first witness. This is a requirement on PS-042, which fixes the genesis contents.
+  first witness. This is a requirement on the genesis contents, which PS-042 fixes; PS-563 builds it (section 9,
+  W-1).
 - **WS2. Admission with witness status.** A new checkpoint item kind `0x03`, "admission with witness status", lists an
   admission by its entry id, like kind `0x01`. It is valid only if the admission is valid in that epoch (ADR 0011 §2.7,
   V4) **and** its approvals from eligible administrators also meet the threshold of the *change administrators* kind
@@ -182,7 +179,7 @@ least `q(n) − 1` other witnesses at the moment it signs a vote (H10 a, rule W-
 - **WS3. Grant witness status.** A new spine operation of a majority kind, with the threshold of *change
   administrators*. Its canonical bytes name a list of per-network `PeerId`s, strictly ascending, not empty, each a member
   without witness status in the state before the operation, at most `MAX_WITNESS_GRANTS_PER_OPERATION`: a named constant
-  that PS-042 derives from the 64 KiB control-plane message (spec §4.3) with a compile-time check, as it derives
+  that PS-563 derives from the 64 KiB control-plane message (spec §4.3) with a compile-time check, as PS-042 derives
   `MAX_ADMINISTRATOR_ADDITIONS_PER_OPERATION` (ADR 0023 §2.6), and feeds into `MAX_CHECKPOINT_ITEMS`. There is no
   operation that removes witness status without expelling the node.
 - **WS4. At least one witness.** A spine entry whose state after it has no witness is invalid (V2 gains this check), as
@@ -201,7 +198,7 @@ least `q(n) − 1` other witnesses at the moment it signs a vote (H10 a, rule W-
 ### 2.4 The witness vote
 
 The signed bytes, Ed25519 under the node's per-network key. The domain is a signing domain of the node network key
-under ADR 0001 [A19]: PS-042 registers it in `NODE_KEY_SIGNING_DOMAINS` and in the ADR 0001 [A4] table (it is
+under ADR 0001 [A19]: PS-563 registers it in `NODE_KEY_SIGNING_DOMAINS` and in the ADR 0001 [A4] table (it is
 prefix-free against `pigeon.governance-op.v1`, `pigeon.rendezvous-envelope.v1`, the working names of ADR 0023 §2.6 and
 the libp2p signing contexts; the [A19] tests check it).
 
@@ -249,7 +246,7 @@ vote = "pigeon.governance-witness.v1"                       -- 28 bytes, node-ke
 A node relays every vote it accepts to its member peers, and sync ships votes and certificates (2.15), so every node
 computes 2.5 and 2.7 over the same votes, however late it joined.
 
-**The head message** (review r2). Votes are paced by epochs, which open only when `q(n)` witnesses vote (H5), and a
+**The head message.** Votes are paced by epochs, which open only when `q(n)` witnesses vote (H5), and a
 witness casts one vote per epoch (H1); with fewer than `q(n)` witnesses voting, latest votes would carry the provisional
 head one entry and then stop, so a later removal would never reach the gate. The provisional head therefore counts a
 second, lighter signed object that needs no epoch and never enters justification or finality:
@@ -265,7 +262,7 @@ head = "pigeon.governance-head.v1"                          -- 25 bytes, node-ke
 ```
 
 - Same key, same signing and verification as the vote (`verify_strict`), its own domain registered under [A19] by
-  PS-042 (prefix-free against the vote's and the others). Size: 162 to 416 bytes signed, plus the 64-byte signature.
+  PS-563 (prefix-free against the vote's and the others). Size: 162 to 416 bytes signed, plus the 64-byte signature.
 - A witness's **latest head** is its head message with the greatest counter. Two different head messages with one
   counter are evidence (H8); while that counter is the witness's greatest, it counts for none in the provisional head,
   and it counts again from a head with a greater counter.
@@ -291,7 +288,7 @@ head = "pigeon.governance-head.v1"                          -- 25 bytes, node-ke
   floor head; otherwise it is verified once (`verify_strict`) and, if valid, becomes the floor head. So floor heads,
   acknowledgement requests, refusals and answers are never lost to the latest-head filter, and each new floor head costs
   one verification. Heads signed while an intent is outstanding carry that intent.
-- **Per-link coalescing (review r3).** A node's outgoing queue on each link keeps at most one unsent head per witness
+- **Per-link coalescing.** A node's outgoing queue on each link keeps at most one unsent head per witness
   (a newer head replaces the unsent older one; an evidence pair is queued once) and sends heads only after the votes,
   entries and certificates queued on that link, round-robin over the witnesses. One witness that signs heads as fast as
   it can, honest relays included, therefore fills at most one slot per witness on each link and never displaces votes
@@ -337,9 +334,9 @@ point conflicting with them, is counted over `W(φ)`: a set change between `φ` 
 first, below `a` (or `b`). Gasper's argument over (entry, epoch) pairs then gives two quorums of `W(φ)` whose common
 witnesses, at least `2q − n`, each signed two votes with the same target epoch (breaks H1) or a vote that surrounds
 another (breaks H2). The counted-set rule is this ADR's own adaptation for a witness set that changes at final
-entries; the spike of section 9 checks it exhaustively on bounded models before PS-042 builds it.
+entries; the spike of section 9 checks it exhaustively on bounded models before PS-563 builds it.
 
-**Executable check (r1, input to the spike).** A throwaway checker of the counting rules (random spine trees with
+**Executable check (input to the spike).** A throwaway checker of the counting rules (random spine trees with
 witness-set changes, honest witnesses that obey H1 and H2 and may hold a stale view, dishonest witnesses within the
 margin of every set that vote every candidate link) found no conflicting final entries and no loss of finality in
 40 000 random cases under J2 as written, and on directed cases showed why J2 has this form: (1) votes that name the
@@ -406,8 +403,7 @@ Lynch and Paterson); in practice the witnesses converge as soon as they see the 
   if the head did not change, so that a counter reused by a restore is superseded at once. Otherwise it sends nothing
   while its head does not change. A node relays an evidence pair once.
 
-- **H10. Acknowledged intent, signed intent floors and restore detection** (Q-W3, option D; rewritten after reviews
-  r4 and r5).
+- **H10. Acknowledged intent, signed intent floors and restore detection** (Q-W3, option D).
   - a. **Intent.** Before it signs a vote it signs a head message whose intent fields name that whole vote: its source
     epoch, its target epoch and the digest of its signed bytes. The intent is fixed once signed, also if the vote is not
     signed in the end: a witness never signs two different intents for one target epoch (H5 counts its intents as it
@@ -438,7 +434,7 @@ Lynch and Paterson); in practice the witnesses converge as soon as they see the 
     fails `verify_strict`. Refusals and answers count only from witnesses of `W(F)` answering a request it has
     outstanding. A restore declared by the operator with the host command (W-4) counts the same. Then it signs no vote
     until `min(q(n), n − 1)` other witnesses of `W(F)` have answered with the floor head they hold for it (the strong wait,
-    producer decision after review r4), and it votes only above the greatest intended target epoch and from a source
+    producer decision, section 10), and it votes only above the greatest intended target epoch and from a source
     epoch not below the greatest intended source epoch found. An ordinary restart never waits: H6 and H9 write every
     vote, head and intent before sending it, so a crash loses nothing that was sent.
   - d. **What it closes.** The lost intent was acknowledged by `q(n) − 1` others, of which at least `q(n) − 1 − b` are
@@ -495,7 +491,7 @@ only dishonest witnesses head for, while the honest ones stay (for example becau
 stay; and O1 to O5 decide only where no witness's head lies yet.
 
 **Delivery models (input to the spike; rules, parameters and pseudocode in Appendix A, which is the model as run).**
-Model v3.1 (review r5) implements the rules of this text: H10 with signed floor heads, detection only from verified own
+Model v3.1 implements the rules of this text: H10 with signed floor heads, detection only from verified own
 objects beyond the store, one intent per target epoch, and the strong wait; acknowledgements and answers as messages
 over the member links; the witness mesh of W-12 and sparse links for other members; per-link rate with head coalescing;
 the real connect exchange and start sync; restarts with the store kept or an old snapshot restored; dishonest witnesses
@@ -516,9 +512,9 @@ that latency is not counted: no churn 195 against 198 of 300 (H10 against none);
 174 against 197 (about 12 % fewer); about a third 144 against 191 (about 25 % fewer). In the long runs (three times longer,
 nodes offline about a third of the time) H10 left 3 margin breaches against 13 without it, all R-W12 (ii): two in a
 one-witness counted set and one at `n = 2` with a thief, each after a declared restore whose strong wait was answered
-only by the dishonest witness or by nobody. Model v3.1 also found that a
-witness re-forming an unfinished intent for the same epoch with another target detected itself as restored; H10 a now
-keeps one intent per target epoch. The directed check of the review r4 trace (Appendix A.3) shows the intent floor is
+only by the dishonest witness or by nobody. Model v3.1 also showed why H10 a
+keeps one intent per target epoch: a witness re-forming an unfinished intent for the same epoch with another target
+detected itself as restored. The directed check of the review r4 trace (Appendix A.3) shows the intent floor is
 needed.
 
 ### 2.8 When the witnesses split (criterion 4)
@@ -571,7 +567,7 @@ What changes is what the witnesses do:
   when the seal reaches the witnesses**, which is what ADR 0011 §2.7 asked ("not yet final"), sharpened to the point
   after which a quorum is committed; it acts through the witnesses and not through node-local validity. A node
   relays a newly verified kept seal ("Seal keeping") to its member peers (at most one per account, S1), so seals reach the witnesses by the same
-  gossip as votes; the path that brings a seal to the first node is PS-550's (PS-528 F2).
+  gossip as votes; the path that brings a seal to the first node is that of ADR 0022 §2.7.
 - **G1-b closed.** In a network whose sole administrator is sealed without handover, the seed holder's entries that omit
   the seal get no honest vote: the zero-administrator freeze binds the seed holder too, from the moment the seal has
   reached the witnesses. Before that it is a race: an entry that the witnesses justify before they hold the seal stands
@@ -594,7 +590,7 @@ What changes is what the witnesses do:
 - Admissions: S2 is unchanged (a node voids the sealed key's approvals of the open epoch's admissions as soon as it
   holds the seal).
 
-**Seal keeping: which seals a node keeps, and when it drops one** (card PS-570). This is the one statement of the rule;
+**Seal keeping: which seals a node keeps, and when it drops one**. This is the one statement of the rule;
 ADR 0011 §2.7 V3, S1 and its seal bound, H4 c, H10 a and the relay rule above point here.
 
 - **The keeping set.** Let `F` be the last final entry the node knows. The **keeping set** `K` is the set of accounts
@@ -623,7 +619,7 @@ ADR 0011 §2.7 V3, S1 and its seal bound, H4 c, H10 a and the relay rule above p
   c, H10 a and relaying. It is pending again, with no new verification, as soon as the provisional head moves to a
   branch on which its account is an administrator after the head. Both kinds are kept seals: a node drops either only
   when its account leaves `K`, and the read-back of ADR 0022 §2.7 path 6 (by `account_id`, one seal or "none") is answered
-  with either and counts both (card PS-853), because the client cannot see which one a node holds.
+  with either and counts both, because the client cannot see which one a node holds.
 - **Cost and bounds.** The lookup of the account in `K` happens before any signature work, in the order of S1 (size,
   canonical form, account lookup, one seal per account, then the two signatures). `K` is maintained with the states
   that the node computes for the path from `F` to the provisional head anyway (V1). At most one seal is kept per
@@ -699,7 +695,7 @@ reorganisation) while votes arrive. The rules:
   moved under the relief below wins instead at the witnesses that hold the seal, because there the earlier one is not
   acceptable (H4 c); witnesses that do not hold it yet still take the earlier one first, and the split is resolved as
   in 2.8 while the seal spreads (2.9).
-- **Relief from R3: a complete entry left out for a seal** (card PS-856). Without it, a seal that reaches the
+- **Relief from R3: a complete entry left out for a seal**. Without it, a seal that reaches the
   witnesses before a complete entry `E` is justified freezes governance whenever an honest administrator approved
   `E`: the witnesses leave `E` out (H4 c, 2.9), and the entry that folds the seal in at `E`'s height needs that
   administrator's vote, which R3 forbids because `E` met its threshold. Example: of `{A, B, C}`, the seed holder of `A`
@@ -727,7 +723,7 @@ reorganisation) while votes arrive. The rules:
   whose verified seal it does not hold yet, by the seal query of ADR 0022 §2.7 path 6 (a request by `account_id`,
   answered with the seal the node keeps, pending or held for the witnesses, or "none"). Every honest witness that
   leaves the entry out keeps that seal (2.9, "Seal keeping") and so does every node that received it, so an
-  administrator who is not a contact of the sealed account still learns it. Card PS-861 fixes the rules of this query:
+  administrator who is not a contact of the sealed account still learns it. The rules of this query:
   - **What counts.** An answer counts for a only when it carries that account's seal bytes and they pass S1 of ADR 0011
     §2.7 (exact size, canonical form, then both signatures under the keys the log pinned for that account). **Every
     other answer leads to the next member node**: "none", seal bytes that fail S1 at any step, a "yes", an error code,
@@ -936,13 +932,16 @@ Once an entry `F` is final (the node holds its certificate):
   target epoch is not above the receiver's floor and is not the identical intent costs one refusal and no state; wait
   requests are answered only for the requester's own floor. They are queued with votes, before heads (2.4).
 - **Certificates:** a certificate is checked only when it would justify or finalize a point above what the node knows;
-  otherwise it is dropped before verification. Each of its votes passes the cheap steps of 2.4 first, and the certificate
-  costs at most `q(n)` verifications.
+  otherwise it is dropped before verification. Each of its votes passes the cheap steps of 2.4 first, and the
+  certificate costs at most `q(n)` verifications per link, `n` the size of the counted set of that link (J2, J4); a
+  finality certificate has two links (J7), so at most `2 q(n)` with `n` the larger of the two sets; a justified point
+  has one link.
 - **Votes kept:** target epochs `e*` and `e* + 1`, so at most four per witness (about 2 KiB), however long a split lasts.
 - **Verification:** at most one `verify_strict` per (witness, target epoch, content), and at most two per (witness,
   target epoch). Everything else is refused by the cheap steps of 2.4.
-- **Certificates:** `q(n)` votes each; one per change of the witness set, plus the last finalized and the highest
-  justified points.
+- **Certificates:** `q(n)` votes per link, `n` the size of the counted set of that link; two links for a finality
+  certificate (J7), one for a justified point. One is kept per change of the witness set, plus the last finalized and
+  the highest justified points.
 - **Spine:** the bounds of ADR 0011 §2.7 stand, with "the order" meaning 2.7 here; nothing is kept below the last final
   entry except the log (2.15).
 - Every vote, certificate and approval travels under the 64 KiB control-plane cap and the per-connection request rate
@@ -950,7 +949,7 @@ Once an entry `F` is final (the node holds its certificate):
 
 ### 2.17 Changes to ADR 0011 §2.7
 
-ADR 0011 §2.7 points to this ADR for each of these (amendment of card PS-552 there):
+ADR 0011 §2.7 points to this ADR for each of these (its "Amended by ADR 0024" block):
 
 1. "Canonical head" is the provisional head of 2.7; the order O1 to O5 decides only where no witness's head lies.
 2. V7: the gate takes additions at finality and removals at once (G1, G2); join delivery at finality (G3); key rotations
@@ -965,14 +964,14 @@ ADR 0011 §2.7 points to this ADR for each of these (amendment of card PS-552 th
 8. Finding G1 is resolved by this design (Proposed; quorum decided, Q-W1).
 9. "Requirements on PS-552": answered item by item in section 11.
 10. Which seals a node keeps and when it drops one (V3, S1, the seal bound and the side-entry bound): 2.9, "Seal
-    keeping" (card PS-570).
+    keeping".
 11. S4's refusal covers a seal of an administrator of the checkpoint's epoch state (the epoch-state test decides): a
     seal held for the witnesses is no reason to refuse a checkpoint whose parent is the client's head (under R1 the only
     ones the client approves), and a checkpoint on an older parent where that account is an administrator is still
-    refused (2.9, test W6 f; card PS-854).
+    refused (2.9, test W6 f).
 12. R3, R4 and S4's "no proposal is open at its head" do not count a complete entry left out for a seal the client
     holds, while it is not the provisional head and the client knows no justification of it; the freed vote moves
-    without user action only to S4's checkpoint, and R2 never applies across the relief (2.11, test W27; card PS-856).
+    without user action only to S4's checkpoint, and R2 never applies across the relief (2.11, test W27).
 
 ### 2.18 Custom-construction checklist
 
@@ -1098,7 +1097,7 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
   - a. Seal witnessed first: the replacement that needs `A` gets no honest vote.
   - b. Replacement justified first: the seal changes no vote (H3, H4 c), the replacement becomes final, and every node
     drops the seal once the replacement is final (2.9, "Seal keeping": `A` leaves the keeping set).
-  - c. **The provisional head already follows the replacement** (card PS-570). The seed holder's replacement `R_t`
+  - c. **The provisional head already follows the replacement**. The seed holder's replacement `R_t`
     (replace `A` by `T`, approved with `A`'s key, checkpoint without the seal) holds the latest heads of three of the
     four witnesses, so it is the provisional head at every node, and it is not justified, when `A`'s seal reaches one
     member node. Expected: **the seal wins and the witnesses keep filtering.** Every node keeps the seal although `A`
@@ -1108,7 +1107,7 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
     loses the provisional head to stay at every node and never becomes final. The filtering holds after restarts,
     after a sync from a peer that still heads for `R_t`, against `R_t` sent again and against entries the seed holder
     signs above `R_t`: no honest witness votes for `R_t` or anything above it, and the seal stays kept at every node.
-    Both orders of the seal against the last head message for `R_t`. **Read-back** (card PS-853; ADR 0022 §2.7 path 6):
+    Both orders of the seal against the last head message for `R_t`. **Read-back** (ADR 0022 §2.7 path 6):
     while `R_t` holds the provisional head, `A`'s seal is held for the witnesses only at every node, and the read-back
     answer (by `A`'s `account_id`) of any member node carries it. The honest witnesses' re-signed heads are held back
     from every member node the client may read back from until the client has its first read-back answer, so that node
@@ -1124,7 +1123,7 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
     the seed holder, `X` gets no honest vote, loses the provisional head and `N` is back in the gate set; with the seal
     after `X` is justified, `X` becomes final and `N` stays outside the gate. No exemption is added to make ADR 0011
     tests 1 a and 2 a pass with witnesses.
-  - f. **S4 on the replaced-administrator branch** (card PS-854; ADR 0011 §2.7 S4). Administrators `A`, `B`, `C`;
+  - f. **S4 on the replaced-administrator branch** (ADR 0011 §2.7 S4). Administrators `A`, `B`, `C`;
     witnesses `H1` to `H4` (`n = 4`, `q = 3`). `B` and `C` replace `A` by `A′` at height `h` (`R`, approved by `B` and
     `C`, checkpoint without `A`'s seal; `R` does not need `A`'s approval, so H4 c never applies to it). `R` holds the
     provisional head and is not justified when `A`'s seal reaches the member nodes and `B`'s client (as a contact of
@@ -1210,7 +1209,7 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
   counter is dropped unverified; two heads with one counter count for none. **Restart and late join:** a node that
   restarts with its store, restores an old snapshot, or joins after the heads were sent computes the same provisional
   head and gate set as its peers after one exchange; an old honest head replayed by a dishonest peer is dropped by a node
-  that holds a newer one and replaced at the next exchange by one that does not. **Structural stay** (review r2 case):
+  that holds a newer one and replaced at the next exchange by one that does not. **Structural stay**:
   `n = 5`, `Y` final by votes that target `Y`, all honest witnesses head for `X` (expels `N`, child of `Y`) before some
   node learns that `Y` is final, `H4` offline: at every node, also one that learned the finality after the heads, `X`
   is the provisional head (heads in `Y`'s subtree count there, whatever their arrival time).
@@ -1228,7 +1227,7 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
   acknowledging keeps the floor it stored before sending. Bound: an ordinary restart never waits; a silent dishonest witness holds back only restored
   witnesses. Head flood during the restore: votes, acknowledgements and answers still delivered.
 
-- **W27. A vote moves past a complete entry left out for a seal** (card PS-856; relief of 2.11, ADR 0011 §2.7 R3).
+- **W27. A vote moves past a complete entry left out for a seal** (relief of 2.11, ADR 0011 §2.7 R3).
   Witnesses `H1` to `H4` (`n = 4`, `q = 3`); every case in both orders of the seal against the last approval and
   against the last head message, at every node.
   - a. **A thief's entry co-approved.** Administrators `A`, `B`, `C`. The seed holder of `A` proposes `X` at height `h`
@@ -1244,7 +1243,7 @@ quorum `floor(2n / 3) + 1` (Q-W1), and W7 also with option (a) as its negative c
     not a contact of `A`: `C`'s client learns the seal only from the seal query to member nodes (2.11), first from a
     gateway that answers "none", then from another member node, and moves as above. The same when the gateway answers
     with seal bytes that fail S1 (a corrupted ML-DSA signature, or a non-canonical encoding), and when the gateway
-    never answers: `C`'s client asks another member node without waiting and moves as above (card PS-861). And the
+    never answers: `C`'s client asks another member node without waiting and moves as above. And the
     bounds of the query round (2.11): with no member node keeping a valid seal of `A`, `C`'s client asks each member
     node at most once per change of its provisional head or per start, asks nothing more once every one has been asked
     until its provisional head changes or it starts again, moves no vote meanwhile, and moves as above once its gateway
@@ -1333,9 +1332,9 @@ PS-545 applies these changes to `docs/architecture/v1-design.md`; this card does
 
 ## 8. Changes for PS-550 (ADR 0022) and for ADR 0023
 
-This card does not edit ADR 0022 or ADR 0023.
+Both lists are applied in their own ADRs; this ADR edits neither.
 
-**ADR 0022, for PS-550:**
+**ADR 0022 (applied; ADR 0022 section 11 names where each item is):**
 
 1. §2.8 item 3, as rewritten on ADR 0011 §2.7: add that finality between conflicting quorum-signed entries is witnessed
    by member nodes (ADR 0024), and that "final under PS-552" is final under ADR 0024 §2.5.
@@ -1353,43 +1352,35 @@ This card does not edit ADR 0022 or ADR 0023.
    vote has its own domain, `pigeon.governance-witness.v1`, and authors no entry.
 7. The delivery path of F2 (PS-528) also hands the seal to the witnesses, which relay it to each other (ADR 0024 §2.9).
 
-**ADR 0023 (follow-up of PS-525; applied by card PS-571, 2026-11-01, each item marked below):**
+**ADR 0023 (applied; each item names its anchors):**
 
 1. §2.7: "member nodes attest the first valid sibling they see at a height, never attest two siblings at one height"
    becomes "member nodes vote for the first acceptable sibling they receive; once a node knows that one sibling is
    justified it never votes for another; before that it changes sides only in a later epoch and only by counting head messages,
-   never by O4 or O5 (ADR 0024 §2.6, §2.8)". **Applied (PS-571):** ADR 0023 §2.7, "Decision: every conflicting
+   never by O4 or O5 (ADR 0024 §2.6, §2.8)". **Applied:** ADR 0023 §2.7, "Decision: every conflicting
    quorum-signed pair…", bullet "Once an entry is final"; §2.7 F4 table, row "PS-552"; §2.7 F4 table, row "Tests" (the
    witness that knows one sibling is justified).
 2. R1, section 3, the 2.5 table and the "Single-administrator network" row of section 4: "the first one attested wins if
    PS-552 witnessed finality gives it" becomes "the one that becomes final first wins (ADR 0024 §2.14); while no witness
-   is online, the seed holder wins provisionally". **Applied (PS-571):** ADR 0023 section 3, R1; section 5, row R1; §2.5
+   is online, the seed holder wins provisionally". **Applied:** ADR 0023 section 3, R1; section 5, row R1; §2.5
    table, row "One: A only"; section 4, row "Single-administrator network"; and, with the same wording, section 1
    ("Result in one paragraph"), §2.5 item 2, §2.7 "Decision" bullet "Where no witness has voted yet" and the §2.7 F4
    table, row "Tests".
 3. R11: "until PS-552 witnesses a head" becomes "until an entry is final (ADR 0024)"; and the seed holder's choice exists
-   only where no witness has voted yet, or where it controls the witness plurality. **Applied (PS-571):** ADR 0023
+   only where no witness has voted yet, or where it controls the witness plurality. **Applied:** ADR 0023
    section 5, row R11; and §2.5 table, row "Three or more"; §2.5 item 2; §2.7 "Decision" bullet "Where no witness has
    voted yet"; section 8, "Remains".
 4. §2.4 item 2: rotations go to member nodes and are used at finality (ADR 0024 K1, K2); join bundles are delivered at
-   finality (G3). **Applied (PS-571):** ADR 0023 §2.4 item 2 (K1, K2, G3) and §2.4 item 1 (the join bundle once the
+   finality (G3). **Applied:** ADR 0023 §2.4 item 2 (K1, K2, G3) and §2.4 item 1 (the join bundle once the
    admission is final); §2.4 item 4 adds that a rotation never takes effect where finality stopped for good (K2, Q-W2).
-5. Section 3, mitigation 1: the handover is done when the client shows it final. **Applied (PS-571):** ADR 0023 section
+5. Section 3, mitigation 1: the handover is done when the client shows it final. **Applied:** ADR 0023 section
    3, mitigation 1 (last sentence); section 4, row "Single-administrator network".
 6. §2.7 table, third row ("a seal witnessed first still beats a replacement that is not final yet"): "not justified
-   yet" (ADR 0024 §2.9). **Already applied (PS-852, kept by PS-854):** ADR 0023 §2.7, table "Order / Result", third row
-   ("A seal of A is pending…"), last sentence; PS-571 aligned the §2.7 F4 table, row "PS-550" ("justify the replacement
+   yet" (ADR 0024 §2.9). **Applied:** ADR 0023 §2.7, table "Order / Result", third row
+   ("A seal of A is pending…"), last sentence; and the §2.7 F4 table, row "PS-550" ("justify the replacement
    before the seal reaches them", pending Q3(b)).
 
-**Stale-text alignments in ADR 0023 beyond items 1 to 6 (PS-571, no rule changes):** "canonical head" read as the
-provisional head (§2.6, the attestation's head); "What §2.7 already settles" says that a replacement that met its
-threshold stands against side entries and is final only under 2.5; section 4, row "Member nodes" (witnesses vote,
-member nodes author no governance entry); the Inputs line (witness status); witness status of threshold-1 admissions
-signed as `A` (WS2, 2.13: kind `0x01` only from two administrators on; with one administrator they can carry witness
-status, R-W3) in §2.5 item 7, section 3 R1 and section 5 R4; §2.7 "Decision" gains the state where witnesses have
-spoken and nothing is final yet (2.7, P8). Items that depend on Q3 keep their "pending Q3(a)", "(b)" or "(c)" labels.
-
-**ADR 0003 §3.3 (the membership gate; the card the producer names):** a governance-only connection class for a witness
+**ADR 0003 §3.3 (the membership gate; criterion W-8 of PS-563):** a governance-only connection class for a witness
 that an entry on the provisional head expels, until the expulsion is final or its branch loses (ADR 0024 G1′): the gate
 admits the connection, every behaviour but the governance protocol (votes, head messages, entries, seals, certificates,
 advance proofs, evidence) refuses streams on it, and the re-check of rule 8
@@ -1397,26 +1388,26 @@ moves it to fully closed at finality.
 
 ## 9. Spike, cards and PS-042 criteria
 
-PS-042 criterion 7 says the card must be split before it goes Ready. Proposed (points are estimates; the producer
-re-estimates):
+PS-042 is split as below. Each label is a card of `planning/tasks.yaml` or a criterion of one (the board keeps status
+and points):
 
 | # | Card or criterion | Owner | Reviewer | Points | Depends on |
 |---|---|---|---|---|---|
-| W-S | **Spike: witness finality model.** Covers H10 (acknowledged intent, signed floor heads, detection from verified own objects, the strong wait) and its residual; floor attacks (bare, forged and replayed floors); W-12 links; **evaluates option (2) of Q-W3, store-and-forward signed acknowledgements, against option (1) and reports the share of runs with finality and the finality latency under churn for both**. Inputs: the counting checker and the delivery models whose rules, adversary, metrics and pseudocode are in Appendix A (the scripts themselves were throwaway session files and are not artifacts; the spike rebuilds them from Appendix A); the r2 provisional-head checker only restated its rule and is not evidence. The model also covers per-link rate and head coalescing, eclipse, the real connect exchange, and the restore rule chosen in Q-W3. An exhaustive bounded model (TLA+ with TLC or Apalache, or a deterministic Rust model checker, in `spikes/`) of: J1 to J8 with witness-set changes (P1 with at most `m(n)` dishonest witnesses, accountable safety with `m(n) + 1`, P7); P8 and gate-set convergence across nodes under every delivery order, loss, duplication, restarts with the store kept or restored, and `F` advancing; head distribution (relay, sync, exchange on connect, rising counters, evidence pairs, replay by a dishonest witness); the seal rule H4 c with a justified source (a seal never freezes finality, W23); the seal-keeping rule of 2.9 (card PS-570) with the case of W6 c: an unjustified replacement of `A` already holds most witness heads when `A`'s seal arrives, and the seal wins and the witnesses keep filtering, under every delivery order of the seal against the head messages and votes, with restarts; and a removal of `A` justified but not final that a later-epoch justified point overtakes, where the kept seal must still filter (Appendix A v3.1 generates seal-needing entries but states no seal-drop condition, so the rebuild models seal keeping as 2.9 states it); H5 pacing (`e*` never decreases, votes only above own target epochs), H6, H7 and H9 restore floors; advance proofs and G1′; epochs to finality under adversarial delivery for `n` from 1 to 7; storage per witness. Bounds: trees of up to 5 entries, 3 set changes, `n` up to 5, 6 epochs, 3 restarts. A counterexample amends this ADR before PS-042 builds it | security-lead | technical-director | 8 (re-estimated after reviews r4 and r5; the producer re-estimates) | — |
-| W-R | Independent security review of ADR 0024 before Accepted | security-lead (another agent) | technical-director | 3 | W-S |
-| W-1 | **PS-042 split: witnessed finality (ADR 0024).** The vote (domain registered in `NODE_KEY_SIGNING_DOMAINS` and ADR 0001 [A4] under [A19], bytes, known-answer vectors, `verify_strict`), J1 to J8 (J2 set-change rule), H1 to H10 (advance proofs; acknowledged intent, signed floor heads stored apart from the latest head, detection from verified own objects, the strong restore wait), W-12 links, L1 to L4, WS1 to WS6 (kind `0x03`, the grant operation with `MAX_WITNESS_GRANTS_PER_OPERATION` and its compile-time check, at least one witness), the gate and key rules G1 to G3 and K1 to K4 as the governance side of PS-044, pruning, bounds; head messages (H9, L2, second domain; storage, relay, sync and exchange on connect, rising counters, evidence pairs), tests W1 to W26 and the mutation controls of section 6, reported, the per-link head coalescing of 2.4 | node-engineer | security-lead | 8 | PS-042 (spine part), W-S, W-R |
+| W-S | PS-561. **Spike: witness finality model.** Covers H10 (acknowledged intent, signed floor heads, detection from verified own objects, the strong wait) and its residual; floor attacks (bare, forged and replayed floors); W-12 links; **evaluates option (2) of Q-W3, store-and-forward signed acknowledgements, against option (1) and reports the share of runs with finality and the finality latency under churn for both**. Inputs: the counting checker and the delivery models whose rules, adversary, metrics and pseudocode are in Appendix A (the scripts themselves were throwaway session files and are not artifacts; the spike rebuilds them from Appendix A). The model also covers per-link rate and head coalescing, eclipse, the real connect exchange, and the restore rule chosen in Q-W3. An exhaustive bounded model (TLA+ with TLC or Apalache, or a deterministic Rust model checker, in `spikes/`) of: J1 to J8 with witness-set changes (P1 with at most `m(n)` dishonest witnesses, accountable safety with `m(n) + 1`, P7); P8 and gate-set convergence across nodes under every delivery order, loss, duplication, restarts with the store kept or restored, and `F` advancing; head distribution (relay, sync, exchange on connect, rising counters, evidence pairs, replay by a dishonest witness); the seal rule H4 c with a justified source (a seal never freezes finality, W23); the seal-keeping rule of 2.9 with the case of W6 c: an unjustified replacement of `A` already holds most witness heads when `A`'s seal arrives, and the seal wins and the witnesses keep filtering, under every delivery order of the seal against the head messages and votes, with restarts; and a removal of `A` justified but not final that a later-epoch justified point overtakes, where the kept seal must still filter (Appendix A v3.1 generates seal-needing entries but states no seal-drop condition, so the rebuild models seal keeping as 2.9 states it); H5 pacing (`e*` never decreases, votes only above own target epochs), H6, H7 and H9 restore floors; advance proofs and G1′; epochs to finality under adversarial delivery for `n` from 1 to 7; storage per witness. Bounds: trees of up to 5 entries, 3 set changes, `n` up to 5, 6 epochs, 3 restarts. A counterexample amends this ADR before PS-563 builds it | security-lead | technical-director | 8 | — |
+| W-R | PS-562. Independent security review of ADR 0024 before Accepted | security-lead (another agent) | technical-director | 3 | W-S |
+| W-1 | PS-563. **PS-042 split: witnessed finality (ADR 0024).** The vote (domain registered in `NODE_KEY_SIGNING_DOMAINS` and ADR 0001 [A4] under [A19], bytes, known-answer vectors, `verify_strict`), J1 to J8 (J2 set-change rule), H1 to H10 (advance proofs; acknowledged intent, signed floor heads stored apart from the latest head, detection from verified own objects, the strong restore wait), W-12 links, L1 to L4, WS1 to WS6 (kind `0x03`, the grant operation with `MAX_WITNESS_GRANTS_PER_OPERATION` and its compile-time check, at least one witness), the gate and key rules G1 to G3 and K1 to K4 as the governance side of PS-044, pruning, bounds; head messages (H9, L2, second domain; storage, relay, sync and exchange on connect, rising counters, evidence pairs), tests W1 to W26 and the mutation controls of section 6, reported, the per-link head coalescing of 2.4 | node-engineer | security-lead | 8 (with W-8, W-9, W-10 and W-12) | PS-042 (spine part), W-S, W-R |
 | W-2 | PS-042 criteria 5 and 6 recast: "S5 as narrowed by PS-552" reads ADR 0024 §2.9; ADR 0011 tests 14, 16 and 17 run with no witness vote; test 1 f is W1 | node-engineer | security-lead | 0 (text) | — |
 | W-3 | PS-044 criteria: rotation keys to the nodes of `M` (K1), switch at finality (K2), wipe of losing keys (K3), join bundles at finality (G3) | node-engineer | security-lead | +1 on PS-044 | W-1 |
 | W-4 | PS-040 criterion: no administration action or UI-overridable value touches the witness role or the node key (2.2); restore behaviour H6; a host command that declares a restored backup before the node starts (H10 c) | node-engineer | security-lead | +1 on PS-040 | — |
-| W-12 | Witness links (H10 a, review r4): every witness keeps a member connection (direct or relayed circuit) to every other witness of `W(F)`; the connection limits of spec §4.5 that the owner can lower (PS-128) are refused at validation when they leave no room for these links; test that a witness with only non-witness peers still collects acknowledgements after the rule restores its links | node-engineer | security-lead | +1 inside W-1 | W-1 |
-| W-13 | Witness links at scale (review r5 follow-up): the full witness mesh of W-12 needs `n − 1` links per witness against the connection limits of spec §4.5 (PS-128) at large `n`; decide the bound or a relayed alternative | network-engineer | security-lead | 1 | W-12 |
-| W-11 | Node guide (`docs/guide/node.md`): never restore a witness's data directory from a backup; after a loss of state, expel the node and admit it again with a new key; if a backup was restored anyway, declare it with the host command before starting (R-W12) | node-engineer | security-lead | 1 | W-4 |
-| W-5 | Client and SDK: show "waiting for witnesses" and "final" from a verified certificate; the handover flow waits for finality; the key-exposure signal for admissions and grants approved by the own key that no device recorded (2.13); the witness choice when approving an admission (`0x03` or `0x01`) and the grant operation | sdk-engineer | security-lead | 3 | W-1 |
-| W-6 | UX: the administration screen's witness set, quorum and how many may be offline; "waiting for witnesses" states; the H8 evidence view; the warning while the witness set has fewer than four nodes (Q-W2: one dishonest witness can stop finality for good; the exit is a new network); the always-on guidance for witnesses and a warning on a witness that is often offline (Q-W3 option (1): every vote needs `q(n) − 1` other witnesses reachable at once) | ux-designer | security-lead | 3 | — |
-| W-7 | Threat model §2.6: what witnessed finality does and does not do (R-W1, R-W3, R-W4, R-W11) | security-lead | technical-director | 1 | this ADR reviewed |
-| W-9 | Relay hygiene (review r2 follow-up): a member peer that relays a vote, head message, certificate or advance proof whose signature fails `verify_strict` is disconnected and its prefix charged (honest relays verify before relaying), so forged batches cost the sender its connection; test with a counting verifier | node-engineer | security-lead | +1 inside W-1 | W-1 |
-| W-10 | Connect exchange size (review r3 follow-up): a head message is at most 480 bytes with its signature (about 0.47 KiB); per witness the exchange carries the latest head, the floor head and possibly an evidence pair, about 1.9 KiB, so it reaches 64 KiB near 34 witnesses with pairs and near 68 with the two heads only; chunk it or send a digest of counters first | node-engineer | security-lead | +1 inside W-1 | W-1 |
-| W-8 | Membership gate criterion (ADR 0003 §3.3): the governance-only connection class of G1′, with its negative control (a non-governance stream on it is refused) | network-engineer | security-lead | +1 on the gate card | W-1 |
+| W-12 | Criterion of PS-563. Witness links (H10 a): every witness keeps a member connection (direct or relayed circuit) to every other witness of `W(F)`; the connection limits of spec §4.5 that the owner can lower (PS-128) are refused at validation when they leave no room for these links; test that a witness with only non-witness peers still collects acknowledgements after the rule restores its links | node-engineer | security-lead | inside W-1 | W-1 |
+| W-13 | PS-564. Witness links at scale: the full witness mesh of W-12 needs `n − 1` links per witness against the connection limits of spec §4.5 (PS-128) at large `n`; decide the bound or a relayed alternative | network-engineer | security-lead | 1 | W-12 |
+| W-11 | PS-565. Node guide (`docs/guide/node.md`): never restore a witness's data directory from a backup; after a loss of state, expel the node and admit it again with a new key; if a backup was restored anyway, declare it with the host command before starting (R-W12) | node-engineer | security-lead | 1 | W-4 |
+| W-5 | PS-566. Client and SDK: show "waiting for witnesses" and "final" from a verified certificate; the handover flow waits for finality; the key-exposure signal for admissions and grants approved by the own key that no device recorded (2.13); the witness choice when approving an admission (`0x03` or `0x01`) and the grant operation | sdk-engineer | security-lead | 3 | W-1 |
+| W-6 | PS-567. UX: the administration screen's witness set, quorum and how many may be offline; "waiting for witnesses" states; the H8 evidence view; the warning while the witness set has fewer than four nodes (Q-W2: one dishonest witness can stop finality for good; the exit is a new network); the always-on guidance for witnesses and a warning on a witness that is often offline (Q-W3 option (1): every vote needs `q(n) − 1` other witnesses reachable at once) | ux-designer | security-lead | 3 | — |
+| W-7 | PS-568. Threat model §2.6: what witnessed finality does and does not do (R-W1, R-W3, R-W4, R-W11) | security-lead | technical-director | 1 | this ADR reviewed |
+| W-9 | Criterion of PS-563. Relay hygiene: a member peer that relays a vote, head message, certificate or advance proof whose signature fails `verify_strict` is disconnected and its prefix charged (honest relays verify before relaying), so forged batches cost the sender its connection; test with a counting verifier | node-engineer | security-lead | inside W-1 | W-1 |
+| W-10 | Criterion of PS-563. Connect exchange size: a head message is at most 480 bytes with its signature (about 0.47 KiB); per witness the exchange carries the latest head, the floor head and possibly an evidence pair, about 1.9 KiB, so it reaches 64 KiB near 34 witnesses with pairs and near 68 with the two heads only; chunk it or send a digest of counters first | node-engineer | security-lead | inside W-1 | W-1 |
+| W-8 | Criterion of PS-563. Membership gate criterion (ADR 0003 §3.3): the governance-only connection class of G1′, with its negative control (a non-governance stream on it is refused) | node-engineer | security-lead | inside W-1 | W-1 |
 
 No other spike is needed: the vote uses Ed25519 `verify_strict` as ADR 0010 §2.3.5 already does, and the domain rules of
 [A19] already have tests.
@@ -1509,6 +1500,14 @@ of that row for PS-552: W3, W9 (a witness never breaks H1 or H2), W14 (the move 
 | 2026-11-01 | PS-856 (security lead SL-PS856; finding of SL-PS854, HIGH liveness) | 2.11: relief from ADR 0011 §2.7 R3: a complete entry left out for a seal the client holds (H4 c at the client: it or an ancestor above the known justified point needs that administrator and omits the seal), that is not the provisional head and that the client knows no justification of, does not count for R3, R4 or S4's open proposal; the client learns the seal by the seal query of ADR 0022 §2.7 path 6; the freed vote moves without user action only to S4's checkpoint (a third automatic move of R3); R2 never across the relief; safety argument (finality does not rest on R3; condition a is H4 c; the seal needs the key and retires it; condition b alone rejected, stale heads count for stay). Before: R3 forbade the move once the entry met its threshold, so a seal that beat a co-approved entry froze governance (`{A, B, C}` with `X` approved by `A` and `C`; `{A, B}` handover), against the W23 claim. 2.9 two-administrator bullet, W23, 2.17 item 12, threat table, section 11 rows 6 and 8 point to it; test W27 and seven mutation controls added; fix-before-Done of TD-PS856R: the ancestor clause of condition a kept and explained (it frees a vote cast above the left-out entry, used once the head reaches that height on the folding branch; W27 e), W27 c case `W` (no automatic move but to S4's checkpoint), three more mutation controls (ancestor clause dropped, seal unverified, freed vote to any entry), and a moved-vote sibling wins at the witnesses that hold the seal (2.8 split while the seal spreads) |
 | 2026-11-01 | PS-861 (security lead SL-PS861; SL-PS860 follow-up 1, LOW liveness) | 2.11 "How the client learns the seal": the seal query of the relief from R3 falls back to the next member node on every answer that does not pass S1 ("none", seal bytes that fail S1 at any step, "yes", an error code, an empty answer, a closed connection), not only on "none", so a gateway that answers with seal bytes that do not verify no longer stalls the relief; one round per needed administrator, gateway first, then the members of the held log in random order, each member node asked at most once per needed administrator and per change of the client's provisional head (or per start), ending at the first answer that passes S1; a member node with an unanswered request for that administrator not asked again until it answers or the connection closes, so a concurrency bound of needed administrators x member nodes requests in flight whatever the head-change rate (2.16 bounds head delivery, by one verification per counter, per-link coalescing and the rate of spec §4.5, but not how fast a witness signs new counters), and a rate bound at each node asked by its per-connection bucket (ADR 0014 §2.1); no wait for an earlier answer and no timer (P6); a byte-identical failed answer dropped without signature work; once every member node has been asked, nothing more until the provisional head changes or the client starts, the seal still taken from the gateway's pending seals (ADR 0022 §2.7 path 6 step 3) and from contacts, a withholding gateway being the eclipse of R-W6; the cost sentence states the worst case, needed administrators x member nodes per change of the provisional head or per start, with the source of each factor (V2 and H4 c, the held log, P8), the in-flight cap as a concurrency bound and each node's per-connection bucket as the rate bound, and no new number. Fix-before-Done of TD-PS861: the 2.16 wording (heads are bounded in delivery, not in signing rate) and the concurrency and rate bounds stated apart. Before: one query per needed administrator and head change, which contradicted the fallback after "none", and no fallback on an answer that fails S1. Test W27 a gains the S1-failure, silent-gateway, round-bound and flipping-head cases; four mutation controls added; 2.18 DoS row names the query bound. ADR 0022 §2.7 path 6 "Second use of the seal query" closes its open point in the same card |
 | 2026-11-01 | PS-571 (security lead SL-PS571) | Section 8 only: the six ADR 0023 items marked applied, each with its ADR 0023 anchor (item 6 already applied by PS-852); the stale-text alignments made in ADR 0023 beyond the six items listed (canonical head, standing against side entries against finality, witness status of members and of threshold-1 admissions, the provisional state before finality); no rule of this ADR changes |
+| 2026-11-07 | PS-1027 (technical-director TD-PS1027) | Body rewritten as the decision in force; no rule added, dropped or changed in meaning; headings, section numbers, numbered items and labels cited elsewhere, the vote and head formats, the 2.12 table, the residual table, section 7 spec text, section 10 and Appendix A unchanged; contradictions CX1, CX2 and CX3 listed on the card with both texts (rows below); history in git 79d8b74 |
+| 2026-11-07 | PS-1027 (technical-director TD-PS1027, summary) | Status block: the rework history (the review r1 rework, the re-decisions after reviews r4 and r5) cut; the decisions on Q-W1, Q-W2, Q-W3 and the Q-W3 cost reduced to what was decided, with pointers to section 10, H10, R-W2, R-W11 and R-W12, which state them in full; History line added; history in git 79d8b74 |
+| 2026-11-07 | PS-1027 (technical-director TD-PS1027, summary) | Provenance tags dropped: "review r2", "review r3" and "review r5" in 2.4 and 2.7, "r1" in 2.5, "rewritten after reviews r4 and r5" and "after review r4" in H10, "review r2 case" in W25, "card PS-570", "PS-853", "PS-854", "PS-856" and "PS-861" in 2.9, 2.11, 2.17 items 10 to 12, W6 c, W6 f and W27, "review rN" in the section 9 rows W-9, W-10, W-12 and W-13; this log keeps them; history in git 79d8b74 |
+| 2026-11-07 | PS-1027 (technical-director TD-PS1027, summary) | Superseded and applied text: 2.7, "H10 a now keeps one intent per target epoch" stated as the reason the model found; W-S, the note that the r2 provisional-head checker is not evidence cut (no such checker is an input); 2.17 lead-in points to the "Amended by ADR 0024" block of ADR 0011 §2.7 instead of a card amendment; section 8, both lists marked applied (ADR 0022 section 11 names where items 1 to 7 are applied; the ADR 0023 items keep their anchors, card ids cut), and the paragraph on the stale-text alignments PS-571 made in ADR 0023 beyond items 1 to 6 cut (the PS-571 row above keeps it); history in git 79d8b74 |
+| 2026-11-07 | PS-1027 (technical-director TD-PS1027, producer standing rule: on host card and points the board and `planning/tasks.yaml` win) | Host cards: the witness parts that the PS-042 split moves to PS-563 (W-1; the vote and head domains, the kind values, `MAX_WITNESS_GRANTS_PER_OPERATION`, WS1, the build after the spike) name PS-563, as PS-561 and PS-563 do; section 9 names the card of each label (W-S PS-561, W-R PS-562, W-1 PS-563, W-13 PS-564, W-11 PS-565, W-5 PS-566, W-6 PS-567, W-7 PS-568) or the card it is a criterion of (W-8, W-9, W-10 and W-12 of PS-563, counted inside W-1's 8 points; W-2, W-3 and W-4 of PS-042, PS-044 and PS-040); W-8 is node-engineer's, as PS-563, also in the section 8 ADR 0003 paragraph; W-S 8 points; the delivery path of seals is ADR 0022 §2.7 (PS-550 Done) |
+| 2026-11-07 | PS-1027 (security lead SL-PS1027-RULE, CX1) | 2.16 counts a certificate per link, as J7 defines it: `q(n)` votes and at most `q(n)` verifications per link, `n` the size of the counted set of that link (J2, J4); a finality certificate has two links, so at most `2 q(n)` with `n` the larger set; a justified point has one; J7 unchanged (before: `q(n)` votes and at most `q(n)` verifications per certificate, half the J7 count) |
+| 2026-11-07 | PS-1027 (security lead SL-PS1027-RULE, CX3) | J4 source justification against J7 self-verified certificates and the bootstrap row after 2.15 pruning: no edit here; routed to the independent review W-R (PS-562), with the certificate canonical shape |
+| 2026-11-07 | PS-1027 (producer ruling CX2) | Section 7 changes are applied by PS-545 (criterion added in tasks.yaml) |
 
 ## Appendix A. The checkers behind sections 2.5, 2.7 and 9
 

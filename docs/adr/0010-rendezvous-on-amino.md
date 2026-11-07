@@ -1,15 +1,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0010 — Rendezvous on Amino: provider records for the public network, sealed IPNS records for private ones
 
-- Status: **Accepted** (card PS-188, security review of the private construction, 2026-10-24) for 2.1, 2.2, 2.3
-  with 2.3.1 and 2.3.3 to 2.3.12, 2.5 and 2.6. The mechanism (2.1, 2.2) is forced by the S8 evidence and keeps the
-  properties the spec already states. The sealed-record construction for private networks (2.3) is a custom
-  construction (spec §9); the blockers R1 to R7 that the PS-018 security review found in it are resolved in 2.3.3 to
-  2.3.9, and O1 to O5 are decided or escalated in 2.4. The values that 2.4 still lists as open (epoch length, slot
-  count, republish interval and the other O1 parameters) are parameters that PS-030 fixes inside the bounds of 2.3.3
-  to 2.3.7; the security argument does not depend on their exact value, and none of them changes who sees what.
-  **2.3.2 stays Proposed:** O6 needs the user's decision. Any change to the construction of 2.3.3 to 2.3.8 needs a
-  new security-lead review. Nothing is implemented; PS-030 implements it.
+- Status: **Accepted** (2026-10-24, security review of the private construction) for 2.1, 2.2, 2.3 with 2.3.1 and
+  2.3.3 to 2.3.12, 2.5 and 2.6. The mechanism (2.1, 2.2) is forced by the S8 evidence and keeps the properties the
+  spec already states. The sealed-record construction for private networks (2.3) is a custom construction (spec §9);
+  the blockers R1 to R7 that the first security review found in it are resolved in 2.3.3 to 2.3.9, and O1 to O5 are
+  decided or escalated in 2.4. The values that 2.4 still lists as open (epoch length, slot count, republish interval
+  and the other O1 parameters) are parameters that PS-900 fixes inside the bounds of 2.3.3 to 2.3.7; the security
+  argument does not depend on their exact value, and none of them changes who sees what. **2.3.2 stays Proposed:** O6
+  needs the user's decision. Any change to the construction of 2.3.3 to 2.3.8 needs a new security-lead review.
+  Nothing is implemented: PS-899 (crypto and proto) and PS-900 (net and node) implement 2.3, PS-898 the public record
+  of 2.2 and PS-109 the Kademlia settings of 2.5.
+- History: the decision log of section 9; earlier wording in git 79d8b74.
 - Date: 2026-10-23
 - Author: TD-PS018 (technical-director), from the S8 report of NE-PS008-r2 and the review TD-PS008 · Reviewer:
   code-reviewer (card PS-018); security-lead for 2.3. Sections 2.3.3 to 2.3.12 and the resolutions of R1 to R7 and
@@ -22,7 +24,7 @@
 
 ## 1. Context
 
-Spec §4.3.1 item 4 says: nodes reachable from the Internet publish a signed record under a well-known key in the
+Spec §4.3.1 item 4 said, before it carried this ADR: nodes reachable from the Internet publish a signed record under a well-known key in the
 public IPFS DHT (Amino); for private networks the key is derived from the network secret
 (`HKDF(psk, "pigeon.rendezvous.v1")`, the design that S8-2 rejects) and the record is encrypted with the network key, so that "only members can
 find each other, and their nodes cannot be enumerated from outside". The S8 row of §8 asks whether rust-libp2p can
@@ -57,8 +59,8 @@ to 3 of spec §4.3.1 (peer cache, invitation addresses, mDNS) stay the primary p
 - A provider record carries only addresses. A reader dials each provider and trusts the **PeerId authenticated by
   Noise** and the **signed peer record of Identify**; the S8 run showed the dial-by-PeerId chain works. The spec's
   "signed record" is thus carried by Identify, not stored in the DHT.
-- The set of providers is capped and probed under a policy against junk providers (card PS-030 sets the values;
-  not invented here). That anyone can enumerate public nodes is accepted by spec §9 (they are public by definition).
+- The set of providers is capped and probed under a policy against junk providers (PS-898 sets the values inside the
+  requirements of O4, 2.4; not invented here). That anyone can enumerate public nodes is accepted by spec §9 (they are public by definition).
 - Because of S8-4, only nodes with public addresses are listed, which is the intended population.
 
 ### 2.3 Private networks: a sealed IPNS record (Accepted construction, PS-188)
@@ -94,8 +96,7 @@ to 3 of spec §4.3.1 (peer cache, invitation addresses, mDNS) stay the primary p
   where (O2) and the insider (O3); 2.3.10 what each actor sees, and costs; 2.3.11 tests and vectors; 2.3.12 the
   security checklist.
 
-**Blockers R1 to R7 of the PS-018 security review: resolved by PS-188.** The numbering follows the order of the
-acceptance criterion of PS-188.
+**Blockers R1 to R7 of the first security review, and where each is resolved.**
 
 | # | Blocker | Resolution |
 |---|---|---|
@@ -109,21 +110,19 @@ acceptance criterion of PS-188.
 
 ### 2.3.1 Envelope fields: `capabilities` and the client-facing address (decided, PS-188)
 
-Added by PS-356 for ADR 0015 §2.8.3, §2.8.7 and O7. **PS-188 (security-lead) decides every value of this
-subsection as written** (O7); the technical director confirmed it on 2026-11-01 (card PS-480; ADR 0012 section 11, amendment of 2026-11-01), which closes O7 (2.4). Where the text
-below still says "proposed", that is the PS-356 wording; it now reads "decided". Nothing here is implemented; the
+For ADR 0015 §2.8.3, §2.8.7 and O7. **Every value of this subsection is decided** (O7, 2.4): by the security-lead,
+confirmed by the technical director on 2026-11-01 (recorded in ADR 0012 section 11). Nothing here is implemented; the
 spike's plaintext is opaque and has no envelope encoder. It applies to the sealed record of a private network only. The public network
 has no envelope (2.2): there the protocols a node serves are the list of Identify.
 
-**Does the format carry a version?** The ADR text names none. The spike's sealed blob (`spikes/s8/src/record.rs`,
-`BLOB_VERSION = 1`) is `version(1) || nonce(12) || ciphertext || tag(16)` with the version inside the AAD, but the
-inner envelope has no encoding or version of its own. Proposed: the **blob version byte is the only version**; it
-selects the whole format, inner envelope included, and stays in the AAD. This subsection is part of blob version 1.
-Nothing is published, so adding the two fields now breaks no reader. After the first release, **any new, removed or
-re-defined envelope field needs a new blob version**, and a reader refuses a version it does not know
-(`EnvelopeError::UnknownFormatVersion`); it never guesses. PS-188 confirms it: the version byte is the first byte of
-the sealed value, of the AAD and of the signed message (2.3.4, 2.3.5), so it is authenticated twice and a reader
-learns it before any AEAD work.
+**Format version.** The spike's sealed blob (`spikes/s8/src/record.rs`, `BLOB_VERSION = 1`) is
+`version(1) || nonce(12) || ciphertext || tag(16)` with the version inside the AAD; its inner envelope has no
+encoding or version of its own. The **blob version byte is the only version**: it selects the whole format, inner
+envelope included, and stays in the AAD. This subsection is part of blob version 1. Nothing is published, so adding
+the two fields now breaks no reader. After the first release, **any new, removed or re-defined envelope field needs a
+new blob version**, and a reader refuses a version it does not know (`EnvelopeError::UnknownFormatVersion`); it never
+guesses. The version byte is the first byte of the sealed value, of the AAD and of the signed message (2.3.4, 2.3.5),
+so it is authenticated twice and a reader learns it before any AEAD work.
 
 **`capabilities`: what a node serves.**
 
@@ -140,7 +139,7 @@ learns it before any AEAD work.
 Space: at most `1 + 16 x (1 + 64)` = **1 041 bytes**, a tenth of the 10 240 bytes of the IPNS record (S8-5).
 
 **`client_addresses`: which address is client-facing (answer to ADR 0015 O7).** Options: (a) a flag on each entry of
-`addresses`; (b) a separate field. **Proposed: (b), a separate field `client_addresses`.** Reasons: `addresses` keeps
+`addresses`; (b) a separate field. **Decided: (b), a separate field `client_addresses`.** Reasons: `addresses` keeps
 its meaning and its encoding (members only, behind `pnet` and the membership gate, ADR 0003 §3.1), so a flag cannot
 be forgotten or misread by code that only wants member addresses; the client endpoint is its own listener with its
 own `(protocol, port)` in the port registry (ADR 0003 §3.2) and, as ADR 0003 §3.7 and ADR 0018 leave open, may
@@ -151,7 +150,7 @@ can be checked as a whole (disjoint from `addresses`, one canonical order) witho
 |---|---|
 | Meaning | The addresses a client, which is not a member and never holds the `pnet` key (ADR 0003 §3.1, §3.7), can dial: the client endpoint, QUIC for a native client, WebRTC-direct for a browser (with its `certhash`). Empty when the node does not run the client endpoint |
 | Entries | At most **8** per record; each at most **128 bytes**, as the binary multiaddr. The longest entry of the product profile below is **101 bytes**: IPv6 literal 17 + `udp` 4 + `webrtc-direct` 2 + exactly one `certhash` 37 (2 code, 1 length, 34 for a SHA-256 multihash) + `/p2p` 41 (2 code, 1 length, 38 for the identity multihash of an Ed25519 key). The QUIC-v1 form with IPv6 is 64 bytes. 128 is kept as a rounded pre-parse bound above 101 (a one-byte length could reach 255); anything that fits the bound but not the profile is refused by the shape rule. The pinning test uses the 101-byte case (accepted) and a 129-byte entry (refused) |
-| Shape (the product profile) | **Exactly one of two forms, nothing else:** `/ip4/<a>/udp/<port>/quic-v1/p2p/<id>` or `/ip6/<a>/udp/<port>/quic-v1/p2p/<id>`, and the same with `/webrtc-direct/certhash/<h>` between the port and `/p2p/` (exactly one `certhash`: ADR 0003 §3.7 persists one certificate; a rotation with two is not in v1). `<port>` is not 0. `<id>` is the identity multihash of an Ed25519 key (a SHA-256 multihash or another key type is refused). Only these protocol codes are known; any other component, a DNS name, `/p2p-circuit` (bulk data never goes through the circuit relay: spec §4.3, "The circuit relay only carries signalling. Never bulk data") and TCP are refused. ADR 0009 §2.2 only lists the client transports; the shape rule is this ADR's proposal |
+| Shape (the product profile) | **Exactly one of two forms, nothing else:** `/ip4/<a>/udp/<port>/quic-v1/p2p/<id>` or `/ip6/<a>/udp/<port>/quic-v1/p2p/<id>`, and the same with `/webrtc-direct/certhash/<h>` between the port and `/p2p/` (exactly one `certhash`: ADR 0003 §3.7 persists one certificate; a rotation with two is not in v1). `<port>` is not 0. `<id>` is the identity multihash of an Ed25519 key (a SHA-256 multihash or another key type is refused). Only these protocol codes are known; any other component, a DNS name, `/p2p-circuit` (bulk data never goes through the circuit relay: spec §4.3, "The circuit relay only carries signalling. Never bulk data") and TCP are refused. ADR 0009 §2.2 only lists the client transports; the shape rule is set here |
 | Canonical bytes | Each entry must **decode and re-encode to the identical bytes**: minimal varints for protocol codes and lengths, the fixed component order above, big-endian port, the address bytes at their fixed width. The reader decodes with a strict parser, re-encodes, and compares with the received bytes; a difference is refused |
 | Address class | Refused in `client_addresses`: port 0, unspecified (`0.0.0.0`, `::`), loopback, multicast, IPv4 broadcast, link-local (`169.254.0.0/16`, `fe80::/10`; a multiaddr carries no zone) and IPv4-mapped IPv6 (`::ffff:a.b.c.d`; write the IPv4 form). These are never reachable by another machine, or they redirect the dial. **Private ranges (RFC 1918, ULA) stay allowed**, because a private network can be LAN-only; so no policy flag is needed. `addresses` uses the same class rule (2.3.5) |
 | Disjoint | No entry of `client_addresses` may equal an entry of `addresses`. The comparison is on the **canonical form with the `/p2p` component stripped on both sides** (the reader strips it and canonicalises each `addresses` entry in memory for this comparison only; an `addresses` entry that does not parse cannot match; its own rules are in 2.3.5). A TCP+`pnet` or gated-QUIC member address is useless to a client and a client that dialled it would only show its IP to the gate. The port registry (ADR 0003 §3.2) already forbids one `(protocol, port)` for two instances, so an equal endpoint is the same listener |
@@ -163,16 +162,15 @@ Space: at most `1 + 8 x (1 + 128)` = **1 033 bytes**. With `capabilities` that i
 bytes, the sealed value is exactly 4 125 bytes and the IPNS record at most 4 290 bytes, below the 10 240 of S8-5.
 
 **What a reader acting for a client does with a record.** A client cannot open the record itself, so the reader is
-the member gateway of 2.3.2 (O6, card PS-359; proposed, needs decision). It uses `client_addresses` and ignores `addresses`.
+the member gateway of 2.3.2 (O6; proposed, needs decision). It uses `client_addresses` and ignores `addresses`.
 A record with an empty `client_addresses` is **skipped for client use**: the reader never falls back to
 `addresses`, never guesses a port and never rewrites an address. A node that lists `/pigeon/signal/0` but has no
 `client_addresses` is not a signal node for clients (ADR 0015 §2.8.3, reachability). If no record has a client-facing address, the client's layer is
 empty and goes on with the other layers of spec §4.3.1 (peer cache, invitation addresses). This does not make the
 list of `capabilities` depend on `client_addresses`; the reader combines them.
 
-**Checks in R4.** The complete order of checks, from the IPNS record to the membership of the signer, is in 2.3.7
-(PS-188). It keeps every variant name of the PS-356 table that stood here, with one change: `SealedValueTooLarge`
-becomes `SealedValueWrongSize`, because the sealed value now has exactly one length (2.3.4). The reader uses no field
+**Checks in R4.** The complete order of checks, from the IPNS record to the membership of the signer, is in 2.3.7.
+The sealed value has exactly one length (2.3.4), so its size variant is `SealedValueWrongSize`. The reader uses no field
 until every check has passed, and `EnvelopeError` carries no content of the record.
 
 **Canonical form: one encoding per value.** Because the record is signed, the signature is verified over the received
@@ -190,12 +188,11 @@ two byte forms never reaches the sort check as two entries.
 
 ### 2.3.2 Who reads the record for a client (answers O6; proposed, needs decision)
 
-Added by PS-359. A client is not a network member and never holds the `pnet` key (ADR 0003 §3.1, §3.7; ADR 0018 §1),
+A client is not a network member and never holds the `pnet` key (ADR 0003 §3.1, §3.7; ADR 0018 §1),
 so it cannot derive the AEAD key and **cannot open the sealed record**. Spec §4.3.1 item 4 says of the record: "Only
 members can find and read it, and their nodes cannot be enumerated from outside the network by reading the records".
 That property is about reading the records, which stays true; a gateway answer is **another way to enumerate** that the
-sentence does not cover, so it is the user's decision (below), not something the spec text already allows. ADR 0015
-§2.8.3 said the client "reads the K slots it already reads"; it does not, and that text is corrected. The client's
+sentence does not cover, so it is the user's decision (below), not something the spec text already allows. The client's
 need is small: for a given signal key, the client endpoints of the nearest nodes that serve `/pigeon/signal/0` (ADR 0015
 §2.3, §2.8.2). Four ways to give it that:
 
@@ -264,8 +261,8 @@ is a different design of ADR 0015 §2.3 and is not proposed here.
 
 ### 2.3.3 Key schedule, epochs and names (R3, R5, R6)
 
-Input: `psk`, the network's current 32-byte `pnet` key (ADR 0003 §3.1; spec §4.6 delivers and rotates it). The
-construction assumes a uniform 256-bit key. Its generation is designed by the governance card (PS-042), not here; the
+Input: `psk`, the network's current `pnet` key (ADR 0003 §3.1; spec §4.6 delivers and rotates it), 32 bytes: the
+fixed length of a libp2p `pnet` pre-shared key. The construction assumes a uniform 256-bit key. Its generation is designed by the governance card (PS-042), not here; the
 requirement on it: 32 bytes from the OS generator through the aborting draw path (ADR 0013 §3.1 and §3.6), with its
 own row in the ADR 0013 inventory.
 
@@ -338,7 +335,7 @@ V      = 0x01 || nonce (12) || C || T                            the IPNS Value:
   (the Ed25519 key is inside the name). `data` is DAG-CBOR with exactly the five keys `TTL`, `Value`, `Sequence`,
   `Validity`, `ValidityType`, in DAG-CBOR order, with minimal integers; `ValidityType` 0 (end of life);
   `Validity` = the RFC 3339 UTC time with nanoseconds (30 bytes) of `issued_at + ttl` of the envelope; `Value` = V;
-  `TTL` is a cache hint the reader ignores (PS-030 sets it). The signature is the IPNS V2 signature by the name key
+  `TTL` is a cache hint the reader ignores (PS-900 sets it). The signature is the IPNS V2 signature by the name key
   over `"ipns-signature:" || data`. Largest possible record: **4 290 bytes** (`Sequence` and `TTL` at `u64::MAX`;
   vector in 2.3.11), 5 950 bytes below the 10 240 of S8-5.
 
@@ -398,7 +395,7 @@ Reasons:
   bytes**. The envelope cap is **4 094 bytes** (what the padded plaintext holds), which leaves 1 647 bytes for the
   fields that may still be added before blob version 1 is first released (PS-472 names capacity fields); after the
   first release a new field needs blob version 2 (2.3.1). The sealed value is exactly **4 125 bytes**, the IPNS record
-  at most **4 290 bytes** (PS-356 review item 7: below the 10 240 bytes of S8-5).
+  at most **4 290 bytes** (below the 10 240 bytes of S8-5).
 - **Post-quantum note.** An attacker who can break Ed25519 can sign IPNS records for names it has seen, which is the
   insider's overwrite power (2.3.9), for one epoch at a time; it cannot seal without the network key, so readers
   refuse its values (`SealOpenFailed`). ADR 0012 keeps this record classical.
@@ -427,6 +424,7 @@ Reasons:
 5. **Seal budget.** At most `S_max` seals per node and epoch (O1). A node that reaches it stops publishing for the
    epoch.
 6. **Validity.** The IPNS `Validity` is `issued_at + ttl`, and `issued_at + ttl <= end(e) + W`.
+7. **Rotation.** 2.3.8.
 
 **Server behaviour, reviewer-observed** (network-engineer, review of PS-188, 2026-10-24; not re-run by the author):
 pinned Kubo 0.43.1 with go-libp2p-kad-dht v0.42.2 on an internal Docker network, a fresh `dhtclient` per
@@ -437,14 +435,13 @@ was accepted. `seq = u64::MAX` on a fresh name was accepted, and afterwards ever
 that already held a record, `seq >= 2^63` was refused and `2^63 - 1` accepted, so a freeze over an occupied slot uses
 a value at most `2^63 - 1`; both are above `H` and both count as frozen. Only one server, so replication is still S8b
 (O5).
-7. **Rotation.** 2.3.8.
 
 ### 2.3.7 Reading: order of checks and the typed error (R4)
 
 **What is read.** The K names of the current epoch, and during the first `W` of an epoch also the K names of the
 previous one; all names of one read go through one Amino session (2.3.9). Per name the reader evaluates at most `Q`
 records received for it (O1; recommended 20, the bucket size of the Amino servers, S8 sources), and it may stop as
-soon as it has enough usable peers for the bootstrap (PS-030).
+soon as it has enough usable peers for the bootstrap (PS-900).
 
 **Order.** Each record goes through these checks in order. The first failure ends the record: it is skipped and
 counted (one metric per variant; a log line names the variant and the slot index, never content or an address).
@@ -548,18 +545,19 @@ disappear at their `Validity`, at most `end(e) + W`, and at the latest when the 
 
 ### 2.3.10 What each actor sees, before and after; costs
 
-"Before" is 2.3 as proposed by PS-018 and PS-356 (fixed K names per network key, value of variable length, publishing
-identity open, R1 to R7 open); "after" is 2.3.3 to 2.3.9. The client's view (2.3.2) does not change.
+What each actor sees with 2.3.3 to 2.3.9. In the first draft of 2.3 the names were fixed per network key, the value
+had a variable length, the publishing identity was open and R1 to R7 were open; the decision log has that history.
+The client's view (2.3.2) does not change.
 
-| Actor | Before | After |
-|---|---|---|
-| DHT server that stores or routes a name | The name for the life of the network key; the publishing and reading IPs and `PeerId`s (identity open, O2); the history of sequence numbers; the length of the value, which tells how many addresses a node lists (QUIC on or off, IPv6, client endpoint) | A name for one epoch; IPs and a random `PeerId` per session; sequence numbers within one epoch; a value of fixed length |
-| Operator of servers near several names | Links all names of one network for the life of the key, through the readers' IPs and `PeerId`s | Links names within one epoch through the IPs; across epochs only through the IPs |
-| Outsider without the network key | As a DHT server | As a DHT server; cannot write any name |
-| Member (insider) | Reads everything; overwrites or freezes any slot for the life of the key (`seq = u64::MAX`); copies another member's envelope into another slot; signer key undefined | Reads everything; overwrites or freezes slots one epoch at a time, repeatably, until expelled; cannot copy or forge another node's envelope; records of non-members are skipped |
-| Expelled node (old key) | Undefined whether members keep publishing under the old names (R7 open) | Sees only nodes that have not yet applied the rotation; nothing new after that |
-| Reader (member node) | Could use content before every check (R4 open) | Uses nothing before the 13 checks of 2.3.7 |
-| Client | Cannot open records (2.3.2) | Unchanged |
+| Actor | After |
+|---|---|
+| DHT server that stores or routes a name | A name for one epoch; IPs and a random `PeerId` per session; sequence numbers within one epoch; a value of fixed length |
+| Operator of servers near several names | Links names within one epoch through the IPs; across epochs only through the IPs |
+| Outsider without the network key | As a DHT server; cannot write any name |
+| Member (insider) | Reads everything; overwrites or freezes slots one epoch at a time, repeatably, until expelled; cannot copy or forge another node's envelope; records of non-members are skipped |
+| Expelled node (old key) | Sees only nodes that have not yet applied the rotation; nothing new after that |
+| Reader (member node) | Uses nothing before the 13 checks of 2.3.7 |
+| Client | Cannot open records (2.3.2) |
 
 **Costs** (formulas; `K`, `Q`, `S_max` and the intervals are O1 values):
 
@@ -576,7 +574,7 @@ identity open, R1 to R7 open); "after" is 2.3.3 to 2.3.9. The client's view (2.3
 - **Amino:** per network at most `K x 4 290` bytes per epoch, on about 20 servers each, two epochs alive at a
   boundary.
 
-### 2.3.11 Tests and vectors (for PS-030)
+### 2.3.11 Tests and vectors (for PS-899 and PS-900)
 
 **One negative test per `EnvelopeError` variant.** Each starts from a valid record built with real keys (the vector
 below, or one the test builds; no fake crypto), changes one thing, re-signs and re-seals where needed so that only
@@ -682,12 +680,12 @@ to update is a follow-up (section 5).
 
 | # | Point | Where it is decided | Status (PS-188) |
 |---|---|---|---|
-| O1 | Number of slots K, the per-member slot choice, the republish interval and the sequence-number handling | the rendezvous card (PS-030), with the security-lead | **Decided** in 2.3.3, 2.3.6 and 2.3.7: epochs, slot choice, the sequence-number rule and its bound `H`, the seal budget, the read set. **Values escalated (needs decision):** PS-030 proposes them and the security-lead reviews them there, inside the constraints given: `E` (recommended 24 h, UTC days), `W` (recommended 1 h; at least the clock skew, `2 x W <= E`), `K` (recommended 16), the republish interval (below `E` and 48 h; recommended at most `E / 4`), `S_max` (recommended 64), `Q` (recommended 20). None changes who sees what |
+| O1 | Number of slots K, the per-member slot choice, the republish interval and the sequence-number handling | the private rendezvous card (PS-900), with the security-lead | **Decided** in 2.3.3, 2.3.6 and 2.3.7: epochs, slot choice, the sequence-number rule and its bound `H`, the seal budget, the read set. **Values escalated (needs decision):** PS-900 proposes them and the security-lead reviews them there, inside the constraints given: `E` (recommended 24 h, UTC days), `W` (recommended 1 h; at least the clock skew, `2 x W <= E`), `K` (recommended 16), the republish interval (below `E` and 48 h; recommended at most `E / 4`), `S_max` (recommended 64), `Q` (recommended 20). None changes who sees what |
 | O2 | **Which identity and which IP publishes a private network's record.** ADR 0003 §3.1: a private instance never joins Amino with its per-network PeerId. So the publish and the K reads must come from the node's public-network instance or from an Amino-only identity, and an Amino server then sees that IP reading and writing opaque names. S8 did not analyse this | security-lead review of 2.3 | **Decided** in 2.3.9: a dedicated Amino swarm per network and session, a fresh random key per session, client mode, no listen address; the IP stays visible, as the spec's caveat already says |
 | O3 | Mitigation of the **insider overwrite**: every member derives the same signing keys, so any member can overwrite a slot or bump its sequence number. K slots and a later membership certificate (spec §4.6) limit it; they do not remove it | security-lead review of 2.3 | **Decided** in 2.3.9: the residual (overwrite and freeze one epoch at a time until expelled) is accepted with the mitigations listed there |
-| O4 | Probing policy and caps for public providers (2.2) | PS-030 | **Escalated** to PS-030 (its owner), with these security requirements: a cap on providers taken per lookup; a provider becomes a peer only after a dial whose Noise-authenticated `PeerId` is the provider's and whose Identify signed peer record verifies; nothing enters the peer cache before such a connection; a private network never publishes provider records (2.3) |
-| O5 | The public publication test (S8b): `ADD_PROVIDER` on a random key read from a second process at 0, 5 and 30 minutes; a sealed IPNS record under a throwaway name; how many of about 20 servers reject a custom-key `PUT_VALUE`. About 100 small RPCs to 20 to 40 servers whose operators see the testing host's IP. **Needs the user's approval; not run.** | the user | **Escalated** to the user (needs approval; unchanged). Recommendation: approve, and run it with the record of this ADR (a throwaway network key, one epoch name, a 4 290-byte record) |
-| O6 | **A client cannot open the sealed record.** The record is sealed under a key from the PSK, and a client never holds the PSK (ADR 0003 §3.1, §3.7). ADR 0015 §2.8.3 said a client "reads the K slots it already reads"; that is corrected. **Proposed answer in 2.3.2 (PS-359): a member gateway reads the slots and returns only the `client_addresses` of the nearest nodes that serve the signal service, over the client protocol.** It exposes those members' client endpoints, and their membership of this network, to every client the gateway answers, which the spec's "cannot be enumerated from outside the network by reading the records" (§4.3.1 item 4) does not cover, because this is a second way to enumerate; a lying gateway can also place observers next to a chosen `signal_id`; **needs user decision**, with the second decision of whether only admitted accounts are answered (the query budget bound to the account, 2.3.2). The invitation and the peer cache stay the way to find a first gateway but cannot give the nearest set; forwarding signals through the gateway is the fallback if the user refuses (2.3.2) | technical-director and security-lead, with ADR 0015's owner; the user for the exposure | **Open**: needs the user's decision (2.3.2 stays Proposed) |
+| O4 | Probing policy and caps for public providers (2.2) | PS-898 (the public provider record) and PS-030 (the peer cache) | **Escalated** to PS-898 and PS-030 (their owners), with these security requirements: a cap on providers taken per lookup; a provider becomes a peer only after a dial whose Noise-authenticated `PeerId` is the provider's and whose Identify signed peer record verifies; nothing enters the peer cache before such a connection; a private network never publishes provider records (2.3) |
+| O5 | The public publication test (S8b): `ADD_PROVIDER` on a random key read from a second process at 0, 5 and 30 minutes; a sealed IPNS record under a throwaway name; how many of about 20 servers reject a custom-key `PUT_VALUE`. About 100 small RPCs to 20 to 40 servers whose operators see the testing host's IP. **Not run.** | the user | **Approved** by the user on 2026-10-30 with conditions (spec §1 decision log, "Public Amino test run approved with conditions"; card PS-108): after Gate M1, a random key (not the product multihash), test-only keys, no "pigeon" in Identify, agent or protocol strings, no republish, the shortest record validity and no private addresses; the egress (home IP or VPN) is asked of the user before the run. The sealed IPNS record is the record of this ADR (a throwaway network key, one epoch name, a 4 290-byte record) |
+| O6 | **A client cannot open the sealed record.** The record is sealed under a key from the PSK, and a client never holds the PSK (ADR 0003 §3.1, §3.7). **Proposed answer in 2.3.2: a member gateway reads the slots and returns only the `client_addresses` of the nearest nodes that serve the signal service, over the client protocol.** It exposes those members' client endpoints, and their membership of this network, to every client the gateway answers, which the spec's "cannot be enumerated from outside the network by reading the records" (§4.3.1 item 4) does not cover, because this is a second way to enumerate; a lying gateway can also place observers next to a chosen `signal_id`; **needs user decision**, with the second decision of whether only admitted accounts are answered (the query budget bound to the account, 2.3.2). The invitation and the peer cache stay the way to find a first gateway but cannot give the nearest set; forwarding signals through the gateway is the fallback if the user refuses (2.3.2) | technical-director and security-lead, with ADR 0015's owner; the user for the exposure | **Open**: needs the user's decision (2.3.2 stays Proposed) |
 | O7 | The values of 2.3.1 (16 x 64 for `capabilities`, 8 x 128 for `client_addresses`, the ASCII alphabet, the separate field instead of a flag, "no fallback to `addresses`", the blob version byte as the only version, the product shape, the refused address classes) | technical-director and security-lead (PS-188) | **Decided** by the security-lead in 2.3.1 and 2.3.5; **confirmed** by the technical director on 2026-11-01 (card PS-480, recorded in the ADR 0012 section 11 amendment of 2026-11-01) |
 
 ### 2.5 Interface and settings for `crates/net`
@@ -701,7 +699,7 @@ to update is a follow-up (section 5).
   (a 3 s timeout gave a moderate improvement in the first run), do not wait for a full `bootstrap()` (2 to 3 minutes
   with alpha 3; a cold lookup answers in under a second).
 - Enable the libp2p `rsa` feature (S8-1). It pulls `ring` into the graph; the architecture guard of ADR 0004 must accept
-  it for `crates/net` when PS-030 turns it on (to be confirmed then).
+  it for `crates/net` when PS-109 turns it on (to be confirmed then).
 - Accept a `get_record` result only after verification (`Node::get_valid` in the spike): results can come from
   malicious peers. For a private network that verification is the whole order of 2.3.7; a second backend (plan B)
   runs the same checks on its own record format before any content is used.
@@ -727,7 +725,7 @@ Positive:
 
 Negative / accepted:
 - The public record is unsigned in the DHT; trust comes from the connection. Junk providers need a cap and probing.
-- K reads per private lookup instead of one; the republish load is ours; a full walk takes 11 to 22 s at p95, so
+- K reads per private lookup instead of one; the republish load is ours; a full walk takes 16.7 to 22.4 s at p95 (S8-6), so
   publishing is a background task and never blocks.
 - Any member can overwrite or freeze slots one epoch at a time until it is expelled (O3, 2.3.9); the IPs that
   publish and read stay visible to Amino servers (O2, 2.3.9).
@@ -751,18 +749,19 @@ Negative / accepted:
 
 | Title | Owner | Points |
 |---|---|---|
-| S8b: public publication test on Amino and the Mainline/pkarr equivalent (publish and read 20 times, p50 and p95); **needs the user's approval** | network-engineer | 3 |
-| PS-188: security review of the slot, name and AEAD construction (R1 to R7), including O2 and O3; moves this ADR to Accepted | security-lead | 3 (done in 2.3.3 to 2.3.12) |
-| Spec edits for the producer (not made here): §4.3.1 item 4, private bullet (the registered labels with epoch and slot instead of `"pigeon.rendezvous.v1/name/" + slot`, names rotating every epoch and with the key, a fixed-size value, at most 4 290 bytes, "Proposed" marker removed, the insider freeze one epoch at a time); the §1 decision-log row "Rendezvous on Amino" (ADR 0010 Accepted except 2.3.2); §9, the two risk bullets that still say O2 is open: "The rendezvous records of the public network let anyone enumerate…" (ends "(ADR 0010 O2, open)") and "Amino servers (go-libp2p-kad-dht) accept `PUT_VALUE` only…" ("which identity and IP publish it is open (ADR 0010 §2.4)"): O2 decided in 2.3.9, IP visible, insider freeze one epoch at a time | producer with technical-director | 1 |
-| ADR 0012 §2.2: a registry row for the rendezvous blob version (AG1 to AG9: the version is inside the AAD and the signed message; reader floor; no negotiation) | technical-director | 1 |
+| S8b (PS-108): public publication test on Amino and the Mainline/pkarr equivalent (publish and read 20 times, p50 and p95); approved by the user with conditions on 2026-10-30 (O5) | network-engineer | 3 |
 | PS-042 (inside it): the network key is 32 bytes from the aborting OS draw path, with a row in the ADR 0013 inventory; the rotation event drives 2.3.8 | node-engineer | inside PS-042 |
-| PS-030 (inside it): register `pigeon.rendezvous.public.v1` (2.2) in ADR 0001 [A4] when it is written, with a kind for a whole hashed string or a renamed string and the matching spec edit; take the five [A19] strings off `DESIGNED_NOT_YET_IN_CODE`; an interop test against pinned Kubo (the reviewer-observed setup of 2.3.6) covering `seq` order (higher replaces, lower refused), an identical re-put, a 4 290-byte record and the `u64::MAX` freeze (every later honest put fails, the reader reports the slot frozen) | network-engineer | inside PS-030 |
-| Fuzz targets for the read path of 2.3.7 (IPNS parse, plaintext and envelope parse, multiaddr canonical check), after PS-030 | security-lead | 2 |
+| PS-898 (inside it): register `pigeon.rendezvous.public.v1` (2.2) in ADR 0001 [A4] when it is written, with a kind for a whole hashed string or a renamed string and the matching spec edit | network-engineer | inside PS-898 |
+| PS-899 (inside it): take the five [A19] strings off `DESIGNED_NOT_YET_IN_CODE` | crypto-engineer | inside PS-899 |
+| PS-900 (inside it): an interop test against pinned Kubo (the reviewer-observed setup of 2.3.6) covering `seq` order (higher replaces, lower refused), an identical re-put, a 4 290-byte record and the `u64::MAX` freeze (every later honest put fails, the reader reports the slot frozen) | network-engineer | inside PS-900 |
+| Fuzz targets for the read path of 2.3.7 (IPNS parse, plaintext and envelope parse, multiaddr canonical check), after PS-899 and PS-900 | security-lead | 2 |
 | Network-health event when every slot of a network is frozen or failing for two epochs (2.3.9): owner-facing text and place in the node administration UI | ux-designer with network-engineer | 1 |
-| `RendezvousBackend` trait, embedded bootstrap list, kad settings in `crates/net` (inside PS-030) | network-engineer | inside PS-030 |
+| `RendezvousBackend` trait and the Kademlia packet size of 2.5 in `crates/net` | network-engineer | inside PS-900 |
+| Kademlia settings of 2.5 and the `rsa` feature in `crates/net` | security-lead | inside PS-109 |
+| Embedded bootstrap list of 2.5, configurable, refreshed per release | network-engineer | no host card yet |
 
-**Proposed spec text** (for the producer; not edited here), replacing the private-networks bullet of spec §4.3.1
-item 4: *Private networks: a sealed IPNS record (ADR 0010 §2.3). For each epoch and slot a name key is derived from the
+**Spec text proposed here**, now the private-networks bullet of spec §4.3.1 item 4 (since 2026-11-01; the spec adds
+the label list): *Private networks: a sealed IPNS record (ADR 0010 §2.3). For each epoch and slot a name key is derived from the
 network secret (HKDF with the labels of ADR 0010 §2.3.3); the names change every epoch and whenever the key rotates.
 The value is the node's record (its per-network key, addresses, capabilities), signed by that key, padded to a fixed
 size and encrypted with a key derived from the same secret; the IPNS record is at most 4 290 bytes. Only members can
@@ -786,15 +785,10 @@ record lists its addresses in that network: TCP (`pnet`) and, if the network has
 
 ## 7. Compliance with the card
 
-- Criterion 1, item "rendezvous": sections 2.1 to 2.6.
-- PS-356: section 2.3.1 (the fields), the R4 row in 2.3 and O6 and O7 in 2.4.
-- PS-359: section 2.3.2 (who reads the record for a client), the reader paragraph of 2.3.1 and O6 in 2.4.
-- Criterion 2: the §4.3.1 item 4 text, the §9 risk bullets, the decision-log row and the S8 row of spec §8.
-- PS-188 criterion 1: R1 to R7 resolved (table in 2.3, sections 2.3.3 to 2.3.9); O1 to O5 decided or escalated (2.4);
-  status Accepted except 2.3.2.
-- PS-188 criterion 2: envelope domain, signer-key source and binding to network, name and sequence number (2.3.5);
-  sealed-value size 4 125 bytes and IPNS record at most 4 290 bytes (2.3.4, 2.3.5); one negative test per
-  `EnvelopeError` variant (2.3.11); caps for `addresses` and the total envelope (2.3.5).
+The criteria of PS-018, PS-356, PS-359 and PS-188 (all Done): the rendezvous decision, 2.1 to 2.6, and the spec text of
+section 5 (in the spec since PS-480); the envelope fields, 2.3.1, with the R4 row, O6 and O7; who reads the record for
+a client, 2.3.2 and O6; R1 to R7 resolved and O1 to O5 decided or escalated, 2.3 and 2.4; the envelope domain, signer
+key, binding and sizes, 2.3.4 and 2.3.5; one negative test per `EnvelopeError` variant, 2.3.11.
 
 ## 8. Reproduce
 
@@ -806,7 +800,7 @@ objects are named `pigeon-ps008-*`): `spikes/s8/run.sh 'cargo build --release --
 (read-only against the public DHT, about 35 minutes, idle machine). Cold build with fresh volumes and `-j2`:
 1 min 47 s; warm rebuild 12 to 35 s.
 
-Vectors of 2.3.11 (PS-188). The programs are in the repository under `internal/adr-vectors/0010/` (studio-internal,
+Vectors of 2.3.11. The programs are in the repository under `internal/adr-vectors/0010/` (studio-internal,
 gitignored like `spikes/` and excluded from `just reuse`; never imported by any product crate): `main.rs` generator,
 `build.sh` container side, `oracle.py`, `reproduce.sh`. From the repository root, with an output directory of your own
 outside the repository:
@@ -836,3 +830,8 @@ of the generator output makes it fail on exactly that value, and a generator bui
 | 2026-10-24 | PS-188 | Status Accepted except 2.3.2. 2.3 rewritten for the accepted construction, R1 to R7 resolved; new 2.3.3 to 2.3.12: key schedule with one Extract (salt 32 zero bytes), epoch u64 and slot u16, per-epoch names, seal and nonce keys; fixed 4 096-byte padded plaintext and 4 125-byte sealed value with a hedged nonce (ADR 0013 row 25); envelope signed by the per-network node key under `pigeon.rendezvous-envelope.v1`, bound to name and sequence number; rules and caps for `node_key`, `issued_at`, `ttl`, `addresses` (8 x 32) and the total (2 447 bytes of fields, 4 094 cap); publishing, sequence bound `H`, read order with 13 steps and every `EnvelopeError` variant; rotation (R7); O2 and O3 decided, O1 values, O4 and O5 escalated; before/after table and costs; one negative test per variant; vectors with an independent oracle. 2.3.1: values decided (O7, technical-director confirmation pending), check table moved to 2.3.7, `SealedValueTooLarge` becomes `SealedValueWrongSize`. Labels registered in ADR 0001 [A19] |
 | 2026-10-24 | PS-188 (review fixes, network-engineer) | 2.3.11: explicit negative tests for every `Capabilities*` and `ClientAddress*` variant and for `EmptyListEntry`; 2.3.7 steps 7 and 8: length prefix 0 is `EnvelopeTruncated`, a zero-length list entry is the new variant `EmptyListEntry`; 2.3.6: a blocked slot on read-back, and the reviewer-observed Kubo behaviour (seq order, re-put, 4 290 bytes, the `u64::MAX` freeze, `2^63` on an occupied name); 2.3.9: session scope and ADR 0018 cited as an analogy; §3: no gain for all-NAT or DNS-only networks; §5: the two spec §9 bullets and the Kubo interop test for PS-030; 2.5: explicit kad packet size; 2.3.1 table headings read decided |
 | 2026-11-01 | PS-480 (technical-director) | O7 closed: the technical director confirms the values of 2.3.1 (2.3.1 and 2.4 now say so); the confirmation is recorded in ADR 0012 section 11 (amendment of 2026-11-01) and the blob version is registered there as row V19. No value changed |
+| 2026-11-07 | PS-1019 (technical-director TD-PS1019) | Body rewritten as the decision in force, still Accepted except 2.3.2 (Proposed); no rule added, dropped or changed in meaning; headings (except the host card of 2.3.11), section numbers, the ids S8-1 to S8-7, R1 to R7 and O1 to O7, the items of 2.3.6 and 2.3.8, the 13 steps of 2.3.7, every `EnvelopeError` variant, the code blocks of 2.3.3 to 2.3.5, the tables of 2.3.2, 2.3.5, 2.3.7 and 2.3.11, the 2.3.1 rule tables (except the end of the `client_addresses` Shape cell, O7 wording), the vectors, the 2.5 Kademlia line and the section 5 spec text unchanged; contradictions K1 and K2 listed on the card with both texts, ruled by the producer (rows below) |
+| 2026-11-07 | PS-1019 (technical-director TD-PS1019, summary) | Header: card chatter cut from the Status line, History line added; Context: spec §4.3.1 item 4 "said" (it now carries this ADR); 2.3.1: the PS-356 "proposed reads decided" rule replaced by the decided wording itself (O7 values only; the reader paragraph stays proposed, O6), the `SealedValueTooLarge` rename left to the PS-188 row; 2.3.2 and O6: the corrected ADR 0015 §2.8.3 sentence cut (ADR 0015 carries the correction); 2.3.3: the 32-byte length of `psk` rests on the libp2p `pnet` key, not on ADR 0003 §3.1; 2.3.6: item 7 moved above the server paragraph; history in git 79d8b74 |
+| 2026-11-07 | PS-1019 (technical-director TD-PS1019, summary) | Host cards from tasks.yaml (PS-030 split into PS-898, PS-899 and PS-900; PS-109 holds the Kademlia settings): Status, 2.2, 2.3.4 `TTL`, 2.3.7 read stop, 2.3.11 heading, O1 and O4 (requirements unchanged), 2.5 `rsa` feature, and the section 5 rows; section 5: rows done cut (PS-188 review; PS-480 spec edits and ADR 0012 row V19), the embedded bootstrap list has no host card yet; 2.3.10: the Before column cut, the intro keeps the draft state in one sentence, the Client cell states the fact; section 7 cut to one paragraph; history in git 79d8b74 |
+| 2026-11-07 | PS-1019 (producer, ruling note 15:46, K1) | 2.4 O5 and the section 5 S8b row: the user approved the public Amino test with conditions on 2026-10-30 (spec §1 decision log, card PS-108); O5 reads Approved with those conditions, not run; the recommendation becomes the record the run uses. No rule of this ADR changes |
+| 2026-11-07 | PS-1019 (producer, ruling note 15:46, K2) | Section 3: the full-walk latency reads p95 16.7 to 22.4 s, as S8-6 and 2.3.10 state (11 to 12 s are the p50 values). No rule changes |

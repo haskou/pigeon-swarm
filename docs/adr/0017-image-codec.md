@@ -24,7 +24,8 @@
 - Non-goals: any code; adding a dependency to a `Cargo.toml` or the lockfile (the implementation cards do it,
   section 4); the sticker image format and its decoder policy (card PS-314, section 2.9 says how this ADR leaves
   room); the preview fetch (ADR 0016); the `Profile` record (ADR 0011 §2.6); scheduling of the sender's work on the
-  web (worker or thread, client card); editing the spec (section 6 says where the spec records this ADR).
+  web (worker or thread, client card); editing the spec (section 4, "Spec", says where the spec carries the
+  crate, and section 6 says where the decision-log row is).
 
 ## 1. Context
 
@@ -378,9 +379,9 @@ dependant is `pigeon-core`, which builds and validates the `Profile` and the pre
 
 - *Only `crypto` depends on cryptographic libraries (§2.2).* No codec dependency is cryptographic: none of the 43
   packages of the probe matches the guard's patterns (section 2.2).
-- *Only `platform` and its leaf `win32` have platform `cfg` (§2.2, ADR 0004 §11).* The crate is pure computation on bytes: no `cfg(target_*)`, no
-  operating-system call, no I/O. It compiles for `wasm32-unknown-unknown` unchanged (checked). Threads and workers
-  belong to the client and `platform`.
+- *Only `platform` and its leaf `win32` have platform `cfg` (§2.2, ADR 0004 §11).* The crate is pure
+  computation on bytes: no `cfg(target_*)`, no operating-system call, no I/O. It compiles for
+  `wasm32-unknown-unknown` unchanged (checked). Threads and workers belong to the client and `platform`.
 - *`core` has no direct I/O (§2.1).* A codec is pure, so it is allowed in `core`'s edge set; the edge to the leaf adds
   no path to `store`, `net` or `platform`.
 - *`node` never reaches `core` or `sdk` (§2.2) and must not decode pictures.* `node` has no edge to `pigeon-image`
@@ -394,8 +395,9 @@ dependant is `pigeon-core`, which builds and validates the `Profile` and the pre
   `Rule::Crypto`). In `core` that rule would admit the whole domain crate.
 - It keeps `core` readable (ADR 0004 and the handbook: one responsibility per module) and gives the fuzzers a small
   target that builds fast.
-- The cost is one more crate in the workspace (the `image` entry of §2.1). ADR 0004 §2 holds that **one trait** does not justify a crate of its own; a codec with
-  five dependencies, three decoders on untrusted input and its own review cycle is the case that argument left open.
+- The cost is one more crate in the workspace (the `image` entry of §2.1). ADR 0004 §2 holds that **one trait**
+  does not justify a crate of its own; a codec with five dependencies, three decoders on untrusted input and
+  its own review cycle is the case that argument left open.
 
 **Why not `platform`** (the spike's follow-up suggestion). `platform` is a leaf for operating-system services and
 `crypto` and `node` both depend on it (ADR 0004 section 3): decoders there would enter the dependency closure of
@@ -463,8 +465,8 @@ format, and it leaves these doors open:
   (section 7).
 - **Spec.** The spec carries the crate: the `image` entry of the §2.1 tree, the rule "`core` may also depend on
   `image`" of §2.2 with the codec-library rule, and the §1 decision-log row "Internal crate graph" (a twelfth crate,
-  the leaf `image`). The decision-log row with the rules of section 2.1 is proposed in section 6, for the producer.
-  The user's own decisions are untouched.
+  the leaf `image`). The decision-log row "Image codec" with the rules of section 2.1 is in the spec too
+  (section 6). The user's own decisions are untouched.
 - **Guard.** `Rule::CodecDependency` (`codec-dependency`, the pattern list `CODEC_PATTERNS` in one place) refuses a direct
   dependency on `image-webp`, `zenwebp`, `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2`, `miniz_oxide`, `image`,
   `webp`, `libwebp*`, `turbojpeg*`, `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`,
@@ -502,19 +504,14 @@ format, and it leaves these doors open:
 | Q5 | Ignore ICC profiles (treat as sRGB)? | security-lead, ux-designer |
 | Q6 | Refuse HEIC, with the error text of section 2.7. Confirm with the user. **Partly answered by the user decision of 2026-10-24 (section 2.7): a HEIC file has no preview.** | producer |
 
-## 6. Decision-log entry proposed for the spec (the producer applies it)
+## 6. Decision-log row in the spec
 
-The spec already carries the crate and its edge (section 4, "Spec"); this row, which states the decision, is not in
-the spec.
-
-> **Image codec (ADR 0017, card PS-302, 2026-10-24).** Received pictures are decoded in Rust by `image-webp` after a
-> strict check of the simple lossy WebP form; the sender accepts JPEG, PNG and WebP sources (no HEIC, no animation),
-> checks width, height and decoded size before allocating, and always re-encodes with `zenwebp` pinned `=0.4.4`
-> (AGPL-3.0-only leg; `webpkit` is the fallback). The webview is given only PNG that our own code generated from
-> decoded pixels, and a webview policy (CSP, request filter, renderer allow-list) refuses every other image source. The code lives in the leaf crate `pigeon-image` that only `pigeon-core` depends on. Stickers are
-> decided separately (PS-314). Status: accepted on the security-lead approval SL-R2-PS302 (card PS-302), except the
-> encoder choice, which stays proposed until card PS-355 rules on Q1; Q2 (the residual of IC7) and Q3 (the limits)
-> stay open.
+The row is applied: the decision log of spec §1 has the row "Image codec", next to the row "Images are shown as WebP thumbnails" (card PS-1055). It states what this ADR accepted:
+the decoders, the rules IC1 to IC11, the webview rule IC7 with its policy, the source formats and the crate
+location. It states as proposed the encoder choice of section 2.3, until card PS-355 rules on Q1, and as open
+Q2 (the residual of IC7) and Q3 (the limits). The spec carries the crate and its edge in other places too
+(section 4, "Spec"). The row follows the status block of this ADR: a change of the status changes the row in
+the same card, and the section 8 log names it.
 
 ## 7. Source and what was run
 
@@ -584,3 +581,4 @@ commands and results are here). Nothing was added to the workspace.
 | 2026-10-30 | PS-327 (technical-director) | Section 2.7 records the user decision of 2026-10-24: every image is shown as a WebP thumbnail, the full image opens in a viewer or downloads on request, and a HEIC file has no preview; Q6 notes it. No limit, format or dependency changes |
 | 2026-11-07 | PS-1036 (security-lead SL-PS1036) | Status: Accepted on the approval SL-R2-PS302 (card PS-302, 2026-10-24), except the encoder choice of section 2.3, which stays Proposed until card PS-355 rules on Q1; the condition "required review before any code follows" narrowed to that open point; section 2.8 cites ADR 0004 §2 in its current wording ("a crate of its own"); Q2 (the IC7 residual) and Q3 named open; section 2.6 item 1 drops "proposed" (the webview policy is accepted, F4 still proves it per engine). No rule, limit, format or dependency changes |
 | 2026-11-07 | PS-1052 (technical-director TD-PS1052; SL-PS1036 follow-up) | Body states the decision in force; the replaced text is in git ae7a7d8. Non-goals: the spec pointer names section 6 (it named section 5, the questions). Section 1: the workspace had no image dependency when this ADR was decided (it said "today"). Section 2.2: "verified for this card" dated. Section 2.8: one edge in, platform `cfg` in `platform` and its leaf `win32` (spec §2.2, ADR 0004 §11), the cost is one more crate in the workspace (it said "one more crate than §2.1 lists"), the ADR 0004 paragraph states the amendment of ADR 0004 section 7 as applied by PS-354 (the reason it waited for the crate card is cut). Section 4: dependencies enter with the implementation cards (`image-webp` is in, `zenwebp` after PS-355); the `deny.toml` skip goes with the card that adds `png` (ADR 0004 §7 item 7; it named the crate card); the spec carries the crate (§2.1, §2.2, §1 row "Internal crate graph"; it said "§2.1 lists eleven crates"); the guard rule `Rule::CodecDependency` exists (it said the crate card adds it); F1 is PS-354 (done), F5 is PS-355. Section 6: the proposed row's status follows the status block, encoder proposed until PS-355, Q2 and Q3 open (it said "proposed until the security-lead approves"; spec §1 row "Internal crate graph" records the crate without "proposed"), and the row is not in the spec. No rule, limit, format, value or dependency changes |
+| 2026-11-07 | PS-1055 (technical-director TD-PS1055; SL-PS1052-REV INFO 1, 2) | Section 6: the decision-log row is applied to the spec (§1, row "Image codec"), and the section no longer carries a copy of the proposed text (it is in git 4741d2f). Section 4 "Spec" and the non-goals line point to the row and to section 6. Section 2.8: the platform `cfg` bullet and the cost bullet are wrapped. No rule, limit, format, value or dependency changes |

@@ -85,3 +85,90 @@ pub(super) fn join_known(
         .merge(&received)
         .or_else(|_over_the_cap| Ok(DeviceSet(with_revocations_of(&known.0, &received.0)?)))
 }
+
+#[cfg(test)]
+mod tests {
+    //! The cap fallback of [`join_known`] with real device keys. The whole
+    //! verify path, signatures included, is in `tests/contact_stale_lists.rs`;
+    //! the fallback runs after both signatures, so this module calls the join
+    //! itself.
+
+    use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
+
+    use super::join_known;
+    use crate::device::DeviceId;
+    use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+    use crate::identity_records::device_list::{DeviceSet, DeviceStatus};
+
+    fn new_key() -> DeviceAuthPublicKey {
+        DeviceAuthKey::generate_for_tests()
+            .expect("key")
+            .public_key()
+            .expect("public")
+    }
+
+    fn id(number: u8) -> DeviceId {
+        DeviceId::new(number).expect("valid id")
+    }
+
+    /// A set built by the owner's own operations: each `(id, key, revoked)` is
+    /// added and, if revoked, revoked at once.
+    fn set_of(entries: &[(u8, DeviceAuthPublicKey, bool)]) -> DeviceSet {
+        let mut set = DeviceSet::new();
+        for (number, key, revoked) in entries {
+            set.add(id(*number), *key).expect("free id");
+            if *revoked {
+                set.revoke(key).expect("listed");
+            }
+        }
+        set
+    }
+
+    /// ADR 0011 section 2.6 point 6.3: a tombstone the contact has no room
+    /// for is dropped, and the key stays unknown to it. A later list that
+    /// lists that key (an owner device that never saw the tombstone) must not
+    /// make it active: the held set is full, so the join passes the cap and
+    /// the fallback takes only tombstones, never a listed key.
+    #[test]
+    fn a_device_key_dropped_at_the_cap_never_becomes_active_under_a_later_list_that_lists_it() {
+        let held_len = MAX_DEVICE_ENTRIES - 2;
+        let pool: Vec<DeviceAuthPublicKey> = (0..held_len).map(|_| new_key()).collect();
+        let revoked_under_one =
+            |keys: &[DeviceAuthPublicKey]| -> Vec<(u8, DeviceAuthPublicKey, bool)> {
+                keys.iter().map(|key| (1, *key, true)).collect()
+            };
+        // Held: every pool key revoked but the last, active under id 2.
+        let active = pool[held_len - 1];
+        let mut held_entries = revoked_under_one(&pool[..held_len - 1]);
+        held_entries.push((2, active, false));
+        // Received: drops the oldest key, revokes the active key and three
+        // unknown keys; the union is one over the cap, with room for two.
+        let mut unknown = [new_key(), new_key(), new_key()];
+        unknown.sort_by_key(DeviceAuthPublicKey::serialize);
+        let mut received_entries = revoked_under_one(&pool[1..held_len - 1]);
+        received_entries.push((2, active, true));
+        received_entries.extend(unknown.map(|key| (1, key, true)));
+        let joined = join_known(Some(&set_of(&held_entries)), set_of(&received_entries))
+            .expect("the fallback joins");
+        let dropped = unknown[2];
+        assert_eq!(
+            joined.status(&dropped),
+            None,
+            "the key past the room is dropped, in ascending key order"
+        );
+
+        let later = set_of(&[(7, dropped, false)]);
+        let after = join_known(Some(&joined), later).expect("the fallback joins");
+
+        assert!(
+            matches!(
+                after.status(&dropped),
+                None | Some(DeviceStatus::Revoked(_))
+            ),
+            "the dropped key is neither active nor standby: {:?}",
+            after.status(&dropped)
+        );
+        assert_eq!(after.active_key(id(7)), None);
+        assert_eq!(after.active(), Vec::new());
+    }
+}

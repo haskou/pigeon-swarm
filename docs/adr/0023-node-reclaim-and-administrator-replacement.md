@@ -1,20 +1,21 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0023 — Reclaiming a node and replacing a network administrator after seed exposure
 
-- Status: **Proposed** (2026-10-25, card PS-525; reworked the same day after the security-lead review, 15 findings, then a second time after the re-review, 6 findings). Reviewer:
+- Status: **Proposed** (2026-10-25). Reviewer:
   security-lead. It amends spec §4.6; the spec text it proposes (section 6) is applied by a spec card, not by this one.
   Nothing here is implemented. Three values are **recommendations pending a user decision** (Q1, Q2 and Q3, section 10; Q3 has three parts, (a), (b) and (c), defined in its row); no
   text below treats them as settled.
+- History: the decision log of section 12; earlier wording in git 79d8b74.
 - Date: 2026-10-25
 - Author: TD-PS525 (technical-director) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §1 (row "Seed exposure: a guidance screen, not a migration"; row "Account seal
   in v1"), §3.2 (verification), §3.5 (recovery), §4.1 (the node), §4.2 (per-network `PeerId`), §4.6 (administration of
   the node and of a private network), §4.8 (what each actor can learn), §7.2 (flows F10, F11, F15), §7.3 (attacks)
-- Inputs: ADR 0011 §2.7 (governance log: spine, epochs, fork choice with finality, PS-542; Accepted as a design, see its status line, with the external review still pending and ADR 0024 Proposed; its finding G1 is
-  resolved by design card PS-552, witnessed finality by the per-network keys of member nodes with witness status (ADR
-  0024), producer decision 2026-10-25); ADR 0022 §2.8 and
-  §2.9 (owned nodes, network administrators, the closing state of the old account; read as it stands, Proposed, under
-  rework by PS-550 after the independent review PS-528; its §2.8 item 3 fork rules are withdrawn by ADR 0011 §2.7);
+- Inputs: ADR 0011 §2.7 (governance log: spine, epochs, fork choice with finality; Accepted as a design with
+  the external review still pending, amended by ADR 0024, Proposed; its finding G1 is resolved by witnessed finality by
+  the per-network keys of member nodes with witness status (ADR 0024), producer decision 2026-10-25); ADR 0022 §2.8 and
+  §2.9 (owned nodes, network administrators, the closing state of the old account; Proposed, reworked after the
+  independent review PS-528, its §2.8 first-version fork rules withdrawn (ADR 0022 §2.8, "Withdrawn from the first version"), its rules now built on ADR 0011 §2.7 and ADR 0024);
   PS-528 findings F1 (fork choice without a grindable tie-break), F6 (old/new account link through ownership), F10 (the
   closing state keeps only the signing keys), F12/F13 (length-prefixed `network_id`, both keys pinned); ADR 0021 §2.3
   and §2.13 (mailbox registrations name no account; account-named requests on their own connections); ADR 0011 §2.1
@@ -27,8 +28,8 @@
   secret handled like the first-start code (2.1, 2.2). Section 2.8 holds the custom-construction checklist.
   Everything else reuses the first-start claim and the governance operations of spec §4.6.
 - Non-goals: an account move or migration (user decision 2026-10-24; PS-276 stays out of v1); the account seal itself
-  (ADR 0022); the governance fork-choice rule and witnessed finality themselves (PS-542, PS-552: this ADR states what it
-  needs from them, 2.7); the format and values of the first-start code (PS-040); any code.
+  (ADR 0022); the governance fork-choice rule and witnessed finality themselves (ADR 0011 §2.7, ADR 0024: this ADR states
+  what it needs from them, 2.7); the format and values of the first-start code (PS-040); any code.
 
 ## 1. Context
 
@@ -281,7 +282,8 @@ The cases, with and without the old key in the user's hands:
 
 This corrects ADR 0022 §2.8, row "Two (A exposed, B honest)", which says A cannot be replaced without the seed holder's
 agreement: that holds only when the user no longer signs as A. With the seal (ADR 0022) the right column improves only
-if somebody seals A; the user cannot without the key. The correction is for PS-550 (follow-up F5) and is pending Q3(a); until the user confirms it, the ADR 0022 §2.8 deadlock stands.
+if somebody seals A; the user cannot without the key. ADR 0022 §2.8 carries the corrected row; it is pending Q3(a), and until the user
+confirms it, the ADR 0022 §2.8 deadlock stands.
 
 **The majority rule assumes that more than half of the administrator keys are held only by honest parties.** A network
 where the seed holder controls half or more of them (its own accounts plus exposed ones) is lost to it; this ADR does not
@@ -382,8 +384,7 @@ its recipient from the signed join request, not from the log.
 ### 2.7 Fork choice: what ADR 0011 §2.7 settles for this ADR, and what it must still require
 
 **Basis.** A *change administrators* operation is a spine entry of ADR 0011 §2.7 (a majority kind). Admissions and
-seals are side entries and never take a height. The earlier idea of this ADR, that these operations "add nothing to the
-fork choice", was wrong in two places that the security-lead review found; this section replaces it.
+seals are side entries and never take a height.
 
 **What §2.7 already settles.** A replacement that met its threshold **stands against every seal and every admission**
 as side entries, at any node and in any order of arrival (§2.7, "Finality": side entries take no height). It is
@@ -391,8 +392,11 @@ as side entries, at any node and in any order of arrival (§2.7, "Finality": sid
 ADR 0024 §2.17 item 3), and until then a conflicting spine sibling can still win (below). With witnesses, ADR 0024 §2.9 narrows this: a seal that reaches
 the witnesses before the replacement is justified beats it, and a seal that arrives after it is justified cannot undo
 it (first row of the table below).
-ADR 0022 §2.8 item 3, which made a sibling *administrator sealed* entry count the handover without A, is withdrawn by
-§2.7; the "seal wins, network frozen even if the user acted first" outcome of that old rule does not exist. For a
+A seal is a side entry (ADR 0022 §2.8, "The rules now", item 1); the first-version rule under which a sibling
+*administrator sealed* entry won by counting the handover without A is withdrawn (ADR 0022 §2.8, "Withdrawn from the
+first version"). A seal of A still wins the race of ADR 0024 §2.9: in a one-administrator network, a seal of A that
+reaches the witnesses before the replacement is justified freezes the network, even when the user's replacement met
+its threshold first (first and third rows; section 3). For a
 one-administrator network:
 
 | Order | Result |
@@ -424,26 +428,16 @@ the seed holder as A is below the threshold and is **not a candidate**) and for 
 two keys, so one honest administrator would approve both). The even-n claim holds only without moves (ADR 0011 §2.7
 test 19, "no move"). With moves, one compromised key can produce a conflicting quorum pair for any n.
 
-Under §2.7 as written, the order O1 to O5 picks one sibling. That is wrong for this ADR in two ways. In n = 1, O5
+The order O1 to O5 of §2.7 picks one sibling, and it is no defence against a key that the user and the seed holder
+share (ADR 0011 §2.7: O2, O4 and O5 are not a defence against a compromised key, and nor is O1). In n = 1, O5
 decides (the smaller signed message), and the seed holder grinds its message by choosing the new account's keys, so the
 thief wins ties; and O1 (the taller branch) is no better, because the seed holder can extend its own branch alone, as
-often as it likes, after it sees the user's. §2.7 argues that O5 applies only to "a quorum that is entirely
-compromised, which already controls the network", which is false when one of the key's holders is the user. In n = 3
-the order picks by latest votes (O2, which the seed holder's own higher-round vote steers) and then by account ids
-(O4), so the seed holder chooses which honest proposal completes by signing only that one, and may sign both in
-different rounds to make the choice arbitrary.
+often as it likes, after it sees the user's. In n = 3 the order picks by latest votes (O2, which the seed holder's own
+higher-round vote steers) and then by account ids (O4), so the seed holder chooses which honest proposal completes by
+signing only that one, and may sign both in different rounds to make the choice arbitrary.
 
 **A rule that was proposed and is dropped: "a key that appears in two conflicting quorum-signed siblings counts in
-neither".** The first version of this ADR asked PS-542 to adopt it, with four constraints. The re-review showed that it is
-unsound and that "frozen" was the wrong outcome:
-
-- **n = 1: no freeze, the thief wins.** The rule could not reach back over a sibling that has a spine descendant. The
-  seed holder extends its own "replace A by T" alone (T alone meets every threshold of a one-administrator network), so
-  the rule never applies, O1 picks the taller branch, which the seed holder grows at will, and without witnessed finality (ADR 0024) it wins.
-- **Vote release breaks agreement.** The rule needs a release of the honest votes (otherwise B and C deadlock), and a
-  release meets the bound of §2.7 that a height has one competitor: a node that holds X = {A,B} and a re-vote Z = {B,C}
-  but never saw Y = {A,C} sees B approve two siblings and voids X and Z, while the nodes that hold Y void X and Y and
-  keep Z. The nodes diverge until the evidence is fetched, and nothing forces it.
+neither".** It is unsound; section 9 gives the two reasons.
 
 **Decision: every conflicting quorum-signed pair is decided by witnessed finality (PS-552, ADR 0024), and PS-542 adds
 no rule on shared keys.**
@@ -484,8 +478,8 @@ power. Every other account also ignores approvals by its own key that none of it
 
 | For | Requirement |
 |---|---|
-| PS-542 | **No rule on shared keys** (dropped above). Keep the order of §2.7; the replacement stands against a sibling *administrator sealed* entry (already in §2.7). Reword the client rule: an account in the closing state counts only its own local votes (above; pending Q3(c)). Say in §2.7 that O4 and O5 are not a defence against a compromised key and that PS-552 decides every conflicting quorum-signed pair |
-| PS-550 | Rewrite ADR 0022 §2.8 item 3 on §2.7 and PS-552; correct the two-administrator row (2.5); the closing state signs the replacement in every network where A administers (pending Q3(a)); **S4 exemption for the account's own replacement, with the caveat that it helps only if the witnesses justify the replacement before the seal reaches them** (ADR 0024 §2.9; pending Q3(b)); **the closing state counts only its own local votes** (above; pending Q3(c)) |
+| PS-542 | Answered by ADR 0011 §2.7 (Accepted; "Answer to ADR 0023 §2.7"), among them **no rule on shared keys** (dropped above) and the closing state counting only its own local votes (ADR 0011 §2.7 R4; pending Q3(c)) |
+| PS-550 | Rewrite ADR 0022 §2.8 item 3 on §2.7 and PS-552; correct the two-administrator row (2.5); the closing state signs the replacement in every network where A is the only administrator (settled, ADR 0022 question Q2) and in every other network where A administers (pending Q3(a)); **S4 exemption for the account's own replacement, with the caveat that it helps only if the witnesses justify the replacement before the seal reaches them** (ADR 0024 §2.9; pending Q3(b)); **the closing state counts only its own local votes** (above; pending Q3(c)) |
 | PS-552 (answered by ADR 0024 section 11, paragraph "ADR 0023 §2.7, row 'PS-552' of the F4 table") | A final entry wins against a conflicting operation signed by the same key, in both arrival orders (ADR 0024 §2.14). **Witnesses vote for the first acceptable sibling they receive; once a witness knows that one sibling is justified it never votes for another; before that it changes sides only in a later epoch and only by counting head messages, never by O4 or O5** (ADR 0024 §2.6, §2.8). Define what a witness quorum is in a one-administrator network and a network with few member nodes (ADR 0024 §2.12, Q-W1 decided); the thief's own member nodes cannot make a head final alone (ADR 0024 P3). State how a witnessed seal narrows S5 (ADR 0024 §2.9; the S4 caveat above; pending Q3(b)) |
 | Tests (PS-042, node-engineer; PS-552) | n = 1: two conflicting replacements, both arrival orders; without witnesses the seed holder's branch wins once it extends it, with the user's replacement final first, it stands (ADR 0024 W3). n = 2 with the user's copy of A (pending Q3(a)): A (user) and B carry, a lone seed-holder operation is ignored, both orders, with a seal before and after. **n = 2, the seed holder approves a dummy proposal as A at every height: the closing-state device still votes, and the user + B replacement is valid, in both arrival orders. Same with n = 3 and C offline. (Pending Q3(a) and Q3(c).)** **n = 1, the seed holder approves a dummy proposal as A at every height: the closing-state device still votes, and the user's replacement is valid, in both arrival orders. (Pending Q3(c).)** n = 3 split approvals: B approves X, C approves Y, A completes both: one stands, the other is proposed again and accepted at the next height, both arrival orders, and every node reaches the same head. A late sibling after the first was extended: the extended branch stays. A witness that knows one sibling is justified never votes for another, and never chooses by O4 or O5 (ADR 0024 W9, W15). Property test: with one compromised key, an even number of administrators and **no move**, no conflicting quorum-signed pair exists. Move test (any n, example n = 2): B approves Q1, moves to Q2, the seed holder completes Q1 with B's earlier approval: O2 ties 1 to 1, O4 is equal, O5 is the seed holder's choice, so a conflicting pair exists and the entry that becomes final first stands, in both arrival orders (ADR 0024 W14, W20). Two conflicting operations by an honest administrator who equivocates alone: no effect on entries it did not sign twice |
 
@@ -539,23 +533,23 @@ Severity, for security-lead to rate: inherent to one-administrator governance, a
 
 ## 4. Per-actor before and after
 
-"Before" is spec §4.6 as written today (claim by first-start code, no reclaim, changes of administrators by majority).
-"After" is with this ADR, without the seal; the seal's own effects are ADR 0022's tables.
+Each actor with this ADR and without the seal; the seal's own effects are ADR 0022's tables. Before this ADR, spec §4.6
+has the claim by first-start code, no reclaim, and changes of administrators by majority.
 
-| Actor | Before | After |
-|---|---|---|
-| Owner whose seed may be exposed | Cannot take the node back; the old account keeps owning it for good | Runs the command on the host (`docker exec -it`), redeems the code with the new account; the old account is refused from the command's commit |
-| Seed holder, no host access | Administers the user's nodes remotely for good (settings, join requests, owner-only reads) | Administers them until the command commits, then nothing; cannot start the reclaim, read the code or redeem it, and cannot lock the user out of redeeming; learns that a reclaim happened (its next action is refused) and can only guess the code at the per-prefix rate |
-| Node host | Has no ownership tool short of wiping the node | Installs a new owner with one command; sees the old and the new account (it already sees who claims) |
-| The node | Obeys any action signed by the owner's identity | Refuses the old owner from the commit (per request and per stream item); pins the new owner; drops join requests in flight and lists them; keeps its memberships and mailboxes |
-| New account | A stranger to the node and to the networks | Owner of the node after redemption; administrator only after a majority-signed addition with an attestation, its consent and (recommended, Q1) a verified contact |
-| Old account in its closing state (ADR 0022 §2.9) | — | Cannot redeem the code (2.2 rule 5); signs "replace A by A′" in every network where A is an administrator (recommended, pending user decision Q3(a)) |
-| Other administrators, three or more | Replace A by majority; the spec does not say whether removal and addition are one operation | Replace A by A′ in one operation; A's own copy counts toward the majority (pending Q3(a)); they see the whole operation on one screen; they approve A′ only as a verified contact (recommended, Q1); after a split vote completed by the seed holder, the one that did not stand is proposed again (R11) |
-| Remaining administrator, two-administrator network | The majority rule would accept A (user) and B, but ADR 0022 §2.9 lets the old key sign a handover only in one-administrator networks, and ADR 0022 §2.8 reads the case as deadlocked | With the user's copy of A: two of two, replace A by A′ (pending Q3(a); until then the ADR 0022 §2.8 deadlock stands). Without it: still deadlocked, and no key rotation either (ADR 0022 seal, or a new network) |
-| Single-administrator network | Owner and seed holder race; nothing else exists | Hand over first, prepared, and done only when the client shows it final; screen warning while under two administrators; the replacement that becomes final first wins a conflict (ADR 0024 §2.14), and while no witness is online the seed holder wins provisionally; a new network after a loss (R1) |
-| Member nodes | — | Sign an attestation only for their current owner at a given head; verify the attestation and the consent inside the operation; the log gains no owner records; those with witness status vote for finality (ADR 0024 §2.3), and member nodes still never author governance entries |
-| Network secrets | Join bundle and, depending on PS-044, later keys go to the owner's identity, readable by a seed holder | Only join bundles go to an owner; later keys go to nodes (2.4); the administrators rotate after a reclaim (not possible in a deadlocked or lost network); administrators deny dropped join requests |
-| Wire observers, swarm readers | — | Unchanged; the reclaim is local and the redemption is a normal authenticated request |
+| Actor | After |
+|---|---|
+| Owner whose seed may be exposed | Runs the command on the host (`docker exec -it`), redeems the code with the new account; the old account is refused from the command's commit |
+| Seed holder, no host access | Administers the user's nodes until the command commits, then nothing; cannot start the reclaim, read the code or redeem it, and cannot lock the user out of redeeming; learns that a reclaim happened (its next action is refused) and can only guess the code at the per-prefix rate |
+| Node host | Installs a new owner with one command; sees the old and the new account (it already sees who claims) |
+| The node | Refuses the old owner from the commit (per request and per stream item); pins the new owner; drops join requests in flight and lists them; keeps its memberships and mailboxes |
+| New account | Owner of the node after redemption; administrator only after a majority-signed addition with an attestation, its consent and (recommended, Q1) a verified contact |
+| Old account in its closing state (ADR 0022 §2.9) | Cannot redeem the code (2.2 rule 5); signs "replace A by A′" in every network where A is the only administrator (settled: the option the user accepted in ADR 0022 question Q2) and in every other network where A is an administrator (recommended, pending user decision Q3(a)) |
+| Other administrators, three or more | Replace A by A′ in one operation; A's own copy counts toward the majority (pending Q3(a)); they see the whole operation on one screen; they approve A′ only as a verified contact (recommended, Q1); after a split vote completed by the seed holder, the one that did not stand is proposed again (R11) |
+| Remaining administrator, two-administrator network | With the user's copy of A: two of two, replace A by A′ (pending Q3(a); until then the ADR 0022 §2.8 deadlock stands). Without it: still deadlocked, and no key rotation either (ADR 0022 seal, or a new network) |
+| Single-administrator network | Hand over first, prepared, and done only when the client shows it final; screen warning while under two administrators; the replacement that becomes final first wins a conflict (ADR 0024 §2.14), and while no witness is online the seed holder wins provisionally; a new network after a loss (R1) |
+| Member nodes | Sign an attestation only for their current owner at a given head; verify the attestation and the consent inside the operation; the log gains no owner records; those with witness status vote for finality (ADR 0024 §2.3), and member nodes still never author governance entries |
+| Network secrets | Only join bundles go to an owner; later keys go to nodes (2.4); the administrators rotate after a reclaim (not possible in a deadlocked or lost network); administrators deny dropped join requests |
+| Wire observers, swarm readers | Unchanged; the reclaim is local and the redemption is a normal authenticated request |
 
 ## 5. Residual risks
 
@@ -618,7 +612,8 @@ start at F30 by the user's decision on ADR 0022 Q5).
 with an attestation from a non-member, from a stale head, and for another account; a change without the added account's
 consent; a conflicting pair of replacements in networks of one, two and three administrators (2.7).
 
-The spec §4.6 sentence that a majority prevents two conflicting operations is corrected by PS-545 and PS-552, not here.
+The spec §4.6 sentence that a majority prevents two conflicting operations is corrected by PS-545 with the text of
+ADR 0024 section 7 item 1, not here.
 
 ## 7. Proposed cards and criteria
 
@@ -629,12 +624,12 @@ Points are the proposer's estimates; the producer re-estimates.
 | F1 | Node: host reclaim (2.1 to 2.4): the command; the pending state with the earliest `AccountId` kept on rerun; one SQLite file or the cleanup row; the code from the PS-040 construction on standard output only, refused on a non-terminal; the redemption order of 2.2; the ownership re-read per request, per stream item, `BEGIN IMMEDIATE`; join requests dropped and listed; `--reset-ui-values` with live or "needs a restart" values; `docs/guide/node.md` section (`docker exec -it`, backup restore warning, checklist for dropped requests). Tests: race between an administration action, an attestation signing or a join send and the reclaim commit; a crash between commit and print and between commit and cleanup; the old owner and a sealed account refused; an older code refused after a newer one; a rerun keeping the first `AccountId`; failures from one prefix not blocking another and never burning the code | node-engineer | security-lead | 3 | PS-040 |
 | F2 | PS-042 criterion: atomic *change administrators* (2.5, 2.6): canonical lists, threshold on the set before, the consent domain, the attestation (domain in `NODE_KEY_SIGNING_DOMAINS` and ADR 0001 [A4] under [A19], bytes, known-answer vectors), cheapest-first verification, additions cap with a compile-time check; tests for the three rows of the 2.5 table, a seed holder alone below the majority in a two-administrator network, an attestation from a non-member, from a stale head, with mismatched peer id or account id, refused; a missing consent refused; a consent never counted as an approval; a copy with an invalid attached proof rejected while the same entry id is accepted when a copy with valid proofs arrives, in both orders (no poisoning by a relay); a superset-checkpoint version refused with the earlier version's consent and accepted with a new one; a seal of A listed in the checkpoint removing A from the count; admin clients refuse join requests from sealed or replaced accounts | node-engineer | security-lead | +2 inside PS-042 | PS-542 |
 | F3 | PS-044 criterion: rotations and renewals addressed to member nodes, never to an owner identity; test that the old owner of a reclaimed node cannot read the next rotation | node-engineer | security-lead | +1 inside PS-044 | F1 |
-| F4 | Inputs to PS-542, PS-550 and PS-552: the requirements and tests of the table in 2.7 (the rows marked pending Q3(a), (b) or (c) only if the user confirms that part) | security-lead | technical-director | 1 | — |
-| F5 | PS-550 input: ADR 0022 §2.8 two-administrator row corrected (2.5); the closing state (§2.9) signs "replace A by A′" in every network where A is an administrator (pending Q3(a)), which **widens the closing-state operations beyond the list of the option the user accepted (Q3 below)**; checklist order of section 3; the S4 exemption with its caveat (pending Q3(b)); the closing state counting only its own local votes (2.7; pending Q3(c)) | security-lead | technical-director | +1 on PS-550 | — |
+| F4 | Inputs to PS-542, PS-550 and PS-552: the requirements and tests of the table in 2.7 (the rows marked pending Q3(a), (b) or (c) only if the user confirms that part); done: PS-542, PS-550, PS-552 (ADR 0011 §2.7, ADR 0022, ADR 0024) | security-lead | technical-director | 1 | — |
+| F5 | PS-550 input: ADR 0022 §2.8 two-administrator row corrected (2.5); the closing state (§2.9) signs "replace A by A′" in every network where A is the only administrator (settled, ADR 0022 question Q2) and in every other network where A is an administrator (pending Q3(a)), which **widens the closing-state operations beyond the list of the option the user accepted (Q3 below)**; checklist order of section 3; the S4 exemption with its caveat (pending Q3(b)); the closing state counting only its own local votes (2.7; pending Q3(c)); done: PS-550 (ADR 0022 §2.8, §2.9, section 10.1) | security-lead | technical-director | +1 on PS-550 | — |
 | F6 | UX: SE-01 network entries (one, two, three or more administrators) worded on 2.5 and section 3; the reclaim steps with `docker exec -it`; the networks with dropped join requests; the warning under two administrators; the verified-contact rule on approval; the approval screen showing every removal, addition and the resulting set | ux-designer | security-lead | 2 | Q1 |
 | F7 | Spec: section 6 applied to §4.6, §4.2, §4.8, §7.2 and §7.3 (or folded into PS-545) | technical-director | security-lead | 1 | this ADR reviewed |
 | F8 | Threat model §2.6: what a reclaim and a replacement do and do not do; R1, R5, R7, R10, R11 | security-lead | technical-director | 1 | this ADR reviewed |
-| F9 | Core: the approval gate (verified contact required to sign an addition, with the own-new-account exception, per Q1) and the closing-state operations (replace in every network where A administers; pending Q3(a)) | sdk-engineer | security-lead | 3 | Q1, PS-550 |
+| F9 | Core: the approval gate (verified contact required to sign an addition, with the own-new-account exception, per Q1) and the closing-state operations (replace in every network where A is the only administrator, settled by ADR 0022 question Q2, and in every other network where A administers, pending Q3(a)) | sdk-engineer | security-lead | 3 | Q1, PS-550 |
 | F10 | Client and SDK: request the attestation, compose the replace operation and collect the consent; refuse to approve join requests from sealed or replaced accounts; show the whole operation | sdk-engineer | security-lead | 3 | F2, F9 |
 | F11 | PS-040 criteria: reclaim and first-start share one state machine; attempt limit per source prefix, no global counter, no burn; the code as a secret type with trybuild tests; the redemption's proof of possession with its domain; values from Q2 | node-engineer | security-lead | +1 on PS-040 | Q2 |
 | F12 | E2E: reclaim (F10) and replace administrator (F15) against real nodes, including a conflicting replacement in a one-administrator network | sdk-engineer | security-lead | 3 | F1, F2, F10 |
@@ -676,7 +671,7 @@ Points are the proposer's estimates; the producer re-estimates.
 - **Freezing governance on any proven equivocation.** One seed holder could then freeze a network of three
   administrators by completing two operations that two honest administrators approved separately, and the honest
   majority could not replace it, expel its nodes or rotate.
-- **"A key in two conflicting quorum-signed siblings counts in neither".** Unsound (2.7): in a one-administrator network
+- **"A key in two conflicting quorum-signed siblings counts in neither".** Unsound: in a one-administrator network
   the seed holder extends its own sibling alone and the rule never applies, and the vote release it needs makes nodes
   that hold different siblings diverge. Witnessed finality (PS-552, ADR 0024) decides every conflicting pair instead.
 
@@ -690,12 +685,9 @@ Points are the proposer's estimates; the producer re-estimates.
 
 ## 11. Compliance with the card
 
-1. A seed-exposed owner reclaims from the host with a local command and a single-use code redeemed as on first start;
-   a holder of the old seed alone cannot: 2.1 to 2.3.
-2. A private network replaces an administrator by the majority rule: 2.5 (with 2.6 and 2.7).
-3. The single-administrator residual with its mitigation: section 3, R1.
-4. Per-actor before and after table: section 4.
-5. Amendment to spec §4.6: section 6. Review by security-lead: the board review of PS-525.
+The criteria of PS-525 (Done): the host reclaim that a holder of the old seed alone cannot run, 2.1 to 2.3; the
+replacement by the majority rule, 2.5 with 2.6 and 2.7; the single-administrator residual, section 3 and R1; the
+per-actor table, section 4; the spec §4.6 amendment, section 6.
 
 ## 12. Amendments
 
@@ -708,3 +700,10 @@ Points are the proposer's estimates; the producer re-estimates.
 | 2026-11-01 | PS-854 (security lead SL-PS854) | 2.7 row "A seal of A is pending": uses the terms of ADR 0024 §2.9 (pending: kept, A an administrator after the provisional head, not yet listed; before, "held" named the kind that is not pending there) and the amended ADR 0011 §2.7 S4 (the refusal covers a pending seal, a seal of an administrator of the checkpoint's epoch state; above a replacement of A that holds the provisional head the seal is held for the witnesses and S4 refuses nothing, ADR 0024 test W6 f). No rule of this ADR changes |
 | 2026-11-01 | PS-856 (security lead SL-PS856) | 2.5 item 2, "What §2.7 leaves open" and "The pre-vote check and the closing state": the restated R3 and R4 bar ("only while no entry at that height is complete") points to the relief of ADR 0024 §2.11 (a complete entry left out for a seal the client holds does not block a move); the conclusions (moves listed as a conflict case; the seed holder cannot make an operation no honest administrator approved stand) are unchanged |
 | 2026-11-01 | PS-571 (security lead SL-PS571) | The ADR 0023 changes of ADR 0024 section 8 applied. 1: witnesses vote for the first acceptable sibling, never for another once they know one is justified, change sides only in a later epoch by head messages, never by O4 or O5 (2.7 "Decision" bullet "Once an entry is final", F4 rows "PS-552" and "Tests"). 2: the replacement that becomes final first wins, the seed holder wins provisionally while no witness is online (section 1, 2.5 item 2, 2.5 table row "One: A only", 2.7 "Decision", section 3 R1, section 4, section 5 R1, F4 "Tests"). 3: R11 holds until an entry is final and only where no witness has voted yet or the seed holder controls the witness plurality (R11, 2.5 item 2, 2.5 table row "Three or more", section 8). 4: rotations to the nodes of `M` and used at finality, join bundles at finality (2.4 items 1, 2; item 4: no key switch where finality stopped, Q-W2). 5: the handover is done when the client shows it final (section 3 mitigation 1, section 4). 6: already applied by PS-852; the F4 "PS-550" row now says justified before the seal reaches the witnesses. Also: "canonical head" read as the provisional head (2.6); "What §2.7 already settles" separates standing against side entries from finality under ADR 0024 §2.5; section 4 "Member nodes" row and the Inputs line name witness status; threshold-1 admissions signed as A are members without witness status from two administrators on and can carry it with one administrator (ADR 0024 WS2, §2.13, R-W3: 2.5 item 7, section 3 R1, section 5 R4); 2.7 "Decision" gains the state where witnesses have spoken and nothing is final yet (provisional head by head messages, ADR 0024 §2.7, P8). Q3(a), (b) and (c) stay pending and labelled. No rule of this ADR changes |
+| 2026-11-07 | PS-1026 (technical-director TD-PS1026) | Body rewritten as the decision in force, still Proposed; no rule added, dropped or changed in meaning; headings, section numbers, numbered items (F1 to F12, R1 to R11, Q1 to Q3, the verifier steps of 2.6), every label pending Q1, Q2, Q3(a), (b) or (c), the 2.6 byte layouts, the 2.7 Order/Result table, the F4 rows PS-550, PS-552 and Tests, section 5, the §6 spec text and section 10 unchanged; contradictions K1 to K3 listed on the card with both texts and ruled by the security lead (rows below; the frozen texts above change only by those ruled edits) |
+| 2026-11-07 | PS-1026 (technical-director TD-PS1026, summary) | Header: card and rework chatter cut from the Status line, History line added; Inputs: card ids dropped from the ADR 0011 §2.7 entry, ADR 0022 no longer "under rework by PS-550" (PS-550 Done); its §2.8 entry names the withdrawn first-version fork rules instead of item 3; Non-goals name ADR 0011 §2.7 and ADR 0024 instead of PS-542 and PS-552; history in git 79d8b74 |
+| 2026-11-07 | PS-1026 (technical-director TD-PS1026, summary) | 2.5: the correction of the ADR 0022 §2.8 two-administrator row now says ADR 0022 carries it (PS-550 Done), still pending Q3(a); 2.7: the "earlier idea" sentence cut and the dropped shared-key rule cut to one sentence pointing to section 9, which keeps both reasons; F4 row PS-542 points to its answer in ADR 0011 §2.7 (Accepted); history in git 79d8b74 |
+| 2026-11-07 | PS-1026 (technical-director TD-PS1026, summary) | Section 4: the Before column cut, the intro keeps the state before in one sentence, the seed holder's After cell names "the user's nodes"; section 11 cut to one paragraph; section 6: the spec majority sentence is corrected by PS-545 with ADR 0024 section 7 item 1 (ADR 0024 §7 names PS-545); section 7: F4 and F5 record that PS-542, PS-550 and PS-552 are Done; history in git 79d8b74 |
+| 2026-11-07 | PS-1026 (security-lead ruling SL-RULE-PS1026, K1) | 2.7 "What §2.7 already settles": the false sentence that the "seal wins, network frozen even if the user acted first" outcome does not exist is replaced by the rule in force: only the first-version rule of ADR 0022 §2.8 (a seal winning by a rule) is withdrawn, and in a one-administrator network a seal of A that reaches the witnesses before the replacement is justified still freezes the network when the replacement met its threshold first (ADR 0024 §2.9; as the first row and section 3 R1 already state); the pointer to ADR 0022 §2.8 item 3 (now the S4 fold-in rule) is replaced by "Withdrawn from the first version" and item 1. No rule changes |
+| 2026-11-07 | PS-1026 (security-lead ruling SL-RULE-PS1026, K2) | 2.7, paragraph on the order O1 to O5: the sentence that §2.7 argues O5 applies only to "a quorum that is entirely compromised" is cut (ADR 0011 §2.7 makes no such argument and states that O2, O4 and O5, and O1, are not a defence against a compromised key); the lead cites that statement; the n = 1 and n = 3 analysis kept word for word. No rule changes |
+| 2026-11-07 | PS-1026 (security-lead ruling SL-RULE-PS1026, K3) | Section 4 row "Old account in its closing state", F4 row PS-550, F5 and F9: the closing-state replacement is split into the one-administrator handover, settled by the option the user accepted in ADR 0022 question Q2, and every other network, pending Q3(a), as 2.5 item 2, ADR 0022 §2.8 item 7 and the Q3 row (a) state; the blanket label read as if the one-administrator handover, on which the section 3 mitigation rests, were unsettled. Q3 row unchanged. No rule changes |

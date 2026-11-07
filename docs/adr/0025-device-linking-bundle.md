@@ -18,7 +18,9 @@
   SL-PS727 in round 2 on 2026-10-29 and accepted with that card; it adds no primitive and no request. The amendment
   of card PS-732 (2.8.4 A1 without a pending state, R18, and the scope of the ADR 0011 §2.6 linking bullet) was
   approved by the security-lead review SL-PS732 on 2026-10-29 and accepted with that card, with its three LOW fixes
-  applied; it adds no primitive, no request and no code change.
+  applied; it adds no primitive, no request and no code change. The amendment of card PS-972 (the value of step 3 on
+  each side, the account number of 2.4, 2.8.3 N8, 2.8.4, A6, T12, R6; ruling SL-ASK-F06S3 option A, holder
+  SL-HOLD-PS972) awaits its security-lead review; it adds no primitive, no request and no wire change.
 - **Amends ADR 0011 §2.6** (the CB1 bypass bullet: the provisioning is no longer an exemption; it goes to a verified
   linking target, 2.8.1; and the scope of its linking bullet, card PS-732, 2.8.4 A1) and, by sentence, ADR 0021
   §2.4, §2.7 and §2.13 (and §2.5 and §2.11, card PS-708), ADR 0013 row 16, ADR 0014 O3, and ADR 0014 §2.4 and §2.9
@@ -267,7 +269,16 @@ and may group symbols with spaces for display. The QR carries the same string, s
 **Check code** (spec §3.2): the first 10 bytes of the temporary `AccountId` in Crockford base32, 16 characters in 4
 groups of 4, with the function of the account number (spec §3.6.4). The new device computes it from its own key; the
 existing device computes it from the `AccountId` it derived from the verified fetched key (2.7 step E5), never from the
-code text.
+code text. It is the value of steps 1 and 2 and says only that both devices read the same bundle.
+
+**Account number** (spec §3.2 step 3, §3.6.4): the same function applied to the **provisioned account**, not to the
+temporary one: the first 10 bytes of the `AccountId` in Crockford base32, 16 characters in 4 groups of 4. The existing
+device shows it for its own account. The new device shows it for the `AccountId` of the identity key of the
+provisioning's sender, which N5 bound to the seed (2.8.3). The two differ when the new device accepted another account's
+provisioning (T12, R6). The step-3 value is never the check code above, which both devices derive from the temporary
+account whatever was provisioned, and never the contact safety number of ADR 0012. The SDK names it `account_number`
+(`NewDeviceLinking::account_number`, `PendingLinking::account_number`), so no step-3 name says "check code" or "safety
+number".
 
 ### 2.5 The wire, on `/pigeon/mailbox/1`
 
@@ -803,7 +814,16 @@ Then, over the blobs:
     ticket limits of ADR 0021 §2.7; it does not close the residual.
 - **N7.** The device closes the invitation (2.6.5), so no later blob can arrive.
 - **N8.** Before activation, the ADR 0022 §2.6 "Restore/link" rule: refuse to activate a sealed account. Then step 3
-  (the safety numbers, spec §3.2) and the reply of 2.8.4.
+  and the reply of 2.8.4. At step 3 the new device shows the **account number** (2.4) of the accepted provisioning,
+  `CheckCode::of` the `AccountId` of the provisioning's sender (the account N5 bound to the seed), and never reads the
+  temporary identity for it; it shows it only from the acceptance until the reply is sent or the linking ends, and the
+  user compares it with the account number on the existing device. Tests:
+  `the_new_device_shows_the_account_number_of_the_accepted_provisioning`,
+  `the_new_device_account_number_is_not_the_step_two_check_code`,
+  `the_new_device_shows_no_account_number_before_the_acceptance`,
+  `the_new_device_shows_no_account_number_once_the_linking_is_over`,
+  `two_accounts_give_account_numbers_that_do_not_match` (`new_device/tests/safety_number.rs`) and, on real nodes,
+  `the_new_device_shows_no_account_number_once_the_reply_is_sent` (`tests/linking_new_device/observer.rs`).
 - **N9.** Reach the account's networks through the trailer, keeping up to two distinct nodes per network (class N to
   the first, class U to the second; one node only when only one is reachable), and send the reply on a reached network
   (ADR 0026 §4.4).
@@ -832,7 +852,7 @@ is authenticated to the device whose check code the user confirmed, and to nothi
 
 **The pending-linking state (existing device).** Created at E9 when the provisioning is sent. It holds, in memory
 only: the temporary session record (2.8.1), the temporary `AccountId` and identity key, the send time and whether the
-local user has confirmed the safety number. At most one exists per device; a second linking while one is pending is
+local user has confirmed the account number (2.4). At most one exists per device; a second linking while one is pending is
 refused ("finish or cancel the linking in progress"). It ends, and is wiped, at the first of: a reply applied (A9), a
 reply of kind "refused" or one that fails A3, A7 or A8, the local user's "the numbers differ" or cancel, the timeout
 of **10 minutes** after the provisioning was sent (value LV10), or a restart of the app.
@@ -852,14 +872,53 @@ private write keys. Version 1, every integer big-endian:
 A reply of kind `0x02` is exactly 2 bytes; one of kind `0x01` is exactly `36 + sum of grant lengths`. No trailing
 byte.
 
-**When the new device sends it.** Kind `0x01` only after the user confirmed the safety number on the new device (spec
+**When the new device sends it.** Kind `0x01` only after the user confirmed the account number (2.4) on the new device (spec
 §3.2 step 3) and after the new device made its profile (root key hedged with the seed, ADR 0013 row 3), drew its
 permanent device key (ADR 0013 row 9, hedged with the new `HK`), registered its mailboxes (ADR 0021 §2.3, class U) and
-passed R3 on the temporary session (2.8.1). Kind `0x02` when the user says the numbers differ; the new device then
-wipes everything it received (spec §3.2 step 3). It sends the reply once, by `Put` into the existing device's mailbox
-of a network that the new device reached (ADR 0026 §4.4, N9), with the grant whose sender is the existing device for
-that network (provisioned, 2.8.2; ADR 0021 §2.7 step 3), and then wipes the temporary session and every temporary
+passed R3 on the temporary session (2.8.1). Kind `0x02` when the user says the account numbers differ; the new device
+then wipes everything it received (spec §3.2 step 3). It sends the reply once, by `Put` into the existing device's
+mailbox of a network that the new device reached (ADR 0026 §4.4, N9), with the grant whose sender is the existing device
+for that network (provisioned, 2.8.2; ADR 0021 §2.7 step 3), and then wipes the temporary session and every temporary
 value.
+
+**The value of step 3 on each side.** The new device shows the account number of the provisioning it accepted
+(`NewDeviceLinking::account_number`, 2.4, N8). The existing device shows the account number of its own account
+(`PendingLinking::account_number`), only while its linking is pending (`ExistingDevice::pending` returns none before the
+send, after the timeout of LV10 and after a cancel, so there is no number to show then). Neither reads the temporary
+identity. With the user's own provisioning the two are equal. An observer who has the nonce and provisions its own
+account alone passes N1 to N6 (T12), and then the new device shows the observer's account number:
+`an_observer_with_the_nonce_alone_is_accepted_and_the_new_device_shows_its_account_number`. What the user sees then
+depends on the race (R6), and the text states both cases:
+
+- **The honest node, an observer first.** The observer's blob is in the queue when the new device decides, and N7 closes
+  the invitation. The user's own send then fails with a transport error (the invitation is closed), so the user's device
+  has no pending linking and shows no number, while the new device shows the observer's number:
+  `after_an_observer_was_accepted_the_users_send_is_refused_and_leaves_no_pending_linking`.
+- **The user's provisioning lands after the decision** (a provisioning put between the read and the close of N7, or a
+  node of the code that accepts a put and does not store it for this reader). The user's device shows its own account
+  number and the new device shows the observer's, so the numbers differ and the comparison fails:
+  `when_the_users_provisioning_lands_after_the_decision_the_two_account_numbers_differ`. The user then says the numbers
+  differ and nothing is activated:
+  `numbers_differ_after_an_observer_provisioning_sends_only_the_refusal_and_wipes`,
+  `after_the_numbers_differ_neither_account_lists_a_new_device`.
+
+The F06 end-to-end test (`tests/f06_link_device.rs`) drives the equal case: the two account numbers are equal on both
+devices and both differ from the step-2 check code. A comparison of two numbers is still a human step: a screen that
+shows only part of the 16 characters leaves room to grind the rest (80 bits). The linking screen must therefore require
+the comparison of all four groups; that is a requirement on the screen design card (design-before-code), not a rule in
+force, because M1 has no CLI or client linking screen.
+
+**Which node the reply of kind `0x02` goes to, and what is dialled before the user confirmed.** The refusal runs before
+the user confirmed anything and before N9 has reached any network, so no address from the unconfirmed provisioning is
+used for it: the caller names the one reply node (for kind `0x02`, a node it already knows, never an address read from
+the provisioning, which an observer chose). Before the user confirmed the account number, the new device's only
+outbound request after the acceptance (N7 done) is that one `Put` of the reply of kind `0x02` (the two plaintext bytes
+`01 02`, padded and sealed on the provisioning session) to that node, and it dials no node of its own, fetches no
+`DeviceList` and reads no directory (security-lead pick, the safest option, recorded under PS-972; the requests of the
+invitation itself, at the node of the code, come before the acceptance):
+`numbers_differ_after_an_observer_provisioning_sends_only_the_refusal_and_wipes` pins the dial set to exactly the reply
+node. The N9 trailer of ADR 0026 is not built yet, so a test that no trailer address is dialled before the confirmation
+belongs to the card that builds it.
 
 **Acceptance on the existing device**, in order:
 
@@ -900,8 +959,9 @@ value.
   a second message cannot decrypt.
 - **A5. Kind `0x02`:** the linking is cancelled, the state wiped, the user told.
 - **A6. Both confirmations.** A reply of kind `0x01` is held in memory until the local user has also confirmed the
-  safety number on this device (spec §3.2 step 3: "both confirm"). "The numbers differ", cancel or the timeout wipe it,
-  and nothing is signed.
+  account number on this device (spec §3.2 step 3: "both confirm"; the number is the one of
+  `PendingLinking::account_number`, own account, not the step-2 check code). "The numbers differ", cancel or the timeout
+  wipe it, and nothing is signed.
 - **A7. The key.** Canonical; different from the temporary device key; absent from the account's join (neither
   active, standby nor revoked: a new device has a fresh key, and a revoked key could not be listed again anyway, ADR
   0014 §2.4). Otherwise the linking ends.
@@ -1512,8 +1572,9 @@ records the rows in ADR 0011 and ADR 0012 outside the tested table (section 8). 
 - **PS-024 (sdk-engineer; the flow).** The new device of 2.1, N0 to N8 (2.8.3) and the reply of 2.8.4; the existing
   device of 2.7, 2.8.1 and A1 to A9 (2.8.4); the code and parser of 2.4; the payload of 2.8.2 and the reply built in a
   `SecretPayload`; the provisioning unpad with the 258 048-byte floor (new production code, 2.8.1); the tests of 2.8.4;
-  the e2e test of F06 with the attacks of section 3 that a test can drive (T1, T5, T8, T9, T10, T11, T12, T19), on
-  native and, under flow F24, on the web (2.14).
+  the e2e test of F06 with the attacks of section 3 that a test can drive (T1, T5, T8, T9, T10, T11, T19), on
+  native and, under flow F24, on the web (2.14). T12 is driven on real nodes by `tests/linking_new_device/observer.rs`
+  (PS-972, 2.8.4); the F06 test (`tests/f06_link_device.rs`) drives the equal-number case of step 3.
 - **Node intro card (PS-601).** Earmarks 256 KiB of the linking reserve per live invitation (R8, 2.10) and refuses an invitation the reserve cannot hold at publish.
 - **F-R2a (decided in ADR 0026; LV11 chose option (a) on 2026-10-25, which left the gap that ADR 0026 closes).** Under
   option (a) of 2.14, an account that lives only in private networks cannot finish linking without the hints of ADR
@@ -1611,7 +1672,7 @@ reach the node of the code".
 | T9 | Whoever edits the code | **Fingerprint substitution**: a fingerprint of its own bundle, with or without its own `AccountId` | E4, E5; the 80-bit check code at E8 | refused, or a visible check-code mismatch; matching 80 bits needs about 2^80 work in 2 minutes |
 | T10 | Node of the code | Serves another bundle or a stale one | E4, E5, E6 | refused |
 | T11 | Node of the code | Writes a provisioning of an account it holds into the queue (the bundle is public to it) | N4: it never sees the nonce | refused |
-| T12 | Someone who sees the code | Writes a provisioning of an account it holds, with the nonce | N5 binds the seed to the sender; N6 refuses everything when two accounts were read; otherwise step 3 shows a different safety number | the user refuses at step 3 (R6); never gets the user's seed |
+| T12 | Someone who sees the code | Writes a provisioning of an account it holds, with the nonce | N5 binds the seed to the sender; N6 refuses everything when two accounts were read; otherwise step 3 shows the observer's account number on the new device, which differs from the account number on the user's device and from the step-2 check code (tests: `an_observer_with_the_nonce_alone_is_accepted_and_the_new_device_shows_its_account_number`, `when_the_users_provisioning_lands_after_the_decision_the_two_account_numbers_differ`, 2.8.4) | the user refuses at step 3 (R6); never gets the user's seed |
 | T13 | Someone who sees the code | Fills the temporary queue within the limiter | ADR 0021 §2.7 caps and share | linking is delayed; the user starts again (ADR 0021 residual) |
 | T14 | Someone who sends the user a code of its own | Social engineering: the user pastes it and confirms a check code the attacker dictates | spec §3.2 warning never to paste a code someone sent; required confirmation on the paste path; password or presence gate | not closable by cryptography; stated in the spec and the threat model §2.10 (R1) |
 | T15 | A future quantum adversary that records traffic | Decrypts the provisioning later | PQXDH with the Kyber1024 prekey of the bundle | confidential; the classical signatures only matter during the minutes of the invitation |
@@ -1634,7 +1695,7 @@ reach the node of the code".
 | R3 | A closed or expired bundle can be published again by anyone holding its bytes until `created_at_ms + W`; it opens an empty queue whose key is wiped | Harmless by construction; the cost is on the publisher's prefix |
 | R4 | Users behind one address share 2 live invitations per node (T6) | The new device uses another node |
 | R5 | An edited code makes the existing device connect to a node of the editor's choice, which learns its address and, if it relays, what R7 says (T8) | The dial is authenticated and carries nothing secret; spec §3.2 warning |
-| R6 | A code observer can race a provisioning of its own account; if the real one is not yet in the queue when the new device decides, the user sees a wrong safety number at step 3 (T12) | N6 catches it whenever both were read; step 3 catches it otherwise, before activation; nothing of the user's account leaks |
+| R6 | A code observer can race a provisioning of its own account; if the real one is not yet in the queue when the new device decides, the new device shows the observer's account number at step 3 (T12). Honest node: the user's own send then fails (the invitation is closed) and the user's device shows no number. Late put or a colluding node of the code: the user's device shows its own account number, the new device the observer's, and they differ | N6 catches it whenever both were read; step 3 catches it otherwise, before activation, when the user compares the two account numbers (2.8.4); nothing of the user's account leaks |
 | R7 | **The node of the code learns that account X adds a device**, when, and the addresses of both devices: the provisioning's clear envelope header and `PreKeySignalMessage` name the account (2.11); so does a relaying wrong node (T8) | Not protected in v1 (spec §4.8, until sealed sender, Phase 2); under 2.14 option (a) this node is a public node; the spec §4.8 row of section 8 states it |
 | R8 | Four prefixes that fill everything of the linking reserve that is not earmarked make the node refuse the next invitation at publish (`QUOTA_EXCEEDED`, 2.10, T20). Closed part: an invitation the node admitted can no longer fail at `PutIntro` for the reserve after the password, because every live invitation holds 256 KiB of it (PS-601). The count of four assumes a node whose strangers' queues hold nothing from before its last start: with `U` of 768 KiB or more restored (ADR 0021 2.7, "After a restart"; SL-PS820 F2, INFO) a prefix's share is 256 KiB for up to 30 days, so filling a default 4 MiB reserve takes 16 prefixes instead of 4 | The user starts again at another node, before any password; the per-prefix share, the publish rate and the 2-bundle prefix cap bound the attackers |
 | R9 | libsignal's prekey and session records and its copies of decrypted plaintext are not wiped (ADR 0001 §3, [A1], [A15]) for the temporary identity and the temporary session | Memory only, short-lived; process hardening (spec §3.4 invariant 4) |
@@ -1748,7 +1809,7 @@ review SL-R3 agreed) and need no separate decision.
 | LV7 | Live temporary bundles per node | **`floor(linking reserve / 256 KiB)`**: 16 by default, 4 at the reserve floor | Derived from the user's reserve (Q10), no new knob; every live invitation earmarks 256 KiB of it (R8, PS-601) | derived |
 | LV8 | Provisioning padding | **always the 256 KiB bucket** | Hides the account's grant count from the node; the reserve is already sized for it. **An exception to the user's rule PS-477 Q2** (smallest bucket, never below 16 KiB) | **confirmed by the user 2026-10-25** |
 | LV9 | Clock window for `created_at_ms` | **`W` = 300 s** | Reuse of the user's replay window (ADR 0021 Q2, spec §4.5); no new number | derived |
-| LV10 | Pending-linking timeout on the existing device | **10 minutes** after the provisioning is sent | The safety-number comparison of step 3 is a human step on two screens; the state is memory only and a restart ends it anyway; shorter makes a careful user start again, longer keeps an unused temporary session alive | **confirmed by the user 2026-10-25** |
+| LV10 | Pending-linking timeout on the existing device | **10 minutes** after the provisioning is sent | The account-number comparison of step 3 is a human step on two screens; the state is memory only and a restart ends it anyway; shorter makes a careful user start again, longer keeps an unused temporary session alive | **confirmed by the user 2026-10-25** |
 | LV11 | Network and address of the code (2.14) | **(a)** public network only, with the address-hint rule; caveats R7 and F-R2a (2.14) | (b) needs a private-gate admission design that does not exist; (a) changes nothing else | **confirmed by the user 2026-10-25** |
 | LV12 | Wait of the new device for `DeviceList` v+1 | **12 minutes** after accepting the provisioning, hard cap, suspend-counting monotonic clock; fetch every 10 s | LV10 plus 2 minutes for a publication in flight; a shorter wait wipes a device that the existing device then still lists; a longer one adds nothing, since the device holds after a success what it holds while waiting | **Decided 2026-10-28 (user).** The 2 minute margin and the 10 s fetch interval are proposed values: the spec has no client request timeout |
 | LV13 | Overflow delivery deadline on the existing device (2.8.6) | **17 minutes** after the provisioning is sent (E9), on the suspend-counting monotonic clock; bundle fetch every 10 s | Derived. E9 comes after the bundle was published, and the new device accepts a provisioning (N6) at the latest at the end of the read grace, 180 s after that publication (120 s invitation plus LV1), so N6 comes at most 3 minutes after E9. The new device activates and publishes its bundle at the latest 12 minutes after N6 (LV12). The 2-minute publication margin of LV12 lets that bundle reach the nodes the existing device asks. 3 + 12 + 2 = 17. The same bound, counted from activation, is the new device's display bound | Derived from LV1 and LV12. The 2-minute margin and the 10 s interval are the proposed values of LV12, revisited with it when the client request timeout exists; the pacing of two fetch intervals between batches (D6) is a proposal tied to that interval |
@@ -1870,3 +1931,4 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-11-05 | PS-738 (sdk-engineer; security-lead holder SL-HOLD-PS738) | 2.8.4 A9, recovery paragraph, point 2 case 4: the recovery uses the record `publication.pending.v1` of the linked device (2.8.5, card PS-817) for its own bundle and batch. The signed bytes and the peer id and address of the node the batch is signed for are kept before the keys and before the first request, and a resume sends those bytes again (ADR 0014 §2.6 rules 1 and 3, §2.9: the node answers a repeat as already applied); it signs nothing, a publication signed for another node is refused, and `recover --resume` (CLI) is the call. No wire, stored or signed byte of the protocol and no node behaviour changes |
 | 2026-11-07 | PS-1053 (technical-director TD-PS1053; TD-PS1034 follow-up) | Every citation of a numbered point of ADR 0011 §2.6 names its list (merge list). No rule, value or wire text changes |
 | 2026-11-07 | PS-516 (carries PS-820 and SL-PS820 F1, F2; R2 signed by the user 2026-11-07) | R2 rewritten for the per-(prefix, queue) sub-cap and the unknown-source share of ADR 0021 2.7: the queue cap is `max(budget / 64, 1 MiB)`, so the smallest budget has the 1 MiB queue too (the old "1 ticket at the smallest budget" is gone); an observer behind the existing device's own prefix blocks the provisioning with one ticket and one blob in the same queue (F1, LOW, queue path; it took 4 tickets from one prefix before PS-820; `Q` tickets at a quota of `Q` GiB), or through the node-wide share with unconfirmed junk in any other queue (F1, LOW, share path: 1 ticket at the smallest budget, about 4 over 4 queues at the default; the PS-828 retry does not heal it and it lasts until expiry or another node); from another prefix it takes 4 prefixes at every quota; after a restart a prefix's share is 256 KiB while the restored bytes last (F2, INFO: another unconfirmed blob in any queue of the node). The pinning test of R2 is `the_r2_bound_a_prefix_holds_a_quarter_of_the_queue_so_one_observer_blob_blocks_the_prefix` (it replaces `the_r2_bound_four_tickets_from_one_prefix_fill_the_default_queue_so_the_provisioning_is_refused`, deleted by PS-820). R8 notes that a restart raises the prefixes needed to fill the reserve from 4 to 16. 2.8.3 N6 and the queue-full paragraph name the new cost. No wire change, no new setting, no rule change |
+| 2026-11-07 | PS-972 (sdk-engineer; ruling SL-ASK-F06S3 option A, holder SL-HOLD-PS972; spec §3.2 step 3 clarified by the producer 2026-11-06) | The value of step 3 is defined on each side. 2.4 defines the **account number**: the check-code function applied to the provisioned account, not to the temporary account (the step-1 and step-2 check code, which both devices derive from the same bundle and which says nothing about what was provisioned). 2.8.3 N8 and 2.8.4 "When the new device sends it": the new device shows the account number of the accepted provisioning (`CheckCode::of` the `AccountId` of the sender N5 bound to the seed), the existing device shows the account number of its own account only while its linking is pending; neither reads the temporary identity; both honest-node and late-put cases of R6 are stated; 2.8.4 also records, as a security-lead pick (the safest option), that the refusal of kind `0x02` goes to the reply node the caller names and never to an address from the unconfirmed provisioning, and that it is the only outbound request after the acceptance and before the confirmation (the threat model said that nonce, seed and one-account checks refuse an observer and that nothing is dialled before the confirmation; both were wrong, `docs/security/threat-model.md` 2.11 is corrected). A6, T12, R6, the PS-024 line of 2.13 and LV10 follow. The implemented value before this card was the check code of the temporary account on both sides, so T12 and R6 caught nothing (finding of SL-ASK-F06S3, HIGH); the card fixes `NewDeviceLinking::account_number` (renamed from `safety_number`) and adds `PendingLinking::account_number`. No primitive, no request, no wire change, no new value |

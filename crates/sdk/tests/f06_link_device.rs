@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Flow F06 (docs/flows.yaml, card PS-698): link a second device to an account
-//! by QR code with confirmation of the safety number, on the public network,
+//! by QR code with confirmation of the account number, on the public network,
 //! with two real devices and real nodes (spec section 7.2; ADR 0025 sections
 //! 2.8.3 to 2.8.5).
 //!
@@ -20,8 +20,9 @@
 //!   bundle and one-time prekeys (card PS-817);
 //! - the contact B is a second account with its own real profile and records.
 //!
-//! The steps, in order: the invitation, the QR text scanned by A1, the safety
-//! number shown alike on both screens and confirmed on both devices, the
+//! The steps, in order: the invitation, the QR text scanned by A1, the account
+//! number (spec section 3.2 step 3) shown alike on both screens, and different
+//! from the step-2 check code, and confirmed on both devices, the
 //! provisioning, the reply, `DeviceList` v2, the bundle, and the first message
 //! both ways, each sealed from the bundle the other side fetched from a node. Then the new device restarts: the
 //! test drops every handle and runs the real `pigeon-cli receive` as a separate
@@ -81,6 +82,7 @@ use pigeon_sdk::{
         CarriedGrant, CodeOrigin, GrantSender, LinkingState, NewDeviceLinking, NodeAddresses,
         OwnDevice, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
     },
+    linking_code::CheckCode,
     new_device_draft::{DraftEnvironment, MemoryDrafter, publish_new_device_keys},
     port::{DirectoryConnector, NodeConnector as _, OutboundNode as _, OwnMailboxNode as _},
     resolve_peer,
@@ -408,7 +410,7 @@ impl Flow {
     }
 
     /// Steps 2 and 3: A1 reads the code text as scanned (a QR scan, so the
-    /// safety numbers are compared on screen, not typed), checks the bundle at
+    /// check codes are compared on screen, not typed), checks the bundle at
     /// the node, confirms the number it shows and provisions the seed, the
     /// records and the grant of its own mailbox through the node's intro queue.
     /// Returns that mailbox, on A1's node, where the new device's reply goes.
@@ -440,7 +442,7 @@ impl Flow {
         assert_eq!(
             existing_screen.split(' ').count(),
             4,
-            "the safety number is shown in four groups"
+            "the step-2 check code is shown in four groups"
         );
         let confirmed = offer.confirm_displayed_match().expect("E8");
         let records = existing
@@ -472,16 +474,36 @@ impl Flow {
             .expect("E9");
         assert_eq!(linking.poll().await, Ok(Watch::Accepted));
         assert_eq!(linking.carried_grant_count(), 1);
-        let new_device_screen = linking.safety_number().expect("shown once accepted");
+        let new_device_screen = linking.account_number().expect("shown once accepted");
+        let existing_account_number = existing_linking
+            .lock()
+            .await
+            .pending()
+            .expect("the provisioning started a pending linking")
+            .account_number();
         assert_eq!(
             new_device_screen.to_display_text(),
+            existing_account_number.to_display_text(),
+            "step 3: the user sees the same account number on both screens"
+        );
+        assert!(
+            new_device_screen.matches(&existing_account_number.to_display_text()),
+            "step 3: the comparison of the two account numbers succeeds"
+        );
+        assert_eq!(
+            new_device_screen,
+            CheckCode::of(&existing.account_id),
+            "step 3: the number is the account number of the account being linked"
+        );
+        assert_ne!(
+            new_device_screen.to_display_text(),
             existing_screen,
-            "the user sees the same safety number on both screens"
+            "step 3 is not the step-2 check code of the temporary account"
         );
         mailbox
     }
 
-    /// The new device's user confirms the safety number, then the reply goes to
+    /// The new device's user confirms the account number, then the reply goes to
     /// A1's mailbox with the new device's own mailbox registered on its node.
     async fn reply(
         &self,
@@ -505,7 +527,7 @@ impl Flow {
     }
 
     /// Step 4: A1 reads the reply through the A1 path (the linking handler
-    /// first), confirms the safety number and lists the new device: `DeviceList`
+    /// first), confirms the account number and lists the new device: `DeviceList`
     /// v2 is signed and published, and the new device's grants are stored.
     async fn existing_lists_the_new_device(&self, mailbox: &OwnMailbox) {
         let existing = &self.existing;

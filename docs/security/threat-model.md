@@ -245,7 +245,7 @@ Revocation is a defence against one situation: a device that is gone and still l
 anyone who holds the seed, and a revoked device that still holds the seed is such a person. Both halves follow.
 
 **What a seed holder can do.** The seed is sent to every device that is linked, and a device that is already linked
-keeps it ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices)). It is not a take-back: the safety-number
+keeps it ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices)). It is not a take-back: the account-number
 comparison at step 3 cannot recall it, and "only a new account stops someone who has it"
 ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery)).
 The seed gives the identity key, and the identity key is the only authority over the `DeviceList` and the other
@@ -712,7 +712,7 @@ These are the mitigations that the rows below cite by name.
 What none of these can do: the existing device cannot tell whose hands the new device is in. Every check above proves
 that the code, the bundle and the key are consistent with each other, and none proves that the new device belongs to
 the user. The comparison at step 3 does not help either, because a device that received the seed shows the right
-safety number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices)).
+account number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices)).
 
 **Attack 1: an attacker-supplied QR or text code.**
 
@@ -797,7 +797,7 @@ safety number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devi
 
 - *Attacker:* the new device is the attacker's and shows what it likes: a branded "Pigeon Swarm" look-alike screen
   (or a web page, section 2.7), a check code that matches whatever the victim's device shows, and, after the seed has
-  been sent, the right safety number at step 3. A variant is a fake screen that asks the user to type the seed
+  been sent, the right account number at step 3. A variant is a fake screen that asks the user to type the seed
   ("recover your account") instead of linking.
 - *Mitigation today:* the screens that decide are on the existing device, which the attacker does not draw: M-ask,
   M-check-code, M-gate. The check code is computed from the key the existing device fetched, not from anything the new
@@ -837,13 +837,13 @@ the code, the provisioning and the answer that carries the new device's key.
 | **Replay** of an old bundle, provisioning, read or close proof, or answer | Clock window on the bundle, the node's lifetimes, node-bound one-time nonces, the new device's one-account rule, the existing device's one-reply rule | A closed bundle can be published again for a few minutes; it opens an empty queue nobody can read |
 | **Wrong-node code:** an edited code that names another node | The node is authenticated by the peer id in the code; the bundle must match the code's fingerprint; the provisioning is encrypted to the temporary identity | Denial of service, and that node learns the existing device's address and, if it relays the provisioning, the account (below) |
 | **Fingerprint substitution** | The fingerprint pins the bundle bytes, the account id must be the hash of the fetched key, and the 80-bit check code (section 2.10) differs for any other key | As section 2.10, attack 2 |
-| **A node or code observer provisions the new device with its own account** | The provisioning must carry a nonce that is only in the code, never at the node; the seed must belong to the account that sent it; two accounts read means everything is refused | An observer of the code who races alone is caught at the safety-number step, before activation |
-| **A correspondent that holds a write grant fakes the new device's answer** to get its own key into the `DeviceList` | The answer is accepted only while a linking is pending, only as a message that decrypts on the provisioning session, once, after both users confirmed the safety number | None found |
+| **A node or code observer provisions the new device with its own account** | The provisioning must carry a nonce that is only in the code, never at the node; the seed must belong to the account that sent it; two accounts read means everything is refused | An observer of the code who races alone is accepted by N1 to N6 and caught at step 3, before activation: the new device shows the observer's account number, which differs from the account number on the user's device (spec §3.2 step 3; ADR 0025 2.8.4, T12, R6; tests `an_observer_with_the_nonce_alone_is_accepted_and_the_new_device_shows_its_account_number`, `when_the_users_provisioning_lands_after_the_decision_the_two_account_numbers_differ`). With an honest node the user's own send fails once the invitation is closed and the user's device shows no number, while the new device shows the observer's; the user must not activate a device that shows a number the existing device does not |
+| **A correspondent that holds a write grant fakes the new device's answer** to get its own key into the `DeviceList` | The answer is accepted only while a linking is pending, only as a message that decrypts on the provisioning session, once, after both users confirmed the account number | None found |
 
 **What the node of the code learns.** The provisioning travels like any blob, and its clear header and the libsignal
 session start name the sender's account (spec §4.8, "Swarm node" row; sealed sender is Phase 2). So that node learns
 **that the account adds a device, when, and the addresses of both devices**. It does not learn the seed, the grants,
-their number or the safety number. Not protected in v1 (ADR 0025 R7).
+or their number. It does learn the sender's account (the session start names it), so the account number of step 3 is no secret from it. Not protected in v1 (ADR 0025 R7).
 
 **Memory.** The temporary keys and the temporary session live only in memory and are wiped at the end; libsignal's own
 copies are not wiped, as for every session (ADR 0025 R9; ADR 0001 section 3).
@@ -857,7 +857,7 @@ inside the encrypted provisioning. The rows below hold under that design.
 | Attack | What stops it | What remains |
 |---|---|---|
 | **The node of the code learns the account's private nodes** from the provisioning | The addresses travel inside the provisioning, which is encrypted to the new device and always the same size | Nothing learned |
-| **A code observer steers the new device to nodes of its choice** by provisioning its own account with its own addresses | The nonce, seed and one-account checks refuse it, and the new device dials nothing before the user confirmed the safety number | None found |
+| **A code observer steers the new device to nodes of its choice** by provisioning its own account with its own addresses | The nonce, seed and one-account checks do not refuse an observer who provisions alone (it passes N1 to N6, T12); step 3 shows the observer's account number, so the user's comparison refuses it before activation. After the acceptance and before the user confirmed, the only outbound request is the one refusal `Put` (kind `0x02`: two plaintext bytes, padded and sealed) to the reply node the caller names, never an address taken from the unconfirmed provisioning; the new device dials no node of its own and fetches no directory (ADR 0025 2.8.4; test `numbers_differ_after_an_observer_provisioning_sends_only_the_refusal_and_wipes`). The trailer of client-endpoint hints (ADR 0026 N9) is not built yet: the card that builds it adds the test that none of its addresses is dialled before the confirmation | A user who confirms a number that does not match links the new device into the observer's account and gives it the observer's node addresses; with an honest node the user's seed never left the user's device (the user's own send failed), with a late put it was already sent |
 | **A malformed or hostile address list** (oversized, out of order, a network outside the account, the public network, a non-canonical or relayed address) | Every count and length is capped before parsing; the list is parsed strictly with the same parser as rendezvous client addresses; any failure refuses the whole provisioning | A genuine list may name LAN addresses (allowed for LAN-only networks): at most 8 authenticated dials per network |
 | **A listed node that has moved or has another key** | Each dial is authenticated by the peer id in the address; a mismatch is a failure, never a fallback | Linking fails closed and the new device wipes what it received; the seed was already sent (ADR 0025 R6). A host that now sits at a listed address with another peer id still completes the transport handshake, so it learns the new device's IP before the new device closes the connection |
 | **A listed node that was expelled from the network** and still answers | None: the peer id proves the node's key, not its current membership (an expelled node keeps its key and a client cannot verify membership) | That node can drop the reply, serve a stale but validly signed `DeviceList`, or take a mailbox registration that no member replicates; the same already holds for any client's peer cache (ADR 0026 H-R5) |

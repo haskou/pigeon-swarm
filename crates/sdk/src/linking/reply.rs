@@ -14,7 +14,7 @@
 //! ascending by network id, so one reply has one encoding.
 //!
 //! The reply may carry private write keys, so the writer builds the padded
-//! plaintext inside one `SecretPayload` (ADR 0021 section 2.5, "Secret
+//! plaintext inside one `SecretPayload` (ADR 0021 section 2.2, "Secret
 //! exits"): it never passes through a plain `Vec`. The padding is the normal
 //! rule of `pigeon_core::padding` (the smallest bucket that holds the reply).
 

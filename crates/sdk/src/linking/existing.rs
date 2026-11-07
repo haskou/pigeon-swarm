@@ -97,7 +97,9 @@ impl ExistingDevice {
     }
 
     /// The linking in progress, if any and not timed out. A linking whose
-    /// timeout is over is wiped here and reads as none.
+    /// timeout is over is wiped here and reads as none. The number to show at
+    /// step 3 is [`PendingLinking::account_number`], so it is available only
+    /// through this call and only while the linking is pending.
     pub fn pending(&mut self) -> Option<&mut PendingLinking> {
         self.end_pending_at_timeout();
         self.pending.as_mut()

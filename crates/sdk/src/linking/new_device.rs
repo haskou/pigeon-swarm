@@ -18,9 +18,9 @@
 //!   N1 to N6 and confirms the blobs it judged (ADR 0025 section 2.8.3). The
 //!   first accepted provisioning withdraws the invitation at the node (N7: no
 //!   other blob can arrive then) and starts the clock of the wait (`accepted_at`).
-//! - **Accepted**: the provisioning is held in memory. [`NewDeviceLinking::
-//!   confirm_safety_number`] records the local user's confirmation. Only then
-//!   does [`NewDeviceLinking::send_reply`] do anything: it fetches the
+//! - **Accepted**: the provisioning is held in memory; [`NewDeviceLinking::account_number`]
+//!   is the number to show and [`NewDeviceLinking::confirm_safety_number`] records the
+//!   local user's confirmation. Only then does [`NewDeviceLinking::send_reply`] act: it fetches the
 //!   `DeviceList` (R3), makes the keys of the new device, registers its
 //!   mailboxes and sends the one reply. If the user says the numbers differ,
 //!   [`NewDeviceLinking::numbers_differ`] sends the reply of kind "refused"
@@ -223,8 +223,8 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         }
     }
 
-    /// The provisioning that was accepted and not yet answered, from which the
-    /// caller computes the safety number to show.
+    /// The provisioning accepted and not yet answered; the number to show is
+    /// [`NewDeviceLinking::account_number`], not one derived from this.
     #[must_use]
     pub fn accepted(&self) -> Option<&AcceptedProvisioning> {
         match &self.stage {
@@ -308,7 +308,7 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
             RoundOutcome::Accepted(provisioning) => {
                 let temporary_identity_key = *invitation.identity()?.identity_public_key();
                 // N7: the invitation is withdrawn now, so the code is no longer
-                // usable at the node while the user compares the safety numbers
+                // usable at the node while the user compares the account numbers
                 // (ADR 0025 section 2.8.3). A refused close is only logged; the
                 // node's own expiry removes what it leaves.
                 complete_quietly(invitation).await;
@@ -325,8 +325,8 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         }
     }
 
-    /// Records that the local user confirmed the safety number (spec section
-    /// 3.2). Until then no reply is sent.
+    /// Records that the local user confirmed that the account numbers match
+    /// (spec section 3.2 step 3). Until then no reply is sent.
     ///
     /// # Errors
     ///

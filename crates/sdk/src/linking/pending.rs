@@ -4,7 +4,8 @@
 //! Created when the provisioning is sent. It holds, in memory only, the
 //! temporary session (state `0x02`: one message sent, one `SignalMessage` to
 //! accept), the temporary account and keys, the send time, whether the local
-//! user confirmed the safety number, and the grants that did not fit the
+//! user confirmed that the account numbers match (spec section 3.2 step 3;
+//! [`PendingLinking::account_number`]), and the grants that did not fit the
 //! provisioning. At most one exists per device. It ends, and is wiped, at the
 //! first of: a reply applied (A9), a reply of kind "refused" or one that fails
 //! A3, A7 or A8, the local user's "the numbers differ" or cancel, the timeout
@@ -25,6 +26,7 @@ use pigeon_crypto::{
 };
 
 use super::{payload::CarriedGrant, reply::ConfirmedReply};
+use crate::linking_code::CheckCode;
 
 /// How long a pending linking waits for the reply: 10 minutes after the
 /// provisioning was sent (ADR 0025 section 2.8.4, value LV10, confirmed by the
@@ -157,13 +159,30 @@ impl PendingLinking {
         &self.temporary_device_key
     }
 
-    /// Whether the local user confirmed the safety number (A6).
+    /// The account number of spec section 3.2 step 3 on this device: the check
+    /// code of this device's own account (the account the provisioning was sent
+    /// for, [`PendingLinking::authorized_for`]), which the user compares with
+    /// what the new device shows. It is not the step-2 check code of the
+    /// temporary account and not the safety number of a contact.
+    ///
+    /// It exists only while this linking is pending: the linking state hands
+    /// out a `PendingLinking` only until the timeout of
+    /// [`PENDING_LINKING_TIMEOUT`], a cancel or a reply that ends it. It is
+    /// computed from the public account id on each call and reads nothing of the
+    /// temporary identity.
+    #[must_use]
+    pub fn account_number(&self) -> CheckCode {
+        CheckCode::of(&self.own_account)
+    }
+
+    /// Whether the local user confirmed that the account numbers match (A6).
     #[must_use]
     pub const fn safety_number_confirmed(&self) -> bool {
         self.safety_number_confirmed
     }
 
-    /// Records that the local user confirmed the safety number on this device.
+    /// Records that the local user confirmed on this device that the account
+    /// number ([`PendingLinking::account_number`]) matches the new device's.
     pub const fn confirm_safety_number(&mut self) {
         self.safety_number_confirmed = true;
     }

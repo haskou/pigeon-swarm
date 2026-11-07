@@ -24,6 +24,8 @@
 mod activation_tail;
 #[path = "linking_new_device/memory_draft.rs"]
 mod memory_draft;
+#[path = "linking_new_device/observer.rs"]
+mod observer;
 #[path = "linking_new_device/refused.rs"]
 mod refused;
 mod support;
@@ -82,9 +84,10 @@ const NETWORK: &[u8] = b"public";
 const NETWORK_HEX: &str = "7075626c6963";
 const SEED_TEXT: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
-/// A node that takes mailboxes and identities of the network.
-fn spawn_node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
+/// A node that takes mailboxes and identities of the network, with the extra
+/// flags `extra` (none for most tests).
+fn spawn_node(extra: &[&str]) -> (NodeProcess, String) {
+    let mut flags = vec![
         "--allow-new-mailboxes",
         "--max-mailboxes",
         "16",
@@ -93,7 +96,9 @@ fn spawn_node() -> (NodeProcess, String) {
         "10",
         "--served-network",
         NETWORK_HEX,
-    ]);
+    ];
+    flags.extend_from_slice(extra);
+    let node = NodeProcess::spawn_with(&flags);
     let address = node.address();
     (node, address)
 }
@@ -228,7 +233,13 @@ struct Existing {
 
 impl Existing {
     fn new() -> Self {
-        let account = Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
+        Self::with_seed(SEED_TEXT)
+    }
+
+    /// The first device of the account of `seed_text`, with the records it
+    /// signed.
+    fn with_seed(seed_text: &[u8; 64]) -> Self {
+        let account = Account::from_seed_bytes(seed_text, RegistrationId::generate()).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[NETWORK.to_vec()]).unwrap();
         let records = support::first_records(&account, &device_key, networks, &SystemClock);
@@ -292,17 +303,22 @@ impl Existing {
 struct World {
     _nodes: Vec<NodeProcess>,
     addresses: Vec<String>,
-    existing: Existing,
+    existing: Arc<Existing>,
     mailbox: OwnMailbox,
     _mailbox_profile: TestProfile,
 }
 
 impl World {
     async fn new() -> Self {
-        let spawned: Vec<(NodeProcess, String)> = (0..3).map(|_| spawn_node()).collect();
+        Self::with_node_flags(&[]).await
+    }
+
+    /// A world whose three nodes take the extra flags `extra`.
+    async fn with_node_flags(extra: &[&str]) -> Self {
+        let spawned: Vec<(NodeProcess, String)> = (0..3).map(|_| spawn_node(extra)).collect();
         let addresses: Vec<String> = spawned.iter().map(|(_, address)| address.clone()).collect();
         let nodes = spawned.into_iter().map(|(node, _)| node).collect();
-        let existing = Existing::new();
+        let existing = Arc::new(Existing::new());
         for address in &addresses {
             publish(
                 address,
@@ -318,19 +334,7 @@ impl World {
             .await;
         }
         let profile = TestProfile::new();
-        let mailbox = profile.vault().create(&network(), &SystemClock).unwrap();
-        let record = MailboxRegistration::sign(
-            mailbox.mailbox_key(),
-            mailbox.registration_version(),
-            &mailbox.write_key().public_key().unwrap(),
-        )
-        .unwrap();
-        Libp2pNode::<ClassU>::connect(&addresses[1])
-            .await
-            .unwrap()
-            .register(&record)
-            .await
-            .unwrap();
+        let mailbox = registered_mailbox(&profile, &addresses[1]).await;
         Self {
             _nodes: nodes,
             addresses,
@@ -366,6 +370,24 @@ impl World {
     }
 }
 
+/// A new mailbox in `profile`, registered on the node at `address`.
+async fn registered_mailbox(profile: &TestProfile, address: &str) -> OwnMailbox {
+    let mailbox = profile.vault().create(&network(), &SystemClock).unwrap();
+    let record = MailboxRegistration::sign(
+        mailbox.mailbox_key(),
+        mailbox.registration_version(),
+        &mailbox.write_key().public_key().unwrap(),
+    )
+    .unwrap();
+    Libp2pNode::<ClassU>::connect(address)
+        .await
+        .unwrap()
+        .register(&record)
+        .await
+        .unwrap();
+    mailbox
+}
+
 async fn publish(address: &str, kind: RecordKind, bytes: Vec<u8>) {
     DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
         .publish_record(kind, bytes)
@@ -383,6 +405,8 @@ struct Recording {
     on_own: Box<dyn Fn() + Send + Sync>,
     on_outbound: Box<dyn Fn() + Send + Sync>,
     own_connections: Arc<AtomicUsize>,
+    /// The addresses the device dialled for an outbound `Put`, in order.
+    outbound: Arc<Mutex<Vec<String>>>,
 }
 
 impl Recording {
@@ -401,6 +425,7 @@ impl Recording {
             on_own: Box::new(|| {}),
             on_outbound: Box::new(|| {}),
             own_connections: Arc::new(AtomicUsize::new(0)),
+            outbound: Arc::new(Mutex::new(Vec::new())),
         };
         (recording, directory)
     }
@@ -416,6 +441,11 @@ impl Recording {
     fn on_outbound(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
         self.on_outbound = Box::new(hook);
         self
+    }
+
+    /// Every address the device dialled for an outbound `Put`, in order.
+    fn outbound_dials(&self) -> Vec<String> {
+        self.outbound.lock().unwrap().clone()
     }
 
     /// How many connections to the device's own node were opened.
@@ -435,6 +465,7 @@ impl NodeConnector for Recording {
     }
 
     async fn connect_outbound(&self, address: &str) -> Result<Self::Outbound, TransportError> {
+        self.outbound.lock().unwrap().push(address.to_owned());
         let node = self.inner.connect_outbound(address).await;
         (self.on_outbound)();
         node

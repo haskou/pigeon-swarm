@@ -4,7 +4,7 @@
 //! list alone, kept as persistent state next to the stored record.
 //!
 //! An owner device may publish a higher version that did not see a
-//! revocation yet (ADR 0011 section 2.6 point 4). A node that took the latest
+//! revocation yet (ADR 0011 section 2.6, merge list, point 4). A node that took the latest
 //! list would then let a revoked key write bundles and prekeys again. So
 //! [`DeviceListJoin::accept`] verifies a received list exactly as a contact
 //! does ([`VerifiedDeviceList::verify`] with the known list), and in addition

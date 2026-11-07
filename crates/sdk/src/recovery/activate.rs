@@ -37,7 +37,7 @@ pub struct Recovered {
 
 impl RecoveryCandidate {
     /// The device id this device takes: the lowest free id of the fetched
-    /// list (ADR 0025 A9; ADR 0011 section 2.6 points 2 and 4).
+    /// list (ADR 0025 A9; ADR 0011 section 2.6, merge list, points 2 and 4).
     ///
     /// # Errors
     /// [`RecoveryError::Sdk`] with `NoFreeDeviceId` when all 127 ids are held.

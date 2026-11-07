@@ -172,7 +172,7 @@ impl ExistingDevice {
             .await
             .map_err(StepFourError::Fetch)?;
         // A standby device links nothing and a removed one signs nothing (ADR
-        // 0011 section 2.6 point 4, ADR 0027 section 2.3): refused before the
+        // 0011 section 2.6, merge list, point 4, ADR 0027 section 2.3): refused before the
         // reply is read, with the pending state ended like any refusal.
         if let Err(refusal) = step.profile.refuse_linking_unless_active(
             &account_id,

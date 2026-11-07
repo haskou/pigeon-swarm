@@ -31,7 +31,7 @@
 //! revoked key back. **At the cap** ([`MAX_DEVICE_ENTRIES`]) nothing can be
 //! added, but a revocation still can: it changes an entry, it adds none.
 //! **A list at or below the held version** still teaches its tombstones
-//! ([`VerifiedDeviceList::learn_from_stale`], ADR 0011 section 2.6 point 6).
+//! ([`VerifiedDeviceList::learn_from_stale`], ADR 0011 section 2.6, merge list, point 6).
 //!
 //! **Why reusing an id is safe** (decision S2, ADR 0011 section 2.6): the
 //! argument is in the documentation of the private `entry` module.
@@ -258,7 +258,7 @@ impl VerifiedDeviceList {
     ///
     /// The result is `known`'s devices merged with the received ones, never
     /// the received ones alone (security-lead finding on PS-020; ADR 0011
-    /// section 2.6 point 4): an owner device may publish a higher version that
+    /// section 2.6, merge list, point 4): an owner device may publish a higher version that
     /// did not see a revocation yet, and replacing would bring the revoked key
     /// back. The result carries the received version. If the join would pass
     /// [`MAX_DEVICE_ENTRIES`], the result is `known` with the received
@@ -311,7 +311,7 @@ impl VerifiedDeviceList {
     }
 
     /// Learns the tombstones of a received `DeviceList` whose version is at or
-    /// below the held list's (ADR 0011 section 2.6 point 6; the client side
+    /// below the held list's (ADR 0011 section 2.6, merge list, point 6; the client side
     /// of ADR 0014 section 2.4, and the same code as
     /// `DeviceListJoin::learn_from_stale`): `held` is the list this verifier
     /// holds for the account, `keys` the account's keys.

@@ -28,7 +28,7 @@ use super::{PREKEY_BATCH_DOMAIN, decode_canonical, device_id_from_wire, exact, w
 use crate::identity_records::ACCOUNT_ID_BYTES;
 
 /// One one-time prekey: libsignal's id and the 33-byte key. Unsigned by the
-/// identity (ADR 0011 §2.6 point 3); the batch signature covers it. Public
+/// identity (ADR 0011 §2.6, bundle list, point 3); the batch signature covers it. Public
 /// data; `pigeon-crypto` checks the key form.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OneTimePrekey {

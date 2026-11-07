@@ -55,7 +55,7 @@ pub(crate) enum Standing {
     /// also carries its id**: the key is the larger one that holds the id over
     /// the other, or the smaller one on standby beside it. Either way the
     /// recovering profile would shadow or be shadowed for good (ADR 0011
-    /// section 2.6 point 4).
+    /// section 2.6, merge list, point 4).
     Shared,
     /// The key is not in the list, or not under the id of the device.
     Absent,

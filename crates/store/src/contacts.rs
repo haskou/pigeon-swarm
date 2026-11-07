@@ -28,7 +28,7 @@
 //!
 //! **Revoked keys** (PS-464) are the `(device id, device key)` entries the
 //! profile learned were revoked, from the newest `DeviceList` or from older or
-//! forked ones (ADR 0011 section 2.6 points 4, 6 and 6.1). The newest list may
+//! forked ones (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1). The newest list may
 //! omit them, and the joined list exists only in memory, so the set is kept
 //! beside it and **only grows**: a replacement must hold the key of every
 //! entry the stored contact had, whatever the list version ([`replace`]), and

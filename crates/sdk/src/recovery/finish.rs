@@ -49,7 +49,7 @@ pub enum Removal {
     /// its first keep). Recover again.
     NothingWasSent,
     /// A verified list that a node serves shows the key of the profile revoked
-    /// (ADR 0011 section 2.6 point 1: a revoked key is never valid again).
+    /// (ADR 0011 section 2.6, merge list, point 1: a revoked key is never valid again).
     /// Recover again, on the same path, with a fresh key and the lowest free
     /// id.
     KeyRevoked,

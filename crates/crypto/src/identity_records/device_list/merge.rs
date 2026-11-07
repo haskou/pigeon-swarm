@@ -42,7 +42,7 @@ pub(super) fn join(
 /// nothing else added: the fallback of a contact whose join would pass the cap
 /// (`VerifiedDeviceList::verify`). A key `ours` holds is revoked; a key it
 /// lacks is added as revoked while there is room under the cap (ADR 0011
-/// section 2.6 point 6.3: a revocation the contact has room for is never
+/// section 2.6, merge list, point 6.3: a revocation the contact has room for is never
 /// dropped, or a later list that lists the key would make it active). An
 /// addition the contact cannot hold is not trusted.
 ///
@@ -124,7 +124,7 @@ mod tests {
         set
     }
 
-    /// ADR 0011 section 2.6 point 6.3: a tombstone the contact has no room
+    /// ADR 0011 section 2.6, merge list, point 6.3: a tombstone the contact has no room
     /// for is dropped, and the key stays unknown to it. A later list that
     /// lists that key (an owner device that never saw the tombstone) must not
     /// make it active: the held set is full, so the join passes the cap and

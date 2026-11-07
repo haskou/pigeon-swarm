@@ -2,7 +2,7 @@
 //! The revoked device keys of a contact: a set that only grows (PS-464).
 //!
 //! The account's newest `DeviceList` may omit a revocation an older or forked
-//! list published (ADR 0011 section 2.6 points 4, 6 and 6.1), so the contact
+//! list published (ADR 0011 section 2.6, merge list, points 4, 6 and 6.1), so the contact
 //! keeps each revoked `(device id, device key)` it learned beside the newest
 //! list. The store checks the shape only: every key canonical, at most
 //! [`MAX_REVOKED_KEYS`] entries, one entry per key, ascending key order (so

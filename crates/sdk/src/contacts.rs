@@ -24,7 +24,7 @@
 //!
 //! - **Revocations outlive the list that carried them** (PS-449, PS-464). A
 //!   newest list may omit a revocation an older one published (ADR 0011
-//!   section 2.6 points 4 and 6), and the joined list holds it only in
+//!   section 2.6, merge list, points 4 and 6), and the joined list holds it only in
 //!   memory. So the contact keeps the newest signed `DeviceList` **and a
 //!   never-shrinking set of revoked `(device id, device key)` entries** learned
 //!   from it and from older or forked lists (user decision 2026-10-24). After
@@ -250,7 +250,7 @@ struct AcceptedList {
 /// signed by the account and revokes something the contact does not have
 /// revoked, the contact learns that revocation (see the module
 /// documentation). The contact keeps its newest list and version. So does a
-/// **fork**, another list signed for the held version (ADR 0011 section 2.6
+/// **fork**, another list signed for the held version (ADR 0011 section 2.6, merge list,
 /// point 6.1): the contact learns its revocations, and the [`Acceptance`]
 /// still says it was an equivocation, so the caller can store what was
 /// learned and report it.

@@ -26,7 +26,7 @@
 //! signed twice. The revocation is learned where the contact is stored:
 //! `contacts::accept` takes the [`SdkError::PeerEquivocation`] of a
 //! `DeviceList` to the stale step, stores what the fork teaches and still
-//! reports the equivocation (ADR 0011 section 2.6 point 6.1, PS-460).
+//! reports the equivocation (ADR 0011 section 2.6, merge list, point 6.1, PS-460).
 
 use pigeon_crypto::{
     account::AccountId,

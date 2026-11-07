@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! An equal-version fork (ADR 0011 section 2.6 point 6.1): two owner devices
+//! An equal-version fork (ADR 0011 section 2.6, merge list, point 6.1): two owner devices
 //! published version 6, one revoking `K` and one not.
 
 use pigeon_crypto::{device_auth::DeviceAuthKey, error::RecordError};

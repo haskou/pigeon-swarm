@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A contact that did not change between the read and the transaction is still
 //! checked inside the transaction: another handle may have stored a revocation
-//! in that gap (ADR 0011 section 2.6 step 6).
+//! in that gap (ADR 0011 section 2.6, decrypt-then-bind list, step 6).
 
 use super::*;
 

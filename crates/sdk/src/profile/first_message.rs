@@ -286,7 +286,7 @@ impl ProfileInbox<'_> {
         Ok(opened.plaintext)
     }
 
-    /// A session-starting message: ADR 0011 section 2.6, steps 1 to 6.
+    /// A session-starting message: ADR 0011 section 2.6, decrypt-then-bind list, steps 1 to 6.
     fn open_first_message(
         &self,
         inbox: &mut Inbox,

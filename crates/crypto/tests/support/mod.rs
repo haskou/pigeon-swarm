@@ -235,7 +235,7 @@ impl Peer {
 
     /// This peer, holding `held` sessions and `prekeys`, opens a session-starting
     /// message from `initiator` and binds it (the honest receiver of ADR 0011
-    /// section 2.6, steps 3 and 5). The plaintext of the result starts with the
+    /// section 2.6, decrypt-then-bind list, steps 3 and 5). The plaintext of the result starts with the
     /// 64 binding bytes; [`payload_of`] cuts them.
     pub fn open_first(
         &self,

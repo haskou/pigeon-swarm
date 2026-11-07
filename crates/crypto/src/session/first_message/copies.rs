@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The copies a first message is opened on (ADR 0011 section 2.6, step 3): a
+//! The copies a first message is opened on (ADR 0011 section 2.6, decrypt-then-bind list, step 3): a
 //! fresh [`Session`] built from the borrowed prekeys that receives a copy of
 //! what the caller holds, so the held sessions are only read.
 

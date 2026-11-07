@@ -449,7 +449,7 @@ async fn a_revocation_the_node_hides_is_not_lost_from_the_new_list() {
     assert_eq!(
         linked.device_id(),
         device(2),
-        "the id of a revoked key is free again (ADR 0011 section 2.6 point 2)"
+        "the id of a revoked key is free again (ADR 0011 section 2.6, merge list, point 2)"
     );
 }
 

@@ -3,7 +3,7 @@
 //! and 52 of the ruling on D1): only a key this run listed and kept is listed
 //! again, and only under the id the first round gave it. Every other key the
 //! lists already hold is refused (ADR 0025 2.8.4, A9 points 1 and 2; ADR 0011
-//! section 2.6 point 4; ADR 0027 sections 2.3 and 2.4).
+//! section 2.6, merge list, point 4; ADR 0027 sections 2.3 and 2.4).
 
 use pigeon_core::error::CoreError;
 use pigeon_crypto::{

@@ -146,7 +146,7 @@ pub enum SdkError {
     #[error(transparent)]
     SeedConfirmation(#[from] ConfirmError),
     /// This device's own key is on standby (a larger key holds its device id,
-    /// ADR 0011 section 2.6 point 4): it links no device and revokes no other
+    /// ADR 0011 section 2.6, merge list, point 4): it links no device and revokes no other
     /// device; it may revoke its own key and link again.
     #[error("this device is on standby: it may only revoke its own key")]
     OwnKeyStandby,

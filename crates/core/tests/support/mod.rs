@@ -367,7 +367,7 @@ pub fn reused_id(seed: &[u8; 64]) -> Peer {
 /// holder of the claimed id: `holder` is both the provisional holder and the
 /// device the message is bound to. The attached records are not read, which is
 /// what happens when the held list is newer than the attached one and decides
-/// who holds the id (ADR 0011 section 2.6, step 4).
+/// who holds the id (ADR 0011 section 2.6, decrypt-then-bind list, step 4).
 pub fn open_first_as_holder(
     receiver: &Peer,
     inbox: &mut TestInbox,

@@ -196,6 +196,14 @@ Spec §3.1; dual signatures from ADR 0012 §2.8. Code: `crates/proto/src/identit
 (wire form, structure, signed bytes) and `crates/crypto/src/identity_records/` (keys, account, version, signatures,
 merge).
 
+**Citing the numbered lists of this section.** Four numbered lists of this section are cited by point or step from
+other documents and from code, so a citation names its list by a label, as in "ADR 0011 §2.6, merge list, point 4":
+the *merge list* is the numbered list after "Devices keyed by key, ids reused" (points 1 to 6; the sub-points of
+point 6 are cited as 6.1 to 6.8); the *bundle list* is the numbered list after "The device bundle record is not
+signed by the identity key" (points 1 to 3); the *record check list* is the receiver order (1) to (7) of "Wire form
+and canonical rebuild" (cited as steps); the *decrypt-then-bind list* is the numbered list after "Decrypt-then-bind"
+(steps 1 to 6). A label names an existing list and changes no rule.
+
 **Signed bytes.** The layouts of 2.2: the domain, then `account_id` and `version` (the context binding of 2.1), then
 the record's fields. Integers are big-endian; every variable part has a length prefix and every list a count, so the
 message parses without its total length. Lists are strictly ascending (sorted, no duplicates), so a list has one
@@ -1096,7 +1104,7 @@ identity signature and no domain:
    reused id gets a new session (S2 above);
 3. what stays unsigned is what Signal's server also serves unsigned: the one-time prekeys and the registration id. A
    swarm node that withholds a one-time prekey lowers the initial message to the no-one-time-prekey case of PQXDH; one
-   that swaps it for its own makes the first message undeliverable (ADR 0014 2.6); it learns no key in either case.
+   that swaps it for its own makes the first message undeliverable (ADR 0014 §2.6); it learns no key in either case.
    Signing every bundle publication with the identity would put a 3.3 KB dual signature on every one-time-prekey refill
    and bring the identity key into a hot path for this.
 
@@ -1851,3 +1859,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-11-07 | PS-1044 (technical-director TD-PS1044; TD-PS1039 follow-up) | 2.7 "Finality", Property: states its scope, validity (S5): a spine entry that met its threshold stands against every side entry, no admission and no seal can invalidate it, none takes its height, and it is never judged again because of a seal that it does not list (before: "is final against every side entry: no admission and no seal ... can remove it from the canonical spine or invalidate it"); a new paragraph "Head and finality are outside this property" points to ADR 0024 §2.9 (§2.5, §2.6 H4 c and H10 a): a seal that reaches the witnesses before an entry is justified beats that entry when it needs that administrator's approval and omits its seal (it loses the provisional head and does not become final, even when it met its threshold first), and an entry justified or final first beats the later seal. No rule changed: the Property now matches the rules it points to, as the Answer to ADR 0023 §2.7 does |
 | 2026-11-07 | PS-1034 (technical-director TD-PS1034; C7 of SL-RULE-PS1023) | 2.6 bundle point 3: a swarm node that withholds a one-time prekey lowers the initial message to the no-one-time-prekey case of PQXDH; one that swaps it for its own makes the first message undeliverable (ADR 0014 §2.6 and SL-RULE-PS1023 C7: under an id the receiver does not hold, libsignal refuses it with `InvalidPreKeyId`; under an id it holds, the DH differs and decryption fails); it learns no key in either case (before: swap and withhold both lowered the initial message to the no-one-time-prekey case). Text of SL-RULE-PS1023 C7; no wire, stored or signed value changes: the point now matches ADR 0014 §2.6 |
 | 2026-11-07 | PS-1046 (technical-director TD-PS1046; TD-PS1044 follow-up, SL-PS1044-REV INFO-3, TD-PS1042-REV item 8) | 2.7 "Finality", Between spine entries: "no conflicting spine entry exists" (without an equivocation, a move or a stolen key) is its own sentence; every quorum-signed operation stands against every side entry as a matter of validity (S5) only; it is final only under ADR 0024 §2.5, and a seal of an administrator that reaches the witnesses before an entry is justified beats that entry when it needs that administrator's approval and omits its seal (ADR 0024 §2.9) (before: "every quorum-signed operation is final outright"). G1 decision and consequence 6: the sealed key's approvals count for nothing in entries that are not yet justified when the seal reaches the witnesses (ADR 0024 §2.9) (before: "not yet final"). Requirements on PS-552 item 8 keeps "not yet final" byte for byte: it is the requirement as asked, which ADR 0024 §2.9 quotes and sharpens to justified (ADR 0024 section 11, row 8). Amended by ADR 0024 block: the V2 checks "at least one witness" and "at most `MAX_WITNESSES` witnesses" in the state after each entry (ADR 0024 §2.3, ADR 0024 §2.16; before: only the first). No rule, value or wire text changed |
+| 2026-11-07 | PS-1053 (technical-director TD-PS1053; TD-PS1034 follow-up, SL-PS1034-REV INFO) | 2.6: a paragraph at the start names the four numbered lists that other documents and code cite by point or step (merge list, bundle list, record check list, decrypt-then-bind list), and every citation of a numbered point of this section names its list; bundle point 3 writes "ADR 0014 §2.6" with its section sign. No rule, value or wire text changes |

@@ -29,8 +29,8 @@ Facts this ADR builds on, each checked in the sources:
   hash of the identity key, and the version rule refuses an equal or lower version (ADR 0011 §2.6). Who submits a
   record therefore adds nothing to its authenticity.
 - The bundle is not identity-signed. Only the signed prekey and the Kyber prekey are signed (by libsignal's own
-  messages, ADR 0011 §2.3 b). The registration id and the one-time prekeys are unsigned (ADR 0011 §2.6, last
-  paragraph).
+  messages, ADR 0011 §2.3 b). The registration id and the one-time prekeys are unsigned (ADR 0011 §2.6, bundle list,
+  point 3).
 - A revoked device that holds the seed has the same identity key. A signed prekey and a Kyber prekey of a revoked
   holder of a device id still carry a valid identity signature. A bundle slot that is addressed only by (account,
   device id) is reused when the id is reused (ADR 0011 §2.6, "Devices keyed by key, ids reused").
@@ -211,8 +211,8 @@ on it, ADR 0004), never by a hand-written check in the node.
 | One-time prekey batch | The same key. | In this order (2.5, "Order for a prekey batch"): signature over the rebuilt, node-bound message (2.6); sequence rule against the floor; then, only for a batch that will be stored, the key forms; then the pool cap. |
 
 **The node's view of the `DeviceList` is the join, not the latest list.** An owner device may publish a higher version
-that did not see a revocation yet (ADR 0011 §2.6 point 4). The node would then authorize writes by a revoked key. So
-the node keeps, per account, the join of every `DeviceList` it accepted (the entry-wise join of ADR 0011 §2.6 point
+that did not see a revocation yet (ADR 0011 §2.6, merge list, point 4). The node would then authorize writes by a revoked key. So
+the node keeps, per account, the join of every `DeviceList` it accepted (the entry-wise join of ADR 0011 §2.6, merge list, point
 3, computed with the same `pigeon-crypto` code as the contacts' `VerifiedDeviceList::verify(…, Some(&known))`), and
 **refuses a new list that lists as not revoked a key the join holds as revoked** (`CONFLICT`: the publisher fetches,
 merges and publishes v+1). It serves the signed bytes of the highest accepted version, unchanged; the client joins on
@@ -251,7 +251,7 @@ that may be never. So the node **learns the tombstones of a stale list, and noth
    refused as a record (spec §3.1), and the answer is `STALE` with `current` whether or not a tombstone was learned, so
    the publisher fetches, merges and publishes the next version, as for `CONFLICT`.
 6. **At the cap.** A tombstone for a key the join does not hold and has no room for is dropped and is not new. Nothing
-   is lost: a join at the cap never adds a key (ADR 0011 §2.6 point 5), so that key can never become active here.
+   is lost: a join at the cap never adds a key (ADR 0011 §2.6, merge list, point 5), so that key can never become active here.
 
 Both orders of arrival of v4 (revokes K) and v6 (lists K, never saw v4):
 
@@ -281,7 +281,7 @@ never given; the rule guarantees that after it, no list of any version makes K a
   session with K starts through this node from then on; until then K is still an active writer here and a bundle that
   K signed may be served. A contact's existing session with K lasts until the contact holds a list that revokes K. The merged v7 closes it: the revoker's device gets `STALE` and merges, and
   revocations propagate with priority (spec §4.7 step 3). Two follow-ups close what remains: the same learning rule on
-  the client side (the client version rule of ADR 0011 §2.6 also refuses v4 after v6), **closed by ADR 0011 §2.6
+  the client side (the client version rule of ADR 0011 §2.6 also refuses v4 after v6), **closed by ADR 0011 §2.6, merge list,
   point 6 (code `VerifiedDeviceList::learn_from_stale`)**, and reconciliation that offers a lower
   `DeviceList` to a peer that holds a higher one (O7).
 
@@ -335,7 +335,7 @@ device downloads that bundle is decided by ADR 0025 (open point O3, closed).
 **After a linking publication that may have reached a node.** A `DeviceList` v+1 that the existing
 device sent for a linking, and whose storage it did not learn (no answer, a transport error, a refusal, a fetch that
 does not list the new key), may still be held and served by a node: it is signed by the account, so anyone who holds
-its bytes can publish it, and a join never drops an addition (ADR 0011 §2.6 point 3). The device's next own
+its bytes can publish it, and a join never drops an addition (ADR 0011 §2.6, merge list, point 3). The device's next own
 `DeviceList` is therefore signed above the highest of three versions, the list it kept before sending, the list it
 holds and the verified list it fetches, and revokes the key that list offered. It never signs another list at the kept
 version (a fork, 2.9) and never publishes the kept bytes again unchanged. The rule, where it applies, and its residuals
@@ -520,7 +520,7 @@ The node also deletes the bundle and the pool of a key as soon as an accepted `D
 
 **The purge deletes the bytes and the keys, never the floors.** A key can stop being the active
 holder and become it again without a revocation: it is standby while a concurrent key with a larger byte order holds
-the id, and active again when that key is revoked (ADR 0011 §2.6 point 4). If the purge also deleted the floors, an
+the id, and active again when that key is revoked (ADR 0011 §2.6, merge list, point 4). If the purge also deleted the floors, an
 older bundle or batch of that key, signed by it and still valid, could be replayed after the purge and accepted:
 the node would serve prekeys the device rotated out (an undeliverable first message, or less forward secrecy than the
 current bundle, at a time the replayer picks) or a one-time prekey already served (2.6 rule 1). It is not a
@@ -539,7 +539,7 @@ nothing else; a revoked key's row is kept too (simpler than a rule on the reason
 keeps one row per (account, key) in `crates/node/src/records/device_floors.rs`, and the purge
 (`crates/node/src/records/bundle/purge.rs`) deletes only the bundle bytes and the pool keys (5, F7).
 
-**One-time prekeys** are unsigned (ADR 0011 §2.6 point 3) and have a different job: each must be handed out **at most
+**One-time prekeys** are unsigned (ADR 0011 §2.6, bundle list, point 3) and have a different job: each must be handed out **at most
 once, to one sender**. Five rules follow.
 
 1. **Custody.** A one-time prekey is held by **exactly one node** and is never replicated, never put into the set
@@ -583,8 +583,8 @@ then has one property less: without the one-time key the initial message can be 
 limit (2.7).
 
 Unsigned stays unsigned: a node that swaps a one-time prekey for its own makes the first message undeliverable (the
-receiver does not hold the id) and learns nothing; that is the "withhold or swap" case of ADR 0011 §2.6 point 3, a
-denial of service on first contact that the client answers by trying another node.
+receiver does not hold the id) and learns nothing; that is the "withhold or swap" case of ADR 0011 §2.6, bundle list, point 3 (which covers both the withheld and the
+swapped one-time prekey), a denial of service on first contact that the client answers by trying another node.
 
 ### 2.7 One-time prekey rate limit (user decision 2026-10-24)
 
@@ -680,7 +680,7 @@ subject that only goes up.**
 | Device bundle | the highest accepted `DeviceBundle.version` of that (account, device id, device authentication key) | as above |
 | One-time prekey batches | the highest accepted `sequence` of that (account, device id, device authentication key) **on this node** | strictly above, or equal with a byte-identical body (2.6 rule 3) |
 
-**A key carries one device id in the join** (ADR 0011 §2.6 point 3: the entries of one key join to one device id), so a floor
+**A key carries one device id in the join** (ADR 0011 §2.6, merge list, point 3: the entries of one key join to one device id), so a floor
 for (account, device id, key) and a floor for (account, key) are the same row; 2.6 and 2.10 write it (account, key).
 
 **The floors of a key survive its purge (2.6).** After the bundle and the pool of a key were deleted,
@@ -974,7 +974,7 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   verify, whatever the node answers: accepted, `STALE` or `CONFLICT`** (a list refused as `CONFLICT` teaches its
   tombstones, 2.4); a list whose signature fails is not counted, and teaches nothing. Done (PS-322, PS-342). F5,
   security-lead with crypto-engineer: the same rule for contacts (the client version rule also refuses v4 after v6).
-  **Closed by ADR 0011 §2.6 point 6** (code and tests: `VerifiedDeviceList::learn_from_stale`, the cap fallback,
+  **Closed by ADR 0011 §2.6, merge list, point 6** (code and tests: `VerifiedDeviceList::learn_from_stale`, the cap fallback,
   `crates/crypto/tests/contact_stale_lists.rs`). F6,
   sdk-engineer, inside PS-024: an owner device that gets `STALE` or `CONFLICT` for a `DeviceList`, or whose join holds
   a tombstone the latest list lacks, publishes the merge v+1.
@@ -1042,3 +1042,4 @@ commit 79d8b74.
 | 2026-11-07 | PS-1023 (technical-director; user decision 2026-11-07) | **Rewrite: the body states only the decision in force (documentation, no rule, wire, stored or signed value changes).** Rules that lived only in the rows above moved into the body, in their wording: PS-310 (b) peer id length (2.6 rule 3), (d) the persisted join (2.4), (f) `XEdDSA` first in `dual_verify` (2.5 step 5), (g) the canonical scalar and (j) with PS-785 the Kyber checks (2.4 table), (h) equal ids in one batch (2.6 rule 3), (k) the device-bound session from the verified bundle, under its current name `initiate_to_device_with_registration_id` (2.6); PS-330 the verifier split (2.5); a pointer to the PS-738 residual (2.9); PS-310 (c) and (i) are already stated by 2.5 ("Why this is safe") and 2.6 rule 4. The tests the rows of PS-330, PS-353, PS-369 and PS-414 list stay in those rows (shipped). Removed: the inline amendment marks and card trail (2.2, 2.4, 2.5, 2.6, 2.9, 2.10, 2.13, 5); the "Unblocks" header line; the superseded rationale "before this amendment", "as before", "the node used to run them", "mismatch closed" (2.4, 2.5, 2.6, 5 F7); the 2.11 sentence on the PS-485 correction, superseded by the PS-486 row; the point sizes of F4, F5, F7; "landed code" for the node (2.4 table). Unified: the `IdentityDoc` row of the 2.4 table on one table row (it was split over several lines, so the table broke); the linking order points to ADR 0025 for O3; the path 1 guard cites path 2 item 1 (a) for race A (it cited an item 2 that does not exist). Kept byte for byte: the 2.2 sketch, every table of 2.3, 2.4 (order of arrival), 2.7, 2.8, 2.9 and 2.12, both signed layouts of 2.6, the PS-370 residual paragraph of 2.5 (R1, R2, R4 and R5; R4 and R5 signed by the user 2026-11-06) and every row above. Shortened: the header "Inputs" to the ADRs and a pointer to section 6, the card trail of section 1, F7 (its rule is in 2.6), O2 and O5 (applied: ADR 0012 §2.2 has the rows V6, V7, V10), section 7 to one line per card criterion; the rationale of 2.5 "Why this is safe" and of the 2.6 purge to the reason in a few sentences (producer decision 2026-11-07), the full argument in git 79d8b74. History in git 79d8b74 |
 | 2026-11-07 | PS-1023 (security-lead ruling SL-RULE-PS1023) | **Rulings on the contradictions found by the rewrite (documentation; the code was right in each case; no wire, stored or signed value and no node behaviour changes).** 2.5 batch item 2: a batch for another account is answered `INVALID` (`DirectoryError::WrongAccount` has no wire code, 2.2). 2.6 and 2.10: the purge also runs on tombstones learned from a list answered `STALE` or `CONFLICT`, as 2.4 says and the node does. 2.8: that the largest record fits the 65 520-byte `record` field is a requirement still open (PS-404, section 5), and the caps not yet in `directory::limits` are named where they are. Status and 2.7: the security lead confirmed the 2.7 ranges and the requester definition (SL-R-PS308) and the 2.8 caps (SL-RULE-PS1023). 2.4 bundle row: the Kyber checks of PS-310 (j) and PS-785 confirmed. 2.12: the four swarm-key prefixes are not in code; their builders belong in `pigeon-crypto` and are owned by card PS-1033, not PS-309 |
 | 2026-11-07 | PS-1023 (producer ruling on C4 and the C9 card id) | **Stale facts updated (documentation; the code was right).** Section 1 and 2.1: `/pigeon/mailbox/0` is retired; the mailbox protocol is `/pigeon/mailbox/1`, one request and one response per stream; `MAX_REQUEST_BYTES` is in `crates/proto/src/mailbox_v1/limits.rs`. Sections 3 and 6: `bundle_wire` version 2 makes the one-time prekey optional; the mailbox wire file is `crates/proto/proto/mailbox_v1.proto`. 2.12: the swarm keys are card PS-1033 |
+| 2026-11-07 | PS-1053 (technical-director TD-PS1053; SL-PS1034-REV INFO) | Context: the unsigned one-time prekeys cite ADR 0011 §2.6, bundle list, point 3 (was "last paragraph"). 2.6 "Unsigned stays unsigned": bundle point 3 covers both the withheld and the swapped one-time prekey. Every citation of a numbered point of ADR 0011 §2.6 names its list (merge list or bundle list). No rule, value or wire text changes |

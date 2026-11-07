@@ -472,7 +472,7 @@ fn two_stale_lists_with_the_same_tombstone_apply_it_once() {
     assert_eq!(by_first.devices().revoked().len(), 1);
 }
 
-// The 1 024-entry cap (ADR 0014 section 2.4 point 6, ADR 0011 section 2.6 point 5).
+// The 1 024-entry cap (ADR 0014 section 2.4 point 6, ADR 0011 section 2.6, merge list, point 5).
 
 /// A join of `entries` entries: revoked keys under id 1, then devices 1 and 2
 /// listed. Returns the join and the listed keys.

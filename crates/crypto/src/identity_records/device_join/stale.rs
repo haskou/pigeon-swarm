@@ -4,7 +4,7 @@
 //! PS-318): which of them are new, and the join with them applied. Pure
 //! functions over the join's entries; no signature is checked here, and the
 //! caller decides when to compute and when to apply. The node's join and a
-//! contact's `VerifiedDeviceList` (ADR 0011 section 2.6 point 6, PS-347) both
+//! contact's `VerifiedDeviceList` (ADR 0011 section 2.6, merge list, point 6, PS-347) both
 //! call them, so nodes and clients run one rule.
 
 use std::collections::BTreeMap;
@@ -36,7 +36,7 @@ pub(in crate::identity_records) enum Novelty {
     /// The entry's state brings nothing new, but its device id is smaller
     /// than the held one (ADR 0027 section 2.2 step 2: evidence for the
     /// observed set). The stale step treats it like [`Self::Known`]: a stale
-    /// list gives no id (ADR 0011 section 2.6 point 6.2).
+    /// list gives no id (ADR 0011 section 2.6, merge list, point 6.2).
     LowerId,
 }
 
@@ -77,7 +77,7 @@ impl HeldStates {
 /// not revoked, and a key `held` does not have, as far as `held` has room for
 /// new keys under [`MAX_DEVICE_ENTRIES`] (the first ones in key order; the
 /// rest are dropped, and a join at the cap never adds a key anyway, ADR 0011
-/// section 2.6 point 5). Listed entries are never new: a stale list adds
+/// section 2.6, merge list, point 5). Listed entries are never new: a stale list adds
 /// nothing.
 pub(in crate::identity_records) fn new_tombstones(
     held: &[DeviceEntry],

@@ -146,7 +146,7 @@ impl SessionRecordAddress {
 
 /// What every [`SessionRecordAddress`] of one device key starts with, under any
 /// device id: the account and the key hash, in hex, and the separator (ADR 0011
-/// section 2.6 point 6.5). The join of two lists keeps the lowest id per key, so
+/// section 2.6, merge list, point 6.5). The join of two lists keeps the lowest id per key, so
 /// a key can hold rows under two ids, and a delete of one address misses a row.
 ///
 /// It ends where the key part ends, so no part of a device id is in it (the
@@ -188,7 +188,7 @@ pub struct SessionStoreFailure;
 ///
 /// A value that holds the open transaction of the store implements it, so the
 /// read and the write of [`Session::commit_record`] run in one transaction with
-/// whatever else the caller commits (ADR 0011 section 2.6, step 6).
+/// whatever else the caller commits (ADR 0011 section 2.6, decrypt-then-bind list, step 6).
 pub trait SessionRecordStore {
     /// The row of `address`. `Ok(None)` only when no row is stored; a failure to
     /// read (I/O, a busy or locked database, a decryption failure) is `Err`.

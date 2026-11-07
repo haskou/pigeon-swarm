@@ -4,7 +4,7 @@
 //! always wins, revocations are per device key, a device id is reused once its
 //! holder is revoked, and no sequence of merges brings a revoked key back,
 //! under any id. The keys are real canonical device keys; the merge itself
-//! does no cryptography. The last property (ADR 0011 section 2.6 point 6,
+//! does no cryptography. The last property (ADR 0011 section 2.6, merge list, point 6,
 //! card PS-347) signs its lists with real `XEdDSA` and ML-DSA-65 keys, because
 //! it runs the contact's and the node's steps, which verify them.
 
@@ -215,7 +215,7 @@ proptest! {
     }
 }
 
-/// The contact's step for one received list (ADR 0011 section 2.6 point 6.1):
+/// The contact's step for one received list (ADR 0011 section 2.6, merge list, point 6.1):
 /// above the held version `verify` joins it, otherwise the stale step teaches
 /// its tombstones.
 fn contact_receives(
@@ -267,7 +267,7 @@ fn node_receives(
 proptest! {
     #![proptest_config(Config::with_cases(64))]
 
-    /// ADR 0011 section 2.6 point 6, the client form of the order proptest of
+    /// ADR 0011 section 2.6, merge list, point 6, the client form of the order proptest of
     /// ADR 0014 section 5 F4: for any arrival order of genuinely signed lists
     /// of one account (forks, equal versions, revocations), after each step
     /// no key a received list revokes is active for the contact, and the

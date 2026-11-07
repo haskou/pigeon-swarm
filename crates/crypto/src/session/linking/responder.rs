@@ -34,7 +34,7 @@ impl HeldSessions for NoHeldSessions {
 
 /// A provisioning that libsignal decrypted with the temporary identity and
 /// whose padding is canonical, but that is not bound to a device yet (ADR 0011
-/// §2.6 step 3; ADR 0025 §2.8.3 N1 and the size check of N2).
+/// §2.6, decrypt-then-bind list, step 3; ADR 0025 §2.8.3 N1 and the size check of N2).
 ///
 /// The frame is only lent ([`UnboundProvisioning::untrusted_frame`]) so the
 /// sdk can parse it and verify the sender's records and read the binding;

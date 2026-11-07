@@ -39,7 +39,7 @@ pub enum OwnDeviceNoticeKind {
     ///   notice names that key, under its id in the list, or under its id in
     ///   the observed set when the list lacks it; that id is display only).
     ///
-    /// Each can make this device a standby key (ADR 0011 section 2.6 point 4)
+    /// Each can make this device a standby key (ADR 0011 section 2.6, merge list, point 4)
     /// at whoever joins that list. (a) and (c) are raised at most once per
     /// key, (b) at most once per id d. Byte `0x05`.
     ThisDeviceDisplaced,

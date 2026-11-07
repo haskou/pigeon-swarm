@@ -37,7 +37,7 @@
 //! row is overwritten by `secure_delete`. The deletion of the rows of a revoked
 //! key belongs to the card that learns the revocation (PS-348), which calls
 //! [`delete_key_rows_in`]: one key can hold rows under two device ids, because
-//! the join of two lists keeps the lowest id per key, and ADR 0011 section 2.6
+//! the join of two lists keeps the lowest id per key, and ADR 0011 section 2.6, merge list,
 //! point 6.5 says every record of the key goes (PS-920).
 
 use pigeon_crypto::session::record::{
@@ -227,7 +227,7 @@ pub fn delete_in(
 }
 
 /// Removes every row of one device key inside `transaction`, under any device
-/// id, and returns how many were there (ADR 0011 section 2.6 point 6.5, PS-920).
+/// id, and returns how many were there (ADR 0011 section 2.6, merge list, point 6.5, PS-920).
 /// For the card that learns a revocation (PS-348), in the transaction that stores
 /// the list.
 ///

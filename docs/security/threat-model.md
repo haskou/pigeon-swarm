@@ -253,22 +253,22 @@ the holder from the owner ([ADR 0014 §2.4](../adr/0014-identity-record-transpor
 device that still holds the seed can:
 
 - **Sign a `DeviceList` v+1** and so re-authorize itself ([ADR 0014 §2.4, "What authorization does not give"](../adr/0014-identity-record-transport.md#24-who-may-write)).
-  A revoked key never comes back, under any id ([ADR 0011 §2.6, point 1](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)),
+  A revoked key never comes back, under any id ([ADR 0011 §2.6, merge list, point 1](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)),
   so it does this with a new device authentication key, which the seed does not derive: each device makes its own
   ([spec §3.2](../architecture/v1-design.md#32-devices)). The node accepts the list, because it is signed by the
   identity and does not list a revoked key as active ([ADR 0014 §2.4, table, `DeviceList` row](../adr/0014-identity-record-transport.md#24-who-may-write)).
 - **Publish bundles for any device id.** A node accepts a bundle or a prekey batch from the key that the list makes the
   active holder of that `device_id`, and nothing else ([ADR 0014 §2.4, table, bundle rows](../adr/0014-identity-record-transport.md#24-who-may-write)).
   Whoever signs the list chooses who holds each id from 1 to 127, and an id is reused once its holder is revoked
-  ([ADR 0011 §2.6, point 2](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a seed holder
+  ([ADR 0011 §2.6, merge list, point 2](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a seed holder
   can list its own key under any id and publish a bundle there. This is an inference from the two rules, not a
   separate rule of the ADR.
 - **Do it without any visible change of identity.** The identity key and the `AccountId` are the same, so the
   protection that fires when the identity of a verified contact changes ([spec §3.2, "Verification"](../architecture/v1-design.md#32-devices))
-  does not fire. A contact joins every newer signed `DeviceList` into the one it holds ([ADR 0011 §2.6, point 4](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+  does not fire. A contact joins every newer signed `DeviceList` into the one it holds ([ADR 0011 §2.6, merge list, point 4](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
 
 - **Revoke the honest devices.** Revocation is also an operation of the identity key, and a revocation always wins in a
-  merge ([ADR 0011 §2.6, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a seed
+  merge ([ADR 0011 §2.6, merge list, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a seed
   holder can revoke the owner's devices and lock the owner out of the `DeviceList` (denial of service). The node accepts
   the list for the same reason as above ([ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write)).
 - **Read the whole history.** The history key derives only from the seed, so every device that holds the seed can
@@ -303,7 +303,7 @@ history writes against a revoked device. No history object is sent to a node bef
   limits). Revoking the device then ends its place in the `DeviceList`: contacts stop accepting it
   ([spec §3.2, "Revoking a device"](../architecture/v1-design.md#32-devices); the flow is F07, "Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys").
   Revocation always wins in a merge, and no merge brings a revoked key back
-  ([spec §3.1, merging](../architecture/v1-design.md#31-identity); [ADR 0011 §2.6, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+  ([spec §3.1, merging](../architecture/v1-design.md#31-identity); [ADR 0011 §2.6, merge list, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
   If the device was unlocked when it was lost, or its password is known, this protection does not apply, because the
   device holds the seed.
 - **Mailbox access on honest nodes.** A mailbox is registered and read with its own random mailbox key, which only the
@@ -556,7 +556,7 @@ withhold a revocation but cannot forge a list.
 
 **What limits the damage.** The remedy is outside the node: a contact learns the tombstones of every verified list it
 receives, from any node, even one below the list it holds
-([ADR 0011 §2.6, point 6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a node that
+([ADR 0011 §2.6, merge list, point 6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a node that
 forgot a revocation does not make a contact accept the key again
 ([ADR 0014 §5, F5](../adr/0014-identity-record-transport.md#5-open-points-and-follow-ups)); and a node learns the
 tombstones again from any verified list it is sent, also one below its floor
@@ -895,3 +895,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 |---|---|---|
 | 2026-11-07 | [ADR 0023 §7, row F8](../adr/0023-node-reclaim-and-administrator-replacement.md#7-proposed-cards-and-criteria) | Section 2.6: paragraphs on node reclaim and administrator replacement added at its end (what each does and does not do, and residuals R1, R5, R7, R10 and R11), restating ADR 0023 (Proposed). Section 4 (this change log) added. No other text changed |
 | 2026-11-07 | [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code) | Section 3: the three ADR 0023 custom constructions (node ownership attestation, administrator consent, reclaim code) listed with their ADR anchors and review state. Section 2.6: the Q1 clause names the ADR 0023 §2.5 item 5 exception for the user's own new local account; two lines rewrapped to the page width. No other text changed |
+| 2026-11-07 | [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020) | Sections 2.6 and 2.8: the link text of every citation of a numbered point of ADR 0011 §2.6 names its list (merge list). No other text changed |

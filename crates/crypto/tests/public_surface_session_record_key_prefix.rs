@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Card PS-920 (ADR 0011 section 2.6 point 6.5, cases A1 to A3 of the `PS-348`
+//! Card PS-920 (ADR 0011 section 2.6, merge list, point 6.5, cases A1 to A3 of the `PS-348`
 //! holder): [`SessionRecordKeyPrefix`] names every session row of one device key
 //! and nothing else. Real keys and real verified device lists; the compile-fail
 //! half (A4) is `tests/ui/fail/session_record_key_prefix_*.rs`.

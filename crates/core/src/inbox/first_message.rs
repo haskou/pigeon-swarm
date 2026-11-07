@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A first message in two phases: open and parse, then bind (ADR 0011 section
-//! 2.6, "Decrypt-then-bind", steps 1 to 5; card PS-482).
+//! 2.6, decrypt-then-bind list, steps 1 to 5; card PS-482).
 //!
 //! The sender's records are inside the encrypted message, so the device that
 //! yields the sender's `RemoteDevice` is known only after libsignal decrypted

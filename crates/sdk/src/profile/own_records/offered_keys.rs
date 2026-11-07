@@ -8,7 +8,7 @@
 //! the first request leaves. If the publication then ends without K listed
 //! and settled, any node may hold and serve those bytes, and every holder lists
 //! K as active from then on: a join never drops an addition (ADR 0011 section
-//! 2.6 point 3), only a tombstone does. So the next `DeviceList` this device
+//! 2.6, merge list, point 3), only a tombstone does. So the next `DeviceList` this device
 //! signs, whatever it is for, is built from [`Profile::next_list_base`]:
 //!
 //! 1. its version is above `max(kept, held, fetched)`, the version of the list

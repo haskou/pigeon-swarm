@@ -97,7 +97,7 @@ impl Step<'_> {
         })
     }
 
-    /// The observed set's entries joined with the list (ADR 0011 section 2.6
+    /// The observed set's entries joined with the list (ADR 0011 section 2.6, merge list,
     /// point 3: per key the smallest id and revoked wins), taking only the
     /// new keys the evidence admits.
     fn join(&self, received: &[Entry], evidence: &Evidence) -> BTreeMap<KeyBytes, Entry> {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Decrypt-then-bind for a first message (ADR 0011 section 2.6, steps 3 and 5;
+//! Decrypt-then-bind for a first message (ADR 0011 section 2.6, decrypt-then-bind list, steps 3 and 5;
 //! card PS-481): the typed [`UnboundFirstMessage`] and its only exit,
 //! [`UnboundFirstMessage::bind`].
 //!
@@ -155,7 +155,7 @@ impl ProvisionalSender {
 
 /// A first message that libsignal decrypted but that is not yet bound to a
 /// device: it holds the plaintext and the session it would start or continue,
-/// can only be bound or dropped, and never encrypts (ADR 0011 section 2.6,
+/// can only be bound or dropped, and never encrypts (ADR 0011 section 2.6, decrypt-then-bind list,
 /// step 3). Holds libsignal session state, which libsignal does not wipe on
 /// drop. No `Debug`, `Clone` or `Serialize`.
 pub struct UnboundFirstMessage<'a> {
@@ -174,7 +174,7 @@ pub struct UnboundFirstMessage<'a> {
 
 /// What a successful `bind` hands out. The caller stores `session` over the one
 /// it held for the device, removes the spent one-time prekey and only then shows
-/// `plaintext` (ADR 0011 section 2.6, step 6). The plaintext is wiped on drop.
+/// `plaintext` (ADR 0011 section 2.6, decrypt-then-bind list, step 6). The plaintext is wiped on drop.
 ///
 /// The session may decrypt at once. Whether it may send is its provenance (ADR
 /// 0011 section 2.6, R2): `0x01` on an empty or a `0x01` record, so

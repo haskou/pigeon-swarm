@@ -257,7 +257,7 @@ fn a_deleted_row_reads_as_no_record_and_only_that_row_goes() {
     assert!(stored(&profile, &kept).is_some());
 }
 
-/// The rows of one device key under any device id (PS-920, ADR 0011 section 2.6
+/// The rows of one device key under any device id (PS-920, ADR 0011 section 2.6, merge list,
 /// point 6.5). Real keys, real verified lists and a real `SQLCipher` file; the row
 /// values are opaque to the store.
 mod key_rows {

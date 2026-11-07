@@ -124,7 +124,7 @@ fn own_key(profile: &Profile) -> Result<DeviceAuthPublicKey, OwnListError> {
 
 /// A revocation is signed unless the served list shows the key revoked
 /// already. A device that is on standby revokes only its own key, and a removed
-/// one revokes nothing, whatever list shows it (ADR 0011 section 2.6 point 4,
+/// one revokes nothing, whatever list shows it (ADR 0011 section 2.6, merge list, point 4,
 /// ADR 0027 section 2.4).
 fn revocation(
     change: OwnListChange,

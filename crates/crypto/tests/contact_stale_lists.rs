@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A contact learns the tombstones of a `DeviceList` below the one it holds
-//! (ADR 0011 section 2.6 point 6, card PS-347; the client side of ADR 0014
+//! (ADR 0011 section 2.6, merge list, point 6, card PS-347; the client side of ADR 0014
 //! section 2.4), through the public API with real `XEdDSA` and ML-DSA-65 keys,
 //! real device keys and real signatures; no doubles. "No signature work" is
 //! shown the way a caller sees it: a list whose signatures are corrupted gets
@@ -120,7 +120,7 @@ fn version_of(bytes: &[u8]) -> u64 {
 /// planted-bug control can swap it).
 type Receive = fn(&Account, &[u8], VerifiedDeviceList) -> VerifiedDeviceList;
 
-/// The client rule of ADR 0011 section 2.6 point 6.1.
+/// The client rule of ADR 0011 section 2.6, merge list, point 6.1.
 fn receive(account: &Account, bytes: &[u8], held: VerifiedDeviceList) -> VerifiedDeviceList {
     if version_of(bytes) > held.version() {
         return VerifiedDeviceList::verify(bytes, &account.keys(), Some(&held)).expect("newer");

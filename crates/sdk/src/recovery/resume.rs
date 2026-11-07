@@ -69,7 +69,7 @@ impl RecoveryCandidate {
     /// device id **and no other key that is not revoked under that id**; that
     /// check comes first and sends nothing. A smaller key under the same id
     /// is a standby key beside the profile's, which the profile would shadow
-    /// for good (ADR 0011 section 2.6 point 4), so it is the case ADR 0025
+    /// for good (ADR 0011 section 2.6, merge list, point 4), so it is the case ADR 0025
     /// 2.8.4 point 2 decides before this one (case 3: the key of the profile
     /// is to be revoked), not a confirmation.
     ///

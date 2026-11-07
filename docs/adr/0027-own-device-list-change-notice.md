@@ -43,6 +43,8 @@
   Not covered yet: the revocation keep and the standby own-key revoke keep still sign with no intended change until
   PS-025 criteria 4 and 5 route them through `device_list_with_intent`. Until then the owner's own revocation shows as
   an own-device notice; that is the safe direction (an extra notice, never a hidden change).
+- Editorial PS-1053 (2026-11-07, TD-PS1034 follow-up): every citation of a numbered point of ADR 0011 §2.6 names its
+  list (merge list). No rule of this ADR changes.
 
 ## 1. Context
 
@@ -67,11 +69,11 @@ Facts this design starts from:
    §2.8.4). So "this device signed the list" does not mean "this device made the change".
 3. **A list keeps every key it ever listed.** Each entry is a key with its device id and the flag listed or revoked,
    and a revoked key stays in the list for good, up to 1 024 entries over the account's life (ADR 0011 §2.6, "Caps"
-   and point 5). A device that was offline across many versions therefore sees, in the newest list, every key that
+   and the merge list, point 5). A device that was offline across many versions therefore sees, in the newest list, every key that
    was added or revoked in between, including a key that was added and later revoked.
 4. **Lists reach a device on many paths**: a fetch, the answers of a publication (`STALE` with `current`), reconcile,
    the linking and recovery fetches, and a list below the held version, whose revocations are still learned (ADR 0011
-   §2.6 point 6).
+   §2.6, merge list, point 6).
 5. **Own-device sync does not exist in v1** (Phase 2, spec §8). A notice cannot depend on a message from the device
    that made the change; an attacker would never send it anyway.
 
@@ -84,7 +86,7 @@ authentication key that any verified `DeviceList` of the account has ever shown 
 device id any such list gave it, one state, `listed` or `revoked`, and a **displacement mark**, set once the key has
 raised `ThisDeviceDisplaced` (2.4). For the own key the mark is a set of device ids, one per id under which rule (b)
 of 2.4 has raised; for every other key it is one flag. A key's state only moves from absent to listed, from absent to
-revoked, or from listed to revoked (revoked wins, as in the merge of ADR 0011 §2.6 point 3); its id only moves down (a
+revoked, or from listed to revoked (revoked wins, as in the merge of ADR 0011 §2.6, merge list, point 3); its id only moves down (a
 lower id for a held key is evidence, 2.2 step 2, and the join keeps the smaller id); its mark only moves from unset to
 set, and the own key's id set only grows. **Below
 the 1 024-entry cap** the set, ids and marks included, is a join-semilattice and its updates commute: the order in
@@ -158,7 +160,7 @@ There is no second writer of the observed set except the keep of section 2.3. Th
    causes (when it causes one). Events are emitted only after the commit (section 2.5).
 
 Paths that must call the step: the fetch at every connect of spec §4.7 step 1 and at every unlock; every answer of a
-fetch that asks several nodes (each answer separately, ADR 0011 §2.6 point 6.1); the `current` of a `STALE`; every
+fetch that asks several nodes (each answer separately, ADR 0011 §2.6, merge list, point 6.1); the `current` of a `STALE`; every
 list passed to or fetched by reconcile, **before** reconcile signs; the linking fetches (R3 of ADR 0025 §2.8.1, the
 wait of §2.8.5) and the recovery fetches; and any later path that receives an own-account list (a relay, a bridge, a
 contact who hands one back).
@@ -186,7 +188,7 @@ only when, it is the intended change of an operation the user performed on this 
 | Activation of the new device (ADR 0025 §2.8.5; it keeps no list, so this is the exempt change of its observation of the activation list, section 2.6) | the new device's own permanent key, listed |
 | The failure rule after an A9 that did not settle (ADR 0025 §2.8.4, amendment PS-714) | the offered key K, revoked |
 | Revoking a device (spec §3.2) | each key the user chose, revoked |
-| A standby device revoking its own key (ADR 0011 §2.6 point 4) | this device's own key, revoked |
+| A standby device revoking its own key (ADR 0011 §2.6, merge list, point 4) | this device's own key, revoked |
 | Recovery from the seed, its listing and its finish or give-up (ADR 0025 §2.8.4, amendment PS-727) | the profile's own key K′, listed or revoked as that operation decides |
 | Reconcile (card PS-593) | **nothing** |
 
@@ -223,11 +225,11 @@ the own key, by a new profile.
 | `DeviceAddedAndRemoved` | a key the observed set lacks arrives revoked | a device was added and removed while this device did not see it |
 | `SiblingRemoved` | a key other than the own key moves from listed to revoked | another device of the account was removed |
 | `ThisDeviceRemoved` | the own key moves to revoked, and that is not this device's own intended change | this device was removed from the account |
-| `ThisDeviceDisplaced` | a verified list carries a displacing entry that its mark has not raised yet: (a) a key larger in byte order than the own key, not revoked in that list and not in T, under the listing id L; (b) the own key under a device id d other than L (the notice names the own key and d); (c) the list lists the own key as not revoked and does not revoke a key of T, which is absent from it or present and not revoked (the notice names that key, under its id in the list, or under its id in the observed set when the list lacks it; that id is display only, read from the observed set and so order dependent, and is not part of the raised facts). Each can make this device a standby key (ADR 0011 §2.6 point 4) at whoever joins that list. (a) and (c) are raised at most once per key, (b) at most once per id d, whatever the state of the own key. A notice of rule (b) at id d means that any larger key at id d, now or later, may take this device's place at a holder that joined that list | another device took this device's place |
+| `ThisDeviceDisplaced` | a verified list carries a displacing entry that its mark has not raised yet: (a) a key larger in byte order than the own key, not revoked in that list and not in T, under the listing id L; (b) the own key under a device id d other than L (the notice names the own key and d); (c) the list lists the own key as not revoked and does not revoke a key of T, which is absent from it or present and not revoked (the notice names that key, under its id in the list, or under its id in the observed set when the list lacks it; that id is display only, read from the observed set and so order dependent, and is not part of the raised facts). Each can make this device a standby key (ADR 0011 §2.6, merge list, point 4) at whoever joins that list. (a) and (c) are raised at most once per key, (b) at most once per id d, whatever the state of the own key. A notice of rule (b) at id d means that any larger key at id d, now or later, may take this device's place at a holder that joined that list | another device took this device's place |
 | `ObservationFull` | the observed set is at its 1 024-entry cap and a list whose version is above the one this record stores carries a key the set cannot hold (section 2.6) | more changes than can be listed |
 
 **Why a fixed anchor and not the joined set.** The observed set takes a lower id from every verified list, stale
-lists and forks included, while a holder takes ids only from the lists it joins (ADR 0011 §2.6 points 4 and 6: a stale
+lists and forks included, while a holder takes ids only from the lists it joins (ADR 0011 §2.6, merge list, points 4 and 6: a stale
 list gives no id). The joined set can therefore show the own key under a lower id than a holder does and hide a
 displacement there. A displacement at any holder needs, in some list that holder joined, a listed key larger than the
 own key under the own key's id at that holder; that id is the listing id unless some list gave the own key another
@@ -237,7 +239,7 @@ always raised.
 
 **Why the baseline tombstone set (user decision 2026-10-30, option C).** Rule (a) alone raises a false notice on the
 ordinary relink. Linking step A9 takes the lowest free device id, and an id whose holders are all revoked is free
-(ADR 0025 §2.8.4 A9; ADR 0011 §2.6 point 2), so a new device K often gets the id L of a revoked old key K_old. When
+(ADR 0025 §2.8.4 A9; ADR 0011 §2.6, merge list, point 2), so a new device K often gets the id L of a revoked old key K_old. When
 K_old is larger than K, any list from before that revocation, served by a lagging node or replayed, lists K_old not
 revoked under L, and rule (a) would tell the user that another device took this device's place. Suppressing (a) when
 the observed set holds K_old as revoked is not sound and not order-independent: a seed holder who kept K_old's private
@@ -247,8 +249,8 @@ tombstone of T.
 
 **Soundness (every displacement that a list reaching this device can cause is raised), whatever T contains.** Let a
 holder H (a contact, a node, a sibling) place this device's key K as standby. Then H holds K not revoked under some id
-d and a key X larger than K, not revoked, under d (ADR 0011 §2.6 point 4). H took K, and K's id, only from lists that
-it joined (a stale list gives tombstones only, ADR 0011 §2.6 point 6.2; a holder at the cap adds nothing, point 5).
+d and a key X larger than K, not revoked, under d (ADR 0011 §2.6, merge list, point 4). H took K, and K's id, only from lists that
+it joined (a stale list gives tombstones only, ADR 0011 §2.6, merge list, point 6.2; a holder at the cap adds nothing, point 5).
 - If one of those lists gives K an id other than L, rule (b) raises on it.
 - Otherwise d = L. X is not revoked at H, so no list that H took in revokes X, and some list Λ1 that H joined gives X
   the id L. If X is not in T, Λ1 carries X larger than K, not revoked, under L, and rule (a) raises on Λ1. If X is in
@@ -260,7 +262,7 @@ displacement.
 **No false notice from rules (a) and (c) on the honest flows.** (Rule (b) has one rare benign case, below and R4.)
 A key of T raises (c) only on a list that lists K and lacks its tombstone.
 Every honest list that lists K descends from the list that first listed K (the A9 join, or the recovery's own
-listing): honest signers join and never drop an entry (ADR 0011 §2.6 point 3), and a key revoked in the baseline is
+listing): honest signers join and never drop an entry (ADR 0011 §2.6, merge list, point 3), and a key revoked in the baseline is
 revoked in that first list (2.6 says which revocations the baseline takes for this reason). So the old key K_old of a
 relink, revoked before the linking and larger than K, is in T (a smaller one never meets rule (a)): a list from before
 its revocation lists no K and raises nothing for K_old (no rule fires and it is no evidence for that key), and every
@@ -315,10 +317,10 @@ and then runs the fetch of section 2.2, which may raise more.
 intended change, the device is in the **removed** state, whatever the answer: it signs nothing with its device key and
 sends nothing for the account, except what ADR 0022 §2.4 allows a revoked holder of the seed (the account seal). CB1
 rule I2 already refuses a session start from a standby or revoked device and contacts refuse its other messages (ADR
-0011 §2.6, CB1 and point 6.5); this ADR extends the refusal to every send, so nothing leaves for nobody. It does **not**
+0011 §2.6, CB1 and the merge list, point 6.5); this ADR extends the refusal to every send, so nothing leaves for nobody. It does **not**
 wipe its data by itself: an automatic wipe would give every seed thief a remote wipe of the owner's history and
 evidence (alternative 5.5). It offers the guidance SE-01, deleting this device's profile, and linking again from a
-remaining device (a normal linking with a new key; a revoked key is never valid again, ADR 0011 §2.6 point 1). The
+remaining device (a normal linking with a new key; a revoked key is never valid again, ADR 0011 §2.6, merge list, point 1). The
 same holds for `ThisDeviceDisplaced` while the displacing key is not revoked, where the existing standby path applies
 (the device revokes its own key behind the gate and links again).
 
@@ -386,7 +388,7 @@ the security lead).
     that listing, signed by the recovery itself) revokes.
   - *Why these lists.* T must hold only keys that every honest list listing the own key revokes (2.4). The recovery's
     baseline is itself the first list that lists the own key. For a linked device, A9 signs over the existing
-    device's join, which includes the list it provisioned (its held list only grows by joins, ADR 0011 §2.6 point 3),
+    device's join, which includes the list it provisioned (its held list only grows by joins, ADR 0011 §2.6, merge list, point 3),
     so a tombstone of the provisioning list is in the A9 join; and a key under L in the A9 join is revoked there,
     because L was free (ADR 0025 §2.8.4 A9). The two windows of a linking: a key under L revoked between the
     provisioning and A9 (the user revokes the old device during the linking) is in T by the activation part; a key
@@ -418,7 +420,7 @@ the security lead).
   observed once (a lower id raises nothing unless it is also a displacing entry); a list already
   learned is no evidence and costs no signature. A list from before the revocation of a key of T, which shows that key
   not revoked under L and does not list the own key, is no evidence for that key: rule (a) skips T, and it raises
-  nothing (the relink case of 2.4). The held list keeps its own rules (ADR 0011 §2.6 points 4 and 6).
+  nothing (the relink case of 2.4). The held list keeps its own rules (ADR 0011 §2.6, merge list, points 4 and 6).
 - **Equal-version forks and lists refused as `CONFLICT`.** Their evidence is verified and observed like any other
   (section 2.2 step 3), including additions that the held list does not take: contacts that joined such a list encrypt
   to its keys, so the owner must hear of them.
@@ -430,7 +432,7 @@ the security lead).
   stores. Such a list costs one dual verification and sets the record back to `pending` at its version; a replay of
   it, or of any list at or below that version whose only news is keys the set cannot hold, is no evidence, costs no
   signature and raises nothing. A seed holder who mints ever higher versions makes the device verify one list per
-  fetch it makes, bounded like the stale residual of ADR 0011 §2.6 point 6.7, and adds no record. Which keys the set
+  fetch it makes, bounded like the stale residual of ADR 0011 §2.6, merge list, point 6.7, and adds no record. Which keys the set
   holds at the cap depends on arrival order (2.1); every order applies and raises each revocation of a held key and
   raises `ObservationFull`. That state needs a seed holder who listed over a thousand keys, and the notice says the
   seed is exposed like every other.
@@ -438,7 +440,7 @@ the security lead).
 ### 2.7 Timing
 
 A notice exists from the commit of the first verified list carrying the evidence to reach this device, whatever its
-version and in whatever order the lists arrive (the client form of "refused throughout", ADR 0011 §2.6 point 6.8). It
+version and in whatever order the lists arrive (the client form of "refused throughout", ADR 0011 §2.6, merge list, point 6.8). It
 lasts until the user answers it. No device can notice a list it was never given: the window between a change and its
 notice is the time until the device next connects, unlocks, re-checks (O1, decided) or receives the list on another path (residual R2).
 

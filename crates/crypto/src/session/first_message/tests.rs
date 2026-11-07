@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Decrypt-then-bind on real libsignal sessions (ADR 0011 section 2.6, steps 3
+//! Decrypt-then-bind on real libsignal sessions (ADR 0011 section 2.6, decrypt-then-bind list, steps 3
 //! to 5 and the tests the implementing cards must have): what `open` and `bind`
 //! change, what they refuse, and that every refusal leaves the held sessions
 //! and prekeys as they were.

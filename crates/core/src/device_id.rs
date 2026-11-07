@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The device id a new device of an existing account takes (spec section 3.2;
-//! ADR 0025 A9; ADR 0011 section 2.6 points 2 and 4).
+//! ADR 0025 A9; ADR 0011 section 2.6, merge list, points 2 and 4).
 //!
 //! The first device of an account is device 1 ([`crate::account::FIRST_DEVICE_ID`]).
 //! A device that is added later, by linking or by recovery from the seed, takes
@@ -19,7 +19,7 @@ const HIGHEST_DEVICE_ID: u8 = 127;
 ///
 /// A standby key holds the same id as the active key that outranks it, so
 /// looking at the active keys covers every id that is taken. An id whose
-/// holders are all revoked is free again (ADR 0011 section 2.6 point 2). An
+/// holders are all revoked is free again (ADR 0011 section 2.6, merge list, point 2). An
 /// empty set gives the first id.
 ///
 /// # Errors

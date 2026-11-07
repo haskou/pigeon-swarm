@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A revocation learned from an older or forked `DeviceList` and joined in
-//! memory (ADR 0011 section 2.6 points 4 and 6) survives a restart and a newer
+//! memory (ADR 0011 section 2.6, merge list, points 4 and 6) survives a restart and a newer
 //! list that omits it, because the contact keeps a never-shrinking set of
 //! revoked keys beside its newest list (PS-449, PS-464). The profile is a real
 //! `SQLCipher` file, the account keys and the lists are really signed; a

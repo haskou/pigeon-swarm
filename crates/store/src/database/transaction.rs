@@ -19,7 +19,7 @@
 //!
 //! [`Transaction::delete_name_range`] removes a run of names in one statement,
 //! for a record module that owns the meaning of its names (the session rows of
-//! one device key, ADR 0011 section 2.6 point 6.5, PS-920). It is a range on
+//! one device key, ADR 0011 section 2.6, merge list, point 6.5, PS-920). It is a range on
 //! the primary key of `records`, never a scan, and it is private to this crate.
 
 use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior};

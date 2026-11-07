@@ -105,7 +105,7 @@ impl Profile {
     /// As [`Profile::store_contact`], in one database transaction with the
     /// writes `also` makes: the contact and those writes are stored together or
     /// not at all, and a lost compare-and-swap in either leaves neither
-    /// (PS-482, ADR 0011 section 2.6 step 6).
+    /// (PS-482, ADR 0011 section 2.6, decrypt-then-bind list, step 6).
     ///
     /// # Errors
     /// As [`Profile::store_contact`], and the error of `also` (the transaction
@@ -145,7 +145,7 @@ impl Profile {
     /// keeps its newest list. Another `DeviceList` signed for the stored version (a
     /// fork) is handled the same way, with one difference: after the
     /// revocation it taught is stored, the call still returns
-    /// [`SdkError::PeerEquivocation`] (ADR 0011 section 2.6 point 6.1); read
+    /// [`SdkError::PeerEquivocation`] (ADR 0011 section 2.6, merge list, point 6.1); read
     /// the contact back with [`Profile::contact`]. A fork that teaches
     /// nothing, or a replayed one, writes nothing. Nothing is written when
     /// either record is refused, so the two never go out of step.
@@ -178,7 +178,7 @@ impl Profile {
                 Err(other) => return Err(other),
             }
             // The revocation a fork taught is stored first, then the fork is
-            // reported (ADR 0011 section 2.6 point 6.1).
+            // reported (ADR 0011 section 2.6, merge list, point 6.1).
             return match acceptance.equivocation {
                 Some(kind) => Err(SdkError::PeerEquivocation { kind }),
                 None => Ok(acceptance.contact),

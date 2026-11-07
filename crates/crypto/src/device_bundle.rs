@@ -198,7 +198,7 @@ impl VerifiedDeviceBundle {
     /// A [`PublicBundle`] to start a session from: this static part with the
     /// one-time prekey the node handed out, or none (ADR 0014 section 2.6,
     /// "Without a one-time prekey"). The one-time prekey is unsigned (ADR 0011
-    /// section 2.6 point 3); only its form is checked here: the id in
+    /// section 2.6, bundle list, point 3); only its form is checked here: the id in
     /// `1..=`[`MAX_PREKEY_ID`] (ADR 0014 section 2.6 rule 4) and the key in
     /// canonical form, so no caller has to repeat the id check. The bundle
     /// keeps the device key it was verified under

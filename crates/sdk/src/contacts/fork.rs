@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The lists a contact learns revocations from without taking them as its
 //! newest list: a list **older** than the held one, and a **fork**, another
-//! list signed for the held version (ADR 0011 section 2.6 point 6 and 6.1).
+//! list signed for the held version (ADR 0011 section 2.6, merge list, point 6 and 6.1).
 //!
 //! Both go to the stale step of `VerifiedDeviceList::learn_from_stale`: no
 //! signature is verified when nothing is new, and nothing but a tombstone is

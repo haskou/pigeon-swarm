@@ -169,7 +169,7 @@ pub enum OwnListChange {
     /// (not from a list a node served). Refused unless the key is active under
     /// exactly `device_id` and no other key that is not revoked carries that
     /// id, so a sibling that took the id ends the publication instead of being
-    /// shadowed by this signature (ADR 0011 section 2.6 point 4).
+    /// shadowed by this signature (ADR 0011 section 2.6, merge list, point 4).
     ListedAgain {
         /// The key the earlier round listed.
         key: DeviceAuthPublicKey,

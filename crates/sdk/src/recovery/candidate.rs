@@ -107,7 +107,7 @@ pub async fn begin_recovery<C: DirectoryConnector>(
     // An account with an IdentityDoc has a DeviceList (ADR 0014 section 2.4
     // writes it second). A node that holds the first and not the second is
     // behind or withholds it: starting from an empty list would pick device id
-    // 1 and list a device the real list does not know (ADR 0011 section 2.6
+    // 1 and list a device the real list does not know (ADR 0011 section 2.6, merge list,
     // point 4), so the recovery stops and the caller tries another node.
     let served = fetch_if_held(&mut directory, RecordKind::DeviceList, account)
         .await?

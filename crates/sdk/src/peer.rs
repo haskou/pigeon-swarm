@@ -15,7 +15,7 @@
 //! 3. the `DeviceBundle`, verified for that account and that device: the
 //!    device key signature, and both prekey signatures under the identity key,
 //!    give the [`VerifiedDeviceBundle`]. The optional one-time prekey is
-//!    unsigned (ADR 0011 section 2.6 point 3); only its key form is checked.
+//!    unsigned (ADR 0011 section 2.6, bundle list, point 3); only its key form is checked.
 //!
 //! The bundle is fetched **last**, because the node removes a one-time prekey
 //! from its pool when it hands it out: a record that fails to verify costs no
@@ -116,7 +116,7 @@ impl ResolvedPeer {
     /// in `pins`. A caller that has a stored contact must therefore pass
     /// `StoredContact::pins` (not [`PeerPins::default`]) to [`resolve_peer`]:
     /// without them a node can serve a newest list that omits a revocation the
-    /// contact learned from an older one (ADR 0011 section 2.6 points 4 and 6),
+    /// contact learned from an older one (ADR 0011 section 2.6, merge list, points 4 and 6),
     /// and the device would resolve as active. With them the held revocations
     /// are joined in and [`Self::device`] is never a device the contact holds
     /// as revoked.
@@ -157,7 +157,7 @@ impl ResolvedPeer {
 /// signed for the held version (a `DeviceList` fork is reported, not
 /// resolved: nothing is stored here, so the revocation it may teach is
 /// learned by `Profile::accept_contact` from the same bytes, ADR 0011
-/// section 2.6 point 6.1);
+/// section 2.6, merge list, point 6.1);
 /// [`SdkError::PeerBundle`] when the list does not name the device as active
 /// (`DeviceNotActive`) or the bundle does not verify (another account or
 /// device, a bad signature, a non-canonical key).

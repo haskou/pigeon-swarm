@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Where this device's own key stands in the account's lists, and what a
-//! standby or removed device may do (ADR 0011 section 2.6 point 4; ADR 0027
+//! standby or removed device may do (ADR 0011 section 2.6, merge list, point 4; ADR 0027
 //! sections 2.3 and 2.4; card PS-804).
 //!
 //! A key is **standby** when another key that is not revoked, larger in byte

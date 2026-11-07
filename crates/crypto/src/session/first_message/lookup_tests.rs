@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contract of `HeldSessions` (ADR 0011 section 2.6, step 3): a lookup that
+//! The contract of `HeldSessions` (ADR 0011 section 2.6, decrypt-then-bind list, step 3): a lookup that
 //! cannot read the store fails the open or the bind, and a lookup that answers
 //! with another device's session is refused. The sessions and the libsignal
 //! opens are real; only the lookup (the port of the session store) fails on

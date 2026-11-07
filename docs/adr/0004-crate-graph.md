@@ -243,7 +243,8 @@ on `aws-lc-rs` 1.18.2); `crates/store/Cargo.toml` (feature on `rusqlite` 0.40.2)
 
 ## 7. The image codec crate `pigeon-image` (card PS-302, ADR 0017 section 2.8; applied by card PS-354)
 
-**Decision (ADR 0017, proposed until the security-lead approves it).** A new leaf crate `pigeon-image`
+**Decision (ADR 0017, accepted on the security-lead approval SL-R2-PS302 of card PS-302; its encoder choice, ADR
+0017 section 2.3, stays proposed until card PS-355).** A new leaf crate `pigeon-image`
 (`crates/image`): a pure-Rust image codec that depends on no internal crate. Its only dependant is `pigeon-core`
 (one new edge, `core -> image`); `core` re-exports what `sdk` must name, as it does for `Clock`. `node`, `store`,
 `net`, `crypto`, `proto` and `platform` never reach it, so the node carries no codec. The reasons, and why not
@@ -607,3 +608,4 @@ One row per change of this ADR, oldest first. The text of each earlier version i
 | 2026-11-07 | PS-1017 (ruling producer 2026-11-07, K4) | Section 7 items 1 and 4, section 11: pass-time counts and "yet" cut |
 | 2026-11-07 | PS-1017 (ruling producer 2026-11-07, K5) | Section 7: "proposed until the security-lead approves it" kept; ADR 0017 status is ADR 0017's |
 | 2026-11-07 | PS-1017 (ruling SL-RULE-PS1017 O1) | Section 10 row 5: "(consequence 4)" checked: it cites section 10 consequence 4 (a careless shape is closed in code, not residual), the ground of the target-volume fact (SL review of PS-953); text unchanged |
+| 2026-11-07 | PS-1036 (security-lead SL-PS1036) | Section 7: the decision line follows ADR 0017's status, accepted on the approval SL-R2-PS302 (card PS-302) with the encoder choice proposed until PS-355; replaces the "kept" of the K5 row; no rule changes |

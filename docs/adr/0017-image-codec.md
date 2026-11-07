@@ -1,11 +1,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0017 — Image codec: decoders, encoder, the webview rule and where the code lives
 
-- Status: **Proposed** (2026-10-24, card PS-302). **Required review: security-lead** before any code follows, on three
-  points that this ADR cannot settle alone: (a) the SIMD layer below the encoder (section 2.3, question Q1), (b) the
-  limits of sections 2.4 and 2.5 (every number that is not in the spec is "proposed", question Q3), (c) the webview
-  rule and its technical boundary, the webview policy of section 2.6. The technical director decides the crate location (section 2.8) within spec §2.2 and ADR 0004.
-  Values the user fixed are marked as such; **every other value is proposed**.
+- Status: **Accepted** (2026-10-24, security-lead approval SL-R2-PS302 on card PS-302, after the changes review
+  SL-R-PS302; the approval's fix-before-QA list applied by TD-PS302-f1; QA-PS302 verified) for the decoders and
+  their order (sections 2.2, 2.4 and 2.5), rules IC1 to IC11, the webview rule IC7 with the webview policy of section
+  2.6, the source formats (section 2.7) and the crate location (section 2.8, the technical director's decision within
+  spec §2.2 and ADR 0004).
+  **The encoder choice of section 2.3 stays Proposed:** the security-lead ruling on the `unsafe` SIMD layer below
+  `zenwebp` (question Q1, keep or swap to `webpkit`) is card PS-355, and the encoder dependency enters
+  `crates/image/Cargo.toml` only after that ruling. **Still open:** Q2, the residual of IC7 (the platform decodes a
+  valid PNG of attacker-chosen pixels), which has no security-lead ruling yet and is not accepted by this status
+  (card PS-355, with the user's signature); Q3, the limits. The other questions of section 5 keep their owners. Values
+  the user fixed are marked as such; **every value marked proposed stays proposed** until its question is answered.
 - Date: 2026-10-24
 - Author: TD-PS302, reworked by TD-PS302-r2 (technical-director) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §1 (decision log: "Profile images and presence", 2026-10-23; "Stickers are
@@ -296,7 +302,7 @@ that the `png` encoder with default settings writes exactly `IHDR`, `IDAT`, `IEN
 
 **How it is enforced, in order (the first is the real boundary).**
 
-1. **A webview policy (proposed; the client card F4 proves it per engine).**
+1. **A webview policy (the client card F4 proves it per engine).**
    - *Web build.* The server sends a CSP that, next to the `script-src` of ADR 0005 G6, limits images to our own
      origin and to the `blob:` URLs the client makes from a `DisplayPng`: `img-src 'self' blob:` (`data:` only if
      the client card shows a need, and then it is a known widening: CSP cannot restrict the MIME type of a `data:`
@@ -387,7 +393,7 @@ dependant is `pigeon-core`, which builds and validates the `Profile` and the pre
   `Rule::Crypto`). In `core` that rule would admit the whole domain crate.
 - It keeps `core` readable (ADR 0004 and the handbook: one responsibility per module) and gives the fuzzers a small
   target that builds fast.
-- The cost is one more crate than §2.1 lists. ADR 0004 §2 refused a twelfth crate for **one trait**; a codec with
+- The cost is one more crate than §2.1 lists. ADR 0004 §2 holds that **one trait** does not justify a crate of its own; a codec with
   five dependencies, three decoders on untrusted input and its own review cycle is the case that argument left open.
 
 **Why not `platform`** (the spike's follow-up suggestion). `platform` is a leaf for operating-system services and
@@ -570,3 +576,4 @@ commands and results are here). Nothing was added to the workspace.
 | 2026-10-24 | PS-362 | Guard pattern list of section 4 widened with `image`, `webp`, `libwebp*`, `turbojpeg*`, `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`, `tiff`, `bmp`, `ravif`, `rav1e`, `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng` and `pngquant` (the guard's pattern test is amended with it); optional, target-specific and git dependencies are pinned by fixtures |
 | 2026-10-24 | PS-337 (fix before QA) | IC2 notes the transient extra-partition allocation of `image-webp` (`init_partitions`, up to 16 MiB, bounded, not covered by IC2 or `set_memory_limit`) |
 | 2026-10-30 | PS-327 (technical-director) | Section 2.7 records the user decision of 2026-10-24: every image is shown as a WebP thumbnail, the full image opens in a viewer or downloads on request, and a HEIC file has no preview; Q6 notes it. No limit, format or dependency changes |
+| 2026-11-07 | PS-1036 (security-lead SL-PS1036) | Status: Accepted on the approval SL-R2-PS302 (card PS-302, 2026-10-24), except the encoder choice of section 2.3, which stays Proposed until card PS-355 rules on Q1; the condition "required review before any code follows" narrowed to that open point; section 2.8 cites ADR 0004 §2 in its current wording ("a crate of its own"); Q2 (the IC7 residual) and Q3 named open; section 2.6 item 1 drops "proposed" (the webview policy is accepted, F4 still proves it per engine). No rule, limit, format or dependency changes |

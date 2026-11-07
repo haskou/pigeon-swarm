@@ -1530,11 +1530,19 @@ PS-545; this ADR does not change the spec.
 
 #### Answer to ADR 0023 §2.7 (requirements F4 on this card)
 
-The rules above answer each requirement: no validity rule on shared keys (equivocation evidence only gives zero
-weight in O2); the order O1 to O5 stays, and a replacement that met its threshold is final against every seal and
-admission; O1, O4 and O5 are no defence against a compromised key, and PS-552 decides every conflicting quorum-signed
-pair; the closing-state vote rule is R4 and test 18 (Pending the user's decision on ADR 0023 Q3(c)); the S4 exemption
-is S4, last sentences (Pending the user's decision on ADR 0023 Q3(b)).
+The rules above answer each requirement: no validity rule on shared keys (equivocation evidence only gives zero weight
+in O2); the order O1 to O5 stays; a replacement that met its threshold stands against every admission and every seal
+as side entries ("Finality": side entries take no height), and it is final only under ADR 0024 §2.5; a seal of the
+replaced administrator that reaches the witnesses before the replacement is justified beats a replacement that needs
+that administrator's approval and omits its seal, because an honest witness that keeps the seal does not vote for such
+an entry above its source or for anything above such an entry (ADR 0024 §2.6 H4 c) and lets an unsigned intent for it
+lapse (ADR 0024 §2.6 H10 a; ADR 0024 §2.9), even when the provisional head already follows the replacement (ADR 0024
+test W6 c); a replacement whose threshold is met without that administrator's approval is not such an entry; so in a
+one-administrator network a seal of `A` that reaches the witnesses before the replacement is justified freezes the
+network, even when the user's replacement met its threshold first (ADR 0023 §2.7, first and third rows); O2, O4 and O5
+are not a defence against a compromised key, and nor is O1, and PS-552 decides every conflicting quorum-signed pair;
+the closing-state vote rule is R4 and test 18 (Pending the user's decision on ADR 0023 Q3(c)); the S4 exemption is S4,
+last sentences (Pending the user's decision on ADR 0023 Q3(b)).
 
 **Aligned in ADR 0023.** ADR 0023 §2.5 item 2, §2.7 ("What §2.7 leaves open", "Corrected claim") and its move test
 state moves (R3). With moves, one compromised key can produce a conflicting quorum
@@ -1823,3 +1831,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-11-07 | PS-1020 (technical-director TD-PS1020, summary) | 2.7: option B of G1 restated in the terms of ADR 0024 (witness status, final under §2.5, voters fixed by the last final entry, WS5; node-key domains in ADR 0001 [A4]); no rule changed |
 | 2026-11-07 | PS-1020 (technical-director TD-PS1020) | 2.6: nine references to "point 5" outside point 6 that mean the session and message rule of point 6.5 now say "point 6.5" (reasons 1, 3 and 4 of "What a device id proves", decrypt-then-bind, R2, R3, two revocation bullets, the B checklist), as SL-RULE-PS1020 did in Session persistence; R3 by security-lead ruling on PS-1020 (a cross-reference; the PS-491 row unchanged); the cap references to point 5 and "points 5 and 8" inside point 6 are unchanged; no rule changed |
 | 2026-11-07 | PS-1020 (technical-director TD-PS1020) | 2.7: V7 and the DoS row of the checklist point to ADR 0024 (§2.10, §2.15) for the answers to requirements 1 and 9; no rule changed |
+| 2026-11-07 | PS-1039 (technical-director TD-PS1039; finding L1 of SL-RULE-PS1026) | 2.7 "Answer to ADR 0023 §2.7": a replacement that met its threshold stands against every admission and every seal as side entries and is final only under ADR 0024 §2.5 (before: "final against every seal and admission"); it states the outcome of ADR 0024 §2.9 (a seal of the replaced administrator that reaches the witnesses before the replacement is justified beats a replacement that needs that administrator's approval and omits its seal, through H4 c and H10 a, so a seal of `A` that reaches the witnesses first freezes a one-administrator network, as ADR 0023 §2.7 rows 1 and 3 say) and the order as Fork choice lists it, "O2, O4 and O5 are not a defence against a compromised key, and nor is O1" (before: "O1, O4 and O5"). No rule changed: the Answer now matches the rules it points to |

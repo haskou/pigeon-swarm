@@ -365,12 +365,14 @@ history writes against a revoked device. No history object is sent to a node bef
   ([ADR 0021 §2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission)).
 
 **The remedy is a new account.** When the seed may be in the wrong hands, the only thing that stops the holder is a
-new identity ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery), "rotating the identity amounts to creating a new account"). The planned
-answer is a guided move to a new account ([ADR 0012 §2.4, "Same seed, new account"](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)).
-Its steps and screens are not yet in the spec. Two limits. The guided move of that section keeps the same seed: it
-answers an algorithm change, so it does **not** stop a seed thief, who can derive the new identity as well
-([ADR 0001 §2.3](../adr/0001-seed-and-identity-derivation.md#23-derivation)). After the seed is exposed, the new account
-must use a **new seed**. And there is no successor statement in v1
+new identity ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery), "rotating the identity amounts to creating a new account").
+The new account is not a move. The new account under the same seed that ADR 0012 §2.4 describes answers an algorithm
+change, and v1 has no such flow and moves no account; when the seed may be exposed, v1 shows "a guidance screen, not a migration"
+([ADR 0012 §2.4, "Same seed, new account"](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account);
+[spec §1, row "Seed exposure"](../architecture/v1-design.md#1-decisions)). A same-seed account would **not** stop a
+seed thief in any case, who can derive the new identity as well
+([ADR 0001 §2.3](../adr/0001-seed-and-identity-derivation.md#23-derivation)): after the seed is exposed, the new
+account must use a **new seed**. And there is no successor statement in v1
 ([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-open-values-and-questions-not-invented-here)): contacts do not follow the old account by
 themselves, they must be told and must verify the new safety number.
 
@@ -866,6 +868,97 @@ that network, tells every node anyway; the node that gets only the mailbox regis
 registrations, with no account named. It learns no
 network key, certificate or other secret, because none travels; the network's administrators learn nothing.
 
+### 2.12 An attacker with a quantum computer: open residuals
+
+[ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) decides what v1 protects against a future quantum computer
+([ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory)). The content of
+one-to-one messages is protected against recorded traffic (PQXDH, then the Triple Ratchet with SPQR: stage Q0,
+[ADR 0012 §2.6](../adr/0012-crypto-agility-and-pq-roadmap.md#26-one-to-one-chats-stage-q0)); community content is not,
+yet (stage Q1, [ADR 0012 §2.5](../adr/0012-crypto-agility-and-pq-roadmap.md#25-stages-of-the-post-quantum-roadmap)).
+The `IdentityDoc`, the `DeviceList` and the `Profile` carry an `XEdDSA` and an ML-DSA-65 signature, and a verifier
+requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Three things
+this does not close are recorded here, in the form of section 2.9: what the attacker can do, the bound today, and what
+closes it. The cards PQ-7, PQ-16 and PQ-18 are those of
+[ADR 0012 §4.2](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card). The page does not claim more than
+the bound.
+
+**Active impersonation of a device session.**
+
+- *Attacker:* an active attacker with a quantum computer derives the private keys of an account's classical identity
+  key and of a listed device's authentication key from their public keys. Libsignal sessions authenticate by the
+  classical identity key, and the prekey signatures and the safety number are classical too
+  ([ADR 0012 §2.6, "Open and accepted"](../adr/0012-crypto-agility-and-pq-roadmap.md#26-one-to-one-chats-stage-q0));
+  the session binding is an `XEdDSA` signature by the classical device authentication key
+  ([ADR 0011 §2.6, "The bound reply session CB1"](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020),
+  checked at [ADR 0011 §2.6, decrypt-then-bind list, step 5](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+  So the attacker can open a session as a listed device of the account whatever the peer pinned, and the safety number
+  does not show it, because it covers the same classical keys
+  ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
+  Neither the pinned ML-DSA-65 key nor a safety-number comparison is a defence against it.
+- *Bound today:* the attacker must be active and hold a quantum computer. Once a contact has pinned the account
+  ML-DSA-65 key, the attacker can only claim a device that the contact's verified `DeviceList` already lists, because
+  the dual signatures stop it from forging the records (no added device, no replaced key, no changed `Profile`;
+  [ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
+  Before the pin, the next residual applies. CB1 is not the weaker link: an adversary that can forge the device
+  authentication key could also break the classical authentication of PQXDH itself
+  ([ADR 0011 §2.6, "The bound reply session CB1", "What it does not give"](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+- *Closes it:* nothing in ADR 0012 closes it. PQ-18 would put the ML-DSA-65 key into a comparable string; it does not
+  make sessions post-quantum authenticated
+  ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). A
+  post-quantum key inside `AccountId` would not make libsignal sessions authenticate any better
+  ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)). PQ-7 makes the README,
+  the security documentation and the About screen say that authentication is classical
+  ([ADR 0012 §2.10](../adr/0012-crypto-agility-and-pq-roadmap.md#210-what-the-project-says);
+  [ADR 0012 §4.2, PQ-7, criterion 1](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)); that is
+  wording, not a fix.
+
+**Trust on first use of identity records.**
+
+- *Attacker:* the same attacker, at a contact's first sight of an account. `AccountId` hashes only the classical
+  identity key ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)), so the
+  attacker who derived that private key can sign, with both signatures, a valid `IdentityDoc` that carries an ML-DSA-65
+  key of its own, and a contact that sees it first pins that key: "Contacts that saw the PQ key under a classical
+  signature pin it" ([ADR 0012 §2.8, "Plan"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
+  The records the attacker signs with that key then pass that contact's checks, and the safety number does not show
+  the substitution, because it covers only the classical keys
+  ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
+  This attack is an inference from the `AccountId` construction and the pin rule, not a separate statement of
+  ADR 0012, which says only that at first sight the pin is trust on first use.
+- *Bound today:* by the same inference, the attacker must reach the contact before the account's own `IdentityDoc`
+  does. A verifier that has pinned a PQ key for an account refuses any different PQ key for that account, and a
+  legitimate change does not exist under the label `pigeon.identity-pq.v1`
+  ([ADR 0012 §2.8, "Plan"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)); ADR 0012 names the
+  first-sight pin trust on first use
+  ([ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory)). The pin covers
+  the dual-signed records only: `HandleEntry` and the mailbox proofs stay classical
+  ([ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory);
+  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-open-values-and-questions-not-invented-here)).
+- *Closes it:* PQ-18, optional and planned for M6, not in v1: a user-comparable check value that includes a hash of the
+  pinned ML-DSA key, and a PQ key change for a pinned account shown as an identity change
+  ([ADR 0012 §4.1](../adr/0012-crypto-agility-and-pq-roadmap.md#41-table);
+  [ADR 0012 §4.2, PQ-18, criteria 1 and 3](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)). Until
+  then the "compare safety numbers" of the PQ-7 wording does not cover the ML-DSA-65 key
+  ([ADR 0012 §2.10](../adr/0012-crypto-agility-and-pq-roadmap.md#210-what-the-project-says)).
+
+**Transport metadata.**
+
+- *Attacker:* ADR 0012 lists the transport, "libp2p Noise or TLS, `pnet`", with X25519 as its primitive
+  ([ADR 0012 §1.3, row "Transport"](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory)).
+  An observer that records transport traffic now can decrypt it later with a quantum computer and read the metadata it
+  carries. The same row's column "Forgery by a future quantum computer" reads "Open (active attacker)": the transport's
+  classical authentication does not stop an active attacker with a quantum computer.
+- *Bound today:* the row is "Open for metadata only: content is end-to-end encrypted"
+  ([ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory)); the content keeps
+  the protection of its own layer.
+- *Closes it:* no card. A post-quantum transport (Noise, QUIC) is rejected for this roadmap: it is a watch item for
+  PQ-16, not a card ([ADR 0012 §7, item 9](../adr/0012-crypto-agility-and-pq-roadmap.md#7-alternatives-rejected)).
+  The device authentication keys of the mailbox proofs stay `XEdDSA`, to be revisited with the transport
+  ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). PQ-7 makes the README, the
+  security documentation and the About screen say that the transport protecting metadata uses X25519
+  ([ADR 0012 §2.10](../adr/0012-crypto-agility-and-pq-roadmap.md#210-what-the-project-says);
+  [ADR 0012 §4.2, PQ-7, criterion 1](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)); that is
+  wording, not a fix.
+
 ## 3. Custom constructions that need external review
 
 The spec lists the constructions that are ours although built from standard primitives: identity derivation from the
@@ -896,3 +989,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-07 | [ADR 0023 §7, row F8](../adr/0023-node-reclaim-and-administrator-replacement.md#7-proposed-cards-and-criteria) | Section 2.6: paragraphs on node reclaim and administrator replacement added at its end (what each does and does not do, and residuals R1, R5, R7, R10 and R11), restating ADR 0023 (Proposed). Section 4 (this change log) added. No other text changed |
 | 2026-11-07 | [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code) | Section 3: the three ADR 0023 custom constructions (node ownership attestation, administrator consent, reclaim code) listed with their ADR anchors and review state. Section 2.6: the Q1 clause names the ADR 0023 §2.5 item 5 exception for the user's own new local account; two lines rewrapped to the page width. No other text changed |
 | 2026-11-07 | [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020) | Sections 2.6 and 2.8: the link text of every citation of a numbered point of ADR 0011 §2.6 names its list (merge list). No other text changed |
+| 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.12 added: three post-quantum residuals (active impersonation of a device session, trust on first use of identity records, transport metadata), in the form of section 2.9, restating ADR 0012 (§1.3, §2.4, §2.6, §2.8, §2.10, §4, §5 and §7) and the CB1 binding of ADR 0011 §2.6, with the roadmap cards PQ-7 and PQ-18. Section 2.6: the paragraph "The remedy is a new account" no longer names a planned guided move to a new account or says its steps are not yet in the spec; it states, as [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account) does, that v1 has no such flow and moves no account. No other text changed |

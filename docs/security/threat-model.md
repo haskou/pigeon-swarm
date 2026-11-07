@@ -74,7 +74,8 @@ These are the 14 rows of [spec §4.8](../architecture/v1-design.md#48-what-each-
   client uses the same path as other reads; the content of any conversation.
 - **Squatter or impersonator.** Can learn or do: Reuse a name; appear as plain `alice` where the client has not seen the
   real owner; fill the slots of a name key. Cannot: Take over an `AccountId`, forge an entry, pass the safety-number
-  check.
+  check. Each holds only against a classical attacker; for an attacker with a quantum computer, see
+  [threat model §2.12](#212-an-attacker-with-a-quantum-computer-open-residuals).
 
 The sender's signed records travel inside the encrypted first message, not in a fetch (user decision 2026-10-24).
 Nothing a mailbox node or an observer learns changes, and the receive-time record fetch disappears. The per-actor
@@ -990,3 +991,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-07 | [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code) | Section 3: the three ADR 0023 custom constructions (node ownership attestation, administrator consent, reclaim code) listed with their ADR anchors and review state. Section 2.6: the Q1 clause names the ADR 0023 §2.5 item 5 exception for the user's own new local account; two lines rewrapped to the page width. No other text changed |
 | 2026-11-07 | [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020) | Sections 2.6 and 2.8: the link text of every citation of a numbered point of ADR 0011 §2.6 names its list (merge list). No other text changed |
 | 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.12 added: three post-quantum residuals (active impersonation of a device session, trust on first use of identity records, transport metadata), in the form of section 2.9, restating ADR 0012 (§1.3, §2.4, §2.6, §2.8, §2.10, §4, §5 and §7) and the CB1 binding of ADR 0011 §2.6, with the roadmap cards PQ-7 and PQ-18. Section 2.6: the paragraph "The remedy is a new account" no longer names a planned guided move to a new account or says its steps are not yet in the spec; it states, as [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account) does, that v1 has no such flow and moves no account. No other text changed |
+| 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.1: the squatter row states that what the attacker cannot do holds only against a classical attacker, and points to section 2.12 for an attacker with a quantum computer, as the row of [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn) now does. No other text changed |

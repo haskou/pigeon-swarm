@@ -223,8 +223,15 @@ account that commits to the post-quantum key (Q3: not in v1).
 - **Floor.** Card PQ-2 makes every session use require both `EstablishedWithPqxdh` and `Spqr` and tests it with a stored
   pre-PQXDH session fixture (refused) and a session without SPQR state (refused), with a control that a normal
   session passes.
-- **Open and accepted.** Authentication (identity key, prekey signatures, safety number) stays classical (F5). It is
-  covered by pinning and the safety number (spec §3.2) and by stage Q2 for Pigeon's own records.
+- **Open and accepted.** Authentication (identity key, prekey signatures, safety number) stays classical (F5). Pinning
+  and the safety number (spec §3.2) defend against a classical attacker. They do not defend a session against an
+  active attacker with a quantum computer: libsignal sessions authenticate by the classical identity key (F5), and the
+  session binding by the classical device authentication key (ADR 0011 §2.6), so that attacker, who derives those
+  private keys from the public ones, can open a session as a listed device of the account whatever the peer pinned,
+  and the safety number does not show it, because it covers the same classical keys (2.8, "What it does not give").
+  For Pigeon's own records, stage Q2 is the defence: the dual signatures stop that attacker from forging the records
+  once a contact has pinned the account ML-DSA-65 key (no added device, no replaced key, no changed `Profile`); at
+  first sight the pin is trust on first use.
 
 ### 2.7 Communities (stage Q1)
 
@@ -1186,6 +1193,7 @@ depend only on the pinned crates.
 | 2026-11-07 | PS-1021 (security-lead ruling SL-RULE-PS1021, K8) | Header: section 5 values decided |
 | 2026-11-07 | PS-1021 (security-lead ruling SL-RULE-PS1021, K9) | 2.8 D-SIG Reproduce: PS-265 landed; condition 8 vectors path |
 | 2026-11-07 | PS-1021 (security-lead ruling SL-RULE-PS1021, K10) | 2.8 What it does not give: libsignal sessions are impersonable by an active quantum attacker whatever is pinned; residual stated more strictly |
+| 2026-11-07 | PS-1058 (security-lead SL-PS1058, follows SL-RULE-PS1021 K10) | 2.6 Open and accepted: pinning and the safety number defend against a classical attacker; they do not defend a session against an active quantum attacker, who can open a session as a listed device whatever the peer pinned; records are defended once the ML-DSA-65 key is pinned; stated as 2.8 What it does not give states it. No rule added, dropped or changed |
 
 ## Appendix A. Probe 1: sizes and times of four OpenMLS suites
 

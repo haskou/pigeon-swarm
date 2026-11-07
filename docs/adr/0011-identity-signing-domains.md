@@ -1315,12 +1315,21 @@ admission   = "pigeon.governance-op.v1" || u8 kind (admit) || u8 len(network_id)
 
 #### Finality
 
-**Property.** A spine entry that met its threshold is final against every side entry: no admission and no seal, at any
-node and in any order of arrival, can remove it from the canonical spine or invalidate it. The reasons, in order: a
-spine entry's validity depends only on its ancestors and on its own checkpoint, which its approvers signed (V2); a side
-entry takes no height, so it is never a sibling of a spine entry; a side entry of a closed epoch that was not listed is
-void (V6), so nothing can be added at an older position; and a seal acts only on the epochs still open (S2) and through
-later checkpoints (S3).
+**Property.** A spine entry that met its threshold stands against every side entry as a matter of validity (S5): no
+admission and no seal, at any node and in any order of arrival, can invalidate it, and none takes its height; a spine
+entry is never judged again because of a seal that it does not list. The reasons, in order: a spine entry's validity
+depends only on its ancestors and on its own checkpoint, which its approvers signed (V2); a side entry takes no height,
+so it is never a sibling of a spine entry; a side entry of a closed epoch that was not listed is void (V6), so nothing
+can be added at an older position; and a seal acts only on the epochs still open (S2) and through later checkpoints
+(S3).
+
+**Head and finality are outside this property** (ADR 0024 §2.9). An entry is final only under ADR 0024 §2.5. A seal of
+an administrator that reaches the witnesses before an entry is justified beats that entry when it needs that
+administrator's approval and omits its seal, because an honest witness that keeps the seal does not vote for such an
+entry above its source or for anything above such an entry (ADR 0024 §2.6 H4 c) and lets an unsigned intent for it
+lapse (ADR 0024 §2.6 H10 a): such an entry loses the provisional head and does not become final, even when it met its
+threshold first. An entry justified or final before the seal reaches the witnesses beats the later seal (ADR 0024
+§2.9).
 
 **Between spine entries** the order decides, identically on every node. Two complete siblings with **different
 operations** need an approver in the intersection of their approver sets that approved both: an equivocation, a move
@@ -1832,3 +1841,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-11-07 | PS-1020 (technical-director TD-PS1020) | 2.6: nine references to "point 5" outside point 6 that mean the session and message rule of point 6.5 now say "point 6.5" (reasons 1, 3 and 4 of "What a device id proves", decrypt-then-bind, R2, R3, two revocation bullets, the B checklist), as SL-RULE-PS1020 did in Session persistence; R3 by security-lead ruling on PS-1020 (a cross-reference; the PS-491 row unchanged); the cap references to point 5 and "points 5 and 8" inside point 6 are unchanged; no rule changed |
 | 2026-11-07 | PS-1020 (technical-director TD-PS1020) | 2.7: V7 and the DoS row of the checklist point to ADR 0024 (§2.10, §2.15) for the answers to requirements 1 and 9; no rule changed |
 | 2026-11-07 | PS-1039 (technical-director TD-PS1039; finding L1 of SL-RULE-PS1026) | 2.7 "Answer to ADR 0023 §2.7": a replacement that met its threshold stands against every admission and every seal as side entries and is final only under ADR 0024 §2.5 (before: "final against every seal and admission"); it states the outcome of ADR 0024 §2.9 (a seal of the replaced administrator that reaches the witnesses before the replacement is justified beats a replacement that needs that administrator's approval and omits its seal, through H4 c and H10 a, so a seal of `A` that reaches the witnesses first freezes a one-administrator network, as ADR 0023 §2.7 rows 1 and 3 say) and the order as Fork choice lists it, "O2, O4 and O5 are not a defence against a compromised key, and nor is O1" (before: "O1, O4 and O5"). No rule changed: the Answer now matches the rules it points to |
+| 2026-11-07 | PS-1044 (technical-director TD-PS1044; TD-PS1039 follow-up) | 2.7 "Finality", Property: states its scope, validity (S5): a spine entry that met its threshold stands against every side entry, no admission and no seal can invalidate it, none takes its height, and it is never judged again because of a seal that it does not list (before: "is final against every side entry: no admission and no seal ... can remove it from the canonical spine or invalidate it"); a new paragraph "Head and finality are outside this property" points to ADR 0024 §2.9 (§2.5, §2.6 H4 c and H10 a): a seal that reaches the witnesses before an entry is justified beats that entry when it needs that administrator's approval and omits its seal (it loses the provisional head and does not become final, even when it met its threshold first), and an entry justified or final first beats the later seal. No rule changed: the Property now matches the rules it points to, as the Answer to ADR 0023 §2.7 does |

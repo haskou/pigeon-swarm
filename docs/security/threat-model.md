@@ -385,6 +385,147 @@ that revokes the key. Between the newer list and the revoking one, the key is st
 session could start through that node
 ([ADR 0014 §2.4, table of both orders of arrival](../adr/0014-identity-record-transport.md#24-who-may-write)).
 
+**Reclaiming nodes and network administration.** A new account does not by itself take back what the old account
+controls. The seed gives whoever holds it two more authorities of the old account: ownership of the nodes it owns, so
+the holder administers them remotely exactly like the owner, and administration of the private networks where it is an
+administrator ([ADR 0023 §1](../adr/0023-node-reclaim-and-administrator-replacement.md#1-context)). The seed-exposure
+guidance screen therefore tells the user to reclaim owned nodes and network administration
+([spec §1, row "Seed exposure"](../architecture/v1-design.md#1-decisions)).
+[ADR 0023](../adr/0023-node-reclaim-and-administrator-replacement.md) designs both. It is **Proposed** and nothing in it
+is implemented; its questions Q1, Q2 and Q3 are recommendations pending a user decision
+([ADR 0023 §10](../adr/0023-node-reclaim-and-administrator-replacement.md#10-questions)), and nothing below treats them
+as settled. The paragraphs below hold under that design.
+
+**What a node reclaim does.** A local command on the host (`pigeon-node owner reclaim`, run with
+`docker exec -it <container>`; the name is not final yet) needs no network access and no key of any account. In one write transaction it moves the node into a *reclaim pending* state, in which the node has no remote
+owner from the commit on; it drops any earlier unredeemed reclaim code and stores the verifier of a fresh one, never the
+code. Only after the commit does it print the code, on its own standard output and never in the node's log
+([ADR 0023 §2.1](../adr/0023-node-reclaim-and-administrator-replacement.md#21-the-host-reclaim-command)). The new
+account redeems the code from the app as at first start, with a proof of possession of the new identity; the node
+refuses the account that was owner when the command ran and an account whose seal it holds, then pins the new owner
+([ADR 0023 §2.2, rules 4 and 5](../adr/0023-node-reclaim-and-administrator-replacement.md#22-redeeming-the-reclaim-code)).
+Every administration action and every owner-only read re-reads the ownership row, and a long-lived owner-only stream
+checks ownership per delivered item or compares a generation counter that the reclaim increments, so the old owner is
+refused from the next request and the next stream item after the commit
+([ADR 0023 §2.3](../adr/0023-node-reclaim-and-administrator-replacement.md#23-what-the-node-refuses-and-what-a-seed-holder-cannot-do)).
+
+**What a node reclaim does not do.**
+
+- **It has no remote entry point** except the redemption, behind the code. Ownership is not a setting: no administration
+  action starts, cancels, delays or answers a reclaim, and v1 has no remote ownership transfer. A seed holder alone
+  cannot start the reclaim, read the code, redeem it, or lock the user out of redeeming it. It **does learn that a
+  reclaim happened**, because its next action on the node is refused, and it can then only guess the code at a
+  per-source-prefix rate
+  ([ADR 0023 §2.3](../adr/0023-node-reclaim-and-administrator-replacement.md#23-what-the-node-refuses-and-what-a-seed-holder-cannot-do)).
+- **It does not undo what a remote owner committed before it.** UI overrides and memberships persist; the command lists
+  them, and `--reset-ui-values` drops the overrides
+  ([ADR 0023 §2.1](../adr/0023-node-reclaim-and-administrator-replacement.md#21-the-host-reclaim-command)).
+- **It changes no membership and makes no administrator.** Membership belongs to the node's per-network `PeerId`, not
+  to its owner ([ADR 0023 §2.4](../adr/0023-node-reclaim-and-administrator-replacement.md#24-the-reclaimed-node-in-private-networks)).
+  Owning a node never makes an account an administrator, and a later reclaim of a node does not remove one
+  ([ADR 0023 §2.5, item 4](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule)).
+- **It does not stop the leak of a join request in flight.** The command drops the per-network identity of each network
+  the node asked to join and has not entered, and lists those networks: that stops the entry, not the leak, because an
+  administrator who approves the request after the reclaim hands the network's material to the seed holder
+  ([ADR 0023 §2.4, item 1](../adr/0023-node-reclaim-and-administrator-replacement.md#24-the-reclaimed-node-in-private-networks)).
+  It does not recall network keys delivered before it (R5 below).
+- **It leaves mailboxes alone.** Mailbox registrations, write grants and intro queues of either account on the node are
+  untouched: the node cannot tell whose they are, so the reclaim neither reveals nor breaks them
+  ([ADR 0023 §2.3](../adr/0023-node-reclaim-and-administrator-replacement.md#23-what-the-node-refuses-and-what-a-seed-holder-cannot-do)).
+- **It does not protect against the host.** Whoever controls the host can reclaim the node from its owner
+  ([ADR 0023 §5, R9](../adr/0023-node-reclaim-and-administrator-replacement.md#5-residual-risks); section 2.8 below).
+  Restoring a data-directory backup taken before a reclaim brings the old owner back; the host then runs the command
+  again ([ADR 0023 §2.1](../adr/0023-node-reclaim-and-administrator-replacement.md#21-the-host-reclaim-command)).
+
+**What an administrator replacement does.** In a private network the exposed administrator A is replaced by one atomic
+*change administrators* operation, "replace A by A′", under the existing majority rule: more than half of the
+administrators, counted on the set before the operation, with A counted
+([ADR 0023 §2.5, item 1](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule)).
+Each addition carries a node ownership attestation from a node that is a member at the operation's position, and the
+added account's own consent ([ADR 0023 §2.5, item 3](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule);
+[ADR 0023 §2.6](../adr/0023-node-reclaim-and-administrator-replacement.md#26-the-addition-proofs-node-ownership-attestation-and-administrator-consent-custom-constructions)).
+As recommended pending Q1, an administrator approves an addition only when the added account is a verified contact,
+compared over a channel independent of the old account
+([ADR 0023 §2.5, item 5](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule)).
+The approval screen shows the whole operation
+([ADR 0023 §2.5, item 6](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule)).
+The user's own copy of A's key, in the old account's closing state, signs the replacement where A is the only
+administrator (settled); in every other network it counts only if the user confirms Q3(a) (and gets through dummy
+approvals by the seed holder only with Q3(c) as well, below), and until then the
+two-administrator deadlock of [ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration-criterion-4-ps-525-adr-0023)
+stands ([ADR 0023 §2.5, item 2](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule)).
+A replacement is final only when the witnesses finalize it, under the witnessed finality of
+[ADR 0024](../adr/0024-witnessed-governance-finality.md), which is also **Proposed**; until then a conflicting operation
+can still win
+([ADR 0023 §2.7](../adr/0023-node-reclaim-and-administrator-replacement.md#27-fork-choice-what-adr-0011-27-settles-for-this-adr-and-what-it-must-still-require)),
+so the handover is done only when the client shows it final
+([ADR 0023 §3](../adr/0023-node-reclaim-and-administrator-replacement.md#3-the-single-administrator-residual-and-its-mitigation)).
+
+**What an administrator replacement does not do.**
+
+- **It does not let a seed holder win a majority it does not have.** A seed holder alone never reaches a majority in a
+  network with two administrators, and from three administrators on it cannot make an operation that no honest
+  administrator approved stand
+  ([ADR 0023 §2.5, item 2 and table](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule)).
+- **It does not save a network whose majority is lost.** The majority rule assumes that more than half of the
+  administrator keys are held only by honest parties; a network where the seed holder controls half or more of them is
+  lost to it. With two administrators and A's key no longer in the user's hands, the remaining administrator cannot
+  replace A alone: the network is deadlocked until someone seals A, or a new network is made, and its network key cannot
+  be rotated either
+  ([ADR 0023 §2.5, table](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule);
+  [ADR 0023 §2.4, item 4](../adr/0023-node-reclaim-and-administrator-replacement.md#24-the-reclaimed-node-in-private-networks)).
+- **It does not get through by itself against a seed holder that acts first.** A seal of A made first by the seed
+  holder freezes a one-administrator network, unless the closing state's own replacement is exempt from the S4 check
+  for A's seal (pending Q3(b)); that exemption helps only if the witnesses justify the replacement before the seal
+  reaches them ([ADR 0023 §3](../adr/0023-node-reclaim-and-administrator-replacement.md#3-the-single-administrator-residual-and-its-mitigation);
+  [ADR 0023 §2.7, order table, rows 1 and 3](../adr/0023-node-reclaim-and-administrator-replacement.md#27-fork-choice-what-adr-0011-27-settles-for-this-adr-and-what-it-must-still-require)).
+  A seed holder that approves a dummy proposal as A at every new height makes the closing-state device refuse to vote,
+  so the replacement of A never gets A's vote: in a one-administrator network unless Q3(c) holds, and in the
+  two-administrator handover and the three-administrator case with C offline unless both Q3(a) and Q3(c) hold
+  ([ADR 0023 §2.7, "The pre-vote check and the closing state"](../adr/0023-node-reclaim-and-administrator-replacement.md#27-fork-choice-what-adr-0011-27-settles-for-this-adr-and-what-it-must-still-require)).
+- **It does not re-check ownership.** Ownership is checked when an administrator is added, never afterwards
+  ([ADR 0023 §2.5, item 4](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule)).
+
+**Residuals that stay open** ([ADR 0023 §5](../adr/0023-node-reclaim-and-administrator-replacement.md#5-residual-risks),
+each with its mitigation there):
+
+- **R1, one administrator, exposed seed.** Of two conflicting replacements by the user and the seed holder, the one
+  that becomes final first wins
+  ([ADR 0024 §2.14](../adr/0024-witnessed-governance-finality.md#214-one-administrator-the-same-key-behind-two-operations-requirements-4-and-7));
+  while no witness is online the seed holder wins provisionally; without the key the network is lost. A seal of A
+  made first by the seed holder freezes the network unless the exemption of pending Q3(b) applies, which helps only if
+  the witnesses justify the replacement before the seal reaches them, and dummy approvals as A stop the closing-state
+  device from voting unless Q3(c) holds (both above). Mitigation
+  ([ADR 0023 §3](../adr/0023-node-reclaim-and-administrator-replacement.md#3-the-single-administrator-residual-and-its-mitigation)):
+  hand over first, prepared, before any other step that alerts the seed holder and before the seal (sealing the only
+  administrator freezes the network), and count the handover done only when the client shows it final; keep at least two administrators on separate accounts; after a loss, a new network.
+- **R5, network keys already known.** `pnet` keys delivered to the old owner before the reclaim, or by a join request
+  approved after it, are known to the seed holder (the `pnet` layer and the sealed rendezvous records; not the
+  membership gate). In a deadlocked network (two administrators, A's key lost) or a lost one, the key cannot be rotated.
+  Mitigation: a majority key rotation after the reclaim; the checklist names the networks, including those with a
+  dropped join request; their administrators deny the request or rotate; a deadlocked or lost network needs a new
+  network.
+- **R7, the attestation links nodes.** The attestation links an administrator's account to one member node in each
+  network where it administers; parties in two networks can link those nodes, while spec §4.2 aims at nodes not being
+  correlated across networks. Mitigation: only administrators are attested, at the moment they are added; the account
+  is already in both logs as an administrator; the spec amendment proposed in
+  [ADR 0023 §6](../adr/0023-node-reclaim-and-administrator-replacement.md#6-spec-amendment-proposed-for-46-42-48-72-and-73-applied-by-the-spec-card-follow-up-f7)
+  adds the caveat to spec §4.2 and §4.8 once the spec is amended.
+- **R10, the reclaim code on the host.** The code can be read from the host's terminal and, by a one-off container,
+  from the Docker logging driver; a seed holder that shares the user's source prefix (IPv4 /32 or IPv6 /56, as behind
+  one NAT) can use that prefix's allowance up for a window. Mitigation: single use, latest code only, an expiry (Q2), a
+  code too long to guess online, a per-prefix limit with no lockout and no burn, never in the node's log,
+  `docker exec -it` in the guide, a refusal on a non-terminal; the user redeems from another network.
+- **R11, a split vote completed by the seed holder.** In a network with an odd number (3 or more) of administrators,
+  or, for any number, when an honest administrator moves its vote
+  ([ADR 0011 §2.7](../adr/0011-identity-signing-domains.md#27-governance-log-spine-epochs-and-fork-choice-with-finality-ps-542),
+  R3), when two honest administrators approve different operations at one height, the seed holder, holding the third
+  key, completes one or both and so **chooses which honest-approved operation stands first**, until an entry is final;
+  that choice exists only where no witness has voted yet, or where the seed holder controls the witness plurality.
+  Mitigation: it costs one re-proposal of the other operation at the next height; the seed holder cannot make a
+  non-approved operation stand and cannot manufacture the split alone; the honest majority may propose "remove A" at
+  once.
+
 ### 2.7 The origin that serves the web client
 
 The web client is less secure: whoever serves the code could modify it. The UI says so, and the recommendation is a
@@ -732,3 +873,11 @@ self-certifying mailbox id, the registration record, the write proof, the write 
 more, proposed in [ADR 0021](../adr/0021-mailbox-write-permission.md) and named in the storage-abuse risk of
 spec §9. The temporary bundle, code, provisioning and answer of device linking are another, proposed in
 [ADR 0025](../adr/0025-device-linking-bundle.md) (section 2.11 above).
+
+## 4. Change log
+
+Each row records a change to this page. The page still makes no decisions; the decisions stay in the linked sections.
+
+| Date | Source | Change |
+|---|---|---|
+| 2026-11-07 | [ADR 0023 §7, row F8](../adr/0023-node-reclaim-and-administrator-replacement.md#7-proposed-cards-and-criteria) | Section 2.6: paragraphs on node reclaim and administrator replacement added at its end (what each does and does not do, and residuals R1, R5, R7, R10 and R11), restating ADR 0023 (Proposed). Section 4 (this change log) added. No other text changed |

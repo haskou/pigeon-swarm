@@ -2,29 +2,19 @@
 # ADR 0025 — The temporary bundle of device linking: layout, signature, invitation code, wire and provisioning
 
 - Status: **Accepted** (2026-10-28, card PS-680): the security-lead review SL-R3 of card PS-592 approved it in round 2
-  on 2026-10-25, and the user decided LV1, LV2, LV8, LV10 and LV11 on 2026-10-25 (section 7). History: Proposed
-  (2026-10-25, card PS-592; reworked the same day after the security-lead review SL-R3, round 1:
-  1 HIGH, 3 MEDIUM, 4 LOW). Custom construction: **yes** (a new signed object of a temporary identity key, a new hash
-  over it, a new node-side gate that opens a temporary intro queue, a new close proof, the layout of the provisioning
-  payload, and the step-3 reply that carries the key the existing device lists). It needs the independent
-  security-lead review of card PS-592 before code (approved, round 2). The user decided LV1, LV2, LV8, LV10 and LV11
-  on 2026-10-25 (section 7). The amendment of card PS-708 (2.8.6, the overflow batches) was approved by the
-  security-lead review SL-PS708 in round 2 on 2026-10-29 and accepted with that card; it adds no primitive, no session
-  path and no node request (the batches use the intro queue of ADR 0021 §2.7 as it is), and it adds a parsed payload
-  that carries private write keys (custom-construction checklist, section 6 item 15). The amendment of card PS-714
-  (the A9 failure rule, R12, R13, LV15) was approved by the security-lead review SL-PS714 on 2026-10-29 and accepted
-  with that card; it adds no primitive and no request. The amendment of card PS-727 (the recovery after a publication
-  that may have reached a node, R17, and the decision on the R12 window) was approved by the security-lead review
-  SL-PS727 in round 2 on 2026-10-29 and accepted with that card; it adds no primitive and no request. The amendment
-  of card PS-732 (2.8.4 A1 without a pending state, R18, and the scope of the ADR 0011 §2.6 linking bullet) was
-  approved by the security-lead review SL-PS732 on 2026-10-29 and accepted with that card, with its three LOW fixes
-  applied; it adds no primitive, no request and no code change. The amendment of card PS-972 (the value of step 3 on
-  each side, the account number of 2.4, 2.8.3 N8, 2.8.4, A6, T12, R6; ruling SL-ASK-F06S3 option A, holder
-  SL-HOLD-PS972) awaits its security-lead review; it adds no primitive, no request and no wire change.
+  on 2026-10-25, and the user decided LV1, LV2, LV8, LV10 and LV11 on 2026-10-25 (section 7). Custom construction:
+  **yes** (a new signed object of a temporary identity key, a new hash over it, a new node-side gate that opens a
+  temporary intro queue, a new close proof, the layout of the provisioning payload, and the step-3 reply that carries
+  the key the existing device lists). The amendments of cards PS-708 (2.8.6, the overflow batches), PS-714 (the A9
+  failure rule, R12, R13, LV15), PS-727 (the recovery after a publication that may have reached a node, R17), PS-732
+  (2.8.4 A1 without a pending state, R18, the scope of the ADR 0011 §2.6 linking bullet) and PS-972 (the value of step
+  3 on each side, the account number of 2.4, 2.8.3 N8, 2.8.4, A6, T12, R6) were each approved by their security-lead
+  review (SL-PS708 round 2, SL-PS714, SL-PS727 round 2, SL-PS732, SL-PS972-REV) and accepted with their card; none
+  adds a primitive, and the PS-708 amendment adds a parsed payload that carries private write keys
+  (custom-construction checklist, section 6 item 15). The history is in section 11.
 - **Amends ADR 0011 §2.6** (the CB1 bypass bullet: the provisioning is no longer an exemption; it goes to a verified
-  linking target, 2.8.1; and the scope of its linking bullet, card PS-732, 2.8.4 A1) and, by sentence, ADR 0021
-  §2.4, §2.7 and §2.13 (and §2.5 and §2.11, card PS-708), ADR 0013 row 16, ADR 0014 O3, and ADR 0014 §2.4 and §2.9
-  (cards PS-714 and PS-727) (section 8).
+  linking target, 2.8.1; and the scope of its linking bullet, 2.8.4 A1) and, by sentence, ADR 0021 §2.4, §2.7 and
+  §2.13 (and §2.5 and §2.11), ADR 0013 row 16, ADR 0014 O3, and ADR 0014 §2.4 and §2.9 (section 8).
 - Date: 2026-10-25
 - Author: CE-PS592 (crypto-engineer) · Reviewer: security-lead (card PS-592)
 - Spec: `docs/architecture/v1-design.md` §3.1 (`AccountId`, also for the temporary identity of the linking QR), §3.2
@@ -68,7 +58,7 @@
 - **ADR 0021 §2.7.** Publishing the temporary bundle at the QR node opens a temporary intro queue keyed by the usual
   rule with the temporary `AccountId` and device id, bound to the device authentication key that the bundle carries;
   the node accepts the bundle and the binding only under the identity key whose hash is the temporary `AccountId`; the
-  queue lives with the bundle (2 minutes plus a grace this card fixes) and draws on the linking reserve only; at most 2
+  queue lives with the bundle (2 minutes plus a grace this ADR fixes) and draws on the linking reserve only; at most 2
   live temporary bundles per source prefix per node (user decision 2026-10-24, Q10); publication is rate-limited per
   requester prefix; the existing device writes the provisioning with `ReserveIntro` and `PutIntro`, padded to at least
   16 KiB, and it carries every grant the account holds; the new device reads with `ReadIntro`, proven by the temporary
@@ -78,7 +68,7 @@
   point O3. This ADR closes O3.
 - **ADR 0001 §2.5.** `Seed::from_provisioning` reads exactly 64 canonical bytes; provisioning is an encrypting exit of
   the seed (the payload of a libsignal message), never a bytes getter.
-- **ADR 0013 row 16.** The temporary identity follows row 14; the QR nonce is to be fixed by the linking card.
+- **ADR 0013 row 16.** The temporary identity follows row 14; the QR nonce is OS only (2.1).
 - **ADR 0011 §2.6 (before this ADR).** The CB1 bypass bullet made the provisioning "the one exemption": no CB1 frame,
   never in a session record, never sends. This ADR replaces that exemption (2.8.1, section 8), because the step-3
   reply needs an authenticated channel back to the existing device (2.8.4).
@@ -146,7 +136,7 @@ restart of the app ends the invitation; the user starts again.
   linking bundle under the account key (which would name the real `AccountId`). `TemporaryIdentity` is never built
   from a seed. Its zeroize-on-drop is proven by a compile-time test bound to the **types of its fields** (each field
   type must implement `ZeroizeOnDrop`, as for the CB1 secret types, ADR 0011 §2.6), never by a hand-written marker
-  implementation on the outer type. **Amendment PS-827:** besides the bundle, the temporary device key signs the
+  implementation on the outer type. Besides the bundle, the temporary device key signs the
   read proof and the close proof of the temporary queue (2.6), and the confirm of 2.6.8; in `pigeon-crypto`
   `TemporaryIdentity` has a third exit for it, `sign_linking_confirm`, over the bytes of 2.6.8 for the queue key it
   derives itself, (temporary account, 1), and nothing else; the node verifies through `DeviceAuthPublicKey`.
@@ -309,8 +299,8 @@ message CloseLinkingRequest {
 }
 message CloseLinkingResponse {}
 
-// Amendment PS-827 (2.6.8, 2.8.3 "The confirm"): one name per blob of a read
-// answer, and the confirm of the temporary queue.
+// One name per blob of a read answer, and the confirm of the temporary queue
+// (2.6.8, 2.8.3 "The confirm").
 message ReadIntroResponse {
   repeated bytes blobs = 1;    // unchanged: oldest first, at most 64 blobs and 1 MiB
   repeated bytes names = 2;    // one per blob, in the order of blobs: SHA-256 of the blob, exactly 32 bytes
@@ -333,7 +323,7 @@ message ConfirmLinkingIntroResponse {}
   envelope): `PublishLinkingBundleRequest` 1 881 + 2 x 12 = **1 905**; `FetchLinkingBundleRequest` 32 + 2 x 12 = **56**;
   `FetchLinkingBundleResponse` **1 905**; `CloseLinkingRequest` 32 + 64 + 32 + 4 x 12 = **176**; the empty responses fit
   `MAX_SMALL_RESPONSE_BYTES`. PS-594 adds them with compile-time checks; `MAX_REQUEST_BYTES` and `MAX_RESPONSE_BYTES`
-  do not change (the `Put` messages stay the largest). **Amendment PS-827:** `ConfirmLinkingIntroRequest`
+  do not change (the `Put` messages stay the largest). `ConfirmLinkingIntroRequest`
   32 + 64 x (32 + 12) + 64 + 32 + 4 x 12 = **2 992**, enforced by the `pigeon-proto` decoder from the first byte of
   the envelope (the `pigeon-net` stream read keeps `MAX_REQUEST_BYTES` for field 11 until it gains a per-field cap;
   the decoder refuses the excess before protobuf reads it). The canonical envelope holds only its body, so its first
@@ -356,8 +346,7 @@ message ConfirmLinkingIntroResponse {}
   version floor, is never replicated, lives for minutes and exists only to open the temporary intro queue, which is
   part of the mailbox protocol's intro service (ADR 0021 §2.12 puts intro requests on the mailbox protocol). Putting it
   in the directory would add a record kind with none of the directory's rules.
-- **Connection class** (ADR 0021 §2.13): all three requests, the `LINKING_CLOSE` challenge and (amendment PS-827)
-  `ConfirmLinkingIntro` are **class N** (they name an account). The existing device's fetch, `ReserveIntro` and `PutIntro` therefore never share a connection with
+- **Connection class** (ADR 0021 §2.13): all three requests, the `LINKING_CLOSE` challenge and `ConfirmLinkingIntro` are **class N** (they name an account). The existing device's fetch, `ReserveIntro` and `PutIntro` therefore never share a connection with
   its own-mailbox requests. The new device has no account yet, so nothing it sends is class U.
 
 ### 2.6 The node
@@ -429,7 +418,7 @@ All times on the **node's** clock, from the moment of step 13 (`received_at`), n
 | Window | From | To | What works |
 |---|---|---|---|
 | Invitation | `received_at` | `received_at + 120 s` | `FetchLinkingBundle` (spec: "expires after 2 minutes") |
-| Delivery grace | `received_at + 120 s` | `received_at + 120 s + grace` (LV1, proposed 60 s) | no fetch; `ReserveIntro`, `PutIntro`, `ReadIntro` and `CloseLinking` still work, so a provisioning that was confirmed and gated late in the invitation can still land and be read |
+| Delivery grace | `received_at + 120 s` | `received_at + 120 s + grace` (LV1, 60 s) | no fetch; `ReserveIntro`, `PutIntro`, `ReadIntro` and `CloseLinking` still work, so a provisioning that was confirmed and gated late in the invitation can still land and be read |
 
 At the end of the grace, at a `CloseLinking`, or at a node restart, the node deletes in one step the bundle, the
 binding of the temporary queue, every blob of that queue (`intro.db` with `secure_delete`) and the prefix's live count,
@@ -479,10 +468,10 @@ the node has deleted by then, so `DENIED` counts as done and any other failure i
 | Limit | Value | Source |
 |---|---|---|
 | Live temporary bundles per source prefix per node | 2 | user decision 2026-10-24 (ADR 0021 Q10) |
-| Publish rate per source prefix | 10 per hour, burst 5 (LV2) | proposal; validated node settings `linking_publish_per_hour` (range 1 to 60) and `linking_publish_burst` (range 1 to 20, at most the hourly value); the ranges follow the ADR 0014 §2.7 pattern and are fixed by the acceptance criteria of PS-616 (values confirmed by the user on 2026-10-25); the flags are `--linking-publish-per-hour` and `--linking-publish-burst` |
+| Publish rate per source prefix | 10 per hour, burst 5 (LV2) | validated node settings `linking_publish_per_hour` (range 1 to 60) and `linking_publish_burst` (range 1 to 20, at most the hourly value); the ranges follow the ADR 0014 §2.7 pattern and are fixed by the acceptance criteria of PS-616 (values confirmed by the user on 2026-10-25); the flags are `--linking-publish-per-hour` and `--linking-publish-burst` |
 | Live temporary bundles per node | `floor(linking_reserve_bytes / 262 144)`: 16 with the default reserve of a 1 GiB quota, 4 at the reserve floor (LV7) | derived, no new knob: the number of 256 KiB provisionings (2.8.1) the reserve can hold. The count follows from the **earmark**: every live invitation holds 256 KiB of the reserve (PS-601, 2.10, R8), so the sum of the earmarks is at most the reserve and an invitation is refused at publish when 256 KiB of the reserve is not free, whatever the count says |
 | Blobs and bytes of a temporary queue | the per-queue caps of ADR 0021 §2.7 | unchanged |
-| Writers into a temporary queue | the intro limiter and the per-prefix share of ADR 0021 §2.7 | unchanged |
+| Writers into a temporary queue | the intro limiter, the per-(prefix, queue) sub-cap and the per-prefix share of ADR 0021 §2.7 | unchanged |
 
 The rate buckets and the per-prefix live counts live **in memory only**, keyed by prefix, never written to disk and
 never logged, and are dropped at restart (ADR 0014 §2.7, ADR 0021 §2.7). A bucket exists only after it was spent and is
@@ -500,7 +489,7 @@ dropped when full again, as in PS-128.
 The node never stores the linking nonce (it never sees it), the seed or any grant in clear. An `AccountId`, a queue key
 or a prefix is never written to a log line at info level or above (ADR 0014 §2.10, ADR 0021 §2.1).
 
-#### 2.6.8 `ConfirmLinkingIntro` (amendment PS-827)
+#### 2.6.8 `ConfirmLinkingIntro`
 
 The new device deletes blobs of its temporary intro queue that it has processed, so a read capped at 64 blobs or
 1 MiB can page past them (2.8.3, "Paging a capped answer"). The confirm is a deletion under the temporary device key,
@@ -653,11 +642,11 @@ How each substitution is caught:
 
 #### 2.8.2 Payload layout
 
-The frame's payload field, version 1, every integer big-endian:
+The frame's payload field, version 2 (`provisioning_version` `0x02`, ADR 0026 §4.2 "Version"), every integer big-endian:
 
 | Offset | Bytes | Field | Rule |
 |---|---|---|---|
-| 0 | 1 | `provisioning_version` | `0x01` |
+| 0 | 1 | `provisioning_version` | `0x02` (the layout with the trailer below, ADR 0026 §4.2 "Version"); any other value, `0x01` included, is refused |
 | 1 | 64 | `seed` | the 64 canonical ASCII bytes (ADR 0001 §2.1); read with `Seed::from_provisioning(&payload[1..65])` straight from the `Zeroizing` plaintext, no `String`, no `Vec`, no protobuf |
 | 65 | 16 | `linking_nonce` | the nonce of the code |
 | 81 | 4 | `total_grant_count` | every grant the existing device holds at sending time, this message's included |
@@ -693,7 +682,7 @@ before the grants.
   client-endpoint hints (ADR 0026 §4.2) is planned first and comes out of this room: at the worst case about 172 000
   bytes remain for grants (about 440 entries at the longest network id), and at the typical case the room shrinks by
   under 1 % (ADR 0026 §4.2, "Room"); the figures above are the room before the trailer.
-- **Which entries the message takes (amendment, 2.8.6).** The existing device's own grants (the entries whose sender
+- **Which entries the message takes (2.8.6).** The existing device's own grants (the entries whose sender
   is itself, at most one per network) are always in the message, because the new device needs one of them to send the
   step-3 reply (2.8.4). The remaining room takes the longest prefix of the other grants in the canonical order, and
   the message's entries are written in the canonical order above, so the layout and its reader do not change. The own
@@ -702,7 +691,7 @@ before the grants.
   §2.6, "Size") about 190 000 bytes of room remain, which the entries and the trailer share. The trailer takes at most
   82 497 bytes (ADR 0026 §4.2, "Size") and is written first ("Room" above), and the own grants and that largest
   trailer together stay inside the 190 000 bytes, so the own grants still always fit.
-- **Only the networks of the `IdentityDoc` (amendment, 2.8.6).** The plan, and so the provisioning, its
+- **Only the networks of the `IdentityDoc` (2.8.6).** The plan, and so the provisioning, its
   `total_grant_count` and the overflow, carries only grants whose network the `IdentityDoc` in the frame lists. The
   new device refuses a grant for any other network (2.8.3, the receiving-account check of N2), and the store has no
   delete in v1 (ADR 0021 §2.5), so the existing device can still hold grants for a network the account has left; they
@@ -729,10 +718,11 @@ For each blob read, in this order:
   sender's `IdentityDoc` verifies and its `AccountId` is the hash of the message's identity key; its `DeviceList`
   verifies and lists the sender device key as the active holder of the sender device id; CB1 verifies with the
   responder fields (temporary `AccountId`, 1, temporary device key).
-- **N3.** The payload parses strictly (2.8.2): version, exact length, counts, entry order, every grant record and the
-  trailer of ADR 0026 §4.2 (counts of at most the networks of the frame's `IdentityDoc` other than the public network,
-  order, each network in the `IdentityDoc` and not the public network id (a byte value that spec §4.2 must still
-  define before PS-024 is Ready), each address under ADR 0010 §2.3.1).
+- **N3.** The payload parses strictly (2.8.2): version `0x02` (any other value refused, ADR 0026 §4.2 "Version"),
+  exact length, counts, entry order, every grant record and the trailer of ADR 0026 §4.2 (counts of at most the
+  networks of the frame's `IdentityDoc` other than the public network, order, each network in the `IdentityDoc` and
+  not the public network id (a byte value that spec §4.2 must still define, card PS-605, before PS-608 is Ready), each
+  address under ADR 0010 §2.3.1).
 - **N4.** `linking_nonce` equals the nonce of this invitation (compared in constant time). This is what a node or any
   other party that did not see the code cannot produce: the temporary bundle is public at the node, so without the
   nonce the node itself could provision the new device with an account of its own.
@@ -750,7 +740,7 @@ Then, over the blobs:
   received is refused and wiped, the device tells the user that another device answered this code, and a new
   invitation is needed. Several blobs of the one account (a replay or a retry) count as one; the first is used. Blobs
   that fail N1 to N5 do not count and are dropped without an answer; nothing of them is shown, stored or logged.
-- **Paging a capped answer (amendment PS-700).** `ReadIntro` ends an answer at `MAX_GET_BLOBS` (64) blobs or at
+- **Paging a capped answer.** `ReadIntro` ends an answer at `MAX_GET_BLOBS` (64) blobs or at
   `MAX_GET_RESPONSE_BLOB_BYTES` (1 MiB) of blob bytes, whichever comes first, oldest first, and `ReadIntroResponse`
   carries the blob bytes only, with no "more" flag. A read does not remove the blobs, so a capped answer would repeat
   the same oldest blobs and a provisioning behind them would stay unread for the whole invitation.
@@ -763,7 +753,7 @@ Then, over the blobs:
     own valid provisioning and then 3 blobs of 256 KiB (from one prefix this needs a quota of 4 GiB or more, because a
     prefix holds a quarter of a queue, PS-820; from several prefixes, above 1 GiB) gets a 4-blob answer of exactly 1 MiB that a count-only rule
     calls not full; N6 would accept the observer's account, N7 would close the invitation and delete the user's
-    provisioning behind it unread, and only the safety number at step 3 would catch it (R6).
+    provisioning behind it unread, and only the account-number comparison of step 3 would catch it (R6).
   - **Accept and page.** N6 accepts only after an answer that is not full. After a full answer the device confirms
     the blobs it processed and reads again, and paging stops at the end of the read grace (180 s, 2.6.5), so no
     paging outlives the invitation.
@@ -773,7 +763,7 @@ Then, over the blobs:
     with the rest when a second account appears), and a blob that failed N1 to N5 stays out of the one-account
     decision exactly as above. Confirming the processed blobs also releases the writers' share of the intro budget
     (ADR 0021 §2.7), so the caps cannot pin the reader to the first page.
-  - **The confirm on the wire (PS-827).** `ReadIntroResponse` names each blob by `SHA-256(blob)`, and
+  - **The confirm on the wire.** `ReadIntroResponse` names each blob by `SHA-256(blob)`, and
     `ConfirmLinkingIntro` deletes named blobs of the temporary queue under a proof by the temporary device key over
     the domain `pigeon.linking-confirm.v1` (node peer id, queue key, the nonce of an intro read challenge, 1 to
     `MAX_GET_BLOBS` names in strictly ascending order), checked in constant work as for `ReadIntro` (SL-PS584 F3):
@@ -787,8 +777,7 @@ Then, over the blobs:
     that failed) is confirmed again, not judged again. The reader confirms after judging, only while the invitation
     stays open (an accepted or refused round closes it), and nothing after a cancel or a failed read; a failed confirm
     leaves what was judged, so the next round confirms the same names. One read per round, paced by the caller's
-    poll interval, so a node that always answers full cannot make the reader flood it. The count-only rule of
-    the first version is gone.
+    poll interval, so a node that always answers full cannot make the reader flood it.
   - **Queue-full residual.** A flood that fills the queue before the provisioning is stored makes the existing
     device's `PutIntro` fail; that is availability only and is a residual the user signed on 2026-11-07 (R2, with the cost
     figures after the per-prefix sub-cap of PS-820: one ticket from the existing device's own prefix, in the same
@@ -984,7 +973,7 @@ belongs to the card that builds it.
   that of a verified served list; a `CONFLICT` that the served list does not explain ends the linking and is not
   retried (`StepFourError::DeviceListConflict`). A9 signs at most LV15 lists in all.
 
-**A9 when the publication fails (amendment PS-714; rule D2(i) of review SL-PS697).** Every `DeviceList` v+1 that A9
+**A9 when the publication fails (rule D2(i) of review SL-PS697).** Every `DeviceList` v+1 that A9
 sent may have reached a node, whatever came back: no answer, a transport error, the timeout, a refusal (`STALE`,
 `CONFLICT` or any other code) or a fetch that does not list the key. The list is signed by the account and kept in the
 profile before it leaves, so anyone who holds its bytes can publish it later (a refusing node that lies included),
@@ -1035,14 +1024,13 @@ is added as revoked and changes no holder). Each key is read back from the profi
 of a device key (ADR 0001 §2.9); an entry that fails it is local corruption and stops the signing of the next list
 (as an own record that does not verify).
 
-Residuals R12 and R13 (section 4). Implemented by card PS-710 (built): the profile keeps the offered-key record
+Residuals R12 and R13 (section 4). Built (card PS-710): the profile keeps the offered-key record
 described above (`crates/sdk/src/profile/own_records/offered_keys.rs`), and the next list this device signs, for any
 purpose, is signed above `max(kept, held, fetched)` and revokes K. Tests: the linking fails at publish, the user links
 again, the second linking succeeds with a version above the kept one and K stays revoked; a lost answer where the node
 stored the list ends the same way.
 
-**Recovery needs a `DeviceList` and takes its device id from the join (A9 applied to recovery; amendment PS-606,
-follow-up of review SL-PS026Q).** The recovery (spec §3.5, flow F08) refuses an account whose node serves its
+**Recovery needs a `DeviceList` and takes its device id from the join (A9 applied to recovery; follow-up of review SL-PS026Q).** The recovery (spec §3.5, flow F08) refuses an account whose node serves its
 `IdentityDoc` but no `DeviceList` (`RecoveryError::DeviceListMissing`, `begin_recovery` in
 `crates/sdk/src/recovery/candidate.rs`). ADR 0014 §2.4 writes the `DeviceList` second, so a node that holds the first
 and not the second is behind or withholds it, and starting from an empty list would pick device id 1 and list a device
@@ -1053,15 +1041,14 @@ the id of an empty list. Today the join holds the list of the one node the recov
 the `DeviceList` swarm and joining each answer is card PS-694, and the number of nodes, the quorum and the timeout are
 not fixed in the spec or here.
 
-**The recovery from the seed after a publication that may have reached a node (amendment PS-727).** The recovery
+**The recovery from the seed after a publication that may have reached a node.** The recovery
 (spec §3.5, flow F08, `crates/sdk/src/recovery/`) makes a new profile, signs `DeviceList` v+1 that lists that
 profile's own permanent key K′ under the lowest free id, keeps the list in the profile and publishes it with the
 `STALE` rounds of LV15. Each list it sent may have reached a node for the reasons of A9: a refusing node can keep
-validly signed bytes and pass them on. Unlike K in A9, K′ has exactly one holder, the new profile. The code today
-removes that profile after a refusal (`Failure::NotStored` in `recovery/listing.rs`, then `discard_new_profile` in
-`recovery/discard.rs`): after `CONFLICT`, any other refusal code and `VersionFloorNotReached`, and after every error
-that follows a `STALE` (a fetch, verification or merge that fails, `StaleNotConfirmed`, a signing or profile error in
-a later round, `DeviceIdTaken` included). That drops the kept list and K′ together, so the failure rule cannot apply:
+validly signed bytes and pass them on. Unlike K in A9, K′ has exactly one holder, the new profile. A recovery that removed its new profile after a refusal (after `CONFLICT`, any other refusal code and
+`VersionFloorNotReached`, and after every error that follows a `STALE`: a fetch, verification or merge that fails,
+`StaleNotConfirmed`, a signing or profile error in a later round, `DeviceIdTaken` included) would drop the kept list
+and K′ together, so the failure rule could not apply:
 no later list of the account knows K′ or the kept version. Wherever such a list was taken, K′ is then listed without
 a holder; the next recovery, which no longer knows the kept version, can sign a list at that same version, an
 equal-version fork whose additions a contact that holds the lost list does not take (ADR 0011 §2.6, merge list, point 6); and when
@@ -1137,14 +1124,7 @@ rule is made to hold by keeping the recovery profile until a verified list settl
    is above the kept version, so a contact that holds the kept list, or an earlier one, joins it (ADR 0011 §2.6, merge list,
    point 4) and gets either K′ again, which the profile holds, or K′'s tombstone.
 
-*Consequences for the implementing cards (producer decisions of 2026-10-29).* Card PS-710 implements this together
-with the resume of card PS-693, and depends on it: one sdk-engineer lands PS-693 first and PS-710 after it, in
-sequence (until the resume exists, a kept profile makes a new recovery on its path fail with
-`ProfileError::AlreadyExists`, as `activate` already documents for a lost answer). The reviewer of PS-693 is the
-security lead, since the resume signs and publishes the bundle and enforces the mark. PS-693 criterion 3 reads "a
-recovery that ended before the list was accepted is finished or given up on the kept profile" instead of "retried at
-the same path", and its criterion 4(a) (an ambiguous refusal is `MaybeStored`) is subsumed by the flag of point 1.
-What PS-710 implements for the recovery: the flag that replaces the variant split in `publish_listing` and
+*What the recovery implements:* the flag that replaces the variant split in `publish_listing` and
 `activate`; the unconfirmed mark in the own-records store record, written in the compare-and-swap of the first keep,
 decoded strictly and cleared by `read_back` (a change of the store layout, so the security lead reviews it); the
 refusal to open a profile with the mark as a `DeviceIdentity`; the gated finishing operation with the five cases of
@@ -1162,7 +1142,7 @@ serves no list keeps the profile; the finishing operation and the giving up sign
 mutation control that removes the profile on a refusal again. Residual R17 (section 4) covers a profile that is lost
 outside the app before its listing was confirmed.
 
-**Notes on A9 (amendment PS-714, from review SL-PS697).**
+**Notes on A9 (from review SL-PS697).**
 
 - **Publish success is not read back (F4).** An answer "applied" ends A9 with K listed: the grants are stored and the
   overflow delivery starts (2.8.6, D0) without a fetch that shows the node serves the list. The recovery reads its list
@@ -1236,7 +1216,7 @@ R10). A restart of the app during the wait ends it, as in 2.1. If the existing d
 
 *Own-device notice (ADR 0027, Proposed, card PS-798):* A9, the failure rule and the recovery pass their intended change to the keep (ADR 0027 §2.3), and the new device takes the `DeviceList` of the provisioning frame as its first observed set and observes the activation list (ADR 0027 §2.6).
 
-#### 2.8.6 The grants that did not fit: the overflow batches (amendment)
+#### 2.8.6 The grants that did not fit: the overflow batches
 
 **What is given.** At E9 the existing device splits every grant the account holds into the entries the provisioning
 carries (2.8.2, "Which entries the message takes") and the **overflow**: the rest, in the canonical entry order of 2.8.2
@@ -1275,7 +1255,7 @@ section 8 lists that change.
 | C1. A node address in the reply | The step-3 reply carries, per network, the node where the new device registered its mailbox | Changes the reviewed reply layout and its strict parse (A3). The address goes stale when the new device moves or the node leaves, while the grant stays valid, so it helps one write only. It answers the question for one writer: every correspondent that later writes to the new device, and the new device writing the reply itself, face the same question | Rejected |
 | C2. A record that names the nodes of a device's mailboxes | A public or replicated record maps a device to the nodes of its mailboxes | Undoes ADR 0021: a mailbox appears in no record, so that no node can link a mailbox to a device or an account | Rejected |
 | C3. `Put` into the new device's mailbox through the network's gateway | The existing device writes with the reply's grant through a node of that network, which locates the mailbox (spec §4.4: any node acts as a gateway), as every grantee writes | **Ties the mailbox to the account for its whole life.** In v1 the envelope header names the sender in clear (sealed sender is Phase 2), so every node that stores mailbox M reads from stored data that account X wrote session-starting blobs into M right after X's `DeviceList` v+1, and from then on every correspondent's blob into M (its sender header in clear) gives those nodes the contact graph of X, for as long as M exists. That breaks, for every newly linked device of an account with an overflow, the user decision of 2026-10-24 that a node cannot link a mailbox to an account (ADR 0021 §1.1); keeping it would be a user decision. It also loses the overflow, until the swarm cards (PS-124, ADR 0014 O1), when the new device registered its mailboxes only at nodes the existing device does not know | Rejected |
-| C4. The new device's intro queue at the node that serves its bundle | The existing device writes each batch with `ReserveIntro` and `PutIntro` (ADR 0021 §2.7) into the intro queue of (own `AccountId`, new device id) at a custodian of the new device's one-time prekey pool, which it learns in D1 when that node serves the bundle; the new device reads it with `ReadIntro` and confirms it | **No new link.** The queue is named by the account by design (ADR 0021 §1.3, §2.7) and no correspondent's blob ever passes through it for this, so no mailbox is tied to the account and no contact graph is shown. The custodian learns that the existing device's source prefix wrote some blobs into the queue of X's new device right after `DeviceList` v+1, so a coarse count of the grants beyond the provisioning (R15), and nothing else. No new wire, no new request and no node rule changes: the node cannot tell a batch from a first message (the blob is opaque, ADR 0021 §2.7). It removes C3's interim loss when the bundle comes with a one-time prekey, since only a custodian serves one (ADR 0014 §2.6 rule 1) and the address then comes with the bundle; a bundle served without one, by a node that holds a replica of the bundle and no pool, names no custodian, and until the swarm cards (ADR 0014 O1) no candidate of D5 may be one (R14). The costs are operational, all within ADR 0021 §2.7 as it stands: **(1) tickets**, one per blob, under the intro limiter, where the bucket per requester per target device binds (10 per hour with a burst of 5, Q1): 5 blobs at once, then one per 6 minutes, so at most 7 within LV13, and a ticket that `PutIntro` refuses is spent; **(2) bytes**, the per-queue cap and the per-prefix share, each `max(budget / 64, 256 KiB)`: one blob of 256 KiB at a time at the validation floor (4 with a 1 GiB quota), freed only when the new device confirms it, so the writer paces (D6) and the new device reads every fetch interval while it expects grants; the share also counts the existing device's other unconfirmed intro blobs at that node; **(3) not replicated**: a blob lives only at that node, and is lost if the node leaves before the new device reads it (R14); **(4) a shared queue**: a stranger who fills the new device's queue delays the batches until LV13 (R14), and while a batch waits unread at the floor, a stranger's first message to that device is refused as full. Capacity: about 650 to 1 500 grants per batch (Room, below) and up to 7 tickets, so about 4 500 to 10 000 grants beyond the provisioning within LV13 when the new device confirms in time; an account with more, or a late confirm, leaves the rest to the intro fallback (R14) | **Chosen** |
+| C4. The new device's intro queue at the node that serves its bundle | The existing device writes each batch with `ReserveIntro` and `PutIntro` (ADR 0021 §2.7) into the intro queue of (own `AccountId`, new device id) at a custodian of the new device's one-time prekey pool, which it learns in D1 when that node serves the bundle; the new device reads it with `ReadIntro` and confirms it | **No new link.** The queue is named by the account by design (ADR 0021 §1.3, §2.7) and no correspondent's blob ever passes through it for this, so no mailbox is tied to the account and no contact graph is shown. The custodian learns that the existing device's source prefix wrote some blobs into the queue of X's new device right after `DeviceList` v+1, so a coarse count of the grants beyond the provisioning (R15), and nothing else. No new wire, no new request and no node rule changes: the node cannot tell a batch from a first message (the blob is opaque, ADR 0021 §2.7). It removes C3's interim loss when the bundle comes with a one-time prekey, since only a custodian serves one (ADR 0014 §2.6 rule 1) and the address then comes with the bundle; a bundle served without one, by a node that holds a replica of the bundle and no pool, names no custodian, and until the swarm cards (ADR 0014 O1) no candidate of D5 may be one (R14). The costs are operational, all within ADR 0021 §2.7 as it stands: **(1) tickets**, one per blob, under the intro limiter, where the bucket per requester per target device binds (10 per hour with a burst of 5, Q1): 5 blobs at once, then one per 6 minutes, so at most 7 within LV13, and a ticket that `PutIntro` refuses is spent; **(2) bytes**, the limits of ADR 0021 §2.7: the queue cap `max(budget / 64, 1 MiB)`, the existing device's source prefix at most `1 / d` of it in that queue (256 KiB at the default `d` of 4, at the validation floor and at a 1 GiB quota; `Q` blobs of 256 KiB at a quota of `Q` GiB), and its share `max(budget / 64, 256 KiB)` over all queues of the node: one blob of 256 KiB at a time, freed only when the new device confirms it, so the writer paces (D6) and the new device reads every fetch interval while it expects grants; the share also counts the existing device's other unconfirmed intro blobs at that node; **(3) not replicated**: a blob lives only at that node, and is lost if the node leaves before the new device reads it (R14); **(4) a shared queue**: strangers who fill the new device's queue delay the batches until LV13 (R14); it takes 4 source prefixes, since one prefix holds at most a quarter of the queue (ADR 0021 §2.7), and a batch that waits unread takes only the existing device's quarter, so it does not shut strangers out of the queue. Capacity: about 650 to 1 500 grants per batch (Room, below) and up to 7 tickets, so about 4 500 to 10 000 grants beyond the provisioning within LV13 when the new device confirms in time; an account with more, or a late confirm, leaves the rest to the intro fallback (R14) | **Chosen** |
 | C5. A mailbox of the new device registered only for the overflow, never granted to correspondents | The new device registers one extra mailbox, the reply carries a grant for it, and the existing device `Put`s the batches there | The reply layout and its strict parse change (A3), and the existing device stores the reply's grants as account-wide received grants under store rule 2 of ADR 0021 §2.5 (one grant per sender and network), so a second grant of the new device in one network needs a new record kind or an exception to that rule. The address problem of C3 stays (the overflow is lost until the swarm cards when no known node holds the registration). The extra mailbox is still tied to the account by its nodes (no correspondent writes there, so no contact graph), and v1 has no deregistration, so it stays as an orphan (as R10). More change and more loss than C4 for the same privacy | Rejected |
 
 C4 is chosen because it keeps the user decision of 2026-10-24 whole (no mailbox is ever tied to an account) without a
@@ -1365,8 +1345,7 @@ big-endian:
 - **D6. Order and pacing.** One blob at a time, in batch order: `ReserveIntro`, then `PutIntro` of that blob on the
   same connection within the ticket's life. The next blob only after the node stored the previous one, and only after
   two fetch intervals (20 seconds, a proposal with LV12), in which the new device, which reads every fetch interval
-  while it expects grants, has read and confirmed it; at the validation floor of ADR 0021 §2.7 the queue and the
-  prefix share hold one blob of 256 KiB, so a write sooner would be refused as full and spend its ticket. All the
+  while it expects grants, has read and confirmed it; at the default divisor, from the validation floor up to a 1 GiB quota, the existing device's source prefix may hold one blob of 256 KiB in that queue (the per-(prefix, queue) sub-cap of ADR 0021 §2.7; at the floor its share over all queues is one such blob too), so a write sooner would be refused as full and spend its ticket. All the
   blobs go to the node that stored the first one while it stores them; a later candidate only after a refusal.
 - **D7. Answers and retries.** Every retry sends the same sealed bytes under a new ticket. A blob is never sealed
   twice, so the new device never receives one batch as two different messages, and a copy stored twice, or at two
@@ -1377,7 +1356,7 @@ big-endian:
   | `ReserveIntro` issues a ticket | `PutIntro` of the blob on the same connection |
   | `ReserveIntro` refused (one answer for the limiter, a node that is not a custodian, and a key that is no longer active) | the next candidate of D5 with the same blob |
   | `PutIntro` stored | the next batch, after the pacing of D6 |
-  | `PutIntro` refused as full (the queue, the source prefix's share or the intro budget) | the same node, the same blob, a new ticket, after two fetch intervals (the bytes free when the new device confirms) |
+  | `PutIntro` refused as full (the queue, the source prefix's part of that queue, its share or the intro budget) | the same node, the same blob, a new ticket, after two fetch intervals (the bytes free when the new device confirms) |
   | Any other refusal of `PutIntro` (for instance a ticket that expired) | a new ticket at the same node at once, once; then the next candidate of D5 with the same blob |
   | A transport error or no answer | the next candidate; the same node again after one fetch interval |
 
@@ -1492,8 +1471,7 @@ that skips the check and is then accepted):
 **What "single-use" means (spec §3.2: the code "works once").** The fetch is not single-use (2.6.4: a racing
 observer would lock the user out). The invitation is used once because: the new device accepts at most one account's
 provisioning and then closes the invitation (N6, N7); the existing device provisions a temporary `AccountId` at most
-once (E7); and the node deletes the bundle, the binding and the queue at the close or at expiry (2.6.3). The spec
-sentence is read this way (section 8 gives the text).
+once (E7); and the node deletes the bundle, the binding and the queue at the close or at expiry (2.6.3). The spec sentence is read this way (spec §3.2 step 1 states it).
 
 ### 2.10 Squatting and exhaustion
 
@@ -1507,10 +1485,12 @@ sentence is read this way (section 8 gives the text).
 - **The global cap** (16 by default) takes at least 8 prefixes at once to fill. To hold it, a prefix may publish 10
   bundles an hour and each lives at most 180 s, so one prefix keeps on average 0.5 slots: holding all 16 for good takes
   about 32 prefixes publishing at their limit. The user's new device then gets `QUOTA_EXCEEDED` and uses another node.
-- **The temporary queue and the reserve** keep the ADR 0021 §2.7 residuals: a code observer can fill the queue within
-  the limiter and its prefix share, and four prefixes at their share can hold a default reserve.
-- **The cap alone does not protect the reserve (R8, closed by the earmark of PS-601).** Four prefixes that each publish their own invitations and write their
-  1 MiB share of blobs into their own temporary queues hold a default reserve of 4 MiB while the global cap (16) still
+- **The temporary queue and the reserve** keep the ADR 0021 §2.7 residuals, bounded as R2 and R8 state them: one
+  prefix cannot fill the temporary queue, since it holds at most a quarter of it; a code observer blocks the
+  provisioning with 4 prefixes, or with one ticket from the existing device's own source prefix (R2); and four
+  prefixes at their share can fill what the earmarks leave of a default reserve, so that the node refuses the next
+  invitation at publish (16 prefixes after a restart, R8).
+- **The cap alone does not protect the reserve (R8, closed by the earmark of PS-601).** Four prefixes that each publish their own invitations and write their 1 MiB share of blobs into the temporary queues they opened (a prefix holds at most 256 KiB of one queue, ADR 0021 §2.7, so each spreads its share over 4 of their 8 queues) hold a default reserve of 4 MiB while the global cap (16) still
   admits other invitations. A user's invitation is then accepted, the user confirms and types the password, and the
   provisioning fails at `PutIntro` with "full". The user starts again, at another node. **Closed by card PS-601:**
   every live invitation earmarks 256 KiB of the reserve at publish (step 13), and the node counts a queue as holding
@@ -1530,7 +1510,7 @@ Sealed sender is Phase 2; v1 does not hide this.
 
 | Actor | Learns | Does not learn |
 |---|---|---|
-| Node of the code | that a device publishes an invitation (its IP, prefix, time); the temporary keys and `AccountId`; from the provisioning's envelope and `PreKeySignalMessage`, **the real `AccountId` of the linking account and the existing device's id**, with the existing device's IP; the new device's IP from the publication and the reads. Together: **"account X is adding a device, now at IP Y"**, and the two devices' addresses linked | the seed, the grants, the grant count (with LV8), the nonce, the safety number, the permanent device key (inside the reply) |
+| Node of the code | that a device publishes an invitation (its IP, prefix, time); the temporary keys and `AccountId`; from the provisioning's envelope and `PreKeySignalMessage`, **the real `AccountId` of the linking account and the existing device's id**, with the existing device's IP; the new device's IP from the publication and the reads. Together: **"account X is adding a device, now at IP Y"**, and the two devices' addresses linked; from the two `AccountId`s it holds, the check code and the account number of step 3, which are not secrets (2.4, R6) | the seed, the grants, the grant count (with LV8), the nonce, the permanent device key (inside the reply) |
 | The node that stores the existing device's mailbox (step-3 reply) | that the temporary identity wrote to that mailbox (header), when, and from which address | the reply's content |
 | The custodian of the new device's intro queue (overflow batches, 2.8.6, option C4) | that the existing device's source prefix wrote blobs into the intro queue of X's new device soon after X's `DeviceList` v+1 appeared (the queue is named by the account by design, ADR 0021 §2.7); from the number of blobs and the bucket of the last one, a coarse count of the grants beyond the provisioning (R15) | the grants, their senders, the seed, any mailbox of the new device |
 | A wrong node named by an edited code that relays the provisioning (T8) | the same as the node of the code | the same |
@@ -1551,14 +1531,13 @@ seed, the grants or their number | Not protected in v1".
 | `pigeon.linking-bundle.v1` | 24 | signing domain (identity key) | `XEdDSA` by a temporary identity key | the linking bundle (2.3) |
 | `pigeon.linking-fingerprint.v1` | 29 | hash prefix | SHA-256 of a 1 881-byte linking bundle | the fingerprint of the code (2.4) |
 | `pigeon.linking-close.v1` | 23 | signing domain (device auth key) | `XEdDSA` by a temporary device key, node-bound | the close proof (2.6.5) |
-| `pigeon.linking-confirm.v1` | 25 | signing domain (device auth key) | `XEdDSA` by a temporary device key, node-bound | the confirm of the temporary queue (2.6.8; amendment PS-827, ADR 0001 [A29]) |
+| `pigeon.linking-confirm.v1` | 25 | signing domain (device auth key) | `XEdDSA` by a temporary device key, node-bound | the confirm of the temporary queue (2.6.8, ADR 0001 [A29]) |
 
-The three are prefix-free against each other and against every registered string (no registered string starts with
+The four are prefix-free against each other and against every registered string (no registered string starts with
 `pigeon.l`), follow `pigeon.<purpose>.v<N>`, and start with `p`. They are rows of the ADR 0001 [A4] table and lines in
-`IDENTITY_KEY_SIGNING_DOMAINS`, the hash-prefix list and `DEVICE_AUTH_SIGNING_DOMAINS` of
-`crates/proto/src/signing_domains.rs`. That table and those lists are checked against each other by tests, so they are
-written **in the same change** as the code, by PS-594 (whose paths must then include ADR 0001 and ADR 0011): this card
-records the rows in ADR 0011 and ADR 0012 outside the tested table (section 8). No HKDF info is registered (2.1).
+`IDENTITY_KEY_SIGNING_DOMAINS` (the bundle), the hash-prefix list (the fingerprint) and `DEVICE_AUTH_SIGNING_DOMAINS`
+(the close and the confirm) of `crates/proto/src/signing_domains.rs`; that table and those lists are checked against
+each other by tests. No HKDF info is registered (2.1).
 
 ### 2.13 Requirements this ADR places on other cards
 
@@ -1588,13 +1567,13 @@ records the rows in ADR 0011 and ADR 0012 outside the tested table (section 8). 
   new step N9 that decides where the new device sends (2.8.3), and the network that carries the reply (2.8.4); and, as
   the fallback (option M), the user pastes or scans a node address while the pending linking lasts, when the new
   device reaches no network for which the payload carries the existing device's own grant (ADR 0026 §4.4). It changes
-  nothing PS-594 builds. **Applied by card PS-606:** the exact text that ADR 0026 section 9 gives for 2.7 (E7a), 2.8.2
+  nothing PS-594 builds. **Applied by card PS-606:** the exact text that ADR 0026 section 9 gave (git 79d8b74) for 2.7 (E7a), 2.8.2
   (the trailer and the payload length), 2.8.3 (N3 and N9), 2.8.4 (the target network of the reply) and 2.14 is in this
   ADR. **What is still open:** ADR 0026 leaves the byte value of the public network id open (spec §4.2 does not define
-  it; card PS-605), which it requires before code, so N3 names the public network id without a value. **Status of the code:** the trailer, E7a, N3 and N9 are built by card PS-608, so the shipped SDK has no E7a yet and a private-only account still cannot link a device.
+  it; card PS-605), which it requires before code, so N3 names the public network id without a value. **Status of the code:** the trailer, E7a, N3 and N9 are built by card PS-608, so the shipped SDK has no E7a yet and a private-only account still cannot link a device; the shipped SDK writes and reads `provisioning_version` `0x01` without the trailer.
 - **F-R2b (decided, LV12; 2.8.5).** The new device waits for a `DeviceList` that lists its permanent key until 12
   minutes after it accepted the provisioning, then wipes everything and the user starts a new linking.
-- **SDK follow-up (the overflow delivery, 2.8.6; amendment of card PS-708).** `plan_grants`
+- **SDK follow-up (the overflow delivery, 2.8.6).** `plan_grants`
   (`crates/sdk/src/linking/grants.rs`) keeps the existing device's own grants in the provisioning: today it takes the
   longest prefix of the canonical order, so for an account with many grants whose senders sort before the existing
   device, its own grant falls into the overflow and the new device cannot send the reply
@@ -1606,7 +1585,7 @@ records the rows in ADR 0011 and ADR 0012 outside the tested table (section 8). 
   `the_plan_carries_only_grants_for_networks_of_the_identity_doc`.
 - **PS-313 (versioned payload envelope, spec §8 seam 1).** Reserve a type tag for the own-device grant batch; the body
   under it is the batch layout of 2.8.6, unchanged.
-- **Documents** (section 8): applied here where the card had the path; exact text given for the others.
+- **Documents** (section 8): the texts this ADR needs in other documents; all are applied.
 
 ### 2.14 Which network, and which address (decided: option (a), LV11)
 
@@ -1664,7 +1643,7 @@ reach the node of the code".
 | T1 | Anyone, no key | **Squatting**: publish a bundle for a chosen `AccountId` (a victim's real or temporary id) to bind its queue to a key it chooses | `account_id` derived from the signed key (2.3); three signatures (step 12); stored-account and live-id refusal (step 10) | needs a SHA-256 preimage or the victim's identity key; refused |
 | T2 | Anyone with the bundle bytes | Publish a victim's live bundle again, at the same node | step 9 | applied, nothing changes |
 | T3 | Same | Publish it at another node | — | opens a queue only the victim's temporary device key reads; the cost is on the attacker's prefix |
-| T4 | Many prefixes | Fill the per-node cap so that the user cannot publish | per-prefix cap 2, publish rate, cap derived from the reserve | needs at least 8 prefixes at once, about 32 to hold it; the user picks another node (R2). The rate map (ND5, reversed 2026-10-31) is held at its cap with 512 distinct /56 prefixes at the default `--max-incoming-connections`, about 1.4 requests a second in total with invalid bundles; the lock lasts up to burst / per hour after the flood (30 minutes at the defaults, 1 hour at most), and its cost scales with `--max-incoming-connections` |
+| T4 | Many prefixes | Fill the per-node cap so that the user cannot publish | per-prefix cap 2, publish rate, cap derived from the reserve | needs at least 8 prefixes at once, about 32 to hold it; the user picks another node (R2). The rate map (ND5) is held at its cap with 512 distinct /56 prefixes at the default `--max-incoming-connections`, about 1.4 requests a second in total with invalid bundles; the lock lasts up to burst / per hour after the flood (30 minutes at the defaults, 1 hour at most), and its cost scales with `--max-incoming-connections` |
 | T5 | Anyone | **Replay** of an old bundle, provisioning, read or close proof, or step-3 reply | 2.9, A4 | refused, ignored or harmless (R3) |
 | T6 | A user behind the same NAT or proxy | Uses the shared prefix's 2 slots | per-prefix cap | the user cannot publish at that node while they last (R4) |
 | T7 | Network attacker | Answers in the node's place, or alters the bundle in transit | E2: authenticated `PeerId`; encrypted channel; E4 | refused |
@@ -1673,7 +1652,7 @@ reach the node of the code".
 | T10 | Node of the code | Serves another bundle or a stale one | E4, E5, E6 | refused |
 | T11 | Node of the code | Writes a provisioning of an account it holds into the queue (the bundle is public to it) | N4: it never sees the nonce | refused |
 | T12 | Someone who sees the code | Writes a provisioning of an account it holds, with the nonce | N5 binds the seed to the sender; N6 refuses everything when two accounts were read; otherwise step 3 shows the observer's account number on the new device, which differs from the account number on the user's device and from the step-2 check code (tests: `an_observer_with_the_nonce_alone_is_accepted_and_the_new_device_shows_its_account_number`, `when_the_users_provisioning_lands_after_the_decision_the_two_account_numbers_differ`, 2.8.4) | the user refuses at step 3 (R6); never gets the user's seed |
-| T13 | Someone who sees the code | Fills the temporary queue within the limiter | ADR 0021 §2.7 caps and share | linking is delayed; the user starts again (ADR 0021 residual) |
+| T13 | Someone who sees the code | Fills the temporary queue within the limiter | ADR 0021 §2.7 caps, per-(prefix, queue) sub-cap and share | linking is delayed; the user starts again (R2) |
 | T14 | Someone who sends the user a code of its own | Social engineering: the user pastes it and confirms a check code the attacker dictates | spec §3.2 warning never to paste a code someone sent; required confirmation on the paste path; password or presence gate | not closable by cryptography; stated in the spec and the threat model §2.10 (R1) |
 | T15 | A future quantum adversary that records traffic | Decrypts the provisioning later | PQXDH with the Kyber1024 prekey of the bundle | confidential; the classical signatures only matter during the minutes of the invitation |
 | T16 | Someone who later reads the new device's memory or disk | Recovers the temporary identity and decrypts a recorded provisioning | temporary keys and the temporary session in memory only, wiped at the end; blob deleted at close or expiry | requires a live compromise during the minutes of linking, which yields the seed anyway; libsignal's own copies are a residual (R9) |
@@ -1690,7 +1669,7 @@ reach the node of the code".
 
 | # | Residual | Mitigation |
 |---|---|---|
-| R1 | A user who pastes a code someone else sent and confirms the check code that person dictates gives that person the account (T14) | Spec §3.2: warning on the paste path, required confirmation, password or presence gate; the safety-number step does not take the seed back |
+| R1 | A user who pastes a code someone else sent and confirms the check code that person dictates gives that person the account (T14) | Spec §3.2: warning on the paste path, required confirmation, password or presence gate; the account-number comparison of step 3 does not take the seed back |
 | R2 | Linking denial of service at one node by many prefixes (T4) or by a code observer filling the queue (T13). **Queue-full residual (PS-700; bound reworked by PS-820, SL-PS820 F1 and F2), signed by the user on 2026-11-07 (the security-lead pick of review SL-ASK-1101, option a):** a code observer can stop the provisioning from being stored. `admit` (`crates/node/src/intro/ledger.rs`) refuses a blob when stored bytes plus its size are more than the queue cap, `max(budget / 64, 1 MiB)` with a budget of quota / 16, and when the writing prefix would hold more than a quarter of the queue (`--intro-prefix-queue-divisor`, 4 by default) in bytes or in blobs; a prefix also holds at most `budget / 64` over all queues. At the default 1 GiB quota and at the smallest budget (16 MiB, quota 256 MiB) the queue cap is 1 MiB and a prefix's quarter is 256 KiB, which is the size of the provisioning. **Same prefix as the existing device, same queue (F1, LOW, the queue path):** an observer behind the same source prefix (one household or office address, a carrier NAT, one IPv6 /56) needs **one ticket** and one blob of at least `MIN_INTRO_BLOB_BYTES` (4 KiB + 1 today, 16 KiB after PS-033; the test writes 16 KiB): the prefix then has less than 256 KiB of its quarter left, and the provisioning is refused as full until the reader confirms the junk (PS-828 retries). Before PS-820 the same effect took 4 tickets from one prefix. At a quota of `Q` GiB the quarter is `Q x 256 KiB`, and the observer needs `Q` tickets (`Q - 1` blobs of 256 KiB plus one more; inside the burst of 5 up to a quota of 5 GiB). **Same prefix, any other queue (F1, LOW, the share path):** a linking write also checks the node-wide share of its prefix (`PrefixShareFull`, `budget / 64`, 256 KiB at the smallest budget, 1 MiB at the default). Unconfirmed junk from the existing device's prefix in **any** queue of the node, a neighbour's harmless first message included, counts against that share. The temporary queue's confirm cannot free blobs of other queues, so the retry of PS-828 does not heal this path: it lasts until the readers of those queues confirm or the blobs expire (up to 30 days), and the only mitigation is another node. Cost: **one ticket** at the smallest budget (a share of 256 KiB, and any one blob of the prefix leaves less than the provisioning needs; no attacker is needed); about **4 tickets over 4 queues** at the default quota (the share must pass 768 KiB and a queue holds only 256 KiB of one prefix: three blobs of 256 KiB plus one more); one blob anywhere after a restart (F2). **Another prefix:** one prefix can no longer fill the queue. Stored bytes must pass the cap minus 256 KiB and one prefix holds at most a quarter of the cap, so three prefixes hold at most `3C/4`, which does not pass `C - 256 KiB` for `C` of 1 MiB or more: the observer needs **4 prefixes** at every quota, each with about one ticket per 256 KiB of its quarter (4 tickets at the default), seconds of work from 4 addresses. The per-target limit of 200 an hour has no burst of its own: about 40 prefixes at a burst of 5 drain it and the existing device then gets no ticket. Filling the answer with 64 blobs, which takes 13 prefixes (64 tickets at a burst of 5) and 16 KiB blobs, is the cost of pinning the reader to the first page, which N6 closes with the confirm (PS-827, PS-828); it is not the cost of this residual. **After a restart (F2, INFO):** the blobs the node restores count as one unknown-source share `U`, and with `U` of 768 KiB or more the share of every prefix, the existing device's too, is 256 KiB for as long as `U` lasts, up to 30 days (ADR 0021 2.7, "After a restart"); the provisioning still fits because an allowance never falls below one largest blob, but another unconfirmed blob of the same prefix in any queue of the node makes `PutIntro` refuse it as full (the share path of F1). A restart also gives a prefix up to 256 KiB more in one queue (its sub-cap plus 256 KiB per restart, and the blob sub-cap again, ADR 0021 section 4), so after 3 restarts one prefix can hold a 1 MiB queue of strangers; the temporary queue of an open invitation does not survive a restart (its rows are deleted when the node starts), so this does not reach an open invitation. The effect is availability only: a refused `PutIntro` stores nothing, and the integrity controls are N4, N5, step 3 and R6. Same class as R8, which closed the same failure for the reserve after the password; this one is a failure after the password through the queue cap. The bounds are pinned by `the_r2_bound_a_prefix_holds_a_quarter_of_the_queue_so_one_observer_blob_blocks_the_prefix` (`crates/sdk/tests/linking_invitation.rs`, real node, default quota; F1), `one_prefix_cannot_fill_an_intro_queue_but_four_prefixes_do` and `after_a_restart_a_prefix_is_held_to_one_largest_blob_and_without_one_it_holds_its_share` (`crates/node/tests/integration/intro_storage.rs`; the four prefixes and F2), `the_sub_cap_counts_a_linking_queue_too` (`crates/node/src/intro/ledger_subcap_tests.rs`), for the share path, `the_share_counts_across_the_linking_reserve_and_the_stranger_slice` (`crates/node/tests/integration/intro_storage.rs`), and, for the restart rows, `at_the_default_divisor_one_prefix_fills_one_queue_in_three_restarts` (`crates/node/src/intro/ledger_restart_tests.rs`) and `the_intro_blobs_survive_a_restart_and_the_temporary_queues_do_not` (`crates/node/tests/integration/intro_node.rs`) | The new device uses another node; the user starts again. The existing device retries `PutIntro` once the reader has confirmed and freed the bytes (built in PS-828, 2.8.3 "The existing device retries a put refused as full"); it raises the cost, it does not close the residual, since a finite queue can always be filled and the node cannot tell the existing device from an observer. The retry heals the queue path only: junk of the same prefix in other queues (the share path) is not freed by the confirm of the temporary queue, and lasts until expiry unless the user uses another node. Same class for the rate map: at its cap a new source prefix gets `QUOTA_EXCEEDED` until a bucket is full again (T4) |
 | R3 | A closed or expired bundle can be published again by anyone holding its bytes until `created_at_ms + W`; it opens an empty queue whose key is wiped | Harmless by construction; the cost is on the publisher's prefix |
 | R4 | Users behind one address share 2 live invitations per node (T6) | The new device uses another node |
@@ -1706,7 +1685,7 @@ reach the node of the code".
 | R14 | Overflow grants that do not reach the new device: the deadline LV13 passes; the existing device restarts; A9 lists the key without storing the reply's grants; the custodian leaves before the new device reads (an intro queue is not replicated); the bundle came without a one-time prekey from a node that is no custodian and, until the swarm cards (ADR 0014 O1), no candidate of D5 is one (D1); the intro limiter (at most 7 tickets within LV13) or a queue kept full, by strangers or by a confirm that comes late, stops the batches; or the account has more grants than about 7 batches hold (2.8.6, option C4, T21, T22) | Never silent: the existing device reports the numbers, and the new device counts against `total_grant_count` and says so. Each missing grant heals through the intro path of ADR 0021 §2.7 and the grant-only answer of ADR 0021 §2.5, at the cost of one intro write per correspondent device under the intro limiter |
 | R15 | The custodian of the new device's intro queue sees the existing device's source prefix write blobs into that queue right after `DeviceList` v+1. The queue is named by the account by design (ADR 0021 §2.7), so no mailbox is tied to the account and no correspondent's blob shows the account's contacts; what is learned is the number of blobs and the bucket of the last one (Q2, LV14), a coarse count of the grants beyond the provisioning, for an account that has that many. When the custodian is also a node where the existing device reads its own mailbox, that node sees an account-named request and the class U reads from one address, the gateway residual of spec §4.8 that every intro write to a fixed custodian has (ADR 0021 §2.13, Q3) | Not protected in v1; stated in the spec §4.8 table (section 8) |
 | R16 | Grants that the existing device receives after the snapshot at E9 (a correspondent accepted, or a grant rotated, before that correspondent sees `DeviceList` v+1) reach the new device only if D3 finds them as a higher version of an overflow entry | ADR 0021 §2.6 ("In flight") and §2.7 (the intro fallback) give the new device the grant at its first write; own-device sync (Phase 2) closes it |
-| R17 | A recovery profile that is lost before its listing was confirmed (A9, recovery amendment PS-727): the app data is deleted or the device is lost outside the app, or the user recovers again elsewhere and never finishes the first profile. The kept `DeviceList` that lists its key K′ may be held and served by a node (the reasons of R12), and K′ then has no holder. A later own list at the kept version, from another device of the account, is an equal-version fork: a contact that holds the lost list takes only its tombstones until a higher version reaches it (ADR 0011 §2.6, merge list, point 6). Where another device holds K′'s id, K′ can make it a standby key at those holders (point 4) | Availability only: K′'s private key was only in the lost profile, which also holds the seed under SQLCipher, so K′ gives no authority the seed does not (T18). Wherever a node serves K′, the device list shows it and the user revokes it behind the gate of spec §3.2, as in R11; a new recovery that fetches a list naming K′ takes another id (the lowest free id); every later own list that is signed after a fetch that serves the lost list is above the lost version. While the profile exists, the next start finishes the listing or revokes K′ (A9, recovery amendment, point 2); between a failed `activate` and that start, K′ may hold the id over the real device at the holders of a kept list (point 4), availability only, as in R12 |
+| R17 | A recovery profile that is lost before its listing was confirmed (A9, recovery paragraph): the app data is deleted or the device is lost outside the app, or the user recovers again elsewhere and never finishes the first profile. The kept `DeviceList` that lists its key K′ may be held and served by a node (the reasons of R12), and K′ then has no holder. A later own list at the kept version, from another device of the account, is an equal-version fork: a contact that holds the lost list takes only its tombstones until a higher version reaches it (ADR 0011 §2.6, merge list, point 6). Where another device holds K′'s id, K′ can make it a standby key at those holders (point 4) | Availability only: K′'s private key was only in the lost profile, which also holds the seed under SQLCipher, so K′ gives no authority the seed does not (T18). Wherever a node serves K′, the device list shows it and the user revokes it behind the gate of spec §3.2, as in R11; a new recovery that fetches a list naming K′ takes another id (the lowest free id); every later own list that is signed after a fetch that serves the lost list is above the lost version. While the profile exists, the next start finishes the listing or revokes K′ (A9, recovery paragraph, point 2); between a failed `activate` and that start, K′ may hold the id over the real device at the holders of a kept list (point 4), availability only, as in R12 |
 | R18 | A reply that arrives after the pending-linking state ended (the LV10 timeout, a restart of the app, a cancel) is not the linking handler's (A1): it goes to the normal handler, where a `SignalMessage` from the temporary identity has no session and is skipped, and a `PreKeySignalMessage` is an ordinary session start of an unknown account. The linking does not finish | Availability only: the new device wipes at LV12 (2.8.5) and the user links again. The blob is treated as one from any unknown account, which anyone can make with a fresh key; where this device provisioned that temporary identity and the provisioning reached it, its holder also holds the seed, so the normal path gives it nothing new. No rule drops such a blob by the E7 memory, which a restart clears too (PS-732) |
 
 ## 5. Alternatives rejected
@@ -1821,64 +1800,41 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 
 ## 8. Changes in other documents
 
-**Applied by this card** (the paths were given to it):
+Every text below is applied in the document it names.
 
-- **ADR 0011 §2.2**: the record `LinkingBundle` with domain `pigeon.linking-bundle.v1`, recorded **below** the tested
-  table as a designed row that PS-594 moves into the table together with its line in `IDENTITY_KEY_SIGNING_DOMAINS`
-  (the test `the_adr_0011_table_lists_exactly_the_identity_key_domains` compares the table with that list); the
-  device-auth domain `pigeon.linking-close.v1` named.
+- **ADR 0011 §2.2**: the record `LinkingBundle` with domain `pigeon.linking-bundle.v1` is a row of the tested table
+  (the test `the_adr_0011_table_lists_exactly_the_identity_key_domains` compares the table with
+  `IDENTITY_KEY_SIGNING_DOMAINS`); the device-auth domain `pigeon.linking-close.v1` is named.
 - **ADR 0011 §2.6 (rule change)**: the CB1 bypass bullet no longer exempts the provisioning; it describes the verified
-  linking target, the provenance and R3 of the temporary session on both sides, where each side holds it (memory only),
-  and LV8 as a named exception to Q2; the decrypt-then-bind "bypass paths" sentence follows. Amendment row says so.
-- **ADR 0012 §2.2**: V5 and V6 name the two domains; V10 names the new messages and the challenge purpose; a new row
-  V16 for the invitation format; an amendment row.
+  linking target, the provenance and R3 of the temporary session on both sides, where each side holds it (memory
+  only), and LV8 as a named exception to Q2; the decrypt-then-bind "bypass paths" sentence follows. The
+  existing-device linking bullet says that the device never accepts a `PreKeySignalMessage` for the temporary address
+  on the pending-linking temporary record or in the normal inbox while the linking is pending, and that after the
+  pending state ended that address is an ordinary unknown sender under the rules of that section (2.8.4 A1).
+- **ADR 0012 §2.2**: V5 and V6 name the two domains; V10 names the new messages and the challenge purpose; a row V16
+  for the invitation format.
 - **ADR 0021**: §2.4 the fourth challenge purpose "linking close"; §2.7 linking step 1 points to this ADR for O3 and
-  the grace, step 2 pads to exactly 256 KiB (pending LV8); §2.13 lists the linking requests as class N; an amendment
-  row.
+  the grace, step 2 pads to exactly 256 KiB (LV8); §2.13 lists the linking requests as class N; §2.5 "Received grants
+  are account-wide", item 1, and the §2.11 bullet "PS-024 (linking) and ADR 0014 O3" send the grants that do not fit
+  the provisioning through the new device's intro queue, never by `Put` into a mailbox of the new device (option C4 of
+  2.8.6; transport words only: the session and the accept rule of §2.5 and the intro requests of §2.7 are unchanged);
+  §2.7 "After the first message": a message from a device of the recipient's own account is never a message request
+  (the grant batch).
 - **ADR 0013 row 16**: the nonce is OS only, no domain; the temporary device key follows row 9.
-- **ADR 0014 O3**: closed by this ADR; an amendment row.
-- **Threat model** (`docs/security/threat-model.md`): §2.10 "M-code-shape" says what "works once" means; a new §2.11 with
+- **ADR 0014 O3**: closed by this ADR.
+- **ADR 0014 §2.4 and §2.9**: §2.4 "Linking order" has the A9 failure rule in one paragraph (the next own list above
+  `max(kept, held, fetched)`, revoking the offered key) and points to the recovery paragraph of A9 (the recovery
+  profile stays once a request left, until a verified list settles its key); §2.9 says that `STALE` raises a floor
+  only up to the version of a verified list the node serves, and points to the same recovery paragraph.
+- **Spec §3.2 step 4 and §4.8** (the overflow batches of 2.8.6): step 4 says how the grants that did not fit the
+  provisioning reach the new device (through its intro queue, option C4), and the §4.8 table has a row for the
+  custodian of a newly linked device's intro queue (R15).
+- **Threat model** (`docs/security/threat-model.md`): §2.10 "M-code-shape" says what "works once" means; a §2.11 with
   the linking rows of this ADR; §3 names this construction.
 
-- **Spec §3.2 step 4 and §4.8** (card PS-708, the overflow batches of 2.8.6): step 4 says how the grants that did not
-  fit the provisioning reach the new device (through its intro queue, option C4), and the §4.8 table has a row for the
-  custodian of a newly linked device's intro queue (R15).
-- **ADR 0021 §2.5 and §2.11** (card PS-708, option C4 of 2.8.6): §2.5 "Received grants are account-wide", item 1, and
-  the §2.11 bullet "PS-024 (linking) and ADR 0014 O3" now send the grants that do not fit the provisioning through the
-  new device's intro queue, never by `Put` into a mailbox of the new device; an amendment row. Transport words only:
-  the session and the accept rule of §2.5 and the intro requests of §2.7 are unchanged. §2.7 "After the first
-  message": a message from a device of the recipient's own account is never a message request (the grant batch).
-- **ADR 0014 §2.4 and §2.9** (card PS-714): §2.4 "Linking order" gets the A9 failure rule in one paragraph (the next
-  own list above `max(kept, held, fetched)`, revoking the offered key); §2.9 says that `STALE` raises a floor only up
-  to the version of a verified list the node serves; an amendment row.
-- **ADR 0014 §2.4 and §2.9** (card PS-727): §2.4 "Linking order" and the §2.9 bullet on `STALE` point to the
-  recovery amendment of A9 (the recovery profile stays once a request left, until a verified list settles its key);
-  an amendment row.
-- **ADR 0011 §2.6** (card PS-732, 2.8.4 A1): the existing-device linking bullet says that the device never accepts a
-  `PreKeySignalMessage` for the temporary address on the pending-linking temporary record or in the normal inbox while
-  the linking is pending, and that after the pending state ended that address is an ordinary unknown sender under the
-  rules of that section.
-
-**Not applied here, with the exact text for a documentation card:**
-
-- **ADR 0001 [A4]** (PS-594, in the same change as the code): adding the rows now, even as "not yet in code", would
-  fail `the_adr_registry_matches_the_code` and `the_adr_marks_exactly_the_designed_strings_as_not_yet_in_code` until
-  `DESIGNED_NOT_YET_IN_CODE` and the kind lists in `crates/proto/src/signing_domains.rs` change, which is code. The rows:
-  - `` | `pigeon.linking-bundle.v1` | 24 | signing domain (identity key) | `XEdDSA` signature by a temporary identity key of device linking | <constant of PS-594> | Linking bundle: `"pigeon.linking-bundle.v1" || account_id (32) || bundle[0..1817]` (ADR 0025 §2.3) | ``
-  - `` | `pigeon.linking-fingerprint.v1` | 29 | hash prefix | SHA-256 of a 1 881-byte linking bundle | <constant of PS-594> | Fingerprint of the linking code: `SHA-256("pigeon.linking-fingerprint.v1" || bundle (1881))` (ADR 0025 §2.4) | ``
-  - `` | `pigeon.linking-close.v1` | 23 | signing domain (device auth key) | `XEdDSA` signature by a temporary device key, node-bound | <constant of PS-594> | Close proof: `"pigeon.linking-close.v1" || u8 len(node_peer_id) || node_peer_id || account_id (32) || nonce (32)` (ADR 0025 §2.6.5) | ``
-- **Spec §3.2 step 1**, after "It expires after 2 minutes and is single-use.": "Single use means that the new device
-  accepts one account's provisioning and then withdraws the code at the node, and that the existing device provisions a
-  code at most once; fetching the bundle is not limited (ADR 0025 §2.9). The temporary device id is 1; the nonce is in
-  the code and inside the encrypted provisioning only, never in the bundle."
-- **Spec §3.2 text-code parser**, "(the value belongs to the linking card)" becomes "(1 024 bytes, ADR 0025 §2.4)".
-- **Spec §3.2 step 3**, add: "The new device answers on the provisioning session with its permanent device key; the
-  existing device lists that key in `DeviceList` v+1 only after both users confirmed (ADR 0025 §2.8.4)."
-- **Spec §4.8 table**, new row: "Node of a linking code | that an account adds a device, when, and the addresses of both
-  devices (the provisioning names the account in its clear header like any blob, until sealed sender); not the seed,
-  the grants or their number | Not protected in v1".
-- **ADR 0021 digest** (`internal/adr-digests/0021-mailbox-write-permission.md`): the same four sentences as the ADR 0021
-  amendment row.
+**Applied by other cards:** ADR 0001 [A4] rows of the linking strings (PS-594; the confirm row [A29], PS-827); spec
+§3.2 step 1 (single use), the text-code parser size (1 024 bytes), step 3 (the reply and `DeviceList` v+1) and the
+§4.8 row "Node of a linking code" (PS-602); the ADR 0021 digest sentences of the ADR 0021 amendment row (PS-602).
 
 ## 9. Compliance with the card (PS-592)
 
@@ -1932,3 +1888,15 @@ linking reserve (Q10), the intro limiter (Q1, Q7), the 30-second challenge lifet
 | 2026-11-07 | PS-1053 (technical-director TD-PS1053; TD-PS1034 follow-up) | Every citation of a numbered point of ADR 0011 §2.6 names its list (merge list). No rule, value or wire text changes |
 | 2026-11-07 | PS-516 (carries PS-820 and SL-PS820 F1, F2; R2 signed by the user 2026-11-07) | R2 rewritten for the per-(prefix, queue) sub-cap and the unknown-source share of ADR 0021 2.7: the queue cap is `max(budget / 64, 1 MiB)`, so the smallest budget has the 1 MiB queue too (the old "1 ticket at the smallest budget" is gone); an observer behind the existing device's own prefix blocks the provisioning with one ticket and one blob in the same queue (F1, LOW, queue path; it took 4 tickets from one prefix before PS-820; `Q` tickets at a quota of `Q` GiB), or through the node-wide share with unconfirmed junk in any other queue (F1, LOW, share path: 1 ticket at the smallest budget, about 4 over 4 queues at the default; the PS-828 retry does not heal it and it lasts until expiry or another node); from another prefix it takes 4 prefixes at every quota; after a restart a prefix's share is 256 KiB while the restored bytes last (F2, INFO: another unconfirmed blob in any queue of the node). The pinning test of R2 is `the_r2_bound_a_prefix_holds_a_quarter_of_the_queue_so_one_observer_blob_blocks_the_prefix` (it replaces `the_r2_bound_four_tickets_from_one_prefix_fill_the_default_queue_so_the_provisioning_is_refused`, deleted by PS-820). R8 notes that a restart raises the prefixes needed to fill the reserve from 4 to 16. 2.8.3 N6 and the queue-full paragraph name the new cost. No wire change, no new setting, no rule change |
 | 2026-11-07 | PS-972 (sdk-engineer; ruling SL-ASK-F06S3 option A, holder SL-HOLD-PS972; spec §3.2 step 3 clarified by the producer 2026-11-06) | The value of step 3 is defined on each side. 2.4 defines the **account number**: the check-code function applied to the provisioned account, not to the temporary account (the step-1 and step-2 check code, which both devices derive from the same bundle and which says nothing about what was provisioned). 2.8.3 N8 and 2.8.4 "When the new device sends it": the new device shows the account number of the accepted provisioning (`CheckCode::of` the `AccountId` of the sender N5 bound to the seed), the existing device shows the account number of its own account only while its linking is pending; neither reads the temporary identity; both honest-node and late-put cases of R6 are stated; 2.8.4 also records, as a security-lead pick (the safest option), that the refusal of kind `0x02` goes to the reply node the caller names and never to an address from the unconfirmed provisioning, and that it is the only outbound request after the acceptance and before the confirmation (the threat model said that nonce, seed and one-account checks refuse an observer and that nothing is dialled before the confirmation; both were wrong, `docs/security/threat-model.md` 2.11 is corrected). A6, T12, R6, the PS-024 line of 2.13 and LV10 follow. The implemented value before this card was the check code of the temporary account on both sides, so T12 and R6 caught nothing (finding of SL-ASK-F06S3, HIGH); the card fixes `NewDeviceLinking::account_number` (renamed from `safety_number`) and adds `PendingLinking::account_number`. No primitive, no request, no wire change, no new value |
+| 2026-11-07 | PS-1028 (technical-director TD-PS1028; user decision 2026-11-07) | **Rewrite: the body states only the decision in force (documentation; no rule, wire, stored or signed value changes).** Removed from the body: the inline amendment marks and card trail (header Status and Amends line, 2.1, 2.5, 2.6.3, 2.6.6, 2.6.8, 2.8.2, 2.8.3 N6, 2.8.4 A9 and the recovery paragraph, 2.8.6, 2.12, 2.13, T4, R17, section 8); the header history (Proposed, rework after SL-R3 round 1 with 1 HIGH, 3 MEDIUM and 4 LOW findings, and the five amendment approvals, now one sentence naming SL-PS708 round 2, SL-PS714, SL-PS727 round 2, SL-PS732 and SL-PS972-REV; the header said the PS-972 amendment awaited its review, the board approve of SL-PS972-REV is 2026-11-07); "The count-only rule of the first version is gone" (2.8.3, PS-828); "The code today removes that profile" (2.8.4 recovery paragraph: the recovery keeps its profile, built by PS-693 and PS-710, so the sentence is now the reason for the Decision); the card order of "Consequences for the implementing cards" (PS-710 after PS-693, PS-693 criteria 3 and 4, its reviewer; the requirement list stays as "What the recovery implements"); "reversed 2026-10-31" (T4, PS-815 row); "this card fixes", "to be fixed by the linking card" and "recovery amendment" (1.1, R17). Section 8 states each applied text in the present: the ADR 0011 §2.2 row is in the table (PS-594), the two ADR 0014 pointers (PS-714, PS-727) are merged, and the drafts of "Not applied here" with `<constant of PS-594>` are replaced by a list of what PS-594, PS-602 and PS-827 applied. Kept byte for byte: section 7, R2 (signed by the user 2026-11-07), the user-decision 2026-10-24 (Q10) row of 2.6.6 and the 1.1 mark, the user-confirmed LV8 text of 2.8.1, option (a) of 2.14, the user-decision bullets of 2.8.3 (queue-full residual 2026-11-07, put retry 2026-10-31), every log row above. History in git 979b50e |
+| 2026-11-07 | PS-1028 (SL-PS1029-RULE and SL-PS1029-REV, note and approve on PS-1029; ADR 0026 §4.2 "Version") | The version byte of the provisioning payload is aligned with ADR 0026 §4.2 "Version": 2.8.2 (the intro and the offset 0 row), 2.8.3 N3 and the 2.13 F-R2a code-status clause say `provisioning_version` `0x02` and that any other value, `0x01` included, is refused; the shipped SDK writes and reads `0x01` without the trailer until card PS-608 moves it. 2.13 F-R2a says that ADR 0026 section 9 "gave" the text (git 79d8b74). `reply_version` and `batch_version` stay `0x01` (their layouts are unchanged) |
+| 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K1: 2.8.6 C4 costs (2) and (4), D6, D7: the bytes limits are those of ADR 0021 2.7 and R2 (queue cap `max(budget / 64, 1 MiB)`, prefix sub-cap 1/d, share `max(budget / 64, 256 KiB)`); the existing device's prefix holds one 256 KiB blob of the new device's queue at the floor and at 1 GiB; a waiting batch no longer shuts strangers out; filling the queue takes 4 prefixes. The old `max(budget / 64, 256 KiB)` per-queue figure predated PS-820. Pacing, capacity and rules unchanged. |
+| 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K2: 2.10 fourth bullet, 2.6.6 Writers row, T13: point to R2 and R8 (one prefix cannot fill the temporary queue, 4 prefixes or one ticket from the existing device's prefix block the provisioning; the earmark leaves a refusal at publish, 16 prefixes after a restart). No rule change. |
+| 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K3: 2.11 node of the code: 'the safety number' leaves the Does-not-learn cell; the node can compute the check code and the account number from the AccountIds it holds; they are not secrets (2.4, R6; threat model 2.11 already said so). |
+| 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K4: R1 and 2.8.3 N6 name the step-3 value the account number (2.4, spec 3.2 step 3); identifiers named safety_number stay. |
+| 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K5: 2.12 counts four strings (PS-827 added the confirm) and names the list of each; the PS-594 same-change instruction is history. |
+| 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K6: 2.6.3 and section 8 drop 'proposed' and 'pending' for LV1 and LV8, confirmed by the user 2026-10-25 (section 7). |
+| 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K7: 2.6.6 publish-rate source drops 'proposal;'; the user's mark of 2026-10-25 kept verbatim (LV2). |
+| 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K8: header states the PS-972 amendment approved (SL-PS972-REV, 2026-11-07, board approve), accepted with that card. |
+| 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K9: section 8 lists the texts PS-594, PS-602 and PS-827 applied, in past tense; the quoted drafts are dropped (the applied text lives in ADR 0001, spec 3.2 and 4.8, the ADR 0021 digest). |
+| 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K10: 2.10 R8 bullet: the four prefixes spread their 1 MiB shares over each other's temporary queues, since a prefix holds at most 256 KiB of one queue (ADR 0021 2.7 sub-cap) and has 2 live bundles; the count of four is unchanged. |

@@ -34,7 +34,8 @@
 //!   answer is [`DirectoryError::DeviceNotActive`] and the queued copy for the
 //!   device is dropped. The send does **not** go on to a new session with the
 //!   new holder of the id in the same call: the caller decides what to send to
-//!   it. The row of a revoked key is deleted by PS-348, not here.
+//!   it. The rows of a revoked key go with the list that taught the revocation
+//!   (`Profile::store_contact_with`, PS-348).
 //! - **One transaction.** The confirmed byte and the list update are stored
 //!   together (`Profile::store_contact_with`), both compare-and-swap, so a
 //!   restart in the middle leaves either both or neither.
@@ -50,7 +51,7 @@ use pigeon_store::sessions::SessionRows;
 
 use super::before_send_commit;
 use crate::{
-    contacts::{Acceptance, StoredContact, accept_served_list},
+    contacts::{Acceptance, accept_served_list},
     directory::DirectoryClient,
     error::SdkError,
     port::DirectoryNode,
@@ -101,8 +102,9 @@ pub(super) async fn fetch_device_list<N: DirectoryNode>(
 impl Profile {
     /// Confirms `conversation`, the resumed bound session with `remote`, from
     /// `fetched` (see the module documentation) and stores the confirmed byte
-    /// with the contact the fetch made. Returns that contact, the one to read
-    /// from for the rest of the send.
+    /// with the contact the fetch made. Returns that contact with the record it
+    /// was stored as, the one to read from and to commit against for the rest of
+    /// the send.
     ///
     /// `read` is the contact the send read, the base of the compare-and-swap.
     ///
@@ -121,7 +123,7 @@ impl Profile {
         remote: &RemoteDevice,
         conversation: &mut OutboundConversation,
         fetched: &FetchedDeviceList,
-    ) -> Result<StoredContact, SdkError> {
+    ) -> Result<ReadContact, SdkError> {
         let peer = read.contact.account_id();
         let acceptance = match accept_served_list(&read.contact, fetched.bytes()) {
             Ok(acceptance) => acceptance,
@@ -160,7 +162,6 @@ impl Profile {
             conversation
                 .commit(&mut SessionRows::new(writes))
                 .map_err(session_commit_error)
-        })?;
-        Ok(contact)
+        })
     }
 }

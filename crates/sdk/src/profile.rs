@@ -285,6 +285,10 @@ impl Profile {
         // The pending notices are reported at every unlock, before any network
         // request (ADR 0027 section 2.4); read from the store only.
         let events = EventHub::at_unlock(&database)?;
+        // The sessions of every key a contact holds as revoked go before the
+        // profile is returned: no send or receive can meet one (ADR 0011 section
+        // 2.6 point 6.5, PS-348). Still before the key files are cleaned up.
+        revoked_sessions::sweep(&database)?;
         // Last, so a refused open leaves every key file as it found it (PS-842).
         let unlocked = token.is_some();
         remove_other_locators(&files, &mut lock, token);
@@ -400,6 +404,7 @@ pub(crate) mod pending_publication;
 mod received_grants;
 mod recovery_mark;
 mod removal;
+mod revoked_sessions;
 mod sessions;
 #[cfg(test)]
 mod sharing;

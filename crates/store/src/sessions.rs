@@ -40,6 +40,9 @@
 //! the join of two lists keeps the lowest id per key, and ADR 0011 section 2.6, merge list,
 //! point 6.5 says every record of the key goes (PS-920).
 
+use std::{collections::BTreeSet, fmt::Write as _};
+
+use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::{
     ExportedSessionRecord, SessionRecordAddress, SessionRecordKeyPrefix, SessionRecordStore,
     SessionStoreFailure,
@@ -249,4 +252,72 @@ pub fn delete_key_rows_in(
     end.pop();
     end.push(END_OF_KEY_RANGE);
     transaction.delete_name_range(&first, &end)
+}
+
+/// The separator inside a row name, between the account, the device key hash and
+/// the device id (`SessionRecordAddress`).
+const NAME_SEPARATOR: char = '.';
+
+/// Which accounts and which device keys hold at least one session row, read from
+/// the row names in one pass ([`held_session_keys`]). It is a view of names: no
+/// row value is read, and it names a contact's devices, so it has no `Debug`.
+pub struct HeldSessionKeys {
+    /// `<account>` of every row.
+    accounts: BTreeSet<String>,
+    /// `<account>.<device key hash>.` of every row: the text of a
+    /// [`SessionRecordKeyPrefix`].
+    keys: BTreeSet<String>,
+}
+
+/// Reads which accounts and device keys hold session rows (ADR 0011 section
+/// 2.6, merge list, point 6.5; PS-348): the start-up sweep asks it before it
+/// deletes, so a contact whose account has no session row costs no delete (one
+/// pass over the names instead of one range delete per revoked key).
+///
+/// A name under the table prefix that does not read as `<account>.<key>.<id>`
+/// holds no key and is skipped: no range delete of [`delete_key_rows_in`] can
+/// reach it, because every such range ends in the `.` after the key part.
+///
+/// # Errors
+///
+/// [`StoreError::Sqlite`].
+pub fn held_session_keys(database: &Database) -> Result<HeldSessionKeys, StoreError> {
+    let mut held = HeldSessionKeys {
+        accounts: BTreeSet::new(),
+        keys: BTreeSet::new(),
+    };
+    for name in database.names_with_prefix(NAME_PREFIX)? {
+        let address = name.strip_prefix(NAME_PREFIX).unwrap_or_default();
+        let Some((account, rest)) = address.split_once(NAME_SEPARATOR) else {
+            continue;
+        };
+        let Some((key_hash, _device_id)) = rest.split_once(NAME_SEPARATOR) else {
+            continue;
+        };
+        held.accounts.insert(account.to_owned());
+        held.keys.insert(format!(
+            "{account}{NAME_SEPARATOR}{key_hash}{NAME_SEPARATOR}"
+        ));
+    }
+    Ok(held)
+}
+
+impl HeldSessionKeys {
+    /// Whether any session row belongs to `account`.
+    #[must_use]
+    pub fn holds_account(&self, account: &AccountId) -> bool {
+        let mut text = String::with_capacity(account.as_bytes().len() * 2);
+        for byte in account.as_bytes() {
+            // Writing to a `String` cannot fail.
+            let _ = write!(text, "{byte:02x}");
+        }
+        self.accounts.contains(&text)
+    }
+
+    /// Whether any session row, under any device id, belongs to the key `prefix`
+    /// names.
+    #[must_use]
+    pub fn holds_key(&self, prefix: &SessionRecordKeyPrefix) -> bool {
+        self.keys.contains(prefix.as_str())
+    }
 }

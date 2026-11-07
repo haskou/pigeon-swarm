@@ -16,7 +16,7 @@ use pigeon_store::{
     error::StoreError,
 };
 
-use super::Profile;
+use super::{Profile, revoked_sessions};
 use crate::{
     contacts::{StoredContact, accept},
     error::SdkError,
@@ -100,6 +100,7 @@ impl Profile {
         contact: &StoredContact,
     ) -> Result<(), SdkError> {
         self.store_contact_with(account_id, read, contact, |_| Ok(()))
+            .map(drop)
     }
 
     /// As [`Profile::store_contact`], in one database transaction with the
@@ -107,25 +108,70 @@ impl Profile {
     /// not at all, and a lost compare-and-swap in either leaves neither
     /// (PS-482, ADR 0011 section 2.6, decrypt-then-bind list, step 6).
     ///
+    /// The same transaction deletes the session rows of every key that `contact`
+    /// holds as revoked and the record it replaces did not (point 6.5, PS-348),
+    /// after `also` has written, so nothing `also` wrote under such a key
+    /// survives. Returns the contact with the record exactly as stored: the
+    /// basis of a later compare-and-swap that checks nothing changed.
+    ///
     /// # Errors
     /// As [`Profile::store_contact`], and the error of `also` (the transaction
-    /// is rolled back, the contact included).
+    /// is rolled back, the contact and the deletion included).
     pub(super) fn store_contact_with(
         &self,
         account_id: &AccountId,
         read: Option<&ReadContact>,
         contact: &StoredContact,
         also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
-    ) -> Result<(), SdkError> {
+    ) -> Result<ReadContact, SdkError> {
         let record = contact.to_record()?;
-        let expected = read.map(|read| &read.record);
+        self.store_record_with(account_id, read.map(|read| &read.record), &record, also)?;
+        Ok(ReadContact {
+            record,
+            contact: contact.clone(),
+        })
+    }
+
+    /// Stores `basis` again, unchanged, in one transaction with the writes `also`
+    /// makes: the swap fails with `ContactChanged` when the stored contact no
+    /// longer is the record `basis` was read from, so what `also` commits was
+    /// decided on the contact as it still is. The record is not built again, so
+    /// no signature is verified.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] with `ContactChanged` when another handle wrote the
+    /// contact since `basis` was read, and the error of `also`.
+    pub(super) fn commit_on_unchanged_contact(
+        &self,
+        basis: &ReadContact,
+        also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
+    ) -> Result<(), SdkError> {
+        self.store_record_with(
+            basis.contact.account_id(),
+            Some(&basis.record),
+            &basis.record,
+            also,
+        )
+    }
+
+    /// The transaction behind both: the swap of the contact, `also`, and the
+    /// deletion of the rows of the keys `record` newly revokes.
+    fn store_record_with(
+        &self,
+        account_id: &AccountId,
+        expected: Option<&ContactRecord>,
+        record: &ContactRecord,
+        also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
+    ) -> Result<(), SdkError> {
+        let newly_revoked = revoked_sessions::newly_revoked(expected, record);
         Ok(self.database.transaction(|writes| {
             // Also when the contact is unchanged: replacing a record by itself
             // is how the transaction checks that the stored contact still is
             // the one read. Another handle may have stored a revocation in the
             // gap, and what `also` commits was decided against the older read.
-            contacts::replace_in(writes, account_id, expected, &record)?;
-            also(writes)
+            contacts::replace_in(writes, account_id, expected, record)?;
+            also(writes)?;
+            revoked_sessions::delete_rows(writes, account_id, &newly_revoked)
         })?)
     }
 
@@ -168,20 +214,38 @@ impl Profile {
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<StoredContact, SdkError> {
+        self.accept_into_basis(account_id, identity_doc, device_list)
+            .map(|stored| stored.contact)
+    }
+
+    /// As [`Profile::accept_contact`], returning the contact with the record it
+    /// was stored as: the basis of the compare-and-swap of a send that decides on
+    /// the contact it just stored.
+    pub(super) fn accept_into_basis(
+        &self,
+        account_id: &AccountId,
+        identity_doc: &[u8],
+        device_list: &[u8],
+    ) -> Result<ReadContact, SdkError> {
         for _ in 0..WRITE_ATTEMPTS {
             let read = self.read_contact(account_id)?;
             let held = read.as_ref().map(|read| &read.contact);
             let acceptance = accept(held, account_id, identity_doc, device_list)?;
-            match self.store_contact(account_id, read.as_ref(), &acceptance.contact) {
-                Ok(()) => {}
+            let stored = match self.store_contact_with(
+                account_id,
+                read.as_ref(),
+                &acceptance.contact,
+                |_| Ok(()),
+            ) {
+                Ok(stored) => stored,
                 Err(SdkError::Store(StoreError::ContactChanged)) => continue,
                 Err(other) => return Err(other),
-            }
+            };
             // The revocation a fork taught is stored first, then the fork is
             // reported (ADR 0011 section 2.6, merge list, point 6.1).
             return match acceptance.equivocation {
                 Some(kind) => Err(SdkError::PeerEquivocation { kind }),
-                None => Ok(acceptance.contact),
+                None => Ok(stored),
             };
         }
         Err(StoreError::ContactChanged.into())

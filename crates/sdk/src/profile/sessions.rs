@@ -11,10 +11,10 @@
 //! each other's ratchet step.
 //!
 //! **Not in this module** (cards named so that a reader does not look for them
-//! here): the deletion of the rows of a revoked key in the transaction that
-//! learns the revocation (PS-348), and the persisted set of seen base keys
-//! that would stop the replay of a first message after the record is lost
-//! (PS-457). The `DeviceList` fetch that moves a `0x01` record to `0x02` (rule
+//! here): the deletion of the rows of a revoked key, in the transaction that
+//! learns the revocation and in the sweep at open, is `revoked_sessions`
+//! (PS-348); the persisted set of seen base keys that would stop the replay of a
+//! first message after the record is lost is PS-457. The `DeviceList` fetch that moves a `0x01` record to `0x02` (rule
 //! R3, PS-491) is `device_send/confirmation.rs`; it writes the byte through the
 //! same compare-and-swap commit.
 

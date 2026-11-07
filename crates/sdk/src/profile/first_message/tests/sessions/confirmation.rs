@@ -21,7 +21,7 @@ use super::{send_conflict::OtherHandle, *};
 use crate::{port::DirectoryNode, profile::device_send::test_hook, scripted::ScriptedNode};
 
 /// Alice's own device, the only entry of the list she published.
-fn alices_devices(alice: &Party) -> DeviceSet {
+pub(super) fn alices_devices(alice: &Party) -> DeviceSet {
     let mut devices = DeviceSet::new();
     let key = alice.profile.device().auth_key().public_key().unwrap();
     devices.add(alice.account.device_id(), key).unwrap();
@@ -29,7 +29,7 @@ fn alices_devices(alice: &Party) -> DeviceSet {
 }
 
 /// A `DeviceList` of Alice's account at `version`, signed by her account keys.
-fn alices_list(alice: &Party, version: u64, devices: &DeviceSet) -> Vec<u8> {
+pub(super) fn alices_list(alice: &Party, version: u64, devices: &DeviceSet) -> Vec<u8> {
     let identity = alice.account.identity().unwrap();
     let identity_pq = alice.account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
@@ -38,7 +38,7 @@ fn alices_list(alice: &Party, version: u64, devices: &DeviceSet) -> Vec<u8> {
 
 /// Alice's list at `version` with her key revoked, and a new device holding her
 /// id when `reuse_the_id` is set.
-fn alices_revoking_list(alice: &Party, version: u64, reuse_the_id: bool) -> Vec<u8> {
+pub(super) fn alices_revoking_list(alice: &Party, version: u64, reuse_the_id: bool) -> Vec<u8> {
     let mut devices = alices_devices(alice);
     devices
         .revoke(&alice.profile.device().auth_key().public_key().unwrap())
@@ -53,7 +53,7 @@ fn alices_revoking_list(alice: &Party, version: u64, reuse_the_id: bool) -> Vec<
 }
 
 /// What the node serves for Alice's `DeviceList` from now on.
-async fn serve_list(alice: &mut Party, list: Vec<u8>) {
+pub(super) async fn serve_list(alice: &mut Party, list: Vec<u8>) {
     alice
         .served
         .publish_record(RecordKind::DeviceList, list)
@@ -62,7 +62,7 @@ async fn serve_list(alice: &mut Party, list: Vec<u8>) {
 }
 
 /// `from` seals `plaintext` for the device of `to` through `directory`.
-async fn send_through<N: DirectoryNode>(
+pub(super) async fn send_through<N: DirectoryNode>(
     from: &Party,
     directory: &mut DirectoryClient<N>,
     to: &Party,
@@ -103,7 +103,7 @@ fn device_list_fetches(directory: &DirectoryClient<ScriptedNode>) -> usize {
 }
 
 /// The `DeviceList` bytes the profile of `owner` holds for `of`.
-fn held_list_bytes(owner: &Party, of: &Party) -> Vec<u8> {
+pub(super) fn held_list_bytes(owner: &Party, of: &Party) -> Vec<u8> {
     owner
         .profile
         .contact(&of.account_id())
@@ -142,7 +142,7 @@ async fn a_bound_record_does_not_send_before_confirmation() {
         );
         assert_eq!(device_list_fetches(&node), 1);
         assert_eq!(node.node().requests.len(), 1, "no bundle, no identity doc");
-        assert_eq!(bob.row_for(&alice).unwrap(), row_before, "still 0x01");
+        assert!(bob.row_for(&alice).unwrap() == row_before, "still 0x01");
         assert_eq!(held_list_bytes(&bob, &alice), list_before);
     }
 
@@ -166,7 +166,10 @@ async fn a_record_bound_by_a_first_message_is_still_unconfirmed_after_a_restart(
         matches!(refused, Err(SdkError::Transport(_))),
         "{refused:?}"
     );
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before, "nothing changed");
+    assert!(
+        bob.row_for(&alice).unwrap() == row_before,
+        "nothing changed"
+    );
     assert_eq!(
         silent.node().requests.len(),
         1,
@@ -192,7 +195,10 @@ async fn no_grant_goes_out_on_an_unconfirmed_record_before_the_fetch_confirms_it
 
     assert!(matches!(grant, Err(SdkError::Transport(_))), "{grant:?}");
     assert!(matches!(control, Err(SdkError::Transport(_))));
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before, "no ratchet step");
+    assert!(
+        bob.row_for(&alice).unwrap() == row_before,
+        "no ratchet step"
+    );
     assert_eq!(
         silent.node().requests.len(),
         2,
@@ -255,7 +261,6 @@ async fn a_confirmation_stays_after_a_restart_and_needs_no_new_fetch() {
 #[tokio::test]
 async fn no_reply_goes_to_a_device_the_fetched_list_revokes() {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
-    let row_before = bob.row_for(&alice).unwrap();
     let revoking = alices_revoking_list(&alice, FIRST_VERSION + 1, false);
     serve_list(&mut alice, revoking).await;
     let requests_before = requests_made(&alice.served);
@@ -280,7 +285,10 @@ async fn no_reply_goes_to_a_device_the_fetched_list_revokes() {
         1,
         "one fetch; the revocation is held, so the second send asks nothing"
     );
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before, "never `0x02`");
+    assert!(
+        bob.row_for(&alice).is_none(),
+        "the revoked key lost its row, never `0x02`"
+    );
     let held = bob.profile.contact(&alice.account_id()).unwrap().unwrap();
     assert!(
         held.device_list()
@@ -293,7 +301,6 @@ async fn no_reply_goes_to_a_device_the_fetched_list_revokes() {
 #[tokio::test]
 async fn an_id_that_the_fetched_list_gives_to_another_key_gets_no_reply() {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
-    let row_before = bob.row_for(&alice).unwrap();
     let id_reuse = alices_revoking_list(&alice, FIRST_VERSION + 1, true);
     serve_list(&mut alice, id_reuse).await;
 
@@ -307,7 +314,7 @@ async fn an_id_that_the_fetched_list_gives_to_another_key_gets_no_reply() {
         "{refused:?}"
     );
     assert_eq!(bundle_fetches(&alice.served), 0);
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before);
+    assert!(bob.row_for(&alice).is_none(), "the old holder lost its row");
 }
 
 #[tokio::test]
@@ -329,7 +336,7 @@ async fn the_list_that_came_with_the_first_message_cannot_confirm_a_session() {
         matches!(refused, Err(SdkError::SessionNotConfirmed)),
         "an answer older than the held list proves nothing: {refused:?}"
     );
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before, "still 0x01");
+    assert!(bob.row_for(&alice).unwrap() == row_before, "still 0x01");
     assert_eq!(held_list_bytes(&bob, &alice), list_before);
     assert_eq!(bundle_fetches(&alice.served), 0);
 }
@@ -345,7 +352,6 @@ async fn an_older_answer_that_revokes_the_key_drops_the_message_and_is_kept() {
         .accept_contact(&alice.account_id(), &alice.identity_doc, &newer)
         .unwrap();
     serve_list(&mut alice, revoking_two).await;
-    let row_before = bob.row_for(&alice).unwrap();
 
     let refused = send(&bob, &mut alice, b"a reply").await;
 
@@ -356,7 +362,10 @@ async fn an_older_answer_that_revokes_the_key_drops_the_message_and_is_kept() {
         ),
         "{refused:?}"
     );
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before);
+    assert!(
+        bob.row_for(&alice).is_none(),
+        "what the older answer taught deleted the row"
+    );
     let held = bob.profile.contact(&alice.account_id()).unwrap().unwrap();
     assert!(
         held.device_list()
@@ -397,7 +406,7 @@ async fn a_fork_of_the_held_list_never_confirms() {
         ),
         "a fork is not a revocation: {refused:?}"
     );
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before, "still 0x01");
+    assert!(bob.row_for(&alice).unwrap() == row_before, "still 0x01");
     assert_eq!(held_list_bytes(&bob, &alice), list_before);
     assert_eq!(bundle_fetches(&alice.served), 0);
 }
@@ -414,7 +423,10 @@ async fn a_list_that_does_not_verify_never_confirms() {
         matches!(refused, Err(SdkError::PeerRecord(_))),
         "{refused:?}"
     );
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before);
+    assert!(
+        bob.row_for(&alice).unwrap() == row_before,
+        "the row is unchanged"
+    );
 }
 
 #[tokio::test]
@@ -501,7 +513,10 @@ async fn a_fork_that_teaches_a_revocation_is_stored_and_never_confirms() {
         ),
         "{refused:?}"
     );
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before, "still 0x01");
+    assert!(
+        bob.row_for(&alice).unwrap() == row_before,
+        "still 0x01: the key the fork revoked is another one"
+    );
     let held = bob.profile.contact(&alice.account_id()).unwrap().unwrap();
     assert!(
         held.device_list()
@@ -575,7 +590,10 @@ async fn an_older_answer_that_teaches_a_revocation_of_another_device_is_stored_a
         matches!(refused, Err(SdkError::SessionNotConfirmed)),
         "{refused:?}"
     );
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before, "still 0x01");
+    assert!(
+        bob.row_for(&alice).unwrap() == row_before,
+        "still 0x01: the key the older list revoked is another one"
+    );
     let held = bob.profile.contact(&alice.account_id()).unwrap().unwrap();
     assert!(
         held.device_list()
@@ -591,7 +609,8 @@ async fn an_older_answer_that_teaches_a_revocation_of_another_device_is_stored_a
 }
 
 #[tokio::test]
-async fn a_revocation_stored_in_the_gap_before_the_confirmation_keeps_the_record_unconfirmed() {
+async fn a_revocation_stored_in_the_gap_before_the_confirmation_deletes_the_record_and_confirms_nothing()
+ {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
     // The node serves the honest list, which would confirm; another handle stores
     // a list that revokes the key after this send read the contact and before the
@@ -612,7 +631,6 @@ async fn a_revocation_stored_in_the_gap_before_the_confirmation_keeps_the_record
             }
         }
     });
-    let row_before = bob.row_for(&alice).unwrap();
 
     let refused = send(&bob, &mut alice, b"a reply").await;
 
@@ -623,6 +641,9 @@ async fn a_revocation_stored_in_the_gap_before_the_confirmation_keeps_the_record
         ),
         "{refused:?}"
     );
-    assert_eq!(bob.row_for(&alice).unwrap(), row_before, "never `0x02`");
+    assert!(
+        bob.row_for(&alice).is_none(),
+        "the revoked key lost its row, never `0x02`"
+    );
     assert_eq!(bundle_fetches(&alice.served), 0);
 }

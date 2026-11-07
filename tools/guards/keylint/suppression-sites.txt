@@ -101,7 +101,7 @@ row pigeon-sdk src/profile/environment.rs disallowed_methods
 site profile::environment::{impl#0}::system let_statement 3c714dbf5753930dd8e49601d7f065e79efd5bc443a62793d906f3de676b2cca
 site profile::environment::{impl#0}::without_raise let_statement 3c714dbf5753930dd8e49601d7f065e79efd5bc443a62793d906f3de676b2cca
 row pigeon-sdk src/profile/first_message/tests/sessions.rs disallowed_methods
-site profile::first_message::tests::sessions::{impl#0}::plant_row_at let_statement 35c9a81116b21ad797a6dec02f01a7e044bcc6585e16bfa6a06f57bf78796fde
+site profile::first_message::tests::sessions::{impl#0}::plant_row_at let_statement 380b2c4b8ff6ffad783910477d0105edd431a8fa135d90b34d471ef994a19206
 row pigeon-sdk src/profile/key_protection/change.rs disallowed_methods
 site profile::key_protection::change::rewrap_password_only let_statement 0dc662f386d164f54471c9ce2520c94e0696d1a2f42c2276f83e8781bdad7c9d
 site profile::key_protection::change::rewrap_with_os_keychain let_statement dded890a6d3082abbacce08877452247a9c578c3d90f34dbdd086cffce7f4c0a

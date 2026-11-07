@@ -18,6 +18,11 @@ use super::*;
 use crate::{directory::DirectoryClient, error::SdkError, scripted::MemoryDirectory, test_signing};
 
 mod confirmation;
+mod revoked_receive;
+mod revoked_rows;
+mod revoked_sends;
+mod revoked_support;
+mod revoked_sweep;
 mod rolled_back_profile;
 mod send_conflict;
 
@@ -144,16 +149,18 @@ impl Party {
     /// Replaces the row for `other` by `value`, with no check, the way a damaged
     /// or edited database would hold it.
     fn plant_row_for(&self, other: &Self, value: &[u8]) {
-        self.plant_row_at(&other.remote(), value);
+        let name = row_name(&SessionRecordAddress::of(&other.remote()).unwrap());
+        self.plant_row_at(&name, value);
     }
 
-    fn plant_row_at(&self, device: &RemoteDevice, value: &[u8]) {
-        let name = row_name(&SessionRecordAddress::of(device).unwrap());
+    /// Stores `value` as the session row named `name`, with no check: the one
+    /// place the tests of the sessions write a row, whatever its name.
+    fn plant_row_at(&self, name: &str, value: &[u8]) {
         #[expect(
             clippy::disallowed_methods,
-            reason = "reviewed site (PS-952): the one place the first-message tests plant a session row the table would never write (a damaged value, another device's row); the generic writers refuse the sessions namespace (ADR 0011 section 2.6, SL-PS881 F2)"
+            reason = "reviewed site (PS-952): the one place the first-message tests plant a session row the table would never write (a damaged value, another device's row, a row back under a revoked key); the generic writers refuse the sessions namespace (ADR 0011 section 2.6, SL-PS881 F2)"
         )]
-        let planted = plant_row_for_a_test(&self.profile.database, &name, value);
+        let planted = plant_row_for_a_test(&self.profile.database, name, value);
         planted.unwrap();
     }
 
@@ -435,6 +442,13 @@ async fn a_device_the_held_list_revokes_gets_no_send_on_its_send_ready_record() 
         .profile
         .accept_contact(&bob.account_id(), &bob.identity_doc, &revoking)
         .unwrap();
+    assert!(
+        alice.row_for(&bob).is_none(),
+        "the revocation took the row (PS-348)"
+    );
+    // The row back under the revoked key, as a restored file would hold it: the
+    // refusal below is the holder check of the send, not the missing row.
+    alice.plant_row_for(&bob, &row_before);
     let requests_before = requests_made(&bob.served);
 
     let refused = send(&alice, &mut bob, b"after the revocation").await;

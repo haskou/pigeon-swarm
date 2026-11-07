@@ -156,9 +156,8 @@ async fn a_send_whose_record_moves_before_every_attempt_fails_with_no_blob() {
         "{refused:?}"
     );
     assert_eq!(rounds.get(), SEND_ATTEMPTS);
-    assert_eq!(
-        alice.row_for(&bob).unwrap(),
-        *last_row.borrow(),
+    assert!(
+        alice.row_for(&bob).unwrap() == *last_row.borrow(),
         "the row is the other handle's last step, untouched by the lost sends"
     );
     drop(hook);

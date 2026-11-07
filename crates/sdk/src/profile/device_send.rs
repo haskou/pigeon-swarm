@@ -44,8 +44,12 @@
 //!    session record is written back in one transaction, a compare-and-swap
 //!    against the record it was read from, **before** the blob is returned: a
 //!    blob that left with no stored ratchet step would be followed by another
-//!    one that reuses its message key. A record that moved meanwhile makes the
-//!    send read again, up to [`SEND_ATTEMPTS`] times.
+//!    one that reuses its message key. The same transaction checks that the
+//!    stored contact still is the one the holder of the id was read from
+//!    (`commit.rs`, ADR 0011 section 2.6 point 6.5): a revocation another handle
+//!    stored in the gap drops the blob. A record or a contact that moved
+//!    meanwhile makes the send read again, up to [`SEND_ATTEMPTS`] times, and the
+//!    key it sends to is the one the first round chose.
 //!
 //! The blob is returned, not put: a node write needs the write key of the
 //! contact's mailbox (ADR 0021 section 2.5), which is the next card's business.
@@ -72,10 +76,7 @@ use pigeon_crypto::{
         record::{SessionRecordAddress, SessionRecordError, SessionRecordStore as _},
     },
 };
-use pigeon_store::{
-    error::StoreError,
-    sessions::{SessionRows, SessionTable},
-};
+use pigeon_store::{error::StoreError, sessions::SessionTable};
 
 use super::Profile;
 use crate::{
@@ -92,7 +93,9 @@ use crate::{
 /// need (the same bound as the other compare-and-swap loops of the profile).
 pub(super) const SEND_ATTEMPTS: usize = 3;
 
+mod commit;
 mod confirmation;
+use commit::pin_holder;
 pub use confirmation::FetchedDeviceList;
 
 /// Runs in the two gaps of a send where another handle can write the profile
@@ -177,8 +180,10 @@ impl Profile {
             device_list,
         )
         .map_err(CoreError::from)?;
-        // The R3 fetch is made once per send, however many rounds it takes.
+        // The R3 fetch is made once per send, however many rounds it takes, and
+        // so is the choice of the device the send is for (`commit.rs`).
         let mut fetched = None;
+        let mut chosen = None;
         let mut last_conflict = StoreError::SessionRecordChanged;
         for _ in 0..SEND_ATTEMPTS {
             let attempt = self
@@ -190,7 +195,7 @@ impl Profile {
                     plaintext,
                     &sending,
                     &clock,
-                    &mut fetched,
+                    (&mut fetched, &mut chosen),
                 )
                 .await;
             match attempt {
@@ -208,7 +213,8 @@ impl Profile {
         Err(last_conflict.into())
     }
 
-    /// One round of [`Profile::seal_for_device`].
+    /// One round of [`Profile::seal_for_device`]. `memory` is what the rounds of
+    /// one send keep: the R3 fetch and the device the first round chose.
     #[allow(clippy::too_many_arguments, reason = "one round of the one send path")]
     async fn seal_once<N: DirectoryNode>(
         &self,
@@ -219,19 +225,21 @@ impl Profile {
         plaintext: &[u8],
         sending: &SendingDevice<'_>,
         clock: &Arc<dyn Clock>,
-        fetched: &mut Option<FetchedDeviceList>,
+        (fetched, chosen): (&mut Option<FetchedDeviceList>, &mut Option<RemoteDevice>),
     ) -> Result<Vec<u8>, SdkError> {
         let read = self.read_contact(peer)?;
-        let mut held = read.as_ref().map(|read| &read.contact);
-        let confirmed_contact;
+        let mut basis = read.as_ref();
+        let confirmed;
         let mut stored_session = None;
         if let Some(read) = &read {
-            // R4: a send goes only to the active holder of the id.
+            // R4: a send goes only to the active holder of the id, the same key
+            // in every round.
             let remote = read
                 .contact
                 .device_list()
                 .active_device(device_id)
                 .ok_or(DirectoryError::DeviceNotActive)?;
+            pin_holder(chosen, remote)?;
             match self.stored_session(account, &remote, clock)? {
                 Stored::Ready(conversation) => stored_session = Some(*conversation),
                 Stored::NotConfirmed(mut conversation) => {
@@ -241,33 +249,33 @@ impl Profile {
                         *fetched = Some(confirmation::fetch_device_list(directory, peer).await?);
                     }
                     let list = fetched.as_ref().ok_or(SdkError::SessionNotConfirmed)?;
-                    confirmed_contact =
+                    confirmed =
                         self.confirm_bound_session(read, &remote, &mut conversation, list)?;
-                    held = Some(&confirmed_contact);
+                    basis = Some(&confirmed);
                     stored_session = Some(*conversation);
                 }
                 Stored::Absent => {}
             }
         }
-        if let Some(conversation) = stored_session.as_mut() {
-            match self.seal_and_commit(conversation, plaintext, sending) {
+        if let (Some(conversation), Some(basis), Some(remote)) =
+            (stored_session.as_mut(), basis, *chosen)
+        {
+            match self.seal_and_commit(conversation, plaintext, sending, (basis, &remote)) {
                 // The current state went stale: a new state starts from a
                 // bundle, in this record (R4).
                 Err(SdkError::Core(CoreError::Binding(BindingError::StaleStart))) => {}
                 done => return done,
             }
         }
-        let pins = held.map(StoredContact::pins).unwrap_or_default();
+        let pins = basis.map(|basis| &basis.contact).map(StoredContact::pins);
         self.seal_from_new_state(
             account,
             directory,
-            peer,
-            device_id,
-            &pins,
+            (peer, device_id),
+            &pins.unwrap_or_default(),
             stored_session,
-            plaintext,
-            sending,
-            clock,
+            (plaintext, sending, clock),
+            chosen,
         )
         .await
     }
@@ -275,25 +283,33 @@ impl Profile {
     /// No usable session: resolves the device, stores what the resolution
     /// taught as the contact, starts a state from its verified bundle (a new
     /// session, or a new state in the record `stale` came from) and seals on it.
+    ///
+    /// The session row is committed against the contact the resolution stored,
+    /// and only while the resolved key still is the holder of the id in it: a
+    /// revocation that another handle stored while the bundle was awaited is in
+    /// that contact, so no row is written under the revoked key (point 6.5).
     #[allow(clippy::too_many_arguments, reason = "one step of the one send path")]
     async fn seal_from_new_state<N: DirectoryNode>(
         &self,
         account: &Account,
         directory: &mut DirectoryClient<N>,
-        peer: &AccountId,
-        device_id: DeviceId,
+        (peer, device_id): (&AccountId, DeviceId),
         pins: &PeerPins<'_>,
         stale: Option<OutboundConversation>,
-        plaintext: &[u8],
-        sending: &SendingDevice<'_>,
-        clock: &Arc<dyn Clock>,
+        (plaintext, sending, clock): (&[u8], &SendingDevice<'_>, &Arc<dyn Clock>),
+        chosen: &mut Option<RemoteDevice>,
     ) -> Result<Vec<u8>, SdkError> {
         let resolved = resolve_peer(directory, peer, device_id, pins).await?;
-        self.accept_contact(
+        // The list is stored before the holder is pinned: a newer list that
+        // revokes the pinned key and gives its id to another is learned even
+        // though this send then refuses (ADR 0011 section 2.6, point 6.5; the
+        // same order as `confirmation.rs`).
+        let stored = self.accept_into_basis(
             peer,
             resolved.identity_doc_bytes(),
             resolved.device_list_bytes(),
         )?;
+        pin_holder(chosen, *resolved.device())?;
         let mut conversation = match stale {
             Some(mut conversation) => {
                 conversation.start_new_state(
@@ -312,24 +328,12 @@ impl Profile {
                 Arc::clone(clock),
             )?,
         };
-        self.seal_and_commit(&mut conversation, plaintext, sending)
-    }
-
-    /// Seals on `conversation`, then writes its record in one transaction. The
-    /// blob is returned only after the write succeeded: when the record moved
-    /// (`CommitConflict`) the blob is dropped and the caller reads again.
-    fn seal_and_commit(
-        &self,
-        conversation: &mut OutboundConversation,
-        plaintext: &[u8],
-        sending: &SendingDevice<'_>,
-    ) -> Result<Vec<u8>, SdkError> {
-        let blob = conversation.seal_from_device(plaintext, sending)?;
-        before_send_commit();
-        self.transact_with::<_, SdkError>(|transaction| {
-            Ok(conversation.commit(&mut SessionRows::new(transaction))?)
-        })?;
-        Ok(blob)
+        self.seal_and_commit(
+            &mut conversation,
+            plaintext,
+            sending,
+            (&stored, resolved.device()),
+        )
     }
 
     /// The row of `remote`, imported (R1, R2). A row that cannot be read is an

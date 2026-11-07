@@ -263,12 +263,15 @@ on `aws-lc-rs` 1.18.2); `crates/store/Cargo.toml` (feature on `rusqlite` 0.40.2)
 5. Negative controls: `edge-core-image` passes (listed in `ADDED_EDGES` of `tests/edges.rs`, which checks fixtures
    in both directions); `bad-image-edges` fails with `direction` four times.
 6. The codec rule `Rule::CodecDependency` (`codec-dependency`): `CODEC_PATTERNS` (`image-webp`, `zenwebp`,
-   `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2`, `miniz_oxide`) are refused as direct dependencies of every crate
-   but `pigeon-image`, in every dependency kind, matched on the real package. Fixtures: `bad-codec-dependency`
-   (`core` on `png`, `node` on `image-webp` as a dev dependency, `store` on `flate2` as a build dependency, and the
-   image crate holding three codecs without a report) and the adversarial `renamed-codec-package` (`package = "png"`
-   under the alias `picture`, `[dependencies.thumb] package = "zune-jpeg"`, and the renamed workspace key `decoder`
-   for `image-webp`).
+   `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2`, `miniz_oxide`, `image`, `webp`, `libwebp*`, `turbojpeg*`,
+   `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`, `tiff`, `bmp`, `ravif`, `rav1e`,
+   `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng`, `pngquant`: the 30 of `tools/guards/src/rules.rs`,
+   the same list as ADR 0017 section 4; a trailing `*` matches any suffix, any other entry is the whole package
+   name) are refused as direct dependencies of every crate but `pigeon-image`, in every dependency kind, matched on
+   the real package. Fixtures: `bad-codec-dependency` (`core` on `png`, `node` on `image-webp` as a dev
+   dependency, `store` on `flate2` as a build dependency, and the image crate holding three codecs without a report)
+   and the adversarial `renamed-codec-package` (`package = "png"` under the alias `picture`,
+   `[dependencies.thumb] package = "zune-jpeg"`, and the renamed workspace key `decoder` for `image-webp`).
 7. `deny.toml`: the skip `miniz_oxide@=0.8.9` (ADR 0017 section 4) is needed only once
    `png` is in the tree, because `png` 0.18.1 depends on `miniz_oxide` 0.8.9 and `flate2` on 0.9.1; a skip for a
    package that is not in the lock fails `just deny` (`-D unmatched-skip`). The card that adds `png` to
@@ -609,3 +612,4 @@ One row per change of this ADR, oldest first. The text of each earlier version i
 | 2026-11-07 | PS-1017 (ruling producer 2026-11-07, K5) | Section 7: "proposed until the security-lead approves it" kept; ADR 0017 status is ADR 0017's |
 | 2026-11-07 | PS-1017 (ruling SL-RULE-PS1017 O1) | Section 10 row 5: "(consequence 4)" checked: it cites section 10 consequence 4 (a careless shape is closed in code, not residual), the ground of the target-volume fact (SL review of PS-953); text unchanged |
 | 2026-11-07 | PS-1036 (security-lead SL-PS1036) | Section 7: the decision line follows ADR 0017's status, accepted on the approval SL-R2-PS302 (card PS-302) with the encoder choice proposed until PS-355; replaces the "kept" of the K5 row; no rule changes |
+| 2026-11-07 | PS-1056 (technical-director TD-PS1056) | Section 7 item 6: the list of `CODEC_PATTERNS` is the 30 patterns of `tools/guards/src/rules.rs` (it named 8; the guard and ADR 0017 section 4 have 30, PS-362); no rule changes |

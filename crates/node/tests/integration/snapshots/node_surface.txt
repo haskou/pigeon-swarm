@@ -42,6 +42,8 @@ Options:
           Most established connections to one peer, in both directions (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
           Most incoming connections, pending and established, from one source prefix (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+      --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
+          Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99 (user answer 2026-11-01, spec §4.5). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 16]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
           Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (user decision 2026-10-23, spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
       --ipv6-prefix-bits <IPV6_PREFIX_BITS>
@@ -158,6 +160,8 @@ Options:
           Most established connections to one peer, in both directions (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
           Most incoming connections, pending and established, from one source prefix (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+      --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
+          Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99 (user answer 2026-11-01, spec §4.5). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 16]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
           Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (user decision 2026-10-23, spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
       --ipv6-prefix-bits <IPV6_PREFIX_BITS>
@@ -290,6 +294,8 @@ Options:
           Most established connections to one peer, in both directions (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
           Most incoming connections, pending and established, from one source prefix (user decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+      --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
+          Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99 (user answer 2026-11-01, spec §4.5). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 16]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
           Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the exact address (user decision 2026-10-23, spec §4.5) [env: PIGEON_IPV4_PREFIX_BITS=] [default: 32]
       --ipv6-prefix-bits <IPV6_PREFIX_BITS>
@@ -569,6 +575,22 @@ exit: 2
 error: invalid value 'many' for '--max-parked-request-buckets <MAX_PARKED_REQUEST_BUCKETS>': invalid digit found in string
 
 For more information, try '--help'.
+
+--- end ---
+=== pigeon-node --max-streams-per-connection 0
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node: --max-streams-per-connection must be 1 to 99
+
+--- end ---
+=== pigeon-node --max-streams-per-connection 100
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node: --max-streams-per-connection must be 1 to 99
 
 --- end ---
 === pigeon-node --ipv4-prefix-bits 256
@@ -893,6 +915,14 @@ exit: 1
 
 --- stderr ---
 pigeon-node health: --max-incoming-per-prefix must be greater than zero
+
+--- end ---
+=== PIGEON_MAX_STREAMS_PER_CONNECTION=100 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-streams-per-connection must be 1 to 99
 
 --- end ---
 === PIGEON_IPV4_PREFIX_BITS=0 pigeon-node health

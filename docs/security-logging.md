@@ -78,18 +78,43 @@ keeps its yamux assertion adapted to that cap.
   the operator's `RUST_LOG` (an unset or unparsable value means `info`) and a
   `Targets` cap built from `CAPPED_TARGETS`. The cap is a second filter, so no
   `RUST_LOG` value (`trace`, `quinn_proto=trace`) can raise it.
-- `CAPPED_TARGETS`: `quinn_proto` at `DEBUG`. Each entry
-  carries its reason and the call site found by the audit. A prefix covers the
+- `CAPPED_TARGETS`: `quinn_proto` at `DEBUG` and `libp2p_request_response` at
+  `ERROR`. Each entry carries its reason and the call site found by the audit. A prefix covers the
   sub-modules (and, as a side effect, crates whose names start the same way,
   which only makes the cap stricter).
+- `libp2p_request_response` is held at `ERROR` for a different reason than
+  `quinn_proto`: not a secret, but a flood. The call site is `handler.rs`,
+  `tracing::warn!("Dropping inbound stream because we are at capacity")`, which
+  runs once for every inbound stream a peer opens over `--max-streams-per-connection`.
+  The library drops the stream before the node is told, so the node cannot count
+  or aggregate it, and one connection opening streams in a loop would write one
+  `WARN` line per stream, at any `RUST_LOG`. The cap hides every other `WARN` of
+  that crate too (it logs request ids and errors only, see the table above), which
+  is the price of the ceiling.
+- The node's own per-request lines that a peer could multiply are not logged one
+  by one either: a request dropped for its connection's rate and a response that
+  could not be sent because the requester went away are counted
+  (`crates/node/src/node/drop_summary.rs`) and written as one `WARN` line per
+  protocol every 60 seconds, with two counts and no peer id or address. The
+  counting sender in `drop_summary.rs` is the only caller of
+  `request_response::Behaviour::send_response` in the node (any other call is a
+  `clippy::disallowed_methods` error in `crates/node/clippy.toml`), so the
+  failure of a send never reaches a caller that could log it. The lines
+  that stay per request are at `DEBUG` only (`mailbox/1 request refused`, `inbound
+  mailbox/1 request failed`, `inbound directory request failed`, `connection
+  refused by the connection gate`), so a default or `RUST_LOG=info` node writes
+  none of them.
 - `main.rs` installs it with `set_global_default` (no `log` bridge).
 - Output is plain text without colour codes.
 
 ## Tests
 
 - `logging::tests` (unit): for every capped target, `RUST_LOG` values that ask
-  for `trace` (`trace`, `quinn_proto=trace`) do not print
-  its `TRACE` events; its `DEBUG` and `INFO` events still print; other targets
+  for more than its ceiling (`trace`, `quinn_proto=trace`,
+  `libp2p_request_response=trace`) do not print the events above it; the events
+  up to its ceiling still print (only `ERROR` for `libp2p_request_response`: its
+  `WARN` line for a dropped stream is not printed at the default filter, a
+  thousand times over); other targets
   are untouched; an unparsable filter falls back to `info`. A test checks that
   the emitting helper covers exactly `CAPPED_TARGETS`, so a new entry cannot go
   untested.

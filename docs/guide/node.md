@@ -120,6 +120,7 @@ meaning and what validation refuses.
 | `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming connections still in their handshake. Greater than zero. |
 | `--max-connections-per-peer <n>` | `PIGEON_MAX_CONNECTIONS_PER_PEER` | 4 | Most established connections to one peer, both directions. At least 1, at most `--max-incoming-connections`. |
 | `--max-incoming-per-prefix <n>` | `PIGEON_MAX_INCOMING_PER_PREFIX` | 16 | Most incoming connections from one source prefix. At least 1, at most `--max-incoming-connections`. |
+| `--max-streams-per-connection <n>` | `PIGEON_MAX_STREAMS_PER_CONNECTION` | 16 | Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, so 32 in all (see the paragraph after this table). 1 to 99: the node refuses to start with 0 or 100 or more, because 100 is the default of its networking library. |
 | `--ipv4-prefix-bits <n>` | `PIGEON_IPV4_PREFIX_BITS` | 32 | Bits of an IPv4 address that form its source prefix. 1 to 32. |
 | `--ipv6-prefix-bits <n>` | `PIGEON_IPV6_PREFIX_BITS` | 56 | Bits of an IPv6 address that form its source prefix. 1 to 128. |
 | `--requests-per-second <n>` | `PIGEON_REQUESTS_PER_SECOND` | 10 | Mailbox requests per second one connection may sustain; over it, a request is dropped unanswered. Greater than zero. |
@@ -146,6 +147,26 @@ meaning and what validation refuses.
 | `--max-concurrent-publishes-per-prefix <n>` | `PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX` | 2, or the verification limit when that is smaller | Publish requests one source prefix may have in flight, from the moment the node takes the request until the answer is taken; a publish over the share is dropped without an answer. At least 1 and at most `--max-concurrent-record-verifications`. See [Limits on record verification](#limits-on-record-verification). |
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
+
+**Streams per connection.** A client sends its requests one after the other, so
+one stream at a time is all a connection needs. `--max-streams-per-connection`
+caps the streams a connection holds open for the mailbox protocol and, separately,
+for the directory protocol; a stream over the cap is dropped before the node
+reads its request. The cap bounds concurrent streams, not memory: a node still
+reads and decodes each request on an admitted stream, up to the size cap of its
+protocol, before the request rate is checked, and an answer of about 1 MiB can be
+held for a slow reader until the request timeout. A byte budget for that memory
+is a separate piece of work (see the spec, section 4.5, "Streams per
+connection").
+
+**What the log says about dropped requests.** A request dropped for its rate and
+an answer that could not be sent because the requester closed its stream are not
+logged one by one. The node counts them and writes one `WARN` line per protocol
+every 60 seconds, and once more when it stops, with the two counts
+(`dropped_over_rate`, `responses_not_sent`) and no peer or address. A stream
+dropped over `--max-streams-per-connection` is dropped by the networking library,
+whose own warning for it is hidden by the log filter whatever `RUST_LOG` says
+(`docs/security-logging.md`).
 
 **Request buckets of closed connections.** A connection that closes keeps its
 request bucket, under its source prefix, until the bucket would be full again,

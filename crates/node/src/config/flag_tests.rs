@@ -50,6 +50,7 @@ fn every_flag_has_its_documented_default() {
     assert_eq!(config.max_pending_incoming, 128);
     assert_eq!(config.max_connections_per_peer, 4);
     assert_eq!(config.max_incoming_per_prefix, 16);
+    assert_eq!(config.max_streams_per_connection, 16);
     assert_eq!(config.ipv4_prefix_bits, 32);
     assert_eq!(config.ipv6_prefix_bits, 56);
     assert_eq!(config.requests_per_second, NonZeroU32::new(10).unwrap());
@@ -132,6 +133,8 @@ fn every_serving_flag_sets_its_own_field() {
         "111",
         "--max-incoming-per-prefix",
         "112",
+        "--max-streams-per-connection",
+        "77",
         "--ipv4-prefix-bits",
         "113",
         "--ipv6-prefix-bits",
@@ -161,6 +164,7 @@ fn every_serving_flag_sets_its_own_field() {
     assert_eq!(config.max_pending_incoming, 110);
     assert_eq!(config.max_connections_per_peer, 111);
     assert_eq!(config.max_incoming_per_prefix, 112);
+    assert_eq!(config.max_streams_per_connection, 77);
     assert_eq!(config.ipv4_prefix_bits, 113);
     assert_eq!(config.ipv6_prefix_bits, 114);
     assert_eq!(config.requests_per_second, NonZeroU32::new(115).unwrap());

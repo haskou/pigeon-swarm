@@ -576,17 +576,26 @@ connection with a burst of 20 ([spec §4.5](../architecture/v1-design.md#45-mail
 limits"). The gate acts after the transport accepted the connection. Four things it does not close are recorded here.
 Each one says what an attacker can do, the bound today, and what closes it. The node does not claim more than the bound.
 
-**Handshake pool.**
+**Handshake pool and established slots (user sign-off pending).**
 
-- *Attacker:* the 128 handshake slots are shared by all sources. An attacker that holds 16 slots from each of 8
-  prefixes, with slow handshakes, fills the pool until the handshakes time out. New connections from other sources are
-  refused meanwhile. Established connections and their requests keep working
-  ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Residual, handshake pool").
-- *Bound today:* 128 slots, 16 per prefix. Eight prefixes are enough, so the bound limits how long one source holds a
-  slot, not whether the pool can be filled.
-- *Closes it:* measurements of the TCP handshake pool under flood and held-open connections, then hardening of it
-  ([ADR 0009 §2.5, rows d and f](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict)).
-  Planned; this page is updated when the fix lands.
+- *Attacker:* the 128 handshake slots and the 512 established slots are shared by all sources. Eight IPv4 addresses
+  that each hold 16 silent TCP connections fill the pool until the handshakes time out, and renew them as they do, so
+  every other source is refused for as long as it goes on. 32 IPv4 addresses that complete their handshakes with a fresh
+  key each (the per-peer share of 4 does not bind) hold all 512 established slots with one stream per connection per 60 s
+  and no request, configured peers dialing in included, because no slot is reserved for them. With an IPv6 listener (none
+  by default) one `/48`, or one IPv4 address through 6to4, does either. Spoofed QUIC Initials fill the same pool from
+  spoofed sources while a QUIC listener is on (see "QUIC Initial flood"). Open connections keep working; a client that is
+  idle for 60 s is closed and is refused at its next connect
+  ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Residual, half-open and established
+  connections").
+- *Bound today* (user sign-off pending), verbatim: "128 handshake slots, 16 per source prefix (IPv4 /32, IPv6 /56), a TCP slot held at most 10 s and a QUIC slot at most 5 s: 8 IPv4 addresses opening about 13 TCP connections a second, or about 26 spoofed QUIC Initials a second while a QUIC listener is on, refuse every new incoming connection on every transport; 32 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 512 established slots, configured peers dialing in included; with an IPv6 listener, off by default, one /48, or one IPv4 address through 6to4, does either; open connections keep working, a client idle 60 s is refused at its next connect; limit numbers are the defaults, the time and request numbers are computed, not measured". The numbers are pinned by the tests in
+  `crates/node/tests/integration/half_open.rs`.
+- *Closes it:* nothing closes the class on TCP: a smaller share per prefix only changes how many addresses it takes,
+  and addresses are cheap. Two cards of slice M2.1 narrow it, and Gate M2 depends on each: the handshake timeout in the
+  validated configuration with a reserve of established slots for `--peer` nodes and a pending share, and connections
+  above the IPv6 `/56`; the data-plane benchmark card only measures the handshake pool
+  ([ADR 0009 §2.5, row d](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict)). This
+  page is updated when the user signs the row.
 
 **IPv6 grouping.**
 
@@ -619,14 +628,27 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
 
 **Stream count.**
 
-- *Attacker:* one connection can open many request streams at once. The node sets no cap of its own, so the default of
-  its libp2p request-response library applies (100 concurrent streams per connection). The rate check runs on a request
-  that was already read and decoded, up to 64 KiB ([spec §4.3](../architecture/v1-design.md#43-transport)), so the rate
-  limit bounds what is served, not what is read. The spec does not yet record either fact.
-- *Bound today:* 4 connections per peer, 16 per prefix, 64 KiB per message, and the library default per connection.
-- *Closes it:* a validated per-connection cap on inbound request streams, set below the library default, and the spec
-  text that says requests are decoded before the rate check. Planned; this page is updated when the fix lands. The debug
-  line that logs each dropped request can also be flooded, so it is to be aggregated.
+- *Attacker:* one connection can open many request streams at once, and every stream whose request the node reads costs
+  the node the read and the decode before the rate check: the rate check runs on a request that was already read and
+  decoded, so the request rate bounds what the node serves, not what it reads
+  ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Streams per connection"). What it reads is
+  bounded by the codec of the protocol: for `/pigeon/mailbox/1` `request_cap`
+  (`crates/net/src/mailbox_v1/caps.rs`), which is `MAX_REQUEST_BYTES` except for the three linking kinds, and
+  `MAX_REQUEST_BYTES` equals `MAX_PUT_REQUEST_BYTES` today (about 256 KiB, not 64 KiB); for `/pigeon/directory/0`
+  `MAX_DIRECTORY_MESSAGE_BYTES` (64 KiB). A response of up to `MAX_RESPONSE_BYTES` (about 1 MiB) is held for a slow
+  reader until the request timeout. An attacker that opens streams over the cap in a loop also made the library write
+  one `WARN` line for each; and an attacker that makes requests that are dropped for their rate, or that resets a
+  stream before its answer, could make the node write one line for each.
+- *Bound today:* 16 inbound streams per connection for each of the two protocols (user answer 2026-11-01; validated to
+  1 to 99, so no value restores the library default of 100), 4 connections per peer, 16 per prefix, 512 established
+  connections. The cap bounds concurrent streams, not memory: with the numbers above 512 connections, 16 streams and
+  about 1 MiB plus 66 KiB for the two protocols pin up to about 8.6 GiB (the library default of 100 would be about
+  53 GiB). The library's `WARN` line for a stream over the cap is hidden by the node's log filter at any `RUST_LOG`
+  (`CAPPED_TARGETS`, [log hygiene](../security-logging.md)); dropped requests and responses to requesters that went
+  away are written as one `WARN` summary line per protocol every 60 s, with counts and no peer or address.
+- *Closes it:* the in-flight byte budget card, which bounds the memory and is a precondition of a public node
+  release; the cap closes the stream count, not the memory. Replica `Put`s between configured nodes are not exempt
+  from the stream cap (criterion 3 of the byte budget card).
 
 **Intro queue flood.**
 
@@ -999,3 +1021,5 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.1: the squatter row states that what the attacker cannot do holds only against a classical attacker, and points to section 2.12 for an attacker with a quantum computer, as the row of [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn) now does. No other text changed |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "QUIC Initial flood", "Bound today": the public network no longer exposes a QUIC port by default; the bound for an owner who turns QUIC on is the residual of spec §4.5, with its numbers, user sign-off pending. No other text changed |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "QUIC Initial flood": the user signed the residual of spec §4.5 ("Residual, QUIC listener turned on by its owner"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |
+| 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Stream count": the node's inbound stream cap (16 per protocol, validated 1 to 99), the codec bound that a request is read before the rate check (by constant name, not 64 KiB), that the cap bounds streams and not memory, and the log summary; the page cites the spec |
+| 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the residual in numbers, user sign-off pending, the established-slot and IPv6 /48 and 6to4 cases, one closer set (the two cards of slice M2.1) |

@@ -10,7 +10,7 @@ use libp2p::request_response::{self, Event, Message};
 use pigeon_net::mailbox_v1::WireRequest;
 use pigeon_proto::mailbox_v1::{ErrorCode, Response};
 
-use super::Node;
+use super::{Node, drop_summary::Protocol};
 use crate::mailbox_v1::Peers;
 
 impl Node {
@@ -30,7 +30,10 @@ impl Node {
                         request, channel, ..
                     },
             } => {
-                if !self.request_policy.admits(&peer, connection_id) {
+                if !self
+                    .request_policy
+                    .admits(&peer, connection_id, Protocol::MailboxV1)
+                {
                     return;
                 }
                 let Some(service) = &self.mailbox_v1 else {
@@ -56,15 +59,14 @@ impl Node {
                         Response::Error(ErrorCode::Invalid)
                     }
                 };
-                if self
-                    .swarm
-                    .behaviour_mut()
-                    .mailbox_v1
-                    .send_response(channel, response)
-                    .is_err()
-                {
-                    tracing::warn!(%peer, "response not sent: the requester went away");
-                }
+                // A requester that closed its stream is counted, not logged: a
+                // peer can make this happen with every request it sends.
+                self.request_policy.send_answer(
+                    Protocol::MailboxV1,
+                    &mut self.swarm.behaviour_mut().mailbox_v1,
+                    channel,
+                    response,
+                );
             }
             Event::InboundFailure { peer, error, .. } => {
                 // Includes requests rejected by the size limits of the codec.

@@ -16,7 +16,10 @@ use pigeon_net::{
     mailbox_v1::{MailboxV1Codec, protocol as mailbox_v1_protocol},
 };
 
-use crate::connection_gate::{ConnectionGate, GateLimits};
+use crate::{
+    config::MAX_STREAMS_PER_CONNECTION,
+    connection_gate::{ConnectionGate, GateLimits},
+};
 
 /// Protocol version announced by `identify`.
 const IDENTIFY_PROTOCOL_VERSION: &str = "/pigeon/0";
@@ -27,6 +30,17 @@ pub enum NodeError {
     /// The swarm could not be built.
     #[error("cannot build the libp2p swarm: {0}")]
     Build(String),
+    /// The cap on request streams per connection is outside 1 to
+    /// [`MAX_STREAMS_PER_CONNECTION`]. 0 would refuse every request and 100 is
+    /// the library default that the cap exists to replace (spec section 4.5,
+    /// "Streams per connection").
+    #[error(
+        "the cap on request streams per connection must be 1 to {MAX_STREAMS_PER_CONNECTION}, not {cap}"
+    )]
+    StreamCap {
+        /// The value that was refused.
+        cap: usize,
+    },
     /// A listen address could not be used.
     #[error("cannot listen on {addr}: {reason}")]
     Listen {
@@ -71,21 +85,28 @@ pub use behaviour::{Behaviour, BehaviourEvent};
 ///
 /// `request_timeout` bounds one mailbox request (up to a 256 KiB blob);
 /// `idle_connection_timeout` is how long an idle connection is kept;
-/// `gate_limits` caps connections (see [`crate::connection_gate`]). All three
-/// come from the validated [`Config`](crate::config::Config).
+/// `gate_limits` caps connections (see [`crate::connection_gate`]);
+/// `max_streams_per_connection` caps the request streams of one connection for
+/// each of the two protocols separately (spec section 4.5, "Streams per
+/// connection"): a stream over it is dropped before its request is read. All
+/// four come from the validated [`Config`](crate::config::Config).
 ///
 /// # Errors
-/// [`NodeError::Build`] when a transport cannot be initialized.
+/// [`NodeError::StreamCap`] when `max_streams_per_connection` is not in 1 to
+/// [`MAX_STREAMS_PER_CONNECTION`]; [`NodeError::Build`] when a transport cannot
+/// be initialized.
 pub fn build_swarm(
     request_timeout: Duration,
     idle_connection_timeout: Duration,
     gate_limits: GateLimits,
+    max_streams_per_connection: usize,
 ) -> Result<Swarm<Behaviour>, NodeError> {
     build_swarm_with_identity(
         Keypair::generate_ed25519(),
         request_timeout,
         idle_connection_timeout,
         gate_limits,
+        max_streams_per_connection,
     )
 }
 
@@ -94,14 +115,35 @@ pub fn build_swarm(
 /// the node binary always uses a fresh identity.
 ///
 /// # Errors
-/// [`NodeError::Build`] when a transport cannot be initialized.
+/// [`NodeError::StreamCap`] when `max_streams_per_connection` is not in 1 to
+/// [`MAX_STREAMS_PER_CONNECTION`]; [`NodeError::Build`] when a transport cannot
+/// be initialized.
 pub fn build_swarm_with_identity(
     keypair: Keypair,
     request_timeout: Duration,
     idle_connection_timeout: Duration,
     gate_limits: GateLimits,
+    max_streams_per_connection: usize,
 ) -> Result<Swarm<Behaviour>, NodeError> {
+    // `Config::validate` refuses the same values at start; a caller of this
+    // function that did not come through `Config` is refused here, so no code
+    // path can restore the library default of 100 or a cap of 0.
+    if !usize::try_from(MAX_STREAMS_PER_CONNECTION)
+        .is_ok_and(|largest| (1..=largest).contains(&max_streams_per_connection))
+    {
+        return Err(NodeError::StreamCap {
+            cap: max_streams_per_connection,
+        });
+    }
     let build = |err: &dyn std::fmt::Display| NodeError::Build(err.to_string());
+    // One value for each behaviour: the library counts the streams of a
+    // behaviour on its own, and a cap summed over both would need a handler of
+    // our own. The node opens no stream, so the count is inbound streams.
+    let protocol_config = || {
+        request_response::Config::default()
+            .with_request_timeout(request_timeout)
+            .with_max_concurrent_streams(max_streams_per_connection)
+    };
     let swarm = SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(
@@ -115,11 +157,11 @@ pub fn build_swarm_with_identity(
             gate: ConnectionGate::new(gate_limits),
             mailbox_v1: request_response::Behaviour::new(
                 [(mailbox_v1_protocol(), ProtocolSupport::Full)],
-                request_response::Config::default().with_request_timeout(request_timeout),
+                protocol_config(),
             ),
             directory: request_response::Behaviour::new(
                 [(directory_protocol(), ProtocolSupport::Full)],
-                request_response::Config::default().with_request_timeout(request_timeout),
+                protocol_config(),
             ),
             identify: identify::Behaviour::new(
                 identify::Config::new(IDENTIFY_PROTOCOL_VERSION.to_owned(), key.public())
@@ -131,4 +173,80 @@ pub fn build_swarm_with_identity(
         .with_swarm_config(|cfg| cfg.with_idle_connection_timeout(idle_connection_timeout))
         .build();
     Ok(swarm)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser as _;
+
+    use super::*;
+    use crate::config::Config;
+
+    fn limits() -> GateLimits {
+        Config::try_parse_from(["pigeon-node"])
+            .unwrap()
+            .gate_limits()
+            .unwrap()
+    }
+
+    fn built_with(cap: usize) -> Result<Swarm<Behaviour>, NodeError> {
+        build_swarm(
+            Duration::from_secs(30),
+            Duration::from_secs(60),
+            limits(),
+            cap,
+        )
+    }
+
+    fn built_with_identity(cap: usize) -> Result<Swarm<Behaviour>, NodeError> {
+        build_swarm_with_identity(
+            Keypair::generate_ed25519(),
+            Duration::from_secs(30),
+            Duration::from_secs(60),
+            limits(),
+            cap,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_stream_cap_of_zero_is_refused_with_a_typed_error() {
+        assert!(matches!(
+            built_with(0),
+            Err(NodeError::StreamCap { cap: 0 })
+        ));
+        assert!(matches!(
+            built_with_identity(0),
+            Err(NodeError::StreamCap { cap: 0 })
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_stream_cap_of_one_hundred_the_library_default_is_refused() {
+        assert!(matches!(
+            built_with(100),
+            Err(NodeError::StreamCap { cap: 100 })
+        ));
+        assert!(matches!(
+            built_with_identity(100),
+            Err(NodeError::StreamCap { cap: 100 })
+        ));
+        assert!(matches!(
+            built_with(usize::MAX),
+            Err(NodeError::StreamCap { cap: usize::MAX })
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_stream_cap_of_one_and_of_ninety_nine_build_a_swarm() {
+        assert!(built_with(1).is_ok());
+        assert!(built_with_identity(99).is_ok());
+    }
+
+    #[test]
+    fn the_refusal_names_the_range_and_the_value() {
+        assert_eq!(
+            NodeError::StreamCap { cap: 100 }.to_string(),
+            "the cap on request streams per connection must be 1 to 99, not 100"
+        );
+    }
 }

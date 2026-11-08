@@ -26,7 +26,7 @@ mod linking;
 mod verification_limits;
 mod write;
 
-pub use connection_limits::MAX_PARKED_REQUEST_BUCKETS_CAP;
+pub use connection_limits::{MAX_PARKED_REQUEST_BUCKETS_CAP, MAX_STREAMS_PER_CONNECTION};
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
 pub use verification_limits::VerificationArgs;
@@ -152,6 +152,14 @@ pub struct Config {
     /// prefix (user decision 2026-10-23, spec §4.5). Must not exceed
     /// `--max-incoming-connections`.
     pub max_incoming_per_prefix: u32,
+
+    /// Most request streams one connection may hold open at once, for each of
+    /// the two protocols separately: `/pigeon/mailbox/1` and
+    /// `/pigeon/directory/0` get this many each. A stream over it is dropped
+    /// before its request is read. 1 to 99, so no value restores the default
+    /// of 100 of the request-response library (user answer 2026-11-01, spec
+    /// §4.5).
+    pub max_streams_per_connection: u32,
 
     /// Bits of an IPv4 address that form its source prefix, 1 to 32: 32 is the
     /// exact address (user decision 2026-10-23, spec §4.5).
@@ -743,6 +751,39 @@ mod tests {
         assert_eq!(gate.prefixes, PrefixLengths::new(24, 64).unwrap());
         assert_eq!(config.request_rate().per_second.get(), 3);
         assert_eq!(config.request_rate().burst.get(), 5);
+    }
+
+    #[test]
+    fn the_stream_cap_defaults_to_sixteen_per_protocol_behaviour() {
+        // User answer 2026-11-01 (spec 4.5, "Streams per connection").
+        let config = parse(&[]);
+        config.validate().unwrap();
+        assert_eq!(config.max_streams_per_connection, 16);
+        assert_eq!(config.streams_per_connection_cap(), 16);
+    }
+
+    #[test]
+    fn the_stream_cap_accepts_one_and_ninety_nine() {
+        for value in ["1", "99"] {
+            let config = parse(&["--max-streams-per-connection", value]);
+            config.validate().unwrap();
+            assert_eq!(config.streams_per_connection_cap().to_string(), value);
+        }
+    }
+
+    #[test]
+    fn the_stream_cap_refuses_zero_and_the_library_default_of_one_hundred() {
+        // 100 is the default of `libp2p-request-response`: no value of the flag
+        // may restore it.
+        for value in ["0", "100", "4294967295"] {
+            let err = parse(&["--max-streams-per-connection", value])
+                .validate()
+                .unwrap_err();
+            assert!(
+                err.contains("--max-streams-per-connection") && err.contains("1 to 99"),
+                "{value}: {err}"
+            );
+        }
     }
 
     #[test]

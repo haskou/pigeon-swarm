@@ -80,6 +80,10 @@ row pigeon-crypto tests/history_header.rs disallowed_types
 site seal_chunk fn_item df4f4f7295c6ae44dd60f5abd8906d160faf2bbc1fdf0291750ae87b3cd20997
 row pigeon-node src/directory/stores.rs disallowed_methods
 site directory::stores::{impl#0}::open_for let_statement 6ba7cef5f0fe96b313e416478fa515aa0ccb8242c105791263a3305a3e45efe4
+row pigeon-node src/node/drop_summary.rs disallowed_methods
+site node::drop_summary::{impl#1}::send_answer let_statement b24c3b05bcd2b2e043550133ef1ce1ce270e9fec5104d4ebe6efd083ac6fd7a6
+row pigeon-node tests/integration/half_open.rs disallowed_methods
+site half_open::drive let_statement 9031bd72259c8c8c37f3b0ca13147902d67e09f9405f9ab8ffc569f2bcd6025c
 row pigeon-platform src/clock.rs disallowed_methods
 site clock::read_system_time let_statement de9612269bee001313264c678c717a5aa60a5f4c3e252c9db90d2311cdad8937
 row pigeon-platform src/keystore/secret_service/bus.rs disallowed_methods

@@ -31,6 +31,7 @@ mod connection_gate;
 mod constant_work;
 mod directory;
 mod directory_publish_share;
+mod half_open;
 mod health;
 mod intro_common;
 mod intro_linking;
@@ -66,7 +67,9 @@ mod node_surface;
 mod process_guards;
 mod registration;
 mod registry_lookup_work;
+mod request_log;
 mod startup;
+mod stream_cap;
 mod surface_guards;
 mod write_cost;
 

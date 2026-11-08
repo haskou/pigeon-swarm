@@ -15,6 +15,12 @@ use crate::{
 /// SL-HOLD-PS222; spec §4.5).
 pub const MAX_PARKED_REQUEST_BUCKETS_CAP: u32 = 262_144;
 
+/// Largest `--max-streams-per-connection`: 99, one below the default of 100 of
+/// `libp2p-request-response`, so no value of the flag restores the library
+/// default (user answer 2026-11-01, security-lead pick SL-ASK-PS217; spec
+/// §4.5, "Streams per connection").
+pub const MAX_STREAMS_PER_CONNECTION: u32 = 99;
+
 impl Config {
     /// Rejects connection limits that cannot work: a zero count, a share that
     /// exceeds the total it is part of, or a prefix length out of range.
@@ -41,6 +47,7 @@ impl Config {
             );
         }
         self.validate_parked_request_buckets()?;
+        self.validate_streams_per_connection()?;
         self.prefix_lengths()
             .map_err(|err| format!("--ipv4-prefix-bits / --ipv6-prefix-bits: {err}"))?;
         Ok(())
@@ -61,6 +68,23 @@ impl Config {
             );
         }
         Ok(())
+    }
+
+    /// The stream cap is at least one and below the library default.
+    fn validate_streams_per_connection(&self) -> Result<(), String> {
+        if (1..=MAX_STREAMS_PER_CONNECTION).contains(&self.max_streams_per_connection) {
+            return Ok(());
+        }
+        Err(format!(
+            "--max-streams-per-connection must be 1 to {MAX_STREAMS_PER_CONNECTION}"
+        ))
+    }
+
+    /// The request streams one connection may hold, for each protocol, as the
+    /// library takes it. Call after [`Config::validate`].
+    #[must_use]
+    pub fn streams_per_connection_cap(&self) -> usize {
+        count_as_usize(self.max_streams_per_connection)
     }
 
     fn prefix_lengths(&self) -> Result<PrefixLengths, PrefixLengthError> {

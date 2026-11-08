@@ -31,11 +31,13 @@ use crate::{
 };
 
 mod directory_jobs;
+mod drop_summary;
 mod mailbox_v1_events;
 mod request_policy;
 mod swarm;
 
 use directory_jobs::{DirectoryJobs, Finished};
+use drop_summary::{Protocol, SUMMARY_INTERVAL};
 use request_policy::RequestPolicy;
 pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm, build_swarm_with_identity};
 
@@ -124,6 +126,7 @@ impl Node {
             config.request_timeout(),
             config.idle_connection_timeout(),
             gate_limits,
+            config.streams_per_connection_cap(),
         )?;
         warn_about_udp_listeners(&config.listen);
         for addr in &config.listen {
@@ -181,15 +184,21 @@ impl Node {
         tracing::info!(peer_id = %self.local_peer_id(), "node starting");
         let mut redial = tokio::time::interval(self.redial_interval);
         redial.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut summary = tokio::time::interval(SUMMARY_INTERVAL);
+        summary.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // The first tick of an interval is immediate: nothing was counted yet.
+        summary.tick().await;
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
                 () = &mut shutdown => break,
                 _ = redial.tick() => self.dial_missing_peers(),
+                _ = summary.tick() => self.request_policy.flush_summary(),
                 event = self.swarm.select_next_some() => self.on_swarm_event(event, &events),
                 Some(finished) = self.directory.next_finished() => self.send_directory_answer(finished),
             }
         }
+        self.request_policy.flush_summary();
         tracing::info!("node stopped");
     }
 
@@ -299,7 +308,10 @@ impl Node {
                         request, channel, ..
                     },
             } => {
-                if !self.request_policy.admits(&peer, connection_id) {
+                if !self
+                    .request_policy
+                    .admits(&peer, connection_id, Protocol::Directory)
+                {
                     return;
                 }
                 let requester = Requester {
@@ -326,14 +338,14 @@ impl Node {
         // channel is dropped, which ends the stream with no bytes (spec 4.5). No
         // log line: a flood must not also flood the log.
         if let Some(response) = response {
-            let sent = self
-                .swarm
-                .behaviour_mut()
-                .directory
-                .send_response(channel, response);
-            if sent.is_err() {
-                tracing::warn!("directory response not sent: the requester went away");
-            }
+            // Counted, not logged: a peer can make this happen with every
+            // request it sends.
+            self.request_policy.send_answer(
+                Protocol::Directory,
+                &mut self.swarm.behaviour_mut().directory,
+                channel,
+                response,
+            );
         }
         // The job slot returns only now, with the answer taken by the swarm.
         drop(slot);

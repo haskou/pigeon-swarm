@@ -34,8 +34,13 @@ pub mod mailbox_owner;
 pub mod raw_v1;
 pub mod records;
 pub mod served;
+pub mod stall;
 
 pub const WAIT: Duration = Duration::from_secs(30);
+
+/// The stream cap of a test client: the largest the node accepts, so a client
+/// never stops itself before the node's own cap is the one under test.
+const CLIENT_STREAM_CAP: usize = 99;
 
 /// The wall clock in milliseconds since the Unix epoch: what a `pigeon-node`
 /// process under test reads as its own time.
@@ -99,10 +104,16 @@ impl TestClient {
                     .unwrap()
                     .gate_limits()
                     .unwrap(),
+                CLIENT_STREAM_CAP,
             )
             .unwrap(),
             authenticated: HashSet::new(),
         }
+    }
+
+    /// The peer id of this client, as a node it connects to names it.
+    pub fn local_peer_id(&self) -> PeerId {
+        *self.swarm.local_peer_id()
     }
 
     /// The peer id of a node this client is connected to, as the handshake

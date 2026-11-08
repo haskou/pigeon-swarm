@@ -154,7 +154,7 @@ fn challenge_arguments() -> [Arg; 3] {
 }
 
 /// The limits of incoming connections (user decision 2026-10-23, spec section 4.5).
-fn connection_arguments() -> [Arg; 7] {
+fn connection_arguments() -> [Arg; 8] {
     [
         option(
             id::MAX_INCOMING_CONNECTIONS,
@@ -206,6 +206,18 @@ fn connection_arguments() -> [Arg; 7] {
             "PIGEON_MAX_INCOMING_PER_PREFIX",
             "Most incoming connections, pending and established, from one source prefix (user \
              decision 2026-10-23, spec §4.5). Must not exceed `--max-incoming-connections`",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("16"),
+        option(
+            id::MAX_STREAMS_PER_CONNECTION,
+            "max-streams-per-connection",
+            "MAX_STREAMS_PER_CONNECTION",
+            "PIGEON_MAX_STREAMS_PER_CONNECTION",
+            "Most request streams one connection may hold open at once, for each of the two \
+             protocols (mailbox and directory) separately, 1 to 99 (user answer 2026-11-01, \
+             spec §4.5). A stream over it is dropped before its request is read. The cap \
+             bounds concurrent streams, not memory",
         )
         .value_parser(value_parser!(u32))
         .default_value("16"),

@@ -120,6 +120,8 @@ fn parser_refusals() -> Vec<Case> {
         &["--max-challenges", "-1"],
         &["--max-parked-request-buckets", "4294967296"],
         &["--max-parked-request-buckets", "many"],
+        &["--max-streams-per-connection", "0"],
+        &["--max-streams-per-connection", "100"],
         &["--ipv4-prefix-bits", "256"],
         &["--ipv6-prefix-bits", "x"],
         &["--requests-per-second", "0"],
@@ -147,7 +149,7 @@ fn parser_refusals() -> Vec<Case> {
 
 /// Every flag that reads an environment variable: the variable and a value
 /// that the parser or the start-up validation refuses.
-const ENVIRONMENT_REFUSALS: [(&str, &str); 51] = [
+const ENVIRONMENT_REFUSALS: [(&str, &str); 52] = [
     ("PIGEON_LISTEN", "not-an-address"),
     ("PIGEON_PEERS", "/ip4/10.0.0.1/tcp/1"),
     ("PIGEON_MAX_TOTAL_BYTES", "0"),
@@ -163,6 +165,7 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 51] = [
     ("PIGEON_MAX_PENDING_INCOMING", "0"),
     ("PIGEON_MAX_CONNECTIONS_PER_PEER", "0"),
     ("PIGEON_MAX_INCOMING_PER_PREFIX", "0"),
+    ("PIGEON_MAX_STREAMS_PER_CONNECTION", "100"),
     ("PIGEON_IPV4_PREFIX_BITS", "0"),
     ("PIGEON_IPV6_PREFIX_BITS", "0"),
     ("PIGEON_REQUESTS_PER_SECOND", "0"),

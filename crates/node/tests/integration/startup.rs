@@ -118,6 +118,19 @@ fn a_parked_total_above_the_ceiling_stops_the_node_at_startup() {
 }
 
 #[test]
+fn a_stream_cap_of_zero_or_the_library_default_stops_the_node_at_startup() {
+    // 100 is the default of `libp2p-request-response`: the flag must not be able
+    // to restore it (spec 4.5, "Streams per connection").
+    for value in ["0", "100"] {
+        let stderr = refused_start_stderr(&["--max-streams-per-connection", value]);
+        assert!(
+            stderr.contains("--max-streams-per-connection must be 1 to 99"),
+            "{value}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn a_per_peer_challenge_limit_above_the_total_stops_the_node_at_startup() {
     let data_dir = tempfile::tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
@@ -466,7 +479,8 @@ async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_r
         .gate_limits()
         .unwrap();
     limits.max_pending_incoming = SLOTS;
-    let mut node = build_swarm(Duration::from_secs(30), Duration::from_secs(60), limits).unwrap();
+    let mut node =
+        build_swarm(Duration::from_secs(30), Duration::from_secs(60), limits, 16).unwrap();
     node.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
         .unwrap();
     node.listen_on("/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap())

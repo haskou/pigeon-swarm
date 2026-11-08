@@ -50,6 +50,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         max_pending_incoming: required::<u32>(matches, id::MAX_PENDING_INCOMING)?,
         max_connections_per_peer: required::<u32>(matches, id::MAX_CONNECTIONS_PER_PEER)?,
         max_incoming_per_prefix: required::<u32>(matches, id::MAX_INCOMING_PER_PREFIX)?,
+        max_streams_per_connection: required::<u32>(matches, id::MAX_STREAMS_PER_CONNECTION)?,
         ipv4_prefix_bits: required::<u8>(matches, id::IPV4_PREFIX_BITS)?,
         ipv6_prefix_bits: required::<u8>(matches, id::IPV6_PREFIX_BITS)?,
         requests_per_second: required::<NonZeroU32>(matches, id::REQUESTS_PER_SECOND)?,

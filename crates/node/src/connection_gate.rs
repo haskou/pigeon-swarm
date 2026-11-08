@@ -13,11 +13,17 @@
 //! connection. QUIC accepts every Initial and pays the handshake crypto first
 //! (ADR 0003 F10, ADR 0009 §2.5 f); that is PS-182 and PS-190, and the node
 //! has no QUIC listener unless its owner passes a QUIC address to `--listen`.
-//! The gate acts on real sources, after the transport. A spoofing attacker
-//! never reaches it with a completed handshake, so it never holds an
-//! established slot; but a QUIC Initial takes a pending slot before its
-//! handshake, and that slot is held until the handshake times out (spec
-//! section 4.5, "Residual, QUIC listener turned on by its owner").
+//! The gate acts after the transport, and what it counts is only as real as
+//! the source address the transport saw. That holds for the established stage:
+//! a spoofing attacker never completes a handshake, so it never holds an
+//! established slot. It does not hold for the pending stage: a QUIC Initial
+//! takes a pending slot at once, from any spoofed source and before its
+//! handshake, and the slot is held until the handshake times out (5 s), so
+//! spoofed Initials fill the pool that TCP shares. Silent TCP connections from
+//! real addresses hold a pending slot for 10 s, and real addresses that
+//! complete their handshakes hold established slots (spec section 4.5,
+//! "Residual, half-open and established connections" and "Residual, QUIC
+//! listener turned on by its owner").
 
 mod ledger;
 mod source_prefix;

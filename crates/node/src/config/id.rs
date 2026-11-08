@@ -19,6 +19,7 @@ pub(super) const MAX_PARKED_REQUEST_BUCKETS: &str = "max_parked_request_buckets"
 pub(super) const MAX_PENDING_INCOMING: &str = "max_pending_incoming";
 pub(super) const MAX_CONNECTIONS_PER_PEER: &str = "max_connections_per_peer";
 pub(super) const MAX_INCOMING_PER_PREFIX: &str = "max_incoming_per_prefix";
+pub(super) const MAX_STREAMS_PER_CONNECTION: &str = "max_streams_per_connection";
 pub(super) const IPV4_PREFIX_BITS: &str = "ipv4_prefix_bits";
 pub(super) const IPV6_PREFIX_BITS: &str = "ipv6_prefix_bits";
 pub(super) const REQUESTS_PER_SECOND: &str = "requests_per_second";

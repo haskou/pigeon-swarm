@@ -25,8 +25,9 @@ use std::future::Future;
 
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
-    identity_records::linking_bundle::{
-        temporary::TemporaryIdentity, verified::VerifiedLinkingBundle,
+    identity_records::{
+        device_list::RemoteDevice,
+        linking_bundle::{temporary::TemporaryIdentity, verified::VerifiedLinkingBundle},
     },
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
@@ -38,7 +39,11 @@ use pigeon_proto::{
     mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes},
 };
 
-use crate::error::TransportError;
+use crate::error::{IntroSendError, TransportError};
+
+mod own_intro_queue;
+
+pub use own_intro_queue::OwnIntroQueue;
 
 /// A connection of class U (ADR 0021 section 2.13): requests that prove
 /// possession of a key only this device holds and that name no account. It
@@ -181,6 +186,77 @@ pub trait LinkingNode: Send {
         identity: &TemporaryIdentity,
         names: &IntroBlobNames,
     ) -> impl Future<Output = Result<(), TransportError>> + Send;
+}
+
+/// A connection of class N (ADR 0021 section 2.13) that leaves an intro blob
+/// in the queue of a contact's device and reads the queue of the own device
+/// (ADR 0021 section 2.7).
+///
+/// Both calls are class N: the first names another party's account, and the
+/// read names the own account, which a class U connection must never do
+/// (section 2.13). The proof of a read is signed here, from the device key an
+/// [`OwnIntroQueue`] borrows, over the peer id the handshake of this connection
+/// proved, never one taken from a message or an address.
+///
+/// **Boundaries of this port** (stated here, closed by other cards):
+///
+/// - The queue key and the wire carry no device key. A stale [`RemoteDevice`]
+///   reaches whoever holds that device id at the node now, so the safety of the
+///   content is the device-bound session of the message layer (PS-438); the
+///   node refuses a revoked key when it issues a ticket.
+/// - A ticket lives 30 seconds (ADR 0021 section 2.7). The reservation and the
+///   put run back to back on one connection, with nothing a user waits for in
+///   between.
+/// - The time the node takes to refuse a reservation is a side channel of the
+///   node (PS-1062). The confirm of a read and the release of a sender's share
+///   are PS-169 over PS-162: reading here removes nothing. Pacing a sender
+///   after a refusal and the `DeviceUnreachable` outcome are PS-503. Sending
+///   the two classes to different nodes (ADR 0021 section 2.13, question 3) is
+///   PS-438.
+pub trait IntroNode: Send {
+    /// Leaves `blob` in the intro queue of `device`: takes a ticket for the
+    /// queue and spends it on one put, both on this connection. A ticket is
+    /// not in the signature on purpose: one ticket belongs to one blob and
+    /// lives only inside this call, so no caller can keep one, spend it twice
+    /// or put on another connection.
+    ///
+    /// `device` is the active holder of a device id in a verified `DeviceList`
+    /// ([`RemoteDevice`] is made by nothing else), so the account and device
+    /// id are never raw numbers a caller typed. The ticket is scarce (a few
+    /// per requester and device), so a blob that no node would store is
+    /// refused before any ticket is taken.
+    ///
+    /// # Errors
+    /// [`IntroSendError::BlobSizeRefused`] before anything is sent;
+    /// [`IntroSendError::TicketRefused`], [`IntroSendError::PutRefused`],
+    /// [`IntroSendError::QueueFull`] for the three refusals of the node;
+    /// [`IntroSendError::Transport`] for the rest.
+    fn send_intro(
+        &mut self,
+        device: &RemoteDevice,
+        blob: Vec<u8>,
+    ) -> impl Future<Output = Result<(), IntroSendError>> + Send;
+
+    /// Reads the intro queue of the own device: asks for an "intro read"
+    /// challenge, proves possession of the device key over this node and the
+    /// nonce, and reads. Reading removes nothing (the confirm is another
+    /// request). The node ends the answer at 64 blobs or 1 MiB of blob bytes,
+    /// and the client holds it to that in three steps of one capped reader: the
+    /// answer is never read past the response cap, the entries are counted
+    /// before protobuf runs (more than 64 blobs is refused there), and the 1 MiB
+    /// total of blob bytes is checked after the parse and before anything is
+    /// returned. The names the node sends with the blobs are not returned: the
+    /// caller names each blob from its bytes and trusts no name it was told.
+    ///
+    /// # Errors
+    /// [`TransportError::Rejected`] with `DENIED` when the node refuses the
+    /// proof, does not serve the device or has revoked its key. That is never
+    /// an empty answer: an empty queue is `Ok` with no blobs, and a refusal
+    /// must not look like one.
+    fn read_own_intro(
+        &mut self,
+        own: &OwnIntroQueue<'_>,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
 }
 
 /// Opens connections of [`LinkingNode`] by address. Every call opens a

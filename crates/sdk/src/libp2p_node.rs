@@ -40,6 +40,7 @@ use crate::{
     transport::Connection,
 };
 
+mod intro;
 mod linking;
 
 /// Class U of ADR 0021 section 2.13 (own, unnamed): the marker of a

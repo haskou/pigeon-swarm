@@ -33,6 +33,13 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 mod support;
 use support::{TestProfile, message, node_process::NodeProcess};
 
+// The intro queue of a device (PS-996). Separate files in this binary, so the
+// node and the helpers above are shared and no new test binary is made.
+#[path = "node_wire/intro.rs"]
+mod intro;
+#[path = "node_wire/intro_misbehaving_peer.rs"]
+mod intro_misbehaving_peer;
+
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
 const MARKER: &[u8] = b"PS501-WIRE-MARKER-3b7e90a2";

@@ -10,6 +10,7 @@
 
 pub mod fake_network;
 pub mod node_process;
+pub mod raw_mailbox_responder;
 
 use std::{
     fs::{File, OpenOptions},

@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/send_intro_takes_no_raw_ids.rs:12:29
+   |
+12 |     let _ = node.send_intro(&account_id, vec![0; 5000]).await;
+   |                  ---------- ^^^^^^^^^^^ expected `&RemoteDevice`, found `&[u8; 32]`
+   |                  |
+   |                  arguments to this method are incorrect
+   |
+   = note: expected reference `&pigeon_crypto::identity_records::device_list::RemoteDevice`
+              found reference `&[u8; 32]`
+note: method defined here
+  --> src/port.rs
+   |
+   |     fn send_intro(
+   |        ^^^^^^^^^^

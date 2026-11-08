@@ -16,7 +16,14 @@
 //! - an impl of `MonotonicClock` outside `pigeon-platform` (E0277), the marker
 //!   of its seal named from outside (E0603) and a generic wrapper over a real
 //!   clock (E0277), so a clock that stops while the device is suspended has no
-//!   way into a deadline (PS-765, holder SL-HOLD-PS765 cases 1 to 3).
+//!   way into a deadline (PS-765, holder SL-HOLD-PS765 cases 1 to 3);
+//! - the intro calls of a message (PS-996, holder SL-HOLD-NEWI): an intro sent
+//!   to raw account bytes and a device number instead of a `RemoteDevice`, an
+//!   `OwnIntroQueue` made by hand (private fields), one that is formatted or
+//!   cloned (no `Debug`, no `Clone`), an intro call on a class U connection
+//!   (`IntroNode` is class N only) and the two private steps of a send, the
+//!   ticket and the put, called from outside (no ticket in the send API;
+//!   `IntroTicket` is `Copy`, so privacy and not a move is what stops a reuse).
 //!
 //! The expected compiler output sits in the `.stderr` next to each file, so a
 //! file that stops compiling for another reason (a typo, a missing import) is

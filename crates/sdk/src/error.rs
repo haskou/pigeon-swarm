@@ -65,6 +65,43 @@ pub enum TransportError {
     },
 }
 
+/// Why one intro blob was not left in the queue of a contact's device (ADR
+/// 0021 section 2.7).
+///
+/// The variants are the distinctions a sender needs to pace itself (ADR 0022
+/// section 2.4, item 3): a refused ticket, a refused or full queue and a
+/// broken connection call for different waits. No variant carries the blob,
+/// a ticket, a proof or a key, and the node's answers are mapped to the
+/// variant and dropped: the node says `DENIED` for every refusal of a ticket
+/// and no reason with it, so this type invents none.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum IntroSendError {
+    /// The blob is not a size the node stores in an intro queue: no longer
+    /// than the smallest bucket, or longer than the largest blob. Nothing was
+    /// sent and no ticket was taken, so the scarce tickets of the device are
+    /// untouched (ADR 0021 section 2.7, step 2).
+    #[error("the blob is not a size an intro queue stores")]
+    BlobSizeRefused,
+    /// The node refused to issue a ticket for the device. It gives one answer
+    /// for a limiter that is spent, a device it does not serve, an unknown
+    /// account and a revoked key, so the sender cannot tell them apart.
+    #[error("the node refused an intro ticket for the device")]
+    TicketRefused,
+    /// The node took the ticket and refused the blob (`DENIED` or `INVALID`).
+    /// The ticket is spent: a retry asks for a new one.
+    #[error("the node refused the intro blob")]
+    PutRefused,
+    /// The node took the ticket and the queue has no room for the blob
+    /// (`QUOTA_EXCEEDED`, ADR 0021 section 2.7, step 2): the share of this
+    /// sender in the queue or the intro budget of the node is used up.
+    #[error("the intro queue of the device is full")]
+    QueueFull,
+    /// The connection failed, or the node answered something this request
+    /// cannot be answered with.
+    #[error(transparent)]
+    Transport(#[from] TransportError),
+}
+
 /// Everything the messenger can fail with.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SdkError {

@@ -13,9 +13,10 @@
 //!
 //! The submodules are the adapter files: [`curve`] (Curve25519 public and
 //! private keys), [`kem`] (Kyber1024 keys), [`bundle`] (libsignal's
-//! `PreKeyBundle`), [`message`] (keys inside a `PreKeySignalMessage`),
-//! [`records`] (prekey records), [`store`] (the identity store) and
-//! `test_support` (test helpers). The digest of this directory is pinned by
+//! `PreKeyBundle`), [`fingerprint`] (libsignal's `Fingerprint`, the safety
+//! number), [`message`] (keys inside a `PreKeySignalMessage`), [`records`]
+//! (prekey records), [`store`] (the identity store) and `test_support` (test
+//! helpers). The digest of this directory is pinned by
 //! `tests/keys_digest.rs`: an edit here is a reviewed change.
 
 // The adapter is the one place that names libsignal's key types and calls the
@@ -41,6 +42,7 @@ pub(crate) mod bundle;
 #[cfg(test)]
 mod canary_tests;
 pub(crate) mod curve;
+pub(crate) mod fingerprint;
 pub(crate) mod kem;
 pub(crate) mod message;
 pub(crate) mod records;

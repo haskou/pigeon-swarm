@@ -241,6 +241,7 @@ derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
 derive Clone for registration_id::RegistrationId
+derive Clone for safety_number::SafetyNumber
 derive Clone for secret_payload::SecretPayloadError
 derive Clone for session::binding::BindingError
 derive Clone for session::binding::SessionBinding
@@ -378,6 +379,7 @@ derive Debug for mailbox_write_proof::MailboxWriteProof
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for registration_id::RegistrationId
+derive Debug for safety_number::SafetyNumber
 derive Debug for secret_payload::SecretPayloadError
 derive Debug for session::binding::BindingError
 derive Debug for session::linking::error::ProvisioningError
@@ -892,6 +894,9 @@ fn random::check_generator()
 fn received_write_key::ReceivedWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedReceivedWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
 fn received_write_key::ReceivedWriteKey::public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 fn registration_id::RegistrationId::generate()->Self
+fn safety_number::SafetyNumber::between(local:&IdentityPublicKey,remote:&IdentityPublicKey)->Result<Self,CryptoError>
+fn safety_number::SafetyNumber::digits(&self)->&str
+fn safety_number::SafetyNumber::matches_typed(&self,typed:&str)->bool
 fn secret_payload::SecretPayload::capacity(&self)->usize
 fn secret_payload::SecretPayload::encrypt(&self,session:&mut Session)->Result<Vec<u8>,CryptoError>
 fn secret_payload::SecretPayload::extend_from_slice(&mut self,bytes:&[u8])->Result<(),SecretPayloadError>
@@ -1005,6 +1010,7 @@ impl fmt::Debug for mailbox_write_key::MailboxWritePublicKey
 impl fmt::Debug for mailbox_write_proof::BlobDigest
 impl fmt::Debug for session::binding::SessionBinding
 impl fmt::Display for device_fingerprint::DeviceFingerprint
+impl fmt::Display for safety_number::SafetyNumber
 impl sealed::Sealed for mailbox_write_key::MailboxWriteKey
 impl sealed::Sealed for received_write_key::ReceivedWriteKey
 mod account
@@ -1074,6 +1080,7 @@ mod prekeys
 mod random
 mod received_write_key
 mod registration_id
+mod safety_number
 mod secret_payload
 mod seed
 mod session
@@ -1171,6 +1178,7 @@ struct prekeys::PrivatePrekeys
 struct prekeys::PublicBundle
 struct received_write_key::ReceivedWriteKey
 struct registration_id::RegistrationId
+struct safety_number::SafetyNumber
 struct secret_payload::SecretPayload
 struct seed::Seed
 struct session::Session

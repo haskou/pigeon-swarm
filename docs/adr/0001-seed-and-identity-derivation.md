@@ -1123,6 +1123,85 @@ text), the encoding of fixed byte strings that walk the whole alphabet, that eve
 the text, and that a non-canonical, wrongly typed or wrongly sized key encoding is refused by
 `DeviceAuthPublicKey::from_serialized` with no byte hashed (`work_count`, feature `test-support`).
 
+### 2.11 [A31] Account safety number (card PS-970; values for security-lead review)
+
+Two users confirm that they hold each other's identity keys by comparing a number of 60 digits (spec flow F09).
+The number is libsignal's `Fingerprint` over the two accounts, shown as 12 groups of 5 digits. Frozen here:
+
+```
+SafetyNumber::between(local, remote)
+  = libsignal Fingerprint::new(version 2, iterations 5200,
+                               local_id = AccountId(local), local_key = IdentityKey(local),
+                               remote_id = AccountId(remote), remote_key = IdentityKey(remote))
+    .display_string()                      60 ASCII digits
+text = the 60 digits in 12 groups of 5, separated by one space
+```
+
+1. **Input: two canonical keys only.** The only constructor is `SafetyNumber::between(&IdentityPublicKey,
+   &IdentityPublicKey)` in `crates/crypto/src/safety_number.rs`. Both keys are validated by 2.9 point 2 (33 bytes,
+   type byte `0x05`, libsignal decode, canonical, re-serialization equals the input). The two identifiers are
+   `AccountId::of` of each key (2.9), computed inside the function and never passed in, so a key and the identifier
+   hashed with it cannot disagree. No function takes bytes, a libsignal key or an `AccountId`. libsignal hashes
+   `0x0000 || key (33) || id || key (33)` with no length prefix; it is unambiguous only because the key is 33 bytes and the
+   identifier is the 32 raw `AccountId` bytes, both from validated fixed-size types.
+2. **Adapter.** `Fingerprint::new` and the libsignal `IdentityKey` it takes are key-adapter work (2.7 rule 1, PS-785):
+   the call is in `crates/crypto/src/keys/fingerprint.rs`, and `SafetyNumber` holds no libsignal type. The result is
+   checked to be exactly 60 ASCII digits before a `SafetyNumber` exists, otherwise `CryptoError::Internal`.
+3. **Values, and where they come from.** The pinned libsignal is v0.105.4, commit `b2a5c30f` (2.8), read from the checkout
+   in the development volume (`rust/protocol/src/fingerprint.rs`):
+   - **No caller default exists in the tree.** `Fingerprint::new(version, iterations, ...)` (l.194-201) takes both values;
+     the only non-test call, `Fingerprint_New` in `rust/bridge/shared/src/protocol.rs` (l.306-323), passes both
+     through, and the Java constructor of `NumericFingerprintGenerator`
+     (`java/shared/java/org/signal/libsignal/protocol/fingerprint/NumericFingerprintGenerator.java`, l.28-30) takes
+     `iterations` from its caller. Its Javadoc (same file, l.21-26) lists 1024 (about 109.7 bits), 1400 (over 110 bits) and 5200 (over 112 bits). The values
+     are therefore taken from the display known-answer tests of the tree.
+   - **Iterations: 5200.** `fingerprint_test_v1` (l.262) and `fingerprint_test_v2` (l.314) use 5200 for the display
+     known answer `DISPLAYABLE_FINGERPRINT_V1` (l.228-229); the equality tests use 1024 (l.374 and after). 5200 is the
+     test value, it is the highest work factor the Javadoc lists, and libsignal accepts 2 to 1,000,000 (l.166). Chosen by
+     security-lead (SL-HOLD-PS970, security only). The number is a pure function, so a different count is a different
+     number: a client that changes it no longer matches the others.
+   - **Version: 2, with no effect on the digits.** The first SHA-512 round hashes a fixed `0x0000` prefix (l.170,
+     l.177), not the version. The version reaches only the scannable form (l.83-89), which this crate does not build, and
+     `fingerprint_test_v2` asserts that version 2 gives the same display string as version 1 (l.343-345). It is passed
+     only because `Fingerprint::new` requires a value (2 is the value of `fingerprint_test_v2`, l.313). The card
+     that adds a QR form must read the version from source again and decide it there.
+   - **Rounds and encoding (read, and reproduced by the oracle).** First round `SHA-512(0x0000 || key || id || key)`, then
+     `iterations - 1` rounds `SHA-512(previous || key)` (l.170-190); the first 30 bytes of the digest are read as 6 chunks of
+     5 bytes, each taken mod 100000 and written as 5 digits (l.42-64); the half with the smaller digit string is written
+     first (l.32-39), so both sides show the same number.
+4. **Same from both sides, and one number per pair.** The number does not depend on which account is local. A
+   different key on either side gives a different number; one pair of accounts has one number, because both keys have one
+   encoding (point 1).
+5. **Text and typed comparison.** The text is 12 groups of 5 digits separated by one space (71 characters). It is public
+   data derived from two public keys, so `SafetyNumber` may be printed (`Debug`, `Display`); it has no `PartialEq`, `Eq`
+   or `Hash`, like `DeviceFingerprint` (2.10 rule 4): code compares keys. A person's comparison is
+   `SafetyNumber::matches_typed(&str) -> bool`: after removing the space character U+0020 and no other, the input is exactly
+   60 ASCII digits equal to the number. A tab, a no-break space, a letter, a digit of another script, a missing or an extra
+   digit all fail, and a `bool` carries none of the input. No QR or scannable form exists in this card.
+6. **Cost and use.** One number is 2 x 5200 SHA-512 rounds plus two `AccountId` hashes, about 1,008,912 bytes hashed
+   (counted exactly by `work_count`, `crates/crypto/tests/work_count.rs`). It is computed only on a user action (add a
+   contact, show the number, verify it), never per received message or record; the cards that call it (PS-164, PS-027) bind that.
+   It follows the identity key, which never changes for an account (ADR 0012 PQ-13): a new key is a new account and a
+   new number. Nothing is stored.
+7. **Randomness.** None: libsignal's `Fingerprint` is a pure function (ADR 0013 section 3.5).
+8. **Crate.** The libsignal pin of 2.8; `sha2` is not used by this module (libsignal hashes inside `Fingerprint`); no new
+   dependency and no new primitive. The construction is libsignal's, with values taken from its tests; it is marked for
+   security-lead review (handbook "custom constructions").
+
+Known-answer vectors (normative): `crates/crypto/tests/vectors/safety_number_v1.txt`, four pairs of canonical keys,
+one of them the key pair of libsignal's `fingerprint_test_v1` (l.223-226). They are computed by
+`crates/crypto/tests/vectors/safety_number_oracle.py`, which uses only the Python standard library (`hashlib`), and which
+first reproduces libsignal's `DISPLAYABLE_FINGERPRINT_V1` with the libsignal test keys, the stable identifiers
+`+14152222222` and `+14153333333` and 5200 iterations (so the oracle matches libsignal, not our code):
+
+```bash
+python3 -I crates/crypto/tests/vectors/safety_number_oracle.py crates/crypto/tests/vectors/safety_number_v1.txt
+```
+
+`crates/crypto` tests, with real libsignal and real SHA-512 and no mocks: the vectors from both sides, any change of
+either key changes the number, the 12-group form, the typed comparison with its bypass cases, a refused key encoding
+that hashes nothing (`work_count`, feature `test-support`) and the exact hashed byte count of one number.
+
 ## 3. Consequences
 
 Positive:
@@ -1292,7 +1371,7 @@ A.3), X25519 per RFC 7748 §5 (asserted against the RFC 7748 §5.2 vector).
 
 ## 9. Decision log
 
-Each row is one decision on this ADR, oldest first. The tag (A1 to A30) is the name other documents and the code
+Each row is one decision on this ADR, oldest first. The tag (A1 to A31) is the name other documents and the code
 cite ("ADR 0001 [A23]"); the parenthesis at the end of a row names where the rule lives in the body. The full
 amendment records (finding tables, verification notes, superseded wording) are in git, commit 79d8b74; the texts a
 user decided or that were quoted verbatim are kept below the table.
@@ -1343,6 +1422,7 @@ user decided or that were quoted verbatim are kept below the table.
 | 2026-11-07 | PS-1015 | 2.7 rule 9: the per-crate duplicate snapshot of the spike graph shortened to one sentence (it was "a snapshot, not a contract"); history in git 79d8b74 |
 | 2026-11-07 | PS-1015 | Section 5: removed the open points answered elsewhere: the spec §3.4.3 and §3.1 fixes (applied by PS-089); history in git 79d8b74 |
 | 2026-11-07 | PS-1015 | Section 7 (compliance with the card) merged into the PS-066 and PS-079 rows |
+| 2026-11-08 | PS-970 (A31, CE-PS970; SL-HOLD-PS970) | Account safety number: 2.11 (libsignal `Fingerprint`, version 2 pass-through and 5200 iterations read from the pinned tree with file and line, no caller default exists in it; numeric form only), no registry row (no `pigeon.` string is added); known answers `crates/crypto/tests/vectors/safety_number_v1.txt` with a hashlib-only oracle; ADR 0013 section 3.5 states that `Fingerprint` draws no randomness |
 
 Texts kept verbatim from the amendment records:
 

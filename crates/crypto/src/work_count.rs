@@ -26,10 +26,11 @@
 //!   type-byte refusals. It is the one canonical-form check behind every
 //!   `from_serialized` of the identity, device, mailbox and write keys, and
 //!   behind the key checks of bundles and linking bundles.
-//! - `hashed_bytes`: the bytes fed to SHA-256: `BlobDigest::of`, the mailbox
+//! - `hashed_bytes`: the bytes fed to SHA-256 (`BlobDigest::of`, the mailbox
 //!   id, the account id, the intro queue key, the device address, the linking
 //!   fingerprint, the device fingerprint, the profile image reference and the
-//!   prekey batch digest.
+//!   prekey batch digest), plus the SHA-512 rounds of the safety number
+//!   (`SafetyNumber::between`, ADR 0001 section 2.11).
 //!
 //! The counts cover Pigeon's own verifiers and hash sites only. The checks that
 //! libsignal makes inside session setup and message decryption (its own
@@ -69,7 +70,7 @@ pub struct WorkCounts {
     pub post_quantum_signature_checks: u32,
     /// Curve public keys that went through the canonical-form check.
     pub canonical_key_checks: u32,
-    /// Bytes hashed with SHA-256.
+    /// Bytes hashed with SHA-256 or, for the safety number, SHA-512.
     pub hashed_bytes: usize,
 }
 
@@ -128,7 +129,7 @@ pub(crate) fn record_canonical_key_check() {
     });
 }
 
-/// `byte_count` bytes are about to be hashed with SHA-256.
+/// `byte_count` bytes are about to be hashed with SHA-256 or, for the safety number, SHA-512.
 #[inline(never)]
 pub(crate) fn record_hashed_bytes(byte_count: usize) {
     update(|counts| {

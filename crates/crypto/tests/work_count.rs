@@ -35,6 +35,7 @@ use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, VerifiedPrekeyBatch, generate_one_time_prekeys, sign_prekey_batch,
 };
+use pigeon_crypto::safety_number::SafetyNumber;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::first_message::HeldSessions;
@@ -642,4 +643,50 @@ fn an_image_reference_and_its_check_each_hash_the_original() {
         counted(|| original_matches(&reference, &original[1..])),
         (false, NO_WORK)
     );
+}
+
+/// The bytes one safety number hashes (ADR 0001 section 2.11), written out: per side the first
+/// SHA-512 round hashes 2 (version prefix) + 33 (key) + 32 (account id) + 33 (key) = 100 bytes
+/// and each of the 5199 later rounds hashes 64 (previous digest) + 33 (key) = 97 bytes, and each
+/// side's `AccountId` hashes 20 + 33 = 53 bytes. 5200 is the iteration count of the ADR.
+const SAFETY_NUMBER_HASHED_BYTES: usize = 2 * (100 + 5199 * 97) + 2 * 53;
+
+#[test]
+fn a_safety_number_hashes_both_account_ids_and_both_fingerprint_loops() {
+    let local = support::identity_of(SEED_V1).public_key().unwrap();
+    let remote = support::identity_of(SEED_V2).public_key().unwrap();
+    assert_eq!(SAFETY_NUMBER_HASHED_BYTES, 1_008_912);
+    let (number, counts) = counted(|| SafetyNumber::between(&local, &remote));
+    assert!(number.is_ok());
+    assert_eq!(counts, hashed(SAFETY_NUMBER_HASHED_BYTES));
+}
+
+/// ADR 0001 section 2.11: a key encoding that fails the canonical check never reaches the safety
+/// number. The second encoding of a point costs one key check and no hashed byte; a wrong length
+/// or type byte is refused before the key check too.
+#[test]
+fn a_refused_identity_key_encoding_hashes_nothing_for_a_safety_number() {
+    let own = support::identity_of(SEED_V1).public_key().unwrap();
+    let canonical = support::identity_of(SEED_V2)
+        .public_key()
+        .unwrap()
+        .serialize();
+    let number_with = |bytes: &[u8]| {
+        IdentityPublicKey::from_serialized(bytes)
+            .map(|remote| SafetyNumber::between(&own, &remote))
+            .is_err()
+    };
+    let mut second_encoding = canonical;
+    second_encoding[32] |= 0x80;
+    assert_eq!(
+        counted(|| number_with(&second_encoding)),
+        (true, ONE_KEY_CHECK)
+    );
+    assert_eq!(counted(|| number_with(&canonical[..32])), (true, NO_WORK));
+    let mut wrong_type = canonical;
+    wrong_type[0] = 0x06;
+    assert_eq!(counted(|| number_with(&wrong_type)), (true, NO_WORK));
+    let mut trailing = canonical.to_vec();
+    trailing.push(0);
+    assert_eq!(counted(|| number_with(&trailing)), (true, NO_WORK));
 }

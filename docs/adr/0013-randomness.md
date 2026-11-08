@@ -281,6 +281,12 @@ encapsulation) and the ratchet (`ratchet.rs` l.77) draw the same way. These valu
 generator. Feeding libsignal a hedged stream instead (`HK` as `S`, a counter as `context`) would cover them against
 a predictable generator; it puts a Pigeon construction under every session key (question F5). **Decided (user decision 2026-10-23): libsignal key generation keeps the plain OS generator in v1, without a hedge; revisit later.**
 
+**libsignal `Fingerprint` draws no randomness.** Read from source, libsignal `b2a5c30`,
+`rust/protocol/src/fingerprint.rs`: `Fingerprint::new` (l.194-209) and `get_fingerprint` (l.160-192) are SHA-512 over their
+arguments and take no generator; the file imports `rand` only inside its `#[cfg(test)]` module (l.219, l.363, l.428 and l.483). The account safety
+number of `pigeon-crypto` (`SafetyNumber::between`, ADR 0001 section 2.11) is a pure function of two public keys and
+adds no row to section 3.3.
+
 **OpenMLS (note for the MLS cards, F4 = PS-241).** Read from source, `openmls_rust_crypto` 0.6.0 `src/provider.rs`: the
 provider `RustCrypto` holds `rng: RwLock<rand_chacha::ChaCha20Rng>` seeded **once** by `ChaCha20Rng::from_entropy()`
 (l.50; `rand_core` 0.6.4, which calls `getrandom` 0.2 and **panics** on failure), never reseeded. Every
@@ -659,3 +665,4 @@ the amended text itself gave is that date; any other date is the commit date of 
 | 2026-11-07 | SL-RULE-PS1022 | Section 3.8 rule 2: the oracle is any OpenSSL 3.0 or later or Python `hmac`, as the script states; the answers name the version that computed them (3.6.3, 4.1.0) |
 | 2026-11-07 | SL-RULE-PS1022 | Row 10, section 3.6, rule 3.8.4 and F6: the row 10 draw site ended when PS-501 removed `new_mailbox_id` from `crates/sdk/src/messenger.rs` and its `DRAW_SITES` entry; the only draw site outside `pigeon-crypto` is row 12 (`crates/node/src/nonce_source.rs`) until PS-240; the SDK has no draw site, so its error path in section 3.6 is gone |
 | 2026-11-07 | PS-1022 | Body rewritten to state the decision in force: every amendment mark above moved out of the body into this log, the list of draws of the first text moved into the PS-234 row and the search that finds draw sites into section 9, the section numbers, the headings and the row numbers are unchanged, and so is every rule except as the SL-RULE-PS1022 rows above state; the user decisions of section 5.1 and F5 and the residual risks R1 to R4 are kept byte for byte |
+| 2026-11-08 | PS-970 (ADR 0001 [A31]) | Section 3.5: libsignal `Fingerprint`, the base of the account safety number, draws no randomness (file and lines); no row of section 3.3 |

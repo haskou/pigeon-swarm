@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2020 Signal Messenger, LLC (the ALICE and BOB test keys of case libsignal_alice_bob)
+# SPDX-License-Identifier: AGPL-3.0-only
+# Frozen vectors of the account safety number (ADR 0001 section 2.11, card PS-970). Read by
+# `tests/safety_number_vectors.rs`. Every number was computed and is checked by
+# `safety_number_oracle.py` (SHA-256 and SHA-512 from the Python standard library; no libsignal,
+# no RustCrypto), and that oracle first reproduces libsignal's own known answer, so the expected
+# numbers are not computed by the code under test.
+# Run: python3 -I safety_number_oracle.py safety_number_v1.txt
+# Cases: libsignal_alice_bob is the key pair of libsignal's `fingerprint_test_v1`
+# (rust/protocol/src/fingerprint.rs at b2a5c30f, l.223-226); the other three are the three public
+# keys of ADR 0001 section 2.4 taken in pairs. The identifiers are the AccountIds of the keys.
+# Format: `<case>.local_key=hex`, `<case>.remote_key=hex`, `<case>.number=60 digits`, one per line.
+libsignal_alice_bob.local_key=0506863bc66d02b40d27b8d49ca7c09e9239236f9d7d25d6fcca5ce13c7064d868
+libsignal_alice_bob.remote_key=05f781b6fb32fed9ba1cf2de978d4d5da28dc34046ae814402b5c0dbd96fda907b
+libsignal_alice_bob.number=020493351646621558124824656839255081104392345740570582804241
+adr_vectors_1_2.local_key=051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662
+adr_vectors_1_2.remote_key=05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d
+adr_vectors_1_2.number=156727908406165798799578404549530318428647196887609017349174
+adr_vectors_2_3.local_key=05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d
+adr_vectors_2_3.remote_key=0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a
+adr_vectors_2_3.number=156727908406165798799578404549764046683377730546528747902265
+adr_vectors_1_3.local_key=051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662
+adr_vectors_1_3.remote_key=0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a
+adr_vectors_1_3.number=530318428647196887609017349174764046683377730546528747902265

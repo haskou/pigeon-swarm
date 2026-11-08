@@ -38,6 +38,10 @@
 //! - [`device_fingerprint`] is the one place that computes the short
 //!   fingerprint of a device key, shown on the Devices rows and in the
 //!   own-device notices (ADR 0001 section 2.10, PS-811).
+//! - [`safety_number`] is the 60-digit number that two users compare to confirm
+//!   each other's identity keys: libsignal's `Fingerprint` over two validated
+//!   [`identity::IdentityPublicKey`] values, built only by
+//!   [`safety_number::SafetyNumber::between`] (ADR 0001 section 2.11, PS-970).
 //! - [`signature_gate`] is the shared limit on the signature checks of received
 //!   records: a node's gated entries ask it right before their first signature
 //!   (spec 4.5, PS-397, PS-961).
@@ -125,6 +129,7 @@ pub mod prekeys;
 pub mod random;
 pub mod received_write_key;
 pub mod registration_id;
+pub mod safety_number;
 pub mod secret_payload;
 pub mod seed;
 pub mod session;

@@ -812,6 +812,20 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
   `fuzz/Cargo.lock` must equal the product lock in version, source and checksum, zbus must resolve the same features in
   both workspaces, `pigeon-platform` must resolve no feature in the fuzz workspace, and no manifest may set a panic abort.
   A bump of zbus or of any package of its closure fails the parity until `fuzz/Cargo.lock` follows and the run is repeated.
+- The output volume must be writable by the run user (your uid on the host). `run.sh` checks it first, inside the
+  container and before the snapshot, the parity check or any build: it makes and removes a probe folder in
+  `/fuzz-out`, and a run that cannot keep its output stops there with exit 1 and a message that names the volume, the
+  uid and the fix. The fuzz image has `/fuzz-out` with mode 1777, which Docker copies into a volume only while the
+  volume is empty when it is first mounted, so a volume the run creates is writable. A volume filled by another
+  container, or created by root, keeps its root owner and is refused. The fix is `docker volume rm pigeon-fuzz-out` on
+  the host (or the volume named in `FUZZ_VOL_OUT`), then run again: it holds fuzz output only, and every run empties
+  its target folders anyway.
+- `canary` panics on the prefix `canary`, and it matches the prefix one byte at a time, each byte behind its own
+  branch (`black_box` on the loaded byte, an inlined helper per byte). A whole-prefix comparison (`starts_with`)
+  compiles to one wide compare, so libFuzzer sees no coverage edge per matched byte and no comparison hint naming a
+  byte: its seed `canar` has the features of a one-byte input, is reduced away at once, and the six bytes are never
+  found, so the control would pass when it must fail. With one feature per matched byte the seed stays in the corpus,
+  one byte from the panic. Keep that shape when you edit the target (`fuzz/fuzz_targets/canary.rs`).
 - A run fails on a nonzero fuzzer exit, on a log without final stats, on fewer executed units than seeds and on an empty
   or missing seed folder; a missing status file is exit 125 and named on stderr. No check of these scripts hides a
   command's stderr. `just fuzz-run 30 canary` is the control: it must fail and name its artifact.

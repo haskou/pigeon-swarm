@@ -382,8 +382,9 @@ result. Measured (real crypto, median of 401 interleaved runs, 300 other registr
 signature check), 411 us (hit), 408 us (miss), difference 3 us (1.5%); release 27 us, 59.1 us, 58.9 us, difference
 0.25 us (0.9%). The test `crates/node/tests/integration/registry_lookup_work.rs` asserts equal operation counts for a
 hit and a miss; planted bug: a miss that skips the stand-in decode changes the count. **Caveats:** a count does not see
-the cost of one operation, so the difference measured above (0.25 us) is a residual that no gate resolves (a median over
-a few hundred runs on a shared machine resolves a few microseconds); the memory registry
+the cost of one operation, so the difference measured above (0.25 us) is not a gate: the rule is equal operation counts (user decision 2026-10-28,
+the PS-656 row of section 11; wall-clock bounds are dropped), and 0.25 us lies under the jitter of a network round trip and
+under what a median over a few hundred runs on a shared machine resolves (a few microseconds); the memory registry
 has no decode and is not measured; the equalised work is the decode, not the page cache: a hit reads a row that a miss does
 not, which is a few hundred nanoseconds on a warm index and not equalised. The index lookup of a miss that is on a cold
 page can take longer than that; a prober cannot choose which pages are cold.
@@ -1174,8 +1175,11 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   one of them with a forged clear header (and, under sealed sender, any garbage) cannot be attributed; a rotation gives
   the new key to every remaining grantee, the spammer included unless the owner identifies it. Bound: the per-mailbox
   blob cap and byte cap, pinned by `a_full_mailbox_tells_its_writer_and_nobody_else_and_deletes_nothing`
-  (`crates/node/tests/integration/mailbox_v1_put.rs`). The alternative, one write key per grantee, would give nodes a stable pseudonym per sender (section 5);
-  per-contact mailboxes are the later remedy.
+  (`crates/node/tests/integration/mailbox_v1_put.rs`). The read-and-confirm (PS-162) does not remove it: a reader
+  confirms a blob only after its plaintext is stored or shown (PS-169), never a refused one, so the garbage keeps its
+  share of the blob and byte cap of the mailbox until PS-1083 lets a reader delete a blob that can never open. That no one
+  can attribute the garbage is a consequence of the design: the alternative, one write key per grantee, would give
+  nodes a stable pseudonym per sender (section 5).
 - **Rotation race.** A blob signed by a write key that a replica already knows as superseded is refused there and is
   kept only by the nodes that took it before the rotation; the sender's encrypted acknowledgements detect a loss.
 - **A revoked own device (user decision 2026-10-30, 2.6).** It still reads its own mailboxes, whose ciphertexts were
@@ -1201,7 +1205,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
 - **Unread intro blobs expire after 30 days** (2.7): a message request, or a lost-grant fallback, that its device
   leaves unread that long is gone; its session start would be unusable by then anyway (libsignal), and the sender's
   missing acknowledgement shows it. Contact mailboxes keep no time-based expiry.
-- **Abandoned mailboxes** (a lost device) keep their blobs up to the per-mailbox blob and byte cap (O3).
+- **Abandoned mailboxes** (a lost device) keep their blobs up to the per-mailbox blob and byte cap (O3, owned by PS-1077, slice M2.7).
 - **Mailbox slots (a stated residual; user sign-off pending; user decision 2026-11-03 for the byte cap, follow-up of the
   independent review of the M1 network surface).** The byte cap of 2.14 stops one writer from filling the node, and it
   does so by dividing `max_total_bytes` into a fixed number of shares: at the floor of 1 MiB a 1 GiB node holds at
@@ -1212,11 +1216,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   raises `--max-mailboxes` (and `--max-total-bytes` with it), and nothing is removed. The registration limiter fills 1 024
   slots in about 100 s from one connection (10 a second after a burst of 20) and in under 5 s from one source prefix
   (160 a second after a burst of 320; `docs/security/M1-review.md`, L14). **Precondition:** the owner turned admission
-  on; a node with closed admission, the default, never adds a mailbox. **No closing card, and why none:** a node cannot
-  tell an abandoned mailbox from a quiet one (spec §4.5 has no time-based expiry for messages), so it cannot reclaim a
-  slot by itself, and a smaller floor would shrink the room of every honest mailbox; the one lever that lowers the fill
-  rate is the registration rate limit (L03), whose card is PS-597 and records its figure there. O3 (section 8) is the
-  open point that would reclaim slots; it has no card and no earlier date than a decision of the user. **Pinned by**
+  on; a node with closed admission, the default, never adds a mailbox. **Closing cards:** PS-1076 (slice M2.1: owner-issued admission tokens close it on a node that admits by token, and a per-source-prefix share of the slots narrows it on an open node) and PS-1077 (slice M2.7: idle slots are reclaimed by the rule of O3, so a slot that its holder does not keep renewing returns); Gate M2 (PS-038) depends on both. **Pinned by**
   `a_new_mailbox_over_the_quota_is_refused_and_nothing_is_removed` (`crates/node/src/registration/tests.rs`) and
   `a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below`
   (`crates/node/tests/integration/registration.rs`). **Limit of the sums:** the totals are kept in memory, so a second
@@ -1323,7 +1323,7 @@ e2e attacks of spec §7.3; the documentation outside this card's paths. Points, 
 |---|---|---|
 | O1 | How a stranger reaches a custodian node (ADR 0014 O1) | network-engineer, swarm card |
 | O2 | Replication of blobs with their proofs, of the confirm floor and of the confirmed set; replica treatment in the public network (2.5, 2.11) | network-engineer, swarm card; PS-162 |
-| O3 | Garbage collection of mailboxes nobody reads (spec §4.5 has no time-based expiry for messages), keeping the version tombstone of 2.3. It has no card on purpose: a node cannot tell an abandoned mailbox from a quiet one, so it would reclaim a mailbox slot or a byte share only with a rule that the user sets first; until then the row "Mailbox slots" of section 4 is the stated residual | producer, with the user |
+| O3 | Garbage collection of mailboxes nobody reads (spec §4.5 has no time-based expiry for messages), keeping the version tombstone of 2.3. PS-1077 (slice M2.7, Gate M2) owns it: a node cannot tell an abandoned mailbox from a quiet one, so it reclaims a mailbox slot or a byte share only by a rule that the user sets first, and PS-1077 is not Ready until that value exists; until then the row "Mailbox slots" of section 4 is the stated residual | PS-1077, with the user's value |
 
 ## 9. Sources
 
@@ -1382,3 +1382,4 @@ cards and the requirements on PS-124 and PS-162 are in section 8 and 2.11.
 | 2026-11-07 | SL-RULE-PS1024 | 2.14 Registration write is `t_w(138)`, the record content of 2.3 (`REGISTRATION_CONTENT_LEN`); 146 matched no layout. The row written is 170 bytes with the 32-byte mailbox id key, which is not counted, as in the `Put` row. No rule changes |
 | 2026-11-08 | PS-949 | 2.5 step 8, 2.14 ("Mailbox byte cap"), section 4, section 8 (O3): a mailbox holds at most `max_total_bytes / max(held, max_mailboxes, 1)` bytes, checked with the blob count in the one `Put` transaction after the proof and answered `QUOTA_EXCEEDED`; a start whose share is below 1 MiB is refused with the fix named; the byte sum is kept in memory (the index-free sum measured 41 times the count). Section 4 gains the residual "Mailbox slots" (user sign-off pending) and states why it has no closing card; O3 states why it has no card. No wire change |
 | 2026-11-08 | PS-949 (r2, SL-PS949 F1) | 2.14 ("Mailbox byte cap"): a start refuses when the blobs a mailbox holds above its new share, summed over the mailboxes, are more than the remainder of the total after the shares (`max_total_bytes - divisor x cap`); before, a mailbox over its share kept its blobs and the shares of the others still added up to the full total, so a mailbox below its share could be refused. The refusal names a `--max-total-bytes` proven to start (`divisor x max(1 MiB, largest stored)`) and `--max-mailboxes` only when it passes; the Measured row "`t_q` byte count" reads "blob count" (it is `COUNT(*)`). The residual row "Mailbox slots" of section 4 is unchanged in numbers and wording (user sign-off pending). No wire change |
+| 2026-11-08 | PS-1078 (technical-director TD-PS1078; SL-RULE-SLOTS, user rule 2026-11-08: no residual without an end) | Section 4, "Mailbox slots": the closer sentence names PS-1076 (slice M2.1) and PS-1077 (slice M2.7) and Gate M2 (PS-038) (before: "No closing card, and why none", with the reason that the registration rate limit of PS-597 is the one lever); section 4, "Abandoned mailboxes" and section 8, O3: owned by PS-1077, which waits for the user's value (before: "no card on purpose", owner "producer, with the user"); section 4, "A grantee that spams": the storage effect of garbage is not removed by PS-162 (a reader confirms a blob only after its plaintext is stored or shown, PS-169) and stays until PS-1083 lets a reader delete a blob that can never open, and attribution is stated as a consequence of the design (before: "per-contact mailboxes are the later remedy"); 2.5, "Registry lookup": the 0.25 us difference is not a gate, the rule is equal operation counts (PS-656 row; before: "a residual that no gate resolves"). No rule, value or wire change |

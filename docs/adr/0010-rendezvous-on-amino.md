@@ -529,16 +529,17 @@ disappear at their `Validity`, at most `end(e) + W`, and at the latest when the 
 
 - **Still possible for a member:** overwrite or freeze any slot of any epoch (every member derives every name key),
   repeat it every epoch, and freeze names of coming epochs ahead of time (Amino keeps a record up to 48 h); so a
-  persistent insider can disable the Amino layer of its network until it is expelled and the key rotated. It reads
+  persistent insider can disable the Amino layer of its network until it is expelled and the key rotated (PS-044, slice
+  M3, Gate M3). It reads
   every record, by design (members find each other).
 - **No longer possible:** copying another member's envelope into another slot, epoch or sequence number, or
   publishing an envelope in another node's name (2.3.5); a freeze that outlives its epoch without being repeated
   (2.3.3); making readers use the record of a non-member (`SignerNotMember`); disturbing the other layers of spec
   §4.3.1 (peer cache, invitations, mDNS, peer exchange).
 - **Detection.** A node that finds every slot of its network frozen or failing for two consecutive epochs raises a
-  network-health event for its owner (a metric and one log line with counts only). The IPNS signature is made with a
+  network-health event for its owner (a metric and one log line with counts only; PS-900, slice M2.4). The IPNS signature is made with a
   shared key, so the event cannot name the member; an envelope that verifies does name its signer, which the owner can
-  report to the administrators. The UI of that event is a follow-up (section 5).
+  report to the administrators. The UI of that event is PS-1080 (slice M3; section 5).
 - **Why nothing stronger.** A name key held by one member only would make names either unpredictable to readers
   (who derive names from the network key alone) or fixed (linkable), and Amino servers cannot check a membership
   certificate. Plan B (Mainline, BEP44) has the same shared-key property.
@@ -755,7 +756,7 @@ Negative / accepted:
 | PS-899 (inside it): take the five [A19] strings off `DESIGNED_NOT_YET_IN_CODE` | crypto-engineer | inside PS-899 |
 | PS-900 (inside it): an interop test against pinned Kubo (the reviewer-observed setup of 2.3.6) covering `seq` order (higher replaces, lower refused), an identical re-put, a 4 290-byte record and the `u64::MAX` freeze (every later honest put fails, the reader reports the slot frozen) | network-engineer | inside PS-900 |
 | Fuzz targets for the read path of 2.3.7 (IPNS parse, plaintext and envelope parse, multiaddr canonical check), after PS-899 and PS-900 | security-lead | 2 |
-| Network-health event when every slot of a network is frozen or failing for two epochs (2.3.9): owner-facing text and place in the node administration UI | ux-designer with network-engineer | 1 |
+| Network-health event when every slot of a network is frozen or failing for two epochs (2.3.9): owner-facing text and place in the node administration UI (PS-1080) | ux-designer with network-engineer | 1 |
 | `RendezvousBackend` trait and the Kademlia packet size of 2.5 in `crates/net` | network-engineer | inside PS-900 |
 | Kademlia settings of 2.5 and the `rsa` feature in `crates/net` | security-lead | inside PS-109 |
 | Embedded bootstrap list of 2.5, configurable, refreshed per release | network-engineer | no host card yet |
@@ -835,3 +836,4 @@ of the generator output makes it fail on exactly that value, and a generator bui
 | 2026-11-07 | PS-1019 (technical-director TD-PS1019, summary) | Host cards from tasks.yaml (PS-030 split into PS-898, PS-899 and PS-900; PS-109 holds the Kademlia settings): Status, 2.2, 2.3.4 `TTL`, 2.3.7 read stop, 2.3.11 heading, O1 and O4 (requirements unchanged), 2.5 `rsa` feature, and the section 5 rows; section 5: rows done cut (PS-188 review; PS-480 spec edits and ADR 0012 row V19), the embedded bootstrap list has no host card yet; 2.3.10: the Before column cut, the intro keeps the draft state in one sentence, the Client cell states the fact; section 7 cut to one paragraph; history in git 79d8b74 |
 | 2026-11-07 | PS-1019 (producer, ruling note 15:46, K1) | 2.4 O5 and the section 5 S8b row: the user approved the public Amino test with conditions on 2026-10-30 (spec §1 decision log, card PS-108); O5 reads Approved with those conditions, not run; the recommendation becomes the record the run uses. No rule of this ADR changes |
 | 2026-11-07 | PS-1019 (producer, ruling note 15:46, K2) | Section 3: the full-walk latency reads p95 16.7 to 22.4 s, as S8-6 and 2.3.10 state (11 to 12 s are the p50 values). No rule changes |
+| 2026-11-08 | PS-1078 (technical-director TD-PS1078; SL-RULE-SLOTS row 18, user rule 2026-11-08) | 2.3.9, O3: the insider overwrite ends with expulsion and key rotation (PS-044), the detection event is built by PS-900 and its owner screen by PS-1080 (before: "a follow-up"); section 5 row of the network-health event names PS-1080. No rule changes |

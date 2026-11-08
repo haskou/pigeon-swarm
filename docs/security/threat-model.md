@@ -591,11 +591,10 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
 - *Bound today* (signed by the user 2026-11-08), verbatim: "128 handshake slots, 16 per source prefix (IPv4 /32, IPv6 /56), a TCP slot held at most 10 s and a QUIC slot at most 5 s: 8 IPv4 addresses opening about 13 TCP connections a second, or about 26 spoofed QUIC Initials a second while a QUIC listener is on, refuse every new incoming connection on every transport; 32 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 512 established slots, configured peers dialing in included; with an IPv6 listener, off by default, one /48, or one IPv4 address through 6to4, does either; open connections keep working, a client idle 60 s is refused at its next connect; limit numbers are the defaults, the time and request numbers are computed, not measured". The numbers are pinned by the tests in
   `crates/node/tests/integration/half_open.rs`.
 - *Closes it:* nothing closes the class on TCP: a smaller share per prefix only changes how many addresses it takes,
-  and addresses are cheap. Two cards of slice M2.1 narrow it, and Gate M2 depends on each: the handshake timeout in the
-  validated configuration with a reserve of established slots for `--peer` nodes and a pending share, and connections
-  above the IPv6 `/56`; the data-plane benchmark card only measures the handshake pool
-  ([ADR 0009 §2.5, row d](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict)). This
-  page is updated when the user signs the row.
+  and addresses are cheap. Two cards of slice M2.1 narrow it, and Gate M2 depends on each: the handshake-pool lockout and established-slot
+  reserve card (the handshake timeout in the validated configuration with a reserve of established slots for `--peer`
+  nodes and a pending share) and the card that caps connections above the IPv6 `/56` (`/48` and 6to4); the data-plane benchmark card only measures the handshake pool
+  ([ADR 0009 §2.5, row d](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict)).
 
 **IPv6 grouping.**
 
@@ -646,9 +645,9 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   53 GiB). The library's `WARN` line for a stream over the cap is hidden by the node's log filter at any `RUST_LOG`
   (`CAPPED_TARGETS`, [log hygiene](../security-logging.md)); dropped requests and responses to requesters that went
   away are written as one `WARN` summary line per protocol every 60 s, with counts and no peer or address.
-- *Closes it:* the in-flight byte budget card, which bounds the memory and is a precondition of a public node
-  release; the cap closes the stream count, not the memory. Replica `Put`s between configured nodes are not exempt
-  from the stream cap (criterion 3 of the byte budget card).
+- *Closes it:* the in-flight byte budget card (slice M1.3, Gate M1), which bounds the memory and is a precondition of a
+  public node release; the cap closes the stream count, not the memory. Replica `Put`s between configured nodes are not
+  exempt from the stream cap (criterion 3 of the byte budget card).
 
 **Intro queue flood.**
 
@@ -691,10 +690,11 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic-r2-new). For an owner who does, the bound is the residual below, in
   [spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) ("Residual, QUIC listener turned on by its owner"), signed by the user 2026-11-08, verbatim:
   "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
-- *Closes it:* two pieces together, neither enough alone. First, a vendored and pinned patch of the QUIC library with a
-  cap on incoming and pending handshakes and a hook that can answer an unvalidated Initial with a Retry. Second, a host
-  rule that rate-limits per source address only the QUIC Initial packets, with a positive and a negative control, and a
-  sweep of the two caps. Neither stops a distributed flood. Retry itself is not relied on until its connect failures
+- *Closes it:* two pieces together, neither enough alone, both in slice M2.3 and both under Gate M2. First (the QUIC
+  patch card), a vendored and pinned patch of the QUIC library with a cap on incoming and pending handshakes and a hook
+  that can answer an unvalidated Initial with a Retry. Second (the Retry hardening card), a host rule that rate-limits
+  per source address only the QUIC Initial packets, with a positive and a negative control, and a sweep of the two
+  caps. Neither stops a distributed flood. Retry itself is not relied on until its connect failures
   under load are understood ([ADR 0009 §2.5, rows b, c and f](../adr/0009-data-plane.md#25-required-work-in-order-the-conditions-of-the-s7-verdict);
   [ADR 0009 §2.4](../adr/0009-data-plane.md#24-adr-0003s-fail-path-applied-to-private-networks)).
 
@@ -1059,3 +1059,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the residual in numbers, user sign-off pending, the established-slot and IPv6 /48 and 6to4 cases, one closer set (the two cards of slice M2.1) |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the user signed the residual of spec §4.5 ("Residual, half-open and established connections"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |
 | 2026-11-08 | [ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory) | Section 2.12: a fourth residual, forgery or withdrawal of handle entries by an attacker who derives the classical identity key, added at the end of the section, in the form of section 2.9; the introduction says four things instead of three. No other text changed |
+| 2026-11-08 | [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences) | Section 2.9: "Handshake pool and established slots", "Stream count" and "QUIC Initial flood" name their closing cards by title and slice (this page holds no card ids); in "Handshake pool" the sentence that the page is updated when the user signs the row is removed (the row is signed); no meaning changes |

@@ -973,7 +973,7 @@ fn row_fill_problems(row: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_mailbox_slots_row_states_its_bound_its_pins_and_that_nobody_has_signed_it() {
+fn the_mailbox_slots_row_states_its_bound_pins_closers_and_that_nobody_signed_it() {
     let row = mailbox_slots_row();
     // The bound in numbers of the floor: 1 GiB over 1 MiB.
     assert_eq!(MIN_MAILBOX_BYTES, 1 << 20, "the row says 1 MiB");
@@ -986,8 +986,16 @@ fn the_mailbox_slots_row_states_its_bound_its_pins_and_that_nobody_has_signed_it
     // Not signed yet: the marker stays until the user signs.
     assert!(row.contains("user sign-off pending"), "{row}");
     assert!(!row.contains("signed by the user"), "{row}");
-    // No closing card, and why.
-    assert!(row.contains("No closing card, and why none"), "{row}");
+    // The residual names the cards that close it, and the gate that waits on both.
+    for closer in [
+        "**Closing cards:**",
+        "PS-1076",
+        "PS-1077",
+        "Gate M2 (PS-038)",
+    ] {
+        assert!(row.contains(closer), "the row lacks `{closer}`");
+    }
+    assert!(!row.contains("No closing card"), "{row}");
 }
 
 #[test]

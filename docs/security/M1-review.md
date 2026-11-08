@@ -206,8 +206,9 @@ the host blocks and asks the user. Gate M2 means the "Gate M2" card, and "depend
   quiet one, because a mailbox names no account and delivery mailboxes have no time-based expiry
   ([spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)), so this needs a decision, not a limit.
 - *Host:* "Node: per-mailbox byte cap so one writer cannot fill a node", slice M1.3.
-- *Closing card:* none yet. No card holds O3, and the host must give it an owner or a stated reason. Without a closing
-  card there is no slice, and Gate M2 depends on nothing here. This stays open on the host until one is named.
+- *Closing cards:* two cards of milestone M2: owner-issued single-use admission tokens with a per-source-prefix share of the
+  slots (slice M2.1), and the reclaim of idle slots by the rule of O3 of ADR 0021, which needs a value from the user
+  (slice M2.7). Gate M2 depends on both.
 
 ### Outcome 3: no action
 

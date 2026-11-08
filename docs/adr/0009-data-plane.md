@@ -66,8 +66,10 @@ The winner is **our own block protocol on a libp2p stream** (the first candidate
 - Parallel download takes ranges from a shared queue over **one connection per replica** with several streams each.
   S7 measured 256 KiB blocks, 4 MiB ranges (16 blocks) and 4 streams per peer. These are the measured
   configuration, **not** decided values: card PS-031 sets the defaults in the validated config file.
-- It runs on whatever transport the network has: QUIC (public network, and private networks with QUIC on) or TCP
-  with `pnet`, Noise and Yamux (private networks by default). One stack, one node identity, and the membership gate
+- It runs on whatever transport the network has: QUIC (the public network on a node whose QUIC listener is on, and
+  private networks with QUIC on), or TCP with Noise and Yamux (the public network on a node without a QUIC listener,
+  which is the default `--listen` until the M5 distributed DoS run, spec §1, decision-log row of 2026-11-08) and, in private networks by default, TCP
+  with `pnet`, Noise and Yamux. One stack, one node identity, and the membership gate
   of ADR 0003 §3.3 covers it by construction because it runs inside the gated swarm.
 - The same protocol carries the mailbox blobs above 64 KiB (card PS-031 criterion 3, spec §4.3 versus §4.5).
 
@@ -75,10 +77,10 @@ The winner is **our own block protocol on a libp2p stream** (the first candidate
 
 | Network | Data-plane transport | Notes |
 |---|---|---|
-| Public | QUIC | libp2p-quic with the vendored patch (2.5) |
+| Public | QUIC where the node's QUIC listener is on; TCP + Noise + Yamux otherwise, which is the default `--listen` until the M5 distributed DoS run (spec §1, decision-log row of 2026-11-08) | libp2p-quic with the vendored patch (2.5). S7 measured the public pass on QUIC only; the default public surface (libp2p TCP + Noise + Yamux, no `pnet`) measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x criterion of spec §8 (S7 report 2.2); closed in M2.3 |
 | Private, default | TCP + `pnet` + Noise + Yamux | ADR 0003 §3.6: QUIC off |
 | Private, QUIC on by the network's policy | QUIC behind the membership gate; TCP+pnet kept | Opt-in per network, accepted by the user on 2026-10-23 (ADR 0003 §6 q1). Turning it on shows a warning of the privacy cost, which is ADR 0003 §2 option 2 (spec §4.6) |
-| Client to gateway node | QUIC (native); WebRTC-direct (browser) | ADR 0003 §3.7, ADR 0005 |
+| Client to gateway node | Native: the address the gateway listens on, QUIC where its QUIC listener is on and TCP + Noise + Yamux otherwise (the default `--listen`, spec §1, decision-log row of 2026-11-08); WebRTC-direct (browser) | ADR 0003 §3.1, §3.7, ADR 0005 |
 
 ### 2.3 Candidates not adopted
 
@@ -216,3 +218,4 @@ rebuild of one crate: 15 to 60 s. The raw results of the report are in `spikes/s
 | 2026-10-23 | PS-018 (rework) | Pending-sign-off marker (ADR 0003 §6 q1) in the status and in 2.2; questions 2 and 3 no longer called answered (2.4); condition 2.5 f mapped to PS-190 |
 | 2026-10-23 | PS-196 | User sign-off of ADR 0003 §6 recorded: pending and interim wording replaced in the status, 2.2 and 2.4 |
 | 2026-10-23 | PS-196 (rework) | 2.4 item 2: the QUIC switch waits for PS-182 and PS-190; question 3 recorded as confirmed by the user |
+| 2026-11-08 | PS-1101 | 2.1 transport bullet and 2.2 rows Public and Client to gateway node: QUIC holds where the node's QUIC listener is on, TCP + Noise + Yamux otherwise (the default `--listen` is TCP only until the M5 distributed DoS run, spec §1, decision-log row of 2026-11-08; aligns with ADR 0003, PS-1099). Wording only: no value changed |

@@ -576,7 +576,7 @@ connection with a burst of 20 ([spec §4.5](../architecture/v1-design.md#45-mail
 limits"). The gate acts after the transport accepted the connection. Four things it does not close are recorded here.
 Each one says what an attacker can do, the bound today, and what closes it. The node does not claim more than the bound.
 
-**Handshake pool and established slots (user sign-off pending).**
+**Handshake pool and established slots (signed by the user 2026-11-08).**
 
 - *Attacker:* the 128 handshake slots and the 512 established slots are shared by all sources. Eight IPv4 addresses
   that each hold 16 silent TCP connections fill the pool until the handshakes time out, and renew them as they do, so
@@ -588,7 +588,7 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   idle for 60 s is closed and is refused at its next connect
   ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Residual, half-open and established
   connections").
-- *Bound today* (user sign-off pending), verbatim: "128 handshake slots, 16 per source prefix (IPv4 /32, IPv6 /56), a TCP slot held at most 10 s and a QUIC slot at most 5 s: 8 IPv4 addresses opening about 13 TCP connections a second, or about 26 spoofed QUIC Initials a second while a QUIC listener is on, refuse every new incoming connection on every transport; 32 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 512 established slots, configured peers dialing in included; with an IPv6 listener, off by default, one /48, or one IPv4 address through 6to4, does either; open connections keep working, a client idle 60 s is refused at its next connect; limit numbers are the defaults, the time and request numbers are computed, not measured". The numbers are pinned by the tests in
+- *Bound today* (signed by the user 2026-11-08), verbatim: "128 handshake slots, 16 per source prefix (IPv4 /32, IPv6 /56), a TCP slot held at most 10 s and a QUIC slot at most 5 s: 8 IPv4 addresses opening about 13 TCP connections a second, or about 26 spoofed QUIC Initials a second while a QUIC listener is on, refuse every new incoming connection on every transport; 32 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 512 established slots, configured peers dialing in included; with an IPv6 listener, off by default, one /48, or one IPv4 address through 6to4, does either; open connections keep working, a client idle 60 s is refused at its next connect; limit numbers are the defaults, the time and request numbers are computed, not measured". The numbers are pinned by the tests in
   `crates/node/tests/integration/half_open.rs`.
 - *Closes it:* nothing closes the class on TCP: a smaller share per prefix only changes how many addresses it takes,
   and addresses are cheap. Two cards of slice M2.1 narrow it, and Gate M2 depends on each: the handshake timeout in the
@@ -1023,3 +1023,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "QUIC Initial flood": the user signed the residual of spec §4.5 ("Residual, QUIC listener turned on by its owner"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Stream count": the node's inbound stream cap (16 per protocol, validated 1 to 99), the codec bound that a request is read before the rate check (by constant name, not 64 KiB), that the cap bounds streams and not memory, and the log summary; the page cites the spec |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the residual in numbers, user sign-off pending, the established-slot and IPv6 /48 and 6to4 cases, one closer set (the two cards of slice M2.1) |
+| 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the user signed the residual of spec §4.5 ("Residual, half-open and established connections"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |

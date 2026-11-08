@@ -131,7 +131,7 @@ the host blocks and asks the user. Gate M2 means the "Gate M2" card, and "depend
   time out, about 13 new connections per second. New connections from every other source are refused as long as this
   goes on. 32 addresses that finish the handshake hold all 512 established slots in the same way, configured peers
   included, because no slot is reserved for them. A node with an IPv6 listener lets one /48 do either (L19).
-- *Current bound* (user sign-off pending; the text is the one of
+- *Current bound* (signed by the user 2026-11-08; the text is the one of
   [spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Residual, half-open and established
   connections", verbatim): "128 handshake slots, 16 per source prefix (IPv4 /32, IPv6 /56), a TCP slot held at most 10 s and a QUIC slot at most 5 s: 8 IPv4 addresses opening about 13 TCP connections a second, or about 26 spoofed QUIC Initials a second while a QUIC listener is on, refuse every new incoming connection on every transport; 32 IPv4 addresses with completed handshakes and one stream per connection per 60 s, no request needed, hold all 512 established slots, configured peers dialing in included; with an IPv6 listener, off by default, one /48, or one IPv4 address through 6to4, does either; open connections keep working, a client idle 60 s is refused at its next connect; limit numbers are the defaults, the time and request numbers are computed, not measured". The attack lasts as long as the attacker keeps paying for it. The numbers are
   pinned by `crates/node/tests/integration/half_open.rs`.
@@ -255,7 +255,7 @@ established and the 128 handshake slots. A /48 is cheap, and a 6to4 address give
 because only the IPv4-mapped form is folded into its IPv4 address (`crates/node/src/connection_gate/source_prefix.rs`).
 This needs a node that listens on IPv6. M1 does not: no default, no `e2e/compose.yml` entry and no guide text has an
 `/ip6` address, and an owner would have to add one by hand. Even then the effect is the one of L09, which 8 or 32 IPv4
-addresses reach, only cheaper, and L09 is the row (user sign-off pending) that states it. No app user can reach it.
+addresses reach, only cheaper, and L09 is the row (signed by the user 2026-11-08) that states it. No app user can reach it.
 
 - *Reopens when:* the default listen, `e2e/compose.yml` or `docs/guide/node.md` gains an `/ip6` address before Gate M1, or
   the row of L09 does not state the IPv6 case.

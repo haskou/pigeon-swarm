@@ -163,7 +163,7 @@ backtraces).
 bash tools/dev/warm-target.sh --status       # size of pigeon-target, rebuild due above 16 GB
 bash tools/dev/warm-target.sh --plan         # the steps, runs nothing
 bash tools/dev/warm-target.sh                # the rebuild (20 to 30 min, run it in the background)
-bash tools/dev/warm-target.sh --swap-only    # step 4 again from an existing pigeon-target-next
+bash tools/dev/warm-target.sh --swap-only    # step 4 again from a pigeon-target-next whose build finished
 ```
 
 The rebuild is a producer step, taken at each milestone gate and whenever
@@ -184,11 +184,19 @@ start from. The script:
    (about 30 s: the volume is half filled in that window, which is why step 1
    is repeated), then removes `pigeon-target-next`.
 
+An `INT` or `TERM` during the wipe or the copy stops the script with one line
+saying that `pigeon-target` is incomplete and to run
+`tools/dev/warm-target.sh --swap-only`. After the build succeeds the script
+writes `.warm-target-complete` into `pigeon-target-next`, and `--swap-only`
+refuses a volume without it (message: the build did not finish, rerun without
+`--swap-only`).
+
 Only `pigeon-target`, `pigeon-target-next` and the container
 `pigeon-warm-target-swap` are created or removed. A card volume cloned before
 the rebuild keeps its own content; it is not touched. Self-test, docker-free,
-with planted-bug controls (a busy check or a room check that never refuses, a
-build that does not fail the run): `bash tools/dev/warm-target-selftest.sh`.
+with planted-bug controls (a busy check, a room check or a completion-marker
+check that never refuses, a build that does not fail the run):
+`bash tools/dev/warm-target-selftest.sh`.
 
 ## CI recipes
 

@@ -4,8 +4,9 @@
 # Run: bash tools/dev/warm-target-selftest.sh   (also run by tools/dev/disk-guard-selftest.sh)
 # `docker` is a function that records its calls and answers from files; the long steps (the
 # build, the copy) are replaced by recorders. Each scenario asserts the refusals and the order of
-# the steps against the real script, then two planted-bug controls require the same assertions to
-# fail against a script whose busy check or room check never refuses.
+# the steps against the real script, then four planted-bug controls require the same assertions
+# to fail against a script whose busy check, room check, build failure or completion-marker check
+# is gone.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -49,12 +50,16 @@ warm_target_kib() {
 # shellcheck disable=SC2329 # called by the script under test
 warm_target_next_complete() { [ ! -f "$work/next_incomplete" ] || return 1; cat "$work/next_kib"; }
 # shellcheck disable=SC2329 # called by the script under test
+warm_target_next_has_marker() { [ -f "$work/next_marker" ]; }
+# shellcheck disable=SC2329 # called by the script under test
 warm_target_build() {
     echo BUILD >>"$log"
     # A container that starts while the build runs.
     [ ! -f "$work/busy_after_build" ] || echo "c9|/pigeon-ps9-clone" >"$work/ps"
     [ ! -f "$work/build_fails" ] || return 1
 }
+# shellcheck disable=SC2329 # called by the script under test
+warm_target_mark_complete() { echo MARK >>"$log"; touch "$work/next_marker"; }
 # shellcheck disable=SC2329 # called by the script under test
 warm_target_swap() { echo SWAP >>"$log"; [ ! -f "$work/swap_fails" ] || return 1; }
 
@@ -65,6 +70,9 @@ reset() {
     echo $((100 * GIB_KIB)) >"$work/free_kib"
     echo 17500000 >"$work/old_kib"
     echo 12500000 >"$work/next_kib"
+    # The fake build writes the marker; a scenario without a build keeps it to model a finished
+    # build, and the scenarios that test a missing marker remove it.
+    touch "$work/next_marker"
     unset DEV_MIN_FREE_GB WARM_TARGET_BUILD_GB
 }
 
@@ -107,8 +115,8 @@ check_flows() {
 
     reset; echo "$WARM_TARGET_NEXT" >>"$work/volumes"
     run_main
-    { [ "$rc" -eq 1 ] && grep -qF -- "--swap-only" <<<"$out" && ! logged BUILD; } \
-        || fail "a leftover $WARM_TARGET_NEXT must stop the rebuild and name --swap-only (rc $rc)"
+    { [ "$rc" -eq 1 ] && grep -qF "did not finish" <<<"$out" && grep -qF -- "without --swap-only" <<<"$out" && ! logged BUILD; } \
+        || fail "a leftover $WARM_TARGET_NEXT must stop the rebuild and name the marker rule (rc $rc)"
 
     reset; touch "$work/build_fails"
     run_main
@@ -117,9 +125,9 @@ check_flows() {
 
     reset
     run_main
-    { [ "$rc" -eq 0 ] && [ "$(grep -nxE 'BUILD|SWAP|docker volume (create|rm) .*' "$log" | cut -d: -f2- | tr '\n' ';')" = \
-        "docker volume create $WARM_TARGET_NEXT;BUILD;SWAP;docker volume rm $WARM_TARGET_NEXT;" ]; } \
-        || fail "a rebuild must create, build, swap and remove in this order (rc $rc: $(tr '\n' ';' <"$log"))"
+    { [ "$rc" -eq 0 ] && logged MARK && [ "$(grep -nxE 'BUILD|MARK|SWAP|docker volume (create|rm) .*' "$log" | cut -d: -f2- | tr '\n' ';')" = \
+        "docker volume create $WARM_TARGET_NEXT;BUILD;MARK;SWAP;docker volume rm $WARM_TARGET_NEXT;" ]; } \
+        || fail "a rebuild must create, build, mark, swap and remove in this order (rc $rc: $(tr '\n' ';' <"$log"))"
 
     reset; touch "$work/busy_after_build"
     run_main
@@ -131,6 +139,24 @@ check_flows() {
     { [ "$rc" -eq 1 ] && logged SWAP && ! logged "docker volume rm $WARM_TARGET_NEXT" && grep -qF "FAILED" <<<"$out"; } \
         || fail "a failed copy must be reported and keep $WARM_TARGET_NEXT (rc $rc)"
 
+    # A signal sent to the script while the fake docker is in the copy (warm_target_swap here)
+    # must print the one-line resume message and exit non-zero.
+    reset; echo "$WARM_TARGET_NEXT" >>"$work/volumes"
+    local sig sig_rc
+    for sig in INT TERM; do
+        sig_rc=0
+        # The subshell's pid is the parent of this sh (`$$` stays the outer test), so the trap
+        # of warm_target_replace fires in the process that runs the copy.
+        # shellcheck disable=SC2329 # replaces the fake copy for this scenario
+        ( warm_target_swap() { sh -c "kill -$sig \"\$PPID\""; }; warm_target_main --swap-only ) >"$work/signal_out" 2>&1 || sig_rc=$?
+        { [ "$sig_rc" -ne 0 ] \
+            && grep -qF "$WARM_TARGET_VOLUME is incomplete" "$work/signal_out" \
+            && [ "$(grep -cF "$WARM_TARGET_VOLUME is incomplete" "$work/signal_out")" -eq 1 ] \
+            && grep -qF -- "tools/dev/warm-target.sh --swap-only" "$work/signal_out" \
+            && ! grep -qF "FAILED" "$work/signal_out"; } \
+            || fail "a SIG$sig during the copy must print one line naming $WARM_TARGET_VOLUME as incomplete and run --swap-only, and exit non-zero (rc $sig_rc)"
+    done
+
     reset; touch "$work/next_incomplete"
     run_main
     { [ "$rc" -eq 1 ] && ! logged SWAP; } || fail "an unfinished new volume must never replace the warm volume (rc $rc)"
@@ -140,9 +166,14 @@ check_flows() {
     { [ "$rc" -eq 1 ] && ! logged SWAP && grep -qF "the copy into" <<<"$out"; } \
         || fail "a copy that does not fit even after the delete must be refused (rc $rc)"
 
-    reset; echo "$WARM_TARGET_NEXT" >>"$work/volumes"; echo $((12 * GIB_KIB)) >"$work/free_kib"
+    reset; echo "$WARM_TARGET_NEXT" >>"$work/volumes"; echo $((12 * GIB_KIB)) >"$work/free_kib"; touch "$work/next_marker"
     run_main --swap-only
-    { [ "$rc" -eq 0 ] && logged SWAP && ! logged BUILD; } || fail "--swap-only must swap without a build when the old size makes room (rc $rc)"
+    { [ "$rc" -eq 0 ] && logged SWAP && ! logged BUILD; } || fail "--swap-only must swap without a build when the old size makes room and the marker is there (rc $rc)"
+
+    reset; echo "$WARM_TARGET_NEXT" >>"$work/volumes"; rm -f "$work/next_marker"
+    run_main --swap-only
+    { [ "$rc" -eq 1 ] && ! logged SWAP && grep -qF "did not finish" <<<"$out" && grep -qF -- "without --swap-only" <<<"$out"; } \
+        || fail "--swap-only must refuse $WARM_TARGET_NEXT without the completion marker (rc $rc)"
 
     reset
     run_main --swap-only
@@ -250,6 +281,15 @@ if (
     check_flows >/dev/null
 ); then
     echo "FAIL control: the planted build went unnoticed"; status=1
+else echo "  ok caught"; fi
+
+echo "planted-bug control: a completion-marker check that never refuses must be caught"
+if (
+    # shellcheck disable=SC2329 # replaces the real function inside this subshell
+    warm_target_next_has_marker() { return 0; }
+    check_flows >/dev/null
+); then
+    echo "FAIL control: the planted marker check went unnoticed"; status=1
 else echo "  ok caught"; fi
 
 if [ "$status" -eq 0 ]; then echo "warm-target self-test: PASS"; else echo "warm-target self-test: FAIL"; fi

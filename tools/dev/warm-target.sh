@@ -20,8 +20,12 @@
 #      volume into it in one container (the copy takes about 30 s: `pigeon-target` is half
 #      filled in that window, which is why step 4 repeats the check) and removes
 #      `pigeon-target-next`.
+# A signal (INT or TERM) during the wipe or the copy prints one line saying that `pigeon-target`
+# is incomplete and how to resume, and exits non-zero. After the build succeeds a completion
+# marker is written into `pigeon-target-next`; `--swap-only` refuses a volume without it.
 # A failed build removes `pigeon-target-next` and leaves `pigeon-target` as it was. A refusal or
-# failure after the build keeps `pigeon-target-next`; `--swap-only` repeats step 4 from it.
+# failure after the build keeps `pigeon-target-next`; `--swap-only` repeats step 4 from it when
+# the marker is there.
 #
 # Only these two volumes and the container `pigeon-warm-target-swap` are created or removed.
 #
@@ -29,7 +33,7 @@
 #        (no argument)  the rebuild above, run from the repository root of this script
 #        --status       prints the size of pigeon-target and whether a rebuild is due (> 16 GB)
 #        --plan         prints the steps, runs nothing
-#        --swap-only    step 4 alone, from an existing pigeon-target-next
+#        --swap-only    step 4 alone, from a pigeon-target-next that holds the completion marker
 # Env:   DEV_MIN_FREE_GB     the free-disk guard (default 10); this script never lowers it
 #        WARM_TARGET_BUILD_GB  size reserved for the new volume (default 16)
 # Exit codes: 0 done, 1 refused or failed, 2 usage error.
@@ -53,6 +57,9 @@ WARM_TARGET_DEFAULT_BUILD_GB=16
 # A new volume smaller than this is not a warm volume (an empty or aborted build): refuse to
 # replace the old one with it.
 WARM_TARGET_MIN_COMPLETE_GIB=4
+# Written into `pigeon-target-next` by a container after the build succeeded; `--swap-only`
+# replaces the warm volume only from a new volume that holds it.
+WARM_TARGET_MARKER=.warm-target-complete
 # The packages whose card tier fills the volume; the closure covers sdk, node, cli and what
 # depends on them.
 WARM_TARGET_PACKAGES=(pigeon-sdk pigeon-node)
@@ -164,6 +171,32 @@ warm_target_build() {
     DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_WASM=1 warm_target_dev just ci-crate "${WARM_TARGET_PACKAGES[@]}"
 }
 
+# warm_target_mark_complete: writes the completion marker into the new volume, in a container of
+# the dev image the build ran in. Only a volume with it counts as a finished build.
+warm_target_mark_complete() {
+    local image
+    image=$(warm_target_image) || return 1
+    docker run --rm --security-opt no-new-privileges -v "$WARM_TARGET_NEXT":/t --entrypoint sh "$image" \
+        -c "touch /t/$WARM_TARGET_MARKER"
+}
+
+# warm_target_swap_interrupted: the INT and TERM trap of step 4. One line, then a non-zero exit:
+# the volume may hold only half of the copy and must not be read as a warm volume.
+# shellcheck disable=SC2329 # reached only from the INT/TERM trap
+warm_target_swap_interrupted() {
+    warm_target_say "$WARM_TARGET_VOLUME is incomplete: the wipe or copy was interrupted; run tools/dev/warm-target.sh --swap-only"
+    exit 1
+}
+
+# warm_target_next_has_marker: 0 when the new volume holds the completion marker of a build that
+# finished. Any failure reading it counts as "no marker": the volume is never trusted.
+warm_target_next_has_marker() {
+    local image
+    image=$(warm_target_image) || return 1
+    docker run --rm --security-opt no-new-privileges --entrypoint test \
+        -v "$WARM_TARGET_NEXT":/t:ro "$image" -f "/t/$WARM_TARGET_MARKER"
+}
+
 # warm_target_swap: empties pigeon-target and copies pigeon-target-next into it, in one
 # container that sees both volumes.
 warm_target_swap() {
@@ -189,10 +222,14 @@ warm_target_next_complete() {
     printf '%s\n' "$kib"
 }
 
-# warm_target_replace: step 4. Needs pigeon-target-next to exist.
+# warm_target_replace: step 4. Needs pigeon-target-next to exist and to hold the marker.
 warm_target_replace() {
     local next_kib old_kib free_kib after_kib
     warm_target_volume_exists "$WARM_TARGET_NEXT" || { warm_target_say "refused: no $WARM_TARGET_NEXT to copy from"; return 1; }
+    if ! warm_target_next_has_marker; then
+        warm_target_say "refused: $WARM_TARGET_NEXT has no $WARM_TARGET_MARKER, so its build did not finish; rerun without --swap-only to build it again"
+        return 1
+    fi
     next_kib=$(warm_target_next_complete) || return 1
     warm_target_refuse_when_busy "the replacement of $WARM_TARGET_VOLUME" \
         || { warm_target_say "$WARM_TARGET_NEXT is kept; run this script with --swap-only when nothing runs"; return 1; }
@@ -202,7 +239,13 @@ warm_target_replace() {
     after_kib=$((free_kib + old_kib))
     warm_target_check_room "$after_kib" "$next_kib" "the copy into $WARM_TARGET_VOLUME" || return 1
     warm_target_say "$WARM_TARGET_VOLUME: $(warm_target_gb "$old_kib") GB before, replacing it with $(warm_target_gb "$next_kib") GB from $WARM_TARGET_NEXT"
-    warm_target_swap || { warm_target_say "FAILED: the copy stopped half way; $WARM_TARGET_VOLUME is incomplete, $WARM_TARGET_NEXT is kept: run this script with --swap-only"; return 1; }
+    trap 'warm_target_swap_interrupted' INT TERM
+    if ! warm_target_swap; then
+        trap - INT TERM
+        warm_target_say "FAILED: the copy stopped half way; $WARM_TARGET_VOLUME is incomplete, $WARM_TARGET_NEXT is kept: run this script with --swap-only"
+        return 1
+    fi
+    trap - INT TERM
     docker volume rm "$WARM_TARGET_NEXT" >/dev/null || { warm_target_say "could not remove $WARM_TARGET_NEXT"; return 1; }
     warm_target_say "$WARM_TARGET_VOLUME: $(warm_target_gb "$(warm_target_kib "$WARM_TARGET_VOLUME")") GB after; $WARM_TARGET_NEXT removed"
 }
@@ -212,7 +255,7 @@ warm_target_rebuild() {
     local free_kib reserve_kib
     warm_target_refuse_when_busy "the rebuild" || return 1
     if warm_target_volume_exists "$WARM_TARGET_NEXT"; then
-        warm_target_say "refused: $WARM_TARGET_NEXT exists (a rebuild that did not finish). Replace from it with --swap-only, or remove it: docker volume rm $WARM_TARGET_NEXT"
+        warm_target_say "refused: $WARM_TARGET_NEXT exists (a rebuild that did not finish); only a volume with $WARM_TARGET_MARKER may be swapped: if the build did not finish, remove it (docker volume rm $WARM_TARGET_NEXT) and rerun without --swap-only"
         return 1
     fi
     free_kib=$(warm_target_free_kib) || return 1
@@ -221,6 +264,11 @@ warm_target_rebuild() {
     docker volume create "$WARM_TARGET_NEXT" >/dev/null || { warm_target_say "could not create $WARM_TARGET_NEXT"; return 1; }
     if ! warm_target_build; then
         warm_target_say "FAILED: the build into $WARM_TARGET_NEXT; $WARM_TARGET_VOLUME is untouched, $WARM_TARGET_NEXT removed"
+        docker volume rm "$WARM_TARGET_NEXT" >/dev/null || warm_target_say "could not remove $WARM_TARGET_NEXT: docker volume rm $WARM_TARGET_NEXT"
+        return 1
+    fi
+    if ! warm_target_mark_complete; then
+        warm_target_say "FAILED: could not write $WARM_TARGET_MARKER into $WARM_TARGET_NEXT; $WARM_TARGET_VOLUME is untouched, $WARM_TARGET_NEXT removed"
         docker volume rm "$WARM_TARGET_NEXT" >/dev/null || warm_target_say "could not remove $WARM_TARGET_NEXT: docker volume rm $WARM_TARGET_NEXT"
         return 1
     fi
@@ -244,7 +292,7 @@ warm_target_plan() {
 1. refuse while a container named pigeon-* or mounting a pigeon-* volume runs
 2. refuse when the free Docker disk is below ${WARM_TARGET_BUILD_GB-$WARM_TARGET_DEFAULT_BUILD_GB} GB plus the DEV_MIN_FREE_GB guard
 3. docker volume create $WARM_TARGET_NEXT; DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_WASM=1 ./dev just ci-crate ${WARM_TARGET_PACKAGES[*]}
-4. check again that nothing runs; empty $WARM_TARGET_VOLUME, copy $WARM_TARGET_NEXT into it, remove $WARM_TARGET_NEXT
+4. check again that nothing runs; require the completion marker in $WARM_TARGET_NEXT; empty $WARM_TARGET_VOLUME, copy $WARM_TARGET_NEXT into it, remove $WARM_TARGET_NEXT
 EOF
 }
 

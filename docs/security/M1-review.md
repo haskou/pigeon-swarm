@@ -3,7 +3,7 @@
 
 This page holds the security review of milestone M1. Today it holds three parts: the classification of the limit cards
 planned for M2 against the surfaces M1 ships, the [review of slice M1.1](#slice-m11-g0-review-before-its-demo), and the
-[limit findings closed in slice M1.2](#slice-m12-limit-findings-closed). Each later slice adds its own short review here. The final M1 review extends this page with the review of seed derivation,
+[review of slice M1.2](#slice-m12-review-before-its-demo), with the limit findings that slice closed. Each later slice adds its own short review here. The final M1 review extends this page with the review of seed derivation,
 the password and factor combination, the `DeviceList` merge and every custom construction of M1.
 
 ## Classification of M2 limit cards on the surfaces M1 ships
@@ -56,8 +56,8 @@ Costs are given as counts of operations, or in time where a measurement exists i
 | L03 | Node: verify the Register signature outside the store mutex and rate-limit Register | MEDIUM | 1, slice M1.3 |
 | L04 | Mailbox read-and-confirm (delete after delivery) replacing the client seen counter | HIGH | 1, slice M1.3 |
 | L05 | Node: decouple and index the parked request-bucket store | MEDIUM | 1, slice M1.2; closed, [see slice M1.2](#l05-parked-buckets-closed) |
-| L06 | Node: global limit on concurrent record signature verifications | HIGH | 1, slice M1.2 |
-| L07 | Directory handler: per-peer limit on concurrent publish verifications | MEDIUM | 1, slice M1.2 |
+| L06 | Node: global limit on concurrent record signature verifications | HIGH | 1, slice M1.2; closed, [see slice M1.2](#l06-global-verification-limit-closed) |
+| L07 | Directory handler: per-peer limit on concurrent publish verifications | MEDIUM | 1, slice M1.2; closed, [see slice M1.2](#l07-per-source-verification-share-closed) |
 | L08 | Node: quota admit pre-flight with leases and the attachment retention setting | HIGH | 1, through the per-mailbox byte cap, slice M1.3 |
 | L09 | Node: handshake-pool lockout and established-slot reserve for configured peers | MEDIUM | 2 |
 | L10 | Node: ReserveIntro custodianship oracle and untariffed lookup | MEDIUM | 2 |
@@ -106,11 +106,13 @@ takes more prefixes than the incoming total; the real number is 33. Closed in sl
 **L06, global verification limit, HIGH, slice M1.2.** The directory jobs are queued with no bound
 (`crates/node/src/node/directory_jobs.rs`, whose module comment says so). Arrivals can reach 5 120 requests per second of
 up to 64 KiB. A publish can need an ML-DSA-65 verification and can wait up to 5 s for the write lock, so when publishes
-arrive faster than they finish the queue grows, with nothing to stop it before the node runs out of memory.
+arrive faster than they finish the queue grows, with nothing to stop it before the node runs out of memory. Closed in slice M1.2: see
+[L06, global verification limit: closed](#l06-global-verification-limit-closed).
 
 **L07, per-peer verification limit, MEDIUM, slice M1.2.** Without a share per peer, one source prefix (16 connections,
 burst 20 each, 320 requests at once) can take every permit of the limit of L06, and the publishes of everyone else wait
-or are dropped. Fetches stay served, because they take no permit.
+or are dropped. Fetches stay served, because they take no permit. Closed in slice M1.2: see
+[L07, per-source verification share: closed](#l07-per-source-verification-share-closed).
 
 **L08, per-mailbox bytes, HIGH and a known escape, slice M1.3, through "Node: per-mailbox byte cap so one writer cannot
 fill a node".** 10 000 blobs of 256 KiB are about 2.4 GiB, which is more than the 1 GiB node total, so one write key
@@ -471,11 +473,67 @@ Cost before rejection and revocation timing do not apply: these run on the gate,
 dropped. The limit concerns the guarded imports, not the key parse rules, and clippy entries hold what those imports
 reach. The card in slice M1.4 that deletes the import rule should delete this test and its table too.
 
-## Slice M1.2: limit findings closed
+## Slice M1.2: review before its demo
 
-This is not the review of slice M1.2 yet. That review looks across the cards of the slice at its end and extends this
-section. Until then, this section records each limit finding of the [classification](#summary) that a card of the slice
-closed, with what closes it, what is left and what the slice end still has to confirm.
+The demo of this slice is unlock, password change and recovery on Linux (flows F04, F05 and F08a). This review looks
+across the cards of the slice at its end, at the seams between them and at what the slice end still owed; it does not
+replace their card reviews. It read the tree at the commit that closes the slice and re-read four focus constructions
+there: the second factor in the Linux Secret Service, the password change, the resume of an interrupted recovery with
+its pending publication record, and the promotion of the key file. The other constructions were re-checked only where
+two cards meet or where a card review left a condition for the slice end. This section records its verdict, the three
+limit findings of the [classification](#summary) that the slice closed, and its findings.
+
+**Verdict.** No critical or high finding is open. The demo may run, under the conditions below. The three limit
+findings the slice was to close, L05, L06 (high) and L07, are closed. Of the three medium findings of the review,
+finding M3 is closed, finding M1 has its text fixed and its construction moved to milestone M4, and finding M2 is open
+and must close before Gate M1. None of them blocks the demo.
+
+**Conditions of the demo.**
+
+- A throwaway seed and password, in the Docker end-to-end image, never against the host keychain. No demo counts as
+  gate evidence.
+- The recovery residual L11 (recovery asks one node and takes the lowest free device id of the one list it gets, so a
+  stale or withholding node can make it sign a list that keeps a key a later list revoked) is hosted in slice M1.3,
+  and Gate M1 depends on the card that hosts it. The recovery demo of this slice therefore runs before that row is
+  signed, as the [review of slice M1.1](#seams-read-with-no-new-finding) said this review would state. That is
+  acceptable only because the demo uses a throwaway seed against a node of the end-to-end image and is not gate
+  evidence: nothing a user holds depends on it.
+- Two residual rows of [ADR 0008 section 3](../adr/0008-keystore-second-factor.md#3-consequences), the removal of a
+  profile and a failed set-up of the second factor, were pending when this review was first written. The user signed
+  the first and confirmed the second on 2026-11-07, and each row in the ADR equals its holder text word for word. A
+  rendering defect of that change, the second row joined to the last line of the first, is fixed.
+
+**Evidence.** The review itself ran no build and no test. It read the results below from the logs of the slice end,
+which the producer ran and which name no commit, so the tree they ran on is the producer's statement. The full suite of
+stages, with the web target, passed 13 of 13 stages: 6107 tests run and passed, 70 skipped, and the Secret Service stage
+passed its 63 daemon tests with every ban on the bus and system-call crates firing (19 entries). The self-test of the
+stages passed, and the test that reaches a Secret Service in another process namespace passed on the host. In that run
+the pinning tests of the residual rows of ADR 0008 section 3 and of the amendment of ADR 0014 on the recovery resume
+each passed. The review also read the first error of each of the 66 compile-fail expected outputs the slice changed: each is the intended refusal (a missing
+trait, a private constructor or field, a test-only constructor outside the test build, a second use of a lock or an
+attempt, a wrong role), and none fails for an unrelated reason.
+
+### Custom constructions touched in slice M1.2
+
+| Construction | Touched how | Matches the spec |
+|---|---|---|
+| Second factor (T1) in the Linux Secret Service (ADR 0008 sections 2.3, 2.7 and 2.10) | New adapter: plain session, store mark, boot tag, item name, peer uid check, time bounds | Yes. The plain-session residual was signed on 2026-11-04 and the provider swap residual on 2026-11-05 |
+| Durable list of T1 attempts, superseded names and their clean-up (ADR 0008 section 2.10, [spec section 3.3](../architecture/v1-design.md#33-local-key-protection)) | New file format and rules in platform and store | Yes; the profile removal residual was signed on 2026-11-07 |
+| Key-protection tier choice and T1 set-up from the profile flow (ADR 0008 sections 2.3 and 2.10) | New dispatch and order: prepare, record, create, wrap | Yes; the failed set-up residual was confirmed on 2026-11-07 |
+| T1 re-wrap of an existing root key (ADR 0002 sections 2.5 and 2.7, ADR 0008 section 2.8) | New entry in crypto, hedged draw, known-answer vector against OpenSSL | Yes |
+| Password change (spec section 3.3, ADR 0002 section 2.7, flow F05) | New SDK and CLI path over existing crypto entries | The construction matches. Its user-facing claim did not: finding M1 |
+| Unlock under a held lock, dispatch by kind (ADR 0008 section 2.7, rule 4) | The lock is taken on every unlock; a variant without the lock exists only in tests | Yes |
+| Key-file promotion and leftover temporary files | New promotion minted from the profile lock, with a directory sync; leftovers removed under the lock; bans on raw file mutators | Yes |
+| Recovery resume and the pending publication record (ADR 0014 sections 2.6 and 2.9, ADR 0025 section 2.8.4) | New `SQLCipher` record; resend of the kept bytes; structural parse split from the canonical gate | Yes. A resend answered `STALE` after a purge signs nothing; that residual was signed on 2026-11-04 and closes with the exits from the publication dead ends in slice M1.3 |
+| One engine and one signer for every own `DeviceList` publication (spec section 3.2) | Linking, recovery, revoke and rotation publish through one path | Yes |
+| Signature gate for record verification ([spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)) | New gate in crypto, first in first out; each gated entry calls it right before its first signature | Yes |
+| Node verification limit, directory job bound, per-prefix publish share, kept request buckets (spec section 4.5) | Network-input limits: L05, L06 and L07 below | Yes; every residual signed or standing by user decision |
+| Sealed monotonic clock and clock bans in the SDK; randomness check at the start of the CLI (ADR 0013) | New sealed type, clippy entries, start-up check | Yes |
+
+The checklist (cost before rejection, bypass paths, revocation and expiry timing, bootstrap and stale state, secrets in
+the environment, on disk or in logs, canonical form) was walked on each focus construction. Its open items are finding M1 (revocation timing of the password
+change) and the residuals named above: L11 and the `STALE` answer after a purge on the recovery resume, and the signed
+rows of the second factor. Every other item holds on the final tree.
 
 ### L05, parked buckets: closed
 
@@ -510,8 +568,124 @@ default 65536 and about 140 MiB at the ceiling 262144. All of these numbers are 
 standard library layouts, not measured on a node. A restart clears the kept buckets. The prefix-scarcity class stays
 open ([threat model section 2.9](threat-model.md#29-denial-of-service-against-a-node-open-residuals), "IPv6 grouping").
 
-**Still to confirm at the slice end.** The card review read the code and did not run it, under the rule of this slice.
-The tests that pin the change, `a_connection_started_empty_earns_at_the_configured_rate` and
+**Result at the slice end.** The card review read the code and did not run it, under the rule of this slice; the slice
+end ran it. The two tests that pin the change, `a_connection_started_empty_earns_at_the_configured_rate` and
 `the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits` in `crates/node/src/request_limiter/tests.rs`,
-and the mutation controls written for it run at the slice end, and the review of slice M1.2 records their result. A
-failing test, or a mutation control that survives without a reason recorded on its run, reopens L05.
+passed. Of the 24 mutation controls written for the change, 23 were killed. The one that survived is equivalent, and its
+reason is recorded on its run: the store purges stale buckets when a connection opens, before it checks its total and
+takes a bucket, so the first slot it finds is already a stale one and is the one evicted either way. L05 stays closed.
+
+### L06, global verification limit: closed
+
+**The finding.** The directory jobs were queued with no bound, so publishes that arrive faster than they finish grow
+the queue until the node runs out of memory ([L06 above](#outcome-1-moved-to-m1)). It was rated high.
+
+**What closes it** ([spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)):
+
+- One signature gate per node: a limit on the verifications in flight and a wait queue of bounded length. A further
+  request is refused before any signature work.
+- A bound on the directory jobs of each class, publish and fetch, with the blocking threads sized to twice the jobs
+  plus one. A publish over the job bound is dropped before any task starts, and a fetch is still served while the
+  publish jobs are full.
+
+**Tests and controls.** The pinning tests passed in the slice-end run, among them
+`a_publish_job_over_the_bound_is_dropped_before_any_task_starts`, `a_fetch_is_served_while_publish_jobs_are_full`,
+`a_device_list_above_the_floor_is_dropped_by_a_full_gate_and_the_floor_stays` and
+`a_revocation_refused_at_a_full_queue_is_taken_on_retry`. The mutation controls ran against green baselines, after the
+slice fixed the tests that had failed whatever the code did, so a kill marked vacuous before that fix is a real kill: 20 killed, one build
+failure, and one patch that drifted from the final code (finding M2).
+
+**What is left.** Two residuals of the spec row on the verification limit: a dropped revocation stays pending until it
+is retried, and a publish can be dropped at the job bound while the queue still has room. They stood under the
+delegated user rule of 2026-11-04, and the user decided on 2026-11-07 that they stand.
+
+### L07, per-source verification share: closed
+
+**The finding.** Without a share per source, one source prefix could take every permit of the limit of L06, and the
+publishes of everyone else would wait or be dropped ([L07 above](#outcome-1-moved-to-m1)).
+
+**What closes it** ([spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)): a share of 2 publishes in
+flight per source prefix, keyed by the prefix and never by the peer id, taken before the job slot and released with it.
+The directory service takes only a request that has passed admission, so no path reaches it around the share.
+
+**Tests and controls.** The pinning tests passed, among them `the_publish_over_the_share_is_refused_and_holds_nothing`,
+`another_prefix_keeps_its_own_share` and `a_stale_publish_counts_against_its_own_prefix_and_no_other`. The mutation
+controls ran against green baselines: 24 killed, one build failure, one covered by another control, and one patch that
+drifted from the final code (finding M2).
+
+**What is left.** Two residuals of the spec row on the publish share, signed by the user on 2026-11-06.
+
+### Findings of the slice M1.2 review
+
+**Finding M1, MEDIUM: a password change does not lock out someone who holds a copy of the key file and the old
+password, and the user text said it did.**
+
+- *What was read.* The doc comment of `Profile::change_password` and the `change-password` section of
+  `docs/guide/cli.md` said that after a change the old password opens nothing. The spec makes the change a re-wrap only
+  ([spec section 3.3](../architecture/v1-design.md#33-local-key-protection)), and the wrapped database key is carried
+  over byte for byte. Both sentences were true of the key file on disk and false of any copy of it: a backup, a
+  file-system snapshot, a synchronised folder, or a copy an attacker took.
+- *Exploit.* A user's profile password leaks. An attacker who read the profile folder at any time before the change
+  holds the old key file. The user changes the password and believes the attacker is locked out. The attacker opens the
+  old key file with the old password, which gives the root key and the database key; neither changes, so they also open
+  every later copy of the database the attacker obtains. On the T1 tier the attacker also needs the item in the user's
+  login keyring, which the change keeps.
+- *Why medium.* A user reaches it by following the documented advice, and it concerns keys. It is not high because it
+  needs the old password, a copy of the key file and, for later data, a later copy of the database.
+- *Fix and status.* The text is fixed: the doc comment, the user guide and
+  [threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database) now say that a copy
+  of the key file taken before the change still opens with the old password, and opens later copies of the database.
+  The construction that cuts such a holder off, a change that rotates the root key and rekeys the database, was already
+  decided by the user on 2026-10-23 as the option for a suspected compromise, and it ships with the milestone M4 card
+  that rotates the root key and the database key. Until then the gap of an old key-file copy is an open residual,
+  stated in threat model section 2.2. Finding M1 does not block Gate M1.
+
+**Finding M2, MEDIUM: mutation controls of the focus constructions that the cards deferred to the slice end have no
+verdict.**
+
+- *What was read.* Under the rule of this slice the card reviews deferred their mutation controls to the slice end. The
+  slice-end campaign stopped when the free Docker disk ran out, and the user dropped it on 2026-11-07; mutation
+  controls now run per card. The controls that ran neither at card review nor in the campaign are: five on the password
+  change, whose killer is the end-to-end flow of an unlock with the factor, which the mutation tool cannot run; three on
+  the key-file promotion, one of which promotes the staging database before the key file is created; 13 on the T1
+  factor in the Linux Secret Service, which drifted from the final tree and were never regenerated; 21 on the tier
+  choice; five on the profile removal; seven on the clean-up of leftover temporary files, which drifted; and one each
+  on L06 and L07, which drifted after files were split. The tests these controls target exist and pass; what is missing
+  is the proof that they fail when the branch they guard is removed.
+- *Exploit.* None directly. The risk is a test that passes whatever the code does. For the promotion control it is the
+  case of key loss: a change that promotes the staging database before the key file is written, and a power loss in
+  between, leaves a database nothing can open.
+- *Why medium.* It is a missing proof on key custody and on the T1 factor, not a known defect, and these constructions
+  are in the security scope of the mutation rules.
+- *Fix and status.* Open. One card before Gate M1 gives every listed control a verdict: killed by a named test,
+  equivalent with its reason, or a survivor that gets a killing test on the same card. Drifted patches are regenerated
+  against the current code, not dropped. The final M1 review rechecks it.
+
+**Finding M3, MEDIUM, closed: the one-hour fuzz runs of the Secret Service reply path were never run.**
+
+- *What was read.* The design of the fuzzing asked for one hour of fuzzing per target of the reply path (`zbus_message`
+  and `secret_service_reply`) and a canary run that must fail, and their result was a condition of the merge of the
+  slice. When the review was first written no log of these runs existed, and the results in `docs/security/fuzzing.md`
+  read "not run yet". The short check of the fuzz targets had passed, but it builds the targets and runs the property
+  tests; it is not the one-hour run.
+- *Exploit.* None known. The parser reads bytes from the session bus, whose peer the adapter checks to be this user, so
+  the attacker is a process of the same user or a broken provider. The worst plausible result is a panic or a hang of
+  an unlock, or a reply misread as key loss.
+- *Why medium.* The runs are the evidence the design chose for a network-input parser on the path of the T1 factor.
+  `zbus` is safe Rust, which is why it is not high.
+- *Fix and status.* Closed on 2026-11-07. Both one-hour runs ran from fresh output folders and passed with no artifact
+  and no panic line: `zbus_message` 3601 s, 186 748 718 executions at 51 860 a second; `secret_service_reply` 3601 s,
+  10 956 452 executions at 3042 a second ([fuzzing results](fuzzing.md#results)). The canary control was broken (one
+  wide compare gave the fuzzer no hint per byte); it now matches its prefix one byte at a time and fails on every run,
+  on fresh and kept output volumes alike, naming its artifact. There was no finding to triage.
+
+### What blocks what in slice M1.2
+
+| Item | Blocks the demo | Blocks the merge of the slice | Blocks Gate M1 |
+|---|---|---|---|
+| Recovery residual L11 | No: throwaway seed, not gate evidence | No | Yes, through the card in slice M1.3 that hosts it |
+| The two residual rows of ADR 0008 section 3 | No | No: signed and confirmed on 2026-11-07 | No: in force |
+| Finding M1, password change | No | No | No: text fixed, construction in milestone M4 |
+| Finding M2, deferred mutation controls | No | No | Yes |
+| Finding M3, one-hour fuzz runs | No | No: closed | No: closed |
+| L05, L06, L07 | No: closed | No | No |

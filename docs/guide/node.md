@@ -43,14 +43,14 @@ is writable, and the data directory defaults to `/data` there):
 ```sh
 docker build -t pigeon-node:dev .
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
-  -v pigeon-node-data:/data -p 4001:4001/tcp -p 4001:4001/udp \
-  -e PIGEON_LISTEN=/ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1 \
+  -v pigeon-node-data:/data -p 4001:4001/tcp \
+  -e PIGEON_LISTEN=/ip4/0.0.0.0/tcp/4001 \
   -e PIGEON_ALLOW_NEW_MAILBOXES=true -e PIGEON_MAX_MAILBOXES=16 \
   pigeon-node:dev
 ```
 
 A `./dev` container publishes no ports unless you ask for them with
-`DEV_DOCKER_ARGS="-p 4001:4001/tcp -p 4001:4001/udp"` (and then the node has to
+`DEV_DOCKER_ARGS="-p 4001:4001/tcp"` (and then the node has to
 listen on that port with `--listen`). `./dev` does not forward `PIGEON_*`
 variables from the host either: pass flags, or use `./dev env PIGEON_...=... cargo ...`. The multi-node setup
 used by the project tests (four nodes on one Docker network) is in `e2e/`; see
@@ -59,8 +59,7 @@ used by the project tests (four nodes on one Docker network) is in `e2e/`; see
 ## Ports and addresses
 
 - By default the node listens on every interface with an operating-system
-  chosen port, on TCP and on QUIC (`/ip4/0.0.0.0/tcp/0` and
-  `/ip4/0.0.0.0/udp/0/quic-v1`). There is no fixed default port. Choose one
+  chosen port, on TCP only (`/ip4/0.0.0.0/tcp/0`). There is no fixed default port. Choose one
   with `--listen` and publish it yourself.
 - On each active listen address the node prints one line on **standard output**:
   `LISTEN <multiaddr>`, where the address ends in `/p2p/<peer-id>`. Clients use
@@ -71,6 +70,27 @@ used by the project tests (four nodes on one Docker network) is in `e2e/`; see
   signed for the new peer id (ADR 0014 section 2.6).
 - No address of the project is built in: peers come only from `--peer`.
 
+### QUIC listener
+
+The node does not listen on QUIC unless you ask for it, and it is off by
+default until the node limits QUIC handshakes itself (planned work: a patched
+QUIC transport that can answer an Initial with a Retry, and a limit of Initials
+per source).
+Dialling out over QUIC (`--peer` with a `quic-v1` address) is not affected: a
+node with no QUIC listener answers no QUIC handshake.
+
+To turn it on, pass a QUIC address to `--listen`, for example
+`--listen /ip4/0.0.0.0/tcp/4001 --listen /ip4/0.0.0.0/udp/4001/quic-v1` (in the
+variable: `PIGEON_LISTEN=/ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1`),
+and publish the UDP port yourself (`-p 4001:4001/udp` in Docker). The node
+prints one warning at start for each address that is not plain TCP.
+
+The cost you accept, as the project states its residual risk (not yet signed off, user sign-off pending):
+"QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
+
+Until that work is done, only a rule of your host that limits UDP
+packets per source (a firewall rate limit on the QUIC port) limits it.
+
 ## Settings
 
 Every row is a flag with its environment variable. The last column gives the
@@ -78,7 +98,7 @@ meaning and what validation refuses.
 
 | Flag | Variable | Default | Meaning and check |
 | --- | --- | --- | --- |
-| `--listen <multiaddr>` | `PIGEON_LISTEN` | TCP and QUIC on any interface, port 0 | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. |
+| `--listen <multiaddr>` | `PIGEON_LISTEN` | `/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0) | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. An address that is not plain TCP is accepted and warned about once at start (the cost is stated at the end of "Ports and addresses"). |
 | `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. A peer is exempt from the request rate and gets replica treatment on `/pigeon/mailbox/1` (see [Writing to a mailbox](#writing-to-a-mailbox)). |
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created when missing. |
 | `--put-replay-window-secs <n>` | `PIGEON_PUT_REPLAY_WINDOW_SECS` | 300 | Seconds a `Put` timestamp may differ from the node's clock (see [Writing to a mailbox](#writing-to-a-mailbox)). 1 to 300. |

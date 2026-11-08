@@ -435,7 +435,7 @@ mod tests {
     fn defaults_are_valid_and_listen_on_any_interface() {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         config.validate().unwrap();
-        assert_eq!(config.listen.len(), 2);
+        assert_eq!(config.listen.len(), 1);
         assert_eq!(config.peers, [] as [PeerAddr; 0]);
         assert_eq!(config.admission_policy(), AdmissionPolicy::Closed);
     }

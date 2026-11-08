@@ -150,6 +150,60 @@ ck_healthcmd_ok() {
   [ "${1:-}" = '["CMD","/usr/local/bin/pigeon-node","health"]' ]
 }
 
+# ck_tcp_listen_ok <node stdout>: the node printed at least one line and EVERY
+# line, trailing CR removed, is exactly
+# `LISTEN /ip4|ip6/<address>/tcp/<port>/p2p/<peer id>`. The node's stdout holds
+# only LISTEN lines (guide "Logs"), so any other line (a quic-v1 or draft-29
+# `quic` address, any /udp/, webrtc-direct, an extra field, a `docker compose
+# logs` prefix such as `node1 | `, text) fails, and so does empty input. The
+# whole text is read, never the first LISTEN line only.
+ck_tcp_listen_ok() {
+  printf '%s\n' "${1:-}" | awk '
+    { sub(/\r$/, ""); lines++ }
+    $0 !~ /^LISTEN \/ip(4\/[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+|6\/[0-9A-Fa-f:.]+)\/tcp\/[0-9]+\/p2p\/[A-Za-z0-9]+$/ { bad = 1 }
+    END { exit !(lines > 0 && !bad) }'
+}
+
+# ck_listen_env_tcp_ok <PIGEON_LISTEN as `docker inspect` shows it>: the variable
+# is set and EVERY comma separated entry is `/ip4|ip6/<address>/tcp/<port>` (no
+# UDP, no QUIC, no empty entry). Unset or empty fails: a node whose listen
+# address is its default is not proven by the environment.
+ck_listen_env_tcp_ok() {
+  printf '%s\n' "${1:-}" | awk '
+    NR > 1 { bad = 1 }
+    {
+      entries = split($0, entry, ",")
+      for (i = 1; i <= entries; i++) {
+        if (entry[i] !~ /^\/ip(4\/[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+|6\/[0-9A-Fa-f:.]+)\/tcp\/[0-9]+$/) bad = 1
+      }
+      seen = 1
+    }
+    END { exit !(seen && !bad && length($0) > 0) }'
+}
+
+# ck_kept_profile_refusal_ok <CLI stderr>: the CLI refused a recovery and kept
+# the profile, in the words of the kept-profile refusal of `pigeon-cli`
+# (crates/cli/src/commands/error.rs, UnconfirmedProfile): `the profile at <file>
+# is kept: leave the file where it is`, with the two ways to settle it
+# (`recover --finish`, `recover --give-up`). Text of an older wording, a
+# refusal that removes the profile and empty input fail. The selftest feeds it
+# its own fixed text, so it does not follow the CLI: when the CLI wording
+# changes, the live F08a flow and its assertions fail until this check is
+# updated.
+ck_kept_profile_refusal_ok() {
+  kp_text=${1:-}
+  for kp_part in 'the profile at ' 'is kept: leave the file where it is' 'recover --finish' 'recover --give-up'; do
+    case "$kp_text" in
+      *"$kp_part"*) ;;
+      *) return 1 ;;
+    esac
+  done
+  case "$kp_text" in
+    *"remove the file"*|*"recover again"*) return 1 ;;
+  esac
+  return 0
+}
+
 # strip_ansi: stdin -> stdout without ESC [ ... m sequences.
 strip_ansi() {
   esc=$(printf '\033')

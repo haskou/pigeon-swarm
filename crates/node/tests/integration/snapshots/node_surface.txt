@@ -11,7 +11,7 @@ Commands:
 
 Options:
       --listen <LISTEN>
-          Address to listen on (repeatable, or comma-separated in the env var) [env: PIGEON_LISTEN=] [default: /ip4/0.0.0.0/tcp/0 /ip4/0.0.0.0/udp/0/quic-v1]
+          Address to listen on (repeatable, or comma-separated in the env var) [env: PIGEON_LISTEN=] [default: /ip4/0.0.0.0/tcp/0]
       --peer <PEERS>
           Peer to join, as `/.../p2p/<peer-id>` (repeatable, or comma-separated) [env: PIGEON_PEERS=]
       --data-dir <DATA_DIR>
@@ -127,7 +127,7 @@ Commands:
 
 Options:
       --listen <LISTEN>
-          Address to listen on (repeatable, or comma-separated in the env var) [env: PIGEON_LISTEN=] [default: /ip4/0.0.0.0/tcp/0 /ip4/0.0.0.0/udp/0/quic-v1]
+          Address to listen on (repeatable, or comma-separated in the env var) [env: PIGEON_LISTEN=] [default: /ip4/0.0.0.0/tcp/0]
       --peer <PEERS>
           Peer to join, as `/.../p2p/<peer-id>` (repeatable, or comma-separated) [env: PIGEON_PEERS=]
       --data-dir <DATA_DIR>
@@ -259,7 +259,7 @@ Commands:
 
 Options:
       --listen <LISTEN>
-          Address to listen on (repeatable, or comma-separated in the env var) [env: PIGEON_LISTEN=] [default: /ip4/0.0.0.0/tcp/0 /ip4/0.0.0.0/udp/0/quic-v1]
+          Address to listen on (repeatable, or comma-separated in the env var) [env: PIGEON_LISTEN=] [default: /ip4/0.0.0.0/tcp/0]
       --peer <PEERS>
           Peer to join, as `/.../p2p/<peer-id>` (repeatable, or comma-separated) [env: PIGEON_PEERS=]
       --data-dir <DATA_DIR>

@@ -37,7 +37,7 @@ start-up.
 | Source prefix | IPv4 /32, IPv6 /56 | `--ipv4-prefix-bits`, `--ipv6-prefix-bits`, same file |
 | Requests per connection | 10 per second, burst 20 | `--requests-per-second`, `--request-burst`, same file |
 | Arrivals these allow | 160 per second per prefix, 5 120 per second per node | The products of the limits above, [spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) |
-| Listen addresses | TCP and QUIC on IPv4 | `address_arguments`, `crates/node/src/config/definition/serving.rs`; `e2e/compose.yml`, `PIGEON_LISTEN` |
+| Listen addresses | TCP on IPv4 | `address_arguments`, `crates/node/src/config/definition/serving.rs`; `e2e/compose.yml`, `PIGEON_LISTEN` |
 | Node quota | 1 GiB, 10 000 blobs per mailbox | `--max-total-bytes`, `--max-blobs-per-mailbox`, `crates/node/src/config/definition/serving.rs` |
 | New mailboxes and new identities | Refused unless the owner opts in; the owner then must set the limit | `--allow-new-mailboxes` with `--max-mailboxes`, `crates/node/src/config/definition/policy.rs`; `--allow-new-identities` with `--max-identities`, `crates/node/src/config/identity_admission.rs` |
 | Largest blob, largest directory message | 256 KiB, 64 KiB | `MAX_BLOB_BYTES`, `crates/proto/src/limits.rs`; `MAX_DIRECTORY_MESSAGE_BYTES`, `crates/proto/src/directory/limits.rs` |
@@ -179,12 +179,12 @@ the host blocks and asks the user. Gate M2 means the "Gate M2" card, and "depend
   transfer from 947 Mbit/s to between 267 and 815 Mbit/s, and 13 of 36 member connects timed out
   ([ADR 0009 section 1.2](../adr/0009-data-plane.md#12-results-s7-3-runs-unless-stated-docker-vm-with-4-vcpus-so-cpu-bound-numbers-are-lower-bounds),
   [ADR 0003 section 3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic-r2-new)).
-- *Today:* QUIC is on by default (`address_arguments`, `crates/node/src/config/definition/serving.rs`, and
-  `PIGEON_LISTEN` for the `dht` and the nodes in `e2e/compose.yml`).
-- *Fix on the M1 surface:* "Node: no QUIC listener by default", slice M1.5, turns the surface off. No M1 flow uses QUIC.
-- *Current bound for an owner who turns it on:* none in the node. It is limited only by a host rule, if the owner has
-  one, and by the CPU. The host blocks and asks the user if it finds no bound in numbers.
-- *Host:* "Node: no QUIC listener by default", slice M1.5.
+- *Today:* QUIC is off by default since the card "Node: no QUIC listener by default" (`address_arguments`, `crates/node/src/config/definition/serving.rs`,
+  lists TCP only; `PIGEON_LISTEN` for the `dht` and the nodes in `e2e/compose.yml` is TCP only; `e2e/harness/run.sh`
+  fails on a `quic-v1` `LISTEN` line).
+- *Fix on the M1 surface:* "Node: no QUIC listener by default", slice M1.3, turns the surface off. No M1 flow uses QUIC.
+- *Current bound for an owner who turns it on* (user sign-off pending), verbatim: "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
+- *Host:* "Node: no QUIC listener by default", slice M1.3.
 - *Closing cards:* the title card of L12, slice M2.3, Gate M2, Gate M2 depends on it: yes. The title card of L13, slice
   M2.3, Gate M2, Gate M2 depends on it: yes; this card restores the default listener.
 

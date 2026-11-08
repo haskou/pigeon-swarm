@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The node: one `libp2p` swarm (TCP and QUIC, Noise, Yamux) with the mailbox
+//! The node: one `libp2p` swarm (TCP, and QUIC when its owner lists a QUIC
+//! address, with Noise and Yamux) with the mailbox
 //! (`/pigeon/mailbox/1`) and directory request-response protocols, `identify`
 //! and `ping`. `/pigeon/mailbox/0` is retired: the swarm does not register its
 //! protocol id, so a dial to it fails as an unsupported protocol (PS-585).
@@ -8,6 +9,11 @@
 //! node forwards nothing to its peers: a write reaches a mailbox only through
 //! the verified `Put` of `/pigeon/mailbox/1`, and replication of blobs with
 //! their proofs is the swarm card's (ADR 0021 section 2.11).
+//!
+//! The default listen address is TCP only: the QUIC transport stays built in,
+//! but it listens only on an address the owner passes to `--listen`, and the
+//! node then warns once at start (spec section 4.5, "Residual, QUIC listener
+//! turned on by its owner").
 
 use std::{collections::HashSet, time::Duration};
 
@@ -63,6 +69,34 @@ pub struct Node {
     connected: HashSet<PeerId>,
 }
 
+/// Whether `address` is plain TCP: an IP address followed by a TCP port and
+/// nothing else. Everything else (QUIC `quic-v1`, `quic` draft 29, a bare UDP
+/// address) is a UDP surface, which the node warns about (spec section 4.5).
+fn is_plain_tcp_listen(address: &Multiaddr) -> bool {
+    use libp2p::multiaddr::Protocol;
+    matches!(
+        address.iter().collect::<Vec<_>>().as_slice(),
+        [Protocol::Ip4(_) | Protocol::Ip6(_), Protocol::Tcp(_)]
+    )
+}
+
+/// Warns once for every listen address that is not plain TCP. A QUIC Initial
+/// costs the node an ECDHE and a signature before any limit, from any spoofed
+/// source (spec section 4.5), so an owner who turns it on is told. Called once
+/// at start, never per connection: no network input writes this line. The line
+/// holds the owner's own address and no secret.
+fn warn_about_udp_listeners(addresses: &[Multiaddr]) {
+    for address in addresses
+        .iter()
+        .filter(|address| !is_plain_tcp_listen(address))
+    {
+        tracing::warn!(
+            "QUIC listener on {address}: every incoming QUIC handshake costs this node an ECDHE \
+             and a signature before any limit; see docs/guide/node.md, QUIC listener"
+        );
+    }
+}
+
 impl Node {
     /// Builds the swarm and starts listening on every configured address.
     ///
@@ -91,6 +125,7 @@ impl Node {
             config.idle_connection_timeout(),
             gate_limits,
         )?;
+        warn_about_udp_listeners(&config.listen);
         for addr in &config.listen {
             swarm
                 .listen_on(addr.clone())
@@ -302,5 +337,52 @@ impl Node {
         }
         // The job slot returns only now, with the answer taken by the swarm.
         drop(slot);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser as _;
+
+    use super::*;
+
+    fn address(text: &str) -> Multiaddr {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_listen_address_that_is_not_plain_tcp_is_warned_about() {
+        for text in [
+            "/ip4/0.0.0.0/udp/4001/quic-v1",
+            "/ip6/::/udp/4001/quic-v1",
+            "/ip4/0.0.0.0/udp/4001/quic",
+            "/ip4/0.0.0.0/udp/4001",
+        ] {
+            assert!(!is_plain_tcp_listen(&address(text)), "{text} must warn");
+        }
+        for text in ["/ip4/0.0.0.0/tcp/4001", "/ip6/::/tcp/4001"] {
+            assert!(is_plain_tcp_listen(&address(text)), "{text} must not warn");
+        }
+    }
+
+    #[test]
+    fn the_quic_handshake_slot_time_is_five_seconds() {
+        // The row of spec 4.5 ("Residual, QUIC listener turned on by its
+        // owner") computes its 26 spoofed Initials a second and its 8 source
+        // addresses from this timeout and the defaults of the gate.
+        let timeout = libp2p::quic::Config::new(&Keypair::generate_ed25519()).handshake_timeout;
+        assert_eq!(timeout, Duration::from_secs(5));
+        let config = Config::try_parse_from(["pigeon-node"]).unwrap();
+        assert_eq!(config.max_pending_incoming, 128);
+        assert_eq!(config.max_incoming_per_prefix, 16);
+        let timeout_ms = u32::try_from(timeout.as_millis()).unwrap();
+        let per_second = (config.max_pending_incoming * 1000 + timeout_ms / 2) / timeout_ms;
+        assert_eq!(per_second, 26);
+        assert_eq!(
+            config
+                .max_pending_incoming
+                .div_ceil(config.max_incoming_per_prefix),
+            8
+        );
     }
 }

@@ -120,7 +120,8 @@ network `pigeon-e2e-swarm` (10.231.77.0/24, override with `E2E_SUBNET`) is
 lets later cards attach CLI/bot containers: `docker run --network pigeon-e2e-swarm ...`.
 
 Node configuration (`crates/node/src/config.rs`): every node and the `dht` listen
-on `tcp/4001` and `udp/4001/quic-v1` (`PIGEON_LISTEN`); the image sets
+on `tcp/4001` only (`PIGEON_LISTEN`; the harness fails on any other listen
+address, see "Checks the harness runs"); the image sets
 `PIGEON_DATA_DIR=/data`. A libp2p peer id is random per start, so the harness
 starts `dht` first, reads its `LISTEN /ip4/<dht ip>/tcp/4001/p2p/<id>` line from
 stdout and starts the nodes with `PIGEON_PEERS` set to it. The `dht` has the
@@ -136,7 +137,14 @@ after all checks), `healthy` (real mode: required, see "Health"), numeric non-ro
 NAMED volume on `/data`, rw; an anonymous volume, a 64-hex name, fails), an
 empty `HostConfig.Tmpfs` (compose `tmpfs:` is reported there and never in
 `.Mounts`, so the mount check alone cannot see it), only the swarm network, no
-process with uid 0. Real mode: every node logs `connected peer_id=<dht peer id>`. Across
+process with uid 0. Listen surface: `PIGEON_LISTEN` of every node container
+(the compose nodes and the nodes of the skeleton, F01 and F08a flows) is set and
+every entry is `/ip4|ip6/<address>/tcp/<port>`, and in real mode the whole stdout of
+each of them, from `docker logs <container>`, holds only
+`LISTEN /ip4|ip6/<address>/tcp/<port>/p2p/<id>` lines (`ck_listen_env_tcp_ok`,
+`ck_tcp_listen_ok`; selftest groups `listen_env` and `tcp_listen`). The compose nodes
+are read again after the flows, so a listener that reports late is seen; the flows read
+their own nodes before removing them. Real mode: every node logs `connected peer_id=<dht peer id>`. Across
 containers: no volume shared; network internal. Capture: `capture.pcap` has a
 valid pcap header and holds IP packets between containers (in real mode: the
 nodes dialling the `dht`). After `down -v`, teardown must leave nothing, looked

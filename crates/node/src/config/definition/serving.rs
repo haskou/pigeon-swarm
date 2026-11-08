@@ -34,7 +34,10 @@ fn address_arguments() -> [Arg; 3] {
         .action(ArgAction::Append)
         .value_delimiter(',')
         .value_parser(value_parser!(Multiaddr))
-        .default_values(["/ip4/0.0.0.0/tcp/0", "/ip4/0.0.0.0/udp/0/quic-v1"]),
+        // TCP only: a QUIC listener costs an ECDHE and a signature per spoofed
+        // Initial before any limit, so an owner turns it on knowingly (spec
+        // section 4.5, "Residual, QUIC listener turned on by its owner").
+        .default_values(["/ip4/0.0.0.0/tcp/0"]),
         option(
             id::PEERS,
             "peer",

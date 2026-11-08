@@ -8,9 +8,26 @@
 
 use std::{
     io::Read as _,
+    net::SocketAddr,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+
+use clap::Parser as _;
+use libp2p::{
+    Multiaddr, Swarm,
+    futures::StreamExt as _,
+    multiaddr::Protocol,
+    swarm::{ListenError, SwarmEvent},
+};
+use pigeon_node::{
+    config::Config,
+    connection_gate::Refusal,
+    node::{Behaviour, build_swarm},
+};
+use tokio::net::{TcpSocket, UdpSocket};
+
+use crate::common::{NodeProcess, TestClient, is_probe_answer, probe_request};
 
 /// How long a node that was told to refuse may take to exit before the test
 /// calls it a node that started.
@@ -218,4 +235,313 @@ fn an_unknown_linking_flag_stops_the_node_at_startup() {
     let stderr = refused_start_stderr(&["--linking-publish-per-day", "5"]);
     assert!(stderr.contains("unexpected argument"), "{stderr}");
     assert!(stderr.contains("--linking-publish-per-day"), "{stderr}");
+}
+
+// The default node has no QUIC listener, an owner can still turn one on
+// (spec section 4.5, "Residual, QUIC listener turned on by its owner").
+
+/// How long after its start a node may take to report a QUIC listen address
+/// the owner asked for. The default-listen test waits this long before it reads
+/// what the node printed, so a QUIC line that the default node printed late
+/// would still be in its output, and the owner-QUIC test shows that a QUIC
+/// line comes inside it (a window shorter than the real delay would let a
+/// silent QUIC listener pass).
+const LISTEN_WINDOW: Duration = Duration::from_secs(5);
+
+/// Whether `line` is `LISTEN /ip4|ip6/<address>/tcp/<port>/p2p/<peer id>` and
+/// nothing else. Positive form: any other line (QUIC, a bare UDP address, an
+/// extra field, other text) is not plain TCP.
+fn is_plain_tcp_listen_line(line: &str) -> bool {
+    let Some(address) = line.strip_prefix("LISTEN ") else {
+        return false;
+    };
+    let Ok(address) = address.parse::<Multiaddr>() else {
+        return false;
+    };
+    matches!(
+        address.iter().collect::<Vec<_>>().as_slice(),
+        [
+            Protocol::Ip4(_) | Protocol::Ip6(_),
+            Protocol::Tcp(_),
+            Protocol::P2p(_)
+        ]
+    )
+}
+
+#[test]
+fn a_listen_line_is_plain_tcp_only_in_its_exact_form() {
+    let id = libp2p::PeerId::random();
+    for (line, plain) in [
+        (format!("LISTEN /ip4/10.0.0.1/tcp/4001/p2p/{id}"), true),
+        (format!("LISTEN /ip6/::1/tcp/4001/p2p/{id}"), true),
+        (
+            format!("LISTEN /ip4/10.0.0.1/udp/4001/quic-v1/p2p/{id}"),
+            false,
+        ),
+        (
+            format!("LISTEN /ip4/10.0.0.1/udp/4001/quic/p2p/{id}"),
+            false,
+        ),
+        (format!("LISTEN /ip4/10.0.0.1/udp/4001/p2p/{id}"), false),
+        ("LISTEN /ip4/10.0.0.1/tcp/4001".to_owned(), false),
+        (
+            format!("LISTEN /ip4/10.0.0.1/tcp/4001/p2p/{id} extra"),
+            false,
+        ),
+        (format!("/ip4/10.0.0.1/tcp/4001/p2p/{id}"), false),
+        (String::new(), false),
+    ] {
+        assert_eq!(is_plain_tcp_listen_line(&line), plain, "{line}");
+    }
+}
+
+#[test]
+fn a_node_started_without_listen_prints_only_tcp_listen_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut node = NodeProcess::spawn(dir.path(), &[]);
+    node.wait_log(&["listening", "/tcp/"]);
+    // A QUIC listener reports within LISTEN_WINDOW of the start (see the test
+    // of an owner's QUIC address): the same window passes before the read.
+    std::thread::sleep(LISTEN_WINDOW);
+    let (stdout, _stderr) = node.stop_and_collect_output();
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(
+        lines.iter().any(|line| line.starts_with("LISTEN ")),
+        "the node printed no LISTEN line: {stdout:?}"
+    );
+    for line in &lines {
+        assert!(
+            is_plain_tcp_listen_line(line),
+            "a node with no --listen printed a line that is not plain TCP: {line:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_owner_quic_address_is_listened_on_served_and_warned_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = Instant::now();
+    let mut node = NodeProcess::spawn(
+        dir.path(),
+        &[
+            "--listen",
+            "/ip4/127.0.0.1/tcp/0",
+            "--listen",
+            "/ip4/127.0.0.1/udp/0/quic-v1",
+        ],
+    );
+    let quic = node.listen_addr("/quic-v1");
+    assert!(
+        started.elapsed() < LISTEN_WINDOW,
+        "the QUIC listen line took {:?}, more than the window the default-listen test waits",
+        started.elapsed()
+    );
+    let mut client = TestClient::new();
+    let peer = client.connect(&quic).await;
+    let answer = client.request_v1(peer, probe_request()).await.unwrap();
+    assert!(is_probe_answer(&answer), "{answer:?}");
+
+    let (_stdout, stderr) = node.stop_and_collect_output();
+    let warnings: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("QUIC listener on"))
+        .collect();
+    assert_eq!(
+        warnings.len(),
+        1,
+        "one warning for the one non-TCP address, once at start: {stderr}"
+    );
+    assert!(warnings[0].contains("WARN"), "{}", warnings[0]);
+    assert!(
+        warnings[0].contains("/ip4/127.0.0.1/udp/0/quic-v1"),
+        "{}",
+        warnings[0]
+    );
+    assert!(
+        warnings[0].contains("docs/guide/node.md"),
+        "the warning names the guide section: {}",
+        warnings[0]
+    );
+}
+
+// The shared handshake slots under silent QUIC Initials (the 26 a second and
+// the 5 s of the signed row). The sources are real libp2p QUIC dials, so the
+// node pays the real server handshake before the gate sees the connection.
+
+/// The port of the first `/udp/` protocol of `address`.
+fn udp_port_of(address: &Multiaddr) -> u16 {
+    address
+        .iter()
+        .find_map(|protocol| match protocol {
+            Protocol::Udp(port) => Some(port),
+            _ => None,
+        })
+        .expect("a UDP address")
+}
+
+/// Waits for the node to report one TCP and one QUIC listen address.
+async fn listen_addresses(node: &mut Swarm<Behaviour>) -> (Multiaddr, Multiaddr) {
+    let (mut tcp, mut quic) = (None, None);
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while tcp.is_none() || quic.is_none() {
+            if let SwarmEvent::NewListenAddr { address, .. } = node.select_next_some().await {
+                if address
+                    .iter()
+                    .any(|protocol| matches!(protocol, Protocol::Tcp(_)))
+                {
+                    tcp = Some(address);
+                } else {
+                    quic = Some(address);
+                }
+            }
+        }
+    })
+    .await
+    .expect("the node reported no listen addresses");
+    (tcp.unwrap(), quic.unwrap())
+}
+
+/// A relay on `127.0.0.1` that forwards every datagram it gets to `node` and
+/// drops every answer of the node (they come back to the relay's own port). A
+/// client that dials the relay port sends its Initial to the node from a source
+/// of its own and never sees the node's handshake flight, so its handshake never
+/// completes. Returns the relay port.
+async fn silent_relay(node: SocketAddr) -> (u16, tokio::task::JoinHandle<()>) {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let task = tokio::spawn(async move {
+        let mut datagram = vec![0_u8; 65_536];
+        while let Ok((length, from)) = socket.recv_from(&mut datagram).await {
+            if from != node {
+                let _ = socket.send_to(&datagram[..length], node).await;
+            }
+        }
+    });
+    (port, task)
+}
+
+/// Polls `node` until `until` has passed. Returns how many connections the gate
+/// refused for a full handshake pool in that time.
+async fn drive_until(node: &mut Swarm<Behaviour>, until: Instant) -> usize {
+    let mut refused_for_pending = 0;
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        let Ok(event) = tokio::time::timeout(left, node.select_next_some()).await else {
+            break;
+        };
+        if let SwarmEvent::IncomingConnectionError {
+            error: ListenError::Denied { cause },
+            ..
+        } = event
+            && cause.downcast_ref::<Refusal>() == Some(&Refusal::PendingIncoming)
+        {
+            refused_for_pending += 1;
+        }
+    }
+    refused_for_pending
+}
+
+/// Connects over TCP from `127.0.0.2` (another source prefix than the QUIC
+/// sources, so the gate refuses it for the pool and not for its prefix) and
+/// reports whether the node closed the connection at once.
+async fn tcp_connection_is_closed_by_the_node(node: SocketAddr) -> bool {
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.2:0".parse().unwrap()).unwrap();
+    let stream = socket.connect(node).await.unwrap();
+    // A connection the node keeps waits for the Noise handshake and never
+    // becomes readable.
+    if tokio::time::timeout(Duration::from_secs(2), stream.readable())
+        .await
+        .is_err()
+    {
+        return false;
+    }
+    matches!(stream.try_read(&mut [0_u8; 1]), Ok(0) | Err(_))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_refuse_tcp() {
+    const SLOTS: u32 = 16;
+    let mut limits = Config::try_parse_from(["pigeon-node"])
+        .unwrap()
+        .gate_limits()
+        .unwrap();
+    limits.max_pending_incoming = SLOTS;
+    let mut node = build_swarm(Duration::from_secs(30), Duration::from_secs(60), limits).unwrap();
+    node.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
+        .unwrap();
+    node.listen_on("/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap())
+        .unwrap();
+    let (tcp, quic) = listen_addresses(&mut node).await;
+    let node_id = *node.local_peer_id();
+    let node_udp = SocketAddr::from(([127, 0, 0, 1], udp_port_of(&quic)));
+    let tcp_socket = SocketAddr::from((
+        [127, 0, 0, 1],
+        match tcp.iter().nth(1) {
+            Some(Protocol::Tcp(port)) => port,
+            other => panic!("not a TCP address: {other:?}"),
+        },
+    ));
+
+    // One relay per client: each Initial reaches the node from its own port.
+    let started = Instant::now();
+    let mut tasks = Vec::new();
+    for _ in 0..SLOTS {
+        let (port, relay) = silent_relay(node_udp).await;
+        tasks.push(relay);
+        let address: Multiaddr = format!("/ip4/127.0.0.1/udp/{port}/quic-v1/p2p/{node_id}")
+            .parse()
+            .unwrap();
+        // The dial ends by its own handshake timeout, unanswered.
+        tasks.push(tokio::spawn(async move {
+            assert!(!TestClient::new().try_connect(&address).await);
+        }));
+    }
+
+    // Every Initial took a slot of the pool.
+    let full = Instant::now() + Duration::from_secs(3);
+    while node.behaviour().gate.ledger().pending_incoming() < SLOTS as usize {
+        assert!(Instant::now() < full, "the pool did not fill");
+        drive_until(&mut node, Instant::now() + Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        node.behaviour().gate.ledger().pending_incoming(),
+        SLOTS as usize
+    );
+
+    // A TCP connection of another source is refused for the full pool.
+    let closed = tokio::spawn(tcp_connection_is_closed_by_the_node(tcp_socket));
+    let refused = drive_until(&mut node, Instant::now() + Duration::from_secs(1)).await;
+    assert!(closed.await.unwrap(), "the node kept the TCP connection");
+    assert!(refused >= 1, "the gate did not refuse it for the pool");
+    assert_eq!(
+        node.behaviour().gate.ledger().pending_incoming(),
+        SLOTS as usize
+    );
+
+    // The slots are held for the handshake timeout of QUIC: still full at 4 s,
+    // free by 7 s.
+    drive_until(&mut node, started + Duration::from_secs(4)).await;
+    assert_eq!(
+        node.behaviour().gate.ledger().pending_incoming(),
+        SLOTS as usize,
+        "the slots were freed before the 5 s handshake timeout"
+    );
+    drive_until(&mut node, started + Duration::from_secs(7)).await;
+    assert_eq!(
+        node.behaviour().gate.ledger().pending_incoming(),
+        0,
+        "the slots were still held after the 5 s handshake timeout"
+    );
+
+    // And the node takes a real connection again.
+    let mut client = TestClient::new();
+    let address = tcp.with_p2p(node_id).unwrap();
+    let (connected, _) = tokio::join!(
+        client.try_connect(&address),
+        drive_until(&mut node, Instant::now() + Duration::from_secs(3)),
+    );
+    assert!(connected, "the node refused a connection with free slots");
+    for task in tasks {
+        task.abort();
+    }
 }

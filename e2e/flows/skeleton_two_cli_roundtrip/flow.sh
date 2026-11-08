@@ -326,6 +326,9 @@ skeleton_run() {
     docker logs "$c" >"$SK_DIR/logs/$c-docker.stdout" 2>"$SK_DIR/logs/$c-docker.stderr" \
       || { cat "$SK_DIR/logs/$c-docker.stderr" >&2; fail "skeleton: docker logs $c failed"; }
   done
+  # The identity node still runs: read its listen settings now, after the flow
+  # steps and before skeleton_cleanup removes it.
+  check_node_listen "skeleton identity node" "$SK_IDNODE" "$SK_DIR/logs/idnode-listen" real
   for s in $ALL; do
     docker cp "$(cid "$s"):/data" "$SK_DIR/disk/$s" >"$SK_DIR/cp-$s.log" 2>&1 \
       || { cat "$SK_DIR/cp-$s.log" >&2; fail "skeleton: cannot copy /data of $s"; }

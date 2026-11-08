@@ -33,7 +33,7 @@ fn every_flag_has_its_documented_default() {
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>(),
-        ["/ip4/0.0.0.0/tcp/0", "/ip4/0.0.0.0/udp/0/quic-v1"]
+        ["/ip4/0.0.0.0/tcp/0"]
     );
     assert_eq!(config.peers, [] as [PeerAddr; 0]);
     assert_eq!(config.data_dir, PathBuf::from("data"));
@@ -277,6 +277,74 @@ fn a_repeated_listen_peer_or_served_network_flag_collects_every_value() {
         config.identity_admission.served_networks,
         ["70", "71", "72"]
     );
+}
+
+/// Whether `protocols` is exactly an IP address followed by a TCP port: the
+/// positive form of "the default listen surface has no UDP". A test that looked
+/// for the text `quic-v1` would miss `/quic` (draft 29) or any other UDP form.
+fn is_ip_then_tcp(protocols: &[libp2p::multiaddr::Protocol<'_>]) -> bool {
+    use libp2p::multiaddr::Protocol;
+    matches!(
+        protocols,
+        [Protocol::Ip4(_) | Protocol::Ip6(_), Protocol::Tcp(_)]
+    )
+}
+
+// The default node has no QUIC listener (spec section 4.5, "Residual,
+// QUIC listener turned on by its owner").
+#[test]
+fn default_listen_addresses_are_plain_tcp_only() {
+    let config = parse(&[]).unwrap();
+    assert!(
+        !config.listen.is_empty(),
+        "a node with no default listens nowhere"
+    );
+    for address in &config.listen {
+        let protocols: Vec<_> = address.iter().collect();
+        assert!(
+            is_ip_then_tcp(&protocols),
+            "the default {address} is not plain TCP"
+        );
+    }
+}
+
+#[test]
+fn an_ip_and_tcp_address_is_the_plain_tcp_form_and_other_forms_are_not() {
+    for (text, plain) in [
+        ("/ip4/0.0.0.0/tcp/0", true),
+        ("/ip6/::/tcp/0", true),
+        ("/ip4/0.0.0.0/udp/0/quic-v1", false),
+        ("/ip4/0.0.0.0/udp/0/quic", false),
+        ("/ip4/0.0.0.0/udp/0", false),
+        ("/ip4/0.0.0.0/tcp/0/ws", false),
+    ] {
+        let address: libp2p::Multiaddr = text.parse().unwrap();
+        let protocols: Vec<_> = address.iter().collect();
+        assert_eq!(is_ip_then_tcp(&protocols), plain, "{text}");
+    }
+}
+
+// The variable `PIGEON_LISTEN` has the same value delimiter as the flag (its
+// binary-level proof is `node_surface`); a unit test cannot set it.
+#[test]
+fn an_owner_quic_listen_address_is_parsed_and_validated() {
+    let quic = "/ip4/0.0.0.0/udp/4001/quic-v1";
+    let alone = parse(&["--listen", quic]).unwrap();
+    alone.validate().unwrap();
+    assert_eq!(
+        alone
+            .listen
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [quic]
+    );
+    let together = parse(&["--listen", &format!("/ip4/0.0.0.0/tcp/4001,{quic}")]).unwrap();
+    together.validate().unwrap();
+    assert_eq!(together.listen.len(), 2);
+    let repeated = parse(&["--listen", "/ip6/::/udp/4001/quic-v1", "--listen", quic]).unwrap();
+    repeated.validate().unwrap();
+    assert_eq!(repeated.listen.len(), 2);
 }
 
 #[test]

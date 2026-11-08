@@ -29,7 +29,7 @@ const FOREIGN_FLAGS: [&str; 1] = ["--node"];
 /// flag and what its cell must start with. The test that derives the
 /// expectations refuses a multi-valued default that is not listed here, and
 /// pins the values, so a change of either side fails until both are updated.
-const PROSE_DEFAULTS: [(&str, &str); 1] = [("--listen", "TCP and QUIC on any interface, port 0")];
+const PROSE_DEFAULTS: [(&str, &str); 0] = [];
 
 /// Flags with no `clap` default because the value is computed from the machine
 /// when the flag is not given: the flag and what its cell must start with
@@ -46,7 +46,7 @@ const COMPUTED_DEFAULTS: [(&str, &str); 2] = [
 
 /// The values `--listen` has when it is not given (pinned, see
 /// [`PROSE_DEFAULTS`]).
-const LISTEN_DEFAULTS: [&str; 2] = ["/ip4/0.0.0.0/tcp/0", "/ip4/0.0.0.0/udp/0/quic-v1"];
+const LISTEN_DEFAULTS: [&str; 1] = ["/ip4/0.0.0.0/tcp/0"];
 
 /// What the guide must say about one setting.
 #[derive(Debug, PartialEq, Eq)]
@@ -611,8 +611,8 @@ fn a_wrong_no_default_is_reported() {
 #[test]
 fn a_changed_listen_wording_is_reported() {
     let guide = edited(
-        "TCP and QUIC on any interface, port 0",
-        "TCP on any interface, port 4001",
+        "`/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0)",
+        "`/ip4/0.0.0.0/tcp/4001` (TCP on any interface, port 4001)",
     );
     let found = problems(&guide, &expected_settings());
     assert!(has_message(&found, "--listen has default"), "{found:?}");
@@ -682,4 +682,67 @@ fn env_tokens_keep_digits_and_skip_the_placeholder() {
         tokens,
         BTreeSet::from(["PIGEON_IPV4_PREFIX_BITS".to_owned()])
     );
+}
+
+/// The QUIC residual of spec section 4.5 ("Residual, QUIC listener turned on
+/// by its owner"), one string. It is the text the user signs,
+/// so the four documents that hold it must read the same word for word; a change
+/// here is a change of the signed text. The "user sign-off pending" marker and
+/// the date of the signature stand outside it, in the surrounding text.
+const SIGNED_QUIC_RESIDUAL: &str = "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured";
+
+/// The documents that hold [`SIGNED_QUIC_RESIDUAL`] verbatim, by path from the
+/// repository root.
+const SIGNED_QUIC_RESIDUAL_HOMES: [&str; 4] = [
+    "docs/architecture/v1-design.md",
+    "docs/security/threat-model.md",
+    "docs/security/M1-review.md",
+    "docs/guide/node.md",
+];
+
+/// `text` with every run of white space (a hard wrap too) as one space.
+fn collapse_white_space(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// How many times `signed` stands in `home`, wrapping aside.
+fn occurrences_of(signed: &str, home: &str) -> usize {
+    collapse_white_space(home)
+        .matches(&collapse_white_space(signed))
+        .count()
+}
+
+#[test]
+fn the_signed_quic_residual_reads_the_same_in_every_home() {
+    for home in SIGNED_QUIC_RESIDUAL_HOMES {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(home);
+        let text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("{home}: {err}"));
+        assert_eq!(
+            occurrences_of(SIGNED_QUIC_RESIDUAL, &text),
+            1,
+            "{home} must hold the signed QUIC residual exactly once"
+        );
+    }
+}
+
+#[test]
+fn a_changed_or_repeated_signed_text_is_reported() {
+    let signed = SIGNED_QUIC_RESIDUAL;
+    assert_eq!(occurrences_of(signed, &format!("a {signed} b")), 1);
+    assert_eq!(occurrences_of(signed, &format!("{signed}\n{signed}")), 2);
+    let wrapped = signed.replacen(' ', "\n", 5);
+    assert_eq!(
+        occurrences_of(signed, &wrapped),
+        1,
+        "a hard wrap is not a change"
+    );
+    let changed = signed.replacen("three times", "four times", 1);
+    assert_ne!(
+        changed, signed,
+        "the negative control must change something"
+    );
+    assert_eq!(occurrences_of(signed, &changed), 0);
+    assert_eq!(occurrences_of(signed, ""), 0);
 }

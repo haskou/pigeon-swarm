@@ -11,9 +11,13 @@
 //!
 //! What this does *not* bound: the work done before the swarm learns of a
 //! connection. QUIC accepts every Initial and pays the handshake crypto first
-//! (ADR 0003 F10, ADR 0009 §2.5 f); that is PS-182 and PS-190. The gate acts
-//! on real sources, after the transport, and a spoofing attacker never reaches
-//! it with a completed handshake.
+//! (ADR 0003 F10, ADR 0009 §2.5 f); that is PS-182 and PS-190, and the node
+//! has no QUIC listener unless its owner passes a QUIC address to `--listen`.
+//! The gate acts on real sources, after the transport. A spoofing attacker
+//! never reaches it with a completed handshake, so it never holds an
+//! established slot; but a QUIC Initial takes a pending slot before its
+//! handshake, and that slot is held until the handshake times out (spec
+//! section 4.5, "Residual, QUIC listener turned on by its owner").
 
 mod ledger;
 mod source_prefix;

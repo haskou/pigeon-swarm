@@ -261,8 +261,8 @@ f08_make_unconfirmed() {
       return 0
     fi
     if [ "$F01_RC" -ne 0 ]; then
-      if grep -q -F 'is unconfirmed and is kept' "$F01_DIR/$fm8_run/stderr"; then
-        pass "F08: a recovery whose id another device took ends with its profile unconfirmed ($fm8_run)"
+      if ck_kept_profile_refusal_ok "$(cat "$F01_DIR/$fm8_run/stderr")"; then
+        pass "F08: a recovery whose id another device took ends with its profile kept and the refusal printed ($fm8_run)"
         F08_PROFILE="$fm8_run.db"
         F08_TRY_DIR="$F01_DIR/$fm8_run"
         return 0
@@ -308,6 +308,8 @@ f08_run() {
   if f08_collect disk/profile; then f08_check_profiles "$F01_DIR/disk/profile"; fi
   docker logs "$F01_NODE" >"$F01_DIR/node.stdout" 2>"$F01_DIR/node.stderr" \
     || { cat "$F01_DIR/node.stderr" >&2; fail "F08: docker logs of the node failed"; }
+  # After every step and before f01_cleanup removes the node.
+  check_node_listen "F08a node" "$F01_NODE" "$F01_DIR/listen" real
   docker cp "$F01_NODE:/data" "$F01_DIR/disk/node" >"$F01_DIR/cp-node.log" 2>&1 \
     || { cat "$F01_DIR/cp-node.log" >&2; fail "F08: cannot copy /data of the node"; }
 }

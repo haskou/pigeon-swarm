@@ -52,7 +52,7 @@ x-after-dht: &after-dht
 # environment only when set (a libp2p peer id is random per start, so run.sh
 # reads the dht's `LISTEN` line and builds /ip4/<dht ip>/tcp/4001/p2p/<id>).
 x-node-env: &node-env
-  PIGEON_LISTEN: /ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1
+  PIGEON_LISTEN: /ip4/0.0.0.0/tcp/4001
   PIGEON_PEERS:
   # The skeleton flow (PS-016) registers one mailbox per CLI on its node. The
   # node owner opts in and sets a limit (the spec gives no number: crates/node
@@ -65,7 +65,7 @@ services:
     <<: *node
     hostname: dht
     environment:
-      PIGEON_LISTEN: /ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1
+      PIGEON_LISTEN: /ip4/0.0.0.0/tcp/4001
     networks:
       swarm:
         ipv4_address: ${E2E_DHT_IP:-10.231.77.10}   # must lie inside E2E_SUBNET

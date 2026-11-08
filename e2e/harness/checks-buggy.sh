@@ -12,7 +12,7 @@
 # PLANTED lists the case groups (the `G=` names in selftest.sh) that carry a bug.
 
 # Exported because selftest.sh, which sources this file, reads it.
-export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan listen_addr payload_match profile_files trap_status"
+export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan listen_addr tcp_listen listen_env kept_profile payload_match profile_files trap_status"
 
 # accepts any gid, even 0 ("65532:0"), and any non-empty text without a colon
 ck_user_ok() {
@@ -153,6 +153,36 @@ node_listen_addr() {
   nl_addr=$(printf '%s\n' "${1:-}" | awk '$1 == "LISTEN" { print $2; exit }')
   [ -n "$nl_addr" ] || return 1
   printf '%s\n' "$nl_addr"
+}
+
+# ck_tcp_listen_ok: reads the first LISTEN line only, and refuses only the text
+# `quic-v1` (the `exit` of the buggy node_listen_addr above; a later quic-v1
+# line, a draft-29 `quic` line and a bare UDP line pass)
+ck_tcp_listen_ok() {
+  tl_first=$(printf '%s\n' "${1:-}" | awk '$1 == "LISTEN" { print $2; exit }')
+  [ -n "$tl_first" ] || return 1
+  case "$tl_first" in
+    *quic-v1*) return 1 ;;
+  esac
+  return 0
+}
+
+# ck_listen_env_tcp_ok: looks at the first comma entry only
+ck_listen_env_tcp_ok() {
+  le_first=${1%%,*}
+  case "$le_first" in
+    /ip4/*/tcp/[0-9]*|/ip6/*/tcp/[0-9]*) return 0 ;;
+  esac
+  return 1
+}
+
+# ck_kept_profile_refusal_ok: any text that says `kept` passes (the old wording
+# `is unconfirmed and is kept`, a refusal without the ways to settle it)
+ck_kept_profile_refusal_ok() {
+  case "${1:-}" in
+    *kept*) return 0 ;;
+  esac
+  return 1
 }
 
 # ck_payload_match_ok: a substring is enough ("no payload matches" passes)

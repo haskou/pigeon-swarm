@@ -297,6 +297,8 @@ f01_run() {
 
   docker logs "$F01_NODE" >"$F01_DIR/node.stdout" 2>"$F01_DIR/node.stderr" \
     || { cat "$F01_DIR/node.stderr" >&2; fail "F01: docker logs of the node failed"; }
+  # After every step and before f01_cleanup removes the node.
+  check_node_listen "F01 node" "$F01_NODE" "$F01_DIR/listen" real
   mkdir -p "$F01_DIR/disk"
   docker cp "$F01_NODE:/data" "$F01_DIR/disk/node" >"$F01_DIR/cp-node.log" 2>&1 \
     || { cat "$F01_DIR/cp-node.log" >&2; fail "F01: cannot copy /data of the node"; }

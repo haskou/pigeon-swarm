@@ -365,6 +365,53 @@ expect_fail "listen: log text"                quiet node_listen_addr "INFO LISTE
 expect_fail "listen: no port"                 quiet node_listen_addr "$good_listen" ""
 expect_fail "listen: non-numeric port"        quiet node_listen_addr "$good_listen" "40.1"
 
+grp tcp_listen
+tcp1="LISTEN /ip4/10.231.77.2/tcp/4001/p2p/12D3KooWAbc123"
+tcp2="LISTEN /ip4/172.18.0.5/tcp/4001/p2p/12D3KooWAbc123"
+tcp6="LISTEN /ip6/fd00::5/tcp/4001/p2p/12D3KooWAbc123"
+quic1="LISTEN /ip4/10.231.77.2/udp/4001/quic-v1/p2p/12D3KooWAbc123"
+cr=$(printf '\r')
+expect_ok   "tcp listen: one ip4 line"            ck_tcp_listen_ok "$tcp1"
+expect_ok   "tcp listen: two interfaces"          ck_tcp_listen_ok "$tcp1${nl}$tcp2"
+expect_ok   "tcp listen: an ip6 line"             ck_tcp_listen_ok "$tcp6"
+expect_ok   "tcp listen: a line ending in CR"     ck_tcp_listen_ok "$tcp1$cr"
+expect_fail "tcp listen: empty"                   ck_tcp_listen_ok ""
+expect_fail "tcp listen: one quic-v1 line"        ck_tcp_listen_ok "$quic1"
+expect_fail "tcp listen: tcp then quic-v1"        ck_tcp_listen_ok "$tcp1${nl}$quic1"
+expect_fail "tcp listen: quic-v1 then tcp"        ck_tcp_listen_ok "$quic1${nl}$tcp1"
+expect_fail "tcp listen: tcp then udp quic draft-29" ck_tcp_listen_ok "$tcp1${nl}LISTEN /ip4/10.231.77.2/udp/4001/quic/p2p/12D3KooWAbc123"
+expect_fail "tcp listen: ip6 udp quic-v1"         ck_tcp_listen_ok "LISTEN /ip6/fd00::5/udp/4001/quic-v1/p2p/12D3KooWAbc123"
+expect_fail "tcp listen: bare udp"                ck_tcp_listen_ok "$tcp1${nl}LISTEN /ip4/10.231.77.2/udp/4001/p2p/12D3KooWAbc123"
+expect_fail "tcp listen: webrtc-direct"           ck_tcp_listen_ok "$tcp1${nl}LISTEN /ip4/10.231.77.2/udp/4001/webrtc-direct/p2p/12D3KooWAbc123"
+expect_fail "tcp listen: tcp line then a quic-v1 line ending in CR" ck_tcp_listen_ok "$tcp1${nl}$quic1$cr"
+expect_fail "tcp listen: a compose log prefix"    ck_tcp_listen_ok "node1  | $tcp1"
+expect_fail "tcp listen: LISTEN without address"  ck_tcp_listen_ok "LISTEN"
+expect_fail "tcp listen: tcp without peer id"     ck_tcp_listen_ok "LISTEN /ip4/10.231.77.2/tcp/4001"
+expect_fail "tcp listen: an extra field"          ck_tcp_listen_ok "$tcp1 extra"
+expect_fail "tcp listen: a text line"             ck_tcp_listen_ok "$tcp1${nl}the node is up"
+expect_fail "tcp listen: a blank line between"    ck_tcp_listen_ok "$tcp1${nl}${nl}$tcp2"
+
+grp listen_env
+expect_ok   "listen env: one tcp"                 ck_listen_env_tcp_ok "/ip4/0.0.0.0/tcp/4001"
+expect_ok   "listen env: two tcp"                 ck_listen_env_tcp_ok "/ip4/0.0.0.0/tcp/4001,/ip6/::/tcp/4001"
+expect_fail "listen env: unset or empty"          ck_listen_env_tcp_ok ""
+expect_fail "listen env: tcp then quic-v1"        ck_listen_env_tcp_ok "/ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/udp/4001/quic-v1"
+expect_fail "listen env: quic-v1 first"           ck_listen_env_tcp_ok "/ip4/0.0.0.0/udp/4001/quic-v1,/ip4/0.0.0.0/tcp/4001"
+expect_fail "listen env: udp only"                ck_listen_env_tcp_ok "/ip4/0.0.0.0/udp/4001"
+expect_fail "listen env: a trailing comma"        ck_listen_env_tcp_ok "/ip4/0.0.0.0/tcp/4001,"
+expect_fail "listen env: a second line"           ck_listen_env_tcp_ok "/ip4/0.0.0.0/tcp/4001${nl}/ip4/0.0.0.0/udp/4001/quic-v1"
+
+grp kept_profile
+kept_ok="the list the node serves revokes this device's key; the profile at /profile/a.db is kept: leave the file where it is and, with the same --profile and --node, settle it with \`recover --finish\` or \`recover --give-up\`, or with \`recover --resume\`"
+expect_ok   "kept profile: the current wording"   ck_kept_profile_refusal_ok "$kept_ok"
+expect_fail "kept profile: empty"                 ck_kept_profile_refusal_ok ""
+expect_fail "kept profile: the older wording"     ck_kept_profile_refusal_ok "the profile at /profile/a.db is unconfirmed and is kept; \`recover --finish\` or \`recover --give-up\`"
+expect_fail "kept profile: no way to settle"      ck_kept_profile_refusal_ok "the profile at /profile/a.db is kept: leave the file where it is"
+expect_fail "kept profile: only --finish"         ck_kept_profile_refusal_ok "the profile at /profile/a.db is kept: leave the file where it is; \`recover --finish\`"
+expect_fail "kept profile: a removal advice"      ck_kept_profile_refusal_ok "$kept_ok; remove the file"
+expect_fail "kept profile: recover again"         ck_kept_profile_refusal_ok "$kept_ok; recover again"
+expect_fail "kept profile: the profile is gone"   ck_kept_profile_refusal_ok "the profile was removed; \`recover --finish\` \`recover --give-up\`"
+
 grp payload_match
 expect_ok   "match: the line"                 ck_payload_match_ok "payload matches"
 expect_ok   "match: among other lines"        ck_payload_match_ok "log${nl}payload matches${nl}more"

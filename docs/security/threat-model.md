@@ -904,7 +904,7 @@ one-to-one messages is protected against recorded traffic (PQXDH, then the Tripl
 [ADR 0012 §2.6](../adr/0012-crypto-agility-and-pq-roadmap.md#26-one-to-one-chats-stage-q0)); community content is not,
 yet (stage Q1, [ADR 0012 §2.5](../adr/0012-crypto-agility-and-pq-roadmap.md#25-stages-of-the-post-quantum-roadmap)).
 The `IdentityDoc`, the `DeviceList` and the `Profile` carry an `XEdDSA` and an ML-DSA-65 signature, and a verifier
-requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Three things
+requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Four things
 this does not close are recorded here, in the form of section 2.9: what the attacker can do, the bound today, and what
 closes it. The cards PQ-7, PQ-16 and PQ-18 are those of
 [ADR 0012 §4.2](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card). The page does not claim more than
@@ -987,6 +987,40 @@ the bound.
   [ADR 0012 §4.2, PQ-7, criterion 1](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)); that is
   wording, not a fix.
 
+**Forgery or withdrawal of handle entries.**
+
+- *Attacker:* the same attacker, against an account's username. A `HandleEntry` carries the account's classical
+  identity key and is signed by that key alone
+  ([spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)), and it stays
+  classical: its forgery column reads "Open"
+  ([ADR 0012 §1.3, row "Handle entries, mailbox proofs"](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory);
+  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-open-values-and-questions-not-invented-here)).
+  The attacker who derived that private key can therefore sign valid entries and withdrawals for the account in every
+  network the account belongs to: withdraw its entries, so that a lookup finds the handle withdrawn and a search by
+  name no longer lists it; publish names the user did not choose, also in a network where the user chose not to
+  publish, which makes the account findable and its networks linkable by name there
+  ([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)); or publish an entry with the highest `version`
+  the counter holds, which the account's own later entries under that key cannot exceed, so nodes refuse them for as
+  long as they keep that version, at least 90 days after its `published_at`
+  ([spec §3.6.5](../architecture/v1-design.md#365-rename-release-and-expiry)). The attacker needs no full-handle
+  collision for any of this. The lock-out by `version` is an inference from the verifier rules of spec §3.6.4 and the
+  retention rule of spec §3.6.5, not a separate statement of the spec or of ADR 0012.
+- *Bound today:* the attacker must hold a quantum computer. A forged entry still names the account's own `AccountId`,
+  because the verifier checks that it is the hash of the identity key in the entry
+  ([spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)), so it cannot
+  make a lookup lead to another account: the harm is to the account's name, to whether it is found, and to the
+  networks where it appears by name. Contacts are pinned by `AccountId`, and links, QR codes and invitations carry the
+  full `AccountId` and never go through a lookup by handle
+  ([spec §3.6.6, items 9 and 10](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation)). What the
+  attacker can do with the account beyond its name is the first two residuals of this section.
+- *Closes it:* nothing in ADR 0012. `HandleEntry` stays classical by the user decision of question Q6, and no card of
+  the roadmap covers it
+  ([ADR 0012 §2.8, "Plan"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
+  [ADR 0012 §4.1](../adr/0012-crypto-agility-and-pq-roadmap.md#41-table)). An ML-DSA-65 signature (3 309 bytes) does
+  not fit in the 256-byte limit of a `HandleEntry`
+  ([ADR 0012 §2.8, "Size check against the spec"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)),
+  so closing it needs a new decision on the record and its limit.
+
 ## 3. Custom constructions that need external review
 
 The spec lists the constructions that are ours although built from standard primitives: identity derivation from the
@@ -1024,3 +1058,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Stream count": the node's inbound stream cap (16 per protocol, validated 1 to 99), the codec bound that a request is read before the rate check (by constant name, not 64 KiB), that the cap bounds streams and not memory, and the log summary; the page cites the spec |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the residual in numbers, user sign-off pending, the established-slot and IPv6 /48 and 6to4 cases, one closer set (the two cards of slice M2.1) |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the user signed the residual of spec §4.5 ("Residual, half-open and established connections"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |
+| 2026-11-08 | [ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory) | Section 2.12: a fourth residual, forgery or withdrawal of handle entries by an attacker who derives the classical identity key, added at the end of the section, in the form of section 2.9; the introduction says four things instead of three. No other text changed |

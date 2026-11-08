@@ -11,12 +11,16 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    num::NonZeroU64,
     path::PathBuf,
 };
 
-use clap::{ArgAction, CommandFactory as _};
+use clap::{ArgAction, CommandFactory as _, Parser as _};
 
-use crate::config::Config;
+use crate::{
+    config::Config,
+    store::{MIN_MAILBOX_BYTES, mailbox_byte_cap},
+};
 
 /// Heading (without `## `) of the section that holds the settings table.
 const SETTINGS_HEADING: &str = "Settings";
@@ -684,6 +688,115 @@ fn env_tokens_keep_digits_and_skip_the_placeholder() {
     );
 }
 
+/// Heading (without `### `) of the section that states the share of a mailbox.
+const SHARE_HEADING: &str = "The share of one mailbox";
+
+/// `--max-mailboxes` of the worked example of that section, which also uses the
+/// default of `--max-total-bytes`.
+const SHARE_EXAMPLE_MAILBOXES: u64 = 100;
+
+/// The text under the `### ` heading `heading`, up to the next heading of any
+/// level, with its white space collapsed so a hard wrap is no change.
+fn subsection_text(guide: &str, heading: &str) -> Option<String> {
+    let mut lines = guide.lines();
+    lines.find(|line| {
+        line.strip_prefix("### ")
+            .is_some_and(|title| title.trim() == heading)
+    })?;
+    let body: Vec<&str> = lines.take_while(|line| !line.starts_with('#')).collect();
+    Some(collapse_white_space(&body.join("\n")))
+}
+
+/// What the section must say about the share of a mailbox, each item derived
+/// from the code, and what it lacks.
+fn share_problems(guide: &str) -> Vec<String> {
+    let Some(text) = subsection_text(guide, SHARE_HEADING) else {
+        return vec![format!("no section `### {SHARE_HEADING}`")];
+    };
+    let default_total = Config::try_parse_from(["pigeon-node"])
+        .unwrap()
+        .max_total_bytes;
+    let example = mailbox_byte_cap(
+        default_total,
+        0,
+        NonZeroU64::new(SHARE_EXAMPLE_MAILBOXES),
+        MIN_MAILBOX_BYTES,
+    )
+    .unwrap();
+    // The two fixes the start refusal prints, which the guide must name too.
+    let refusal = mailbox_byte_cap(MIN_MAILBOX_BYTES, 0, NonZeroU64::new(2), MIN_MAILBOX_BYTES)
+        .unwrap_err()
+        .to_string();
+    let mut expected = vec![
+        format!(
+            "`--max-mailboxes {SHARE_EXAMPLE_MAILBOXES}`, each mailbox may hold {example} bytes"
+        ),
+        format!("under 1 MiB ({MIN_MAILBOX_BYTES} bytes) per mailbox"),
+        format!(
+            "holds at most {} mailboxes",
+            default_total / MIN_MAILBOX_BYTES
+        ),
+        "the larger of the number of mailboxes the node holds when it starts and `--max-mailboxes`"
+            .to_owned(),
+        // A mailbox over its new share keeps its blobs and its excess is checked
+        // at the start (`mailbox_byte_cap_over`).
+        "adds up what every mailbox holds above its share".to_owned(),
+        "refuses to start when that sum is more than the remainder of the total".to_owned(),
+        "`--intro-budget-bytes`".to_owned(),
+        "17/16 of `--max-total-bytes` at the defaults".to_owned(),
+    ];
+    for fix in ["raise --max-total-bytes", "lower --max-mailboxes"] {
+        assert!(
+            refusal.contains(fix),
+            "the refusal no longer says `{fix}`: {refusal}"
+        );
+        let (verb, flag) = fix.split_once(' ').unwrap();
+        expected.push(format!("{verb} `{flag}` to"));
+    }
+    expected
+        .into_iter()
+        .filter(|part| !text.contains(part.as_str()))
+        .map(|part| format!("the section lacks `{part}`"))
+        .collect()
+}
+
+#[test]
+fn the_guide_states_the_share_of_a_mailbox_with_the_numbers_of_the_code() {
+    let found = share_problems(&real_guide());
+    assert!(found.is_empty(), "docs/guide/node.md: {found:#?}");
+}
+
+#[test]
+fn a_wrong_example_share_in_the_guide_is_reported() {
+    let guide = edited(
+        "each mailbox may hold 10737418 bytes",
+        "each mailbox may hold 10737419 bytes",
+    );
+    let found = share_problems(&guide);
+    assert!(
+        has_message(&found, "each mailbox may hold 10737418 bytes"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_guide_without_the_floor_or_a_named_fix_is_reported() {
+    let guide = edited("under 1 MiB (1048576 bytes)", "under some floor");
+    assert!(has_message(
+        &share_problems(&guide),
+        "under 1 MiB (1048576 bytes)"
+    ));
+    let guide = edited("or lower `--max-mailboxes` to", "or hold fewer to");
+    assert!(has_message(
+        &share_problems(&guide),
+        "lower `--max-mailboxes` to"
+    ));
+    assert_eq!(
+        share_problems(""),
+        ["no section `### The share of one mailbox`"]
+    );
+}
+
 /// The QUIC residual of spec section 4.5 ("Residual, QUIC listener turned on
 /// by its owner"), one string. It is the text the user signs,
 /// so the four documents that hold it must read the same word for word; a change
@@ -745,4 +858,222 @@ fn a_changed_or_repeated_signed_text_is_reported() {
     );
     assert_eq!(occurrences_of(signed, &changed), 0);
     assert_eq!(occurrences_of(signed, ""), 0);
+}
+
+/// The bullet "Mailbox slots" of `adr`, white space collapsed: from its `- **`
+/// marker to the first blank line or heading, which ends a bullet. It is the
+/// last bullet of its section, so ending it at the next bullet alone would read
+/// on through the following sections.
+fn slots_row_in(adr: &str) -> Option<String> {
+    let row = &adr[adr.find("- **Mailbox slots")?..];
+    let end = row
+        .find("\n\n")
+        .into_iter()
+        .chain(row.find("\n#"))
+        .chain(row.find("\n- "))
+        .min()
+        .unwrap_or(row.len());
+    Some(row[..end].split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The text of the ADR row "Mailbox slots" and the tests it names.
+fn mailbox_slots_row() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/adr/0021-mailbox-write-permission.md");
+    slots_row_in(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn the_mailbox_slots_row_ends_with_its_own_bullet() {
+    let row = mailbox_slots_row();
+    assert!(
+        row.ends_with("(the same limit `total_bytes` has)."),
+        "{row}"
+    );
+    assert!(!row.contains("Alternatives rejected"), "{row}");
+    assert!(row.len() < 3000, "the row read is {} characters", row.len());
+}
+
+#[test]
+fn a_figure_planted_after_the_row_does_not_satisfy_the_row_pins() {
+    let figures = row_fill_figures();
+    let planted = figures.join(" ");
+    // A row with none of the figures, then a blank line, then a paragraph that
+    // has all of them: only the row counts.
+    let adr = format!(
+        "- **Mailbox slots (x).** no figures here, `a_planted_name` (`crates/node/src/gone.rs`).\n  \
+         continued.\n\n## 5. Next section\n\n{planted}\n"
+    );
+    let row = slots_row_in(&adr).unwrap();
+    assert!(row.ends_with("continued."), "{row}");
+    assert_eq!(row_fill_problems(&row).len(), figures.len());
+    assert_eq!(tests_named_by(&row).len(), 1);
+    // The same holds when only a heading, or only the next bullet, ends the row.
+    for tail in ["\n## Next\n", "\n- **Other.** "] {
+        let adr = format!("- **Mailbox slots (x).** none.{tail}{planted}\n");
+        assert_eq!(
+            row_fill_problems(&slots_row_in(&adr).unwrap()).len(),
+            figures.len()
+        );
+    }
+}
+
+/// Seconds a source needs to take `slots` mailbox slots with `Register`
+/// requests at `rate` a second after a burst of `burst`.
+fn seconds_to_fill(slots: u64, burst: u64, rate: u64) -> f64 {
+    let after_burst = u32::try_from(slots.saturating_sub(burst)).unwrap();
+    f64::from(after_burst) / f64::from(u32::try_from(rate).unwrap())
+}
+
+/// A count written the way the ADR writes it: groups of three digits apart by a
+/// plain space ("1 024").
+fn grouped_by_three(count: u64) -> String {
+    let digits = count.to_string();
+    let mut grouped = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(' ');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+/// The fill figures of the row "Mailbox slots", derived from the defaults of
+/// the registration limiter ([`Config`]: one connection's rate and burst, and
+/// the connections of one source prefix) and the slots of the floor.
+fn row_fill_figures() -> Vec<String> {
+    let config = Config::try_parse_from(["pigeon-node"]).unwrap();
+    let slots = config.max_total_bytes / MIN_MAILBOX_BYTES;
+    let rate = u64::from(config.requests_per_second.get());
+    let burst = u64::from(config.request_burst.get());
+    let connections = u64::from(config.max_incoming_per_prefix);
+    let (prefix_rate, prefix_burst) = (rate * connections, burst * connections);
+    let connection = seconds_to_fill(slots, burst, rate);
+    let prefix = seconds_to_fill(slots, prefix_burst, prefix_rate);
+    // "about 100 s" is the time to the nearest ten seconds; "under 5 s" is the
+    // whole second above the prefix time.
+    let about = (connection / 10.0).round() * 10.0;
+    let under = prefix.ceil();
+    vec![
+        format!("{} slots in about {about} s", grouped_by_three(slots)),
+        format!("{rate} a second after a burst of {burst}"),
+        format!("in under {under} s from one source prefix"),
+        format!("{prefix_rate} a second after a burst of {prefix_burst}"),
+    ]
+}
+
+/// What the row lacks of the fill figures.
+fn row_fill_problems(row: &str) -> Vec<String> {
+    row_fill_figures()
+        .into_iter()
+        .filter(|figure| !row.contains(figure.as_str()))
+        .map(|figure| format!("the row lacks `{figure}`"))
+        .collect()
+}
+
+#[test]
+fn the_mailbox_slots_row_states_its_bound_its_pins_and_that_nobody_has_signed_it() {
+    let row = mailbox_slots_row();
+    // The bound in numbers of the floor: 1 GiB over 1 MiB.
+    assert_eq!(MIN_MAILBOX_BYTES, 1 << 20, "the row says 1 MiB");
+    for number in ["1 MiB", "1 024 mailboxes"] {
+        assert!(row.contains(number), "the row lacks `{number}`");
+    }
+    // The fill times come from the defaults of the registration limiter.
+    let found = row_fill_problems(&row);
+    assert!(found.is_empty(), "{found:#?}");
+    // Not signed yet: the marker stays until the user signs.
+    assert!(row.contains("user sign-off pending"), "{row}");
+    assert!(!row.contains("signed by the user"), "{row}");
+    // No closing card, and why.
+    assert!(row.contains("No closing card, and why none"), "{row}");
+}
+
+#[test]
+fn a_fill_time_in_the_row_that_the_limiter_does_not_give_is_reported() {
+    let row = mailbox_slots_row();
+    for (right, wrong, lacks) in [
+        ("in about 100 s", "in about 90 s", "slots in about 100 s"),
+        (
+            "in under 5 s from one source prefix",
+            "in under 4 s from one source prefix",
+            "in under 5 s from one source prefix",
+        ),
+        ("burst of 320", "burst of 160", "burst of 320"),
+    ] {
+        assert!(
+            row.contains(right),
+            "the control must change the row: {right}"
+        );
+        let found = row_fill_problems(&row.replace(right, wrong));
+        assert!(has_message(&found, lacks), "{found:?}");
+    }
+}
+
+/// Each test the row names as `` `name` (`path.rs`) ``: its name and its path
+/// from the repository root.
+fn tests_named_by(row: &str) -> Vec<(String, String)> {
+    let parts: Vec<&str> = row.split('`').collect();
+    // Odd parts are the text between a pair of backticks.
+    (1..parts.len().saturating_sub(2))
+        .step_by(2)
+        .filter(|&index| {
+            parts[index + 1].trim() == "("
+                && std::path::Path::new(parts[index + 2])
+                    .extension()
+                    .is_some_and(|ext| ext == "rs")
+        })
+        .map(|index| (parts[index].to_owned(), parts[index + 2].to_owned()))
+        .collect()
+}
+
+/// The tests among `named` that no file holds as a function, each as a message.
+fn missing_tests(root: &std::path::Path, named: &[(String, String)]) -> Vec<String> {
+    named
+        .iter()
+        .filter(|(name, file)| {
+            std::fs::read_to_string(root.join(file))
+                .map_or(true, |source| !source.contains(&format!("fn {name}(")))
+        })
+        .map(|(name, file)| format!("{file} has no test {name}"))
+        .collect()
+}
+
+/// The repository root, from the crate directory.
+fn repository_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+#[test]
+fn every_test_the_mailbox_slots_row_names_exists() {
+    let named = tests_named_by(&mailbox_slots_row());
+    // The row names its pins; a row that names none would pass for nothing.
+    assert!(named.len() >= 2, "the row names {named:?}");
+    let missing = missing_tests(&repository_root(), &named);
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
+#[test]
+fn a_test_the_row_names_but_no_file_holds_is_reported() {
+    let row = mailbox_slots_row();
+    let renamed = row.replace(
+        "a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below",
+        "a_store_that_no_file_defines",
+    );
+    assert_ne!(renamed, row, "the control must change the row");
+    let missing = missing_tests(&repository_root(), &tests_named_by(&renamed));
+    assert_eq!(
+        missing,
+        ["crates/node/tests/integration/registration.rs has no test a_store_that_no_file_defines"]
+    );
+    // A pin whose file does not exist is reported too.
+    let moved = row.replace(
+        "crates/node/src/registration/tests.rs",
+        "crates/node/src/gone.rs",
+    );
+    assert_eq!(
+        missing_tests(&repository_root(), &tests_named_by(&moved)).len(),
+        1
+    );
 }

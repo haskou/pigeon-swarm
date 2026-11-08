@@ -187,6 +187,7 @@ mod tests {
     const LIMITS: StoreLimits = StoreLimits {
         max_total_bytes: 100,
         max_blobs_per_mailbox: 3,
+        mailbox_slots: None,
     };
     const MAX_AGE: u64 = 15;
 

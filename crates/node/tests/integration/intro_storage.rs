@@ -6,11 +6,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::common;
 use crate::intro_common;
 use crate::linking_witness;
 
-use std::{fs, time::Duration};
+use std::{fs, num::NonZeroU64, time::Duration};
 
+use common::mailbox_owner::seed_blob;
 use intro_common::{BUCKET, GOOD_PROOF, Harness, KIB, MIB, queue_key, requester, settings};
 use libp2p::PeerId;
 use linking_witness::Temporary;
@@ -22,7 +24,8 @@ use pigeon_node::{
         ports::IntroQueueKeys as _,
     },
     store::{
-        MailboxStore as _, MemoryMailboxStore, ProvenBlob, PutOutcome as MailboxPut, StoreLimits,
+        MailboxStore as _, MemoryMailboxStore, ProvenBlob, PutOutcome as MailboxPut,
+        SqliteMailboxStore, StoreLimits,
     },
 };
 use pigeon_proto::{
@@ -318,6 +321,7 @@ fn a_full_intro_budget_leaves_a_contact_put_unaffected() {
     let mailboxes = MemoryMailboxStore::new(StoreLimits {
         max_total_bytes: 1 << 20,
         max_blobs_per_mailbox: 10,
+        mailbox_slots: None,
     });
     let (mailbox, blob) = (MailboxId::new([1; 32]), [0_u8; 1000]);
     let key = MailboxWriteKey::generate_for_tests().unwrap();
@@ -327,6 +331,54 @@ fn a_full_intro_budget_leaves_a_contact_put_unaffected() {
             .put(&mailbox, &ProvenBlob::new(&blob, proof))
             .unwrap(),
         MailboxPut::Stored
+    );
+}
+
+/// `max_total_bytes` does not cover the intro queues (ADR 0021 section 2.7,
+/// "Storage of its own"): their bytes count neither against the node total nor
+/// against the byte cap of a mailbox. The mailbox side is the node's own store
+/// (the one that enforces the floor); the intro side is the service with its
+/// own database and budget. No code connects the two budgets, so this test is
+/// the proof that none ever starts to.
+#[test]
+fn intro_bytes_do_not_count_against_the_mailbox_byte_cap() {
+    let harness = Harness::new(settings(16 * MIB, MIB));
+    harness.custodian(1, 1);
+    assert_eq!(
+        harness.write(&requester(1), 1, 1, BUCKET),
+        PutOutcome::Stored
+    );
+    // Two slots over 4 MiB: each mailbox may hold 2 MiB, which is eight blobs
+    // of 256 KiB; the intro blob above comes on top of the node total.
+    let directory = tempfile::tempdir().unwrap();
+    let mib = u64::try_from(MIB).unwrap();
+    let mailboxes = SqliteMailboxStore::open(
+        &directory.path().join("mailboxes.db"),
+        StoreLimits {
+            max_total_bytes: 4 * mib,
+            max_blobs_per_mailbox: 100,
+            mailbox_slots: NonZeroU64::new(2),
+        },
+    )
+    .unwrap();
+    assert_eq!(mailboxes.mailbox_byte_cap(), 2 * mib);
+    for mailbox in [MailboxId::new([1; 32]), MailboxId::new([2; 32])] {
+        for n in 0..8_u8 {
+            assert_eq!(
+                seed_blob(&mailboxes, &mailbox, &vec![n; 256 * KIB]),
+                MailboxPut::Stored
+            );
+        }
+        assert_eq!(
+            seed_blob(&mailboxes, &mailbox, &[9; 1]),
+            MailboxPut::QuotaExceeded
+        );
+    }
+    // The mailboxes are at the node total; an intro write is still accepted.
+    harness.custodian(1, 2);
+    assert_eq!(
+        harness.write(&requester(2), 1, 2, BUCKET),
+        PutOutcome::Stored
     );
 }
 

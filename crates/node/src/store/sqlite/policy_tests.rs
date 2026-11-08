@@ -21,6 +21,7 @@ const MARKER: &[u8] = b"PS559-MAILBOX-BLOB-MARKER-";
 const ROOMY: StoreLimits = StoreLimits {
     max_total_bytes: 1_000_000,
     max_blobs_per_mailbox: 10,
+    mailbox_slots: None,
 };
 
 /// A recognizable blob larger than a page, so it spans overflow pages.

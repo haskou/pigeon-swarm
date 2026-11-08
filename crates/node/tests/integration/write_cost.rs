@@ -31,13 +31,14 @@ use pigeon_node::{
     },
     registration::AdmissionPolicy,
     registry::{MailboxRegistry as _, MemoryMailboxRegistry},
-    store::{MemoryMailboxStore, StoreLimits},
+    store::{MemoryMailboxStore, SqliteMailboxStore, StoreLimits},
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox_v1::{
     Put, Request,
     limits::{MAX_BLOB_BYTES, MAX_REQUEST_BYTES},
 };
+use rusqlite::Connection;
 
 /// The largest blob: the 256 KiB bucket of spec section 4.5.
 const LARGEST_BLOB_BYTES: usize = 262_144;
@@ -93,6 +94,7 @@ fn make_fixture(blob_bytes: usize) -> Fixture {
         store: Arc::new(MemoryMailboxStore::new(StoreLimits {
             max_total_bytes: 1 << 30,
             max_blobs_per_mailbox: 10,
+            mailbox_slots: None,
         })),
         confirms: Arc::new(NoConfirms),
         clock: Arc::new(ManualClock::at_unix_secs(NOW_MS / 1000)),
@@ -189,5 +191,102 @@ fn the_cost_of_a_write_refused_at_its_most_expensive_point_is_reported() {
     println!(
         "{CONNECTIONS} x {REQUESTS_PER_SECOND} x (t_dec + t_sha + t_xv) = {:.3} CPU-seconds per second",
         worst_case.as_secs_f64()
+    );
+}
+
+/// The blob count of a full mailbox: the default of `--max-blobs-per-mailbox`.
+const FULL_MAILBOX_BLOBS: u32 = 10_000;
+
+/// The two queries a `Put` runs on one mailbox: the blob count that exists
+/// today and the byte sum of the per-mailbox byte cap (ADR 0021 section 2.14).
+const COUNT_QUERY: &str = "SELECT COUNT(*) FROM blobs WHERE mailbox_id = ?1";
+const SUM_QUERY: &str = "SELECT SUM(len) FROM blobs WHERE mailbox_id = ?1";
+
+/// A database file of the node's own schema holding `blobs` blobs of
+/// `blob_bytes` zero bytes in one mailbox, laid out as `put` lays them out
+/// (the row, then the blob on overflow pages); returns the file's directory
+/// and a fresh connection on it.
+fn filled_database(blobs: u32, blob_bytes: usize) -> (tempfile::TempDir, Connection) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mailboxes.db");
+    drop(
+        SqliteMailboxStore::open(
+            &path,
+            StoreLimits {
+                max_total_bytes: u64::MAX,
+                max_blobs_per_mailbox: blobs,
+                mailbox_slots: None,
+            },
+        )
+        .unwrap(),
+    );
+    let blob_bytes = i64::try_from(blob_bytes).unwrap();
+    let mut writer = Connection::open(&path).unwrap();
+    let transaction = writer.transaction().unwrap();
+    {
+        let mut insert = transaction
+            .prepare(
+                "INSERT INTO blobs (mailbox_id, len, blob, digest, proof)
+                 VALUES (?1, ?2, zeroblob(?2), randomblob(32), zeroblob(72))",
+            )
+            .unwrap();
+        for _ in 0..blobs {
+            insert
+                .execute(rusqlite::params![[7_u8; 32].as_slice(), blob_bytes])
+                .unwrap();
+        }
+    }
+    transaction.commit().unwrap();
+    drop(writer);
+    (directory, Connection::open(&path).unwrap())
+}
+
+fn query_number(connection: &Connection, query: &str) -> i64 {
+    connection
+        .query_row(query, [[7_u8; 32].as_slice()], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn the_byte_sum_and_the_blob_count_of_a_mailbox_agree_with_what_was_stored() {
+    let (_directory, connection) = filled_database(5, 1000);
+    assert_eq!(query_number(&connection, COUNT_QUERY), 5);
+    assert_eq!(query_number(&connection, SUM_QUERY), 5000);
+}
+
+#[test]
+#[ignore = "prints timings and writes a 2.5 GiB file; run on demand"]
+fn the_cost_of_the_byte_sum_of_a_full_mailbox_is_reported_against_the_count() {
+    let (_directory, connection) = filled_database(FULL_MAILBOX_BLOBS, LARGEST_BLOB_BYTES);
+    for query in [COUNT_QUERY, SUM_QUERY] {
+        let mut plan = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
+            .unwrap();
+        let rows: Vec<String> = plan
+            .query_map([[7_u8; 32].as_slice()], |row| row.get(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        println!("{query}  plan: {rows:?}");
+    }
+    let first_sum = {
+        let start = Instant::now();
+        let _ = query_number(&connection, SUM_QUERY);
+        start.elapsed()
+    };
+    let t_count = median(50, || {
+        let _ = query_number(&connection, COUNT_QUERY);
+    });
+    let t_sum = median(50, || {
+        let _ = query_number(&connection, SUM_QUERY);
+    });
+    println!(
+        "{FULL_MAILBOX_BLOBS} blobs of {LARGEST_BLOB_BYTES} bytes in one mailbox, median of 50 runs, release build"
+    );
+    println!("COUNT(*) WHERE mailbox_id   {t_count:?}");
+    println!("SUM(len) WHERE mailbox_id   {t_sum:?}   (first run {first_sum:?})");
+    println!(
+        "SUM / COUNT = {:.2}",
+        t_sum.as_secs_f64() / t_count.as_secs_f64()
     );
 }

@@ -17,7 +17,7 @@ use crate::common;
 
 use std::{fmt::Write as _, num::NonZeroU64, path::Path, sync::Arc};
 
-use common::{NodeProcess, random_mailbox};
+use common::{NodeProcess, mailbox_owner::seed_blob, random_mailbox};
 use pigeon_crypto::{
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
@@ -25,8 +25,8 @@ use pigeon_crypto::{
 };
 use pigeon_node::{
     registration::{AdmissionPolicy, RegisterDecision, RegistrationService},
-    registry::{MailboxRegistry as _, StoredFloor},
-    store::{MailboxStore as _, SqliteMailboxStore, StoreLimits},
+    registry::{MailboxRegistry as _, RegisterOutcome, StoredFloor},
+    store::{MIN_MAILBOX_BYTES, MailboxStore as _, PutOutcome, SqliteMailboxStore, StoreLimits},
 };
 use pigeon_proto::{mailbox::MailboxId, mailbox_v1::RegistrationRecord};
 use rusqlite::Connection;
@@ -34,6 +34,7 @@ use rusqlite::Connection;
 const LIMITS: StoreLimits = StoreLimits {
     max_total_bytes: 1 << 20,
     max_blobs_per_mailbox: 100,
+    mailbox_slots: None,
 };
 const DB_FILE: &str = "mailboxes.db";
 
@@ -100,6 +101,153 @@ fn a_record_sent_as_wire_bytes_reaches_the_database_file_and_survives_a_restart(
         Some(second)
     );
     assert_eq!(service.register(&sent(&first)), RegisterDecision::Denied);
+}
+
+/// Limits whose share of a mailbox is `total` over `slots` (or the held count).
+fn shared_limits(total: u64, slots: Option<u64>) -> StoreLimits {
+    StoreLimits {
+        max_total_bytes: total,
+        max_blobs_per_mailbox: 100,
+        mailbox_slots: slots.and_then(NonZeroU64::new),
+    }
+}
+
+#[test]
+fn a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let floor = MIN_MAILBOX_BYTES;
+    let store = SqliteMailboxStore::open(&path, shared_limits(2 * floor, Some(2))).unwrap();
+    assert_eq!(store.mailbox_byte_cap(), floor);
+    drop(store);
+    let error = SqliteMailboxStore::open(&path, shared_limits(2 * floor - 1, Some(2))).unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("--max-mailboxes"), "{text}");
+    assert!(text.contains(&format!("at least {}", 2 * floor)), "{text}");
+}
+
+#[test]
+fn a_node_with_closed_admission_and_no_mailbox_gives_one_mailbox_the_whole_total() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let store =
+        SqliteMailboxStore::open(&path, shared_limits(3 * MIN_MAILBOX_BYTES, None)).unwrap();
+    assert_eq!(store.mailbox_byte_cap(), 3 * MIN_MAILBOX_BYTES);
+    drop(store);
+    // The floor is about one mailbox too: a total below it is refused.
+    assert!(SqliteMailboxStore::open(&path, shared_limits(MIN_MAILBOX_BYTES - 1, None)).is_err());
+}
+
+#[test]
+fn lowering_max_mailboxes_below_the_held_count_divides_the_total_by_the_held_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let floor = MIN_MAILBOX_BYTES;
+    {
+        let store = SqliteMailboxStore::open(&path, shared_limits(8 * floor, Some(4))).unwrap();
+        for _ in 0..3 {
+            let record = MailboxRegistration::sign(
+                &MailboxKey::generate_for_tests().unwrap(),
+                1,
+                &write_public_key(),
+            )
+            .unwrap();
+            assert_eq!(
+                store.register(&record, admission(4)).unwrap(),
+                RegisterOutcome::Registered
+            );
+        }
+    }
+    // Two slots now, three mailboxes held: the three share the total, so the
+    // caps sum to the total and not past it.
+    let store = SqliteMailboxStore::open(&path, shared_limits(3 * floor, Some(2))).unwrap();
+    assert_eq!(store.mailbox_byte_cap(), floor);
+    drop(store);
+    // One byte less: refused, and only the total is named as the fix.
+    let error = SqliteMailboxStore::open(&path, shared_limits(3 * floor - 1, Some(2))).unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains(&format!("at least {}", 3 * floor)), "{text}");
+    assert!(!text.contains("--max-mailboxes"), "{text}");
+}
+
+/// A database that holds `bytes` in one mailbox, written by a node with
+/// `limits` (a larger share than the one a later start will give).
+fn database_with_one_mailbox_holding(path: &Path, limits: StoreLimits, bytes: u64) {
+    let store = SqliteMailboxStore::open(path, limits).unwrap();
+    let blob = vec![7; usize::try_from(bytes).unwrap()];
+    let mailbox_id = MailboxId::new([9; 32]);
+    assert_eq!(seed_blob(&store, &mailbox_id, &blob), PutOutcome::Stored);
+}
+
+/// The text of the refusal of a start with `limits`, or a failure if it starts.
+fn refusal_text(path: &Path, limits: StoreLimits) -> String {
+    match SqliteMailboxStore::open(path, limits) {
+        Ok(_) => panic!("the store must not open with {limits:?}"),
+        Err(error) => error.to_string(),
+    }
+}
+
+#[test]
+fn raising_max_mailboxes_over_a_full_mailbox_is_refused_and_the_named_fixes_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let floor = MIN_MAILBOX_BYTES;
+    // Two slots over 4 MiB gave the mailbox 2 MiB, and it filled them.
+    database_with_one_mailbox_holding(&path, shared_limits(4 * floor, Some(2)), 2 * floor);
+    // Four slots give 1 MiB: the mailbox holds 1 MiB over its share, and the
+    // total has nothing left after four shares to hold it.
+    let text = refusal_text(&path, shared_limits(4 * floor, Some(4)));
+    assert!(text.contains(&format!("at least {}", 8 * floor)), "{text}");
+    assert!(
+        text.contains("lower --max-mailboxes to at most 2"),
+        "{text}"
+    );
+    // Each fix named starts, and the old setting does.
+    for limits in [
+        shared_limits(8 * floor, Some(4)),
+        shared_limits(9 * floor, Some(4)),
+        shared_limits(4 * floor, Some(2)),
+    ] {
+        SqliteMailboxStore::open(&path, limits).unwrap();
+    }
+}
+
+#[test]
+fn opening_admission_over_a_mailbox_that_filled_the_whole_total_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let floor = MIN_MAILBOX_BYTES;
+    // Closed admission and no mailbox held: the one mailbox may hold the total.
+    database_with_one_mailbox_holding(&path, shared_limits(4 * floor, None), 3 * floor);
+    // Admission opened with two slots: the share is 2 MiB, 1 MiB is over it.
+    let text = refusal_text(&path, shared_limits(4 * floor, Some(2)));
+    assert!(text.contains(&format!("at least {}", 6 * floor)), "{text}");
+    assert!(
+        text.contains("lower --max-mailboxes to at most 1"),
+        "{text}"
+    );
+    for limits in [
+        shared_limits(6 * floor, Some(2)),
+        shared_limits(4 * floor, Some(1)),
+        shared_limits(4 * floor, None),
+    ] {
+        SqliteMailboxStore::open(&path, limits).unwrap();
+    }
+}
+
+#[test]
+fn a_mailbox_over_its_share_starts_when_the_remainder_of_the_total_holds_the_excess() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let floor = MIN_MAILBOX_BYTES;
+    database_with_one_mailbox_holding(&path, shared_limits(4 * floor, Some(2)), floor + 3);
+    // Four slots over 4 MiB + 3: the share is 1 MiB and 3 bytes are left over,
+    // exactly the bytes the mailbox holds above its share.
+    let store = SqliteMailboxStore::open(&path, shared_limits(4 * floor + 3, Some(4))).unwrap();
+    assert_eq!(store.mailbox_byte_cap(), floor);
+    drop(store);
+    // One byte less of room and the start is refused.
+    refusal_text(&path, shared_limits(4 * floor + 2, Some(4)));
 }
 
 #[test]

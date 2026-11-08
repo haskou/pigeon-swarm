@@ -16,11 +16,13 @@
 //! Each adapter lives in its own module: `memory` and `sqlite` (which splits
 //! blob storage from the mailbox key registry it also implements).
 
+mod mailbox_cap;
 mod memory;
 mod sqlite;
 
 use std::{
     fmt,
+    num::NonZeroU64,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
@@ -29,6 +31,8 @@ use pigeon_proto::mailbox::MailboxId;
 
 use crate::storage_policy::StoragePolicyError;
 
+pub use mailbox_cap::{MIN_MAILBOX_BYTES, MailboxCapError, Shortfall};
+pub(crate) use mailbox_cap::{mailbox_byte_cap, mailbox_byte_cap_over};
 pub use memory::MemoryMailboxStore;
 pub use sqlite::SqliteMailboxStore;
 
@@ -39,6 +43,11 @@ pub struct StoreLimits {
     pub max_total_bytes: u64,
     /// Most blobs in one mailbox.
     pub max_blobs_per_mailbox: u32,
+    /// `--max-mailboxes` when the node admits new mailboxes, `None` when it
+    /// does not. With the mailboxes already held it sets how many ways the
+    /// total is divided: no mailbox may hold more than its share
+    /// (`mailbox_cap`).
+    pub mailbox_slots: Option<NonZeroU64>,
 }
 
 /// Result of a write.
@@ -131,6 +140,12 @@ impl From<StoragePolicyError> for StoreError {
     }
 }
 
+impl From<MailboxCapError> for StoreError {
+    fn from(err: MailboxCapError) -> Self {
+        Self(err.to_string())
+    }
+}
+
 impl From<rusqlite::Error> for StoreError {
     fn from(err: rusqlite::Error) -> Self {
         Self(err.to_string())
@@ -183,6 +198,29 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What a mailbox and the node hold before a write, in the units of the quota.
+#[derive(Debug, Clone, Copy)]
+struct Occupancy {
+    /// Blobs in the mailbox.
+    mailbox_blobs: u64,
+    /// Bytes in the mailbox.
+    mailbox_bytes: u64,
+    /// Bytes in every mailbox of the node.
+    node_bytes: u64,
+}
+
+impl StoreLimits {
+    /// Whether a blob of `len` bytes may be added when the store holds
+    /// `occupancy`: the blob count of the mailbox, the bytes of the node and
+    /// the bytes of the mailbox (`mailbox_byte_cap`, derived at start) must all
+    /// stay within their limits. One rule for every adapter.
+    fn admits(&self, mailbox_byte_cap: u64, occupancy: Occupancy, len: u64) -> bool {
+        occupancy.mailbox_blobs < u64::from(self.max_blobs_per_mailbox)
+            && occupancy.node_bytes.saturating_add(len) <= self.max_total_bytes
+            && occupancy.mailbox_bytes.saturating_add(len) <= mailbox_byte_cap
+    }
+}
+
 /// Selects the longest oldest-first prefix within both budgets.
 fn within_budget(sizes: impl Iterator<Item = usize>, max_blobs: usize, max_bytes: usize) -> usize {
     let mut taken = 0;
@@ -208,6 +246,14 @@ pub(crate) mod tests {
     pub(crate) const LIMITS: StoreLimits = StoreLimits {
         max_total_bytes: 100,
         max_blobs_per_mailbox: 3,
+        mailbox_slots: None,
+    };
+
+    /// Two slots over 100 bytes: every mailbox may hold 50.
+    pub(crate) const TWO_SLOT_LIMITS: StoreLimits = StoreLimits {
+        max_total_bytes: 100,
+        max_blobs_per_mailbox: 10,
+        mailbox_slots: NonZeroU64::new(2),
     };
 
     pub(crate) fn id(n: u8) -> MailboxId {
@@ -289,5 +335,31 @@ pub(crate) mod tests {
         assert_eq!(store.get(&id(1), 10, 1000).unwrap(), vec![vec![0; 90]]);
         // The probe used no quota: 10 of 100 bytes are still free.
         assert_eq!(put(store, &id(2), &[0; 10]), PutOutcome::Stored);
+    }
+
+    /// One writer cannot take what the other mailbox is owed (spec section
+    /// 4.5, "Mailbox byte share"); `store` has [`TWO_SLOT_LIMITS`].
+    pub(crate) fn a_writer_at_the_byte_cap_is_refused_and_another_mailbox_still_accepts(
+        store: &dyn MailboxStore,
+    ) {
+        assert_eq!(put(store, &id(1), &[0; 49]), PutOutcome::Stored);
+        // One byte over the cap of 50 is refused, however much of the node
+        // total is free; nothing is deleted to make room.
+        assert_eq!(put(store, &id(1), &[1; 2]), PutOutcome::QuotaExceeded);
+        // Exactly the cap is accepted, and then nothing more.
+        assert_eq!(put(store, &id(1), &[2; 1]), PutOutcome::Stored);
+        assert_eq!(put(store, &id(1), &[3; 1]), PutOutcome::QuotaExceeded);
+        assert_eq!(store.blob_count(&id(1)).unwrap(), 2);
+        // The other mailbox still gets its whole share.
+        assert_eq!(put(store, &id(2), &[4; 50]), PutOutcome::Stored);
+        assert_eq!(put(store, &id(2), &[5; 1]), PutOutcome::QuotaExceeded);
+    }
+
+    /// A blob a mailbox already holds is recognised even when the mailbox is
+    /// at its byte cap, as with the blob count (the sender's own retry).
+    pub(crate) fn a_retry_is_recognised_at_the_byte_cap(store: &dyn MailboxStore) {
+        assert_eq!(put(store, &id(1), &[7; 50]), PutOutcome::Stored);
+        assert_eq!(put(store, &id(1), &[7; 50]), PutOutcome::Duplicate);
+        assert_eq!(put(store, &id(1), &[8; 1]), PutOutcome::QuotaExceeded);
     }
 }

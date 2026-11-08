@@ -80,7 +80,7 @@ impl MailboxRegistry for SqliteMailboxStore {
     }
 }
 
-fn count_registrations(conn: &Connection) -> Result<u64, StoreError> {
+pub(super) fn count_registrations(conn: &Connection) -> Result<u64, StoreError> {
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM mailbox_registrations", [], |row| {
         row.get(0)
     })?;

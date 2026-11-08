@@ -36,6 +36,7 @@ use pigeon_proto::{challenge::ChallengeNonce, mailbox_v1 as v1};
 const LIMITS: StoreLimits = StoreLimits {
     max_total_bytes: 1 << 20,
     max_blobs_per_mailbox: 10,
+    mailbox_slots: None,
 };
 
 /// Printable on purpose: a blob that is logged as text is found as text.

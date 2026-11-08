@@ -65,6 +65,7 @@ fn a_registry_hit_does_the_work_of_a_miss() {
         StoreLimits {
             max_total_bytes: 1 << 30,
             max_blobs_per_mailbox: 10,
+            mailbox_slots: None,
         },
     )
     .unwrap();

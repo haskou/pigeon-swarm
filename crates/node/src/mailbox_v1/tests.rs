@@ -53,6 +53,7 @@ impl Node {
         let store = Arc::new(MemoryMailboxStore::new(StoreLimits {
             max_total_bytes: 1000,
             max_blobs_per_mailbox: 10,
+            mailbox_slots: None,
         }));
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let challenges = Arc::new(ChallengeBook::new(LIMITS, clock.clone()).unwrap());

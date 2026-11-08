@@ -9,6 +9,8 @@
 use std::{
     io::Read as _,
     net::SocketAddr,
+    num::NonZeroU64,
+    path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -24,10 +26,17 @@ use pigeon_node::{
     config::Config,
     connection_gate::Refusal,
     node::{Behaviour, build_swarm},
+    registration::AdmissionPolicy,
+    registry::MailboxRegistry as _,
+    store::{MIN_MAILBOX_BYTES, SqliteMailboxStore, StoreLimits},
 };
 use tokio::net::{TcpSocket, UdpSocket};
 
-use crate::common::{NodeProcess, TestClient, is_probe_answer, probe_request};
+use crate::common::{
+    NodeProcess, TestClient, is_probe_answer,
+    mailbox_owner::{Owner, seed_blob},
+    probe_request,
+};
 
 /// How long a node that was told to refuse may take to exit before the test
 /// calls it a node that started.
@@ -38,12 +47,17 @@ const REFUSAL_WAIT: Duration = Duration::from_secs(20);
 /// [`REFUSAL_WAIT`] and fails the test, so a refusal that is missing cannot
 /// hang the run.
 fn refused_start_stderr(args: &[&str]) -> String {
-    let data_dir = tempfile::tempdir().unwrap();
+    refused_start_stderr_in(args, tempfile::tempdir().unwrap().path())
+}
+
+/// Like [`refused_start_stderr`] on the data directory `data_dir`, which may
+/// already hold a database.
+fn refused_start_stderr_in(args: &[&str], data_dir: &Path) -> String {
     let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
         .args(args)
         .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
         .arg("--data-dir")
-        .arg(data_dir.path())
+        .arg(data_dir)
         .env("NO_COLOR", "1")
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -70,6 +84,124 @@ fn refused_start_stderr(args: &[&str]) -> String {
         .unwrap();
     assert!(!status.success(), "the node must not start: {stderr}");
     stderr
+}
+
+// The mailbox byte share (spec section 4.5): the start is refused, with the fix
+// named, when the total cannot give every mailbox the floor.
+
+/// The intro budget is its own and may not go below 16 MiB, which is more than
+/// one sixteenth of these small totals; the tests set it.
+const INTRO_BUDGET_FLAG: &str = "--intro-budget-bytes";
+const INTRO_BUDGET: &str = "16777216";
+
+/// Flags of a node that admits `max_mailboxes` new mailboxes with `total` bytes.
+fn open_node_flags(max_mailboxes: &'static str, total: &str) -> Vec<String> {
+    [
+        "--allow-new-mailboxes",
+        "--max-mailboxes",
+        max_mailboxes,
+        "--max-total-bytes",
+        total,
+        INTRO_BUDGET_FLAG,
+        INTRO_BUDGET,
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+#[test]
+fn a_node_that_cannot_give_each_mailbox_one_mib_refuses_to_start_and_names_both_fixes() {
+    // Four slots over one byte less than 4 MiB: each would get 1 MiB - 1.
+    let total = (4 * MIN_MAILBOX_BYTES - 1).to_string();
+    let flags = open_node_flags("4", &total);
+    let args: Vec<&str> = flags.iter().map(String::as_str).collect();
+    let stderr = refused_start_stderr(&args);
+    let raise = format!(
+        "raise --max-total-bytes to at least {}",
+        4 * MIN_MAILBOX_BYTES
+    );
+    assert!(stderr.contains(&raise), "{stderr}");
+    assert!(
+        stderr.contains("lower --max-mailboxes to at most 3"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_node_that_holds_too_many_mailboxes_for_its_total_is_told_only_to_raise_the_total() {
+    let data_dir = tempfile::tempdir().unwrap();
+    {
+        let store = SqliteMailboxStore::open(
+            &data_dir.path().join("mailboxes.db"),
+            StoreLimits {
+                max_total_bytes: 1 << 30,
+                max_blobs_per_mailbox: 100,
+                mailbox_slots: None,
+            },
+        )
+        .unwrap();
+        let admission = AdmissionPolicy::Open {
+            max_mailboxes: NonZeroU64::new(8).unwrap(),
+        };
+        for _ in 0..3 {
+            store.register(&Owner::new().record(1), admission).unwrap();
+        }
+    }
+    // Closed admission (the default), three held mailboxes, 3 MiB - 1.
+    let total = (3 * MIN_MAILBOX_BYTES - 1).to_string();
+    let stderr = refused_start_stderr_in(
+        &["--max-total-bytes", &total, INTRO_BUDGET_FLAG, INTRO_BUDGET],
+        data_dir.path(),
+    );
+    let raise = format!(
+        "raise --max-total-bytes to at least {}",
+        3 * MIN_MAILBOX_BYTES
+    );
+    assert!(stderr.contains(&raise), "{stderr}");
+    assert!(!stderr.contains("--max-mailboxes"), "{stderr}");
+}
+
+#[test]
+fn a_node_that_opens_admission_over_a_mailbox_that_filled_the_total_refuses_and_the_named_total_starts()
+ {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mib = usize::try_from(MIN_MAILBOX_BYTES).unwrap();
+    {
+        // Closed admission and no mailbox held: the one mailbox may hold the
+        // whole 4 MiB total, and holds 3 MiB of it.
+        let store = SqliteMailboxStore::open(
+            &data_dir.path().join("mailboxes.db"),
+            StoreLimits {
+                max_total_bytes: 4 * MIN_MAILBOX_BYTES,
+                max_blobs_per_mailbox: 100,
+                mailbox_slots: None,
+            },
+        )
+        .unwrap();
+        let mailbox_id = Owner::new().id();
+        seed_blob(&store, &mailbox_id, &vec![7; 3 * mib]);
+    }
+    // Two slots over the same total: a share of 2 MiB, 1 MiB over it.
+    let total = (4 * MIN_MAILBOX_BYTES).to_string();
+    let flags = open_node_flags("2", &total);
+    let args: Vec<&str> = flags.iter().map(String::as_str).collect();
+    let stderr = refused_start_stderr_in(&args, data_dir.path());
+    let raise = format!(
+        "raise --max-total-bytes to at least {}",
+        6 * MIN_MAILBOX_BYTES
+    );
+    assert!(stderr.contains(&raise), "{stderr}");
+    assert!(
+        stderr.contains("lower --max-mailboxes to at most 1"),
+        "{stderr}"
+    );
+    // The total it names starts the node on the same database.
+    let named_total = (6 * MIN_MAILBOX_BYTES).to_string();
+    let named = open_node_flags("2", &named_total);
+    let named_args: Vec<&str> = named.iter().map(String::as_str).collect();
+    let mut node = NodeProcess::spawn(data_dir.path(), &named_args);
+    node.wait_log(&["listening", "/tcp/"]);
+    node.stop_gracefully();
 }
 
 // A time to live that overflows the clock is now stopped by the 300 s cap

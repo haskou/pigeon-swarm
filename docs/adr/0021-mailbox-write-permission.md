@@ -347,8 +347,11 @@ verified:
    `DENIED`; a digest in the mailbox's confirmed set is `DENIED`; a digest of a blob the mailbox holds is answered as
    applied and stores nothing (the sender's own retry). The confirm floor applies only to a `Put` without replica
    treatment; the confirmed set applies with or without it (2.8).
-8. The per-mailbox blob cap and the quota (spec §4.5: explicit refusal, nothing deleted), then the store. The proof
-   (timestamp and signature, 72 bytes) is stored with the blob, so a replica can verify it later.
+8. The per-mailbox blob cap, the per-mailbox byte cap and the quota (spec §4.5: explicit refusal, nothing deleted),
+   then the store. All three are checked in the one transaction that inserts the blob, after the proof, and each
+   answers `QUOTA_EXCEEDED`. The byte cap of a mailbox is `max_total_bytes / max(held, max_mailboxes, 1)` (2.14,
+   "Mailbox byte cap"). The proof (timestamp and signature, 72 bytes) is stored with the blob, so a replica can verify
+   it later.
 
 Steps 5 to 7 give the same **answer** to everyone who does not hold the write key, so the answer does not tell a
 prober whether a mailbox exists or where its floor is. They also do the same **work**: an unknown id is verified,
@@ -490,7 +493,7 @@ networks are not simultaneous. The mark and its deadline are stored, so closing 
    anyway. This is what keeps unlinkability (section 3.1) and it is not new: no node-side refusal ever existed.
 2. **The revoked device keeps the write grants the account received from contacts** until each contact rotates
    (a contact rotates for its own reasons: a block, a reset, its own device revoke). Until then it can write
-   into the contacts' mailboxes with them (storage spam up to the per-mailbox cap, section 4). Contacts that learned the
+   into the contacts' mailboxes with them (storage spam up to the per-mailbox blob and byte cap, section 4). Contacts that learned the
    revocation drop its sessions and refuse what it writes at the session layer (ADR 0011 §2.6); a contact that has not
    learned it yet still accepts (the F07 window).
 3. **A window between the revoke and the rotation**: until a remaining device has learned the list, waited out its deadline
@@ -517,7 +520,7 @@ device is then an active device that gets grants like any other. A blob in the r
 encrypted to that device by a contact who had not yet learned the revocation, so refusing the read at the node would
 only hide a ciphertext the device can decrypt, during a window that ends when contacts learn the revocation (F07). The
 protection that matters is that contacts stop encrypting to a revoked device, and that the remaining devices rotate. Abandoned mailboxes (revoked
-or lost devices) keep their blobs up to the per-mailbox cap; garbage collection of mailboxes nobody reads is open point
+or lost devices) keep their blobs up to the per-mailbox blob and byte cap; garbage collection of mailboxes nobody reads is open point
 O3.
 
 **Cost of a rotation**: one registration write per mailbox of the rotating device, submitted to its class U nodes
@@ -965,7 +968,8 @@ its requests. With the device key out of the mailbox, the connection would becom
 
 Symbols: `B` the blob size (up to 4 096, 16 384, 65 536 or 262 144 bytes); `t_dec(B)` the bounded read and protobuf
 decode; `t_reg` one registration lookup; `t_sha(B)` SHA-256 over the blob; `t_xv` one `XEdDSA` verification
-(libsignal); `t_dup` one digest-set lookup; `t_q` the quota check (the intro budget for intro writes); `t_w(n)` one
+(libsignal); `t_dup` one digest-set lookup; `t_q` the quota check (the blob count, the byte cap of the mailbox and the node total for a
+contact `Put`; the intro budget for intro writes); `t_w(n)` one
 transactional write of `n` bytes; `t_tk` one ticket lookup and removal in the challenge store; `t_pq` the queue caps, the source prefix's part of the queue and the source prefix share (a few
 in-memory lookups, 2.7); `t_rl` the three intro buckets.
 
@@ -999,6 +1003,8 @@ whose figures you need.
 | `t_sha(4 096)` | the same over 4 KiB | 2.0 us |
 | `t_xv` | `MailboxWriteProof::verify` (`XEdDSA`, canonical scalar) | 89 us |
 | `t_reg` | `registration` lookup in the in-memory registry; the node's `SQLite` lookup is one primary-key read and is not part of the figure | 42 to 83 ns |
+| `t_q` blob count of a mailbox | `SELECT COUNT(*) FROM blobs WHERE mailbox_id = ?`, served by the index alone; 10 000 blobs of 262 144 bytes in one mailbox, median of 50, release | 105 us |
+| `t_q` byte sum of a mailbox (not taken) | `SELECT SUM(len) FROM blobs WHERE mailbox_id = ?`, one table row per blob because no index covers `len`; same data | 4.34 ms (first run 24.1 ms) |
 
 A `Put` for a registered mailbox with a bad signature, through `WriteService::put` (registry lookup, hash and verification,
 without the decode): 159 us. The worst case of the formula at the defaults of 512 connections and 10 requests per second is
@@ -1012,6 +1018,46 @@ reaching 1.65 CPU-seconds per second takes. With 4 KiB blobs (the smallest bucke
 order as the one `t_xv` per `Get` that the node already accepts. Peers in the node's `--peer` list are exempt from the
 request rate (they are trusted by configuration), so their writes are bounded only by the connection limits. An
 unknown id and a refusal before the registration cost only the decode.
+
+**Mailbox byte cap.** One mailbox may hold at most `max_total_bytes / max(held, max_mailboxes, 1)` bytes, where `held`
+is the number of registered mailboxes when the node starts and `max_mailboxes` counts only when admission is open
+(`--allow-new-mailboxes`; closed admission, the default, never adds a mailbox, so the divisor stays the held count).
+The node computes it once, in `SqliteMailboxStore::open`, with one pure function (`mailbox_byte_cap`,
+`crates/node/src/store/mailbox_cap.rs`), and refuses to start when the result is below 1 MiB (`MIN_MAILBOX_BYTES`, spec
+§4.5): at the floor a 1 GiB node holds at most 1 024 mailboxes. The refusal names its fix: raise `--max-total-bytes`
+(the least value is in the message), and, when `--max-mailboxes` is what leaves too little, lower it (the most value
+is in the message too). A node that holds more mailboxes than `--max-mailboxes` after the owner lowered it divides by
+the held count, so the caps never add up to more than the total. A mailbox can hold more than its share when an earlier
+start gave it a larger one (more `--max-mailboxes`, less `--max-total-bytes`, admission opened); its blobs stay, since
+the node deletes none, and its excess is part of the start: at open the node sums `max(0, stored - cap)` over the
+mailboxes that hold blobs (the same grouped query that restores the byte map) and refuses to start when that sum is
+more than `max_total_bytes - divisor x cap` (the remainder of the division, less than `divisor`), because otherwise one
+mailbox over its share and `divisor - 1` mailboxes that fill theirs would pass the total and a mailbox below its share
+would be refused (the crowd-out the cap exists to stop). The refusal names `--max-total-bytes` of `divisor x
+max(1 MiB, largest stored)`, at which every share covers every mailbox, so the excess is zero, and every larger total
+starts too; it names `--max-mailboxes` only when the held mailboxes alone pass at this total, at the most
+`max_total_bytes / max(1 MiB, largest stored)` (`mailbox_byte_cap_over`, same file; pinned by
+`the_total_that_a_stored_bytes_refusal_asks_for_starts_and_so_does_every_larger_one`). The check runs for a contact `Put` only, after the proof, in the same
+`Immediate` transaction as the blob count; it answers `QUOTA_EXCEEDED`, and an exact copy of a blob the mailbox already
+holds is still answered as stored (2.5 step 7). Nothing releases the bytes of a mailbox today: the node has no expiry
+of mailbox blobs and deletes none (`crates/node/src/store.rs`). The intro queues are outside it: their blobs live in
+their own database and budget (2.7, "Storage of its own"), `max_total_bytes` does not cover them, and their bytes
+count neither against the node total nor against the cap of a mailbox
+(`intro_bytes_do_not_count_against_the_mailbox_byte_cap`, `crates/node/tests/integration/intro_storage.rs`). The disk
+bound of the blobs is therefore `max_total_bytes` plus the intro budget (17/16 of `max_total_bytes` at the defaults),
+without the database overhead of rows, indexes and the 72-byte proofs.
+
+*Option taken for the byte sum.* A sum of the stored lengths of one mailbox is not served by an index (`blobs_by_mailbox`
+holds `(mailbox_id, seq)` and `blobs_by_mailbox_digest` holds `(mailbox_id, digest)`; neither holds `len`), while the blob
+count is read from the index alone. Measured in release on the `./dev` container with 10 000 blobs of 262 144 bytes in one
+mailbox (`the_cost_of_the_byte_sum_of_a_full_mailbox_is_reported_against_the_count`, the same file as above, median of
+50): `SELECT COUNT(*) ... WHERE mailbox_id` 105 us, `SELECT SUM(len) ... WHERE mailbox_id` 4.34 ms (the first run
+24.1 ms), 41 times the count, past the limit of twice the count that the security lead set. So the node does not run
+the sum on a `Put`: it keeps the bytes of each mailbox in memory beside `total_bytes`, read and changed only under the
+same mutex that `put` holds across its `Immediate` transaction and only after the transaction committed (a write that
+failed or rolled back counts nothing), rebuilt when the store opens by one grouped query over the stored lengths (so a
+restart keeps the cap), and holding at most the mailboxes that hold blobs, which are registered ones. No schema change.
+`t_q` of a contact `Put` is therefore the count query and two in-memory lookups.
 
 ## 3. What each actor learns, before and after
 
@@ -1127,21 +1173,21 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
 - **A grantee that spams cannot be singled out.** All grantees of a mailbox share one write key, so garbage written by
   one of them with a forged clear header (and, under sealed sender, any garbage) cannot be attributed; a rotation gives
   the new key to every remaining grantee, the spammer included unless the owner identifies it. Bound: the per-mailbox
-  blob cap, pinned by `a_full_mailbox_tells_its_writer_and_nobody_else_and_deletes_nothing`
+  blob cap and byte cap, pinned by `a_full_mailbox_tells_its_writer_and_nobody_else_and_deletes_nothing`
   (`crates/node/tests/integration/mailbox_v1_put.rs`). The alternative, one write key per grantee, would give nodes a stable pseudonym per sender (section 5);
   per-contact mailboxes are the later remedy.
 - **Rotation race.** A blob signed by a write key that a replica already knows as superseded is refused there and is
   kept only by the nodes that took it before the rotation; the sender's encrypted acknowledgements detect a loss.
 - **A revoked own device (user decision 2026-10-30, 2.6).** It still reads its own mailboxes, whose ciphertexts were
   encrypted to it before contacts learned the revocation; it keeps the write grants the account received from contacts
-  until each contact rotates (storage spam up to the per-mailbox cap; the session layer of contacts that learned the
+  until each contact rotates (storage spam up to the per-mailbox blob and byte cap; the session layer of contacts that learned the
   revocation refuses what it writes); a remaining device that stays closed rotates only when it opens; the grant-only messages carry the clear sender header
   and leave with the registration, so the delay does not unlink the new registration from the account and device (accepted until Phase 2, Q14); the
   grant for a sibling travels through its intro queue, which is not replicated and expires after 30 days, so the `DENIED`
   fallback covers the gap (Q13); and a thief who
   holds the seed unlocked is stopped only by a new account (spec §3.5, threat model §2.6).
 - **Late duplicates.** A confirmed blob that reaches a node by replication more than `H` after its confirm is stored
-  again and read as a duplicate (2.8); bounded by the per-mailbox cap. **The bound is not built yet:** the confirm,
+  again and read as a duplicate (2.8); bounded by the per-mailbox blob and byte cap. **The bound is not built yet:** the confirm,
   the confirmed set with its cap and the replication belong to PS-162, PS-124 and the swarm card (2.11), and each of
   them must carry the test that pins this bound; until then this is a requirement, not a residual with a pin.
 - **No network binding.** Neither the registration record nor the write proof names a network, so a node that is in
@@ -1155,7 +1201,26 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
 - **Unread intro blobs expire after 30 days** (2.7): a message request, or a lost-grant fallback, that its device
   leaves unread that long is gone; its session start would be unusable by then anyway (libsignal), and the sender's
   missing acknowledgement shows it. Contact mailboxes keep no time-based expiry.
-- **Abandoned mailboxes** (a lost device) keep their blobs up to the per-mailbox cap (O3).
+- **Abandoned mailboxes** (a lost device) keep their blobs up to the per-mailbox blob and byte cap (O3).
+- **Mailbox slots (a stated residual; user sign-off pending; user decision 2026-11-03 for the byte cap, follow-up of the
+  independent review of the M1 network surface).** The byte cap of 2.14 stops one writer from filling the node, and it
+  does so by dividing `max_total_bytes` into a fixed number of shares: at the floor of 1 MiB a 1 GiB node holds at
+  most 1 024 mailboxes (revisited in M2, spec §4.5), and a node that holds or admits more than `max_total_bytes / 1 MiB`
+  mailboxes does not start.
+  **Impact:** on a node whose owner opted in with `--allow-new-mailboxes`, a source that registers mailboxes faster than
+  the owner's users can take the slots; from then on a new user's `Register` answers `QUOTA_EXCEEDED` until the owner
+  raises `--max-mailboxes` (and `--max-total-bytes` with it), and nothing is removed. The registration limiter fills 1 024
+  slots in about 100 s from one connection (10 a second after a burst of 20) and in under 5 s from one source prefix
+  (160 a second after a burst of 320; `docs/security/M1-review.md`, L14). **Precondition:** the owner turned admission
+  on; a node with closed admission, the default, never adds a mailbox. **No closing card, and why none:** a node cannot
+  tell an abandoned mailbox from a quiet one (spec §4.5 has no time-based expiry for messages), so it cannot reclaim a
+  slot by itself, and a smaller floor would shrink the room of every honest mailbox; the one lever that lowers the fill
+  rate is the registration rate limit (L03), whose card is PS-597 and records its figure there. O3 (section 8) is the
+  open point that would reclaim slots; it has no card and no earlier date than a decision of the user. **Pinned by**
+  `a_new_mailbox_over_the_quota_is_refused_and_nothing_is_removed` (`crates/node/src/registration/tests.rs`) and
+  `a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below`
+  (`crates/node/tests/integration/registration.rs`). **Limit of the sums:** the totals are kept in memory, so a second
+  process that writes the same database file is not seen until the node restarts (the same limit `total_bytes` has).
 
 ## 5. Alternatives rejected
 
@@ -1258,7 +1323,7 @@ e2e attacks of spec §7.3; the documentation outside this card's paths. Points, 
 |---|---|---|
 | O1 | How a stranger reaches a custodian node (ADR 0014 O1) | network-engineer, swarm card |
 | O2 | Replication of blobs with their proofs, of the confirm floor and of the confirmed set; replica treatment in the public network (2.5, 2.11) | network-engineer, swarm card; PS-162 |
-| O3 | Garbage collection of mailboxes nobody reads (spec §4.5 has no time-based expiry for messages), keeping the version tombstone of 2.3 | producer, with the user |
+| O3 | Garbage collection of mailboxes nobody reads (spec §4.5 has no time-based expiry for messages), keeping the version tombstone of 2.3. It has no card on purpose: a node cannot tell an abandoned mailbox from a quiet one, so it would reclaim a mailbox slot or a byte share only with a rule that the user sets first; until then the row "Mailbox slots" of section 4 is the stated residual | producer, with the user |
 
 ## 9. Sources
 
@@ -1315,3 +1380,5 @@ cards and the requirements on PS-124 and PS-162 are in section 8 and 2.11.
 | 2026-11-07 | SL-RULE-PS1024 | 2.7 item 1 and the PS-580 paragraph state one fact: every refusal of `ReserveIntro` is the one `DENIED` answer, so the answer does not tell a full bucket from a device the node does not serve; a requester learns that a limit is reached only from its own request count and the tickets it had before. Wording only; no rule, limit, order or answer changes |
 | 2026-11-07 | SL-RULE-PS1024 | 2.12 `ChallengeRequest` names the three purposes of 2.4, "linking close" included (PS-592, ADR 0025 §2.6.5), and that "intro ticket" is refused, as `mailbox_v1.proto` does. No wire change |
 | 2026-11-07 | SL-RULE-PS1024 | 2.14 Registration write is `t_w(138)`, the record content of 2.3 (`REGISTRATION_CONTENT_LEN`); 146 matched no layout. The row written is 170 bytes with the 32-byte mailbox id key, which is not counted, as in the `Put` row. No rule changes |
+| 2026-11-08 | PS-949 | 2.5 step 8, 2.14 ("Mailbox byte cap"), section 4, section 8 (O3): a mailbox holds at most `max_total_bytes / max(held, max_mailboxes, 1)` bytes, checked with the blob count in the one `Put` transaction after the proof and answered `QUOTA_EXCEEDED`; a start whose share is below 1 MiB is refused with the fix named; the byte sum is kept in memory (the index-free sum measured 41 times the count). Section 4 gains the residual "Mailbox slots" (user sign-off pending) and states why it has no closing card; O3 states why it has no card. No wire change |
+| 2026-11-08 | PS-949 (r2, SL-PS949 F1) | 2.14 ("Mailbox byte cap"): a start refuses when the blobs a mailbox holds above its new share, summed over the mailboxes, are more than the remainder of the total after the shares (`max_total_bytes - divisor x cap`); before, a mailbox over its share kept its blobs and the shares of the others still added up to the full total, so a mailbox below its share could be refused. The refusal names a `--max-total-bytes` proven to start (`divisor x max(1 MiB, largest stored)`) and `--max-mailboxes` only when it passes; the Measured row "`t_q` byte count" reads "blob count" (it is `COUNT(*)`). The residual row "Mailbox slots" of section 4 is unchanged in numbers and wording (user sign-off pending). No wire change |

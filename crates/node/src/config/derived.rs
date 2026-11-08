@@ -21,12 +21,18 @@ impl Config {
         }
     }
 
-    /// The quota handed to the store.
+    /// The quota handed to the store. The mailbox slots are the ones of
+    /// [`Self::admission_policy`], so the store divides its total the way the
+    /// registry counts mailboxes.
     #[must_use]
-    pub const fn store_limits(&self) -> StoreLimits {
+    pub fn store_limits(&self) -> StoreLimits {
         StoreLimits {
             max_total_bytes: self.max_total_bytes,
             max_blobs_per_mailbox: self.max_blobs_per_mailbox,
+            mailbox_slots: match self.admission_policy() {
+                AdmissionPolicy::Open { max_mailboxes } => Some(max_mailboxes),
+                AdmissionPolicy::Closed => None,
+            },
         }
     }
 

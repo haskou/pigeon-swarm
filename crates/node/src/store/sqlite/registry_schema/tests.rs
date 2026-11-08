@@ -350,6 +350,7 @@ fn a_database_of_a_schema_this_node_does_not_know_is_refused_and_left_alone() {
         StoreLimits {
             max_total_bytes: 100,
             max_blobs_per_mailbox: 3,
+            mailbox_slots: None,
         },
     )
     .unwrap_err();

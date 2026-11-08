@@ -344,6 +344,68 @@ async fn a_full_mailbox_tells_its_writer_and_nobody_else_and_deletes_nothing() {
     assert_eq!(client.read_v1(peer, &owner).await, blobs(&[b"one", b"two"]));
 }
 
+/// Four of these are the 1 MiB that one mailbox gets below.
+const LARGEST_BLOB: usize = 262_144;
+
+/// A blob of the largest bucket that differs from every other `n`.
+fn largest_blob(n: u8) -> Vec<u8> {
+    vec![n; LARGEST_BLOB]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_writer_at_its_byte_cap_is_refused_and_another_mailbox_still_accepts() {
+    // Two slots over 2 MiB: every mailbox may hold 1 MiB.
+    let mut args = OPEN.to_vec();
+    // The intro budget is its own and may not go below 16 MiB.
+    args.extend([
+        "--max-total-bytes",
+        "2097152",
+        "--intro-budget-bytes",
+        "16777216",
+    ]);
+    let node = serve_v1(&args).await;
+    let mut client = TestClient::new();
+    let peer = client.connect(&node.addr).await;
+    let owner = registered(&mut client, peer).await;
+    let other = registered(&mut client, peer).await;
+    let now = now_ms(&node);
+    for n in 0..4 {
+        assert_eq!(
+            client
+                .request_v1(peer, Request::Put(owner.put(&largest_blob(n), now)))
+                .await
+                .unwrap(),
+            Response::Put
+        );
+    }
+    // The proof is checked before the cap: a forged write to the full mailbox
+    // is DENIED, never QUOTA_EXCEEDED, so the cap tells a stranger nothing.
+    let forged = owner.put_signed_by(&fresh_write_key(), &largest_blob(4), now);
+    assert_eq!(
+        client.request_v1(peer, Request::Put(forged)).await.unwrap(),
+        denied()
+    );
+    // The real writer is refused, and nothing is deleted.
+    assert_eq!(
+        client
+            .request_v1(peer, Request::Put(owner.put(&largest_blob(4), now)))
+            .await
+            .unwrap(),
+        Response::Error(ErrorCode::QuotaExceeded)
+    );
+    assert_eq!(node.store.blob_count(&owner.id()).unwrap(), 4);
+    // The other mailbox still has its whole share.
+    for n in 10..14 {
+        assert_eq!(
+            client
+                .request_v1(peer, Request::Put(other.put(&largest_blob(n), now)))
+                .await
+                .unwrap(),
+            Response::Put
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn every_request_the_protocol_refuses_is_answered_invalid_and_the_connection_goes_on() {
     let node = serve_v1(OPEN).await;

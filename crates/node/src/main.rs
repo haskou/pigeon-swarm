@@ -127,6 +127,13 @@ async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &config.data_dir.join(DB_FILE),
         config.store_limits(),
     )?);
+    // The share of one mailbox follows from the total, the mailboxes held and
+    // `--max-mailboxes` (spec section 4.5); an operator who sees a Put refused
+    // for it can read the figure here.
+    tracing::info!(
+        mailbox_byte_cap = store.mailbox_byte_cap(),
+        "bytes one mailbox may hold at most"
+    );
     let publisher = StatusPublisher::new(
         config.data_dir.clone(),
         store.clone(),

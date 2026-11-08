@@ -30,6 +30,7 @@ const BLOB: [u8; 12] = [0x3C; 12];
 const LIMITS: StoreLimits = StoreLimits {
     max_total_bytes: 1 << 20,
     max_blobs_per_mailbox: 100,
+    mailbox_slots: None,
 };
 const DB_FILE: &str = "mailboxes.db";
 

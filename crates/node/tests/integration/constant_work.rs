@@ -215,6 +215,7 @@ fn write_service(registry: Arc<MemoryMailboxRegistry>) -> WriteService {
         store: Arc::new(MemoryMailboxStore::new(StoreLimits {
             max_total_bytes: 1 << 30,
             max_blobs_per_mailbox: 10,
+            mailbox_slots: None,
         })),
         confirms: Arc::new(NoConfirms),
         clock: Arc::new(ManualClock::at_unix_secs(NOW_MS / 1000)),

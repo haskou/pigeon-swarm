@@ -103,11 +103,11 @@ meaning and what validation refuses.
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created when missing. |
 | `--put-replay-window-secs <n>` | `PIGEON_PUT_REPLAY_WINDOW_SECS` | 300 | Seconds a `Put` timestamp may differ from the node's clock (see [Writing to a mailbox](#writing-to-a-mailbox)). 1 to 300. |
 | `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | Let identities register new mailboxes here. Needs `--max-mailboxes`. A node without it only serves mailboxes it already has. |
-| `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. |
+| `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. `--max-total-bytes` divided by this value must be at least 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
 | `--allow-new-identities` | `PIGEON_ALLOW_NEW_IDENTITIES` | off | Let a client bring a new identity into a network through this node. Needs `--max-identities` and `--served-network`. Identities that reach the node by replication or from a bridge are not affected. |
 | `--max-identities <n>` | `PIGEON_MAX_IDENTITIES` | none | Most identities that entered through this node; over it, a new identity gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-identities`. There is no default: the owner chooses. |
 | `--served-network <hex>` | `PIGEON_SERVED_NETWORKS` | none | A network this node serves, written as the hexadecimal of its id (1 to 255 bytes). A new identity is taken only if it lists one of them. Repeat the flag, or comma-separate in the variable. Needed with `--allow-new-identities`, and only valid with it. |
-| `--max-total-bytes <n>` | `PIGEON_MAX_TOTAL_BYTES` | 1073741824 (1 GiB) | Most blob bytes stored in total. Greater than zero. |
+| `--max-total-bytes <n>` | `PIGEON_MAX_TOTAL_BYTES` | 1073741824 (1 GiB) | Most blob bytes stored in total in the mailboxes (the intro queues have a budget of their own). Greater than zero. It is also divided between the mailboxes: each may hold at most this value over the larger of the mailboxes the node holds at start and `--max-mailboxes`, and the node refuses to start when that share is under 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
 | `--max-blobs-per-mailbox <n>` | `PIGEON_MAX_BLOBS_PER_MAILBOX` | 10000 | Most blobs in one mailbox. Greater than zero, and at least `--intro-prefix-queue-divisor` (4 by default), because an intro queue holds the same number of blobs. |
 | `--redial-secs <n>` | `PIGEON_REDIAL_SECS` | 5 | Seconds between attempts to reconnect to peers that are down. Greater than zero. |
 | `--request-timeout-secs <n>` | `PIGEON_REQUEST_TIMEOUT_SECS` | 30 | Seconds one mailbox request (up to a 256 KiB blob) may take. Greater than zero. |
@@ -388,8 +388,9 @@ order, and stores nothing until the signature verified:
    today.
 5. A blob the mailbox already holds is answered as stored and kept once (the
    sender's own retry).
-6. The per-mailbox blob limit and the node quota (`--max-blobs-per-mailbox`,
-   `--max-total-bytes`) come last, after the proof: a mailbox that is full
+6. The limits come last, after the proof: the blob count of the mailbox
+   (`--max-blobs-per-mailbox`), the bytes of the mailbox (its share, below) and
+   the node total (`--max-total-bytes`). A mailbox that is over one of them
    answers `QUOTA_EXCEEDED` only to its writer, and nothing is deleted.
 
 The node keeps the timestamp and the signature (72 bytes) with each blob, so a
@@ -413,6 +414,46 @@ costs a bounded read and a decode. A refusal at the signature costs one SHA-256
 over the blob and one signature verification, at most the size of the largest
 blob. The measured figures on the project's reference machine are in ADR 0021
 section 2.14.
+
+### The share of one mailbox
+
+One writer must not be able to fill the node, so a mailbox may hold at most a
+share of `--max-total-bytes`: the total divided by the larger of the number of
+mailboxes the node holds when it starts and `--max-mailboxes` (and at least 1;
+without `--allow-new-mailboxes` the node never adds a mailbox, so only the held
+number counts). The node works the share out once, when it starts, and logs it
+as `mailbox_byte_cap`. The shares of all mailboxes never add up to more than the
+total, so a full mailbox cannot take what another one is owed. With the default
+total of 1 GiB and `--max-mailboxes 100`, each mailbox may hold 10737418 bytes.
+If you lower `--max-mailboxes` below the number of mailboxes the node already
+holds, the held number is used.
+
+A mailbox can hold more than its new share when you start the node with a
+smaller one than before: more `--max-mailboxes`, less `--max-total-bytes`, or
+admission switched on. Its blobs stay, and the node does not delete them, so
+the node adds up what every mailbox holds above its share and refuses to start
+when that sum is more than the remainder of the total after the shares (the
+total minus the shares times their number, always less than that number of
+bytes). Without that check, the mailbox that is over its share and the new
+mailboxes that fill theirs would together pass the total, and a mailbox below
+its share would be refused. The message gives a `--max-total-bytes` that starts
+the node on the same database, and a `--max-mailboxes` that does when lowering
+it helps; the old setting starts too.
+
+The node refuses to start when the share would be under 1 MiB (1048576 bytes)
+per mailbox, so a 1 GiB node holds at most 1024 mailboxes. The message names
+the fix. When the mailboxes already held leave too little, raise
+`--max-total-bytes` to the value the message gives; you cannot hold fewer
+mailboxes. When `--max-mailboxes` leaves too little, raise
+`--max-total-bytes` to the value the message gives or lower `--max-mailboxes` to
+the most it gives.
+
+The node does not delete mailbox blobs, so a mailbox that reached its share
+stays full. The intro queues are not counted: their blobs live in `intro.db`,
+with the budget of `--intro-budget-bytes`, which draws neither on the share of a
+mailbox nor on `--max-total-bytes`. The most blob data on disk is therefore
+`--max-total-bytes` plus the intro budget (17/16 of `--max-total-bytes` at the
+defaults), without the overhead of the database file.
 
 ## Intro queues
 

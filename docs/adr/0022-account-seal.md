@@ -540,8 +540,8 @@ keys) and from the owner's client (it stops reading).
 the sender's account and device in clear (spec §4.8, correction PS-477), so a node could in principle refuse a `Put`
 whose header names a sealed account. It does not, for three reasons. The header is not authenticated to the node (the
 write is authorized by the mailbox write proof, not by a sender signature), so a seed holder would simply name another
-sender and the refusal would protect nothing. The header disappears with the adapted sealed sender of Phase 2 (spec
-§8), so the rule would have no future. And the node that holds a mailbox usually holds no row of the sender's account
+sender and the refusal would protect nothing. The header disappears with the adapted sealed sender of milestone M4 (card PS-1081; spec
+§1, decision-log row of 2026-11-08), so the rule would have no future. And the node that holds a mailbox usually holds no row of the sender's account
 in k-copies mode, so it would not know the seal anyway. The defence is at the receiver, which refuses the message
 (2.6), and in the write-key rotation of the block (2.6 step 4).
 
@@ -1975,3 +1975,4 @@ although after the device's own seal the keys serve no operation: card PS-573 de
 | 2026-11-07 | PS-1053 (technical-director TD-PS1053; TD-PS1034 follow-up) | Every citation of a numbered point of ADR 0011 §2.6 names its list (merge list, record check list). The rule "a message is accepted only from the active holder of its id" is merge list point 6.5, not point 5 (the cap): 2.4 item 3, 2.6, 7 and 12 now cite 6.5. No rule, value or wire text changes |
 | 2026-11-08 | PS-1093 (technical-director TD-PS1093; SL-PS1093-REV fix before Done 2) | 11.2 I3 records PS-570 as Done (ADR 0024 §2.9 states the seal keeping). No rule change |
 | 2026-11-08 | PS-1092 (technical-director TD-PS1092; security-lead SL-RULE-SLOTS Q1, user delegated 2026-11-08: safest, security-lead pick) | Section 4, R1 (a client or node that never receives the seal) names its ends: PS-821, PS-036 and PS-910 (the F20 e2e), all already under Gate M2 (PS-038), pinned by the F19 and F20 e2e; the remainder is a verifier cut off from every propagation path, outside the attacker reach this ADR states. No rule, value or test changes |
+| 2026-11-08 | PS-1099 (technical-director TD-PS1099; SL-PS1092-REV FU1) | 2.5, why a node does not refuse a `Put` for a sealed account: the header disappears with the adapted sealed sender of milestone M4 (card PS-1081; spec §1, decision-log row of 2026-11-08), not Phase 2. Placement only; no rule, value or test change |

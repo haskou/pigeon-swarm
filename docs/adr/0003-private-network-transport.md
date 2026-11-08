@@ -6,7 +6,10 @@
   confirmed. Answers to questions 1 to 3: section 6. The default **off** is also the outcome of the §3.6 decision
   rule on the S7 results, and the S7 fail path applies to private networks (ADR 0009 §2.4).
   Turning QUIC on shows a clear warning of what it reveals (section 4, spec §4.6), and the switch is not offered in the
-  UI, CLI or SDK until PS-182 and PS-190 are Done (section 3.6).
+  UI, CLI or SDK until PS-182 and PS-190 are Done (section 3.6). The default `--listen` of `pigeon-node` is a
+  separate default: TCP only until the M5 distributed DoS run, spec §1, decision-log row of 2026-11-08 ("QUIC stays off
+  by default until the M5 distributed DoS run"); the QUIC listener of a private network follows its policy (section
+  3.6, default off; spec §4.6). It changes no value of this ADR.
 - History: the revision log of section 10; earlier text in git 79d8b74.
 - Date: 2026-10-22
 - Author: TD-PS073, TD-PS073-r2 (technical-director) · Reviewer: security-lead
@@ -160,10 +163,10 @@ The default of that switch is **off** (3.6).
 
 | Network | Listeners | Admission |
 |---|---|---|
-| Public | QUIC + TCP (Noise + Yamux) | as in §4.3 (no pnet, no certificate) |
+| Public | QUIC + TCP (Noise + Yamux); a node listens on QUIC only if its owner asks, the default `--listen` is TCP only until the M5 distributed DoS run (spec §1, decision-log row of 2026-11-08) | as in §4.3 (no pnet, no certificate) |
 | Private, QUIC on by policy | TCP → pnet → Noise → Yamux **and** QUIC | TCP: PSK, then membership gate. QUIC: membership gate. Rules in 3.3 |
 | Private, QUIC off (the default, 3.6) | TCP → pnet → Noise → Yamux | PSK, then membership gate (option 1) |
-| Client ↔ gateway node | native client: QUIC; browser: WebRTC-direct (3.7) | not a network member; never pnet |
+| Client ↔ gateway node | native client: it dials the address the gateway listens on, TCP with Noise and Yamux on the default listener, QUIC only where the gateway's QUIC listener is on; browser: WebRTC-direct (3.7) | not a network member; never pnet |
 
 Each private network keeps its own libp2p instance and keypair (§4.2). The same per-network keypair
 signs the TCP/Noise and the QUIC/TLS handshakes; nothing is shared with the public instance or with other
@@ -256,9 +259,10 @@ node has done ECDHE and a signature (F10). Where limits really apply:
 
 What stays unprotected in v1 until E2 is released upstream and adopted: a flood of spoofed-source
 Initials makes the node pay one ECDHE and one signature each, limited only by E1's global cap and the CPU,
-and the CPU is shared by every network of the process. The public network already exposes the same cost on
-its QUIC port (the baseline in M4); QUIC on a private network adds that exposure to a node that is private
-only. This is the main reason for the default in 3.6. TCP+pnet has no such path (option 1).
+and the CPU is shared by every network of the process. A node that listens on QUIC for the public network exposes the
+same cost on that port (the baseline in M4); since the default `--listen` is TCP only until the M5 distributed DoS run
+(spec §1, decision-log row of 2026-11-08), that exposure exists only where the owner turned the QUIC listener on. QUIC on
+a private network adds that exposure to a node that is private only. This is the main reason for the default in 3.6. TCP+pnet has no such path (option 1).
 
 ### 3.4 Dialing, fallback and stale governance [R2: rewritten]
 
@@ -320,6 +324,13 @@ unknown). So the default stays **off** (confirmed by the user on 2026-10-23, sec
 connections per peer (card PS-185), QUIC per network by policy, and a new look at the default after the
 upstream pull request and the Retry defect (cards PS-182, PS-183). The default can become **on** only through a new
 decision-log entry.
+
+**The node-wide listener default (2026-11-08).** The default `--listen` of `pigeon-node` is TCP only until
+the distributed DoS run of M5 passes its row bound; the QUIC listener of a private network follows that network's policy
+(the per-network default below, off; the switch of spec §4.6); PS-182 and PS-190 ship QUIC behind the
+operator setting, default off, and no longer restore the default listener (spec §1, decision-log row "QUIC stays off by
+default until the M5 distributed DoS run", 2026-11-08). The per-network default of this section stays **off**, and the
+default of either changes only through a new decision-log entry. No value of this ADR changes.
 
 ### 3.7 Browser transport
 
@@ -507,6 +518,7 @@ This is the decision log of this ADR: one row per revision, oldest first.
 | r7 | 2026-11-07 | TD-PS1016 (summary) | Section 4: affected-card bullets of PS-007 and PS-097 cut (both Done on the board; rule 10 of 3.3 keeps the PS-097 scope), the PS-091 title note cut (board title). Section 5: the decision rule stated as applied, question 3 answered (section 6). Section 6: the pre-sign-off state cut. Section 8: "re-verify at sign-off" cut. Section 9 condensed. Section 10: intro line. Appendix A: intro notes condensed, blocks unchanged |
 | r7 | 2026-11-07 | TD-PS1016 (ruling K1, security-lead SL-PS1016-RULE) | K1: E2 vehicle aligned with user decision 4 of 2026-10-23 (ADR 0009 1.1, 2.5 b; spec 4.3): a vendored, pinned `[patch]` of libp2p-quic (PS-182) while an upstream PR is prepared, sent only after user approval; not a maintained fork. Changed: 3.3.1 E2 and E3, option 2 cost and table, section 4 positive, section 6 open point, section 7 item 7. Residual texts (3.3.1 what stays unprotected, section 4 QUIC-on residual, option 2 outbound leak) keep their upstream closing condition: documented until the patch is merged upstream (PS-182 criterion 3). No rule changed |
 | r7 | 2026-11-07 | TD-PS1016 (ruling K2, security-lead SL-PS1016-RULE) | K2: the r2 sentence that a network can turn QUIC on at any time is bound to the r5a precondition (switch not offered in UI, CLI or SDK until PS-182 and PS-190 are Done; spec 4.6) and to the warning of section 4. No rule changed |
+| r8 | 2026-11-08 | TD-PS1099 (SL-PS1092-REV FU1, TD-PS1092-fix follow-up) | Status, 3.1 (public row and client row), 3.3.1 (what stays unprotected) and 3.6 (new paragraph) point to the spec §1 decision-log row of 2026-11-08, "QUIC stays off by default until the M5 distributed DoS run" (card PS-1092): the default `--listen` of `pigeon-node` is TCP only, so the public network's default surface has no QUIC port (threat model 2.9), while the QUIC listener of a private network follows its policy (3.6, default off; spec §4.6). 3.1 states what the native client dials: the address the gateway listens on, TCP with Noise and Yamux on the default listener, QUIC only where the gateway's QUIC listener is on (spec §1 row 147: no M1 flow uses QUIC; `crates/sdk/src/transport.rs`, `build_swarm`, builds both transports). The per-network default (off, section 6) and every value, rule and precondition of this ADR are unchanged. Appendix A, which quotes the spec text as applied in 2026-10, is not changed |
 
 ---
 

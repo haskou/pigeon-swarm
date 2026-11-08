@@ -167,7 +167,8 @@ impl MailboxRegistration {
     /// [`MailboxRegistrationError::WriteKey`] for a key that is not canonical
     /// (checked before anything is hashed or verified), and
     /// [`MailboxRegistrationError::InvalidSignature`] unless the signature is
-    /// exactly 64 bytes. The signature itself is checked by [`Self::verify`].
+    /// exactly 64 bytes. The signature itself is checked by [`Self::verify`] or
+    /// [`Self::verify_signature`].
     pub fn from_parts(
         mailbox_public_key: &[u8],
         version: u64,
@@ -204,6 +205,29 @@ impl MailboxRegistration {
         let outcome = self.check_floor(floor)?;
         self.check_signature()?;
         Ok(outcome)
+    }
+
+    /// The signature half of the accept rule, alone: the one `XEdDSA` check
+    /// under the mailbox key (canonical scalar, `s < L`), with no floor read,
+    /// no hash and no mailbox id. A node runs it before it takes any store
+    /// lock, then hands the result to
+    /// [`VerifiedMailboxRegistration::check_floor`] under its own lock.
+    ///
+    /// The two-step path puts the signature first, so a record that fails both
+    /// checks is refused as [`MailboxRegistrationError::InvalidSignature`] here
+    /// where [`Self::verify`] reports the floor error. Both are a DENIED on the
+    /// wire and the set of records that pass is the same, so this is not a
+    /// second accept rule.
+    ///
+    /// # Errors
+    ///
+    /// [`MailboxRegistrationError::InvalidSignature`] when the signature
+    /// (scalar `s >= L` included) does not verify; no other error.
+    pub fn verify_signature(
+        &self,
+    ) -> Result<VerifiedMailboxRegistration, MailboxRegistrationError> {
+        self.check_signature()?;
+        Ok(VerifiedMailboxRegistration { record: *self })
     }
 
     /// The mailbox id of the record, derived from its mailbox public key.
@@ -298,6 +322,44 @@ impl MailboxRegistration {
         self.mailbox_public_key
             .verify(&self.signed_bytes(), &self.signature)
             .map_err(|_| MailboxRegistrationError::InvalidSignature)
+    }
+}
+
+/// A [`MailboxRegistration`] whose signature [`MailboxRegistration::verify_signature`]
+/// has checked. Public data (keys, version, signature).
+///
+/// The only constructor is `verify_signature`: the field is private to this
+/// module and the type has no `From`, `Default`, `Deref` or `Deserialize`, so
+/// holding a value proves that the signature verified. The value carries no
+/// floor; [`Self::check_floor`] takes the floor at call time, so a stale floor
+/// cannot be baked in (ADR 0021 section 2.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerifiedMailboxRegistration {
+    record: MailboxRegistration,
+}
+
+impl VerifiedMailboxRegistration {
+    /// The record whose signature verified.
+    #[must_use]
+    pub fn record(&self) -> &MailboxRegistration {
+        &self.record
+    }
+
+    /// The version half of the accept rule, with no signature work: the record
+    /// against `floor`, as the floor step of [`MailboxRegistration::verify`].
+    ///
+    /// # Errors
+    ///
+    /// [`MailboxRegistrationError::VersionNotAboveFloor`] when the version is
+    /// not above the floor; [`MailboxRegistrationError::SameVersionOtherBytes`]
+    /// when it equals the held version with other bytes;
+    /// [`MailboxRegistrationError::FloorOfAnotherMailbox`] when the held record
+    /// is for another mailbox.
+    pub fn check_floor(
+        &self,
+        floor: &VersionFloor<'_>,
+    ) -> Result<RegistrationOutcome, MailboxRegistrationError> {
+        self.record.check_floor(floor)
     }
 }
 

@@ -1,0 +1,5 @@
+error[E0451]: field `record` of struct `VerifiedMailboxRegistration` is private
+ --> tests/ui/fail/verified_mailbox_registration_struct_literal.rs:8:39
+  |
+8 |         VerifiedMailboxRegistration { record }
+  |                                       ^^^^^^ private field

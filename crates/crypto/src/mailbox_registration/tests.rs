@@ -7,6 +7,7 @@ use super::*;
 use crate::error::IdentityKeyError;
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_write_key::MailboxWriteKey;
+use crate::work_count::{self, NO_WORK, WorkCounts};
 
 fn mailbox_key() -> MailboxKey {
     MailboxKey::generate_for_tests().expect("mailbox key")
@@ -344,6 +345,157 @@ fn a_byte_identical_record_with_a_bad_signature_is_still_refused() {
     // floor, and the signature check still refuses it.
     assert_eq!(
         broken.verify(&VersionFloor::Held(&broken)),
+        Err(MailboxRegistrationError::InvalidSignature)
+    );
+}
+
+/// The record of `record` with `signature` in place of its own.
+fn with_signature(record: &MailboxRegistration, signature: &[u8]) -> MailboxRegistration {
+    MailboxRegistration::from_parts(
+        &record.mailbox_public_key().serialize(),
+        record.version(),
+        &record.write_public_key().serialize(),
+        signature,
+    )
+    .expect("well-formed")
+}
+
+#[test]
+fn a_valid_signature_gives_a_verified_record_equal_to_the_input() {
+    let record = record(&mailbox_key(), 4);
+    let verified = record.verify_signature().expect("valid signature");
+    assert_eq!(verified.record(), &record);
+}
+
+#[test]
+fn a_signature_by_another_mailbox_key_never_gives_a_verified_record() {
+    let record = record(&mailbox_key(), 1);
+    let stolen = mailbox_key().sign(&record.signed_bytes()).expect("sign");
+    assert_eq!(
+        with_signature(&record, stolen.as_bytes()).verify_signature(),
+        Err(MailboxRegistrationError::InvalidSignature)
+    );
+}
+
+#[test]
+fn a_signature_with_the_group_order_added_never_gives_a_verified_record() {
+    let record = record(&mailbox_key(), 1);
+    let malleated = with_group_order_added(record.signature().as_bytes());
+    assert!(libsignal_accepts(
+        &record.mailbox_public_key().serialize(),
+        &record.signed_bytes(),
+        &malleated
+    ));
+    assert_eq!(
+        with_signature(&record, &malleated).verify_signature(),
+        Err(MailboxRegistrationError::InvalidSignature)
+    );
+}
+
+#[test]
+fn a_changed_field_never_gives_a_verified_record() {
+    let record = record(&mailbox_key(), 1);
+    let other_version = MailboxRegistration::from_parts(
+        &record.mailbox_public_key().serialize(),
+        2,
+        &record.write_public_key().serialize(),
+        record.signature().as_bytes(),
+    )
+    .expect("well-formed");
+    assert_eq!(
+        other_version.verify_signature(),
+        Err(MailboxRegistrationError::InvalidSignature)
+    );
+}
+
+/// Counts of one step, after the fixtures (which sign and verify too).
+fn work_of(step: impl FnOnce()) -> WorkCounts {
+    work_count::reset();
+    step();
+    work_count::take()
+}
+
+#[test]
+fn verify_signature_is_one_classical_check_and_no_hash_and_no_key_check() {
+    let record = record(&mailbox_key(), 1);
+    let wrong_key = with_signature(
+        &record,
+        mailbox_key()
+            .sign(&record.signed_bytes())
+            .expect("sign")
+            .as_bytes(),
+    );
+    let one_check = WorkCounts {
+        classical_signature_checks: 1,
+        ..NO_WORK
+    };
+    assert_eq!(
+        work_of(|| assert!(record.verify_signature().is_ok())),
+        one_check
+    );
+    assert_eq!(
+        work_of(|| assert!(wrong_key.verify_signature().is_err())),
+        one_check
+    );
+}
+
+#[test]
+fn verify_signature_costs_what_verify_costs_against_nothing() {
+    let record = record(&mailbox_key(), 1);
+    let two_step = work_of(|| assert!(record.verify_signature().is_ok()));
+    let one_step = work_of(|| assert!(record.verify(&VersionFloor::Unset).is_ok()));
+    assert_eq!(two_step, one_step);
+}
+
+#[test]
+fn check_floor_does_no_work_for_any_kind_of_floor() {
+    let mailbox_key = mailbox_key();
+    let held = record(&mailbox_key, 1);
+    let verified = record(&mailbox_key, 2).verify_signature().expect("valid");
+    let floors = [
+        VersionFloor::Unset,
+        VersionFloor::Tombstone { highest_version: 1 },
+        VersionFloor::Held(&held),
+    ];
+    for floor in &floors {
+        assert_eq!(
+            work_of(|| assert!(verified.check_floor(floor).is_ok())),
+            NO_WORK
+        );
+    }
+}
+
+#[test]
+fn check_floor_gives_the_answer_of_verify_for_each_kind_of_floor() {
+    let mailbox_key = mailbox_key();
+    let held = record(&mailbox_key, 2);
+    let older = record(&mailbox_key, 1);
+    let newer = record(&mailbox_key, 3);
+    for (record, floor) in [
+        (&newer, VersionFloor::Held(&held)),
+        (&older, VersionFloor::Held(&held)),
+        (&held, VersionFloor::Held(&held)),
+        (&older, VersionFloor::Tombstone { highest_version: 1 }),
+        (&newer, VersionFloor::Tombstone { highest_version: 1 }),
+        (&older, VersionFloor::Unset),
+    ] {
+        let verified = record.verify_signature().expect("valid");
+        assert_eq!(verified.check_floor(&floor), record.verify(&floor));
+    }
+}
+
+/// The two-step path puts the signature first: a record that fails both reports
+/// the signature (the documented difference from `verify`).
+#[test]
+fn the_two_step_path_reports_the_signature_when_both_checks_fail() {
+    let held = record(&mailbox_key(), 5);
+    let broken = with_signature(&held, &[0; 64]);
+    assert_eq!(
+        broken.verify(&VersionFloor::Held(&held)),
+        Err(MailboxRegistrationError::SameVersionOtherBytes)
+    );
+    assert_eq!(
+        broken.verify_signature(),
         Err(MailboxRegistrationError::InvalidSignature)
     );
 }

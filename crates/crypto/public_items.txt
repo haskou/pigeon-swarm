@@ -233,6 +233,7 @@ derive Clone for mailbox_proof::MailboxProofError
 derive Clone for mailbox_read_proof::MailboxReadProof
 derive Clone for mailbox_registration::MailboxRegistration
 derive Clone for mailbox_registration::RegistrationOutcome
+derive Clone for mailbox_registration::VerifiedMailboxRegistration
 derive Clone for mailbox_registration::VersionFloor
 derive Clone for mailbox_write_key::MailboxWritePublicKey
 derive Clone for mailbox_write_proof::BlobDigest
@@ -300,6 +301,7 @@ derive Copy for mailbox_proof::MailboxProofError
 derive Copy for mailbox_read_proof::MailboxReadProof
 derive Copy for mailbox_registration::MailboxRegistration
 derive Copy for mailbox_registration::RegistrationOutcome
+derive Copy for mailbox_registration::VerifiedMailboxRegistration
 derive Copy for mailbox_registration::VersionFloor
 derive Copy for mailbox_write_key::MailboxWritePublicKey
 derive Copy for mailbox_write_proof::BlobDigest
@@ -374,6 +376,7 @@ derive Debug for mailbox_proof::MailboxProofError
 derive Debug for mailbox_read_proof::MailboxReadProof
 derive Debug for mailbox_registration::MailboxRegistration
 derive Debug for mailbox_registration::RegistrationOutcome
+derive Debug for mailbox_registration::VerifiedMailboxRegistration
 derive Debug for mailbox_registration::VersionFloor
 derive Debug for mailbox_write_proof::MailboxWriteProof
 derive Debug for prekey_batch::SignedPrekeyBatch
@@ -460,6 +463,7 @@ derive Eq for mailbox_proof::MailboxProofError
 derive Eq for mailbox_read_proof::MailboxReadProof
 derive Eq for mailbox_registration::MailboxRegistration
 derive Eq for mailbox_registration::RegistrationOutcome
+derive Eq for mailbox_registration::VerifiedMailboxRegistration
 derive Eq for mailbox_registration::VersionFloor
 derive Eq for mailbox_write_key::MailboxWritePublicKey
 derive Eq for mailbox_write_proof::BlobDigest
@@ -580,6 +584,7 @@ derive PartialEq for mailbox_proof::MailboxProofError
 derive PartialEq for mailbox_read_proof::MailboxReadProof
 derive PartialEq for mailbox_registration::MailboxRegistration
 derive PartialEq for mailbox_registration::RegistrationOutcome
+derive PartialEq for mailbox_registration::VerifiedMailboxRegistration
 derive PartialEq for mailbox_registration::VersionFloor
 derive PartialEq for mailbox_write_key::MailboxWritePublicKey
 derive PartialEq for mailbox_write_proof::BlobDigest
@@ -852,8 +857,11 @@ fn mailbox_registration::MailboxRegistration::signature(&self)->&MailboxSignatur
 fn mailbox_registration::MailboxRegistration::signed_bytes(&self)->[u8;REGISTRATION_SIGNED_LEN]
 fn mailbox_registration::MailboxRegistration::stand_in()->Result<Self,MailboxRegistrationError>
 fn mailbox_registration::MailboxRegistration::verify(&self,floor:&VersionFloor<'_>)->Result<RegistrationOutcome,MailboxRegistrationError>
+fn mailbox_registration::MailboxRegistration::verify_signature(&self)->Result<VerifiedMailboxRegistration,MailboxRegistrationError>
 fn mailbox_registration::MailboxRegistration::version(&self)->u64
 fn mailbox_registration::MailboxRegistration::write_public_key(&self)->&MailboxWritePublicKey
+fn mailbox_registration::VerifiedMailboxRegistration::check_floor(&self,floor:&VersionFloor<'_>)->Result<RegistrationOutcome,MailboxRegistrationError>
+fn mailbox_registration::VerifiedMailboxRegistration::record(&self)->&MailboxRegistration
 fn mailbox_write_key::MailboxWriteKey::generate(root_key:&RootKey,clock:&dyn Clock)->Result<Self,CryptoError>
 fn mailbox_write_key::MailboxWriteKey::generate_for_tests()->Result<Self,CryptoError>
 fn mailbox_write_key::MailboxWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedMailboxWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
@@ -1163,6 +1171,7 @@ struct mailbox_key::MailboxPublicKey
 struct mailbox_key::MailboxSignature
 struct mailbox_read_proof::MailboxReadProof
 struct mailbox_registration::MailboxRegistration
+struct mailbox_registration::VerifiedMailboxRegistration
 struct mailbox_stand_in::StandInMailboxKey
 struct mailbox_stand_in::StandInMailboxWriteKey
 struct mailbox_write_key::MailboxWriteKey

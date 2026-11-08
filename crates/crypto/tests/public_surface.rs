@@ -93,7 +93,7 @@ use pigeon_crypto::mailbox_key::{
 use pigeon_crypto::mailbox_proof::MailboxProofError;
 use pigeon_crypto::mailbox_registration::{
     MailboxRegistration, REGISTRATION_CONTENT_LEN, REGISTRATION_SIGNED_LEN, RegistrationOutcome,
-    VersionFloor,
+    VerifiedMailboxRegistration, VersionFloor,
 };
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::password::Password;
@@ -836,6 +836,17 @@ fn every_mailbox_function_has_the_documented_signature() {
         &'a MailboxRegistration,
         &'b VersionFloor<'b>,
     ) -> Result<RegistrationOutcome, MailboxRegistrationError> = MailboxRegistration::verify;
+    let _: fn(
+        &MailboxRegistration,
+    ) -> Result<VerifiedMailboxRegistration, MailboxRegistrationError> =
+        MailboxRegistration::verify_signature;
+    let _: for<'a> fn(&'a VerifiedMailboxRegistration) -> &'a MailboxRegistration =
+        VerifiedMailboxRegistration::record;
+    let _: for<'a, 'b> fn(
+        &'a VerifiedMailboxRegistration,
+        &'b VersionFloor<'b>,
+    ) -> Result<RegistrationOutcome, MailboxRegistrationError> =
+        VerifiedMailboxRegistration::check_floor;
     let _: fn(&MailboxRegistration) -> MailboxId = MailboxRegistration::mailbox_id;
     let _: for<'a> fn(&'a MailboxRegistration) -> &'a MailboxPublicKey =
         MailboxRegistration::mailbox_public_key;

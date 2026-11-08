@@ -1,0 +1,26 @@
+error[E0277]: the trait bound `VerifiedMailboxRegistration: From<MailboxRegistration>` is not satisfied
+ --> tests/ui/fail/verified_mailbox_registration_from_record.rs:7:12
+  |
+7 |     record.into()
+  |            ^^^^ the trait `From<MailboxRegistration>` is not implemented for `VerifiedMailboxRegistration`
+  |
+  = note: required for `MailboxRegistration` to implement `Into<VerifiedMailboxRegistration>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail/verified_mailbox_registration_from_record.rs:11:39
+   |
+10 | fn from_record(record: MailboxRegistration) -> VerifiedMailboxRegistration {
+   |                                                --------------------------- this return type influences the call expression's return type
+11 |     VerifiedMailboxRegistration::from(record)
+   |     --------------------------------- ^^^^^^ expected `VerifiedMailboxRegistration`, found `MailboxRegistration`
+   |     |
+   |     arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> $RUST/core/src/convert/mod.rs
+
+error[E0599]: no associated function or constant named `default` found for struct `VerifiedMailboxRegistration` in the current scope
+  --> tests/ui/fail/verified_mailbox_registration_from_record.rs:15:34
+   |
+15 |     VerifiedMailboxRegistration::default()
+   |                                  ^^^^^^^ associated function or constant not found in `VerifiedMailboxRegistration`

@@ -224,3 +224,83 @@ fn every_floor_case_gets_the_oracle_answer() {
         assert_eq!(answer, text(case, "expect"), "{id}");
     }
 }
+
+/// The floor cases of the vector file all carry records with valid signatures
+/// (the file's five records), so the two-step path must give the answer of
+/// `verify(floor)` for every one of them.
+#[test]
+fn every_floor_case_gets_the_same_answer_from_the_two_step_path() {
+    let file = vector_file();
+    let records: BTreeMap<String, MailboxRegistration> = entries(&file, "records")
+        .iter()
+        .map(|entry| {
+            (
+                text(entry, "id").to_owned(),
+                parse(entry).expect("well-formed"),
+            )
+        })
+        .collect();
+    let cases = entries(&file, "floors");
+    assert!(cases.len() >= 13, "the floor cases keep their number");
+    for case in cases {
+        let id = text(case, "id");
+        let record = &records[text(case, "record")];
+        let floor = floor_of(&case["held"], &records);
+        let two_step = record
+            .verify_signature()
+            .expect("every vector record carries a valid signature")
+            .check_floor(&floor);
+        assert_eq!(two_step, record.verify(&floor), "{id}");
+        let answer = match two_step {
+            Ok(outcome) => outcome_name(outcome).to_owned(),
+            Err(error) => name_of(error),
+        };
+        assert_eq!(answer, text(case, "expect"), "{id}");
+    }
+}
+
+/// No negative vector that parses and carries a signature fault becomes a
+/// verified record: this is the forged-signature case of the card.
+#[test]
+fn no_signature_negative_vector_yields_a_verified_record() {
+    let file = vector_file();
+    let mut refused = 0;
+    for entry in entries(&file, "negatives") {
+        if text(&entry["expect"], "error") != "InvalidSignature" {
+            continue;
+        }
+        let Ok(record) = parse(entry) else {
+            continue;
+        };
+        refused += 1;
+        assert_eq!(
+            record.verify_signature(),
+            Err(MailboxRegistrationError::InvalidSignature),
+            "{}",
+            text(entry, "id")
+        );
+    }
+    assert_eq!(
+        refused, 11,
+        "the signature negatives that parse keep their number"
+    );
+}
+
+/// Every record of the file is valid, so each one yields a verified record whose
+/// content is the oracle content.
+#[test]
+fn every_vector_record_yields_a_verified_record_with_the_oracle_content() {
+    let file = vector_file();
+    for entry in entries(&file, "records") {
+        let verified = parse(entry)
+            .expect("well-formed")
+            .verify_signature()
+            .expect("valid signature");
+        assert_eq!(
+            verified.record().content_bytes().as_slice(),
+            bytes(entry, "content"),
+            "{}",
+            text(entry, "id")
+        );
+    }
+}

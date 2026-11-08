@@ -29,7 +29,11 @@
 //! linking: `provisioning_session_start_from_*` (only a `VerifiedLinkingTarget`
 //! starts one), `verified_linking_target_public_bundle_is_private`,
 //! `provisioning_plaintext_no_read` and the forbidden traits of the
-//! provisioning types).
+//! provisioning types), and since PS-1094 the verified mailbox registration:
+//! `mailbox_registration_check_floor_is_private` (no floor check on a record
+//! whose signature was not checked), `verified_mailbox_registration_struct_literal`
+//! and `verified_mailbox_registration_from_record` (the only way to the verified
+//! type is `MailboxRegistration::verify_signature`).
 //!
 //! `tests/ui/pass/` is the negative control: a deliberately printable,
 //! cloneable, copyable, comparable, hashable, defaultable, serializable and

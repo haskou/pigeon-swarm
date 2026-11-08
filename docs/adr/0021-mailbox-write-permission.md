@@ -16,7 +16,7 @@
 - Author: TD-PS486 (technical-director) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §3.2 (device authentication key, linking), §4.4 (swarms), §4.5 (mailboxes,
   quotas, request limits, one-time prekey limit), §4.8 (what each actor can learn), §7.3 (attacks that must fail), §8
-  (seams for Phase 2, sealed sender), §9 (storage abuse)
+  (seams for sealed sender, placed in v1 milestone M4 by a decision row of §1), §9 (storage abuse)
 - Inputs: ADR 0011 §2.6 (sender records inside the first message; a stranger's first message reaches the recipient
   with no prior contact; the bound reply session CB1; Q4), ADR 0014 §2.4, §2.6, §2.7, §2.10, §2.11 (linking order and
   O3, custody of one-time prekeys, their rate limit, what a node learns), ADR 0015 §2.3 (the listen key: the same
@@ -26,7 +26,7 @@
   `docs/security/threat-model.md` §2.1, §2.6, §2.9
 - Supersedes: the state recorded by PS-485 (spec §1 row "The mailbox key names the device", spec §4.8 gateway and
   swarm rows, ADR 0014 §2.11, ADR 0018 §4.1 note): those described the code before this ADR, which this ADR replaces.
-- Non-goals: sealed sender (Phase 2, spec §8); hiding the client's IP address (spec §4.8, not protected in v1); the
+- Non-goals: sealed sender (its own card, PS-1081, placed in v1 milestone M4, spec §1 decision log); hiding the client's IP address (spec §4.8, not protected in v1); the
   wire of the read-and-confirm protocol (PS-162), the replication of mailbox state between swarm nodes (PS-124 and the
   swarm card) and the temporary bundle of linking (PS-024, ADR 0014 O3), for which this ADR states only the
   requirements; any code.
@@ -41,7 +41,7 @@
    node must not be able to link a mailbox to an account by itself.
 
 The user's priority order for this design: security, then usability and speed, then maintainability. It must not need
-a large redo in Phase 2 (no "v1 now, rework later").
+a large redo when sealed sender lands in M4 (no "v1 now, rework later").
 
 ### 1.2 What the code and the documents do today
 
@@ -60,7 +60,7 @@ The state of 2026-10-24 that this ADR replaces; it is the context of the decisio
 - **How a sender finds a mailbox.** A public contact card carried the node address, the mailbox id and the bundle,
   and travelled out of band. Nothing else in the design said how a stranger finds where to write.
 - **What every blob shows.** The envelope header is in clear: version, the sender's identity key and device id. Sealed
-  sender is Phase 2. The padding is inside the encryption, so the stored blob is a little shorter than its bucket
+  sender (PS-1081, M4) removes it. The padding is inside the encryption, so the stored blob is a little shorter than its bucket
   and its length also depends on the message type; an outer pad to the exact bucket is PS-033 criterion 3.
 - **The pattern already chosen elsewhere.** ADR 0015 §2.3 gives signalling a fresh listen key that is no key of the
   identity and names `signal_id` as the hash of that key, so no node can link it to an account by looking at records.
@@ -469,7 +469,7 @@ networks are not simultaneous. The mark and its deadline are stored, so closing 
   of mailbox M and sees the burst of those `Put`s (or observers that compare them) pairs M with the account and the
   device by timing, whatever the delay: the delay moves both. Class N grant traffic also shares its class, and so may
   share nodes and the address, with the `DeviceList` traffic. Blocking a contact has the same property. It is a
-  residual (item 5 below), **accepted by the user on 2026-10-30 (Q14)** until Phase 2; this ADR adds no mechanism and no
+  residual (item 5 below), **accepted by the user on 2026-10-30 (Q14)** until the adapted sealed sender, placed in M4 (PS-1081, 2026-11-08); this ADR adds no mechanism and no
   value to decouple the timing. The residual also holds for a network with one reachable node and for nodes that
   compare notes (section 4, first item).
 
@@ -507,7 +507,9 @@ networks are not simultaneous. The mark and its deadline are stored, so closing 
    timing, whatever the delay (above). **Accepted by the user on 2026-10-30 (Q14) until Phase 2:** the adapted sealed sender
    removes the clear header, and the condition is that the seam check PS-744 confirms that the v1 envelope header can be
    replaced without a rewrite of the wire format. The Phase 2 sealed-sender card re-checks jitter on the grant fan-out. The
-   registration alone names nothing.
+   registration alone names nothing. Placement moved on 2026-11-08 (security-lead ruling SL-RULE-SLOTS Q3, user
+   delegated: safest pick): that card is PS-1081, in M4 (Gate PS-057), before the v1 release gate, so "Phase 2" in this
+   item reads M4.
 6. **The grant for a sibling travels through the sibling's intro queue** (Q13): intro blobs are not replicated and expire after
    30 days, so a sibling that stays closed longer, or whose custodian node is gone, misses the push and gets the key by the
    `DENIED` fallback. The intro writes are account-named by design (2.7) and link no mailbox.
@@ -899,7 +901,7 @@ the node network key. ADR 0012 §2.2 gets rows for the new domains, the two hash
   delay draw with modulo bias. For the siblings (Q13): a grant to a sibling that the verified `DeviceList` does not list
   active; a sibling grant written into a mailbox instead of the intro queue; a sibling grant accepted from a device that
   is not an own device or from a session below provenance `0x02`; the `DENIED` fallback not answered. It adds no
-  grant-timing decoupling (Q14, accepted until Phase 2).
+  grant-timing decoupling (Q14, accepted until the sealed sender of M4, PS-1081).
   The delay draw is a new use of randomness: the card registers it in ADR 0013 (and its info string in ADR 0001 [A4] if it derives one) in the same change.
 - **Node intro card (`ReserveIntro`, `PutIntro`, `ReadIntro`, intro confirm).** Implements the intro storage of 2.7:
   the budget with its validation floor, the per-queue byte cap (`max(budget / 64, 1 MiB)`), the per-(prefix, queue)
@@ -1065,7 +1067,7 @@ restart keeps the cap), and holding at most the mailboxes that hold blobs, which
 ## 3. What each actor learns, before and after
 
 "Before" is the code and the spec as PS-485 left them (mailbox key = device authentication key; no write check).
-"After" is this ADR, in v1, with the clear envelope header that sealed sender removes in Phase 2.
+"After" is this ADR, in v1, with the clear envelope header that sealed sender (PS-1081, M4) removes.
 
 | Actor | Before | After |
 |---|---|---|
@@ -1076,7 +1078,7 @@ restart keeps the cap), and holding at most the mailboxes that hold blobs, which
 | **Contact** (an accepted correspondent's device, holds a grant) | Writes to the mailbox id; nothing stops anyone else from writing there too | Holds the write key of each mailbox of the owner's devices in that network and the mailbox id, so it knows which mailbox is whose (inherent: it writes there). It can leak the key (spam until the owner rotates) and can tell a node which mailbox is the owner's (collusion; out of the node's reach "by itself"). Without a valid grant it falls back to the intro path and is answered with a grant (2.7) |
 | **Stranger** (knows the `AccountId`) | If it learns a mailbox id (from a contact card, from a node), writes without limit up to the quota | Cannot write to any contact mailbox. Reaches each device only through the intro queue at a custodian, one blob per single-use ticket, within the intro limits (Q1, Q7) and the intro budget (Q6) |
 | **Blocked contact** | Keeps writing to the mailbox for ever; the client drops its messages | `DENIED` at every node that holds the rotated registration; only the intro path is left, rate-limited, and the client drops what arrives there. From many source prefixes it can use up the target's intro budget (section 4), not the contact mailboxes' space |
-| **Revoked device** (own or a correspondent's) | Holds the device key that registers and reads; the node could refuse its reads once it holds the revoking list (never specified, threat model §2.6) | Reads only its own mailboxes (blobs encrypted to itself by contacts that had not learned the revocation); its intro reads are refused and its queue purged once the node holds the revoking list; it gets no new grant (2.6). **Own device:** every remaining device of the account rotates its write key after a random delay or at its next open, so the write keys the revoked device holds for those mailboxes stop working at each node that holds version + 1; the clear sender header of the grant-only messages still links the new registration to the account by timing until Phase 2 (accepted, Q14). **Both kinds:** the write keys it holds for contacts' mailboxes stay valid until each contact rotates |
+| **Revoked device** (own or a correspondent's) | Holds the device key that registers and reads; the node could refuse its reads once it holds the revoking list (never specified, threat model §2.6) | Reads only its own mailboxes (blobs encrypted to itself by contacts that had not learned the revocation); its intro reads are refused and its queue purged once the node holds the revoking list; it gets no new grant (2.6). **Own device:** every remaining device of the account rotates its write key after a random delay or at its next open, so the write keys the revoked device holds for those mailboxes stop working at each node that holds version + 1; the clear sender header of the grant-only messages still links the new registration to the account by timing until the sealed sender of M4 (accepted, Q14). **Both kinds:** the write keys it holds for contacts' mailboxes stay valid until each contact rotates |
 
 ### 3.1 Stable-key linkage across mailboxes and IP changes (supersedes the ADR 0018 §4.1 note)
 
@@ -1087,7 +1089,7 @@ restart keeps the cap), and holding at most the mailboxes that hold blobs, which
 | A mailbox and the account, at a node that holds the registration and the `DeviceList` | Linked by the key | **Not linked by any key or record.** Linked only by IP and timing of class N traffic from the same address, or by a request on the same connection (forbidden for an honest client, 2.13) |
 | A mailbox and the device's intro queue | Linked by the device key | Not linked by any key; IP and timing as above |
 | Two connections to one node of one run | IP and timing (ADR 0018 option A) | Unchanged |
-| The `DeviceList` that revokes an own device, and the registration of version + 1 that follows it | Not applicable | Not linked by any key, record or connection (the list is class N, the registration class U, 2.13); linked only by timing, which the random delay or the next app open of 2.6 spreads. The grant-only messages of the same rotation are class N `Put`s with the clear sender header and leave with the registration, so a node that holds the registration and sees them pairs the mailbox with the account and device by timing, delay or not (2.6; accepted until Phase 2, Q14) |
+| The `DeviceList` that revokes an own device, and the registration of version + 1 that follows it | Not applicable | Not linked by any key, record or connection (the list is class N, the registration class U, 2.13); linked only by timing, which the random delay or the next app open of 2.6 spreads. The grant-only messages of the same rotation are class N `Put`s with the clear sender header and leave with the registration, so a node that holds the registration and sees them pairs the mailbox with the account and device by timing, delay or not (2.6; accepted until the sealed sender of M4, Q14) |
 
 ## 4. Consequences
 
@@ -1097,7 +1099,7 @@ Positive:
 - Squatting a mailbox id is impossible by construction, without coordination between nodes.
 - Stranger traffic cannot write into contact mailboxes, and its storage is a separate budget: a flood of intro writes
   cannot make a contact's `Put` fail for lack of space.
-- **Phase 2 needs no redo of this design.** The write proof and the intro ticket name no sender, so sealed sender
+- **Sealed sender needs no redo of this design (PS-1081, M4).** The write proof and the intro ticket name no sender, so sealed sender
   removes the clear envelope header and nothing here changes. Per-contact mailboxes or periodic mailbox rotation, if a
   later phase wants them, are new grants of the same kind (a new mailbox id and write key), not a new protocol.
   Own-device sync only copies received grants, which are already account-wide secrets that the linking provisioning
@@ -1113,9 +1115,13 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
 - **IP and timing still link** a mailbox to its owner's account at a node that also sees the owner's class N traffic
   from the same address; v1 does not hide the IP (spec §4.8). The two-connection rule removes the certain link on one
   connection, and separate nodes per class (Q3) remove it at one node when two nodes are reachable; nodes that compare
-  notes, or a network with one reachable node, still link by IP and timing.
+  notes, or a network with one reachable node, still link by IP and timing. **Closer: PS-1089 (slice M4, Gate PS-057):**
+  mailbox reads and class N writes go through a relay hop, so the serving node sees the relay address and not the reader's
+  (SL-RULE-SLOTS Q1-E, user delegated 2026-11-08); a relay and a node that collude are a global observer, out of scope
+  by spec §4.8.
 - **The clear sender header** (v1) lets a node that holds several mailboxes guess owners by who writes where and
-  when (traffic analysis); sealed sender in Phase 2 removes it.
+  when (traffic analysis); sealed sender removes it. **Closer: PS-1081 (slice M4, Gate PS-057)**, placed before the v1
+  release gate (SL-RULE-SLOTS Q3, user delegated 2026-11-08); Q14 (7) and the clear-header link of 2.6 end with it.
 - **Blocking is not enforced on the intro path** by the node; the client drops. A blocked sender can also make a new
   identity. The intro limits bound both.
 - **Intro denial of service: the target's ticket limit.** An attacker with many source prefixes can use up a target
@@ -1123,7 +1129,12 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   through that node for up to an hour. Cost: a burst of 5 per prefix and target, so 40 prefixes drain the 200 per hour in
   one go, and 20 prefixes keep it drained at 10 per hour each. Pinned by
   `a_requester_gets_a_burst_of_five_for_one_target_and_no_sixth` and `a_target_takes_200_tickets_an_hour_over_all_requesters`
-  (`crates/node/src/intro/limiter_tests.rs`). The same class of residual as the one-time prekey limit (ADR 0014 §2.7).
+  (`crates/node/src/intro/limiter_tests.rs`). The same class of residual as the one-time prekey limit (ADR 0014 §2.7). **Closers
+  (SL-RULE-SLOTS Q1-A and Q1-D, user delegated 2026-11-08):** PS-1085 (slice M2.1, Gate PS-038) counts a source by its
+  `/48`, `/32` and 6to4 group as well as its `/56` in the intro and `Register` limiters, so the attack needs whole
+  allocations, not prefixes; the remainder from many allocations is measured by PS-1088 (slice M5, Gate PS-065, the
+  distributed DoS run) against the node-guide host rules (per-source rate rules of PS-1088 criterion 3), and a bound worse
+  than this row opens a fix card before Gate PS-065.
 - **Intro denial of service: filling the intro budget.** An attacker with many source prefixes can fill the node's intro
   storage budget by writing into queues of devices of its own that never read. At the defaults with a 1 GiB quota
   (budget 64 MiB, strangers' slice 60 MiB) one prefix holds at most 1 MiB over all queues and at most 256 KiB of any one
@@ -1140,6 +1151,9 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `a_full_intro_budget_leaves_a_contact_put_unaffected`. The linking reserve fills after 4 prefixes
   (`the_linking_reserve_fills_after_four_prefixes_and_then_refuses`); the invitation the node already admitted keeps
   its 256 KiB (ADR 0025 R8, `four_prefixes_filling_their_share_cannot_take_the_earmark_of_an_admitted_invitation`).
+  **Closers (SL-RULE-SLOTS Q1-A and Q1-D, user delegated 2026-11-08):** PS-1085 (slice M2.1) applies the `/48`, `/32` and
+  6to4 grouping to the share per source, so the fill needs whole allocations; the remainder is measured by PS-1088 (slice
+  M5, distributed DoS run), as for the ticket limit above.
 - **Intro denial of service: a restart gives each prefix 256 KiB more (user decision 2026-10-31, backlog audit Q2
   option F; PS-820).** The prefix of a blob lives in memory only, so a restart cannot say who wrote the blobs it
   restored (2.7, "After a restart"). The bytes become the unknown-source share `U` and every allowance becomes
@@ -1188,7 +1202,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   encrypted to it before contacts learned the revocation; it keeps the write grants the account received from contacts
   until each contact rotates (storage spam up to the per-mailbox blob and byte cap; the session layer of contacts that learned the
   revocation refuses what it writes); a remaining device that stays closed rotates only when it opens; the grant-only messages carry the clear sender header
-  and leave with the registration, so the delay does not unlink the new registration from the account and device (accepted until Phase 2, Q14); the
+  and leave with the registration, so the delay does not unlink the new registration from the account and device (accepted until the sealed sender of M4, PS-1081, Q14); the
   grant for a sibling travels through its intro queue, which is not replicated and expires after 30 days, so the `DENIED`
   fallback covers the gap (Q13); and a thief who
   holds the seed unlocked is stopped only by a new account (spec §3.5, threat model §2.6).
@@ -1237,7 +1251,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
    flaw as 3.
 5. **One write key per grantee.** Blocking becomes one removal, but each write names a stable per-sender pseudonym, so
    a node can count a device's correspondents and follow each one's writes over time, which undoes part of sealed
-   sender in Phase 2; the registration grows with the contact list.
+   sender (M4); the registration grows with the contact list.
 6. **One mailbox per contact.** Unlinkable writers and exact revocation, but a device polls one mailbox per contact:
    with the request rate of 10 per second per connection, 300 contacts take a minute per poll. A later phase can do it
    with grants (section 4).
@@ -1307,7 +1321,7 @@ Questions Q1 to Q14 are decided: the user decided Q1 to Q3, Q6 to Q14, the produ
 | Q11 | A cap per source prefix inside the intro budget (2.7) | **Decided by the user, 2026-10-24 (option a):** each source prefix may hold at most 1/64 of the intro budget at once, in bytes of intro blobs it wrote that are not yet confirmed, released only on confirm or expiry, never on read; the node keeps the prefix-to-blob link in memory only (or as a temporary node-local tag), never the prefix on disk; the cap also covers temporary linking queues. A fill of the budget then needs at least 60 source prefixes. The validation floor: a budget of at least 64 x 256 KiB and a linking reserve of at least 4 x 256 KiB (the floor holds 4 blobs; the default holds 16). **Amended 2026-10-31 (PS-516, from PS-820):** a restart no longer zeroes the accounting; the restored bytes are one unknown-source share that scales every allowance down, never below 256 KiB (2.7, "After a restart") |
 | Q12 | The bounds of the random delay before a remaining device rotates its mailbox write keys after an own-device revoke (2.6) | **Decided by the user, 2026-10-30:** uniform over **1 h to 48 h**, one draw per mailbox, from the hedged generator (ADR 0013), a validated client setting that holds the pair of bounds. The long maximum spreads the registration far from the `DeviceList` publish (2.6, "Why the delay, and what it does not hide") and lengthens the window in which the revoked device can still write into the remaining mailboxes (residual 3) |
 | Q13 | How the remaining devices of the account learn each other's rotated write keys after an own-device revoke (2.6) | **Decided by the user, 2026-10-30:** the rotating device sends the grant of its own mailbox over the ordinary own-device session (ADR 0025 option B3, provenance `0x02`, sibling active in the verified `DeviceList`), written into the sibling's intro queue (ADR 0025 §2.8.6 option C4). Fallback: a sibling that is `DENIED` asks through the owner's intro queue and gets the grant back through its own queue. 2.5 gets one sentence for the sender's own grant; store rules 1 to 5 are unchanged. Residuals: intro blobs are not replicated and expire after 30 days, so the fallback covers those cases. A custom construction (CW1): the security lead reviews it on the code card |
-| Q14 | Decoupling the timing of the grant-only messages from the registration of version + 1, which the clear sender header ties to the account and device (2.6, residual 5) | **Decided by the user, 2026-10-30:** accepted as a residual until Phase 2, when the adapted sealed sender removes the header, on the condition that the seam check PS-744 confirms that the header can be replaced without a rewrite of the wire format. The Phase 2 sealed-sender card re-checks jitter on the grant fan-out. No mechanism and no value are added in v1. Blocking a contact has the same property today |
+| Q14 | Decoupling the timing of the grant-only messages from the registration of version + 1, which the clear sender header ties to the account and device (2.6, residual 5) | **Decided by the user, 2026-10-30:** accepted as a residual until Phase 2, when the adapted sealed sender removes the header, on the condition that the seam check PS-744 confirms that the header can be replaced without a rewrite of the wire format. The Phase 2 sealed-sender card re-checks jitter on the grant fan-out. No mechanism and no value are added in v1. Blocking a contact has the same property today. **Placement moved 2026-11-08** (security-lead ruling SL-RULE-SLOTS Q3, user delegated: safest pick): that card is PS-1081, in v1 milestone M4 (Gate PS-057), before the v1 release gate PS-065, so "Phase 2" in the decision above reads M4 |
 
 ## 8. Follow-up cards (proposed in the PS-486 hand-back)
 
@@ -1386,3 +1400,4 @@ cards and the requirements on PS-124 and PS-162 are in section 8 and 2.11.
 | 2026-11-08 | PS-949 (r2, SL-PS949 F1) | 2.14 ("Mailbox byte cap"): a start refuses when the blobs a mailbox holds above its new share, summed over the mailboxes, are more than the remainder of the total after the shares (`max_total_bytes - divisor x cap`); before, a mailbox over its share kept its blobs and the shares of the others still added up to the full total, so a mailbox below its share could be refused. The refusal names a `--max-total-bytes` proven to start (`divisor x max(1 MiB, largest stored)`) and `--max-mailboxes` only when it passes; the Measured row "`t_q` byte count" reads "blob count" (it is `COUNT(*)`). The residual row "Mailbox slots" of section 4 is unchanged in numbers and wording (user sign-off pending). No wire change |
 | 2026-11-08 | PS-1078 (technical-director TD-PS1078; SL-RULE-SLOTS, user rule 2026-11-08: no residual without an end) | Section 4, "Mailbox slots": the closer sentence names PS-1076 (slice M2.1) and PS-1077 (slice M2.7) and Gate M2 (PS-038) (before: "No closing card, and why none", with the reason that the registration rate limit of PS-597 is the one lever); section 4, "Abandoned mailboxes" and section 8, O3: owned by PS-1077, which waits for the user's value (before: "no card on purpose", owner "producer, with the user"); section 4, "A grantee that spams": the storage effect of garbage is not removed by PS-162 (a reader confirms a blob only after its plaintext is stored or shown, PS-169) and stays until PS-1083 lets a reader delete a blob that can never open, and attribution is stated as a consequence of the design (before: "per-contact mailboxes are the later remedy"); 2.5, "Registry lookup": the 0.25 us difference is not a gate, the rule is equal operation counts (PS-656 row; before: "a residual that no gate resolves"). No rule, value or wire change |
 | 2026-11-08 | PS-1062 (SL-RULE-PS1024 F1) | 2.14: the `ReserveIntro` refusals cost the same. The custodian lookup now runs before the limiter, so a limiter refusal pays it like a refusal for an unserved device and like a ticket (before, the limiter ran first and the response time told an exhausted bucket from a device the node does not serve). New symbol `t_cust` (notation, not a value); accepted `t_dec + t_cust + t_rl + t_tk`, refused (every reason) `t_dec + t_cust + t_rl`, a challenge store that cannot insert costs the accepted work without the insert; order lookup, limiter, ticket, charge; residual (a) applies. `constant_work.rs` gains the cases. No wire, value, setting or answer change |
+| 2026-11-08 | PS-1092 (technical-director TD-PS1092; security-lead SL-RULE-SLOTS Q1 and Q3, user delegated 2026-11-08: safest, security-lead pick) | Section 4: the rows "IP and timing still link" (closer PS-1089, M4), "The clear sender header" (closer PS-1081, M4), "Intro denial of service: the target's ticket limit" and "filling the intro budget" (closers PS-1085, M2.1, and PS-1088, M5) name their closing cards; the ticket-limit closer says PS-1088 measures the remainder against the node-guide host rules and that a bound worse than the row opens a fix card before Gate PS-065 (no claim that a host rule ends it). Sealed sender is placed in v1 milestone M4, not Phase 2: header, non-goals, "What every blob shows" (1.2), 2.6 (Q14 residual, item 5), 2.11 (the Q14 sentence), section 3, section 4 (including its revoked-device row), section 5 item 5 and Q14 (section 7) read M4; own-device sync stays Phase 2. The user decision of Q14 (accepted until the adapted sealed sender) is unchanged; only its placement moved. No value, rule or wire change |

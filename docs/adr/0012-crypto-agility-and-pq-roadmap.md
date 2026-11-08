@@ -838,7 +838,7 @@ Every card also keeps the Definition of Done of the handbook (tests, `just ci`, 
 | PQ-15 | PS-274 | Libsignal `mlkem1024` (`0x0A`) and bundle wire v2 | crypto-engineer | security-lead | M6 | 2 | conditional on libsignal changing its default |
 | PQ-16 | PS-275 | Crypto-agility review | technical-director | security-lead | M5 | 1 | repeat at every gate |
 | PQ-17 | PS-276 | Identity successor statement (conditional; Q3 is no for v1) | sdk-engineer | security-lead | M6 | 5 | PS-230 |
-| PQ-18 | PS-277 | Verification string covering the PQ identity key (optional) | sdk-engineer | security-lead | M6 | 3 | PS-265 |
+| PQ-18 | PS-277 | Verification string covering the PQ identity key | sdk-engineer | security-lead | M4 | 3 | PS-265 |
 
 Amendments to existing cards still open: PS-042 (dual-signed governance operations, M3), PS-083 (record
 `openmls_libcrux_crypto` 0.4.0 and the pq feature in the pin), PS-187 (the certificate v2 of PQ-9), PS-193 (no external
@@ -1026,7 +1026,7 @@ commits in a Track B community; object limits with PQ sizes). Those to PS-020, P
    account, a replay and a forged one are refused.
 3. A UX flow reviewed by security-lead, reusing PS-230.
 
-**PQ-18 (PS-277) Verification string covering the PQ identity key.** Optional.
+**PQ-18 (PS-277) Verification string covering the PQ identity key.** In v1, milestone M4, gate PS-057 (moved from M6 and no longer optional, 2026-11-08, SL-RULE-SLOTS Q1: it ends the trust-on-first-use residual of threat model 2.12).
 1. A user-comparable check value that includes a hash of the pinned ML-DSA key, with a test vector.
 2. Test: two accounts with the same classical key but different PQ keys produce different strings.
 3. Test: a PQ key change for a pinned account is shown as an identity change.
@@ -1083,7 +1083,12 @@ Negative or accepted:
    commit destroys the logarithmic cost of MLS. Joins alone are O(1); removals are optional O(N) (2.7.3 rule 5).
 8. **Negotiation by an unauthenticated field or a version outside the authenticated bytes.** AG1 and AG5.
 9. **Post-quantum transport (Noise, QUIC) in this roadmap.** Content is end-to-end encrypted; the transport protects
-   metadata only. A watch item for PQ-16, not a card.
+   metadata only. A watch item for PQ-16, not a card. **Amended 2026-11-08 (security-lead ruling SL-RULE-SLOTS Q1-B, user
+   delegated: safest pick) for the key exchange only:** metadata recorded now can be read later, so PS-1086 (slice M2.3,
+   Gate PS-038) puts the hybrid X25519MLKEM768 group on the libp2p TLS handshake for QUIC and TCP, and a classical-only
+   peer is refused between nodes and clients; the card's holder step settles whether TCP keeps Noise (with the reason
+   stated) or moves to libp2p TLS. What stays rejected here is a post-quantum authenticated transport: the transport's
+   authentication stays classical and the "Open (active attacker)" column of 1.3 stands, a watch item of PQ-16.
 10. **Dual signatures optional first, required later by a decision-log row** (the security lead's recommendation, Q7). The
     user chose to require both signatures in v1. Consequence: the unaudited ML-DSA code is on the v1 trust path and the
     records are larger (2.8); the decision point D-SIG (PQ-13a) and the panic-safe verifier are the mitigations.
@@ -1194,6 +1199,7 @@ depend only on the pinned crates.
 | 2026-11-07 | PS-1021 (security-lead ruling SL-RULE-PS1021, K9) | 2.8 D-SIG Reproduce: PS-265 landed; condition 8 vectors path |
 | 2026-11-07 | PS-1021 (security-lead ruling SL-RULE-PS1021, K10) | 2.8 What it does not give: libsignal sessions are impersonable by an active quantum attacker whatever is pinned; residual stated more strictly |
 | 2026-11-07 | PS-1058 (security-lead SL-PS1058, follows SL-RULE-PS1021 K10) | 2.6 Open and accepted: pinning and the safety number defend against a classical attacker; they do not defend a session against an active quantum attacker, who can open a session as a listed device whatever the peer pinned; records are defended once the ML-DSA-65 key is pinned; stated as 2.8 What it does not give states it. No rule added, dropped or changed |
+| 2026-11-08 | PS-1092 (technical-director TD-PS1092; security-lead SL-RULE-SLOTS Q1, user delegated 2026-11-08: safest, security-lead pick) | Section 7, item 9: the hybrid key exchange on the transport is adopted by PS-1086 (slice M2.3, Gate PS-038); a post-quantum authenticated transport stays rejected, a watch item of PQ-16 (PS-275, which gains a per-gate check of libsignal for PQ-authenticated sessions). Section 4.1 and 4.2: PQ-18 (PS-277) moves from M6 to M4 and is no longer optional, under Gate PS-057. No other rule or value changes; 1.3 keeps its text until PS-1086 lands |
 
 ## Appendix A. Probe 1: sizes and times of four OpenMLS suites
 

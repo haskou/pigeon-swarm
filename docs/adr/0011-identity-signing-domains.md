@@ -495,7 +495,9 @@ holder. So the rule is about how a session state was made, not what it is labell
   binding, so every promotion lands on a state that may send; and the reply must go out on the very state the
   initiator holds, which separate send and receive records would make impossible. A first message is opened on a
   **copy** of the record, and the copy replaces the stored record only in the commit transaction of step 6, so a
-  refused or replayed message changes no stored state.
+  refused or replayed message never puts its copy in place of the stored record; the only changes a refusal makes are
+  those of step 6: the contact with the revocations the stale step learned, and the deletion of the session rows of the
+  keys they newly revoke (merge list, point 6.5).
 
 The rule is a requirement on the session, sending and fan-out cards (PS-481 to PS-484, F07). The wire-level
 alternative (the sender's 33-byte device key in the clear envelope, refused on a mismatch with the active holder) was
@@ -587,9 +589,11 @@ cannot depend on `core`, and the padding and the frame live in `core`):
   can verify the records and read the binding (the `DeviceList` that yields the `RemoteDevice` is inside it); nothing
   read through the loan is shown, stored or acted on except that verification. The **owned** plaintext
   (`Zeroizing<Vec<u8>>`) is released only by `bind`, which consumes the unbound type; a dropped unbound type wipes it.
-  **No store changes before bind:** the open runs on copies of every libsignal store it writes, the session record
+  **The open writes only copies:** the open runs on copies of every libsignal store it writes, the session record
   (step 3), the identity store (`message_decrypt_prekey` calls `save_identity` after decrypting) and the prekey stores
-  (borrowed, PS-163), so the stored session and identity records are unchanged until the commit of step 6.
+  (borrowed, PS-163), so it changes no stored session or identity record, and only the commit of a bound message
+  (step 6) stores the copies. A refused message stores none of them; its own transaction (step 6) stores only the
+  contact with what the stale step learned and deletes the session rows of the keys that contact newly revokes.
 - **`pigeon-core`** owns the **unpad** (`padding.rs`, unchanged) and the **frame parse** (a new module next to
   `padding.rs` and `envelope.rs`), and the inbox flow that calls crypto's unbound open, unpads, parses and calls `bind`
   (steps 1, 2 and the parse of step 4).
@@ -608,9 +612,10 @@ cannot depend on `core`, and the padding and the frame live in `core`):
    before this message), or on an empty record when there is none, so a repeated session-starting message finds its
    own state. The held prekeys are borrowed as now (PS-163): nothing is spent.
 4. Unpad, parse the frame (binding signature, records, payload) and verify the records by the contact rules of
-   `Profile::accept_contact`, storing nothing. The `IdentityDoc` key must be the identity key of the envelope and of
-   the `PreKeySignalMessage` libsignal authenticated. Then `active_device(id)` on the result (the held list joined with,
-   or taught by, the attached one).
+   `Profile::accept_contact`. This step writes nothing: it returns the contact the records make and whether the stale
+   step (merge list, point 6.2) learned a revocation, and step 6 stores what it learned, also when the message is
+   refused. The `IdentityDoc` key must be the identity key of the envelope and of the `PreKeySignalMessage` libsignal
+   authenticated. Then `active_device(id)` on the result (the held list joined with, or taught by, the attached one).
 5. `bind(remote, binding)` refuses unless the account and id are the provisional ones and the CB1 binding verifies
    under `remote`'s key (CB1 rule V1 to V4 below). If `remote` is not the provisional holder (the attached list changed
    the holder), crypto opens the same message again on a copy of `remote`'s stored record (or an empty one): libsignal
@@ -619,7 +624,21 @@ cannot depend on `core`, and the padding and the frame live in `core`):
    byte of CB1 rule R2.
 6. One SQLCipher transaction stores the contact, the spent one-time prekey and (once sessions are stored) the record,
    replacing the stored one; only then is the plaintext handed out (the PS-433 order). A failure in 3 to 5 drops the
-   plaintext and the copy, spends nothing and stores nothing; a refused message is not shown or acknowledged.
+   plaintext and the copy, spends no prekey and stores no session record; a refused message is not shown or
+   acknowledged. A refused message stores one thing, **what the stale step learned**: a first message may be the only
+   carrier of a revocation (a list below the held one, or a fork of it, may never be served again), and a client
+   refuses a key from the commit of the first verified list that revokes it, whatever its version (merge list, points
+   6.1 and 6.8). So when the stale step of step 4 learned a revocation, the contact step 4 made is stored, when step 4
+   or 5 refuses the message (a fork that taught, a refused `IdentityDoc` next to a list that taught, no active
+   holder, a failed CB1 binding), in a transaction of its own: a compare-and-swap against the contact record read at
+   the start, no prekey spent, no session written, and the session rows of the keys that list newly revoked deleted
+   in the same transaction (merge list, point 6.5). That contact is the held list with only the learned tombstones
+   (point 6.2: no listed key, no id and no version of the stale list); a newer attached `IdentityDoc` that verified is
+   stored with it, and only with it. Nothing else of a refused message is stored: not a newer list it would have
+   joined, and nothing at all when the stale step taught nothing (an identical or lower list, a fork that revokes
+   nothing new, a `DeviceList` that fails verification), or when step 3 or the unpad and parse of step 4 fails, or when
+   the commit of a bound message fails (its one-time prekey already spent, a store error, a swap lost on every
+   attempt).
 
 This is the "otherwise right after" case of point 6.5: the decryption runs before the device is known, and the session it
 made is dropped with the message when the device is not an active holder.
@@ -765,7 +784,8 @@ the same bytes differ, and both verify.
   binding made for another responder, another responder device or another session state therefore fails the
   signature check; no separate field comparison is needed.
 - V4. `DeviceAuthPublicKey::verify` of the rebuilt bytes under the `RemoteDevice` key. Any failure in V1 to V4 drops
-  the plaintext and the record copy (step 6): nothing is stored, shown or acknowledged. After a success the signature
+  the plaintext and the record copy, spends no prekey and stores no session record, and the message is neither shown
+  nor acknowledged; only what the stale step of step 4 learned is stored, as step 6 says. After a success the signature
   is discarded at once: never stored, forwarded or logged ("Deniability of contact" below).
 - V5. The binding is checked on **every** `PreKeySignalMessage`, also one that continues a state already in the
   record: one rule and one code path, for one verification.
@@ -850,8 +870,10 @@ the same bytes differ, and both verify.
 *Revocation and newer lists.*
 
 - The initiator's key is revoked in the list the responder holds, or in the attached list (join or stale step, step
-  4): the id has another active holder or none, so V4 fails or `active_device` refuses. The message is refused and
-  nothing is stored.
+  4): the id has another active holder or none, so V4 fails or `active_device` refuses. The message is refused: no prekey is spent and no session is stored. Only a
+  revocation the stale step learned from the attached list (a list at or below the held version) is stored, as step 6
+  says (merge list, point 6.8); a newer attached list that revokes the key is not kept, and when the held list already
+  revokes the key and the attached list teaches nothing new, nothing is stored.
 - A newer `DeviceList` in the frame is joined before `active_device` (step 4): a newly linked device is accepted at
   once under a reused id, and its revoked predecessor is refused.
 - A key revoked after bind: point 6.5 deletes its record (whatever the byte) and its queued copies in the transaction
@@ -1860,3 +1882,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-11-07 | PS-1034 (technical-director TD-PS1034; C7 of SL-RULE-PS1023) | 2.6 bundle point 3: a swarm node that withholds a one-time prekey lowers the initial message to the no-one-time-prekey case of PQXDH; one that swaps it for its own makes the first message undeliverable (ADR 0014 §2.6 and SL-RULE-PS1023 C7: under an id the receiver does not hold, libsignal refuses it with `InvalidPreKeyId`; under an id it holds, the DH differs and decryption fails); it learns no key in either case (before: swap and withhold both lowered the initial message to the no-one-time-prekey case). Text of SL-RULE-PS1023 C7; no wire, stored or signed value changes: the point now matches ADR 0014 §2.6 |
 | 2026-11-07 | PS-1046 (technical-director TD-PS1046; TD-PS1044 follow-up, SL-PS1044-REV INFO-3, TD-PS1042-REV item 8) | 2.7 "Finality", Between spine entries: "no conflicting spine entry exists" (without an equivocation, a move or a stolen key) is its own sentence; every quorum-signed operation stands against every side entry as a matter of validity (S5) only; it is final only under ADR 0024 §2.5, and a seal of an administrator that reaches the witnesses before an entry is justified beats that entry when it needs that administrator's approval and omits its seal (ADR 0024 §2.9) (before: "every quorum-signed operation is final outright"). G1 decision and consequence 6: the sealed key's approvals count for nothing in entries that are not yet justified when the seal reaches the witnesses (ADR 0024 §2.9) (before: "not yet final"). Requirements on PS-552 item 8 keeps "not yet final" byte for byte: it is the requirement as asked, which ADR 0024 §2.9 quotes and sharpens to justified (ADR 0024 section 11, row 8). Amended by ADR 0024 block: the V2 checks "at least one witness" and "at most `MAX_WITNESSES` witnesses" in the state after each entry (ADR 0024 §2.3, ADR 0024 §2.16; before: only the first). No rule, value or wire text changed |
 | 2026-11-07 | PS-1053 (technical-director TD-PS1053; TD-PS1034 follow-up, SL-PS1034-REV INFO) | 2.6: a paragraph at the start names the four numbered lists that other documents and code cite by point or step (merge list, bundle list, record check list, decrypt-then-bind list), and every citation of a numbered point of this section names its list; bundle point 3 writes "ADR 0014 §2.6" with its section sign. No rule, value or wire text changes |
+| 2026-11-08 | PS-1069 (technical-director TD-PS1069; SL-PS921 review item 5, security-lead pick (a), user delegated 2026-11-07) | 2.6 decrypt-then-bind steps 4 and 6 state what a refused message stores: nothing, except the revocations the stale step learned from the attached list (and a newer attached `IdentityDoc` that verified, only with them), in a transaction of its own that spends no prekey, stores no session and deletes the session rows of the keys it newly revoked (merge list, points 6.1, 6.2, 6.5 and 6.8; PS-921, `keep_what_was_learned`); before: "storing nothing" (step 4) and "stores nothing" (step 6). Same rule applied to four sentences that restated it: CB1 rule V4 (before: "nothing is stored, shown or acknowledged"); the revocation bullet of "Revocation and newer lists" (before: "The message is refused and nothing is stored."); the provenance bullet (before: "a refused or replayed message changes no stored state"); and the label "No store changes before bind", now "The open writes only copies" (before: "the stored session and identity records are unchanged until the commit of step 6"; the label is cited nowhere else). No other rule changes meaning |

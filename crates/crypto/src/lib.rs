@@ -44,6 +44,10 @@
 //! - `work_count` (feature `test-support` only) counts the signature checks,
 //!   canonical key checks and hashed bytes of the calling thread, so the
 //!   constant-work tests of the node compare exact counts (PS-652).
+//! - `kdf_timing` (feature `test-support` only) holds the time that the last
+//!   unlock of the calling thread handed to the raise policy of ADR 0002
+//!   section 2.5, so a test can tell a host too slow for the unlock time budget
+//!   from a raise that is broken (SL-HOLD-PS1073).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
 //! rule 1). The test `tests/public_inventory.rs` fails on any new public item
@@ -126,6 +130,12 @@ pub mod seed;
 pub mod session;
 pub mod signature_gate;
 pub mod write_grant;
+// The time an unlock measured around its Argon2id derivation, for the test that
+// tells a host too slow for the unlock time budget from a broken raise
+// (SL-HOLD-PS1073); absent from a product build
+// (`tools/dev/product-artifact-check.sh`).
+#[cfg(feature = "test-support")]
+pub mod kdf_timing;
 // Exact operation counts for the constant-work tests of other crates (PS-652);
 // absent from a product build (`tools/dev/product-artifact-check.sh`).
 #[cfg(feature = "test-support")]

@@ -117,6 +117,7 @@ pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as 
 pub use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,
 };
+pub use pigeon_crypto::kdf::UnlockBudget;
 pub use pigeon_crypto::random::check_generator;
 pub use pigeon_crypto::{
     device::DeviceId, device_fingerprint::DeviceFingerprint, registration_id::RegistrationId,

@@ -207,6 +207,8 @@ pub(crate) fn unlock(
     drop(wrap_key);
     // `wrap.pinned` is read only now, after the tag verified (section 2.5).
     let raised = elapsed.and_then(|elapsed| {
+        #[cfg(feature = "test-support")]
+        crate::kdf_timing::record_unlock_elapsed(elapsed);
         raise(
             &root_key,
             wrap,

@@ -45,7 +45,8 @@
 #           crate defines the feature, so a new test-only item cannot go
 #           unscanned. A gated statement is refused, except the one-line calls
 #           of a closed list of hook modules, each counted as its module:
-#           `crate::work_count::<hook>(<plain arguments>);` (PS-652) and
+#           `crate::work_count::<hook>(<plain arguments>);` (PS-652),
+#           `crate::kdf_timing::<hook>(<plain arguments>);` (SL-HOLD-PS1073) and
 #           `crate::argon2_group::<hook>();` with no argument (PS-832);
 #   build   [cargo build args...]            runs `cargo build --locked
 #           --message-format=json-render-diagnostics <args>` and then `check` on
@@ -88,6 +89,9 @@ PAC_MARKERS=(
     # The module of the operation counters (PS-652); every symbol of its hooks
     # and of its thread-local carries `10work_count` in its path.
     work_count
+    # The module of the unlock timing hook (SL-HOLD-PS1073); its hook is
+    # `#[inline(never)]`, so its symbol carries `10kdf_timing` in its path.
+    kdf_timing
     # The runtime holder of the `argon2-heavy` nextest group (PS-832); its hook is
     # `#[inline(never)]`, so its symbol carries `12argon2_group` in its path.
     argon2_group
@@ -551,8 +555,11 @@ pac_gated_items() {
             #   hold only names, paths, field and method paths, `&`, `+`, commas,
             #   spaces and empty calls `()` such as `len()`: no closure, block,
             #   macro, string, turbofish or call with arguments.
+            # - SL-HOLD-PS1073: `crate::kdf_timing::<name>(<args>);`, the same
+            #   argument rule as `work_count`.
             # - PS-832: `crate::argon2_group::<name>();`, with no argument at all.
             if (text ~ /^crate::work_count::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "work_count"; return }
+            if (text ~ /^crate::kdf_timing::[a-z_][a-z0-9_]*\(([A-Za-z0-9_.:&+, ]|\(\))*\);$/) { print "kdf_timing"; return }
             if (text ~ /^crate::argon2_group::[a-z_][a-z0-9_]*\(\);$/) { print "argon2_group"; return }
             name = item_name(text)
             if (name == "") fail("cannot read the gated item: " text)

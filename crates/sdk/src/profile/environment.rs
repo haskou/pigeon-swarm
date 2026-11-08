@@ -60,6 +60,11 @@ pub(crate) struct Environment {
     /// 2.3 rule 3): [`FirstRunChoice::FollowSelection`] unless the caller of a
     /// `_with_choice` entry asked for the password-only tier.
     first_run_choice: FirstRunChoice,
+    /// The unlock time budget of the raise (ADR 0002 section 2.5 step 3):
+    /// [`UnlockBudget::DEFAULT`] unless [`Profile::open_or_create_with_budget`]
+    /// asked for another one. A value already range-checked by
+    /// [`UnlockBudget::new`], never a number or a duration of this crate.
+    budget: UnlockBudget,
 }
 
 impl Environment {
@@ -82,11 +87,18 @@ impl Environment {
         )
     }
 
-    /// The environment of [`Profile::open_or_create`] in a product build: the
-    /// real memory reading and clock.
-    #[cfg(not(test))]
+    /// The environment of an open at the default unlock budget (every entry of a
+    /// profile but [`Profile::open_or_create_with_budget`]).
     pub(super) fn for_open() -> Self {
-        Self::system()
+        Self::for_open_with(UnlockBudget::DEFAULT)
+    }
+
+    /// The environment of [`Profile::open_or_create_with_budget`] in a product
+    /// build: the real memory reading and clock, and `budget` as the unlock
+    /// budget of the raise.
+    #[cfg(not(test))]
+    pub(super) fn for_open_with(budget: UnlockBudget) -> Self {
+        Self::system().with_unlock_budget(budget)
     }
 
     /// The environment of [`Profile::open_or_create`] in the unit tests of
@@ -96,12 +108,18 @@ impl Environment {
     /// one at 256 MiB, and stored the raised wrap (PS-650). The Argon2id is
     /// still the real one at the production cost; the raise has its own tests,
     /// which pass a raising environment to `open_in`.
+    ///
+    /// The budget it was asked for is noted on this thread
+    /// (`noted_budget::take`), so a unit test can see which budget an entry
+    /// passes; the unknown memory reading keeps any budget from raising here.
     #[cfg(test)]
-    pub(super) fn for_open() -> Self {
+    pub(super) fn for_open_with(budget: UnlockBudget) -> Self {
+        noted_budget::note(budget);
         Self::with_ports(
             Box::new(super::test_environment::UnknownMemory),
             Box::new(pigeon_platform::monotonic::ManualMonotonicClock::stopped()),
         )
+        .with_unlock_budget(budget)
     }
 
     /// The environment of a confirmation by password on an open profile
@@ -131,7 +149,17 @@ impl Environment {
             gate: UpgradeGate::new(),
             os_keychain: os_keychain_of_this_build(),
             first_run_choice: FirstRunChoice::FollowSelection,
+            budget: UnlockBudget::DEFAULT,
         }
+    }
+
+    /// This environment with `budget` as the unlock time budget of the raise (ADR
+    /// 0002 section 2.5 step 3). The only way to leave the default, and it takes
+    /// the range-checked [`UnlockBudget`], so no raw number or duration reaches
+    /// the raise; the constructors above have no parameter for it.
+    pub(crate) const fn with_unlock_budget(mut self, budget: UnlockBudget) -> Self {
+        self.budget = budget;
+        self
     }
 
     /// This environment with `choice` as the first-run choice: the explicit
@@ -169,15 +197,16 @@ impl Environment {
 
     /// Runs `operation` with the [`UnlockEnvironment`] of this environment: the
     /// mandatory password rule, the memory reading and the clock it holds, the
-    /// default Argon2id budget and its one raise attempt. The environment lives
-    /// only for the call, so the key derivation inside it cannot keep a borrow
-    /// of the ports.
+    /// unlock budget it was given (the default unless
+    /// [`Environment::with_unlock_budget`] set another) and its one raise attempt.
+    /// The environment lives only for the call, so the key derivation inside it
+    /// cannot keep a borrow of the ports.
     pub(crate) fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
         operation(&UnlockEnvironment {
             password_rule: PasswordRule::Mandatory,
             memory: self.memory.as_ref(),
             clock: self.clock.as_ref(),
-            budget: UnlockBudget::DEFAULT,
+            budget: self.budget,
             upgrade_gate: &self.gate,
         })
     }
@@ -203,6 +232,8 @@ fn os_keychain_of_this_build() -> Box<dyn FactorSource> {
 /// store, so no caller can pass one.
 const _: fn() -> Environment = Environment::system;
 const _: fn() -> Environment = Environment::for_open;
+const _: fn(UnlockBudget) -> Environment = Environment::for_open_with;
+const _: fn(Environment, UnlockBudget) -> Environment = Environment::with_unlock_budget;
 const _: fn() -> Environment = Environment::without_raise;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> Environment = Environment::with_ports;
 const _: fn() -> DraftEnvironment = DraftEnvironment::system;
@@ -253,3 +284,31 @@ impl DraftEnvironment {
         &self.0
     }
 }
+
+/// The unlock budget that the last [`Environment::for_open_with`] of this thread
+/// was asked for, so the unit tests can see which budget an entry of a profile
+/// passes (holder SL-HOLD-PS1073 K7). It only records: nothing reads it to
+/// choose a budget.
+#[cfg(test)]
+pub(super) mod noted_budget {
+    use std::cell::Cell;
+
+    use pigeon_crypto::kdf::UnlockBudget;
+
+    thread_local! {
+        static NOTED: Cell<Option<UnlockBudget>> = const { Cell::new(None) };
+    }
+
+    /// Records the budget of an open environment.
+    pub(super) fn note(budget: UnlockBudget) {
+        NOTED.with(|noted| noted.set(Some(budget)));
+    }
+
+    /// The budget of the last open environment of this thread, once.
+    pub(in crate::profile) fn take() -> Option<UnlockBudget> {
+        NOTED.with(Cell::take)
+    }
+}
+
+#[cfg(test)]
+mod tests;

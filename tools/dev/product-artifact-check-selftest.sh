@@ -154,7 +154,7 @@ expect_pass "clean object" pac_check_stream "$with_files" "${required[@]}"
 
 # The markers this self-test requires, written out here so that dropping one from
 # PAC_MARKERS fails (a loop over the list alone would shrink with the list).
-for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests; do
+for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count kdf_timing argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests; do
     if ! pac_in_list "$expected" "${PAC_MARKERS[@]}"; then
         fail "PAC_MARKERS lost '$expected'"
     fi
@@ -540,7 +540,7 @@ fn other() {
 }")
 expect_pass "a no-argument argon2_group call with the marker" pac_sync_markers "$holder_call"
 sync_without_argon2_group() { # the same comparison with `argon2_group` left out of PAC_MARKERS
-    local -a PAC_MARKERS=(generate_with_registration_id work_count)
+    local -a PAC_MARKERS=(generate_with_registration_id work_count kdf_timing)
     pac_sync_markers "$@"
 }
 expect_fail "an argon2_group call counts as the argon2_group marker" "'argon2_group'" sync_without_argon2_group "$holder_call"
@@ -562,6 +562,52 @@ refused_holder_calls=(
 for refused in "${refused_holder_calls[@]}"; do
     label=${refused%%|*}
     tree=$(sync_tree "sync-${label// /-}" "$(holder_source "${refused#*|}")")
+    expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
+done
+
+# SL-HOLD-PS1073: the closed list has a third entry, a one-line call of a
+# `kdf_timing` hook with plain arguments, which counts as the marked module
+# `kdf_timing`.
+timing_source() { # timing_source <gated statement line>: a crypto source with one gated timing call
+    printf '%s\n' "#[cfg(feature = \"test-support\")]
+pub mod kdf_timing;
+fn unlock(elapsed: u8) -> bool {
+    #[cfg(feature = \"test-support\")]
+    $1
+    elapsed == 0
+}"
+}
+timing_call=$(sync_tree sync-timing-call "$(timing_source 'crate::kdf_timing::record_unlock_elapsed(elapsed);')
+fn other() {
+    #[cfg(feature = \"test-support\")] crate::kdf_timing::record_unlock_elapsed(elapsed);
+}")
+expect_pass "a kdf_timing call with the marker" pac_sync_markers "$timing_call"
+sync_without_kdf_timing() { # the same comparison with `kdf_timing` left out of PAC_MARKERS
+    local -a PAC_MARKERS=(generate_with_registration_id work_count argon2_group)
+    pac_sync_markers "$@"
+}
+expect_fail "a kdf_timing call counts as the kdf_timing marker" "'kdf_timing'" sync_without_kdf_timing "$timing_call"
+refused_timing_calls=(
+    "timing closure argument|crate::kdf_timing::record_unlock_elapsed((|| 3)());"
+    "timing another module|crate::other_timing::record_unlock_elapsed(elapsed);"
+    "timing lookalike module|crate::kdf_timing_extra::record_unlock_elapsed(elapsed);"
+    "timing without crate prefix|kdf_timing::record_unlock_elapsed(elapsed);"
+    "timing nested module|crate::kdf_timing::inner::record(elapsed);"
+    "timing let binding|let _ = crate::kdf_timing::take_unlock_elapsed();"
+    "timing multi-line call|crate::kdf_timing::record_unlock_elapsed("
+    "timing two statements|crate::kdf_timing::record_unlock_elapsed(elapsed); leak();"
+    "timing call in the argument|crate::kdf_timing::record_unlock_elapsed(helper(elapsed));"
+    "timing macro|crate::kdf_timing::record!(elapsed);"
+    "timing turbofish|crate::kdf_timing::record::<u8>(elapsed);"
+    "timing block|{ crate::kdf_timing::record_unlock_elapsed(elapsed); }"
+    "timing string argument|crate::kdf_timing::record_unlock_elapsed(\"x\");"
+    "timing no semicolon|crate::kdf_timing::record_unlock_elapsed(elapsed)"
+    "timing trailing comment|crate::kdf_timing::record_unlock_elapsed(elapsed); // timed"
+    "timing spaced path|crate :: kdf_timing :: record_unlock_elapsed(elapsed);"
+)
+for refused in "${refused_timing_calls[@]}"; do
+    label=${refused%%|*}
+    tree=$(sync_tree "sync-${label// /-}" "$(timing_source "${refused#*|}")")
     expect_fail "gated statement: $label" "cannot read the gated item" pac_sync_markers "$tree"
 done
 

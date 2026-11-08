@@ -242,18 +242,18 @@ expect_fail "its message names the group (take_slot)" "needs group \`argon2-heav
 # it never names the lock or the password functions (the PS-805 `recovery::tests`
 # gap: `Profile::open_or_create_as_device` in a module of no group). One planted
 # binary per constructor name, called as a value or through a rename or `Self`.
-profile_constructor_names=(plant-ctor-open-or-create plant-ctor-with-seed plant-ctor-as-device
+profile_constructor_names=(plant-ctor-open-or-create plant-ctor-as-device
     plant-ctor-create-as-device plant-ctor-unconfirmed plant-ctor-open-in-as plant-ctor-link
-    plant-ctor-link-with)
+    plant-ctor-link-with plant-ctor-with-budget)
 profile_constructor_calls=(
     'let _ = Profile::open_or_create(path, b"pw", seed);'
-    'let _ = P::open_or_create_with_seed(path, b"pw", &seed);'
     'let _ = Profile::open_or_create_as_device(path, b"pw", seed, id);'
     'let make = Profile::create_with_seed_as_device; make(path, b"pw", &seed, id);'
     'let _ = Profile::open_unconfirmed_with_seed(path, b"pw", &seed);'
     'let _ = Profile::open_in_as(path, b"pw", &seed, request, files, env);'
     'let _ = inbox.open_or_link(path);'
     'let _ = inbox.open_or_link_with(path);'
+    'let _ = Profile::open_or_create_with_budget(path, b"pw", seed, budget);'
 )
 for ((constructor = 0; constructor < ${#profile_constructor_names[@]}; constructor++)); do
     tree=$(make_tree "${profile_constructor_names[constructor]}")

@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The open chain of a [`Profile`]: [`Profile::open_or_create`] and the
+//! entries under it, down to the one function that unlocks or creates the key
+//! files and binds the database (see the documentation of the [`profile`](super)
+//! module for the steps). Kept out of `profile.rs` to keep that file under the
+//! size limit.
+
+use std::{path::Path, sync::Arc};
+
+use pigeon_crypto::{device::DeviceId, kdf::UnlockBudget, seed::Seed};
+use pigeon_platform::clock::SystemClock;
+use pigeon_store::{
+    device_state::DeviceState,
+    error::StoreError,
+    key_files::{FileSystem, KeyFiles, PlatformFiles},
+};
+
+use super::{
+    OpenMode, Profile, ProfileError,
+    create::create,
+    device_id,
+    environment::Environment,
+    error,
+    held_lock::HeldLock,
+    held_prekeys::mark_held_ids_used,
+    key_protection,
+    key_unlock::{remove_other_locators, unlock},
+    own_observation::EventHub,
+    own_records, revoked_sessions,
+    stored_seed::{self, SeedSource},
+};
+use crate::linking::OwnLinking;
+
+impl Profile {
+    /// Opens the profile whose database is the file `database_path`, or creates
+    /// it when it has no key file yet (see the documentation of the [`profile`](super) module).
+    ///
+    /// `password` is the typed text as bytes (UTF-8). A new profile applies the
+    /// set-time checks of ADR 0002 section 2.2 to it; an existing one only
+    /// derives from it. `seed_bytes` (64 characters of `[0-9a-z]`) hedges the
+    /// root key of a new profile and, for every profile, names the account the
+    /// profile must belong to (the first open binds it).
+    ///
+    /// Argon2id runs for about a second and uses 256 MiB or more, so call this
+    /// before the async runtime is busy, or on a blocking thread.
+    ///
+    /// # Errors
+    /// [`ProfileError::Protection`] with `WrongPasswordOrFactor` for a wrong
+    /// password; [`ProfileError::Password`] and [`ProfileError::PasswordEncoding`]
+    /// for a password that cannot be used; [`ProfileError::Seed`] for a seed
+    /// that is not canonical; [`ProfileError::AccountMismatch`] when the
+    /// profile belongs to the account of another seed;
+    /// [`ProfileError::Store`] for a missing or damaged database or key file,
+    /// or a database file without a key file; [`ProfileError::AlreadyOpen`]
+    /// when another `Profile` on the same file is alive, in this process or
+    /// another one.
+    pub fn open_or_create(
+        database_path: &Path,
+        password: &[u8],
+        seed_bytes: &[u8],
+    ) -> Result<Self, ProfileError> {
+        Self::open_or_create_with_budget(database_path, password, seed_bytes, UnlockBudget::DEFAULT)
+    }
+
+    /// As [`Profile::open_or_create`], with `budget` as the unlock time budget of
+    /// the raise of the stored Argon2id memory cost (ADR 0002 section 2.5 step
+    /// 3): a raised cost must keep the measured derivation time, scaled to it,
+    /// within `budget`. [`Profile::open_or_create`] is this call with
+    /// [`UnlockBudget::DEFAULT`].
+    ///
+    /// The budget is a value of the validated configuration, so the caller gets
+    /// it from [`UnlockBudget::new`], which refuses anything outside 250 to 3000
+    /// ms. It only moves the point where the raise stops: the floor of 256 MiB is
+    /// never lowered, and the other limits of the raise (total RAM, free RAM, the
+    /// cap) are the same. Every other entry of a profile keeps the default
+    /// budget.
+    ///
+    /// # Errors
+    /// As [`Profile::open_or_create`].
+    pub fn open_or_create_with_budget(
+        database_path: &Path,
+        password: &[u8],
+        seed_bytes: &[u8],
+        budget: UnlockBudget,
+    ) -> Result<Self, ProfileError> {
+        let seed = Seed::from_provisioning(seed_bytes)?;
+        Self::open_in(
+            database_path,
+            password,
+            &seed,
+            &PlatformFiles,
+            &Environment::for_open_with(budget),
+        )
+    }
+
+    /// As [`Profile::open_or_create`], over the given file system
+    /// and platform environment: the production path passes the real ones, a
+    /// test passes a file system that fails a write or a memory reading that
+    /// allows a raise.
+    pub(crate) fn open_in(
+        database_path: &Path,
+        password: &[u8],
+        seed: &Seed,
+        file_system: &dyn FileSystem,
+        environment: &Environment,
+    ) -> Result<Self, ProfileError> {
+        Self::open_in_as(
+            database_path,
+            password,
+            seed,
+            (None, OpenMode::OpenOrCreate),
+            file_system,
+            environment,
+        )
+    }
+
+    /// As [`Profile::open_in`], asking for the device id `requested` (`None`
+    /// keeps the id an existing profile has and gives a new one the first id)
+    /// and applying `mode` to a path that holds a profile or does not.
+    ///
+    /// `request` is the pair (device id, mode) so the signature stays short.
+    pub(crate) fn open_in_as(
+        database_path: &Path,
+        password: &[u8],
+        seed: &Seed,
+        request: (Option<DeviceId>, OpenMode),
+        file_system: &dyn FileSystem,
+        environment: &Environment,
+    ) -> Result<Self, ProfileError> {
+        // First of all, before any file of the profile is read or written: two
+        // handles on one profile would hold two linking states (card PS-730).
+        Self::open_from(
+            error::take_the_lock(database_path)?,
+            (database_path, password),
+            SeedSource::Caller(seed),
+            request,
+            file_system,
+            environment,
+        )
+    }
+
+    /// As [`Profile::open_in_as`], with the seed from `source`: the caller's,
+    /// or the one the profile keeps (`stored_seed`, PS-826). Only a caller's
+    /// seed can create a profile. `lock` is the profile lock of
+    /// `database_path`, taken (or, for the activation of a new device, handed
+    /// over, card PS-866) by the caller before any file of the profile is
+    /// read; the profile keeps it.
+    pub(super) fn open_from(
+        mut lock: HeldLock,
+        (database_path, password): (&Path, &[u8]),
+        source: SeedSource<'_>,
+        request: (Option<DeviceId>, OpenMode),
+        file_system: &dyn FileSystem,
+        environment: &Environment,
+    ) -> Result<Self, ProfileError> {
+        let (requested, mode) = request;
+        let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
+        let files = KeyFiles::new(database_path, file_system)?;
+        let (root_key, database, token) = match files.read_for_unlock() {
+            Ok(_) if mode == OpenMode::CreateNew => return Err(ProfileError::AlreadyExists),
+            Ok((key_file, locator)) => {
+                let (root_key, database, token) = unlock(
+                    &files,
+                    &mut lock,
+                    (&key_file, locator.as_ref()),
+                    typed,
+                    database_path,
+                    environment,
+                )?;
+                (root_key, database, Some(token))
+            }
+            Err(StoreError::NoProfile)
+                if matches!(mode, OpenMode::OpenExisting | OpenMode::OpenUnconfirmed) =>
+            {
+                return Err(StoreError::NoProfile.into());
+            }
+            Err(StoreError::NoProfile) => {
+                let seed = source.caller().ok_or(StoreError::NoProfile)?;
+                let by_recovery = mode == OpenMode::CreateNew;
+                // The key files of a new profile are written under its lock
+                // (card PS-865, finding E4). A handle without the lock (only
+                // the play of a second process in a unit test) creates
+                // nothing: another handle holds the file.
+                let (root_key, database) = match &mut lock {
+                    HeldLock::Held(creation_lock) => create(
+                        &files,
+                        creation_lock,
+                        typed,
+                        seed,
+                        (requested, by_recovery),
+                        database_path,
+                        environment,
+                    )?,
+                    #[cfg(test)]
+                    HeldLock::Shared {} => {
+                        return Err(ProfileError::AlreadyOpen);
+                    }
+                };
+                (root_key, database, None)
+            }
+            Err(error) => return Err(error.into()),
+        };
+        // Bound before the device state is drawn, so a seed of another account
+        // is refused with nothing written for it (PS-417); the stored seed is
+        // opened and checked against the binding here too (PS-826).
+        let account_id = stored_seed::check_open_account(&database, &root_key, source)?;
+        // Before anything else is read or drawn: a profile that is not yet a
+        // usable identity opens for the recovery that made it and for nobody
+        // else.
+        if mode != OpenMode::OpenUnconfirmed {
+            own_records::listing::refuse_unconfirmed_listing(&database)?;
+        }
+        let device_id = device_id::bind_or_check(&database, requested)?;
+        let device = DeviceState::load_or_create(&database, &root_key)?;
+        // After the device state: it proves the root key, so a held set that
+        // does not open is a mismatch of ids, not a wrong password (PS-421).
+        mark_held_ids_used(&database, &root_key, device.registration_id(), device_id)?;
+        // The pending notices are reported at every unlock, before any network
+        // request (ADR 0027 section 2.4); read from the store only.
+        let events = EventHub::at_unlock(&database)?;
+        // The sessions of every key a contact holds as revoked go before the
+        // profile is returned: no send or receive can meet one (ADR 0011 section
+        // 2.6 point 6.5, PS-348). Still before the key files are cleaned up.
+        revoked_sessions::sweep(&database)?;
+        // Last, so a refused open leaves every key file as it found it (PS-842).
+        let unlocked = token.is_some();
+        remove_other_locators(&files, &mut lock, token);
+        // P1 (card PS-959): the result of the open is fixed, and the run cannot
+        // change it. A creation ran its own clean-up before its record.
+        if unlocked {
+            key_protection::clean_up_key_store(&files, &mut lock, environment);
+        }
+        Ok(Self {
+            device: Arc::new(device),
+            linking: OwnLinking::with_platform_clock(Arc::new(SystemClock)),
+            device_id,
+            account_id,
+            database_path: database_path.to_path_buf(),
+            database,
+            events,
+            root_key,
+            _lock: lock,
+        })
+    }
+}

@@ -60,7 +60,8 @@ over-groups a test, which is harmless):
     a derivation, so it must be inside the group too); and (PS-830) every
     constructor of the sdk `Profile`, which derives the password key with the
     production Argon2id: the bare method names `open_or_create`,
-    `open_or_create_with_seed`, `open_or_create_as_device`,
+    `open_or_create_as_device`,
+    `open_or_create_with_budget` (PS-1073),
     `create_with_seed_as_device`, `open_unconfirmed_with_seed`, `open_in_as`,
     `open_or_link` and `open_or_link_with` (whatever path or rename names them),
     and, in `pigeon-sdk` and every package whose Cargo.toml depends on it (read
@@ -160,7 +161,7 @@ MARKERS = {
         # Every constructor of `pigeon-sdk` `Profile` derives the password key with
         # the production Argon2id, whatever path names it (`Profile::x`, `Self::x`,
         # a `use` rename, a function value), so the bare method name is the marker.
-        r"|(?<!fn )\b(?:open_or_create(?:_with_seed|_as_device)?"
+        r"|(?<!fn )\b(?:open_or_create(?:_as_device|_with_budget)?"
         r"|create_with_seed_as_device|open_unconfirmed_with_seed|open_in_as"
         r"|open_or_link(?:_with)?)\b"
     ),

@@ -212,11 +212,13 @@ unchanged. Every integer is one byte; there are no varints.
   `1 + 2 x (1 + 32 + 1 + 8 x 102)` = 1 701 bytes (102 = the longest product address of ADR 0010 §2.3.1, 101 bytes,
   plus its length byte).
 - **Room.** The trailer is built **before** the grants are chosen: the existing device writes the trailer first in its
-  plan, then fills the remaining room with grant entries, and the entries that do not fit follow after step 4 by `Put`
-  exactly as ADR 0025 §2.8.2 already says (`total_grant_count > grant_count`). Without a reachable network the
-  linking cannot finish, so hints take precedence over grants. At the worst case above about 172 000 bytes remain for
-  grants (about 440 entries at the longest network id), at the typical case the room of ADR 0025 §2.8.2 shrinks by
-  under 1 %.
+  plan, then fills the remaining room with grant entries, and the entries that do not fit follow after step 4 as
+  ordinary own-device messages through the new device's intro queue (`ReserveIntro`, `PutIntro`), never by `Put` into
+  a mailbox of the new device: ADR 0025 §2.8.6 (B3, C4) and ADR 0021 §2.5 item 1 and §2.11 (a mailbox write would tie
+  the new device's mailbox to the account). ADR 0025 §2.8.2 sets the count rule (`total_grant_count > grant_count`).
+  Without a reachable network the linking cannot finish, so hints take precedence over grants. At the worst case above
+  about 172 000 bytes remain for grants (about 440 entries at the longest network id), at the typical case the room of
+  ADR 0025 §2.8.2 shrinks by under 1 %.
 - **The provisioning stays 258 048 bytes** (LV8). The trailer changes nothing that the public node of the code or any
   observer can see.
 - **Version.** A payload with the trailer has `provisioning_version` `0x02`, and a reader refuses any other value,
@@ -365,7 +367,7 @@ today (threat model §2.6).
    `an_address_count_of_zero_or_above_eight_refuses_the_provisioning`,
    `an_address_length_above_128_is_refused_before_allocation`,
    `a_non_canonical_or_relayed_address_refuses_the_provisioning`, `a_trailing_byte_after_the_trailer_is_refused`,
-   `the_trailer_is_built_before_the_grants_and_overflow_grants_follow_by_put`,
+   `the_trailer_is_built_before_the_grants_and_overflow_grants_follow_through_the_intro_queue`,
    `the_existing_device_refuses_before_the_gate_when_no_network_can_carry_the_reply`,
    `a_hinted_node_with_another_peer_id_is_not_used`,
    `class_u_and_class_n_go_to_different_hinted_nodes_when_two_are_reachable`,
@@ -439,3 +441,4 @@ D1 (8.1); the table that mapped each card requirement is in git 79d8b74.
 | 2026-11-07 | PS-1029 (technical-director TD-PS1029, summary) | 4.6: the Before column cut, the intro keeps the state before in one sentence (the four actors that learned nothing), the public node's cell says "unchanged from ADR 0025 §2.11 and R7"; section 9 (applied by PS-603 and PS-606) cut to where each text landed, the spec §4.8 "no change" sentence kept, which also retires the stale spec §3.2 quote that the 2026-10-30 row names; section 10 (compliance with design card PS-603, Done) cut to one paragraph; history in git 79d8b74 |
 | 2026-11-07 | PS-1029 (security-lead ruling SL-PS1029-RULE, K1) | 4.2 "Version" decided: the trailer comes as `0x02` and a reader refuses any other version, `0x01` included. `0x01` is the layout without the trailer that PS-024 built (Done 2026-10-28, `PROVISIONING_VERSION` = 1), and one version byte names one layout. Decided now, after PS-024 shipped, so the fallback clause of the 2026-10-25 text applies, as card PS-608 states (SL-PS736); this closes the open point of the 2026-10-30 row. `reply_version` and the overflow `batch_version` stay `0x01` (their layouts are unchanged). Code writes and reads `0x01` today; card PS-608 (criteria 6 and 8) moves it to `0x02` |
 | 2026-11-07 | PS-1029 (producer ruling, note 2026-11-07 15:42, K2) | 6 "Cost of H": "no spec value" now says that H adds no new spec value and needs the public network id that card PS-605 fixes in the spec (4.2) |
+| 2026-11-08 | PS-1093 (technical-director TD-PS1093; found by TD-PS1041, user rule 2026-11-08: the safest option, fixed where cohesive) | 4.2 "Room" and 7 item 7: the grants that do not fit the provisioning follow after step 4 through the new device's intro queue (`ReserveIntro`, `PutIntro`), as ADR 0025 §2.8.6 (B3, C4) and ADR 0021 §2.5 item 1 and §2.11 decide, never by `Put` into a mailbox of the new device (a mailbox write ties that mailbox to the account, ADR 0025 §2.8.6 C3). The planned test is renamed `the_trailer_is_built_before_the_grants_and_overflow_grants_follow_through_the_intro_queue`. No rule changes; the text of 4.2 "Room" contradicted the decided ADR 0025 text. Card PS-608 criterion 1 states the intro-queue rule; its criteria 5 and 7 take the tests of 7 item 7 by reference |

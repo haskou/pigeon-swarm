@@ -9,6 +9,10 @@
 //! passed its ticket and does not fit. Every other refusal of `PutIntro` and
 //! `ReadIntro` is `Denied`.
 //!
+//! **The order of `ReserveIntro`.** The custodian lookup, then the limiter, then
+//! the ticket, then the charge. Both decisions are read before either refuses,
+//! so every refusal pays the lookup (ADR 0021 section 2.14).
+//!
 //! **A ticket only after the limiter.** [`IntroService::reserve`] is the only
 //! caller of the book's `issue_intro_ticket`, and it calls it only after
 //! [`IntroLimiter::allows`](super::limiter::IntroLimiter::allows) said yes.

@@ -22,6 +22,15 @@
 //! - `Put` of an unknown mailbox costs the hash and the signature check of a
 //!   bad proof for a registered mailbox (the reference). A big blob and a tiny
 //!   one are counted apart, so the hashed bytes follow the blob.
+//! - `ReserveIntro` costs the custodian lookup (the join decode and the hash of
+//!   the queue key, no signature) whatever the answer (SL-RULE-PS1024 F1, ADR
+//!   0021 section 2.14): a ticket on a custodian queue is the reference with the
+//!   counts pinned, and the refusals over the burst of the queue or of the source
+//!   prefix, for a device the node lists without prekeys, for an unknown account
+//!   and for a linking queue equal it exactly. The limiter and the ticket are
+//!   in-memory work and are not counted. The count of open tickets after a
+//!   refusal is not visible through the node wiring; `intro_tickets.rs` asserts
+//!   it on the service with its own book.
 //! - `ReadIntro` with a bad proof costs one signature check whichever way the
 //!   queue is owned (PS-588, SL-PS584 F2): a queue this node is the custodian of
 //!   (a database read plus the join decode), a listed account the node holds no
@@ -78,7 +87,11 @@ use pigeon_crypto::{
     work_count::{self, WorkCounts},
 };
 use pigeon_node::{
-    intro::{ReadOutcome, adapters::CryptoIntroQueueKeys, ports::IntroQueueKeys},
+    connection_gate::SourcePrefix,
+    intro::{
+        ReadOutcome, Requester, ReserveOutcome, adapters::CryptoIntroQueueKeys,
+        ports::IntroQueueKeys,
+    },
     mailbox_v1::{
         WriteParts, WriteService,
         replay::{NoConfirms, ReplayWindow},
@@ -90,7 +103,7 @@ use pigeon_node::{
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    mailbox_v1::{ErrorCode, ReadIntro, RegistrationRecord, Response},
+    mailbox_v1::{ErrorCode, ReadIntro, RegistrationRecord, ReserveIntro, Response},
 };
 
 /// The device whose queue most `ReadIntro` cases read.
@@ -133,6 +146,29 @@ const ACCOUNT_READ_WORK: WorkCounts = WorkCounts {
     canonical_key_checks: 4,
     hashed_bytes: 58,
 };
+
+/// The work of a `ReserveIntro` that is answered with a ticket, and of every
+/// refusal of it: no signature check (nothing is signed), the custodian lookup
+/// (the join decode, or its stand-in, 4 entries: one canonical key check each)
+/// and the hash of the queue key: 58 = 25 (prefix `pigeon.intro-queue-key.v1`) +
+/// 32 (account id) + 1 (device id), ADR 0001 prefix table. It is the
+/// `ACCOUNT_READ_WORK` without the signature check. The limiter, the nonce draw
+/// and the charge are not counted (ADR 0021 section 2.14).
+const RESERVE_WORK: WorkCounts = WorkCounts {
+    classical_signature_checks: 0,
+    post_quantum_signature_checks: 0,
+    canonical_key_checks: 4,
+    hashed_bytes: 58,
+};
+/// The last device of the custodian account: listed, and the node holds no
+/// prekeys for it.
+const UNSERVED_DEVICE_ID: u8 = 4;
+/// Tickets one requester can get for one queue before the limiter refuses: the
+/// burst of the per-requester bucket (ADR 0021 section 2.7, default).
+const REQUESTER_BURST: usize = 5;
+/// Tickets one source prefix can get over all queues before the limiter
+/// refuses: the burst of the per-prefix bucket (ADR 0021 section 2.7, default).
+const PREFIX_BURST: usize = 20;
 
 /// Runs `work` and returns its result with the operations it did on this
 /// thread. Earlier work (fixtures sign and verify too) is dropped first.
@@ -482,6 +518,250 @@ fn a_read_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
         work_of(&linking),
         custodian_work,
         "read intro: bad proof, linking queue"
+    );
+}
+
+/// One queue a `ReserveIntro` names: the account bytes and the device id.
+#[derive(Clone, Copy)]
+struct ReserveQueue {
+    account_id: [u8; 32],
+    device_id: u8,
+}
+
+/// A node that is the custodian of the devices 1 to 3 of `alice` (a 4-device
+/// join, the size of the stand-in join, so the lookup counts are equal: the
+/// residual of ADR 0021 section 2.14), lists the device 4 without prekeys, is
+/// the custodian of one device of `bob`, and holds one linking queue.
+struct ReserveFixture {
+    node: IntroNode,
+    alice: Account,
+    bob: Account,
+    temporary: Temporary,
+}
+
+impl ReserveFixture {
+    fn new() -> Self {
+        let node = IntroNode::new(&[]);
+        let alice = Account::alice();
+        let devices: Vec<Device> = (INTRO_DEVICE_ID..)
+            .take(StandInDeviceJoin::TYPICAL_DEVICE_COUNT)
+            .map(Device::new)
+            .collect();
+        node.publish_account(&alice, &devices.iter().collect::<Vec<_>>());
+        for served in &devices[..devices.len() - 1] {
+            node.publish_prekeys(&alice, served, 1);
+        }
+        let bob = Account::bob();
+        node.make_custodian(&bob, &Device::new(INTRO_DEVICE_ID));
+        let temporary = Temporary::new();
+        node.intro.open_linking_queue(&temporary.witness);
+        Self {
+            node,
+            alice,
+            bob,
+            temporary,
+        }
+    }
+
+    fn alice_device(&self, device_id: u8) -> ReserveQueue {
+        ReserveQueue {
+            account_id: self.alice.id(),
+            device_id,
+        }
+    }
+
+    /// The queue every case measures its reference on.
+    fn custodian_queue(&self) -> ReserveQueue {
+        self.alice_device(INTRO_DEVICE_ID)
+    }
+
+    /// A listed device the node holds no prekeys for.
+    fn unserved_queue(&self) -> ReserveQueue {
+        self.alice_device(UNSERVED_DEVICE_ID)
+    }
+
+    /// An account the node has never heard of.
+    fn unknown_queue() -> ReserveQueue {
+        ReserveQueue {
+            account_id: [0x5C; 32],
+            device_id: INTRO_DEVICE_ID,
+        }
+    }
+
+    fn linking_queue(&self) -> ReserveQueue {
+        ReserveQueue {
+            account_id: self.temporary.id(),
+            device_id: INTRO_DEVICE_ID,
+        }
+    }
+
+    /// Four queues the node is the custodian of: `PREFIX_BURST` tickets over
+    /// them, `REQUESTER_BURST` each, spend the burst of one source prefix.
+    fn custodian_queues(&self) -> [ReserveQueue; PREFIX_BURST / REQUESTER_BURST] {
+        [
+            self.alice_device(1),
+            self.alice_device(2),
+            self.alice_device(3),
+            ReserveQueue {
+                account_id: self.bob.id(),
+                device_id: INTRO_DEVICE_ID,
+            },
+        ]
+    }
+
+    /// A different peer id every call, so the challenge book's share per peer
+    /// never evicts a ticket; the limiter keys on the prefix alone.
+    fn requester(prefix: u32) -> Requester {
+        Requester {
+            prefix: SourcePrefix::V4(prefix),
+            peer: PeerId::random(),
+        }
+    }
+
+    fn reserve(&self, prefix: u32, queue: ReserveQueue) -> ReserveOutcome {
+        self.node.intro.reserve(
+            &ReserveIntro {
+                account_id: queue.account_id,
+                device_id: queue.device_id,
+            },
+            &Self::requester(prefix),
+        )
+    }
+
+    /// The `ReserveIntro` alone is counted: the request is made before.
+    fn counted_reserve(&self, prefix: u32, queue: ReserveQueue) -> (ReserveOutcome, WorkCounts) {
+        let who = Self::requester(prefix);
+        let request = ReserveIntro {
+            account_id: queue.account_id,
+            device_id: queue.device_id,
+        };
+        counted(|| self.node.intro.reserve(&request, &who))
+    }
+
+    /// Gets `count` tickets for `queue` from `prefix`.
+    fn spend(&self, prefix: u32, queue: ReserveQueue, count: usize) {
+        for _ in 0..count {
+            assert!(matches!(
+                self.reserve(prefix, queue),
+                ReserveOutcome::Ticket(_)
+            ));
+        }
+    }
+
+    /// The reference: a ticket on the custodian queue from a prefix no case
+    /// spends. Its absolute counts are pinned, so an all-zero or all-equal
+    /// mutant cannot pass.
+    fn reference_work(&self) -> WorkCounts {
+        let (outcome, work) = self.counted_reserve(REFERENCE_PREFIX, self.custodian_queue());
+        assert!(matches!(outcome, ReserveOutcome::Ticket(_)));
+        assert_eq!(work, RESERVE_WORK, "reserve: ticket, custodian (reference)");
+        work
+    }
+
+    /// `queue` from `prefix` is refused with the same answer as every refusal
+    /// and costs what the reference costs.
+    fn assert_refusal_costs(
+        &self,
+        reference: WorkCounts,
+        prefix: u32,
+        queue: ReserveQueue,
+        name: &str,
+    ) {
+        let (outcome, work) = self.counted_reserve(prefix, queue);
+        assert_eq!(outcome, ReserveOutcome::Denied, "reserve: {name}");
+        assert_eq!(work, reference, "reserve: {name}");
+    }
+}
+
+/// The prefix the reference ticket comes from: no case spends its buckets.
+const REFERENCE_PREFIX: u32 = 1;
+/// The prefix a case spends buckets of.
+const SPENT_PREFIX: u32 = 2;
+/// A prefix with full buckets.
+const FRESH_PREFIX: u32 = 3;
+
+/// A ticket on a linking queue costs the custodian lookup of an account it has
+/// no join for and drops the answer (`queue_owner` of `intro/service.rs`), so
+/// it equals a ticket on a custodian queue, which has the counts pinned.
+#[test]
+fn a_reserve_ticket_costs_the_same_on_a_linking_queue_as_on_a_custodian_queue() {
+    let fixture = ReserveFixture::new();
+    let reference = fixture.reference_work();
+    let (outcome, work) = fixture.counted_reserve(FRESH_PREFIX, fixture.linking_queue());
+    assert!(matches!(outcome, ReserveOutcome::Ticket(_)));
+    assert_eq!(work, reference, "reserve: ticket, linking queue");
+}
+
+/// SL-RULE-PS1024 F1: the limiter refusal of a queue that has a custodian pays
+/// the custodian lookup like the ticket it refuses (ADR 0021 section 2.14).
+#[test]
+fn a_reserve_over_the_queue_burst_does_the_work_of_a_ticket() {
+    let fixture = ReserveFixture::new();
+    let reference = fixture.reference_work();
+    fixture.spend(SPENT_PREFIX, fixture.custodian_queue(), REQUESTER_BURST);
+    fixture.assert_refusal_costs(
+        reference,
+        SPENT_PREFIX,
+        fixture.custodian_queue(),
+        "over the burst of the queue",
+    );
+}
+
+/// SL-RULE-PS1024 F1: the limiter refusal of a device the node holds no prekeys
+/// for pays the same lookup. The buckets of such a queue never fill (an entry
+/// follows a ticket, and a ticket follows the custodian lookup), so the only
+/// limit that reaches it is the burst of the source prefix, spent on other
+/// queues.
+#[test]
+fn a_reserve_over_the_prefix_burst_does_the_work_of_a_ticket_on_every_queue() {
+    let fixture = ReserveFixture::new();
+    let reference = fixture.reference_work();
+    for queue in fixture.custodian_queues() {
+        fixture.spend(SPENT_PREFIX, queue, REQUESTER_BURST);
+    }
+    for (name, queue) in [
+        (
+            "over the burst of the prefix, custodian",
+            fixture.custodian_queue(),
+        ),
+        (
+            "over the burst of the prefix, unserved device",
+            fixture.unserved_queue(),
+        ),
+        (
+            "over the burst of the prefix, unknown account",
+            ReserveFixture::unknown_queue(),
+        ),
+        (
+            "over the burst of the prefix, linking queue",
+            fixture.linking_queue(),
+        ),
+    ] {
+        fixture.assert_refusal_costs(reference, SPENT_PREFIX, queue, name);
+    }
+}
+
+#[test]
+fn a_reserve_for_a_listed_device_without_prekeys_does_the_work_of_a_ticket() {
+    let fixture = ReserveFixture::new();
+    let reference = fixture.reference_work();
+    fixture.assert_refusal_costs(
+        reference,
+        FRESH_PREFIX,
+        fixture.unserved_queue(),
+        "listed, no prekeys",
+    );
+}
+
+#[test]
+fn a_reserve_for_an_unknown_account_does_the_work_of_a_ticket() {
+    let fixture = ReserveFixture::new();
+    let reference = fixture.reference_work();
+    fixture.assert_refusal_costs(
+        reference,
+        FRESH_PREFIX,
+        ReserveFixture::unknown_queue(),
+        "unknown account",
     );
 }
 

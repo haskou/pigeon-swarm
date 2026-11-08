@@ -174,5 +174,12 @@ if check_early_return planted_early_return_evaluate >/dev/null; then
   echo "FAIL control: the planted early return went unnoticed"; status=1
 else echo "  ok caught"; fi
 
+# The warm-volume rebuild script shares this guard's threshold and is tested here, because `just ci-selftest`
+# runs this file (PS-1067).
+echo "warm-target self-test (tools/dev/warm-target-selftest.sh)"
+if bash "$here/warm-target-selftest.sh"; then echo "  ok"; else
+  echo "FAIL: the warm-target self-test failed"; status=1
+fi
+
 if [ "$status" -eq 0 ]; then echo "disk-guard self-test: PASS"; else echo "disk-guard self-test: FAIL"; fi
 exit "$status"

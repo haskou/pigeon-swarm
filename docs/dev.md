@@ -135,7 +135,60 @@ Options (environment variables):
   parsed, or a Docker that cannot run the probe, also stops the command with a
   message (a broken check never passes silently). Code: `tools/dev/disk-guard.sh`.
   Self-test with a planted-bug control (fake `df` output, docker-free):
-  `bash tools/dev/disk-guard-selftest.sh`.
+  `bash tools/dev/disk-guard-selftest.sh` (it also runs the self-test of
+  `tools/dev/warm-target.sh`, see "Warm volume").
+
+## Warm volume
+
+`pigeon-target` is the warm build volume that every card clones (handbook,
+"Warm volumes"; command in `.studio/guides/docker-resources.md`). Cargo never
+removes the artifacts of an older build, so the volume only grows: a
+measurement (2026-11-08) found 17.9 GB, of which 5.9 GB (30 percent) were not produced by a build of
+the current tree (stale `debug/deps` test binaries and dependency copies, an
+older `tests/trybuild`, the `wasm32` folder that only `just wasm` writes). The
+same tree built on an empty volume is 12.7 to 13.1 GB after the card tier of
+`pigeon-sdk` and `pigeon-node`, and the card tier is as fast on it (sdk 735 s
+against 747 s, node 314 s against 311 s). A clone of the clean volume is 13 GB
+at peak, so two code cards build at once beside it and the 10 GiB guard;
+mutation clones run one at a time.
+
+Options measured and not applied in the same measurement: `debug = "line-tables-only"` in
+`[profile.dev]` (`./dev` and `mutate.sh` already pass it, 0 bytes), a clone
+without `tests/`, `keylint*` and `release` (the first tier run rebuilds them:
+same size, sdk +33 percent), `CARGO_INCREMENTAL=0` (already set with sccache,
+every `incremental` folder is 4 KB) and `debug = false` (loses file and line in
+backtraces).
+
+```sh
+bash tools/dev/warm-target.sh --status       # size of pigeon-target, rebuild due above 16 GB
+bash tools/dev/warm-target.sh --plan         # the steps, runs nothing
+bash tools/dev/warm-target.sh                # the rebuild (20 to 30 min, run it in the background)
+bash tools/dev/warm-target.sh --swap-only    # step 4 again from an existing pigeon-target-next
+```
+
+The rebuild is a producer step, taken at each milestone gate and whenever
+`--status` says `rebuild due`, from a tree that holds the state the cards
+start from. The script:
+
+1. refuses while a studio container runs: one named `pigeon-*` or one that
+   mounts a volume named `pigeon-*` (every `./dev` container does); containers
+   of other projects are not looked at, and an unreadable container list
+   refuses too;
+2. refuses when the free Docker disk is below `WARM_TARGET_BUILD_GB` (default
+   16) plus the `DEV_MIN_FREE_GB` guard; it never lowers that guard;
+3. builds `./dev just ci-crate pigeon-sdk pigeon-node` into the new, empty
+   volume `pigeon-target-next` (sccache makes the dependencies cheap); a failed
+   build removes `pigeon-target-next` and leaves `pigeon-target` as it was;
+4. checks again that nothing runs, checks that the new volume holds a build,
+   empties `pigeon-target` and copies the new volume into it in one container
+   (about 30 s: the volume is half filled in that window, which is why step 1
+   is repeated), then removes `pigeon-target-next`.
+
+Only `pigeon-target`, `pigeon-target-next` and the container
+`pigeon-warm-target-swap` are created or removed. A card volume cloned before
+the rebuild keeps its own content; it is not touched. Self-test, docker-free,
+with planted-bug controls (a busy check or a room check that never refuses, a
+build that does not fail the run): `bash tools/dev/warm-target-selftest.sh`.
 
 ## CI recipes
 

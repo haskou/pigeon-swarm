@@ -133,8 +133,7 @@ impl Profile {
             Err(other) => return Err(other),
         };
         let Acceptance {
-            contact,
-            equivocation,
+            contact, refusal, ..
         } = acceptance;
         let holder = contact.device_list().active_device(remote.device_id());
         let served_list_is_newest = contact.device_list_bytes() == fetched.bytes();
@@ -142,9 +141,9 @@ impl Profile {
             self.store_contact(peer, Some(read), &contact)?;
             return Err(DirectoryError::DeviceNotActive.into());
         };
-        if let Some(kind) = equivocation {
+        if let Some(refusal) = refusal {
             self.store_contact(peer, Some(read), &contact)?;
-            return Err(SdkError::PeerEquivocation { kind });
+            return Err(refusal);
         }
         if !served_list_is_newest {
             self.store_contact(peer, Some(read), &contact)?;

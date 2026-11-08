@@ -15,7 +15,11 @@
 //!   rules (`contacts::accept_from`, the code behind
 //!   [`Profile::accept_contact`](super::Profile::accept_contact)) with no
 //!   lookup on a node. `active_device` of the result is the device the message
-//!   is bound to; a message that does not bind stores and spends nothing.
+//!   is bound to; a message that does not bind spends nothing and stores
+//!   nothing but the revocations its attached list taught (a list below the held
+//!   one, or a fork: `commit.rs`, `keep_what_was_learned`). The contact it
+//!   writes is the acceptance's, so a newer attached `IdentityDoc` that
+//!   verified is stored with it.
 //!
 //! **Order, and why.** For a first message that binds (step 6):
 //!
@@ -320,24 +324,37 @@ impl ProfileInbox<'_> {
             provisional.as_ref(),
             &held_sessions,
         )?;
-        let acceptance = accept_from(
+        let mut acceptance = accept_from(
             Source::Attached,
             held,
             &claimed.account_id,
             pending.identity_doc(),
             pending.device_list(),
         )?;
-        if let Some(kind) = acceptance.equivocation {
-            // The sender attached a list that forks the held one. The message is
-            // refused; what the fork taught is learned when a node serves it.
-            return Err(SdkError::PeerEquivocation { kind }.into());
-        }
+        // Whatever refuses the message from here on, the revocations the
+        // attached list taught are stored first: an older list or a fork may
+        // never be served again, and the message was the only carrier (ADR 0011
+        // section 2.6, merge list, point 6.1). The refusal is the one of the
+        // acceptance (a fork that taught, a refused `IdentityDoc`), the lack of a
+        // holder, or the bind.
+        let refusal = acceptance.refusal.take().map(ReceiveError::from);
         let remote = acceptance
             .contact
             .device_list()
             .active_device(claimed.device_id)
-            .ok_or(ReceiveError::NoActiveHolder)?;
-        let bound = pending.bind(&remote)?;
+            .ok_or(ReceiveError::NoActiveHolder);
+        let bound = match (refusal, remote) {
+            (Some(refusal), _) => Err(refusal),
+            (None, Err(no_holder)) => Err(no_holder),
+            (None, Ok(remote)) => pending.bind(&remote).map_err(ReceiveError::from),
+        };
+        let bound = match bound {
+            Ok(bound) => bound,
+            Err(refusal) => {
+                self.keep_what_was_learned(&claimed.account_id, read.as_ref(), &acceptance)?;
+                return Err(refusal.into());
+            }
+        };
         let outcome = self.commit(
             inbox,
             &claimed.account_id,

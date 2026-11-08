@@ -150,7 +150,6 @@ async fn the_pq_key_of_the_account_is_the_one_to_pin_and_the_pin_is_honoured() {
 
     let pins = PeerPins {
         identity_pq: Some(&pinned),
-        ..PeerPins::default()
     };
     let again = served
         .resolve_with(&alice.account_id(), 1, &pins)

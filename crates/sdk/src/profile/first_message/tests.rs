@@ -29,6 +29,7 @@ use pigeon_crypto::{
     seed::Seed,
     session::binding::BindingError,
 };
+use pigeon_net::directory::RecordKind;
 use pigeon_proto::directory::OneTimePrekey;
 
 use super::*;
@@ -874,11 +875,15 @@ fn a_prekey_message_from_a_held_contact_with_a_binding_of_another_key_is_refused
 
     let refused = inbox.open(&bob.device.account, &from_impostor);
 
-    // The impostor's records are a fork of the held list (both signed for
-    // version 1, other bytes): the message is refused before it binds.
+    // The impostor's records are a fork of the held ones (both signed for
+    // version 1, other bytes): the message is refused before it binds. The
+    // fork of the `IdentityDoc` is the equivocation; the list, which teaches
+    // nothing, has no error that outranks it.
     assert!(matches!(
         refused,
-        Err(ReceiveError::Records(SdkError::PeerEquivocation { .. }))
+        Err(ReceiveError::Records(SdkError::PeerEquivocation {
+            kind: RecordKind::IdentityDoc
+        }))
     ));
     assert_eq!(sorted(bob.held_ids()), sorted(held_ids));
 }
@@ -1080,7 +1085,7 @@ fn a_blob_that_parses_as_neither_kind_of_message_is_refused_before_any_contact_i
 }
 
 #[test]
-fn a_list_that_forks_the_held_one_and_revokes_the_senders_key_refuses_the_message_and_stores_nothing()
+fn a_list_that_forks_the_held_one_and_revokes_the_senders_key_refuses_the_message_and_stores_the_revocation()
  {
     let bob = receiver(3);
     let mut alice = sender("alice");
@@ -1115,13 +1120,16 @@ fn a_list_that_forks_the_held_one_and_revokes_the_senders_key_refuses_the_messag
     ));
     assert_eq!(sorted(bob.held_ids()), published, "no prekey spent");
     let after = bob.contact_of(&alice).unwrap();
+    let device_id = alice.device.remote.device_id();
+    assert!(held_before.device_list().active_device(device_id).is_some());
     assert_eq!(
-        after
-            .device_list()
-            .active_device(alice.device.remote.device_id()),
-        held_before
-            .device_list()
-            .active_device(alice.device.remote.device_id()),
-        "the revocation the fork taught is not stored by a refused message"
+        after.device_list().active_device(device_id),
+        None,
+        "the revocation the fork taught is stored although the message is refused"
+    );
+    assert_eq!(
+        after.device_list().version(),
+        held_before.device_list().version(),
+        "the held version stays"
     );
 }

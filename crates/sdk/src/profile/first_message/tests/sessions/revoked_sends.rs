@@ -33,6 +33,10 @@ thread_local! {
     /// What runs when the next `FetchBundle` request reaches the node: another
     /// handle writing while the send awaits the bundle.
     static ON_FETCH_BUNDLE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    /// What runs when the next `FetchRecord` request for a `DeviceList` reaches
+    /// the node: another handle writing after the send read the contact and
+    /// before the answer is decided.
+    static ON_FETCH_DEVICE_LIST: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
 
 /// A directory that runs the hook of the test once, when it is asked for a
@@ -53,6 +57,16 @@ impl DirectoryNode for SlowBundleDirectory {
         {
             hook();
         }
+        if matches!(
+            request,
+            DirectoryRequest::FetchRecord {
+                kind: RecordKind::DeviceList,
+                ..
+            }
+        ) && let Some(hook) = ON_FETCH_DEVICE_LIST.take()
+        {
+            hook();
+        }
         self.0.request(request)
     }
 }
@@ -64,6 +78,20 @@ fn directory_that_writes_during_the_bundle_fetch(
     hook: impl FnOnce() + 'static,
 ) -> DirectoryClient<SlowBundleDirectory> {
     ON_FETCH_BUNDLE.set(Some(Box::new(hook)));
+    let served = std::mem::replace(
+        &mut party.served,
+        DirectoryClient::new(MemoryDirectory::default()),
+    );
+    DirectoryClient::new(SlowBundleDirectory(served.into_node()))
+}
+
+/// As [`directory_that_writes_during_the_bundle_fetch`], for the request of the
+/// `DeviceList`.
+fn directory_that_writes_during_the_list_fetch(
+    party: &mut Party,
+    hook: impl FnOnce() + 'static,
+) -> DirectoryClient<SlowBundleDirectory> {
+    ON_FETCH_DEVICE_LIST.set(Some(Box::new(hook)));
     let served = std::mem::replace(
         &mut party.served,
         DirectoryClient::new(MemoryDirectory::default()),
@@ -255,6 +283,11 @@ async fn a_send_that_resolves_a_reuse_of_its_id_learns_the_revocation_and_sends_
     let refused = send(&alice, &mut new_device, b"kept for the old holder").await;
 
     assert!(is_device_not_active(&refused), "{refused:?}");
+    assert_eq!(
+        bundle_fetches(&new_device.served),
+        0,
+        "the bundle of the new holder is not fetched for a send that refuses: no prekey is spent"
+    );
     let held = alice
         .profile
         .contact(&old_device.account_id())
@@ -344,4 +377,293 @@ async fn a_send_that_loses_a_round_to_a_reuse_of_its_id_does_not_go_to_the_new_h
         "no session with the new holder"
     );
     assert!(alice.row_for(&bob).is_none(), "the row is gone");
+}
+
+// What a send does with the lists a node serves before it asks for a bundle
+// (ADR 0011 section 2.6, merge list, points 6.1 and 6.2; PS-921). The count of
+// `FetchBundle` requests is the proof that no one-time prekey was handed out:
+// the double hands one only on that request.
+
+/// The `DeviceList` bytes the profile of `owner` holds for `of`.
+fn stored_list(owner: &Party, of: &Party) -> Vec<u8> {
+    super::confirmation::held_list_bytes(owner, of)
+}
+
+/// `bytes` with the last byte changed: the same record with a signature that
+/// does not verify.
+fn corrupted(bytes: &[u8]) -> Vec<u8> {
+    let mut corrupted = bytes.to_vec();
+    if let Some(last) = corrupted.last_mut() {
+        *last ^= 1;
+    }
+    corrupted
+}
+
+/// Alice holds version 3 of Bob's list, which lists his key, and Bob's key has
+/// no session row, so the next send resolves the device.
+fn alice_holding_a_third_version(alice: &Party, bob: &Party) -> Vec<u8> {
+    let held = alices_list(bob, FIRST_VERSION + 2, &alices_devices(bob));
+    learn(alice, bob, &held).unwrap();
+    held
+}
+
+fn bob_key_is_revoked_for(owner: &Party, bob: &Party) -> bool {
+    let held = owner.profile.contact(&bob.account_id()).unwrap().unwrap();
+    matches!(
+        held.device_list().devices().status(&key_of(bob)),
+        Some(DeviceStatus::Revoked(_))
+    )
+}
+
+#[tokio::test]
+async fn a_device_list_below_the_held_version_from_another_node_revokes_the_device() {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    let held = alice_holding_a_third_version(&alice, &bob);
+    // An empty row, which the import refuses, stands for the row a revoked key
+    // would leave.
+    plant(&alice, &row_name_of(&bob), b"");
+    let lower = revoking_list(&bob, FIRST_VERSION + 1);
+    serve_list(&mut bob, lower).await;
+
+    let refused = send(&alice, &mut bob, b"kept for the revoked key").await;
+
+    assert!(is_device_not_active(&refused), "{refused:?}");
+    assert_eq!(bundle_fetches(&bob.served), 0, "no bundle, no prekey spent");
+    assert!(
+        bob_key_is_revoked_for(&alice, &bob),
+        "the revocation is stored"
+    );
+    assert_eq!(stored_list(&alice, &bob), held, "the newest list stays");
+    assert_eq!(
+        rows_of_key(&alice, &bob.account_id(), &key_of(&bob)),
+        Vec::<String>::new(),
+        "the rows of the revoked key went with the list that taught it"
+    );
+}
+
+#[tokio::test]
+async fn the_same_send_without_a_revocation_fetches_one_bundle_and_seals() {
+    // Positive control of the test above: a double that has a bundle and a lower
+    // list that revokes nothing.
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    alice_holding_a_third_version(&alice, &bob);
+    let lower = alices_list(&bob, FIRST_VERSION + 1, &alices_devices(&bob));
+    serve_list(&mut bob, lower).await;
+
+    let sent = send(&alice, &mut bob, b"goes out").await;
+
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(bundle_fetches(&bob.served), 1);
+}
+
+#[tokio::test]
+async fn a_send_that_fetches_a_newer_list_revoking_its_device_stores_it_and_fetches_no_bundle() {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    learn(&alice, &bob, &bob.device_list).unwrap();
+    plant(&alice, &row_name_of(&bob), b"");
+    let newer = revoking_list(&bob, FIRST_VERSION + 1);
+    serve_list(&mut bob, newer.clone()).await;
+
+    let refused = send(&alice, &mut bob, b"kept for the revoked key").await;
+
+    assert!(is_device_not_active(&refused), "{refused:?}");
+    assert_eq!(bundle_fetches(&bob.served), 0, "no bundle, no prekey spent");
+    assert!(bob_key_is_revoked_for(&alice, &bob));
+    assert_eq!(stored_list(&alice, &bob), newer, "the newer list is stored");
+    assert_eq!(
+        rows_of_key(&alice, &bob.account_id(), &key_of(&bob)),
+        Vec::<String>::new(),
+        "its rows are 0"
+    );
+}
+
+/// A send of Alice to Bob's key, which her contact holds active in version 3
+/// and has no session row for. Between the read of the contact and the decision
+/// on the answer another handle learns, from a lower list, that the key is
+/// revoked; `served` is what the node answers. The device must be taken from the
+/// **stored** contact (the fold re-reads it), not from the served list, which
+/// shows the key active.
+async fn send_while_another_handle_revokes_the_key(
+    served: impl FnOnce(&Party, &[u8]) -> Vec<u8>,
+) -> (Party, Party, Vec<u8>, usize, Result<Vec<u8>, SdkError>) {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    let held = alice_holding_a_third_version(&alice, &bob);
+    let answer = served(&bob, &held);
+    serve_list(&mut bob, answer.clone()).await;
+    let other = OtherHandle::of(&alice, &bob);
+    let (bob_id, bob_doc) = (bob.account_id(), bob.identity_doc.clone());
+    let revoking = revoking_list(&bob, FIRST_VERSION + 1);
+    let mut directory = directory_that_writes_during_the_list_fetch(&mut bob, move || {
+        other
+            .profile
+            .accept_contact(&bob_id, &bob_doc, &revoking)
+            .unwrap();
+    });
+
+    let refused = send_through(&alice, &mut directory, &bob, b"kept for the revoked key").await;
+
+    let bundles = bundle_fetches_of(&directory);
+    (alice, bob, answer, bundles, refused)
+}
+
+#[tokio::test]
+async fn a_send_takes_the_device_from_the_stored_contact_when_the_node_serves_the_held_list_again()
+{
+    let (alice, bob, answer, bundles, refused) =
+        send_while_another_handle_revokes_the_key(|_, held| held.to_vec()).await;
+
+    assert!(is_device_not_active(&refused), "{refused:?}");
+    assert_eq!(bundles, 0, "no bundle, no prekey spent");
+    assert!(bob_key_is_revoked_for(&alice, &bob), "still revoked");
+    assert_eq!(stored_list(&alice, &bob), answer, "the held list stays");
+}
+
+#[tokio::test]
+async fn a_send_takes_the_device_from_the_stored_contact_when_a_newer_list_omits_the_revocation() {
+    // Version 4 lists the key active and does not carry the tombstone; the join
+    // with the held revocations keeps the key revoked.
+    let (alice, bob, newer, bundles, refused) =
+        send_while_another_handle_revokes_the_key(|bob, _| {
+            alices_list(bob, FIRST_VERSION + 3, &alices_devices(bob))
+        })
+        .await;
+
+    assert!(is_device_not_active(&refused), "{refused:?}");
+    assert_eq!(bundles, 0, "no bundle, no prekey spent");
+    assert!(bob_key_is_revoked_for(&alice, &bob), "still revoked");
+    assert_eq!(stored_list(&alice, &bob), newer, "the newer list is stored");
+}
+
+#[tokio::test]
+async fn an_answer_that_teaches_nothing_goes_on_from_the_held_list_and_stores_nothing() {
+    for answer in ["identical", "lower", "unsigned fork"] {
+        let alice = party("alice", 3).await;
+        let mut bob = party("bob", 3).await;
+        let held = alice_holding_a_third_version(&alice, &bob);
+        let served = match answer {
+            "identical" => held.clone(),
+            "lower" => alices_list(&bob, FIRST_VERSION + 1, &alices_devices(&bob)),
+            _ => corrupted(&alices_list(&bob, FIRST_VERSION + 2, &alices_devices(&bob))),
+        };
+        serve_list(&mut bob, served).await;
+
+        let sent = send(&alice, &mut bob, b"goes on").await;
+
+        assert!(sent.is_ok(), "{answer}: {sent:?}");
+        assert_eq!(bundle_fetches(&bob.served), 1, "{answer}");
+        assert_eq!(stored_list(&alice, &bob), held, "{answer}: nothing stored");
+    }
+}
+
+#[tokio::test]
+async fn a_newer_list_with_a_broken_signature_is_refused_with_no_bundle_and_nothing_stored() {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    let held = alice_holding_a_third_version(&alice, &bob);
+    let forged = corrupted(&alices_list(&bob, FIRST_VERSION + 3, &alices_devices(&bob)));
+    serve_list(&mut bob, forged).await;
+
+    let refused = send(&alice, &mut bob, b"refused").await;
+
+    assert!(
+        matches!(
+            refused,
+            Err(SdkError::PeerRecord(
+                pigeon_crypto::error::RecordError::InvalidSignature
+            ))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(bundle_fetches(&bob.served), 0);
+    assert_eq!(stored_list(&alice, &bob), held);
+}
+
+#[tokio::test]
+async fn a_fork_that_teaches_is_stored_and_the_send_fails_closed_with_no_bundle() {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    let held = alice_holding_a_third_version(&alice, &bob);
+    // Another owner device published the held version too, and revoked a key
+    // the contact has never seen.
+    let mut devices = alices_devices(&bob);
+    let other = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap();
+    devices
+        .add(pigeon_crypto::device::DeviceId::new(2).unwrap(), other)
+        .unwrap();
+    devices.revoke(&other).unwrap();
+    let fork = alices_list(&bob, FIRST_VERSION + 2, &devices);
+    serve_list(&mut bob, fork).await;
+
+    let refused = send(&alice, &mut bob, b"refused").await;
+
+    assert!(
+        matches!(
+            refused,
+            Err(SdkError::PeerEquivocation {
+                kind: RecordKind::DeviceList
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(bundle_fetches(&bob.served), 0);
+    let contact = alice.profile.contact(&bob.account_id()).unwrap().unwrap();
+    assert!(matches!(
+        contact.device_list().devices().status(&other),
+        Some(DeviceStatus::Revoked(_))
+    ));
+    assert_eq!(stored_list(&alice, &bob), held, "the held list stays");
+    assert_eq!(alice.session_row_count(), 0);
+}
+
+#[tokio::test]
+async fn a_refused_identity_doc_does_not_stop_its_list_on_a_send() {
+    let alice = party("alice", 3).await;
+    let mut bob = party("bob", 3).await;
+    // Alice holds version 2 of Bob's identity doc and his version 3 list.
+    let identity = bob.account.identity().unwrap();
+    let identity_pq = bob.account.identity_pq().unwrap();
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let doc_two = signer
+        .identity_doc(
+            FIRST_VERSION + 1,
+            network_ids(&[b"public".to_vec()]).unwrap(),
+        )
+        .unwrap();
+    let held_list = alices_list(&bob, FIRST_VERSION + 2, &alices_devices(&bob));
+    alice
+        .profile
+        .accept_contact(&bob.account_id(), &doc_two, &held_list)
+        .unwrap();
+    // The node serves the older doc of version 1 with a newer list that revokes
+    // the key.
+    let newer = revoking_list(&bob, FIRST_VERSION + 3);
+    serve_list(&mut bob, newer.clone()).await;
+
+    let refused = send(&alice, &mut bob, b"refused").await;
+
+    assert!(
+        matches!(
+            refused,
+            Err(SdkError::PeerRecord(
+                pigeon_crypto::error::RecordError::NotNewer {
+                    received: 1,
+                    known: 2
+                }
+            ))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(bundle_fetches(&bob.served), 0);
+    assert!(
+        bob_key_is_revoked_for(&alice, &bob),
+        "the list was stored first"
+    );
+    assert_eq!(stored_list(&alice, &bob), newer);
 }

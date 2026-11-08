@@ -12,7 +12,7 @@
 
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
-    error::{DirectoryError, RecordError},
+    error::RecordError,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
 };
 use pigeon_store::contacts::{self, RevokedKey};
@@ -34,7 +34,12 @@ struct Story {
 
 impl Story {
     fn new() -> Self {
-        let alice = alice();
+        Self::of(alice())
+    }
+
+    /// The story of `alice`: another account (another seed) tells it again in
+    /// the same profile.
+    fn of(alice: Person) -> Self {
         let key = DeviceAuthKey::generate_for_tests().unwrap();
         let doc = alice.identity_doc(1, &[PUBLIC]);
         let revoking_v4 = alice.device_list(4, &super::revoked(&alice, &key));
@@ -248,49 +253,40 @@ fn an_older_list_of_another_account_teaches_nothing() {
     assert_eq!(story.stored_set(&profile), Vec::<RevokedKey>::new());
 }
 
-#[tokio::test]
-async fn resolving_a_stored_contact_with_its_pins_never_selects_a_revoked_device() {
+#[test]
+fn the_same_list_served_again_does_not_bring_a_revoked_device_back() {
     let (disk, profile) = Disk::new();
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
     story.accept(&profile, &story.revoking_v4).unwrap();
     drop(profile);
-    let contact = story.contact(&disk.open());
-    let served = story.alice.served(&story.doc, &story.listing_v6);
-    let account_id = story.alice.account_id();
+    let reopened = disk.open();
 
     // A node serves version 6 again: it lists `K` as active.
-    let outcome = served.resolve_with(&account_id, 2, &contact.pins()).await;
+    let again = story.accept(&reopened, &story.listing_v6).unwrap();
 
-    assert_eq!(
-        outcome.err(),
-        Some(SdkError::PeerBundle(DirectoryError::DeviceNotActive))
-    );
+    assert!(again.device_list().active_device(device(2)).is_none());
+    assert!(story.is_revoked_in(&story.contact(&reopened)));
     // Control: the served list alone, without what the contact holds, has
-    // `K` active. Only the pins keep the device out.
+    // `K` active. Only what the contact learned keeps the device out.
     let alone =
-        VerifiedDeviceList::verify(&story.listing_v6, contact.identity_doc().keys(), None).unwrap();
+        VerifiedDeviceList::verify(&story.listing_v6, again.identity_doc().keys(), None).unwrap();
     assert!(alone.active_device(device(2)).is_some());
 }
 
-#[tokio::test]
-async fn resolving_a_stored_contact_with_its_pins_still_selects_the_active_device() {
+#[test]
+fn the_same_list_served_again_still_selects_the_active_device() {
     let (disk, profile) = Disk::new();
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
     story.accept(&profile, &story.revoking_v4).unwrap();
     drop(profile);
-    let contact = story.contact(&disk.open());
+    let reopened = disk.open();
 
-    let peer = story
-        .alice
-        .served(&story.doc, &story.listing_v6)
-        .resolve_with(&story.alice.account_id(), 1, &contact.pins())
-        .await
-        .unwrap();
+    let again = story.accept(&reopened, &story.listing_v6).unwrap();
 
-    assert_eq!(peer.device().device_id(), device(1));
-    assert!(story.is_revoked_in(&contact));
+    assert!(again.device_list().active_device(device(1)).is_some());
+    assert!(story.is_revoked_in(&story.contact(&reopened)));
 }
 
 mod fork;

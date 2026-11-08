@@ -15,8 +15,48 @@ use pigeon_crypto::{
 use pigeon_net::directory::RecordKind;
 use pigeon_store::{contacts, error::StoreError};
 
-use self::fixture::{ALICE_SEED, BOB_SEED, OTHER, PUBLIC, Person};
+use self::fixture::{ALICE_SEED, BOB_SEED, OTHER, PUBLIC, Person, device};
 use crate::{error::SdkError, peer::PeerPins, profile::Profile};
+
+thread_local! {
+    /// What runs between the decision on the answers of an acceptance and the
+    /// store of the contact they make (see `before_fold_store`); empty unless a
+    /// test sets it.
+    static BEFORE_FOLD_STORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs the hook of this test, if it set one. The hook is taken out while it
+/// runs, so a hook that makes another handle accept records (which reaches this
+/// function again) finds none instead of a borrowed cell.
+pub(super) fn run_before_fold_store_hook() {
+    let Some(mut hook) = BEFORE_FOLD_STORE.take() else {
+        return;
+    };
+    hook();
+    BEFORE_FOLD_STORE.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            *slot = Some(hook);
+        }
+    });
+}
+
+/// Clears the hook when dropped, so a test that sets one leaves none behind even
+/// when it panics.
+#[must_use = "the hook is cleared as soon as the guard is dropped"]
+struct BeforeFoldStoreHook;
+
+impl Drop for BeforeFoldStoreHook {
+    fn drop(&mut self) {
+        BEFORE_FOLD_STORE.set(None);
+    }
+}
+
+/// Sets the hook of this test until the returned guard is dropped.
+fn set_before_fold_store(hook: impl FnMut() + 'static) -> BeforeFoldStoreHook {
+    BEFORE_FOLD_STORE.set(Some(Box::new(hook)));
+    BeforeFoldStoreHook
+}
 
 const OWNER_SEED: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 const PASSWORD: &str = "contacts test password";
@@ -267,8 +307,8 @@ fn a_newer_identity_doc_with_an_older_list_stores_neither() {
     assert_eq!(held(&profile, &alice).identity_doc().version(), 3);
 }
 
-#[tokio::test]
-async fn resolve_peer_refuses_an_older_device_list_with_the_pins_of_a_reloaded_contact() {
+#[test]
+fn an_older_device_list_is_refused_by_a_reloaded_contact() {
     let (disk, profile) = Disk::new();
     let alice = alice();
     let (doc, list) = signed_records(&alice, 3, 5);
@@ -276,19 +316,16 @@ async fn resolve_peer_refuses_an_older_device_list_with_the_pins_of_a_reloaded_c
         .accept_contact(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
-    let contact = held(&disk.open(), &alice);
+    let reopened = disk.open();
 
     let old_list = alice.device_list(4, &alice.first_devices());
-    let outcome = alice
-        .served(&doc, &old_list)
-        .resolve_with(&alice.account_id(), 1, &contact.pins())
-        .await;
+    let outcome = reopened.accept_contact(&alice.account_id(), &doc, &old_list);
 
     assert_eq!(outcome.err(), Some(not_newer(4, 5)));
 }
 
-#[tokio::test]
-async fn resolve_peer_refuses_an_older_identity_doc_with_the_pins_of_a_reloaded_contact() {
+#[test]
+fn an_older_identity_doc_is_refused_by_a_reloaded_contact() {
     let (disk, profile) = Disk::new();
     let alice = alice();
     let (doc, list) = signed_records(&alice, 4, 4);
@@ -296,19 +333,16 @@ async fn resolve_peer_refuses_an_older_identity_doc_with_the_pins_of_a_reloaded_
         .accept_contact(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
-    let contact = held(&disk.open(), &alice);
+    let reopened = disk.open();
 
     let old_doc = alice.identity_doc(3, &[PUBLIC]);
-    let outcome = alice
-        .served(&old_doc, &list)
-        .resolve_with(&alice.account_id(), 1, &contact.pins())
-        .await;
+    let outcome = reopened.accept_contact(&alice.account_id(), &old_doc, &list);
 
     assert_eq!(outcome.err(), Some(not_newer(3, 4)));
 }
 
-#[tokio::test]
-async fn a_device_revoked_in_the_stored_list_is_not_brought_back_by_an_old_list() {
+#[test]
+fn a_device_revoked_in_the_stored_list_is_not_brought_back_by_an_old_list() {
     let (disk, profile) = Disk::new();
     let alice = alice();
     let second = DeviceAuthKey::generate_for_tests().unwrap();
@@ -321,21 +355,24 @@ async fn a_device_revoked_in_the_stored_list_is_not_brought_back_by_an_old_list(
         )
         .unwrap();
     drop(profile);
-    let contact = held(&disk.open(), &alice);
+    let reopened = disk.open();
 
     // A node serves the list from before the revocation: the signatures are
-    // good, only the version tells it is old.
+    // good, only the version tells it is old, and it teaches nothing.
     let stale_list = alice.device_list(1, &alice.two_devices(&second));
-    let outcome = alice
-        .served(&doc, &stale_list)
-        .resolve_with(&alice.account_id(), 2, &contact.pins())
-        .await;
+    let outcome = reopened.accept_contact(&alice.account_id(), &doc, &stale_list);
 
     assert_eq!(outcome.err(), Some(not_newer(1, 2)));
+    assert!(
+        held(&reopened, &alice)
+            .device_list()
+            .active_device(device(2))
+            .is_none()
+    );
 }
 
-#[tokio::test]
-async fn the_records_a_node_serves_again_resolve_with_the_pins_of_a_reloaded_contact() {
+#[test]
+fn the_records_a_node_serves_again_are_accepted_by_a_reloaded_contact() {
     let (disk, profile) = Disk::new();
     let alice = alice();
     let (doc, list) = (
@@ -346,39 +383,31 @@ async fn the_records_a_node_serves_again_resolve_with_the_pins_of_a_reloaded_con
         .accept_contact(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
-    let contact = held(&disk.open(), &alice);
+    let reopened = disk.open();
 
-    let peer = alice
-        .served(&doc, &list)
-        .resolve_with(&alice.account_id(), 1, &contact.pins())
-        .await
+    let contact = reopened
+        .accept_contact(&alice.account_id(), &doc, &list)
         .unwrap();
 
-    assert_eq!(peer.identity_doc().version(), 2);
-    assert_eq!(peer.device_list().version(), 2);
+    assert_eq!(contact.identity_doc().version(), 2);
+    assert_eq!(contact.device_list().version(), 2);
 }
 
-#[tokio::test]
-async fn a_newer_pair_of_records_resolves_and_is_then_accepted() {
+#[test]
+fn a_newer_pair_of_records_is_accepted_and_replaces_the_held_pair() {
     let (_disk, profile) = Disk::new();
     let alice = alice();
     accept(&profile, &alice, 1, 1).unwrap();
-    let contact = held(&profile, &alice);
     let (doc, list) = (
         alice.identity_doc(2, &[PUBLIC, OTHER]),
         alice.device_list(2, &alice.first_devices()),
     );
 
-    let peer = alice
-        .served(&doc, &list)
-        .resolve_with(&alice.account_id(), 1, &contact.pins())
-        .await
-        .unwrap();
-    profile
+    let contact = profile
         .accept_contact(&alice.account_id(), &doc, &list)
         .unwrap();
 
-    assert_eq!(peer.identity_doc().version(), 2);
+    assert_eq!(contact.identity_doc().version(), 2);
     assert_eq!(held(&profile, &alice).identity_doc().version(), 2);
 }
 
@@ -411,7 +440,7 @@ async fn the_bytes_a_resolved_peer_hands_back_are_accepted_and_stored_as_the_con
     let stored = held(&profile, &alice);
     assert_eq!(stored.identity_doc().version(), 1);
     assert_eq!(stored.device_list().version(), 1);
-    assert_eq!(stored.pins().identity_pq, Some(accepted.identity_pq()));
+    assert_eq!(stored.identity_pq(), accepted.identity_pq());
 }
 
 // Equivocation
@@ -438,7 +467,7 @@ fn another_identity_doc_at_the_stored_version_is_an_equivocation_after_a_restart
 }
 
 #[test]
-fn another_device_list_at_the_stored_version_is_an_equivocation_after_a_restart() {
+fn another_device_list_at_the_stored_version_that_teaches_nothing_is_refused_after_a_restart() {
     let (disk, profile) = Disk::new();
     let alice = alice();
     let (doc, list) = signed_records(&alice, 2, 2);
@@ -454,7 +483,10 @@ fn another_device_list_at_the_stored_version_is_an_equivocation_after_a_restart(
     );
     let outcome = reopened.accept_contact(&alice.account_id(), &doc, &other_list);
 
-    assert_eq!(outcome.err(), Some(equivocation(RecordKind::DeviceList)));
+    // The fork adds a device and revokes none: the stale step learns nothing, so
+    // no signature is checked and nothing frames the account (ADR 0011 section
+    // 2.6, merge list, point 6.2).
+    assert_eq!(outcome.err(), Some(not_newer(2, 2)));
     assert_eq!(
         held(&reopened, &alice)
             .device_list()
@@ -465,8 +497,8 @@ fn another_device_list_at_the_stored_version_is_an_equivocation_after_a_restart(
     );
 }
 
-#[tokio::test]
-async fn resolve_peer_reports_an_equivocation_with_the_pins_of_a_reloaded_contact() {
+#[test]
+fn another_identity_doc_at_the_stored_version_is_reported_with_the_list_still_routed() {
     let (disk, profile) = Disk::new();
     let alice = alice();
     let (doc, list) = signed_records(&alice, 2, 2);
@@ -474,30 +506,12 @@ async fn resolve_peer_reports_an_equivocation_with_the_pins_of_a_reloaded_contac
         .accept_contact(&alice.account_id(), &doc, &list)
         .unwrap();
     drop(profile);
-    let contact = held(&disk.open(), &alice);
-
+    let reopened = disk.open();
     let other_doc = alice.identity_doc(2, &[PUBLIC, OTHER]);
-    let other_list = alice.device_list(
-        2,
-        &alice.two_devices(&DeviceAuthKey::generate_for_tests().unwrap()),
-    );
 
-    assert_eq!(
-        alice
-            .served(&other_doc, &list)
-            .resolve_with(&alice.account_id(), 1, &contact.pins())
-            .await
-            .err(),
-        Some(equivocation(RecordKind::IdentityDoc))
-    );
-    assert_eq!(
-        alice
-            .served(&doc, &other_list)
-            .resolve_with(&alice.account_id(), 1, &contact.pins())
-            .await
-            .err(),
-        Some(equivocation(RecordKind::DeviceList))
-    );
+    let outcome = reopened.accept_contact(&alice.account_id(), &other_doc, &list);
+
+    assert_eq!(outcome.err(), Some(equivocation(RecordKind::IdentityDoc)));
 }
 
 // Pin, account and damage

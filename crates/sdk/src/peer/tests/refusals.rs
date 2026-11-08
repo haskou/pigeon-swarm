@@ -76,7 +76,6 @@ async fn an_identity_doc_with_another_pq_key_than_the_pinned_one_is_refused() {
     let bobs_pq_key = bob.identity_pq();
     let pins = PeerPins {
         identity_pq: Some(&bobs_pq_key),
-        ..PeerPins::default()
     };
     let outcome = alice
         .served()

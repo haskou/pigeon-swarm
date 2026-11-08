@@ -18,7 +18,7 @@ use pigeon_store::{
 
 use super::{Profile, revoked_sessions};
 use crate::{
-    contacts::{StoredContact, accept},
+    contacts::{Folded, Source, StoredContact, fold_answers},
     error::SdkError,
 };
 
@@ -38,9 +38,8 @@ pub(super) struct ReadContact {
 
 impl Profile {
     /// The contact stored for `account_id`, with both records verified again,
-    /// or `None` when the profile has none. Pass [`StoredContact::pins`] to
-    /// `resolve_peer`. A contact stored in the format of PS-449 is migrated
-    /// first (see the module documentation).
+    /// or `None` when the profile has none. A contact stored in the format of
+    /// PS-449 is migrated first (see the module documentation).
     ///
     /// # Errors
     /// [`SdkError::PeerRecord`] when a stored record no longer verifies;
@@ -179,78 +178,122 @@ impl Profile {
     /// `account_id` and stores them as the contact's last accepted records,
     /// replacing the stored ones in one compare-and-swap.
     ///
-    /// The bytes are verified here, by the rules of `resolve_peer`: an older
-    /// record is refused, the same bytes again are accepted, other bytes at
-    /// the stored version are an equivocation. A contact seen for the first
-    /// time is pinned to the ML-DSA-65 key of its `IdentityDoc`. A
-    /// `DeviceList` older than the stored one is not stored as the contact's
-    /// list, but when it is signed by the account and revokes something the
-    /// contact does not have revoked, the contact learns the revocation and
-    /// adds the key to its revoked set, so the revocation survives a restart
-    /// and a newer list that omits it (PS-449, PS-464); the contact returned
-    /// keeps its newest list. Another `DeviceList` signed for the stored version (a
-    /// fork) is handled the same way, with one difference: after the
-    /// revocation it taught is stored, the call still returns
-    /// [`SdkError::PeerEquivocation`] (ADR 0011 section 2.6, merge list, point 6.1); read
-    /// the contact back with [`Profile::contact`]. A fork that teaches
-    /// nothing, or a replayed one, writes nothing. Nothing is written when
-    /// either record is refused, so the two never go out of step.
-    /// If another handle of the profile wrote the contact in between, the
-    /// contact is read again and the decision made again (three rounds at
-    /// most).
+    /// Every received `DeviceList` goes first to the stale step of the contact
+    /// rules (`contacts::accept_from`, ADR 0011 section 2.6, merge list, points
+    /// 6.1 and 6.2). A contact seen for the first time is pinned to the
+    /// ML-DSA-65 key of its `IdentityDoc`. A list **newer** than the stored one
+    /// is verified and joined to it. A list **older** than the stored one is not
+    /// stored as the contact's list, but when it is signed by the account and
+    /// revokes something the contact does not have revoked, the contact learns
+    /// the revocation and adds the key to its revoked set, so the revocation
+    /// survives a restart and a newer list that omits it (PS-449, PS-464); the
+    /// contact returned keeps its newest list. Another `DeviceList` signed for
+    /// the stored version (a fork) is handled the same way, with one difference:
+    /// after the revocation it taught is stored, the call still returns
+    /// [`SdkError::PeerEquivocation`]; read the contact back with
+    /// [`Profile::contact`]. A list that teaches nothing (the stored bytes
+    /// again, an older list, another list for the stored version) costs no
+    /// signature check and writes nothing: the same bytes again are accepted,
+    /// the others are refused as `RecordError::NotNewer`. The `IdentityDoc`
+    /// older than the stored one is refused, the same bytes again are accepted,
+    /// another one for the stored version is an equivocation; when the contact is
+    /// held, a refused `IdentityDoc` does not stop its list: the list is checked
+    /// under the keys of the stored `IdentityDoc`, stored, and the error of the
+    /// document is returned after it. Nothing is written when the records are
+    /// refused and teach nothing, so the two never go out of step. If another
+    /// handle of the profile wrote the contact in between, the contact is read
+    /// again and the decision made again (three rounds at most).
     ///
     /// # Errors
     /// [`SdkError::PeerRecord`] when a record does not verify or is older than
     /// the stored one (a `DeviceList` only when it revokes nothing new);
-    /// [`SdkError::PeerEquivocation`] when a record other than the stored one is
-    /// signed for the stored version (also after storing what a fork taught);
-    /// [`SdkError::Store`] for a stored record the store cannot read,
-    /// `ContactRevokedKeysFull` when the revoked set would pass its cap
-    /// (nothing is written; a verified list cannot carry that many), and
-    /// `ContactChanged` when the contact kept changing under every attempt.
+    /// [`SdkError::PeerEquivocation`] when another `IdentityDoc` is signed for
+    /// the stored version, or another `DeviceList` taught a revocation (also
+    /// after storing what a fork taught); [`SdkError::Store`] for a stored record
+    /// the store cannot read, `ContactRevokedKeysFull` when the revoked set would
+    /// pass its cap (nothing is written; a verified list cannot carry that many),
+    /// and `ContactChanged` when the contact kept changing under every attempt.
     pub fn accept_contact(
         &self,
         account_id: &AccountId,
         identity_doc: &[u8],
         device_list: &[u8],
     ) -> Result<StoredContact, SdkError> {
-        self.accept_into_basis(account_id, identity_doc, device_list)
+        self.accept_contact_answers(account_id, &[(identity_doc, device_list)])
+    }
+
+    /// Every answer of a fetch that asked several nodes, accepted for
+    /// `account_id`: each answer is an `IdentityDoc` and a `DeviceList` of one
+    /// node. **Every** answer goes on to the contact rules, the lower ones
+    /// included (ADR 0011 section 2.6, merge list, point 6.1: keeping only the
+    /// highest answer would drop a revocation), in ascending order of the version
+    /// of their list and, at one version, of their bytes, so the result and the
+    /// stored bytes do not depend on the order the nodes answered in. An answer that is refused does not stop the ones after it.
+    /// What the answers teach is stored in **one** transaction, a compare-and-swap
+    /// against the contact the fold read; when another handle won that swap, every
+    /// answer is decided again from the contact that won.
+    ///
+    /// # Errors
+    /// The first refusal in fold order when no answer was accepted, and
+    /// [`SdkError::Transport`] (`TimedOut`) when there is no answer at all (an
+    /// empty slice is a fetch that got no answer, rule R3; no request ran
+    /// here);
+    /// after the store, the first report an answer asked for
+    /// ([`SdkError::PeerEquivocation`] for a fork that taught, or the error of an
+    /// `IdentityDoc` that was refused beside a list that taught). Otherwise as
+    /// [`Profile::accept_contact`].
+    pub fn accept_contact_answers(
+        &self,
+        account_id: &AccountId,
+        answers: &[(&[u8], &[u8])],
+    ) -> Result<StoredContact, SdkError> {
+        self.accept_answers_into_basis(Source::Served, account_id, answers)
             .map(|stored| stored.contact)
     }
 
-    /// As [`Profile::accept_contact`], returning the contact with the record it
-    /// was stored as: the basis of the compare-and-swap of a send that decides on
-    /// the contact it just stored.
-    pub(super) fn accept_into_basis(
+    /// As [`Profile::accept_contact_answers`] for records of `source`, returning
+    /// the contact with the record it was stored as (or read as, when the answers
+    /// taught nothing and nothing was written): the basis of the compare-and-swap
+    /// of a send that decides on the contact it just settled.
+    pub(super) fn accept_answers_into_basis(
         &self,
+        source: Source,
         account_id: &AccountId,
-        identity_doc: &[u8],
-        device_list: &[u8],
+        answers: &[(&[u8], &[u8])],
     ) -> Result<ReadContact, SdkError> {
         for _ in 0..WRITE_ATTEMPTS {
             let read = self.read_contact(account_id)?;
             let held = read.as_ref().map(|read| &read.contact);
-            let acceptance = accept(held, account_id, identity_doc, device_list)?;
-            let stored = match self.store_contact_with(
-                account_id,
-                read.as_ref(),
-                &acceptance.contact,
-                |_| Ok(()),
-            ) {
-                Ok(stored) => stored,
+            let (contact, refusal) = match fold_answers(source, held, account_id, answers)? {
+                Folded::Changed { contact, refusal } => (contact, refusal),
+                Folded::Unchanged => {
+                    return read.ok_or_else(|| StoreError::ContactMalformed.into());
+                }
+            };
+            before_fold_store();
+            // What the answers taught is stored first, then the refusal is
+            // reported (ADR 0011 section 2.6, merge list, point 6.1).
+            return match self.store_contact_with(account_id, read.as_ref(), &contact, |_| Ok(())) {
+                Ok(stored) => refusal.map_or(Ok(stored), Err),
                 Err(SdkError::Store(StoreError::ContactChanged)) => continue,
                 Err(other) => return Err(other),
-            };
-            // The revocation a fork taught is stored first, then the fork is
-            // reported (ADR 0011 section 2.6, merge list, point 6.1).
-            return match acceptance.equivocation {
-                Some(kind) => Err(SdkError::PeerEquivocation { kind }),
-                None => Ok(stored),
             };
         }
         Err(StoreError::ContactChanged.into())
     }
 }
+
+/// Runs between the decision on the answers and the store of the contact they
+/// make, so a test can make another handle write the contact in that gap.
+/// Nothing in a release build.
+#[cfg(test)]
+fn before_fold_store() {
+    tests::run_before_fold_store_hook();
+}
+
+/// Nothing happens between the decision and the store outside tests.
+#[cfg(not(test))]
+const fn before_fold_store() {}
 
 #[cfg(test)]
 mod tests;

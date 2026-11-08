@@ -19,9 +19,14 @@ const NOT_OBSERVED: &[(&str, &str, &str)] = &[
         "a contact's records (spec section 4.7); no own-device send exists yet; PS-923 removes this entry",
     ),
     (
+        "profile/device_send/resolve.rs",
+        "fetch_peer_records",
+        "a contact's records for a send (spec section 4.7), fetched before the bundle so a refusal costs no prekey; no own-device send exists yet; PS-923 removes this entry",
+    ),
+    (
         "profile/device_send/confirmation.rs",
         "fetch_device_list",
-        "rule R3 of a send: the DeviceList of the peer of the send, fetched on the same directory as the bundle fetch of resolve_peer in the same send path (a contact's records, spec section 4.7); no own-device send exists yet; PS-923 removes this entry",
+        "rule R3 of a send: the DeviceList of the peer of the send, fetched on the same directory as the bundle fetch of fetch_verified_bundle in the same send path (a contact's records, spec section 4.7); no own-device send exists yet; PS-923 removes this entry",
     ),
     (
         "recovery/candidate.rs",

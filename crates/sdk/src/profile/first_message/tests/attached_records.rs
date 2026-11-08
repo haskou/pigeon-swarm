@@ -145,12 +145,98 @@ fn an_older_attached_identity_doc_with_a_flipped_signature_is_refused_and_stores
 }
 
 #[test]
-fn an_older_attached_device_list_with_a_flipped_signature_is_refused_and_stores_nothing() {
+fn an_older_attached_device_list_that_teaches_nothing_is_not_verified_and_the_held_list_stands_in()
+{
     for part in BOTH_PARTS {
         let mut alice = sender("alice");
         let bob = bob_holding_a_newer_device_list(&alice);
         let held_before = bob.contact_of(&alice).unwrap();
         alice.device.list_bytes = device_list_with_broken(&alice.device.list_bytes, part);
+        let first = bob.first_message_from(&alice, 0, b"from a junk older list");
+
+        let plaintext = bob
+            .profile
+            .inbox(clock())
+            .open(&bob.device.account, &first)
+            .unwrap();
+
+        // The older list lists nothing the contact has not seen revoked: the
+        // stale step reads it without a signature check and the held list
+        // stands in (ADR 0011 section 2.6, merge list, point 6.2).
+        assert_eq!(plaintext.as_slice(), b"from a junk older list");
+        assert_eq!(
+            bob.contact_of(&alice).unwrap().device_list_bytes(),
+            held_before.device_list_bytes()
+        );
+    }
+}
+
+/// The key and id of a second device of `alice`.
+fn second_device() -> (DeviceAuthKey, pigeon_crypto::device::DeviceId) {
+    (
+        DeviceAuthKey::generate_for_tests().unwrap(),
+        pigeon_crypto::device::DeviceId::new(2).unwrap(),
+    )
+}
+
+/// A list of `alice` at `version` with her device and the second device, the
+/// second one revoked when `second_revoked`.
+fn alices_pair_list(
+    alice: &Sender,
+    version: u64,
+    second: &(DeviceAuthKey, pigeon_crypto::device::DeviceId),
+    second_revoked: bool,
+) -> Vec<u8> {
+    let mut devices = DeviceSet::new();
+    devices
+        .add(
+            alice.device.account.device_id(),
+            alice.key.public_key().unwrap(),
+        )
+        .unwrap();
+    devices
+        .add(second.1, second.0.public_key().unwrap())
+        .unwrap();
+    if second_revoked {
+        devices.revoke(&second.0.public_key().unwrap()).unwrap();
+    }
+    signed_by(alice, |signer| {
+        crate::test_signing::device_list(signer, version, &devices).unwrap()
+    })
+}
+
+fn second_is_revoked_in(
+    contact: &StoredContact,
+    second: &(DeviceAuthKey, pigeon_crypto::device::DeviceId),
+) -> bool {
+    contact.device_list().active_device(second.1).is_none()
+        && contact
+            .device_list()
+            .devices()
+            .status(&second.0.public_key().unwrap())
+            .is_some()
+}
+
+#[test]
+fn an_older_attached_device_list_that_teaches_with_a_flipped_signature_is_refused_and_stores_nothing()
+ {
+    for part in BOTH_PARTS {
+        let mut alice = sender("alice");
+        let second = second_device();
+        let bob = receiver(3);
+        bob.profile
+            .accept_contact(
+                &alice.account_id(),
+                &alice.device.doc_bytes,
+                &alices_pair_list(&alice, FIRST_VERSION + 1, &second, false),
+            )
+            .unwrap();
+        let held_before = bob.contact_of(&alice).unwrap();
+        // Version 1 revokes the second device: it teaches, so it is verified.
+        alice.device.list_bytes = device_list_with_broken(
+            &alices_pair_list(&alice, FIRST_VERSION, &second, true),
+            part,
+        );
         let published = bob.published_ids();
         let first = bob.first_message_from(&alice, 0, b"from a forged list");
 
@@ -159,8 +245,172 @@ fn an_older_attached_device_list_with_a_flipped_signature_is_refused_and_stores_
         assert_refused_as_a_bad_signature(refused);
         assert_eq!(sorted(bob.held_ids()), sorted(published));
         assert_eq!(
-            bob.contact_of(&alice).unwrap().device_list().version(),
-            held_before.device_list().version()
+            bob.contact_of(&alice).unwrap().device_list_bytes(),
+            held_before.device_list_bytes()
         );
+        assert!(!second_is_revoked_in(
+            &bob.contact_of(&alice).unwrap(),
+            &second
+        ));
+    }
+}
+
+#[test]
+fn an_attached_fork_that_teaches_is_stored_then_refused_and_spends_no_prekey() {
+    let mut alice = sender("alice");
+    let second = second_device();
+    let bob = receiver(3);
+    bob.profile
+        .accept_contact(
+            &alice.account_id(),
+            &alice.device.doc_bytes,
+            &alices_pair_list(&alice, FIRST_VERSION, &second, false),
+        )
+        .unwrap();
+    // The fork of the held version: the second device revoked.
+    alice.device.list_bytes = alices_pair_list(&alice, FIRST_VERSION, &second, true);
+    let published = bob.published_ids();
+    let mut inbox = bob.profile.inbox(clock());
+    let forked = bob.first_message_from(&alice, 0, b"from a fork");
+
+    let refused = inbox.open(&bob.device.account, &forked);
+
+    assert!(
+        matches!(
+            refused,
+            Err(ReceiveError::Records(SdkError::PeerEquivocation {
+                kind: pigeon_net::directory::RecordKind::DeviceList
+            }))
+        ),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    assert!(
+        second_is_revoked_in(&bob.contact_of(&alice).unwrap(), &second),
+        "what the fork taught is stored"
+    );
+    assert_eq!(sorted(bob.held_ids()), sorted(published), "no prekey spent");
+    // The inbox is intact: a message of another sender still opens on it.
+    let carol = sender("carol");
+    let fine = bob.first_message_from(&carol, 1, b"from carol");
+    assert_eq!(
+        inbox.open(&bob.device.account, &fine).unwrap().as_slice(),
+        b"from carol"
+    );
+}
+
+#[test]
+fn what_an_attached_older_list_taught_is_stored_when_the_message_finds_no_holder() {
+    let mut alice = sender("alice");
+    let second = second_device();
+    let bob = receiver(3);
+    // The contact holds version 2: Alice's device revoked, the second active.
+    let mut held_devices = DeviceSet::new();
+    held_devices
+        .add(
+            alice.device.account.device_id(),
+            alice.key.public_key().unwrap(),
+        )
+        .unwrap();
+    held_devices
+        .revoke(&alice.key.public_key().unwrap())
+        .unwrap();
+    held_devices
+        .add(second.1, second.0.public_key().unwrap())
+        .unwrap();
+    let held_two = signed_by(&alice, |signer| {
+        crate::test_signing::device_list(signer, FIRST_VERSION + 1, &held_devices).unwrap()
+    });
+    bob.profile
+        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &held_two)
+        .unwrap();
+    // Version 1, attached: Alice's device active, the second revoked. It
+    // teaches the revocation of the second device and gives no holder to Alice.
+    alice.device.list_bytes = alices_pair_list(&alice, FIRST_VERSION, &second, true);
+    let published = bob.published_ids();
+    let first = bob.first_message_from(&alice, 0, b"from a revoked device");
+
+    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+
+    assert!(matches!(refused, Err(ReceiveError::NoActiveHolder)));
+    assert!(
+        second_is_revoked_in(&bob.contact_of(&alice).unwrap(), &second),
+        "the revocation the older list taught is stored although the message is refused"
+    );
+    assert_eq!(sorted(bob.held_ids()), sorted(published), "no prekey spent");
+}
+
+#[test]
+fn what_an_attached_older_list_taught_is_stored_when_the_binding_is_refused() {
+    let mut alice = sender("alice");
+    let second = second_device();
+    let new_holder = DeviceAuthKey::generate_for_tests().unwrap();
+    let bob = receiver(3);
+    // The contact holds version 2: another key holds the id of Alice's device,
+    // and the second device is active.
+    let mut held_devices = DeviceSet::new();
+    held_devices
+        .add(
+            alice.device.account.device_id(),
+            new_holder.public_key().unwrap(),
+        )
+        .unwrap();
+    held_devices
+        .add(second.1, second.0.public_key().unwrap())
+        .unwrap();
+    let held_two = signed_by(&alice, |signer| {
+        crate::test_signing::device_list(signer, FIRST_VERSION + 1, &held_devices).unwrap()
+    });
+    bob.profile
+        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &held_two)
+        .unwrap();
+    // Version 1, attached: it revokes the second device and lists Alice's key
+    // at her id, but the held list decides who holds the id, so the message
+    // does not bind.
+    alice.device.list_bytes = alices_pair_list(&alice, FIRST_VERSION, &second, true);
+    let published = bob.published_ids();
+    let first = bob.first_message_from(&alice, 0, b"from a key that does not hold the id");
+
+    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+
+    assert!(matches!(
+        refused,
+        Err(ReceiveError::Core(CoreError::Binding(
+            BindingError::Invalid
+        )))
+    ));
+    assert!(
+        second_is_revoked_in(&bob.contact_of(&alice).unwrap(), &second),
+        "the revocation the older list taught is stored although the binding is refused"
+    );
+    assert_eq!(sorted(bob.held_ids()), sorted(published), "no prekey spent");
+}
+
+#[test]
+fn an_attached_forged_identity_doc_does_not_stop_its_list_when_the_contact_is_held() {
+    for part in BOTH_PARTS {
+        let mut alice = sender("alice");
+        let second = second_device();
+        let bob = receiver(3);
+        bob.profile
+            .accept_contact(
+                &alice.account_id(),
+                &alice.device.doc_bytes,
+                &alices_pair_list(&alice, FIRST_VERSION + 1, &second, false),
+            )
+            .unwrap();
+        alice.device.doc_bytes = identity_doc_with_broken(&alice.device.doc_bytes, part);
+        alice.device.list_bytes = alices_pair_list(&alice, FIRST_VERSION, &second, true);
+        let published = bob.published_ids();
+        let first = bob.first_message_from(&alice, 0, b"from a forged doc");
+
+        let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+
+        assert_refused_as_a_bad_signature(refused);
+        assert!(
+            second_is_revoked_in(&bob.contact_of(&alice).unwrap(), &second),
+            "the list taught under the held keys is stored"
+        );
+        assert_eq!(sorted(bob.held_ids()), sorted(published), "no prekey spent");
     }
 }

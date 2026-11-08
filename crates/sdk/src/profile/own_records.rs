@@ -5,8 +5,12 @@
 //!
 //! **Never signed again.** `XEdDSA` and ML-DSA signatures are randomized, so a
 //! second signature over the same version has other bytes, and every receiver
-//! that holds the first copy reports the second as a fork
-//! ([`crate::error::SdkError::PeerEquivocation`], ADR 0014 section 2.9). Code
+//! that holds the first copy refuses the second: another `IdentityDoc` for the
+//! held version is reported as a fork
+//! ([`crate::error::SdkError::PeerEquivocation`], ADR 0014 section 2.9), and
+//! another `DeviceList` for it, which teaches nothing, as a list that is not
+//! newer ([`crate::error::SdkError::PeerRecord`] with `NotNewer`, ADR 0011
+//! section 2.6, merge list, point 6.1). Code
 //! that needs the account's records to hand out (a contact card, a re-serve, a
 //! republication to another node) reads them from here and never builds them
 //! from the account's keys.

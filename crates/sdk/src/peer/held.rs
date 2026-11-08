@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The version floor of a stored contact: the `IdentityDoc` and `DeviceList`
-//! the caller already holds for a peer, and how a record the node serves is
-//! checked against them (spec section 3.1; ADR 0014 section 2.9; ADR 0011
+//! The version floor of a record against the one a caller holds: the rule of
+//! ADR 0014 section 2.9 for a served `IdentityDoc` ([`verify_identity_doc`])
+//! and for a `DeviceList` ([`verify_device_list`]; spec section 3.1; ADR 0011
 //! section 2.6).
+//!
+//! **Who may call it.** The contact rules do not call [`verify_device_list`]:
+//! every received `DeviceList` of a contact goes to the stale step first
+//! (`contacts::route`), because this floor refuses a list below the held
+//! version before that step has taught its revocations (merge list, point
+//! 6.1). The function stays for the one caller that holds a list outside a
+//! contact, the linking flow of the new device (`linking/new_device`).
+//! [`verify_identity_doc`] is the one function for the `IdentityDoc` rules,
+//! used by the contact rules and by `resolve_peer` (without a held record).
 //!
 //! A node that serves an old signed `DeviceList` from before a revocation
 //! would bring a revoked device back: the signatures of the old record are
@@ -19,14 +28,11 @@
 //!   they do not, the signature error, because an unsigned record proves
 //!   nothing about the account.
 //!
-//! The equivocation is the answer of [`verify_device_list`] for a fork, and
-//! `resolve_peer` returns it as it is: it stores nothing and returns no peer
-//! on an error, so a revocation learned from the fork would be lost with it,
-//! and it fails closed instead of starting a session on a list the account
-//! signed twice. The revocation is learned where the contact is stored:
-//! `contacts::accept` takes the [`SdkError::PeerEquivocation`] of a
-//! `DeviceList` to the stale step, stores what the fork teaches and still
-//! reports the equivocation (ADR 0011 section 2.6, merge list, point 6.1, PS-460).
+//! The equivocation is the answer of [`verify_device_list`] for a fork. A
+//! contact does not get it from here: its fork goes to the stale step, which
+//! stores what the fork teaches and reports [`SdkError::PeerEquivocation`] only
+//! when it taught something, after both signatures (ADR 0011 section 2.6, merge
+//! list, point 6.1).
 
 use pigeon_crypto::{
     account::AccountId,

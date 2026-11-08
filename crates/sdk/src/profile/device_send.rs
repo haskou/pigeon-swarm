@@ -79,13 +79,7 @@ use pigeon_crypto::{
 use pigeon_store::{error::StoreError, sessions::SessionTable};
 
 use super::Profile;
-use crate::{
-    contacts::StoredContact,
-    directory::DirectoryClient,
-    error::SdkError,
-    peer::{PeerPins, resolve_peer},
-    port::DirectoryNode,
-};
+use crate::{directory::DirectoryClient, error::SdkError, port::DirectoryNode};
 
 /// How many times a send reads the record again after another handle or
 /// process wrote it between the read and the commit. Each round starts from the
@@ -95,6 +89,7 @@ pub(super) const SEND_ATTEMPTS: usize = 3;
 
 mod commit;
 mod confirmation;
+mod resolve;
 use commit::pin_holder;
 pub use confirmation::FetchedDeviceList;
 
@@ -153,8 +148,8 @@ impl Profile {
     /// writing, and the others), except [`SdkError::PeerBundle`] with
     /// `DeviceNotActive`, which also covers a fetched list that shows another
     /// holder of the id: the copy for the device is dropped and its retry must
-    /// not go to a new holder; the errors of `resolve_peer`
-    /// and of the contact rules when a new state must start;
+    /// not go to a new holder; the errors of `resolve_for_send`
+    /// (`resolve.rs`) and of the contact rules when a new state must start;
     /// [`SdkError::Core`] when the message does not seal (too large, no
     /// binding can be made); [`SdkError::Store`] with `SessionRecordChanged`
     /// or `ContactChanged` when the record or the contact kept moving under
@@ -267,12 +262,10 @@ impl Profile {
                 done => return done,
             }
         }
-        let pins = basis.map(|basis| &basis.contact).map(StoredContact::pins);
         self.seal_from_new_state(
             account,
             directory,
             (peer, device_id),
-            &pins.unwrap_or_default(),
             stored_session,
             (plaintext, sending, clock),
             chosen,
@@ -280,51 +273,43 @@ impl Profile {
         .await
     }
 
-    /// No usable session: resolves the device, stores what the resolution
-    /// taught as the contact, starts a state from its verified bundle (a new
-    /// session, or a new state in the record `stale` came from) and seals on it.
+    /// No usable session: resolves the device (`resolve.rs`: the records are
+    /// fetched, stored as the contact, the device is read from the **stored**
+    /// contact and only then is the bundle fetched), starts a state from its
+    /// verified bundle (a new session, or a new state in the record `stale` came
+    /// from) and seals on it.
     ///
     /// The session row is committed against the contact the resolution stored,
     /// and only while the resolved key still is the holder of the id in it: a
     /// revocation that another handle stored while the bundle was awaited is in
     /// that contact, so no row is written under the revoked key (point 6.5).
-    #[allow(clippy::too_many_arguments, reason = "one step of the one send path")]
     async fn seal_from_new_state<N: DirectoryNode>(
         &self,
         account: &Account,
         directory: &mut DirectoryClient<N>,
         (peer, device_id): (&AccountId, DeviceId),
-        pins: &PeerPins<'_>,
         stale: Option<OutboundConversation>,
         (plaintext, sending, clock): (&[u8], &SendingDevice<'_>, &Arc<dyn Clock>),
         chosen: &mut Option<RemoteDevice>,
     ) -> Result<Vec<u8>, SdkError> {
-        let resolved = resolve_peer(directory, peer, device_id, pins).await?;
-        // The list is stored before the holder is pinned: a newer list that
-        // revokes the pinned key and gives its id to another is learned even
-        // though this send then refuses (ADR 0011 section 2.6, point 6.5; the
-        // same order as `confirmation.rs`).
-        let stored = self.accept_into_basis(
-            peer,
-            resolved.identity_doc_bytes(),
-            resolved.device_list_bytes(),
-        )?;
-        pin_holder(chosen, *resolved.device())?;
+        let resolved = self
+            .resolve_for_send(directory, (peer, device_id), chosen)
+            .await?;
         let mut conversation = match stale {
             Some(mut conversation) => {
                 conversation.start_new_state(
                     account,
-                    resolved.device(),
-                    resolved.bundle(),
-                    resolved.one_time_prekey(),
+                    &resolved.device,
+                    &resolved.bundle.bundle,
+                    resolved.bundle.one_time_prekey.as_ref(),
                 )?;
                 conversation
             }
             None => OutboundConversation::start_to_device(
                 account,
-                resolved.device(),
-                resolved.bundle(),
-                resolved.one_time_prekey(),
+                &resolved.device,
+                &resolved.bundle.bundle,
+                resolved.bundle.one_time_prekey.as_ref(),
                 Arc::clone(clock),
             )?,
         };
@@ -332,7 +317,7 @@ impl Profile {
             &mut conversation,
             plaintext,
             sending,
-            (&stored, resolved.device()),
+            (&resolved.stored, &resolved.device),
         )
     }
 

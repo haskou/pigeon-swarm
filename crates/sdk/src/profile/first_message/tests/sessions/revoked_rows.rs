@@ -13,7 +13,7 @@ use super::{
     send_conflict::OtherHandle,
     *,
 };
-use crate::contacts::accept;
+use crate::contacts::{Source, accept_from};
 
 #[tokio::test]
 async fn learning_a_revocation_deletes_the_bound_session_of_the_revoked_device() {
@@ -129,7 +129,8 @@ async fn a_failed_write_beside_the_list_keeps_the_old_contact_and_the_row() {
     let (alice, bob) = bob_bound_alices_first_message().await;
     let read = bob.profile.read_contact(&alice.account_id()).unwrap();
     let held = read.as_ref().map(|read| &read.contact);
-    let acceptance = accept(
+    let acceptance = accept_from(
+        Source::Served,
         held,
         &alice.account_id(),
         &alice.identity_doc,
@@ -160,7 +161,8 @@ async fn a_lost_swap_of_the_contact_keeps_the_row_of_the_key() {
     let (alice, bob) = bob_bound_alices_first_message().await;
     let read = bob.profile.read_contact(&alice.account_id()).unwrap();
     let held = read.as_ref().map(|read| &read.contact);
-    let acceptance = accept(
+    let acceptance = accept_from(
+        Source::Served,
         held,
         &alice.account_id(),
         &alice.identity_doc,

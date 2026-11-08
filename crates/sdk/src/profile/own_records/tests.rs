@@ -241,11 +241,14 @@ fn records_signed_again_at_the_published_version_are_a_fork_and_are_refused() {
             kind: RecordKind::IdentityDoc
         })
     ));
+    // Another list for the held version teaches nothing: a plain refusal, not
+    // an equivocation (ADR 0011 section 2.6, merge list, point 6.1).
     assert!(matches!(
         receiver.accept_contact(&alice.account_id(), &doc, &resigned_list),
-        Err(SdkError::PeerEquivocation {
-            kind: RecordKind::DeviceList
-        })
+        Err(SdkError::PeerRecord(RecordError::NotNewer {
+            received: 1,
+            known: 1
+        }))
     ));
     // The bytes the profile hands out are accepted without a complaint.
     let handed_out = held(&restarted, &alice);

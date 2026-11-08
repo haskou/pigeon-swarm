@@ -9,11 +9,45 @@ use pigeon_store::{private_prekeys, sessions::SessionRows};
 
 use super::{Failure, ProfileInbox, ReceiveError, before_contact_store, before_swap, contention};
 use crate::{
-    contacts::StoredContact,
+    contacts::{Acceptance, StoredContact},
     profile::{sessions::session_commit_error, stored_contacts::ReadContact},
 };
 
 impl ProfileInbox<'_> {
+    /// Stores what the attached records of a **refused** message taught, so a
+    /// revocation that only this message carried is not lost with it (ADR 0011
+    /// section 2.6, merge list, point 6.1): the contact the acceptance made is
+    /// written against the record it was read from, in a transaction of its own
+    /// that spends no prekey and writes no session. Nothing is written when the
+    /// stale step taught nothing; a newer list that the message would have
+    /// joined is not kept, as before.
+    ///
+    /// The contact written is the one the acceptance made, so it also carries a
+    /// newer attached `IdentityDoc` that verified under the pinned
+    /// post-quantum key (a refusal such as a failed binding does not undo
+    /// that). That document is signed by the account and pinned, so keeping it
+    /// teaches nothing a node could not serve, and it replaces the held one
+    /// only by a higher version (ADR 0014 section 2.9). The held document is not
+    /// stored instead because the learned list was verified under the keys of
+    /// the document that stood for it.
+    ///
+    /// # Errors
+    /// The contention of a lost compare-and-swap (the caller reads again), or the
+    /// store error of the write.
+    pub(super) fn keep_what_was_learned(
+        &self,
+        account_id: &AccountId,
+        read: Option<&ReadContact>,
+        acceptance: &Acceptance,
+    ) -> Result<(), Failure> {
+        if !acceptance.learned {
+            return Ok(());
+        }
+        self.profile
+            .store_contact(account_id, read, &acceptance.contact)
+            .map_err(|error| Failure::InboxIntact(contention(error)))
+    }
+
     /// Step 6: in one database transaction, stores the contact the records make,
     /// writes the session record of the bound message with its provenance byte
     /// and replaces the stored prekey record by the set without the spent

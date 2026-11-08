@@ -7,7 +7,9 @@
 //! network:
 //!
 //! - [`contacts`]: a contact with the signed records the profile last accepted,
-//!   verified again on load and handed to [`peer`] as its pins (PS-446);
+//!   verified again on load; [`peer`] takes only the pinned post-quantum key,
+//!   and the contact rules decide on every record received for a contact (ADR
+//!   0011 section 2.6, merge list);
 //! - [`mailbox_vault`]: where the mailbox keys of the device live, sealed in the
 //!   store, one mailbox key and write key per network (ADR 0021 section 2.1); the
 //!   device authentication key is no mailbox key any more, so a messenger can
@@ -109,7 +111,7 @@ pub use linking_code::{LinkingCode, LinkingCodeError};
 pub use mailbox_vault::{DatabaseVault, MailboxVault, SharedVault};
 pub use messenger::{Messenger, Receiver};
 pub use node_roles::NodeRoles;
-pub use peer::{HeldDeviceList, HeldIdentityDoc, PeerPins, ResolvedPeer, resolve_peer};
+pub use peer::{PeerPins, ResolvedPeer, resolve_peer};
 pub use pigeon_core::{account::Account, contact::ContactCard, own_list::VerifiedOwnList};
 pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
 pub use pigeon_crypto::identity_records::device_list::observation::notice::{

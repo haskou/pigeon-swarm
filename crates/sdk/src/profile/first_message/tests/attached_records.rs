@@ -43,7 +43,7 @@ fn device_list_with_broken(record: &[u8], part: Part) -> Vec<u8> {
 }
 
 /// Signs with the account keys of `alice`.
-fn signed_by<T>(alice: &Sender, sign: impl FnOnce(&RecordSigner<'_>) -> T) -> T {
+pub(super) fn signed_by<T>(alice: &Sender, sign: impl FnOnce(&RecordSigner<'_>) -> T) -> T {
     let identity = alice.device.account.identity().unwrap();
     let identity_pq = alice.device.account.identity_pq().unwrap();
     sign(&RecordSigner::new(&identity, &identity_pq).unwrap())

@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! A bound first message whose commit is refused (ADR 0011 section 2.6, step
+//! 6; merge list, point 6.8): the revocation its attached list taught is
+//! stored although the plaintext is not handed out, and a refusal that taught
+//! nothing stores nothing.
+//!
+//! The refusal is reached through a stale handle: its inbox was built while a
+//! one-time prekey was still held, and another handle spent that prekey since.
+//! On the same inbox a spent prekey fails earlier, in libsignal, before any
+//! record is read.
+
+use pigeon_crypto::session::record::SessionRecordAddress;
+use pigeon_store::sessions::row_name;
+
+use super::{attached_records::signed_by, *};
+
+/// The device list of `first` and `second` at `version`, the second device
+/// revoked when `second_revoked`.
+fn pair_list(first: &Sender, second: &Sender, version: u64, second_revoked: bool) -> Vec<u8> {
+    let mut devices = DeviceSet::new();
+    devices
+        .add(
+            first.device.account.device_id(),
+            first.key.public_key().unwrap(),
+        )
+        .unwrap();
+    devices
+        .add(
+            second.device.account.device_id(),
+            second.key.public_key().unwrap(),
+        )
+        .unwrap();
+    if second_revoked {
+        devices.revoke(&second.key.public_key().unwrap()).unwrap();
+    }
+    signed_by(first, |signer| {
+        crate::test_signing::device_list(signer, version, &devices).unwrap()
+    })
+}
+
+/// Whether the contact holds the key of `device` as revoked.
+fn is_revoked_in(contact: &StoredContact, device: &Sender) -> bool {
+    contact
+        .device_list()
+        .active_device(device.device.account.device_id())
+        .is_none()
+        && contact
+            .device_list()
+            .devices()
+            .status(&device.key.public_key().unwrap())
+            .is_some()
+}
+
+/// Whether the profile of `bob` holds a session row for `device` as the
+/// contact lists it.
+fn holds_a_session_row_for(bob: &Receiver, contact: &StoredContact, device: &Sender) -> bool {
+    let remote = contact
+        .device_list()
+        .active_device(device.device.account.device_id())
+        .unwrap();
+    let name = row_name(&SessionRecordAddress::of(&remote).unwrap());
+    bob.profile
+        .database
+        .names_with_prefix("session.v1.")
+        .unwrap()
+        .contains(&name)
+}
+
+/// Bob holds a contact of `alice` and the inbox of a second handle of his
+/// profile is stale: it was built while every prekey was held, and `spender`
+/// has since spent the prekey at index 0 through the profile of `bob`.
+struct Stale<'handle> {
+    inbox: ProfileInbox<'handle>,
+}
+
+impl<'handle> Stale<'handle> {
+    /// Builds the inbox of `handle` by opening a message of dave at index 1.
+    fn built_on(handle: &'handle Profile, bob: &Receiver) -> Self {
+        let dave = sender("dave");
+        let from_dave = bob.first_message_from(&dave, 1, b"from dave");
+        let mut inbox = handle.inbox(clock());
+        inbox.open(&bob.device.account, &from_dave).unwrap();
+        Self { inbox }
+    }
+}
+
+/// `spender` opens a first message at index 0 on the profile of `bob`.
+fn spend_the_first_prekey(bob: &Receiver, spender: &Sender) {
+    let first = bob.first_message_from(spender, 0, b"spends the prekey");
+    bob.profile
+        .inbox(clock())
+        .open(&bob.device.account, &first)
+        .unwrap();
+}
+
+fn assert_only_the_last_prekey_is_held(bob: &Receiver) {
+    let published = bob.published_ids();
+    assert_eq!(sorted(bob.held_ids()), sorted(vec![published[2]]));
+}
+
+/// Alice with a second device, bob holding their list at version 2, and the
+/// blob that is refused: dev one's message at index 0 attaching version 1 of
+/// the list, which revokes the second device and so teaches it.
+struct Teaching {
+    bob: Receiver,
+    alice: Sender,
+    second: Sender,
+    refused_blob: Vec<u8>,
+}
+
+fn teaching() -> Teaching {
+    let mut alice = sender("alice");
+    let mut second = sender_as_device("alice", 2);
+    second.device.doc_bytes.clone_from(&alice.device.doc_bytes);
+    let version_two = pair_list(&alice, &second, FIRST_VERSION + 1, false);
+    second.device.list_bytes.clone_from(&version_two);
+    let bob = receiver(3);
+    bob.profile
+        .accept_contact(&alice.account_id(), &alice.device.doc_bytes, &version_two)
+        .unwrap();
+    alice.device.list_bytes = pair_list(&alice, &second, FIRST_VERSION, true);
+    let refused_blob = bob.first_message_from(&alice, 0, b"from the first device");
+    Teaching {
+        bob,
+        alice,
+        second,
+        refused_blob,
+    }
+}
+
+#[test]
+fn a_revocation_learned_by_a_message_whose_commit_is_refused_is_stored() {
+    let Teaching {
+        bob,
+        alice,
+        second,
+        refused_blob,
+    } = teaching();
+    let handle = bob.restarted();
+    let mut stale = Stale::built_on(&handle, &bob);
+    spend_the_first_prekey(&bob, &second);
+    let held = bob.contact_of(&alice).unwrap();
+    assert!(
+        holds_a_session_row_for(&bob, &held, &second),
+        "the second device has a session row before its key is revoked"
+    );
+
+    let refused = stale.inbox.open(&bob.device.account, &refused_blob);
+
+    assert!(
+        matches!(refused, Err(ReceiveError::PrekeyAlreadySpent)),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    let contact = bob.contact_of(&alice).unwrap();
+    assert!(
+        is_revoked_in(&contact, &second),
+        "the revocation the refused message carried is stored"
+    );
+    assert_eq!(
+        contact.device_list_bytes(),
+        held.device_list_bytes(),
+        "the list itself is the held one: the older list is not kept"
+    );
+    assert!(
+        !holds_a_session_row_for(&bob, &held, &second),
+        "the session rows of the revoked key are deleted"
+    );
+    assert_only_the_last_prekey_is_held(&bob);
+}
+
+#[test]
+fn the_inbox_is_rebuilt_after_a_refused_commit_that_learned_a_revocation() {
+    let Teaching {
+        bob,
+        second,
+        refused_blob,
+        ..
+    } = teaching();
+    let handle = bob.restarted();
+    let mut stale = Stale::built_on(&handle, &bob);
+    spend_the_first_prekey(&bob, &second);
+    assert!(matches!(
+        stale.inbox.open(&bob.device.account, &refused_blob),
+        Err(ReceiveError::PrekeyAlreadySpent)
+    ));
+    let carol = sender("carol");
+    let from_carol = bob.first_message_from(&carol, 0, b"names the spent prekey");
+
+    let result = stale.inbox.open(&bob.device.account, &from_carol);
+
+    // The rebuilt inbox does not hold the prekey, so libsignal refuses before
+    // any record is read; a kept stale inbox would reach the commit again.
+    assert!(
+        matches!(result, Err(ReceiveError::Core(CoreError::Crypto(_)))),
+        "{:?}",
+        result.map(|_| ())
+    );
+}
+
+#[test]
+fn a_first_sight_whose_commit_is_refused_stores_no_contact() {
+    let bob = receiver(3);
+    let alice = sender("alice");
+    let handle = bob.restarted();
+    let mut stale = Stale::built_on(&handle, &bob);
+    spend_the_first_prekey(&bob, &sender("carol"));
+    let from_alice = bob.first_message_from(&alice, 0, b"names the spent prekey");
+
+    let refused = stale.inbox.open(&bob.device.account, &from_alice);
+
+    assert!(matches!(refused, Err(ReceiveError::PrekeyAlreadySpent)));
+    assert!(bob.contact_of(&alice).is_none(), "nothing was learned");
+    assert_only_the_last_prekey_is_held(&bob);
+}
+
+#[test]
+fn a_newer_list_that_the_refused_message_would_have_joined_is_not_kept() {
+    let mut alice = sender("alice");
+    let second = sender_as_device("alice", 2);
+    let bob = receiver(3);
+    bob.profile
+        .accept_contact(
+            &alice.account_id(),
+            &alice.device.doc_bytes,
+            &alice.device.list_bytes,
+        )
+        .unwrap();
+    let held = bob.contact_of(&alice).unwrap();
+    alice.device.list_bytes = pair_list(&alice, &second, FIRST_VERSION + 1, false);
+    let handle = bob.restarted();
+    let mut stale = Stale::built_on(&handle, &bob);
+    spend_the_first_prekey(&bob, &sender("carol"));
+    let from_alice = bob.first_message_from(&alice, 0, b"attaches a newer list");
+
+    let refused = stale.inbox.open(&bob.device.account, &from_alice);
+
+    assert!(matches!(refused, Err(ReceiveError::PrekeyAlreadySpent)));
+    assert_eq!(
+        bob.contact_of(&alice).unwrap().device_list_bytes(),
+        held.device_list_bytes(),
+        "a newer list joined by a refused message teaches nothing and is not stored"
+    );
+}
+
+/// The swap of a bound message that learned a revocation is lost because
+/// another blob spent the same one-time prekey in the gap: the round is
+/// retried and fails in libsignal, so the revocation must be kept before that.
+#[test]
+fn a_revocation_learned_before_a_swap_lost_to_the_same_prekey_is_stored() {
+    let Teaching {
+        bob,
+        alice,
+        second,
+        refused_blob,
+    } = teaching();
+    let carol = sender("carol");
+    let from_carol = bob.first_message_from(&carol, 0, b"spends the prekey in the gap");
+    let other = bob.restarted();
+    let other_account = other.account(&bob.seed).unwrap();
+    let mut fired = false;
+    let mut inbox = bob.profile.inbox(clock());
+    let _hook = set_before_swap(move || {
+        if !fired {
+            fired = true;
+            other
+                .inbox(clock())
+                .open(&other_account, &from_carol)
+                .unwrap();
+        }
+    });
+
+    let refused = inbox.open(&bob.device.account, &refused_blob);
+
+    assert!(
+        matches!(refused, Err(ReceiveError::Core(_))),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    let contact = bob.contact_of(&alice).unwrap();
+    assert!(
+        is_revoked_in(&contact, &second),
+        "the revocation learned before the lost swap is stored"
+    );
+}
+
+/// `count` newer `IdentityDoc`s of `alice`, versions one above the first on.
+fn newer_identity_docs(alice: &Sender, count: u64) -> Vec<Vec<u8>> {
+    (1..=count)
+        .map(|step| {
+            signed_by(alice, |signer| {
+                signer
+                    .identity_doc(
+                        FIRST_VERSION + step,
+                        network_ids(&[b"public".to_vec()]).unwrap(),
+                    )
+                    .unwrap()
+            })
+        })
+        .collect()
+}
+
+/// A hook that makes another handle of the profile of `bob` store the next of
+/// `docs` for `alice` each time a keep is about to store the contact, so the
+/// contact record changes under every keep. Returns the guard and the number
+/// of keeps that reached the hook.
+fn another_handle_writes_before_each_keep(
+    bob: &Receiver,
+    alice: &Sender,
+    docs: Vec<Vec<u8>>,
+) -> (BeforeKeepHook, std::rc::Rc<std::cell::Cell<usize>>) {
+    let other = bob.restarted();
+    let account_id = alice.account_id();
+    let list = bob.contact_of(alice).unwrap().device_list_bytes().to_vec();
+    let keeps = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = std::rc::Rc::clone(&keeps);
+    let mut docs = docs.into_iter();
+    let hook = set_before_keep(move || {
+        counted.set(counted.get() + 1);
+        if let Some(doc) = docs.next() {
+            other.accept_contact(&account_id, &doc, &list).unwrap();
+        }
+    });
+    (hook, keeps)
+}
+
+#[test]
+fn a_keep_that_loses_its_swap_accepts_the_attached_records_again_and_stores_the_revocation() {
+    let Teaching {
+        bob,
+        alice,
+        second,
+        refused_blob,
+    } = teaching();
+    let handle = bob.restarted();
+    let mut stale = Stale::built_on(&handle, &bob);
+    spend_the_first_prekey(&bob, &second);
+    let (_hook, keeps) =
+        another_handle_writes_before_each_keep(&bob, &alice, newer_identity_docs(&alice, 1));
+
+    let refused = stale.inbox.open(&bob.device.account, &refused_blob);
+
+    assert!(
+        matches!(refused, Err(ReceiveError::PrekeyAlreadySpent)),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    assert_eq!(keeps.get(), 2, "the lost keep is followed by one more");
+    let contact = bob.contact_of(&alice).unwrap();
+    assert!(
+        is_revoked_in(&contact, &second),
+        "the revocation is stored on top of what the other handle wrote"
+    );
+    assert_eq!(
+        contact.identity_doc().version(),
+        FIRST_VERSION + 1,
+        "the document the other handle stored is kept"
+    );
+}
+
+#[test]
+fn a_keep_whose_swap_is_lost_on_every_attempt_is_bounded_and_returns_the_commit_error() {
+    let Teaching {
+        bob,
+        alice,
+        second,
+        refused_blob,
+    } = teaching();
+    let handle = bob.restarted();
+    let mut stale = Stale::built_on(&handle, &bob);
+    spend_the_first_prekey(&bob, &second);
+    let attempts = u64::try_from(OPEN_ATTEMPTS).unwrap();
+    let (_hook, keeps) =
+        another_handle_writes_before_each_keep(&bob, &alice, newer_identity_docs(&alice, attempts));
+
+    let refused = stale.inbox.open(&bob.device.account, &refused_blob);
+
+    assert!(
+        matches!(refused, Err(ReceiveError::PrekeyAlreadySpent)),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    assert_eq!(keeps.get(), OPEN_ATTEMPTS, "no more keeps than the bound");
+    assert!(
+        !is_revoked_in(&bob.contact_of(&alice).unwrap(), &second),
+        "a revocation whose every swap was lost is not stored"
+    );
+    assert_only_the_last_prekey_is_held(&bob);
+}
+
+/// The commit swap is lost to the same prekey (the round would fail in
+/// libsignal when retried) and then the keep swap is lost to a contact write:
+/// the re-read and re-acceptance still store the revocation, so they do not
+/// depend on the commit error being something other than contention.
+#[test]
+fn a_keep_that_loses_its_swap_after_a_contended_commit_accepts_the_attached_records_again() {
+    let Teaching {
+        bob,
+        alice,
+        second,
+        refused_blob,
+    } = teaching();
+    let carol = sender("carol");
+    let from_carol = bob.first_message_from(&carol, 0, b"spends the prekey in the gap");
+    let other = bob.restarted();
+    let other_account = other.account(&bob.seed).unwrap();
+    let mut fired = false;
+    let mut inbox = bob.profile.inbox(clock());
+    let _swap_hook = set_before_swap(move || {
+        if !fired {
+            fired = true;
+            other
+                .inbox(clock())
+                .open(&other_account, &from_carol)
+                .unwrap();
+        }
+    });
+    let (_keep_hook, keeps) =
+        another_handle_writes_before_each_keep(&bob, &alice, newer_identity_docs(&alice, 1));
+
+    let refused = inbox.open(&bob.device.account, &refused_blob);
+
+    assert!(
+        matches!(refused, Err(ReceiveError::Core(_))),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    let contact = bob.contact_of(&alice).unwrap();
+    assert!(
+        is_revoked_in(&contact, &second),
+        "the revocation is stored on top of what the other handle wrote"
+    );
+    assert_eq!(keeps.get(), 2, "the lost keep is followed by one more");
+    assert_eq!(
+        contact.identity_doc().version(),
+        FIRST_VERSION + 1,
+        "the document the other handle stored is kept"
+    );
+}

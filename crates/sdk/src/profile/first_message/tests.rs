@@ -36,6 +36,7 @@ use super::*;
 use crate::contacts::StoredContact;
 
 mod attached_records;
+mod commit_refusal;
 mod contact_changed;
 mod sessions;
 
@@ -47,6 +48,10 @@ thread_local! {
     /// What runs between reading a contact and storing the one the records make
     /// (see `before_contact_store`); empty unless a test sets it.
     static BEFORE_CONTACT_STORE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// What runs before a keep stores the contact (see `before_keep`); empty
+    /// unless a test sets it.
+    static BEFORE_KEEP: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -79,6 +84,36 @@ pub(super) fn run_before_contact_store_hook() {
             *slot = Some(hook);
         }
     });
+}
+
+/// Runs the keep hook of this test, if it set one; taken out while it runs, like
+/// the other hooks.
+pub(super) fn run_before_keep_hook() {
+    let Some(mut hook) = BEFORE_KEEP.take() else {
+        return;
+    };
+    hook();
+    BEFORE_KEEP.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            *slot = Some(hook);
+        }
+    });
+}
+
+/// Clears the `before_keep` hook when dropped, like [`BeforeSwapHook`].
+#[must_use = "the hook is cleared as soon as the guard is dropped"]
+struct BeforeKeepHook;
+
+impl Drop for BeforeKeepHook {
+    fn drop(&mut self) {
+        BEFORE_KEEP.set(None);
+    }
+}
+
+/// Sets the `before_keep` hook of this test until the returned guard is dropped.
+fn set_before_keep(hook: impl FnMut() + 'static) -> BeforeKeepHook {
+    BEFORE_KEEP.set(Some(Box::new(hook)));
+    BeforeKeepHook
 }
 
 /// Clears the `before_swap` hook when dropped, so a test that sets one leaves

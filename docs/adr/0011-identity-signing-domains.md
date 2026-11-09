@@ -631,15 +631,21 @@ cannot depend on `core`, and the padding and the frame live in `core`):
    refuses a key from the commit of the first verified list that revokes it, whatever its version (merge list, points
    6.1 and 6.8). So when the stale step of step 4 learned a revocation, the contact step 4 made is stored, when step 4
    or 5 refuses the message (a fork that taught, a refused `IdentityDoc` next to a list that taught, no active
-   holder, a failed CB1 binding), in a transaction of its own: a compare-and-swap against the contact record read at
-   the start, no prekey spent, no session written, and the session rows of the keys that list newly revoked deleted
-   in the same transaction (merge list, point 6.5). That contact is the held list with only the learned tombstones
-   (point 6.2: no listed key, no id and no version of the stale list); a newer attached `IdentityDoc` that verified is
-   stored with it, and only with it. Nothing else of a refused message is stored: not a newer list it would have
-   joined, and nothing at all when the stale step taught nothing (an identical or lower list, a fork that revokes
-   nothing new, a `DeviceList` that fails verification), or when step 3 or the unpad and parse of step 4 fails, or when
-   the commit of a bound message fails (its one-time prekey already spent, a store error, a swap lost on every
-   attempt).
+   holder, a failed CB1 binding), or the commit of a bound message refuses it (its one-time prekey already spent, a
+   store error, a swap lost to another handle), in a transaction of its own: a compare-and-swap against the contact
+   record read at the start, no prekey spent, no session written, and the session rows of the keys that list newly
+   revoked deleted in the same transaction (merge list, point 6.5). That contact is the held list with only the
+   learned tombstones (point 6.2: no listed key, no id and no version of the stale list); a newer attached
+   `IdentityDoc` that verified is stored with it, and only with it. Nothing else of a refused message is stored: not
+   a newer list it would have joined, and nothing at all when the stale step taught nothing (an identical or lower
+   list, a fork that revokes nothing new, a `DeviceList` that fails verification), or when step 3 or the unpad and
+   parse of step 4 fails. The store runs for every refusal of the commit, also when the commit lost a swap to another
+   handle (another blob may have spent the same one-time prekey, so the retry of the round would fail at step 3
+   before anything is learned again). A store that loses its own swap reads the contact again and accepts the
+   attached records again against it, at most as many times as the open is attempted (`OPEN_ATTEMPTS`, 3): a
+   revocation another handle stored in the meantime makes that acceptance teach nothing, which ends it. Only a store
+   whose swap is lost on every one of those attempts stores nothing (a writer that changes the contact between every
+   read and write); the open then returns the error of the commit and the revocation is not kept.
 
 This is the "otherwise right after" case of point 6.5: the decryption runs before the device is known, and the session it
 made is dropped with the message when the device is not an active holder.
@@ -1885,3 +1891,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-11-07 | PS-1053 (technical-director TD-PS1053; TD-PS1034 follow-up, SL-PS1034-REV INFO) | 2.6: a paragraph at the start names the four numbered lists that other documents and code cite by point or step (merge list, bundle list, record check list, decrypt-then-bind list), and every citation of a numbered point of this section names its list; bundle point 3 writes "ADR 0014 §2.6" with its section sign. No rule, value or wire text changes |
 | 2026-11-08 | PS-1069 (technical-director TD-PS1069; SL-PS921 review item 5, security-lead pick (a), user delegated 2026-11-07) | 2.6 decrypt-then-bind steps 4 and 6 state what a refused message stores: nothing, except the revocations the stale step learned from the attached list (and a newer attached `IdentityDoc` that verified, only with them), in a transaction of its own that spends no prekey, stores no session and deletes the session rows of the keys it newly revoked (merge list, points 6.1, 6.2, 6.5 and 6.8; PS-921, `keep_what_was_learned`); before: "storing nothing" (step 4) and "stores nothing" (step 6). Same rule applied to four sentences that restated it: CB1 rule V4 (before: "nothing is stored, shown or acknowledged"); the revocation bullet of "Revocation and newer lists" (before: "The message is refused and nothing is stored."); the provenance bullet (before: "a refused or replayed message changes no stored state"); and the label "No store changes before bind", now "The open writes only copies" (before: "the stored session and identity records are unchanged until the commit of step 6"; the label is cited nowhere else). No other rule changes meaning |
 | 2026-11-08 | PS-1099 (technical-director TD-PS1099; SL-PS1092-REV FU1) | 2.6 "What nodes already see" and Decision B reason 3: the adapted sealed sender is a v1 card of milestone M4 (card PS-1081; spec §1, decision-log row of 2026-11-08), not Phase 2; "who sends to whom is not protected" holds until then. The dated rows below it stay as history. Placement only; no value, rule or wire change |
+| 2026-11-09 | PS-1082 (sdk-engineer SE-PS1082; SL-RULE-PS1069 F1 and F2, security-lead holder SL-HOLD-PS1082, review SL-PS1082-REV F1 and F2, user rule 2026-11-08: no residual without an end) | 2.6 decrypt-then-bind step 6 widened to the refused commit: the contact the stale step made is also stored (same transaction rules, same `keep_what_was_learned`) when the commit of a bound message refuses it for any reason (its one-time prekey already spent, a store error, a swap lost to another handle); a store that loses its own swap reads the contact again and accepts the attached records again, at most `OPEN_ATTEMPTS` times, and only a store lost on every attempt stores nothing and returns the error of the commit. Before: "when step 4 or 5 refuses the message (a fork that taught, a refused `IdentityDoc` next to a list that taught, no active holder, a failed CB1 binding), in a transaction of its own" and, in the list of what is stored nothing for, "or when the commit of a bound message fails (its one-time prekey already spent, a store error, a swap lost on every attempt)". No other rule changes meaning |

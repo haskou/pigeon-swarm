@@ -17,9 +17,10 @@
 //!   lookup on a node. `active_device` of the result is the device the message
 //!   is bound to; a message that does not bind spends nothing and stores
 //!   nothing but the revocations its attached list taught (a list below the held
-//!   one, or a fork: `commit.rs`, `keep_what_was_learned`). The contact it
-//!   writes is the acceptance's, so a newer attached `IdentityDoc` that
-//!   verified is stored with it.
+//!   one, or a fork: `commit.rs`, `keep_what_was_learned`), and the same holds
+//!   for a bound message whose commit is refused (its one-time prekey already
+//!   spent, a store error, a swap lost to another handle). The contact it writes is the acceptance's, so a
+//!   newer attached `IdentityDoc` that verified is stored with it.
 //!
 //! **Order, and why.** For a first message that binds (step 6):
 //!
@@ -84,6 +85,8 @@ use crate::{
 
 mod commit;
 
+use commit::AttachedRecords;
+
 /// How many times a blob is opened again after another handle or process
 /// replaced the held record between the read and the write. Each round starts
 /// from the record that won, so a second round loses only to yet another
@@ -100,7 +103,10 @@ pub enum ReceiveError {
     NoHeldPrekeys,
     /// The one-time prekey the first message spent was already spent (another
     /// handle or process accepted a first message with it). The plaintext is
-    /// not handed out.
+    /// not handed out and the prekey record is unchanged. When the stale step
+    /// learned a revocation, that revocation is stored and the session rows of
+    /// the keys it newly revoked are deleted, unless the swap of that write was
+    /// lost on every attempt; nothing else of the message is stored.
     #[error("the one-time prekey of this first message was already spent")]
     PrekeyAlreadySpent,
     /// Another handle or process kept replacing the held record or the
@@ -109,15 +115,22 @@ pub enum ReceiveError {
     Contended,
     /// The records the sender attached, or the contact stored for it, were
     /// refused by the contact rules: a signature, the account, a pinned key, a
-    /// fork of the held `DeviceList`. Nothing was stored.
+    /// fork of the held `DeviceList`. No prekey was spent and no session was
+    /// stored; when the stale step learned a revocation, that revocation is
+    /// stored and the session rows of the keys it newly revoked are deleted.
     #[error(transparent)]
     Records(#[from] SdkError),
     /// The device list in effect, the held one joined with the attached one,
     /// names no active holder of the device id the message claims, so there is
-    /// no device key to bind it to. Nothing was stored.
+    /// no device key to bind it to. No prekey was spent and no session was
+    /// stored; when the stale step learned a revocation, that revocation is
+    /// stored and the session rows of the keys it newly revoked are deleted.
     #[error("no active device of the sender holds the claimed device id")]
     NoActiveHolder,
-    /// The held record could not be read or replaced.
+    /// The held record could not be read or replaced. For a bound message
+    /// whose commit failed, no prekey was spent and no session was stored; when
+    /// the stale step learned a revocation, that revocation is stored unless
+    /// this error came from storing it.
     #[error(transparent)]
     Store(#[from] StoreError),
     /// The blob did not open.
@@ -201,7 +214,8 @@ impl ProfileInbox<'_> {
     ///
     /// # Errors
     /// [`ReceiveError::Core`] when the blob does not open or bind (the held
-    /// prekeys and the sessions are untouched); [`ReceiveError::Records`] and
+    /// prekeys are untouched, and so are the sessions, except the rows of keys
+    /// a learned revocation newly revoked); [`ReceiveError::Records`] and
     /// [`ReceiveError::NoActiveHolder`] when the sender's records do not give
     /// a device to bind to; [`ReceiveError::NoHeldPrekeys`];
     /// [`ReceiveError::PrekeyAlreadySpent`]; [`ReceiveError::Contended`];
@@ -336,7 +350,9 @@ impl ProfileInbox<'_> {
         // never be served again, and the message was the only carrier (ADR 0011
         // section 2.6, merge list, point 6.1). The refusal is the one of the
         // acceptance (a fork that taught, a refused `IdentityDoc`), the lack of a
-        // holder, or the bind.
+        // holder, or the bind; any refusal at the commit is kept the same way by
+        // `commit_keeping_what_was_learned`.
+        let attached = AttachedRecords::when_learned(&pending, &acceptance);
         let refusal = acceptance.refusal.take().map(ReceiveError::from);
         let remote = acceptance
             .contact
@@ -355,11 +371,12 @@ impl ProfileInbox<'_> {
                 return Err(refusal.into());
             }
         };
-        let outcome = self.commit(
+        let outcome = self.commit_keeping_what_was_learned(
             inbox,
             &claimed.account_id,
             read.as_ref(),
-            &acceptance.contact,
+            &acceptance,
+            attached.as_ref(),
             bound,
         )?;
         Ok(outcome.plaintext)

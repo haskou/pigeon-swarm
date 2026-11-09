@@ -15,7 +15,7 @@ use pigeon_platform::{
     terminal::{Echo, SecretLines},
 };
 use pigeon_sdk::{
-    Account, Profile, ProfileError, SharedVault,
+    Account, Profile, ProfileError, RecoveryError, SharedVault,
     profile::{FirstRunChoice, KeyProtection, KeyStoreClass},
 };
 use zeroize::Zeroizing;
@@ -166,15 +166,36 @@ pub const fn choice_note(choice: FirstRunChoice) -> Option<&'static str> {
 /// profile error in the source chain of `error`, chosen by its class
 /// ([`ProfileError::key_store_class`]), never by its message; `None` when no
 /// key-store failure is in the chain.
+///
+/// `recover` wraps its profile error in transparent variants
+/// ([`CommandError::Recovery`], [`RecoveryError::Profile`]), which forward
+/// `source()` to the inner error's source, so the walk never reaches the
+/// [`ProfileError`] inside them: [`profile_error_of`] reads it by type.
 #[must_use]
 pub fn key_store_text(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
     std::iter::successors(Some(error), |error| error.source())
-        .find_map(|error| error.downcast_ref::<ProfileError>())
+        .find_map(profile_error_of)
         .and_then(ProfileError::key_store_class)
         .map(|class| match class {
             KeyStoreClass::Temporary => RETRY_TEXT,
             KeyStoreClass::KeyLost => RESTORE_TEXT,
         })
+}
+
+/// The [`ProfileError`] that `error` is or directly holds: itself, or the one
+/// inside a recovery error that is transparent to the source walk.
+fn profile_error_of<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a ProfileError> {
+    if let Some(profile) = error.downcast_ref::<ProfileError>() {
+        return Some(profile);
+    }
+    let recovery = match error.downcast_ref::<CommandError>() {
+        Some(CommandError::Recovery(recovery)) => Some(recovery),
+        _ => error.downcast_ref::<RecoveryError>(),
+    };
+    match recovery {
+        Some(RecoveryError::Profile(profile)) => Some(profile),
+        _ => None,
+    }
 }
 
 /// The reporter of the notices of a profile that was just opened.
@@ -950,6 +971,29 @@ the seed line
         let other = CommandError::Profile(ProfileError::AlreadyExists);
 
         assert_eq!(key_store_text(&temporary), Some(RETRY_TEXT));
+        assert_eq!(key_store_text(&key_loss), Some(RESTORE_TEXT));
+        assert_eq!(key_store_text(&other), None);
+    }
+
+    #[test]
+    fn a_refused_t1_set_up_in_recover_shows_the_retry_text() {
+        // `RecoveryError::Profile` and `CommandError::Recovery` are transparent, so the
+        // source walk of `key_store_text` skips the `ProfileError` inside them.
+        let refused = CommandError::Recovery(pigeon_sdk::RecoveryError::Profile(
+            ProfileError::KeyStoreSetUp(pigeon_sdk::profile::SetUpRefusal::AttemptListMalformed),
+        ));
+        let key_loss = CommandError::Recovery(pigeon_sdk::RecoveryError::Profile(
+            ProfileError::Protection(pigeon_crypto::error::LocalProtectionError::Factor(
+                pigeon_crypto::factor::FactorError::KeyLost(
+                    pigeon_platform::keystore::KeyLossReason::KeyMissing,
+                ),
+            )),
+        ));
+        let other = CommandError::Recovery(pigeon_sdk::RecoveryError::Profile(
+            ProfileError::AlreadyExists,
+        ));
+
+        assert_eq!(key_store_text(&refused), Some(RETRY_TEXT));
         assert_eq!(key_store_text(&key_loss), Some(RESTORE_TEXT));
         assert_eq!(key_store_text(&other), None);
     }

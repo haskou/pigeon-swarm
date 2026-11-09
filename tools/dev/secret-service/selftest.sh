@@ -144,29 +144,245 @@ if (cd "$work/root" && ss_write_control_crate "$work/no-rustix") >/dev/null 2>"$
     fail "accepted a root manifest without a rustix row"
 fi
 
-# The stage covers the T1 profile of the sdk (PS-959, holder H14 and G3), both ways: the real run.sh passes, a
-# copy without the filter clause or without the package fails.
-ss_stage_covers_the_sdk "$here/run.sh" || fail "refused the real run.sh"
-grep -vF -- "$SS_SDK_CLAUSE" "$here/run.sh" >"$work/no-clause.sh"
-if ss_stage_covers_the_sdk "$work/no-clause.sh" >/dev/null 2>"$work/err"; then
-    fail "accepted a stage filter without the sdk daemon tests"
-fi
-python3 -I -c 'import sys; text = open(sys.argv[1]).read(); open(sys.argv[2], "w").write(text.replace("-p pigeon-sdk ", ""))' \
-    "$here/run.sh" "$work/no-package.sh"
-if ss_stage_covers_the_sdk "$work/no-package.sh" >/dev/null 2>"$work/err"; then
-    fail "accepted a stage that does not build pigeon-sdk"
-fi
-
-# The same for the create-identity daemon tests of the cli (PS-994).
+# The stage covers the daemon tests of the sdk (PS-959, holder H14 and G3) and of the cli (PS-994, PS-1006),
+# both ways: the real run.sh passes, and each planted copy is refused for its own cause. The checks read live
+# text only (PS-1006): a clause or a package flag kept in a comment, a second or malformed assignment of the
+# filter, and a filter that nextest never gets must each be refused, and the message names the cause, so a
+# planted edit that breaks something else cannot pass for the control it stands for.
+ss_stage_covers_the_sdk "$here/run.sh" || fail "refused the real run.sh for the sdk"
 ss_stage_covers_the_cli "$here/run.sh" || fail "refused the real run.sh for the cli"
-grep -vF -- "$SS_CLI_CLAUSE" "$here/run.sh" >"$work/no-cli-clause.sh"
-if ss_stage_covers_the_cli "$work/no-cli-clause.sh" >/dev/null 2>"$work/err"; then
-    fail "accepted a stage filter without the cli daemon tests"
-fi
-python3 -I -c 'import sys; text = open(sys.argv[1]).read(); open(sys.argv[2], "w").write(text.replace("-p pigeon-cli ", ""))' \
-    "$here/run.sh" "$work/no-cli-package.sh"
-if ss_stage_covers_the_cli "$work/no-cli-package.sh" >/dev/null 2>"$work/err"; then
-    fail "accepted a stage that does not build pigeon-cli"
-fi
+
+# plant <copy> <operation> [text]: writes to <copy> a copy of run.sh with one planted edit of the live
+# SS_FILTER line (or of the lines around it) and fails if the copy equals the original. The edit is a precise
+# text edit, never a grep -v of a whole line, which would drop every clause and prove nothing specific.
+plant() {
+    python3 -I -c '
+import sys
+
+source, target, operation, text = sys.argv[1:5]
+lines = open(source).read().split("\n")
+found = [number for number, line in enumerate(lines) if line.startswith("SS_FILTER=\"")]
+assert len(found) == 1, "run.sh has not exactly one SS_FILTER line"
+at = found[0]
+live = lines[at]
+if operation == "clause-to-comment":
+    lines[at:at + 1] = ["# " + text, live.replace(" | " + text, "")]
+elif operation == "clause-removed":
+    lines[at] = live.replace(" | " + text, "")
+elif operation == "old-filter-commented":
+    lines[at:at + 1] = ["# " + live, live.replace(" | " + text, "")]
+elif operation == "duplicate":
+    lines.insert(at + 1, live)
+elif operation == "second-indented":
+    lines.insert(at + 1, "    SS_FILTER=\"(package(pigeon-platform))\"")
+elif operation == "second-exported":
+    lines.insert(at + 1, "export SS_FILTER=\"(package(pigeon-platform))\"")
+elif operation == "appended":
+    lines.insert(at + 1, "SS_FILTER+=\" | (package(pigeon-platform))\"")
+elif operation == "trailing-comment":
+    lines[at] = live + " # (package(pigeon-cli) & binary(recover_key_store))"
+elif operation == "no-assignment":
+    del lines[at]
+elif operation == "flag-to-comment":
+    body = "\n".join(lines)
+    assert text + " " in body, "run.sh has no such flag"
+    lines = body.replace(text + " ", "").split("\n")
+    lines.insert(at, "# " + text)
+elif operation == "flag-removed":
+    lines = "\n".join(lines).replace(text + " ", "").split("\n")
+elif operation == "filter-not-passed":
+    lines = "\n".join(lines).replace("-E \"$SS_FILTER\"", "").split("\n")
+elif operation == "filter-passed-in-comment":
+    body = "\n".join(lines).replace("-E \"$SS_FILTER\"", "")
+    lines = body.split("\n")
+    lines.insert(at, "# nextest run -E \"$SS_FILTER\"")
+else:
+    raise SystemExit("unknown operation " + operation)
+open(target, "w").write("\n".join(lines))
+' "$here/run.sh" "$1" "$2" "${3:-}" || fail "the control $2 could not be planted"
+    if cmp -s "$here/run.sh" "$1"; then fail "the control $2 changed nothing"; fi
+}
+
+# refused_for <function> <copy> <message part> <what>: exit 0 only when the function refuses the copy with a
+# message that holds the part.
+refused_for() {
+    if "$1" "$2" >/dev/null 2>"$work/err"; then
+        fail "accepted: $4"
+    fi
+    grep -qF -- "$3" "$work/err" || fail "refused for another cause than '$3': $4: $(cat "$work/err")"
+}
+
+# The reviewer's probe of PS-1006 (SL-PS1006-REV, F-A): the old filter kept in a comment, the new one without
+# the recover clause, and the clause check would find the clause in the comment.
+plant "$work/probe.sh" old-filter-commented "$SS_CLI_RECOVER_CLAUSE"
+refused_for ss_stage_covers_the_cli "$work/probe.sh" "does not select the cli recover daemon tests" \
+    "a filter whose old copy in a comment holds the recover clause"
+
+# One clause removed from the live filter and kept only in a comment, for each of the three clauses.
+plant "$work/sdk-clause-comment.sh" clause-to-comment "$SS_SDK_CLAUSE"
+refused_for ss_stage_covers_the_sdk "$work/sdk-clause-comment.sh" "does not select the sdk daemon tests" \
+    "the sdk clause only in a comment"
+plant "$work/cli-clause-comment.sh" clause-to-comment "$SS_CLI_CLAUSE"
+refused_for ss_stage_covers_the_cli "$work/cli-clause-comment.sh" "does not select the cli create-identity daemon tests" \
+    "the create-identity clause only in a comment"
+plant "$work/cli-recover-clause-comment.sh" clause-to-comment "$SS_CLI_RECOVER_CLAUSE"
+refused_for ss_stage_covers_the_cli "$work/cli-recover-clause-comment.sh" "does not select the cli recover daemon tests" \
+    "the recover clause only in a comment"
+
+# One clause removed outright, one control per clause: each removes only its own clause text, so a check that
+# read one clause only would accept the other copy.
+plant "$work/no-sdk-clause.sh" clause-removed "$SS_SDK_CLAUSE"
+refused_for ss_stage_covers_the_sdk "$work/no-sdk-clause.sh" "does not select the sdk daemon tests" \
+    "a filter without the sdk daemon tests"
+plant "$work/no-cli-clause.sh" clause-removed "$SS_CLI_CLAUSE"
+refused_for ss_stage_covers_the_cli "$work/no-cli-clause.sh" "does not select the cli create-identity daemon tests" \
+    "a filter without the cli create-identity daemon tests"
+plant "$work/no-cli-recover-clause.sh" clause-removed "$SS_CLI_RECOVER_CLAUSE"
+refused_for ss_stage_covers_the_cli "$work/no-cli-recover-clause.sh" "does not select the cli recover daemon tests" \
+    "a filter without the cli recover daemon tests"
+
+# A package flag only in a comment, and a package flag removed outright.
+plant "$work/sdk-package-comment.sh" flag-to-comment "-p pigeon-sdk"
+refused_for ss_stage_covers_the_sdk "$work/sdk-package-comment.sh" "does not build pigeon-sdk" \
+    "the sdk package flag only in a comment"
+plant "$work/cli-package-comment.sh" flag-to-comment "-p pigeon-cli"
+refused_for ss_stage_covers_the_cli "$work/cli-package-comment.sh" "does not build pigeon-cli" \
+    "the cli package flag only in a comment"
+plant "$work/no-sdk-package.sh" flag-removed "-p pigeon-sdk"
+refused_for ss_stage_covers_the_sdk "$work/no-sdk-package.sh" "does not build pigeon-sdk" \
+    "a stage that does not build pigeon-sdk"
+plant "$work/no-cli-package.sh" flag-removed "-p pigeon-cli"
+refused_for ss_stage_covers_the_cli "$work/no-cli-package.sh" "does not build pigeon-cli" \
+    "a stage that does not build pigeon-cli"
+
+# The assignment of the filter: two of them (a copy, an indented one, an exported one, an append), none, and a
+# trailing comment on the only one. Both functions refuse each.
+for operation in duplicate second-indented second-exported appended; do
+    plant "$work/two-$operation.sh" "$operation"
+    for covers in ss_stage_covers_the_sdk ss_stage_covers_the_cli; do
+        refused_for "$covers" "$work/two-$operation.sh" "live SS_FILTER assignments, expected one" \
+            "two assignments of the filter ($operation)"
+    done
+done
+plant "$work/no-assignment.sh" no-assignment
+plant "$work/trailing-comment.sh" trailing-comment
+for covers in ss_stage_covers_the_sdk ss_stage_covers_the_cli; do
+    refused_for "$covers" "$work/no-assignment.sh" "has no live SS_FILTER assignment" "no assignment of the filter"
+    refused_for "$covers" "$work/trailing-comment.sh" "is not a plain quoted value alone at column 0" \
+        "a trailing comment on the assignment of the filter"
+done
+
+# A filter that is assigned and never handed to nextest, or handed only in a comment.
+plant "$work/filter-not-passed.sh" filter-not-passed
+plant "$work/filter-passed-in-comment.sh" filter-passed-in-comment
+for covers in ss_stage_covers_the_sdk ss_stage_covers_the_cli; do
+    refused_for "$covers" "$work/filter-not-passed.sh" "hands the filter to nextest on 0 live lines" \
+        "a filter nextest never gets"
+    refused_for "$covers" "$work/filter-passed-in-comment.sh" "hands the filter to nextest on 0 live lines" \
+        "a filter handed to nextest only in a comment"
+done
+
+# A negated or enlarged copy of a clause is not the clause.
+negated=$work/negated.sh
+python3 -I -c 'import sys; text = open(sys.argv[1]).read(); open(sys.argv[2], "w").write(text.replace(" | " + sys.argv[3], " | !" + sys.argv[3]))' \
+    "$here/run.sh" "$negated" "$SS_CLI_RECOVER_CLAUSE"
+cmp -s "$here/run.sh" "$negated" && fail "the control did not negate the recover clause"
+refused_for ss_stage_covers_the_cli "$negated" "does not select the cli recover daemon tests" "a negated recover clause"
+
+# The stage log decides (PS-1006, SL-PS1006-REV holder): the reviewed table of SS_STAGE_GROUPS, tallied from the
+# result lines of the stage's own nextest log, with a planted log for each way a group can be lost. No text
+# parse of run.sh can hold this, since any shape of bash can change what nextest really runs; the planted logs
+# are what such a run would leave. Each control is refused for its own cause, by the message.
+[[ $(ss_expected_tests) -eq 65 ]] || fail "the table does not sum to 65: $(ss_expected_tests)"
+platform_text=${SS_STAGE_GROUPS[0]#*:}
+create_text=${SS_STAGE_GROUPS[3]#*:}
+recover_text=${SS_STAGE_GROUPS[4]#*:}
+stage_log=$work/stage.log
+
+# emit_lines <status> <row text> <count>: that many nextest result lines of the status for the row.
+emit_lines() {
+    local index
+    for ((index = 1; index <= $3; index++)); do
+        printf '        %s [   0.100s] (%2d/65) %stest_%d\n' "$1" "$index" "$2" "$index"
+    done
+}
+
+# start_stage_log: the header and the four rows before the recover row, all clean.
+start_stage_log() {
+    local index row
+    printf '    Starting 65 tests across 6 binaries (292 tests and 69 binaries skipped)\n' >"$stage_log"
+    for index in 0 1 2 3; do
+        row=${SS_STAGE_GROUPS[index]}
+        emit_lines PASS "${row#*:}" "${row%%:*}" >>"$stage_log"
+    done
+}
+
+# end_stage_log <total>: the nextest summary line of a run that says <total> tests passed.
+end_stage_log() {
+    printf '     Summary [  71.959s] %s tests run: %s passed, 292 skipped\n' "$1" "$1" >>"$stage_log"
+}
+
+# refuses_stage <message part> <what>: the stage log is refused with a message that holds the part.
+refuses_stage() {
+    if ss_check_stage "$stage_log" >/dev/null 2>"$work/err"; then
+        fail "accepted: $2"
+    fi
+    grep -qF -- "$1" "$work/err" || fail "refused for another cause than '$1': $2: $(cat "$work/err")"
+}
+
+start_stage_log
+emit_lines PASS "$recover_text" 2 >>"$stage_log"
+end_stage_log 65
+ss_check_stage "$stage_log" >/dev/null 2>"$work/err" || fail "refused the clean stage log: $(cat "$work/err")"
+
+# Lowered: the recover tests dropped from what nextest runs, and the count lowered with them.
+start_stage_log
+end_stage_log 63
+refuses_stage "expected 65 tests run and passed" "a stage log of 63 of 63 with no recover tests"
+
+# The recover binary named only on a FAIL or a SKIP line, with a summary that says 65 passed.
+for status in FAIL SKIP; do
+    start_stage_log
+    emit_lines "$status" "$recover_text" 2 >>"$stage_log"
+    end_stage_log 65
+    refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 2" \
+        "the recover tests only on $status lines"
+done
+
+# One PASS line where two are required.
+start_stage_log
+emit_lines PASS "$recover_text" 1 >>"$stage_log"
+end_stage_log 65
+refuses_stage "has 1 PASS lines of 'pigeon-cli::recover_key_store', the table requires 2" "one recover PASS line"
+
+# The recover PASS lines replaced by two PASS lines of another binary at an equal total.
+start_stage_log
+emit_lines PASS "pigeon-sdk::another_ignored_binary " 2 >>"$stage_log"
+end_stage_log 65
+refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 2" \
+    "the recover tests swapped for another binary at an equal total"
+
+# The recover PASS lines replaced by two more PASS lines of the create-identity row: the row is over its count.
+start_stage_log
+emit_lines PASS "$create_text" 2 >>"$stage_log"
+end_stage_log 65
+refuses_stage "has 4 PASS lines of 'pigeon-cli::create_identity_key_store', the table requires 2" \
+    "the recover tests swapped for more create-identity tests"
+
+# One platform test lost and one recover test too many at an equal total: the row of platform is under its count.
+start_stage_log
+grep -vF -- "${platform_text}test_50" "$stage_log" >"$work/short.log" || fail "the control found no platform line to drop"
+cp "$work/short.log" "$stage_log"
+emit_lines PASS "$recover_text" 3 >>"$stage_log"
+end_stage_log 65
+refuses_stage "has 49 PASS lines of 'pigeon-platform keystore::secret_service::daemon_tests::', the table requires 50" \
+    "a platform test lost and a recover test too many"
+
+# The recover binary named on lines that are not result lines.
+start_stage_log
+printf '%s\n' "note: PASS [   0.100s] ( 1/65) ${recover_text}test_1" "# PASS [   0.100s] ( 2/65) ${recover_text}test_2" >>"$stage_log"
+end_stage_log 65
+refuses_stage "has 0 PASS lines of 'pigeon-cli::recover_key_store', the table requires 2" \
+    "the recover tests named on lines that are not result lines"
 
 echo "secret-service selftest: ok"

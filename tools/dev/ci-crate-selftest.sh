@@ -1255,6 +1255,7 @@ scan_exclusions=(
     'crates/sdk/tests/key_protection_bans.rs|runs cargo clippy on the crate'\''s own manifest and reads the crate'\''s own clippy.toml via CARGO_MANIFEST_DIR; reads no other crate'
     'crates/sdk/tests/os_keychain_profile_daemon.rs|runs the oracle script tools/dev/secret-service/control.py and, for the link test, builds pigeon-node through tests/support/node_process.rs; every test is ignored outside the stage secret-service, a stage of pigeon-sdk'
     'crates/cli/tests/create_identity_key_store.rs|runs the oracle script tools/dev/secret-service/control.py through CARGO_MANIFEST_DIR and the pigeon-cli binary of its own crate; every test is ignored outside the stage secret-service, which a card tier on pigeon-cli runs (PS-994)'
+    'crates/cli/tests/recover_key_store.rs|runs the oracle script tools/dev/secret-service/control.py through CARGO_MANIFEST_DIR, the pigeon-cli binary of its own crate and pigeon-node through tests/notice_support/node_process.rs; every test is ignored outside the stage secret-service, which a card tier on pigeon-cli runs (PS-1006)'
     # Closed allowlist (SL-PS670R1 R3): a file that names CARGO_MANIFEST_DIR, a
     # `".."` literal, ParentDir, ancestors(), current_dir(), current_exe() or
     # file!() is a marker file. These read only their own crate, or only name

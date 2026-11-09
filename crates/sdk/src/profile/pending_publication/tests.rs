@@ -168,10 +168,47 @@ fn finishing_deletes_the_record_and_the_keys_stay() {
     );
 }
 
-/// The record with every shape of damage a reader must refuse.
-fn damaged_records(valid: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+/// Every length at which a valid record can be cut short: all of them but its
+/// own.
+fn every_truncation(valid: &[u8]) -> Vec<usize> {
+    (1..valid.len()).collect()
+}
+
+/// The cut points a test that goes through the database tries: every length up
+/// to the end of the record's own fields (the peer id, the address and the
+/// bundle length), the lengths around the end of the bundle, the last length
+/// below the whole record, and one length in every [`SAMPLE_STRIDE`] of the
+/// rest. Each pass of the test below writes a record into the encrypted
+/// database and, with the keys kept, unseals them, so cutting the record at every
+/// byte made it run for minutes on a loaded host (card PS-1057); the decoder
+/// itself is tried at every length by
+/// `every_truncation_of_a_record_is_refused_by_the_decoder`.
+fn sampled_truncations(valid: &[u8]) -> Vec<usize> {
+    /// A prime, so the sampled lengths do not line up with the fields.
+    const SAMPLE_STRIDE: usize = 97;
+    let bundle_length_at = 2 + NODE.len() + 2 + ADDRESS.len();
+    let bundle_at = bundle_length_at + 4;
+    let bundle_length = u32::from_be_bytes(
+        valid[bundle_length_at..bundle_at]
+            .try_into()
+            .expect("four bytes"),
+    );
+    let bundle_end = bundle_at + usize::try_from(bundle_length).unwrap();
+    let mut lengths: Vec<usize> = (1..=bundle_at).collect();
+    lengths.extend(bundle_end.saturating_sub(2)..=bundle_end + 2);
+    lengths.extend((bundle_at..valid.len()).step_by(SAMPLE_STRIDE));
+    lengths.push(valid.len() - 1);
+    lengths.retain(|length| *length < valid.len());
+    lengths.sort_unstable();
+    lengths.dedup();
+    lengths
+}
+
+/// The record with every shape of damage a reader must refuse, cut short at each
+/// of `truncations`.
+fn damaged_records(valid: &[u8], truncations: &[usize]) -> Vec<(&'static str, Vec<u8>)> {
     let mut records = vec![("empty", Vec::new())];
-    for length in 1..valid.len() {
+    for &length in truncations {
         records.push(("truncated", valid[..length].to_vec()));
     }
     let mut trailing = valid.to_vec();
@@ -243,13 +280,81 @@ fn a_publication_for_an_empty_peer_id_is_not_written() {
     assert!(disk.profile.database.get(RECORD_NAME).unwrap().is_none());
 }
 
+/// The reader of a record refuses a record cut at any byte, as the structure
+/// parse or the canonical-form gate: no database and no key is involved, so
+/// every length is tried (the test through the database tries a sample).
+#[test]
+fn every_truncation_of_a_record_is_refused_by_the_decoder() {
+    let disk = disk();
+    let (pending, _private) = publication(&disk.profile);
+    let valid = pending.encode().unwrap();
+    assert!(PendingPublication::decode(&valid).is_ok(), "the control");
+
+    for length in every_truncation(&valid) {
+        assert!(
+            matches!(
+                PendingPublication::decode(&valid[..length]),
+                Err(ProfileError::PendingPublicationMalformed)
+            ),
+            "a record cut at {length} of {} bytes",
+            valid.len()
+        );
+    }
+}
+
+/// A record of the layout of [`PendingPublication::encode`] with a bundle of
+/// 500 bytes and a batch of 1500, all zero: only the lengths matter to the
+/// sample, so no profile and no key is made.
+fn record_of_known_lengths() -> Vec<u8> {
+    let mut record = vec![FORMAT, u8::try_from(NODE.len()).unwrap()];
+    record.extend_from_slice(NODE);
+    record.extend_from_slice(&u16::try_from(ADDRESS.len()).unwrap().to_be_bytes());
+    record.extend_from_slice(ADDRESS.as_bytes());
+    record.extend_from_slice(&500_u32.to_be_bytes());
+    record.extend_from_slice(&[0; 500 + 1500]);
+    record
+}
+
+#[test]
+fn a_sample_of_truncations_keeps_the_edges_of_the_fields_and_is_much_smaller_than_every_length() {
+    let valid = record_of_known_lengths();
+    let bundle_at = 2 + NODE.len() + 2 + ADDRESS.len() + 4;
+
+    let sampled = sampled_truncations(&valid);
+
+    assert!(
+        sampled
+            .iter()
+            .all(|length| (1..valid.len()).contains(length)),
+        "never the whole record, never empty"
+    );
+    assert!(sampled.contains(&(valid.len() - 1)), "one byte short");
+    for edge in [1, 2, 2 + NODE.len(), bundle_at - 1, bundle_at] {
+        assert!(sampled.contains(&edge), "the field edge at {edge}");
+    }
+    for around_the_bundle_end in bundle_at + 500 - 2..=bundle_at + 500 + 2 {
+        assert!(sampled.contains(&around_the_bundle_end));
+    }
+    assert!(
+        sampled.len() * 4 < every_truncation(&valid).len(),
+        "a sample, not every length: {} of {}",
+        sampled.len(),
+        valid.len()
+    );
+}
+
+/// The state read from the database refuses every shape of damage whatever the
+/// keys, and never takes it for "no record". The truncations are a sample of the
+/// lengths ([`sampled_truncations`]); the decoder has every one of them in
+/// `every_truncation_of_a_record_is_refused_by_the_decoder`.
 #[test]
 fn a_damaged_record_is_refused_whatever_the_keys_and_is_never_read_as_no_record() {
     let disk = disk();
     let (pending, private) = publication(&disk.profile);
     let valid = pending.encode().unwrap();
+    let truncations = sampled_truncations(&valid);
 
-    for (shape, record) in damaged_records(&valid) {
+    for (shape, record) in damaged_records(&valid, &truncations) {
         disk.profile.database.put(RECORD_NAME, &record).unwrap();
         assert!(
             matches!(
@@ -261,7 +366,7 @@ fn a_damaged_record_is_refused_whatever_the_keys_and_is_never_read_as_no_record(
     }
 
     disk.profile.keep_private_prekeys(&private).unwrap();
-    for (shape, record) in damaged_records(&valid) {
+    for (shape, record) in damaged_records(&valid, &truncations) {
         disk.profile.database.put(RECORD_NAME, &record).unwrap();
         assert!(
             matches!(

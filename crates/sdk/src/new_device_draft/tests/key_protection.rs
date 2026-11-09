@@ -622,6 +622,51 @@ fn a_refused_link_set_up_gives_t2_only_with_the_choice() {
     }
 }
 
+/// Holder SL-HOLD-PS1005, mutants M-a and M-b (the activation twin of the
+/// creation test `a_store_that_answers_key_loss_to_the_name_request_is_not_lowered_by_the_choice`):
+/// a store that lost its key when the activation asks for the item name is no
+/// store that cannot answer now, so the explicit choice does not give the
+/// draft's password-only profile; the activation fails as key loss, before it
+/// records or creates anything and before it writes a file. The choice is
+/// `PasswordOnlyIfStoreCannotAnswer`: under `FollowSelection` a lowered
+/// failure would still be an error.
+#[test]
+fn a_store_that_answers_key_loss_to_the_name_request_at_activation_is_not_lowered_by_the_choice() {
+    for reason in [KeyLossReason::KeyMissing, KeyLossReason::KeyRejected] {
+        let directory = tempfile::tempdir().unwrap();
+        let database = database_path(&directory);
+        let mut script = Script::present();
+        script.prepare = Some(FactorSourceError::KeyLost(reason));
+        let store = CountingKeyStore::new(script);
+        let drafted = drafted_on(&store);
+
+        let refused = activate_on(
+            &store,
+            &drafted,
+            &database,
+            &PlatformFiles,
+            FirstRunChoice::PasswordOnlyIfStoreCannotAnswer,
+        );
+
+        let Err(ActivationError::KeyProtection(error)) = refused else {
+            panic!("{reason:?}: a key protection error: {:?}", refused.err());
+        };
+        assert_eq!(
+            error.key_store_class(),
+            Some(KeyStoreClass::KeyLost),
+            "{reason:?}: key loss, not a temporary refusal"
+        );
+        assert_eq!(
+            kind_of_a_key_file(&database),
+            None,
+            "{reason:?}: no password-only key file"
+        );
+        assert!(!database.exists(), "{reason:?}: no profile database");
+        assert_eq!(created_names(&store), Vec::<Vec<u8>>::new(), "{reason:?}");
+        assert_eq!(names(&directory), Vec::<String>::new(), "{reason:?}");
+    }
+}
+
 /// Holder A3, mutant sl-n8: a re-wrap that fails after the store wrote (here
 /// the read-back of the new item answers key loss) is no refusal: the explicit
 /// choice gives no T2 profile and the activation fails.

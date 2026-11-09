@@ -152,11 +152,9 @@ fi
 ss_stage_covers_the_sdk "$here/run.sh" || fail "refused the real run.sh for the sdk"
 ss_stage_covers_the_cli "$here/run.sh" || fail "refused the real run.sh for the cli"
 
-# plant <copy> <operation> [text]: writes to <copy> a copy of run.sh with one planted edit of the live
-# SS_FILTER line (or of the lines around it) and fails if the copy equals the original. The edit is a precise
-# text edit, never a grep -v of a whole line, which would drop every clause and prove nothing specific.
-plant() {
-    python3 -I -c '
+# The Python program of plant, kept in a quoted heredoc so its text stays literal (a `$` in it is Python's, never
+# the shell's) and no single-quoted program carries a `$` for shellcheck to flag (SC2016).
+PLANT_PROGRAM=$(cat <<'PYTHON'
 import sys
 
 source, target, operation, text = sys.argv[1:5]
@@ -199,7 +197,14 @@ elif operation == "filter-passed-in-comment":
 else:
     raise SystemExit("unknown operation " + operation)
 open(target, "w").write("\n".join(lines))
-' "$here/run.sh" "$1" "$2" "${3:-}" || fail "the control $2 could not be planted"
+PYTHON
+)
+
+# plant <copy> <operation> [text]: writes to <copy> a copy of run.sh with one planted edit of the live
+# SS_FILTER line (or of the lines around it) and fails if the copy equals the original. The edit is a precise
+# text edit, never a grep -v of a whole line, which would drop every clause and prove nothing specific.
+plant() {
+    python3 -I -c "$PLANT_PROGRAM" "$here/run.sh" "$1" "$2" "${3:-}" || fail "the control $2 could not be planted"
     if cmp -s "$here/run.sh" "$1"; then fail "the control $2 changed nothing"; fi
 }
 

@@ -164,9 +164,10 @@ ss_stage_builds_package() {
 # ss_stage_passes_the_filter <run.sh>: exit 0 only when exactly one live line hands `$SS_FILTER` to nextest, so
 # a filter that is assigned and never used (or used twice) selects nothing the count check would notice.
 ss_stage_passes_the_filter() {
-    local script=$1 live count
+    local script=$1 live count handed_filter
+    handed_filter="-E \"\$SS_FILTER\""
     live=$(ss_live_lines "$script") || return 1
-    count=$(grep -cF -- '-E "$SS_FILTER"' <<<"$live" || true)
+    count=$(grep -cF -- "$handed_filter" <<<"$live" || true)
     if [[ $count -ne 1 ]]; then
         echo "secret-service: $script hands the filter to nextest on $count live lines, expected one" >&2
         return 1

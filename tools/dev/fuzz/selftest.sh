@@ -244,6 +244,223 @@ else
     fail "61 the_write_probe_leaves_nothing ($(find "$work/writable" -mindepth 1 | tr '\n' ' '))"
 fi
 
+# W1 to W5 (PS-1013): the warm-up of the base image never starts a container, and a failing call in it
+# stops the run. A fake dev and a fake docker, the docker first on PATH, record their argv; W1 has the
+# image present, W2 absent. `FUZZ_WARM` names the file that defines the warm-up, as FUZZ_CHECKS names
+# the checks file: W4 plants the old copy that kept `dev true`, and the same no-container check must
+# refuse it for its own reason. W5 makes the daemon, then `dev @image`, fail through the fakes.
+warm_source=${FUZZ_WARM:-${FUZZ_CHECKS:-$here/checks.sh}}
+mkdir -p "$work/warm/bin"
+cat >"$work/warm/bin/dev" <<'FAKE_DEV'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_DEV_LOG"
+if [[ ${1-} == @image ]]; then
+    if [[ ${FAKE_DEV_FAIL_IMAGE-} == 1 ]]; then
+        echo "fake dev: @image failed" >&2
+        exit 1
+    fi
+    echo "pigeon-dev:fake"
+fi
+exit 0
+FAKE_DEV
+cat >"$work/warm/bin/docker" <<'FAKE_DOCKER'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_DOCKER_LOG"
+if [[ ${1-} == image && ${2-} == ls ]]; then
+    if [[ ${FAKE_DOCKER_FAIL-} == 1 ]]; then
+        echo "fake docker: cannot connect to the daemon" >&2
+        exit 1
+    fi
+    if [[ ${FAKE_DOCKER_PRESENT-} == 1 ]]; then echo "sha256:fake"; fi
+    exit 0
+fi
+echo "fake docker: unexpected call: $*" >&2
+exit 1
+FAKE_DOCKER
+chmod +x "$work/warm/bin/dev" "$work/warm/bin/docker"
+
+# warm_run <present> <name>: source the warm-up named by $warm_source, then run it with the fake dev and
+# the fake docker first on PATH; their calls land in $work/warm/<name>.{dev,docker}, its stdout in
+# $work/warm/<name>.out.
+warm_run() {
+    local present=$1 name=$2
+    rm -f "$work/warm/$name.dev" "$work/warm/$name.docker" "$work/warm/$name.out"
+    (
+        export PATH=$work/warm/bin:$PATH
+        export FAKE_DEV_LOG=$work/warm/$name.dev
+        export FAKE_DOCKER_LOG=$work/warm/$name.docker
+        export FAKE_DOCKER_PRESENT=$present
+        # shellcheck source=/dev/null
+        source "$warm_source" || exit 1
+        fuzz_warm_base_image "$work/warm/bin/dev" >"$work/warm/$name.out"
+    )
+}
+
+# warm_log_is <file> <expected line>...: exactly these calls were recorded.
+warm_log_is() {
+    local file=$1 actual expected
+    shift
+    if [[ ! -f $file ]]; then
+        echo "no calls were recorded in $file" >&2
+        return 1
+    fi
+    actual=$(cat "$file")
+    expected=$(printf '%s\n' "$@")
+    if [[ $actual != "$expected" ]]; then
+        echo "the calls in $file are '$(tr '\n' ' ' <"$file")', expected '$(printf '%s ' "$@")'" >&2
+        return 1
+    fi
+}
+
+warm_present() { # W1: the image is there, so only @image is asked and only `image ls` is run.
+    local out
+    warm_run 1 present || return 1
+    out=$(cat "$work/warm/present.out") || return 1
+    [[ $out == pigeon-dev:fake ]] || {
+        echo "the warm-up printed '$out', not the base tag" >&2
+        return 1
+    }
+    warm_log_is "$work/warm/present.dev" @image &&
+        warm_log_is "$work/warm/present.docker" "image ls -q pigeon-dev:fake"
+}
+
+warm_absent() { # W2: no image, so @image then @build; docker only lists.
+    local out
+    warm_run 0 absent || return 1
+    out=$(cat "$work/warm/absent.out") || return 1
+    [[ $out == pigeon-dev:fake ]] || {
+        echo "the warm-up printed '$out', not the base tag" >&2
+        return 1
+    }
+    warm_log_is "$work/warm/absent.dev" @image @build &&
+        warm_log_is "$work/warm/absent.docker" "image ls -q pigeon-dev:fake"
+}
+
+# warm_no_container <dev log> <docker log>: no call starts a container, and the dev gets nothing but
+# @image or @build.
+warm_no_container() {
+    local dev=$1 docker=$2 line status=0 hits
+    if [[ ! -f $dev || ! -f $docker ]]; then
+        echo "no calls were recorded in $dev or $docker" >&2
+        return 1
+    fi
+    hits=$(grep -E -e 'run' -e 'volume create' "$dev" "$docker") || status=$?
+    case $status in
+    0)
+        echo "a recorded call starts a container: $hits" >&2
+        return 1
+        ;;
+    1) ;;
+    *)
+        echo "the recorded calls cannot be read (grep exit $status)" >&2
+        return 1
+        ;;
+    esac
+    while IFS= read -r line; do
+        case $line in
+        @image | @build) ;;
+        *)
+            echo "the dev was called with '$line', not @image or @build" >&2
+            return 1
+            ;;
+        esac
+    done <"$dev"
+}
+
+warm_no_container_across() { # W3: the calls of W1 and W2.
+    warm_no_container "$work/warm/present.dev" "$work/warm/present.docker" &&
+        warm_no_container "$work/warm/absent.dev" "$work/warm/absent.docker"
+}
+
+# W4: a copy of the warm-up that keeps the old `dev true` line. Selected through $warm_source, as
+# FUZZ_CHECKS selects a planted checks file; W3's check must refuse the calls it records for its own
+# reason, `the dev was called with 'true'`: a plant that fails earlier, or is not refused, fails W4.
+warm_plant_old() {
+    cat >"$work/warm/old.sh" <<'OLD'
+fuzz_warm_base_image() {
+    local dev=$1 base present
+    base=$("$dev" @image)
+    "$dev" true
+    present=$(docker image ls -q "$base")
+    if [[ -z $present ]]; then
+        "$dev" @build >&2
+    fi
+    printf '%s\n' "$base"
+}
+OLD
+    echo "$work/warm/old.sh"
+}
+warm_old_fails_the_control() {
+    local planted status=0
+    planted=$(warm_plant_old) || return 1
+    (
+        warm_source=$planted
+        warm_run 1 old
+    ) || {
+        echo "the planted warm-up did not record its calls (status $?)" >&2
+        return 1
+    }
+    # W3's reason, and only it: the message warm_no_container prints for the planted `dev true`.
+    warm_no_container "$work/warm/old.dev" "$work/warm/old.docker" 2>"$work/warm/old.err" || status=$?
+    if [[ $status -eq 0 ]]; then
+        echo "W3's check passed the planted dev true warm-up" >&2
+        return 1
+    fi
+    if ! grep -qF "the dev was called with 'true'" "$work/warm/old.err"; then
+        echo "W3's check failed for another reason: $(tr '\n' ' ' <"$work/warm/old.err")" >&2
+        return 1
+    fi
+}
+
+# W5: the failure cases below. warm_failed_cleanly <name>: the run named <name> recorded no `dev
+# @build`, so a base tag that was never read was not built on.
+warm_failed_cleanly() {
+    local name=$1 built=0
+    if [[ ! -f $work/warm/$name.dev ]]; then
+        echo "the dev was never called ($name)" >&2
+        return 1
+    fi
+    grep -q -x -e '@build' "$work/warm/$name.dev" || built=$?
+    case $built in
+    0)
+        echo "the warm-up built after a failure ($name): $(tr '\n' ' ' <"$work/warm/$name.dev")" >&2
+        return 1
+        ;;
+    1) ;;
+    *)
+        echo "the dev log $work/warm/$name.dev cannot be read (grep exit $built)" >&2
+        return 1
+        ;;
+    esac
+}
+
+warm_failure_stops() { # W5: a failing daemon, then a failing `dev @image`: no build either time.
+    local status=0
+    if (
+        export FAKE_DOCKER_FAIL=1
+        warm_run 1 daemon-fails
+    ); then
+        echo "the warm-up returned 0 although docker image ls failed" >&2
+        status=1
+    fi
+    warm_failed_cleanly daemon-fails || status=1
+    if (
+        export FAKE_DEV_FAIL_IMAGE=1
+        warm_run 1 dev-image-fails
+    ); then
+        echo "the warm-up returned 0 although dev @image failed" >&2
+        status=1
+    fi
+    warm_failed_cleanly dev-image-fails || status=1
+    return "$status"
+}
+
+expect_pass "W1 a_present_base_image_is_only_asked_for" warm_present
+expect_pass "W2 an_absent_base_image_is_built" warm_absent
+expect_pass "W3 the_warm_up_starts_no_container" warm_no_container_across
+expect_pass "W4 the_planted_dev_true_warm_up_fails_W3" warm_old_fails_the_control
+expect_pass "W5 a_failing_daemon_or_dev_stops_the_warm_up" warm_failure_stops
+
 # The live feature half needs cargo and the registry: inside ./dev (`just ci-selftest`). On a host
 # without cargo it fails, unless FUZZ_SELFTEST_HOST=1 says the run is the docker-free part only.
 if command -v cargo >/dev/null; then

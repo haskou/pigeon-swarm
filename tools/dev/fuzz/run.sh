@@ -71,8 +71,9 @@ host() {
         echo "fuzz-run: neither shasum nor sha256sum found" >&2
         exit 2
     fi
-    base=$("$root/dev" @image)
-    "$root/dev" true
+    # The base image, built only when absent, without a container that would create the target volume
+    # empty in a card worktree (PS-1013).
+    base=$(fuzz_warm_base_image "$root/dev")
     hash=$(cat "$here/Dockerfile" <(printf '%s' "$base") | "${digest[@]}" | cut -c1-12)
     tag="pigeon-fuzz:$hash"
     # `image ls -q` prints the id of a present image and nothing for an absent one. The ids are taken

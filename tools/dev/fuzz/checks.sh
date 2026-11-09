@@ -198,6 +198,27 @@ fuzz_check_target() {
     fuzz_fail "unknown target '${1-}' (known: ${FUZZ_TARGETS[*]})"
 }
 
+# fuzz_warm_base_image <dev>: print the base image tag of the fuzz image and make sure that image is
+# there, with `dev @build` only when it is absent. run.sh calls this inside `$(...)`, where errexit does
+# not apply (bash 3.2), so each call here ends in `|| return 1`: a failing daemon, `dev @image` or
+# `dev @build` reaches stderr and stops the run, never read as "absent" and never swallowed.
+# `dev @image` and `dev @build` return before any `docker run`, so no call here starts a container: an
+# extra `dev true` would create the card worktree's target volume (pigeon-target-<card>) empty, and the
+# card tier would pay a cold build (PS-1013).
+fuzz_warm_base_image() {
+    local dev=$1 base present
+    base=$("$dev" @image) || return 1
+    # `image ls -q` prints the id of a present image and nothing for an absent one. Taken on a line of
+    # its own with `|| return 1`, so a daemon error reaches stderr and stops the run, never read as
+    # "absent".
+    present=$(docker image ls -q "$base") || return 1
+    if [[ -z $present ]]; then
+        # Its output goes to stderr: the tag is this function's stdout.
+        "$dev" @build >&2 || return 1
+    fi
+    printf '%s\n' "$base"
+}
+
 # fuzz_judge_run <fuzzer exit status> <log> <corpus folder> <artifact folder>
 fuzz_judge_run() {
     local status=$1 log=$2 corpus=$3 artifacts=$4 seeds units found

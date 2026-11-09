@@ -14,6 +14,12 @@
 //!   `pid_t`; `rustix` 1.1.5 `socket_peercred` builds a non-zero `Pid` from that 0,
 //!   which is undefined behaviour (rustix issue 1698), so `clippy.toml` bans it and
 //!   `zbus::Connection::peer_creds`, which calls it.
+//! - A client that runs as the kernel overflow uid (`/proc/sys/kernel/overflowuid`)
+//!   refuses every peer (ADR 0008 section 2.7, ruling SL-ASK-PS023 F4): a peer in a
+//!   foreign user namespace reads as the overflow uid, so for such a client a
+//!   uid match proves nothing. The file is read once per port call, before any
+//!   socket, at most 16 bytes, and a file that cannot be read or is not a
+//!   decimal `u32` refuses the bus the same way ([`BusFailure::PeerUncheckable`]).
 //! - `method_timeout` bounds a call, not the handshake (F2), so a stopped bus would
 //!   hold `build` for ever. The caller waits on a channel with the deadline, then
 //!   shuts the socket down through a duplicate, which ends the worker, and joins it.
@@ -34,7 +40,9 @@
 
 use std::cell::OnceCell;
 use std::ffi::OsStr;
+use std::fs::File;
 use std::future::Future;
+use std::io::Read;
 use std::net::Shutdown;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::net::UnixStream;
@@ -64,6 +72,14 @@ const CALL_BOUND: Duration = Duration::from_secs(2);
 /// deadline stays, and a store too slow for it is temporary. An absence proof over
 /// many collections can need more calls; it stops here too, as temporary.
 pub(super) const OPERATION_DEADLINE: Duration = Duration::from_secs(10);
+
+/// Where the kernel publishes the uid that an unmapped uid reads as in another
+/// user namespace (`kernel.overflowuid`, default 65534).
+const OVERFLOW_UID_FILE: &str = "/proc/sys/kernel/overflowuid";
+
+/// The most bytes the overflow uid file may hold: ten digits of a `u32`, leading
+/// zeros and the newline fit; anything longer is refused unread (ADR 0008 section 2.7).
+const OVERFLOW_UID_FILE_CAP: usize = 16;
 
 /// The service of the Secret Service API on the bus.
 const SECRET_SERVICE_NAME: &str = "org.freedesktop.secrets";
@@ -207,8 +223,10 @@ mod call_seam {
 /// # Errors
 ///
 /// [`BusFailure::NoBus`] when no socket qualifies, [`BusFailure::Stalled`] when
-/// the deadline passes, [`BusFailure::Unclassified`] when the OS refuses the worker
-/// thread, the failure of `operation` otherwise.
+/// the deadline passes, [`BusFailure::PeerUncheckable`] when this client runs as the
+/// kernel overflow uid or the overflow uid file cannot be read,
+/// [`BusFailure::Unclassified`] when the OS refuses the worker thread, the failure
+/// of `operation` otherwise.
 pub(super) fn run_on_bus<Answer, Operation, Pending>(
     environment: &BusEnvironment,
     operation: Operation,
@@ -247,12 +265,15 @@ where
 /// The first socket of `environment` that accepts and whose peer is this user.
 fn open_checked_stream(environment: &BusEnvironment) -> Result<UnixStream, BusFailure> {
     let effective_uid = geteuid();
+    // Read once per operation and before any socket: a failed read is a verdict
+    // for this operation only, never cached (ADR 0008 section 2.7).
+    let overflow_uid = read_overflow_uid()?;
     let targets = environment
         .targets(effective_uid.as_raw())
         .map_err(|AddressRefused| BusFailure::NoBus)?;
     let mut last_failure = BusFailure::NoBus;
     for target in &targets {
-        match open_one(target, effective_uid) {
+        match open_one(target, effective_uid, overflow_uid) {
             Ok(stream) => return Ok(stream),
             Err(BusFailure::NoBus) => {}
             Err(failure) => last_failure = failure,
@@ -262,7 +283,11 @@ fn open_checked_stream(environment: &BusEnvironment) -> Result<UnixStream, BusFa
 }
 
 /// Connects without blocking and checks the peer before any byte is written.
-fn open_one(target: &SocketTarget, effective_uid: Uid) -> Result<UnixStream, BusFailure> {
+fn open_one(
+    target: &SocketTarget,
+    effective_uid: Uid,
+    overflow_uid: u32,
+) -> Result<UnixStream, BusFailure> {
     let address = match target {
         SocketTarget::Path(path) => SocketAddrUnix::new(OsStr::from_bytes(path)),
         SocketTarget::Abstract(name) => SocketAddrUnix::new_abstract_name(name),
@@ -276,7 +301,7 @@ fn open_one(target: &SocketTarget, effective_uid: Uid) -> Result<UnixStream, Bus
     )
     .map_err(|_| BusFailure::Unclassified)?;
     connect(&socket, &address).map_err(failure_of_connect)?;
-    check_the_peer_is_this_user(peer_credentials_of(&socket)?, effective_uid)?;
+    check_the_peer_is_this_user(peer_credentials_of(&socket)?, effective_uid, overflow_uid)?;
     Ok(UnixStream::from(socket))
 }
 
@@ -290,17 +315,65 @@ fn peer_credentials_of(socket: &impl AsFd) -> Result<UnixCredentials, BusFailure
     getsockopt(socket, PeerCredentials).map_err(|_| BusFailure::Unclassified)
 }
 
-/// Accepts a peer of this user, whatever its pid (ADR 0008 section 2.7, ruling
-/// SL-ASK-PS023): a peer in another pid namespace has pid 0 and the same uid.
+/// The overflow uid of this kernel (`kernel.overflowuid`).
 ///
 /// # Errors
 ///
-/// [`BusFailure::NoBus`] when the peer runs under another uid: the address was
-/// taken over by another local user, and that user gets no byte.
+/// [`BusFailure::PeerUncheckable`] when the file cannot be read or is not a
+/// canonical decimal `u32` ([`parse_overflow_uid`]).
+fn read_overflow_uid() -> Result<u32, BusFailure> {
+    let file = File::open(OVERFLOW_UID_FILE).map_err(|_| BusFailure::PeerUncheckable)?;
+    parse_overflow_uid(file)
+}
+
+/// The overflow uid in `source`: one or more ASCII digits and at most one
+/// trailing newline, a `u32` (leading zeros are the same value, nothing is hashed
+/// or signed). Reads at most [`OVERFLOW_UID_FILE_CAP`] bytes plus one, so a long
+/// source costs a bounded read.
+///
+/// # Errors
+///
+/// [`BusFailure::PeerUncheckable`] for a read error, a source longer than the
+/// cap, an empty one, any byte that is not a digit (`u32::from_str` would take a
+/// leading plus), or a value above `u32::MAX`.
+fn parse_overflow_uid(source: impl Read) -> Result<u32, BusFailure> {
+    let mut text = Vec::with_capacity(OVERFLOW_UID_FILE_CAP + 1);
+    source
+        .take(OVERFLOW_UID_FILE_CAP as u64 + 1)
+        .read_to_end(&mut text)
+        .map_err(|_| BusFailure::PeerUncheckable)?;
+    if text.len() > OVERFLOW_UID_FILE_CAP {
+        return Err(BusFailure::PeerUncheckable);
+    }
+    let digits = text.strip_suffix(b"\n").unwrap_or(&text);
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return Err(BusFailure::PeerUncheckable);
+    }
+    std::str::from_utf8(digits)
+        .ok()
+        .and_then(|digits| digits.parse().ok())
+        .ok_or(BusFailure::PeerUncheckable)
+}
+
+/// Accepts a peer of this user, whatever its pid (ADR 0008 section 2.7, ruling
+/// SL-ASK-PS023): a peer in another pid namespace has pid 0 and the same uid.
+/// A client that runs as `overflow_uid` accepts no peer: an unmapped peer of a
+/// foreign user namespace reads as that uid too (ruling SL-ASK-PS023 F4).
+///
+/// # Errors
+///
+/// [`BusFailure::PeerUncheckable`] when `effective_uid` is `overflow_uid`, before
+/// the uid is compared; [`BusFailure::NoBus`] when the peer runs under another
+/// uid: the address was taken over by another local user, and that user gets no
+/// byte.
 fn check_the_peer_is_this_user(
     peer: UnixCredentials,
     effective_uid: Uid,
+    overflow_uid: u32,
 ) -> Result<(), BusFailure> {
+    if effective_uid.as_raw() == overflow_uid {
+        return Err(BusFailure::PeerUncheckable);
+    }
     if peer.uid() == effective_uid.as_raw() {
         Ok(())
     } else {
@@ -319,6 +392,8 @@ fn failure_of_connect(errno: Errno) -> BusFailure {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::super::store_mark::STORE_MARK_CAP;
     use super::*;
 
@@ -336,6 +411,12 @@ mod tests {
     }
 
     const A_VISIBLE_PID: i32 = 4242;
+
+    /// An overflow uid that is not `uid`, so a test of a client that runs as `uid`
+    /// never meets the overflow refusal.
+    fn an_overflow_uid_other_than(uid: Uid) -> u32 {
+        uid.as_raw().wrapping_add(1)
+    }
     /// The kernel overflow uid (`/proc/sys/kernel/overflowuid`, default 65534):
     /// what an unmapped uid of another user namespace reads as.
     const OVERFLOW_UID: u32 = 65_534;
@@ -345,7 +426,11 @@ mod tests {
         let this_user = geteuid();
 
         assert_eq!(
-            check_the_peer_is_this_user(a_peer(0, this_user.as_raw()), this_user),
+            check_the_peer_is_this_user(
+                a_peer(0, this_user.as_raw()),
+                this_user,
+                an_overflow_uid_other_than(this_user)
+            ),
             Ok(())
         );
     }
@@ -355,7 +440,11 @@ mod tests {
         let this_user = geteuid();
 
         assert_eq!(
-            check_the_peer_is_this_user(a_peer(A_VISIBLE_PID, this_user.as_raw()), this_user),
+            check_the_peer_is_this_user(
+                a_peer(A_VISIBLE_PID, this_user.as_raw()),
+                this_user,
+                an_overflow_uid_other_than(this_user)
+            ),
             Ok(())
         );
     }
@@ -366,24 +455,120 @@ mod tests {
 
         for pid in [0, A_VISIBLE_PID] {
             assert_eq!(
-                check_the_peer_is_this_user(a_peer(pid, 1001), this_user),
+                check_the_peer_is_this_user(a_peer(pid, 1001), this_user, OVERFLOW_UID),
                 Err(BusFailure::NoBus)
             );
             assert_eq!(
-                check_the_peer_is_this_user(a_peer(pid, 0), this_user),
+                check_the_peer_is_this_user(a_peer(pid, 0), this_user, OVERFLOW_UID),
                 Err(BusFailure::NoBus)
             );
         }
     }
 
-    /// The overflow uid is compared like any other uid (ruling SL-ASK-PS023 F4
-    /// leaves the case of a client that runs as it to a card of its own).
+    /// A peer that reads as the overflow uid is compared like any other uid for a
+    /// client of another uid; the client that runs as the overflow uid itself is
+    /// the case of the tests below (ADR 0008 section 2.7, ruling SL-ASK-PS023 F4).
     #[test]
     fn a_peer_of_the_overflow_uid_is_no_bus_for_another_user() {
         assert_eq!(
-            check_the_peer_is_this_user(a_peer(0, OVERFLOW_UID), Uid::from_raw(1000)),
+            check_the_peer_is_this_user(a_peer(0, OVERFLOW_UID), Uid::from_raw(1000), OVERFLOW_UID),
             Err(BusFailure::NoBus)
         );
+    }
+
+    #[test]
+    fn a_client_running_as_the_overflow_uid_refuses_a_peer_of_its_own_uid() {
+        let overflow_client = Uid::from_raw(OVERFLOW_UID);
+
+        for pid in [0, A_VISIBLE_PID] {
+            assert_eq!(
+                check_the_peer_is_this_user(
+                    a_peer(pid, OVERFLOW_UID),
+                    overflow_client,
+                    OVERFLOW_UID
+                ),
+                Err(BusFailure::PeerUncheckable)
+            );
+        }
+    }
+
+    #[test]
+    fn a_client_that_is_not_the_overflow_uid_accepts_its_own_uid() {
+        assert_eq!(
+            check_the_peer_is_this_user(a_peer(0, 1000), Uid::from_raw(1000), OVERFLOW_UID),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn the_refusal_follows_the_overflow_uid_the_kernel_reports() {
+        let client = Uid::from_raw(70_000);
+        assert_eq!(
+            check_the_peer_is_this_user(a_peer(0, 70_000), client, 70_000),
+            Err(BusFailure::PeerUncheckable)
+        );
+        let default_overflow_client = Uid::from_raw(OVERFLOW_UID);
+        assert_eq!(
+            check_the_peer_is_this_user(a_peer(0, OVERFLOW_UID), default_overflow_client, 70_000),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_canonical_overflow_uid_file_is_read() {
+        let padded = format!("{:0>15}\n", 65_534);
+        for (text, value) in [
+            ("65534\n", 65_534),
+            ("65534", 65_534),
+            ("0\n", 0),
+            ("4294967295\n", u32::MAX),
+            (padded.as_str(), 65_534),
+        ] {
+            assert_eq!(parse_overflow_uid(Cursor::new(text)), Ok(value), "{text:?}");
+        }
+    }
+
+    /// A reader that always fails, as a procfs file that cannot be read does.
+    struct UnreadableFile;
+
+    impl Read for UnreadableFile {
+        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_not_one_canonical_decimal_refuses_the_bus() {
+        let too_long = format!("{:0>16}\n", 65_534);
+        let huge = "9".repeat(1 << 20);
+        for text in [
+            "",
+            "\n",
+            "+65534\n",
+            " 65534\n",
+            "65534 \n",
+            "65534\n\n",
+            "6553a\n",
+            "4294967296\n",
+            too_long.as_str(),
+            huge.as_str(),
+        ] {
+            assert_eq!(
+                parse_overflow_uid(Cursor::new(text)),
+                Err(BusFailure::PeerUncheckable),
+                "{:?}",
+                &text[..text.len().min(20)]
+            );
+        }
+        assert_eq!(
+            parse_overflow_uid(UnreadableFile),
+            Err(BusFailure::PeerUncheckable)
+        );
+    }
+
+    #[test]
+    fn the_kernel_overflow_uid_file_of_this_host_is_read() {
+        assert!(read_overflow_uid().is_ok());
     }
 
     #[test]
@@ -399,7 +584,11 @@ mod tests {
             u32::try_from(peer.pid()).expect("a visible pid"),
             std::process::id()
         );
-        assert_eq!(check_the_peer_is_this_user(peer, geteuid()), Ok(()));
+        let overflow_uid = read_overflow_uid().expect("the kernel reports its overflow uid");
+        assert_eq!(
+            check_the_peer_is_this_user(peer, geteuid(), overflow_uid),
+            Ok(())
+        );
     }
 
     #[test]

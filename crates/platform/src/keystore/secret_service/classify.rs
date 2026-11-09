@@ -45,6 +45,12 @@ pub(super) enum BusFailure {
     /// included: the Secret Service was there a call ago, so a first-run `Absent`
     /// would set up T2 for good (ADR 0008 section 2.3 rule 3).
     OwnerLeft,
+    /// The peer cannot be told from another user: this client runs as the kernel
+    /// overflow uid, or the overflow uid file cannot be read (ADR 0008 section 2.7,
+    /// ruling SL-ASK-PS023 F4). Temporary, never `Absent`: a bus exists, so a first-run
+    /// `Absent` would set up T2 for good on a transient read failure or a client
+    /// that is `nobody` (ADR 0008 section 2.3 rules 1 and 3).
+    PeerUncheckable,
     /// Anything else: an I/O error, a malformed reply, a new `zbus` error.
     Unclassified,
 }
@@ -103,7 +109,9 @@ pub(super) fn store_error_of(failure: &BusFailure) -> FactorSourceError {
         BusFailure::Named(name) if name == IS_LOCKED => STORE_LOCKED,
         BusFailure::Named(name) if name == NO_SESSION => ADAPTER_FAULT,
         BusFailure::Answered(error) => *error,
-        BusFailure::Named(_) | BusFailure::Unclassified => UNCLASSIFIED,
+        BusFailure::Named(_) | BusFailure::Unclassified | BusFailure::PeerUncheckable => {
+            UNCLASSIFIED
+        }
     }
 }
 
@@ -192,6 +200,19 @@ mod tests {
         assert_eq!(
             delete_outcome_of(&BusFailure::OwnerLeft),
             Err(BusFailure::OwnerLeft)
+        );
+    }
+
+    #[test]
+    fn an_uncheckable_peer_is_temporary_unclassified_never_absent_or_key_loss() {
+        assert_eq!(
+            availability_of(&BusFailure::PeerUncheckable),
+            Availability::Temporary(TemporaryReason::Unclassified)
+        );
+        assert_eq!(store_error_of(&BusFailure::PeerUncheckable), UNCLASSIFIED);
+        assert_eq!(
+            delete_outcome_of(&BusFailure::PeerUncheckable),
+            Err(BusFailure::PeerUncheckable)
         );
     }
 

@@ -368,7 +368,11 @@ Rules:
   `Temporary(Unclassified)`, never a panic.
 - **The bus:** the address must be `unix:path=` or `unix:abstract=` in every entry, or the whole address is
   refused; an unset address means `$XDG_RUNTIME_DIR/bus`, else `/run/user/<euid>/bus`. The peer uid of the socket must
-  equal the euid before the first byte is sent. Only the uid is compared and the pid is never read: a
+  equal the euid before the first byte is sent, and a client whose euid is the kernel overflow uid
+  (`/proc/sys/kernel/overflowuid`) accepts no peer: an unmapped peer of a foreign user namespace reads as that uid, so
+  a uid match proves nothing for it. The file is read once per port call, before any socket, up to 16 bytes, and must be
+  one decimal `u32` (digits and at most one trailing newline); a file that cannot be read or does not parse refuses the
+  bus the same way (`BusFailure::PeerUncheckable`; ruling SL-ASK-PS023 F4, holder SL-HOLD-PS983). Only the uid is compared and the pid is never read: a
   peer in another pid namespace (Flatpak, bubblewrap, firejail, a container without a shared pid namespace) has pid 0
   in `SO_PEERCRED` and the same uid, and is accepted on the uid alone. The credentials are read through `nix`
   `PeerCredentials`, whose `ucred` holds a plain `pid_t`; `rustix` 1.1.5 `socket_peercred` and `zbus`
@@ -394,7 +398,9 @@ Rules:
   limits of R4 (section 3). Closing card: PS-1071 (M1.6, the store mark read at both ends of every multi-call operation).
 - **`available()`:** no reachable bus or no peer of this uid (no socket, a refused address, `ENOENT`, `ECONNREFUSED`, a
   peer of another uid, `ServiceUnknown`, `NameHasNoOwner` on the first call) is `Absent`; the same names on
-  a call to the pinned owner are `Temporary(ServiceUnavailable)` (The bus, above). No default collection is
+  a call to the pinned owner are `Temporary(ServiceUnavailable)` (The bus, above). An uncheckable peer (a client that
+  runs as the overflow uid, an unreadable overflow uid file) is `Temporary(Unclassified)`, never `Absent`: a bus exists,
+  and a first-run `Absent` would set up T2 for good on a transient read failure (2.3 rules 1 and 3). No default collection is
   `Temporary(Unclassified)`, a locked default collection `Temporary(StoreLocked)`, anything else `Temporary`. Only an
   unlocked default collection is `Present`.
 - **`prepare_locator`, `create`, `remove`, `raw_output`:** the same failures are `Temporary(ServiceUnavailable)`, never `Absent` and never key
@@ -1046,3 +1052,4 @@ the node image (one-time pull).
 | 2026-11-08 | PS-1018 (ruling O7, security-lead SL-RULE-PS1018) | Fact K7: the TPM public and private blobs are kept in the locator file of 2.10 (not in the database) and the HMAC input is the fixed 32-byte input of 2.4 and 2.8 row `0x04`, the same on every install; K7 is marked as S6 research |
 | 2026-11-08 | PS-1018 (closers, producer decision on SL-RULE-PS1018) | Every residual names its closing card and milestone: the Linux adapter residual of 2.3 rule 7 (b) PS-1070 (M5); R4, the profile removal and the failed set-up PS-969 (M1.6); the library wipe of 2.7 rule 1 PS-094, PS-095, PS-096 (M4) and PS-840 (M1.5); the window of 2.7 (The bus) PS-1071 (M1.6); the mark loss that reads `Temporary` for good PS-1072 (M4). The sentences stand after the frozen texts, which are unchanged |
 | 2026-11-08 | PS-1018 (rewrite, technical-director) | The body states only the decision in force: amendment marks, card-order narration and S6 drafts are out of the body, kept where a cited heading (2.10, 2.12) or a bullet title that code cites by name carries a card tag. No rule is added, dropped or changed in meaning beyond the rulings above; the signed and confirmed residual texts, the threat-model text, the vectors of 2.11, the UI strings and every row of this log are byte for byte as before |
+| 2026-11-09 | PS-983 (security-lead SL-HOLD-PS983) | 2.7 The bus and `available()`: a client whose euid is the kernel overflow uid refuses every peer, and an unreadable or non-canonical `/proc/sys/kernel/overflowuid` refuses the bus; both are `BusFailure::PeerUncheckable`, `Temporary(Unclassified)`, never `Absent` (ruling SL-ASK-PS023 F4). A client of that uid with no socket reachable reads `NoBus`, `Absent`: no bus exists |

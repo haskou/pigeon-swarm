@@ -16,9 +16,19 @@
 #
 # Exit codes: 0 every stage passed, 1 at least one stage failed, 2 usage error.
 
-# Runs one stage in the foreground; its exit status is the stage's.
+# Runs one stage in the foreground; its exit status is the stage's. The stage starts in a subshell
+# with no variable of the `JUST_` namespace: `just` reads `JUST_NO_DEPS`, `JUST_DRY_RUN`,
+# `JUST_JUSTFILE` and more from its environment, so a justfile `export`, `set export`, a recipe
+# prefix or an outer variable could make a stage skip its dependencies (the lint oracle of
+# `clippy`), run dry or read another justfile. The rule is the namespace, never a list of names
+# (ADR 0004 section 10, row 6; `tools/dev/ci-stages-selftest.sh`, Q2 and Q4). A variable that cannot be
+# unset (a read-only one, `declare -rx`, set by a `BASH_ENV` file) stops the stage: `|| exit 1`, because
+# `set -e` is off inside the `if` of `ci_run_stages` and the stage would run with the variable.
 ci_stage_invoke() {
-    "${CI_STAGE_CMD:-just}" "$1"
+    (
+        unset "${!JUST_@}" || exit 1
+        "${CI_STAGE_CMD:-just}" "$1"
+    )
 }
 
 # Prints the summary table for the parallel arrays `ci_names`, `ci_codes` and

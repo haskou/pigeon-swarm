@@ -27,9 +27,10 @@ ci:
     CI_STAGE_CMD={{ quote(just_executable()) }} bash tools/dev/ci-stages.sh {{ ci_stages }}
 
 # Self-tests of the stage runner and of the tooling around it, with planted-bug controls. Every step
-# but the last needs no Docker; the last runs each clippy row of `just clippy` against planted code with
-# the real cargo (tools/dev/clippy-conf-dir-selftest.sh, PS-912), so run the recipe through the toolchain
-# container.
+# but the last two is docker-free: `lint-oracle-selftest.sh` runs the compiler oracle of the clippy stage
+# against every route of a flag file, and `clippy-conf-dir-selftest.sh` runs each clippy row of
+# `just clippy` against planted code (PS-912), both with the real cargo, so run the recipe through the
+# toolchain container.
 ci-selftest:
     bash tools/dev/ci-stages-selftest.sh
     bash tools/dev/scratch-mount-selftest.sh
@@ -45,6 +46,7 @@ ci-selftest:
     bash tools/dev/product-member-check-selftest.sh
     bash tools/dev/nextest-groups-selftest.sh
     bash tools/dev/ci-crate-selftest.sh
+    bash tools/dev/lint-oracle-selftest.sh
     bash tools/dev/clippy-conf-dir-selftest.sh
 
 # Card tier, owner mode (PS-624, PS-953): fmt and clippy of the named packages and all their
@@ -112,7 +114,8 @@ fmt:
 # - The Windows half of `pigeon-win32` (every `unsafe` block, `undocumented_unsafe_blocks`) is
 #   `cfg(windows)`: its own row, all targets. `tools/dev/clippy-conf-dir-selftest.sh` counts these rows
 #   and runs each one against planted code (`just ci-selftest`).
-clippy:
+# - The dependency `lint-oracle` runs first: no row starts when it is red (below).
+clippy: lint-oracle
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-node --locked -- -D warnings
@@ -122,6 +125,18 @@ clippy:
     cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-platform --target aarch64-apple-darwin --locked --no-deps -- -D warnings
     cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D warnings
+
+# The compiler oracle of the clippy rows (ADR 0004 section 10, rows 6 and 7). It runs four planted
+# crates per (target, profile, all-targets) tuple of the rows above, in the environment it inherited,
+# and requires the compiler to refuse a source `allow(unsafe_code)` under the inherited forbid and a
+# disallowed method and type, to report no compiler flag at all, and to refuse an `unsafe` block with
+# no safety comment in a leaf; then it compares the text of `clippy` and of this recipe with the
+# reviewed one. It is a dependency of `clippy`, not a line of it: the rows stay plain `cargo clippy`
+# lines, and a shebang or a script recipe would hide its red. tools/dev/lint-oracle.sh is the oracle,
+# tools/dev/lint-oracle-selftest.sh proves it per route, tools/dev/clippy-conf-dir-selftest.sh proves
+# that this recipe is the dependency of `clippy` and that its red stops the rows.
+lint-oracle:
+    bash tools/dev/lint-oracle.sh
 
 # Unit and integration tests; an empty workspace passes. nextest runs 4 tests at a
 # time, with at most 2 real-Argon2id tests and 1 nested-cargo test among them

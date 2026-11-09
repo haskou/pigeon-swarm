@@ -25,6 +25,11 @@
 # `just ci-selftest`, which needs cargo: run it through ./dev). Sourced, only the docker-free
 # checks of the first half run.
 #
+# The compiler oracle (tools/dev/lint-oracle.sh, ADR 0004 section 10) is a dependency of the `clippy` recipe and
+# sources `CLIPPY_ROWS` from this file. It cannot judge its own recipe (a shebang line on `lint-oracle` swallows
+# its red), so what ties it to `clippy` is proved here: `oracle_checks` (docker-free, a stub oracle and planted
+# recipes) and `clippy_oracle_environment_checks` (real cargo, a variable exported to an empty directory).
+#
 # Uses from the caller: $here, $work, fail, live_* helpers, cc_* functions.
 
 # The stage with the variable exported to an empty clippy.toml (it must drop it).
@@ -104,7 +109,8 @@ assert_clippy_stage() {
     clippy_calls_unset "$calls_log" 2 "ci-crate clippy stage"
 }
 
-# assert_clippy_recipes <justfile copy>: every recipe that runs clippy.
+# assert_clippy_recipes <justfile copy>: every recipe that runs clippy (with `--no-deps`: the oracle that
+# `clippy` depends on is not the subject here, see `assert_oracle_stops_clippy`).
 assert_clippy_recipes() {
     local justfile=$1 log=$clippy_env_dir/recipes.log recipe expected ran=0 found
     : >"$log"
@@ -117,7 +123,7 @@ assert_clippy_recipes() {
         if just --justfile "$justfile" --show "$recipe" | grep -E '^    [^#]*cargo clippy ' >/dev/null; then
             ran=$((ran + 1))
             env PATH="$clippy_env_dir/bin:$PATH" CLIPPY_ENV_LOG="$log" CLIPPY_CONF_DIR="$clippy_env_dir/conf" \
-                just --justfile "$justfile" --working-directory "$clippy_env_dir" "$recipe" \
+                just --justfile "$justfile" --working-directory "$clippy_env_dir" --no-deps "$recipe" \
                 >"$clippy_env_dir/recipe.out" 2>&1 \
                 || { echo "recipe $recipe failed with the fake cargo: $(head -n 5 "$clippy_env_dir/recipe.out")"; return 1; }
         fi
@@ -131,6 +137,8 @@ assert_clippy_recipes() {
 # just run the whole body as one script without `-e`, and only the last row's status would count. A fake
 # cargo exits 101 for one row at a time; the recipe must exit non-zero for each of the reviewed rows, and
 # must have run that row. With every row green it must exit 0 (a recipe that always fails proves nothing).
+# `--no-deps`: the dependency `lint-oracle` is the subject of `assert_oracle_stops_clippy`, and its script is
+# not in this folder.
 assert_clippy_rows_fail_the_recipe() {
     local justfile=$1 entry label row log=$clippy_env_dir/red.log
     mkdir -p "$clippy_env_dir/redbin"
@@ -149,7 +157,7 @@ SH
     chmod +x "$clippy_env_dir/redbin/cargo"
     : >"$log"
     env PATH="$clippy_env_dir/redbin:$PATH" CLIPPY_RED_ARGS= CLIPPY_RED_LOG="$log" \
-        just --justfile "$justfile" --working-directory "$clippy_env_dir" clippy >"$clippy_env_dir/red.out" 2>&1 \
+        just --justfile "$justfile" --working-directory "$clippy_env_dir" --no-deps clippy >"$clippy_env_dir/red.out" 2>&1 \
         || { echo "the clippy recipe fails with every row green: $(head -n 5 "$clippy_env_dir/red.out")"; return 1; }
     for entry in "${CLIPPY_ROWS[@]}"; do
         label=${entry%%|*}
@@ -157,7 +165,7 @@ SH
         row=${row#cargo }
         : >"$log"
         if env PATH="$clippy_env_dir/redbin:$PATH" CLIPPY_RED_ARGS="$row" CLIPPY_RED_LOG="$log" \
-            just --justfile "$justfile" --working-directory "$clippy_env_dir" clippy >"$clippy_env_dir/red.out" 2>&1; then
+            just --justfile "$justfile" --working-directory "$clippy_env_dir" --no-deps clippy >"$clippy_env_dir/red.out" 2>&1; then
             echo "a red '$label' row does not turn the clippy recipe red"
             return 1
         fi
@@ -165,7 +173,56 @@ SH
     done
 }
 
-# plant_clippy_env <name> <kind: stage|recipes|rows|redrows> <file> <exact text> <replacement>: the
+# assert_oracle_stops_clippy <justfile copy>: `just clippy` runs the oracle first, and a red oracle stops it
+# before any row. A stub oracle (the recipe runs `bash tools/dev/lint-oracle.sh` in the working directory)
+# records that it ran and exits 101; a fake cargo records every clippy call. The recipe must exit non-zero
+# with the stub having run and no clippy call made. The text of the recipe cannot show this: the oracle cannot
+# judge its own recipe (a shebang line on `lint-oracle` swallows its red), so it is proved by running.
+# The control, a green stub, must let the recipe run every reviewed row.
+assert_oracle_stops_clippy() {
+    local justfile=$1 folder=$clippy_env_dir/oracle-stop log=$clippy_env_dir/oracle-stop.log
+    rm -rf "$folder"
+    mkdir -p "$folder/tools/dev"
+    cat >"$folder/tools/dev/lint-oracle.sh" <<'SH'
+#!/usr/bin/env bash
+# Stub oracle: records that it ran and exits with the code the test asks for.
+touch oracle-ran
+exit "${ORACLE_STUB_EXIT:-0}"
+SH
+    : >"$log"
+    if ORACLE_STUB_EXIT=0 PATH="$clippy_env_dir/bin:$PATH" CLIPPY_ENV_LOG="$log" \
+        just --justfile "$justfile" --working-directory "$folder" clippy >"$folder/green.out" 2>&1; then
+        :
+    else
+        echo "the clippy recipe fails with a green oracle: $(head -n 5 "$folder/green.out")"
+        return 1
+    fi
+    [[ -e $folder/oracle-ran ]] || { echo "the clippy recipe never ran the oracle"; return 1; }
+    [[ $(grep -c . "$log" || true) -eq ${#CLIPPY_ROWS[@]} ]] \
+        || { echo "with a green oracle the recipe ran $(grep -c . "$log" || true) rows, want ${#CLIPPY_ROWS[@]}"; return 1; }
+    rm -f "$folder/oracle-ran"
+    : >"$log"
+    if ORACLE_STUB_EXIT=101 PATH="$clippy_env_dir/bin:$PATH" CLIPPY_ENV_LOG="$log" \
+        just --justfile "$justfile" --working-directory "$folder" clippy >"$folder/red.out" 2>&1; then
+        echo "a red oracle does not turn the clippy recipe red"
+        return 1
+    fi
+    [[ -e $folder/oracle-ran ]] || { echo "the clippy recipe never ran the oracle (red run)"; return 1; }
+    [[ $(grep -c . "$log" || true) -eq 0 ]] || { echo "a red oracle did not stop the rows: $(grep -c . "$log" || true) clippy calls"; return 1; }
+}
+
+# assert_ci_stages_keep_clippy <justfile copy>: the stage list of `just ci` holds the word `clippy`, so the
+# stage that depends on the oracle runs at all.
+assert_ci_stages_keep_clippy() {
+    local stages
+    stages=$(just --justfile "$1" --evaluate ci_stages) || { echo "the justfile has no ci_stages"; return 1; }
+    case " $stages " in
+        *" clippy "*) ;;
+        *) echo "ci_stages has no clippy stage: $stages"; return 1 ;;
+    esac
+}
+
+# plant_clippy_env <name> <kind: stage|recipes|rows|redrows|oracle|stages> <file> <exact text> <replacement>: the
 # checks must reject the copy. The text must exist exactly once.
 plant_clippy_env() {
     local name=$1 kind=$2 source_file=$3 needle=$4 replacement=$5 check copy
@@ -188,6 +245,8 @@ open(target, "w", encoding="utf-8").write(text.replace(needle, replacement))
         recipes) check=assert_clippy_recipes ;;
         rows) check=assert_clippy_rows_listed ;;
         redrows) check=assert_clippy_rows_fail_the_recipe ;;
+        oracle) check=assert_oracle_stops_clippy ;;
+        stages) check=assert_ci_stages_keep_clippy ;;
         *) fail "planted clippy-env bug '$name': unknown kind $kind"; return 0 ;;
     esac
     if "$check" "$copy" >/dev/null 2>&1; then
@@ -241,7 +300,44 @@ audit_pass_exception_checks() {
     plant_audit_exception mention-in-another-source support/src/main.rs '// CLIPPY_CONF_DIR'
 }
 
-# Runs the docker-free checks; the caller defines $work, $here and fail.
+# The oracle is the dependency of `clippy` and its red stops every row (SL-HOLD-PS956). The oracle cannot
+# check its own recipe, so these controls live here, next to the rows check.
+oracle_checks() {
+    local justfile="$here/../../justfile" oracle_recipe=$'\nlint-oracle:\n    bash tools/dev/lint-oracle.sh\n'
+    if out=$(assert_oracle_stops_clippy "$justfile" 2>&1); then
+        echo "ok: a red oracle stops the clippy recipe before any row, a green one lets the ${#CLIPPY_ROWS[@]} rows run"
+    else
+        fail "$out"
+    fi
+    if out=$(assert_ci_stages_keep_clippy "$justfile" 2>&1); then
+        echo "ok: the stage list of just ci keeps the clippy stage"
+    else
+        fail "$out"
+    fi
+    plant_clippy_env oracle-dependency-removed oracle "$justfile" $'\nclippy: lint-oracle\n' $'\nclippy:\n'
+    plant_clippy_env oracle-recipe-with-a-shebang oracle "$justfile" "$oracle_recipe" $'\nlint-oracle:\n    #!/usr/bin/env bash\n    bash tools/dev/lint-oracle.sh\n    true\n'
+    plant_clippy_env oracle-recipe-with-a-script-attribute oracle "$justfile" "$oracle_recipe" $'\n[script("bash")]\nlint-oracle:\n    bash tools/dev/lint-oracle.sh\n    true\n'
+    plant_clippy_env oracle-recipe-defined-twice oracle "$justfile" "$oracle_recipe" "$oracle_recipe"$'\nset allow-duplicate-recipes\n\nlint-oracle:\n    true\n'
+    plant_clippy_env stage-list-loses-clippy stages "$justfile" 'ci_stages := "fmt clippy deny' 'ci_stages := "fmt deny'
+}
+
+# Writes the fake cargo of the docker-free checks into `$clippy_env_dir/bin`: every `cargo clippy` call writes
+# "<variable or unset>|<arguments>" to `$CLIPPY_ENV_LOG`.
+clippy_fake_cargo() {
+    mkdir -p "$clippy_env_dir/bin"
+    cat >"$clippy_env_dir/bin/cargo" <<'SH'
+#!/usr/bin/env bash
+# Fake cargo: every `cargo clippy` call writes "<variable or unset>|<arguments>".
+if [ "${1:-}" = clippy ]; then
+    printf '%s|%s\n' "${CLIPPY_CONF_DIR-unset}" "$*" >>"$CLIPPY_ENV_LOG"
+fi
+exit 0
+SH
+    chmod +x "$clippy_env_dir/bin/cargo"
+}
+
+# Runs the docker-free checks; the caller defines $work, $here and fail. `just` is required: a missing tool is a
+# failure, never a skipped check (SL-PS956-REV finding 6).
 clippy_conf_dir_fake_checks() {
     # shellcheck disable=SC2154
     clippy_env_dir=$work/clippy-env
@@ -253,15 +349,7 @@ clippy_conf_dir_fake_checks() {
     # The recipes that build the guard tool clean it first (PS-953): a no-op stand-in for that script.
     mkdir -p "$clippy_env_dir/tools/dev"
     : >"$clippy_env_dir/tools/dev/guards-clean.sh"
-    cat >"$clippy_env_dir/bin/cargo" <<'SH'
-#!/usr/bin/env bash
-# Fake cargo: every `cargo clippy` call writes "<variable or unset>|<arguments>".
-if [ "${1:-}" = clippy ]; then
-    printf '%s|%s\n' "${CLIPPY_CONF_DIR-unset}" "$*" >>"$CLIPPY_ENV_LOG"
-fi
-exit 0
-SH
-    chmod +x "$clippy_env_dir/bin/cargo"
+    clippy_fake_cargo
 
     # The recorder itself works: a call that keeps the variable is seen.
     : >"$clippy_env_dir/recorder.log"
@@ -294,10 +382,10 @@ SH
         else
             fail "$out"
         fi
-        plant_clippy_env recipe-with-a-shebang redrows "$here/../../justfile" $'\nclippy:\n' $'\nclippy:\n    #!/usr/bin/env bash\n'
-        plant_clippy_env recipe-with-a-script-attribute redrows "$here/../../justfile" $'\nclippy:\n' $'\n[script("bash")]\nclippy:\n'
+        plant_clippy_env recipe-with-a-shebang redrows "$here/../../justfile" $'\nclippy: lint-oracle\n' $'\nclippy: lint-oracle\n    #!/usr/bin/env bash\n'
+        plant_clippy_env recipe-with-a-script-attribute redrows "$here/../../justfile" $'\nclippy: lint-oracle\n' $'\n[script("bash")]\nclippy: lint-oracle\n'
     else
-        echo "skip: justfile clippy recipes (just is not installed; ./dev just ci-selftest runs them)"
+        fail "just is not installed: the justfile clippy recipes cannot be checked (run it through ./dev)"
     fi
 }
 
@@ -470,6 +558,29 @@ clippy_rows_probe_checks() {
     rows_cap_control "negative control, RUSTFLAGS=@argfile holding the cap" "@$work/rows/cap.args"
 }
 
+# The oracle inherits the whole environment (SL-HOLD-PS956, case P7): a clippy configuration directory
+# exported to an empty folder drops the ban list of the planted crate, and the oracle must name it. Run
+# through the recipe (`just lint-oracle`), the one `unexport` line of the justfile removes the variable and the
+# oracle is green: the same control the rows have.
+clippy_oracle_environment_checks() {
+    local empty=$work/oracle-empty-conf status=0 output
+    mkdir -p "$empty"
+    : >"$empty/clippy.toml"
+    output=$(CLIPPY_CONF_DIR=$empty bash tools/dev/lint-oracle.sh 2>&1) || status=$?
+    if [[ $status -ne 0 && $output == *"case ban did not refuse the planted code"* ]]; then
+        echo "ok: the oracle names the ban case when the variable points clippy at an empty directory"
+    else
+        fail "oracle, variable exported to an empty directory: status $status, output: $(printf '%s\n' "$output" | head -n 5)"
+    fi
+    status=0
+    output=$(CLIPPY_CONF_DIR=$empty just lint-oracle 2>&1) || status=$?
+    if [[ $status -eq 0 ]]; then
+        echo "ok: the lint-oracle recipe drops the variable, so the oracle is green with it exported"
+    else
+        fail "oracle recipe, variable exported to an empty directory: status $status, output: $(printf '%s\n' "$output" | head -n 5)"
+    fi
+}
+
 # The entry point: `bash tools/dev/clippy-conf-dir-selftest.sh`, run through ./dev (needs cargo, just and the
 # target components of the image). A missing tool is a failure, never a skipped row.
 clippy_rows_selftest_main() {
@@ -497,6 +608,9 @@ clippy_rows_selftest_main() {
     plant_clippy_env rows-gain-all-targets rows "$root/justfile" '    cargo clippy -p pigeon-node --locked -- -D warnings' '    cargo clippy -p pigeon-node --all-targets --locked -- -D warnings'
     plant_clippy_env rows-lint-the-wrong-package rows "$root/justfile" 'cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets' 'cargo clippy -p pigeon-platform --target x86_64-pc-windows-msvc --no-deps'
     clippy_rows_probe_checks "$root"
+    clippy_fake_cargo
+    oracle_checks
+    clippy_oracle_environment_checks
     [[ $failures -eq 0 ]] || { echo "clippy rows self-test: $failures failure(s)" >&2; exit 1; }
     echo "clippy rows self-test: ok"
 }

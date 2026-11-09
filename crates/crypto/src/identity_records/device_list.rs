@@ -45,6 +45,7 @@ mod entry;
 mod learn;
 mod merge;
 pub mod observation;
+pub mod room;
 
 use self::entry::{Entry, KeyBytes};
 use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded_with};
@@ -247,6 +248,8 @@ pub struct VerifiedDeviceList {
     account_id: AccountId,
     version: u64,
     devices: DeviceSet,
+    /// Entries a reload dropped but the held state still counts against the cap (`room`).
+    freed_entries: usize,
 }
 
 impl VerifiedDeviceList {
@@ -261,8 +264,8 @@ impl VerifiedDeviceList {
     /// the received ones alone (security-lead finding on PS-020; ADR 0011
     /// section 2.6, merge list, point 4): an owner device may publish a higher version that
     /// did not see a revocation yet, and replacing would bring the revoked key
-    /// back. The result carries the received version. If the join would pass
-    /// [`MAX_DEVICE_ENTRIES`], the result is `known` with the received
+    /// back. The result carries the received version. If the join, plus the
+    /// freed entries of `known` (`room`), would pass [`MAX_DEVICE_ENTRIES`], the result is `known` with the received
     /// tombstones applied by the rule of [`Self::learn_from_stale`] and no
     /// listed key added (a revocation the contact has room for is never lost).
     ///
@@ -294,20 +297,24 @@ impl VerifiedDeviceList {
         let received = DeviceSet::from_entries(&signed.fields.devices)?;
         let known_version = known.map(|known| known.version);
         verify_decoded_with(&signed, keys, None, known_version, before_signature)?;
-        let devices = merge::join_known(known.map(|known| &known.devices), received)?;
+        let held = known.map(|known| (&known.devices, known.freed_entries));
+        let (devices, freed_entries) = merge::join_known(held, received)?;
         Ok(Self {
             account_id: keys.account_id,
             version: signed.fields.version,
             devices,
+            freed_entries,
         })
     }
 
-    /// A list from stored parts (the node's join state, `device_join`).
+    /// A list from stored parts (the node's join state, `device_join`); it
+    /// carries no freed entries (`room`).
     pub(super) const fn stored(account_id: AccountId, version: u64, devices: DeviceSet) -> Self {
         Self {
             account_id,
             version,
             devices,
+            freed_entries: 0,
         }
     }
 

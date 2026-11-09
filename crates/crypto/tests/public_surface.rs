@@ -694,6 +694,9 @@ fn every_identity_record_function_has_the_documented_signature() {
         VerifiedDeviceList::merge;
     let _: fn(&VerifiedDeviceList, DeviceId) -> Option<RemoteDevice> =
         VerifiedDeviceList::active_device;
+    let _: fn(&VerifiedDeviceList) -> usize = VerifiedDeviceList::held_entry_count;
+    let _: fn(&VerifiedDeviceList, usize) -> Result<VerifiedDeviceList, RecordError> =
+        VerifiedDeviceList::with_held_entry_count;
     let _: for<'a> fn(&'a RemoteDevice) -> &'a AccountId = RemoteDevice::account_id;
     let _: fn(&RemoteDevice) -> DeviceId = RemoteDevice::device_id;
     let _: for<'a> fn(&'a RemoteDevice) -> &'a DeviceAuthPublicKey = RemoteDevice::key;

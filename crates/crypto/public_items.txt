@@ -752,6 +752,8 @@ fn identity_records::device_list::observation::transition::ObservedTransition::o
 fn identity_records::device_list::observation::transition::ObservedTransition::observe_received(bytes:&[u8],keys:&AccountKeys,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::observe_verified(list:&VerifiedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::recovery(baseline:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
+fn identity_records::device_list::room::VerifiedDeviceList::held_entry_count(&self)->usize
+fn identity_records::device_list::room::VerifiedDeviceList::with_held_entry_count(&self,count:usize)->Result<Self,RecordError>
 fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 fn identity_records::identity_doc::VerifiedIdentityDoc::network_ids(&self)->&[NetworkId]
 fn identity_records::identity_doc::VerifiedIdentityDoc::verify(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>)->Result<Self,RecordError>
@@ -1051,6 +1053,7 @@ mod identity_records::device_list::observation::intended
 mod identity_records::device_list::observation::notice
 mod identity_records::device_list::observation::observed_set
 mod identity_records::device_list::observation::transition
+mod identity_records::device_list::room
 mod identity_records::identity_doc
 mod identity_records::linking_bundle
 mod identity_records::linking_bundle::bundle

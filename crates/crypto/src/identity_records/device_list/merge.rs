@@ -4,10 +4,11 @@
 
 use std::collections::BTreeMap;
 
-use pigeon_proto::identity_records::DeviceEntry;
+use pigeon_proto::identity_records::{DeviceEntry, MAX_DEVICE_ENTRIES};
 
 use super::DeviceSet;
 use super::entry::{Entry, KeyBytes};
+use super::room::carried_freed_entries;
 use crate::error::RecordError;
 use crate::identity_records::device_join::stale::{new_tombstones, with_tombstones};
 
@@ -70,20 +71,32 @@ fn records_of(entries: &BTreeMap<KeyBytes, Entry>) -> Vec<DeviceEntry> {
     entries.values().copied().map(Entry::to_record).collect()
 }
 
-/// The devices of a verified list: `received` alone for a first list,
-/// otherwise the join with what the verifier `known` holds, or, if that join
-/// would pass the cap, `known` with only the received tombstones
-/// (`VerifiedDeviceList::verify`).
+/// The devices of a verified list and the freed entries it carries:
+/// `received` alone for a first list (no freed entries), otherwise the join
+/// with what the verifier `known` holds, or, if that join plus the freed
+/// entries of `known` would pass the cap, `known` with only the received
+/// tombstones (`VerifiedDeviceList::verify`). `known` is its devices and its
+/// freed entries (`room`); the freed entries are carried, clamped to the room
+/// the result leaves.
 pub(super) fn join_known(
-    known: Option<&DeviceSet>,
+    known: Option<(&DeviceSet, usize)>,
     received: DeviceSet,
-) -> Result<DeviceSet, RecordError> {
-    let Some(known) = known else {
-        return Ok(received);
+) -> Result<(DeviceSet, usize), RecordError> {
+    let Some((known, freed_entries)) = known else {
+        return Ok((received, 0));
     };
-    known
+    // `merge` fails only over the cap; either way the fallback is the safe side.
+    let fits = known
         .merge(&received)
-        .or_else(|_over_the_cap| Ok(DeviceSet(with_revocations_of(&known.0, &received.0)?)))
+        .ok()
+        .filter(|merged| merged.0.len() + freed_entries <= MAX_DEVICE_ENTRIES);
+    let devices = if let Some(merged) = fits {
+        merged
+    } else {
+        DeviceSet(with_revocations_of(&known.0, &received.0)?)
+    };
+    let freed_entries = carried_freed_entries(freed_entries, devices.0.len());
+    Ok((devices, freed_entries))
 }
 
 #[cfg(test)]
@@ -148,8 +161,9 @@ mod tests {
         let mut received_entries = revoked_under_one(&pool[1..held_len - 1]);
         received_entries.push((2, active, true));
         received_entries.extend(unknown.map(|key| (1, key, true)));
-        let joined = join_known(Some(&set_of(&held_entries)), set_of(&received_entries))
-            .expect("the fallback joins");
+        let held = set_of(&held_entries);
+        let (joined, _) =
+            join_known(Some((&held, 0)), set_of(&received_entries)).expect("the fallback joins");
         let dropped = unknown[2];
         assert_eq!(
             joined.status(&dropped),
@@ -158,7 +172,7 @@ mod tests {
         );
 
         let later = set_of(&[(7, dropped, false)]);
-        let after = join_known(Some(&joined), later).expect("the fallback joins");
+        let (after, _) = join_known(Some((&joined, 0)), later).expect("the fallback joins");
 
         assert!(
             matches!(

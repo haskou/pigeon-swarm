@@ -71,11 +71,7 @@ impl VerifiedDeviceList {
         let with_stored = with_tombstones(&kept, &stored)?;
         let own_tombstones = new_tombstones(&with_stored, &self.devices.entries());
         let entries = with_tombstones(&with_stored, &own_tombstones)?;
-        Ok(Self::stored(
-            self.account_id,
-            self.version,
-            DeviceSet::from_entries(&entries)?,
-        ))
+        Ok(self.with_devices_keeping_room(DeviceSet::from_entries(&entries)?))
     }
 
     /// The listed record entries of `allowed`, each checked against the

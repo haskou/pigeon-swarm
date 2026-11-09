@@ -37,11 +37,9 @@ pub(super) fn learn_from_stale(
     }
     verify_decoded(&signed, keys, None, None)?;
     let devices = DeviceSet::from_entries(&with_tombstones(&held_entries, &tombstones)?)?;
-    Ok(StaleListOutcome::Learned(VerifiedDeviceList::stored(
-        held.account_id,
-        held.version,
-        devices,
-    )))
+    Ok(StaleListOutcome::Learned(
+        held.with_devices_keeping_room(devices),
+    ))
 }
 
 /// See [`VerifiedDeviceList::with_trusted_revocations`].
@@ -58,9 +56,5 @@ pub(super) fn with_trusted_revocations(
         })
         .collect();
     let devices = DeviceSet::from_entries(&with_tombstones(&held.devices.entries(), &tombstones)?)?;
-    Ok(VerifiedDeviceList::stored(
-        held.account_id,
-        held.version,
-        devices,
-    ))
+    Ok(held.with_devices_keeping_room(devices))
 }

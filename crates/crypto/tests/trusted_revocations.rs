@@ -74,6 +74,7 @@ const GUARDED_NAMES: &[GuardedName] = &[
         test_callers: &[
             "crates/crypto/tests/trusted_revocations.rs",
             "crates/crypto/tests/public_surface.rs",
+            "crates/crypto/tests/held_entry_count.rs",
             "crates/sdk/tests/clippy_controls/forbidden_trusted_revocations.rs",
             "crates/sdk/tests/ui/fail/verified_join_of_a_trusted_revocation_list.rs",
         ],
@@ -85,6 +86,7 @@ const GUARDED_NAMES: &[GuardedName] = &[
         test_callers: &[
             "crates/crypto/tests/trusted_revocations.rs",
             "crates/crypto/tests/public_surface.rs",
+            "crates/crypto/tests/held_entry_count.rs",
             "crates/sdk/tests/clippy_controls/forbidden_trusted_revocations.rs",
         ],
     },

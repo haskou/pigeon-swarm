@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The unlock time budget of an [`Environment`] (holder SL-HOLD-PS1073, cases
 //! K7 and K8; ADR 0002 section 2.5 step 3): the default every entry keeps, the
-//! one builder that sets another, and the raise that the budget decides.
+//! one builder that sets another, and the raise that the budget decides. Also
+//! the one raise attempt of the process (ADR 0002 section 2.5 step 1, holder
+//! SL-HOLD-PS1074, cases P2 to P4): every environment of a thread shares it.
 
 use std::time::Duration;
 
@@ -189,5 +191,147 @@ fn the_largest_budget_raises_the_same_derivation() {
         stored_memory_kib(&after),
         FIRST_STEP_KIB,
         "the one step the machine allows is 256 to 320 MiB"
+    );
+}
+
+// ---- PS-1074: one raise attempt per process start (ADR 0002 section 2.5 step 1) ----
+
+/// 4 GiB of RAM with plenty free: total / 8 is 512 MiB, so the policy allows
+/// more steps than one and only the time budget and the attempt of the process
+/// decide how far a profile is raised.
+struct RoomForSeveralSteps;
+
+impl MemoryProbe for RoomForSeveralSteps {
+    fn read(&self) -> Option<MemInfo> {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        Some(MemInfo {
+            available: 64 * GIB,
+            total: 4 * GIB,
+        })
+    }
+}
+
+const SECOND_STEP_KIB: u32 = 384 * 1024;
+
+/// The budget that lets one open raise one 64 MiB step from the cost it
+/// derives at, with a derivation that measures 900 ms (integer form of ADR 0002
+/// section 2.5 step 3: 900 * 320 <= 1200 * 256 and 900 * 384 > 1200 * 256, then
+/// 900 * 384 <= 1200 * 320 and 900 * 448 > 1200 * 320).
+const BUDGET_FOR_ONE_STEP_MILLIS: u64 = 1200;
+
+/// A profile at the floor in a new directory.
+struct ProfileAtTheFloor {
+    directory: tempfile::TempDir,
+}
+
+impl ProfileAtTheFloor {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let seed = Seed::from_provisioning(SEED).unwrap();
+        drop(
+            Profile::open_in(
+                &directory.path().join("profile.db"),
+                PASSWORD.as_bytes(),
+                &seed,
+                &PlatformFiles,
+                &quiet_environment(),
+            )
+            .unwrap(),
+        );
+        Self { directory }
+    }
+
+    /// Opens the profile in an environment made for this open, as every product
+    /// entry does (`Environment::for_open_with` builds one per call), and returns
+    /// the memory cost that the key file stores afterwards.
+    fn open_in_a_fresh_environment(&self, budget: UnlockBudget) -> u32 {
+        let seed = Seed::from_provisioning(SEED).unwrap();
+        let environment = Environment::with_ports(
+            Box::new(RoomForSeveralSteps),
+            Box::new(ManualMonotonicClock::stepping(MEASURED_DERIVATION)),
+        )
+        .with_unlock_budget(budget);
+        drop(
+            Profile::open_in(
+                &self.directory.path().join("profile.db"),
+                PASSWORD.as_bytes(),
+                &seed,
+                &PlatformFiles,
+                &environment,
+            )
+            .unwrap(),
+        );
+        self.stored_kib()
+    }
+
+    fn stored_kib(&self) -> u32 {
+        stored_memory_kib(&std::fs::read(self.key_file()).unwrap())
+    }
+
+    fn key_file(&self) -> std::path::PathBuf {
+        self.directory.path().join("profile.db.rootkey")
+    }
+}
+
+/// ADR 0002 section 2.5 step 1: at most one raise attempt per process start. A
+/// process that opens its profile again makes a new environment for every open,
+/// so the attempt must not live in the environment. With the gate per
+/// environment the second open here would raise again, 320 to 384 MiB (the
+/// control below shows that the fixture does).
+#[test]
+fn a_second_open_in_the_same_process_does_not_raise_again() {
+    let _lock = exclusive_memory_lock();
+    let profile = ProfileAtTheFloor::new();
+    let budget = budget_of_millis(BUDGET_FOR_ONE_STEP_MILLIS);
+
+    let after_the_first = profile.open_in_a_fresh_environment(budget);
+    let after_the_second = profile.open_in_a_fresh_environment(budget);
+
+    assert_eq!(after_the_first, FIRST_STEP_KIB, "the first open raises");
+    assert_eq!(
+        after_the_second, FIRST_STEP_KIB,
+        "a second open in the same process raised again (ADR 0002 section 2.5 step 1: at most one attempt per process start)"
+    );
+}
+
+/// The control of [`a_second_open_in_the_same_process_does_not_raise_again`]: the
+/// same fixture raises a second step when the first raise was made by another
+/// process, which is a thread with its own gate here. It proves that the test
+/// above is not vacuous: the budget and the memory would allow the second step.
+#[test]
+fn the_fixture_raises_a_second_step_with_a_fresh_gate() {
+    let _lock = exclusive_memory_lock();
+    let profile = ProfileAtTheFloor::new();
+    let budget = budget_of_millis(BUDGET_FOR_ONE_STEP_MILLIS);
+
+    let after_the_first = std::thread::scope(|scope| {
+        scope
+            .spawn(|| profile.open_in_a_fresh_environment(budget))
+            .join()
+            .unwrap()
+    });
+    let after_the_second = profile.open_in_a_fresh_environment(budget);
+
+    assert_eq!(after_the_first, FIRST_STEP_KIB);
+    assert_eq!(after_the_second, SECOND_STEP_KIB);
+}
+
+/// An open that the time budget refuses plans no raise, so it spends nothing: a
+/// slow first open must not burn the only attempt of the process (holder
+/// SL-HOLD-PS1074 P4). Open A derives 900 ms at the default budget of 1000 ms
+/// (900 * 320 > 1000 * 256, no plan); open B at 1200 ms then raises.
+#[test]
+fn an_open_the_budget_refuses_does_not_spend_the_attempt() {
+    let _lock = exclusive_memory_lock();
+    let profile = ProfileAtTheFloor::new();
+
+    let after_the_refused = profile.open_in_a_fresh_environment(UnlockBudget::DEFAULT);
+    let after_the_allowed =
+        profile.open_in_a_fresh_environment(budget_of_millis(BUDGET_FOR_ONE_STEP_MILLIS));
+
+    assert_eq!(after_the_refused, FLOOR_KIB, "the default budget raised");
+    assert_eq!(
+        after_the_allowed, FIRST_STEP_KIB,
+        "a refused open spent the attempt of the process"
     );
 }

@@ -40,13 +40,30 @@
 //!
 //! Over several opens the first of this list that any open shows wins, and every
 //! verdict but "raised" fails the test with its own message.
+//!
+//! # One process per open (holder SL-HOLD-PS1074)
+//!
+//! ADR 0002 section 2.5 step 1 allows at most one raise attempt per process
+//! start, and the product keeps that attempt in the process (one gate for every
+//! environment), so a test that opens the profile again in its own process would
+//! be judged by an attempt it had already spent. Every open of the loop below
+//! therefore runs in a fresh child process: this test binary, started again with
+//! `--exact` on the main test and the database path in the environment (the
+//! pattern of `os_keychain_profile_daemon.rs`). The child opens the profile once
+//! and prints one marker line; when that open raised, it opens a second time in
+//! the same process, and the parent proves that this second open measured nothing
+//! and left the stored cost as it was (at most one attempt per process start).
+//! A child that fails, prints no marker or prints two is a failure of this
+//! harness and panics with the child's stderr: it is never a verdict and never a
+//! pass. The marker holds a process id, times and memory costs, never a password.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use pigeon_crypto::kdf_timing;
@@ -74,8 +91,10 @@ const TOTAL_RAM_DIVISOR: u64 = 8;
 const FREE_RAM_HEADROOM_BYTES: u64 = 1024 * BYTES_PER_MIB;
 
 /// Opens that may raise before the test gives up. The raise is one attempt per
-/// open, and the time budget of step 3 reads the clock around the Argon2 call,
-/// so a machine that is busy for one derivation can still raise at the next.
+/// process start (ADR 0002 section 2.5 step 1) and every open runs in its own
+/// child process, so each open has an attempt of its own; the time budget of
+/// step 3 reads the clock around the Argon2 call, so a machine that is busy for
+/// one derivation can still raise at the next.
 const OPENS_BEFORE_GIVING_UP: usize = 3;
 
 /// The bytes of the key file that sit before `m`: the key file version (1),
@@ -90,12 +109,17 @@ const MODE_PASSWORD_ONLY: u8 = 0x03;
 const KDF_ALGORITHM: u8 = 1;
 const ARGON2_VERSION: u8 = 0x13;
 
+/// The key file beside the profile database at `database_path`.
+fn key_file_of(database_path: &Path) -> PathBuf {
+    let mut key_file_name = database_path.file_name().unwrap().to_owned();
+    key_file_name.push(".rootkey");
+    database_path.with_file_name(key_file_name)
+}
+
 /// The Argon2id memory cost, in KiB, that the key file of the profile at
 /// `database_path` stores in its KDF header.
 fn stored_memory_kib(database_path: &Path) -> u32 {
-    let mut key_file_name = database_path.file_name().unwrap().to_owned();
-    key_file_name.push(".rootkey");
-    let bytes = std::fs::read(database_path.with_file_name(key_file_name)).unwrap();
+    let bytes = std::fs::read(key_file_of(database_path)).unwrap();
     assert_eq!(bytes[2], MODE_PASSWORD_ONLY, "not a password-only wrap");
     assert_eq!(bytes[5], KDF_ALGORITHM, "not an Argon2id header");
     assert_eq!(bytes[6], ARGON2_VERSION, "not Argon2 version 0x13");
@@ -245,10 +269,186 @@ fn assert_raised(opens: &[Open], budget: Duration) {
     }
 }
 
+// ---- one process per open ------------------------------------------------------
+
+/// The environment variable that makes this binary run as the child of one open:
+/// the path of the database it opens. The only thing the parent passes down.
+const CHILD_DATABASE: &str = "PIGEON_RAISE_ON_OPEN_CHILD_DATABASE";
+/// The name of the main test, which the child runs again with `--exact`.
+const MAIN_TEST: &str =
+    "opening_a_profile_on_the_product_path_raises_the_stored_argon2id_memory_cost";
+/// The first word of the one line a child prints.
+const MARKER_WORD: &str = "raise-on-open-marker";
+
+/// What an open in a child showed: the derivation time that the unlock handed to
+/// the raise policy and the memory cost stored afterwards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ChildOpen {
+    elapsed: Option<Duration>,
+    stored_kib: u32,
+}
+
+/// The one line a child prints: its process id, its first open and, when the
+/// first open raised, its second open in the same process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Marker {
+    process_id: u32,
+    first: ChildOpen,
+    second: Option<ChildOpen>,
+}
+
+impl ChildOpen {
+    /// `<elapsed nanoseconds or none>,<stored KiB>`.
+    fn text(self) -> String {
+        let elapsed = self
+            .elapsed
+            .map_or("none".to_owned(), |elapsed| elapsed.as_nanos().to_string());
+        format!("{elapsed},{}", self.stored_kib)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let (elapsed, stored_kib) = text.split_once(',')?;
+        let elapsed = match elapsed {
+            "none" => None,
+            nanos => Some(Duration::from_nanos(nanos.parse().ok()?)),
+        };
+        Some(Self {
+            elapsed,
+            stored_kib: stored_kib.parse().ok()?,
+        })
+    }
+}
+
+impl Marker {
+    fn line(&self) -> String {
+        let second = self.second.map_or("skipped".to_owned(), ChildOpen::text);
+        format!(
+            "{MARKER_WORD} pid={} first={} second={second}",
+            self.process_id,
+            self.first.text()
+        )
+    }
+
+    /// The marker in `line`, or `None` when it is not a well-formed one.
+    fn parse(line: &str) -> Option<Self> {
+        let mut words = line.split_whitespace();
+        if words.next()? != MARKER_WORD {
+            return None;
+        }
+        let process_id = words.next()?.strip_prefix("pid=")?.parse().ok()?;
+        let first = ChildOpen::parse(words.next()?.strip_prefix("first=")?)?;
+        let second = match words.next()?.strip_prefix("second=")? {
+            "skipped" => None,
+            text => Some(ChildOpen::parse(text)?),
+        };
+        words.next().is_none().then_some(Self {
+            process_id,
+            first,
+            second,
+        })
+    }
+}
+
+/// The marker of a child's standard output, or the reason there is none: no line
+/// of the marker, or more than one. With `--nocapture` the test harness prints
+/// `test <name> ... ` without a line break before the output of the test, so the
+/// marker is taken from its first word to the end of the line.
+fn marker_of(stdout: &str) -> Result<Marker, String> {
+    let lines: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.find(MARKER_WORD).map(|start| &line[start..]))
+        .collect();
+    match lines.as_slice() {
+        [line] => Marker::parse(line).ok_or_else(|| "the marker line is malformed".to_owned()),
+        [] => Err("the child printed no marker line".to_owned()),
+        more => Err(format!("the child printed {} marker lines", more.len())),
+    }
+}
+
+/// One open of the profile in this process, as the product does it.
+fn open_in_this_process(database_path: &Path, budget: UnlockBudget) -> ChildOpen {
+    kdf_timing::reset();
+    drop(Profile::open_or_create_with_budget(database_path, PASSWORD, SEED, budget).unwrap());
+    ChildOpen {
+        elapsed: kdf_timing::take_unlock_elapsed(),
+        stored_kib: stored_memory_kib(database_path),
+    }
+}
+
+/// The child: opens the profile that the parent made, prints one marker line and
+/// returns. It never creates a profile, so a wrong path is a failure and not an
+/// open of an empty profile. When its first open raised, it opens a second time
+/// in this same process, the open that the parent judges.
+fn run_as_the_child(database_path: &Path) {
+    assert!(
+        database_path.exists() && key_file_of(database_path).exists(),
+        "child mode never creates a profile: there is none at the given path"
+    );
+    let budget = UnlockBudget::new(UnlockBudget::MAX).unwrap();
+    let before_kib = stored_memory_kib(database_path);
+    let first = open_in_this_process(database_path, budget);
+    let second =
+        (first.stored_kib > before_kib).then(|| open_in_this_process(database_path, budget));
+    let marker = Marker {
+        process_id: std::process::id(),
+        first,
+        second,
+    };
+    println!("{}", marker.line());
+}
+
+/// Runs one open in a fresh child process of this binary and returns its marker.
+/// A child that fails or leaves no single marker is an infrastructure failure
+/// and panics with its stderr: it is not a verdict and never a pass.
+fn open_in_a_child(database_path: &Path) -> Marker {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", MAIN_TEST, "--nocapture", "--test-threads=1"])
+        .env(CHILD_DATABASE, database_path)
+        .output()
+        .expect("the test binary can be started");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "infrastructure failure: the child of an open exited with {}: {stderr}",
+        output.status
+    );
+    marker_of(&String::from_utf8_lossy(&output.stdout))
+        .unwrap_or_else(|reason| panic!("infrastructure failure: {reason}: {stderr}"))
+}
+
+/// ADR 0002 section 2.5 step 1, at most one raise attempt per process start: a
+/// child whose first open raised (the stored cost rose above `before_kib`) made
+/// a second open in the same process, which must have handed the raise policy no
+/// measurement and left the stored cost where the first one put it. A child that
+/// raised and shows no second open is an infrastructure failure.
+fn assert_the_second_open_did_not_raise(before_kib: u32, marker: &Marker) {
+    if marker.first.stored_kib <= before_kib {
+        return;
+    }
+    let second = marker
+        .second
+        .expect("infrastructure failure: the child raised but its marker has no second open");
+    assert!(
+        second.elapsed.is_none() && second.stored_kib == marker.first.stored_kib,
+        "a second open in the process that raised ran another attempt (measured {:?}, stored {} \
+         KiB after {} KiB): at most one raise attempt per process start (ADR 0002 section 2.5 \
+         step 1)",
+        second.elapsed,
+        second.stored_kib,
+        marker.first.stored_kib,
+    );
+}
+
 /// ADR 0002 section 2.5 and review SL-PS650R1 F3: the product `open` stores a
-/// raised wrap, so the next start unlocks with the larger cost.
+/// raised wrap, so the next start unlocks with the larger cost. Every open runs
+/// in its own process (see the module documentation); the parent never opens the
+/// profile again after it made it.
 #[test]
 fn opening_a_profile_on_the_product_path_raises_the_stored_argon2id_memory_cost() {
+    if let Some(database_path) = std::env::var_os(CHILD_DATABASE) {
+        run_as_the_child(Path::new(&database_path));
+        return;
+    }
     let directory = tempfile::tempdir().unwrap();
     let database_path = directory.path().join("profile.db");
     let budget = UnlockBudget::new(UnlockBudget::MAX).unwrap();
@@ -261,13 +461,16 @@ fn opening_a_profile_on_the_product_path_raises_the_stored_argon2id_memory_cost(
         "a new profile is written at the floor"
     );
 
+    let mut process_ids = vec![std::process::id()];
     let mut opens = Vec::new();
     for _ in 0..OPENS_BEFORE_GIVING_UP {
-        kdf_timing::reset();
-        drop(Profile::open_or_create_with_budget(&database_path, PASSWORD, SEED, budget).unwrap());
+        let before_kib = stored_memory_kib(&database_path);
+        let marker = open_in_a_child(&database_path);
+        assert_a_new_process(&mut process_ids, &marker);
+        assert_the_second_open_did_not_raise(before_kib, &marker);
         let open = Open {
             stored_kib: stored_memory_kib(&database_path),
-            elapsed: kdf_timing::take_unlock_elapsed(),
+            elapsed: marker.first.elapsed,
             reading: SystemMemoryProbe.read(),
         };
         opens.push(open);
@@ -282,9 +485,24 @@ fn opening_a_profile_on_the_product_path_raises_the_stored_argon2id_memory_cost(
         raised_to <= CAP_KIB && raised_to.is_multiple_of(STEP_KIB),
         "the raised cost of {raised_to} KiB is outside the 64 MiB steps up to 1 GiB"
     );
-    // The next start unlocks with the raised wrap and keeps the profile.
-    drop(Profile::open_or_create(&database_path, PASSWORD, SEED).unwrap());
+    // The next start, a process of its own, unlocks with the raised wrap and
+    // keeps the profile.
+    let before_kib = stored_memory_kib(&database_path);
+    let marker = open_in_a_child(&database_path);
+    assert_a_new_process(&mut process_ids, &marker);
+    assert_the_second_open_did_not_raise(before_kib, &marker);
     assert!(stored_memory_kib(&database_path) >= raised_to);
+}
+
+/// Every child is a process of its own: its id is not this process's and not
+/// that of an earlier child.
+fn assert_a_new_process(process_ids: &mut Vec<u32>, marker: &Marker) {
+    assert!(
+        !process_ids.contains(&marker.process_id),
+        "infrastructure failure: an open ran in process {}, which already ran one",
+        marker.process_id
+    );
+    process_ids.push(marker.process_id);
 }
 
 // ---- the verdict, as a specification --------------------------------------------
@@ -483,4 +701,137 @@ fn the_verdict_over_several_opens_follows_the_precedence() {
         verdict_of_all(&[silent, slow, raised], MAX_BUDGET),
         Verdict::Raised
     );
+}
+
+// ---- the child harness, as a specification --------------------------------------
+
+fn child_open(stored_kib: u32, millis: Option<u64>) -> ChildOpen {
+    ChildOpen {
+        elapsed: millis.map(Duration::from_millis),
+        stored_kib,
+    }
+}
+
+#[test]
+fn a_marker_line_is_read_back_field_by_field() {
+    let marker = Marker {
+        process_id: 4242,
+        first: child_open(FIRST_STEP_KIB, Some(900)),
+        second: Some(child_open(FIRST_STEP_KIB, None)),
+    };
+    assert_eq!(Marker::parse(&marker.line()), Some(marker));
+    let skipped = Marker {
+        second: None,
+        ..marker
+    };
+    assert_eq!(Marker::parse(&skipped.line()), Some(skipped));
+    let silent = Marker {
+        first: child_open(FLOOR_KIB, None),
+        ..skipped
+    };
+    assert_eq!(Marker::parse(&silent.line()), Some(silent));
+}
+
+#[test]
+fn a_malformed_marker_line_is_not_read() {
+    for line in [
+        "",
+        "raise-on-open-marker",
+        "raise-on-open-marker pid=1 first=none,262144",
+        "raise-on-open-marker pid=x first=none,262144 second=skipped",
+        "raise-on-open-marker pid=1 first=soon,262144 second=skipped",
+        "raise-on-open-marker pid=1 first=none,262144 second=skipped extra",
+    ] {
+        assert_eq!(Marker::parse(line), None, "{line:?}");
+    }
+}
+
+#[test]
+fn the_marker_is_found_after_the_name_that_the_test_harness_prints() {
+    let marker = Marker {
+        process_id: 7,
+        first: child_open(FLOOR_KIB, Some(100)),
+        second: None,
+    };
+    let after_the_name = format!("running 1 test\ntest x ... {}\nok\n", marker.line());
+    assert_eq!(marker_of(&after_the_name), Ok(marker));
+    let on_its_own_line = format!("running 1 test\n{}\ntest result: ok\n", marker.line());
+    assert_eq!(marker_of(&on_its_own_line), Ok(marker));
+}
+
+#[test]
+fn a_child_with_no_marker_or_two_is_no_marker() {
+    let marker = Marker {
+        process_id: 7,
+        first: child_open(FLOOR_KIB, Some(100)),
+        second: None,
+    };
+    assert!(marker_of("").is_err());
+    assert!(marker_of("running 1 test\n").is_err());
+    let twice = format!("{}\n{}\n", marker.line(), marker.line());
+    assert!(marker_of(&twice).is_err());
+}
+
+#[test]
+fn a_second_open_that_measured_nothing_and_changed_nothing_passes() {
+    let marker = Marker {
+        process_id: 7,
+        first: child_open(FIRST_STEP_KIB, Some(900)),
+        second: Some(child_open(FIRST_STEP_KIB, None)),
+    };
+    assert_the_second_open_did_not_raise(FLOOR_KIB, &marker);
+}
+
+#[test]
+#[should_panic(expected = "at most one raise attempt per process start")]
+fn a_second_open_that_measured_a_derivation_fails() {
+    let marker = Marker {
+        process_id: 7,
+        first: child_open(FIRST_STEP_KIB, Some(900)),
+        second: Some(child_open(FIRST_STEP_KIB, Some(1100))),
+    };
+    assert_the_second_open_did_not_raise(FLOOR_KIB, &marker);
+}
+
+#[test]
+#[should_panic(expected = "at most one raise attempt per process start")]
+fn a_second_open_that_raised_again_fails() {
+    let marker = Marker {
+        process_id: 7,
+        first: child_open(FIRST_STEP_KIB, Some(900)),
+        second: Some(child_open(FIRST_STEP_KIB + STEP_KIB, None)),
+    };
+    assert_the_second_open_did_not_raise(FLOOR_KIB, &marker);
+}
+
+#[test]
+#[should_panic(expected = "the child raised but its marker has no second open")]
+fn a_child_that_raised_without_a_second_open_is_an_infrastructure_failure() {
+    let marker = Marker {
+        process_id: 7,
+        first: child_open(FIRST_STEP_KIB, Some(900)),
+        second: None,
+    };
+    assert_the_second_open_did_not_raise(FLOOR_KIB, &marker);
+}
+
+#[test]
+fn a_child_that_did_not_raise_has_no_second_open_to_judge() {
+    let marker = Marker {
+        process_id: 7,
+        first: child_open(FLOOR_KIB, Some(100)),
+        second: None,
+    };
+    assert_the_second_open_did_not_raise(FLOOR_KIB, &marker);
+}
+
+#[test]
+#[should_panic(expected = "already ran one")]
+fn two_opens_in_one_process_are_refused() {
+    let marker = Marker {
+        process_id: 7,
+        first: child_open(FLOOR_KIB, None),
+        second: None,
+    };
+    assert_a_new_process(&mut vec![1, 7], &marker);
 }

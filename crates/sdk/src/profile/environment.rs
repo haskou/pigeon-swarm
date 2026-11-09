@@ -52,7 +52,9 @@ pub(crate) struct Environment {
     /// The wall clock the seed hedge of a new root key reads its process start
     /// time from (ADR 0013 section 3.2, rows 3 and 26).
     wall_clock: Box<dyn Clock>,
-    gate: UpgradeGate,
+    /// The one raise attempt of this process (ADR 0002 section 2.5 step 1),
+    /// shared by every environment of a build: see [`gate_of_this_build`].
+    gate: &'static UpgradeGate,
     /// The T1 store of this target (see the module documentation): never a
     /// parameter of a constructor.
     os_keychain: Box<dyn FactorSource>,
@@ -139,14 +141,17 @@ impl Environment {
         Self::with_ports(Box::new(UnreadMemory), Box::new(clock))
     }
 
-    /// An environment over the given ports, with a raise attempt not yet taken,
-    /// the T1 store of this build and a first run that follows the selection.
+    /// An environment over the given ports, sharing the one raise attempt of
+    /// this process (ADR 0002 section 2.5 step 1; it is not a new attempt per
+    /// environment, so a process that opens its profile again does not raise
+    /// again), the T1 store of this build and a first run that follows the
+    /// selection.
     pub(crate) fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
         Self {
             memory,
             clock,
             wall_clock: Box::new(SystemClock),
-            gate: UpgradeGate::new(),
+            gate: gate_of_this_build(),
             os_keychain: os_keychain_of_this_build(),
             first_run_choice: FirstRunChoice::FollowSelection,
             budget: UnlockBudget::DEFAULT,
@@ -198,7 +203,8 @@ impl Environment {
     /// Runs `operation` with the [`UnlockEnvironment`] of this environment: the
     /// mandatory password rule, the memory reading and the clock it holds, the
     /// unlock budget it was given (the default unless
-    /// [`Environment::with_unlock_budget`] set another) and its one raise attempt.
+    /// [`Environment::with_unlock_budget`] set another) and the one raise attempt
+    /// of this process.
     /// The environment lives only for the call, so the key derivation inside it
     /// cannot keep a borrow of the ports.
     pub(crate) fn with<T>(&self, operation: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
@@ -207,9 +213,34 @@ impl Environment {
             memory: self.memory.as_ref(),
             clock: self.clock.as_ref(),
             budget: self.budget,
-            upgrade_gate: &self.gate,
+            upgrade_gate: self.gate,
         })
     }
+}
+
+/// The one raise attempt of a product process (ADR 0002 section 2.5 step 1:
+/// "at most one raise attempt per process start", holder SL-HOLD-PS1074). Every
+/// [`Environment`] of the process hands this gate to the unlock, so a process that
+/// locks and opens its profiles again, or opens several, raises at most once: the
+/// upward-only hardening of a later open waits for the next start.
+#[cfg(not(test))]
+fn gate_of_this_build() -> &'static UpgradeGate {
+    static PROCESS_UPGRADE_GATE: UpgradeGate = UpgradeGate::new();
+    &PROCESS_UPGRADE_GATE
+}
+
+/// The raise attempt of the unit tests of this crate: one gate per test thread,
+/// made once and kept for the life of the process. A process-wide gate would let
+/// the first test that raises spend the attempt of every other test of a
+/// one-process `cargo test`, while one gate per thread keeps each test as
+/// independent as it is under `nextest`, and still shared by every environment
+/// that the test makes (`environment::tests`, holder SL-HOLD-PS1074 P2).
+#[cfg(test)]
+fn gate_of_this_build() -> &'static UpgradeGate {
+    thread_local! {
+        static THREAD_UPGRADE_GATE: &'static UpgradeGate = Box::leak(Box::new(UpgradeGate::new()));
+    }
+    THREAD_UPGRADE_GATE.with(|gate| *gate)
 }
 
 /// The T1 store of a product build: the adapter of this target, from the one
@@ -264,8 +295,8 @@ impl DraftEnvironment {
         Self(Environment::system())
     }
 
-    /// An environment over the given ports, with a raise attempt not yet taken
-    /// (a test passes a memory reading that never allows a raise).
+    /// An environment over the given ports, sharing the one raise attempt of this
+    /// process (a test passes a memory reading that never allows a raise).
     #[must_use]
     pub fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
         Self(Environment::with_ports(memory, clock))

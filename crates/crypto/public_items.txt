@@ -728,6 +728,7 @@ fn identity_records::device_list::VerifiedDeviceList::learn_from_stale(bytes:&[u
 fn identity_records::device_list::VerifiedDeviceList::merge(&self,other:&Self)->Result<(DeviceSet,u64),RecordError>
 fn identity_records::device_list::VerifiedDeviceList::verify(bytes:&[u8],keys:&AccountKeys,known:Option<&Self>)->Result<Self,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::with_trusted_revocations(&self,revoked:&[(DeviceId,DeviceAuthPublicKey)])->Result<Self,RecordError>
+fn identity_records::device_list::allowed::VerifiedDeviceList::restricted_to_allowed_pairs(&self,allowed:&[(DeviceId,DeviceAuthPublicKey)],revoked:&[(DeviceId,DeviceAuthPublicKey)])->Result<Self,RecordError>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::baseline_tombstones(&self)->Vec<DeviceAuthPublicKey>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::from_bytes(bytes:&[u8],observed:&ObservedSet)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::to_bytes(&self)->Vec<u8>
@@ -1042,6 +1043,7 @@ mod identity_records
 mod identity_records::device_join
 mod identity_records::device_join::stand_in
 mod identity_records::device_list
+mod identity_records::device_list::allowed
 mod identity_records::device_list::observation
 mod identity_records::device_list::observation::anchor
 mod identity_records::device_list::observation::error

@@ -35,8 +35,9 @@ use std::process::Command;
 const CONTROL: &str = "forbidden_device_list_signers";
 
 /// The name of the negative-control example of the unsigned tombstones. Its
-/// source is under `tests/clippy_controls/`, out of reach of the crypto scan
-/// of the function (PS-960, SL-HOLD-PS960 H10).
+/// source is under `tests/clippy_controls/`, where the crypto scan of the
+/// function admits it as a listed test caller (PS-960, SL-HOLD-PS960 H10;
+/// PS-1096, SL-HOLD-PS1096-REV-r2).
 const TRUSTED_CONTROL: &str = "forbidden_trusted_revocations";
 
 /// Where the source of [`TRUSTED_CONTROL`] is, from the crate directory.
@@ -64,10 +65,16 @@ const ENTRIES: &[(&str, usize)] = &[
 /// The `clippy.toml` entries the trusted-revocation control uses, with how
 /// many errors clippy must report for each: a method call, the fully
 /// qualified path, the `<T>::` form, a type alias and a method value.
-const TRUSTED_ENTRIES: &[(&str, usize)] = &[(
-    "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::with_trusted_revocations",
-    5,
-)];
+const TRUSTED_ENTRIES: &[(&str, usize)] = &[
+    (
+        "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::with_trusted_revocations",
+        5,
+    ),
+    (
+        "pigeon_crypto::identity_records::device_list::VerifiedDeviceList::restricted_to_allowed_pairs",
+        5,
+    ),
+];
 
 fn crate_directory() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -236,7 +243,7 @@ fn every_trusted_revocation_ban_has_a_control() {
 }
 
 #[test]
-fn the_trusted_revocation_control_lives_where_the_crypto_scan_does_not_read() {
+fn the_trusted_revocation_control_is_a_listed_caller_of_the_crypto_scan() {
     let manifest = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
     assert!(
         manifest.contains(&format!("path = \"{TRUSTED_CONTROL_SOURCE}\"")),
@@ -250,7 +257,16 @@ fn the_trusted_revocation_control_lives_where_the_crypto_scan_does_not_read() {
         !crate_directory()
             .join(format!("examples/{TRUSTED_CONTROL}.rs"))
             .exists(),
-        "the control must not sit in examples/, which the crypto scan reads"
+        "the control must not sit in examples/, which the crypto scan reads without a list entry"
+    );
+    // The crypto scan reads `tests/` and admits only the files of its closed
+    // list: the control must be on it, or that scan fails on the control.
+    let scan =
+        std::fs::read_to_string(crate_directory().join("../crypto/tests/trusted_revocations.rs"))
+            .unwrap();
+    assert!(
+        scan.contains(&format!("\"crates/sdk/{TRUSTED_CONTROL_SOURCE}\"")),
+        "crates/crypto/tests/trusted_revocations.rs must list the control as a test caller"
     );
 }
 
@@ -288,6 +304,11 @@ fn the_trusted_revocation_paths_are_found_in_the_control_source() {
         "type Held = VerifiedDeviceList;",
         "Held::with_trusted_revocations(",
         "= VerifiedDeviceList::with_trusted_revocations;",
+        "list.restricted_to_allowed_pairs(",
+        "VerifiedDeviceList::restricted_to_allowed_pairs(list",
+        "<VerifiedDeviceList>::restricted_to_allowed_pairs(",
+        "Held::restricted_to_allowed_pairs(",
+        "= VerifiedDeviceList::restricted_to_allowed_pairs;",
     ] {
         assert!(
             source.contains(needle),

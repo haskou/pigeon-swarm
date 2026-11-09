@@ -26,6 +26,16 @@
 //! - `include!`, `include_str!` and `include_bytes!` are relative to the
 //!   file's directory, whatever the module.
 //!
+//! Non-test code must not reach the crate's own `tests/` or `benches/` folder
+//! through `mod`, `#[path]` or `include*!`: the caller scans of the crypto
+//! crate skip those folders, so a call in a file pulled in from there would
+//! be invisible to them (PS-1096).
+//!
+//! A reference must also spell every component of the path exactly as the
+//! directory lists it: the APFS host and the build container fold case (and
+//! Unicode: `te\u{17f}ts` resolves to `tests`), so a path rule that compares
+//! spelled components would not see the folded spelling (PS-1096).
+//!
 //! Every file reached must lie inside the crate directory, and every code
 //! reference (`mod`, `#[path]`, `include!`) must name an existing file:
 //! a missing one means the guard resolved it differently from rustc. A
@@ -157,7 +167,11 @@ fn ownership_by_name(path: &Path) -> Ownership {
 
 /// One place a reference may resolve to.
 struct Candidate {
+    /// The resolved location (canonical when it exists).
     path: PathBuf,
+    /// The location as the reference spells it, `.` and `..` removed: what a
+    /// file system that folds case or Unicode would still resolve.
+    spelled: PathBuf,
     ownership: Ownership,
 }
 
@@ -473,6 +487,16 @@ impl CrateScan<'_> {
                 "{at} pulls in \"{written}\", outside the crate directory"
             ));
         }
+        if let Some(entry) = self.misspelled_component(&candidates) {
+            return self.violation(format!(
+                "{at} spells \"{written}\" with `{entry}`, which is no entry of its folder byte for byte: a file system that folds case or Unicode resolves it, and every path rule that compares spelled components would miss it (PS-1096)"
+            ));
+        }
+        if self.reaches_test_tree(file, file_ref, &candidates) {
+            return self.violation(format!(
+                "{at} pulls in \"{written}\", inside the crate's tests/ or benches/ folder: non-test code must not compile or include files the product source scans skip (PS-1096)"
+            ));
+        }
         if !file_ref.kind.is_code() {
             return;
         }
@@ -489,7 +513,9 @@ impl CrateScan<'_> {
             );
         }
         match candidates.into_iter().find(|candidate| candidate.path.is_file()) {
-            Some(Candidate { path, ownership }) => self.queue.push(SourceFile {
+            Some(Candidate {
+                path, ownership, ..
+            }) => self.queue.push(SourceFile {
                 path,
                 ownership,
                 test_only: file.test_only || file_ref.test_only,
@@ -499,6 +525,46 @@ impl CrateScan<'_> {
                 "{at} \"{written}\" names no existing file: the guard cannot see what rustc would compile"
             )),
         }
+    }
+
+    /// The first component of an existing candidate that is not, byte for byte, the name of
+    /// an entry of its folder (PS-1096). Reads each component from the directory listing,
+    /// never lowercases: `TESTS` and `te\u{17f}ts` are refused whether or not the file system
+    /// resolves them (where it does not, the reference also names no existing file).
+    fn misspelled_component(&self, candidates: &[Candidate]) -> Option<String> {
+        let base = match &self.checks.mode {
+            ScanMode::Member => &self.member.directory,
+            ScanMode::Tooling { tools_root, .. } => *tools_root,
+        };
+        candidates
+            .iter()
+            .filter(|candidate| candidate.spelled.exists())
+            .find_map(|candidate| first_misspelled_component(base, &candidate.spelled))
+            .map(|entry| entry.to_string_lossy().into_owned())
+    }
+
+    /// Whether a reference of non-test code reaches the crate's own `tests/` or `benches/`
+    /// folder (PS-1096): `mod`, `#[path]` and every `include*!` count. The source scans that
+    /// guard who may name an item (`crates/crypto/tests/trusted_revocations.rs`) skip those two
+    /// folders, so a file there that product code pulls in would hide a call from them. A
+    /// reference under `#[cfg(test)]`, and any reference made from a file inside those folders,
+    /// is test code and passes.
+    fn reaches_test_tree(
+        &self,
+        file: &SourceFile,
+        file_ref: &FileRef,
+        candidates: &[Candidate],
+    ) -> bool {
+        const TEST_FOLDERS: [&str; 2] = ["tests", "benches"];
+        if self.checks.mode.is_tooling() || file.test_only || file_ref.test_only {
+            return false;
+        }
+        let inside = |path: &Path| {
+            TEST_FOLDERS
+                .iter()
+                .any(|folder| path.starts_with(self.member.directory.join(folder)))
+        };
+        !inside(&file.path) && candidates.iter().any(|candidate| inside(&candidate.path))
     }
 
     /// Notes an `include!` of a file under `OUT_DIR` in non-test code: Rust
@@ -526,6 +592,7 @@ impl CrateScan<'_> {
     ) -> Result<Option<(String, Vec<Candidate>)>, String> {
         let owned = |path: PathBuf| Candidate {
             path: resolve(&path),
+            spelled: normalize(&path),
             ownership: Ownership::OwnsDirectory,
         };
         Ok(Some(match (&file_ref.target, file_ref.kind) {
@@ -551,8 +618,10 @@ impl CrateScan<'_> {
                 if let Some(stem) = pending_stem {
                     directory.push(stem);
                 }
+                let named_path = directory.join(format!("{name}.rs"));
                 let named = Candidate {
-                    path: resolve(&directory.join(format!("{name}.rs"))),
+                    path: resolve(&named_path),
+                    spelled: normalize(&named_path),
                     ownership: Ownership::NamedFile(name.clone()),
                 };
                 let module_rs = owned(directory.join(name).join("mod.rs"));
@@ -565,6 +634,28 @@ impl CrateScan<'_> {
             }
         }))
     }
+}
+
+/// The first component of `spelled` below `base` that no entry of its parent folder is called,
+/// compared byte for byte, or `None` when every component is an exact entry name (or `spelled`
+/// is not below `base`: other checks refuse that). The listing is the file system's, so the
+/// answer does not depend on whether it folds case or Unicode.
+fn first_misspelled_component(base: &Path, spelled: &Path) -> Option<std::ffi::OsString> {
+    let relative = spelled.strip_prefix(base).ok()?;
+    let mut folder = base.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            continue;
+        };
+        let listed = std::fs::read_dir(&folder)
+            .ok()?
+            .any(|entry| entry.as_ref().is_ok_and(|entry| entry.file_name() == name));
+        if !listed {
+            return Some(name.to_owned());
+        }
+        folder.push(name);
+    }
+    None
 }
 
 /// Every `.rs` file under `directory`, skipping the crate's own `target/`
@@ -613,4 +704,77 @@ fn rust_files(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! The exact-spelling predicate on a real directory (PS-1096): it holds on a
+    //! case-sensitive and on a case-folding file system, because it compares
+    //! the names the directory lists.
+
+    use super::first_misspelled_component;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    /// A scratch folder removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn crate_with_tests_folder(name: &str) -> (Scratch, PathBuf) {
+        let root = std::env::temp_dir().join(format!("td-ps1096-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("tests")).expect("tests folder");
+        let base = std::fs::canonicalize(&root).expect("canonical");
+        std::fs::write(base.join("tests/h.rs"), "").expect("file");
+        std::fs::write(base.join("tests/MixedCase.rs"), "").expect("file");
+        (Scratch(root), base)
+    }
+
+    #[test]
+    fn an_exact_spelling_has_no_misspelled_component() {
+        let (_scratch, base) = crate_with_tests_folder("exact");
+
+        assert_eq!(
+            first_misspelled_component(&base, &base.join("tests/h.rs")),
+            None
+        );
+        assert_eq!(
+            first_misspelled_component(&base, &base.join("tests/MixedCase.rs")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_case_or_unicode_fold_of_a_component_is_misspelled() {
+        let (_scratch, base) = crate_with_tests_folder("folded");
+
+        for (spelled, wrong) in [
+            ("TESTS/h.rs", "TESTS"),
+            ("Tests/h.rs", "Tests"),
+            ("tests/H.rs", "H.rs"),
+            ("tests/mixedcase.rs", "mixedcase.rs"),
+            ("te\u{17f}ts/h.rs", "te\u{17f}ts"),
+        ] {
+            assert_eq!(
+                first_misspelled_component(&base, &base.join(spelled)),
+                Some(OsString::from(wrong)),
+                "{spelled}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_outside_the_base_is_left_to_the_other_checks() {
+        let (_scratch, base) = crate_with_tests_folder("outside");
+
+        assert_eq!(
+            first_misspelled_component(&base, &PathBuf::from("/elsewhere/TESTS/h.rs")),
+            None
+        );
+    }
 }

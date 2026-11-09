@@ -51,7 +51,14 @@ const FIXTURES: &[&str] = &[
     "macro-rng-escapes",
     "generated-code-escapes",
     "string-channel-type-position",
+    "test-tree-reach",
+    "test-tree-clean",
+    "case-folded-path",
 ];
+
+/// The fixtures that are controls: the guard must accept them, so the binary test
+/// of the bypasses skips them (their own test expects no violation).
+const CLEAN_CONTROLS: &[&str] = &["test-tree-clean"];
 
 fn adversarial_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/adversarial")
@@ -848,7 +855,10 @@ fn a_git_codec_dependency_is_still_a_codec_dependency() {
 #[test]
 fn binary_fails_on_every_reported_bypass() {
     let binary = env!("CARGO_BIN_EXE_pigeon-guards");
-    for fixture in FIXTURES {
+    for fixture in FIXTURES
+        .iter()
+        .filter(|fixture| !CLEAN_CONTROLS.contains(fixture))
+    {
         let mut command = Command::new(binary);
         // A workspace with registry packages keeps a trimmed copy of
         // `cargo metadata` next to it (PS-376; see tests/macro_rng.rs).
@@ -867,6 +877,25 @@ fn binary_fails_on_every_reported_bypass() {
         assert_eq!(
             output.status.code(),
             Some(1),
+            "{fixture}:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn binary_passes_on_every_clean_control() {
+    let binary = env!("CARGO_BIN_EXE_pigeon-guards");
+    for fixture in CLEAN_CONTROLS {
+        let output = Command::new(binary)
+            .arg("--manifest-path")
+            .arg(manifest(fixture))
+            .arg("--no-file-size")
+            .output()
+            .expect("run pigeon-guards");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
             "{fixture}:\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -939,4 +968,51 @@ fn a_string_a_macro_parses_into_a_type_is_refused_though_stable_clippy_passes() 
         "the product build must differ from the clippy build:\n{product_stderr}"
     );
     assert!(control.status.success(), "the control crate builds");
+}
+
+#[test]
+fn product_code_reaching_the_test_or_bench_folder_is_refused() {
+    assert_reports(
+        "test-tree-reach",
+        &[
+            (Rule::SourceScope, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+        ],
+        &[
+            "src/lib.rs:4: #[path] mod pulls in \"../tests/reached_by_path.rs\", inside the crate's tests/ or benches/ folder",
+            "src/lib.rs:6: #[path] mod pulls in \"../benches/reached_by_path_bench.rs\", inside the crate's tests/ or benches/ folder",
+            "src/lib.rs:8: include! pulls in \"../tests/reached_by_include.rs\", inside the crate's tests/ or benches/ folder",
+            "src/lib.rs:9: include! pulls in \"../benches/reached_by_include_bench.rs\", inside the crate's tests/ or benches/ folder",
+        ],
+    );
+}
+
+#[test]
+fn test_code_and_files_of_the_test_folders_may_reach_their_own_folder() {
+    assert_reports("test-tree-clean", &[], &[]);
+}
+
+#[test]
+fn folded_spellings_of_the_test_and_bench_folders_are_refused() {
+    // Where the file system folds case and Unicode (the APFS host, the build
+    // container) the reference resolves and the spelling check refuses it;
+    // where it does not, the reference names no existing file. One refusal per
+    // reference either way, so the expectation holds on both.
+    assert_reports(
+        "case-folded-path",
+        &[
+            (Rule::SourceScope, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+            (Rule::SourceScope, "pigeon-sdk"),
+        ],
+        &[
+            "src/lib.rs:4: #[path] mod",
+            "src/lib.rs:6: #[path] mod",
+            "src/lib.rs:8: include!",
+            "src/lib.rs:9: include!",
+        ],
+    );
 }

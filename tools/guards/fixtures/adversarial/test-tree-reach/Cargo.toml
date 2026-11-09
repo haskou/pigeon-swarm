@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Adversarial fixture (SL-PS1096-REV F2): non-test code compiles or includes files of
+# the crate's own tests/ and benches/ folders, which the crypto caller scan skips.
+[workspace]
+resolver = "3"
+members = [
+    "crates/sdk",
+]

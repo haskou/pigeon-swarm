@@ -40,6 +40,7 @@ use std::collections::BTreeMap;
 
 use pigeon_proto::identity_records::{DeviceList, MAX_DEVICE_ENTRIES, Signed};
 
+pub mod allowed;
 mod entry;
 mod learn;
 mod merge;

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Control of `test-tree-reach`: references that stay legitimate (a `#[cfg(test)]` module
+# from tests/, a sibling in src/, and tests/ and benches/ files that reach their own folder).
+[workspace]
+resolver = "3"
+members = [
+    "crates/sdk",
+]

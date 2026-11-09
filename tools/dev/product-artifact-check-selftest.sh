@@ -154,7 +154,7 @@ expect_pass "clean object" pac_check_stream "$with_files" "${required[@]}"
 
 # The markers this self-test requires, written out here so that dropping one from
 # PAC_MARKERS fails (a loop over the list alone would shrink with the list).
-for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count kdf_timing argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests; do
+for expected in generate_with_registration_id permission_bits permission_bits_of widen_permission_bits at_unix_secs FixedClock ManualClock ManualMonotonicClock work_count kdf_timing argon2_group generate_for_tests for_tests permits_out_for_tests queued_for_tests conflicting_signer conflicting_identity_doc_for_tests conflicting_device_list_for_tests dual_sign_unpaired; do
     if ! pac_in_list "$expected" "${PAC_MARKERS[@]}"; then
         fail "PAC_MARKERS lost '$expected'"
     fi
@@ -168,6 +168,16 @@ for marker in "${PAC_MARKERS[@]}"; do
         planted=$(stream marker "$(artifact_line crypto '[]' "[\"$tainted\"]")")
         expect_fail "marker $marker ($shape)" "'$marker'" pac_check_stream "$planted" "${required[@]}"
     done
+done
+
+# SL-HOLD-PS1060 H2: the test-only signers of a conflicting record, each by its
+# mangled name written out here (not derived from the list), in a legacy symbol
+# under `identity_records`: an artifact that carries one fails.
+for shape in 34conflicting_identity_doc_for_tests 33conflicting_device_list_for_tests 18dual_sign_unpaired 18conflicting_signer; do
+    tainted="$work/libpigeon_crypto-signer.rlib"
+    printf 'bytes _ZN14pigeon_crypto16identity_records%s17h0123E more\n' "$shape" >"$tainted"
+    planted=$(stream signer "$(artifact_line crypto '[]' "[\"$tainted\"]")")
+    expect_fail "conflicting signer symbol $shape" "'${shape#[0-9][0-9]}'" pac_check_stream "$planted" "${required[@]}"
 done
 
 # A binary is scanned through `executable`, not only `filenames`.
@@ -445,6 +455,19 @@ real_sync=$(sync_tree sync-real "#[cfg(feature = \"test-support\")]
 $gated_fn")
 expect_pass "a gated marked function" pac_sync_markers "$real_sync"
 expect_pass "the real source" pac_sync_markers "$root"
+# SL-HOLD-PS1060 H2: the real source gates the module `conflicting_signer` and
+# `dual_sign_unpaired`, so `sync` on the real tree turns red without either marker.
+for dropped in conflicting_signer dual_sign_unpaired; do
+    (
+        kept=()
+        for marker in "${PAC_MARKERS[@]}"; do
+            [[ $marker == "$dropped" ]] || kept+=("$marker")
+        done
+        PAC_MARKERS=("${kept[@]}")
+        expect_fail "the real source without the marker $dropped" "'$dropped'" pac_sync_markers "$root"
+        exit "$failures"
+    ) || failures=$?
+done
 
 new_item=$(sync_tree sync-new "#[cfg(feature = \"test-support\")]
 pub fn brand_new_helper() {}")

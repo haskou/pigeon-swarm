@@ -185,10 +185,13 @@ async fn a_document_signed_with_a_post_quantum_key_other_than_the_seeds_is_refus
     let foreign = Seed::from_provisioning(OTHER_SEED.as_bytes()).unwrap();
     let identity = account.identity().unwrap();
     let foreign_pq = foreign.identity_pq().unwrap();
-    let doc = RecordSigner::new(&identity, &foreign_pq)
-        .unwrap()
-        .identity_doc(FIRST_VERSION, network_ids(&[b"public".to_vec()]).unwrap())
-        .unwrap();
+    let doc = RecordSigner::conflicting_identity_doc_for_tests(
+        &identity,
+        &foreign_pq,
+        FIRST_VERSION,
+        network_ids(&[b"public".to_vec()]).unwrap(),
+    )
+    .unwrap();
     let node = OneNode::answering(vec![record(doc)]);
     let error = begin(&node, SEED).await.err().unwrap();
     assert!(matches!(error, RecoveryError::IdentityDoc(_)));

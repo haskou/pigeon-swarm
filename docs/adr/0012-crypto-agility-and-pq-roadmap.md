@@ -462,6 +462,17 @@ rejected alternative (7, item 10).
     refuses any different PQ key for that account.** The key is a deterministic function of the seed under the label
     `pigeon.identity-pq.v1`, so a legitimate change does not exist under that label; a different key needs a new label
     (`pigeon.identity-pq.v2`) and a new `IdentityDoc` format (V1, V5), never an in-place replacement.
+  - **A signer refuses a PQ key not paired with its identity key.** The ML-DSA-65 key carries the serialized identity
+    public key (33 bytes) that its own derivation computes from the same seed bytes; `RecordSigner::new` compares it
+    with its identity key before the PQ public key is expanded, and `dual_sign` before the domain check, and both refuse
+    a pair of two seeds (`UnpairedIdentityKeys`) before any signature, so no product path signs a record with a PQ key
+    the account never had. The test-only signers of such a conflicting record
+    (`RecordSigner::conflicting_identity_doc_for_tests`, `RecordSigner::conflicting_device_list_for_tests` and the
+    crate-private `dual_sign_unpaired`) exist only under `cfg(any(test, feature = "test-support"))`, with three locks:
+    the feature comes only from dev-dependencies, so no product manifest enables it (`Rule::CryptoTestSupport`);
+    `tools/dev/product-artifact-check.sh` scans the artifacts of the `pigeon-node` and `pigeon-cli` builds and refuses
+    one that carries a symbol of theirs (`PAC_MARKERS`); and a closed caller list on the clippy ban list (PS-1061, M1.3;
+    until it lands the first two locks keep the signers out of every product build).
   - Verification must not panic on network input: lengths are checked before any decode, and the verifier is fuzzed with
     malformed keys and signatures (both candidates below have had a verification panic or a wrongly accepted signature
     fixed in 2026).
@@ -1200,6 +1211,7 @@ depend only on the pinned crates.
 | 2026-11-07 | PS-1021 (security-lead ruling SL-RULE-PS1021, K10) | 2.8 What it does not give: libsignal sessions are impersonable by an active quantum attacker whatever is pinned; residual stated more strictly |
 | 2026-11-07 | PS-1058 (security-lead SL-PS1058, follows SL-RULE-PS1021 K10) | 2.6 Open and accepted: pinning and the safety number defend against a classical attacker; they do not defend a session against an active quantum attacker, who can open a session as a listed device whatever the peer pinned; records are defended once the ML-DSA-65 key is pinned; stated as 2.8 What it does not give states it. No rule added, dropped or changed |
 | 2026-11-08 | PS-1092 (technical-director TD-PS1092; security-lead SL-RULE-SLOTS Q1, user delegated 2026-11-08: safest, security-lead pick) | Section 7, item 9: the hybrid key exchange on the transport is adopted by PS-1086 (slice M2.3, Gate PS-038); a post-quantum authenticated transport stays rejected, a watch item of PQ-16 (PS-275, which gains a per-gate check of libsignal for PQ-authenticated sessions). Section 4.1 and 4.2: PQ-18 (PS-277) moves from M6 to M4 and is no longer optional, under Gate PS-057. No other rule or value changes; 1.3 keeps its text until PS-1086 lands |
+| 2026-11-09 | PS-1060 (CE-G4; holder SL-HOLD-PS971 F1, A2, SL-HOLD-PS1060) | 2.8 Plan: a signer refuses a PQ key not paired with its identity key (`RecordSigner::new`, `dual_sign`, `UnpairedIdentityKeys`, checked before the domain and any signature); the test-only conflicting signers exist under `test-support` only, behind the feature lock and the product-artifact lock; the closed caller list of the clippy ban list follows in PS-1061 |
 
 ## Appendix A. Probe 1: sizes and times of four OpenMLS suites
 

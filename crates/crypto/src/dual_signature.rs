@@ -89,13 +89,50 @@ impl fmt::Debug for DualSignature {
 /// Signs `domain || fields` with the identity key (`XEdDSA`) and with the
 /// ML-DSA-65 key (`domain` as the context).
 ///
+/// Both keys must come from the same seed (`Seed::identity` and
+/// `Seed::identity_pq`): the PQ key carries the identity public key of its
+/// seed, and a pair from two seeds is refused before the domain check and
+/// before any signature (ADR 0012 section 2.8, Plan), so no product path
+/// signs a record whose PQ key the account never had.
+///
 /// # Errors
 ///
+/// [`CryptoError::UnpairedIdentityKeys`] when `identity_pq` was not derived
+/// from the seed of `identity`;
 /// [`CryptoError::InvalidDomain`] for a domain that is empty, longer than 255
 /// bytes or not graphic ASCII (no space, no control byte);
 /// [`CryptoError::Internal`] if a library refuses
 /// to sign. A generator failure aborts the process (ADR 0013 section 3.6).
 pub fn dual_sign(
+    identity: &IdentityPrivateKey,
+    identity_pq: &IdentityPqKey,
+    domain: &[u8],
+    fields: &[u8],
+) -> Result<DualSignature, CryptoError> {
+    // A 33-byte compare of public values, before any other work.
+    if identity.public_key()?.serialize() != *identity_pq.paired_identity_key() {
+        return Err(CryptoError::UnpairedIdentityKeys);
+    }
+    sign_both(identity, identity_pq, domain, fields)
+}
+
+/// [`dual_sign`] without the pairing check: signs with an identity key and a
+/// PQ key of another seed, as only a test may (a conflicting record of the
+/// same account, ADR 0012 section 2.8). Crate-private, and compiled only for
+/// tests and the `test-support` feature, which only dev-dependencies enable.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn dual_sign_unpaired(
+    identity: &IdentityPrivateKey,
+    identity_pq: &IdentityPqKey,
+    domain: &[u8],
+    fields: &[u8],
+) -> Result<DualSignature, CryptoError> {
+    sign_both(identity, identity_pq, domain, fields)
+}
+
+/// The one signing body of [`dual_sign`] and `dual_sign_unpaired`: the domain
+/// check, then both signatures over `domain || fields`.
+fn sign_both(
     identity: &IdentityPrivateKey,
     identity_pq: &IdentityPqKey,
     domain: &[u8],

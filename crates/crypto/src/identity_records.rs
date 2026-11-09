@@ -36,9 +36,16 @@
 //! `LinkingBundle`, the `VerifiedLinkingBundle` witness and the verified
 //! linking target.
 //!
+//! A signer refuses an identity key and a PQ key of two seeds
+//! ([`RecordSigner::new`]). The only signers of such a pair are the test-only
+//! ones of `conflicting_signer`, compiled for tests and the `test-support`
+//! feature only (ADR 0012 section 2.8).
+//!
 //! [`IdentityPublicKey::from_serialized`]: crate::identity::IdentityPublicKey::from_serialized
 //! [`DeviceAuthPublicKey::from_serialized`]: crate::device_auth::DeviceAuthPublicKey::from_serialized
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod conflicting_signer;
 pub mod device_join;
 pub mod device_list;
 pub mod identity_doc;
@@ -98,23 +105,24 @@ pub struct RecordSigner<'keys> {
 }
 
 impl<'keys> RecordSigner<'keys> {
-    /// A signer for the account of `identity` and `identity_pq` (both from the
-    /// same seed: `Seed::identity` and `Seed::identity_pq`).
+    /// A signer for the account of `identity` and `identity_pq`, which must
+    /// come from the same seed (`Seed::identity` and `Seed::identity_pq`).
     ///
     /// # Errors
     ///
-    /// [`RecordError::Internal`] if a public key cannot be derived (never for
-    /// keys derived from a seed).
+    /// [`RecordError::UnpairedIdentityKeys`] when `identity_pq` was not derived
+    /// from the seed of `identity` (ADR 0012 section 2.8), checked before the
+    /// PQ public key is expanded; [`RecordError::Internal`] if a public key
+    /// cannot be derived (never for keys derived from a seed).
     pub fn new(
         identity: &'keys IdentityPrivateKey,
         identity_pq: &'keys IdentityPqKey,
     ) -> Result<Self, RecordError> {
         let identity_public = identity.public_key().map_err(signing_failure)?;
-        let keys = AccountKeys {
-            account_id: AccountId::of(&identity_public),
-            identity: identity_public,
-            identity_pq: identity_pq.public_key().map_err(signing_failure)?,
-        };
+        if identity_public.serialize() != *identity_pq.paired_identity_key() {
+            return Err(RecordError::UnpairedIdentityKeys);
+        }
+        let keys = account_keys_of(identity_public, identity_pq)?;
         Ok(Self {
             identity,
             identity_pq,
@@ -130,16 +138,39 @@ impl<'keys> RecordSigner<'keys> {
 
     /// Dual-signs `fields` and returns the encoded record.
     fn sign<F: RecordCodec>(&self, fields: F) -> Result<Vec<u8>, RecordError> {
-        let message = fields.signed_message()?;
-        let signed_fields = message
-            .strip_prefix(F::DOMAIN)
-            .ok_or(RecordError::Internal)?;
-        let signature = dual_sign(self.identity, self.identity_pq, F::DOMAIN, signed_fields)
-            .map_err(signing_failure)?;
-        let signature =
-            RecordSignature::new(*signature.classical(), Box::new(*signature.post_quantum()));
-        Ok(F::encode(&Signed { fields, signature })?)
+        sign_fields(fields, |domain, signed_fields| {
+            dual_sign(self.identity, self.identity_pq, domain, signed_fields)
+        })
     }
+}
+
+/// The public keys and the `AccountId` of an identity key and a PQ key.
+fn account_keys_of(
+    identity_public: IdentityPublicKey,
+    identity_pq: &IdentityPqKey,
+) -> Result<AccountKeys, RecordError> {
+    Ok(AccountKeys {
+        account_id: AccountId::of(&identity_public),
+        identity: identity_public,
+        identity_pq: identity_pq.public_key().map_err(signing_failure)?,
+    })
+}
+
+/// The one signing body of every record: the signed message of `fields`,
+/// `sign_message` over `domain || layout` (the record's own domain, never one
+/// a caller chooses), then the encoded record with both signatures.
+fn sign_fields<F: RecordCodec>(
+    fields: F,
+    sign_message: impl FnOnce(&[u8], &[u8]) -> Result<DualSignature, CryptoError>,
+) -> Result<Vec<u8>, RecordError> {
+    let message = fields.signed_message()?;
+    let signed_fields = message
+        .strip_prefix(F::DOMAIN)
+        .ok_or(RecordError::Internal)?;
+    let signature = sign_message(F::DOMAIN, signed_fields).map_err(signing_failure)?;
+    let signature =
+        RecordSignature::new(*signature.classical(), Box::new(*signature.post_quantum()));
+    Ok(F::encode(&Signed { fields, signature })?)
 }
 
 /// The version rule of spec §3.1: a record whose version is equal to or lower

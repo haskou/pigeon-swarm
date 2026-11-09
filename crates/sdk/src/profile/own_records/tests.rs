@@ -101,15 +101,9 @@ impl Person {
     /// A newly signed `IdentityDoc`. Signing is randomized: the same version
     /// signed twice gives two different records.
     fn identity_doc(&self, version: u64) -> Vec<u8> {
-        self.identity_doc_with_pq_key_of(self, version)
-    }
-
-    /// An `IdentityDoc` for this account's identity key, signed with the
-    /// ML-DSA-65 key of `other`.
-    fn identity_doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
         let (identity, identity_pq) = (
             self.account.identity().unwrap(),
-            other.account.identity_pq().unwrap(),
+            self.account.identity_pq().unwrap(),
         );
         RecordSigner::new(&identity, &identity_pq)
             .unwrap()
@@ -117,18 +111,56 @@ impl Person {
             .unwrap()
     }
 
-    /// A newly signed `DeviceList` listing the first device.
-    fn device_list(&self, version: u64) -> Vec<u8> {
-        self.device_list_with_pq_key_of(self, version)
+    /// An `IdentityDoc` for this account's identity key, signed with the
+    /// ML-DSA-65 key of `other` (the test-only signer: a signer refuses keys
+    /// of two seeds).
+    fn identity_doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
+        let (identity, identity_pq) = (
+            self.account.identity().unwrap(),
+            other.account.identity_pq().unwrap(),
+        );
+        RecordSigner::conflicting_identity_doc_for_tests(
+            &identity,
+            &identity_pq,
+            version,
+            network_ids(&[b"public".to_vec()]).unwrap(),
+        )
+        .unwrap()
     }
 
-    /// A `DeviceList` signed with the identity key of this account and the
-    /// ML-DSA-65 key of `other`.
+    /// A newly signed `DeviceList` listing the first device.
+    fn device_list(&self, version: u64) -> Vec<u8> {
+        let (identity, identity_pq) = (
+            self.account.identity().unwrap(),
+            self.account.identity_pq().unwrap(),
+        );
+        crate::test_signing::device_list(
+            &RecordSigner::new(&identity, &identity_pq).unwrap(),
+            version,
+            &self.first_device(),
+        )
+        .unwrap()
+    }
+
+    /// A `DeviceList` listing the first device, signed with the identity key
+    /// of this account and the ML-DSA-65 key of `other` (the test-only
+    /// signer).
     fn device_list_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
         let (identity, identity_pq) = (
             self.account.identity().unwrap(),
             other.account.identity_pq().unwrap(),
         );
+        RecordSigner::conflicting_device_list_for_tests(
+            &identity,
+            &identity_pq,
+            version,
+            &self.first_device(),
+        )
+        .unwrap()
+    }
+
+    /// The set with the first device only.
+    fn first_device(&self) -> DeviceSet {
         let mut devices = DeviceSet::new();
         devices
             .add(
@@ -136,12 +168,7 @@ impl Person {
                 self.device_key.public_key().unwrap(),
             )
             .unwrap();
-        crate::test_signing::device_list(
-            &RecordSigner::new(&identity, &identity_pq).unwrap(),
-            version,
-            &devices,
-        )
-        .unwrap()
+        devices
     }
 }
 

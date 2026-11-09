@@ -82,10 +82,17 @@ impl Person {
     }
 
     /// An `IdentityDoc` for this account's identity key signed with the
-    /// ML-DSA-65 key of `other`: the same account, another PQ key.
+    /// ML-DSA-65 key of `other`: the same account, another PQ key (the
+    /// test-only signer: a signer refuses keys of two seeds).
     pub(super) fn identity_doc_with_pq_key_of(&self, other: &Person, version: u64) -> Vec<u8> {
-        self.signer_over(&other.account)
-            .identity_doc(version, &[PUBLIC])
+        let signing = self.signer_over(&other.account);
+        RecordSigner::conflicting_identity_doc_for_tests(
+            &signing.identity,
+            &signing.identity_pq,
+            version,
+            network_ids(&[PUBLIC.to_vec()]).unwrap(),
+        )
+        .unwrap()
     }
 
     /// A signed `DeviceList` of `version` over `devices`.

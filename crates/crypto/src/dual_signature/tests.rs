@@ -483,3 +483,66 @@ fn the_counter_is_per_thread() {
         "another thread's checks are not counted here"
     );
 }
+
+/// ADR 0012 section 2.8 (SL-HOLD-PS971 F1): `dual_sign` takes only the two
+/// keys of one seed. A PQ key of another seed is refused in both directions
+/// with no signature made, and the pair of one seed still signs.
+#[test]
+fn dual_sign_refuses_a_pq_key_of_another_seed() {
+    let (domain, _) = domains();
+    let alice = alice();
+    let mallory = mallory();
+    assert_eq!(
+        dual_sign(&alice.identity, &mallory.identity_pq, &domain, b"fields").err(),
+        Some(CryptoError::UnpairedIdentityKeys)
+    );
+    assert_eq!(
+        dual_sign(&mallory.identity, &alice.identity_pq, &domain, b"fields").err(),
+        Some(CryptoError::UnpairedIdentityKeys)
+    );
+    let signature = dual_sign(&alice.identity, &alice.identity_pq, &domain, b"fields")
+        .expect("the pair of one seed");
+    assert_eq!(verify(&alice, &domain, b"fields", &signature), Ok(()));
+}
+
+/// The pairing is checked first (SL-HOLD-PS1060 H5): an unpaired pair with a
+/// malformed domain reports the pairing, not the domain.
+#[test]
+fn dual_sign_refuses_an_unpaired_pair_before_the_domain_check() {
+    let alice = alice();
+    let mallory = mallory();
+    assert_eq!(
+        dual_sign(&alice.identity, &mallory.identity_pq, b"", b"fields").err(),
+        Some(CryptoError::UnpairedIdentityKeys)
+    );
+    assert_eq!(
+        dual_sign(&alice.identity, &alice.identity_pq, b"", b"fields").err(),
+        Some(CryptoError::InvalidDomain)
+    );
+}
+
+/// The test-only body signs an unpaired pair: the classical signature is the
+/// identity key's and the ML-DSA-65 one the foreign key's.
+#[test]
+fn dual_sign_unpaired_signs_with_a_pq_key_of_another_seed() {
+    let (domain, _) = domains();
+    let alice = alice();
+    let mallory = mallory();
+    let signature = dual_sign_unpaired(&alice.identity, &mallory.identity_pq, &domain, b"fields")
+        .expect("signed");
+    assert_eq!(
+        dual_verify(
+            &alice.public,
+            &mallory.public_pq,
+            None,
+            &domain,
+            b"fields",
+            &signature
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        verify(&alice, &domain, b"fields", &signature),
+        Err(CryptoError::InvalidSignature)
+    );
+}

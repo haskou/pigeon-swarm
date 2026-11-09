@@ -531,25 +531,21 @@ fn an_equal_version_fork_that_teaches_is_learned_and_reported_after_both_signatu
 /// `rogue`: the same account, another post-quantum key.
 fn rogue_identity_doc(alice: &Person, rogue: &Person, version: u64) -> Vec<u8> {
     let (identity, identity_pq) = rogue_signing(alice, rogue);
-    RecordSigner::new(&identity, &identity_pq)
-        .unwrap()
-        .identity_doc(
-            version,
-            pigeon_core::registration::network_ids(&[PUBLIC.to_vec()]).unwrap(),
-        )
-        .unwrap()
+    RecordSigner::conflicting_identity_doc_for_tests(
+        &identity,
+        &identity_pq,
+        version,
+        pigeon_core::registration::network_ids(&[PUBLIC.to_vec()]).unwrap(),
+    )
+    .unwrap()
 }
 
 /// `alice`'s `DeviceList` of `version`, `XEdDSA` signed by her identity key and
 /// ML-DSA signed by the key of `rogue`.
 fn rogue_device_list(alice: &Person, rogue: &Person, version: u64, devices: &DeviceSet) -> Vec<u8> {
     let (identity, identity_pq) = rogue_signing(alice, rogue);
-    crate::test_signing::device_list(
-        &RecordSigner::new(&identity, &identity_pq).unwrap(),
-        version,
-        devices,
-    )
-    .unwrap()
+    RecordSigner::conflicting_device_list_for_tests(&identity, &identity_pq, version, devices)
+        .unwrap()
 }
 
 fn rogue_signing(alice: &Person, rogue: &Person) -> (IdentityPrivateKey, IdentityPqKey) {

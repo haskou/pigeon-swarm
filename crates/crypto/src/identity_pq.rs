@@ -2,8 +2,11 @@
 //! The ML-DSA-65 identity key of the hybrid identity signatures (ADR 0012
 //! section 2.8, decision D-SIG and its conditions 3 to 5; card PS-265).
 //!
-//! - [`IdentityPqKey`] holds only the 32-byte FIPS 204 seed ξ, derived from the
-//!   account seed under `pigeon.identity-pq.v1`, in a zeroizing heap block. Per
+//! - [`IdentityPqKey`] holds the 32-byte FIPS 204 seed ξ, derived from the
+//!   account seed under `pigeon.identity-pq.v1`, in a zeroizing heap block, and
+//!   the public pairing tag: the 33-byte serialized identity public key of the
+//!   same seed, so a signer refuses a PQ key of another seed (ADR 0012 section
+//!   2.8). Per
 //!   use it builds `<ml_dsa::SigningKey<MlDsa65> as KeyInit>::new(&ξ)`, signs and
 //!   drops it at the end of the call; `ml_dsa::SigningKey` derives `Clone` and
 //!   has a `Debug`, so it never leaves this module. Its wiping relies on the
@@ -30,6 +33,8 @@ use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::derive::{self, DERIVED_KEY_LEN, IDENTITY_PQ_LABEL};
 use crate::error::CryptoError;
+use crate::identity::IdentityPrivateKey;
+use crate::keys::PUBLIC_KEY_LEN;
 use crate::random;
 use crate::secret::Secret;
 use crate::seed::SEED_LEN;
@@ -46,10 +51,21 @@ const RND_LEN: usize = random::BLOCK_LEN;
 pub(crate) const MAX_CONTEXT_LEN: usize = 255;
 
 /// The account's ML-DSA-65 signing key, as its 32-byte seed ξ. A secret type:
-/// zeroized on drop, no `Debug`, `Display`, `Clone`, `Serialize` or bytes
-/// getter (compile-fail tests `tests/ui/fail/identity_pq_key_*.rs`, and a field
+/// zeroized on drop, no `Debug`, `Display`, `Clone`, `Serialize` or getter of
+/// ξ (compile-fail tests `tests/ui/fail/identity_pq_key_*.rs`, and a field
 /// binding test below).
-pub struct IdentityPqKey(Secret<[u8; XI_LEN]>);
+///
+/// It also carries the serialized identity public key of the seed it was
+/// derived from, so a signer can refuse a pair of keys from two seeds (ADR
+/// 0012 section 2.8, Plan: a PQ key not paired with its identity key is
+/// refused). Its crate-private derivation computes the tag itself from the
+/// same seed bytes as ξ, so no caller can pair ξ with another key.
+pub struct IdentityPqKey {
+    /// ξ, in a zeroizing heap block.
+    xi: Secret<[u8; XI_LEN]>,
+    /// The 33-byte serialized identity public key of the same seed. Public.
+    paired_identity_key: [u8; PUBLIC_KEY_LEN],
+}
 
 impl ZeroizeOnDrop for IdentityPqKey {}
 
@@ -101,19 +117,37 @@ impl fmt::Debug for IdentityPqPublicKey {
 }
 
 impl IdentityPqKey {
-    /// ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v1`, 32), in place.
+    /// ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v1`, 32), in place, paired
+    /// with the serialized identity public key of the same `seed`, derived
+    /// here (ADR 0012 section 2.8: the tag is not a caller's argument, so a
+    /// key of one seed cannot carry the tag of another).
     pub(crate) fn derive_from_seed(seed: &[u8; SEED_LEN]) -> Result<Self, CryptoError> {
-        let mut key = Self(Secret::zeroed());
-        derive::expand_label(seed, IDENTITY_PQ_LABEL, key.0.fill_in_place())?;
+        let paired_identity_key = IdentityPrivateKey::derive_from_seed(seed)?
+            .public_key()?
+            .serialize();
+        let mut key = Self {
+            xi: Secret::zeroed(),
+            paired_identity_key,
+        };
+        derive::expand_label(seed, IDENTITY_PQ_LABEL, key.xi.fill_in_place())?;
         Ok(key)
     }
 
-    /// A key from a given ξ (the ACVP keyGen vectors).
+    /// A key from a given ξ (the ACVP keyGen vectors), with an explicit tag.
     #[cfg(test)]
-    fn from_xi(xi: [u8; XI_LEN]) -> Self {
-        let mut key = Self(Secret::zeroed());
-        key.0.fill_in_place().copy_from_slice(&xi);
+    fn from_xi(xi: [u8; XI_LEN], paired_identity_key: [u8; PUBLIC_KEY_LEN]) -> Self {
+        let mut key = Self {
+            xi: Secret::zeroed(),
+            paired_identity_key,
+        };
+        key.xi.fill_in_place().copy_from_slice(&xi);
         key
+    }
+
+    /// The serialized identity public key of the seed this key was derived
+    /// from: what a signer compares with its identity key before it signs.
+    pub(crate) const fn paired_identity_key(&self) -> &[u8; PUBLIC_KEY_LEN] {
+        &self.paired_identity_key
     }
 
     /// The public key.
@@ -165,7 +199,7 @@ impl IdentityPqKey {
     /// randomness rules refuse by name (ADR 0012 condition 3).
     fn signing_key(&self) -> Result<SigningKey<MlDsa65>, CryptoError> {
         let xi: &B32 = self
-            .0
+            .xi
             .expose()
             .as_slice()
             .try_into()

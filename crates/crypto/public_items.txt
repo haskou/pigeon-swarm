@@ -702,6 +702,8 @@ fn identity_pq::IdentityPqKey::public_key(&self)->Result<IdentityPqPublicKey,Cry
 fn identity_pq::IdentityPqPublicKey::as_bytes(&self)->&[u8;PQ_PUBLIC_KEY_LEN]
 fn identity_pq::IdentityPqPublicKey::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn identity_records::RecordSigner<'keys>::new(identity:&'keys IdentityPrivateKey,identity_pq:&'keys IdentityPqKey)->Result<Self,RecordError> in impl<'keys>
+fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_device_list_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
+fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_identity_doc_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 fn identity_records::device_join::DeviceListJoin::accept(bytes:&[u8],keys:&AccountKeys,current:Option<&Self>)->Result<AcceptOutcome,RecordError>
 fn identity_records::device_join::DeviceListJoin::accept_gated(bytes:&[u8],keys:&AccountKeys,current:Option<&Self>,slot:&mut Slot<'_>)->Result<AcceptOutcome,Gated<RecordError>>
 fn identity_records::device_join::DeviceListJoin::active_device(&self,device_id:DeviceId)->Option<RemoteDevice>
@@ -1042,6 +1044,7 @@ mod history::seal
 mod identity
 mod identity_pq
 mod identity_records
+mod identity_records::conflicting_signer
 mod identity_records::device_join
 mod identity_records::device_join::stand_in
 mod identity_records::device_list
@@ -1246,6 +1249,7 @@ variant error::CryptoError::PinnedKeyChanged
 variant error::CryptoError::SessionBelowFloor
 variant error::CryptoError::SessionNotSendReady
 variant error::CryptoError::SessionStoreFailed
+variant error::CryptoError::UnpairedIdentityKeys
 variant error::CryptoError::UntrustedIdentity
 variant error::DirectoryError::DeviceNotActive
 variant error::DirectoryError::Encoding(DirectoryEncodingError)
@@ -1293,6 +1297,7 @@ variant error::RecordError::InvalidSignature
 variant error::RecordError::NotNewer{received:u64,known:u64}
 variant error::RecordError::PinnedKeyChanged
 variant error::RecordError::UnknownDevice
+variant error::RecordError::UnpairedIdentityKeys
 variant error::RecordError::VersionExhausted
 variant error::RecordError::WrongAccount
 variant error::SeedError::InvalidCharacter{index:usize}

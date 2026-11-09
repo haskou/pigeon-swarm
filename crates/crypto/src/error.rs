@@ -130,6 +130,10 @@ pub enum CryptoError {
     /// account; a pinned key is never replaced (ADR 0012 section 2.8).
     #[error("the post-quantum identity key changed for a pinned account")]
     PinnedKeyChanged,
+    /// The ML-DSA-65 identity key was not derived from the seed of the
+    /// identity key it was given with; nothing was signed (ADR 0012 section 2.8).
+    #[error("the post-quantum identity key is not paired with the identity key")]
+    UnpairedIdentityKeys,
     /// The injected clock reports a time before the Unix epoch.
     #[error("the clock is before the Unix epoch")]
     ClockBeforeEpoch,
@@ -273,6 +277,10 @@ pub enum RecordError {
     /// The record's ML-DSA identity key is not the one pinned for the account.
     #[error("the PQ identity key differs from the pinned one")]
     PinnedKeyChanged,
+    /// The ML-DSA-65 identity key given to a signer was not derived from the
+    /// seed of its identity key; no signer was made (ADR 0012 section 2.8).
+    #[error("the PQ identity key is not paired with the identity key")]
+    UnpairedIdentityKeys,
     /// The version cannot be raised any further.
     #[error("the record version cannot be raised further")]
     VersionExhausted,

@@ -103,6 +103,15 @@ PAC_MARKERS=(
     for_tests
     permits_out_for_tests
     queued_for_tests
+    # The test-only signers of a conflicting record (ADR 0012 section 2.8,
+    # SL-HOLD-PS971 lock b, SL-HOLD-PS1060 H2): their module, the two associated
+    # functions of `RecordSigner` in it and the unpaired signing body; the
+    # product signs only through `RecordSigner::new` and `dual_sign`, which
+    # refuse a PQ key of another seed.
+    conflicting_signer
+    conflicting_identity_doc_for_tests
+    conflicting_device_list_for_tests
+    dual_sign_unpaired
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is

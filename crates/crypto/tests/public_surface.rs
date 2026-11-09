@@ -656,6 +656,20 @@ fn every_identity_record_function_has_the_documented_signature() {
             RecordSigner::<'keys>::profile;
     }
     signer_methods(PhantomData);
+    // The test-only signers of a conflicting record (ADR 0012 section 2.8),
+    // which exist only with `test-support`.
+    let _: fn(
+        &IdentityPrivateKey,
+        &IdentityPqKey,
+        u64,
+        Vec<NetworkId>,
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::conflicting_identity_doc_for_tests;
+    let _: fn(
+        &IdentityPrivateKey,
+        &IdentityPqKey,
+        u64,
+        &DeviceSet,
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::conflicting_device_list_for_tests;
     let _: fn(u64, Option<u64>) -> Result<(), RecordError> = check_newer;
     let _: for<'a> fn(&'a AccountKeys) -> &'a AccountId = AccountKeys::account_id;
     let _: for<'a> fn(&'a AccountKeys) -> &'a IdentityPublicKey = AccountKeys::identity_public_key;

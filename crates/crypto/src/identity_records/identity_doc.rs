@@ -128,16 +128,25 @@ impl RecordSigner<'_> {
         version: u64,
         network_ids: Vec<NetworkId>,
     ) -> Result<Vec<u8>, RecordError> {
-        let mut network_ids = network_ids;
-        network_ids.sort_unstable();
-        network_ids.dedup();
-        let keys = self.keys();
-        self.sign(IdentityDoc {
-            account_id: *keys.account_id().as_bytes(),
-            version,
-            identity_public_key: keys.identity_public_key().serialize(),
-            identity_pq_public_key: Box::new(*keys.identity_pq_public_key().as_bytes()),
-            network_ids,
-        })
+        self.sign(identity_doc_fields(self.keys(), version, network_ids))
+    }
+}
+
+/// The fields of an `IdentityDoc` of `version` carrying both keys of `keys`
+/// and `network_ids`, sorted and deduplicated (the record has one order).
+pub(super) fn identity_doc_fields(
+    keys: &AccountKeys,
+    version: u64,
+    network_ids: Vec<NetworkId>,
+) -> IdentityDoc {
+    let mut network_ids = network_ids;
+    network_ids.sort_unstable();
+    network_ids.dedup();
+    IdentityDoc {
+        account_id: *keys.account_id().as_bytes(),
+        version,
+        identity_public_key: keys.identity_public_key().serialize(),
+        identity_pq_public_key: Box::new(*keys.identity_pq_public_key().as_bytes()),
+        network_ids,
     }
 }

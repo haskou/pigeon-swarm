@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The plaintext buffer that may hold a secret on its way into a session (ADR
-//! 0021 section 2.5, "Secret exits": spec section 1).
+//! 0021 section 2.2, "Secret exits": spec section 1).
 //!
 //! A write grant carries the private write key. It may leave the device only
 //! inside a payload that a libsignal session then encrypts. [`SecretPayload`]

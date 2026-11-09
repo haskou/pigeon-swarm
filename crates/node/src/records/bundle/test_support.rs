@@ -72,10 +72,13 @@ impl Account {
     /// ML-DSA key of `other`: both signatures verify, and the PQ key is not the
     /// one the account's first document pinned (a re-created account).
     pub(in crate::records) fn doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
-        RecordSigner::new(&self.identity, &other.identity_pq)
-            .unwrap()
-            .identity_doc(version, Vec::new())
-            .unwrap()
+        RecordSigner::conflicting_identity_doc_for_tests(
+            &self.identity,
+            &other.identity_pq,
+            version,
+            Vec::new(),
+        )
+        .unwrap()
     }
 
     /// A `Profile` of `version` with `name`.

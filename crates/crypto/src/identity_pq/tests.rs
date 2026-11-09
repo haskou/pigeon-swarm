@@ -76,13 +76,25 @@ fn kat_seed() -> Seed {
         .expect("canonical")
 }
 
+/// The serialized identity public key of [`kat_seed`].
+fn kat_identity_key() -> [u8; PUBLIC_KEY_LEN] {
+    kat_seed()
+        .identity()
+        .expect("identity")
+        .public_key()
+        .expect("public")
+        .serialize()
+}
+
 #[test]
 fn every_acvp_keygen_case_gives_the_expected_public_key() {
     let cases = rows(KEYGEN, 3);
     assert_eq!(cases.len(), 25);
+    // The vectors know no identity key; the tag only pairs the key for a signer.
+    let tag = kat_identity_key();
     for case in cases {
         let xi: [u8; 32] = unhex(case[1]).try_into().expect("32-byte seed");
-        let public_key = IdentityPqKey::from_xi(xi).public_key().expect("key");
+        let public_key = IdentityPqKey::from_xi(xi, tag).public_key().expect("key");
         assert_eq!(
             public_key.as_bytes().as_slice(),
             unhex(case[2]),
@@ -131,7 +143,7 @@ fn every_acvp_siggen_hedged_signature_verifies_and_a_changed_one_does_not() {
 #[test]
 fn the_identity_pq_key_from_the_seed_matches_openssl() {
     let key = kat_seed().identity_pq().expect("derive");
-    assert_eq!(key.0.expose().as_slice(), frozen("xi"));
+    assert_eq!(key.xi.expose().as_slice(), frozen("xi"));
     assert_eq!(
         key.public_key().expect("key").as_bytes().as_slice(),
         frozen("pk")
@@ -308,13 +320,41 @@ fn an_all_ff_key_decodes_but_verifies_nothing() {
 #[test]
 fn the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on() {
     fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-    const _: fn(IdentityPqKey) -> Secret<[u8; XI_LEN]> = |key| key.0;
+    const _: fn(IdentityPqKey) -> Secret<[u8; XI_LEN]> = |key| key.xi;
     assert_zeroize_on_drop::<Secret<[u8; XI_LEN]>>();
     assert_zeroize_on_drop::<IdentityPqKey>();
     assert_zeroize_on_drop::<ml_dsa::SigningKey<MlDsa65>>();
     assert_zeroize_on_drop::<ml_dsa::ExpandedSigningKey<MlDsa65>>();
     assert_zeroize_on_drop::<shake::Shake256>();
-    assert_eq!(size_of::<IdentityPqKey>(), size_of::<usize>());
+    // ξ is one pointer wide: its 32 bytes live on the heap, not in the struct
+    // next to the public tag.
+    assert_eq!(size_of::<Secret<[u8; XI_LEN]>>(), size_of::<usize>());
+    assert_eq!(
+        size_of::<IdentityPqKey>(),
+        (size_of::<usize>() + PUBLIC_KEY_LEN).next_multiple_of(align_of::<usize>())
+    );
+}
+
+/// Whether `T` wipes itself on drop; bound to a value so the test names the
+/// real field, not a type written next to it.
+fn zeroizes<T: ZeroizeOnDrop>(_: &T) {}
+
+/// The marker `ZeroizeOnDrop for IdentityPqKey` is hand-written, so this test
+/// binds it to the real fields (SL-HOLD-PS1060 H4): the destructuring names
+/// every field, so a new field or a changed field type fails to compile; ξ
+/// must be a `Secret<[u8; 32]>` that wipes itself; the tag is the public
+/// 33-byte identity key of the same seed and holds no secret.
+#[test]
+fn the_pq_key_secret_field_zeroizes_on_drop() {
+    let key = kat_seed().identity_pq().expect("derive");
+    let IdentityPqKey {
+        xi,
+        paired_identity_key,
+    } = &key;
+    zeroizes(xi);
+    let _: &Secret<[u8; XI_LEN]> = xi;
+    let tag: &[u8; PUBLIC_KEY_LEN] = paired_identity_key;
+    assert_eq!(*tag, kat_identity_key());
 }
 
 /// PS-020 criterion 7: the printout names the length and carries no key byte.

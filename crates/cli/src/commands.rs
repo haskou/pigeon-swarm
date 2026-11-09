@@ -5,22 +5,19 @@ use std::{fs, path::Path, sync::Arc, time::Duration};
 
 use pigeon_platform::{clock::SystemClock, key_files::write_user_file};
 use pigeon_sdk::{
-    ChangeId, ContactCard, DeviceIdentity, InboxOutcome, Libp2pConnector, Messenger, NetworkId,
-    NodeRoles, NoticeAnswer, Profile, ProfileError, PublishRequest, RecoveryCandidate,
-    RecoveryError, error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
+    ContactCard, Libp2pConnector, Messenger, NetworkId, error::SdkError,
+    messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
-use zeroize::Zeroizing;
 
-use crate::{
-    args::{AnswerChangeArgs, CreateIdentityArgs, ReceiveArgs, RecoverArgs, RecoverMode, SendArgs},
-    hex,
-    input::Input,
-    notices::{NoticeReporter, SEED_SENTENCE},
-    profile::OpenedProfile,
-};
+use crate::profile::OpenedProfile;
 
 mod error;
 pub use error::CommandError;
+mod identity;
+use identity::find_account;
+mod messaging;
+pub use identity::{answer_change, publish_identity, recover};
+pub use messaging::{receive, send};
 mod resume;
 mod settle;
 pub use resume::resume;
@@ -74,304 +71,16 @@ fn read_card(path: &Path) -> Result<ContactCard, CommandError> {
     Ok(ContactCard::decode(&bytes).map_err(SdkError::from)?)
 }
 
-/// `send`: publish an inbox of our own, then write the message to the card's
-/// mailbox.
-///
-/// Writing needs the write key of the contact's mailbox, and only a grant from
-/// the contact gives it (ADR 0021 section 2.5). This build receives no grants
-/// yet, so after the inbox is registered the command stops with
-/// [`CommandError::NoWriteGrant`].
-///
-/// # Errors
-/// [`CommandError`] for a bad card, a node that cannot be used, or a
-/// contact whose write key this device does not hold, or a profile that cannot
-/// be opened with the password.
-pub async fn send(args: &SendArgs, profile: OpenedProfile) -> Result<(), CommandError> {
-    let messenger = messenger(profile);
-    let _card = read_card(&args.to)?;
-    let roles = NodeRoles::choose(&args.node)?;
-    let (_receiver, own_card) = messenger
-        .publish_inbox(&network(&args.network.0)?, &roles)
-        .await?;
-    tracing::info!("inbox registered");
-    if let Some(path) = &args.card_out {
-        write_card(path, &own_card)?;
-    }
-    Err(CommandError::NoWriteGrant)
-}
-
-/// `receive`: publish an inbox, write its card, wait for one message.
-///
-/// # Errors
-/// [`CommandError`] for a node that cannot be used, a timeout, or
-/// (with `--expect-stdin`) a message that differs.
-pub async fn receive(
-    args: &ReceiveArgs,
-    input: &Input,
-    profile: OpenedProfile,
-    notices: &mut NoticeReporter,
-) -> Result<(), CommandError> {
-    let messenger = messenger(profile);
-    let roles = NodeRoles::choose(&args.node)?;
-    let (mut receiver, card) = messenger
-        .publish_inbox(&network(&args.network.0)?, &roles)
-        .await?;
-    write_card(&args.card_out, &card)?;
-    tracing::info!("inbox registered, contact card written, waiting for a message");
-    // This command links nothing, so the linking state of the profile has
-    // nothing pending and asks nobody's blob to be the linking handler's; the
-    // Receiver still asks it first (rule A1 of ADR 0025 section 2.8.4). The
-    // state is the profile's own: the command cannot pass another (card PS-730).
-    let outcome = receiver
-        .receive(Duration::from_secs(args.timeout_secs), POLL_INTERVAL)
-        .await?;
-    let InboxOutcome::Message(plaintext) = outcome else {
-        return Err(CommandError::UnexpectedLinkingBlob);
-    };
-    tracing::info!(bytes = plaintext.len(), "message received and decrypted");
-    deliver(
-        args,
-        input.message(),
-        &plaintext,
-        notices,
-        (&mut std::io::stderr().lock(), &mut std::io::stdout().lock()),
-    )
-}
-
-/// Hands the received `plaintext` to the user: checks it against `expected`
-/// with `--expect-stdin`, or writes it to `output`. A notice raised while the
-/// command waited is printed to `notes` first, before any output (ADR 0027
-/// section 2.5).
-fn deliver(
-    args: &ReceiveArgs,
-    expected: &[u8],
-    plaintext: &[u8],
-    notices: &mut NoticeReporter,
-    (notes, output): (&mut impl std::io::Write, &mut impl std::io::Write),
-) -> Result<(), CommandError> {
-    notices.report_best_effort(notes);
-    if args.expect_stdin {
-        if plaintext != expected {
-            return Err(CommandError::PayloadMismatch);
-        }
-        return writeln!(output, "payload matches").map_err(CommandError::Output);
-    }
-    output.write_all(plaintext).map_err(CommandError::Output)
-}
-
-/// `answer-change`: answers one own-device change of `profile`, `mine` or
-/// `not-mine` (ADR 0027 section 2.4). The answer is local: nothing is signed,
-/// revoked or sent. Standard output gets one line, and for `not-mine` the
-/// pointer to the seed-exposure guidance.
-///
-/// # Errors
-/// [`CommandError::Answer`] when no notice has the change id or it was
-/// answered already; a notices record that does not decode.
-pub fn answer_change(args: &AnswerChangeArgs, profile: &Profile) -> Result<(), CommandError> {
-    profile.answer_own_device_list_change(ChangeId::new(args.change), args.answer)?;
-    let mut out = std::io::stdout().lock();
-    write_answer(&mut out, args.change, args.answer).map_err(CommandError::Output)
-}
-
-/// What `answer-change` prints once the answer is stored.
-fn write_answer(
-    out: &mut impl std::io::Write,
-    change: u64,
-    answer: NoticeAnswer,
-) -> std::io::Result<()> {
-    let word = match answer {
-        NoticeAnswer::Mine => "mine",
-        NoticeAnswer::NotMine => "not-mine",
-    };
-    writeln!(out, "change {change} answered: {word}")?;
-    writeln!(
-        out,
-        "The answer is local: nothing was signed, revoked or sent, and the account did not change."
-    )?;
-    if answer == NoticeAnswer::NotMine {
-        writeln!(out, "{SEED_SENTENCE}")?;
-    }
-    Ok(())
-}
-
-/// What `recover` says on `notes` once the account is found and before anything
-/// is made or changed: the account the seed derives, so the user can check that
-/// it is theirs (spec section 3.5; the safety number belongs to F09). A typo seed
-/// never gets here: no node holds its account.
-fn found_account_note(mode: RecoverMode, account_id: &str) -> String {
-    let next = match mode {
-        RecoverMode::Recover => {
-            "If this is not your account, stop now (Ctrl-C): nothing has been made yet.\n\
-             Making the profile of this device takes about a second."
-        }
-        RecoverMode::Finish => "Settling the unconfirmed profile of this device on it.",
-        RecoverMode::GiveUp => "Giving up the unconfirmed profile of this device on it.",
-        RecoverMode::Resume => {
-            "Publishing the bundle and the one-time prekeys of the profile of this device; \
-             no device list is signed."
-        }
-    };
-    format!("Account found on the node: {account_id}\n{next}\n")
-}
-
-/// The first half of every `recover` mode: derives the account of `typed_seed`,
-/// finds it on the node, and shows it on `notes` before the profile is touched.
-/// Returns the candidate and the account id as hexadecimal.
-///
-/// The seed is held by the SDK from here on; the typed copy is wiped before
-/// this returns, not when the command ends.
-///
-/// # Errors
-/// [`CommandError::SeedNotText`] for a seed line that is not text;
-/// [`CommandError::Recovery`] when the node does not know the account (a typo
-/// seed), serves a record that does not verify, or holds no device list;
-/// [`CommandError::Terminal`] when `notes` cannot be written.
-async fn find_account(
-    args: &RecoverArgs,
-    typed_seed: Zeroizing<Vec<u8>>,
-    notes: &mut impl std::io::Write,
-) -> Result<(RecoveryCandidate, String), CommandError> {
-    let text = std::str::from_utf8(&typed_seed).map_err(|_| CommandError::SeedNotText)?;
-    let candidate = pigeon_sdk::begin_recovery(&Libp2pConnector, &args.node, text).await?;
-    drop(typed_seed);
-    let account_id = hex::encode(candidate.account_id().as_bytes());
-    tracing::info!(account_id = %account_id, "account found on the node");
-    notes.write_all(found_account_note(args.mode, &account_id).as_bytes())?;
-    notes.flush()?;
-    Ok((candidate, account_id))
-}
-
-/// `recover`: find the account of `typed_seed` on the node, show it, make the
-/// profile at `args.profile` under `password`, list this device and publish its
-/// bundle and one-time prekeys (flow F08, identity part).
-///
-/// The seed is held by the SDK only until the profile has sealed it; this
-/// function keeps no copy. `notes` gets the account id before the profile is
-/// made; standard output gets the account id and the device id, as two lines,
-/// once the device is listed; the log gets the same ids and the version of the
-/// new `DeviceList`.
-///
-/// # Errors
-/// [`CommandError::SeedNotText`] for a seed line that is not text;
-/// [`CommandError::Recovery`] when the node does not know the account, serves a
-/// record that does not verify, or refuses the listing;
-/// [`CommandError::UnconfirmedProfile`] when the recovery stopped and left its
-/// profile on disk; [`CommandError::Sdk`] for the transport.
-pub async fn recover(
-    args: &RecoverArgs,
-    password: &[u8],
-    typed_seed: Zeroizing<Vec<u8>>,
-    notes: &mut impl std::io::Write,
-) -> Result<(), CommandError> {
-    let (candidate, account_id) = find_account(args, typed_seed, notes).await?;
-    // The lowest free id of the fetched list: the id `activate` gives the
-    // device, read before the candidate is consumed.
-    let device_id = candidate.device_id()?;
-    let recovered = candidate
-        .activate_with_choice(
-            &Libp2pConnector,
-            (&args.profile.profile, password),
-            args.one_time_prekeys,
-            &SystemClock,
-            args.first_run,
-        )
-        .await
-        .map_err(|error| settled_or_failed(error, &args.profile.profile))?;
-    tracing::info!(
-        device_id = device_id.get(),
-        device_list_version = recovered.device_list_version,
-        one_time_prekeys = recovered.published.one_time_prekeys_stored,
-        "device listed and published"
-    );
-    println!("account-id {account_id}");
-    println!("device-id {}", device_id.get());
-    Ok(())
-}
-
-/// The reason `recover` gives when the node's list no longer lets this device
-/// keep the id it chose. The SDK reports two causes under one error
-/// (`RecoveryError::DeviceIdTaken`): the list the node serves already revokes
-/// this device's key, or another device took its id. Both end the same way, so
-/// the text names both and points to the operation that settles them.
-const KEY_CANNOT_STAY_LISTED: &str = "the list the node serves revokes this device's key, or another device took the device \
-     id this device chose";
-
-/// What a failed `activate` is to the user. One fact decides, never the error
-/// (ADR 0025 2.8.4, the recovery paragraph): whether the profile is still on
-/// disk. A profile the recovery left behind is unconfirmed, whatever stopped the
-/// recovery (a refusal, a timeout, a list not served back), and the message tells
-/// the user to keep it and to settle it with `--finish` or `--give-up`, or with
-/// `--resume` when only the bundle and the prekeys are missing. Without a profile
-/// nothing left the device and the error is passed on as it is.
-fn settled_or_failed(error: RecoveryError, profile: &Path) -> CommandError {
-    // A path that already held a profile is refused before anything is made: that
-    // profile is not one this recovery left.
-    let refused_existing = matches!(error, RecoveryError::Profile(ProfileError::AlreadyExists));
-    if refused_existing || !profile.exists() {
-        return CommandError::Recovery(error);
-    }
-    let reason = match error {
-        RecoveryError::DeviceIdTaken => KEY_CANNOT_STAY_LISTED.to_owned(),
-        // The SDK text ends in "try again", which a plain `recover` cannot do on
-        // a path that holds the kept profile (it is refused).
-        RecoveryError::VersionFloorNotReached => {
-            "the node kept reporting a newer device list than this device could sign above"
-                .to_owned()
-        }
-        other => other.to_string(),
-    };
-    CommandError::UnconfirmedProfile {
-        reason,
-        profile: profile.to_path_buf(),
-    }
-}
-
-/// `create-identity`, second half: publish the records and the one-time
-/// prekeys of a confirmed identity on the node.
-///
-/// The profile of `identity` keeps the device key and the registration id the
-/// records carry, the ids of the published one-time prekeys and, sealed under
-/// its root key, their private halves, written before anything is sent. The
-/// copy of the private halves in the returned value is dropped (and wiped) when
-/// the command ends. The account id is public and goes to standard output as
-/// one line.
-///
-/// # Errors
-/// [`CommandError`] for a node that cannot be reached, refuses a record or does
-/// not serve the records back.
-pub async fn publish_identity(
-    args: &CreateIdentityArgs,
-    identity: &DeviceIdentity,
-) -> Result<(), CommandError> {
-    let request = PublishRequest {
-        node_address: args.node.clone(),
-        networks: args.networks.clone(),
-        one_time_prekeys: args.one_time_prekeys,
-    };
-    let published = identity
-        .publish(&Libp2pConnector, &request, &SystemClock)
-        .await?;
-    let account_id = hex::encode(&published.account_id);
-    tracing::info!(
-        account_id = %account_id,
-        one_time_prekeys = published.one_time_prekeys_stored,
-        "identity published and read back"
-    );
-    if published.one_time_prekeys_rejected > 0 {
-        tracing::warn!(
-            rejected = published.one_time_prekeys_rejected,
-            "the node did not add some one-time prekeys"
-        );
-    }
-    println!("account-id {account_id}");
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
+    use super::identity::{found_account_note, settled_or_failed, write_answer};
+    use super::messaging::deliver;
     use super::*;
-    use crate::args::ProfileArgs;
+    use crate::args::{ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode};
+    use crate::notices::NoticeReporter;
     use pigeon_sdk::error::TransportError;
+    use pigeon_sdk::{NoticeAnswer, ProfileError, RecoveryError};
+    use zeroize::Zeroizing;
 
     /// The fixture of the `deliver` tests (`tests/notice_support`) builds the
     /// node binary with a nested cargo once and starts the node.

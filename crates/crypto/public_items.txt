@@ -1243,6 +1243,7 @@ variant error::CryptoError::InvalidSignature
 variant error::CryptoError::MalformedMessage
 variant error::CryptoError::MessageTooLarge
 variant error::CryptoError::PinnedKeyChanged
+variant error::CryptoError::SessionBelowFloor
 variant error::CryptoError::SessionNotSendReady
 variant error::CryptoError::SessionStoreFailed
 variant error::CryptoError::UntrustedIdentity

@@ -25,10 +25,10 @@
 //!
 //! Import refuses ([`SessionRecordError::Refused`]) a record that is empty, has a
 //! byte off the closed list, is too short for the address, names another address,
-//! does not parse, is not canonical, has no current state, or holds an identity
-//! key that is not the account's its addresses name. All of these count as no
-//! record (R2). A store that cannot be read is a different thing and is never
-//! turned into an empty answer ([`SessionStoreFailure`]).
+//! does not parse, is not canonical, has no current state, is below the session
+//! floor (`floor`), or holds an identity key that is not the account's its addresses
+//! name. All of these count as no record (R2). A store that cannot be read is a
+//! different thing and is never turned into an empty answer ([`SessionStoreFailure`]).
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -272,7 +272,7 @@ fn parse(
     if again.as_slice() != serialized {
         return Err(SessionRecordError::Refused);
     }
-    check_identities(&state, local, remote)?;
+    check_identities(&state, local, remote).and_then(|()| super::floor::require(&state))?;
     Ok(ParsedRecord { provenance, state })
 }
 

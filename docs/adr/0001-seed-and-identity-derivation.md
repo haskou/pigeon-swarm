@@ -825,7 +825,11 @@ libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev =
 the equivalence and hazard tests are re-read; a diff review by security-lead of
 `rust/account-keys/src/lib.rs`, `rust/core/src/curve.rs`, `rust/protocol/src/identity_key.rs`; every
 `calculate_signature` caller in the libsignal crates of `Cargo.lock` is re-read, and any new signed message prefix
-is added to `LIBSIGNAL_SIGNING_CONTEXTS` and to ADR 0011 §2.3 (b).
+is added to `LIBSIGNAL_SIGNING_CONTEXTS` and to ADR 0011 §2.3 (b). The session floor of ADR 0012 §4 (card PQ-2) is
+re-read the same way: `min_version` of the PQXDH and SPQR parameters in `rust/protocol/src/ratchet.rs` and the
+`SessionUsabilityRequirements` flags (`EstablishedWithPqxdh`, `Spqr`) with `has_usable_sender_chain` in
+`rust/protocol/src/state/session.rs` (the SPQR flag means something only while libsignal rejects downgrades, which
+`min_version` V1 does at this pin), and `tests/session_floor.rs` and `src/session/floor/tests.rs` pass unchanged.
 
 `ml-dsa` (=0.1.1) and `shake` (=0.1.0) are pinned in the workspace `Cargo.toml` (ADR 0012 §2.8). Bumping
 either requires: re-reading the zeroizing `Drop` bodies of `SigningKey`, `ExpandedSigningKey` and the SHAKE sponge and
@@ -1423,6 +1427,7 @@ user decided or that were quoted verbatim are kept below the table.
 | 2026-11-07 | PS-1015 | Section 5: removed the open points answered elsewhere: the spec §3.4.3 and §3.1 fixes (applied by PS-089); history in git 79d8b74 |
 | 2026-11-07 | PS-1015 | Section 7 (compliance with the card) merged into the PS-066 and PS-079 rows |
 | 2026-11-08 | PS-970 (A31, CE-PS970; SL-HOLD-PS970) | Account safety number: 2.11 (libsignal `Fingerprint`, version 2 pass-through and 5200 iterations read from the pinned tree with file and line, no caller default exists in it; numeric form only), no registry row (no `pigeon.` string is added); known answers `crates/crypto/tests/vectors/safety_number_v1.txt` with a hashlib-only oracle; ADR 0013 section 3.5 states that `Fingerprint` draws no randomness |
+| 2026-11-09 | PS-260 (ADR 0012 §4 PQ-2; SL-HOLD-PS260) | 2.8: the pin-bump checklist gains the session floor: re-read `min_version` and the usability flags. The floor itself is `crates/crypto/src/session/floor.rs` (import and store gate; ADR 0012 §4 PQ-2) |
 
 Texts kept verbatim from the amendment records:
 

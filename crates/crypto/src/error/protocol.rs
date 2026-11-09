@@ -10,6 +10,21 @@ use libsignal_protocol::SignalProtocolError;
 
 use super::CryptoError;
 
+/// The cause `GuardedSessions::store_session` hands libsignal for a record below
+/// the floor. A private type of this crate with no data: libsignal returns it
+/// unchanged inside `ApplicationCallbackError`, and [`map_protocol_error`] finds it
+/// again by type, so no string or foreign error can be mistaken for it.
+#[derive(Debug, thiserror::Error)]
+#[error("the session record is below the session floor")]
+struct BelowSessionFloor;
+
+/// The error `GuardedSessions::store_session` gives libsignal for a record below
+/// the floor. It carries no record data; the caller's `map_protocol_error` reads it
+/// back as [`CryptoError::SessionBelowFloor`].
+pub(crate) fn session_below_floor() -> SignalProtocolError {
+    SignalProtocolError::for_application_callback("store_session")(BelowSessionFloor)
+}
+
 /// Maps any lower-level failure that has no finer meaning to [`CryptoError::Internal`],
 /// for `map_err(internal)`. The cause is dropped on purpose: it may name keys.
 pub(crate) fn internal<E>(_cause: E) -> CryptoError {
@@ -21,6 +36,9 @@ pub(crate) fn internal<E>(_cause: E) -> CryptoError {
 pub(crate) fn map_protocol_error(error: &SignalProtocolError) -> CryptoError {
     match error {
         SignalProtocolError::UntrustedIdentity(_) => CryptoError::UntrustedIdentity,
+        SignalProtocolError::ApplicationCallbackError(_, cause) if is_below_floor(&**cause) => {
+            CryptoError::SessionBelowFloor
+        }
         SignalProtocolError::DuplicatedMessage(_, _) => CryptoError::DuplicateMessage,
         SignalProtocolError::SignatureValidationFailed
         | SignalProtocolError::BadKeyType(_)
@@ -45,6 +63,11 @@ pub(crate) fn map_protocol_error(error: &SignalProtocolError) -> CryptoError {
     }
 }
 
+/// Whether `cause` is this crate's [`BelowSessionFloor`].
+fn is_below_floor(cause: &(dyn std::error::Error + 'static)) -> bool {
+    cause.is::<BelowSessionFloor>()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +82,26 @@ mod tests {
     fn a_bad_signature_maps_to_invalid_bundle() {
         let error = SignalProtocolError::SignatureValidationFailed;
         assert_eq!(map_protocol_error(&error), CryptoError::InvalidBundle);
+    }
+
+    #[test]
+    fn the_session_floor_refusal_maps_to_session_below_floor() {
+        assert_eq!(
+            map_protocol_error(&session_below_floor()),
+            CryptoError::SessionBelowFloor
+        );
+    }
+
+    #[test]
+    fn another_application_callback_error_maps_to_internal() {
+        let error = SignalProtocolError::for_application_callback("store_session")(std::fmt::Error);
+        assert_eq!(map_protocol_error(&error), CryptoError::Internal);
+    }
+
+    #[test]
+    fn another_invalid_state_maps_to_internal() {
+        let error = SignalProtocolError::InvalidState("identity", "key pair".to_owned());
+        assert_eq!(map_protocol_error(&error), CryptoError::Internal);
     }
 
     #[test]

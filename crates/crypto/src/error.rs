@@ -15,7 +15,7 @@ use crate::kdf::KdfError;
 
 mod protocol;
 
-pub(crate) use protocol::{internal, map_protocol_error};
+pub(crate) use protocol::{internal, map_protocol_error, session_below_floor};
 
 /// Why a curve public key was refused (ADR 0001 section 2.9).
 ///
@@ -137,6 +137,11 @@ pub enum CryptoError {
     /// without the CB1 binding or open one without `bind` (ADR 0011 2.6, I1, V5).
     #[error("a session-starting message needs the session binding")]
     BindingRequired,
+    /// A session record's current state is not established with PQXDH or has no
+    /// SPQR state: the post-quantum floor (ADR 0012 section 4, card PQ-2). Nothing
+    /// was decrypted or stored, and the stored record is unchanged.
+    #[error("the session is below the post-quantum floor")]
+    SessionBelowFloor,
     /// A secret was offered to a session that is not `0x02` send-ready, and
     /// nothing was encrypted (ADR 0011 section 2.6, R4; ADR 0021 section 2.5).
     #[error("the session is not send-ready")]

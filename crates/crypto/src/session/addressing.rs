@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which sessions the plain `encrypt` and `decrypt` guard (ADR 0011 section
-//! 2.6, rules I1 and V5; card PS-482), and the two constructors that opt out.
+//! 2.6, rules I1 and V5), and the two constructors that opt out.
 //!
 //! A device-bound session knows the key of its remote device, so a
 //! session-starting message may leave it only with the CB1 binding and may enter
@@ -28,12 +28,12 @@ use libsignal_protocol::{
     SignalProtocolError,
 };
 
-use super::Session;
+use super::{Session, floor};
 use crate::account::AccountId;
 use crate::address::protocol_address;
 use crate::clock::Clock;
 use crate::device::DeviceId;
-use crate::error::{CryptoError, internal};
+use crate::error::{CryptoError, internal, session_below_floor};
 use crate::identity::IdentityPrivateKey;
 use crate::prekeys::{PrivatePrekeys, PublicBundle};
 use crate::ready::run_ready;
@@ -98,11 +98,17 @@ impl SessionStore for GuardedSessions {
         self.store.load_session(address).await
     }
 
+    /// Writes `record`, unless its current state is below the session floor
+    /// (`session::floor`): then nothing is written and the error is the one
+    /// `map_protocol_error` reads as `CryptoError::SessionBelowFloor`.
     async fn store_session(
         &mut self,
         address: &ProtocolAddress,
         record: &SessionRecord,
     ) -> Result<(), SignalProtocolError> {
+        if !floor::meets(record) {
+            return Err(session_below_floor());
+        }
         self.store.store_session(address, record).await
     }
 }

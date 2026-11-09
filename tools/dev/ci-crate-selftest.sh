@@ -1240,6 +1240,7 @@ scan_exclusions=(
     'crates/crypto/src/history/vector_tests.rs|one fixed ADR vector file (docs/adr/vectors): an ADR edit names pigeon-crypto (docs/dev.md, card tier item 5)'
     'crates/crypto/src/mailbox_scalar/tests.rs|one fixed ADR vector file (docs/adr/vectors): an ADR edit names pigeon-crypto'
     'crates/crypto/src/session/binding/tests.rs|one fixed ADR vector file (docs/adr/vectors): an ADR edit names pigeon-crypto'
+    'crates/crypto/src/session/floor/tests.rs|include_str of the crate'\''s own tests/fixtures files (ADR 0012 section 4 PQ-2 fixtures)'
     'crates/crypto/tests/factor_vectors.rs|one fixed ADR file (docs/adr/0008): an ADR edit names pigeon-crypto'
     'crates/crypto/tests/history_header.rs|one fixed ADR vector file: an ADR edit names pigeon-crypto'
     'crates/crypto/tests/intro_queue_key_vectors.rs|one fixed ADR vector file: an ADR edit names pigeon-crypto'

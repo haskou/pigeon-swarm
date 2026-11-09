@@ -355,6 +355,7 @@ mod addressing;
 pub mod binding;
 mod decrypt;
 pub mod first_message;
+mod floor;
 mod handshake;
 pub mod linking;
 pub mod provenance;

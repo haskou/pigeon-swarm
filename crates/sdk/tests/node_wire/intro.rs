@@ -149,16 +149,22 @@ impl Receiver {
     }
 }
 
-/// One send on a connection of its own, the way a first message goes.
+/// One send on a connection of its own, the way a first message goes, by a
+/// sender with no profile under test (its permit is that of a vault that is no
+/// profile, holder SL-HOLD-PS1114 B1a).
 async fn send(address: &str, device: &RemoteDevice, blob: Vec<u8>) -> Result<(), IntroSendError> {
+    let sender = crate::support::TestSender::new();
     let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
-    node.send_intro(device, blob).await
+    node.send_intro(device, blob, sender.permit()).await
 }
 
-/// One read on a connection of its own.
+/// One read on a connection of its own. The queue is the profile's own; the
+/// permit is that of a vault that is no profile (holder SL-HOLD-PS1114 B1a):
+/// these tests prove the wire, not the removed state.
 async fn read(address: &str, own: &OwnIntroQueue<'_>) -> Result<Vec<Vec<u8>>, TransportError> {
+    let sender = crate::support::TestSender::new();
     let mut node = Libp2pNode::<ClassN>::connect(address).await.unwrap();
-    node.read_own_intro(own).await
+    node.read_own_intro(own, sender.permit()).await
 }
 
 #[tokio::test(flavor = "multi_thread")]

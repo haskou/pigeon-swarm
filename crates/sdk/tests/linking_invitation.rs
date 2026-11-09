@@ -113,10 +113,18 @@ async fn existing_device_verifies(
 /// connection of its own, as E9 does.
 async fn existing_device_puts(code: &LinkingCode, fill: u8) {
     let (mut node, verified) = existing_device_verifies(code).await;
-    let ticket = node.reserve_linking_intro(&verified).await.unwrap();
-    node.put_linking_intro(&verified, ticket, blob(fill))
+    let ticket = node
+        .reserve_linking_intro(&verified, support::TestSender::new().permit())
         .await
         .unwrap();
+    node.put_linking_intro(
+        &verified,
+        ticket,
+        blob(fill),
+        support::TestSender::new().permit(),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -279,13 +287,21 @@ async fn completing_withdraws_the_invitation_and_the_code_works_no_more() {
         Some(TransportError::Rejected(ErrorCode::Denied))
     );
     assert_eq!(
-        existing.reserve_linking_intro(&verified).await.err(),
+        existing
+            .reserve_linking_intro(&verified, support::TestSender::new().permit())
+            .await
+            .err(),
         Some(TransportError::Rejected(ErrorCode::Denied))
     );
     let spent = IntroTicket::new([7; 32]);
     assert_eq!(
         existing
-            .put_linking_intro(&verified, spent, blob(1))
+            .put_linking_intro(
+                &verified,
+                spent,
+                blob(1),
+                support::TestSender::new().permit()
+            )
             .await
             .err(),
         Some(TransportError::Rejected(ErrorCode::Denied))
@@ -532,8 +548,9 @@ impl LinkingNode for HookedNode {
     async fn reserve_linking_intro(
         &mut self,
         bundle: &VerifiedLinkingBundle,
+        permit: pigeon_sdk::port::SendPermit<'_>,
     ) -> Result<IntroTicket, TransportError> {
-        self.inner.reserve_linking_intro(bundle).await
+        self.inner.reserve_linking_intro(bundle, permit).await
     }
 
     async fn put_linking_intro(
@@ -541,8 +558,11 @@ impl LinkingNode for HookedNode {
         bundle: &VerifiedLinkingBundle,
         ticket: IntroTicket,
         blob: Vec<u8>,
+        permit: pigeon_sdk::port::SendPermit<'_>,
     ) -> Result<(), TransportError> {
-        self.inner.put_linking_intro(bundle, ticket, blob).await
+        self.inner
+            .put_linking_intro(bundle, ticket, blob, permit)
+            .await
     }
 
     async fn read_linking_intro(
@@ -636,8 +656,18 @@ impl QueueAtNode {
     /// A writer on a connection of its own: one ticket and one put.
     async fn writes(&self, blob: Vec<u8>) -> Result<(), TransportError> {
         let mut writer = connect_linking_node(&self.address).await;
-        let ticket = writer.reserve_linking_intro(&self.bundle).await.unwrap();
-        writer.put_linking_intro(&self.bundle, ticket, blob).await
+        let ticket = writer
+            .reserve_linking_intro(&self.bundle, support::TestSender::new().permit())
+            .await
+            .unwrap();
+        writer
+            .put_linking_intro(
+                &self.bundle,
+                ticket,
+                blob,
+                support::TestSender::new().permit(),
+            )
+            .await
     }
 
     async fn reads(&self) -> Vec<Vec<u8>> {

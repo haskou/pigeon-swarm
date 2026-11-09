@@ -39,6 +39,14 @@ pub(super) const BOB_SEED: &[u8; 64] =
     b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
 pub(super) const MALLORY_SEED: &[u8; 64] =
     b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
+/// The seed of the account that resolves the peers of these tests. Its own
+/// list is never read as a contact's, so it is none of the accounts asked.
+const READER_SEED: &[u8; 64] = b"readerreaderreaderreaderreaderreaderreaderreaderreaderreader0123";
+
+/// The account of the device that resolves the peers of these tests.
+pub(super) fn reader() -> AccountId {
+    Person::new(READER_SEED).account_id()
+}
 
 pub(super) struct TestClock;
 
@@ -226,7 +234,7 @@ impl Served {
                 one_time_prekey: self.one_time_prekey,
             },
         ]));
-        let result = resolve_peer(&mut directory, asked, device(device_id), pins).await;
+        let result = resolve_peer(&mut directory, asked, device(device_id), pins, &reader()).await;
         Outcome {
             result,
             requests: directory.into_node().requests,

@@ -54,7 +54,7 @@ use pigeon_crypto::{
 use pigeon_net::directory::RecordKind;
 
 use crate::{
-    directory::DirectoryClient,
+    directory::{DirectoryClient, FetchKind},
     error::SdkError,
     port::{DirectoryConnector, DirectoryNode},
     profile::{
@@ -309,8 +309,9 @@ impl DeviceIdentity {
         request: &PublishRequest,
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
-        // A removed device publishes nothing (ADR 0027 section 2.4).
-        self.profile.refuse_sending_when_removed()?;
+        // A removed device publishes nothing (ADR 0027 section 2.4). Checked
+        // first, so a refused publication draws and keeps nothing.
+        let _ = self.profile.refuse_sending_when_removed()?;
         let networks = network_ids(&request.networks)?;
         // Before an id is drawn, so a refused publication burns none.
         self.profile
@@ -368,23 +369,34 @@ impl DeviceIdentity {
         )?;
 
         // The order of ADR 0014 section 2.4: the bundle and the prekeys are
-        // accepted only after a `DeviceList` that lists the device.
+        // accepted only after a `DeviceList` that lists the device. One
+        // refusal per send (ADR 0027 section 2.4).
+        let permit = self.profile.refuse_sending_when_removed()?;
         directory
-            .publish_record(RecordKind::IdentityDoc, identity_doc.clone())
+            .publish_record(RecordKind::IdentityDoc, identity_doc.clone(), permit)
             .await?;
+        let permit = self.profile.refuse_sending_when_removed()?;
         directory
-            .publish_record(RecordKind::DeviceList, device_list.clone())
+            .publish_record(RecordKind::DeviceList, device_list.clone(), permit)
             .await?;
-        directory.publish_bundle(device_bundle).await?;
-        let receipt = directory.publish_prekeys(batch).await?;
+        let permit = self.profile.refuse_sending_when_removed()?;
+        directory.publish_bundle(device_bundle, permit).await?;
+        let permit = self.profile.refuse_sending_when_removed()?;
+        let receipt = directory.publish_prekeys(batch, permit).await?;
 
-        for (kind, published) in [
-            (RecordKind::IdentityDoc, identity_doc),
-            (RecordKind::DeviceList, device_list),
-        ] {
-            if directory.fetch_record(kind, account_id).await? != published {
-                return Err(SdkError::NotServedBack);
-            }
+        // The read-back compares and takes no bytes out: the first list was
+        // just kept, so nothing is observed from it (X5 of holder
+        // SL-HOLD-PS1114).
+        if directory
+            .fetch_record(FetchKind::IdentityDoc, account_id)
+            .await?
+            != identity_doc
+            || !directory
+                .fetch_device_list(account_id)
+                .await?
+                .is(&device_list)
+        {
+            return Err(SdkError::NotServedBack);
         }
         Ok(Published {
             account_id,

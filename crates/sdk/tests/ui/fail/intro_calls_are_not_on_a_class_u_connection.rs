@@ -5,15 +5,15 @@
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
 use pigeon_sdk::{
     libp2p_node::{ClassU, Libp2pNode},
-    port::{IntroNode, OwnIntroQueue},
+    port::{IntroNode, OwnIntroQueue, SendPermit},
 };
 
-async fn sends(node: &mut Libp2pNode<ClassU>, device: &RemoteDevice) {
-    let _ = node.send_intro(device, vec![0; 5000]).await;
+async fn sends(node: &mut Libp2pNode<ClassU>, device: &RemoteDevice, permit: SendPermit<'_>) {
+    let _ = node.send_intro(device, vec![0; 5000], permit).await;
 }
 
-async fn reads(node: &mut Libp2pNode<ClassU>, own: &OwnIntroQueue<'_>) {
-    let _ = node.read_own_intro(own).await;
+async fn reads(node: &mut Libp2pNode<ClassU>, own: &OwnIntroQueue<'_>, permit: SendPermit<'_>) {
+    let _ = node.read_own_intro(own, permit).await;
 }
 
 fn main() {}

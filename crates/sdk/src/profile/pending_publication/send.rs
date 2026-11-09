@@ -42,14 +42,16 @@ where
     N: DirectoryNode,
     E: From<SdkError> + From<ProfileError>,
 {
-    profile.refuse_sending_when_removed()?;
+    let permit = profile.refuse_sending_when_removed()?;
     let (bundle, batch) = pending.into_messages();
     directory
-        .publish_bundle(bundle)
+        .publish_bundle(bundle, permit)
         .await
         .map_err(SdkError::from)?;
+    // One refusal per send (ADR 0027 section 2.4).
+    let permit = profile.refuse_sending_when_removed()?;
     let receipt = directory
-        .publish_prekeys(batch)
+        .publish_prekeys(batch, permit)
         .await
         .map_err(SdkError::from)?;
     profile.finish_publication()?;

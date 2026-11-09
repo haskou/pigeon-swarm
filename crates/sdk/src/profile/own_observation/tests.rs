@@ -33,10 +33,8 @@ use crate::{
 mod answers;
 mod cap;
 mod exemption;
-mod fetch_paths;
 mod keep;
 mod rotation;
-mod send_paths;
 mod source;
 mod stored_state;
 
@@ -249,10 +247,10 @@ impl Scene {
         devices.add(device(2), new_key()).unwrap();
         devices.revoke(&self.own_key()).unwrap();
         self.receive(&self.list(2, &devices)).unwrap();
-        assert_eq!(
+        assert!(matches!(
             self.profile.refuse_sending_when_removed(),
             Err(SdkError::OwnDeviceRemoved)
-        );
+        ));
     }
 
     /// Overwrites the stored record `name` with `value`, as damage would.
@@ -357,4 +355,118 @@ fn a_profile_with_no_baseline_observes_nothing() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// The seed of an account that is not the scene's.
+const OTHER_SEED: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+
+/// The account of [`OTHER_SEED`], with its real record signer.
+fn other_account() -> pigeon_core::account::Account {
+    pigeon_core::account::Account::from_seed_bytes(
+        OTHER_SEED,
+        pigeon_crypto::registration_id::RegistrationId::generate(),
+    )
+    .unwrap()
+}
+
+/// The account keys of `account`, from its real record signer.
+fn keys_of(account: &pigeon_core::account::Account) -> AccountKeys {
+    RecordSigner::new(
+        &account.identity().unwrap(),
+        &account.identity_pq().unwrap(),
+    )
+    .unwrap()
+    .keys()
+    .clone()
+}
+
+/// A list of the scene's account that adds a key under device 2, and that key.
+fn list_adding_a_device(scene: &Scene) -> (Vec<u8>, DeviceAuthPublicKey) {
+    let added = new_key();
+    let mut devices = scene.first_devices();
+    devices.add(device(2), added).unwrap();
+    (scene.list(2, &devices), added)
+}
+
+/// `bytes` as a node serves them for the account `asked`.
+async fn served_for(asked: &AccountId, bytes: Vec<u8>) -> crate::directory::ServedDeviceList {
+    crate::directory::DirectoryClient::new(crate::linking::ListNode::serving(bytes))
+        .fetch_device_list(*asked.as_bytes())
+        .await
+        .unwrap()
+}
+
+fn raised(scene: &Scene, added: DeviceAuthPublicKey) -> bool {
+    scene
+        .pending()
+        .iter()
+        .any(|stored| stored.notice().key() == Some((device(2), added)))
+}
+
+/// X1 of `ServedDeviceList` (ADR 0027 section 2.2): the step runs on the served
+/// bytes before the asked account is compared, so a valid own list served for
+/// a fetch of another account still raises its notice, and its bytes are then
+/// refused: they never leave as the own list.
+#[tokio::test]
+async fn a_served_list_of_another_account_is_refused_by_the_observation_exit() {
+    let scene = Scene::new();
+    scene.baseline();
+    let (own_list, added) = list_adding_a_device(&scene);
+    let other = other_account().account_id().unwrap();
+    let served = served_for(&other, own_list).await;
+
+    let observed = served.observe(&scene.profile, &scene.account_id(), &scene.keys());
+
+    assert!(matches!(
+        observed,
+        Err(SdkError::ServedListOfAnotherAccount)
+    ));
+    assert!(
+        raised(&scene, added),
+        "the own list raised its notice first"
+    );
+}
+
+/// X1 binds its account to the profile: the step under another account would
+/// be a silent no-op, and the bytes would leave unobserved.
+#[tokio::test]
+async fn the_observation_exit_refuses_an_account_that_is_not_the_profiles() {
+    let scene = Scene::new();
+    scene.baseline();
+    let (own_list, added) = list_adding_a_device(&scene);
+    let stranger = other_account();
+    let other = stranger.account_id().unwrap();
+    let other_keys = keys_of(&stranger);
+    let served = served_for(&other, own_list).await;
+
+    // `other` with its own keys: the keys check holds, so only the account
+    // check can refuse.
+    let observed = served.observe(&scene.profile, &other, &other_keys);
+
+    assert!(matches!(
+        observed,
+        Err(SdkError::ObservationOfAnotherAccount)
+    ));
+    assert!(!raised(&scene, added), "nothing was observed");
+}
+
+/// X1 binds its keys to the account: under the keys of another account the
+/// step would teach nothing and a later verify under the right keys would
+/// absorb the change with no notice.
+#[tokio::test]
+async fn the_observation_exit_refuses_keys_of_another_account() {
+    let scene = Scene::new();
+    scene.baseline();
+    let (own_list, added) = list_adding_a_device(&scene);
+    let account_id = scene.account_id();
+    let served = served_for(&account_id, own_list).await;
+    let stranger_keys = keys_of(&other_account());
+
+    let observed = served.observe(&scene.profile, &account_id, &stranger_keys);
+
+    assert!(matches!(
+        observed,
+        Err(SdkError::ObservationOfAnotherAccount)
+    ));
+    assert!(!raised(&scene, added), "nothing was observed");
 }

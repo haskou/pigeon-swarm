@@ -10,7 +10,7 @@ use super::Profile;
 use crate::{
     error::SdkError,
     linking::OwnLinking,
-    mailbox_vault::{self, MailboxVault, sealed},
+    mailbox_vault::{self, MailboxVault, SendPermit, sealed},
 };
 
 impl sealed::Sealed for Profile {}
@@ -20,7 +20,7 @@ impl MailboxVault for Profile {
         Some(self.linking.clone())
     }
 
-    fn refuse_when_removed(&self) -> Result<(), SdkError> {
+    fn refuse_when_removed(&self) -> Result<SendPermit<'_>, SdkError> {
         self.refuse_sending_when_removed()
     }
 

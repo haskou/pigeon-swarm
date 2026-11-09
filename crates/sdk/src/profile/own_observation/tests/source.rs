@@ -4,15 +4,14 @@
 //! they share.
 //!
 //! Why a source scan and not the compiler (guide "Mechanism first"): these
-//! rules say that a function calls one thing **before** another (a fetch of
-//! the own `DeviceList` is observed before it is verified; a send is preceded
-//! by the removed-state refusal) or that one function is the only caller of
-//! another. Visibility, a witness type and trybuild hold who may build an
-//! item, not the order of calls inside the callers, and the transport
-//! (`DirectoryClient`, the node ports) is public API whose signatures this
-//! card may not change. What a type can hold is held by types:
-//! `ObservedTransition` and the `OfferedListing` witness (trybuild), the
-//! writers that take a transition (trybuild).
+//! rules say that one function is the only caller of another, which
+//! visibility, a witness type and trybuild do not hold. What a type can hold
+//! is held by types: `ObservedTransition` and the `OfferedListing` witness
+//! (trybuild), the writers that take a transition (trybuild), and the two
+//! order rules that used to be read here, which the transport now holds (a
+//! send takes the `SendPermit` of the removed-state refusal, ADR 0027 section
+//! 2.4; an own `DeviceList` is fetched as a `ServedDeviceList` whose bytes
+//! leave only through the observation step or a named exit, section 2.2).
 //!
 //! The reader is product code only: line comments and every item under
 //! `#[cfg(test)]` are dropped, and whitespace is collapsed so that a call split
@@ -293,15 +292,6 @@ pub(super) fn code_of<'files>(files: &'files [SourceFile], path: &str) -> &'file
         .find(|(name, _)| name == path)
         .unwrap_or_else(|| panic!("{path} is a product file"))
         .1
-}
-
-/// The body of the function `name` in `code`.
-pub(super) fn body_of<'code>(code: &'code str, name: &str) -> &'code str {
-    let function = functions(code)
-        .into_iter()
-        .find(|function| function.name == name)
-        .unwrap_or_else(|| panic!("fn {name} exists"));
-    &code[function.body]
 }
 
 // ---- The reader itself ----

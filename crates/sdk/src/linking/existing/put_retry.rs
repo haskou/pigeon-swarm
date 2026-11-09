@@ -80,12 +80,17 @@ pub(super) async fn put_until_stored<N: LinkingNode>(
     let interval_ms = u64::try_from(interval.as_millis()).unwrap_or(u64::MAX);
     let mut ticket = first_ticket;
     let mut attempts: u64 = 0;
-    profile
-        .refuse_sending_when_removed()
-        .map_err(LinkingError::of_standing_refusal)?;
     loop {
         attempts += 1;
-        let refusal = match node.put_linking_intro(bundle, ticket, blob.to_vec()).await {
+        // One refusal per send (ADR 0027 section 2.4): each put and each
+        // reservation of a retry takes its own permit.
+        let permit = profile
+            .refuse_sending_when_removed()
+            .map_err(LinkingError::of_standing_refusal)?;
+        let refusal = match node
+            .put_linking_intro(bundle, ticket, blob.to_vec(), permit)
+            .await
+        {
             Err(TransportError::Rejected(ErrorCode::QuotaExceeded)) => {
                 TransportError::Rejected(ErrorCode::QuotaExceeded)
             }
@@ -97,10 +102,10 @@ pub(super) async fn put_until_stored<N: LinkingNode>(
             return Err(refusal.into());
         }
         tokio::time::sleep(interval).await;
-        profile
+        let permit = profile
             .refuse_sending_when_removed()
             .map_err(LinkingError::of_standing_refusal)?;
-        ticket = node.reserve_linking_intro(bundle).await?;
+        ticket = node.reserve_linking_intro(bundle, permit).await?;
     }
 }
 

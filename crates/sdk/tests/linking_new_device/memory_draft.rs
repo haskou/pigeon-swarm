@@ -223,19 +223,20 @@ pub(super) async fn the_existing_device_lists_the_new_key(
         .expect("A6 to A9")
         .expect("a held, confirmed reply");
     assert_eq!(listed.device_key(), expected);
-    let served = directory
-        .fetch_record(
-            RecordKind::DeviceList,
-            *scene
-                .world
-                .existing
-                .account
-                .account_id()
-                .unwrap()
-                .as_bytes(),
-        )
-        .await
-        .unwrap();
+    let served = scene.world.existing.list_bytes(
+        directory
+            .fetch_device_list(
+                *scene
+                    .world
+                    .existing
+                    .account
+                    .account_id()
+                    .unwrap()
+                    .as_bytes(),
+            )
+            .await
+            .unwrap(),
+    );
     for address in &scene.world.addresses[1..] {
         publish(address, RecordKind::DeviceList, served.clone()).await;
     }
@@ -357,8 +358,7 @@ async fn a_cancel_after_the_listing_leaves_the_key_listed_without_a_holder() {
             .unwrap(),
     );
     let still_served = directory
-        .fetch_record(
-            RecordKind::DeviceList,
+        .fetch_device_list(
             *scene
                 .world
                 .existing
@@ -369,5 +369,5 @@ async fn a_cancel_after_the_listing_leaves_the_key_listed_without_a_holder() {
         )
         .await
         .unwrap();
-    assert_eq!(still_served, served);
+    assert!(still_served.is(&served));
 }

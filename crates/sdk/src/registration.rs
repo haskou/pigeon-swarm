@@ -89,14 +89,14 @@ async fn submit<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
     vault: &V,
     mailbox: &OwnMailbox,
 ) -> Result<bool, SdkError> {
-    vault.refuse_when_removed()?;
+    let permit = vault.refuse_when_removed()?;
     let write_public_key = MailboxWriteKey::public_key(mailbox.write_key())?;
     let record = MailboxRegistration::sign(
         mailbox.mailbox_key(),
         mailbox.registration_version(),
         &write_public_key,
     )?;
-    match node.register(&record).await {
+    match node.register(&record, permit).await {
         Ok(()) => Ok(true),
         Err(TransportError::Rejected(ErrorCode::Denied)) => Ok(false),
         Err(error) => Err(error.into()),

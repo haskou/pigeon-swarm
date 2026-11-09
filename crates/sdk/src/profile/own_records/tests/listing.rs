@@ -295,6 +295,29 @@ fn a_kept_list_that_lists_the_key_alone_lets_a_served_list_confirm() {
     );
 }
 
+/// The order inside `confirm_listing` (ADR 0027 section 2.2): the served list
+/// is observed after the baseline is written, so a key the served list carries
+/// beyond the kept list raises its notice. Observed before the baseline, it
+/// would meet a profile with no anchor and teach nothing.
+#[test]
+fn confirming_a_listing_on_a_served_list_with_evidence_raises_the_notice() {
+    let (_disk, profile, alice) = marked();
+    let mine = own_key(&profile);
+    let added = key();
+    let served = list_of(&alice, 3, &[(1, mine, false), (2, added, false)]);
+
+    confirm(&alice, &profile, &served).unwrap();
+
+    assert!(!profile.listing_unconfirmed().unwrap());
+    let pending = profile.pending_own_device_notices().unwrap();
+    assert!(
+        pending
+            .iter()
+            .any(|stored| stored.notice().key() == Some((id(2), added))),
+        "the key the served list added raised its notice: {pending:?}"
+    );
+}
+
 /// A key smaller and a key larger than `around`, in byte order.
 fn ordered_around(around: &DeviceAuthPublicKey) -> (DeviceAuthPublicKey, DeviceAuthPublicKey) {
     let smaller = loop {

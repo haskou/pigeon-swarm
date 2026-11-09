@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `for_test` found for struct `ViaClient` in the current scope
+ --> tests/ui/fail/via_client_for_test_is_not_in_the_product.rs:8:16
+  |
+8 |     ViaClient::for_test()
+  |                ^^^^^^^^ associated function or constant not found in `ViaClient`

@@ -45,10 +45,13 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
     },
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_proto::directory::OneTimePrekey;
 
-use crate::{directory::DirectoryClient, error::SdkError, port::DirectoryNode};
+use crate::{
+    directory::{DirectoryClient, FetchKind},
+    error::SdkError,
+    port::DirectoryNode,
+};
 
 mod held;
 
@@ -136,7 +139,10 @@ impl ResolvedPeer {
 }
 
 /// Fetches and verifies device `device_id` of `account_id` (from the contact
-/// card) through `directory`.
+/// card) through `directory`. `own` is the account of the caller: the list of
+/// the own account is never read as a contact's (it goes through the
+/// observation step, ADR 0027 section 2.2), so `account_id` equal to `own` is
+/// refused once the list is served.
 ///
 /// **Consumes a one-time prekey on the node** when it succeeds or fails at the
 /// bundle step: call it when a session with the device is about to start. A
@@ -148,6 +154,7 @@ impl ResolvedPeer {
 /// [`SdkError::Transport`] when a request fails or the node refuses it;
 /// [`SdkError::PeerRecord`] when the `IdentityDoc` or the `DeviceList` does not
 /// verify (wrong account, bad signature, changed PQ key, non-canonical form);
+/// [`SdkError::OwnListAsContactList`] when `account_id` is `own`;
 /// [`SdkError::PeerBundle`] when the list does not name the device as active
 /// (`DeviceNotActive`) or the bundle does not verify (another account or
 /// device, a bad signature, a non-canonical key).
@@ -156,15 +163,17 @@ pub async fn resolve_peer<N: DirectoryNode>(
     account_id: &AccountId,
     device_id: DeviceId,
     pins: &PeerPins<'_>,
+    own: &AccountId,
 ) -> Result<ResolvedPeer, SdkError> {
     let account = *account_id.as_bytes();
     let doc_bytes = directory
-        .fetch_record(RecordKind::IdentityDoc, account)
+        .fetch_record(FetchKind::IdentityDoc, account)
         .await?;
     let identity_doc = held::verify_identity_doc(&doc_bytes, account_id, pins.identity_pq, None)?;
     let list_bytes = directory
-        .fetch_record(RecordKind::DeviceList, account)
-        .await?;
+        .fetch_device_list(account)
+        .await?
+        .of_contact(own)?;
     let device_list = VerifiedDeviceList::verify(&list_bytes, identity_doc.keys(), None)?;
     let device = device_list
         .active_device(device_id)

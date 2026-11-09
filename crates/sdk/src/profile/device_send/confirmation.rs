@@ -46,7 +46,6 @@ use pigeon_crypto::{
     error::{DirectoryError, RecordError},
     identity_records::device_list::RemoteDevice,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_store::sessions::SessionRows;
 
 use super::before_send_commit;
@@ -84,18 +83,22 @@ impl FetchedDeviceList {
 
 /// The R3 fetch: asks `directory` for the `DeviceList` of `peer` and returns it
 /// as the token of the confirmation. One request, no bundle, no one-time
-/// prekey.
+/// prekey. `own` is the account of this profile: its own list is never read
+/// as a contact's (ADR 0027 section 2.2).
 ///
 /// # Errors
 /// [`SdkError::Transport`] when the request fails or the node refuses it
-/// (`NotFound` included): the message stays queued.
+/// (`NotFound` included): the message stays queued;
+/// [`SdkError::OwnListAsContactList`] when `peer` is `own`.
 pub(super) async fn fetch_device_list<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     peer: &AccountId,
+    own: &AccountId,
 ) -> Result<FetchedDeviceList, SdkError> {
     let bytes = directory
-        .fetch_record(RecordKind::DeviceList, *peer.as_bytes())
-        .await?;
+        .fetch_device_list(*peer.as_bytes())
+        .await?
+        .of_contact(own)?;
     Ok(FetchedDeviceList { bytes })
 }
 

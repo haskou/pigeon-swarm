@@ -9,7 +9,13 @@
     reason = "the scripted node implements async port methods that answer at once"
 )]
 
-use std::{sync::Arc, time::SystemTime};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::SystemTime,
+};
 
 use pigeon_core::{
     account::Account,
@@ -269,8 +275,20 @@ pub(super) fn payload_of(frame_bytes: &[u8]) -> &[u8] {
 /// clamps them when it reads them), and a received key has no constructor from
 /// bytes (SL-ACCEPT864), so a test holds one the way the product does: by reading
 /// a record.
+///
+/// Deterministic and distinct per call: a fixed pattern with a process-wide
+/// counter in bytes 8 to 15, which the clamping (bytes 0 and 31) leaves alone.
+/// A test key needs no randomness, and a draw from the system generator in test
+/// code would look like a key made outside `pigeon-crypto`.
 pub(crate) fn fresh_scalar() -> [u8; 32] {
-    rand::random()
+    static DRAWN: AtomicU64 = AtomicU64::new(1);
+    let count = DRAWN.fetch_add(1, Ordering::Relaxed);
+    let mut scalar = [0u8; 32];
+    for (index, byte) in (0u8..).zip(scalar.iter_mut()) {
+        *byte = 0xA5 ^ index;
+    }
+    scalar[8..16].copy_from_slice(&count.to_le_bytes());
+    scalar
 }
 
 /// The grant record of ADR 0021 section 2.5, composed by hand.
@@ -562,6 +580,7 @@ impl LinkingNode for ScriptedNode {
     async fn reserve_linking_intro(
         &mut self,
         _bundle: &VerifiedLinkingBundle,
+        _permit: crate::port::SendPermit<'_>,
     ) -> Result<IntroTicket, TransportError> {
         *self.reserves.lock().expect("reserves") += 1;
         Ok(IntroTicket::new([7; 32]))
@@ -572,6 +591,7 @@ impl LinkingNode for ScriptedNode {
         _bundle: &VerifiedLinkingBundle,
         _ticket: IntroTicket,
         blob: Vec<u8>,
+        _permit: crate::port::SendPermit<'_>,
     ) -> Result<(), TransportError> {
         self.script
             .put_attempts

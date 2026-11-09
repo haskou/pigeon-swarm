@@ -149,8 +149,9 @@ impl<C: NodeConnector> Messenger<C> {
         roles: &NodeRoles,
     ) -> Result<(Receiver<C::Own>, ContactCard), SdkError> {
         // A removed device registers nothing and publishes no bundle (ADR 0027
-        // section 2.4).
-        self.vault.refuse_when_removed()?;
+        // section 2.4). Checked first, so a removed device opens no connection;
+        // the registration takes its own permit right before it is sent.
+        let _ = self.vault.refuse_when_removed()?;
         let mailbox = self.stored_or_new_mailbox(network)?;
         let mut node = self.connector.connect_own(roles.own()).await?;
         let mailbox = ensure_registered(
@@ -198,15 +199,23 @@ impl<C: NodeConnector> Messenger<C> {
         write_key: &dyn PutSigner,
     ) -> Result<(), SdkError> {
         // A removed device sends nothing for the account and keeps its data
-        // (ADR 0027 section 2.4).
-        self.vault.refuse_when_removed()?;
+        // (ADR 0027 section 2.4). Checked first, so a removed device seals and
+        // connects nothing; the put takes its own permit below.
+        let _ = self.vault.refuse_when_removed()?;
         let mut conversation =
             OutboundConversation::start(&self.account, card, Arc::clone(&self.clock))?;
         let blob = conversation.seal(plaintext)?;
         let timestamp_ms = timestamp_ms(self.clock.as_ref())?;
         let mut node = self.connector.connect_outbound(card.node_address()).await?;
-        node.put(card.mailbox_id(), blob, write_key, timestamp_ms)
-            .await?;
+        let permit = self.vault.refuse_when_removed()?;
+        node.put(
+            card.mailbox_id(),
+            blob,
+            write_key,
+            timestamp_ms,
+            permit.into(),
+        )
+        .await?;
         Ok(())
     }
 }

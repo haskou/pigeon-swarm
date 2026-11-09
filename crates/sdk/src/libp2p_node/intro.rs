@@ -42,7 +42,7 @@ use pigeon_proto::{
 use super::{ClassN, Libp2pNode, unexpected};
 use crate::{
     error::{IntroSendError, TransportError},
-    port::{IntroNode, OwnIntroQueue},
+    port::{IntroNode, OwnIntroQueue, SendPermit},
 };
 
 /// The smallest blob a node stores in an intro queue: one byte more than the
@@ -200,6 +200,7 @@ impl IntroNode for Libp2pNode<ClassN> {
         &mut self,
         device: &RemoteDevice,
         blob: Vec<u8>,
+        _permit: SendPermit<'_>,
     ) -> Result<(), IntroSendError> {
         check_blob_size(blob.len())?;
         // A local of this call: one ticket, one put, one connection.
@@ -210,6 +211,7 @@ impl IntroNode for Libp2pNode<ClassN> {
     async fn read_own_intro(
         &mut self,
         own: &OwnIntroQueue<'_>,
+        _permit: SendPermit<'_>,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         let nonce = self.own_intro_nonce(own).await?;
         // The peer id is the one the handshake of this connection proved.

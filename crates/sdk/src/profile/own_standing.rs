@@ -91,7 +91,7 @@ impl Profile {
         account_id: &AccountId,
         lists: &[&VerifiedDeviceList],
     ) -> Result<(), SdkError> {
-        self.refuse_sending_when_removed()?;
+        let _ = self.refuse_sending_when_removed()?;
         match self.own_key_standing(account_id, lists)? {
             OwnKeyStanding::Standby => Err(SdkError::OwnKeyStandby),
             OwnKeyStanding::Removed => Err(SdkError::OwnDeviceRemoved),
@@ -115,7 +115,7 @@ impl Profile {
         lists: &[&VerifiedDeviceList],
         target: &DeviceAuthPublicKey,
     ) -> Result<(), SdkError> {
-        self.refuse_sending_when_removed()?;
+        let _ = self.refuse_sending_when_removed()?;
         match self.own_key_standing(account_id, lists)? {
             OwnKeyStanding::Standby if *target != self.device().auth_key().public_key()? => {
                 Err(SdkError::OwnKeyStandby)

@@ -17,6 +17,15 @@
 //! any more (ADR 0021 section 2.1). Reading and registering take the mailbox
 //! key `MK`; writing takes the write key `WK`.
 //!
+//! Every method that sends for the account, or signs with the device key,
+//! takes a [`SendPermit`] by value: the `Ok` of the removed-state refusal (ADR
+//! 0027 section 2.4), so a removed device sends nothing and one refusal covers
+//! one send. [`OutboundNode::put`] takes a [`PutPermit`], which is that permit
+//! or the [`PreActivationPermit`] of the reply of a new device. The directory
+//! connection takes a [`ViaClient`], which only
+//! [`DirectoryClient`](crate::directory::DirectoryClient) makes, so no request
+//! reaches a node past the typed calls (holder SL-HOLD-PS1114, B4).
+//!
 //! The traits return `impl Future + Send` so the futures can run on a
 //! multi-threaded runtime. [`crate::libp2p_node`] is the real adapter; tests
 //! use an in-memory one.
@@ -43,7 +52,31 @@ use crate::error::{IntroSendError, TransportError};
 
 mod own_intro_queue;
 
+pub use crate::{directory::ViaClient, linking::PreActivationPermit, mailbox_vault::SendPermit};
 pub use own_intro_queue::OwnIntroQueue;
+
+/// What [`OutboundNode::put`] takes: the [`SendPermit`] of a device of the
+/// account, or the [`PreActivationPermit`] of a new device that puts its
+/// linking reply before it is a device of the account (ADR 0025 section
+/// 2.8.4). Every other send takes exactly one permit type.
+pub enum PutPermit<'a> {
+    /// A put for the account by a device that is not removed.
+    Account(SendPermit<'a>),
+    /// The linking reply of a new device, made from its accepted provisioning.
+    PreActivation(PreActivationPermit<'a>),
+}
+
+impl<'a> From<SendPermit<'a>> for PutPermit<'a> {
+    fn from(permit: SendPermit<'a>) -> Self {
+        Self::Account(permit)
+    }
+}
+
+impl<'a> From<PreActivationPermit<'a>> for PutPermit<'a> {
+    fn from(permit: PreActivationPermit<'a>) -> Self {
+        Self::PreActivation(permit)
+    }
+}
 
 /// A connection of class U (ADR 0021 section 2.13): requests that prove
 /// possession of a key only this device holds and that name no account. It
@@ -53,9 +86,11 @@ pub trait OwnMailboxNode: Send {
     /// section 2.3). The node answers `DENIED` for every refusal of the record
     /// itself (a version at or below its floor, a removed registration, the
     /// held version with other bytes), so a caller cannot tell them apart.
+    /// `permit` is spent by this one registration.
     fn register(
         &mut self,
         record: &MailboxRegistration,
+        permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send;
 
     /// Reads the blobs of the mailbox of `mailbox_key`, oldest first, proving
@@ -72,12 +107,14 @@ pub trait OwnMailboxNode: Send {
 pub trait OutboundNode: Send {
     /// Stores one padded blob in `mailbox`, with the write proof of `write_key`
     /// at `timestamp_ms` on the sender's clock (ADR 0021 section 2.5).
+    /// `permit` is spent by this one put.
     fn put(
         &mut self,
         mailbox: &MailboxId,
         blob: Vec<u8>,
         write_key: &dyn PutSigner,
         timestamp_ms: u64,
+        permit: PutPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send;
 }
 
@@ -125,6 +162,11 @@ pub trait LinkingNode: Send {
     /// Publishes the temporary bundle (`PublishLinkingBundle`, ADR 0025 section
     /// 2.6.1). A `created_at_ms` outside the node's window comes back as
     /// [`TransportError::TimestampRefused`] with the node's time.
+    ///
+    /// No [`SendPermit`]: a request of a temporary identity, signed by that
+    /// identity and never for the account; a removed device may link again
+    /// (ADR 0027 section 2.4, ADR 0025 section 2.5). The same holds for
+    /// [`LinkingNode::close_linking`] and [`LinkingNode::confirm_linking_intro`].
     fn publish_linking_bundle(
         &mut self,
         bundle: &VerifiedLinkingBundle,
@@ -149,20 +191,23 @@ pub trait LinkingNode: Send {
     /// Takes a ticket for the temporary queue of a verified bundle
     /// (`ReserveIntro` with the temporary account and device 1, ADR 0025
     /// section 2.7 E9). Taking the bundle, not raw ids, means only a bundle the
-    /// existing device verified (E5) can be written to.
+    /// existing device verified (E5) can be written to. `permit` is spent by
+    /// this one reservation: the existing device sends for the account.
     fn reserve_linking_intro(
         &mut self,
         bundle: &VerifiedLinkingBundle,
+        permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<IntroTicket, TransportError>> + Send;
 
     /// Puts one provisioning blob into the temporary queue of a verified
     /// bundle, with the ticket of [`LinkingNode::reserve_linking_intro`] on the
-    /// same connection (`PutIntro`).
+    /// same connection (`PutIntro`). `permit` is spent by this one put.
     fn put_linking_intro(
         &mut self,
         bundle: &VerifiedLinkingBundle,
         ticket: IntroTicket,
         blob: Vec<u8>,
+        permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send;
 
     /// Reads the temporary queue of `identity` (`ReadIntro`): asks for an
@@ -231,10 +276,13 @@ pub trait IntroNode: Send {
     /// [`IntroSendError::TicketRefused`], [`IntroSendError::PutRefused`],
     /// [`IntroSendError::QueueFull`] for the three refusals of the node;
     /// [`IntroSendError::Transport`] for the rest.
+    ///
+    /// `permit` is spent by this one send: it is a send for the account.
     fn send_intro(
         &mut self,
         device: &RemoteDevice,
         blob: Vec<u8>,
+        permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), IntroSendError>> + Send;
 
     /// Reads the intro queue of the own device: asks for an "intro read"
@@ -248,6 +296,9 @@ pub trait IntroNode: Send {
     /// returned. The names the node sends with the blobs are not returned: the
     /// caller names each blob from its bytes and trusts no name it was told.
     ///
+    /// `permit` is spent by this one read: its proof is signed with the device
+    /// key, and a removed device signs nothing with it (ADR 0027 section 2.4).
+    ///
     /// # Errors
     /// [`TransportError::Rejected`] with `DENIED` when the node refuses the
     /// proof, does not serve the device or has revoked its key. That is never
@@ -256,6 +307,7 @@ pub trait IntroNode: Send {
     fn read_own_intro(
         &mut self,
         own: &OwnIntroQueue<'_>,
+        permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
 }
 
@@ -282,10 +334,14 @@ pub trait DirectoryNode: Send {
     /// proved it. A prekey batch is signed for this node and no other.
     fn node_peer_id(&self) -> Vec<u8>;
 
-    /// Sends one request and waits for its response.
+    /// Sends one request and waits for its response. `via` is made only by
+    /// [`DirectoryClient`](crate::directory::DirectoryClient), so every request
+    /// goes through its typed calls and the permits they take (holder
+    /// SL-HOLD-PS1114, B4); a double of the node forwards the one it got.
     fn request(
         &mut self,
         request: DirectoryRequest,
+        via: &ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send;
 }
 

@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
   --> tests/ui/fail/send_intro_takes_no_raw_ids.rs:12:29
    |
-12 |     let _ = node.send_intro(&account_id, vec![0; 5000]).await;
+12 |     let _ = node.send_intro(&account_id, vec![0; 5000], permit).await;
    |                  ---------- ^^^^^^^^^^^ expected `&RemoteDevice`, found `&[u8; 32]`
    |                  |
    |                  arguments to this method are incorrect

@@ -64,7 +64,11 @@
 //! implement [`port`]) ← `transport`;
 //! [`port`] ← [`directory`] ← {[`identity`], [`peer`]};
 //! [`linking_code`] ← [`linking`] (which uses [`port`] and is implemented by
-//! [`libp2p_node`]).
+//! [`libp2p_node`]). The witnesses the port methods take
+//! ([`port::SendPermit`], [`port::PreActivationPermit`], [`port::ViaClient`],
+//! ADR 0027 sections 2.2 and 2.4) are defined next to their only makers, in
+//! [`mailbox_vault`], [`linking`] and [`directory`], and re-exported by
+//! [`port`]: the one edge back, which carries only those types.
 
 #![deny(missing_docs)]
 

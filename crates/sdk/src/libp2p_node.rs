@@ -36,7 +36,7 @@ use pigeon_proto::{
 
 use crate::{
     error::TransportError,
-    port::{NodeConnector, OutboundNode, OwnMailboxNode},
+    port::{NodeConnector, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
     transport::Connection,
 };
 
@@ -132,7 +132,11 @@ impl Libp2pNode<ClassU> {
 }
 
 impl OwnMailboxNode for Libp2pNode<ClassU> {
-    async fn register(&mut self, record: &MailboxRegistration) -> Result<(), TransportError> {
+    async fn register(
+        &mut self,
+        record: &MailboxRegistration,
+        _permit: SendPermit<'_>,
+    ) -> Result<(), TransportError> {
         let request = Request::Register(RegistrationRecord {
             mailbox_public_key: record.mailbox_public_key().serialize(),
             version: record.version(),
@@ -173,6 +177,7 @@ impl OutboundNode for Libp2pNode<ClassN> {
         blob: Vec<u8>,
         write_key: &dyn PutSigner,
         timestamp_ms: u64,
+        _permit: PutPermit<'_>,
     ) -> Result<(), TransportError> {
         let proof = MailboxWriteProof::sign(write_key, mailbox, timestamp_ms, &blob)
             .map_err(TransportError::Proof)?;

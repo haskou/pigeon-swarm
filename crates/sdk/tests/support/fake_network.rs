@@ -16,7 +16,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use pigeon_crypto::{
@@ -199,7 +202,11 @@ impl NodeConnector for FakeNetwork {
 }
 
 impl OwnMailboxNode for Link {
-    async fn register(&mut self, record: &MailboxRegistration) -> Result<(), TransportError> {
+    async fn register(
+        &mut self,
+        record: &MailboxRegistration,
+        _permit: pigeon_sdk::port::SendPermit<'_>,
+    ) -> Result<(), TransportError> {
         assert_eq!(self.class, Class::Own, "register on a class N connection");
         self.with_node("register", |node| {
             if let Some(code) = node.refuse_registrations_with {
@@ -224,7 +231,7 @@ impl OwnMailboxNode for Link {
         let peer = self.node_peer_id();
         self.with_node("fetch", |node| {
             let id = mailbox_key.public_key().unwrap().mailbox_id();
-            let nonce = ChallengeNonce::new(rand::random());
+            let nonce = next_nonce();
             let proof = MailboxReadProof::sign(mailbox_key, &peer, &nonce).unwrap();
             let held = node.registered.get(&id).ok_or_else(denied)?;
             proof
@@ -242,6 +249,7 @@ impl OutboundNode for Link {
         blob: Vec<u8>,
         write_key: &dyn PutSigner,
         timestamp_ms: u64,
+        _permit: pigeon_sdk::port::PutPermit<'_>,
     ) -> Result<(), TransportError> {
         assert_eq!(self.class, Class::Outbound, "put on a class U connection");
         self.with_node("put", |node| {
@@ -255,4 +263,14 @@ impl OutboundNode for Link {
             Ok(())
         })
     }
+}
+
+/// A nonce the stand-in node issues for one fetch: deterministic and distinct
+/// per fetch (a process-wide counter in the first eight bytes), as a node's
+/// nonce is one-time. A stand-in needs no randomness from the system generator.
+fn next_nonce() -> ChallengeNonce {
+    static ISSUED: AtomicU64 = AtomicU64::new(1);
+    let mut bytes = [0u8; 32];
+    bytes[..8].copy_from_slice(&ISSUED.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+    ChallengeNonce::new(bytes)
 }

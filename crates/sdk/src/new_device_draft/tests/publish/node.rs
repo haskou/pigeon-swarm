@@ -34,7 +34,8 @@ fn answer_now(
     directory: &mut MemoryDirectory,
     request: DirectoryRequest,
 ) -> Result<DirectoryResponse, TransportError> {
-    let mut answer = pin!(directory.request(request));
+    let via = crate::port::ViaClient::for_test();
+    let mut answer = pin!(directory.request(request, &via));
     match answer
         .as_mut()
         .poll(&mut Context::from_waker(Waker::noop()))
@@ -142,6 +143,7 @@ impl DirectoryNode for Node {
     fn request(
         &mut self,
         request: DirectoryRequest,
+        _via: &crate::port::ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
         let mut state = self.state();
         let loss = match state.loses {

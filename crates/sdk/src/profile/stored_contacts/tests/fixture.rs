@@ -27,6 +27,8 @@ pub(super) const ALICE_SEED: &[u8; 64] =
     b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 pub(super) const BOB_SEED: &[u8; 64] =
     b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+/// The seed of the account that resolves the peers of these tests.
+const READER_SEED: &[u8; 64] = b"readerreaderreaderreaderreaderreaderreaderreaderreaderreader0123";
 
 pub(super) const PUBLIC: &[u8] = b"public";
 pub(super) const OTHER: &[u8] = b"other";
@@ -176,6 +178,12 @@ impl Served {
                 one_time_prekey: None,
             },
         ]));
-        resolve_peer(&mut directory, account_id, device(device_id), pins).await
+        // The reader is an account none of these tests asks for: its own list
+        // is never read as a contact's.
+        let reader = Account::from_seed_bytes(READER_SEED, RegistrationId::generate())
+            .unwrap()
+            .account_id()
+            .unwrap();
+        resolve_peer(&mut directory, account_id, device(device_id), pins, &reader).await
     }
 }

@@ -13,12 +13,13 @@ async fn resolve_with_the_pinned_key<N: DirectoryNode>(
     account: &AccountId,
     device: DeviceId,
     pinned: &IdentityPqPublicKey,
+    own: &AccountId,
 ) -> Result<ResolvedPeer, SdkError> {
     let pins = PeerPins {
         identity_pq: Some(pinned),
         ..PeerPins::default()
     };
-    resolve_peer(directory, account, device, &pins).await
+    resolve_peer(directory, account, device, &pins, own).await
 }
 
 fn main() {}

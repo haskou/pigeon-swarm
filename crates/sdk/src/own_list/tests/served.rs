@@ -9,7 +9,9 @@ use pigeon_core::account::Account;
 use pigeon_crypto::{identity_records::device_list::DeviceSet, registration_id::RegistrationId};
 use pigeon_platform::clock::ManualClock;
 
-use super::{Bench, MULTI_ROUND, OPS, OwnListOperation, new_key, publish_own_device_list};
+use super::{
+    Bench, MULTI_ROUND, OPS, OwnListOperation, fetch_served, new_key, publish_own_device_list,
+};
 use crate::{
     linking::{Publish, test_support::Existing},
     own_list::OwnListError,
@@ -118,4 +120,25 @@ async fn a_publication_with_a_spent_authorization_of_another_device_signs_nothin
     .await;
     assert!(matches!(recovery, Err(OwnListError::WrongWitness)));
     assert_eq!(bench.node.requests().len(), before, "no request was sent");
+}
+
+/// The fetch of a publication (`own_list/fetch.rs`) goes through X1 of
+/// `ServedDeviceList`: a served own list that lists a key this device never
+/// saw raises its notice before the list is verified (ADR 0027 section 2.2).
+#[tokio::test]
+async fn an_own_list_fetch_with_a_key_never_seen_raises_its_notice() {
+    let mut bench = Bench::new();
+    let hidden = new_key();
+    bench.node.serve(bench.sibling(2, &[hidden]));
+    let subject = bench.fixture.subject();
+
+    let fetched = fetch_served(&mut bench.directory, &bench.scene.profile, &subject).await;
+
+    assert_eq!(fetched.unwrap().version(), 2);
+    let raised = bench
+        .scene
+        .pending()
+        .iter()
+        .any(|stored| stored.notice().key().is_some_and(|(_, key)| key == hidden));
+    assert!(raised, "the key never seen raised its notice");
 }

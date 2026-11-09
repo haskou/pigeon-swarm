@@ -198,6 +198,21 @@ pub enum SdkError {
     /// from a remaining device.
     #[error("this device was removed from the account")]
     OwnDeviceRemoved,
+    /// A served `DeviceList` was fetched for another account than the one its
+    /// exit names (holder SL-HOLD-PS1114, D2): the list of one account never
+    /// leaves as another's.
+    #[error("the served device list is not of the account it is read for")]
+    ServedListOfAnotherAccount,
+    /// The `DeviceList` of the own account was read as a contact's: an own
+    /// list goes through the observation step (ADR 0027 section 2.2).
+    #[error("the own device list cannot be read as a contact's")]
+    OwnListAsContactList,
+    /// The observation exit of a served `DeviceList` was given an account, or
+    /// account keys, that are not the profile's own (ADR 0027 section 2.2:
+    /// the step runs on the profile's own list, under its own keys); nothing
+    /// was observed and no bytes left.
+    #[error("the observation of a served device list was asked for another account")]
+    ObservationOfAnotherAccount,
     /// The node accepted the first records but does not serve them back.
     #[error("the node does not serve back the records that were published")]
     NotServedBack,

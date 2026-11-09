@@ -10,7 +10,10 @@ use std::{
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 
-use crate::{error::TransportError, port::DirectoryNode};
+use crate::{
+    error::TransportError,
+    port::{DirectoryNode, ViaClient},
+};
 
 /// A connection that answers from a script and remembers the requests.
 pub(crate) struct ScriptedNode {
@@ -35,6 +38,7 @@ impl DirectoryNode for ScriptedNode {
     fn request(
         &mut self,
         request: DirectoryRequest,
+        _via: &ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
         self.requests.push(request);
         std::future::ready(
@@ -76,6 +80,7 @@ impl DirectoryNode for MemoryDirectory {
     fn request(
         &mut self,
         request: DirectoryRequest,
+        _via: &ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
         std::future::ready(Ok(self.answer(request)))
     }

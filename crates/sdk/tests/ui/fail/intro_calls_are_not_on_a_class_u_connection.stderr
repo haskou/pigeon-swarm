@@ -1,11 +1,11 @@
 error[E0599]: no method named `send_intro` found for mutable reference `&mut Libp2pNode<ClassU>` in the current scope
   --> tests/ui/fail/intro_calls_are_not_on_a_class_u_connection.rs:12:18
    |
-12 |     let _ = node.send_intro(device, vec![0; 5000]).await;
+12 |     let _ = node.send_intro(device, vec![0; 5000], permit).await;
    |                  ^^^^^^^^^^ method not found in `&mut Libp2pNode<ClassU>`
 
 error[E0599]: no method named `read_own_intro` found for mutable reference `&mut Libp2pNode<ClassU>` in the current scope
   --> tests/ui/fail/intro_calls_are_not_on_a_class_u_connection.rs:16:18
    |
-16 |     let _ = node.read_own_intro(own).await;
+16 |     let _ = node.read_own_intro(own, permit).await;
    |                  ^^^^^^^^^^^^^^ method not found in `&mut Libp2pNode<ClassU>`

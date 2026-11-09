@@ -33,7 +33,7 @@
 //! keys stay in the plaintext the [`AcceptedProvisioning`] owns, which is
 //! wiped on drop.
 
-use std::sync::Arc;
+use std::{marker::PhantomData, sync::Arc};
 
 use pigeon_core::{
     envelope::{Envelope, EnvelopeError},
@@ -134,6 +134,32 @@ pub struct AcceptedProvisioning {
     device_list_bytes: Vec<u8>,
     identity_doc: VerifiedIdentityDoc,
     device_list: VerifiedDeviceList,
+}
+
+/// The permit of the one put a new device makes before it is a device of the
+/// account: its linking reply (ADR 0025 section 2.8.4). It has no profile and
+/// no observed set yet, so it has no [`SendPermit`](crate::port::SendPermit);
+/// this permit stands in for it, made only from the [`AcceptedProvisioning`]
+/// that passed N1 to N5 (holder SL-HOLD-PS1114, B6). Only
+/// `OutboundNode::put` takes it, through `PutPermit`; the sends of an existing
+/// device take a `SendPermit` only.
+pub struct PreActivationPermit<'a> {
+    /// Ties the permit to the borrow of the provisioning the reply answers;
+    /// private, so the value is made only by [`PreActivationPermit::for_reply`].
+    /// Not a reference to the provisioning itself: the futures of the ports
+    /// that hold the permit must stay `Send`.
+    provisioning: PhantomData<&'a ()>,
+}
+
+impl<'a> PreActivationPermit<'a> {
+    /// The permit of the reply to `provisioning`. Visible in `crate::linking`
+    /// only, where the one reply of a new device is put.
+    #[must_use]
+    pub(super) const fn for_reply(_provisioning: &'a AcceptedProvisioning) -> Self {
+        Self {
+            provisioning: PhantomData,
+        }
+    }
 }
 
 impl AcceptedProvisioning {

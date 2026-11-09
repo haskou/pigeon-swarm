@@ -18,13 +18,12 @@ use pigeon_crypto::{
         device_list::{DeviceStatus, VerifiedDeviceList},
     },
 };
-use pigeon_net::directory::RecordKind;
 
 use super::{LISTING_FETCH_INTERVAL, rotation::NodeRotation};
 use crate::{
     directory::DirectoryClient,
     error::TransportError,
-    linking::LinkingError,
+    linking::{LinkingError, receive::AcceptedProvisioning},
     peer::{HeldDeviceList, verify_device_list},
     port::DirectoryConnector,
 };
@@ -101,23 +100,34 @@ pub(super) fn judge(
     }
 }
 
-/// The bytes of the `DeviceList` of `account_id` at the node at `address`, in
-/// at most `limit`.
+/// The bytes of the `DeviceList` of the account of `provisioning` at the node
+/// at `address`, in at most `limit`. The new device has no profile anchor
+/// before its activation, so the list leaves the served list by the exit of
+/// the new device (X3 of holder SL-HOLD-PS1114), never as an observed own list.
+///
+/// # Errors
+/// [`LinkingError::Transport`] when the node does not answer in time or
+/// refuses; [`LinkingError::DeviceListUnavailable`] for a list served for
+/// another account than the provisioning's.
 pub(super) async fn fetch_list<D: DirectoryConnector>(
     directory: &D,
     address: &str,
-    account_id: [u8; 32],
+    provisioning: &AcceptedProvisioning,
     limit: Duration,
-) -> Result<Vec<u8>, TransportError> {
+) -> Result<Vec<u8>, LinkingError> {
+    let account_id = *provisioning.account_id().as_bytes();
     let attempt = async {
         let node = directory.connect_directory(address).await?;
         DirectoryClient::new(node)
-            .fetch_record(RecordKind::DeviceList, account_id)
+            .fetch_device_list(account_id)
             .await
     };
-    tokio::time::timeout(limit, attempt)
+    let served = tokio::time::timeout(limit, attempt)
         .await
-        .unwrap_or(Err(TransportError::TimedOut))
+        .unwrap_or(Err(TransportError::TimedOut))?;
+    served
+        .for_new_device(provisioning)
+        .map_err(|_| LinkingError::DeviceListUnavailable)
 }
 
 /// Fetches the list from the first node of the rotation that answers, and
@@ -125,12 +135,12 @@ pub(super) async fn fetch_list<D: DirectoryConnector>(
 pub(super) async fn fetch_from_rotation<D: DirectoryConnector>(
     directory: &D,
     rotation: &mut NodeRotation,
-    account_id: [u8; 32],
+    provisioning: &AcceptedProvisioning,
     limit: Duration,
 ) -> Option<Vec<u8>> {
     for index in rotation.cycle() {
         let address = rotation.address(index)?.to_owned();
-        match fetch_list(directory, &address, account_id, limit).await {
+        match fetch_list(directory, &address, provisioning, limit).await {
             Ok(bytes) => {
                 rotation.answered_by(index);
                 return Some(bytes);
@@ -155,15 +165,15 @@ pub(super) async fn fetch_from_rotation<D: DirectoryConnector>(
 pub(super) async fn fetch_verified<D: DirectoryConnector>(
     directory: &D,
     rotation: &mut NodeRotation,
-    keys: &AccountKeys,
-    account_id: [u8; 32],
+    provisioning: &AcceptedProvisioning,
     held: HeldDeviceList<'_>,
 ) -> Result<(FreshDeviceList, Vec<u8>), LinkingError> {
+    let keys = provisioning.identity_doc().keys();
     for index in rotation.cycle() {
         let Some(address) = rotation.address(index).map(str::to_owned) else {
             break;
         };
-        let Ok(bytes) = fetch_list(directory, &address, account_id, LISTING_FETCH_INTERVAL).await
+        let Ok(bytes) = fetch_list(directory, &address, provisioning, LISTING_FETCH_INTERVAL).await
         else {
             continue;
         };

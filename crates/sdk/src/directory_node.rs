@@ -12,7 +12,7 @@ use pigeon_net::directory::{
 use crate::{
     error::TransportError,
     libp2p_node::Libp2pConnector,
-    port::{DirectoryConnector, DirectoryNode},
+    port::{DirectoryConnector, DirectoryNode, ViaClient},
     transport::Connection,
 };
 
@@ -42,6 +42,7 @@ impl DirectoryNode for Libp2pDirectoryNode {
     async fn request(
         &mut self,
         request: DirectoryRequest,
+        _via: &ViaClient,
     ) -> Result<DirectoryResponse, TransportError> {
         self.connection.request(request).await
     }

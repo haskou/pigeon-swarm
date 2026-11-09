@@ -108,6 +108,7 @@ impl DirectoryNode for SiblingNode {
     async fn request(
         &mut self,
         request: DirectoryRequest,
+        via: &pigeon_sdk::port::ViaClient,
     ) -> Result<DirectoryResponse, TransportError> {
         let publishes_list = matches!(
             request,
@@ -137,7 +138,7 @@ impl DirectoryNode for SiblingNode {
                 return Ok(DirectoryResponse::FetchRecord { record });
             }
         }
-        let response = self.inner.request(request).await?;
+        let response = self.inner.request(request, via).await?;
         let conflict = matches!(
             response,
             DirectoryResponse::Error {
@@ -151,10 +152,13 @@ impl DirectoryNode for SiblingNode {
             if let Some(record) = sibling {
                 let taken = self
                     .inner
-                    .request(DirectoryRequest::PublishRecord {
-                        kind: RecordKind::DeviceList,
-                        record,
-                    })
+                    .request(
+                        DirectoryRequest::PublishRecord {
+                            kind: RecordKind::DeviceList,
+                            record,
+                        },
+                        via,
+                    )
                     .await?;
                 assert!(
                     matches!(taken, DirectoryResponse::PublishRecord { .. }),
@@ -191,7 +195,11 @@ async fn node_that_holds_a_hidden_revocation(
     let below_the_floor = sign(&first.seed, 1, &revoked);
     let refused = directory_of(address)
         .await
-        .publish_record(RecordKind::DeviceList, below_the_floor)
+        .publish_record(
+            RecordKind::DeviceList,
+            below_the_floor,
+            crate::support::TestSender::new().permit(),
+        )
         .await
         .err()
         .unwrap();
@@ -248,6 +256,7 @@ async fn a_conflict_the_recovery_meets_ends_with_one_merged_v_plus_1_and_no_revo
         &account_id,
         id(3),
         &PeerPins::default(),
+        &reader(),
     )
     .await
     .unwrap();
@@ -299,7 +308,11 @@ async fn a_recovery_that_ended_unexplained_is_finished_once_a_sibling_publishes_
     // The sibling now publishes the list that holds the revocation.
     directory_of(&address)
         .await
-        .publish_record(RecordKind::DeviceList, merge)
+        .publish_record(
+            RecordKind::DeviceList,
+            merge,
+            crate::support::TestSender::new().permit(),
+        )
         .await
         .unwrap();
 
@@ -467,7 +480,11 @@ async fn forged_list_after_a_conflict_moves_nothing(forged: impl FnOnce(&FirstDe
     // (v3), the finishing signs v4, not v10.
     directory_of(&address)
         .await
-        .publish_record(RecordKind::DeviceList, merge)
+        .publish_record(
+            RecordKind::DeviceList,
+            merge,
+            crate::support::TestSender::new().permit(),
+        )
         .await
         .unwrap();
     let finished = finish_over(
@@ -516,7 +533,7 @@ async fn assert_no_list_shares_an_id(address: &str, seed: &str, sent: &[Vec<u8>]
     let account_id = account.account_id().unwrap();
     let doc_bytes = directory_of(address)
         .await
-        .fetch_record(RecordKind::IdentityDoc, *account_id.as_bytes())
+        .fetch_record(FetchKind::IdentityDoc, *account_id.as_bytes())
         .await
         .unwrap();
     let doc = VerifiedIdentityDoc::verify(&doc_bytes, &account_id, None, None).unwrap();
@@ -629,6 +646,7 @@ impl DirectoryNode for RacingNode {
     async fn request(
         &mut self,
         request: DirectoryRequest,
+        via: &pigeon_sdk::port::ViaClient,
     ) -> Result<DirectoryResponse, TransportError> {
         let publishes_list = matches!(
             request,
@@ -638,24 +656,27 @@ impl DirectoryNode for RacingNode {
             }
         );
         if !publishes_list {
-            return self.inner.request(request).await;
+            return self.inner.request(request, via).await;
         }
         let number = self.publishes.fetch_add(1, Ordering::SeqCst) + 1;
         let sibling = self.before_publication.lock().unwrap().pop_front();
         if let Some(record) = sibling {
             let taken = self
                 .inner
-                .request(DirectoryRequest::PublishRecord {
-                    kind: RecordKind::DeviceList,
-                    record,
-                })
+                .request(
+                    DirectoryRequest::PublishRecord {
+                        kind: RecordKind::DeviceList,
+                        record,
+                    },
+                    via,
+                )
                 .await?;
             assert!(matches!(taken, DirectoryResponse::PublishRecord { .. }));
         }
         if number == 3 {
             return Ok(DirectoryResponse::error(ErrorCode::Conflict));
         }
-        self.inner.request(request).await
+        self.inner.request(request, via).await
     }
 }
 

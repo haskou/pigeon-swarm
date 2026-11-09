@@ -39,7 +39,7 @@ use pigeon_sdk::profile::{KeyProtection, KeyStoreClass};
 use pigeon_sdk::{
     Account, Confirmation, InboxOutcome, Libp2pConnector, MailboxVault as _, PublishRequest,
     SEED_GROUP_LEN, begin_identity,
-    directory::DirectoryClient,
+    directory::{DirectoryClient, FetchKind},
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
         CarriedGrant, CodeOrigin, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice,
@@ -464,18 +464,31 @@ async fn directory_of(
 }
 
 /// Copies the account's two records from `from` to every node of `to`, which
-/// is what the replication of the swarms will do.
-async fn replicate_records(account_id: &AccountId, from: &str, to: &[String]) {
+/// is what the replication of the swarms will do. `profile` is the device of
+/// the account that reads them: its own served list goes through the
+/// observation step (ADR 0027 section 2.2), and it sends the copies.
+async fn replicate_records(profile: &Profile, account_id: &AccountId, from: &str, to: &[String]) {
     let mut source = directory_of(from).await;
-    for kind in [RecordKind::IdentityDoc, RecordKind::DeviceList] {
-        let bytes = source
-            .fetch_record(kind, *account_id.as_bytes())
-            .await
-            .unwrap();
+    let identity_doc = source
+        .fetch_record(FetchKind::IdentityDoc, *account_id.as_bytes())
+        .await
+        .unwrap();
+    let records = profile.published_records(account_id).unwrap().unwrap();
+    let device_list = source
+        .fetch_device_list(*account_id.as_bytes())
+        .await
+        .unwrap()
+        .observe(profile, account_id, records.identity_doc().keys())
+        .unwrap()
+        .into_bytes();
+    for (kind, bytes) in [
+        (RecordKind::IdentityDoc, identity_doc),
+        (RecordKind::DeviceList, device_list),
+    ] {
         for address in to {
             directory_of(address)
                 .await
-                .publish_record(kind, bytes.clone())
+                .publish_record(kind, bytes.clone(), profile.refuse_when_removed().unwrap())
                 .await
                 .unwrap();
         }
@@ -529,7 +542,7 @@ async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
     Libp2pNode::<ClassU>::connect(address)
         .await
         .unwrap()
-        .register(&record)
+        .register(&record, profile.refuse_when_removed().unwrap())
         .await
         .unwrap();
     profile.mark_registered(&mailbox, address).unwrap();
@@ -594,7 +607,13 @@ async fn provision(
 async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
     let (existing, account, account_id) =
         first_device(&directory.join("existing.db"), &addresses[NEW_DEVICE_NODE]).await;
-    replicate_records(&account_id, &addresses[NEW_DEVICE_NODE], &addresses[1..]).await;
+    replicate_records(
+        &existing,
+        &account_id,
+        &addresses[NEW_DEVICE_NODE],
+        &addresses[1..],
+    )
+    .await;
 
     let mut linking = NewDeviceLinking::publish(
         Libp2pConnector,
@@ -667,7 +686,13 @@ async fn link_a_new_device(directory: &Path, addresses: &[String]) -> PathBuf {
         .await
         .unwrap()
         .expect("a held, confirmed reply");
-    replicate_records(&account_id, &addresses[NEW_DEVICE_NODE], &addresses[1..]).await;
+    replicate_records(
+        &existing,
+        &account_id,
+        &addresses[NEW_DEVICE_NODE],
+        &addresses[1..],
+    )
+    .await;
 
     // The new device sees the listing and activates on the real keyring.
     let WaitEnd::Linked(linked) =

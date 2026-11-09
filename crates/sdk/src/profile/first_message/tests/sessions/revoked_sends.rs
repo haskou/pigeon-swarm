@@ -51,6 +51,7 @@ impl DirectoryNode for SlowBundleDirectory {
     fn request(
         &mut self,
         request: DirectoryRequest,
+        via: &crate::port::ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
         if matches!(request, DirectoryRequest::FetchBundle { .. })
             && let Some(hook) = ON_FETCH_BUNDLE.take()
@@ -67,7 +68,7 @@ impl DirectoryNode for SlowBundleDirectory {
         {
             hook();
         }
-        self.0.request(request)
+        self.0.request(request, via)
     }
 }
 
@@ -276,7 +277,11 @@ async fn a_send_that_resolves_a_reuse_of_its_id_learns_the_revocation_and_sends_
     // One account, one identity document: the node serves the one Alice holds.
     new_device
         .served
-        .publish_record(RecordKind::IdentityDoc, old_device.identity_doc.clone())
+        .publish_record(
+            RecordKind::IdentityDoc,
+            old_device.identity_doc.clone(),
+            crate::port::SendPermit::for_test(),
+        )
         .await
         .unwrap();
 

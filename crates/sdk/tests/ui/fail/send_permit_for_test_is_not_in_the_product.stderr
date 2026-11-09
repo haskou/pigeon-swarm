@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `for_test` found for struct `SendPermit<'a>` in the current scope
+ --> tests/ui/fail/send_permit_for_test_is_not_in_the_product.rs:8:17
+  |
+8 |     SendPermit::for_test()
+  |                 ^^^^^^^^ associated function or constant not found in `SendPermit<'_>`

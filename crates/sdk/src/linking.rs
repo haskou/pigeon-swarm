@@ -105,7 +105,8 @@ pub use payload::{
 pub use pending::{PENDING_LINKING_TIMEOUT, PendingLinking};
 pub use provisioning::OwnDevice;
 pub use receive::{
-    AcceptedProvisioning, BlobRefusal, ProvisioningRounds, RoundOutcome, SealReplyError, judge_blob,
+    AcceptedProvisioning, BlobRefusal, PreActivationPermit, ProvisioningRounds, RoundOutcome,
+    SealReplyError, judge_blob,
 };
 pub use reply::{
     ConfirmedReply, ParsedReply, REPLY_VERSION, ReplyBody, ReplyError, parse_reply,

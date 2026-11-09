@@ -45,6 +45,7 @@ impl DirectoryNode for ListConnection {
     async fn request(
         &mut self,
         _request: DirectoryRequest,
+        _via: &crate::port::ViaClient,
     ) -> Result<DirectoryResponse, TransportError> {
         Ok(DirectoryResponse::FetchRecord {
             record: self.0.clone(),
@@ -63,8 +64,7 @@ async fn r3_fetch(scene: &Scene, served: Vec<u8>) -> FreshDeviceList {
     let (fresh, _bytes) = fetch_verified(
         &ServesList(served),
         &mut rotation,
-        provisioning.identity_doc().keys(),
-        *provisioning.account_id().as_bytes(),
+        provisioning,
         HeldDeviceList::new(provisioning.device_list(), provisioning.device_list_bytes()),
     )
     .await
@@ -171,4 +171,37 @@ async fn the_session_seals_one_reply_only() {
     let already = Err(SealReplyError::Session(ProvisioningError::AlreadySealed));
     assert_eq!(confirmed_after, already);
     assert_eq!(refused_after, already);
+}
+
+/// X3 of `ServedDeviceList` (ADR 0027 section 2.2): the wait of a new device
+/// takes a served list only for the account its accepted provisioning names,
+/// so a list fetched for another account never seals a reply.
+#[tokio::test]
+async fn the_new_device_exit_refuses_a_list_of_another_account() {
+    const OTHER_SEED: &[u8; 64] =
+        b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+    let scene = Scene::accepted().await;
+    let Stage::Accepted(held) = &scene.linking.stage else {
+        panic!("the scene accepted a provisioning");
+    };
+    let other = pigeon_core::account::Account::from_seed_bytes(
+        OTHER_SEED,
+        pigeon_crypto::registration_id::RegistrationId::generate(),
+    )
+    .expect("account")
+    .account_id()
+    .expect("account id");
+    let mut directory =
+        crate::directory::DirectoryClient::new(ListConnection(scene.existing.device_list.clone()));
+    let served = directory
+        .fetch_device_list(*other.as_bytes())
+        .await
+        .expect("the scripted directory serves a list");
+
+    let taken = served.for_new_device(&held.provisioning);
+
+    assert_eq!(
+        taken,
+        Err(crate::error::SdkError::ServedListOfAnotherAccount)
+    );
 }

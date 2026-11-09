@@ -64,7 +64,7 @@ use pigeon_crypto::{
     identity_records::{AccountKeys, device_list::VerifiedDeviceList},
     seed::Seed,
 };
-use pigeon_net::directory::{ErrorCode, RecordKind};
+use pigeon_net::directory::ErrorCode;
 
 use crate::{
     directory::DirectoryClient,
@@ -238,7 +238,7 @@ pub(crate) async fn publish_through<N: DirectoryNode>(
     // A removed device publishes no bundle (ADR 0027 section 2.4): refused
     // before the listing is fetched; `send` refuses again before the bytes
     // leave, for a resumed publication too.
-    profile.refuse_sending_when_removed()?;
+    let _ = profile.refuse_sending_when_removed()?;
     let device_list_version = verify_listing(directory, facts, profile).await?;
     let (pending, resumed) = match profile.publication_state()? {
         PublicationState::Published => return Err(PublishKeysError::AlreadyPublished),
@@ -297,18 +297,19 @@ async fn verify_listing<N: DirectoryNode>(
     profile: &Profile,
 ) -> Result<u64, PublishKeysError> {
     let served = match directory
-        .fetch_record(RecordKind::DeviceList, *facts.account_id.as_bytes())
+        .fetch_device_list(*facts.account_id.as_bytes())
         .await
     {
-        Ok(bytes) => bytes,
+        Ok(served) => served,
         Err(TransportError::DirectoryRefused {
             code: ErrorCode::NotFound | ErrorCode::UnknownAccount,
             ..
         }) => return Err(PublishKeysError::ListingNotServed),
         Err(error) => return Err(SdkError::from(error).into()),
     };
-    profile.observe_received_own_list(facts.account_id, facts.keys, &served)?;
-    let list = VerifiedDeviceList::verify(&served, facts.keys, None).map_err(SdkError::from)?;
+    let observed = served.observe(profile, facts.account_id, facts.keys)?;
+    let list =
+        VerifiedDeviceList::verify(observed.bytes(), facts.keys, None).map_err(SdkError::from)?;
     if list.version() < facts.listed_version {
         return Err(PublishKeysError::ListingBehind);
     }

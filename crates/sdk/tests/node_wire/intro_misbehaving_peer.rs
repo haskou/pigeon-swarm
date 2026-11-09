@@ -16,7 +16,7 @@
 
 use pigeon_proto::mailbox_v1::limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_RESPONSE_BYTES};
 use pigeon_sdk::{
-    Profile,
+    MailboxVault as _, Profile,
     error::TransportError,
     libp2p_node::{ClassN, Libp2pNode},
     port::{IntroNode as _, OwnIntroQueue},
@@ -83,7 +83,11 @@ async fn read_against(answer: Vec<u8>) -> Result<Vec<Vec<u8>>, TransportError> {
     let mut node = Libp2pNode::<ClassN>::connect(responder.address())
         .await
         .unwrap();
-    node.read_own_intro(&OwnIntroQueue::of(&profile)).await
+    node.read_own_intro(
+        &OwnIntroQueue::of(&profile),
+        profile.refuse_when_removed().unwrap(),
+    )
+    .await
 }
 
 /// Why the client refused an answer, as the text of the failed request. The

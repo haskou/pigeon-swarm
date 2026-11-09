@@ -163,7 +163,7 @@ impl Profile {
         plaintext: &[u8],
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
-        self.refuse_sending_when_removed()?;
+        let _ = self.refuse_sending_when_removed()?;
         let own_records = self
             .published_records(&account.account_id()?)?
             .ok_or(SdkError::OwnRecordsNotPublished)?;
@@ -241,7 +241,10 @@ impl Profile {
                     // R3: one fetch, then the confirmation; the list it made is
                     // the contact the rest of this round reads.
                     if fetched.is_none() {
-                        *fetched = Some(confirmation::fetch_device_list(directory, peer).await?);
+                        *fetched = Some(
+                            confirmation::fetch_device_list(directory, peer, self.account_id())
+                                .await?,
+                        );
                     }
                     let list = fetched.as_ref().ok_or(SdkError::SessionNotConfirmed)?;
                     confirmed =

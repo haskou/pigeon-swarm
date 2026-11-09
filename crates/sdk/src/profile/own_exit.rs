@@ -200,21 +200,6 @@ impl Profile {
             .map(|(_, state)| state)
             == Some(ObservedKeyState::Revoked))
     }
-
-    /// The one refusal of the removed state (ADR 0027 section 2.4): every path
-    /// that sends for the account, or signs with the device key, calls it
-    /// first, and the source test `every_send_path_refuses_a_removed_device`
-    /// holds that list.
-    ///
-    /// # Errors
-    /// [`SdkError::OwnDeviceRemoved`] for a removed device; the errors of
-    /// [`Profile::own_device_is_removed`].
-    pub(crate) fn refuse_sending_when_removed(&self) -> Result<(), SdkError> {
-        if self.own_device_is_removed()? {
-            return Err(SdkError::OwnDeviceRemoved);
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]

@@ -135,8 +135,9 @@ impl crate::port::LinkingNode for SignalsRefusal {
     async fn reserve_linking_intro(
         &mut self,
         bundle: &VerifiedLinkingBundle,
+        permit: crate::port::SendPermit<'_>,
     ) -> Result<IntroTicket, TransportError> {
-        self.inner.reserve_linking_intro(bundle).await
+        self.inner.reserve_linking_intro(bundle, permit).await
     }
 
     async fn put_linking_intro(
@@ -144,8 +145,12 @@ impl crate::port::LinkingNode for SignalsRefusal {
         bundle: &VerifiedLinkingBundle,
         ticket: IntroTicket,
         blob: Vec<u8>,
+        permit: crate::port::SendPermit<'_>,
     ) -> Result<(), TransportError> {
-        let outcome = self.inner.put_linking_intro(bundle, ticket, blob).await;
+        let outcome = self
+            .inner
+            .put_linking_intro(bundle, ticket, blob, permit)
+            .await;
         if outcome.is_err() {
             // The receiver outlives the retry in the test; a closed channel is
             // not an error of the node.
@@ -179,9 +184,14 @@ async fn a_device_removed_while_the_retry_waits_reserves_no_new_ticket() {
         .await
         .expect("node");
     let mut node = SignalsRefusal { inner, refused };
-    let first = crate::port::LinkingNode::reserve_linking_intro(&mut node, &scene.new.bundle)
-        .await
-        .expect("first ticket");
+    let permit = scene
+        .profile
+        .refuse_sending_when_removed()
+        .expect("an active device");
+    let first =
+        crate::port::LinkingNode::reserve_linking_intro(&mut node, &scene.new.bundle, permit)
+            .await
+            .expect("first ticket");
 
     // The wait is long enough that the removal below always lands inside it.
     let retry = put_until_stored(

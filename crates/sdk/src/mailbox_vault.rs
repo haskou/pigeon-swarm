@@ -31,8 +31,10 @@ use pigeon_store::{
 use crate::{error::SdkError, linking::OwnLinking};
 
 mod database_vault;
+mod send_permit;
 
 pub use database_vault::DatabaseVault;
+pub use send_permit::SendPermit;
 
 /// The seal of [`MailboxVault`]: a trait of a module no other crate can name,
 /// so no other crate can implement the vault (card PS-730).
@@ -72,13 +74,16 @@ pub trait MailboxVault: sealed::Sealed {
 
     /// Refuses with [`SdkError::OwnDeviceRemoved`] when this device was removed
     /// from its account (ADR 0027 section 2.4): a removed device sends nothing
-    /// for the account. Only a [`Profile`](crate::Profile) knows; the other
-    /// vaults keep the default and never refuse.
+    /// for the account. Otherwise returns the [`SendPermit`] that one send for
+    /// the account takes. Only a [`Profile`](crate::Profile) knows; the other
+    /// vaults have no observed set, keep the default and never refuse (mint M2
+    /// of holder SL-HOLD-PS1114: a vault that is no profile has no removed
+    /// state to check).
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`]; the errors of reading the observed set.
-    fn refuse_when_removed(&self) -> Result<(), SdkError> {
-        Ok(())
+    fn refuse_when_removed(&self) -> Result<SendPermit<'_>, SdkError> {
+        Ok(SendPermit::unchecked())
     }
 
     /// The mailbox this device has in `network`, with its keys opened, or `None`
@@ -166,8 +171,13 @@ impl MailboxVault for SharedVault {
         self.locked().linking()
     }
 
-    fn refuse_when_removed(&self) -> Result<(), SdkError> {
-        self.locked().refuse_when_removed()
+    fn refuse_when_removed(&self) -> Result<SendPermit<'_>, SdkError> {
+        // The inner vault decides; its permit borrows the lock guard, so it is
+        // spent here and a permit for this handle is made in its place (mint
+        // M3 of holder SL-HOLD-PS1114).
+        self.locked()
+            .refuse_when_removed()
+            .map(|_inner| SendPermit::unchecked())
     }
 
     fn load(&self, network: &NetworkId) -> Result<Option<OwnMailbox>, StoreError> {

@@ -87,15 +87,29 @@ async fn party(word: &str, one_time_prekeys: usize) -> Party {
         .unwrap();
     let (identity_doc, device_list) = (records.identity_doc.clone(), records.device_list.clone());
     served
-        .publish_record(RecordKind::IdentityDoc, records.identity_doc)
+        .publish_record(
+            RecordKind::IdentityDoc,
+            records.identity_doc,
+            crate::port::SendPermit::for_test(),
+        )
         .await
         .unwrap();
     served
-        .publish_record(RecordKind::DeviceList, records.device_list)
+        .publish_record(
+            RecordKind::DeviceList,
+            records.device_list,
+            crate::port::SendPermit::for_test(),
+        )
         .await
         .unwrap();
-    served.publish_bundle(records.device_bundle).await.unwrap();
-    served.publish_prekeys(batch).await.unwrap();
+    served
+        .publish_bundle(records.device_bundle, crate::port::SendPermit::for_test())
+        .await
+        .unwrap();
+    served
+        .publish_prekeys(batch, crate::port::SendPermit::for_test())
+        .await
+        .unwrap();
     Party {
         directory,
         seed,

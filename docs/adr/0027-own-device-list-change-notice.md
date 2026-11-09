@@ -165,6 +165,23 @@ list passed to or fetched by reconcile, **before** reconcile signs; the linking 
 wait of §2.8.5) and the recovery fetches; and any later path that receives an own-account list (a relay, a bridge, a
 contact who hands one back).
 
+**How the fetch paths are held to the step.** An own-account list fetched from a directory node never reaches a
+verifier as plain bytes. `DirectoryClient::fetch_device_list` returns a `ServedDeviceList` whose bytes are a private
+field, and `fetch_record` takes a `FetchKind` that has no `DeviceList`. The bytes leave only by a closed set of exits,
+each naming whose list it is: `observe` runs this step on a list of the profile's own account and returns the
+`ObservedOwnList` the path then verifies; `of_contact` is refused for the own account; `for_new_device` (the wait of a
+new device before its activation, which has no anchor to observe into) and `for_recovery` (before any profile exists)
+are open only for the account the accepted provisioning or the seed names; `is` compares and lets no bytes out. Every
+exit that names an account refuses a list fetched for another one. The raw `FetchRecord` route through
+`DirectoryNode::request` needs a `ViaClient`, which only `DirectoryClient` makes. Compile-fail tests
+(`crates/sdk/tests/ui/fail`) prove that a fetch of the list through `fetch_record`, a read of the served bytes without
+an exit, and an `ObservedOwnList` or `ViaClient` made by hand do not compile, so no reading of the source holds this
+rule. Inside the confirmation of a recovery's listing the served list is observed after the recovery baseline is
+written; a behaviour test holds that order (a served list with evidence raises its notice). Inside `observe` the
+order is: the account and the keys it is given must be the profile's own, then the step runs on the served bytes,
+and only then is a list fetched for another account refused. A list of the own account so raises its notice on every
+path that receives it, whatever account the fetch named; bytes of another account teach the step nothing.
+
 **A path that skips the step does not compile.** The observation step's pure part is a `pigeon-crypto` function that
 returns an `ObservedTransition` (the new observed set, the notices to write, the keys newly revoked); the type has
 private fields and no other constructor. Every `pigeon-store` function that writes the own account's held list or the
@@ -323,6 +340,20 @@ evidence (alternative 5.5). It offers the guidance SE-01, deleting this device's
 remaining device (a normal linking with a new key; a revoked key is never valid again, ADR 0011 §2.6, merge list, point 1). The
 same holds for `ThisDeviceDisplaced` while the displacing key is not revoked, where the existing standby path applies
 (the device revokes its own key behind the gate and links again).
+
+**How every send is held to the refusal.** Every port method that sends for the account, or signs with the device key,
+takes a `SendPermit` by value: the registration of a mailbox (`register`), a put (`put`, through a `PutPermit` that
+holds it), the linking intro calls `reserve_linking_intro` and `put_linking_intro`, the intro calls `send_intro` and
+`read_own_intro` (the read signs its proof with the device key), and every publication of the directory client. The
+only way to hold one is the `Ok` of the removed-state refusal (`Profile::refuse_sending_when_removed`; a vault that is
+not a profile has no observed set and grants it by default; a shared vault grants it only after its inner vault did).
+The permit has a private field and no `Clone`, `Copy` or `Default`, so one refusal covers one send and a removal
+observed later is seen by the next send. The put of a new device before its activation takes a `PreActivationPermit`,
+made only from its accepted provisioning: the device has no account state yet to be removed from. The calls of a
+linking that run under its temporary identity (`publish_linking_bundle`, `close_linking` and `confirm_linking_intro`)
+send nothing for the account and take no permit. Compile-fail tests prove that a send without a permit, a permit made
+by hand or spent twice, and a pre-activation permit on an account send do not compile, so no reading of the source
+holds this rule.
 
 ### 2.5 Where the code lives, and the event every front end gets
 

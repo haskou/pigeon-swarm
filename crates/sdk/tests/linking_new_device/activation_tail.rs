@@ -50,6 +50,7 @@ impl<N: DirectoryNode> DirectoryNode for Lossy<N> {
     fn request(
         &mut self,
         request: pigeon_net::directory::DirectoryRequest,
+        via: &pigeon_sdk::port::ViaClient,
     ) -> impl std::future::Future<
         Output = Result<pigeon_net::directory::DirectoryResponse, TransportError>,
     > + Send {
@@ -67,10 +68,10 @@ impl<N: DirectoryNode> DirectoryNode for Lossy<N> {
             match loss {
                 Some(Loss::BeforeTheNode) => Err(TransportError::TimedOut),
                 Some(Loss::TheAnswer) => {
-                    let _ = self.inner.request(request).await;
+                    let _ = self.inner.request(request, via).await;
                     Err(TransportError::TimedOut)
                 }
-                None => self.inner.request(request).await,
+                None => self.inner.request(request, via).await,
             }
         }
     }

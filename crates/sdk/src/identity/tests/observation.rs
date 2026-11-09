@@ -171,6 +171,7 @@ async fn a_list_the_node_serves_is_observed_when_reconcile_fetches_it() {
         .publish_record(
             RecordKind::DeviceList,
             list_with(&created, 2, &[(2, other)]),
+            crate::port::SendPermit::for_test(),
         )
         .await
         .unwrap();

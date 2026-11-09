@@ -132,7 +132,7 @@ impl Scene {
 
     async fn serve_record(&self, kind: RecordKind, bytes: Vec<u8>) {
         DirectoryClient::new(self.node.clone())
-            .publish_record(kind, bytes)
+            .publish_record(kind, bytes, crate::port::SendPermit::for_test())
             .await
             .unwrap();
     }
@@ -292,7 +292,11 @@ impl Contact {
     /// The node serves this contact's `IdentityDoc`.
     pub(super) async fn publish_identity_doc_to(&self, node: &Node) {
         DirectoryClient::new(node.clone())
-            .publish_record(RecordKind::IdentityDoc, self.doc_bytes.clone())
+            .publish_record(
+                RecordKind::IdentityDoc,
+                self.doc_bytes.clone(),
+                crate::port::SendPermit::for_test(),
+            )
             .await
             .unwrap();
     }

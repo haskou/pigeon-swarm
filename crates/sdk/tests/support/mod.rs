@@ -36,8 +36,9 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    Account, DatabaseVault, DeviceState, InboxOutcome, Libp2pConnector, Messenger, Profile,
-    RegistrationId, SharedVault, UserAuthorization, linking::LinkingGuard,
+    Account, DatabaseVault, DeviceState, InboxOutcome, Libp2pConnector, MailboxVault as _,
+    Messenger, Profile, RegistrationId, SharedVault, UserAuthorization, linking::LinkingGuard,
+    port::SendPermit,
 };
 use pigeon_store::database::Database;
 
@@ -169,6 +170,33 @@ impl TestProfile {
 /// The [`MailboxVault`] of a test profile: the vault of the SDK over a test
 /// database and the shared test root key.
 pub type TestVault = DatabaseVault<&'static RootKey>;
+
+/// The sender of a test that plays a party with no profile under test: a
+/// device that holds a seed and publishes a list, the node a test writes a
+/// record to by hand, a mailbox registered or written to on the wire. Its
+/// permits come from a vault that is no profile, through
+/// `MailboxVault::refuse_when_removed` (holder SL-HOLD-PS1114, B1a): such a
+/// vault has no observed set and never refuses.
+pub struct TestSender {
+    vault: TestVault,
+    _profile: TestProfile,
+}
+
+impl TestSender {
+    /// A sender over a fresh test database.
+    pub fn new() -> Self {
+        let profile = TestProfile::new();
+        Self {
+            vault: profile.vault(),
+            _profile: profile,
+        }
+    }
+
+    /// The permit of one send.
+    pub fn permit(&self) -> SendPermit<'_> {
+        self.vault.refuse_when_removed().unwrap()
+    }
+}
 
 /// The seed of the account behind a [`LinkingHolder`]. The linking state does
 /// not read the messenger's account, so any valid seed will do.

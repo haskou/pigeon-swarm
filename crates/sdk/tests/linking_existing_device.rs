@@ -328,11 +328,7 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
     assert_eq!(linked.device_id(), id(2));
     assert_eq!(linked.list_version(), 2);
 
-    let served = directory
-        .fetch_record(RecordKind::DeviceList, *existing.account_id.as_bytes())
-        .await
-        .unwrap();
-    let list = VerifiedDeviceList::verify(&served, existing.doc.keys(), None).unwrap();
+    let list = served_list(&mut directory, &existing).await;
     assert_eq!(list.version(), 2);
     assert_eq!(
         list.devices().active().len(),
@@ -411,6 +407,7 @@ impl<N: DirectoryNode> DirectoryNode for LosesTheAnswer<N> {
     async fn request(
         &mut self,
         request: DirectoryRequest,
+        via: &pigeon_sdk::port::ViaClient,
     ) -> Result<DirectoryResponse, TransportError> {
         if self.network_down {
             return Err(TransportError::TimedOut);
@@ -422,7 +419,7 @@ impl<N: DirectoryNode> DirectoryNode for LosesTheAnswer<N> {
                 ..
             }
         );
-        let answer = self.inner.request(request).await;
+        let answer = self.inner.request(request, via).await;
         if is_list_publish {
             self.network_down = true;
             return Err(TransportError::TimedOut);
@@ -431,15 +428,19 @@ impl<N: DirectoryNode> DirectoryNode for LosesTheAnswer<N> {
     }
 }
 
+/// The `DeviceList` the node serves for the account, as the existing device
+/// reads its own list: through the observation step (ADR 0027 section 2.2).
 async fn served_list(
     directory: &mut DirectoryClient<impl DirectoryNode>,
     existing: &Existing,
 ) -> VerifiedDeviceList {
-    let served = directory
-        .fetch_record(RecordKind::DeviceList, *existing.account_id.as_bytes())
+    let observed = directory
+        .fetch_device_list(*existing.account_id.as_bytes())
         .await
+        .unwrap()
+        .observe(&existing.profile, &existing.account_id, existing.doc.keys())
         .unwrap();
-    VerifiedDeviceList::verify(&served, existing.doc.keys(), None).unwrap()
+    VerifiedDeviceList::verify(observed.bytes(), existing.doc.keys(), None).unwrap()
 }
 
 #[tokio::test]

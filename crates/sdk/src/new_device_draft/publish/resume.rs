@@ -29,11 +29,11 @@
 //! sign for an account whose list did not list it.
 
 use pigeon_crypto::{account::AccountId, clock::Clock, seed::Seed};
-use pigeon_net::directory::{ErrorCode, RecordKind};
+use pigeon_net::directory::ErrorCode;
 
 use super::{KeyFacts, PublishKeysError, PublishedKeys, publish_through};
 use crate::{
-    directory::DirectoryClient,
+    directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
     peer::verify_identity_doc,
     port::DirectoryConnector,
@@ -85,7 +85,7 @@ pub async fn resume_new_device_keys<C: DirectoryConnector>(
         .map_err(SdkError::from)?;
     let mut directory = DirectoryClient::new(node);
     let served = match directory
-        .fetch_record(RecordKind::IdentityDoc, *account_id.as_bytes())
+        .fetch_record(FetchKind::IdentityDoc, *account_id.as_bytes())
         .await
     {
         Ok(bytes) => bytes,

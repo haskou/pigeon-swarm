@@ -200,7 +200,9 @@ impl ExistingDevice {
         if profile.account_id() != &own_account || profile.device_id() != own.account.device_id() {
             return Err(LinkingError::ProfileOfAnotherDevice);
         }
-        profile
+        // The permit of the reservation below: nothing between here and that
+        // send waits, so the refusal is the one immediately before it.
+        let permit = profile
             .refuse_sending_when_removed()
             .map_err(LinkingError::of_standing_refusal)?;
         self.refuse_while_pending()?;
@@ -218,7 +220,7 @@ impl ExistingDevice {
         // The session is built and the payload sealed before a ticket is
         // reserved, as E9 orders it: a seal error then spends no node ticket.
         let sealed = seal_provisioning(own, &target, &nonce, grants, Arc::clone(&self.clock))?;
-        let ticket = node.reserve_linking_intro(&bundle).await?;
+        let ticket = node.reserve_linking_intro(&bundle, permit).await?;
         self.sent.record(bundle.account_id(), now);
         put_until_stored(
             &mut node,

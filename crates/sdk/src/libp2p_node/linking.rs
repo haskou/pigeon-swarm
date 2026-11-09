@@ -31,7 +31,7 @@ use pigeon_proto::{
 use super::{ClassN, Libp2pConnector, Libp2pNode, unexpected};
 use crate::{
     error::TransportError,
-    port::{LinkingConnector, LinkingNode},
+    port::{LinkingConnector, LinkingNode, SendPermit},
 };
 
 impl LinkingConnector for Libp2pConnector {
@@ -116,6 +116,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
     async fn reserve_linking_intro(
         &mut self,
         bundle: &VerifiedLinkingBundle,
+        _permit: SendPermit<'_>,
     ) -> Result<IntroTicket, TransportError> {
         let request = Request::ReserveIntro(ReserveIntro {
             account_id: *bundle.account_id().as_bytes(),
@@ -132,6 +133,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
         bundle: &VerifiedLinkingBundle,
         ticket: IntroTicket,
         blob: Vec<u8>,
+        _permit: SendPermit<'_>,
     ) -> Result<(), TransportError> {
         let request = Request::PutIntro(PutIntro {
             account_id: *bundle.account_id().as_bytes(),

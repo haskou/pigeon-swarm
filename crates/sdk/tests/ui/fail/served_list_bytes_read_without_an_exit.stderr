@@ -1,0 +1,5 @@
+error[E0616]: field `bytes` of struct `ServedDeviceList` is private
+ --> tests/ui/fail/served_list_bytes_read_without_an_exit.rs:8:13
+  |
+8 |     &served.bytes
+  |             ^^^^^ private field

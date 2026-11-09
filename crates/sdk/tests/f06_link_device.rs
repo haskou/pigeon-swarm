@@ -76,7 +76,7 @@ use pigeon_sdk::{
     Account, Confirmation, ContactCard, InboxOutcome, Libp2pConnector, LinkingCode,
     MailboxVault as _, Messenger, PeerPins, Profile, PublishRequest, SEED_GROUP_LEN, SharedVault,
     begin_identity,
-    directory::DirectoryClient,
+    directory::{DirectoryClient, FetchKind},
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
         CarriedGrant, CodeOrigin, GrantSender, LinkingState, NewDeviceLinking, NodeAddresses,
@@ -203,18 +203,31 @@ async fn first_device(path: &Path, password: &str, node_address: &str) -> Device
 }
 
 /// Copies the account's two records from `from` to every node of `to`, which
-/// is what the replication of the swarms will do.
-async fn replicate_records(account_id: &AccountId, from: &str, to: &[String]) {
+/// is what the replication of the swarms will do. `profile` is the device of
+/// the account that reads them: its own served list goes through the
+/// observation step (ADR 0027 section 2.2), and it sends the copies.
+async fn replicate_records(profile: &Profile, account_id: &AccountId, from: &str, to: &[String]) {
     let mut source = directory_of(from).await;
-    for kind in [RecordKind::IdentityDoc, RecordKind::DeviceList] {
-        let bytes = source
-            .fetch_record(kind, *account_id.as_bytes())
-            .await
-            .unwrap();
+    let identity_doc = source
+        .fetch_record(FetchKind::IdentityDoc, *account_id.as_bytes())
+        .await
+        .unwrap();
+    let records = profile.published_records(account_id).unwrap().unwrap();
+    let device_list = source
+        .fetch_device_list(*account_id.as_bytes())
+        .await
+        .unwrap()
+        .observe(profile, account_id, records.identity_doc().keys())
+        .unwrap()
+        .into_bytes();
+    for (kind, bytes) in [
+        (RecordKind::IdentityDoc, identity_doc),
+        (RecordKind::DeviceList, device_list),
+    ] {
         for address in to {
             directory_of(address)
                 .await
-                .publish_record(kind, bytes.clone())
+                .publish_record(kind, bytes.clone(), profile.refuse_when_removed().unwrap())
                 .await
                 .unwrap();
         }
@@ -234,7 +247,7 @@ async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
     Libp2pNode::<ClassU>::connect(address)
         .await
         .unwrap()
-        .register(&record)
+        .register(&record, profile.refuse_when_removed().unwrap())
         .await
         .unwrap();
     profile.mark_registered(&mailbox, address).unwrap();
@@ -252,13 +265,20 @@ async fn blobs_of(address: &str, mailbox: &OwnMailbox) -> Vec<Vec<u8>> {
 }
 
 /// Writes `blob` into `mailbox` at `address` with its write key, over a class
-/// N connection, as a contact that holds the key does.
-async fn put_into(address: &str, mailbox: &OwnMailbox, blob: Vec<u8>) {
+/// N connection, as a contact that holds the key does; `sender` is the
+/// profile of that contact.
+async fn put_into(address: &str, mailbox: &OwnMailbox, blob: Vec<u8>, sender: &Profile) {
     Libp2pConnector
         .connect_outbound(address)
         .await
         .unwrap()
-        .put(&mailbox.mailbox_id(), blob, mailbox.write_key(), now_ms())
+        .put(
+            &mailbox.mailbox_id(),
+            blob,
+            mailbox.write_key(),
+            now_ms(),
+            sender.refuse_when_removed().unwrap().into(),
+        )
         .await
         .unwrap();
 }
@@ -277,9 +297,16 @@ async fn first_message(
     text: &[u8],
 ) -> Vec<u8> {
     let mut directory = directory_of(directory_node).await;
-    let peer = resolve_peer(&mut directory, to_account, to_device, &PeerPins::default())
-        .await
-        .expect("the contact resolves the device from the node");
+    let own = sender.0.account_id().unwrap();
+    let peer = resolve_peer(
+        &mut directory,
+        to_account,
+        to_device,
+        &PeerPins::default(),
+        &own,
+    )
+    .await
+    .expect("the contact resolves the device from the node");
     let mut conversation = OutboundConversation::start_to_device(
         sender.0,
         peer.device(),
@@ -369,8 +396,14 @@ impl Flow {
             &addresses[NEW_DEVICE_NODE],
         )
         .await;
-        for account in [&existing.account_id, &contact.account_id] {
-            replicate_records(account, &addresses[NEW_DEVICE_NODE], &addresses[1..]).await;
+        for device in [&existing, &contact] {
+            replicate_records(
+                &device.profile,
+                &device.account_id,
+                &addresses[NEW_DEVICE_NODE],
+                &addresses[1..],
+            )
+            .await;
         }
         Self {
             _nodes: nodes,
@@ -569,17 +602,20 @@ impl Flow {
         assert_eq!(listed.device_id(), id(2));
         assert_eq!(listed.list_version(), 2);
         replicate_records(
+            &existing.profile,
             &existing.account_id,
             self.node(NEW_DEVICE_NODE),
             &self.addresses[1..],
         )
         .await;
-        // DeviceList v2 as another node serves it: two active devices, A1 as 1
-        // and the new key as 2.
+        // DeviceList v2 as another node serves it to the contact: two active
+        // devices, A1 as 1 and the new key as 2.
         let served = directory_of(self.node(CONTACT_NODE))
             .await
-            .fetch_record(RecordKind::DeviceList, *existing.account_id.as_bytes())
+            .fetch_device_list(*existing.account_id.as_bytes())
             .await
+            .unwrap()
+            .of_contact(&self.contact.account_id)
             .unwrap();
         let list =
             VerifiedDeviceList::verify(&served, records.identity_doc().keys(), None).unwrap();
@@ -650,7 +686,13 @@ impl Flow {
             TO_NEW_DEVICE,
         )
         .await;
-        put_into(self.node(NEW_DEVICE_NODE), new_mailbox, to_new_device).await;
+        put_into(
+            self.node(NEW_DEVICE_NODE),
+            new_mailbox,
+            to_new_device,
+            &contact.profile,
+        )
+        .await;
         let blobs = blobs_of(self.node(NEW_DEVICE_NODE), new_mailbox).await;
         let [first] = blobs.as_slice() else {
             panic!("one first message expected, got {}", blobs.len());
@@ -665,30 +707,50 @@ impl Flow {
             "the sender is stored as a contact of the new device"
         );
 
-        // The new device's own records for the message are the ones the node
-        // serves for the account (v2 lists it as device 2).
-        let own = resolve_peer(
-            &mut directory_of(self.node(NEW_DEVICE_NODE)).await,
-            &new_device.account_id,
-            id(2),
-            &PeerPins::default(),
-        )
-        .await
-        .unwrap();
+        // The new device's own records for the message: the account's
+        // `IdentityDoc` and the v2 `DeviceList` its node serves (it lists the
+        // new device as device 2). A new device keeps only its observation
+        // baseline at activation, no own records, so the list is read through
+        // the observation exit with the new device's profile, under the account
+        // keys the owner device holds; an own list never leaves through the
+        // contact exit (ADR 0027 section 2.2).
+        let owner_records = self
+            .existing
+            .profile
+            .published_records(&self.existing.account_id)
+            .unwrap()
+            .unwrap();
+        let account_keys = owner_records.identity_doc().keys();
+        let mut new_device_node = directory_of(self.node(NEW_DEVICE_NODE)).await;
+        let own_doc = new_device_node
+            .fetch_record(FetchKind::IdentityDoc, *new_device.account_id.as_bytes())
+            .await
+            .unwrap();
+        let own_list = new_device_node
+            .fetch_device_list(*new_device.account_id.as_bytes())
+            .await
+            .unwrap()
+            .observe(&new_device.profile, &new_device.account_id, account_keys)
+            .unwrap()
+            .into_bytes();
+        let own_verified = VerifiedDeviceList::verify(&own_list, account_keys, None).unwrap();
+        assert_eq!(own_verified.version(), 2);
         let to_contact = first_message(
             self.node(NEW_DEVICE_NODE),
             (&new_device.account, new_device.profile.device().auth_key()),
-            (
-                own.device_list(),
-                own.identity_doc_bytes(),
-                own.device_list_bytes(),
-            ),
+            (&own_verified, &own_doc, &own_list),
             &contact.account_id,
             id(1),
             TO_CONTACT,
         )
         .await;
-        put_into(self.node(CONTACT_NODE), &contact_mailbox, to_contact).await;
+        put_into(
+            self.node(CONTACT_NODE),
+            &contact_mailbox,
+            to_contact,
+            &new_device.profile,
+        )
+        .await;
         let blobs = blobs_of(self.node(CONTACT_NODE), &contact_mailbox).await;
         let [reply] = blobs.as_slice() else {
             panic!("one first message expected, got {}", blobs.len());

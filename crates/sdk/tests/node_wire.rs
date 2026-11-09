@@ -125,13 +125,16 @@ async fn a_mailbox_is_registered_written_and_read_with_its_own_keys_on_a_real_no
     let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
     let mut outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
 
-    own.register(&record_of(&mailbox)).await.unwrap();
+    own.register(&record_of(&mailbox), support::TestSender::new().permit())
+        .await
+        .unwrap();
     outbound
         .put(
             &mailbox.mailbox_id(),
             MARKER.to_vec(),
             mailbox.write_key(),
             now_ms(),
+            support::TestSender::new().permit().into(),
         )
         .await
         .unwrap();
@@ -214,7 +217,9 @@ async fn a_read_with_the_key_of_another_mailbox_is_denied() {
         .create(&public(), &SystemClock)
         .unwrap();
     let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
-    own.register(&record_of(&registered)).await.unwrap();
+    own.register(&record_of(&registered), support::TestSender::new().permit())
+        .await
+        .unwrap();
 
     let result = own.fetch(other.mailbox_key()).await;
 
@@ -235,7 +240,9 @@ async fn a_write_with_a_write_key_the_mailbox_does_not_have_is_denied_and_stores
         .create(&public(), &SystemClock)
         .unwrap();
     let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
-    own.register(&record_of(&mailbox)).await.unwrap();
+    own.register(&record_of(&mailbox), support::TestSender::new().permit())
+        .await
+        .unwrap();
     let mut outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
 
     let result = outbound
@@ -244,6 +251,7 @@ async fn a_write_with_a_write_key_the_mailbox_does_not_have_is_denied_and_stores
             MARKER.to_vec(),
             stranger.write_key(),
             now_ms(),
+            support::TestSender::new().permit().into(),
         )
         .await;
 
@@ -264,7 +272,9 @@ async fn a_write_with_a_timestamp_outside_the_replay_window_reports_the_node_tim
     let profile = TestProfile::new();
     let mailbox = profile.vault().create(&public(), &SystemClock).unwrap();
     let mut own = Libp2pNode::<ClassU>::connect(&address).await.unwrap();
-    own.register(&record_of(&mailbox)).await.unwrap();
+    own.register(&record_of(&mailbox), support::TestSender::new().permit())
+        .await
+        .unwrap();
     let mut outbound = Libp2pNode::<ClassN>::connect(&address).await.unwrap();
     let an_hour_ago = now_ms() - 3_600_000;
 
@@ -274,6 +284,7 @@ async fn a_write_with_a_timestamp_outside_the_replay_window_reports_the_node_tim
             MARKER.to_vec(),
             mailbox.write_key(),
             an_hour_ago,
+            support::TestSender::new().permit().into(),
         )
         .await;
 

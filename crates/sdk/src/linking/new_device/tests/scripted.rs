@@ -51,7 +51,11 @@ impl NoNodes {
 pub(super) struct NoOwn;
 
 impl OwnMailboxNode for NoOwn {
-    async fn register(&mut self, _record: &MailboxRegistration) -> Result<(), TransportError> {
+    async fn register(
+        &mut self,
+        _record: &MailboxRegistration,
+        _permit: crate::port::SendPermit<'_>,
+    ) -> Result<(), TransportError> {
         Err(TransportError::TimedOut)
     }
 
@@ -70,6 +74,7 @@ impl OutboundNode for NoOutbound {
         _blob: Vec<u8>,
         _write_key: &dyn PutSigner,
         _timestamp_ms: u64,
+        _permit: crate::port::PutPermit<'_>,
     ) -> Result<(), TransportError> {
         Err(TransportError::TimedOut)
     }
@@ -86,6 +91,7 @@ impl DirectoryNode for NoDirectory {
     async fn request(
         &mut self,
         _request: DirectoryRequest,
+        _via: &crate::port::ViaClient,
     ) -> Result<DirectoryResponse, TransportError> {
         Err(TransportError::TimedOut)
     }

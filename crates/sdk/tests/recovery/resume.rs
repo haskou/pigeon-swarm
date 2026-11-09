@@ -97,6 +97,7 @@ async fn a_recovery_that_stopped_after_its_list_was_taken_resumes_without_a_seco
         &account_id,
         id(2),
         &PeerPins::default(),
+        &reader(),
     )
     .await
     .unwrap();

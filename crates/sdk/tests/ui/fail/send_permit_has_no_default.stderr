@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `default` found for struct `SendPermit<'a>` in the current scope
+ --> tests/ui/fail/send_permit_has_no_default.rs:8:17
+  |
+8 |     SendPermit::default()
+  |                 ^^^^^^^ associated function or constant not found in `SendPermit<'_>`

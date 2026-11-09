@@ -29,12 +29,11 @@ use pigeon_crypto::{
     account::AccountId, device::DeviceId, error::DirectoryError,
     identity_records::device_list::RemoteDevice,
 };
-use pigeon_net::directory::RecordKind;
 
 use super::commit::pin_holder;
 use crate::{
     contacts::Source,
-    directory::DirectoryClient,
+    directory::{DirectoryClient, FetchKind},
     error::SdkError,
     peer::{FetchedBundle, fetch_verified_bundle},
     port::DirectoryNode,
@@ -59,21 +58,25 @@ pub(super) struct Resolved {
 }
 
 /// Asks `directory` for the `IdentityDoc` and then the `DeviceList` of `peer`:
-/// two requests, no bundle.
+/// two requests, no bundle. `own` is the account of this profile: its own
+/// list is never read as a contact's (ADR 0027 section 2.2).
 ///
 /// # Errors
-/// [`SdkError::Transport`] when a request fails or the node refuses it.
+/// [`SdkError::Transport`] when a request fails or the node refuses it;
+/// [`SdkError::OwnListAsContactList`] when `peer` is `own`.
 async fn fetch_peer_records<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     peer: &AccountId,
+    own: &AccountId,
 ) -> Result<PeerRecords, SdkError> {
     let account = *peer.as_bytes();
     let identity_doc = directory
-        .fetch_record(RecordKind::IdentityDoc, account)
+        .fetch_record(FetchKind::IdentityDoc, account)
         .await?;
     let device_list = directory
-        .fetch_record(RecordKind::DeviceList, account)
-        .await?;
+        .fetch_device_list(account)
+        .await?
+        .of_contact(own)?;
     Ok(PeerRecords {
         identity_doc,
         device_list,
@@ -99,7 +102,7 @@ impl Profile {
         (peer, device_id): (&AccountId, DeviceId),
         chosen: &mut Option<RemoteDevice>,
     ) -> Result<Resolved, SdkError> {
-        let records = fetch_peer_records(directory, peer).await?;
+        let records = fetch_peer_records(directory, peer, self.account_id()).await?;
         let stored = self.accept_answers_into_basis(
             Source::Resolved,
             peer,

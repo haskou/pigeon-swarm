@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/pre_activation_permit_for_reserve_linking_intro.rs:13:48
+   |
+13 |     let _ = node.reserve_linking_intro(bundle, permit).await;
+   |                  ---------------------         ^^^^^^ expected `SendPermit<'_>`, found `PreActivationPermit<'_>`
+   |                  |
+   |                  arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/port.rs
+   |
+   |     fn reserve_linking_intro(
+   |        ^^^^^^^^^^^^^^^^^^^^^

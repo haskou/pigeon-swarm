@@ -132,7 +132,7 @@ fn reload<N: DirectoryNode>(
             node_peer_id: pending.node_peer_id().to_vec(),
         });
     }
-    profile.refuse_sending_when_removed()?;
+    let _ = profile.refuse_sending_when_removed()?;
     let held = profile
         .load_held_private_prekeys()
         .map_err(SdkError::from)?;
@@ -147,7 +147,7 @@ fn start<N: DirectoryNode>(
     request: &KeysRequest<'_>,
 ) -> Result<(PendingPublication, PrivatePrekeys), RecoveryError> {
     // A removed device publishes no bundle (ADR 0027 section 2.4).
-    profile.refuse_sending_when_removed()?;
+    let _ = profile.refuse_sending_when_removed()?;
     // Before an id is drawn, so a refused publication burns none.
     profile
         .check_room_for_publication(request.one_time_prekeys)

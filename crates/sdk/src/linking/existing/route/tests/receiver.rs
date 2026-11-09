@@ -47,6 +47,7 @@ impl OwnMailboxNode for ServedBlobs {
     fn register(
         &mut self,
         _record: &MailboxRegistration,
+        _permit: crate::port::SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Ok(()))
     }
@@ -247,6 +248,7 @@ impl OwnMailboxNode for CountedReads {
     fn register(
         &mut self,
         _record: &MailboxRegistration,
+        _permit: crate::port::SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Ok(()))
     }
@@ -362,6 +364,7 @@ impl OutboundNode for NoWrites {
         _blob: Vec<u8>,
         _write_key: &dyn PutSigner,
         _timestamp_ms: u64,
+        _permit: crate::port::PutPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
     }

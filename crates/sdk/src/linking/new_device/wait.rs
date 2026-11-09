@@ -208,14 +208,13 @@ impl<C: LinkingConnector> NewDeviceLinking<C> {
         if elapsed >= NEW_DEVICE_WAIT {
             return Ok(Self::ended(waiting, WipeReason::Deadline));
         }
-        let account_id = *waiting.provisioning.account_id().as_bytes();
         // The fetch may not run past the cap either.
         let fetched = tokio::time::timeout(
             NEW_DEVICE_WAIT.saturating_sub(elapsed),
             fetch_from_rotation(
                 directory,
                 &mut waiting.rotation,
-                account_id,
+                &waiting.provisioning,
                 LISTING_FETCH_INTERVAL,
             ),
         )

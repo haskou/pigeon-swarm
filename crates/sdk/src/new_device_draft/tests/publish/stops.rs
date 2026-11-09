@@ -194,7 +194,11 @@ async fn a_publication_signed_for_another_node_is_refused_and_nothing_is_sent_to
     {
         let mut client = crate::directory::DirectoryClient::new(other.clone());
         client
-            .publish_record(pigeon_net::directory::RecordKind::DeviceList, list)
+            .publish_record(
+                pigeon_net::directory::RecordKind::DeviceList,
+                list,
+                crate::port::SendPermit::for_test(),
+            )
             .await
             .unwrap();
     }

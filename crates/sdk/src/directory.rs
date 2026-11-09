@@ -3,16 +3,70 @@
 //! (ADR 0014 section 2.2): publish an identity record, a device bundle or a
 //! batch of one-time prekeys, fetch a record, and fetch a device bundle.
 //!
+//! The client is the only way to a node's directory: [`DirectoryNode::request`]
+//! takes a [`ViaClient`], which only [`DirectoryClient`] makes, so the
+//! publications go through the calls here, which take a [`SendPermit`] (ADR
+//! 0027 section 2.4), and a `DeviceList` is fetched only as a
+//! [`ServedDeviceList`] (ADR 0027 section 2.2; holder SL-HOLD-PS1114, B4 and
+//! D).
+//!
 //! A refusal of the node (`ErrorResponse`) becomes
 //! [`TransportError::DirectoryRefused`]; an answer of the wrong kind becomes
 //! [`TransportError::UnexpectedResponse`]. Nothing here reads a key or checks
 //! a signature: the records are signed by `pigeon-core` before they get here,
 //! and the node verifies them (ADR 0014 section 2.5).
 
+use std::marker::PhantomData;
+
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey, PrekeyBatch};
 
-use crate::{error::TransportError, port::DirectoryNode};
+use crate::{error::TransportError, mailbox_vault::SendPermit, port::DirectoryNode};
+
+mod served_list;
+
+pub use served_list::{ObservedOwnList, ServedDeviceList};
+
+/// The records [`DirectoryClient::fetch_record`] reads. A `DeviceList` is not
+/// one of them: it is fetched by [`DirectoryClient::fetch_device_list`], as a
+/// [`ServedDeviceList`] whose bytes leave only by its exits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FetchKind {
+    /// The `IdentityDoc` of an account.
+    IdentityDoc,
+    /// The `Profile` record of an account.
+    Profile,
+}
+
+impl From<FetchKind> for RecordKind {
+    fn from(kind: FetchKind) -> Self {
+        match kind {
+            FetchKind::IdentityDoc => Self::IdentityDoc,
+            FetchKind::Profile => Self::Profile,
+        }
+    }
+}
+
+/// The proof that a directory request comes from a [`DirectoryClient`]: the
+/// one argument of [`DirectoryNode::request`] that no other code can make, so
+/// no hand-built `PublishRecord` or `FetchRecord` reaches a node past the typed
+/// calls and their permits (holder SL-HOLD-PS1114, B4). A double of the node
+/// forwards the one it got.
+pub struct ViaClient {
+    /// Private: only [`DirectoryClient`] makes the value.
+    client: PhantomData<()>,
+}
+
+impl ViaClient {
+    /// A value for a unit test that drives a double of the node directly. It
+    /// does not exist outside the tests of this crate.
+    #[cfg(test)]
+    pub(crate) const fn for_test() -> Self {
+        Self {
+            client: PhantomData,
+        }
+    }
+}
 
 /// What the node reports about a batch of one-time prekeys it took.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,12 +126,16 @@ impl<N: DirectoryNode> DirectoryClient<N> {
         self.node.node_peer_id()
     }
 
-    /// Sends `request`; an `ErrorResponse` becomes an error.
+    /// Sends `request`; an `ErrorResponse` becomes an error. The one place a
+    /// [`ViaClient`] is made.
     async fn send(
         &mut self,
         request: DirectoryRequest,
     ) -> Result<DirectoryResponse, TransportError> {
-        match self.node.request(request).await? {
+        let via = ViaClient {
+            client: PhantomData,
+        };
+        match self.node.request(request, &via).await? {
             DirectoryResponse::Error { code, current } => {
                 Err(TransportError::DirectoryRefused { code, current })
             }
@@ -86,7 +144,8 @@ impl<N: DirectoryNode> DirectoryClient<N> {
     }
 
     /// Publishes a signed `IdentityDoc`, `DeviceList` or `Profile`; returns the
-    /// version the node now stores.
+    /// version the node now stores. `_permit`, the removed-state refusal of
+    /// this device (ADR 0027 section 2.4), is spent by this one publication.
     ///
     /// # Errors
     /// [`TransportError`] when the request fails or the node refuses it.
@@ -94,6 +153,7 @@ impl<N: DirectoryNode> DirectoryClient<N> {
         &mut self,
         kind: RecordKind,
         record: Vec<u8>,
+        _permit: SendPermit<'_>,
     ) -> Result<u64, TransportError> {
         match self
             .send(DirectoryRequest::PublishRecord { kind, record })
@@ -111,6 +171,33 @@ impl<N: DirectoryNode> DirectoryClient<N> {
     /// example `NotFound`).
     pub async fn fetch_record(
         &mut self,
+        kind: FetchKind,
+        account_id: [u8; 32],
+    ) -> Result<Vec<u8>, TransportError> {
+        self.fetch_stored(kind.into(), account_id).await
+    }
+
+    /// Fetches the `DeviceList` of `account_id` as the node serves it. Its
+    /// bytes leave the [`ServedDeviceList`] only by an exit that names whose
+    /// list it is, and an own list only through the observation step (ADR 0027
+    /// section 2.2).
+    ///
+    /// # Errors
+    /// [`TransportError`] when the request fails or the node refuses it (for
+    /// example `NotFound`).
+    pub async fn fetch_device_list(
+        &mut self,
+        account_id: [u8; 32],
+    ) -> Result<ServedDeviceList, TransportError> {
+        let bytes = self
+            .fetch_stored(RecordKind::DeviceList, account_id)
+            .await?;
+        Ok(ServedDeviceList::served(account_id, bytes))
+    }
+
+    /// The stored bytes of the record of `kind` of `account_id`.
+    async fn fetch_stored(
+        &mut self,
         kind: RecordKind,
         account_id: [u8; 32],
     ) -> Result<Vec<u8>, TransportError> {
@@ -123,11 +210,16 @@ impl<N: DirectoryNode> DirectoryClient<N> {
         }
     }
 
-    /// Publishes a signed device bundle; returns the version the node now stores.
+    /// Publishes a signed device bundle; returns the version the node now
+    /// stores. `_permit` is spent by this one publication.
     ///
     /// # Errors
     /// [`TransportError`] when the request fails or the node refuses it.
-    pub async fn publish_bundle(&mut self, bundle: DeviceBundle) -> Result<u64, TransportError> {
+    pub async fn publish_bundle(
+        &mut self,
+        bundle: DeviceBundle,
+        _permit: SendPermit<'_>,
+    ) -> Result<u64, TransportError> {
         match self
             .send(DirectoryRequest::PublishBundle(Box::new(bundle)))
             .await?
@@ -173,13 +265,15 @@ impl<N: DirectoryNode> DirectoryClient<N> {
         }
     }
 
-    /// Publishes a signed batch of one-time prekeys for this node.
+    /// Publishes a signed batch of one-time prekeys for this node. `_permit` is
+    /// spent by this one publication.
     ///
     /// # Errors
     /// [`TransportError`] when the request fails or the node refuses it.
     pub async fn publish_prekeys(
         &mut self,
         batch: PrekeyBatch,
+        _permit: SendPermit<'_>,
     ) -> Result<PrekeyReceipt, TransportError> {
         match self
             .send(DirectoryRequest::PublishPrekeys(Box::new(batch)))
@@ -205,7 +299,11 @@ mod tests {
         let node = ScriptedNode::answering(vec![DirectoryResponse::PublishRecord { version: 3 }]);
         let mut client = DirectoryClient::new(node);
         let version = client
-            .publish_record(RecordKind::IdentityDoc, vec![1, 2, 3])
+            .publish_record(
+                RecordKind::IdentityDoc,
+                vec![1, 2, 3],
+                SendPermit::for_test(),
+            )
             .await
             .unwrap();
         assert_eq!(version, 3);
@@ -225,7 +323,7 @@ mod tests {
         )]);
         let mut client = DirectoryClient::new(node);
         let error = client
-            .publish_record(RecordKind::IdentityDoc, vec![1])
+            .publish_record(RecordKind::IdentityDoc, vec![1], SendPermit::for_test())
             .await
             .unwrap_err();
         assert_eq!(
@@ -242,7 +340,7 @@ mod tests {
         let node = ScriptedNode::answering(vec![DirectoryResponse::stale(4)]);
         let mut client = DirectoryClient::new(node);
         let error = client
-            .publish_record(RecordKind::DeviceList, vec![1])
+            .publish_record(RecordKind::DeviceList, vec![1], SendPermit::for_test())
             .await
             .unwrap_err();
         assert_eq!(
@@ -260,7 +358,7 @@ mod tests {
             ScriptedNode::answering(vec![DirectoryResponse::FetchRecord { record: vec![9] }]);
         let mut client = DirectoryClient::new(node);
         let error = client
-            .publish_record(RecordKind::IdentityDoc, vec![1])
+            .publish_record(RecordKind::IdentityDoc, vec![1], SendPermit::for_test())
             .await
             .unwrap_err();
         assert_eq!(error, TransportError::UnexpectedResponse);
@@ -272,10 +370,33 @@ mod tests {
             ScriptedNode::answering(vec![DirectoryResponse::FetchRecord { record: vec![5, 6] }]);
         let mut client = DirectoryClient::new(node);
         let record = client
-            .fetch_record(RecordKind::DeviceList, [8; 32])
+            .fetch_record(FetchKind::IdentityDoc, [8; 32])
             .await
             .unwrap();
         assert_eq!(record, vec![5, 6]);
+        assert_eq!(
+            client.into_node().requests,
+            vec![DirectoryRequest::FetchRecord {
+                kind: RecordKind::IdentityDoc,
+                account_id: [8; 32],
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fetched_device_list_is_served_as_the_node_stored_it_for_the_asked_account() {
+        let node =
+            ScriptedNode::answering(vec![DirectoryResponse::FetchRecord { record: vec![5, 6] }]);
+        let mut client = DirectoryClient::new(node);
+        let served = client.fetch_device_list([8; 32]).await.unwrap();
+        assert!(served.is(&[5, 6]));
+        assert_eq!(
+            client.into_node().requests,
+            vec![DirectoryRequest::FetchRecord {
+                kind: RecordKind::DeviceList,
+                account_id: [8; 32],
+            }]
+        );
     }
 
     fn stored_bundle() -> DeviceBundle {

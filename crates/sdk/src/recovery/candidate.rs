@@ -9,12 +9,16 @@ use pigeon_crypto::{
     identity_records::{device_list::DeviceSet, identity_doc::VerifiedIdentityDoc},
     seed::Seed,
 };
-use pigeon_net::directory::RecordKind;
 use pigeon_proto::identity_records::NetworkId;
 
-use super::{error::RecoveryError, fetch::fetch_if_held};
+use super::{
+    error::RecoveryError,
+    fetch::{fetch_if_held, fetch_list_if_held},
+};
 use crate::{
-    directory::DirectoryClient, error::SdkError, peer::verify_identity_doc,
+    directory::{DirectoryClient, FetchKind},
+    error::SdkError,
+    peer::verify_identity_doc,
     port::DirectoryConnector,
 };
 
@@ -97,7 +101,7 @@ pub async fn begin_recovery<C: DirectoryConnector>(
     let mut directory = DirectoryClient::new(node);
     let account = *account_id.as_bytes();
 
-    let identity_doc_bytes = fetch_if_held(&mut directory, RecordKind::IdentityDoc, account)
+    let identity_doc_bytes = fetch_if_held(&mut directory, FetchKind::IdentityDoc, account)
         .await?
         .ok_or(RecoveryError::NoIdentity)?;
     let identity_doc =
@@ -109,9 +113,13 @@ pub async fn begin_recovery<C: DirectoryConnector>(
     // behind or withholds it: starting from an empty list would pick device id
     // 1 and list a device the real list does not know (ADR 0011 section 2.6, merge list,
     // point 4), so the recovery stops and the caller tries another node.
-    let served = fetch_if_held(&mut directory, RecordKind::DeviceList, account)
+    // No profile exists yet, so there is no observed set: the list leaves by
+    // the exit of a recovery, for the account the seed derives (X4 of holder
+    // SL-HOLD-PS1114).
+    let served = fetch_list_if_held(&mut directory, account)
         .await?
-        .ok_or(RecoveryError::DeviceListMissing)?;
+        .ok_or(RecoveryError::DeviceListMissing)?
+        .for_recovery(&seed)?;
     let list =
         VerifiedOwnList::verify(served, identity_doc.keys()).map_err(RecoveryError::DeviceList)?;
     Ok(RecoveryCandidate {

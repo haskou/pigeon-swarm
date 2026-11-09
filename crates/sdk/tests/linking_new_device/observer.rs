@@ -88,8 +88,9 @@ impl LinkingNode for HookedNode {
     async fn reserve_linking_intro(
         &mut self,
         bundle: &VerifiedLinkingBundle,
+        permit: pigeon_sdk::port::SendPermit<'_>,
     ) -> Result<IntroTicket, TransportError> {
-        self.inner.reserve_linking_intro(bundle).await
+        self.inner.reserve_linking_intro(bundle, permit).await
     }
 
     async fn put_linking_intro(
@@ -97,8 +98,11 @@ impl LinkingNode for HookedNode {
         bundle: &VerifiedLinkingBundle,
         ticket: IntroTicket,
         blob: Vec<u8>,
+        permit: pigeon_sdk::port::SendPermit<'_>,
     ) -> Result<(), TransportError> {
-        self.inner.put_linking_intro(bundle, ticket, blob).await
+        self.inner
+            .put_linking_intro(bundle, ticket, blob, permit)
+            .await
     }
 
     async fn read_linking_intro(
@@ -213,13 +217,7 @@ impl Party {
     /// The version of the account's `DeviceList` as the node at `address`
     /// serves it.
     async fn device_list_version(&self, address: &str) -> u64 {
-        let bytes = DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
-            .fetch_record(
-                RecordKind::DeviceList,
-                *self.existing.account.account_id().unwrap().as_bytes(),
-            )
-            .await
-            .unwrap();
+        let bytes = self.existing.served_list_at(address).await;
         VerifiedDeviceList::verify(&bytes, self.existing.verified_doc.keys(), None)
             .unwrap()
             .version()

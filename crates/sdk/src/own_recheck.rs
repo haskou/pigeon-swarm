@@ -33,7 +33,6 @@ use crate::{
     directory::DirectoryClient, error::SdkError, port::DirectoryConnector, profile::Profile,
 };
 use pigeon_crypto::{account::AccountId, identity_records::AccountKeys};
-use pigeon_net::directory::RecordKind;
 
 /// The shortest interval any setting may ask for: a fixed protocol floor
 /// (ADR 0027 section 8, O1), not a setting.
@@ -219,7 +218,8 @@ impl<D: UniformDraw> RecheckSchedule<D> {
 /// [`SdkError::NoNodeAddress`] when `nodes` is empty; [`SdkError::Transport`]
 /// when the node cannot be reached or does not serve the list;
 /// [`SdkError::OwnRecordInvalid`] for a stored observation record that does not
-/// decode.
+/// decode; [`SdkError::ObservationOfAnotherAccount`] when `account_id` or `keys`
+/// are not the profile's own (ADR 0027 section 2.2).
 pub async fn check_own_device_list<C: DirectoryConnector>(
     profile: &Profile,
     connector: &C,
@@ -236,10 +236,11 @@ pub async fn check_own_device_list<C: DirectoryConnector>(
     let address = nodes.get(picked).ok_or(SdkError::NoNodeAddress)?;
     let node = connector.connect_directory(address).await?;
     let mut directory = DirectoryClient::new(node);
-    let bytes = directory
-        .fetch_record(RecordKind::DeviceList, *account_id.as_bytes())
-        .await?;
-    profile.observe_received_own_list(account_id, keys, &bytes)
+    let served = directory.fetch_device_list(*account_id.as_bytes()).await?;
+    // The recheck observes and verifies nothing more: the step raises the
+    // notice of a change (ADR 0027 section 2.2).
+    let _observed = served.observe(profile, account_id, keys)?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -91,7 +91,7 @@ impl<'a> Run<'a> {
         // settles on what the node serves, so it is refused only when it would
         // sign.
         if !matches!(work, Work::Reconcile) {
-            profile.refuse_sending_when_removed()?;
+            let _ = profile.refuse_sending_when_removed()?;
         }
         let served = match seen.first() {
             Some(first) if !matches!(work, Work::Reconcile) => first.clone(),
@@ -146,7 +146,9 @@ impl<'a> Run<'a> {
             }
             Plan::Sign(change, keep) => (change, keep),
         };
-        self.profile.refuse_sending_when_removed()?;
+        // The permit of the one request of this round. Taken before the
+        // signing, with no await until that request: see the comment there.
+        let permit = self.profile.refuse_sending_when_removed()?;
         self.check_window()?;
         self.spend_budget()?;
         let signed = self.sign(&base, change)?;
@@ -162,7 +164,7 @@ impl<'a> Run<'a> {
         // before the signing: a refusal between the keep and the request would
         // stop the list that removes this device, because its keep makes the
         // profile removed (ADR 0027 section 2.4).
-        let request = directory.publish_record(RecordKind::DeviceList, published.clone());
+        let request = directory.publish_record(RecordKind::DeviceList, published.clone(), permit);
         let sent = answered_within(remaining, request).await;
         self.answer(
             directory,

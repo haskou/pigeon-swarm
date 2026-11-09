@@ -66,7 +66,7 @@ use pigeon_proto::{
 };
 use pigeon_sdk::{
     Libp2pConnector, LinkingError, MailboxVault, Profile, SharedVault,
-    directory::DirectoryClient,
+    directory::{DirectoryClient, ServedDeviceList},
     error::TransportError,
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
@@ -223,6 +223,9 @@ impl DeviceDrafter for TestDrafter {
 /// The existing device: the account's seed, its first device and the records
 /// it signed.
 struct Existing {
+    /// The seed the account is derived from: the test reads the served lists
+    /// of the account as a holder of the seed with no profile does.
+    seed_text: [u8; 64],
     account: Account,
     device_key: DeviceAuthKey,
     identity_doc: Vec<u8>,
@@ -253,6 +256,7 @@ impl Existing {
         let verified_list =
             VerifiedDeviceList::verify(&records.device_list, verified_doc.keys(), None).unwrap();
         Self {
+            seed_text: *seed_text,
             account,
             device_key,
             identity_doc: records.identity_doc,
@@ -274,6 +278,25 @@ impl Existing {
 
     fn public_key(&self) -> DeviceAuthPublicKey {
         self.device_key.public_key().unwrap()
+    }
+
+    /// The bytes of the account's `DeviceList` that `served` carries, read as
+    /// a holder of the seed with no profile reads them (the exit of a
+    /// recovery): this party has no observed set.
+    fn list_bytes(&self, served: ServedDeviceList) -> Vec<u8> {
+        served
+            .for_recovery(&Seed::from_provisioning(&self.seed_text).unwrap())
+            .unwrap()
+    }
+
+    /// The `DeviceList` the node at `address` serves for the account, as bytes.
+    async fn served_list_at(&self, address: &str) -> Vec<u8> {
+        let served =
+            DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
+                .fetch_device_list(*self.account.account_id().unwrap().as_bytes())
+                .await
+                .unwrap();
+        self.list_bytes(served)
     }
 
     /// A `DeviceList` at `version`, signed with the account's keys, which any
@@ -379,18 +402,22 @@ async fn registered_mailbox(profile: &TestProfile, address: &str) -> OwnMailbox 
         &mailbox.write_key().public_key().unwrap(),
     )
     .unwrap();
+    let vault = profile.vault();
     Libp2pNode::<ClassU>::connect(address)
         .await
         .unwrap()
-        .register(&record)
+        .register(&record, vault.refuse_when_removed().unwrap())
         .await
         .unwrap();
     mailbox
 }
 
+/// Publishes `bytes` as the record of `kind` at the node at `address`, as a
+/// device of the account with no profile under test does.
 async fn publish(address: &str, kind: RecordKind, bytes: Vec<u8>) {
+    let sender = support::TestSender::new();
     DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap())
-        .publish_record(kind, bytes)
+        .publish_record(kind, bytes, sender.permit())
         .await
         .unwrap();
 }
@@ -736,19 +763,20 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     assert_eq!(stored.len(), 1, "one mailbox grant per network");
     assert!(scene.existing_device.lock().await.pending().is_none());
 
-    let served = directory
-        .fetch_record(
-            RecordKind::DeviceList,
-            *scene
-                .world
-                .existing
-                .account
-                .account_id()
-                .unwrap()
-                .as_bytes(),
-        )
-        .await
-        .unwrap();
+    let served = scene.world.existing.list_bytes(
+        directory
+            .fetch_device_list(
+                *scene
+                    .world
+                    .existing
+                    .account
+                    .account_id()
+                    .unwrap()
+                    .as_bytes(),
+            )
+            .await
+            .unwrap(),
+    );
     for address in &scene.world.addresses[1..] {
         publish(address, RecordKind::DeviceList, served.clone()).await;
     }
@@ -1180,8 +1208,9 @@ impl LinkingNode for ReadingLink {
     async fn reserve_linking_intro(
         &mut self,
         bundle: &VerifiedLinkingBundle,
+        permit: pigeon_sdk::port::SendPermit<'_>,
     ) -> Result<IntroTicket, TransportError> {
-        self.inner.reserve_linking_intro(bundle).await
+        self.inner.reserve_linking_intro(bundle, permit).await
     }
 
     async fn put_linking_intro(
@@ -1189,8 +1218,11 @@ impl LinkingNode for ReadingLink {
         bundle: &VerifiedLinkingBundle,
         ticket: IntroTicket,
         blob: Vec<u8>,
+        permit: pigeon_sdk::port::SendPermit<'_>,
     ) -> Result<(), TransportError> {
-        self.inner.put_linking_intro(bundle, ticket, blob).await
+        self.inner
+            .put_linking_intro(bundle, ticket, blob, permit)
+            .await
     }
 
     async fn read_linking_intro(

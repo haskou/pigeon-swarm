@@ -56,7 +56,11 @@ pub(super) fn alices_revoking_list(alice: &Party, version: u64, reuse_the_id: bo
 pub(super) async fn serve_list(alice: &mut Party, list: Vec<u8>) {
     alice
         .served
-        .publish_record(RecordKind::DeviceList, list)
+        .publish_record(
+            RecordKind::DeviceList,
+            list,
+            crate::port::SendPermit::for_test(),
+        )
         .await
         .unwrap();
 }

@@ -274,16 +274,16 @@ fn deleting_with_the_confirmation_of_another_account_removes_nothing() {
 fn a_device_that_was_removed_refuses_to_send_and_an_active_one_does_not() {
     let scene = Scene::new();
     scene.baseline();
-    assert_eq!(scene.profile.refuse_when_removed(), Ok(()));
+    assert!(scene.profile.refuse_when_removed().is_ok());
     let mut devices = scene.first_devices();
     devices.add(device(2), new_key()).unwrap();
     devices.revoke(&scene.own_key()).unwrap();
     scene.receive(&scene.list(2, &devices)).unwrap();
 
-    assert_eq!(
+    assert!(matches!(
         scene.profile.refuse_when_removed(),
         Err(SdkError::OwnDeviceRemoved)
-    );
+    ));
 }
 
 /// A connector that opens nothing: a send that reaches it was not refused.
@@ -297,6 +297,7 @@ impl OwnMailboxNode for NoOwn {
     fn register(
         &mut self,
         _record: &MailboxRegistration,
+        _permit: crate::port::SendPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
     }
@@ -316,6 +317,7 @@ impl OutboundNode for NoOutbound {
         _blob: Vec<u8>,
         _write_key: &dyn PutSigner,
         _timestamp_ms: u64,
+        _permit: crate::port::PutPermit<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
     }

@@ -31,15 +31,16 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
+    seed::Seed,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     Confirmation, DeviceIdentity, Libp2pConnector, PeerPins, Profile, ProfileError, PublishRequest,
     RecoveryError, SEED_GROUP_LEN, begin_identity, begin_recovery,
-    directory::DirectoryClient,
+    directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
-    port::{DirectoryConnector, DirectoryNode},
+    port::{DirectoryConnector, DirectoryNode, ViaClient},
     recovery::MAX_LISTING_ATTEMPTS,
     resolve_peer,
 };
@@ -125,14 +126,25 @@ fn account_of(seed: &str) -> Account {
     Account::from_seed_bytes(seed.as_bytes(), RegistrationId::generate()).unwrap()
 }
 
+/// The seed of an account that reads the records of these tests as a
+/// stranger: its own list is never read as a contact's, so it is none of the
+/// accounts asked.
+const READER_SEED: &str = "readerreaderreaderreaderreaderreaderreaderreaderreaderreader0123";
+
+/// The account that resolves the devices of these tests as a peer.
+fn reader() -> pigeon_crypto::account::AccountId {
+    account_of(READER_SEED).account_id().unwrap()
+}
+
 /// Signs a `DeviceList` of the account of `seed` at `version` with `devices`
 /// and publishes it, as a device that holds the seed does.
 async fn publish_list(address: &str, seed: &str, version: u64, devices: &DeviceSet) {
     let account = account_of(seed);
     let bytes = support::signed_device_list(&account, version, devices);
+    let sender = support::TestSender::new();
     directory_of(address)
         .await
-        .publish_record(RecordKind::DeviceList, bytes)
+        .publish_record(RecordKind::DeviceList, bytes, sender.permit())
         .await
         .unwrap();
 }
@@ -144,19 +156,22 @@ fn sibling_key() -> DeviceAuthPublicKey {
         .unwrap()
 }
 
-/// The `DeviceList` the node serves for the account of `seed`, verified.
+/// The `DeviceList` the node serves for the account of `seed`, verified, as a
+/// holder of the seed reads it with no profile (the exit of a recovery).
 async fn served_list(address: &str, seed: &str) -> VerifiedDeviceList {
     let account = account_of(seed);
     let account_id = account.account_id().unwrap();
     let mut directory = directory_of(address).await;
     let doc_bytes = directory
-        .fetch_record(RecordKind::IdentityDoc, *account_id.as_bytes())
+        .fetch_record(FetchKind::IdentityDoc, *account_id.as_bytes())
         .await
         .unwrap();
     let doc = VerifiedIdentityDoc::verify(&doc_bytes, &account_id, None, None).unwrap();
     let list_bytes = directory
-        .fetch_record(RecordKind::DeviceList, *account_id.as_bytes())
+        .fetch_device_list(*account_id.as_bytes())
         .await
+        .unwrap()
+        .for_recovery(&Seed::from_provisioning(seed.as_bytes()).unwrap())
         .unwrap();
     VerifiedDeviceList::verify(&list_bytes, doc.keys(), None).unwrap()
 }
@@ -337,6 +352,7 @@ impl DirectoryNode for FaultNode {
     async fn request(
         &mut self,
         request: DirectoryRequest,
+        via: &ViaClient,
     ) -> Result<DirectoryResponse, TransportError> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         if matches!(
@@ -416,7 +432,7 @@ impl DirectoryNode for FaultNode {
             (Fault::LoseBundleAnswer, DirectoryRequest::PublishBundle(_))
                 | (Fault::LoseBatchAnswer, DirectoryRequest::PublishPrekeys(_))
         );
-        let response = self.inner.request(request).await?;
+        let response = self.inner.request(request, via).await?;
         if lost_answer {
             return Err(TransportError::TimedOut);
         }
@@ -558,6 +574,7 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
             &account_id,
             id(device),
             &PeerPins::default(),
+            &reader(),
         )
         .await
         .unwrap();
@@ -606,7 +623,7 @@ async fn a_typo_in_the_seed_is_refused_and_no_profile_is_created() {
     let derived = account_of(&typo).account_id().unwrap();
     let missing = directory_of(&address)
         .await
-        .fetch_record(RecordKind::IdentityDoc, *derived.as_bytes())
+        .fetch_record(FetchKind::IdentityDoc, *derived.as_bytes())
         .await
         .unwrap_err();
     assert!(matches!(
@@ -758,6 +775,7 @@ async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revok
         &account_of(&first.seed).account_id().unwrap(),
         id(1),
         &PeerPins::default(),
+        &reader(),
     )
     .await
     .unwrap();
@@ -801,9 +819,10 @@ async fn a_node_that_holds_the_document_and_not_the_list_is_refused_and_creates_
             vec![pigeon_sdk::NetworkId::new(NETWORK.to_vec()).unwrap()],
         )
         .unwrap();
+    let sender = support::TestSender::new();
     directory_of(&address)
         .await
-        .publish_record(RecordKind::IdentityDoc, doc)
+        .publish_record(RecordKind::IdentityDoc, doc, sender.permit())
         .await
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -818,12 +837,10 @@ async fn a_node_that_holds_the_document_and_not_the_list_is_refused_and_creates_
     // Nothing was published for the account either.
     let list = directory_of(&address)
         .await
-        .fetch_record(
-            RecordKind::DeviceList,
-            *account.account_id().unwrap().as_bytes(),
-        )
+        .fetch_device_list(*account.account_id().unwrap().as_bytes())
         .await
-        .unwrap_err();
+        .err()
+        .unwrap();
     assert!(matches!(
         list,
         TransportError::DirectoryRefused {

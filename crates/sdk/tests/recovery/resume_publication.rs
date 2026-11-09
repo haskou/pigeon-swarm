@@ -104,6 +104,7 @@ async fn a_recovery_stopped_after_the_bundle_was_refused_resumes_with_the_same_b
         &account_id,
         id(2),
         &PeerPins::default(),
+        &reader(),
     )
     .await
     .unwrap();
@@ -282,9 +283,27 @@ async fn relay_account(from: &str, to: &str, seed: &str) {
     let account_id = *account_of(seed).account_id().unwrap().as_bytes();
     let mut source = directory_of(from).await;
     let mut target = directory_of(to).await;
-    for kind in [RecordKind::IdentityDoc, RecordKind::DeviceList] {
-        let record = source.fetch_record(kind, account_id).await.unwrap();
-        target.publish_record(kind, record).await.unwrap();
+    let identity_doc = source
+        .fetch_record(FetchKind::IdentityDoc, account_id)
+        .await
+        .unwrap();
+    // The relay holds the seed and no profile: the list leaves by the exit of
+    // a recovery.
+    let device_list = source
+        .fetch_device_list(account_id)
+        .await
+        .unwrap()
+        .for_recovery(&Seed::from_provisioning(seed.as_bytes()).unwrap())
+        .unwrap();
+    let sender = crate::support::TestSender::new();
+    for (kind, record) in [
+        (RecordKind::IdentityDoc, identity_doc),
+        (RecordKind::DeviceList, device_list),
+    ] {
+        target
+            .publish_record(kind, record, sender.permit())
+            .await
+            .unwrap();
     }
 }
 

@@ -48,7 +48,12 @@ use super::{
 };
 use crate::{
     error::SdkError,
-    linking::{LinkingError, payload::GrantSender, publish::now_ms, receive::AcceptedProvisioning},
+    linking::{
+        LinkingError,
+        payload::GrantSender,
+        publish::now_ms,
+        receive::{AcceptedProvisioning, PreActivationPermit},
+    },
     mailbox_vault::MailboxVault,
     peer::HeldDeviceList,
     port::{DirectoryConnector, LinkingConnector, NodeConnector, OutboundNode},
@@ -174,8 +179,7 @@ impl ReplyContext {
         let (list, list_bytes) = fetch_verified(
             connector,
             &mut rotation,
-            held.provisioning.identity_doc().keys(),
-            *held.provisioning.account_id().as_bytes(),
+            &held.provisioning,
             HeldDeviceList::new(
                 held.provisioning.device_list(),
                 held.provisioning.device_list_bytes(),
@@ -284,11 +288,16 @@ impl ReplyContext {
         }
         let timestamp_ms = now_ms(self.clock.as_ref())?;
         let mailbox: &MailboxId = carried.grant().mailbox_id();
+        // No profile and no observed set exist before the activation: the
+        // reply is the one put of the pre-activation permit (ADR 0025 section
+        // 2.8.4; holder SL-HOLD-PS1114, B6).
+        let permit = PreActivationPermit::for_reply(provisioning);
         node.put(
             mailbox,
             blob.to_vec(),
             carried.grant().write_key(),
             timestamp_ms,
+            permit.into(),
         )
         .await?;
         Ok(PutOutcome::Put)

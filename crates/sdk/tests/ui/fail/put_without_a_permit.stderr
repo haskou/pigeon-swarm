@@ -1,0 +1,15 @@
+error[E0061]: this method takes 5 arguments but 4 arguments were supplied
+  --> tests/ui/fail/put_without_a_permit.rs:10:18
+   |
+10 |     let _ = node.put(mailbox, Vec::new(), signer, 0).await;
+   |                  ^^^-------------------------------- argument #5 of type `PutPermit<'_>` is missing
+   |
+note: method defined here
+  --> src/port.rs
+   |
+   |     fn put(
+   |        ^^^
+help: provide the argument
+   |
+10 |     let _ = node.put(mailbox, Vec::new(), signer, 0, /* PutPermit<'_> */).await;
+   |                                                    +++++++++++++++++++++

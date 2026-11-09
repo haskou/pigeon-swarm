@@ -192,6 +192,7 @@ impl DirectoryNode for ListNode {
     async fn request(
         &mut self,
         request: DirectoryRequest,
+        _via: &crate::port::ViaClient,
     ) -> Result<DirectoryResponse, TransportError> {
         let hangs = {
             let mut state = self.state();

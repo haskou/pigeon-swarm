@@ -27,6 +27,7 @@ use pigeon_crypto::{
         identity_doc::VerifiedIdentityDoc,
     },
     registration_id::RegistrationId,
+    seed::Seed,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
@@ -128,15 +129,15 @@ impl Owner {
         sign_with(&self.account, version, devices)
     }
 
-    /// The `DeviceList` the node serves, verified.
+    /// The `DeviceList` the node serves, verified, as a holder of the seed
+    /// reads it with no profile (the exit of a recovery).
     async fn served(&self, address: &str) -> VerifiedDeviceList {
         let bytes = directory_of(address)
             .await
-            .fetch_record(
-                RecordKind::DeviceList,
-                *self.account.account_id().unwrap().as_bytes(),
-            )
+            .fetch_device_list(*self.account.account_id().unwrap().as_bytes())
             .await
+            .unwrap()
+            .for_recovery(&Seed::from_provisioning(self.seed.as_bytes()).unwrap())
             .unwrap();
         VerifiedDeviceList::verify(&bytes, self.doc.keys(), None).unwrap()
     }
@@ -145,7 +146,11 @@ impl Owner {
     async fn publish_as_other_device(&self, address: &str, version: u64, devices: &DeviceSet) {
         directory_of(address)
             .await
-            .publish_record(RecordKind::DeviceList, self.signed(version, devices))
+            .publish_record(
+                RecordKind::DeviceList,
+                self.signed(version, devices),
+                crate::support::TestSender::new().permit(),
+            )
             .await
             .unwrap();
     }
@@ -204,6 +209,7 @@ impl<N: DirectoryNode> DirectoryNode for Interfering<N> {
     async fn request(
         &mut self,
         request: DirectoryRequest,
+        via: &pigeon_sdk::port::ViaClient,
     ) -> Result<DirectoryResponse, TransportError> {
         if let DirectoryRequest::PublishRecord {
             kind: RecordKind::DeviceList,
@@ -216,10 +222,13 @@ impl<N: DirectoryNode> DirectoryNode for Interfering<N> {
                 Interference::PublishFirst(other) => {
                     let response = self
                         .inner
-                        .request(DirectoryRequest::PublishRecord {
-                            kind: RecordKind::DeviceList,
-                            record: other,
-                        })
+                        .request(
+                            DirectoryRequest::PublishRecord {
+                                kind: RecordKind::DeviceList,
+                                record: other,
+                            },
+                            via,
+                        )
                         .await?;
                     assert!(
                         matches!(response, DirectoryResponse::PublishRecord { .. }),
@@ -229,7 +238,7 @@ impl<N: DirectoryNode> DirectoryNode for Interfering<N> {
                 Interference::Answer(response) => return Ok(response),
             }
         }
-        self.inner.request(request).await
+        self.inner.request(request, via).await
     }
 }
 

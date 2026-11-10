@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Behaviour of the mailbox key with real `XEdDSA` keys. The frozen vectors are
-//! in `tests/mailbox_vectors.rs`.
+//! in `tests/it/mailbox_vectors.rs`.
 
 use zeroize::ZeroizeOnDrop;
 

@@ -41,7 +41,7 @@ pub struct PaddedPlaintext {
 
 /// Picks the gate field type from `cfg!(test)`. The choice is a const generic
 /// argument and not a `#[cfg(not(test))]` item because the public-surface
-/// scanner (`tests/public_inventory.rs`) understands only `cfg(test)` and
+/// scanner (`tests/it/public_inventory.rs`) understands only `cfg(test)` and
 /// `cfg(feature = "test-support")`, and refuses a glob import.
 struct Build<const TEST: bool>;
 

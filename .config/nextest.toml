@@ -122,10 +122,13 @@ slow-timeout = { period = "60s", terminate-after = 12 }
 
 [[profile.default.overrides]]
 filter = """
-(package(pigeon-cli) & (binary(profile) | binary(kdf_slots_semantics) | binary(create_identity_key_store) | binary(notices) | binary(recover_key_store) | test(/^profile::tests::/)))
+(package(pigeon-cli) & ((binary(it) & (test(/^profile::/) | test(/^kdf_slots_semantics::/) | test(/^kdf_slots::/))) | binary(create_identity_key_store) | binary(notices) | binary(recover_key_store) | test(/^profile::tests::/)))
 | (package(pigeon-crypto) & (
-    binary(factor_vectors) | binary(mailbox_keys) | binary(os_keychain_daemon) | binary(prekey_removal)
-    | binary(public_surface) | binary(wrap_versioning)
+    binary(os_keychain_daemon)
+    | (binary(it) & (
+        test(/^factor_vectors::/) | test(/^mailbox_keys::/) | test(/^prekey_removal::/)
+        | test(/^public_surface::/) | test(/^wrap_versioning::/)
+      ))
     | test(/^history::seal_tests::/) | test(/^kdf::combine::tests::/)
     | test(/^kdf::vectors::/) | test(/^kdf_timing::tests::/) | test(/^local_protection::tests::/)
     | test(/^local_protection::wrap_versioning_tests::/) | test(/^mailbox_scalar::tests::/)
@@ -133,9 +136,7 @@ filter = """
   ))
 | (package(pigeon-sdk) & (
     binary(argon2id_raise_on_open)
-    | binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(recovery)
-    | binary(linking_invitation) | binary(linking_provisioning) | binary(linking_new_device)
-    | binary(linking_existing_device) | binary(os_keychain_profile_daemon)
+    | binary(it) | binary(node_wire) | binary(os_keychain_profile_daemon)
     | test(/^profile::key_protection::/)
     | test(/^identity::tests::/) | test(/^kdf_slots::/) | test(/^profile::tests::/)
     | test(/^profile::first_message::tests::/) | test(/^profile::own_records::tests::/)
@@ -165,10 +166,13 @@ filter = """
     | test(/^new_device_draft::tests::/)
   ))
 | (package(pigeon-store) & (
-    binary(batch_sequence) | binary(contacts) | binary(database) | binary(device_state)
-    | binary(kdf_slots_semantics) | binary(key_file_attempts) | binary(key_files)
-    | binary(own_mailboxes) | binary(own_records) | binary(private_prekeys)
-    | binary(profile_records) | binary(received_grants) | binary(transaction)
+    (binary(it) & (
+        test(/^batch_sequence::/) | test(/^contacts::/) | test(/^database::/)
+        | test(/^device_state::/) | test(/^kdf_slots::/) | test(/^kdf_slots_semantics::/)
+        | test(/^key_file_attempts::/) | test(/^key_files::/) | test(/^mailbox_common::/)
+        | test(/^own_mailboxes::/) | test(/^own_records::/) | test(/^private_prekeys::/)
+        | test(/^profile_records::/) | test(/^received_grants::/) | test(/^transaction::/)
+      ))
     | test(/^device_state::tests::/)
   ))
 """

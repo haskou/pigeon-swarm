@@ -34,7 +34,7 @@
 #   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs
 f0f358335a6a59db9238170a0e24dbf651263eea152150088befef85135aba47  src/creation.rs
 786e13d0b86bd8c1a25a97f9301fe71dd0d1a8106d19a3ec06b33e682edf2c99  src/seed.rs
-937f991dc32c4721d84f13adb5e2754dbfceaf4cafdc72ef79b63e3e248dd8d4  src/seed/block.rs
+170270fadc4065320608e14bc00f7d21bb1fa5248b63c2329bb9ea79eb2e1b14  src/seed/block.rs
 c3601707291fa25bdbae4a7ee39ee3d2b0b8cf368d93f2cb600df081256cd0cc  src/seed/generation.rs
 f2f52f98c270fe895af3a245fcd54b9d3924d681c839255b897d87b6f5fe8ba9  src/local_protection/seed_wrap.rs
 96ad2c40dd45b8f47d305847ff32b5ea151651c5d4a116c370a0959a5b51a748  src/device_auth.rs
@@ -53,7 +53,7 @@ dca1bde40b2eca5ad06b8ff6255df4d2d4eb23731ac7020a518171181403c805  src/local_prot
 1a781685fced8678cb13e4583c9ded267d62a5e2c803ebc5d01f9a330077fd34  src/kdf/derivation.rs
 78415cf80773405c0a5dd7a4706f52d007898ae1a83be9450695c69e05c38694  src/factor.rs
 4b5fc7c5b6ccc375effaa7baf854e897aec7392b36acda2862c7653ed4364589  src/derive.rs
-728899d2ada22f8508eb17cd2fe7f86d79709336c60209363ee5709ca31e31b1  src/random.rs
+0d12b6e8794b2a041e73017b2246a8b6c3ea94ec5b811a6080f5303a8788f943  src/random.rs
 5aa7a28c32f7c9e9f75912cbdcc07091c1e4cd7d111dc3b82567dea3ce655359  src/history/keys.rs
 104c18a3b8600dfa22367bb847ae42f4f634efe60b2a193cfcbdc32c4881da42  src/history/seal.rs
 03d31e20756ea9c931cfb8760364d00aacf48c4e0e753dbdca24f3949b83ec28  src/history/open.rs

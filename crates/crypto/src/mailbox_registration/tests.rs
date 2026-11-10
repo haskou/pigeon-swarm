@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The registration record with real keys and real signatures (ADR 0021
 //! section 2.3). The frozen vectors, with an independent oracle, are in
-//! `tests/mailbox_vectors.rs`.
+//! `tests/it/mailbox_vectors.rs`.
 
 use super::*;
 use crate::error::IdentityKeyError;

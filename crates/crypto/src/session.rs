@@ -65,7 +65,7 @@ const LARGEST_MAILBOX_BLOB_BYTES: usize = 256 * 1024;
 /// ciphertext is 1568 bytes), plus the header of the padding scheme that fills
 /// the blob up to its bucket.
 ///
-/// `tests/session.rs` measures a real session-starting message and a real
+/// `tests/it/session.rs` measures a real session-starting message and a real
 /// ratchet message against this reserve and checks that a part of it stays
 /// free for the padding header.
 pub const CIPHERTEXT_OVERHEAD_BYTES: usize = 4 * 1024;

@@ -75,7 +75,7 @@ impl Walker {
     /// Resolves the re-exports, adds the trait impls that are surface, checks
     /// that no public signature reaches libsignal through an alias, and
     /// returns the sorted list.
-    pub(in crate::inventory) fn finish(mut self) -> Result<Vec<String>, String> {
+    pub(in crate::public_inventory::inventory) fn finish(mut self) -> Result<Vec<String>, String> {
         let mut trail = Trail {
             aliases: Vec::new(),
             impls: HashSet::new(),

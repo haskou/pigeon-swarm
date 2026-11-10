@@ -16,7 +16,7 @@
 //!
 //! a product of two semilattices (minimum, logical or), so the merge is
 //! commutative, associative and idempotent, and a revoked key stays revoked
-//! in every merge (proptests in `tests/identity_records_merge.rs`).
+//! in every merge (proptests in `tests/it/identity_records_merge.rs`).
 //!
 //! **Which key holds an id** is a pure function of the set, computed when it
 //! is read: among the keys that are not revoked and carry that id, the

@@ -11,7 +11,7 @@
 //! flow's [`Token`]) hands them out. The sibling modules `typed` and `generation` are
 //! children of `seed`, not of this module: they can write a **new** block
 //! through [`SeedBlock::filled`], but they have no way to read an existing one.
-//! `tests/source_rules.rs` (`the_seed_block_module_has_the_pinned_functions`)
+//! `tests/it/source_rules.rs` (`the_seed_block_module_has_the_pinned_functions`)
 //! parses this file and refuses any function that is not in its closed list,
 //! and `the_capability_files_match_their_reviewed_digests` fails on any edit of
 //! this file until security-lead has reviewed it and the digest is updated.

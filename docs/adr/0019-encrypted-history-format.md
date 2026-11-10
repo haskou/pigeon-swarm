@@ -335,7 +335,7 @@ makes no promise to recover objects that exist only under the broken value). Rai
    the type itself, which holds a `core::convert::Infallible` field in every build except `cfg(test)`, so no value of it
    exists in a product build whatever code or cargo feature is added. A positive probe in `padded.rs`
    (`match padded.never {}`, compiled in every non-test build) stops compiling if the field becomes inhabited. No test
-   reads source text; only the manifest rule that `test-support` is a bare flag stays in `tests/history_padded.rs`
+   reads source text; only the manifest rule that `test-support` is a bare flag stays in `tests/it/history_padded.rs`
    until PS-775 derives it from the manifest tags.
 
 ### 2.10 Who can decrypt, and what a swarm node sees

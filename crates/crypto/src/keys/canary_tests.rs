@@ -53,7 +53,7 @@ fn libsignal_accepts_noncanonical_keys_still_true() {
 proptest! {
     /// Every honest key (a base-point multiple) is accepted, and its bit-255
     /// alias is not, so the generator of the one-value-one-encoding property of
-    /// `tests/identity_vectors.rs` is not vacuous.
+    /// `tests/it/identity_vectors.rs` is not vacuous.
     #[test]
     fn every_honest_key_is_accepted_and_its_alias_is_not(scalar in prop::array::uniform32(any::<u8>())) {
         let private = PrivateKey::deserialize(&scalar).expect("32 bytes");

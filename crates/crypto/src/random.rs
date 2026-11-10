@@ -36,7 +36,7 @@
 //! values inside one process and across restarts.
 //!
 //! Every other use of `OsRng` in non-test code is refused by
-//! `tests/source_rules.rs` (ADR 0013 rule 3.8.1), and so is every library
+//! `tests/it/source_rules.rs` (ADR 0013 rule 3.8.1), and so is every library
 //! function that picks its own generator (rule 3.8.6).
 //!
 //! The API is deliberately small (card PS-251 builds on it): `fill`,

@@ -469,7 +469,7 @@ Cost before rejection and revocation timing do not apply: these run on the gate,
   list.
 
 **S4, note: an ignored test names a dropped card.** `module_aliases_of_a_guarded_crate_are_reported` in
-`crates/crypto/tests/source_rules.rs` is ignored as a known limit and says a later card turns it on, and that card was
+`crates/crypto/tests/it/source_rules.rs` is ignored as a known limit and says a later card turns it on, and that card was
 dropped. The limit concerns the guarded imports, not the key parse rules, and clippy entries hold what those imports
 reach. The card in slice M1.4 that deletes the import rule should delete this test and its table too.
 

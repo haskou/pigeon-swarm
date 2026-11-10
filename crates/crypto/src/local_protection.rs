@@ -34,7 +34,7 @@
 //!   key, `m` and `pinned` it carries over come from a verified tag.
 // Module-wide because clippy refuses lint attributes on a `use` item
 // (`useless_attribute`); `public_items.txt` lists every re-export, and
-// `tests/public_inventory.rs` fails on any `pub use` it does not list.
+// `tests/it/public_inventory.rs` fails on any `pub use` it does not list.
 #![expect(
     clippy::pub_use,
     reason = "card PS-233: `PasswordRule` and `MonotonicClock` moved to pigeon-platform \

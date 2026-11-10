@@ -2,7 +2,7 @@
 # the ADR 0001 section 2.4 vector 1 seed (`SEED_V1`, a test string, not an account)
 # with real XEdDSA (libsignal) and ML-DSA-65 (`ml-dsa` =0.1.1) signatures; both are
 # randomized, so the generator `print_record_vectors`
-# (`crates/crypto/tests/identity_records.rs`, ignored test) gives other signatures on
+# (`crates/crypto/tests/it/identity_records.rs`, ignored test) gives other signatures on
 # every run and this file is the frozen one.
 #
 # Contents: IdentityDoc v1 (networks "family", "public"); DeviceList v2 (device 1 with
@@ -13,8 +13,8 @@
 # `<record>.signed` is `domain || layout` (ADR 0011 section 2.2), `<record>.encoded`
 # the protobuf record (`crates/proto/proto/identity.proto`).
 #
-# Checked by: crates/proto/tests/identity_records_vectors.rs (decode, re-encode,
-# rebuilt signed bytes), crates/crypto/tests/identity_records.rs (both signatures),
+# Checked by: crates/proto/tests/it/identity_records_vectors.rs (decode, re-encode,
+# rebuilt signed bytes), crates/crypto/tests/it/identity_records.rs (both signatures),
 # and independently by identity_records_oracle.py (Python + OpenSSL 3.5 or later).
 # Two byte-identical copies: crates/proto/tests/vectors/ and crates/crypto/tests/vectors/
 # (each crate reads only its own files); the oracle checks they are equal.

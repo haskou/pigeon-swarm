@@ -17,7 +17,7 @@ Run from the repository root, on the host (python3 only):
 
 Expected last line: `oracle: bundle and batch layouts OK, planted change detected`.
 Exit 0. The `XEdDSA` signatures have no stdlib or OpenSSL oracle; libsignal
-verifies them in `crates/crypto/tests/directory_vectors.rs`.
+verifies them in `crates/crypto/tests/it/directory_vectors.rs`.
 """
 
 import hashlib

@@ -19,7 +19,7 @@
 //! - Verification checks exact lengths before any decode (1 952-byte key,
 //!   3 309-byte signature, which refuses non-canonical hints and an
 //!   out-of-range z) and then calls `verify_with_context`. It never panics on
-//!   network input (`tests/fuzz_pq_verify.rs`).
+//!   network input (`tests/it/fuzz_pq_verify.rs`).
 //!
 //! Residual risk (ADR 0012 condition 9): `ml-dsa` 0.1.1 leaves some stack
 //! intermediates unwiped (`rnd` inside `sign_randomized`, ρ″ and the mask y,

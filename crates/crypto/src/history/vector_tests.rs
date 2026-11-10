@@ -22,7 +22,7 @@ use crate::seed::Seed;
 /// The cap used where a vector test does not exercise the cap: the largest value.
 pub(super) const NO_CAP: u32 = u32::MAX;
 
-/// The vector file, read at run time like `tests/history_header.rs` does.
+/// The vector file, read at run time like `tests/it/history_header.rs` does.
 const VECTORS_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../docs/adr/vectors/0019-history-v1.json"

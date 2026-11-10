@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The account safety number with real libsignal `Fingerprint`, real SHA-512 and the real
 //! canonical-key check (ADR 0001 section 2.11). The known answers are in
-//! `tests/safety_number_vectors.rs`, computed by an independent oracle; the cases here are the
+//! `tests/it/safety_number_vectors.rs`, computed by an independent oracle; the cases here are the
 //! properties of the type: both sides agree, either key matters, the display form, and the
 //! typed comparison.
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Reviewed SHA-256 digest of every file below crates/crypto/src/keys/ (PS-785,
-# plan D8 escape E6). tests/keys_digest.rs recomputes it; update the line below
+# plan D8 escape E6). tests/it/keys_digest.rs recomputes it; update the line below
 # only after a reviewer has read the change to the key adapter.
-1033588b9a14ce20fb1134476f434e438cf30185f06b17689bcd4c6536391824
+19549b6800e6afb8fbe572581e3c17a23e9cd17f5f6f8e9d6b70be8ba9bdc7ef

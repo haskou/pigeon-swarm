@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2020 Signal Messenger, LLC (the ALICE and BOB test keys of case libsignal_alice_bob)
 # SPDX-License-Identifier: AGPL-3.0-only
 # Frozen vectors of the account safety number (ADR 0001 section 2.11, card PS-970). Read by
-# `tests/safety_number_vectors.rs`. Every number was computed and is checked by
+# `tests/it/safety_number_vectors.rs`. Every number was computed and is checked by
 # `safety_number_oracle.py` (SHA-256 and SHA-512 from the Python standard library; no libsignal,
 # no RustCrypto), and that oracle first reproduces libsignal's own known answer, so the expected
 # numbers are not computed by the code under test.

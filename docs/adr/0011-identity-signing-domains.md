@@ -377,8 +377,8 @@ account to 127 device ids for its whole life, so:
 
    **Code.** A stale step on `VerifiedDeviceList` next to `verify` (outcomes: nothing new, learned with the held list
    at its version, not stale), sharing `new_tombstones` and `with_tombstones` with `DeviceListJoin::learn_from_stale`
-   so nodes and clients run one code; and the cap fallback of `verify` through the same rule (3). Tests (crypto, `crates/crypto/tests/contact_stale_lists.rs` through the public API, and the
-   proptest in `crates/crypto/tests/identity_records_merge.rs`):
+   so nodes and clients run one code; and the cap fallback of `verify` through the same rule (3). Tests (crypto, `crates/crypto/tests/it/contact_stale_lists.rs` through the public API, and the
+   proptest in `crates/crypto/tests/it/identity_records_merge.rs`):
    `a_contact_that_holds_v6_learns_the_revocation_of_a_verified_v4`,
    `a_contact_that_holds_v4_joins_v6_with_both_revocations`,
    `both_arrival_orders_give_a_contact_the_same_revoked_keys`,
@@ -401,7 +401,7 @@ account to 127 device ids for its whole life, so:
    `sessions_of_revoked_keys_are_deleted_at_start_up`,
    `a_learned_revocation_shows_one_notice_and_keeps_the_safety_number`.
 
-Proptests (`crates/crypto/tests/identity_records_merge.rs`): `no_merge_revives_a_revoked_device`,
+Proptests (`crates/crypto/tests/it/identity_records_merge.rs`): `no_merge_revives_a_revoked_device`,
 `every_addition_that_no_input_revoked_survives`, `the_merge_is_commutative_associative_and_idempotent`,
 `a_device_id_is_reused_after_its_holder_is_revoked`, `a_revoked_key_cannot_come_back_under_a_new_id`, with the
 planted-bug control `a_last_writer_wins_merge_would_revive_a_device_and_this_merge_does_not`.
@@ -449,7 +449,7 @@ the receiver's session slot and is not on the wire. Every session-starting messa
 sending device's authentication key (CB1 ships in v1 by user decision of 2026-10-24), and the receiver verifies it under
 the key of the current holder of the claimed id ("The bound reply session CB1" below). A first message sealed by the
 revoked earlier holder of a reused id is therefore **refused**, not attributed (test
-`a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused`, `crates/core/tests/device_bound.rs`). No envelope
+`a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused`, `crates/core/tests/it/device_bound.rs`). No envelope
 change and no fix card. The reasons below describe what a device id proves outside first messages (receipts, read
 state), and the seed holder of reason 2 is out of scope:
 

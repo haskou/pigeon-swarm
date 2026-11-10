@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The scanner behind `tests/source_rules.rs`: it reads product source as text
+//! The scanner behind `tests/it/source_rules.rs`: it reads product source as text
 //! with comments and literals blanked, so a rule cannot be hidden in a comment
 //! or a string and cannot be fooled by one.
 //!

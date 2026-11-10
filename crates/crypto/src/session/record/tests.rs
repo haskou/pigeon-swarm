@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the public API cannot reach: the field bound of the zeroize marker and
 //! the second lock of the secret exits. The integration tests of the record are
-//! in `tests/session_record.rs`. Real libsignal sessions, no doubles.
+//! in `tests/it/session_record.rs`. Real libsignal sessions, no doubles.
 
 use zeroize::ZeroizeOnDrop;
 

@@ -17,7 +17,7 @@ Run from the repository root, on the host (needs `openssl` >= 3.5 and python3):
 
 Expected last line: `oracle: 3 records OK, planted change refused`. Exit 0.
 The `XEdDSA` signature has no OpenSSL oracle; libsignal verifies it in
-`crates/crypto/tests/identity_records.rs`.
+`crates/crypto/tests/it/identity_records.rs`.
 """
 
 import hashlib

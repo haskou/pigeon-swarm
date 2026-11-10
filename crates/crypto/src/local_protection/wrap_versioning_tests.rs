@@ -5,7 +5,7 @@
 //! unlocks with its password and factor; a format version below the floor, or
 //! above the newest, is refused with a typed error before any key derivation.
 //! The public password-only path is also covered from outside the crate in
-//! `tests/wrap_versioning.rs`; the factor mode is crate-private until card
+//! `tests/it/wrap_versioning.rs`; the factor mode is crate-private until card
 //! PS-210, so its vector is checked here.
 //!
 //! Real Argon2id and AES-256-GCM throughout (the frozen wraps are at the

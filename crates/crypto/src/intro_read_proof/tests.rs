@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The intro read proof with real keys and real signatures (ADR 0021 section
 //! 2.7). The frozen vectors, with an independent oracle, are in
-//! `tests/mailbox_proof_vectors.rs`.
+//! `tests/it/mailbox_proof_vectors.rs`.
 
 use super::*;
 use crate::identity::IdentityPublicKey;

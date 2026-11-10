@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The grant record with real keys (ADR 0021 section 2.5). The end-to-end path
-//! through real libsignal sessions is in `tests/write_grant.rs`.
+//! through real libsignal sessions is in `tests/it/write_grant.rs`.
 
 use zeroize::ZeroizeOnDrop;
 

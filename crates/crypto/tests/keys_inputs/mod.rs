@@ -2,7 +2,7 @@
 //! The file list the reviewed digest of the key adapter is built on (PS-785 criterion 14, PS-796
 //! criterion 13).
 //!
-//! The digest of `tests/keys_digest.rs` pins the bytes of every file below `src/keys/`, because
+//! The digest of `tests/it/keys_digest.rs` pins the bytes of every file below `src/keys/`, because
 //! `src/keys/mod.rs` switches `disallowed_types` and `disallowed_methods` off for the whole adapter
 //! (under `cfg_attr(not(pigeon_keys_audit), ...)`) and rustc cannot forbid an in-module edit. Two things
 //! would put code into the adapter that the digest does not hash, and [`files_below`] refuses both:

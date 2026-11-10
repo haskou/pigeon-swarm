@@ -102,7 +102,7 @@ pub(super) fn join_known(
 #[cfg(test)]
 mod tests {
     //! The cap fallback of [`join_known`] with real device keys. The whole
-    //! verify path, signatures included, is in `tests/contact_stale_lists.rs`;
+    //! verify path, signatures included, is in `tests/it/contact_stale_lists.rs`;
     //! the fallback runs after both signatures, so this module calls the join
     //! itself.
 

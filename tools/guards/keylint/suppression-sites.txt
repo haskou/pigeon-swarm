@@ -36,7 +36,7 @@ row pigeon-core src/own_list.rs disallowed_methods
 site own_list::sign_own_list let_statement fb4e3b833cbd56e9e8aeab3529b3e02a3a1f4e22b22cf81c70d26ed6a49ff44c
 row pigeon-core src/registration.rs disallowed_methods
 site registration::first_records let_statement 99d23b2ecfd826739906a49cd7e939d68f0204c81706aa2aa04b3e830d5ae7cf
-row pigeon-core tests/support/mod.rs disallowed_methods
+row pigeon-core tests/it/support/mod.rs disallowed_methods
 site support::{impl#1}::read_record let_statement 0bace519913ab6c1ff5925365ea6d93ca15643ea4ddf34aec1753cae3de1d8ce
 row pigeon-crypto src/derive.rs disallowed_types
 site derive::expand_label fn_item f5b6ede59050b2ae65dcf2c4f087e87ceb3008b26b65829a574ee31761e0b3d5
@@ -73,11 +73,11 @@ site local_protection::seal::decrypt_in_place fn_item 74c4f865b19abf1c333018c681
 site local_protection::seal::encrypt_in_place fn_item 6f745737929187cf2d64eebc6b6db069988dd636d1326f376ec12938efc649f6
 row pigeon-crypto src/random.rs disallowed_types
 site random::extract_with_salt fn_item 2c5daafc0b551d34ee94ccb45f684babe5a5195bcb8df13390c1bb244f1117ee
-row pigeon-crypto tests/factor_vectors.rs disallowed_types
-site hkdf_32 fn_item 627ca00a21208f5ef409a74fe57623c4fa406182715bae3d4edf1a73f567f43a
-site hmac_sha256 fn_item 246b8f6c05162384e234aaf5293fd4fcae35050f02e87067a43798d49b2a7e19
-row pigeon-crypto tests/history_header.rs disallowed_types
-site seal_chunk fn_item df4f4f7295c6ae44dd60f5abd8906d160faf2bbc1fdf0291750ae87b3cd20997
+row pigeon-crypto tests/it/factor_vectors.rs disallowed_types
+site factor_vectors::hkdf_32 fn_item 6c14e5385b3e8906e3c2ca3dc377ccda26035f1fcf1fc3f1376c6e247ec6adf9
+site factor_vectors::hmac_sha256 fn_item 246b8f6c05162384e234aaf5293fd4fcae35050f02e87067a43798d49b2a7e19
+row pigeon-crypto tests/it/history_header.rs disallowed_types
+site history_header::seal_chunk fn_item df4f4f7295c6ae44dd60f5abd8906d160faf2bbc1fdf0291750ae87b3cd20997
 row pigeon-node src/directory/stores.rs disallowed_methods
 site directory::stores::{impl#0}::open_for let_statement 6ba7cef5f0fe96b313e416478fa515aa0ccb8242c105791263a3305a3e45efe4
 row pigeon-node src/node/drop_summary.rs disallowed_methods
@@ -161,5 +161,5 @@ site support::{impl#1}::new let_statement eba0c2edb29d69a11ceeac06c15b88e53b7c4e
 site support::first_records let_statement ba254e397196ade7ba23780ffdd88113e74066161afab675fcce67f95570db8b
 row pigeon-store src/sessions.rs disallowed_methods
 site sessions::read_from let_statement 1d29e3e38e331cf7d3a056de31a1383f5d544ce9f25e336dd557b5da322b9d1a
-row pigeon-store tests/sessions_table/mod.rs disallowed_methods
-site sessions_table::key_rows::plant let_statement fd2ba03327b29bc0c4adc56b4773b37f12663e4b5f8c66dad20c3d083dccd1d2
+row pigeon-store tests/it/transaction/sessions_table/mod.rs disallowed_methods
+site transaction::sessions_table::key_rows::plant let_statement 4531ab4fd15c925ff519a134b8d421260cddca3fb2877ef9b742760874ead7df

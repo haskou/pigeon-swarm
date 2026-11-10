@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The write proof with real keys and real signatures (ADR 0021 section 2.5).
 //! The frozen vectors, with an independent oracle, are in
-//! `tests/mailbox_proof_vectors.rs`.
+//! `tests/it/mailbox_proof_vectors.rs`.
 
 use super::*;
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};

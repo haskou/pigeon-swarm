@@ -976,7 +976,7 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   tombstones, 2.4); a list whose signature fails is not counted, and teaches nothing. Done (PS-322, PS-342). F5,
   security-lead with crypto-engineer: the same rule for contacts (the client version rule also refuses v4 after v6).
   **Closed by ADR 0011 §2.6, merge list, point 6** (code and tests: `VerifiedDeviceList::learn_from_stale`, the cap fallback,
-  `crates/crypto/tests/contact_stale_lists.rs`). F6,
+  `crates/crypto/tests/it/contact_stale_lists.rs`). F6,
   sdk-engineer, inside PS-024: an owner device that gets `STALE` or `CONFLICT` for a `DeviceList`, or whose join holds
   a tombstone the latest list lacks, publishes the merge v+1.
 - **F7 (node-engineer; closed by PS-372).** The floor row of a purged key (2.6, "The purge deletes the bytes and

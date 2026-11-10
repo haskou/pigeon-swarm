@@ -50,7 +50,7 @@ use std::cell::Cell;
 
 /// Runs `access` on the counts of this thread. The `thread_local!` sits inside
 /// the function so it is not a macro in item position, which the public
-/// inventory (`tests/public_inventory.rs`) refuses because it cannot see what
+/// inventory (`tests/it/public_inventory.rs`) refuses because it cannot see what
 /// such a macro defines.
 fn with_counts<T>(access: impl FnOnce(&Cell<WorkCounts>) -> T) -> T {
     thread_local! {

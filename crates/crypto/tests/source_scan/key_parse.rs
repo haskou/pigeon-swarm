@@ -91,7 +91,7 @@
 //! modules that nobody classified fails it, and the lint judges types, not impls,
 //! so a conversion impl added by a bump needs no new row.
 //!
-//! The key-type lint does not run inside `src/keys`. There `tests/keys_digest.rs` holds
+//! The key-type lint does not run inside `src/keys`. There `tests/it/keys_digest.rs` holds
 //! these shapes (an inferred `try_into`, a second parser that accepts a non-canonical
 //! alias), and a digest update is read for them.
 

@@ -54,8 +54,8 @@
 //!   from a raise that is broken (SL-HOLD-PS1073).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
-//! rule 1). The test `tests/public_inventory.rs` fails on any new public item
-//! that is not in `public_items.txt`, and `tests/public_surface.rs` pins the
+//! rule 1). The test `tests/it/public_inventory.rs` fails on any new public item
+//! that is not in `public_items.txt`, and `tests/it/public_surface.rs` pins the
 //! signature of each one.
 //!
 //! # Secret-type policy (spec §3.4.3, PS-017)

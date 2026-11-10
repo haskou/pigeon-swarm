@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The payload buffer: bounds, padding and the two encrypting exits. The exits
-//! run on real libsignal sessions in `tests/write_grant.rs`.
+//! run on real libsignal sessions in `tests/it/write_grant.rs`.
 
 use super::*;
 

@@ -390,7 +390,7 @@ pub const OTHER_RAND_SERIES: (&str, &str) = ("0", "10");
 /// The only dependency renames [`CRYPTO_CRATE`] may have, as
 /// `(alias, package)`: the workspace key `rand09` for `rand` 0.9 (ADR 0001
 /// rule 9, amendment A3). Any other `alias = { package = … }` entry is
-/// refused, because `tests/public_inventory.rs` of the crate finds libsignal
+/// refused, because `tests/it/public_inventory.rs` of the crate finds libsignal
 /// types by the crate name (`libsignal_protocol::…`), which an alias such as
 /// `signal = { package = "libsignal-protocol" }` would hide (PS-145).
 pub const CRYPTO_ALLOWED_RENAMES: &[(&str, &str)] = &[

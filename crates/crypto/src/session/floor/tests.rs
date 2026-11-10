@@ -6,7 +6,7 @@
 //! before it integrated SPQR (`tests/fixtures/session_floor/generate.sh`): the
 //! pinned libsignal cannot make them. They name the accounts of the ADR 0001
 //! section 2.4 vector seeds 1 (Alice) and 2 (Bob). The refusals at import and at
-//! commit, which only need the public API, are in `tests/session_floor.rs`.
+//! commit, which only need the public API, are in `tests/it/session_floor.rs`.
 
 use std::time::SystemTime;
 
@@ -295,7 +295,7 @@ fn an_archived_state_without_spqr_is_never_used() {
 
 /// The pinned libsignal's `message_decrypt` over `plain`, a store with no floor
 /// gate. `Zeroizing::new(` stays on the line of the call, as the decrypt rule of
-/// `tests/source_rules.rs` asks of every call.
+/// `tests/it/source_rules.rs` asks of every call.
 #[rustfmt::skip]
 async fn decrypt_without_the_floor(
     held: &mut ArchivedBelowTheFloor,

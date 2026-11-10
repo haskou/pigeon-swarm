@@ -21,7 +21,7 @@
   platforms are research, marked unverified. The Linux T1 adapter and the `p256` peer-point code were compiled and
   run (2.6). The known-answer vectors of 2.11 were computed by two independent
   implementations (RustCrypto `p256` and `@noble/curves`), both checked first against RFC 9380 Appendix J.1.1,
-  and the HKDF/HMAC rows by OpenSSL 3.6.3; `crates/crypto/tests/factor_vectors.rs` pins the file in CI.
+  and the HKDF/HMAC rows by OpenSSL 3.6.3; `crates/crypto/tests/it/factor_vectors.rs` pins the file in CI.
 
 ## 1. Context
 
@@ -761,7 +761,7 @@ Rules:
 
 The file `crates/crypto/tests/vectors/factor_kat.txt` is normative; the lines below are its content (the 256-byte
 RSA stand-in is shown as `00 01 .. ff`, the file has it in full). The test
-`crates/crypto/tests/factor_vectors.rs` checks every HKDF, HMAC and SHA-256 row with the crate's own `hkdf`,
+`crates/crypto/tests/it/factor_vectors.rs` checks every HKDF, HMAC and SHA-256 row with the crate's own `hkdf`,
 `hmac` and `sha2`, refuses unknown, missing and duplicate keys, and checks that every line below is printed here
 verbatim. Inputs are **test values, not keys of any device**: device scalar `40 41 .. 5f`, HMAC key `60 61 .. 7f`,
 T1 value `80 81 .. 9f`, common raw output `20 21 .. 3f` (the factor bytes of ADR 0002 §2.9), `pw_key`s of ADR 0002
@@ -915,7 +915,7 @@ Negative / accepted:
   *Test:* `a_new_provider_keeps_the_record_and_reads_temporary_not_key_lost`. Closing card: PS-969 (M1.6): the confirmed remove-anyway of the entries, and the in-app text that names the item label `Pigeon Swarm device key` for a manual delete from a store the app cannot reach; the user signs the closing row before the card is Done.
 - **[PS-963] Residual of the profile removal, signed by the user on 2026-11-07** (security-lead holder SL-HOLD-PS963-r2
   note 7/7 Q1, option A), verbatim: "When a user deletes this device profile on Linux and the key store locks, stops answering or the process dies after the database and key file are gone and before the T1 item is removed, the T1 item stays in the login keyring and its name stays beside the removed profile, on the attempt list of that path or in its locator file. A store that is not ready at the start refuses the deletion with nothing removed, so this needs the store to change state within that window, or no store to be present. The deletion reports that the item was kept; a crash reports nothing. The item goes at the next clean-up at that path: a T1 creation, an activation, or an unlock of a new profile there. If none runs there, or the store never answers again (no Secret Service, the folder moved to another system), the item and its name stay, and the in-app removal of a later profile at that path is refused until the user deletes the files by hand. Who gains: someone holding an old backup of the database and key file, who knows the password and can read the keyring of that user; that backup then opens with T1 reduced to T2, password only under Argon2id, never below. No transaction spans the file system and the key store. Removing the item first would close this, but a failed file removal would leave a database nothing can unlock, with no retry."
-  *Tests* (`crates/store/tests/key_file_removal.rs`): R4
+  *Tests* (`crates/store/tests/it/key_file_removal.rs`): R4
   `an_absent_store_still_removes_the_files_and_keeps_the_name_listed`, R5
   `a_store_that_fails_after_it_answered_keeps_the_name_listed`, R15
   `the_name_is_on_the_disk_at_every_crash_point_of_a_removal`, R16
@@ -1006,7 +1006,7 @@ crates/crypto/tests/vectors/reproduce.sh <output dir>     # writes only into <ou
 # knob: PS093_PREFIX=<prefix> names the one container it starts (default pigeon-ps093)
 # expected: "PASS rust: 28 rows ...", "PASS noble: 28 rows ...", "PASS openssl: ALL 18 OPENSSL ROWS MATCH", exit 0
 crates/crypto/tests/vectors/factor_kat_openssl.sh --self-test <output dir>   # planted-bug controls, writes only there; expected SELF-TEST PASS
-./dev cargo nextest run -p pigeon-crypto --locked -E 'binary(factor_vectors)'
+./dev cargo nextest run -p pigeon-crypto --locked -E 'binary(it) & test(/^factor_vectors::/)'
 ```
 
 Oracle 1 runs through `./dev` in a throwaway project under the container's `/tmp` with its own target directory

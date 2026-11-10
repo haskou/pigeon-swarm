@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Unit tests of the history header (ADR 0019 sections 2.5, 2.7 and 2.9). The
 //! frozen vectors and the negative cases of the vector file are in
-//! `tests/history_header.rs`.
+//! `tests/it/history_header.rs`.
 
 use super::error::HistoryError;
 use super::{

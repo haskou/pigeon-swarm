@@ -73,7 +73,7 @@ const GUARDED_NAMES: &[GuardedName] = &[
         allowed_callers: ALLOWED_CALLERS,
         test_callers: &[
             "crates/crypto/tests/trusted_revocations.rs",
-            "crates/crypto/tests/public_surface.rs",
+            "crates/crypto/tests/it/public_surface.rs",
             "crates/crypto/tests/held_entry_count.rs",
             "crates/sdk/tests/clippy_controls/forbidden_trusted_revocations.rs",
             "crates/sdk/tests/ui/fail/verified_join_of_a_trusted_revocation_list.rs",
@@ -85,7 +85,7 @@ const GUARDED_NAMES: &[GuardedName] = &[
         allowed_callers: ALLOWED_CALLERS,
         test_callers: &[
             "crates/crypto/tests/trusted_revocations.rs",
-            "crates/crypto/tests/public_surface.rs",
+            "crates/crypto/tests/it/public_surface.rs",
             "crates/crypto/tests/held_entry_count.rs",
             "crates/sdk/tests/clippy_controls/forbidden_trusted_revocations.rs",
         ],
@@ -1033,7 +1033,7 @@ fn a_test_caller_list_with_a_bad_entry_is_refused() {
         "crates/crypto/tests",
         "crates/crypto/tests/*.rs",
         "crates/crypto/tests/../src/lib.rs",
-        "/crates/crypto/tests/public_surface.rs",
+        "/crates/crypto/tests/it/public_surface.rs",
         // A product source path, and tests of crates the list never serves.
         "crates/crypto/src/lib.rs",
         "crates/core/src/lib.rs",
@@ -1041,7 +1041,7 @@ fn a_test_caller_list_with_a_bad_entry_is_refused() {
         // No such file, a spelling only a case-folding file system resolves,
         // and not a Rust file.
         "crates/crypto/tests/does_not_exist_ps1096.rs",
-        "crates/crypto/TESTS/public_surface.rs",
+        "crates/crypto/TESTS/it/public_surface.rs",
         "crates/crypto/tests/capability_files.txt",
         // Real test files that name neither function in code (the SDK clippy
         // test names them in string literals only).

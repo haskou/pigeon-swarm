@@ -12,7 +12,7 @@ use super::Session;
 /// expression (ADR 0001 section 2.7 rule 5).
 ///
 /// `rustfmt` is skipped on purpose: it would move `message_decrypt(` to its own
-/// line, and `tests/source_rules.rs` checks that `Zeroizing::new(` is on the
+/// line, and `tests/it/source_rules.rs` checks that `Zeroizing::new(` is on the
 /// same line as every call.
 #[rustfmt::skip]
 pub(super) async fn decrypt_wrapped(

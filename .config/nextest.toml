@@ -51,7 +51,8 @@
 # cache, the nested-cargo tests run once (PS-713 review): `secret_types_ui` 168 s,
 # `linking_gate_ui` 323 s (trybuild builds the whole dependency graph into
 # `<target>/tests/trybuild`) and the first `pigeon-sdk` `node_wire` test 137 s
-# (`cargo build -p pigeon-node` with non-unified features), with other containers
+# (a `cargo build -p pigeon-node` with non-unified features that the test spawned;
+# PS-1126 removed that spawn, see "Prebuilt node" below), with other containers
 # building on the same host.
 # - default: 30 s x 4 = 120 s, 7.5 times the slowest ordinary test;
 # - `nested-cargo`: 60 s x 12 = 720 s, 2.2 times the slowest cold test (323 s) and
@@ -64,6 +65,23 @@
 # and any such key in another profile, fail the check. A test that really needs
 # more time is a change to the checker (its values, its allowlist and its
 # self-test) with the measurement and the reason written here.
+# Prebuilt node (PS-1126). The tests that run the real `pigeon-node` read its path
+# from `PIGEON_NODE_BIN` and never start a build, so they are plain tests: they
+# leave `nested-cargo` and keep only the Argon2 group their profile calls need.
+# `just node-prebuild` (also run by `just test`, `tools/dev/ci-crate.sh` and
+# `tools/dev/mutate.sh`) builds the node with its own `cargo build --locked
+# -p pigeon-node`, never in the invocation that builds the tests, so the
+# `test-support` features of the dev-dependencies are not unified into it.
+# The two passes (PS-1126). `ci` is every test outside `nested-cargo`
+# (`-E 'not group(nested-cargo)'`), `ui` the ones inside it (`-E 'group(nested-cargo)'`):
+# the trybuild harnesses and the clippy-in-test binaries, which compile in a nested
+# `cargo` and are off the critical path. They are filtersets on the command line,
+# not profiles: nextest 0.9.149 refuses `group()` in a profile's `default-filter`
+# ("group() is not available in default-filter expressions"), and a copy of the
+# group filter there would be a second list to keep in step with the override below.
+# One expression and its negation are exact complements; `just test-split-check`
+# still asserts that the count of `ci` plus the count of `ui` is the count of every
+# test, and that neither is empty.
 [test-groups]
 nested-cargo = { max-threads = 1 }
 argon2-heavy = { max-threads = 2 }
@@ -77,10 +95,9 @@ filter = """
 (package(pigeon-crypto) & (binary(clippy_disallowed) | binary(secret_types_ui)))
 | (package(pigeon-node) & binary(linking_gate_ui))
 | (package(pigeon-platform) & binary(factor_source_seal_ui))
-| (package(pigeon-cli) & (binary(notices) | test(/^notices::tests::/) | test(/^commands::tests::/)))
+| (package(pigeon-cli) & (test(/^notices::tests::/) | test(/^commands::tests::/)))
 | (package(pigeon-cli) & binary(generator_check))
-| (package(pigeon-cli) & binary(recover_key_store))
-| (package(pigeon-sdk) & (binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(linking_invitation) | binary(linking_provisioning) | binary(linking_new_device) | binary(linking_existing_device) | binary(linking_state_ui) | binary(recovery) | binary(f06_link_device) | binary(clippy_disallowed) | binary(key_protection_bans) | binary(os_keychain_profile_daemon)))
+| (package(pigeon-sdk) & (binary(linking_state_ui) | binary(f06_link_device) | binary(clippy_disallowed) | binary(key_protection_bans)))
 | (package(pigeon-sdk) & (test(/^profile::own_observation::tests::exemption::/) | test(/^profile::own_observation::tests::source::/)))
 """
 test-group = "nested-cargo"
@@ -88,7 +105,7 @@ slow-timeout = { period = "60s", terminate-after = 12 }
 
 [[profile.default.overrides]]
 filter = """
-(package(pigeon-cli) & (binary(profile) | binary(kdf_slots_semantics) | binary(create_identity_key_store) | test(/^profile::tests::/)))
+(package(pigeon-cli) & (binary(profile) | binary(kdf_slots_semantics) | binary(create_identity_key_store) | binary(notices) | binary(recover_key_store) | test(/^profile::tests::/)))
 | (package(pigeon-crypto) & (
     binary(factor_vectors) | binary(mailbox_keys) | binary(os_keychain_daemon) | binary(prekey_removal)
     | binary(public_surface) | binary(wrap_versioning)
@@ -99,6 +116,9 @@ filter = """
   ))
 | (package(pigeon-sdk) & (
     binary(argon2id_raise_on_open)
+    | binary(messenger) | binary(mailbox_vault) | binary(node_wire) | binary(recovery)
+    | binary(linking_invitation) | binary(linking_provisioning) | binary(linking_new_device)
+    | binary(linking_existing_device) | binary(os_keychain_profile_daemon)
     | test(/^profile::key_protection::/)
     | test(/^identity::tests::/) | test(/^kdf_slots::/) | test(/^profile::tests::/)
     | test(/^profile::first_message::tests::/) | test(/^profile::own_records::tests::/)

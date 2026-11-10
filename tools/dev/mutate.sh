@@ -18,8 +18,10 @@
 #      copy; any other file is a unified diff applied with patch -p1) and refuses
 #      a patch after which the copy equals its snapshot from just before the patch
 #      (content, presence and type of every entry; tools/dev/mutate-compare.sh);
-#   4. runs the command with the copy at /w and the clone at /target
-#      (CARGO_TARGET_DIR=/target), like ./dev does;
+#   4. builds pigeon-node (`just node-prebuild`, a cargo invocation of its own) and
+#      runs the command with the copy at /w and the clone at /target
+#      (CARGO_TARGET_DIR=/target, PIGEON_NODE_BIN under it), like ./dev does; the
+#      node is rebuilt on every run, so a mutant is tested against its own node;
 #   5. prints the command's exit code on stderr; with several --patch files it
 #      restores the copy (the clone stays) and repeats 3 and 4 for the next
 #      patch, so any number of mutants pay for one clone, then prints a table;
@@ -494,7 +496,7 @@ fi
 require_absent "$src_volume"
 require_absent "$clone_volume"
 if [ "$snapshot" = 1 ]; then require_absent "$snap_volume"; fi
-for suffix in df du copy check clone reset patch run; do
+for suffix in df du copy check clone reset patch build run; do
   require_container_absent "$container_prefix-$suffix"
 done
 # Run slot first (at most MAX_RUNS runs at once), then the clone lock: the disk
@@ -651,28 +653,49 @@ apply_patch() {
 }
 
 # --- run ----------------------------------------------------------------------
-# run_command <label> <command...>: sets command_status.
-command_status=0
-run_command() {
-  local label=$1; shift
-  say "running in the copy: $*"
-  command_status=0
-  docker_cmd run --rm --name "$container_prefix-run" \
+# mutant_container <name suffix> <command...>: one container of the image on the copy
+# at /w and the clone at /target, like ./dev does. PIGEON_NODE_BIN is where `just
+# node-prebuild` puts the node (under the target directory, PS-1126).
+mutant_container() {
+  local suffix=$1; shift
+  docker_cmd run --rm --name "$container_prefix-$suffix" \
     --security-opt no-new-privileges -i \
     -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
     -e CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}" \
     -e CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-line-tables-only}" \
     -e CARGO_TARGET_DIR=/target \
+    -e PIGEON_NODE_BIN=/target/prebuilt/pigeon-node \
     -e DEV_UID="$uid" -e DEV_GID="$gid" \
     -v "$src_volume":/w \
     -v "${DEV_VOL_REGISTRY:-pigeon-cargo-registry}":/usr/local/cargo/registry \
     -v "${DEV_VOL_GIT:-pigeon-cargo-git}":/usr/local/cargo/git \
     -v "$clone_volume":/target \
-    -w /w "$image" "$@" || command_status=$?
+    -w /w "$image" "$@"
+}
+
+# run_command <label> <command...>: sets command_status. The node the node-spawn
+# tests start is built first, in a container of its own, on every run: the baseline and
+# after every patch (PS-1126). A test never builds it, so a mutant of the node or of
+# anything it uses would otherwise be tested against the node of the run before. The
+# build is `just node-prebuild`, a separate cargo invocation from the command's, so the
+# test-support features are not unified into it. A node that does not build ends the
+# run as a failed command, and the command is not started.
+command_status=0
+run_command() {
+  local label=$1; shift
+  say "building pigeon-node in the copy (just node-prebuild)"
+  command_status=0
+  mutant_container build just node-prebuild || command_status=$?
+  if [ "$command_status" != 0 ]; then
+    say "command exit=$command_status${label:+ ($label)}: pigeon-node did not build, the command was not run"
+    return 0
+  fi
+  say "running in the copy: $*"
+  mutant_container run "$@" || command_status=$?
   say "command exit=$command_status${label:+ ($label)}"
 }
 
-started_containers+=("$container_prefix-run")
+started_containers+=("$container_prefix-build" "$container_prefix-run")
 if [ ${#patch_files[@]} -eq 0 ]; then
   run_command "" "$@"
   exit "$command_status"

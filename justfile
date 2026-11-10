@@ -138,13 +138,60 @@ clippy: lint-oracle
 lint-oracle:
     bash tools/dev/lint-oracle.sh
 
+# The two passes of `just test` (.config/nextest.toml, "The two passes"): one filterset
+# and its negation, so they are exact complements.
+ci_filter := "not group(nested-cargo)"
+ui_filter := "group(nested-cargo)"
+
+# The prebuilt node the node-spawn tests run (PS-1126, `.config/nextest.toml`,
+# "Prebuilt node"): a copy under the target directory, outside cargo's own output
+# folders, so a test build that links the node with the `test-support` features
+# cannot replace it. The tests accept only this exact path, `$CARGO_TARGET_DIR/prebuilt/pigeon-node`.
+export PIGEON_NODE_BIN := env_var_or_default("CARGO_TARGET_DIR", "target") + "/prebuilt/pigeon-node"
+
+# Builds the node the tests spawn, with a build of its own: `cargo build --locked
+# -p pigeon-node` never shares an invocation with the test build, so the
+# `test-support` features of the dev-dependencies do not unify into it (PS-614). The
+# old copy goes first: a failed build leaves none, never a stale one.
+node-prebuild:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target="${CARGO_TARGET_DIR:?CARGO_TARGET_DIR must name the target directory}"
+    rm -f "$target/prebuilt/pigeon-node"
+    cargo build --locked -p pigeon-node
+    mkdir -p "$target/prebuilt"
+    install -m 0755 "$target/debug/pigeon-node" "$target/prebuilt/pigeon-node"
+
+# The two passes of `just test` are exact complements: the tests outside the
+# `nested-cargo` group (`ci`) plus the tests inside it (`ui`) are every test of the
+# workspace, and neither is empty (a misspelled group name must not pass with zero).
+# Counted from `nextest list`; the filtersets are `.config/nextest.toml`, "The two passes".
+test-split-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    count() { cargo nextest list --workspace --locked --message-format oneline "$@" | wc -l | tr -d ' '; }
+    every=$(count)
+    ci=$(count -E '{{ ci_filter }}')
+    ui=$(count -E '{{ ui_filter }}')
+    echo "test-split-check: every=$every ci=$ci ui=$ui"
+    if [ "$ci" -eq 0 ] || [ "$ui" -eq 0 ] || [ $((ci + ui)) -ne "$every" ]; then
+        echo "test-split-check: ci ($ci) + ui ($ui) is not every test ($every), or one is empty" >&2
+        exit 1
+    fi
+
 # Unit and integration tests; an empty workspace passes. nextest runs 4 tests at a
 # time, with at most 2 real-Argon2id tests and 1 nested-cargo test among them
 # (.config/nextest.toml, PS-633). The checker first fails when a heavy test is not
-# in its group; its own tests are in `ci-selftest`.
+# in its group; its own tests are in `ci-selftest`. The node is built first, then
+# the pass `ci` runs every test outside the `nested-cargo` group and `ui` the
+# ones inside it (PS-1126): together they are the whole workspace, which the split
+# check asserts.
 test:
     python3 -I tools/dev/nextest-groups-check.py
-    cargo nextest run --workspace --locked --no-tests=pass
+    {{ quote(just_executable()) }} node-prebuild
+    {{ quote(just_executable()) }} test-split-check
+    cargo nextest run --workspace --locked --no-tests=pass -E '{{ ci_filter }}'
+    cargo nextest run --workspace --locked --no-tests=pass -E '{{ ui_filter }}'
 
 # The product binaries (node, cli) are built the way the images build them, without
 # tests, benches or examples, so the `test-support` features of `pigeon-crypto` and
@@ -177,8 +224,9 @@ wasm:
 # The Linux T1 adapter against a real `dbus-daemon` and `gnome-keyring-daemon`, and the negative control of
 # its bans (ADR 0008 section 2.3 rule 5 (d), PS-839). Needs the wasm image, which carries the test daemons
 # and a listener of another uid: `./dev` picks it for this recipe (docs/dev.md, "The secret-service stage").
-# Fails without the daemons and never skips. The checks' own tests run first.
-secret-service:
+# Fails without the daemons and never skips. The checks' own tests run first. Two of its tests start the
+# real node (`os_keychain_profile_daemon`, `recover_key_store`), so the prebuilt node comes first (PS-1126).
+secret-service: node-prebuild
     bash tools/dev/secret-service/selftest.sh
     bash tools/dev/secret-service/run.sh
 

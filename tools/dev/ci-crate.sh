@@ -63,9 +63,10 @@
 #                      1 self-test, 2 tag the target root, 3 `cargo clean -p` of EVERY
 #                      package of the metadata whose source is null (workspace members, the
 #                      generated `<member>-tests` packages, path dependencies outside the
-#                      workspace), then the fingerprint sweep and its post-check, 4 nextest
+#                      workspace), then the fingerprint sweep and its post-check, 4 `just node-prebuild`
+#                      (the node the node-spawn tests run, PS-1126), 5 nextest
 #                      `rdeps(<given>)` plus the scan terms with --no-fail-fast and
-#                      --no-tests=fail, 5 clippy on the given packages. Steps 1 to 3 stop at
+#                      --no-tests=fail, 6 clippy on the given packages. Steps 1 to 3 stop at
 #                      the first failure. It reads no changed-file list and calls no git.
 # Why the clean is not enough alone: cargo decides that a unit is fresh from the mtime of
 # its sources against the build time it recorded, so an edit with an old mtime (rsync -a,
@@ -416,6 +417,12 @@ cc_nextest() {
 
 cc_stage_test() {
     cc_exec python3 -I tools/dev/nextest-groups-check.py || return 1
+    # The tests that start a real node read its path from PIGEON_NODE_BIN and never build it
+    # (PS-1126). `just node-prebuild` builds it with a build of its own, after the clean of the
+    # review mode, never in the invocation that builds the tests, so the test-support features
+    # do not unify into it; the path is the one the justfile exports (CARGO_TARGET_DIR/prebuilt).
+    cc_exec "${CI_CRATE_JUST:-just}" node-prebuild || return 1
+    export PIGEON_NODE_BIN="${CARGO_TARGET_DIR:-target}/prebuilt/pigeon-node"
     cc_nextest
 }
 

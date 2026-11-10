@@ -1254,10 +1254,10 @@ scan_exclusions=(
     'crates/crypto/tests/clippy_disallowed.rs|runs cargo on the crate'\''s own manifest and on scratch crates, and reads Cargo.lock'
     'crates/sdk/tests/clippy_disallowed.rs|runs cargo on the crate'\''s own manifest and on scratch crates, and reads Cargo.lock'
     'crates/sdk/tests/key_protection_bans.rs|runs cargo clippy on the crate'\''s own manifest and reads the crate'\''s own clippy.toml via CARGO_MANIFEST_DIR; reads no other crate'
-    'crates/sdk/tests/os_keychain_profile_daemon.rs|runs the oracle script tools/dev/secret-service/control.py and, for the link test, builds pigeon-node through tests/support/node_process.rs; every test is ignored outside the stage secret-service, a stage of pigeon-sdk'
+    'crates/sdk/tests/os_keychain_profile_daemon.rs|runs the oracle script tools/dev/secret-service/control.py and, for the link test, starts the prebuilt pigeon-node through tests/support/node_process.rs; every test is ignored outside the stage secret-service, a stage of pigeon-sdk'
     'crates/sdk/tests/argon2id_raise_on_open.rs|current_exe() re-runs its own test binary as one child per open (one raise attempt per process start, ADR 0002 section 2.5 step 1); it reads no repository file'
     'crates/cli/tests/create_identity_key_store.rs|runs the oracle script tools/dev/secret-service/control.py through CARGO_MANIFEST_DIR and the pigeon-cli binary of its own crate; every test is ignored outside the stage secret-service, which a card tier on pigeon-cli runs (PS-994)'
-    'crates/cli/tests/recover_key_store.rs|runs the oracle script tools/dev/secret-service/control.py through CARGO_MANIFEST_DIR, the pigeon-cli binary of its own crate and pigeon-node through tests/notice_support/node_process.rs; every test is ignored outside the stage secret-service, which a card tier on pigeon-cli runs (PS-1006)'
+    'crates/cli/tests/recover_key_store.rs|runs the oracle script tools/dev/secret-service/control.py through CARGO_MANIFEST_DIR, the pigeon-cli binary of its own crate and the prebuilt pigeon-node through tests/notice_support/node_process.rs; every test is ignored outside the stage secret-service, which a card tier on pigeon-cli runs (PS-1006)'
     # Closed allowlist (SL-PS670R1 R3): a file that names CARGO_MANIFEST_DIR, a
     # `".."` literal, ParentDir, ancestors(), current_dir(), current_exe() or
     # file!() is a marker file. These read only their own crate, or only name
@@ -1425,6 +1425,7 @@ stages: fmt clippy members test doc guards reuse flows product wasm secret-servi
 + cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
 + bash tools/dev/product-member-check.sh pigeon-cli pigeon-client pigeon-core pigeon-crypto pigeon-node pigeon-platform pigeon-sdk pigeon-sdk-node
 + python3 -I tools/dev/nextest-groups-check.py
++ echo node-prebuild
 + cargo nextest run --locked --workspace --no-tests=pass -E package(pigeon-platform) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::)) | (package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli -p pigeon-client -p pigeon-core -p pigeon-crypto -p pigeon-node -p pigeon-platform -p pigeon-sdk -p pigeon-sdk-node
 + echo guards-card
@@ -1452,6 +1453,7 @@ stages: fmt clippy members test doc guards reuse flows product secret-service
 + cargo clippy --locked --all-targets -p pigeon-cli -- -D warnings
 + bash tools/dev/product-member-check.sh pigeon-cli
 + python3 -I tools/dev/nextest-groups-check.py
++ echo node-prebuild
 + cargo nextest run --locked --workspace --no-tests=pass -E package(pigeon-cli) | (package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::)) | (package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))
 + env RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p pigeon-cli
 + echo guards-card
@@ -1617,6 +1619,7 @@ cargo clippy --locked|clippy
 cargo clippy -p pigeon-platform|clippy
 bash tools/dev/product-member-check.sh|members
 python3|test
+just node-prebuild|test
 cargo nextest|test
 env RUSTDOCFLAGS|doc
 just guards-card|guards
@@ -1635,6 +1638,12 @@ if grep -q '^cargo nextest' "$work/main-exec.log"; then
 fi
 grep -qx 'python3 -I tools/dev/nextest-groups-check.py' "$work/main-exec.log" \
     || fail "e2e groups check red: the groups check did not run: $(<"$work/main-exec.log")"
+# PS-1126: a node that does not build stops the test stage before nextest starts, so no
+# node-spawn test can run against a missing or stale binary.
+main_run "just node-prebuild" pigeon-platform
+if grep -q '^cargo nextest' "$work/main-exec.log"; then
+    fail "e2e node prebuild red: nextest ran after the red node build"
+fi
 # A red FIRST command is not hidden by a green later one: the rows above include
 # `cargo clippy --locked` (the wasm clippy after it is green) and `python3` (the
 # nextest run after it is green), and both stages must still be the only FAIL.
@@ -1780,6 +1789,7 @@ review_golden() {
     printf '+ cc_sweep_fingerprints %s %s\n' "$target" "$review_names"
     printf '+ cc_check_fingerprints %s %s\n' "$target" "$review_names"
     printf '+ python3 -I tools/dev/nextest-groups-check.py\n'
+    printf '+ echo node-prebuild\n'
     printf '+ cargo nextest run --locked --workspace --no-fail-fast --no-tests=fail -E rdeps(%s) | %s\n' "$given" "$review_scan_tail"
     printf '+ cargo clippy --locked --all-targets -p %s -- -D warnings\n' "$given"
     if [[ $wasm -eq 1 ]]; then

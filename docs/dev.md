@@ -211,7 +211,7 @@ stage alone while iterating:
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`, "The compiler oracle" under "Clippy rows"): five planted crates per (target, profile, all-targets) tuple of the rows, run with real cargo in the environment it inherited, and the exact text of the `clippy` and `lint-oracle` recipes. `just clippy` runs it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, duplicate versions, sources (`deny.toml`) |
 | `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has five subcommands. `build` runs `cargo build --locked` with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) run before the build, and `wiring` requires both lines in the `product` recipe. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
-| `./dev just test` | `cargo nextest run --workspace`, capped for the 7.5 GiB VM: 4 tests at a time, at most 2 real-Argon2id tests and 1 nested-cargo test among them (see "Test memory: nextest threads and groups"). `tools/dev/nextest-groups-check.py` runs first and fails when a heavy test is not in its group; its own tests with planted heavy tests run in `just ci-selftest` (docker-free: `bash tools/dev/nextest-groups-selftest.sh`) |
+| `./dev just test` | `just node-prebuild` (the node the node-spawn tests run, below), `just test-split-check`, then `cargo nextest run --workspace` twice: `-E 'not group(nested-cargo)'` (`ci`) and `-E 'group(nested-cargo)'` (`ui`), see "Prebuilt node and the two passes". Capped for the 7.5 GiB VM: 4 tests at a time, at most 2 real-Argon2id tests and 1 nested-cargo test among them (see "Test memory: nextest threads and groups"). `tools/dev/nextest-groups-check.py` runs first and fails when a heavy test is not in its group; its own tests with planted heavy tests run in `just ci-selftest` (docker-free: `bash tools/dev/nextest-groups-selftest.sh`) |
 | `./dev just shellcheck` | Shell lint: the pinned `shellcheck` over `dev` and every shell script under `e2e/` and `tools/` (see "Shell lint" below); the stage's own tests, with planted bad scripts, run first |
 | `./dev just reuse` | REUSE 3.3 compliance of the repository (`tools/guards/reuse-lint.sh`: scope list, negative controls; `e2e/artifacts` and `e2e/.cache` are left out) |
 | `./dev just wasm` | Crypto on the web target (ADR 0005 gate G1): `cargo test --target wasm32-unknown-unknown -p pigeon-crypto` on Node 22 or later and in headless Chromium, with real libsignal cryptography. Runs in a derived image that `./dev` selects by itself (see "The wasm stage" below); the checks' own tests run first |
@@ -346,7 +346,7 @@ Owner mode checks the packages you name and everything that depends on them:
    | `fmt` | `cargo fmt -p <set> --check` |
    | `clippy` | `cargo clippy --locked --all-targets -p <set> -- -D warnings`; with `pigeon-platform` in the set also its `wasm32-unknown-unknown` run, as in `just clippy` |
    | `members` | `bash tools/dev/product-member-check.sh <set>`: each crate of the set checked ALONE, one `cargo check -p <crate> --locked --lib --bins` each (`--lib` or `--bins` only when the crate has that target), no dev targets and no feature switch, so a name gated behind a feature that only another crate enables cannot compile in a crate that never enables it. Always runs, after `clippy`, whatever the set |
-   | `test` | `nextest-groups-check.py`, then one `cargo nextest run --workspace -E 'package(<package>) \| ... \| <scan terms>'` with one term per package you named (not their dependents, which are the reviewer's run), plus the workspace-scanning tests (below) |
+   | `test` | `nextest-groups-check.py`, `just node-prebuild`, then one `cargo nextest run --workspace -E 'package(<package>) \| ... \| <scan terms>'` with one term per package you named (not their dependents, which are the reviewer's run), plus the workspace-scanning tests (below) |
    | `doc` | `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps -p <set>` |
    | `guards` | `just guards-card`: the selector's self-test, then the guard families the changed files can turn red (below); `guards-scan` on every card |
    | `reuse`, `flows` | the recipes of the same name, whole repository (they are cheap) |
@@ -523,7 +523,8 @@ its commands. In this order, stopping at the first failure of steps 1 to 3:
    post-condition. A new workspace member or path dependency needs no edit of the script; metadata
    it must not sweep on (no members, no `source` key, a relative or empty target directory, the
    filesystem root, a `..` part, a package name outside `[a-z0-9_-]`) stops with exit 2.
-4. `nextest-groups-check.py`, then `cargo nextest run --locked --workspace --no-fail-fast
+4. `nextest-groups-check.py`, `just node-prebuild` (after the clean, so the node is built from
+   the cleaned tree), then `cargo nextest run --locked --workspace --no-fail-fast
    --no-tests=fail -E 'rdeps(<package>) | ... | <scan terms>'`: the tests of the named packages
    and of every dependent, and the workspace-scanning ones. A test that runs after a failed
    clean is never started.
@@ -614,7 +615,7 @@ the target directory lock. `.config/nextest.toml` therefore sets:
 | `slow-timeout` (default profile) | `period = "30s"`, `terminate-after = 4` (120 s) | every test: nextest kills a test that runs 120 s and reports it as TIMEOUT (a failed run, `nextest` exit 100), so a mutant that loops for ever ends the run |
 | `slow-timeout` (override of `nested-cargo`) | `period = "60s"`, `terminate-after = 12` (720 s) | the nested-cargo tests: 2.2 times the slowest cold test measured (`linking_gate_ui` 323 s on an empty target volume; warm 114 s under load) |
 | test group `argon2-heavy` | `max-threads = 2` | the tests that run the real Argon2id: the `pigeon-store` binaries, the `pigeon-crypto` binaries and unit-test modules with real root keys, the `pigeon-sdk` and `pigeon-cli` profile tests |
-| test group `nested-cargo` | `max-threads = 1` | `clippy_disallowed` and `secret_types_ui` of `pigeon-crypto`, `linking_gate_ui` of `pigeon-node`, and the `pigeon-sdk` binaries that start a node (`node_wire`, with `messenger` and `mailbox_vault`, which share its helper module) |
+| test group `nested-cargo` | `max-threads = 1` | the tests that start a nested `cargo`: `clippy_disallowed` and `secret_types_ui` of `pigeon-crypto`, `linking_gate_ui` of `pigeon-node`, and the other trybuild and clippy-in-test binaries of `pigeon-sdk`, `pigeon-platform` and `pigeon-cli`. The binaries that only start a node (`node_wire`, `messenger`, `recovery`, `notices`, ...) are not in it since the prebuilt-node change (below) |
 
 A test is in one group only (the first override that matches wins). A test that
 is both goes to `nested-cargo`, so the override of that group comes first.
@@ -628,6 +629,41 @@ group, any other key in a group override (`retries`, a `slow-timeout` on
 that needs more time is a change to the checker and its self-test with a new
 measurement. nextest exit codes: 100 is a failed test run (a TIMEOUT included),
 101 a build failure.
+
+### Prebuilt node and the two passes
+
+The tests that put a client on the real wire start the `pigeon-node` binary as a
+child process (`crates/sdk/tests/support/node_process.rs`,
+`crates/cli/tests/notice_support/node_process.rs`). They read its path from
+`PIGEON_NODE_BIN` and never start a build. Either variable unset (`CARGO_TARGET_DIR`
+too), a missing file, a path that is not a file, or any path other than
+`$CARGO_TARGET_DIR/prebuilt/pigeon-node` stops the test with a message that names the
+reason. The comparison is exact on the canonical paths, so `..`, a link, a sibling
+directory and `$CARGO_TARGET_DIR/debug/pigeon-node` (which the test build relinks with the
+`test-support` features) are all refused. There is no fallback.
+
+`just node-prebuild` builds the node with `cargo build --locked -p pigeon-node` and
+copies it to `$CARGO_TARGET_DIR/prebuilt/pigeon-node`, the path the `justfile`
+exports as `PIGEON_NODE_BIN`. The build is a cargo invocation of its own, never the
+one that builds the tests: the test build switches on the `test-support` features of
+`pigeon-crypto` and `pigeon-platform`, and a node built beside it would carry them
+(cargo unifies the features of one invocation). The copy sits outside cargo's output folders so that a later test build,
+which links the same package with those features, cannot replace it. `just test`,
+`ci-crate` (both modes; the review mode builds after its clean) and
+`tools/dev/mutate.sh` (before the baseline and before every patch, so a mutant of
+the node is tested against its own node) run it first. Other commands that run these
+tests, for example `./dev cargo nextest run -p pigeon-sdk -E 'binary(node_wire)'`,
+need `./dev just node-prebuild` once and `./dev env PIGEON_NODE_BIN=/target/prebuilt/pigeon-node cargo nextest run ...`.
+
+Without the build inside them, those binaries are plain tests, so they left the
+`nested-cargo` group. `just test` runs two passes on one build: `ci` is
+`-E 'not group(nested-cargo)'`, `ui` is `-E 'group(nested-cargo)'` (the trybuild
+harnesses and the clippy-in-test binaries). They are filtersets on the command line
+and not nextest profiles: nextest 0.9.149 refuses `group()` in a profile's
+`default-filter`, and a copy of the group's filter there would be a second list. One
+expression and its negation are exact complements, and `just test-split-check` asserts
+from `nextest list` that the count of `ci` plus the count of `ui` is the count of every
+test and that neither is empty.
 
 A `trybuild` test with many compile-fail files is cheap only if the compile-fail
 files have a `TestCases` of their own. trybuild checks all the compile-fail files of a

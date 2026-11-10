@@ -95,6 +95,7 @@ case "$1" in
     case "$name" in
       *-patch) code=$(nth_exit "${FAKE_PATCH_EXITS:-}" "${FAKE_PATCH_EXIT:-0}" patch-count) ;;
       *-run) code=$(nth_exit "${FAKE_RUN_EXITS:-}" "${FAKE_RUN_EXIT:-0}" run-count) ;;
+      *-build) code=${FAKE_BUILD_EXIT:-0} ;;
       *-check)
         code=${FAKE_CHECK_EXIT:-0}
         if [ -n "${FAKE_CHECK_TREE:-}" ]; then
@@ -228,6 +229,9 @@ assert_helper() {
   # The patch container sees the comparison script; the check never reads the live repo.
   expect_log "mutate-compare.sh:/mutate/compare.sh:ro" || return 1
   expect_log "CARGO_TARGET_DIR=/target" && expect_log "pigeon-dev:test cargo test" || return 1
+  # PS-1126: the node the tests start is built first, by `just node-prebuild` in a container of
+  # its own, and the run is told where it is.
+  expect_log "pigeon-dev:test just node-prebuild" && expect_log "PIGEON_NODE_BIN=/target/prebuilt/pigeon-node" || return 1
   expect_err "command exit=0" || return 1
   expect_log "--entrypoint df" && expect_log "--entrypoint du" || return 1
   # The shared target volume is only ever read.
@@ -243,6 +247,11 @@ assert_helper() {
   st=$(new_state cmdfail); state=$st
   run_helper "$script" "$st" FAKE_RUN_EXIT=7 -- --prefix t --volume pigeon-target-src -- cargo test || return 1
   expect_code 7 && expect_clean && expect_err "command exit=7" || return 1
+
+  label=a-node-that-does-not-build-stops-the-command
+  st=$(new_state nodered); state=$st
+  run_helper "$script" "$st" FAKE_BUILD_EXIT=5 -- --prefix t --volume pigeon-target-src -- cargo test || return 1
+  expect_code 5 && expect_clean && expect_err "pigeon-node did not build" && expect_no_log "--name pigeon-t-run" || return 1
 
   label=patch-fails
   st=$(new_state patchfail); state=$st
@@ -349,7 +358,7 @@ assert_helper() {
   # One clone, the copy restored between the two mutants, never before the first.
   local sequence
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
-  [ "$sequence" = "df du copy check clone patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
+  [ "$sequence" = "df du copy check clone patch build run reset patch build run " ] || fail "container order was '$sequence'" || return 1
   expect_log "patch-1:ro" && expect_log "mutate-reset.sh:/mutate/reset.sh:ro" || return 1
   # Neither the copy nor the restore may write to the repo mount; no snapshot volume without the option.
   expect_no_log ":/orig -v" && expect_no_log "pigeon-t-snap" || return 1
@@ -366,7 +375,7 @@ assert_helper() {
   run_helper "$script" "$st" FAKE_PATCH_EXITS="0 1" -- --prefix t --volume pigeon-target-src --patch "$work/mutant.py" --patch "$work/mutant.diff" -- cargo test || return 1
   expect_code 70 && expect_clean && expect_err "did not apply" || return 1
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
-  [ "$sequence" = "df du copy check clone patch run reset patch " ] || fail "container order was '$sequence'" || return 1
+  [ "$sequence" = "df du copy check clone patch build run reset patch " ] || fail "container order was '$sequence'" || return 1
 
   label=snapshot-freezes-the-tree-the-restore-copies-from
   # PS-713: with --snapshot the live repo is read once (into pigeon-t-snap); the
@@ -377,7 +386,7 @@ assert_helper() {
   expect_log "pigeon-t-snap:/snap" && expect_log "pigeon-t-snap:/orig:ro" && expect_no_log ":/orig -v" || return 1
   [ "$(grep -c -- 'pigeon-t-snap:/orig:ro' "$st/log")" = 1 ] || fail "the restore does not read the snapshot exactly once" || return 1
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
-  [ "$sequence" = "df du copy check clone patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
+  [ "$sequence" = "df du copy check clone patch build run reset patch build run " ] || fail "container order was '$sequence'" || return 1
 
   label=baseline-runs-the-unmutated-copy-first
   st=$(new_state baseline); state=$st
@@ -386,7 +395,7 @@ assert_helper() {
   expect_log "pigeon-t-snap:/orig:ro" || fail "--baseline did not imply --snapshot" || return 1
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
   # The baseline run writes into the copy: it is restored (from the snapshot) before mutant 1 as well.
-  [ "$sequence" = "df du copy check clone run reset patch run reset patch run " ] || fail "container order was '$sequence'" || return 1
+  [ "$sequence" = "df du copy check clone build run reset patch build run reset patch build run " ] || fail "container order was '$sequence'" || return 1
   [ "$(grep -c -- 'pigeon-t-snap:/orig:ro' "$st/log")" = 2 ] || fail "the restore does not read the snapshot once per mutant" || return 1
 
   label=a-red-baseline-stops-before-any-patch
@@ -470,7 +479,7 @@ assert_helper() {
   expect_log "pigeon-t-src:/w:ro" || fail "the pre-check may write the copy" || return 1
   [ "$(ls -A "$work/checktree")" = f.txt ] && [ "$(sed -n 5p "$work/checktree/f.txt")" = e ] || fail "the dry run changed the tree or left a file" || return 1
   sequence=$(grep -o -- '--name pigeon-t-[a-z]*' "$st/log" | sed 's/--name pigeon-t-//' | tr '\n' ' ')
-  [ "$sequence" = "df du copy check clone patch run " ] || fail "container order was '$sequence'" || return 1
+  [ "$sequence" = "df du copy check clone patch build run " ] || fail "container order was '$sequence'" || return 1
 
   label=a-python-patch-has-no-dry-run
   st=$(new_state precheck-py); state=$st
@@ -937,5 +946,13 @@ plant clone-lock-skipped '  lock_acquire clone 1 "waiting for another run to fin
 plant clone-lock-never-released 'lock_release "$clone_slot"
 clone_slot=""' 'clone_slot=""'
 # shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant node-not-built 'mutant_container build just node-prebuild || command_status=$?' ':'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant node-build-failure-ignored 'mutant_container build just node-prebuild || command_status=$?' 'mutant_container build just node-prebuild || true'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant node-not-rebuilt-per-run 'mutant_container build just node-prebuild || command_status=$?' 'if [ "${node_built:-0}" = 0 ]; then node_built=1; mutant_container build just node-prebuild || command_status=$?; fi'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
+plant node-path-not-handed-to-the-run '-e PIGEON_NODE_BIN=/target/prebuilt/pigeon-node' '-e PIGEON_NODE_BIN=/target/elsewhere'
+# shellcheck disable=SC2016 # the needle is literal source text of mutate.sh
 plant slot-released-without-checking-the-owner '  if [ "$owner" = "$lock_token" ]; then rm -f "$1"; fi' '  rm -f "$1"'
-echo "mutate selftest: PASS (thirty-six planted bugs in mutate.sh, four in mutate-reset.sh and nine in mutate-compare.sh caught)"
+echo "mutate selftest: PASS (forty planted bugs in mutate.sh, four in mutate-reset.sh and nine in mutate-compare.sh caught)"

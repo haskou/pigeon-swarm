@@ -1446,6 +1446,137 @@ restores from the snapshot), `--baseline` (order: copy, baseline run, restore,
 patch), a red baseline (exit 74, no patch container), `--baseline` without a
 patch (exit 2) and a taken snapshot volume name (exit 71).
 
+### Group-run mutants in place
+
+A group run proves a security card's tests with mutants applied to the group worktree itself,
+on the group's own target volume (no clone of a warm volume, no throwaway volume). One runner
+does all of it; `tools/dev/mutate.sh` stays for a reviewer who reruns a single patch on a
+throwaway volume. Run it from the root of the card worktree, after the owner wrote one patch per
+mutant against the current tree:
+
+```sh
+cd ../new-pigeon-swarm-wt/ps-NNN
+DEV_WASM=1 bash tools/dev/group-mutants.sh /path/to/scratch/group-manifest.txt
+```
+
+The runner copies itself and its library into a private directory and runs the copy (an edit of
+the files during a run changes nothing). It binds `./dev`, `docker` and `touch` as literals: no
+variable or option replaces them. The fixed order is: preflight; the card tier (`just flows`,
+`just reuse`, `just ci-crate <crates>`, then each `extra` stage, compiler cache on); a check of
+every patch with git; the killer list; the baseline; the mutants; `just ci-crate-review` last,
+whose clean and sweep purge every mutant artifact from the volume. No mutant runs after a red
+tier. Logs and a report (worktree, HEAD, the full tree hash, the volume, the sha256 of the
+manifest, of each patch and of the runner with its disk-guard copy, the free disk before each patch, each verdict with the
+names of the failing tests, and for a generated mutant the listed tests) go to the `outdir` of the manifest, one file per step; each verdict
+line is printed as soon as the mutant is done.
+
+The manifest is strict text, one record per line; blank lines and `#` lines are skipped, and an
+unknown record or key, a repeated key, a double space, a tab or a character outside the allowed
+set is refused with exit 2. A word has no space; a filter is one word, written without spaces
+(`binary(database)&test(/a_test|another/)`), and `%20` stands for a space in `expect-line`.
+
+| Record | Meaning |
+| --- | --- |
+| `worktree <abs path>` | the card worktree; must be the current directory and a `card/PS-<number>` branch, never the main tree |
+| `volume <name>` | the group's target volume; must exist, must not be `pigeon-target`, and no running container may mount it |
+| `outdir <abs path>` | existing directory outside the tree for the logs and the report |
+| `crates <pkg>...` | the crates of the group (`just ci-crate` and `just ci-crate-review` run on them) |
+| `extra <name> <dev words...>` | a stage the card's paths add, run as `./dev <words>`; never a shell text |
+| `mutant id=... card=... patch=<abs path> kind=... ...` | one mutant |
+
+Fields of a `mutant` record: `id`, `card`, `patch` (an absolute path outside the tree), `kind`
+(`nextest`, `generated` or `just`), `repeat` (`1`, or `3` for a kill that depends on ordering). For
+`nextest` and `generated`: `pkg=<name>` (one or more) or `manifest=<in-tree Cargo.toml>`, and
+`filter=<one word>`; kind `nextest` also names `killer=<binary-id>/<test>` (one or more), kind
+`generated` names none. For `just`: `recipe=deny`, `expect-rc=<1-255>` and `expect-line=<fixed
+text>`; kind `just` builds nothing (the recipe reads files), so it has no build and no `Compiling`
+check. A patch may only edit tracked files: it must not create, delete, rename, change the mode of
+or binary-patch a file, and it must not touch `dev`, `justfile`, `tools/dev/`, `.config/` or a
+`.git*` path (those are mutated through their own self-test copies).
+
+For each mutant, in this order: the volume must still be idle (no running container mounts it)
+and the free disk is checked (the run stops at `DEV_MIN_FREE_GB` plus
+5 GiB, and `DEV_MIN_FREE_GB` below its default 10 is refused, never lowered); the tree hash must
+equal the one recorded before the first patch; the patch is applied and every patched file
+touched; the tree must differ and only in the patch's files; `cargo test --no-run` for the
+selection must succeed (else UNVIABLE) and its own log must show `Compiling <package>` for the
+package of every patched file (any extension: a `.proto` or an `include_str!` input counts; the
+package is read from the nearest `[package].name`, any `Compiling` line when there is none), else
+NOT-REBUILT; `just node-prebuild` (the tests spawn the prebuilt node, which a package clean does
+not touch); the killer command, once or three times; the patch is reverted and the files touched;
+`just node-prebuild` again; the same `cargo test --no-run` again with the same `Compiling`
+evidence (the next mutant starts from unmutated artifacts); and the tree hash must equal the first
+one again, else the run stops red and the in-flight marker stays. Every mutant call runs with
+`DEV_SCCACHE=0` and `-e CARGO_INCREMENTAL=0` (nothing reaches the shared compiler cache and no
+incremental session directories fill the Docker disk); the tier, the lists, the baseline and the
+review run with the cache on. Every check reads only the log of its own step.
+
+The tree hash is a sha256 over the HEAD commit, `git diff --binary HEAD` (pinned flags,
+`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `LC_ALL=C`) and, for every untracked file
+read with `--exclude-per-directory=.gitignore` (not `--exclude-standard`: `.git/info/exclude`
+would hide a file), its path, mode and content hash, in byte order. The full 64 digits are
+recorded. A tree with an assume-unchanged, skip-worktree or unmerged index entry is refused,
+because such an entry hides an edit from the hash.
+
+Verdicts: KILLED needs the nextest exit code 100 and every named killer on a `FAIL [` line below
+the `Summary [` line, in every repeat (kind `generated`: at least one FAIL line; kind `just`: the
+recipe exits with `expect-rc` and prints `expect-line`). SURVIVED is exit 0. TIMEOUT (a named
+killer on a `TIMEOUT [` line, which shares the exit code 100), UNVIABLE (reported apart),
+NOT-REBUILT (no evidence) and ERROR (any other exit code or status word: a named killer that
+passed while another test failed, a compile error in the test step, a signal, the right exit code
+without its line) are never a kill. UNVIABLE is cargo's own compile failure only (exit 101 and
+`error: could not compile` in the log of that step, for the build and for the prebuilt node); any
+other failure of a build step, such as a disk refusal of `./dev` or a docker error, is an ERROR. The run exits 0 only when every mutant is KILLED (a generated UNVIABLE is allowed and
+listed) and `ci-crate-review` is green; otherwise 1.
+
+Named exits, each with its own number; a refusal comes before any mutant build:
+
+| Exit | Name | Cause |
+| --- | --- | --- |
+| 2 | usage | bad arguments, bad manifest, no `python3` with `tomllib` |
+| 80 | WORKTREE-REFUSED | not the worktree root, the main tree, or not a `card/PS-<number>` branch |
+| 81 | VOLUME-REFUSED | `pigeon-target`, a missing volume, or one that a running container mounts (checked again before every patch) |
+| 82 | INDEX-REFUSED | an index entry that hides an edit from the tree hash |
+| 83 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, zero or not a whole number |
+| 84 | TIER-RED | a card-tier stage is red: no mutant, no review |
+| 85 | PATCH-REFUSED | git refuses the patch, or it is outside the rules above |
+| 86 | KILLER-UNLISTED | `cargo nextest list` fails, or does not list a named killer (kind `generated`: lists nothing) |
+| 87 | BASELINE-RED | the killer command is red on the unmutated tree |
+| 88 | ENV-PREFLIGHT | a mutant container lacks `CARGO_INCREMENTAL=0` or shows a compiler wrapper variable |
+| 89 | DISK-STOP | free disk below `DEV_MIN_FREE_GB` plus 5 GiB before a patch |
+| 90 | TREE-MISMATCH | the tree hash differs from the first one (the marker stays) |
+| 91 | PATCH-NO-OP | the patch leaves the tree unchanged |
+| 92 | INTERRUPTED | INT, TERM or HUP: the patch in flight was reverted and the tree re-hashed (the marker stays) |
+| 93 | REVERT-NOT-REBUILT | after a revert `just node-prebuild` or the rebuild failed or showed no `Compiling` line: the volume may hold the mutant; the run stops, the marker stays, no review |
+
+The in-flight marker is `group-mutants-in-flight` in the worktree's git directory, outside the
+tree. A run that finds it runs `./dev cargo clean` on the group volume first (a cold build costs
+time, never a stale artifact) and removes it; a green review removes it at the end. It holds the
+first tree hash, the run folder and the id of the mutant in flight.
+
+Self-test, docker-free: `bash tools/dev/group-mutants-selftest.sh`, also part of `just
+ci-selftest`. It builds a git fixture (a card worktree with an uncommitted edit and an untracked
+file) and a fake `./dev`, `docker` and `touch` that replay the nextest output of a real group run
+(list lines, a FAIL line below the Summary line, exit 100, `just deny` exit 4). One case per
+verdict and per named exit, plus: an untracked file that changes between hashes, a file hidden
+only by `.git/info/exclude`, an assume-unchanged file, a passing killer next to another failure, a
+disk value planted under the threshold before the second patch, a red tier that runs no mutant,
+the whole call order (tier, lists, baseline, preflight, mutants, review last), no volume create or
+clone call, the mutant environment on every mutant call and only on those, a signal in the middle
+of a mutant that leaves the tree equal to the first hash, a present marker, the real runner with
+its self-copy and its literal bindings (variables of the environment are ignored). It then runs the
+cases against twenty-two planted-bug copies of the library (the revert hash check dropped, any
+nonzero exit counted as a kill, the build exit ignored, any build failure counted as unviable, the
+killer list check dropped, `touch`
+dropped, the rebuild after the revert dropped, `just node-prebuild` after the revert dropped,
+mutants after a red tier, the review before the mutants, `DEV_MIN_FREE_GB=0` accepted,
+`--exclude-standard` in the hash, the INT, TERM and HUP traps dropped (one plant each), a non-Rust patched file with no `Compiling`
+requirement, a failed rebuild after a revert that does not stop the run, a recipe baseline keyed
+without `expect-line`, the baseline list of done keys matched as a substring, the volume not rechecked before a patch, the marker ignored, a timeout counted as a
+kill; the no-op copy comes first and must stay green) and requires each to be caught. The fake
+`touch` models the one fact that matters: cargo recompiles a package only when a file of it was
+touched since the last build.
+
 ## Card worktrees
 
 When work on a card runs in its own git worktree, the tree sits next to the

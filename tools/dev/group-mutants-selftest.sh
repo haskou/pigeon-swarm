@@ -1,0 +1,1314 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Docker-free self-test of the in-place group mutant runner (tools/dev/group-mutants-lib.sh and
+# tools/dev/group-mutants.sh), with planted-bug controls.
+#
+#   bash tools/dev/group-mutants-selftest.sh                 every case, then every planted bug
+#   bash tools/dev/group-mutants-selftest.sh --cases <dir> [--quiet] [case ...]
+#                                                            the cases against the library in <dir>
+#
+# Each case builds a git fixture in a temp directory (a main repository, a card worktree on
+# `card/PS-1`, an uncommitted edit, an untracked file) and a fake `./dev`, `docker` and `touch`
+# that log every call and answer from canned output. The nextest output is taken verbatim from the
+# producer's group run of the card that this runner replaces (a FAIL line below the Summary line,
+# exit 100, the list line format, the deny exit 4).
+#
+# The fake `touch` models the one fact that matters: cargo recompiles a package only when a file
+# of it was touched since the last build, so a runner that never touches a patched file gets no
+# `Compiling` line from the fake build and its verdict is NOT-REBUILT.
+#
+# Planted bugs (mutation control, `ci-crate-mutants.sh` pattern): the library is copied, one exact
+# text is replaced (it must occur once, else the self-test exits 2), and the cases that guard that
+# line must turn red. Plant M0 replaces a text by itself and must stay green.
+# Exit: 0 all green and every planted bug caught; 1 a case is red or a planted bug survived;
+# 2 the self-test itself is broken.
+set -u
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+
+# The plants: <name> <old text> <new text>, applied to a copy of the library.
+# shellcheck disable=SC2016
+PLANT_PY='
+import sys
+path, name = sys.argv[1], sys.argv[2]
+P = {
+ "M0 no-op copy": ("gm_say() {", "gm_say() {"),
+ "revert hash check dropped": ("  gm_verify_tree \"after the revert of $_gm_id\"\n", "  :\n"),
+ "any nonzero rc counted as a kill": ("    100) ;;\n    *) echo ERROR; return 0 ;;", "    100) ;;\n    *) echo KILLED; return 0 ;;"),
+ "build rc ignored": ("  if [ \"$_gm_brc\" -ne 0 ]; then", "  if false; then"),
+ "any build failure counted as unviable": ("    if [ \"$_gm_brc\" = 101 ] && gm_compile_error \"$_gm_dir/$2.log\"; then return 1; fi\n    return 3", "    return 1"),
+ "killer list check dropped": ("          grep -qxF -- \"$_gm_binary $_gm_test\" \"$GM_RUN_DIR/list-$_gm_id.out\" ||", "          true ||"),
+ "touch dropped": ("    \"$GM_TOUCH\" \"$GM_WORKTREE/$_gm_path\" || return 1", "    : \"$GM_WORKTREE/$_gm_path\" || return 1"),
+ "post-revert rebuild dropped": ("    if ! gm_build_check \"$_gm_i\" build2; then", "    if false; then"),
+ "node-prebuild after revert dropped": ("    if ! gm_dev_mutant just node-prebuild >\"$GM_RUN_DIR/$_gm_id/prebuild2.log\" 2>&1; then", "    if false; then"),
+ "mutants run after a red tier": ("  if [ \"$GM_TIER_RED\" = 1 ]; then", "  if [ \"$GM_TIER_RED\" = 99 ]; then"),
+ "review before mutants": ("  gm_check_patches\n  gm_check_killers", "  gm_dev_plain just ci-crate-review $GM_CRATES >/dev/null 2>&1\n  gm_check_patches\n  gm_check_killers"),
+ "DEV_MIN_FREE_GB=0 accepted": ("if [ \"$GM_MIN_FREE_GB\" -lt \"$GM_DEFAULT_MIN_FREE_GB\" ]; then", "if [ \"$GM_MIN_FREE_GB\" -lt 0 ]; then"),
+ "--exclude-standard in the hash": ("\"--others\", \"--exclude-per-directory=.gitignore\")", "\"--others\", \"--exclude-standard\")"),
+ "trap dropped": ("  trap '\''gm_on_signal TERM'\'' TERM\n", "  :\n"),
+ "non-Rust file adds no requirement": ("      *)\n        # Every other patched file too", "      *.rs | */Cargo.toml | Cargo.toml)\n        # Every other patched file too"),
+ "post-revert failure does not stop the run": ("    if [ \"$GM_REVERT_BAD\" = 1 ]; then", "    if false; then"),
+ "INT trap dropped": ("  trap '\''gm_on_signal INT'\'' INT\n", "  :\n"),
+ "HUP trap dropped": ("  trap '\''gm_on_signal HUP'\'' HUP\n", "  :\n"),
+ "just baseline key without expect-line": ("|${GM_M_RECIPE[$_gm_i]}|${GM_M_EXPECT_LINE[$_gm_i]}\"", "|${GM_M_RECIPE[$_gm_i]}\""),
+ "volume not rechecked before a patch": ("gm_disk_check() {\n  gm_volume_idle\n", "gm_disk_check() {\n"),
+ "baseline done-list matched as a substring": ("    if grep -qxF -- \"$_gm_key\" \"$GM_WORK/baselines-done\"; then", "    if grep -qF -- \"$_gm_key\" \"$GM_WORK/baselines-done\"; then"),
+ "marker ignored": ("  if [ -e \"$GM_GITDIR/$GM_MARKER_NAME\" ]; then", "  if false; then"),
+ "TIMEOUT mapped to a kill": ("  if [ \"$_gm_timed_out\" = 1 ]; then echo TIMEOUT; return 0; fi", "  if [ \"$_gm_timed_out\" = 1 ]; then echo KILLED; return 0; fi"),
+}
+old, new = P[name]
+text = open(path).read()
+if text.count(old) != 1:
+    sys.stderr.write("plant %r: the text occurs %d times, wanted once\n" % (name, text.count(old)))
+    sys.exit(2)
+open(path, "w").write(text.replace(old, new))
+'
+
+# plant name -> the cases that guard it.
+PLANTS=(
+  "M0 no-op copy"
+  "revert hash check dropped"
+  "any nonzero rc counted as a kill"
+  "build rc ignored"
+  "any build failure counted as unviable"
+  "killer list check dropped"
+  "touch dropped"
+  "post-revert rebuild dropped"
+  "node-prebuild after revert dropped"
+  "mutants run after a red tier"
+  "review before mutants"
+  "DEV_MIN_FREE_GB=0 accepted"
+  "--exclude-standard in the hash"
+  "trap dropped"
+  "non-Rust file adds no requirement"
+  "post-revert failure does not stop the run"
+  "INT trap dropped"
+  "HUP trap dropped"
+  "just baseline key without expect-line"
+  "volume not rechecked before a patch"
+  "baseline done-list matched as a substring"
+  "marker ignored"
+  "TIMEOUT mapped to a kill"
+)
+plant_cases() {
+  case "$1" in
+    "revert hash check dropped") echo tree_mismatch_untracked ;;
+    "any nonzero rc counted as a kill") echo compile_in_the_run_is_an_error ;;
+    "build rc ignored") echo unviable_hand_patch_is_reported_apart ;;
+    "any build failure counted as unviable") echo only_a_compile_error_is_unviable ;;
+    "killer list check dropped") echo killer_unlisted ;;
+    "touch dropped") echo green_run_kills ;;
+    "post-revert rebuild dropped") echo call_order ;;
+    "node-prebuild after revert dropped") echo call_order ;;
+    "mutants run after a red tier") echo tier_red ;;
+    "review before mutants") echo call_order ;;
+    "DEV_MIN_FREE_GB=0 accepted") echo disk_refused ;;
+    "--exclude-standard in the hash") echo tree_hash_covers_untracked ;;
+    "trap dropped") echo interrupted ;;
+    "non-Rust file adds no requirement") echo non_rust_file_needs_the_compiling_line ;;
+    "post-revert failure does not stop the run") echo revert_not_rebuilt_stops_the_run ;;
+    "INT trap dropped" | "HUP trap dropped") echo interrupted ;;
+    "just baseline key without expect-line") echo just_expect_line_is_checked_in_the_baseline ;;
+    "volume not rechecked before a patch") echo volume_busy_before_a_patch ;;
+    "baseline done-list matched as a substring") echo just_baseline_keys_are_whole_lines ;;
+    "marker ignored") echo stale_marker ;;
+    "TIMEOUT mapped to a kill") echo timeout_is_never_a_kill ;;
+    *) echo '' ;;
+  esac
+}
+
+ALL_CASES=(
+  green_run_kills survive_is_red unviable_hand_patch_is_reported_apart unviable_generated_is_allowed
+  only_a_compile_error_is_unviable every_named_killer_must_fail
+  timeout_is_never_a_kill a_passing_killer_beside_another_failure_is_no_kill compile_in_the_run_is_an_error
+  just_recipe_verdicts missing_touch_is_not_rebuilt repeat_three_needs_every_run generated_kill
+  killer_unlisted baseline_red env_preflight tier_red patch_refused patch_no_op disk_stop
+  tree_mismatch_untracked interrupted stale_marker review_red call_order tree_hash_covers_untracked
+  index_refused worktree_refused volume_refused disk_refused manifest_strict runner_end_to_end
+  runner_refuses_a_foreign_self_dir just_baseline_keys_are_whole_lines non_rust_file_needs_the_compiling_line
+  revert_not_rebuilt_stops_the_run just_expect_line_is_checked_in_the_baseline volume_busy_before_a_patch
+)
+
+# --- the harness ------------------------------------------------------------------------------
+
+QUIET=0
+CASES_RUN=0
+CASES_FAIL=0
+CASE_BAD=0
+CUR=''
+
+note() { if [ "$QUIET" = 0 ]; then echo "$*"; fi; }
+fail() {
+  CASE_BAD=1
+  if [ "$QUIET" = 0 ]; then
+    echo "  FAIL [$CUR]: $*"
+    if [ -f "${FX-/nonexistent}/run.out" ]; then tail -n 14 "$FX/run.out" | sed 's/^/    | /'; fi
+  fi
+}
+expect_rc() { [ "$RC" = "$1" ] || fail "exit $RC, wanted $1"; }
+expect_out() { grep -qF -- "$1" "$FX/run.out" || fail "the output lacks: $1"; }
+expect_no_out() { if grep -qF -- "$1" "$FX/run.out"; then fail "the output has: $1"; fi; }
+expect_call() { grep -qF -- "$1" "$FK/calls.log" || fail "no dev call: $1"; }
+expect_no_call() { if grep -qF -- "$1" "$FK/calls.log" 2>/dev/null; then fail "unexpected dev call: $1"; fi; }
+expect_tree() { [ "$(th)" = "$H_BEFORE" ] || fail "the tree differs from its state before the run"; }
+
+run_case() {
+  CUR=$1
+  CASE_BAD=0
+  case "$1" in
+    green_run_kills) case_green_run_kills ;;
+    survive_is_red) case_survive_is_red ;;
+    unviable_hand_patch_is_reported_apart) case_unviable_hand_patch_is_reported_apart ;;
+    unviable_generated_is_allowed) case_unviable_generated_is_allowed ;;
+    only_a_compile_error_is_unviable) case_only_a_compile_error_is_unviable ;;
+    every_named_killer_must_fail) case_every_named_killer_must_fail ;;
+    timeout_is_never_a_kill) case_timeout_is_never_a_kill ;;
+    a_passing_killer_beside_another_failure_is_no_kill) case_a_passing_killer_beside_another_failure_is_no_kill ;;
+    compile_in_the_run_is_an_error) case_compile_in_the_run_is_an_error ;;
+    just_recipe_verdicts) case_just_recipe_verdicts ;;
+    missing_touch_is_not_rebuilt) case_missing_touch_is_not_rebuilt ;;
+    repeat_three_needs_every_run) case_repeat_three_needs_every_run ;;
+    generated_kill) case_generated_kill ;;
+    killer_unlisted) case_killer_unlisted ;;
+    baseline_red) case_baseline_red ;;
+    env_preflight) case_env_preflight ;;
+    tier_red) case_tier_red ;;
+    patch_refused) case_patch_refused ;;
+    patch_no_op) case_patch_no_op ;;
+    disk_stop) case_disk_stop ;;
+    tree_mismatch_untracked) case_tree_mismatch_untracked ;;
+    interrupted) case_interrupted ;;
+    stale_marker) case_stale_marker ;;
+    review_red) case_review_red ;;
+    call_order) case_call_order ;;
+    tree_hash_covers_untracked) case_tree_hash_covers_untracked ;;
+    index_refused) case_index_refused ;;
+    worktree_refused) case_worktree_refused ;;
+    volume_refused) case_volume_refused ;;
+    disk_refused) case_disk_refused ;;
+    manifest_strict) case_manifest_strict ;;
+    runner_end_to_end) case_runner_end_to_end ;;
+    runner_refuses_a_foreign_self_dir) case_runner_refuses_a_foreign_self_dir ;;
+    just_baseline_keys_are_whole_lines) case_just_baseline_keys_are_whole_lines ;;
+    non_rust_file_needs_the_compiling_line) case_non_rust_file_needs_the_compiling_line ;;
+    revert_not_rebuilt_stops_the_run) case_revert_not_rebuilt_stops_the_run ;;
+    just_expect_line_is_checked_in_the_baseline) case_just_expect_line_is_checked_in_the_baseline ;;
+    volume_busy_before_a_patch) case_volume_busy_before_a_patch ;;
+    *) echo "unknown case: $1" >&2; exit 2 ;;
+  esac
+  if [ "$CASE_BAD" = 0 ]; then note "ok   $1"; else CASES_FAIL=$((CASES_FAIL + 1)); echo "FAIL $1"; fi
+  CASES_RUN=$((CASES_RUN + 1))
+}
+
+# --- canned output ----------------------------------------------------------------------------
+
+# Canned output. The three blocks marked verbatim are the logs of the producer's group run of the
+# card that this runner replaces (the `###` marker lines of that hand script are left out); the
+# timeout block is the nextest output of the probe run for a test killed by slow-timeout; the other
+# blocks are derived from them by changing a status word and say so.
+
+# Verbatim: a mutant killed by one test (exit 100, a FAIL line below the Summary line).
+canned_kill() {
+  cat <<'CANNED'
+   Compiling pigeon-store v0.0.0 (/w/crates/store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.27s
+────────────
+ Nextest run ID b6e8a264-be1a-49b8-b140-09703fbad5b6 with nextest profile: default
+    Starting 3 tests across 1 binary (29 tests and 15 binaries skipped)
+        PASS [   0.423s] (1/3) pigeon-store::database a_short_wal_frame_for_a_data_page_is_refused_and_never_returns_a_row
+        PASS [   0.424s] (2/3) pigeon-store::database a_short_wal_frame_next_to_a_sqlcipher_database_is_refused_by_the_page_hmac
+        FAIL [   0.338s] (3/3) pigeon-store::database the_linked_sqlcipher_is_the_pinned_one_on_openssl_with_the_page_hmac
+  stdout ───
+
+    running 1 test
+    test the_linked_sqlcipher_is_the_pinned_one_on_openssl_with_the_page_hmac ... FAILED
+
+    failures:
+
+    failures:
+        the_linked_sqlcipher_is_the_pinned_one_on_openssl_with_the_page_hmac
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 31 filtered out; finished in 0.34s
+
+  stderr ───
+
+    thread 'the_linked_sqlcipher_is_the_pinned_one_on_openssl_with_the_page_hmac' (2054) panicked at crates/store/tests/database.rs:1474:9:
+    cipher_use_hmac reads "0", expected "1"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.761s] 3 tests run: 2 passed, 1 failed, 29 skipped
+        FAIL [   0.338s] (3/3) pigeon-store::database the_linked_sqlcipher_is_the_pinned_one_on_openssl_with_the_page_hmac
+error: test run failed
+CANNED
+}
+# Verbatim: a mutant killed by two tests of two binaries (both on FAIL lines).
+canned_guards() {
+  cat <<'CANNED'
+   Compiling pigeon-guards v0.0.0 (/w/tools/guards)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.78s
+────────────
+ Nextest run ID 7b8d2dcb-ed23-425b-95ac-f7b05b09862e with nextest profile: default
+    Starting 2 tests across 23 binaries (756 tests skipped)
+        FAIL [   0.002s] (1/2) pigeon-guards rules::tests::every_transitive_pattern_is_literally_a_direct_pattern_and_matches_its_toolkits
+  stdout ───
+
+    running 1 test
+    test rules::tests::every_transitive_pattern_is_literally_a_direct_pattern_and_matches_its_toolkits ... FAILED
+
+    failures:
+
+    failures:
+        rules::tests::every_transitive_pattern_is_literally_a_direct_pattern_and_matches_its_toolkits
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 543 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'rules::tests::every_transitive_pattern_is_literally_a_direct_pattern_and_matches_its_toolkits' (2247) panicked at src/rules.rs:1115:13:
+    sqlcipher-src
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.011s] (2/2) pigeon-guards::fixtures another_crate_reaching_sqlcipher_src_or_libtomcrypt_fails_and_the_store_chain_stays_allowed
+  stdout ───
+
+    running 1 test
+    test another_crate_reaching_sqlcipher_src_or_libtomcrypt_fails_and_the_store_chain_stays_allowed ... FAILED
+
+    failures:
+
+    failures:
+        another_crate_reaching_sqlcipher_src_or_libtomcrypt_fails_and_the_store_chain_stays_allowed
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.01s
+
+  stderr ───
+
+    thread 'another_crate_reaching_sqlcipher_src_or_libtomcrypt_fails_and_the_store_chain_stays_allowed' (2245) panicked at tests/fixtures.rs:847:5:
+    assertion `left == right` failed: [transitive-crypto] pigeon-node: Cargo.lock: native cryptographic toolkit libtomcrypt-sys 1.18.2 is in the dependency closure (pigeon-node -> tomhelper -> libtomcrypt-sys); only pigeon-crypto may have one, apart from the entries of tools/guards/crypto-exceptions.txt (ADR 0004 section 6)
+    [transitive-crypto] pigeon-store: Cargo.lock: native cryptographic toolkit openssl-sys 0.9.117 is in the dependency closure (pigeon-store -> rusqlite -> libsqlite3-sys -> openssl-sys); only pigeon-crypto may have one, apart from the entries of tools/guards/crypto-exceptions.txt (ADR 0004 section 6)
+      left: [(TransitiveCrypto, "pigeon-node"), (TransitiveCrypto, "pigeon-store")]
+     right: [(TransitiveCrypto, "pigeon-node"), (TransitiveCrypto, "pigeon-node")]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.012s] 2 tests run: 0 passed, 2 failed, 756 skipped
+        FAIL [   0.002s] (1/2) pigeon-guards rules::tests::every_transitive_pattern_is_literally_a_direct_pattern_and_matches_its_toolkits
+        FAIL [   0.011s] (2/2) pigeon-guards::fixtures another_crate_reaching_sqlcipher_src_or_libtomcrypt_fails_and_the_store_chain_stays_allowed
+error: test run failed
+CANNED
+}
+# Derived from the block above: the first test fails, the second passes.
+canned_guards_half() {
+  cat <<'CANNED'
+        FAIL [   0.002s] (1/2) pigeon-guards rules::tests::every_transitive_pattern_is_literally_a_direct_pattern_and_matches_its_toolkits
+        PASS [   0.011s] (2/2) pigeon-guards::fixtures another_crate_reaching_sqlcipher_src_or_libtomcrypt_fails_and_the_store_chain_stays_allowed
+────────────
+     Summary [   0.012s] 2 tests run: 1 passed, 1 failed, 756 skipped
+        FAIL [   0.002s] (1/2) pigeon-guards rules::tests::every_transitive_pattern_is_literally_a_direct_pattern_and_matches_its_toolkits
+error: test run failed
+CANNED
+}
+# Derived from the first block: no test fails.
+canned_pass() {
+  cat <<'CANNED'
+────────────
+    Starting 3 tests across 1 binary (29 tests and 15 binaries skipped)
+        PASS [   0.423s] (1/3) pigeon-store::database a_short_wal_frame_for_a_data_page_is_refused_and_never_returns_a_row
+        PASS [   0.424s] (2/3) pigeon-store::database a_short_wal_frame_next_to_a_sqlcipher_database_is_refused_by_the_page_hmac
+        PASS [   0.338s] (3/3) pigeon-store::database the_linked_sqlcipher_is_the_pinned_one_on_openssl_with_the_page_hmac
+────────────
+     Summary [   0.761s] 3 tests run: 3 passed, 29 skipped
+CANNED
+}
+# Derived from the first block: the killer passes and another test of the same run fails (exit 100).
+canned_other_fail() {
+  cat <<'CANNED'
+        PASS [   0.338s] (1/2) pigeon-store::database the_linked_sqlcipher_is_the_pinned_one_on_openssl_with_the_page_hmac
+        FAIL [   0.011s] (2/2) pigeon-store::database the_linked_sqlite_meets_the_residual_floor
+────────────
+     Summary [   0.761s] 2 tests run: 1 passed, 1 failed, 30 skipped
+        FAIL [   0.011s] (2/2) pigeon-store::database the_linked_sqlite_meets_the_residual_floor
+error: test run failed
+CANNED
+}
+# Verbatim from the probe run (nextest 0.9.149): one test fails and one is killed by slow-timeout;
+# the exit code is 100 for both.
+canned_timeout() {
+  cat <<'CANNED'
+     Summary [   2.003s] 3 tests run: 1 passed, 1 failed, 1 timed out, 0 skipped
+        FAIL [   0.001s] (2/3) r3 tests::fails_on_purpose
+     TIMEOUT [   2.003s] (3/3) r3 tests::sleeps_past_the_timeout
+error: test run failed
+CANNED
+}
+# Verbatim: the list line format (`<binary-id> <test>`).
+canned_list() {
+  cat <<'CANNED'
+pigeon-store::database a_database_written_by_sqlcipher_4_14_0_opens_and_reads_under_the_pinned_library
+pigeon-store::database a_short_wal_frame_for_a_data_page_is_refused_and_never_returns_a_row
+pigeon-store::database a_short_wal_frame_next_to_a_sqlcipher_database_is_refused_by_the_page_hmac
+pigeon-store::database the_linked_sqlcipher_is_the_pinned_one_on_openssl_with_the_page_hmac
+pigeon-store::database the_linked_sqlite_meets_the_residual_floor
+CANNED
+}
+# Verbatim: `just deny` refusing a license (exit 4).
+canned_deny_fail() {
+  cat <<'CANNED'
+# Unmatched skips/git allowances are an error: stale exceptions must go.
+cargo deny --locked check -D unmatched-skip -D unmatched-source
+error[rejected]: failed to satisfy license requirements
+   ┌─ /usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sqlcipher-src-419.0.6+sqlcipher-4.19.0-sqlite-3.53.4-libtomcrypt-1.18.2/Cargo.toml:43:37
+   │
+43 │ license = "MIT AND BSD-3-Clause AND blessing AND WTFPL"
+   │            ─────────────────────────━━━━━━━━─────━━━━━
+   │                                     │            │
+   │                                     │            rejected: license is not explicitly allowed
+   │                                     rejected: license is not explicitly allowed
+   │
+   ├ blessing - SQLite Blessing:
+   ├   - No additional metadata available for license
+   ├ WTFPL - Do What The F*ck You Want To Public License:
+   ├   - FSF Free/Libre
+   ├ sqlcipher-src v419.0.6+sqlcipher-4.19.0-sqlite-3.53.4-libtomcrypt-1.18.2
+     └── (build) libsqlite3-sys v0.39.1
+         └── rusqlite v0.41.1
+             ├── pigeon-node v0.0.0
+             └── pigeon-store v0.0.0
+                 └── pigeon-sdk v0.0.0
+                     └── pigeon-cli v0.0.0
+
+advisories ok, bans ok, licenses FAILED, sources ok
+error: recipe `deny` failed on line 249 with exit code 4
+CANNED
+}
+
+# --- the fakes --------------------------------------------------------------------------------
+
+# The fake ./dev: logs every call (sequence, volume, cache switch, extra docker args, argv) and
+# answers from the canned output by the argv and by the `scenario:` line of the (patched) tree.
+emit_fake_dev() {
+  {
+    printf '#!/usr/bin/env bash\nFK=%q\n' "$FK"
+    cat <<'FAKE'
+set -u
+n=$(cat "$FK/seq" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$FK/seq"
+flat=$(printf '%s ' "$@" | tr '\n' ' ')
+printf '%s vol=%s sccache=%s dargs=%s :: %s\n' "$n" "${DEV_VOL_TARGET-}" "${DEV_SCCACHE-}" "${DEV_DOCKER_ARGS-}" "${flat% }" >>"$FK/calls.log"
+rc_of() { cat "$FK/rc.$1" 2>/dev/null || echo 0; }
+bump() { c=$(cat "$FK/count.$1" 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" >"$FK/count.$1"; echo "$c"; }
+scenario() { grep -h 'scenario: ' crates/store/src/lib.rs deny.toml crates/store/data.txt | sed 's/.*scenario: //' | grep -v '^none$' | head -n1; }
+stage() { echo "$1 ran"; exit "$(rc_of "$1")"; }
+case "$*" in
+  "df -Pk /target")
+    c=$(bump df); avail=$(sed -n "${c}p" "$FK/disk" 2>/dev/null); [ -n "$avail" ] || avail=$(tail -n1 "$FK/disk" 2>/dev/null)
+    [ -n "$avail" ] || avail=104857600
+    printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda1 209715200 104857600 %s 50%% /target\n' "$avail" ;;
+  "just flows") stage flows ;;
+  "just reuse") stage reuse ;;
+  "just doc") stage doc ;;
+  "just ci-crate-review "*) stage review ;;
+  "just ci-crate "*) stage ci-crate ;;
+  "cargo clean") echo cleaned ;;
+  "just node-prebuild")
+    k=$(bump nodecall)
+    if [ "$(cat "$FK/fail-node-call" 2>/dev/null)" = "$k" ]; then echo 'error: the node build failed'; exit 1; fi
+    case "$(scenario)" in
+      nodeunv) echo 'error: could not compile `pigeon-node` (bin "pigeon-node") due to 1 previous error'; exit 101 ;;
+      noderefuse) echo 'dev: the Docker disk is nearly full: 3 GiB free, at least 10 GiB needed.'; exit 1 ;;
+    esac
+    exit "$(rc_of node-prebuild)" ;;
+  "cargo nextest list "*) cat "$FK/list.out"; exit "$(rc_of list)" ;;
+  "cargo test --no-run "*)
+    sc=$(scenario)
+    k=$(bump buildcall)
+    if [ "$(cat "$FK/fail-build-call" 2>/dev/null)" = "$k" ]; then echo 'dev: the Docker disk is nearly full: 3 GiB free, at least 10 GiB needed.'; exit 1; fi
+    if [ -s "$FK/touched" ]; then
+      sort -u "$FK/touched" | while IFS= read -r f; do
+        case "$f" in
+          */crates/store/*) echo '   Compiling pigeon-store v0.0.0 (/w/crates/store)' ;;
+          */crates/node/*) echo '   Compiling pigeon-node v0.0.0 (/w/crates/node)' ;;
+        esac
+      done | sort -u
+      : >"$FK/touched"
+    fi
+    if [ "$sc" = unviable ]; then echo 'error[E0308]: mismatched types'; echo 'error: could not compile `pigeon-store` (lib test) due to 1 previous error'; exit 101; fi
+    if [ "$sc" = refuse ]; then echo 'dev: the Docker disk is nearly full: 3 GiB free, at least 10 GiB needed.'; exit 1; fi
+    echo '    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.27s' ;;
+  "sh -c test "*)
+    if [ -e "$FK/env-broken" ] || [ "${DEV_DOCKER_ARGS-}" != '-e CARGO_INCREMENTAL=0' ] || [ "${DEV_SCCACHE-}" != 0 ]; then echo 'CARGO_INCREMENTAL is not 0'; exit 1; fi ;;
+  "sh -c export PIGEON_NODE_BIN="*)
+    sc=$(scenario); k=$(bump "run.$sc")
+    case "$sc" in
+      kill) cat "$FK/canned/kill"; exit 100 ;;
+      guards) cat "$FK/canned/guards"; exit 100 ;;
+      guardshalf) cat "$FK/canned/guardshalf"; exit 100 ;;
+      dirty) cat "$FK/canned/kill"; echo changed >>crates/store/new.rs; exit 100 ;;
+      term) kill -TERM "$PPID"; cat "$FK/canned/kill"; exit 100 ;;
+      int) kill -INT "$PPID"; cat "$FK/canned/kill"; exit 100 ;;
+      hup) kill -HUP "$PPID"; cat "$FK/canned/kill"; exit 100 ;;
+      flaky) if [ "$k" = 1 ]; then cat "$FK/canned/kill"; exit 100; fi; cat "$FK/canned/pass" ;;
+      timeout) cat "$FK/canned/timeout"; exit 100 ;;
+      otherfail) cat "$FK/canned/otherfail"; exit 100 ;;
+      compile) echo 'error: could not compile `pigeon-store` (lib test)'; exit 101 ;;
+      killgen) cat "$FK/canned/otherfail"; exit 100 ;;
+      "") rc=$(rc_of baseline); if [ "$rc" != 0 ]; then cat "$FK/canned/otherfail"; exit "$rc"; fi; cat "$FK/canned/pass" ;;
+      *) cat "$FK/canned/pass" ;;
+    esac ;;
+  "just deny")
+    sc=$(scenario)
+    case "$sc" in
+      denyfail) cat "$FK/canned/deny"; exit 4 ;;
+      denynoline) echo 'error: something else'; exit 4 ;;
+      *) echo 'advisories ok, bans ok, licenses ok, sources ok' ;;
+    esac ;;
+  *) echo "fake dev: unknown call: $*" >&2; exit 99 ;;
+esac
+FAKE
+  } >"$1"
+  chmod +x "$1"
+}
+
+emit_fake_docker() {
+  {
+    printf '#!/usr/bin/env bash\nFK=%q\n' "$FK"
+    cat <<'FAKE'
+echo "$*" >>"$FK/docker.log"
+case "${1-} ${2-}" in
+  "volume inspect") if [ -e "$FK/no-volume" ]; then exit 1; fi; echo "$3" ;;
+  "ps -q")
+    c=$(cat "$FK/ps-count" 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" >"$FK/ps-count"
+    cat "$FK/ps-out" 2>/dev/null
+    from=$(cat "$FK/ps-busy-from" 2>/dev/null || echo 0)
+    if [ "$from" != 0 ] && [ "$c" -ge "$from" ]; then echo abc123; fi
+    exit 0 ;;
+  *) echo "fake docker: unexpected call: $*" >&2; exit 99 ;;
+esac
+FAKE
+  } >"$1"
+  chmod +x "$1"
+}
+
+emit_fake_touch() {
+  {
+    printf '#!/usr/bin/env bash\nFK=%q\n' "$FK"
+    cat <<'FAKE'
+if [ ! -e "$FK/touch-lost" ]; then
+  for f in "$@"; do echo "$f" >>"$FK/touched"; done
+fi
+exec /usr/bin/touch "$@"
+FAKE
+  } >"$1"
+  chmod +x "$1"
+}
+
+# --- the fixture ------------------------------------------------------------------------------
+
+fx_git() { git -C "$WT" "$@"; }
+
+# mk_scn <patch name> <file> <scenario>: a patch that changes the `scenario: none` line.
+mk_scn() {
+  python3 -I -c 'import sys
+p, m = sys.argv[1:3]
+t = open(p).read()
+assert "scenario: none" in t
+open(p, "w").write(t.replace("scenario: none", "scenario: " + m, 1))' "$WT/$2" "$3" || exit 2
+  fx_git diff -- "$2" >"$PD/$1.patch"
+  fx_git checkout -q -- "$2"
+}
+
+# mk_edit <patch name> <command...>: run a command in the worktree, keep its diff, reset it.
+mk_edit() {
+  _name=$1
+  shift
+  (cd "$WT" && "$@") || exit 2
+  fx_git add -A
+  fx_git diff --cached -M --binary >"$PD/$_name.patch"
+  fx_git reset -q --hard
+}
+
+fx_new() {
+  FX=$T/$1
+  FK=$FX/fk
+  PD=$FX/patches
+  OUTD=$FX/out
+  MAIN=$FX/main
+  WT=$FX/wt
+  MF=$FX/manifest
+  mkdir -p "$FK/canned" "$PD" "$OUTD" "$FX/bin" "$FX/tmp" "$MAIN"
+  : >"$FK/calls.log"
+  canned_kill >"$FK/canned/kill"
+  canned_guards >"$FK/canned/guards"
+  canned_guards_half >"$FK/canned/guardshalf"
+  canned_pass >"$FK/canned/pass"
+  canned_other_fail >"$FK/canned/otherfail"
+  canned_timeout >"$FK/canned/timeout"
+  canned_deny_fail >"$FK/canned/deny"
+  canned_list >"$FK/list.out"
+  emit_fake_docker "$FX/bin/docker"
+  emit_fake_touch "$FX/bin/touch"
+  git -C "$MAIN" init -q -b main || exit 2
+  mkdir -p "$MAIN/crates/store/src" "$MAIN/crates/node/src" "$MAIN/tools/dev"
+  printf '[workspace]\nmembers = ["crates/store", "crates/node"]\nresolver = "2"\n' >"$MAIN/Cargo.toml"
+  printf '[package]\nname = "pigeon-store"\nversion = "0.0.0"\n' >"$MAIN/crates/store/Cargo.toml"
+  printf '[package]\nname = "pigeon-node"\nversion = "0.0.0"\n' >"$MAIN/crates/node/Cargo.toml"
+  local body='// fixture crate
+pub fn a() -> u32 { 1 }
+pub fn b() -> u32 { 2 }
+pub fn c() -> u32 { 3 }
+// scenario: none
+pub fn d() -> u32 { 4 }
+pub fn e() -> u32 { 5 }
+pub fn f() -> u32 { 6 }
+pub fn g() -> u32 { 7 }
+'
+  printf '%s' "$body" >"$MAIN/crates/store/src/lib.rs"
+  printf '%s' "$body" >"$MAIN/crates/store/src/other.rs"
+  printf '%s' "$body" >"$MAIN/crates/node/src/lib.rs"
+  printf 'a\nb\nc\nd = 1\ne\nf\ng\nh\n' >"$MAIN/tools/dev/x.sh"
+  printf 'one\ntwo\nthree\n# scenario: none\nfive\nsix\nseven\n' >"$MAIN/crates/store/data.txt"
+  printf '# deny\n[licenses]\nallow = []\n# scenario: none\nconfirm = true\n[bans]\nmultiple = "deny"\n[sources]\nunknown = "deny"\n' >"$MAIN/deny.toml"
+  printf 'recipe:\n\techo hi\n' >"$MAIN/justfile"
+  printf '\000\001\002\003' >"$MAIN/blob.bin"
+  printf 'target/\n' >"$MAIN/.gitignore"
+  printf '# Cargo.lock\nversion = 4\n' >"$MAIN/Cargo.lock"
+  emit_fake_dev "$MAIN/dev"
+  git -C "$MAIN" add -A
+  git -C "$MAIN" commit -q -m fixture || exit 2
+  git -C "$MAIN" worktree add -q -b card/PS-1 "$WT" || exit 2
+  WT=$(cd "$WT" && pwd -P)
+  # The patches, cut from the clean tree.
+  for s in kill survive timeout otherfail compile unviable dirty term flaky killgen guards guardshalf refuse nodeunv noderefuse int hup; do mk_scn "$s" crates/store/src/lib.rs "$s"; done
+  for s in denyfail denynoline denyok; do mk_scn "$s" deny.toml "$s"; done
+  mk_scn datakill crates/store/data.txt kill
+  mk_scn datasurvive crates/store/data.txt survive
+  mk_edit create sh -c 'printf "x\n" >crates/store/src/new_file.rs'
+  mk_edit delete git rm -q crates/store/src/other.rs
+  mk_edit rename git mv crates/store/src/other.rs crates/store/src/renamed.rs
+  mk_edit mode chmod +x crates/store/src/other.rs
+  mk_edit binary sh -c 'printf "\\377\\376" >blob.bin'
+  mk_edit dev sh -c 'echo "# edit" >>dev'
+  mk_edit justfile sh -c 'echo "# edit" >>justfile'
+  mk_edit tooldev sh -c 'sed "s/^d = 1/d = 2/" tools/dev/x.sh >tools/dev/x.sh.new && mv tools/dev/x.sh.new tools/dev/x.sh'
+  sed 's/^ pub fn c() -> u32 { 3 }/ pub fn c() -> u32 { 33 }/; s/^ pub fn d() -> u32 { 4 }/ pub fn d() -> u32 { 44 }/' "$PD/kill.patch" >"$PD/stale.patch"
+  # A hunk that replaces a line by itself: it applies and changes nothing.
+  python3 -I -c 'import sys
+lines = open(sys.argv[1]).read().split("\n")
+out = ["--- a/crates/store/src/lib.rs", "+++ b/crates/store/src/lib.rs", "@@ -2,7 +2,7 @@"]
+out += [" " + l for l in lines[1:4]] + ["-" + lines[4], "+" + lines[4]] + [" " + l for l in lines[5:8]]
+open(sys.argv[2], "w").write("\n".join(out) + "\n")' "$WT/crates/store/src/lib.rs" "$PD/noop.patch" || exit 2
+  # A patch of a file that exists only untracked.
+  printf 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n' >"$WT/crates/store/new.rs"
+  printf 'one\ntwo\nthree\nFOUR\nfive\nsix\nseven\n' >"$FX/new.rs.changed"
+  (cd "$WT" && diff -u --label a/crates/store/new.rs --label b/crates/store/new.rs crates/store/new.rs "$FX/new.rs.changed") >"$PD/untracked.patch"
+  # The group tree: a tracked edit not committed yet, and the untracked file above.
+  echo 'pub fn extra() {}' >>"$WT/crates/store/src/other.rs"
+  H_BEFORE=$(th)
+  RC=''
+}
+
+th() { GM_WORKTREE=$WT gm_tree_hash "$FX/snap.tmp"; }
+
+FILTER_STORE='binary(database)&test(/the_linked_sqlcipher_is_the_pinned|a_short_wal_frame/)'
+KILLER1='pigeon-store::database/the_linked_sqlcipher_is_the_pinned_one_on_openssl_with_the_page_hmac'
+mf_head() { printf 'worktree %s\nvolume pigeon-target-ps-1\noutdir %s\ncrates pigeon-store pigeon-node\n' "$WT" "$OUTD"; }
+mf_nextest() { # <id> <patch name> [extra fields]
+  printf 'mutant id=%s card=PS-1 patch=%s/%s.patch kind=nextest pkg=pigeon-store filter=%s killer=%s' "$1" "$PD" "$2" "$FILTER_STORE" "$KILLER1"
+  shift 2
+  for _f in "$@"; do printf ' %s' "$_f"; done
+  printf '\n'
+}
+mf_raw() { # <id> <patch name> <selection words> <filter> <binary-id>/<test>...
+  _id=$1
+  _pn=$2
+  _sel=$3
+  _flt=$4
+  shift 4
+  printf 'mutant id=%s card=PS-1 patch=%s/%s.patch kind=nextest' "$_id" "$PD" "$_pn"
+  for _w in $_sel; do
+    case "$_w" in
+      -p) printf ' pkg=' ;;
+      --manifest-path) printf ' manifest=' ;;
+      *) printf '%s' "$_w" ;;
+    esac
+  done
+  printf ' filter=%s' "$_flt"
+  for _k in "$@"; do printf ' killer=%s' "$_k"; done
+  printf '\n'
+}
+# shellcheck disable=SC2329 # called by name through one()
+mf_generated() { printf 'mutant id=%s card=PS-1 patch=%s/%s.patch kind=generated pkg=pigeon-store filter=%s\n' "$1" "$PD" "$2" "$FILTER_STORE"; }
+# shellcheck disable=SC2329 # called by name through one()
+mf_deny() { printf 'mutant id=%s card=PS-1 patch=%s/%s.patch kind=just recipe=deny expect-rc=4 expect-line=licenses%%20FAILED\n' "$1" "$PD" "$2"; }
+
+# run_gm: gm_main in a subshell from the worktree root, with the fakes bound.
+run_gm() {
+  ( cd "$WT" && GM_DEV=$WT/dev GM_DOCKER=$FX/bin/docker GM_TOUCH=$FX/bin/touch gm_main "$MF" ) >"$FX/run.out" 2>&1
+  RC=$?
+}
+one() { { mf_head; "$@"; } >"$MF"; run_gm; }
+
+# --- the cases --------------------------------------------------------------------------------
+
+case_green_run_kills() {
+  fx_new green
+  one mf_nextest m1 kill
+  expect_rc 0
+  expect_out 'mutant m1 card PS-1 kind nextest KILLED'
+  expect_out 'pigeon-store::database the_linked_sqlcipher_is_the_pinned_one_on_openssl_with_the_page_hmac'
+  expect_out 'GREEN'
+  expect_tree
+  ls "$FX"/out/group-mutants-*/report.txt >/dev/null 2>&1 || fail "no report file in the outdir"
+  grep -q '^tree-hash-h0 [0-9a-f]\{64\}$' "$FX"/out/group-mutants-*/report.txt || fail "the report lacks the full 64 hex tree hash"
+  [ ! -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the in-flight marker is left after a green run"
+}
+
+case_survive_is_red() {
+  fx_new survive
+  one mf_nextest m1 survive
+  expect_rc 1
+  expect_out 'SURVIVED'
+  expect_no_out ' KILLED free-kib'
+  expect_tree
+}
+
+case_unviable_hand_patch_is_reported_apart() {
+  fx_new unviable
+  one mf_nextest m1 unviable
+  expect_rc 1
+  expect_out 'UNVIABLE'
+  expect_no_out ' KILLED free-kib'
+  # Only the baseline runs the killer command: an unviable mutant is never tested.
+  [ "$(grep -c 'cargo nextest run' "$FK/calls.log")" = 1 ] || fail "the killer command ran on an unviable mutant"
+  expect_tree
+}
+
+case_unviable_generated_is_allowed() {
+  fx_new unvgen
+  one mf_generated g1 unviable
+  expect_rc 0
+  expect_out 'UNVIABLE'
+  expect_tree
+}
+
+case_timeout_is_never_a_kill() {
+  fx_new timeout
+  # The probe run's output: r3 tests::fails_on_purpose fails, r3 tests::sleeps_past_the_timeout times out.
+  printf 'r3 tests::fails_on_purpose\nr3 tests::sleeps_past_the_timeout\n' >"$FK/list.out"
+  { mf_head; mf_raw m1 timeout '-p pigeon-store' 'binary(r3)' 'r3/tests::sleeps_past_the_timeout'; } >"$MF"
+  run_gm
+  expect_rc 1
+  expect_out ' TIMEOUT free-kib'
+  expect_no_out ' KILLED free-kib'
+  { mf_head; mf_raw m1 timeout '-p pigeon-store' 'binary(r3)' 'r3/tests::fails_on_purpose' 'r3/tests::sleeps_past_the_timeout'; } >"$MF"
+  run_gm
+  expect_rc 1
+  expect_out ' TIMEOUT free-kib'
+  expect_no_out ' KILLED free-kib'
+  # A FAIL line next to a TIMEOUT line still kills for the test that failed.
+  { mf_head; mf_raw m1 timeout '-p pigeon-store' 'binary(r3)' 'r3/tests::fails_on_purpose'; } >"$MF"
+  run_gm
+  expect_rc 0
+  expect_out ' KILLED free-kib'
+}
+
+case_only_a_compile_error_is_unviable() {
+  fx_new compileonly
+  # cargo's own failure (exit 101 and its message): UNVIABLE, allowed for a generated mutant.
+  one mf_generated g1 unviable
+  expect_rc 0
+  expect_out ' UNVIABLE free-kib'
+  # A disk refusal of ./dev in the build step is an ERROR, not an unviable mutant.
+  one mf_generated g1 refuse
+  expect_rc 1
+  expect_out ' ERROR free-kib'
+  expect_no_out ' UNVIABLE free-kib'
+  # The same in the prebuilt node of the mutated tree.
+  one mf_generated g1 nodeunv
+  expect_rc 0
+  expect_out ' UNVIABLE free-kib'
+  one mf_generated g1 noderefuse
+  expect_rc 1
+  expect_out ' ERROR free-kib'
+  expect_no_out ' UNVIABLE free-kib'
+  expect_tree
+}
+
+# Two killers of two binaries (the guard fixtures of the producer's run): both must be on FAIL lines.
+case_every_named_killer_must_fail() {
+  fx_new twokillers
+  printf 'pigeon-guards rules::tests::every_transitive_pattern_is_literally_a_direct_pattern_and_matches_its_toolkits\npigeon-guards::fixtures another_crate_reaching_sqlcipher_src_or_libtomcrypt_fails_and_the_store_chain_stays_allowed\n' >"$FK/list.out"
+  _k1='pigeon-guards/rules::tests::every_transitive_pattern_is_literally_a_direct_pattern_and_matches_its_toolkits'
+  _k2='pigeon-guards::fixtures/another_crate_reaching_sqlcipher_src_or_libtomcrypt_fails_and_the_store_chain_stays_allowed'
+  { mf_head; mf_raw m4 guards '--manifest-path tools/guards/Cargo.toml' 'test(/every_transitive|another_crate/)' "$_k1" "$_k2"; } >"$MF"
+  run_gm
+  expect_rc 0
+  expect_out ' KILLED free-kib'
+  expect_out 'pigeon-guards::fixtures another_crate_reaching'
+  { mf_head; mf_raw m4 guardshalf '--manifest-path tools/guards/Cargo.toml' 'test(/every_transitive|another_crate/)' "$_k1" "$_k2"; } >"$MF"
+  run_gm
+  expect_rc 1
+  expect_no_out ' KILLED free-kib'
+  expect_out ' ERROR free-kib'
+  expect_tree
+}
+
+case_a_passing_killer_beside_another_failure_is_no_kill() {
+  fx_new otherfail
+  one mf_nextest m1 otherfail
+  expect_rc 1
+  expect_out ' ERROR free-kib'
+  expect_no_out ' KILLED free-kib'
+}
+
+case_compile_in_the_run_is_an_error() {
+  fx_new compile
+  one mf_nextest m1 compile
+  expect_rc 1
+  expect_out 'ERROR'
+  expect_no_out ' KILLED free-kib'
+}
+
+case_just_recipe_verdicts() {
+  fx_new just
+  one mf_deny d1 denyfail
+  expect_rc 0
+  expect_out 'mutant d1 card PS-1 kind just KILLED'
+  expect_no_call '--no-run'
+  one mf_deny d1 denynoline
+  expect_rc 1
+  expect_out 'ERROR'
+  one mf_deny d1 denyok
+  expect_rc 1
+  expect_out 'SURVIVED'
+}
+
+case_missing_touch_is_not_rebuilt() {
+  fx_new notouch
+  : >"$FK/touch-lost"
+  one mf_nextest m1 kill
+  # No Compiling line after the revert either: the run stops (see revert_not_rebuilt_stops_the_run).
+  expect_rc 93
+  expect_out ' NOT-REBUILT free-kib'
+  expect_no_out ' KILLED free-kib'
+}
+
+case_repeat_three_needs_every_run() {
+  fx_new repeat
+  one mf_nextest m1 kill repeat=3
+  expect_rc 0
+  expect_out 'm1 run 3/3: KILLED'
+  fx_new repeatflaky
+  one mf_nextest m1 flaky repeat=3
+  expect_rc 1
+  expect_out 'm1 run 3/3: SURVIVED'
+  expect_no_out ' KILLED free-kib'
+}
+
+case_generated_kill() {
+  fx_new gen
+  one mf_generated g1 killgen
+  expect_rc 0
+  expect_out 'mutant g1 card PS-1 kind generated KILLED'
+  expect_out 'the_linked_sqlite_meets_the_residual_floor'
+  one mf_generated g1 survive
+  expect_rc 1
+  expect_out 'SURVIVED'
+}
+
+case_killer_unlisted() {
+  fx_new unlisted
+  grep -v 'the_linked_sqlcipher_is_the_pinned' "$FK/list.out" >"$FK/list.tmp"
+  mv "$FK/list.tmp" "$FK/list.out"
+  one mf_nextest m1 kill
+  expect_rc 86
+  expect_out 'KILLER-UNLISTED'
+  expect_no_call '--no-run'
+  expect_tree
+  canned_list >"$FK/list.out"
+  echo 1 >"$FK/rc.list"
+  one mf_nextest m1 kill
+  expect_rc 86
+  rm -f "$FK/rc.list"
+  : >"$FK/list.out"
+  one mf_generated g1 killgen
+  expect_rc 86
+  expect_no_call '--no-run'
+}
+
+case_baseline_red() {
+  fx_new baseline
+  echo 1 >"$FK/rc.baseline"
+  one mf_nextest m1 kill
+  expect_rc 87
+  expect_out 'BASELINE-RED'
+  expect_no_call '--no-run'
+  expect_tree
+  fx_new baselinenode
+  echo 1 >"$FK/rc.node-prebuild"
+  one mf_nextest m1 kill
+  expect_rc 87
+}
+
+case_env_preflight() {
+  fx_new env
+  : >"$FK/env-broken"
+  one mf_nextest m1 kill
+  expect_rc 88
+  expect_out 'ENV-PREFLIGHT'
+  expect_no_call '--no-run'
+  expect_tree
+}
+
+case_tier_red() {
+  fx_new tier
+  echo 1 >"$FK/rc.flows"
+  one mf_nextest m1 kill
+  expect_rc 84
+  expect_out 'TIER-RED'
+  expect_call 'just ci-crate pigeon-store pigeon-node'
+  expect_no_call 'cargo nextest'
+  expect_no_call '--no-run'
+  expect_no_call 'ci-crate-review'
+  expect_tree
+  fx_new tierextra
+  echo 1 >"$FK/rc.doc"
+  { mf_head; printf 'extra docs just doc\n'; mf_nextest m1 kill; } >"$MF"
+  run_gm
+  expect_rc 84
+  expect_call 'just doc'
+  expect_no_call '--no-run'
+}
+
+case_patch_refused() {
+  fx_new refused
+  for p in stale create delete rename mode binary dev justfile tooldev untracked; do
+    : >"$FK/calls.log"
+    one mf_nextest m1 "$p"
+    expect_rc 85
+    expect_out PATCH-REFUSED
+    expect_no_call '--no-run'
+    expect_no_call 'nextest'
+    expect_tree
+  done
+  # A patch file inside the worktree would itself change the tree it is applied to.
+  cp "$PD/kill.patch" "$WT/inside.patch"
+  { mf_head; printf 'mutant id=m1 card=PS-1 patch=%s/inside.patch kind=nextest pkg=pigeon-store filter=%s killer=%s\n' "$WT" "$FILTER_STORE" "$KILLER1"; } >"$MF"
+  run_gm
+  expect_rc 85
+  rm -f "$WT/inside.patch"
+}
+
+case_patch_no_op() {
+  fx_new noop
+  one mf_nextest m1 noop
+  expect_rc 91
+  expect_out 'PATCH-NO-OP'
+  expect_tree
+}
+
+case_disk_stop() {
+  fx_new diskstop
+  # 100 GiB before patch 1, 10 GiB before patch 2 (the stop is at 10 + 5 GiB).
+  printf '104857600\n10485760\n' >"$FK/disk"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+  run_gm
+  expect_rc 89
+  expect_out 'DISK-STOP'
+  expect_out 'mutant m1 card PS-1 kind nextest KILLED'
+  # Mutant 1 built twice (patched, reverted); mutant 2 never reached a build.
+  [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 2 ] || fail "mutant 2 was built after the disk stop"
+  expect_tree
+}
+
+case_tree_mismatch_untracked() {
+  fx_new mismatch
+  one mf_nextest m1 dirty
+  expect_rc 90
+  expect_out 'TREE-MISMATCH'
+  [ -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the in-flight marker is gone after a tree mismatch"
+}
+
+case_interrupted() {
+  # A shell started in the background inherits an ignored INT and cannot trap it: say so.
+  if [ -z "$(trap 'true' INT; trap -p INT)" ]; then fail "INT is ignored here (the self-test was started as a background job); run it in the foreground"; fi
+  for sig in term int hup; do
+    fx_new "sig$sig"
+    one mf_nextest m1 "$sig"
+    expect_rc 92
+    expect_out 'interrupted'
+    grep -q 'scenario: none' "$WT/crates/store/src/lib.rs" || fail "$sig: the patch is still applied after the signal"
+    expect_tree
+    [ -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "$sig: the in-flight marker is gone after an interruption"
+  done
+}
+
+# A patched file that is not Rust (an include_str! input, a .proto) also needs the Compiling evidence.
+case_non_rust_file_needs_the_compiling_line() {
+  fx_new datafile
+  { mf_head; mf_nextest m1 datakill; } >"$MF"
+  run_gm
+  expect_rc 0
+  expect_out ' KILLED free-kib'
+  : >"$FK/touch-lost"
+  run_gm
+  expect_out ' NOT-REBUILT free-kib'
+  expect_no_out ' KILLED free-kib'
+}
+
+# A failed rebuild after the revert leaves the volume unproven: the run stops red, keeps the marker
+# and runs no review.
+case_revert_not_rebuilt_stops_the_run() {
+  fx_new revertnode
+  echo 3 >"$FK/fail-node-call"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+  run_gm
+  expect_rc 93
+  expect_out 'REVERT-NOT-REBUILT'
+  expect_no_call 'ci-crate-review'
+  [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 2 ] || fail "a second mutant was built after the failed rebuild"
+  [ -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the marker is gone"
+  expect_tree
+  fx_new revertbuild
+  echo 2 >"$FK/fail-build-call"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+  run_gm
+  expect_rc 93
+  expect_no_call 'ci-crate-review'
+  expect_tree
+}
+
+# A second recipe mutant with another expect-line is checked against the baseline too.
+case_just_expect_line_is_checked_in_the_baseline() {
+  fx_new justline
+  { mf_head; mf_deny d1 denyfail; printf 'mutant id=d2 card=PS-1 patch=%s/denyfail.patch kind=just recipe=deny expect-rc=4 expect-line=licenses%%20ok\n' "$PD"; } >"$MF"
+  run_gm
+  expect_rc 87
+  expect_out 'BASELINE-RED'
+  expect_tree
+}
+
+# An expect-line that is a prefix of an earlier one (`licenses` inside `licenses FAILED`) is its own
+# baseline key: the green baseline output holds `licenses`, so the second mutant is refused.
+case_just_baseline_keys_are_whole_lines() {
+  fx_new justprefix
+  { mf_head; mf_deny d1 denyfail; printf 'mutant id=d2 card=PS-1 patch=%s/denyfail.patch kind=just recipe=deny expect-rc=4 expect-line=licenses\n' "$PD"; } >"$MF"
+  run_gm
+  expect_rc 87
+  expect_out 'BASELINE-RED'
+  expect_out 'd2'
+  expect_tree
+}
+
+# The volume is checked again before every patch.
+case_volume_busy_before_a_patch() {
+  fx_new busy
+  # docker ps call 1 is the preflight, 2 the check before patch 1, 3 the check before patch 2.
+  echo 3 >"$FK/ps-busy-from"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+  run_gm
+  expect_rc 81
+  expect_out ' KILLED free-kib'
+  [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 2 ] || fail "mutant 2 was built on a busy volume"
+  expect_tree
+}
+
+case_stale_marker() {
+  fx_new stale
+  printf 'h0 stale\nrun x\n' >"$MAIN/.git/worktrees/wt/group-mutants-in-flight"
+  one mf_nextest m1 kill
+  expect_rc 0
+  [ "$(sed -n '1p' "$FK/calls.log" | sed 's/.*:: //')" = 'cargo clean' ] || fail "the first dev call is not cargo clean"
+  [ ! -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the marker is left"
+  expect_out 'stale-state'
+}
+
+case_review_red() {
+  fx_new review
+  echo 1 >"$FK/rc.review"
+  one mf_nextest m1 kill
+  expect_rc 1
+  expect_out 'ci-crate-review failed'
+  [ -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the marker is gone after a red review"
+}
+
+# The whole call sequence, from the fake dev log.
+case_call_order() {
+  fx_new order
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+  run_gm
+  expect_rc 1
+  python3 -I -c 'import re, sys
+lines = open(sys.argv[1]).read().splitlines()
+tags = []
+for line in lines:
+    head, _, argv = line.partition(" :: ")
+    if " vol=pigeon-target-ps-1 " not in head + " ":
+        print("a dev call without the group volume: " + line); sys.exit(1)
+    cache = re.search(r"sccache=(\S*)", head).group(1)
+    dargs = head.split("dargs=", 1)[1]
+    mutant_env = (cache == "0" and dargs == "-e CARGO_INCREMENTAL=0")
+    if argv.startswith("df -Pk"): tag = "D"
+    elif argv == "just flows": tag = "f"
+    elif argv == "just reuse": tag = "u"
+    elif argv.startswith("just ci-crate-review"): tag = "V"
+    elif argv.startswith("just ci-crate"): tag = "C"
+    elif argv.startswith("cargo nextest list"): tag = "L"
+    elif argv == "just node-prebuild": tag = "N"
+    elif argv.startswith("cargo test --no-run"): tag = "B"
+    elif argv.startswith("sh -c test"): tag = "E"
+    elif "cargo nextest run" in argv: tag = "R"
+    else: print("unclassified call: " + line); sys.exit(1)
+    tags.append((tag, mutant_env, cache, dargs))
+seq = "".join(t[0] for t in tags)
+print(seq)
+# The mutant containers: B, E and R after the preflight, N after the first mutant, nothing else.
+phase = seq.index("E")
+for index, (tag, mutant_env, cache, dargs) in enumerate(tags):
+    in_mutants = index >= phase and tag in "BNER"
+    if tag == "N" and index < phase: in_mutants = False
+    if in_mutants and not mutant_env:
+        print("a mutant call without DEV_SCCACHE=0 and -e CARGO_INCREMENTAL=0: %d %s" % (index, tag)); sys.exit(1)
+    if not in_mutants and mutant_env:
+        print("a non-mutant call with the mutant environment: %d %s" % (index, tag)); sys.exit(1)
+    if not in_mutants and (cache != "1" or dargs != ""):
+        print("a non-mutant call without the cache on: %d %s" % (index, tag)); sys.exit(1)
+' "$FK/calls.log" >"$FX/order.out" 2>&1 || fail "call order: $(cat "$FX/order.out")"
+  # tier (f u C), killer lists (L L), baseline (N R), preflight (E), per mutant D B N R N B, review V.
+  [ "$(sed -n '1p' "$FX/order.out")" = fuCLLNREDBNRNBDBNRNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
+  _extra=$(grep -vE '^(volume inspect|ps -q)' "$FK/docker.log")
+  if [ -n "$_extra" ]; then fail "docker was called for more than volume inspect and ps: $(cat "$FK/docker.log")"; fi
+}
+
+case_tree_hash_covers_untracked() {
+  fx_new hash
+  local h1 h2 h3 h4 h5
+  h1=$(th)
+  [ "$(th)" = "$h1" ] || fail "the hash is not stable"
+  [ "${#h1}" = 64 ] || fail "the hash is not the full sha256"
+  echo more >>"$WT/crates/store/new.rs"
+  h2=$(th)
+  [ "$h2" != "$h1" ] || fail "a changed untracked file does not change the hash"
+  mkdir -p "$MAIN/.git/info"
+  echo 'hidden.txt' >>"$MAIN/.git/info/exclude"
+  echo one >"$WT/hidden.txt"
+  h3=$(th)
+  echo two >"$WT/hidden.txt"
+  h4=$(th)
+  [ "$h3" != "$h4" ] || fail "a file hidden only by .git/info/exclude is not in the hash"
+  mkdir -p "$WT/target"
+  echo built >"$WT/target/x"
+  h5=$(th)
+  [ "$h5" = "$h4" ] || fail "a file under an ignored folder changed the hash"
+  echo 'pub fn another() {}' >>"$WT/crates/store/src/other.rs"
+  [ "$(th)" != "$h5" ] || fail "a changed tracked file does not change the hash"
+}
+
+case_index_refused() {
+  fx_new index
+  fx_git update-index --assume-unchanged crates/node/src/lib.rs
+  one mf_nextest m1 kill
+  expect_rc 82
+  expect_out 'INDEX-REFUSED'
+  fx_git update-index --no-assume-unchanged crates/node/src/lib.rs
+  fx_git update-index --skip-worktree crates/node/src/lib.rs
+  run_gm
+  expect_rc 82
+  fx_git update-index --no-skip-worktree crates/node/src/lib.rs
+  run_gm
+  expect_rc 0
+}
+
+case_worktree_refused() {
+  fx_new worktree
+  { printf 'worktree %s\nvolume pigeon-target-ps-1\noutdir %s\ncrates pigeon-store\n' "$MAIN" "$OUTD"; mf_nextest m1 kill; } >"$MF"
+  ( cd "$MAIN" && GM_DEV=$WT/dev GM_DOCKER=$FX/bin/docker GM_TOUCH=$FX/bin/touch gm_main "$MF" ) >"$FX/run.out" 2>&1
+  RC=$?
+  expect_rc 80
+  expect_out 'WORKTREE-REFUSED'
+  # The manifest names another tree than the current directory.
+  { printf 'worktree %s\nvolume pigeon-target-ps-1\noutdir %s\ncrates pigeon-store\n' "$MAIN" "$OUTD"; mf_nextest m1 kill; } >"$MF"
+  run_gm
+  expect_rc 80
+  # A subdirectory of the worktree is not its root.
+  mf_head >"$MF"
+  mf_nextest m1 kill >>"$MF"
+  ( cd "$WT/crates" && GM_DEV=$WT/dev GM_DOCKER=$FX/bin/docker GM_TOUCH=$FX/bin/touch gm_main "$MF" ) >"$FX/run.out" 2>&1
+  RC=$?
+  expect_rc 80
+  # A worktree on a branch that is not a card branch.
+  git -C "$MAIN" worktree add -q -b feature/x "$FX/other" || exit 2
+  { printf 'worktree %s\nvolume pigeon-target-ps-1\noutdir %s\ncrates pigeon-store\n' "$FX/other" "$OUTD"; mf_nextest m1 kill; } >"$MF"
+  ( cd "$FX/other" && GM_DEV=$WT/dev GM_DOCKER=$FX/bin/docker GM_TOUCH=$FX/bin/touch gm_main "$MF" ) >"$FX/run.out" 2>&1
+  RC=$?
+  expect_rc 80
+  expect_no_call 'flows'
+}
+
+case_volume_refused() {
+  fx_new volume
+  { printf 'worktree %s\nvolume pigeon-target\noutdir %s\ncrates pigeon-store\n' "$WT" "$OUTD"; mf_nextest m1 kill; } >"$MF"
+  run_gm
+  expect_rc 81
+  expect_out 'VOLUME-REFUSED'
+  : >"$FK/no-volume"
+  one mf_nextest m1 kill
+  expect_rc 81
+  rm -f "$FK/no-volume"
+  echo abc123 >"$FK/ps-out"
+  one mf_nextest m1 kill
+  expect_rc 81
+  expect_no_call 'flows'
+  if grep -qE '^(volume create|run|cp)' "$FK/docker.log"; then fail "a volume was created or cloned"; fi
+}
+
+case_disk_refused() {
+  fx_new diskrefused
+  mf_head >"$MF"
+  mf_nextest m1 kill >>"$MF"
+  for v in 9 0 abc 1.5 ''; do
+    ( cd "$WT" && DEV_MIN_FREE_GB=$v GM_DEV=$WT/dev GM_DOCKER=$FX/bin/docker GM_TOUCH=$FX/bin/touch gm_main "$MF" ) >"$FX/run.out" 2>&1
+    RC=$?
+    expect_rc 83
+    expect_no_call 'flows'
+  done
+  ( cd "$WT" && DEV_MIN_FREE_GB=10 GM_DEV=$WT/dev GM_DOCKER=$FX/bin/docker GM_TOUCH=$FX/bin/touch gm_main "$MF" ) >"$FX/run.out" 2>&1
+  RC=$?
+  expect_rc 0
+}
+
+case_manifest_strict() {
+  fx_new manifest
+  local p=$PD/kill.patch bad
+  mf_head >"$FX/base"
+  while IFS= read -r bad; do
+    { cat "$FX/base"; printf '%s\n' "$bad"; } >"$MF"
+    run_gm
+    expect_rc 2
+  done <<EOF
+bogus record
+mutant id=m1 card=PS-1 patch=$p kind=nextest pkg=pigeon-store filter=x killer=a/b weird=1
+mutant id=m1 card=PS-1 patch=$p kind=nextest pkg=pigeon-store filter=x killer=a/b filter=y
+mutant id=m1 card=PS-1 patch=relative.patch kind=nextest pkg=pigeon-store filter=x killer=a/b
+mutant id=m1 card=PS-1 patch=$p kind=nextest pkg=pigeon-store filter=x
+mutant id=m1 card=PS-1 patch=$p kind=generated pkg=pigeon-store filter=x killer=a/b
+mutant id=m1 card=PS-1 patch=$p kind=just recipe=deny expect-rc=0 expect-line=x
+mutant id=m1 card=PS-1 patch=$p kind=just recipe=evil expect-rc=4 expect-line=x
+mutant id=m1 card=PS-1 patch=$p kind=nextest pkg=pigeon-store manifest=a/Cargo.toml filter=x killer=a/b
+mutant id=m1 card=PS-1 patch=$p kind=nextest pkg=pigeon-store filter=x;rm killer=a/b
+mutant id=m1 card=PS-1 patch=$p kind=nextest pkg=pigeon-store filter=x killer=a/b repeat=2
+extra x just doc;touch
+extra x
+EOF
+  { cat "$FX/base"; } >"$MF"
+  run_gm
+  expect_rc 2
+  : >"$MF"
+  run_gm
+  expect_rc 2
+  { cat "$FX/base"; mf_nextest m1 kill; mf_nextest m1 survive; } >"$MF"
+  run_gm
+  expect_rc 2
+  expect_no_call 'flows'
+}
+
+# The real runner, its self-copy and its literal bindings: a fake ./dev committed in the worktree,
+# and a fake docker first on PATH. Bound-parameter variables in the environment are ignored.
+case_runner_end_to_end() {
+  fx_new e2e
+  { mf_head; mf_nextest m1 kill; } >"$MF"
+  ( cd "$WT" && TMPDIR=$FX/tmp PATH="$FX/bin:$PATH" GM_DEV=/bin/false GM_DOCKER=/bin/false GM_TOUCH=/bin/false \
+    bash "$here/group-mutants.sh" "$MF" ) >"$FX/run.out" 2>&1
+  RC=$?
+  expect_rc 0
+  expect_out 'GREEN'
+  grep -q '^runner-sha256 [0-9a-f]\{64\} [0-9a-f]\{64\} [0-9a-f]\{64\}$' "$FX"/out/group-mutants-*/report.txt || fail "the report lacks the runner hashes"
+  [ -z "$(ls "$FX/tmp")" ] || fail "the self-copy was not removed: $(ls "$FX/tmp")"
+  expect_tree
+}
+
+case_runner_refuses_a_foreign_self_dir() {
+  fx_new foreign
+  mkdir -p "$FX/tmp/group-mutants-self.fake"
+  { mf_head; mf_nextest m1 kill; } >"$MF"
+  ( cd "$WT" && bash "$here/group-mutants.sh" --self-copy "$FX/tmp/group-mutants-self.fake" "$MF" ) >"$FX/run.out" 2>&1
+  RC=$?
+  expect_rc 2
+  [ -d "$FX/tmp/group-mutants-self.fake" ] || fail "a directory the runner did not make was removed"
+  ( cd "$WT" && bash "$here/group-mutants.sh" --self-copy /tmp "$MF" ) >"$FX/run.out" 2>&1
+  RC=$?
+  expect_rc 2
+}
+
+# --- modes ------------------------------------------------------------------------------------
+
+cases_mode() {
+  libdir=$1
+  shift
+  if [ "${1-}" = --quiet ]; then QUIET=1; shift; fi
+  # shellcheck source=tools/dev/group-mutants-lib.sh
+  . "$libdir/group-mutants-lib.sh"
+  unset DEV_MIN_FREE_GB DEV_SCCACHE DEV_DOCKER_ARGS DEV_VOL_TARGET
+  export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid
+  T=$(mktemp -d "${TMPDIR:-/tmp}/group-mutants-selftest.XXXXXX") || exit 2
+  T=$(cd "$T" && pwd -P)
+  trap 'rm -rf "$T"' EXIT
+  if [ "$#" -eq 0 ]; then set -- "${ALL_CASES[@]}"; fi
+  for c in "$@"; do run_case "$c"; done
+  note "cases: $CASES_RUN, red: $CASES_FAIL"
+  [ "$CASES_FAIL" = 0 ]
+}
+
+full_mode() {
+  work=$(mktemp -d "${TMPDIR:-/tmp}/group-mutants-plants.XXXXXX") || exit 2
+  trap 'rm -rf "$work"' EXIT
+  caught=0
+  planted=0
+  bad=0
+  echo "== every case against the library as it is"
+  bash "$0" --cases "$here" || bad=1
+  for name in "${PLANTS[@]}"; do
+    dir=$work/$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_')
+    mkdir -p "$dir"
+    cp "$here/group-mutants-lib.sh" "$here/disk-guard.sh" "$dir/"
+    python3 -I -c "$PLANT_PY" "$dir/group-mutants-lib.sh" "$name" || { echo "self-test broken: plant '$name' does not apply"; exit 2; }
+    if [ "${name%% *}" = M0 ]; then
+      if bash "$0" --cases "$dir" --quiet >"$dir/out" 2>&1; then
+        echo "plant M0 (no-op copy): green, as it must be"
+      else
+        echo "plant M0 (no-op copy): RED, the copy itself is broken"
+        cat "$dir/out"
+        exit 2
+      fi
+      continue
+    fi
+    planted=$((planted + 1))
+    # shellcheck disable=SC2046 # the case names are words
+    if bash "$0" --cases "$dir" --quiet $(plant_cases "$name") >"$dir/out" 2>&1; then
+      echo "plant '$name': SURVIVED (the cases $(plant_cases "$name") stayed green)"
+      bad=1
+    else
+      echo "plant '$name': caught by $(plant_cases "$name")"
+      caught=$((caught + 1))
+    fi
+  done
+  echo "planted bugs: $planted, caught: $caught"
+  [ "$bad" = 0 ] && [ "$caught" = "$planted" ]
+}
+
+case "${1-}" in
+  --cases)
+    shift
+    [ "$#" -ge 1 ] || { echo "usage: --cases <library dir> [--quiet] [case ...]" >&2; exit 2; }
+    cases_mode "$@"
+    exit $?
+    ;;
+  '')
+    full_mode
+    exit $?
+    ;;
+  *)
+    echo "usage: group-mutants-selftest.sh [--cases <library dir> [--quiet] [case ...]]" >&2
+    exit 2
+    ;;
+esac

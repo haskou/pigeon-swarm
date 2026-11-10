@@ -4,7 +4,7 @@
 //! Written on the `clap` derive definition and kept unchanged across its
 //! rewrite with the builder API: they parse through the `clap::Parser` trait
 //! that `Cli` implements either way. The text of the refusals as the binary
-//! prints them is pinned by `tests/cli_surface.rs`.
+//! prints them is pinned by `tests/it/cli_surface.rs`.
 
 use std::path::PathBuf;
 

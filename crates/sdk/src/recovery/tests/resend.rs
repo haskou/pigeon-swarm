@@ -3,7 +3,7 @@
 //! profile with a publication in progress does with it, in the states a stop
 //! leaves. Seeds, keys, records, signatures and profiles are real; only the
 //! transport is a double. The same states against a real node are in
-//! `tests/recovery/resume_publication.rs`.
+//! `tests/it/recovery/resume_publication.rs`.
 
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_store::error::StoreError;

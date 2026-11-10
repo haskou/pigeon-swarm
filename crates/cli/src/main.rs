@@ -6,7 +6,7 @@
 //! disabled, the random generator is health-checked (a broken one aborts the
 //! process, ADR 0013 section 3.7, PS-934) and `SSLKEYLOGFILE` is refused before
 //! the command line is parsed, before the runtime starts and before any
-//! transport exists (PS-097, PS-016 criterion 4). `tests/process_guards.rs` and
+//! transport exists (ADR 0003, `SSLKEYLOGFILE`). `tests/it/process_guards.rs` and
 //! `tests/generator_check.rs` pin that order.
 
 mod args;

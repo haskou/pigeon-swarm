@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The integration tests of `pigeon-cli` that need no daemon, no `LD_PRELOAD` and
+//! no workspace-scan anchor, as one test binary named `it`.
+//!
+//! Every file that was a test binary of its own is a module here, named as the
+//! file was (`profile::...`), so a test is selected by `test(/^profile::/)` in
+//! `.config/nextest.toml`. These stay binaries of their own, for the reason
+//! given: `create_identity_key_store` and `recover_key_store` (Secret Service
+//! stage, selected by `binary()`), `generator_check` (a planted generator under
+//! `LD_PRELOAD`) and `notices` (anchor of the workspace scans of
+//! `tools/dev/ci-crate.sh`).
+
+// `test_files` is shared with the binaries that stay separate, so it keeps its place.
+#[path = "../test_files/mod.rs"]
+mod test_files;
+// `kdf_slots` is a shim over the shared file (see `kdf_slots.rs`).
+mod kdf_slots;
+
+mod cli_surface;
+mod kdf_slots_semantics;
+mod key_log_env;
+mod process_guards;
+mod profile;
+mod seed_output;

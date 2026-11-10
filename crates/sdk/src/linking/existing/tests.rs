@@ -3,7 +3,7 @@
 //! linking and its timeout (ADR 0025 sections 2.7 and 2.8.4), with real
 //! signed bundles and real libsignal sessions. The node is scripted so the
 //! tests can read what was put; the wire against a real node is in
-//! `tests/linking_provisioning.rs`.
+//! `tests/it/linking_provisioning.rs`.
 
 use std::{sync::Arc, time::Duration};
 

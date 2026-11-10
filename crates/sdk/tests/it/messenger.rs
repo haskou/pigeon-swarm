@@ -28,7 +28,7 @@ use pigeon_sdk::{
 };
 use pigeon_store::{error::StoreError, own_mailboxes::OwnMailbox};
 
-mod support;
+use crate::support;
 use support::{
     TestProfile,
     fake_network::{Class, FakeNetwork},

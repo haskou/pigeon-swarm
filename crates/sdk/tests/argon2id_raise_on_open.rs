@@ -274,9 +274,21 @@ fn assert_raised(opens: &[Open], budget: Duration) {
 /// The environment variable that makes this binary run as the child of one open:
 /// the path of the database it opens. The only thing the parent passes down.
 const CHILD_DATABASE: &str = "PIGEON_RAISE_ON_OPEN_CHILD_DATABASE";
-/// The name of the main test, which the child runs again with `--exact`.
-const MAIN_TEST: &str =
+/// The function name of the main test, which the child runs again with `--exact`.
+/// A renamed test leaves the child running no test, which `marker_of` refuses.
+const MAIN_TEST_FUNCTION: &str =
     "opening_a_profile_on_the_product_path_raises_the_stored_argon2id_memory_cost";
+
+/// The name that `--exact` takes for the main test. It is derived, not typed: the
+/// module path without its first segment (the crate name of this binary) joined
+/// with the function name, so it is `name` in a binary of its own and
+/// `module::name` when a merge makes this file a module.
+fn main_test_name() -> String {
+    match module_path!().split_once("::") {
+        Some((_crate_name, module)) => format!("{module}::{MAIN_TEST_FUNCTION}"),
+        None => MAIN_TEST_FUNCTION.to_owned(),
+    }
+}
 /// The first word of the one line a child prints.
 const MARKER_WORD: &str = "raise-on-open-marker";
 
@@ -402,7 +414,12 @@ fn run_as_the_child(database_path: &Path) {
 /// and panics with its stderr: it is not a verdict and never a pass.
 fn open_in_a_child(database_path: &Path) -> Marker {
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", MAIN_TEST, "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            &main_test_name(),
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(CHILD_DATABASE, database_path)
         .output()
         .expect("the test binary can be started");

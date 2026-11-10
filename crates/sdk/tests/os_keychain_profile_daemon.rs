@@ -240,6 +240,23 @@ fn a_locked_keyring_at_unlock_is_temporary_and_files_stay() {
 /// [`no_secret_service_at_first_run_is_t2`] creates its profile at.
 const NO_SERVICE_CHILD_DATABASE: &str = "PIGEON_NO_SECRET_SERVICE_CHILD_DATABASE";
 
+/// The line the child prints once its creation passed. The parent asserts it, so
+/// a child that matched no test (a renamed test, a merged binary) and exited 0
+/// after running nothing fails the parent instead of passing it.
+const NO_SERVICE_CHILD_MARKER: &str = "no-secret-service-child-ran";
+
+/// The name of the test that the child runs again, for `--exact`. It is derived,
+/// not typed: the module path without its first segment (the crate name of this
+/// binary) joined with the function name, so it is `name` in a binary of its own
+/// and `module::name` when a later merge makes this file a module.
+fn child_test_name() -> String {
+    let function = "no_secret_service_at_first_run_is_t2";
+    match module_path!().split_once("::") {
+        Some((_crate_name, module)) => format!("{module}::{function}"),
+        None => function.to_owned(),
+    }
+}
+
 /// A second `dbus-daemon` with no service directory: nothing on it owns or can
 /// activate the Secret Service (the platform tests use the same shape). Its
 /// configuration is a fixture, so this test writes no file.
@@ -304,6 +321,7 @@ fn create_in_a_process_without_a_secret_service(database: &Path) {
 fn no_secret_service_at_first_run_is_t2() {
     if let Some(database) = std::env::var_os(NO_SERVICE_CHILD_DATABASE) {
         create_in_a_process_without_a_secret_service(Path::new(&database));
+        println!("{NO_SERVICE_CHILD_MARKER}");
         return;
     }
     in_the_stage();
@@ -312,12 +330,7 @@ fn no_secret_service_at_first_run_is_t2() {
     let bus = BusWithoutASecretService::start();
 
     let child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "no_secret_service_at_first_run_is_t2",
-            "--ignored",
-            "--nocapture",
-        ])
+        .args(["--exact", &child_test_name(), "--ignored", "--nocapture"])
         .env(NO_SERVICE_CHILD_DATABASE, &database)
         .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
         .output()
@@ -327,6 +340,16 @@ fn no_secret_service_at_first_run_is_t2() {
         child.status.success(),
         "the child run failed: {}",
         String::from_utf8_lossy(&child.stderr)
+    );
+    let marker_lines = String::from_utf8_lossy(&child.stdout)
+        .lines()
+        .filter(|line| line.contains(NO_SERVICE_CHILD_MARKER))
+        .count();
+    assert_eq!(
+        marker_lines,
+        1,
+        "the child did not run the creation (it printed {marker_lines} marker lines): {}",
+        child_test_name()
     );
     assert!(!sibling(&database, ".locator-10").exists());
     let reopened = open(&database).expect("the T2 profile reopens");

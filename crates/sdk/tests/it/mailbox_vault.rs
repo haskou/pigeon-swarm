@@ -14,7 +14,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{MailboxVault, mailbox_vault::FIRST_REGISTRATION_VERSION};
 use pigeon_store::{error::StoreError, own_mailboxes};
 
-mod support;
+use crate::support;
 use support::{TestProfile, root_key};
 
 struct TestClock;

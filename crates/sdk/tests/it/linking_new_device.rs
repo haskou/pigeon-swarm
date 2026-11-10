@@ -20,15 +20,11 @@
     reason = "the linking futures hold a libp2p connection and the sessions; each test awaits them once, on the test's own stack"
 )]
 
-#[path = "linking_new_device/activation_tail.rs"]
 mod activation_tail;
-#[path = "linking_new_device/memory_draft.rs"]
 mod memory_draft;
-#[path = "linking_new_device/observer.rs"]
 mod observer;
-#[path = "linking_new_device/refused.rs"]
 mod refused;
-mod support;
+use crate::support;
 
 use std::{
     path::PathBuf,

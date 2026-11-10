@@ -19,7 +19,7 @@
 // `clippy.toml` do not reach their helper functions (PS-111).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod support;
+use crate::support;
 
 use pigeon_core::padding::{BUCKET_BYTES, HEADER_BYTES, PADDED_PLAINTEXT_BYTES, pad, unpad};
 use pigeon_crypto::{

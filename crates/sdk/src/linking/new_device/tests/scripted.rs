@@ -2,7 +2,7 @@
 //! The doubles of the unit tests of the new device: a node set that cannot be
 //! reached and a drafter that counts how often it was asked. Everything after
 //! the reply (keys, registration, wait) runs against real nodes in
-//! `tests/linking_new_device.rs`.
+//! `tests/it/linking_new_device.rs`.
 
 use std::sync::{
     Arc,

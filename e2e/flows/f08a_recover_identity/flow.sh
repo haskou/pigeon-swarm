@@ -51,7 +51,7 @@
 #      output of no run but the creation (which shows it by design).
 #
 # Not covered here, and where it is: a node that holds the identity but no device
-# list (no command makes one; crates/sdk/tests/recovery.rs and
+# list (no command makes one; crates/sdk/tests/it/recovery.rs and
 # crates/cli/src/commands.rs `a_node_that_holds_the_identity_but_no_device_list_...`),
 # and a terminal that cannot be read without echo (a Windows console; unit test
 # `profile::tests` of the CLI).

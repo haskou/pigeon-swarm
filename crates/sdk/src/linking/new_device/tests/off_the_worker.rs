@@ -3,7 +3,7 @@
 //! F7 finding 1): it hands the worker over only where a worker can be handed
 //! over, and runs the call in place where it cannot. The drafter is scripted:
 //! it makes no key, it returns a fixed result and records where it ran. The
-//! real Argon2id derivation is covered by `tests/linking_new_device`.
+//! real Argon2id derivation is covered by `tests/it/linking_new_device`.
 
 use std::{
     sync::{

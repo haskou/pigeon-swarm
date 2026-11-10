@@ -2,7 +2,7 @@
 //! Tests of the first half of a recovery over a directory double that replaces
 //! the transport only: seeds, keys, records and signatures are real. The
 //! second half, which makes a profile (Argon2id) and publishes, runs against
-//! the real node in `tests/recovery.rs`.
+//! the real node in `tests/it/recovery.rs`.
 
 use std::sync::{
     Mutex,

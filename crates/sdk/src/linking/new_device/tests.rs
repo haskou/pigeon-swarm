@@ -3,7 +3,7 @@
 //! libsignal sessions: the order of the steps, the cut-offs, the hard cap on a
 //! suspend jump and the wipe of what the device made. The reply itself, the
 //! `DeviceList` wait and the wipe after it run against a real node in
-//! `tests/linking_new_device.rs`.
+//! `tests/it/linking_new_device.rs`.
 
 #![allow(
     clippy::unused_async_trait_impl,

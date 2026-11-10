@@ -3,7 +3,7 @@
 //! ADR 0025 sections 2.8.3, 2.8.4 and 2.7): the check code of the account the
 //! accepted provisioning carries, never the step-2 check code of the temporary
 //! account. The test whose linking is `Waiting` needs a real node and is in
-//! `tests/linking_new_device/observer.rs`.
+//! `tests/it/linking_new_device/observer.rs`.
 
 use pigeon_crypto::account::AccountId;
 

@@ -13,7 +13,7 @@
 //! The padded plaintext sizes in [`PADDED_PLAINTEXT_BYTES`] are the stored
 //! bucket sizes of spec section 4.5 (4, 16, 64 and 256 KiB) minus a headroom
 //! for the envelope header and the ciphertext overhead, so a session-starting
-//! message of a bucket still fits that bucket (a test in `tests/roundtrip.rs`
+//! message of a bucket still fits that bucket (a test in `tests/it/roundtrip.rs`
 //! measures it). The largest one equals `MAX_PLAINTEXT_BYTES` of `pigeon-crypto`.
 //!
 //! Layout of a padded plaintext: one version byte, the payload length as a

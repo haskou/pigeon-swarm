@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! PS-836: the command-line surface of the real binary stays byte-equal.
 //!
-//! `tests/snapshots/cli_surface.txt` holds, for every command and subcommand,
+//! `tests/it/snapshots/cli_surface.txt` holds, for every command and subcommand,
 //! the long help, the short help, the `help <command>` form, the version and the
 //! text and exit code of each refusal (missing required flag, value-parser
 //! error, repeated single-valued flag, unknown flag). The snapshot was recorded
@@ -15,7 +15,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod test_files;
+use crate::test_files;
 
 use std::{
     path::PathBuf,
@@ -362,7 +362,7 @@ fn cases() -> Vec<Vec<&'static str>> {
 /// Where the snapshot lives, relative to the package root: cargo runs an
 /// integration test with the package root as its working directory.
 fn snapshot_path() -> PathBuf {
-    PathBuf::from("tests/snapshots/cli_surface.txt")
+    PathBuf::from("tests/it/snapshots/cli_surface.txt")
 }
 
 #[test]

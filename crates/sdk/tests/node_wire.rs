@@ -3,7 +3,7 @@
 //! over TCP on the loopback address. The cryptography is the real one on both
 //! sides (the mailbox key, the write key and their proofs; a real sealed store);
 //! nothing is a stand-in. The cases that need a node to misbehave are in
-//! `tests/messenger.rs`, over an in-memory network.
+//! `tests/it/messenger.rs`, over an in-memory network.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup

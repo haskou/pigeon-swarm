@@ -9,7 +9,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod test_files;
+use crate::test_files;
 
 use std::{
     fs,

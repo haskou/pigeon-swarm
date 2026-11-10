@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The integration tests of `pigeon-core` as one test binary named `it`.
+//!
+//! Every file that was a test binary of its own is a module here, named as the
+//! file was (`roundtrip::...`), so a test is selected by `test(/^roundtrip::/)`
+//! in `.config/nextest.toml`. One binary links the crate once instead of once
+//! per file.
+
+mod device_bound;
+mod first_message_prekey;
+mod first_message_records;
+mod provisioning_padding;
+mod registration_id;
+mod roundtrip;
+mod support;

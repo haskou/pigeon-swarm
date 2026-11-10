@@ -6,7 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod kdf_slots;
+use crate::kdf_slots;
 
 use std::{fs, process};
 

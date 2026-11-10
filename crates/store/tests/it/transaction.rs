@@ -7,7 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod kdf_slots;
+use crate::kdf_slots;
 mod sessions_table;
 
 use kdf_slots::exclusive_memory_lock;

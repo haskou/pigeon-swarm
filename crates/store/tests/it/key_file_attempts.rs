@@ -7,7 +7,7 @@
 //! The source of the clean-up is a scripted `os-keychain` double: it stands in
 //! for the credential store, not for cryptography, records every name it is
 //! asked to remove and answers a scripted outcome. The wraps of the fixtures are
-//! structurally valid and never opened, as in `tests/key_files.rs`.
+//! structurally valid and never opened, as in `tests/it/key_files.rs`.
 //!
 //! The move onto T1 (card PS-973, holder SL-HOLD-PS973 5/7 cases S1 to S4) takes
 //! the token of a real re-wrap: a real password-only key file (Argon2id at 256
@@ -18,7 +18,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod kdf_slots;
+use crate::kdf_slots;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -62,7 +62,7 @@ use pigeon_store::key_files::{
 
 // ---- fixtures ----
 
-/// A password-mode wrap naming `kind`, as in `tests/key_files.rs`.
+/// A password-mode wrap naming `kind`, as in `tests/it/key_files.rs`.
 fn wrap_of_kind(kind: u8) -> WrappedRootKey {
     let mode = if kind == 0x20 { 0x03 } else { 0x01 };
     let mut bytes = vec![1, mode, kind, 0, 1, 0x13];
@@ -864,7 +864,7 @@ fn a_profile_with_a_pending_attempt_is_not_removed() {
 /// listing of card PS-963 writes nothing, holder SL-HOLD-PS963-r2 8/7 item 3),
 /// removes the other leftovers, and the clean-up of the next creation at that
 /// path removes the inherited item. A name not listed yet is appended with origin
-/// `0x02`: case CL9 of `tests/key_file_removal.rs`.
+/// `0x02`: case CL9 of `tests/it/key_file_removal.rs`.
 #[test]
 fn a_clearing_keeps_the_attempt_list_and_the_next_creation_cleans_it() {
     let profile = Profile::new();
@@ -1020,7 +1020,7 @@ fn every_attempt_method_refuses_the_lock_of_another_database_before_any_io() {
     );
     assert_eq!(steps.calls(), 0, "no read, write or remove");
 
-    // The staging database under an attempt: `tests/key_files.rs`, which holds
+    // The staging database under an attempt: `tests/it/key_files.rs`, which holds
     // the one real key derivation of the store tests.
     let attempt = one
         .files(&PlatformFiles)
@@ -1471,7 +1471,7 @@ fn real_t2_key_file() -> KeyFile {
     }
 }
 
-/// A T1 store kept in memory (card PS-973), as in `tests/database.rs`: it stands
+/// A T1 store kept in memory (card PS-973), as in `tests/it/database.rs`: it stands
 /// in for the OS credential store, not for cryptography. `pigeon-crypto` makes the
 /// T1 value and the wrap; this only stores the value under the recorded name and
 /// hands it back.

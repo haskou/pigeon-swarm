@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The integration tests of `pigeon-store` as one test binary (`it`).
+//!
+//! Every module is a former `tests/<name>.rs` and keeps that name, so a test is
+//! `<name>::<test>` and a nextest filter reads `binary(it) & test(/^<name>::/)`
+//! (`.config/nextest.toml`). Building one binary links the crate once instead of
+//! once per file. The binary runs only under `cargo nextest` (one process per
+//! test): the slots of `kdf_slots`, the counter of `mailbox_common` and the key
+//! cache of `key_files` are process-wide and are not meant to be shared by two
+//! tests of one process.
+
+// The helpers shared by several modules are declared once here and named
+// `crate::<helper>` by their users.
+mod kdf_slots;
+mod mailbox_common;
+
+mod batch_sequence;
+mod contacts;
+mod database;
+mod device_state;
+mod kdf_slots_semantics;
+mod key_file_attempts;
+mod key_file_removal;
+mod key_file_temporaries;
+mod key_files;
+mod own_mailboxes;
+mod own_records;
+mod private_prekeys;
+mod profile_records;
+mod received_grants;
+mod transaction;

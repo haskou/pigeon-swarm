@@ -7,11 +7,11 @@
 //! root keys below are structurally valid wraps (the exact layout
 //! `pigeon-crypto` reads) whose sealed part is never opened, so no derivation
 //! is needed. The unlock path with real Argon2id and AES-GCM is in
-//! `tests/database.rs`.
+//! `tests/it/database.rs`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod kdf_slots;
+use crate::kdf_slots;
 
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -525,7 +525,7 @@ impl FileSystem for CrashingFiles {
 /// ADR 0008 section 2.10 "Changing the kind": a crash before step 1, between
 /// 1 and 2, and between 2 and 3 always leaves a key file whose kind has its
 /// locator; the stray locator stays (it goes only after a real unlock under
-/// the file's kind, PS-247: `tests/database.rs`,
+/// the file's kind, PS-247: `tests/it/database.rs`,
 /// `the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind`).
 /// After step 2 a failure is no error (card PS-843, holder SL-HOLD-PS843-r2 2/6
 /// W5): the old locator that could not go is reported as `OldFactorKept`, and its

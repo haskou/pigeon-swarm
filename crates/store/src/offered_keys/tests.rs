@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The set of offered keys and its strict decoder. The decoder is exercised
 //! on bytes only (no database): the compare-and-swap and the transaction are
-//! covered by `tests/own_records.rs` with a real `SQLCipher` file.
+//! covered by `tests/it/own_records.rs` with a real `SQLCipher` file.
 
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 

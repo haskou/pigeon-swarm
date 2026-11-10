@@ -12,7 +12,7 @@
 //! scripted removals, and writes every call into the one log the file-system
 //! double writes too, so a test reads the order of files and store calls. The
 //! wraps of the key files are structurally valid and never opened, as in
-//! `tests/key_file_attempts.rs`; no Argon2id runs here.
+//! `tests/it/key_file_attempts.rs`; no Argon2id runs here.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -43,7 +43,7 @@ use pigeon_store::key_files::{
 
 // ---- fixtures ----
 
-/// A password-mode wrap naming `kind`, as in `tests/key_file_attempts.rs`.
+/// A password-mode wrap naming `kind`, as in `tests/it/key_file_attempts.rs`.
 fn wrap_of_kind(kind: u8) -> WrappedRootKey {
     let mode = if kind == 0x20 { 0x03 } else { 0x01 };
     let mut bytes = vec![1, mode, kind, 0, 1, 0x13];

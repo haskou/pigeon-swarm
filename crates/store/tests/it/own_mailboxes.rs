@@ -6,8 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-mod kdf_slots;
-mod mailbox_common;
+use crate::mailbox_common;
 
 use mailbox_common::{
     error_of, file_contains, flipped, hex, mailbox_key, network, new_database, other_root_key,

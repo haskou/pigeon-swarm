@@ -28,7 +28,8 @@
 
 use super::mode::{FactorKindId, Mode};
 use crate::error::LocalProtectionError;
-use crate::kdf::header::{HEADER_LEN, KdfHeader, SALT_LEN};
+use crate::kdf::cost::{KdfCost, PasswordHeader};
+use crate::kdf::header::{HEADER_LEN, SALT_LEN};
 
 /// The newest format version: the one the writer writes and the highest the
 /// reader accepts (ADR 0012 AG4, row V4).
@@ -65,8 +66,8 @@ pub(crate) const MAX_AAD_LEN: usize = HEADER_LEN + PREAMBLE_LEN;
 /// no-password mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeySource {
-    /// Password modes: the validated KDF header.
-    Password(KdfHeader),
+    /// Password modes: the KDF header, read or written by a cost policy.
+    Password(PasswordHeader),
     /// No-password mode: the per-wrap HKDF salt.
     NoPassword([u8; SALT_LEN]),
 }
@@ -83,9 +84,19 @@ pub(crate) struct Wrap {
 }
 
 impl Wrap {
+    /// Strict read under the product cost policy: [`Wrap::decode_with_cost`]
+    /// with [`KdfCost::PRODUCTION`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Wrap::decode_with_cost`].
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, LocalProtectionError> {
+        Self::decode_with_cost(bytes, KdfCost::PRODUCTION)
+    }
+
     /// Strict read: a version inside `[MIN_FORMAT_VERSION, FORMAT_VERSION]`,
     /// exact length for the mode, known mode, kind and flags, and a KDF header
-    /// inside the window. No derivation.
+    /// inside the reader window of `cost`. No derivation.
     ///
     /// # Errors
     ///
@@ -94,7 +105,10 @@ impl Wrap {
     /// [`LocalProtectionError::Malformed`] for any structural fault, and the
     /// header's own error (as [`LocalProtectionError::Kdf`]) for a KDF header
     /// outside the window.
-    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, LocalProtectionError> {
+    pub(crate) fn decode_with_cost(
+        bytes: &[u8],
+        cost: KdfCost,
+    ) -> Result<Self, LocalProtectionError> {
         let [version, mode, kind, flags, ..] = *bytes else {
             return Err(LocalProtectionError::Malformed);
         };
@@ -117,7 +131,9 @@ impl Wrap {
             }
             Mode::PasswordAndFactor | Mode::PasswordOnly => {
                 let (header, rest) = body.split_at(HEADER_LEN);
-                let header = KdfHeader::decode(header).map_err(crate::kdf::KdfError::from)?;
+                let header = cost
+                    .read_header(header)
+                    .map_err(crate::kdf::KdfError::from)?;
                 (KeySource::Password(header), rest)
             }
         };
@@ -137,7 +153,7 @@ impl Wrap {
         let mut bytes = Vec::with_capacity(PASSWORD_WRAP_LEN);
         bytes.extend_from_slice(&self.preamble());
         match &self.key_source {
-            KeySource::Password(header) => bytes.extend_from_slice(&header.encode()),
+            KeySource::Password(header) => bytes.extend_from_slice(header.bytes()),
             KeySource::NoPassword(salt) => bytes.extend_from_slice(salt),
         }
         bytes.extend_from_slice(&self.nonce);
@@ -149,7 +165,7 @@ impl Wrap {
     pub(crate) fn aad(&self) -> Vec<u8> {
         let mut aad = Vec::with_capacity(MAX_AAD_LEN);
         match &self.key_source {
-            KeySource::Password(header) => aad.extend_from_slice(&header.encode()),
+            KeySource::Password(header) => aad.extend_from_slice(header.bytes()),
             KeySource::NoPassword(salt) => aad.extend_from_slice(salt),
         }
         aad.extend_from_slice(&self.preamble());
@@ -206,8 +222,10 @@ mod tests {
     use crate::kdf::header::{MEMORY_CAP_KIB, MEMORY_FLOOR_KIB, MEMORY_STEP_KIB};
     use crate::kdf::{HeaderError, KdfError};
 
-    fn header() -> KdfHeader {
-        KdfHeader::with_memory(262_144, [7; SALT_LEN]).expect("floor")
+    fn header() -> PasswordHeader {
+        KdfCost::PRODUCTION
+            .write_header(262_144, [7; SALT_LEN])
+            .expect("floor")
     }
 
     fn password_only(pinned: bool) -> Wrap {
@@ -250,7 +268,7 @@ mod tests {
     fn the_offsets_are_the_documented_ones() {
         let bytes = password_only(true).encode();
         assert_eq!(&bytes[..4], &[1, 0x03, 0x20, 0x01]);
-        assert_eq!(&bytes[4..34], &header().encode());
+        assert_eq!(&bytes[4..34], header().bytes());
         assert_eq!(&bytes[34..46], &[1; NONCE_LEN]);
         assert_eq!(&bytes[46..], &[2; SEALED_LEN]);
         let bytes = no_password().encode();
@@ -264,7 +282,7 @@ mod tests {
     fn the_aad_starts_with_the_header_and_covers_mode_kind_flags_and_salt() {
         let wrap = password_only(true);
         let aad = wrap.aad();
-        assert_eq!(&aad[..30], &header().encode());
+        assert_eq!(&aad[..30], header().bytes());
         assert_eq!(&aad[30..], &[1, 0x03, 0x20, 0x01]);
         assert_ne!(aad, password_only(false).aad());
         let aad = no_password().aad();
@@ -377,7 +395,11 @@ mod tests {
             .prop_map(|(mode, kind, pinned, step, salt, nonce, sealed)| {
                 let key_source = if mode.takes_password() {
                     let memory_kib = MEMORY_FLOOR_KIB + step * MEMORY_STEP_KIB;
-                    KeySource::Password(KdfHeader::with_memory(memory_kib, salt).expect("window"))
+                    KeySource::Password(
+                        KdfCost::PRODUCTION
+                            .write_header(memory_kib, salt)
+                            .expect("window"),
+                    )
                 } else {
                     KeySource::NoPassword(salt)
                 };

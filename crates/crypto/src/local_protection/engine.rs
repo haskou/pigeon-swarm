@@ -18,8 +18,8 @@ use super::wrap_writer::{Parameters, wrap_key, write};
 use super::{RootKey, SeedHedge, UnlockEnvironment, Unlocked, UnlockedKind, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
 use crate::kdf::RamPolicy;
-use crate::kdf::header::KdfHeader;
-use crate::kdf::upgrade::{FLOOR_KIB, plan_upgrade};
+use crate::kdf::cost::PasswordHeader;
+use crate::kdf::upgrade::FLOOR_KIB;
 use crate::password::Password;
 
 /// What the user and the factor port supply, one variant per mode.
@@ -91,7 +91,7 @@ pub(crate) struct Carried {
 }
 
 impl Carried {
-    /// A new root key: the spec floor, `pinned` clear.
+    /// A new root key: the spec floor, `pinned` clear (the test cost ignores it).
     pub(crate) const NEW: Self = Self {
         memory_kib: FLOOR_KIB,
         pinned: false,
@@ -180,6 +180,7 @@ pub(crate) fn wrap_root_key(
         secrets,
         environment.memory.read(),
         None,
+        environment.kdf_cost,
     )?;
     Ok(wrapped)
 }
@@ -202,7 +203,14 @@ pub(crate) fn unlock(
         && first_reading.is_some()
         && !environment.upgrade_gate.is_taken();
     let clock = may_raise.then_some(environment.clock);
-    let (wrap_key, elapsed) = wrap_key(wrap, secrets, first_reading, ram, clock)?;
+    let (wrap_key, elapsed) = wrap_key(
+        wrap,
+        secrets,
+        first_reading,
+        ram,
+        clock,
+        environment.kdf_cost,
+    )?;
     let root_key = seal::open_root_key(&wrap_key, wrap)?;
     drop(wrap_key);
     // `wrap.pinned` is read only now, after the tag verified (section 2.5).
@@ -260,6 +268,7 @@ pub(crate) fn rewrap_password(
         new_secrets,
         environment.memory.read(),
         None,
+        environment.kdf_cost,
     )
     .map(|(wrapped, _)| wrapped)
 }
@@ -286,9 +295,10 @@ pub(crate) fn strengthen(
         secrets,
         reading,
         Some(environment.clock),
+        environment.kdf_cost,
     )?;
     let raised = elapsed.and_then(|elapsed| {
-        let target = plan_upgrade(
+        let target = environment.kdf_cost.plan_raise(
             header.memory_kib(),
             elapsed,
             environment.memory.read(),
@@ -306,6 +316,7 @@ pub(crate) fn strengthen(
             secrets,
             environment.memory.read(),
             None,
+            environment.kdf_cost,
         )
         .ok()
     });
@@ -339,7 +350,7 @@ fn open_password_wrap<'w>(
     proving: &Secrets<'_>,
     new_secrets: &Secrets<'_>,
     environment: &UnlockEnvironment<'_>,
-) -> Result<(&'w Wrap, KdfHeader, RootKey), LocalProtectionError> {
+) -> Result<(&'w Wrap, PasswordHeader, RootKey), LocalProtectionError> {
     let wrap = &current.0;
     check_mode(
         no_password_conditions(environment, proving),
@@ -358,6 +369,7 @@ fn open_password_wrap<'w>(
         environment.memory.read(),
         RamPolicy::Checked,
         None,
+        environment.kdf_cost,
     )?;
     let root_key = seal::open_root_key(&wrap_key, wrap)?;
     Ok((wrap, header, root_key))
@@ -378,7 +390,7 @@ fn raise(
         return None;
     };
     let current = header.memory_kib();
-    plan_upgrade(
+    environment.kdf_cost.plan_raise(
         current,
         elapsed,
         first_reading,
@@ -389,7 +401,7 @@ fn raise(
         return None;
     }
     let fresh_reading = environment.memory.read();
-    let target = plan_upgrade(
+    let target = environment.kdf_cost.plan_raise(
         current,
         elapsed,
         fresh_reading,
@@ -409,7 +421,280 @@ fn raise(
         secrets,
         fresh_reading,
         None,
+        environment.kdf_cost,
     )
     .ok()
     .map(|(wrapped, _)| wrapped)
+}
+
+#[cfg(test)]
+mod test_cost_tests {
+    //! The engine under the test-cost policy of ADR 0002 section 2.3
+    //! (amendment 2026-11-10), holder SL-HOLD-S02S07 T5 to T7 and T9 to T11.
+    //!
+    //! These tests drive the engine directly and stay outside every nextest
+    //! group override: a test-cost derivation runs anywhere, and the one
+    //! production derivation here (T11) is the planted case the group holder
+    //! must refuse. Real Argon2id, HKDF and AES-256-GCM throughout.
+
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::time::Duration;
+
+    use pigeon_platform::memory::{MemInfo, MemoryProbe};
+    use pigeon_platform::monotonic::ManualMonotonicClock;
+
+    use super::*;
+    use crate::kdf::cost::KdfCost;
+    use crate::kdf::cost::test_cost;
+    use crate::kdf::{HeaderError, KdfError, UnlockBudget};
+    use crate::local_protection::{PasswordRule, UpgradeGate};
+
+    /// Bytes 4 to 17 of a test-cost wrap: `alg` 1, `version` 0x13, `m` 65536,
+    /// `t` 1, `p` 4 (little-endian `u32`); the salt follows.
+    const TEST_TUPLE: [u8; 14] = [1, 0x13, 0, 0, 1, 0, 1, 0, 0, 0, 4, 0, 0, 0];
+
+    /// A machine with 64 GiB free and 64 GiB total: every raise the product
+    /// policy plans fits.
+    struct Plenty;
+
+    impl MemoryProbe for Plenty {
+        fn read(&self) -> Option<MemInfo> {
+            Some(MemInfo {
+                available: 64 << 30,
+                total: 64 << 30,
+            })
+        }
+    }
+
+    fn with_environment<T>(cost: KdfCost, run: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
+        let clock = ManualMonotonicClock::stepping(Duration::from_millis(1));
+        let gate = UpgradeGate::new();
+        let environment = UnlockEnvironment {
+            password_rule: PasswordRule::Mandatory,
+            memory: &Plenty,
+            clock: &clock,
+            budget: UnlockBudget::DEFAULT,
+            upgrade_gate: &gate,
+            kdf_cost: cost,
+        };
+        run(&environment)
+    }
+
+    fn for_set(typed: &str) -> Password {
+        Password::for_set(typed).expect("valid")
+    }
+
+    fn for_unlock(typed: &str) -> Password {
+        Password::for_unlock(typed).expect("valid")
+    }
+
+    fn create_at(
+        password: &Password,
+        environment: &UnlockEnvironment<'_>,
+    ) -> (RootKey, WrappedRootKey) {
+        create(
+            &Secrets::PasswordOnly { password },
+            kind_none(),
+            environment,
+        )
+        .expect("create")
+    }
+
+    fn carries_the_test_tuple(wrapped: &WrappedRootKey) -> bool {
+        wrapped.to_bytes()[4..18] == TEST_TUPLE
+    }
+
+    fn is_pinned(wrapped: &WrappedRootKey) -> bool {
+        wrapped.to_bytes()[3] & 1 == 1
+    }
+
+    /// T5: a new wrap, a password change, "Reduce memory use" and "Strengthen
+    /// now" all write the test tuple, and each keeps or sets `pinned` as the
+    /// product does.
+    #[test]
+    fn every_test_cost_write_carries_the_test_tuple() {
+        with_environment(test_cost::policy(), |environment| {
+            let (old, new) = (for_set("old words"), for_set("new words"));
+            let (_root_key, created) = create_at(&old, environment);
+            assert!(carries_the_test_tuple(&created) && !is_pinned(&created));
+
+            let (old_secrets, new_secrets) = (
+                Secrets::PasswordOnly { password: &old },
+                Secrets::PasswordOnly { password: &new },
+            );
+            let floor = rewrap_password(
+                &created,
+                &old_secrets,
+                &old_secrets,
+                Target::FloorPinned,
+                environment,
+            )
+            .expect("reduce memory use");
+            assert!(carries_the_test_tuple(&floor) && is_pinned(&floor));
+
+            let changed = rewrap_password(
+                &floor,
+                &old_secrets,
+                &new_secrets,
+                Target::Current,
+                environment,
+            )
+            .expect("change the password");
+            assert!(carries_the_test_tuple(&changed) && is_pinned(&changed));
+
+            let strengthened = strengthen(&changed, &new_secrets, environment).expect("strengthen");
+            assert!(carries_the_test_tuple(&strengthened) && !is_pinned(&strengthened));
+        });
+    }
+
+    /// T6: with 64 GiB free and total and a derivation measured at 1 ms, the
+    /// test cost raises neither on unlock nor on "Strengthen now".
+    #[test]
+    fn the_test_cost_never_raises() {
+        with_environment(test_cost::policy(), |environment| {
+            let password = for_set("never raised");
+            let (_root_key, wrapped) = create_at(&password, environment);
+            let secrets = Secrets::PasswordOnly {
+                password: &password,
+            };
+            let unlocked =
+                unlock(&wrapped, &secrets, RamPolicy::Checked, environment).expect("unlock");
+            assert!(unlocked.into_parts().1.is_none(), "no raised wrap");
+            assert!(
+                !environment.upgrade_gate.is_taken(),
+                "no raise was even planned"
+            );
+            let strengthened = strengthen(&wrapped, &secrets, environment).expect("strengthen");
+            assert!(carries_the_test_tuple(&strengthened));
+        });
+    }
+
+    /// T7: a test-cost wrap opens with its password and with nothing else.
+    #[test]
+    fn a_test_cost_wrap_opens_only_with_its_password() {
+        with_environment(test_cost::policy(), |environment| {
+            let (root_key, wrapped) = create_at(&for_set("right words"), environment);
+            let right = for_unlock("right words");
+            let unlocked = unlock(
+                &wrapped,
+                &Secrets::PasswordOnly { password: &right },
+                RamPolicy::Checked,
+                environment,
+            )
+            .expect("the right password opens");
+            assert!(unlocked.into_parts().0.same_as(&root_key));
+            let wrong = for_unlock("right wordz");
+            assert_eq!(
+                unlock(
+                    &wrapped,
+                    &Secrets::PasswordOnly { password: &wrong },
+                    RamPolicy::Checked,
+                    environment,
+                )
+                .err(),
+                Some(LocalProtectionError::WrongPasswordOrFactor)
+            );
+        });
+    }
+
+    /// T9: the product reader, with or without the explicit production cost,
+    /// refuses a wrap the test-cost writer made, on its header, before any
+    /// derivation; the test reader takes the same bytes back. A test-cost
+    /// header read by the test reader and unlocked in a production
+    /// environment fails closed at the same check.
+    #[test]
+    fn the_production_cost_refuses_a_test_cost_wrap() {
+        let password = for_set("test cost words");
+        let (_root_key, wrapped) = with_environment(test_cost::policy(), |environment| {
+            create_at(&password, environment)
+        });
+        let bytes = wrapped.to_bytes();
+        let refused = Some(LocalProtectionError::Kdf(KdfError::Header(
+            HeaderError::MemoryBelowFloor,
+        )));
+        assert_eq!(WrappedRootKey::from_bytes(&bytes).err(), refused);
+        assert_eq!(
+            WrappedRootKey::from_bytes_with_cost(&bytes, KdfCost::PRODUCTION).err(),
+            refused
+        );
+        let reread = WrappedRootKey::from_bytes_with_cost(&bytes, test_cost::policy());
+        assert!(
+            reread == Ok(wrapped.clone()),
+            "the test reader takes it back"
+        );
+        with_environment(KdfCost::PRODUCTION, |environment| {
+            let secrets = Secrets::PasswordOnly {
+                password: &for_unlock("test cost words"),
+            };
+            assert_eq!(
+                unlock(&wrapped, &secrets, RamPolicy::Checked, environment).err(),
+                refused
+            );
+        });
+    }
+
+    /// The nextest group of this test, `None` outside nextest. The tests of
+    /// this module stay outside every group override, so under nextest it is
+    /// `@global` (the precondition of T10 and T11).
+    fn nextest_group() -> Option<String> {
+        std::env::var_os("NEXTEST")?;
+        let group = std::env::var("NEXTEST_TEST_GROUP").ok();
+        assert_eq!(
+            group.as_deref(),
+            Some("@global"),
+            "precondition: this test stays outside every nextest group"
+        );
+        group
+    }
+
+    /// T10: a test-cost create and unlock derive under nextest outside the
+    /// `argon2-heavy` group: the test derivation does not pass the group holder.
+    #[test]
+    fn a_test_cost_unlock_runs_outside_the_argon2_group() {
+        let _group = nextest_group();
+        with_environment(test_cost::policy(), |environment| {
+            let password = for_set("outside the group");
+            let (root_key, wrapped) = create_at(&password, environment);
+            let unlocked = unlock(
+                &wrapped,
+                &Secrets::PasswordOnly {
+                    password: &password,
+                },
+                RamPolicy::Checked,
+                environment,
+            )
+            .expect("the test cost derives outside the group");
+            assert!(unlocked.into_parts().0.same_as(&root_key));
+        });
+    }
+
+    /// T11: a production create through the same engine entry is refused by
+    /// the group holder under nextest outside the group, before the matrix is
+    /// allocated; under plain `cargo test` (no `NEXTEST`) it derives.
+    #[test]
+    fn a_production_derivation_outside_the_argon2_group_is_refused() {
+        let group = nextest_group();
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            with_environment(KdfCost::PRODUCTION, |environment| {
+                create(
+                    &Secrets::PasswordOnly {
+                        password: &for_set("production words"),
+                    },
+                    kind_none(),
+                    environment,
+                )
+                .map(|_| ())
+            })
+        }));
+        if group.is_none() {
+            assert_eq!(outcome.ok(), Some(Ok(())), "plain cargo test derives");
+            return;
+        }
+        let payload = outcome.expect_err("the group holder refuses the production derivation");
+        let message = payload
+            .downcast_ref::<String>()
+            .expect("the refusal is a formatted message");
+        assert!(message.contains("`argon2-heavy`"), "{message}");
+        assert!(message.contains("`@global`"), "{message}");
+    }
 }

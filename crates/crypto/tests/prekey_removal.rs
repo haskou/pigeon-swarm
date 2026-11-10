@@ -42,6 +42,7 @@ fn root_key() -> RootKey {
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
+        kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_set("pigeon prekey removal test").expect("password");
     create_password_only(&password, &environment)

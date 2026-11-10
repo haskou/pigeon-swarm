@@ -129,6 +129,7 @@ fn generation_with_a_root_key_is_hedged_with_hk_and_the_process_counter() {
         clock: &clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
+        kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_set("mailbox key wiring").expect("a valid test password");
     let (root_key, _wrapped) = create_password_only(&password, &environment).expect("root key");

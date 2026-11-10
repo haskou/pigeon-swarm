@@ -60,6 +60,7 @@ pub fn real_keys(password_text: &str) -> (RootKey, DatabaseKey, WrappedDatabaseK
         clock: &clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
+        kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
     };
     let (root_key, _) = create_password_only(&password, &environment).unwrap();
     let (database_key, wrapped) = create_database_key(&root_key).unwrap();

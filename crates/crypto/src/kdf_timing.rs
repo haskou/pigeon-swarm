@@ -134,6 +134,7 @@ mod tests {
             clock: &clock,
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &gate,
+            kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
         };
         let (_root_key, wrapped) =
             create_password_only(&Password::for_set("record my time").unwrap(), &environment)

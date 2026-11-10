@@ -105,6 +105,7 @@ pub fn root_key() -> &'static RootKey {
             clock: &clock,
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &gate,
+            kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
         };
         #[expect(
             clippy::disallowed_methods,

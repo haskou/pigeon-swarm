@@ -89,6 +89,7 @@ fn environment<'a>(gate: &'a UpgradeGate, memory: &'a dyn MemoryProbe) -> Unlock
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
+        kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     }
 }
 

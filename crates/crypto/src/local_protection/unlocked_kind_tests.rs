@@ -41,6 +41,7 @@ fn desktop(gate: &UpgradeGate) -> UnlockEnvironment<'_> {
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
+        kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     }
 }
 

@@ -1453,6 +1453,7 @@ fn with_environment<R>(run: impl FnOnce(&UnlockEnvironment<'_>) -> R) -> R {
         clock: &clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
+        kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
     };
     run(&environment)
 }

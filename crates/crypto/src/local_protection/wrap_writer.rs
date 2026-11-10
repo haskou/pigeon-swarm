@@ -19,8 +19,8 @@ use super::{MonotonicClock, PasswordRule, RootKey, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
 use crate::kdf::RamPolicy;
 use crate::kdf::combine::{self, WrapKey};
-use crate::kdf::derivation::pw_key;
-use crate::kdf::header::{KdfHeader, SALT_LEN};
+use crate::kdf::cost::{KdfCost, PasswordHeader};
+use crate::kdf::header::SALT_LEN;
 use crate::password::Password;
 use crate::random;
 
@@ -35,7 +35,8 @@ pub(super) struct Parameters {
 
 /// Seals `root_key` under fresh randomness and checks that the result opens
 /// again with the same key (ADR 0002 section 2.5 step 5). Always
-/// [`RamPolicy::Checked`]: a write is never the "Try anyway" call.
+/// [`RamPolicy::Checked`]: a write is never the "Try anyway" call. The KDF
+/// header is the one `cost` writes for `parameters.memory_kib`.
 ///
 /// The (mode, kind) pair is checked here again, with the caller's `rule`,
 /// this build's platform capability and the presence report carried by
@@ -49,6 +50,7 @@ pub(super) fn write(
     secrets: &Secrets<'_>,
     reading: Option<MemInfo>,
     clock: Option<&dyn MonotonicClock>,
+    cost: KdfCost,
 ) -> Result<(WrappedRootKey, Option<Duration>), LocalProtectionError> {
     check_mode(
         NoPasswordConditions {
@@ -74,7 +76,7 @@ pub(super) fn write(
     );
     let key_source = if parameters.mode.takes_password() {
         KeySource::Password(
-            KdfHeader::with_memory(parameters.memory_kib, salt)
+            cost.write_header(parameters.memory_kib, salt)
                 .map_err(crate::kdf::KdfError::from)?,
         )
     } else {
@@ -92,7 +94,7 @@ pub(super) fn write(
     seal::root_key_wrap_nonce(root_key, &hedge_key, &wrap.aad(), &mut nonce)?;
     wrap.nonce = nonce;
     drop(hedge_key);
-    let (wrap_key, elapsed) = wrap_key(&wrap, secrets, reading, RamPolicy::Checked, clock)?;
+    let (wrap_key, elapsed) = wrap_key(&wrap, secrets, reading, RamPolicy::Checked, clock, cost)?;
     wrap.sealed = seal::seal_root_key(&wrap_key, &wrap, root_key)?;
     let reopened = seal::open_root_key(&wrap_key, &wrap)?;
     if !reopened.same_as(root_key) {
@@ -101,8 +103,8 @@ pub(super) fn write(
     Ok((WrappedRootKey(wrap), elapsed))
 }
 
-/// The wrap key of `wrap` from `secrets`, and the Argon2 time when `clock` is
-/// given. `secrets` must be of the wrap's mode; the pair, the platform
+/// The wrap key of `wrap` from `secrets`, derived under `cost`, and the
+/// Argon2 time when `clock` is given. `secrets` must be of the wrap's mode; the pair, the platform
 /// capability and the presence report were checked before (`check_mode`,
 /// ADR 0008 section 2.9 rule 1).
 pub(super) fn wrap_key(
@@ -111,10 +113,11 @@ pub(super) fn wrap_key(
     reading: Option<MemInfo>,
     ram: RamPolicy,
     clock: Option<&dyn MonotonicClock>,
+    cost: KdfCost,
 ) -> Result<(WrapKey, Option<Duration>), LocalProtectionError> {
-    let timed_pw_key = |password: &Password, header: &KdfHeader| {
+    let timed_pw_key = |password: &Password, header: &PasswordHeader| {
         let started = clock.map(MonotonicClock::now);
-        let derived = pw_key(password, header, reading, ram)?;
+        let derived = cost.derive(password, header, reading, ram)?;
         let elapsed = clock
             .zip(started)
             .map(|(clock, started)| clock.now().saturating_sub(started));

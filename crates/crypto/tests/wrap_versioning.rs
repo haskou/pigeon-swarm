@@ -64,6 +64,7 @@ fn the_frozen_v1_password_only_wrap_unlocks_with_its_password() {
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
+        kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_unlock("pigeon frozen wrap v1").expect("password");
     let unlocked = unlock_password_only(&wrapped, &password, RamPolicy::Checked, &environment)

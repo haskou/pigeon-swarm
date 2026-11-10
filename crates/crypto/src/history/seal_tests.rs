@@ -231,6 +231,7 @@ fn the_public_writer_seals_with_a_hedge_key_derived_from_a_root_key() {
         clock: &clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
+        kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     };
     let password = Password::for_set("history writer").expect("a valid test password");
     let (root_key, _wrapped) = create_password_only(&password, &environment).expect("root key");

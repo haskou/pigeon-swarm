@@ -221,6 +221,7 @@ mod tests {
             clock: &clock,
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &gate,
+            kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
         };
         create_password_only(&password, &environment)
             .expect("root key")

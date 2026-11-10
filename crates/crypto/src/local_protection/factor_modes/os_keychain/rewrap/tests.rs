@@ -26,7 +26,7 @@ use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::error::LocalProtectionError;
 use crate::factor::FactorError;
 use crate::factor::test_source::{Behaviour, StoreBehaviour, T1TestStore, TestSource};
-use crate::kdf::header::KdfHeader;
+use crate::kdf::cost::KdfCost;
 use crate::kdf::upgrade::FLOOR_KIB;
 use crate::kdf::{KdfError, RamPolicy, UnlockBudget};
 use crate::local_protection::database_key::{
@@ -120,6 +120,7 @@ fn environment<'a>(
         clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
+        kdf_cost: KdfCost::PRODUCTION,
     }
 }
 
@@ -162,6 +163,7 @@ fn t2_profile_at(memory_kib: u32, pinned: bool) -> Profile {
         &Secrets::PasswordOnly { password: &typed },
         None,
         None,
+        KdfCost::PRODUCTION,
     )
     .expect("a T2 wrap");
     profile_of(root_key, wrapped)
@@ -182,7 +184,11 @@ fn wrap_of(mode: Mode, kind: u8) -> WrappedRootKey {
     let key_source = if mode == Mode::NoPassword {
         KeySource::NoPassword([7; 16])
     } else {
-        KeySource::Password(KdfHeader::with_memory(FLOOR_KIB, [7; 16]).expect("the floor"))
+        KeySource::Password(
+            KdfCost::PRODUCTION
+                .write_header(FLOOR_KIB, [7; 16])
+                .expect("the floor"),
+        )
     };
     WrappedRootKey(Wrap {
         mode,

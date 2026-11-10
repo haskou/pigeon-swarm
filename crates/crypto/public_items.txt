@@ -137,6 +137,7 @@ const identity_records::linking_bundle::verified::LINKING_DEVICE_ID:u8
 const kdf::UnlockBudget::DEFAULT:Self
 const kdf::UnlockBudget::MAX:Duration
 const kdf::UnlockBudget::MIN:Duration
+const kdf::cost::KdfCost::PRODUCTION:Self
 const local_protection::WrappedRootKey::MAX_LEN:usize
 const local_protection::database_key::WrappedDatabaseKey::LEN:usize
 const local_protection::device_key_wrap::WrappedDeviceAuthKey::LEN:usize
@@ -218,6 +219,7 @@ derive Clone for kdf::HeaderError
 derive Clone for kdf::KdfError
 derive Clone for kdf::RamPolicy
 derive Clone for kdf::UnlockBudget
+derive Clone for kdf::cost::KdfCost
 derive Clone for local_protection::UnlockedKind
 derive Clone for local_protection::WrappedRootKey
 derive Clone for local_protection::database_key::WrappedDatabaseKey
@@ -293,6 +295,7 @@ derive Copy for kdf::HeaderError
 derive Copy for kdf::KdfError
 derive Copy for kdf::RamPolicy
 derive Copy for kdf::UnlockBudget
+derive Copy for kdf::cost::KdfCost
 derive Copy for local_protection::UnlockedKind
 derive Copy for local_protection::factor_modes::FactorAccess
 derive Copy for mailbox_key::MailboxPublicKey
@@ -647,6 +650,7 @@ field identity_records::profile::ProfileContent.banner_thumbnail:Option<Thumbnai
 field identity_records::profile::ProfileContent.display_name:String
 field local_protection::UnlockEnvironment.budget:UnlockBudget
 field local_protection::UnlockEnvironment.clock:&'a dyn MonotonicClock
+field local_protection::UnlockEnvironment.kdf_cost:KdfCost
 field local_protection::UnlockEnvironment.memory:&'a dyn MemoryProbe
 field local_protection::UnlockEnvironment.password_rule:PasswordRule
 field local_protection::UnlockEnvironment.upgrade_gate:&'a UpgradeGate
@@ -802,11 +806,13 @@ fn intro_read_proof::IntroReadProof::signed_bytes(node_peer_id:&[u8],account_id:
 fn intro_read_proof::IntroReadProof::verify(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn intro_read_proof::IntroReadProof::verify_for_account_bytes(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&[u8],device_id:DeviceId,nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn kdf::UnlockBudget::new(budget:Duration)->Result<Self,KdfError>
+fn kdf::cost::test_cost::policy()->KdfCost
 fn kdf_timing::reset()
 fn kdf_timing::take_unlock_elapsed()->Option<Duration>
 fn local_protection::Unlocked::into_parts(self)->(RootKey,Option<WrappedRootKey>)
 fn local_protection::UnlockedKind::names(&self,wrapped:&WrappedRootKey)->bool
 fn local_protection::WrappedRootKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
+fn local_protection::WrappedRootKey::from_bytes_with_cost(bytes:&[u8],cost:KdfCost)->Result<Self,LocalProtectionError>
 fn local_protection::WrappedRootKey::to_bytes(&self)->Vec<u8>
 fn local_protection::change_password(current:&WrappedRootKey,old_password:&Password,new_password:&Password,environment:&UnlockEnvironment<'_>)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::create_password_only(password:&Password,environment:&UnlockEnvironment<'_>)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
@@ -1072,6 +1078,8 @@ mod identity_records::profile
 mod intro_queue_key
 mod intro_read_proof
 mod kdf
+mod kdf::cost
+mod kdf::cost::test_cost
 mod kdf_timing
 mod local_protection
 mod local_protection::database_key
@@ -1158,6 +1166,7 @@ struct identity_records::profile::ProfileContent
 struct identity_records::profile::VerifiedProfile
 struct intro_read_proof::IntroReadProof
 struct kdf::UnlockBudget
+struct kdf::cost::KdfCost
 struct local_protection::RootKey
 struct local_protection::UnlockEnvironment
 struct local_protection::Unlocked

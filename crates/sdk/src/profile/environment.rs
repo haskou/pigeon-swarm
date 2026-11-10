@@ -214,6 +214,7 @@ impl Environment {
             clock: self.clock.as_ref(),
             budget: self.budget,
             upgrade_gate: self.gate,
+            kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
         })
     }
 }

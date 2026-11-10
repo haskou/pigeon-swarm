@@ -13,14 +13,19 @@
 //! - `header`: the 30-byte header, its strict reader window (section 2.3);
 //! - `derivation`: `pw_key`, the mandatory sequence of section 2.4;
 //! - `combine`: the unlock labels and wrap keys (section 2.6, ADR 0008 2.9);
-//! - `upgrade`: `plan_upgrade` and the floor header (section 2.5).
+//! - `upgrade`: `plan_upgrade` and the floor header (section 2.5);
+//! - [`cost`]: the cost policy a wrap is read, written, raised and derived
+//!   with: [`cost::KdfCost::PRODUCTION`] in every product build, and the
+//!   gated test cost of the section 2.3 amendment 2026-11-10.
 //!
 //! Public here: the policy and budget values a caller passes in
 //! ([`RamPolicy`], [`UnlockBudget`]) and the errors of the derivation
-//! ([`KdfError`], [`HeaderError`]). The derivation itself is crate-private:
+//! ([`KdfError`], [`HeaderError`]), and the cost policy an unlock
+//! environment carries ([`cost::KdfCost`]). The derivation itself is crate-private:
 //! callers reach it through [`crate::local_protection`].
 
 pub(crate) mod combine;
+pub mod cost;
 pub(crate) mod derivation;
 pub(crate) mod header;
 pub(crate) mod upgrade;

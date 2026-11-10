@@ -112,6 +112,12 @@ PAC_MARKERS=(
     conflicting_identity_doc_for_tests
     conflicting_device_list_for_tests
     dual_sign_unpaired
+    # The test-cost Argon2id policy (ADR 0002 section 2.3, amendment 2026-11-10,
+    # holder SL-HOLD-S02S07): its module, whose rules are `#[inline(never)]` free
+    # functions so every symbol of it carries `9test_cost` in its path, and the
+    # hook-free derivation it calls in `kdf/derivation.rs`.
+    test_cost
+    derive_at_test_cost
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is

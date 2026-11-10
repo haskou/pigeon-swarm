@@ -8,9 +8,13 @@
 //! A source scan (`tools/dev/nextest-groups-check.py`) can only guess which
 //! tests reach the KDF; nextest itself knows the group of the running test and
 //! tells it through the environment. So the entry that builds the KDF's
-//! Argon2id (`kdf::derivation::argon2id`, behind every password derivation and
-//! the 1 MiB vectors) asks this module first, and a test that derives outside
-//! its group fails with a message that names the group.
+//! Argon2id (`kdf::derivation::argon2id`, behind every product-tuple password
+//! derivation and the 1 MiB vectors) asks this module first, and a test that
+//! derives outside its group fails with a message that names the group. The
+//! test-cost derivation of ADR 0002 section 2.3 (amendment 2026-11-10,
+//! `kdf::cost::test_cost`, 64 MiB and `t` = 1) does not ask: it reaches the
+//! hook-free `argon2id_core` through `derive_at_test_cost`, so it runs outside
+//! the group, while a production derivation outside the group is still refused.
 //!
 //! The one other builder of `argon2::Argon2` in the crate is the RFC 9106
 //! vector `rfc9106_argon2id_vector_with_own_buffer` in `kdf/vectors.rs`
@@ -96,8 +100,8 @@ pub(crate) fn refusal(runner: Option<&OsStr>, group: Option<&OsStr>) -> Option<S
 mod tests {
     //! The verdict over every shape of the two variables. The environment of
     //! the running test is not changed (`set_var` needs `unsafe`, which this
-    //! crate forbids); the end-to-end refusal is the planted test in
-    //! `kdf::derivation::tests`.
+    //! crate forbids); the end-to-end refusals are the planted tests in
+    //! `kdf::derivation::tests` and `local_protection::engine::test_cost_tests`.
 
     use super::*;
 

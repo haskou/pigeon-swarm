@@ -12,8 +12,13 @@
 //!    and the password's bytes are read only here, through the [`PasswordRead`]
 //!    this file makes (card PS-863). The content of this file is held by its
 //!    reviewed digest in `tests/capability_files.txt`.
+//!
+//! The product derives only at `t` = 3, through [`argon2id`] and its group
+//! holder. The one other entry, `derive_at_test_cost`, exists only with the
+//! `test-support` feature, for the test tuple of ADR 0002 section 2.3
+//! (amendment 2026-11-10).
 
-// `Argon2` and `Params` are named by full path inside `argon2id` only: a `use`
+// `Argon2` and `Params` are named by full path inside `argon2id_core` only: a `use`
 // of a disallowed type is itself a lint hit, outside the function's `expect`.
 use argon2::{Algorithm, Block, Version};
 use pigeon_platform::memory::MemInfo;
@@ -104,14 +109,31 @@ fn check_free_memory(
     Ok(())
 }
 
+/// The derivation of the test-cost policy (ADR 0002 section 2.3, amendment
+/// 2026-11-10): steps 2 to 6 at the `memory_kib` and `passes` of a header that
+/// `kdf::cost::test_cost` read, without the group holder, because a test-cost
+/// derivation is small enough to run outside the `argon2-heavy` group. Only
+/// that module calls it; it is compiled only with the `test-support` feature,
+/// so no product artifact holds it (`tools/dev/product-artifact-check.sh`
+/// lists its name), and it is `#[inline(never)]` so its symbol survives in
+/// every artifact that holds test-cost code.
+#[cfg(feature = "test-support")]
+#[inline(never)]
+pub(in crate::kdf) fn derive_at_test_cost(
+    password: &Password,
+    salt: &[u8; super::header::SALT_LEN],
+    memory_kib: u32,
+    passes: u32,
+    memory: Option<MemInfo>,
+    policy: RamPolicy,
+) -> Result<PwKey, KdfError> {
+    check_free_memory(memory_kib, memory, policy)?;
+    argon2id_core(password.read(PasswordRead(())), salt, memory_kib, passes).map(PwKey)
+}
+
 /// Steps 3 to 6 with `t` = 3, `p` = 4 and any `memory_kib` that Argon2
-/// accepts. Only [`pw_key`] calls it with a validated header; the tests also
-/// call it at 1 MiB for the fast vectors of section 2.9.
-#[expect(
-    clippy::disallowed_types,
-    reason = "ADR 0002 section 2.4: the kdf module is the one place that builds \
-              `Params` and `Argon2`, from the validated header only"
-)]
+/// accepts, behind the group holder. Only [`pw_key`] calls it with a validated
+/// header; the tests also call it at 1 MiB for the fast vectors of section 2.9.
 pub(super) fn argon2id(
     password: &[u8],
     salt: &[u8],
@@ -121,7 +143,23 @@ pub(super) fn argon2id(
     // the test before the matrix is allocated (`crate::argon2_group`).
     #[cfg(any(test, feature = "test-support"))]
     crate::argon2_group::refuse_outside_group();
-    let params = argon2::Params::new(memory_kib, PASSES, LANES, Some(PW_KEY_LEN))
+    argon2id_core(password, salt, memory_kib, PASSES)
+}
+
+/// Steps 3 to 6 at `memory_kib` and `passes`, with `p` = 4, and no holder: the
+/// product reaches it only through [`argon2id`], at `t` = 3.
+#[expect(
+    clippy::disallowed_types,
+    reason = "ADR 0002 section 2.4: the kdf module is the one place that builds \
+              `Params` and `Argon2`, from the validated header only"
+)]
+fn argon2id_core(
+    password: &[u8],
+    salt: &[u8],
+    memory_kib: u32,
+    passes: u32,
+) -> Result<Zeroizing<[u8; PW_KEY_LEN]>, KdfError> {
+    let params = argon2::Params::new(memory_kib, passes, LANES, Some(PW_KEY_LEN))
         .map_err(|_| KdfError::Argon2)?;
     let mut matrix = allocate_matrix(params.block_count())?;
     let hasher = argon2::Argon2::new(Algorithm::Argon2id, Version::V0x13, params);

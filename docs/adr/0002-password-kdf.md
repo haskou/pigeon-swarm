@@ -190,6 +190,21 @@ strict window (this is the DoS and downgrade defence; test `header_window_and_en
   bound below the spec floor (S2's "64 MiB" proposal is dropped; 64 MiB is RFC 9106's second recommended
   option, which spec §3.3 explicitly exceeds). The reader does not "repair" a header and never derives with
   weaker parameters than the header states.
+- **Amendment 2026-11-10 (CI-fit milestone; security-lead ruling SL-CIDEC, user delegated 2026-11-10: SL
+  pick).** One second parameter tuple exists, for tests only: `m = 65536` KiB (64 MiB), `t = 1`, `p = 4`, with
+  `alg` 1, `version` 0x13 and the same 30-byte layout. It is written and accepted only by the test-cost policy
+  of `pigeon-crypto`, which is compiled only under the `test-support` feature and has no runtime selector: no
+  environment variable, configuration value, command-line flag, `Default`, `Deserialize` or `FromStr`. The
+  product reader of this section is unchanged. Its window stays `m` from 256 MiB to 1 GiB in 64 MiB steps,
+  `t = 3`, `p = 4`, so it refuses a test-cost header with `MemoryBelowFloor` before any allocation or Argon2
+  work, and the statement "there is no lower bound below the spec floor" holds for every product build. The
+  test tuple is not a lower bound of the product window: it is the window of a separate policy that no product
+  artifact contains (product-artifact-check `check` and its markers). Argon2id at the test tuple is real
+  Argon2id (same crate, same `alg`, same normalization), not fake cryptography. Tests that pin a production
+  property run at the production tuple: the known-answer vectors of 2.9, the window and floor refusals of this
+  section, the raise of 2.5, the rewrap and upgrade paths, the slot semantics of 2.6, and one end-to-end open
+  per crate. Binaries started by tests (`pigeon-cli`, `pigeon-node`) always run at the production tuple. A
+  product-build test asserts that the product reader refuses the test-cost header.
 - **Upper cap 1 GiB, `t` fixed at 3.** RFC 9106 §4 first option is 2 GiB; 1 GiB is the largest the policy
   of 2.5 can ever write in v1 (the ladder is 64 MiB steps; v1 never raises `t`, so it only ever writes
   `t = 3`). **Reader window = the set of values a v1 writer can produce on some machine**: `m` in 64 MiB
@@ -785,6 +800,7 @@ sh spikes/s2-argon/openssl_check.sh
 | 2026-10-23 | PS-226 | Pointer only, no normative value changes: the "desktop-only" no-password mode of 2.6 and 2.8 is narrowed by ADR 0008 §2.5 D3 (user presence required; not offered on Linux, mobile or the web). Marked `[PS-226]` |
 | 2026-10-31 | PS-210 | Addendum announced by ADR 0008 (section 5), no change to a value, label definition, vector or header window: 2.6 gains the `pigeon.unlock.pwonly.v1` row (defined by ADR 0008 §2.9, registered in ADR 0001 [A7]; vectors `pwonly.*` of ADR 0008 §2.11), the "per-install input" wording is narrowed as in ADR 0008 §2.1, and `check_mode` is stated with the factor kind and the adapter's presence report. Marked `[PS-210]` |
 | 2026-11-08 | PS-1099 (technical-director TD-PS1099; SL-PS1092-REV FU1) | 2.10 restore residual (the observer paragraph): "until sealed sender (Phase 2)" reads "until the adapted sealed sender (milestone M4, card PS-1081)", the placement of spec §1 (decision-log row of 2026-11-08, card PS-1092). Placement only; no value, rule or wire change |
+| 2026-11-10 | PS-1127 (security-lead SL-CIDEC ruling P6, holder SL-HOLD-S02S07; user delegated 2026-11-10: SL pick) | **Amendment of 2.3:** a test-only tuple `m = 65536` KiB, `t = 1`, `p = 4` (same `alg`, `version` and 30-byte layout), written and read only by the test-cost policy of `pigeon-crypto` (`kdf::cost::test_cost`, compiled only under `test-support`, no runtime selector). The product reader window, writer, raise policy and the 2.9 vectors are unchanged; a product build refuses a test-cost header with `MemoryBelowFloor` before any allocation (test `the_product_reader_refuses_a_test_cost_wrap`). Spec decision row "Seed and password KDF values" carries the matching sentence |
 
 PS-107 findings of SL-PS067-r2 and where they are fixed:
 

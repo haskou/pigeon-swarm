@@ -68,6 +68,7 @@ fn with_environment<T>(run: impl FnOnce(&UnlockEnvironment<'_>) -> T) -> T {
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
+        kdf_cost: crate::kdf::cost::KdfCost::PRODUCTION,
     };
     run(&environment)
 }

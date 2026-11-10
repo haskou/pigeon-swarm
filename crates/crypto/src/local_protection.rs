@@ -73,6 +73,7 @@ use self::format::Wrap;
 use self::key_material::{RootKeyBlock, SeedHedge};
 use crate::clock::Clock;
 use crate::error::LocalProtectionError;
+use crate::kdf::cost::KdfCost;
 use crate::kdf::{RamPolicy, UnlockBudget};
 use crate::password::Password;
 use crate::random;
@@ -125,6 +126,11 @@ pub struct UnlockEnvironment<'a> {
     pub budget: UnlockBudget,
     /// The process's one raise attempt.
     pub upgrade_gate: &'a UpgradeGate,
+    /// The Argon2id cost policy every read, write, raise and derivation of
+    /// this environment uses: [`KdfCost::PRODUCTION`], the only value a
+    /// product build can name; only test code selects the gated test cost
+    /// (ADR 0002 section 2.3, amendment 2026-11-10).
+    pub kdf_cost: KdfCost,
 }
 
 /// The 256-bit root key (spec §3.3). A secret type: zeroized on drop, no
@@ -155,6 +161,16 @@ impl WrappedRootKey {
     /// for a KDF header outside the window.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, LocalProtectionError> {
         Wrap::decode(bytes).map(Self)
+    }
+
+    /// Reads a stored wrap with the KDF header window of `cost`; nothing is
+    /// derived. With [`KdfCost::PRODUCTION`] it is [`WrappedRootKey::from_bytes`].
+    ///
+    /// # Errors
+    ///
+    /// As [`WrappedRootKey::from_bytes`], with the header window of `cost`.
+    pub fn from_bytes_with_cost(bytes: &[u8], cost: KdfCost) -> Result<Self, LocalProtectionError> {
+        Wrap::decode_with_cost(bytes, cost).map(Self)
     }
 
     /// The canonical bytes to store.
@@ -464,6 +480,7 @@ mod tests {
             clock,
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: gate,
+            kdf_cost: KdfCost::PRODUCTION,
         }
     }
 

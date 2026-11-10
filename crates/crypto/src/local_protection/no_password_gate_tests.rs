@@ -22,6 +22,7 @@ use super::mode::{FactorKindId, Mode};
 use super::wrap_writer::{Parameters, wrap_key, write};
 use super::{PasswordRule, RootKey, UnlockEnvironment, UpgradeGate, WrappedRootKey, seal};
 use crate::error::LocalProtectionError;
+use crate::kdf::cost::KdfCost;
 use crate::kdf::header::SALT_LEN;
 use crate::kdf::{RamPolicy, UnlockBudget};
 
@@ -56,6 +57,7 @@ fn environment(rule: PasswordRule, gate: &UpgradeGate) -> UnlockEnvironment<'_> 
         clock: &*STOPPED_CLOCK,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: gate,
+        kdf_cost: KdfCost::PRODUCTION,
     }
 }
 
@@ -88,7 +90,15 @@ fn crafted_authentic_wrap(kind_byte: u8, factor: [u8; 32]) -> (RootKey, WrappedR
     };
     let enforced = gated(factor, Presence::Enforced);
     let secrets = no_password(&enforced);
-    let (key, _) = wrap_key(&wrap, &secrets, None, RamPolicy::Checked, None).expect("wrap key");
+    let (key, _) = wrap_key(
+        &wrap,
+        &secrets,
+        None,
+        RamPolicy::Checked,
+        None,
+        KdfCost::PRODUCTION,
+    )
+    .expect("wrap key");
     wrap.sealed = seal::seal_root_key(&key, &wrap, &root_key).expect("seal");
     let opened = seal::open_root_key(&key, &wrap).expect("authentic");
     assert!(opened.same_as(&root_key), "the crafted wrap is authentic");
@@ -296,7 +306,8 @@ fn write_refuses_a_pair_the_gate_refuses_when_called_directly() {
                 rule,
                 &no_password(&factor),
                 None,
-                None
+                None,
+                KdfCost::PRODUCTION,
             )
             .err(),
             NOT_ALLOWED,
@@ -324,6 +335,7 @@ fn write_seals_an_allowed_pair_when_called_directly() {
         &no_password(&factor),
         None,
         None,
+        KdfCost::PRODUCTION,
     )
     .expect("an allowed pair");
     assert!(elapsed.is_none());

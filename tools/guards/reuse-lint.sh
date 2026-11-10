@@ -30,7 +30,7 @@ shopt -s nullglob dotglob
 product_top=(
     LICENSE LICENSES REUSE.toml README.md CONTRIBUTING.md SECURITY.md design
     Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml clippy.toml justfile deny.toml dev
-    Dockerfile .dockerignore .gitignore .config
+    Dockerfile .dockerignore .gitignore .config .github
     crates apps docs e2e fuzz site tools
 )
 # Top-level entries that are maintainer-only tools or local state (not linted).

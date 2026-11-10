@@ -26,6 +26,7 @@ path = [
     "Dockerfile",
     ".dockerignore",
     ".config/**",
+    ".github/**",
     "crates/**",
     "apps/**",
     "e2e/**",

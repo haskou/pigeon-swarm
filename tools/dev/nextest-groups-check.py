@@ -91,6 +91,39 @@ predicates `package(name)`, `binary(name)`, `kind(lib|bin)` and
 the term does not depend on the test name; a unit module is covered by a
 `test(/^m::/)` whose module `m` is the module or an ancestor of it.
 
+Merged binary (SL-HOLD-S02S07, S07): a per-crate test merge turns the integration
+binaries of a crate into the modules of one `tests/it/main.rs` binary named `it`
+(MERGED_BINARY); the module is the old file stem, so a test is `x::name`. The
+check models each top-level `mod x;` of that binary as a unit of its own, and a
+term covers it as `package(p) & binary(it) & test(/^x::/)` (the module, or an
+ancestor of it, in the test name) or as the whole binary, `package(p) &
+binary(it)`. Its limits:
+  - `nextest` itself refuses a `binary()` term that names no binary (exit 94, and
+    96 for a term in `nextest.toml`, which stops every nextest command), so the
+    terms of a crate cannot be rekeyed before its merge: each merge rewrites its
+    own crate terms in the same change, and the old `binary(x)` terms are then
+    refused here (`has no test binary`) as well as by nextest;
+  - a term that names a module of `it` checks the module under `tests/it/`
+    (`has no module`), never under `src/`: a merged term needs `binary(it)` next
+    to its `test()`;
+  - markers in the `main.rs` root itself belong to the unit with module `''`,
+    which only a whole-binary term covers;
+  - a shared helper module of the binary (`mod support;`) is scanned as a unit
+    too (a heavy helper is listed with `test(/^support::/)`, which matches no
+    test and is harmless), and its markers count for every top-level module that
+    reaches it: by a path (`crate::support`, `super::support`, `self::support`),
+    inside a use list (`use crate::{a::{b}, support}`, nested lists too), by a
+    glob (`use super::*`, `use crate::*`: it names every top-level module, an
+    over-group and never a miss), by a renamed path root (`use crate as r;`,
+    `use super as r;`, `extern crate self as r;`: read as a glob), or through
+    the root of the binary (a root `use` that names it, or a root `macro_rules!`
+    or function that names it by a path: every module may call those), and
+    through other helpers as well. A helper that exports macros (declared
+    `#[macro_use]`, or holding `#[macro_export]`) is reached by every module: a
+    macro is called by its bare name or as `crate::name!()` with no path to the
+    helper. The root of the binary is the one place a helper can be named without
+    a path from a module, so that is where those cases are read.
+
 Test-gated module: any `#[cfg(..)]` that names the predicate `test` and can hold
 when `test` is set: `test`, `all(test, unix)`, `any(test, feature = "x")` and
 `any(unix, not(test))` are; `not(test)`, `all(not(test), unix)` and
@@ -200,6 +233,8 @@ class Unit:
     needs: frozenset[str]
 
     def label(self) -> str:
+        if self.binary is not None and self.module is not None:
+            return f"{self.package} binary {self.binary}, module '{self.module}' ({self.source})"
         if self.binary is not None:
             return f"{self.package} binary {self.binary} ({self.source})"
         return f"{self.package} unit tests in module '{self.module}' ({self.source})"
@@ -211,6 +246,11 @@ class Unit:
         # The inline module is `tests`; a separate test file's name is its path.
         return f"{self.module}::a_test" if self.module else "a_test"
 
+
+# The binary a per-crate test merge produces (SL-HOLD-S02S07, S07): `tests/it/main.rs`
+# whose top-level modules are the old integration binaries. Only this name is split
+# into one unit per module; any other `tests/<dir>/main.rs` stays one unit.
+MERGED_BINARY = "it"
 
 SDK_PACKAGE = "pigeon-sdk"
 
@@ -415,8 +455,125 @@ def integration_units(package: str, directory: Path, scopes: frozenset[str]) -> 
             binary, root = entry.name, entry / "main.rs"
         else:
             continue
+        if binary == MERGED_BINARY and root.name == "main.rs":
+            units += merged_units(package, binary, root, scopes)
+            continue
         found = module_markers(root, True, set(), scopes)
         units.append(Unit(package, "test", binary, None, root, found))
+    return units
+
+
+def module_code(path: Path, is_root: bool, seen: set[Path]) -> str:
+    """The code (comments and strings blanked) of the file at `path` and of its `mod x;` modules."""
+    if path in seen:
+        return ""
+    seen.add(path)
+    text = read(path)
+    parts = [code_view(text)]
+    for declaration in module_declarations(text):
+        parts.append(module_code(resolve_module(path, is_root, declaration), False, seen))
+    return "\n".join(parts)
+
+
+PATH_ROOT = r"\b(?:crate|super|self)::"
+# A path root bound to another name (`use crate as r;`, `extern crate self as r;`)
+# hides every path through it, so it is read as a glob.
+RENAMED_ROOT = re.compile(r"\b(?:crate|super|self)\s+as\b")
+EXPORTS_MACROS = re.compile(r"#\s*\[\s*(?:macro_use|macro_export)\b")
+USE_STATEMENT = re.compile(r"\buse\b[^;]*;")
+
+
+def braced_group(code: str, start: int) -> str:
+    """The text inside the `{..}` group that opens at `start`, nested groups included."""
+    depth = 0
+    for index in range(start, len(code)):
+        depth += {"{": 1, "}": -1}.get(code[index], 0)
+        if depth == 0:
+            return code[start + 1:index]
+    return code[start + 1:]
+
+
+def names_module(code: str, name: str) -> bool:
+    """Whether `code` reaches the top-level module `name` of its binary.
+
+    By a path (`crate::name`), a use list that holds the name at any depth, or a
+    glob of the binary root (`crate::*`, `super::*`, `{.., *}`) or a renamed path
+    root, which name every module.
+    """
+    if re.search(rf"{PATH_ROOT}{name}\b", code) or re.search(rf"{PATH_ROOT}\*", code):
+        return True
+    if RENAMED_ROOT.search(code):
+        return True
+    for match in re.finditer(rf"{PATH_ROOT}(?=\{{)", code):
+        group = braced_group(code, match.end())
+        if re.search(rf"\b{name}\b", group):
+            return True
+        top_level = group
+        while (inner := re.sub(r"\{[^{}]*\}", "", top_level)) != top_level:
+            top_level = inner
+        if re.search(r"(?:^|,)\s*\*", top_level):
+            return True
+    return False
+
+
+def root_reaches(root_code: str, modules: dict[str, dict]) -> set[str]:
+    """The top-level modules that the root of the binary re-exports or names in code.
+
+    A root `use` or a root macro or function that names a helper (also by the path
+    `support::open`, which is relative to the root there) makes it callable from
+    every module without a path of its own; so does a module that exports macros
+    (`#[macro_use]` on its declaration or anywhere in it, or `#[macro_export]`),
+    which a module calls by its bare name or as `crate::name!()`.
+    """
+    uses = " ".join(USE_STATEMENT.findall(root_code))
+    return {name for name, entry in modules.items()
+            if entry["exports_macros"] or names_module(root_code, name) or re.search(rf"\b{name}\b", uses)
+            or re.search(rf"(?<!::)\b{name}::", root_code)}
+
+
+def reached_modules(starts: set[str], modules: dict[str, dict]) -> set[str]:
+    """`starts` and every top-level module they name by a path, through other modules too."""
+    reached, todo = set(starts), list(starts)
+    while todo:
+        current = todo.pop()
+        for other in modules:
+            if other not in reached and names_module(modules[current]["code"], other):
+                reached.add(other)
+                todo.append(other)
+    return reached
+
+
+def merged_units(package: str, binary: str, root: Path, scopes: frozenset[str]) -> list[Unit]:
+    """One unit per top-level module of a merged `tests/it/main.rs` binary (and one for its root).
+
+    The markers of a module are its own, those of the modules below it, and those
+    of every top-level module it reaches (`names_module`, `root_reaches`), also
+    through other such modules: before the merge a helper was declared by the
+    binary that used it, so its markers counted for that binary.
+    """
+    text = read(root)
+    modules: dict[str, dict] = {}
+    root_found = set(markers_in(text, scopes))
+    root_code = code_view(text)
+    for declaration in module_declarations(text):
+        child = resolve_module(root, True, declaration)
+        found = module_markers(child, False, set(), scopes)
+        if declaration["inline"]:
+            root_found |= found
+            continue
+        entry = modules.setdefault(
+            declaration["name"], {"path": child, "found": set(), "code": "", "exports_macros": False})
+        entry["found"] |= found
+        entry["code"] += module_code(child, False, set())
+        entry["exports_macros"] |= bool(
+            EXPORTS_MACROS.search(declaration["attributes"]) or EXPORTS_MACROS.search(entry["code"]))
+    from_root = reached_modules(root_reaches(root_code, modules), modules)
+    root_found = root_found.union(*(modules[reached_name]["found"] for reached_name in from_root))
+    units = [Unit(package, "test", binary, "", root, frozenset(root_found))]
+    for name, entry in sorted(modules.items()):
+        reached = reached_modules({name} | from_root, modules)
+        needs = frozenset().union(*(modules[reached_name]["found"] for reached_name in reached))
+        units.append(Unit(package, "test", binary, name, entry["path"], needs))
     return units
 
 
@@ -701,7 +858,8 @@ class Filter:
             return unit.binary == argument
         if name == "kind":
             return unit.kind == argument
-        # test(/^m::/): module `m` covers the unit when it is the module or an ancestor.
+        # test(/^m::/): module `m` covers the unit when it is the module or an ancestor
+        # (a unit-test module, or a top-level module of a merged `it` binary).
         if unit.module is None:
             return False
         module = argument  # "a::b" without the trailing "::"
@@ -837,7 +995,11 @@ def binding_findings(group: str, parsed: Filter, packages: dict[str, Path]) -> l
                            or (directory / "tests" / binary / "main.rs").is_file()):
             findings.append(f"group `{group}`: package `{package}` has no test binary `{binary}`")
         module = named.get("test")
-        if module and not module_exists(directory / "src", module):
+        if module and binary == MERGED_BINARY and (directory / "tests" / binary / "main.rs").is_file():
+            # The merged form: the module is a module of the `it` binary, not of `src/`.
+            if not module_exists(directory / "tests" / binary, module):
+                findings.append(f"group `{group}`: package `{package}` binary `{binary}` has no module `{module}`")
+        elif module and not module_exists(directory / "src", module):
             findings.append(f"group `{group}`: package `{package}` has no module `{module}`")
     return findings
 

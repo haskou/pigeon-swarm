@@ -744,6 +744,182 @@ tree=$(make_tree holder-glob-matches-nothing)
 printf '[workspace]\nmembers = ["crates/*", "nowhere/*"]\n' >"$tree/Cargo.toml"
 expect_fail "a member glob that matches nothing" "pattern \`nowhere/*\` matches no directory" "$tree"
 
+# --- SL-HOLD-S02S07 (S07): the merged form `binary(it) & test(/^x::/)` ----------------
+# A per-crate test merge turns the integration binaries of a crate into the modules of
+# one `tests/it/main.rs` binary. nextest refuses a `binary()` term that names no binary,
+# so each merge rewrites its crate terms in one change; the checker reads the merged form
+# before any crate has it. The merged fixture is its own tree, so no copy of `good` changes.
+make_merged_tree() { # make_merged_tree <name>: the good tree plus a merged `it` binary and its terms
+    local tree
+    tree=$(make_tree "$1")
+    mkdir -p "$tree/crates/alpha/tests/it"
+    printf 'mod support;\nmod argon_module;\nmod ui_module;\nmod light_module;\n' >"$tree/crates/alpha/tests/it/main.rs"
+    printf 'pub fn definition_only() {}\n' >"$tree/crates/alpha/tests/it/support.rs"
+    printf '#[test]\nfn heavy() { unlock_password_only(); }\n' >"$tree/crates/alpha/tests/it/argon_module.rs"
+    printf '#[test]\nfn ui() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/it/ui_module.rs"
+    printf '#[test]\nfn light() {}\n' >"$tree/crates/alpha/tests/it/light_module.rs"
+    replace_in "$tree/.config/nextest.toml" 'package(pigeon-alpha) & binary(nested_it)' \
+        'package(pigeon-alpha) & (binary(nested_it) | (binary(it) & test(/^ui_module::/)))'
+    replace_in "$tree/.config/nextest.toml" '  binary(argon_it) |' \
+        '  binary(argon_it) | (binary(it) & test(/^argon_module::/)) |'
+    printf '%s\n' "$tree"
+}
+merged_argon_term='(binary(it) & test(/^argon_module::/))'
+
+merged=$(make_merged_tree merged-good)
+expect_pass "a merged it binary whose modules sit in their groups" "$merged"
+
+# A merged module that needs a group and has none.
+tree=$(make_merged_tree merged-plant-outside)
+printf 'mod planted;\n' >>"$tree/crates/alpha/tests/it/main.rs"
+printf '#[test]\nfn planted() { create_password_only(); }\n' >"$tree/crates/alpha/tests/it/planted.rs"
+expect_fail "a heavy module of the merged binary outside every group" "pigeon-alpha binary it, module 'planted'" "$tree"
+expect_fail "its message names the group" "needs group \`argon2-heavy\` but is in no group" "$tree"
+printf '#[test]\nfn planted() { let _ = trybuild::TestCases::new(); }\n' >"$tree/crates/alpha/tests/it/planted.rs"
+expect_fail "a nested-cargo module of the merged binary outside every group" "needs group \`nested-cargo\` but is in no group" "$tree"
+
+# The first matching override wins: a module in the wrong group fails.
+tree=$(make_merged_tree merged-wrong-group)
+replace_in "$tree/.config/nextest.toml" 'test(/^ui_module::/)))' 'test(/^ui_module::/)) | (binary(it) & test(/^argon_module::/)))'
+expect_fail "an argon2 module caught by the nested-cargo override" \
+    "binary it, module 'argon_module' ($tree/crates/alpha/tests/it/argon_module.rs) needs group \`argon2-heavy\` but is in group \`nested-cargo\`" "$tree"
+
+# One module in the group does not cover another one: a term names its module, not the binary.
+tree=$(make_merged_tree merged-sibling-uncovered)
+replace_in "$tree/.config/nextest.toml" "  binary(argon_it) | $merged_argon_term |" '  binary(argon_it) |'
+expect_fail "a module whose term was dropped, with a sibling still grouped" "binary it, module 'argon_module'" "$tree"
+
+# A merged term that names a module the binary does not have is refused, also when the
+# module exists under src/ (the binary is the place the term reads).
+tree=$(make_merged_tree merged-ghost-module)
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "$merged_argon_term | (binary(it) & test(/^no_such_module::/))"
+expect_fail "a merged term naming a missing module" "package \`pigeon-alpha\` binary \`it\` has no module \`no_such_module\`" "$tree"
+tree=$(make_merged_tree merged-module-only-in-src)
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "$merged_argon_term | (binary(it) & test(/^wrap::/))"
+expect_fail "a merged term naming a module that is in src/ only" "binary \`it\` has no module \`wrap\`" "$tree"
+tree=$(make_merged_tree merged-ghost-binary-after-merge)
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "binary(argon_module)"
+expect_fail "an old per-file binary term after the merge" "has no test binary \`argon_module\`" "$tree"
+
+# A whole-binary term covers every module; a nested module term covers only that module.
+tree=$(make_merged_tree merged-whole-binary)
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" 'binary(it)'
+expect_pass "binary(it) alone covers the modules (the nested-cargo one is caught earlier)" "$tree"
+tree=$(make_merged_tree merged-nested-term)
+mkdir -p "$tree/crates/alpha/tests/it/argon_module"
+printf 'mod inner;\n#[test]\nfn heavy() { unlock_password_only(); }\n' >"$tree/crates/alpha/tests/it/argon_module.rs"
+printf '#[test]\nfn inner() {}\n' >"$tree/crates/alpha/tests/it/argon_module/inner.rs"
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" '(binary(it) & test(/^argon_module::inner::/))'
+expect_fail "test(/^x::y::/) does not cover the tests of x itself" "binary it, module 'argon_module'" "$tree"
+replace_in "$tree/.config/nextest.toml" '(binary(it) & test(/^argon_module::inner::/))' '(binary(it) & test(/^argon_module::/))'
+expect_pass "test(/^x::/) covers x and the modules below it" "$tree"
+
+# Markers in the root of the binary belong to no module: only a whole-binary term covers them.
+tree=$(make_merged_tree merged-root-marker)
+printf 'fn root_helper() { create_password_only(); }\n' >>"$tree/crates/alpha/tests/it/main.rs"
+expect_fail "a heavy marker in the root of the merged binary" "binary it, module '' " "$tree"
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" 'binary(it)'
+expect_pass "the same root marker with a whole-binary term" "$tree"
+
+# A helper at the root of the merged binary: before the merge each binary declared its
+# own helper, so its markers counted for it; now the module that names it is marked.
+make_helper_tree() { # make_helper_tree <name> <caller source>: heavy support, one caller module
+    local tree
+    tree=$(make_merged_tree "$1")
+    printf 'mod caller;\n' >>"$tree/crates/alpha/tests/it/main.rs"
+    printf 'pub fn open() { let _lock = exclusive_memory_lock(); }\n' >"$tree/crates/alpha/tests/it/support.rs"
+    printf '%s\n#[test]\nfn x() { open(); }\n' "$2" >"$tree/crates/alpha/tests/it/caller.rs"
+    printf '%s\n' "$tree"
+}
+tree=$(make_helper_tree merged-helper-crate-path 'use crate::support::open;')
+expect_fail "a light-looking module that calls a heavy root helper by crate::" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-super-path 'use super::support::open;')
+expect_fail "a light-looking module that calls a heavy root helper by super::" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-braces 'use crate::{light_module, support::open};')
+expect_fail "a module that names the helper inside crate::{..}" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-covered 'use crate::support::open;')
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "$merged_argon_term | (binary(it) & test(/^caller::/)) | (binary(it) & test(/^support::/))"
+expect_pass "the helper and its caller inside the group" "$tree"
+tree=$(make_helper_tree merged-helper-not-named 'use crate::light_module;')
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "$merged_argon_term | (binary(it) & test(/^support::/))"
+expect_pass "a module that does not name the heavy helper is not marked by it" "$tree"
+tree=$(make_helper_tree merged-helper-in-comment '// crate::support::open() is the heavy one')
+replace_in "$tree/.config/nextest.toml" "$merged_argon_term" "$merged_argon_term | (binary(it) & test(/^support::/))"
+expect_pass "a comment that names the helper marks nothing" "$tree"
+tree=$(make_helper_tree merged-helper-through-helper 'use crate::middle::forward;')
+printf 'mod middle;\n' >>"$tree/crates/alpha/tests/it/main.rs"
+printf 'pub fn forward() { crate::support::open(); }\n' >"$tree/crates/alpha/tests/it/middle.rs"
+expect_fail "a module that reaches the heavy helper through another helper" "binary it, module 'caller'" "$tree"
+
+# Every other way a module reaches a helper over-groups or is read, never a miss: a glob of
+# the root names every module, a use list is read at any depth, and the root of the binary
+# (a `use` that re-exports the helper, a macro or a function that names it) reaches all.
+tree=$(make_helper_tree merged-helper-super-glob 'use super::*;')
+expect_fail "a module that globs the binary root reaches the heavy helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-crate-glob 'use crate::*;')
+expect_fail "a module that globs the crate root reaches the heavy helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-glob-in-list 'use crate::{light_module, *};')
+expect_fail "a glob inside a use list reaches the heavy helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-nested-list 'use crate::{light_module::{self}, support::{open}};')
+expect_fail "a nested use list that holds the helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-super-list 'use super::{light_module, support};')
+expect_fail "a super:: use list that holds the helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-self-path 'fn go() { self::support::open(); }')
+expect_fail "a self:: path to the helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-root-reexport 'use crate::open;')
+printf 'pub use support::open;\n' >>"$tree/crates/alpha/tests/it/main.rs"
+expect_fail "a module that calls a helper function re-exported by the root" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-root-macro 'fn go() { heavy!(); }')
+cat >>"$tree/crates/alpha/tests/it/main.rs" <<'RUST'
+macro_rules! heavy { () => { $crate::support::open() }; }
+RUST
+expect_fail "a module that calls a root macro that names the helper" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-root-fn 'fn go() { crate::run_heavy(); }')
+printf 'pub fn run_heavy() { support::open(); }\n' >>"$tree/crates/alpha/tests/it/main.rs"
+expect_fail "a module that calls a root function that names the helper by a root-relative path" "binary it, module 'caller'" "$tree"
+
+# A path root bound to another name hides every path through it: read as a glob.
+tree=$(make_helper_tree merged-helper-renamed-crate $'use crate as root;\nfn go() { root::support::open(); }')
+expect_fail "a module that renames the crate root and calls the helper through it" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-renamed-super $'use super as up;\nfn go() { up::support::open(); }')
+expect_fail "a module that renames super and calls the helper through it" "binary it, module 'caller'" "$tree"
+tree=$(make_helper_tree merged-helper-renamed-self $'extern crate self as me;\nfn go() { me::support::open(); }')
+expect_fail "a module that binds extern crate self and calls the helper through it" "binary it, module 'caller'" "$tree"
+
+# Macros reach a module with no path: a helper that exports macros is reached by all.
+make_macro_tree() { # make_macro_tree <name> <attribute lines before mod support;> <attribute before the macro> <call>
+    local tree
+    tree=$(make_merged_tree "$1")
+    replace_in "$tree/crates/alpha/tests/it/main.rs" 'mod support;' "$2mod support;"
+    printf 'mod caller;\n' >>"$tree/crates/alpha/tests/it/main.rs"
+    printf '%smacro_rules! build { () => { trybuild::TestCases::new() }; }\n' "$3" >"$tree/crates/alpha/tests/it/support.rs"
+    printf '#[test]\nfn x() { %s }\n' "$4" >"$tree/crates/alpha/tests/it/caller.rs"
+    printf '%s\n' "$tree"
+}
+tree=$(make_macro_tree merged-macro-use '#[macro_use]'$'\n' '' 'build!();')
+expect_fail "a #[macro_use] helper whose macro starts a nested cargo, called by its bare name" "binary it, module 'caller'" "$tree"
+tree=$(make_macro_tree merged-macro-use-second-attribute $'#[allow(unused_macros)]\n#[macro_use]\n' '' 'build!();')
+expect_fail "#[macro_use] after another attribute of the module" "binary it, module 'caller'" "$tree"
+tree=$(make_macro_tree merged-macro-export '' $'#[macro_export]\n' 'crate::build!();')
+expect_fail "a #[macro_export] macro called as crate::name!()" "binary it, module 'caller'" "$tree"
+tree=$(make_macro_tree merged-macro-grouped '#[macro_use]'$'\n' '' 'build!();')
+# Every module may expand the macro, so every module of the binary needs nested-cargo.
+replace_in "$tree/.config/nextest.toml" 'test(/^ui_module::/)))' 'test(/^ui_module::/)) | binary(it))'
+expect_pass "every module of the binary inside nested-cargo, the macro helper included" "$tree"
+tree=$(make_macro_tree merged-macro-partly-grouped '#[macro_use]'$'\n' '' 'build!();')
+replace_in "$tree/.config/nextest.toml" 'test(/^ui_module::/)))' \
+    'test(/^ui_module::/)) | (binary(it) & test(/^caller::/)) | (binary(it) & test(/^support::/)))'
+expect_fail "a module that is not grouped while another one is, under a macro helper" "binary it, module 'light_module'" "$tree"
+tree=$(make_macro_tree merged-macro-private '' '' 'let _ = 1;')
+replace_in "$tree/.config/nextest.toml" 'test(/^ui_module::/)))' 'test(/^ui_module::/)) | (binary(it) & test(/^support::/)))'
+expect_pass "a macro that is neither exported nor #[macro_use] reaches no module" "$tree"
+
+# Other `tests/<dir>/main.rs` binaries are not split: the PS-678 cases above keep one unit.
+# A `tests/it.rs` file is not the merged layout (its modules would be separate binaries).
+tree=$(make_tree it-as-a-file)
+printf '#[test]\nfn x() { pw_key(); }\n' >"$tree/crates/alpha/tests/it.rs"
+expect_fail "tests/it.rs is an ordinary binary" "pigeon-alpha binary it (" "$tree"
+
 # --- the real repository --------------------------------------------------------------
 expect_pass "the real repository" "$root"
 

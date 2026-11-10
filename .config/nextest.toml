@@ -38,6 +38,23 @@
 # `tools/dev/nextest-groups-check.py` (run by `just test`) finds the heavy tests
 # by their source and fails when one is outside its group; the filters name each
 # binary or unit-test module, so a new heavy test is added here (docs/dev.md).
+# Merged test binaries (SL-HOLD-S02S07, S07). A per-crate test merge turns the
+# integration binaries of a crate into the modules of one `tests/it/main.rs` binary
+# named `it`; the module is the old file stem, so a test is `x::name`. nextest
+# 0.9.149 refuses a `binary()` or `binary_id()` term that matches no binary (exit 94
+# on the command line, and exit 96, a parse error that stops every nextest command,
+# for a term in this file), so the terms are NOT rekeyed ahead of a merge and no term
+# may name both forms. The rule: each merge rewrites its own crate terms in the same
+# change as the merge, `binary(x)` becoming `binary(it) & test(/^x::/)` inside that
+# crate's `package(..)` term (a binary that stays separate keeps `binary(x)`). The
+# merge ships its hunk of this file as a patch file that the producer applies, so the
+# file has one writer. `tools/dev/nextest-groups-check.py` reads the merged form (one
+# unit per top-level module of `it`; a module named by `test(/^x::/)` or the whole
+# binary by `binary(it)`; a module that does not exist under `tests/it/` is refused)
+# and refuses an old `binary(x)` term once `x` is a module: both before and after a
+# merge it fails when a heavy test is outside its group. Parity of a merge is the
+# same set of tests per group in `cargo nextest show-config test-groups`, before and
+# after, with the binary id as the only difference.
 # Hung tests (PS-713). A test that never returns (a mutant that turns a loop into
 # an endless one, a deadlock) would block the run for ever, and a mutation control
 # would never end. `slow-timeout` with `terminate-after` makes nextest kill the

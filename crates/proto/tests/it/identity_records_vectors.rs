@@ -2,21 +2,16 @@
 //! Frozen vectors of the identity records (card PS-020 criterion 3): each
 //! committed record decodes, re-encodes to the same bytes and rebuilds the
 //! committed signed message. `pigeon-crypto` verifies the same records'
-//! signatures (`crates/crypto/tests/identity_records.rs`), and
+//! signatures (`crates/crypto/tests/it/identity_records.rs`), and
 //! `tests/vectors/identity_records_oracle.py` rebuilds the signed messages and
 //! checks the ML-DSA-65 signatures with OpenSSL, independently of this code.
-
-// Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions: a failed setup is a test
-// failure, so panicking is the right behaviour here.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pigeon_proto::identity_records::{
     DEVICE_LIST_DOMAIN, DeviceList, DeviceState, IDENTITY_DOC_DOMAIN, IdentityDoc,
     IdentityRecordFields, NetworkId, PROFILE_DOMAIN, Profile, Signed,
 };
 
-const VECTORS: &str = include_str!("vectors/identity_records.txt");
+const VECTORS: &str = crate::vector_files::IDENTITY_RECORDS;
 
 fn value(name: &str) -> Vec<u8> {
     let prefix = format!("{name} = ");

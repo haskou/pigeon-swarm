@@ -3,15 +3,11 @@
 //! (card PS-337; ADR 0017 IC2, IC3, IC4 and section 2.4). Every file is built
 //! from known bytes by `support`; the validator never sees a decoder.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)] // test code, as in `crypto`
-
-mod support;
-
-use pigeon_image::webp::{ReceivedRole, ReceivedWebpError as Error, validate_received};
-use support::{
+use crate::support::{
     CHUNK_SIZE_AT, CHUNK_TAG_AT, FRAME_TAG_AT, HEIGHT_AT, PAYLOAD_AT, RIFF_SIZE_AT, START_CODE_AT,
     WIDTH_AT, fix_riff_size, key_frame_payload, riff_with_chunks, set_u16, set_u32, simple_lossy,
 };
+use pigeon_image::webp::{ReceivedRole, ReceivedWebpError as Error, validate_received};
 
 const ORIGINAL: ReceivedRole = ReceivedRole::AvatarOriginal;
 

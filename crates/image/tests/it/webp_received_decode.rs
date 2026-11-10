@@ -3,12 +3,8 @@
 //! section 2.4, step 4). The decoder is reachable only through a
 //! `ValidatedWebp`, which these tests build with the validator.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)] // test code, as in `crypto`
-
-mod support;
-
+use crate::support::{REAL_LOSSY_1X1, simple_lossy};
 use pigeon_image::webp::{DecodeError, ReceivedRole, decode_rgb, validate_received};
-use support::{REAL_LOSSY_1X1, simple_lossy};
 
 #[test]
 fn a_real_lossy_file_decodes_to_rgb8_of_the_validated_size() {

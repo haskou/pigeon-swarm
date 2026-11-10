@@ -3,20 +3,15 @@
 //! PS-310, ADR 0014 section 2.6): each committed message decodes, re-encodes
 //! to the same bytes and rebuilds the committed signed layout. `pigeon-crypto`
 //! verifies the same messages' signatures
-//! (`crates/crypto/tests/directory_vectors.rs`), and
+//! (`crates/crypto/tests/it/directory_vectors.rs`), and
 //! `tests/vectors/directory_oracle.py` rebuilds the layouts independently of
 //! this code.
-
-// Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions: a failed setup is a test
-// failure, so panicking is the right behaviour here.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pigeon_proto::directory::{
     DEVICE_BUNDLE_DOMAIN, DeviceBundle, PREKEY_BATCH_DOMAIN, PrekeyBatch,
 };
 
-const VECTORS: &str = include_str!("vectors/directory.txt");
+const VECTORS: &str = crate::vector_files::DIRECTORY;
 
 fn value(name: &str) -> Vec<u8> {
     let prefix = format!("{name} = ");

@@ -3,7 +3,7 @@
 //! path. Valid fixtures are generated from known bytes, never stored as files
 //! (card PS-337), so there is no binary blob to license.
 //!
-//! Every test binary uses a different part of this module.
+//! Each module of the `it` binary uses a different part of this module.
 #![allow(dead_code, clippy::unwrap_used)]
 
 /// Offset of the RIFF size field.

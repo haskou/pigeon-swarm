@@ -7,16 +7,12 @@
 //! construction is never accepted, and a file it does accept is the canonical
 //! encoding of its payload (one picture, one encoding) within the role.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)] // test code, as in `crypto`
-
-mod support;
-
-use pigeon_image::webp::{ReceivedRole, validate_received};
-use proptest::prelude::*;
-use support::{
+use crate::support::{
     CHUNK_TAG_AT, FRAME_TAG_AT, HEIGHT_AT, PAYLOAD_AT, RIFF_SIZE_AT, START_CODE_AT, WIDTH_AT,
     key_frame_payload, riff_with_chunks, set_u16, simple_lossy,
 };
+use pigeon_image::webp::{ReceivedRole, validate_received};
+use proptest::prelude::*;
 
 const ROLES: [ReceivedRole; 5] = [
     ReceivedRole::AvatarThumbnail,

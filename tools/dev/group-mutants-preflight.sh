@@ -62,11 +62,25 @@ gm_preflight() {
 }
 
 # gm_marker_check: a marker left by an interrupted or mismatched run means the group volume may
-# hold mutant artifacts: clean it before anything is built.
+# hold mutant artifacts: empty it before anything is built. `cargo clean` cannot do it: it removes
+# the target directory itself, and /target is the mount point of the volume (Permission denied, the
+# G-M13-1 r2 run). So every entry under /target goes, the directory stays, and the run stops
+# (TIER-RED, the marker stays) when the container still shows an entry after that, or when any step of
+# the clean fails: every exit status is checked and the listing is read without a pipe, so an error can
+# never read as an empty folder.
 gm_marker_check() {
   if [ -e "$GM_GITDIR/$GM_MARKER_NAME" ]; then
-    gm_report "stale-state: in-flight marker found ($(tr '\n' ' ' <"$GM_GITDIR/$GM_MARKER_NAME")); cleaning $GM_VOLUME"
-    gm_dev_plain cargo clean >"$GM_RUN_DIR/stale-clean.log" 2>&1 || gm_die "$GM_EX_TIER_RED" TIER-RED "cargo clean of the stale volume failed"
+    gm_report "stale-state: in-flight marker found ($(tr '\n' ' ' <"$GM_GITDIR/$GM_MARKER_NAME")); emptying $GM_VOLUME"
+    # shellcheck disable=SC2016 # the text is for the container shell, which expands it
+    gm_dev_plain sh -c 'gm_clean_target=1
+dir=$1
+if [ ! -d "$dir" ] || [ "$dir" = / ]; then echo "not a target directory: $dir"; exit 1; fi
+find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || exit 1
+[ -d "$dir" ] || exit 1
+left=$(find "$dir" -mindepth 1 -maxdepth 1 -print) || exit 1
+if [ -n "$left" ]; then echo "entries are left in $dir:"; echo "$left"; exit 1; fi' sh /target \
+      >"$GM_RUN_DIR/stale-clean.log" 2>&1 ||
+      gm_die "$GM_EX_TIER_RED" TIER-RED "emptying the stale volume failed or left entries (stale-clean.log); the marker stays"
     rm -f "$GM_GITDIR/$GM_MARKER_NAME"
   fi
 }

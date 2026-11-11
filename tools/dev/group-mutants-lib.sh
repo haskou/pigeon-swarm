@@ -17,6 +17,9 @@
 #   - a mutant is KILLED only by a FAIL line of every named killer test, never by a bare exit
 #     code (a timeout and a compile error share the code of a failure);
 #   - every patched package must show a `Compiling` line after the patch and after the revert;
+#   - no build runs before the container shows every patched file with the host's content hash
+#     (after the apply and after the revert; a timeout stops the run, exit 92); the modification time
+#     is compared too, so a prebuilt node cannot keep a mutant's artifact as fresh;
 #   - mutants run with DEV_SCCACHE=0 and CARGO_INCREMENTAL=0 (nothing may reach the shared
 #     compiler cache, and incremental session directories fill the Docker disk);
 #   - no mutant runs after a red card tier, and `ci-crate-review` runs last so its clean purges
@@ -135,6 +138,87 @@ gm_py() {
 # gm_sha256_file <file>: full sha256 of a file (the same on macOS and Linux).
 gm_sha256_file() {
   gm_py "$GM_PY_SHA256" "$1"
+}
+
+# --- what the container sees ------------------------------------------------------------------
+
+# The worktree reaches the container through a bind mount (Docker Desktop on the macOS host), and a
+# host write is not visible there at once: the G-M13-1 run read `couldn't find file` for a file the
+# host had just rewritten, and the same lag after an apply would build the old content. A build runs
+# only after the container shows every patched file with the host's content hash. The wait is the
+# number of reads of the container loop and the pause between two reads (30 reads one second apart:
+# the lag seen was a few seconds at most); the self-test sets both after it loads the library.
+GM_VISIBLE_TRIES=30
+GM_VISIBLE_PAUSE=1
+
+# gm_mtime_seconds <file>: the modification time of a file in whole seconds since the epoch (GNU
+# stat first, BSD stat on the macOS host); fails on anything that is not digits.
+gm_mtime_seconds() {
+  _gm_mt=$(stat -c %Y -- "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null) || return 1
+  case "$_gm_mt" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  printf '%s\n' "$_gm_mt"
+}
+
+# gm_container_sees <mutant index> <step name>: 0 when, inside a mutant container (same ./dev path,
+# volume and environment as the builds), every file in GM_APPLIED_FILES has the sha256 AND the
+# modification time (whole seconds) the host tree has now (`absent` for a file the host does not
+# have), read again until it does or the reads are used up; 1 otherwise, and for any host or docker
+# failure (fail closed). The time matters as much as the content: cargo decides what to rebuild
+# from the mtime of a source, so a container that shows the new content under an old time can keep
+# a mutant's artifact, `just node-prebuild` included, as fresh. The container text is fixed; the
+# numbers and the `<hash>:<mtime>:<path>` specs are arguments. The log is
+# <run dir>/<mutant id>/visible-<step name>.log.
+gm_container_sees() {
+  _gm_vspecs=()
+  while IFS= read -r _gm_vpath; do
+    [ -n "$_gm_vpath" ] || continue
+    if [ -e "$GM_WORKTREE/$_gm_vpath" ]; then
+      _gm_vhash=$(gm_sha256_file "$GM_WORKTREE/$_gm_vpath") || return 1
+      _gm_vtime=$(gm_mtime_seconds "$GM_WORKTREE/$_gm_vpath") || return 1
+    else
+      _gm_vhash=absent
+      _gm_vtime=0
+    fi
+    _gm_vspecs+=("$_gm_vhash:$_gm_vtime:$_gm_vpath")
+  done <<EOF
+$GM_APPLIED_FILES
+EOF
+  # A patch with no file has nothing to prove: refuse rather than pass without a check.
+  [ "${#_gm_vspecs[@]}" -gt 0 ] || return 1
+  # shellcheck disable=SC2016 # the text is for the container shell, which expands it
+  gm_dev_mutant sh -c 'gm_visible_check=1
+tries=$1
+pause=$2
+shift 2
+n=0
+while [ "$n" -lt "$tries" ]; do
+  bad=""
+  for spec in "$@"; do
+    want=${spec%%:*}
+    rest=${spec#*:}
+    mtime=${rest%%:*}
+    path=${rest#*:}
+    if [ "$want" = absent ]; then
+      if [ -e "$path" ]; then bad="$bad $path"; fi
+    else
+      have=$(sha256sum -- "$path" 2>/dev/null | cut -d" " -f1)
+      if [ "$have" != "$want" ]; then
+        bad="$bad $path"
+      else
+        seen=$(stat -c %Y -- "$path" 2>/dev/null)
+        if [ "$seen" != "$mtime" ]; then bad="$bad $path"; fi
+      fi
+    fi
+  done
+  if [ -z "$bad" ]; then exit 0; fi
+  n=$((n + 1))
+  if [ "$n" -lt "$tries" ]; then sleep "$pause"; fi
+done
+echo "the container does not see these files with the host content and time:$bad"
+exit 1' sh "$GM_VISIBLE_TRIES" "$GM_VISIBLE_PAUSE" "${_gm_vspecs[@]}" \
+    >"$GM_RUN_DIR/${GM_M_ID[$1]}/visible-$2.log" 2>&1
 }
 
 # --- tree identity (D6) -----------------------------------------------------------------------

@@ -15,7 +15,8 @@
 # Exit: 0 green; 1 a mutant is not KILLED or the review is red; 2 usage or a bad manifest;
 # 80 WORKTREE-REFUSED, 81 VOLUME-REFUSED, 82 INDEX-REFUSED, 83 DISK-REFUSED, 84 TIER-RED,
 # 85 PATCH-REFUSED, 86 KILLER-UNLISTED, 87 BASELINE-RED, 88 ENV-PREFLIGHT, 89 DISK-STOP,
-# 90 TREE-MISMATCH, 91 PATCH-NO-OP, 92 INTERRUPTED, 93 REVERT-NOT-REBUILT.
+# 90 TREE-MISMATCH, 91 PATCH-NO-OP, 92 INTERRUPTED (a signal, or the container did not show the
+# patched files with the host's hash after an apply or a revert), 93 REVERT-NOT-REBUILT.
 set -u
 
 # Self-copy: bash reads a script while it runs, so an edit of this file or of the library by

@@ -1512,12 +1512,18 @@ For each mutant, in this order: the volume must still be idle (no running contai
 and the free disk is checked (the run stops at `DEV_MIN_FREE_GB` plus
 5 GiB, and `DEV_MIN_FREE_GB` below its default 10 is refused, never lowered); the tree hash must
 equal the one recorded before the first patch; the patch is applied and every patched file
-touched; the tree must differ and only in the patch's files; `cargo test --no-run` for the
+touched; the tree must differ and only in the patch's files; the container (a mutant container,
+the same `./dev` path and volume as the builds) must show every patched file with the host's sha256
+and modification time in whole seconds (`absent` where the host lacks the file), read again within
+30 reads one second apart, else the mutant is ERROR and the run stops with exit 92 before any
+build; `cargo test --no-run` for the
 selection must succeed (else UNVIABLE) and its own log must show `Compiling <package>` for the
 package of every patched file (any extension: a `.proto` or an `include_str!` input counts; the
 package is read from the nearest `[package].name`, any `Compiling` line when there is none), else
 NOT-REBUILT; `just node-prebuild` (the tests spawn the prebuilt node, which a package clean does
-not touch); the killer command, once or three times; the patch is reverted and the files touched;
+not touch); the killer command, once or three times; the patch is reverted and the files touched,
+and the same container check passes again (the time too: cargo decides what to rebuild from it, so
+a container that kept an old time could leave the mutant's node binary in the prebuilt folder);
 `just node-prebuild` again; the same `cargo test --no-run` again with the same `Compiling`
 evidence (the next mutant starts from unmutated artifacts); and the tree hash must equal the first
 one again, else the run stops red and the in-flight marker stays. Every mutant call runs with
@@ -1540,7 +1546,8 @@ NOT-REBUILT (no evidence) and ERROR (any other exit code or status word: a named
 passed while another test failed, a compile error in the test step, a signal, the right exit code
 without its line) are never a kill. UNVIABLE is cargo's own compile failure only (exit 101 and
 `error: could not compile` in the log of that step, for the build and for the prebuilt node); any
-other failure of a build step, such as a disk refusal of `./dev` or a docker error, is an ERROR. The run exits 0 only when every mutant is KILLED (a generated UNVIABLE is allowed and
+other failure of a build step, such as a disk refusal of `./dev` or a docker error, is an ERROR; so is a compile error whose log shows a missing-file message (`couldn't find`, `couldn't read`, `No such file`,
+`file not found`) and names a patched file: the container read a tree the host had already changed, which says nothing about the mutant. The run exits 0 only when every mutant is KILLED (a generated UNVIABLE is allowed and
 listed) and `ci-crate-review` is green; otherwise 1.
 
 Named exits, each with its own number; a refusal comes before any mutant build:
@@ -1560,12 +1567,14 @@ Named exits, each with its own number; a refusal comes before any mutant build:
 | 89 | DISK-STOP | free disk below `DEV_MIN_FREE_GB` plus 5 GiB before a patch |
 | 90 | TREE-MISMATCH | the tree hash differs from the first one (the marker stays) |
 | 91 | PATCH-NO-OP | the patch leaves the tree unchanged |
-| 92 | INTERRUPTED | INT, TERM or HUP: the patch in flight was reverted and the tree re-hashed (the marker stays) |
+| 92 | INTERRUPTED | INT, TERM or HUP: the patch in flight was reverted and the tree re-hashed (the marker stays); or the container did not show the files of the patch with the host's content hash and modification time within the wait (30 reads, one second apart) after the apply or after the revert, or the check itself failed: the mutant is ERROR and no build ran on them; after the apply the patch is reverted; after the revert the volume may still hold the mutant's artifacts, so the marker stays (the next run empties the volume first) and no review runs |
 | 93 | REVERT-NOT-REBUILT | after a revert `just node-prebuild` or the rebuild failed or showed no `Compiling` line: the volume may hold the mutant; the run stops, the marker stays, no review |
 
 The in-flight marker is `group-mutants-in-flight` in the worktree's git directory, outside the
-tree. A run that finds it runs `./dev cargo clean` on the group volume first (a cold build costs
-time, never a stale artifact) and removes it; a green review removes it at the end. It holds the
+tree. A run that finds it empties the group volume first (every entry under `/target` is removed inside
+a container; the folder itself stays, because it is the mount point and `cargo clean` fails on it with
+Permission denied; the run stops TIER-RED with the marker in place when an entry is left; a cold build
+costs time, never a stale artifact) and removes it; a green review removes it at the end. It holds the
 first tree hash, the run folder and the id of the mutant in flight.
 
 Self-test, docker-free: `bash tools/dev/group-mutants-selftest.sh`, also part of `just
@@ -1581,8 +1590,13 @@ disk value planted under the threshold before the second patch, a red tier that 
 the whole call order (tier, lists, baseline, preflight, mutants, review last), no volume create or
 clone call, the mutant environment on every mutant call and only on those, a signal in the middle
 of a mutant that leaves the tree equal to the first hash, a present marker, the real runner with
-its self-copy and its literal bindings (variables of the environment are ignored). It then runs the
-cases against twenty-eight planted-bug copies of the library, its parts and its Python scripts (the three untracked-file plants named above, and: the revert hash check dropped, any
+its self-copy and its literal bindings (variables of the environment are ignored), the container
+that shows the patched files late (a fake hasher answers a wrong hash for the first reads: the real
+container loop retries and the verdict is right; the same for the modification time), the container
+that never shows them after the apply, after the revert or with the host time (exit 92, mutant ERROR,
+no build, no review), a file the host lacks that the container shows, a compile error that names a
+missing patched file (ERROR, never UNVIABLE), a stale-volume clean that leaves an entry, and one whose listing fails (TIER-RED, the marker stays, an error never reads as an empty folder). It then runs the
+cases against thirty-seven planted-bug copies of the library, its parts and its Python scripts (the three untracked-file plants named above, and: the revert hash check dropped, any
 nonzero exit counted as a kill, the build exit ignored, any build failure counted as unviable, the
 killer list check dropped, `touch`
 dropped, the rebuild after the revert dropped, `just node-prebuild` after the revert dropped,
@@ -1590,7 +1604,7 @@ mutants after a red tier, the review before the mutants, `DEV_MIN_FREE_GB=0` acc
 `--exclude-standard` in the hash, the INT, TERM and HUP traps dropped (one plant each), a non-Rust patched file with no `Compiling`
 requirement, a failed rebuild after a revert that does not stop the run, a recipe baseline keyed
 without `expect-line`, the baseline list of done keys matched as a substring, the volume not rechecked before a patch, the marker ignored, a timeout counted as a
-kill, the part check dropped, the tree hash length check dropped, the tree hash hex check dropped; the no-op copy comes first and must stay green) and requires each to be caught. The fake
+kill, the part check dropped, the tree hash length check dropped, the tree hash hex check dropped, the visibility check after the apply dropped, after the revert dropped, the container hash never compared, a missing patched file counted as unviable, the container time never compared, the absent branch of the container check dropped, the stale-volume clean that leaves entries unchecked, its exit status ignored, the clean that removes the mount point; the no-op copy comes first and must stay green) and requires each to be caught. The fake
 `touch` models the one fact that matters: cargo recompiles a package only when a file of it was
 touched since the last build.
 

@@ -62,6 +62,15 @@ P = {
  "tree hash hex check dropped": ("group-mutants-lib.sh", "    '\'''\'' | *[!0-9a-f]*) return 1 ;;\n", "    '\'''\'') return 1 ;;\n"),
  "tree hash length check dropped": ("group-mutants-lib.sh", "  [ \"${#_gm_th}\" = 64 ] || return 1\n", "  :\n"),
  "TIMEOUT mapped to a kill": ("group-mutants-verdicts.sh", "  if [ \"$_gm_timed_out\" = 1 ]; then echo TIMEOUT; return 0; fi", "  if [ \"$_gm_timed_out\" = 1 ]; then echo KILLED; return 0; fi"),
+ "visibility check after the apply dropped": ("group-mutants-mutant.sh", "  gm_require_visible \"$_gm_i\" after-apply\n", "  :\n"),
+ "visibility check after the revert dropped": ("group-mutants-mutant.sh", "  gm_require_visible \"$_gm_i\" after-revert\n", "  :\n"),
+ "stale clean leaves entries unchecked": ("group-mutants-preflight.sh", "if [ -n \"$left\" ]; then echo", "if false; then echo"),
+ "stale clean exit status ignored": ("group-mutants-preflight.sh", "left=$(find \"$dir\" -mindepth 1 -maxdepth 1 -print) || exit 1", "left=$(find \"$dir\" -mindepth 1 -maxdepth 1 -print)"),
+ "stale clean removes the mount point": ("group-mutants-preflight.sh", "find \"$dir\" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || exit 1", "rm -rf -- \"$dir\""),
+ "container hash never compared": ("group-mutants-lib.sh", "      if [ \"$have\" != \"$want\" ]; then\n        bad=", "      if false; then\n        bad="),
+ "container mtime never compared": ("group-mutants-lib.sh", "        if [ \"$seen\" != \"$mtime\" ]; then bad=\"$bad $path\"; fi", "        :"),
+ "container absent branch dropped": ("group-mutants-lib.sh", "      if [ -e \"$path\" ]; then bad=\"$bad $path\"; fi", "      :"),
+ "missing patched file counted as unviable": ("group-mutants-mutant.sh", "  ! gm_log_names_missing_patched_file \"$1\"\n", "  :\n"),
 }
 file, old, new = P[name]
 path = os.path.join(where, file)
@@ -100,6 +109,15 @@ PLANTS=(
   "baseline done-list matched as a substring"
   "marker ignored"
   "TIMEOUT mapped to a kill"
+  "visibility check after the apply dropped"
+  "visibility check after the revert dropped"
+  "container hash never compared"
+  "stale clean leaves entries unchecked"
+  "stale clean exit status ignored"
+  "stale clean removes the mount point"
+  "container mtime never compared"
+  "container absent branch dropped"
+  "missing patched file counted as unviable"
   "part check dropped"
   "tree hash length check dropped"
   "tree hash hex check dropped"
@@ -128,6 +146,15 @@ plant_cases() {
     "baseline done-list matched as a substring") echo just_baseline_keys_are_whole_lines ;;
     "marker ignored") echo stale_marker ;;
     "TIMEOUT mapped to a kill") echo timeout_is_never_a_kill ;;
+    "visibility check after the apply dropped") echo container_never_sees_the_applied_files ;;
+    "visibility check after the revert dropped") echo container_never_sees_the_reverted_files ;;
+    "container mtime never compared") echo container_sees_the_host_mtime_late container_never_sees_the_host_mtime ;;
+    "container absent branch dropped") echo container_must_not_see_a_file_the_host_lacks ;;
+    "stale clean leaves entries unchecked") echo stale_clean_that_leaves_an_entry_stops_the_run ;;
+    "stale clean exit status ignored") echo stale_clean_with_a_failing_listing_stops_the_run ;;
+    "stale clean removes the mount point") echo stale_marker stale_clean_that_leaves_an_entry_stops_the_run ;;
+    "container hash never compared") echo container_never_sees_the_applied_files container_sees_the_files_after_a_lag ;;
+    "missing patched file counted as unviable") echo a_compile_error_naming_a_missing_patched_file_is_an_error ;;
     "part check dropped") echo part_check_refuses_an_empty_sh_part part_check_refuses_a_truncated_sh_part part_check_refuses_an_empty_py_part part_check_refuses_a_linked_part ;;
     "tree hash length check dropped" | "tree hash hex check dropped") echo tree_hash_must_be_64_lowercase_hex ;;
     *) echo '' ;;
@@ -147,6 +174,10 @@ ALL_CASES=(
   untracked_patch_rules
   part_check_refuses_an_empty_sh_part part_check_refuses_a_truncated_sh_part part_check_refuses_an_empty_py_part
   part_check_refuses_a_linked_part tree_hash_must_be_64_lowercase_hex
+  container_sees_the_files_after_a_lag container_never_sees_the_applied_files
+  container_never_sees_the_reverted_files a_compile_error_naming_a_missing_patched_file_is_an_error
+  container_sees_the_host_mtime_late container_never_sees_the_host_mtime container_must_not_see_a_file_the_host_lacks
+  stale_clean_that_leaves_an_entry_stops_the_run stale_clean_with_a_failing_listing_stops_the_run
 )
 
 # --- the harness ------------------------------------------------------------------------------
@@ -220,6 +251,15 @@ run_case() {
     part_check_refuses_an_empty_py_part) case_part_check_refuses_an_empty_py_part ;;
     part_check_refuses_a_linked_part) case_part_check_refuses_a_linked_part ;;
     tree_hash_must_be_64_lowercase_hex) case_tree_hash_must_be_64_lowercase_hex ;;
+    container_sees_the_files_after_a_lag) case_container_sees_the_files_after_a_lag ;;
+    container_never_sees_the_applied_files) case_container_never_sees_the_applied_files ;;
+    container_never_sees_the_reverted_files) case_container_never_sees_the_reverted_files ;;
+    a_compile_error_naming_a_missing_patched_file_is_an_error) case_a_compile_error_naming_a_missing_patched_file_is_an_error ;;
+    container_sees_the_host_mtime_late) case_container_sees_the_host_mtime_late ;;
+    container_never_sees_the_host_mtime) case_container_never_sees_the_host_mtime ;;
+    container_must_not_see_a_file_the_host_lacks) case_container_must_not_see_a_file_the_host_lacks ;;
+    stale_clean_that_leaves_an_entry_stops_the_run) case_stale_clean_that_leaves_an_entry_stops_the_run ;;
+    stale_clean_with_a_failing_listing_stops_the_run) case_stale_clean_with_a_failing_listing_stops_the_run ;;
     *) echo "unknown case: $1" >&2; exit 2 ;;
   esac
   if [ "$CASE_BAD" = 0 ]; then note "ok   $1"; else CASES_FAIL=$((CASES_FAIL + 1)); echo "FAIL $1"; fi
@@ -435,7 +475,11 @@ case "$*" in
   "just doc") stage doc ;;
   "just ci-crate-review "*) stage review ;;
   "just ci-crate "*) stage ci-crate ;;
-  "cargo clean") echo cleaned ;;
+  "sh -c gm_clean_target=1"*)
+    # The real clean text, run on a folder of the fixture instead of /target (the last argument).
+    args=("$@")
+    args[$(($# - 1))]=$FK/target-dir
+    exec env PATH="$FK/shim:$PATH" "${args[@]}" ;;
   "just node-prebuild")
     k=$(bump nodecall)
     if [ "$(cat "$FK/fail-node-call" 2>/dev/null)" = "$k" ]; then echo 'error: the node build failed'; exit 1; fi
@@ -458,9 +502,27 @@ case "$*" in
       done | sort -u
       : >"$FK/touched"
     fi
+    if [ "$sc" = missingfile ]; then echo "error: couldn't find file \`crates/store/src/lib.rs\`"; echo 'error: could not compile `pigeon-store` (lib test) due to 1 previous error'; exit 101; fi
     if [ "$sc" = unviable ]; then echo 'error[E0308]: mismatched types'; echo 'error: could not compile `pigeon-store` (lib test) due to 1 previous error'; exit 101; fi
     if [ "$sc" = refuse ]; then echo 'dev: the Docker disk is nearly full: 3 GiB free, at least 10 GiB needed.'; exit 1; fi
     echo '    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.27s' ;;
+  "sh -c gm_visible_check=1"*)
+    # The real container text, run here from the worktree root. The hasher it calls is a shim that
+    # shows a wrong hash for the first stale-per-call reads of each call (from call number stale-from
+    # on), and its stat shim an old time for the first stale-mtime-per-call reads: the loop of the
+    # runner is what passes or fails, not this fake.
+    v=$(bump visible)
+    from=$(cat "$FK/stale-from" 2>/dev/null || echo 1)
+    if [ "$v" -ge "$from" ]; then
+      cp "$FK/stale-per-call" "$FK/stale-left" 2>/dev/null || echo 0 >"$FK/stale-left"
+      cp "$FK/stale-mtime-per-call" "$FK/stale-mtime-left" 2>/dev/null || echo 0 >"$FK/stale-mtime-left"
+    else
+      echo 0 >"$FK/stale-left"
+      echo 0 >"$FK/stale-mtime-left"
+    fi
+    # A container root other than the worktree: a tree the host does not have (the absent branch).
+    if [ -s "$FK/container-root" ]; then cd "$(cat "$FK/container-root")" || exit 99; fi
+    exec env PATH="$FK/shim:$PATH" "$@" ;;
   "sh -c test "*)
     if [ -e "$FK/env-broken" ] || [ "${DEV_DOCKER_ARGS-}" != '-e CARGO_INCREMENTAL=0' ] || [ "${DEV_SCCACHE-}" != 0 ]; then echo 'CARGO_INCREMENTAL is not 0'; exit 1; fi ;;
   "sh -c export PIGEON_NODE_BIN="*)
@@ -515,6 +577,79 @@ FAKE
   chmod +x "$1"
 }
 
+# The hasher of the fake container: a wrong hash while $FK/stale-left is above zero (the host write is
+# not visible yet), the real sha256 afterwards. macOS has no sha256sum: shasum does the work.
+emit_fake_sha256sum() {
+  {
+    printf '#!/usr/bin/env bash\nFK=%q\n' "$FK"
+    cat <<'FAKE'
+if [ "${1-}" = -- ]; then shift; fi
+left=$(cat "$FK/stale-left" 2>/dev/null || echo 0)
+if [ "$left" -gt 0 ]; then
+  echo $((left - 1)) >"$FK/stale-left"
+  echo stale >>"$FK/stale-served"
+  printf '%064d  %s\n' 0 "$1"
+  exit 0
+fi
+exec shasum -a 256 "$@"
+FAKE
+  } >"$1"
+  chmod +x "$1"
+}
+
+# The `stat -c %Y` of the fake container: an old time (0) while $FK/stale-mtime-left is above zero,
+# the real time afterwards (GNU stat when there is one, BSD stat on the macOS host).
+emit_fake_stat() {
+  {
+    printf '#!/usr/bin/env bash\nFK=%q\n' "$FK"
+    cat <<'FAKE'
+args=()
+for a in "$@"; do
+  case "$a" in -c | %Y | --) ;; *) args+=("$a") ;; esac
+done
+left=$(cat "$FK/stale-mtime-left" 2>/dev/null || echo 0)
+if [ "$left" -gt 0 ]; then
+  echo $((left - 1)) >"$FK/stale-mtime-left"
+  echo stale >>"$FK/stale-mtime-served"
+  echo 0
+  exit 0
+fi
+/usr/bin/stat -c %Y "${args[@]}" 2>/dev/null || exec /usr/bin/stat -f %m "${args[@]}"
+FAKE
+  } >"$1"
+  chmod +x "$1"
+}
+
+# The `rm` of the fake container: it deletes nothing while $FK/rm-noop exists (an entry that cannot be removed).
+emit_fake_rm() {
+  {
+    printf '#!/usr/bin/env bash\nFK=%q\n' "$FK"
+    cat <<'FAKE'
+if [ -e "$FK/rm-noop" ]; then exit 0; fi
+exec /bin/rm "$@"
+FAKE
+  } >"$1"
+  chmod +x "$1"
+}
+
+# The `find` of the fake container: while $FK/find-fails exists, a listing (a call without -exec) fails
+# with no output, as a find on a vanished folder does; every other call is the real find.
+emit_fake_find() {
+  {
+    printf '#!/usr/bin/env bash\nFK=%q\n' "$FK"
+    cat <<'FAKE'
+if [ -e "$FK/find-fails" ]; then
+  for a in "$@"; do
+    if [ "$a" = -exec ]; then exec /usr/bin/find "$@"; fi
+  done
+  exit 1
+fi
+exec /usr/bin/find "$@"
+FAKE
+  } >"$1"
+  chmod +x "$1"
+}
+
 emit_fake_touch() {
   {
     printf '#!/usr/bin/env bash\nFK=%q\n' "$FK"
@@ -561,7 +696,7 @@ fx_new() {
   MAIN=$FX/main
   WT=$FX/wt
   MF=$FX/manifest
-  mkdir -p "$FK/canned" "$PD" "$OUTD" "$FX/bin" "$FX/tmp" "$MAIN"
+  mkdir -p "$FK/canned" "$FK/shim" "$FK/target-dir" "$PD" "$OUTD" "$FX/bin" "$FX/tmp" "$MAIN"
   : >"$FK/calls.log"
   canned_kill >"$FK/canned/kill"
   canned_guards >"$FK/canned/guards"
@@ -573,6 +708,10 @@ fx_new() {
   canned_list >"$FK/list.out"
   emit_fake_docker "$FX/bin/docker"
   emit_fake_touch "$FX/bin/touch"
+  emit_fake_sha256sum "$FK/shim/sha256sum"
+  emit_fake_stat "$FK/shim/stat"
+  emit_fake_rm "$FK/shim/rm"
+  emit_fake_find "$FK/shim/find"
   git -C "$MAIN" init -q -b main || exit 2
   mkdir -p "$MAIN/crates/store/src" "$MAIN/crates/node/src" "$MAIN/tools/dev"
   printf '[workspace]\nmembers = ["crates/store", "crates/node"]\nresolver = "2"\n' >"$MAIN/Cargo.toml"
@@ -604,7 +743,7 @@ pub fn g() -> u32 { 7 }
   git -C "$MAIN" worktree add -q -b card/PS-1 "$WT" || exit 2
   WT=$(cd "$WT" && pwd -P)
   # The patches, cut from the clean tree.
-  for s in kill survive timeout otherfail compile unviable dirty term flaky killgen guards guardshalf refuse nodeunv noderefuse int hup; do mk_scn "$s" crates/store/src/lib.rs "$s"; done
+  for s in kill survive timeout otherfail compile unviable dirty term flaky killgen guards guardshalf refuse nodeunv noderefuse int hup missingfile; do mk_scn "$s" crates/store/src/lib.rs "$s"; done
   for s in denyfail denynoline denyok; do mk_scn "$s" deny.toml "$s"; done
   mk_scn datakill crates/store/data.txt kill
   mk_scn datasurvive crates/store/data.txt survive
@@ -1042,11 +1181,47 @@ case_volume_busy_before_a_patch() {
 case_stale_marker() {
   fx_new stale
   printf 'h0 stale\nrun x\n' >"$MAIN/.git/worktrees/wt/group-mutants-in-flight"
+  # The volume of the fixture: entries at the top (one hidden) and below; the folder itself is the mount point.
+  mkdir -p "$FK/target-dir/debug/deps"
+  : >"$FK/target-dir/debug/deps/old"
+  : >"$FK/target-dir/.hidden"
   one mf_nextest m1 kill
   expect_rc 0
-  [ "$(sed -n '1p' "$FK/calls.log" | sed 's/.*:: //')" = 'cargo clean' ] || fail "the first dev call is not cargo clean"
+  _first_call=$(sed -n '1p' "$FK/calls.log")
+  grep -q 'gm_clean_target=1.* sh /target$' <<<"$_first_call" || fail "the first dev call is not the clean of /target"
+  [ -d "$FK/target-dir" ] || fail "the clean removed the target folder itself (the mount point)"
+  [ -z "$(ls -A "$FK/target-dir")" ] || fail "the clean left entries: $(ls -A "$FK/target-dir")"
   [ ! -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the marker is left"
   expect_out 'stale-state'
+}
+
+# A clean whose listing of the leftovers fails (the fake find exits 1, no output) must not read as an
+# empty folder: the run stops, the marker stays.
+case_stale_clean_with_a_failing_listing_stops_the_run() {
+  fx_new stalelist
+  printf 'h0 stale\nrun x\n' >"$MAIN/.git/worktrees/wt/group-mutants-in-flight"
+  : >"$FK/find-fails"
+  one mf_nextest m1 kill
+  expect_rc 84
+  expect_out 'TIER-RED'
+  expect_no_call 'flows'
+  [ -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the marker is gone after a failed listing"
+}
+
+# A clean that leaves an entry (the fake rm deletes nothing) must stop the run before anything runs, with
+# the marker still in place.
+case_stale_clean_that_leaves_an_entry_stops_the_run() {
+  fx_new staleleft
+  printf 'h0 stale\nrun x\n' >"$MAIN/.git/worktrees/wt/group-mutants-in-flight"
+  : >"$FK/target-dir/leftover"
+  : >"$FK/rm-noop"
+  one mf_nextest m1 kill
+  expect_rc 84
+  expect_out 'TIER-RED'
+  expect_out 'left entries'
+  expect_no_call 'flows'
+  expect_no_call '--no-run'
+  [ -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the marker is gone after a clean that left entries"
 }
 
 case_review_red() {
@@ -1082,16 +1257,17 @@ for line in lines:
     elif argv.startswith("cargo nextest list"): tag = "L"
     elif argv == "just node-prebuild": tag = "N"
     elif argv.startswith("cargo test --no-run"): tag = "B"
+    elif argv.startswith("sh -c gm_visible_check=1"): tag = "S"
     elif argv.startswith("sh -c test"): tag = "E"
     elif "cargo nextest run" in argv: tag = "R"
     else: print("unclassified call: " + line); sys.exit(1)
     tags.append((tag, mutant_env, cache, dargs))
 seq = "".join(t[0] for t in tags)
 print(seq)
-# The mutant containers: B, E and R after the preflight, N after the first mutant, nothing else.
+# The mutant containers: B, E, R and S after the preflight, N after the first mutant, nothing else.
 phase = seq.index("E")
 for index, (tag, mutant_env, cache, dargs) in enumerate(tags):
-    in_mutants = index >= phase and tag in "BNER"
+    in_mutants = index >= phase and tag in "BNERS"
     if tag == "N" and index < phase: in_mutants = False
     if in_mutants and not mutant_env:
         print("a mutant call without DEV_SCCACHE=0 and -e CARGO_INCREMENTAL=0: %d %s" % (index, tag)); sys.exit(1)
@@ -1100,8 +1276,9 @@ for index, (tag, mutant_env, cache, dargs) in enumerate(tags):
     if not in_mutants and (cache != "1" or dargs != ""):
         print("a non-mutant call without the cache on: %d %s" % (index, tag)); sys.exit(1)
 ' "$FK/calls.log" >"$FX/order.out" 2>&1 || fail "call order: $(cat "$FX/order.out")"
-  # tier (f u C), killer lists (L L), baseline (N R), preflight (E), per mutant D B N R N B, review V.
-  [ "$(sed -n '1p' "$FX/order.out")" = fuCLLNREDBNRNBDBNRNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
+  # tier (f u C), killer lists (L L), baseline (N R), preflight (E), per mutant D S B N R S N B (S: the
+  # container sees the patched files, after the apply and after the revert), review V.
+  [ "$(sed -n '1p' "$FX/order.out")" = fuCLLNREDSBNRSNBDSBNRSNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
   _extra=$(grep -vE '^(volume inspect|ps -q)' "$FK/docker.log")
   if [ -n "$_extra" ]; then fail "docker was called for more than volume inspect and ps: $(cat "$FK/docker.log")"; fi
 }
@@ -1384,6 +1561,120 @@ case_tree_hash_must_be_64_lowercase_hex() {
   [ "${#H_BEFORE}" = 64 ] || fail "the real tree hash is not 64 characters"
 }
 
+# The bind mount of the worktree shows a host write late: the fake hasher gives a wrong hash for the
+# first reads of each container check. After the wait the verdict is the right one, and the loop
+# really read again (the shim counts the stale reads it served: 2 per check, 2 checks).
+case_container_sees_the_files_after_a_lag() {
+  fx_new lag
+  echo 2 >"$FK/stale-per-call"
+  one mf_nextest m1 kill
+  expect_rc 0
+  expect_out 'mutant m1 card PS-1 kind nextest KILLED'
+  [ "$(grep -c 'gm_visible_check=1' "$FK/calls.log")" = 2 ] || fail "the container check did not run twice (after the apply and after the revert)"
+  [ "$(grep -c stale "$FK/stale-served" 2>/dev/null)" = 4 ] || fail "the container loop did not read again after a stale hash"
+  expect_tree
+}
+
+# Negative control, after the apply: the container never shows the patched file with the host's hash.
+# The mutant is ERROR and the run stops INTERRUPTED, with no build, no killer run and no verdict word of
+# a mutant; the host tree is reverted and the marker stays.
+case_container_never_sees_the_applied_files() {
+  fx_new neverapply
+  echo 1000 >"$FK/stale-per-call"
+  one mf_nextest m1 kill
+  expect_rc 92
+  expect_out 'INTERRUPTED'
+  expect_out ' ERROR free-kib'
+  expect_no_out 'revert-ok'
+  expect_no_out ' KILLED free-kib'
+  expect_no_out 'UNVIABLE'
+  expect_no_call '--no-run'
+  [ "$(grep -c 'cargo nextest run' "$FK/calls.log")" = 1 ] || fail "the killer command ran on a tree the container did not show"
+  expect_no_call 'ci-crate-review'
+  [ -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the marker is gone"
+  expect_tree
+}
+
+# Negative control, after the revert: the first container check passes, the second never does. No
+# rebuild runs on the reverted tree, no second mutant starts and no review runs.
+case_container_never_sees_the_reverted_files() {
+  fx_new neverrevert
+  echo 2 >"$FK/stale-from"
+  echo 1000 >"$FK/stale-per-call"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+  run_gm
+  expect_rc 92
+  expect_out 'INTERRUPTED'
+  expect_out ' ERROR free-kib'
+  expect_no_out ' KILLED free-kib'
+  [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 1 ] || fail "the reverted tree was built, or a second mutant ran"
+  expect_no_call 'ci-crate-review'
+  [ -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the marker is gone"
+  expect_tree
+}
+
+# A compile error that names a missing file of the patch is the container reading a tree the host has
+# already changed: it is an ERROR (the run is red), never UNVIABLE (which a generated mutant may be).
+case_a_compile_error_naming_a_missing_patched_file_is_an_error() {
+  fx_new missingfile
+  one mf_generated g1 missingfile
+  expect_rc 1
+  expect_out ' ERROR free-kib'
+  expect_no_out 'UNVIABLE'
+  expect_tree
+}
+
+# The container shows the new content under an old time: cargo would keep the mutant's artifact (the
+# prebuilt node too) as fresh. The loop waits for the host time as it waits for the host content.
+case_container_sees_the_host_mtime_late() {
+  fx_new mtimelag
+  echo 2 >"$FK/stale-mtime-per-call"
+  one mf_nextest m1 kill
+  expect_rc 0
+  expect_out 'mutant m1 card PS-1 kind nextest KILLED'
+  [ "$(grep -c stale "$FK/stale-mtime-served" 2>/dev/null)" = 4 ] || fail "the container loop did not read the time again after a stale one"
+  expect_tree
+}
+
+# Negative control: the content is there, the time never is. Same stop as for a missing content.
+case_container_never_sees_the_host_mtime() {
+  fx_new mtimenever
+  echo 1000 >"$FK/stale-mtime-per-call"
+  one mf_nextest m1 kill
+  expect_rc 92
+  expect_out 'INTERRUPTED'
+  expect_out ' ERROR free-kib'
+  expect_no_out ' KILLED free-kib'
+  expect_no_call '--no-run'
+  expect_tree
+}
+
+# The absent branch: a file the host does not have must not be there in the container. The container
+# of the fake is rooted in another folder that holds a file the worktree lacks.
+case_container_must_not_see_a_file_the_host_lacks() {
+  fx_new absent
+  mkdir -p "$FX/out/run/m1" "$FX/croot/crates/store/src"
+  : >"$FX/croot/crates/store/src/ghost.rs"
+  echo "$FX/croot" >"$FK/container-root"
+  probe_container_sees crates/store/src/ghost.rs && fail "the container shows a file the host lacks and the check passes"
+  rm -f "$FX/croot/crates/store/src/ghost.rs"
+  probe_container_sees crates/store/src/ghost.rs || fail "a file that neither side has fails the check"
+}
+
+# probe_container_sees <patched path>: gm_container_sees on one path with the state of one mutant. The
+# variables are local to this function (the library reads them by dynamic scope); no subshell.
+probe_container_sees() {
+  # shellcheck disable=SC2034 # read by gm_container_sees and gm_dev_mutant
+  local GM_WORKTREE=$WT GM_VOLUME=pigeon-target-ps-1 GM_DEV=$WT/dev GM_RUN_DIR=$FX/out/run GM_APPLIED_FILES=$1 GM_M_ID _probe_back=$PWD _probe_rc
+  # shellcheck disable=SC2034 # read by gm_container_sees
+  GM_M_ID=(m1)
+  cd "$WT" || return 2
+  gm_container_sees 0 absent
+  _probe_rc=$?
+  cd "$_probe_back" || return 2
+  return "$_probe_rc"
+}
+
 # --- modes ------------------------------------------------------------------------------------
 
 cases_mode() {
@@ -1393,6 +1684,11 @@ cases_mode() {
   # shellcheck source=tools/dev/group-mutants-lib.sh
   . "$libdir/group-mutants-lib.sh" || exit 2
   unset DEV_MIN_FREE_GB DEV_SCCACHE DEV_DOCKER_ARGS DEV_VOL_TARGET
+  # Three reads of the container, no pause: the lag cases and the never-visible controls stay fast.
+  # shellcheck disable=SC2034 # read by gm_container_sees in the library
+  GM_VISIBLE_TRIES=3
+  # shellcheck disable=SC2034 # read by gm_container_sees in the library
+  GM_VISIBLE_PAUSE=0
   export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid
   T=$(mktemp -d "${TMPDIR:-/tmp}/group-mutants-selftest.XXXXXX") || exit 2
   T=$(cd "$T" && pwd -P)

@@ -41,11 +41,38 @@ gm_run_killer() {
   GM_RK_FAILS=$(printf '%s\n' "$GM_RK_OUT" | sed '1d')
 }
 
+# gm_log_names_missing_patched_file <log>: the log shows a "file is missing" message and names a
+# file of the applied patch: the container read the tree before the host write reached it (the
+# G-M13-1 run: `couldn't find file` for a patched file that the host has). Broad on purpose: the
+# worst outcome of a false match is an ERROR, which stops a generated mutant from passing.
+gm_log_names_missing_patched_file() {
+  grep -qE "couldn't find|couldn't read|No such file|file not found" "$1" || return 1
+  while IFS= read -r _gm_mp; do
+    [ -n "$_gm_mp" ] || continue
+    if grep -qF -- "$_gm_mp" "$1"; then return 0; fi
+  done <<EOF
+$GM_APPLIED_FILES
+EOF
+  return 1
+}
+
 # gm_compile_error <log>: the log of a step shows cargo's own compile failure. Only this makes a
 # mutant UNVIABLE: any other failure (a disk refusal, a docker error) is an ERROR, which a
-# generated mutant may not hide.
+# generated mutant may not hide. A compile error that names a missing file of the patch is no
+# verdict about the mutant (the container did not see the file): it is never UNVIABLE.
 gm_compile_error() {
-  grep -q '^error: could not compile' "$1"
+  grep -q '^error: could not compile' "$1" || return 1
+  ! gm_log_names_missing_patched_file "$1"
+}
+
+# gm_require_visible <index> <step name>: the container must show every patched file as the host
+# has it before any build of this step (gm_container_sees). When it does not within the wait, the
+# mutant is ERROR and the run stops INTERRUPTED: never UNVIABLE, KILLED or a clean revert. After
+# an apply the EXIT trap reverts the patch; the marker stays.
+gm_require_visible() {
+  if gm_container_sees "$1" "$2"; then return 0; fi
+  gm_report "mutant ${GM_M_ID[$1]} card ${GM_M_CARD[$1]} kind ${GM_M_KIND[$1]} ERROR free-kib-before $GM_LAST_FREE_KIB container-did-not-see-the-files-$2"
+  gm_die "$GM_EX_INTERRUPTED" INTERRUPTED "${GM_M_ID[$1]}: the container does not show the files of the patch with the host content and time, or the check itself failed (docker or host hash error) ($2, visible-$2.log): no build ran on them; the run stops (marker stays)"
 }
 
 # gm_build_check <index> <step name>: `cargo test --no-run` of the selection on the current tree
@@ -69,7 +96,7 @@ gm_build_check() {
   return 0
 }
 
-# gm_one_mutant <index>: the eleven steps of the holder, section 3.3 item 5. Sets GM_VERDICT
+# gm_one_mutant <index>: the steps of the holder, section 3.3 item 5, with the two visibility checks. Sets GM_VERDICT
 # and GM_FAILS. A refusal inside exits the run with its named code.
 # shellcheck disable=SC2034 # the verdict, the failing names and the applied patch are read by gm_main and gm_apply
 gm_one_mutant() {
@@ -97,6 +124,7 @@ gm_one_mutant() {
     gm_revert
     gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "$_gm_id: the apply changed files outside the patch: $_gm_stray"
   fi
+  gm_require_visible "$_gm_i" after-apply
   gm_build_check "$_gm_i" build1
   _gm_built=$?
   # The prebuilt node of the mutated tree: a compile error in it is UNVIABLE, any other failure ERROR.
@@ -132,6 +160,7 @@ gm_one_mutant() {
     GM_VERDICT=${_gm_worst:-KILLED}
   fi
   gm_revert || gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "$_gm_id: git apply -R failed"
+  gm_require_visible "$_gm_i" after-revert
   if [ "${GM_M_KIND[$_gm_i]}" != just ]; then
     # Without both rebuilds the volume may still hold the mutant's artifacts: the run stops.
     if ! gm_dev_mutant just node-prebuild >"$GM_RUN_DIR/$_gm_id/prebuild2.log" 2>&1; then

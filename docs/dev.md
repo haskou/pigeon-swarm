@@ -152,6 +152,43 @@ against 747 s, node 314 s against 311 s). A clone of the clean volume is 13 GB
 at peak, so two code cards build at once beside it and the 10 GiB guard;
 mutation clones run one at a time.
 
+The rebuild ends with a sweep of the new volume (step 3b below). A clone never
+reuses the workspace output of the warm volume: the review run deletes it first
+(`cargo clean -p` and a fingerprint sweep) and a fresh worktree has new file
+times, so cargo rebuilds it anyway. Measured on 2026-11-11 before the sweep:
+13.28 GB, of which about 4.1 GB were workspace units (3.06 GB in `debug/deps`,
+0.13 GB `build`, 0.02 GB `release`), orphan test executables (0.53 GB), and
+workspace output of `tests/trybuild` (0.22 GB) and `keylint-ws` (0.14 GB). Size
+after one real rebuild, `du` of `pigeon-target` (not a sum of parts; the sweep
+removes only the fingerprints under `tests/trybuild` and `keylint-ws`, and
+`cargo clean -p` reaches only the main dev profile folder, so what is freed
+there is whatever the `du` shows): 9.7 GB, measured on 2026-11-11 by `--status`
+after the rebuild (`du -sk` 9.00 GiB), against 12.9 GB for the old volume in the
+same run: 3.2 GB less (25 percent; 3.6 GB less than the 13.28 GB above). In that
+rebuild `cargo clean -p` ran for the 13 workspace packages and freed 2.65 GB,
+the fingerprint sweep removed 204 entries, and the orphan sweep found 0 orphan
+executables: a volume built from empty holds none (the 0.53 GB above came from
+builds of older trees), so the orphan step stays as a postcondition. The A/B
+proof that the removed bytes are never reused (two clones, one swept and one
+not, `./dev just ci-crate pigeon-crypto` on each with `DEV_SCCACHE=0` and the
+same image, tier seconds within 10 percent): measured on 2026-11-11: A (swept)
+709 s, B (not swept) 932 s. B ran while a host-only self-test loaded the CPU,
+and stages that barely touch the target were slower in B too (reuse 6 s against
+3 s, flows 3 s against 2 s, members 10 s against 7 s, product 40 s against 29
+s), so the seconds are not comparable within 10 percent. The proof is the unit
+set: A, which held no workspace output, compiled the 66 workspace units, and B
+compiled the same 66 (B compiled 4 more units, all libp2p crates, and nothing A
+compiled was missing from B), so B reused none of the bytes the sweep removes.
+The swept size holds only until the first `./dev` cargo run in the main tree:
+its default volume is `pigeon-target`, so that run rebuilds the workspace output
+into it (measured on 2026-11-11: the first main-tree
+`./dev just ci-crate pigeon-crypto` after the rebuild compiled the 66 workspace
+units again; the tier took 562 s, and its cargo builds took at most 247 s, the
+sum of every Finished line with sccache), and `WARM_TARGET_DUE_GB` (16) stays
+above the regrown size: 14.4 GB by `--status` after that run (`du -sk` 13.41
+GiB). `WARM_TARGET_BUILD_GB` (16) stays as well: it reserves the peak of the
+build before step 3b, about 13.3 GB.
+
 Options measured and not applied in the same measurement: `debug = "line-tables-only"` in
 `[profile.dev]` (`./dev` and `mutate.sh` already pass it, 0 bytes), a clone
 without `tests/`, `keylint*` and `release` (the first tier run rebuilds them:
@@ -179,6 +216,13 @@ start from. The script:
 3. builds `./dev just ci-crate pigeon-sdk pigeon-node` into the new, empty
    volume `pigeon-target-next` (sccache makes the dependencies cheap); a failed
    build removes `pigeon-target-next` and leaves `pigeon-target` as it was;
+3b. sweeps `pigeon-target-next` in one `./dev` container that sources
+   `tools/dev/ci-crate.sh` (`cargo metadata --locked`): the review sweep of that
+   script, reused and not copied (`cargo clean -p` of every workspace package,
+   the fingerprint sweep over `debug`, `release`, `tests/trybuild` and
+   `keylint-ws`, and its post-check), then the orphan predicate and its
+   post-check. A failing sweep removes `pigeon-target-next` like a failed build
+   and leaves `pigeon-target` as it was;
 4. checks again that nothing runs, checks that the new volume holds a build,
    empties `pigeon-target` and copies the new volume into it in one container
    (about 30 s: the volume is half filled in that window, which is why step 1
@@ -186,16 +230,33 @@ start from. The script:
 
 An `INT` or `TERM` during the wipe or the copy stops the script with one line
 saying that `pigeon-target` is incomplete and to run
-`tools/dev/warm-target.sh --swap-only`. After the build succeeds the script
+`tools/dev/warm-target.sh --swap-only`. After the build and step 3b succeed,
+with their post-checks, the script
 writes `.warm-target-complete` into `pigeon-target-next`, and `--swap-only`
 refuses a volume without it (message: the build did not finish, rerun without
 `--swap-only`).
+
+The orphan predicate is new code (`tools/dev` held no orphan logic before), a
+postcondition of the rebuild script like the fingerprint post-check, and not a
+guard. It removes only a regular, executable file of `debug/deps` of the target
+directory, never through a link, whose name is letters, digits and underscores
+followed by `-` and 16 lowercase hex digits, when no `debug/.fingerprint/*-<those digits>` folder
+exists (a hash that is live only under `tests/trybuild` does not count), and
+the matching `<name>-<hash>.d` beside it. `.so`, `.rlib` and `.rmeta` files,
+files with a dot and files of other folders are never removed. It refuses and
+removes nothing when `debug`, `deps` or `.fingerprint` is a link or missing, or
+when no fingerprint exists at all (an empty set would make every executable an
+orphan).
 
 Only `pigeon-target`, `pigeon-target-next` and the container
 `pigeon-warm-target-swap` are created or removed. A card volume cloned before
 the rebuild keeps its own content; it is not touched. Self-test, docker-free,
 with planted-bug controls (a busy check, a room check or a completion-marker
-check that never refuses, a build that does not fail the run):
+check that never refuses, a build that does not fail the run, a sweep failure
+that does not stop the run before the marker, a workspace fingerprint left under
+`debug`, `tests/trybuild` or `keylint-ws`, an orphan left behind, a live
+executable or a proc-macro `.so` deleted; the sweep runs for real on a fixture
+target folder with a fake `cargo`):
 `bash tools/dev/warm-target-selftest.sh`.
 
 ## CI recipes

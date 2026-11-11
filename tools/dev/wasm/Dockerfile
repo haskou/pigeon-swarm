@@ -4,8 +4,10 @@
 # image it adds what `cargo test --target wasm32-unknown-unknown` needs to run:
 # Node 22 (copied from the official image, pinned by digest), headless Chromium
 # with its driver, and `wasm-bindgen-test-runner` at the version Cargo.lock
-# names. The main image is not edited, so nobody rebuilds the 17-minute main
-# image (CLAUDE.md, Toolchain). Built only by tools/dev/wasm/image.sh, which
+# names. The main image is not edited, so nobody rebuilds the main image (the
+# whole image chain builds cold in 8.1 minutes, measured 2026-11-11: main image
+# 251 s, keylint 70 s, this one 62 s, refactor 71 to 103 s; AGENTS.md, Toolchain).
+# Built only by tools/dev/wasm/image.sh, which
 # passes BASE (the ./dev image tag, itself built from a digest-pinned Rust image)
 # and WASM_BINDGEN_VERSION (read from Cargo.lock: the runner must equal the
 # `wasm-bindgen` crate, or the test fails with a schema mismatch).

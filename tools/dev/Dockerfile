@@ -13,16 +13,20 @@ FROM rust:1.99.1-bookworm@sha256:48b7f435b8fc6378ce43b44f15e3a47fd8919b2825f835c
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# System packages:
-#  - protobuf-compiler : protoc (Debian 12 ships 3.21.12)
-#  - clang/libclang-dev/cmake/pkg-config/golang-go/perl : native builds of
-#    libsignal (boring-sys, bindgen) and similar crates
+# System packages (nothing here is for Go or bindgen: Cargo.lock has no boring-sys, and
+# aws-lc-sys is built through the `cc` builder with no Go step):
+#  - protobuf-compiler : protoc (Debian 12 ships 3.21.12), for the prost build scripts
+#    of pigeon-proto, libsignal-protocol and spqr
+#  - clang : the C compiler of the wasm32-unknown-unknown builds of ring, sqlite-wasm-rs
+#    and minicov (the host build uses the base image's gcc)
+#  - cmake, pkg-config : the cmake fallback builder of aws-lc-sys, and the pkg-config
+#    lookups of native build scripts
+#  - lld : kept from the earlier image; no file of the tree selects it as the linker
 #  - python3-venv : to host the `reuse` linter
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       protobuf-compiler \
-      clang libclang-dev lld cmake pkg-config \
-      golang-go \
+      clang lld cmake pkg-config \
       python3-venv \
  && rm -rf /var/lib/apt/lists/*
 
@@ -123,26 +127,29 @@ RUN set -eu; \
     rm -rf "/tmp/${name}.tar.gz" "/tmp/${name}"; \
     sccache --version | grep -qx "sccache ${SCCACHE_VERSION}"
 
-# Standard library of every triple of the nine-triple matrix of the generated clippy
-# sets (tools/guards/src/generated/triples.rs; the wasm32 one is added above), at the
-# toolchain the base image pins. With them `cargo clippy` and `cargo check --target
-# <triple>` run offline in this image (docs/dev.md, "Per-target checks"), and the
-# stable-clippy proof of the generated blocks (tools/guards/tests/generated_clippy.rs,
-# SL-PS771H condition C7) covers every triple instead of leaving a target tag to the
-# nightly JSON alone (PS-793). A late layer on purpose: the layers above stay in the
-# build cache. `rustup target add` installs the component of the active toolchain; the
-# image has exactly one (RUSTUP_AUTO_INSTALL=0).
-RUN rustup target add \
-      x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu \
-      x86_64-pc-windows-msvc aarch64-pc-windows-msvc \
-      x86_64-apple-darwin aarch64-apple-darwin \
-      aarch64-linux-android aarch64-apple-ios \
+# Standard library of the two foreign triples the lint rows read, at the toolchain the base
+# image pins. The host std ships with the base and wasm32-unknown-unknown is added above, so
+# the image holds exactly four triples. The consumers are the `just clippy` rows of
+# `pigeon-platform` (wasm32, `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`) and
+# `pigeon-win32` (`x86_64-pc-windows-msvc`), the compiler oracle `tools/dev/lint-oracle.sh`
+# that reruns those rows, `WINDOWS_TARGET` of `tools/guards/tests/unsafe_leaf_lints.rs` and
+# the wasm32 row of `tools/dev/ci-crate.sh` (docs/dev.md, "Per-target checks"). A late layer
+# on purpose: the layers above stay in the build cache. `rustup target add` installs the
+# component of the active toolchain; the image has exactly one (RUSTUP_AUTO_INSTALL=0). The
+# host triple is read from `rustc -vV`, so the amd64 and the arm64 build pass the same check.
+# The layer checks both that each of the four triples is present and that the list holds
+# exactly four, so an extra std fails the build too.
+# The android and ios std of the mobile compile gate (ADR 0020 section 6, F2) go into a
+# derived image of their own when that gate exists.
+RUN rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin \
+ && host="$(rustc -vV | sed -n 's/^host: //p')" \
+ && test -n "${host}" \
  && installed="$(rustup target list --installed | sort | tr '\n' ' ')" \
- && for triple in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc \
-      aarch64-pc-windows-msvc x86_64-apple-darwin aarch64-apple-darwin aarch64-linux-android \
-      aarch64-apple-ios wasm32-unknown-unknown; do \
+ && for triple in "${host}" wasm32-unknown-unknown x86_64-pc-windows-msvc aarch64-apple-darwin; do \
       case " ${installed}" in *" ${triple} "*) ;; *) echo "rust-std of ${triple} is missing" >&2; exit 1 ;; esac; \
-    done
+    done \
+ && count="$(rustup target list --installed | wc -l | tr -d ' ')" \
+ && { test "${count}" = 4 || { echo "expected exactly four rust-std triples, found ${count}" >&2; exit 1; }; }
 
 # cargo-mutants 27.1.0 (MIT licence, read from the crate's own Cargo.toml), a patch generator
 # only: tools/dev/mutants-gen.sh lists the mutants of a card's diff with it and never builds or tests

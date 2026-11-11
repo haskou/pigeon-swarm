@@ -877,12 +877,12 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
 
 Base `rust:1.99.1-bookworm` pinned by digest (see the header of
 `tools/dev/Dockerfile`), plus: clippy, rustfmt, llvm-tools, the standard
-library of nine targets (`x86_64-unknown-linux-gnu`,
-`aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`,
-`x86_64-apple-darwin`, `aarch64-apple-darwin`, `aarch64-linux-android`,
-`aarch64-apple-ios` and `wasm32-unknown-unknown`; see "Per-target checks"),
-protoc (Debian 3.21.12), clang, cmake, lld, golang, pkg-config (for libsignal's
-native builds), and:
+library of four targets (the host triple of the image, `wasm32-unknown-unknown`,
+`x86_64-pc-windows-msvc` and `aarch64-apple-darwin`; see "Per-target checks"),
+protoc (Debian 3.21.12, for the prost builds of `pigeon-proto`, `libsignal-protocol`
+and `spqr`), clang (the wasm32 C compiler of `ring`, `sqlite-wasm-rs` and `minicov`),
+cmake and pkg-config (the build scripts of `aws-lc-sys` and `libsqlite3-sys`), lld and
+python3-venv (the host for `reuse`), and:
 
 | Tool | Version |
 | --- | --- |
@@ -903,13 +903,15 @@ keeping `rust-toolchain.toml` equal to the Dockerfile version.
 
 ## Per-target checks
 
-The image carries `rust-std` for nine triples at the pinned toolchain
-(`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`,
-`aarch64-pc-windows-msvc`, `x86_64-apple-darwin`, `aarch64-apple-darwin`,
-`aarch64-linux-android`, `aarch64-apple-ios` and `wasm32-unknown-unknown`; the
-Dockerfile verifies the list while the image builds). The matrix was chosen for the
-generated clippy sets, which were removed on 2026-11-02; the image keeps all nine until
-a change of the image drops the ones nothing uses. A platform-specific
+The image carries `rust-std` for four triples at the pinned toolchain: the host
+triple of the image (`x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`, which
+ships with the base image), `wasm32-unknown-unknown`, `x86_64-pc-windows-msvc` and
+`aarch64-apple-darwin`; the Dockerfile verifies the list while the image builds
+(`rustup target list --installed` prints exactly these four). They are the targets that
+the `just clippy` rows, `tools/dev/lint-oracle.sh`, `tools/guards/tests/unsafe_leaf_lints.rs`
+and `tools/dev/ci-crate.sh` pass to `--target`. The android and ios std of the mobile
+compile gate (ADR 0020 section 6, F2) go into a derived image of their own when that
+gate exists. A platform-specific
 (`cfg(windows)`, `cfg(target_os = "macos")`) edge of `pigeon-platform` is type-checked
 and linted without network access:
 

@@ -18,7 +18,9 @@ use pigeon_crypto::seed::Seed;
 use pigeon_platform::clock::{Clock as _, SystemClock};
 use tokio::runtime::Handle;
 
-use super::super::{DeviceDraft, DeviceDrafter, DraftError, draft::draft_off_the_worker};
+use super::super::{
+    DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed, draft::draft_off_the_worker,
+};
 
 /// The longest the scripted drafter waits for the second task.
 const WAIT_FOR_SECOND_TASK: Duration = Duration::from_secs(5);
@@ -48,7 +50,7 @@ impl Scripted {
 }
 
 impl DeviceDrafter for Scripted {
-    fn draft(&self, _seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
+    fn draft(&self, _seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
         *self.ran_on.lock().expect("lock") = Some(thread::current().id());
         if self.wait_for_second_task {
             let deadline = SystemClock.now() + WAIT_FOR_SECOND_TASK;
@@ -71,7 +73,7 @@ fn seed() -> Seed {
 async fn draft_runs_in_place_on_a_current_thread_runtime() {
     let drafter = Scripted::new(false);
 
-    let result = draft_off_the_worker(&drafter, &seed());
+    let result = draft_off_the_worker(&drafter, &ProvisionedSeed::new(&seed()));
 
     assert!(
         matches!(result, Err(DraftError)),
@@ -85,7 +87,7 @@ fn draft_runs_in_place_without_a_runtime() {
     assert!(Handle::try_current().is_err(), "the test has no runtime");
     let drafter = Scripted::new(false);
 
-    let result = draft_off_the_worker(&drafter, &seed());
+    let result = draft_off_the_worker(&drafter, &ProvisionedSeed::new(&seed()));
 
     assert!(
         matches!(result, Err(DraftError)),
@@ -106,7 +108,7 @@ async fn draft_hands_the_worker_over_on_a_multi_thread_runtime() {
     let result = tokio::spawn(async move {
         let flag = Arc::clone(&task_drafter.second_task);
         tokio::spawn(async move { flag.store(true, Ordering::SeqCst) });
-        draft_off_the_worker(&*task_drafter, &seed())
+        draft_off_the_worker(&*task_drafter, &ProvisionedSeed::new(&seed()))
     })
     .await
     .expect("the task did not panic");

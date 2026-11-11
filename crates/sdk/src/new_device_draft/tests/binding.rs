@@ -24,7 +24,7 @@ use super::{
     drafted, network, seed,
 };
 use crate::{
-    linking::DeviceDrafter,
+    linking::{DeviceDrafter, ProvisionedSeed},
     mailbox_vault::MailboxVault,
     new_device_draft::{
         ActivationError,
@@ -106,7 +106,7 @@ fn a_draft_that_a_second_draft_replaced_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let first = drafted();
     let seed = seed();
-    let second = { first.drafter.draft(&seed).unwrap() };
+    let second = { first.drafter.draft(&ProvisionedSeed::new(&seed)).unwrap() };
 
     let result = first.drafter.activate_in(
         &listed(&first, &seed, device(3)),

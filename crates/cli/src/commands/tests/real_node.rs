@@ -5,7 +5,7 @@
 //! the nested-cargo group of `.config/nextest.toml` because it starts the node
 //! binary with a nested cargo, like the `deliver` tests of the parent module.
 
-use pigeon_sdk::{Account, Profile, RegistrationId};
+use pigeon_sdk::{DeviceAccount, Profile, RegistrationId};
 
 use super::super::{CommandError, finish, give_up, recover, resume};
 use crate::{
@@ -57,7 +57,8 @@ fn seed_with_a_typo(account: &OneDevice) -> Zeroizing<Vec<u8>> {
 /// The account id of the fixture's seed, as the CLI prints it.
 fn account_id_text(account: &OneDevice) -> String {
     let account =
-        Account::from_seed_bytes(account.seed.as_bytes(), RegistrationId::generate()).unwrap();
+        DeviceAccount::from_seed_bytes(account.seed.as_bytes(), RegistrationId::generate())
+            .unwrap();
     hex::encode(account.account_id().unwrap().as_bytes())
 }
 

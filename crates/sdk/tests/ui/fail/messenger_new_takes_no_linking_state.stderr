@@ -7,7 +7,7 @@ error[E0061]: this function takes 4 arguments but 5 arguments were supplied
 note: associated function defined here
   --> src/messenger.rs
    |
-   |     pub fn new(connector: C, account: Account, vault: SharedVault, clock: Arc<dyn Clock>) -> Self {
+   |     pub fn new(
    |            ^^^
 help: remove the extra argument
    |

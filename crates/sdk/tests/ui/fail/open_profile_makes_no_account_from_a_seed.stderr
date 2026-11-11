@@ -1,0 +1,11 @@
+error[E0599]: no method named `account` found for reference `&pigeon_sdk::Profile` in the current scope
+ --> tests/ui/fail/open_profile_makes_no_account_from_a_seed.rs:8:21
+  |
+8 |     let _ = profile.account(seed_bytes);
+  |                     ^^^^^^^
+  |
+help: there is a method `device_account` with a similar name, but with different arguments
+ --> src/profile/stored_seed.rs
+  |
+  |     pub fn device_account(&self) -> Result<DeviceAccount, ProfileError> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

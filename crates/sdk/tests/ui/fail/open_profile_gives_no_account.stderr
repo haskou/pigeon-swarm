@@ -1,0 +1,10 @@
+error[E0624]: method `stored_account` is private
+ --> tests/ui/fail/open_profile_gives_no_account.rs:7:21
+  |
+7 |     let _ = profile.stored_account();
+  |                     ^^^^^^^^^^^^^^ private method
+  |
+ ::: src/profile/stored_seed.rs
+  |
+  |     pub(crate) fn stored_account(&self) -> Result<Account, ProfileError> {
+  |     -------------------------------------------------------------------- private method defined here

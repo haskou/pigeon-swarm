@@ -8,7 +8,7 @@ use pigeon_platform::monotonic::ManualMonotonicClock;
 use super::{UnknownMemory, seed};
 use crate::{
     hedge_probe::{PASSED_LINE, child_case, clock_before_1970, clock_in_2026, run_child},
-    linking::DeviceDrafter,
+    linking::{DeviceDrafter, ProvisionedSeed},
     new_device_draft::{DraftEnvironment, MemoryDrafter},
 };
 
@@ -35,10 +35,18 @@ fn child() {
     };
     match case.as_str() {
         "draft-refuses-a-clock-before-1970" => {
-            assert!(drafter(clock_before_1970()).draft(&seed()).is_err());
+            assert!(
+                drafter(clock_before_1970())
+                    .draft(&ProvisionedSeed::new(&seed()))
+                    .is_err()
+            );
         }
         "draft-accepts-a-clock-in-2026" => {
-            assert!(drafter(clock_in_2026()).draft(&seed()).is_ok());
+            assert!(
+                drafter(clock_in_2026())
+                    .draft(&ProvisionedSeed::new(&seed()))
+                    .is_ok()
+            );
         }
         other => panic!("unknown case {other}"),
     }

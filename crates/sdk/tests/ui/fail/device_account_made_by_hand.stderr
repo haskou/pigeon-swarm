@@ -1,0 +1,5 @@
+error[E0451]: field `account` of struct `DeviceAccount` is private
+ --> tests/ui/fail/device_account_made_by_hand.rs:9:21
+  |
+9 |     DeviceAccount { account }
+  |                     ^^^^^^^ private field

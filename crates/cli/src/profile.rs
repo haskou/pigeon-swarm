@@ -15,7 +15,7 @@ use pigeon_platform::{
     terminal::{Echo, SecretLines},
 };
 use pigeon_sdk::{
-    Account, Profile, ProfileError, RecoveryError, SharedVault,
+    DeviceAccount, Profile, ProfileError, RecoveryError, SharedVault,
     profile::{FirstRunChoice, KeyProtection, KeyStoreClass},
 };
 use zeroize::Zeroizing;
@@ -62,7 +62,7 @@ pub fn open_profile(
     let notices = notice_reporter(&profile)?;
     // The device id comes from the profile, so a device that is not the first
     // of its account sends and receives as the device it is.
-    let account = profile.stored_account()?;
+    let account = profile.device_account()?;
     Ok((
         OpenedProfile {
             account,
@@ -214,7 +214,7 @@ pub fn notice_reporter(profile: &Profile) -> Result<NoticeReporter, CommandError
 pub struct OpenedProfile {
     /// The account of the seed as this device: the device id and the registration
     /// id of the profile (spec §3.2, ADR 0025 A9).
-    pub account: Account,
+    pub account: DeviceAccount,
     /// The sealed mailbox keys of this device.
     pub vault: SharedVault,
 }
@@ -462,10 +462,11 @@ mod tests {
         )
         .unwrap();
 
-        let expected = Account::from_seed_bytes(SEED.as_bytes(), opened.account.registration_id())
-            .unwrap()
-            .account_id()
-            .unwrap();
+        let expected =
+            DeviceAccount::from_seed_bytes(SEED.as_bytes(), opened.account.registration_id())
+                .unwrap()
+                .account_id()
+                .unwrap();
         assert_eq!(opened.account.account_id().unwrap(), expected);
     }
 

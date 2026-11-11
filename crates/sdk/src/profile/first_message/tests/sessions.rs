@@ -208,15 +208,9 @@ async fn send_at(
     at: Arc<dyn Clock>,
 ) -> Result<Vec<u8>, SdkError> {
     let (peer, device_id) = (to.account_id(), to.account.device_id());
+    let handle = from.profile.device_account().unwrap();
     from.profile
-        .seal_for_device(
-            &from.account,
-            &mut to.served,
-            &peer,
-            device_id,
-            plaintext,
-            at,
-        )
+        .seal_for_device(&handle, &mut to.served, &peer, device_id, plaintext, at)
         .await
 }
 

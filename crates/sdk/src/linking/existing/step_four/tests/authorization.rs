@@ -10,6 +10,7 @@ use pigeon_crypto::{registration_id::RegistrationId, seed::Seed};
 
 use super::{confirmed, device, grants_held, publishes};
 use crate::{
+    DeviceAccount,
     linking::{
         PendingLinking,
         existing::{
@@ -54,7 +55,7 @@ async fn step_four_for_another_account_is_refused() {
         .apply_reply(StepFour {
             directory: &mut scene.directory,
             profile: &profile_b,
-            account: &account_b.account,
+            account: &account_b.handle,
             identity_doc: &account_b.doc,
             identity_doc_bytes: &account_b.identity_doc,
             held_device_list: &account_b.held_list(),
@@ -78,7 +79,7 @@ async fn step_four_for_the_account_with_the_profile_of_another_is_refused() {
         .apply_reply(StepFour {
             directory: &mut scene.directory,
             profile: &profile_b,
-            account: &scene.existing.account,
+            account: &scene.existing.handle,
             identity_doc: &scene.existing.doc,
             identity_doc_bytes: &scene.existing.identity_doc,
             held_device_list: &scene.existing.held_list(),
@@ -96,7 +97,11 @@ async fn step_four_for_the_account_with_the_profile_of_another_is_refused() {
 async fn step_four_for_another_device_of_the_account_is_refused() {
     let mut scene = confirmed(&permanent_key()).await;
     let seed = Seed::from_provisioning(SEED).expect("seed");
-    let second_device = Account::for_device(seed, device(2), RegistrationId::generate());
+    let second_device = DeviceAccount::of(Account::for_device(
+        seed,
+        device(2),
+        RegistrationId::generate(),
+    ));
     let refused = scene
         .device
         .apply_reply(StepFour {
@@ -127,7 +132,7 @@ async fn after_a_refusal_the_authorized_account_still_links_the_device() {
         .apply_reply(StepFour {
             directory: &mut scene.directory,
             profile: &profile_b,
-            account: &account_b.account,
+            account: &account_b.handle,
             identity_doc: &account_b.doc,
             identity_doc_bytes: &account_b.identity_doc,
             held_device_list: &account_b.held_list(),

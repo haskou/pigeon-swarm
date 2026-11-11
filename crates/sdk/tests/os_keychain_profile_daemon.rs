@@ -37,7 +37,7 @@ use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::profile::{KeyProtection, KeyStoreClass};
 use pigeon_sdk::{
-    Account, Confirmation, InboxOutcome, Libp2pConnector, MailboxVault as _, PublishRequest,
+    Confirmation, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, PublishRequest,
     SEED_GROUP_LEN, begin_identity,
     directory::{DirectoryClient, FetchKind},
     libp2p_node::{ClassU, Libp2pNode},
@@ -520,7 +520,7 @@ async fn replicate_records(profile: &Profile, account_id: &AccountId, from: &str
 
 /// The existing device: the first device of a new account, made the way F01
 /// does and opened again with the password alone.
-async fn first_device(path: &Path, node_address: &str) -> (Profile, Account, AccountId) {
+async fn first_device(path: &Path, node_address: &str) -> (Profile, DeviceAccount, AccountId) {
     let mut pending = begin_identity().unwrap();
     let group = pending.confirmation_group();
     let answer = pending
@@ -548,7 +548,7 @@ async fn first_device(path: &Path, node_address: &str) -> (Profile, Account, Acc
         .unwrap();
     drop(identity);
     let profile = Profile::open(path, EXISTING_PASSWORD.as_bytes()).unwrap();
-    let account = profile.stored_account().unwrap();
+    let account = profile.device_account().unwrap();
     let account_id = account.account_id().unwrap();
     (profile, account, account_id)
 }
@@ -576,7 +576,7 @@ async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
 /// code as scanned, confirms it and provisions the seed, the records and the
 /// grant of that mailbox. Returns the mailbox, where the reply goes.
 async fn provision(
-    (existing, account, account_id): (&Profile, &Account, &AccountId),
+    (existing, account, account_id): (&Profile, &DeviceAccount, &AccountId),
     mailbox_node: &str,
     linking: &mut NewDeviceLinking<Libp2pConnector>,
     code_text: &str,

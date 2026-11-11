@@ -40,8 +40,8 @@ use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use pigeon_sdk::{
-    Confirmation, InboxOutcome, Libp2pConnector, LinkingCode, Profile, PublishRequest,
-    SEED_GROUP_LEN, begin_identity,
+    Confirmation, DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, Profile,
+    PublishRequest, SEED_GROUP_LEN, begin_identity,
     directory::DirectoryClient,
     error::TransportError,
     linking::{
@@ -83,6 +83,8 @@ fn node() -> (NodeProcess, String) {
 /// exact records it published (PS-478), which is what step four starts from.
 struct Existing {
     account: Account,
+    /// The same account as the handle the SDK operations take.
+    handle: DeviceAccount,
     account_id: AccountId,
     identity_doc: Vec<u8>,
     device_list: Vec<u8>,
@@ -124,13 +126,15 @@ impl Existing {
             .unwrap();
         drop(identity);
         let profile = Profile::open_or_create(&path, PASSWORD.as_bytes(), seed.as_bytes()).unwrap();
-        let account =
-            Account::from_seed_bytes(seed.as_bytes(), RegistrationId::generate()).unwrap();
+        let registration_id = RegistrationId::generate();
+        let account = Account::from_seed_bytes(seed.as_bytes(), registration_id).unwrap();
+        let handle = DeviceAccount::from_seed_bytes(seed.as_bytes(), registration_id).unwrap();
         let account_id = account.account_id().unwrap();
         let records = profile.published_records(&account_id).unwrap().unwrap();
         let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
         Self {
             account,
+            handle,
             account_id,
             identity_doc: identity_doc.to_vec(),
             device_list: device_list.to_vec(),
@@ -147,7 +151,7 @@ impl Existing {
 
     fn own(&self) -> OwnDevice<'_> {
         OwnDevice {
-            account: &self.account,
+            account: &self.handle,
             device_key: self.device_key(),
             identity_doc: &self.identity_doc,
             device_list: &self.device_list,
@@ -299,7 +303,7 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
         std::slice::from_ref(&granted),
     );
     let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
-    let outcome = inbox.open_or_link(&existing.account, &blob).await.unwrap();
+    let outcome = inbox.open_or_link(&existing.handle, &blob).await.unwrap();
     assert!(matches!(outcome, InboxOutcome::Linking(ReplyEvent::Held)));
     linking
         .lock()
@@ -317,7 +321,7 @@ async fn device_list_v_plus_1_lists_exactly_the_reply_key_and_is_published_befor
         .apply_reply(StepFour {
             directory: &mut directory,
             profile: &existing.profile,
-            account: &existing.account,
+            account: &existing.handle,
             identity_doc: &existing.doc,
             identity_doc_bytes: &existing.identity_doc,
             held_device_list: &held_list(&existing),
@@ -382,7 +386,7 @@ async fn a_blob_that_names_the_pending_identity_and_is_dropped_never_reaches_the
     let last = blob.len() - 1;
     blob[last] ^= 0x01;
     let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
-    let outcome = inbox.open_or_link(&existing.account, &blob).await.unwrap();
+    let outcome = inbox.open_or_link(&existing.handle, &blob).await.unwrap();
     assert!(matches!(
         outcome,
         InboxOutcome::Linking(ReplyEvent::Dropped)
@@ -464,7 +468,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         &[write_grant(NETWORK)],
     );
     let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
-    inbox.open_or_link(&existing.account, &blob).await.unwrap();
+    inbox.open_or_link(&existing.handle, &blob).await.unwrap();
     linking
         .lock()
         .await
@@ -483,7 +487,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         .apply_reply(StepFour {
             directory: &mut lossy,
             profile: &existing.profile,
-            account: &existing.account,
+            account: &existing.handle,
             identity_doc: &existing.doc,
             identity_doc_bytes: &existing.identity_doc,
             held_device_list: &held_list(&existing),
@@ -516,7 +520,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         &[write_grant(NETWORK)],
     );
     let mut inbox = existing.profile.inbox(Arc::clone(&clock) as Arc<dyn Clock>);
-    inbox.open_or_link(&existing.account, &blob).await.unwrap();
+    inbox.open_or_link(&existing.handle, &blob).await.unwrap();
     linking
         .lock()
         .await
@@ -529,7 +533,7 @@ async fn a_lost_answer_where_the_node_stored_the_list_is_ended_by_the_next_linki
         .apply_reply(StepFour {
             directory: &mut directory,
             profile: &existing.profile,
-            account: &existing.account,
+            account: &existing.handle,
             identity_doc: &existing.doc,
             identity_doc_bytes: &existing.identity_doc,
             held_device_list: &held_list(&existing),

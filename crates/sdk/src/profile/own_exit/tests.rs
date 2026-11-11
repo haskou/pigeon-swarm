@@ -351,7 +351,7 @@ async fn a_messenger_over_the_profile_of_a_removed_device_sends_nothing() {
     devices.revoke(&scene.own_key()).unwrap();
     scene.receive(&scene.list(2, &devices)).unwrap();
     let clock = Arc::new(SystemClock);
-    let account = scene.profile.stored_account().unwrap();
+    let account = scene.profile.device_account().unwrap();
     let other = Account::from_seed_bytes(OTHER_SEED, RegistrationId::generate()).unwrap();
     let (_inbox, bundle) = Inbox::publish(
         &other,
@@ -380,7 +380,7 @@ async fn a_messenger_over_the_profile_of_a_removed_device_registers_no_inbox() {
     let scene = Scene::new();
     scene.remove_this_device();
     let clock = Arc::new(SystemClock);
-    let account = scene.profile.stored_account().unwrap();
+    let account = scene.profile.device_account().unwrap();
     let messenger = Messenger::new(
         NoConnections,
         account,

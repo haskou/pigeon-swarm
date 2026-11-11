@@ -19,10 +19,10 @@ pub mod node_process;
 
 use std::path::{Path, PathBuf};
 
-use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_crypto::{identity_records::RecordSigner, seed::Seed};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Account, Confirmation, DeviceFingerprint, Libp2pConnector, OwnDeviceEvents, Profile,
+    Confirmation, DeviceAccount, DeviceFingerprint, Libp2pConnector, OwnDeviceEvents, Profile,
     PublishRequest, RegistrationId, SEED_GROUP_LEN, begin_identity, begin_recovery,
     own_recheck::{UniformDraw, check_own_device_list},
 };
@@ -200,10 +200,14 @@ pub fn open_first_device(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
 /// core raises is stored, and the event is queued on the stream of `profile`.
 pub fn check_own_list(profile: &Profile, fixture: &Fixture) {
     let account =
-        Account::from_seed_bytes(fixture.seed.as_bytes(), RegistrationId::generate()).unwrap();
+        DeviceAccount::from_seed_bytes(fixture.seed.as_bytes(), RegistrationId::generate())
+            .unwrap();
     let account_id = account.account_id().unwrap();
-    let identity = account.identity().unwrap();
-    let identity_pq = account.identity_pq().unwrap();
+    // The SDK gives no key out: the test plays a holder of the seed with the
+    // crypto dev-dependency, as a recovery on another device would.
+    let seed = Seed::from_provisioning(fixture.seed.as_bytes()).unwrap();
+    let identity = seed.identity().unwrap();
+    let identity_pq = seed.identity_pq().unwrap();
     let keys = RecordSigner::new(&identity, &identity_pq)
         .unwrap()
         .keys()

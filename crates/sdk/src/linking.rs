@@ -23,8 +23,8 @@
 //!   it at the node of the code. It then holds the one [`PendingLinking`]
 //!   (10 minutes, memory only). The payload layout, writer and strict reader,
 //!   are in [`payload`].
-//!   `send` takes the seed from the `Account` that [`OwnDevice`] borrows
-//!   (`Account::seed`, never copied) and the grants from
+//!   `send` takes the seed from the [`DeviceAccount`](crate::DeviceAccount)
+//!   that [`OwnDevice`] borrows (never copied) and the grants from
 //!   `Profile::received_grants` (PS-690).
 //!
 //! - Step four on the **existing device** (card PS-697, ADR 0025 section 2.8.4,
@@ -94,7 +94,8 @@ pub use invitation::{Invitation, Phase, PollOutcome};
 pub use new_device::{
     CancelHandle, DeviceDraft, DeviceDrafter, DraftError, FreshDeviceList, LISTING_FETCH_INTERVAL,
     Linked, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, NotSent,
-    REPLY_DEADLINE, RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch, WipeReason,
+    ProvisionedSeed, REPLY_DEADLINE, RefusalOutcome, ReplyOutcome, WaitEnd, WaitStep, Watch,
+    WipeReason,
 };
 pub use offer::{CodeOrigin, ConfirmedOffer, LinkingOffer, check_bundle_age};
 pub use own::{LinkingGuard, OwnLinking};

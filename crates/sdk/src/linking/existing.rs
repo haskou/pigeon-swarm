@@ -195,8 +195,8 @@ impl ExistingDevice {
         own: &OwnDevice<'_>,
         grants: Vec<CarriedGrant>,
     ) -> Result<ProvisioningReceipt, LinkingError> {
-        let _spent = authorization.spend_for(own.account)?;
-        let own_account = own.account.account_id()?;
+        let _spent = authorization.spend_for(own.account.account())?;
+        let own_account = own.account.account().account_id()?;
         if profile.account_id() != &own_account || profile.device_id() != own.account.device_id() {
             return Err(LinkingError::ProfileOfAnotherDevice);
         }

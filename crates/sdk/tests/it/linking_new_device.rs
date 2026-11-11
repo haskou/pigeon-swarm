@@ -61,14 +61,15 @@ use pigeon_proto::{
     mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes},
 };
 use pigeon_sdk::{
-    Libp2pConnector, LinkingError, MailboxVault, Profile, SharedVault,
+    DeviceAccount, Libp2pConnector, LinkingError, MailboxVault, Profile, SharedVault,
     directory::{DirectoryClient, ServedDeviceList},
     error::TransportError,
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
         CancelHandle, CarriedGrant, CodeOrigin, DeviceDraft, DeviceDrafter, DraftError,
         GrantSender, LinkingState, NEW_DEVICE_WAIT, NewDeviceLinking, NodeAddresses, OwnDevice,
-        REPLY_DEADLINE, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, WaitStep, Watch, WipeReason,
+        ProvisionedSeed, REPLY_DEADLINE, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, WaitStep,
+        Watch, WipeReason,
     },
     port::{DirectoryConnector, LinkingConnector, LinkingNode, NodeConnector, OwnMailboxNode as _},
 };
@@ -197,7 +198,7 @@ struct TestDrafter {
 }
 
 impl DeviceDrafter for TestDrafter {
-    fn draft(&self, _seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
+    fn draft(&self, _seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
         self.wiped.drafts.fetch_add(1, Ordering::SeqCst);
         let key = DeviceAuthKey::generate_for_tests().map_err(|_| DraftError)?;
         let public = key.public_key().map_err(|_| DraftError)?;
@@ -223,6 +224,8 @@ struct Existing {
     /// of the account as a holder of the seed with no profile does.
     seed_text: [u8; 64],
     account: Account,
+    /// The same account as the handle the SDK operations take.
+    handle: DeviceAccount,
     device_key: DeviceAuthKey,
     identity_doc: Vec<u8>,
     device_list: Vec<u8>,
@@ -238,7 +241,9 @@ impl Existing {
     /// The first device of the account of `seed_text`, with the records it
     /// signed.
     fn with_seed(seed_text: &[u8; 64]) -> Self {
-        let account = Account::from_seed_bytes(seed_text, RegistrationId::generate()).unwrap();
+        let registration_id = RegistrationId::generate();
+        let account = Account::from_seed_bytes(seed_text, registration_id).unwrap();
+        let handle = DeviceAccount::from_seed_bytes(seed_text, registration_id).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[NETWORK.to_vec()]).unwrap();
         let records = support::first_records(&account, &device_key, networks, &SystemClock);
@@ -254,6 +259,7 @@ impl Existing {
         Self {
             seed_text: *seed_text,
             account,
+            handle,
             device_key,
             identity_doc: records.identity_doc,
             device_list: records.device_list,
@@ -264,7 +270,7 @@ impl Existing {
 
     fn own(&self) -> OwnDevice<'_> {
         OwnDevice {
-            account: &self.account,
+            account: &self.handle,
             device_key: &self.device_key,
             identity_doc: &self.identity_doc,
             device_list: &self.device_list,
@@ -740,7 +746,7 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
         .apply_reply(StepFour {
             directory: &mut directory,
             profile: &profile,
-            account: &scene.world.existing.account,
+            account: &scene.world.existing.handle,
             identity_doc: &scene.world.existing.verified_doc,
             identity_doc_bytes: &scene.world.existing.identity_doc,
             held_device_list: &pigeon_sdk::VerifiedOwnList::verify(

@@ -1,0 +1,13 @@
+error[E0053]: method `draft` has an incompatible type for trait
+  --> tests/ui/fail/device_drafter_takes_no_bare_seed.rs:10:27
+   |
+10 |     fn draft(&self, seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
+   |                           ^^^^^ expected `ProvisionedSeed<'_>`, found `pigeon_crypto::seed::Seed`
+   |
+   = note: expected signature `fn(&AsksForTheSeed, &ProvisionedSeed<'_>) -> Result<Box<(dyn DeviceDraft + 'static)>, DraftError>`
+              found signature `fn(&AsksForTheSeed, &pigeon_crypto::seed::Seed) -> Result<Box<(dyn DeviceDraft + 'static)>, DraftError>`
+help: change the parameter type to match the trait
+   |
+10 -     fn draft(&self, seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
+10 +     fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
+   |

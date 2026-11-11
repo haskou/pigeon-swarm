@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `ProvisionedSeed<'a>` in the current scope
+ --> tests/ui/fail/provisioned_seed_cannot_be_cloned.rs:6:11
+  |
+6 |     (seed.clone(), seed)
+  |           ^^^^^ method not found in `ProvisionedSeed<'_>`

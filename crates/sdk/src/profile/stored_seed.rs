@@ -39,6 +39,7 @@ use pigeon_store::{
 };
 
 use super::{Environment, HeldLock, OpenMode, Profile, ProfileError};
+use crate::device_account::DeviceAccount;
 
 /// Where an open takes the seed from.
 #[derive(Clone, Copy)]
@@ -138,16 +139,30 @@ impl Profile {
     }
 
     /// The account of this device from the seed the profile keeps: no seed
-    /// from the caller. As [`Profile::account`] otherwise.
+    /// from the caller. The device id and the registration id are the
+    /// profile's, so every bundle, session and first message of the account
+    /// carries them.
     ///
     /// # Errors
     /// As [`Profile::open`] for the sealed seed.
-    pub fn stored_account(&self) -> Result<Account, ProfileError> {
+    pub(crate) fn stored_account(&self) -> Result<Account, ProfileError> {
         Ok(Account::for_device(
             self.stored_seed()?,
             self.device_id,
             self.device.registration_id(),
         ))
+    }
+
+    /// The handle of the account of this device, for a front end: it names the
+    /// account and the device and can be given to the operations of this crate
+    /// that sign, but it gives no key, no seed and no core account out (spec
+    /// section 3.2, "Revoking a device": the gate is in the SDK operation, so
+    /// no front end holds what signs without it).
+    ///
+    /// # Errors
+    /// As [`Profile::open`] for the sealed seed.
+    pub fn device_account(&self) -> Result<DeviceAccount, ProfileError> {
+        self.stored_account().map(DeviceAccount::of)
     }
 }
 

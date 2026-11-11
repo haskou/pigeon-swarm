@@ -242,12 +242,13 @@ pub struct ProvisioningPayload<'plaintext> {
 
 impl ProvisioningPayload<'_> {
     /// The seed, read straight from the plaintext (check N5 belongs to the
-    /// caller, who compares the seed's identity with the message's).
+    /// caller, who compares the seed's identity with the message's). Inside
+    /// this crate only: a front end never holds the seed (spec section 3.2).
     ///
     /// # Errors
     ///
     /// [`SeedError`] unless the 64 bytes are the canonical seed.
-    pub fn seed(&self) -> Result<Seed, SeedError> {
+    pub(crate) fn seed(&self) -> Result<Seed, SeedError> {
         Seed::from_provisioning(self.seed)
     }
 

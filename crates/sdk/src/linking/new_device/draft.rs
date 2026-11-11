@@ -42,6 +42,35 @@ pub trait DeviceDraft: Send + Sync {
 #[error("the keys of the new device could not be prepared")]
 pub struct DraftError;
 
+/// The seed of the account a new device is linked to, lent to a
+/// [`DeviceDrafter`] for the length of one call.
+///
+/// A handle and not the seed itself: a [`DeviceDrafter`] of a front end is
+/// given the account's secret exactly when the linking accepted it, and what it
+/// does with it must not be to read the seed, so the handle gives no key and no
+/// seed out. It hands itself on to [`crate::new_device_draft::MemoryDrafter`],
+/// which is the SDK's own drafter and reads it inside this crate (spec section
+/// 3.2; ADR 0025 section 2.8.5). No `Debug`, `Clone`, `Display` or
+/// `Serialize`, and no conversion to the seed.
+pub struct ProvisionedSeed<'a> {
+    seed: &'a Seed,
+}
+
+impl<'a> ProvisionedSeed<'a> {
+    /// Lends `seed` as the seed of a provisioning. The handle only takes a
+    /// seed in; no method of it gives one out.
+    #[must_use]
+    pub const fn new(seed: &'a Seed) -> Self {
+        Self { seed }
+    }
+
+    /// The seed, borrowed, for the drafter of this crate that derives the keys
+    /// of the new device from it.
+    pub(crate) const fn seed(&self) -> &Seed {
+        self.seed
+    }
+}
+
 /// Makes the [`DeviceDraft`] of an account from its seed, once the
 /// provisioning is accepted and the safety number confirmed.
 pub trait DeviceDrafter: Send + Sync {
@@ -59,7 +88,7 @@ pub trait DeviceDrafter: Send + Sync {
     /// # Errors
     ///
     /// [`DraftError`] when any of them cannot be made.
-    fn draft(&self, seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError>;
+    fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError>;
 }
 
 /// Runs `drafter.draft(seed)` without stalling the other tasks of the runtime
@@ -81,7 +110,7 @@ pub trait DeviceDrafter: Send + Sync {
 /// reply is better spawned as a task of its own.
 pub(super) fn draft_off_the_worker(
     drafter: &dyn DeviceDrafter,
-    seed: &Seed,
+    seed: &ProvisionedSeed<'_>,
 ) -> Result<Box<dyn DeviceDraft>, DraftError> {
     let multi_thread = Handle::try_current()
         .is_ok_and(|handle| handle.runtime_flavor() == RuntimeFlavor::MultiThread);

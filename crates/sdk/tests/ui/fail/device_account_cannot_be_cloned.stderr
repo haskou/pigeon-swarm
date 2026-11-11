@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `DeviceAccount` in the current scope
+ --> tests/ui/fail/device_account_cannot_be_cloned.rs:7:13
+  |
+7 |     (handle.clone(), handle)
+  |             ^^^^^ method not found in `DeviceAccount`

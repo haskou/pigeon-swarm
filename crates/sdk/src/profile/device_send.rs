@@ -79,7 +79,9 @@ use pigeon_crypto::{
 use pigeon_store::{error::StoreError, sessions::SessionTable};
 
 use super::Profile;
-use crate::{directory::DirectoryClient, error::SdkError, port::DirectoryNode};
+use crate::{
+    device_account::DeviceAccount, directory::DirectoryClient, error::SdkError, port::DirectoryNode,
+};
 
 /// How many times a send reads the record again after another handle or
 /// process wrote it between the read and the commit. Each round starts from the
@@ -156,13 +158,14 @@ impl Profile {
     /// every attempt, and the other store errors.
     pub async fn seal_for_device<N: DirectoryNode>(
         &self,
-        account: &Account,
+        account: &DeviceAccount,
         directory: &mut DirectoryClient<N>,
         peer: &AccountId,
         device_id: DeviceId,
         plaintext: &[u8],
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
+        let account = account.account();
         let _ = self.refuse_sending_when_removed()?;
         let own_records = self
             .published_records(&account.account_id()?)?

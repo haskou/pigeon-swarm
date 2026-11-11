@@ -15,7 +15,7 @@
 mod error;
 mod listing;
 
-use pigeon_core::{account::Account, own_list::VerifiedOwnList};
+use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,
     identity_records::identity_doc::VerifiedIdentityDoc, write_grant::ReceivedWriteGrant,
@@ -26,6 +26,7 @@ use listing::{Listed, PublishContext, fetch_list, publish_listing};
 
 use super::ExistingDevice;
 use crate::{
+    device_account::DeviceAccount,
     directory::DirectoryClient,
     error::SdkError,
     linking::{CarriedGrant, GrantSender, PendingLinking},
@@ -41,7 +42,7 @@ pub struct StepFour<'step, N: DirectoryNode> {
     /// The profile that keeps the signed records and the received grants.
     pub profile: &'step Profile,
     /// The account of this device; its keys sign `DeviceList` v+1.
-    pub account: &'step Account,
+    pub account: &'step DeviceAccount,
     /// The account's verified `IdentityDoc` (its networks and keys).
     pub identity_doc: &'step VerifiedIdentityDoc,
     /// The same `IdentityDoc` as published, for the profile's record check.
@@ -159,11 +160,15 @@ impl ExistingDevice {
             return Ok(None);
         }
         let deadline = pending.deadline();
-        let account_id = step.account.account_id().map_err(SdkError::from)?;
+        let account_id = step
+            .account
+            .account()
+            .account_id()
+            .map_err(SdkError::from)?;
         check_authorized_account(pending, &account_id, &step)?;
         let keys = step.identity_doc.keys();
         let fetch_subject = OwnListSubject {
-            account: step.account,
+            account: step.account.account(),
             account_id: &account_id,
             keys,
             identity_doc_bytes: step.identity_doc_bytes,
@@ -187,7 +192,7 @@ impl ExistingDevice {
         let (device_key, grants) = accepted.into_parts();
         let offered = OfferedListing::of_accepted_reply(device_key);
         let context = PublishContext {
-            account: step.account,
+            account: step.account.account(),
             account_id: &account_id,
             keys,
             profile: step.profile,

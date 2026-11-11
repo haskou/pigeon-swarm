@@ -8,7 +8,7 @@ use zeroize::ZeroizeOnDrop;
 
 use super::{Drafted, drafted, drafter, network, seed};
 use crate::{
-    linking::DeviceDrafter,
+    linking::{DeviceDrafter, ProvisionedSeed},
     mailbox_vault::MailboxVault,
     new_device_draft::secrets::{Secrets, locked},
 };
@@ -196,7 +196,7 @@ fn a_second_draft_erases_the_first() {
         draft,
         items,
     } = full();
-    let second = drafter.draft(&seed()).unwrap();
+    let second = drafter.draft(&ProvisionedSeed::new(&seed())).unwrap();
     assert_eq!(held(&locked(&items)), Held::nothing());
     assert_ne!(
         second.device_key(),
@@ -243,13 +243,23 @@ fn a_drafter_that_outlived_a_wipe_cannot_make_another_draft() {
     let mut drafted = full();
     drafted.draft.erase();
 
-    assert!(drafted.drafter.draft(&seed()).is_err());
+    assert!(
+        drafted
+            .drafter
+            .draft(&ProvisionedSeed::new(&seed()))
+            .is_err()
+    );
 }
 
 #[test]
 fn a_draft_that_a_newer_one_replaced_does_not_take_the_password_of_the_newer() {
     let drafted = full();
-    let newer = { drafted.drafter.draft(&seed()).expect("a second draft") };
+    let newer = {
+        drafted
+            .drafter
+            .draft(&ProvisionedSeed::new(&seed()))
+            .expect("a second draft")
+    };
 
     drop(drafted.draft);
 

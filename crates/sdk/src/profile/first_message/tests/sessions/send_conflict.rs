@@ -37,7 +37,7 @@ fn finished<T>(future: impl Future<Output = T>) -> T {
 /// way a second process would.
 pub(super) struct OtherHandle {
     pub(super) profile: Profile,
-    account: Account,
+    handle: crate::DeviceAccount,
     peer: AccountId,
     device_id: pigeon_crypto::device::DeviceId,
     row_name: String,
@@ -52,10 +52,10 @@ impl OtherHandle {
             })
             .unwrap()
         };
-        let account = profile.account(&from.seed).unwrap();
+        let handle = profile.device_account().unwrap();
         Self {
             profile,
-            account,
+            handle,
             peer: to.account_id(),
             device_id: to.account.device_id(),
             row_name: row_name(&SessionRecordAddress::of(&to.remote()).unwrap()),
@@ -75,7 +75,7 @@ impl OtherHandle {
     pub(super) fn seal(&self, plaintext: &[u8]) -> Vec<u8> {
         let mut directory = DirectoryClient::new(MemoryDirectory::default());
         finished(self.profile.seal_for_device(
-            &self.account,
+            &self.handle,
             &mut directory,
             &self.peer,
             self.device_id,

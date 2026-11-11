@@ -171,9 +171,10 @@ impl AcceptedProvisioning {
     }
 
     /// The seed of the account. It leaves through the one exit of ADR 0001
-    /// section 2.5 when the caller derives the device's keys from it.
+    /// section 2.5, the derivation of the device's keys, and that runs inside
+    /// this crate: a front end never holds it (spec section 3.2).
     #[must_use]
-    pub const fn seed(&self) -> &Seed {
+    pub(crate) const fn seed(&self) -> &Seed {
         &self.seed
     }
 

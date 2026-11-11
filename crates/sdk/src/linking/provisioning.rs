@@ -15,7 +15,6 @@
 use std::sync::Arc;
 
 use pigeon_core::{
-    account::Account,
     envelope::Envelope,
     frame::{FRAME_OVERHEAD_BYTES, FRAME_VERSION},
 };
@@ -34,6 +33,8 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::{MAX_RECORD_BYTES, NetworkId};
 
+use crate::device_account::DeviceAccount;
+
 use super::{
     LinkingError,
     grants::{GrantPlan, entry_room, plan_grants},
@@ -45,12 +46,12 @@ use super::{
 pub struct OwnDevice<'a> {
     /// The account of this device. The provisioning reads the seed, the
     /// device id and the registration id from it: the seed is borrowed from
-    /// the account ([`Account::seed`]) and written straight into the sealed
+    /// the account and written straight into the sealed
     /// plaintext, never copied, parsed again or held here (ADR 0001 section
     /// 2.5, exit A1; ADR 0025 section 2.8.2). Taking all three from one
     /// account also rules out a device id or registration id of another
     /// account next to this seed.
-    pub account: &'a Account,
+    pub account: &'a DeviceAccount,
     /// This device's authentication key, which signs the CB1 binding.
     pub device_key: &'a DeviceAuthKey,
     /// The signed `IdentityDoc` bytes, as published.
@@ -74,7 +75,7 @@ impl OwnDevice<'_> {
     /// be derived, which an honest key never causes.
     pub fn grant_sender(&self) -> Result<GrantSender, LinkingError> {
         Ok(GrantSender::of_device(
-            &self.account.account_id()?,
+            &self.account.account().account_id()?,
             &self.device_key.public_key()?,
         ))
     }
@@ -109,9 +110,13 @@ pub(super) fn seal_provisioning(
     clock: Arc<dyn Clock>,
 ) -> Result<Sealed, LinkingError> {
     check_own_record_sizes(own)?;
-    let listing =
-        VerifiedIdentityDoc::verify(own.identity_doc, &own.account.account_id()?, None, None)
-            .map_err(|_| LinkingError::OwnRecordUnusable)?;
+    let listing = VerifiedIdentityDoc::verify(
+        own.identity_doc,
+        &own.account.account().account_id()?,
+        None,
+        None,
+    )
+    .map_err(|_| LinkingError::OwnRecordUnusable)?;
     seal_for_networks(own, target, nonce, grants, clock, listing.network_ids())
 }
 

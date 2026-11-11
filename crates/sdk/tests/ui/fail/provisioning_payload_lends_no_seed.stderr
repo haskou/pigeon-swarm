@@ -1,0 +1,10 @@
+error[E0624]: method `seed` is private
+ --> tests/ui/fail/provisioning_payload_lends_no_seed.rs:7:25
+  |
+7 |         let _ = payload.seed();
+  |                         ^^^^ private method
+  |
+ ::: src/linking/payload.rs
+  |
+  |     pub(crate) fn seed(&self) -> Result<Seed, SeedError> {
+  |     ---------------------------------------------------- private method defined here

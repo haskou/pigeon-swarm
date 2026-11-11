@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/messenger_new_takes_no_core_account.rs:16:39
+   |
+16 |     let _ = Messenger::new(connector, account, vault, clock);
+   |             --------------            ^^^^^^^ expected `DeviceAccount`, found `Account`
+   |             |
+   |             arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> src/messenger.rs
+   |
+   |     pub fn new(
+   |            ^^^

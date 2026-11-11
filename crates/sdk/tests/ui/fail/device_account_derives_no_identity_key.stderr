@@ -1,0 +1,10 @@
+error[E0624]: method `identity` is private
+ --> tests/ui/fail/device_account_derives_no_identity_key.rs:7:20
+  |
+7 |     let _ = handle.identity();
+  |                    ^^^^^^^^ private method
+  |
+ ::: src/device_account.rs
+  |
+  |     pub(crate) fn identity(&self) -> Result<IdentityPrivateKey, CryptoError> {
+  |     ------------------------------------------------------------------------ private method defined here

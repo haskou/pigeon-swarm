@@ -10,14 +10,20 @@
 //! its own builds its messenger over `DatabaseVault`.
 use std::{sync::Arc, time::Duration};
 
-use pigeon_core::own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list};
+// `sign_own_list` takes the core account on purpose: the join below is the
+// signer of the own list, which a dependent of the SDK cannot call because the
+// SDK hands out no core account.
+use pigeon_core::{
+    account::Account,
+    own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
+};
 use pigeon_crypto::{
     account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey,
     local_protection::RootKey, write_grant::WriteGrant,
 };
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock, SuspendCountingClock};
 use pigeon_sdk::{
-    Account, DatabaseVault, DeviceIdentity, Messenger, Profile, Receiver, SharedVault,
+    DatabaseVault, DeviceAccount, DeviceIdentity, Messenger, Profile, Receiver, SharedVault,
     UserAuthorization,
     directory::DirectoryClient,
     linking::{
@@ -40,7 +46,7 @@ async fn reads<N: OwnMailboxNode>(receiver: &mut Receiver<N>) {
         .await;
 }
 
-async fn opens(inbox: &mut ProfileInbox<'_>, account: &Account, blob: &[u8]) {
+async fn opens(inbox: &mut ProfileInbox<'_>, account: &DeviceAccount, blob: &[u8]) {
     let _ = inbox.open_or_link(account, blob).await;
 }
 
@@ -99,7 +105,7 @@ fn seals(
 
 fn own_storage<C: NodeConnector>(
     connector: C,
-    account: Account,
+    account: DeviceAccount,
     database: pigeon_store::database::Database,
     root_key: RootKey,
     clock: Arc<dyn Clock>,

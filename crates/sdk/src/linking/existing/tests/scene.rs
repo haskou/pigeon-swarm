@@ -506,7 +506,7 @@ impl Scene {
             .apply_reply(StepFour {
                 directory: &mut self.directory,
                 profile: &self.profile,
-                account: &self.existing.account,
+                account: &self.existing.handle,
                 identity_doc: &self.existing.doc,
                 identity_doc_bytes: &self.existing.identity_doc,
                 held_device_list: held,

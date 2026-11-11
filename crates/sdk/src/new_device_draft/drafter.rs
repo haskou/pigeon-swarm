@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 use super::secrets::{Secrets, Shared, locked};
 use super::vault::MemoryVault;
 use crate::{
-    linking::{DeviceDraft, DeviceDrafter, DraftError},
+    linking::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed},
     mailbox_vault::SharedVault,
     profile::{
         environment::{DraftEnvironment, Environment},
@@ -168,8 +168,8 @@ impl DeviceDrafter for MemoryDrafter {
     /// The linking calls it through `draft_off_the_worker` (a multi-thread
     /// runtime keeps its other tasks running); any other caller on an async
     /// runtime does the same or calls it from a blocking task.
-    fn draft(&self, seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
-        let secrets = self.make(seed)?;
+    fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
+        let secrets = self.make(seed.seed())?;
         let device_key = secrets
             .device_key
             .as_ref()

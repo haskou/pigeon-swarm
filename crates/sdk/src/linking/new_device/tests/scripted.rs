@@ -9,11 +9,10 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use pigeon_crypto::seed::Seed;
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::mailbox::MailboxId;
 
-use super::super::{DeviceDraft, DeviceDrafter, DraftError};
+use super::super::{DeviceDraft, DeviceDrafter, DraftError, ProvisionedSeed};
 use crate::{
     error::TransportError,
     port::{DirectoryConnector, DirectoryNode, NodeConnector, OutboundNode, OwnMailboxNode},
@@ -134,7 +133,7 @@ impl CountingDrafter {
 }
 
 impl DeviceDrafter for CountingDrafter {
-    fn draft(&self, _seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
+    fn draft(&self, _seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
         self.drafts.fetch_add(1, Ordering::SeqCst);
         Err(DraftError)
     }

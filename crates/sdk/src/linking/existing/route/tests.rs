@@ -79,7 +79,7 @@ async fn a_dropped_blob_does_not_reach_the_profile_inbox() {
     scene.share_device();
     let mut inbox = scene.profile.inbox(inbox_clock(&scene));
     let outcome = inbox
-        .open_or_link(&scene.existing.account, &blob)
+        .open_or_link(&scene.existing.handle, &blob)
         .await
         .expect("routed");
     assert!(
@@ -95,7 +95,7 @@ async fn a_blob_for_nobody_pending_goes_to_the_profile_inbox_and_is_refused_ther
     let linking = scene.share_device();
     linking.lock().await.cancel_pending();
     let mut inbox = scene.profile.inbox(inbox_clock(&scene));
-    let outcome = inbox.open_or_link(&scene.existing.account, &blob).await;
+    let outcome = inbox.open_or_link(&scene.existing.handle, &blob).await;
     assert!(
         matches!(outcome, Err(InboxError::Receive(_))),
         "with no linking pending the normal inbox sees the blob, and it does not open"
@@ -118,7 +118,7 @@ async fn a_reply_that_decrypts_but_does_not_parse_ends_the_linking_through_the_h
     let blob = scene.blob_of_payload(&payload);
     let linking = scene.share_device();
     let mut inbox = scene.profile.inbox(inbox_clock(&scene));
-    let outcome = inbox.open_or_link(&scene.existing.account, &blob).await;
+    let outcome = inbox.open_or_link(&scene.existing.handle, &blob).await;
     assert!(
         matches!(
             outcome,

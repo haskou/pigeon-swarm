@@ -11,7 +11,10 @@
 //! linking state: the profile has exactly one (card PS-730).
 
 use super::{Profile, ProfileInbox, ReceiveError};
-use crate::linking::{InboxOutcome, LinkingError, OwnLinking};
+use crate::{
+    device_account::DeviceAccount,
+    linking::{InboxOutcome, LinkingError, OwnLinking},
+};
 use pigeon_core::account::Account;
 use zeroize::Zeroizing;
 
@@ -71,14 +74,14 @@ impl ProfileInbox<'_> {
     /// `ProfileInbox::open` (crate-private) for any other blob.
     pub async fn open_or_link(
         &mut self,
-        account: &Account,
+        account: &DeviceAccount,
         blob: &[u8],
     ) -> Result<InboxOutcome, InboxError> {
         let profile: &Profile = self.profile();
         Self::open_or_link_with(
             profile.linking(),
             &mut |account: &Account, blob: &[u8]| self.open(account, blob),
-            account,
+            account.account(),
             blob,
         )
         .await

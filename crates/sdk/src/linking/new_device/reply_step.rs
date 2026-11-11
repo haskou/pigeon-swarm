@@ -43,8 +43,8 @@ use pigeon_proto::mailbox::MailboxId;
 
 use super::{
     DeviceDraft, DeviceDrafter, FreshDeviceList, Held, NEW_DEVICE_WAIT, NewDeviceLinking,
-    NodeAddresses, REPLY_DEADLINE, ReplyContext, Stage, WipeReason, draft::draft_off_the_worker,
-    listing::fetch_verified, rotation::NodeRotation, wait::Waiting,
+    NodeAddresses, ProvisionedSeed, REPLY_DEADLINE, ReplyContext, Stage, WipeReason,
+    draft::draft_off_the_worker, listing::fetch_verified, rotation::NodeRotation, wait::Waiting,
 };
 use crate::{
     error::SdkError,
@@ -194,8 +194,9 @@ impl ReplyContext {
             return Ok(Step::Wipe(WipeReason::Cancelled));
         }
         if held.draft.is_none() {
-            let draft = draft_off_the_worker(drafter, held.provisioning.seed())
-                .map_err(|_| LinkingError::NewDeviceKeys)?;
+            let draft =
+                draft_off_the_worker(drafter, &ProvisionedSeed::new(held.provisioning.seed()))
+                    .map_err(|_| LinkingError::NewDeviceKeys)?;
             held.draft = Some(draft);
         }
         let draft = held.draft.as_deref().ok_or(LinkingError::NewDeviceKeys)?;

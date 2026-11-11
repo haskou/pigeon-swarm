@@ -59,7 +59,7 @@ use std::{sync::Arc, time::Duration};
 use pigeon_crypto::{clock::Clock, identity::IdentityPublicKey, local_protection::MonotonicClock};
 
 pub use self::{
-    draft::{DeviceDraft, DeviceDrafter, DraftError, NodeAddresses},
+    draft::{DeviceDraft, DeviceDrafter, DraftError, NodeAddresses, ProvisionedSeed},
     listing::FreshDeviceList,
     refusal::{NotSent, RefusalOutcome},
     reply_step::ReplyOutcome,

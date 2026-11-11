@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/messenger_with_monotonic_clock_takes_no_core_account.rs:18:56
+   |
+18 |     let _ = Messenger::with_monotonic_clock(connector, account, vault, clock, monotonic);
+   |             -------------------------------            ^^^^^^^ expected `DeviceAccount`, found `Account`
+   |             |
+   |             arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> src/messenger.rs
+   |
+   |     pub fn with_monotonic_clock(
+   |            ^^^^^^^^^^^^^^^^^^^^

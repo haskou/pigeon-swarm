@@ -12,7 +12,7 @@
 //!   the nodes the way replication will);
 //! - the existing device A1 is a real profile on disk (`SQLCipher`, Argon2id at
 //!   its production cost) made by the F01 path and reopened with its password
-//!   alone (`Profile::open`, `stored_account`); it links through the profile's
+//!   alone (`Profile::open`, `device_account`); it links through the profile's
 //!   one linking state and reads its mailbox through `ProfileInbox::open_or_link`
 //!   (rule A1 of ADR 0025 section 2.8.4);
 //! - the new device A2 is the real `NewDeviceLinking` with the real
@@ -58,12 +58,16 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use pigeon_core::outbound::{OutboundConversation, SendingDevice};
+use pigeon_core::{
+    account::Account,
+    outbound::{OutboundConversation, SendingDevice},
+};
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
     mailbox_registration::MailboxRegistration,
+    seed::Seed,
     write_grant::WriteGrant,
 };
 use pigeon_net::directory::RecordKind;
@@ -73,7 +77,7 @@ use pigeon_platform::{
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    Account, Confirmation, ContactCard, InboxOutcome, Libp2pConnector, LinkingCode,
+    Confirmation, ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode,
     MailboxVault as _, Messenger, PeerPins, Profile, PublishRequest, SEED_GROUP_LEN, SharedVault,
     begin_identity,
     directory::{DirectoryClient, FetchKind},
@@ -149,24 +153,37 @@ async fn directory_of(
 }
 
 /// A device of the test: its profile, opened with the password alone, and the
-/// account it keeps.
+/// account it keeps, as the handle the SDK takes and as the core account the
+/// test needs to play a contact (the first message of a device is sealed with
+/// the keys of the account, which only `pigeon-core` can do).
 struct Device {
     profile: Profile,
+    handle: DeviceAccount,
     account: Account,
     account_id: AccountId,
+    /// The seed text the account was made from, for the devices linked to it.
+    seed_text: String,
 }
 
 impl Device {
     /// Opens the profile at `path` the way every start after the first does:
     /// the password alone (PS-826).
-    fn reopened(path: &Path, password: &str) -> Self {
+    fn reopened(path: &Path, password: &str, seed_text: &str) -> Self {
         let profile = Profile::open(path, password.as_bytes()).expect("opens with the password");
-        let account = profile.stored_account().expect("the stored seed opens");
-        let account_id = account.account_id().unwrap();
+        let handle = profile.device_account().expect("the stored seed opens");
+        let account = Account::for_device(
+            Seed::parse_typed(seed_text).expect("the seed text of the account"),
+            profile.device_id(),
+            profile.device().registration_id(),
+        );
+        let account_id = handle.account_id().unwrap();
+        assert_eq!(account.account_id().unwrap(), account_id);
         Self {
             profile,
+            handle,
             account,
             account_id,
+            seed_text: seed_text.to_owned(),
         }
     }
 }
@@ -177,9 +194,12 @@ impl Device {
 async fn first_device(path: &Path, password: &str, node_address: &str) -> Device {
     let mut pending = begin_identity().unwrap();
     let group = pending.confirmation_group();
-    let answer = pending
+    let (answer, seed_text) = pending
         .expose_for_display(|text| {
-            text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned()
+            (
+                text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned(),
+                text.to_owned(),
+            )
         })
         .unwrap();
     let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
@@ -199,7 +219,7 @@ async fn first_device(path: &Path, password: &str, node_address: &str) -> Device
         .await
         .unwrap();
     drop(identity);
-    Device::reopened(path, password)
+    Device::reopened(path, password, &seed_text)
 }
 
 /// Copies the account's two records from `from` to every node of `to`, which
@@ -324,7 +344,7 @@ async fn first_message(
 /// handler first (rule A1).
 async fn opened_message(device: &Device, blob: &[u8]) -> Vec<u8> {
     let mut inbox = device.profile.inbox(Arc::new(SystemClock));
-    match inbox.open_or_link(&device.account, blob).await.unwrap() {
+    match inbox.open_or_link(&device.handle, blob).await.unwrap() {
         InboxOutcome::Message(plaintext) => plaintext.to_vec(),
         InboxOutcome::Linking(_) => panic!("a message was expected, the linking took the blob"),
     }
@@ -495,7 +515,7 @@ impl Flow {
                     .unwrap(),
                 &existing.profile,
                 &OwnDevice {
-                    account: &existing.account,
+                    account: &existing.handle,
                     device_key: existing.profile.device().auth_key(),
                     identity_doc,
                     device_list,
@@ -569,7 +589,7 @@ impl Flow {
             panic!("one reply expected, got {}", blobs.len());
         };
         let mut inbox = existing.profile.inbox(Arc::new(SystemClock));
-        let outcome = inbox.open_or_link(&existing.account, reply).await.unwrap();
+        let outcome = inbox.open_or_link(&existing.handle, reply).await.unwrap();
         assert!(matches!(outcome, InboxOutcome::Linking(ReplyEvent::Held)));
         let existing_linking = existing.profile.linking().clone();
         existing_linking
@@ -591,7 +611,7 @@ impl Flow {
             .apply_reply(StepFour {
                 directory: &mut directory,
                 profile: &existing.profile,
-                account: &existing.account,
+                account: &existing.handle,
                 identity_doc: records.identity_doc(),
                 identity_doc_bytes: identity_doc,
                 held_device_list: records.kept_list(),
@@ -798,11 +818,11 @@ impl Flow {
         // The contact writes to the restarted device from the card, with the
         // same write key as before.
         let Device {
-            profile, account, ..
+            profile, handle, ..
         } = self.contact;
         let messenger = Messenger::new(
             Libp2pConnector,
-            account,
+            handle,
             SharedVault::new(profile),
             Arc::new(SystemClock),
         );
@@ -836,7 +856,11 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
 
     // The new device is used from its profile alone from here on: the password
     // opens it, and the account is the stored seed's.
-    let new_device = Device::reopened(&new_device_path, NEW_DEVICE_PASSWORD);
+    let new_device = Device::reopened(
+        &new_device_path,
+        NEW_DEVICE_PASSWORD,
+        &flow.existing.seed_text,
+    );
     assert_eq!(new_device.profile.device_id(), id(2));
     assert_eq!(new_device.account_id, flow.existing.account_id);
     let new_mailbox = new_device

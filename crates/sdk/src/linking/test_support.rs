@@ -71,6 +71,8 @@ pub(crate) struct Existing {
     /// The seed text of the account, for [`Existing::profile`]; test data only.
     seed_text: [u8; 64],
     pub(crate) account: Account,
+    /// The same account as the handle that the SDK operations take.
+    pub(crate) handle: crate::DeviceAccount,
     pub(crate) device_key: DeviceAuthKey,
     pub(crate) identity_doc: Vec<u8>,
     pub(crate) device_list: Vec<u8>,
@@ -96,8 +98,10 @@ impl Existing {
         listed: &[Vec<u8>],
         clock: &dyn Clock,
     ) -> Self {
-        let account =
-            Account::from_seed_bytes(seed_bytes, RegistrationId::generate()).expect("account");
+        let registration_id = RegistrationId::generate();
+        let account = Account::from_seed_bytes(seed_bytes, registration_id).expect("account");
+        let handle =
+            crate::DeviceAccount::from_seed_bytes(seed_bytes, registration_id).expect("handle");
         let device_key = DeviceAuthKey::generate_for_tests().expect("device key");
         let networks = network_ids(listed).expect("networks");
         let records = crate::test_signing::first_records(&account, &device_key, networks, clock)
@@ -114,6 +118,7 @@ impl Existing {
         Self {
             seed_text: *seed_bytes,
             account,
+            handle,
             device_key,
             identity_doc: records.identity_doc,
             device_list: records.device_list,
@@ -209,7 +214,7 @@ impl Existing {
 
     pub(crate) fn own(&self) -> OwnDevice<'_> {
         OwnDevice {
-            account: &self.account,
+            account: &self.handle,
             device_key: &self.device_key,
             identity_doc: &self.identity_doc,
             device_list: &self.device_list,

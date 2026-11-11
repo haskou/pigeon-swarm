@@ -403,8 +403,8 @@ fn messenger_over_the_profile(
     let clock = Arc::clone(&scene.clock);
     let (profile, hold) = scene.into_profile();
     let linking = profile.linking().clone();
-    let account =
-        Account::from_seed_bytes(SEED, RegistrationId::generate()).expect("account of the seed");
+    let account = crate::DeviceAccount::from_seed_bytes(SEED, RegistrationId::generate())
+        .expect("account of the seed");
     let messenger = Messenger::new(
         ServedConnector(served),
         account,
@@ -487,7 +487,8 @@ async fn two_messengers_over_two_vaults_that_are_no_profile_each_make_their_own_
     let scene = Scene::linking(Vec::new()).await;
     let clock = Arc::clone(&scene.clock) as Arc<dyn Clock>;
     let [first, second] = [0, 1].map(|_| {
-        let account = Account::from_seed_bytes(SEED, RegistrationId::generate()).expect("account");
+        let account = crate::DeviceAccount::from_seed_bytes(SEED, RegistrationId::generate())
+            .expect("account");
         Messenger::new(
             ServedConnector(Vec::new()),
             account,

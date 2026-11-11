@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/seal_for_device_takes_no_core_account.rs:19:26
+   |
+19 |         .seal_for_device(account, directory, peer, device_id, b"hello", clock)
+   |          --------------- ^^^^^^^ expected `&DeviceAccount`, found `&Account`
+   |          |
+   |          arguments to this method are incorrect
+   |
+   = note: expected reference `&DeviceAccount`
+              found reference `&pigeon_core::account::Account`
+note: method defined here
+  --> src/profile/device_send.rs
+   |
+   |     pub async fn seal_for_device<N: DirectoryNode>(
+   |                  ^^^^^^^^^^^^^^^

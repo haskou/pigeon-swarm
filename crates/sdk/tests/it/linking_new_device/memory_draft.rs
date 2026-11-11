@@ -61,7 +61,7 @@ impl Capturing {
 }
 
 impl DeviceDrafter for Capturing {
-    fn draft(&self, seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
+    fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
         let draft = self.inner.draft(seed)?;
         *self.vault.lock().unwrap() = Some(draft.mailboxes().clone());
         *self.device_key.lock().unwrap() = Some(*draft.device_key());
@@ -103,7 +103,7 @@ struct Observing {
 }
 
 impl DeviceDrafter for Observing {
-    fn draft(&self, seed: &Seed) -> Result<Box<dyn DeviceDraft>, DraftError> {
+    fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
         let before = self.ticks.load(Ordering::SeqCst);
         let draft = self.inner.draft(seed)?;
         let after = self.ticks.load(Ordering::SeqCst);
@@ -210,7 +210,7 @@ pub(super) async fn the_existing_device_lists_the_new_key(
         .apply_reply(StepFour {
             directory: &mut directory,
             profile: &profile,
-            account: &scene.world.existing.account,
+            account: &scene.world.existing.handle,
             identity_doc: &scene.world.existing.verified_doc,
             identity_doc_bytes: &scene.world.existing.identity_doc,
             held_device_list: &pigeon_sdk::VerifiedOwnList::verify(
@@ -330,7 +330,7 @@ async fn a_cancel_in_the_wait_wipes_every_item_and_the_node_keeps_the_registrati
     // No `Linked` exists after a wipe, so there is nothing to activate; and
     // the drafter no longer holds the password it would make another draft
     // from.
-    assert!(drafter.inner.draft(&seed()).is_err());
+    assert!(drafter.inner.draft(&ProvisionedSeed::new(&seed())).is_err());
     // R10: the registration at the node is an orphan; the keys are gone.
     assert!(is_registered(&scene.world.addresses[0], &mailbox).await);
 }

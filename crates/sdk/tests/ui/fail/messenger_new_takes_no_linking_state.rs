@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use pigeon_crypto::clock::Clock;
 use pigeon_sdk::{
-    Account, Messenger, SharedVault,
+    DeviceAccount, Messenger, SharedVault,
     linking::OwnLinking,
     port::NodeConnector,
 };
 
 fn probe<C: NodeConnector>(
     connector: C,
-    account: Account,
+    account: DeviceAccount,
     vault: SharedVault,
     clock: Arc<dyn Clock>,
     linking: OwnLinking,

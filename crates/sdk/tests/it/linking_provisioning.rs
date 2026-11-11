@@ -15,12 +15,7 @@ use crate::support;
 use std::{sync::Arc, time::SystemTime};
 
 use libp2p::{Multiaddr, multiaddr::Protocol};
-use pigeon_core::{
-    account::Account,
-    envelope::Envelope,
-    frame::{self, FrameLayout},
-    registration::network_ids,
-};
+use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     clock::Clock,
     device_auth::DeviceAuthKey,
@@ -35,17 +30,16 @@ use pigeon_crypto::{
     local_protection::MonotonicClock,
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
-    session::linking::responder::UnboundProvisioning,
     write_grant::WriteGrant,
 };
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_platform::monotonic::ManualMonotonicClock as ManualMonotonic;
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    Libp2pConnector, LinkingCode, LinkingError,
+    DeviceAccount, Libp2pConnector, LinkingCode, LinkingError,
     error::TransportError,
     linking::{
-        CarriedGrant, CodeOrigin, GrantSender, OwnDevice, PENDING_LINKING_TIMEOUT, parse_payload,
+        CarriedGrant, CodeOrigin, GrantSender, OwnDevice, PENDING_LINKING_TIMEOUT, judge_blob,
     },
     linking_code::CheckCode,
     port::{LinkingConnector, LinkingNode},
@@ -57,6 +51,7 @@ const SEED_TEXT: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklm
 /// The existing device: account (which holds the seed), device key and the records it signed.
 struct Existing {
     account: Account,
+    handle: DeviceAccount,
     device_key: DeviceAuthKey,
     identity_doc: Vec<u8>,
     device_list: Vec<u8>,
@@ -65,7 +60,9 @@ struct Existing {
 
 impl Existing {
     fn new() -> Self {
-        let account = Account::from_seed_bytes(SEED_TEXT, RegistrationId::generate()).unwrap();
+        let registration_id = RegistrationId::generate();
+        let account = Account::from_seed_bytes(SEED_TEXT, registration_id).unwrap();
+        let handle = DeviceAccount::from_seed_bytes(SEED_TEXT, registration_id).unwrap();
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[b"public".to_vec()]).unwrap();
         let records = support::first_records(&account, &device_key, networks, &SystemClock);
@@ -80,6 +77,7 @@ impl Existing {
             VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
         Self {
             account,
+            handle,
             device_key,
             identity_doc: records.identity_doc,
             device_list: records.device_list,
@@ -89,7 +87,7 @@ impl Existing {
 
     fn own(&self) -> OwnDevice<'_> {
         OwnDevice {
-            account: &self.account,
+            account: &self.handle,
             device_key: &self.device_key,
             identity_doc: &self.identity_doc,
             device_list: &self.device_list,
@@ -206,36 +204,28 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
     let [blob] = blobs.as_slice() else {
         panic!("one blob expected, got {}", blobs.len());
     };
-    let envelope = Envelope::decode(blob).unwrap();
     let existing_account = existing.account.account_id().unwrap();
-    let unbound = UnboundProvisioning::open(
-        &new.identity,
-        &existing_account,
-        existing.account.device_id(),
-        &envelope.ciphertext,
-        Arc::new(SystemClock),
-    )
-    .expect("N1 and N2: libsignal opens it at the temporary identity");
-    let binding = frame::binding(unbound.untrusted_frame()).unwrap();
-    let initiator = existing
-        .verified_list
-        .active_device(existing.account.device_id())
-        .unwrap();
-    let bound = unbound.bind(&initiator, &binding).expect("CB1 binds");
-
-    let layout = FrameLayout::locate(bound.frame()).unwrap();
-    assert_eq!(layout.identity_doc(bound.frame()), existing.identity_doc);
-    assert_eq!(layout.device_list(bound.frame()), existing.device_list);
-    let parsed = parse_payload(layout.payload(bound.frame())).expect("N3");
-    assert!(new.identity.nonce_matches(parsed.nonce()), "N4");
-    let seed = parsed.seed().expect("N5 canonical seed");
+    // N1 to N5 in one call: libsignal opens the blob at the temporary
+    // identity, CB1 binds it to the active device of the verified list, the
+    // grants name networks of the `IdentityDoc`, the nonce is the one of the
+    // invitation, and the seed it carries is the seed of the sender (N5): a
+    // front end cannot read the seed, so the proof is that the SDK accepts it
+    // only when the identity derived from it is the sender's.
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let accepted = judge_blob(&new.identity, &clock, blob).expect("N1 to N5 accept the blob");
     assert_eq!(
-        &seed.identity().unwrap().public_key().unwrap(),
-        bound.sender_identity_key(),
-        "N5: the seed is the seed of the sender"
+        accepted.account_id(),
+        &existing_account,
+        "N5: the seed is the sender's"
     );
-    assert_eq!(parsed.grants().len(), 2);
-    assert_eq!(parsed.total_grant_count(), 2);
+    assert_eq!(accepted.identity_doc_bytes(), existing.identity_doc);
+    assert_eq!(accepted.device_list_bytes(), existing.device_list);
+    assert_eq!(
+        accepted.initiator().device_id(),
+        existing.account.device_id()
+    );
+    assert_eq!(accepted.grants().len(), 2);
+    assert_eq!(accepted.total_grants(), 2);
 
     let pending = linking.pending().expect("pending linking");
     assert_eq!(pending.temporary_account(), &new.identity.account_id());

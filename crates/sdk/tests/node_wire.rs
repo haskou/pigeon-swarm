@@ -22,7 +22,7 @@ use pigeon_crypto::{clock::Clock, mailbox_registration::MailboxRegistration};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    Account, Libp2pConnector, MailboxVault, Messenger, NodeRoles, SharedVault,
+    DeviceAccount, Libp2pConnector, MailboxVault, Messenger, NodeRoles, SharedVault,
     error::{SdkError, TransportError},
     libp2p_node::{ClassN, ClassU, Libp2pNode},
     messenger::MIN_RECEIVE_POLL_INTERVAL,
@@ -95,7 +95,7 @@ impl Device {
         let vault = SharedVault::new(test_vault);
         let messenger = Messenger::new(
             Libp2pConnector,
-            Account::from_seed_bytes(seed, device.registration_id()).unwrap(),
+            DeviceAccount::from_seed_bytes(seed, device.registration_id()).unwrap(),
             vault.clone(),
             Arc::new(SystemClock),
         );

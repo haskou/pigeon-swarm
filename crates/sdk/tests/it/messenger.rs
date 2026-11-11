@@ -22,7 +22,7 @@ use std::{
 use pigeon_crypto::clock::Clock;
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    Account, ContactCard, MailboxVault, Messenger, NodeRoles, SharedVault,
+    ContactCard, DeviceAccount, MailboxVault, Messenger, NodeRoles, SharedVault,
     error::{SdkError, TransportError},
     messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
@@ -82,7 +82,7 @@ impl Device {
         let vault = SharedVault::new(test_vault);
         let messenger = Messenger::new(
             fake.clone(),
-            Account::from_seed_bytes(seed, device.registration_id()).unwrap(),
+            DeviceAccount::from_seed_bytes(seed, device.registration_id()).unwrap(),
             vault.clone(),
             Arc::new(TestClock),
         );

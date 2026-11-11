@@ -13,10 +13,7 @@
 
 use std::path::Path;
 
-use pigeon_core::{
-    account::{Account, FIRST_DEVICE_ID},
-    error::CoreError,
-};
+use pigeon_core::account::FIRST_DEVICE_ID;
 use pigeon_crypto::local_protection::{RootKey, database_key::DatabaseKey};
 use pigeon_crypto::{device::DeviceId, seed::Seed};
 use pigeon_platform::profile_lock::ProfileLock;
@@ -27,7 +24,6 @@ use pigeon_store::{
 };
 
 use super::{Environment, OpenMode, Profile, ProfileError, recovery_mark, stored_seed};
-use crate::error::SdkError;
 
 /// The name of the record in the database. The new device's draft writes the
 /// same record when it activates (`new_device_draft`).
@@ -125,18 +121,25 @@ impl Profile {
     /// The account of `seed_bytes` (64 characters of `[0-9a-z]`) as this
     /// device: the device id and the registration id of the profile, so every
     /// bundle, session and first message of the account carries them. The seed
-    /// must be the one of the account the profile is bound to (PS-826: a
-    /// caller seed never stands in for the stored one); [`Profile::stored_account`]
-    /// needs no seed at all.
+    /// must be the one of the account the profile is bound to (a caller seed
+    /// never stands in for the stored one); `Profile::stored_account` needs no
+    /// seed at all. Only the unit tests of this crate use it: a dependent gets
+    /// [`Profile::device_account`], which holds no key out to the caller.
     ///
     /// # Errors
-    /// [`SdkError::Core`] unless the seed is canonical; [`SdkError::Store`] with
+    /// [`crate::error::SdkError::Core`] unless the seed is canonical;
+    /// [`crate::error::SdkError::Store`] with
     /// `AccountMismatch` for the seed of another account. No error holds a seed
     /// byte.
-    pub fn account(&self, seed_bytes: &[u8]) -> Result<Account, SdkError> {
-        let seed = Seed::from_provisioning(seed_bytes).map_err(CoreError::InvalidSeed)?;
+    #[cfg(test)]
+    pub(crate) fn account(
+        &self,
+        seed_bytes: &[u8],
+    ) -> Result<pigeon_core::account::Account, crate::error::SdkError> {
+        let seed = Seed::from_provisioning(seed_bytes)
+            .map_err(pigeon_core::error::CoreError::InvalidSeed)?;
         stored_seed::check_bound_to(&self.database, &seed)?;
-        Ok(Account::for_device(
+        Ok(pigeon_core::account::Account::for_device(
             seed,
             self.device_id,
             self.device.registration_id(),

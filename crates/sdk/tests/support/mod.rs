@@ -20,6 +20,7 @@ use std::{
     time::Duration,
 };
 
+use pigeon_core::account::Account;
 use pigeon_core::registration::FirstRecords;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device_auth::DeviceAuthKey;
@@ -37,7 +38,7 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    Account, DatabaseVault, DeviceState, InboxOutcome, Libp2pConnector, MailboxVault as _,
+    DatabaseVault, DeviceAccount, DeviceState, InboxOutcome, Libp2pConnector, MailboxVault as _,
     Messenger, Profile, RegistrationId, SharedVault, UserAuthorization, linking::LinkingGuard,
     port::SendPermit,
 };
@@ -218,7 +219,8 @@ impl LinkingHolder {
     /// A holder whose state reads `clock` and times the wait on `monotonic`.
     pub fn new(clock: Arc<dyn Clock>, monotonic: Arc<dyn MonotonicClock>) -> Self {
         let profile = TestProfile::new();
-        let account = Account::from_seed_bytes(HOLDER_SEED, RegistrationId::generate()).unwrap();
+        let account =
+            DeviceAccount::from_seed_bytes(HOLDER_SEED, RegistrationId::generate()).unwrap();
         let messenger = Messenger::with_monotonic_clock(
             Libp2pConnector,
             account,

@@ -24,6 +24,13 @@
 //!   (`IntroNode` is class N only) and the two private steps of a send, the
 //!   ticket and the put, called from outside (no ticket in the send API;
 //!   `IntroTicket` is `Copy`, so privacy and not a move is what stops a reuse).
+//! - no key-bearing value crosses the public surface (spec section 3.2,
+//!   "Revoking a device": the gate is in the SDK operation, so a front end must
+//!   not hold what signs without it): the core account is not exported, a
+//!   profile and an accepted provisioning give no account and no seed, the
+//!   handle `DeviceAccount` and the `ProvisionedSeed` of a drafter give no key,
+//!   no seed and no core account, are not formatted or cloned, and every
+//!   operation that took a core account takes the handle.
 //!
 //! The expected compiler output sits in the `.stderr` next to each file, so a
 //! file that stops compiling for another reason (a typo, a missing import) is

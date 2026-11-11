@@ -2,7 +2,8 @@
 //! The skeleton use cases: publish an inbox on a node, send a message to a
 //! contact card, read the inbox.
 //!
-//! The seed never leaves [`Account`], and nothing here writes to disk;
+//! The seed never leaves the account the messenger is given
+//! ([`DeviceAccount`]), and nothing here writes to disk;
 //! persistence belongs to `pigeon-store`. Each inbox is an own mailbox of the
 //! device in one network, with its own mailbox key and write key from the sealed
 //! store through the [`MailboxVault`](crate::mailbox_vault::MailboxVault) (ADR 0021 section 2.1). The device
@@ -29,6 +30,7 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub(crate) use self::normal_handler::NormalHandler;
 use crate::{
+    device_account::DeviceAccount,
     error::SdkError,
     linking::{InboxOutcome, OwnLinking},
     mailbox_vault::{MailboxVault as _, SharedVault},
@@ -62,8 +64,9 @@ pub struct Messenger<C: NodeConnector> {
 impl<C: NodeConnector> Messenger<C> {
     /// Builds a messenger for `account` whose mailbox keys are in `vault`.
     ///
-    /// `account` should come from [`crate::Profile::account`] of the same
-    /// profile, so that the bundles carry its device id and registration id. There is no way to pass a key: every mailbox key comes
+    /// `account` should come from [`crate::Profile::device_account`] of the
+    /// same profile, so that the bundles carry its device id and registration
+    /// id. There is no way to pass a key: every mailbox key comes
     /// from `vault`, made fresh for its mailbox and never the device key
     /// (ADR 0021 section 2.12).
     ///
@@ -71,7 +74,12 @@ impl<C: NodeConnector> Messenger<C> {
     /// [`Profile`](crate::Profile), so the device has one; for any other vault
     /// the messenger makes it, timed on `clock` and the suspend-counting clock
     /// of the platform. Nothing here takes a linking state from the caller.
-    pub fn new(connector: C, account: Account, vault: SharedVault, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(
+        connector: C,
+        account: DeviceAccount,
+        vault: SharedVault,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         let linking = vault
             .linking()
             .unwrap_or_else(|| OwnLinking::with_platform_clock(Arc::clone(&clock)));
@@ -90,7 +98,7 @@ impl<C: NodeConnector> Messenger<C> {
     /// clocks it was opened with.
     pub fn with_monotonic_clock(
         connector: C,
-        account: Account,
+        account: DeviceAccount,
         vault: SharedVault,
         clock: Arc<dyn Clock>,
         monotonic: Arc<dyn MonotonicClock>,
@@ -105,14 +113,14 @@ impl<C: NodeConnector> Messenger<C> {
     /// `with_monotonic_clock`, which are the only callers.
     fn over(
         connector: C,
-        account: Account,
+        account: DeviceAccount,
         vault: SharedVault,
         clock: Arc<dyn Clock>,
         linking: OwnLinking,
     ) -> Self {
         Self {
             connector,
-            account: Arc::new(account),
+            account: Arc::new(account.into_account()),
             clock,
             vault,
             linking,

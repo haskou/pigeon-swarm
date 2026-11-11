@@ -198,7 +198,7 @@ fn an_own_grant_arrives_under_the_derived_own_sender() {
 
 /// `OwnDevice` carries the account by reference and no `Seed` of its own: the
 /// type has no way to hold a second copy of the secret (PS-690).
-const _: for<'a> fn(OwnDevice<'a>) -> &'a Account = |own| own.account;
+const _: for<'a> fn(OwnDevice<'a>) -> &'a crate::DeviceAccount = |own| own.account;
 
 /// The destructuring names every field: a `Seed`, a `DeviceId` or a
 /// `RegistrationId` added next to the account would stop this from compiling.

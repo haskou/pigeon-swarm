@@ -1,0 +1,10 @@
+error[E0624]: method `seed` is private
+ --> tests/ui/fail/accepted_provisioning_lends_no_seed.rs:7:22
+  |
+7 |     let _ = accepted.seed();
+  |                      ^^^^ private method
+  |
+ ::: src/linking/receive.rs
+  |
+  |     pub(crate) const fn seed(&self) -> &Seed {
+  |     ---------------------------------------- private method defined here

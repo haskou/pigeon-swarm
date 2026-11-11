@@ -8,7 +8,7 @@
 use std::{sync::Arc, time::Duration};
 
 use pigeon_core::envelope::Envelope;
-use pigeon_core::padding::PADDED_PLAINTEXT_BYTES;
+use pigeon_core::padding;
 use pigeon_crypto::{
     clock::Clock,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
@@ -150,14 +150,14 @@ impl Scene {
     }
 }
 
+/// `bytes` as the reply of a plain ratchet message: the header that
+/// `padding::ratchet_header` writes (padding version 2), never one by hand, so
+/// the refusal under test is the reply's and not the padding's.
 fn raw_payload(bytes: &[u8]) -> SecretPayload {
-    let size = PADDED_PLAINTEXT_BYTES[0];
+    let size = padding::ratchet_padded_size(bytes.len()).expect("size");
     let mut payload = SecretPayload::with_capacity(size).expect("capacity");
-    payload.extend_from_slice(&[1]).expect("version");
-    let length = u32::try_from(bytes.len()).expect("short");
-    payload
-        .extend_from_slice(&length.to_be_bytes())
-        .expect("length");
+    let header = padding::ratchet_header(bytes.len()).expect("header");
+    payload.extend_from_slice(&header).expect("header");
     payload.extend_from_slice(bytes).expect("reply");
     payload.pad_with_zeros_to(size).expect("padded");
     payload

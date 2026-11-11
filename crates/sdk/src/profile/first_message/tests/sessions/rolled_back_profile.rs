@@ -14,33 +14,39 @@
 //! every message, and the counter is not an input of the HKDF), and the body is encrypted with
 //! `aes_256_cbc_encrypt` under that cipher key and the IV derived with it; no
 //! IV is drawn per message. CBC maps equal leading plaintext blocks to equal
-//! ciphertext blocks under one key and IV, which is what the first test observes
-//! in a two-way session. A session-starting message binds the device with a
-//! signature made again for every message, so its first block differs and the
-//! second test sees no shared block beyond the header. The third test is the
-//! receiver side: a profile restored to before a read opens the blob again.
+//! ciphertext blocks under one key and IV. Every plain ratchet padded
+//! plaintext therefore carries fresh bytes in its first block (padding version
+//! 2, ADR 0011 section 2.6; ADR 0013 row 31): the first test sends one payload
+//! twice under one reused key in a two-way session and sees no shared block
+//! beyond the header. A session-starting message binds the device with a
+//! signature made again for every message, so its first block differs too and
+//! the second test sees no shared block beyond the header either. The third
+//! test is the receiver side: a profile restored to before a read opens the
+//! blob again.
 
 use crate::test_files;
 use std::{fs, path::PathBuf};
 
-use pigeon_core::error::CoreError;
+use pigeon_core::{error::CoreError, padding::PADDED_PLAINTEXT_BYTES};
 use pigeon_crypto::error::CryptoError;
 
 use super::*;
 
-/// The length of every plaintext in the test: the payload length sits in the
-/// first padded block, so a different length changes block 1 and the blocks
-/// after it; the padding keeps the ciphertext length in the same 1 KiB bucket.
+/// The length of every plaintext in the test: one length for every send, so the
+/// payload length in the first padded block is the same and the padding keeps
+/// the ciphertext length in the same 1 KiB bucket.
 const PLAINTEXT_LENGTH: usize = 54;
-/// The bytes the two plaintexts of the leak share at their start: three full
-/// 16-byte blocks of AES-256-CBC.
+/// The bytes the plaintexts of the session-starting test share at their start:
+/// three full 16-byte blocks of AES-256-CBC.
 const SHARED_LEADING_LENGTH: usize = 48;
-/// The bytes the two ciphertexts must share beyond the header: two full blocks,
-/// not three, because the control may by chance share a byte of the first block.
-const SHARED_BEYOND_HEADER: usize = 32;
 
 /// The length of one block of AES-256-CBC.
 const BLOCK_LENGTH: usize = 16;
+
+/// The length of the AES-256-CBC ciphertext of a padded plaintext of the
+/// smallest size: PKCS#7 adds one whole block to a plaintext whose length is a
+/// multiple of the block.
+const CIPHERTEXT_LENGTH: usize = PADDED_PLAINTEXT_BYTES[0] + BLOCK_LENGTH;
 
 /// Every file of the profile folder, as a copy of the profile.
 struct ProfileCopy(Vec<(PathBuf, Vec<u8>)>);
@@ -107,6 +113,17 @@ fn common_prefix_length(first: &[u8], second: &[u8]) -> usize {
         .count()
 }
 
+/// Whether `first` and `second` hold the same run of [`BLOCK_LENGTH`] bytes at
+/// the same position, at or after `from` and within `length` bytes of it. The
+/// test does not parse the libsignal message, so it does not know where the
+/// AES blocks start: it checks every position, which also covers every block.
+fn share_a_block_at_one_position(first: &[u8], second: &[u8], from: usize, length: usize) -> bool {
+    let end = (from + length).min(first.len()).min(second.len());
+    (from..end.saturating_sub(BLOCK_LENGTH - 1)).any(|position| {
+        first[position..position + BLOCK_LENGTH] == second[position..position + BLOCK_LENGTH]
+    })
+}
+
 /// A plaintext of [`PLAINTEXT_LENGTH`] bytes: `leading` repeated for the first
 /// [`SHARED_LEADING_LENGTH`] bytes, then `tail`.
 fn plaintext(leading: u8, tail: u8) -> Vec<u8> {
@@ -132,55 +149,71 @@ async fn two_way_session() -> (Party, Party) {
 }
 
 #[tokio::test]
-async fn a_restored_profile_copy_reuses_a_message_key_and_the_peer_refuses_the_repeat() {
+async fn a_restored_profile_copy_shares_no_cipher_block_beyond_the_header_and_the_peer_refuses_the_repeat()
+ {
     let (mut alice, mut bob) = two_way_session().await;
     let copy = alice.copy_profile();
     let row_of_the_copy = alice.row_for(&bob).unwrap();
+    let payload = plaintext(b'S', b'1');
 
     // Send after the copy: Bob receives the message at its counter.
-    let before_the_restore = send(&alice, &mut bob, &plaintext(b'S', b'1'))
-        .await
-        .unwrap();
-    assert_eq!(
-        open(&bob, &before_the_restore).unwrap().as_slice(),
-        plaintext(b'S', b'1')
+    let before_the_restore = send(&alice, &mut bob, &payload).await.unwrap();
+    assert!(
+        !starts_session(&before_the_restore),
+        "a plain ratchet message"
     );
+    assert_eq!(open(&bob, &before_the_restore).unwrap().as_slice(), payload);
     assert!(
         alice.row_for(&bob).unwrap() != row_of_the_copy,
         "the send advanced the stored ratchet, so there is something to roll back"
     );
 
-    // Restore the copy and send again, with the same start and another end; the
-    // second send of the restored profile is a counter Bob never received.
+    // Restore the copy and send the same payload again: the same message key
+    // and IV, and the same counter, which Bob already received. The next send
+    // of the restored profile is a counter Bob never received.
     alice = alice.restored(&copy);
     assert!(
         alice.row_for(&bob).unwrap() == row_of_the_copy,
         "the restore put the stored ratchet back to the copy"
     );
-    let after_the_restore = send(&alice, &mut bob, &plaintext(b'S', b'2'))
-        .await
-        .unwrap();
+    let after_the_restore = send(&alice, &mut bob, &payload).await.unwrap();
     let next_counter = send(&alice, &mut bob, &plaintext(b'S', b'3'))
         .await
         .unwrap();
 
-    // A control from the same copy, with no byte in common at the start: the
-    // key is the same, so what it shares with the first blob is the header.
+    // A control from the same copy, with another payload: what it shares with
+    // the first blob is the header, up to the ciphertext.
     alice = alice.restored(&copy);
     let control = send(&alice, &mut bob, &plaintext(b'Z', b'4'))
         .await
         .unwrap();
     let header_length = common_prefix_length(&before_the_restore, &control);
+
+    // The witness of the reused key: the blob after the restore repeats the
+    // header of the blob before it past the counter, where the blob of the
+    // next counter already differs.
+    assert_eq!(before_the_restore.len(), after_the_restore.len());
     let shared_length = common_prefix_length(&before_the_restore, &after_the_restore);
     assert!(
-        shared_length >= header_length + SHARED_BEYOND_HEADER,
-        "the two ciphertexts share their leading blocks: {shared_length} bytes against {header_length} of header"
+        shared_length > common_prefix_length(&before_the_restore, &next_counter),
+        "the restored send repeats the counter of the send before the restore"
+    );
+
+    // The fresh bytes of the first block: one payload sent twice under one key
+    // and IV shares no cipher block beyond the header.
+    assert!(
+        shared_length < header_length + BLOCK_LENGTH,
+        "no whole block is shared beyond the header: {shared_length} bytes against {header_length} of header"
     );
     assert!(
-        before_the_restore != after_the_restore,
-        "the ends of the two plaintexts differ"
+        !share_a_block_at_one_position(
+            &before_the_restore,
+            &after_the_restore,
+            header_length,
+            CIPHERTEXT_LENGTH
+        ),
+        "no 16 bytes of the ciphertext repeat at the same position"
     );
-    assert_eq!(before_the_restore.len(), after_the_restore.len());
 
     // The peer refuses the counter it already received, whatever its content,
     // and opens the counter it never received.

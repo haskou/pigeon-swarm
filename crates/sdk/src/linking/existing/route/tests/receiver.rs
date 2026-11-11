@@ -13,10 +13,7 @@ use std::{
     time::Duration,
 };
 
-use pigeon_core::{
-    account::Account, envelope::Envelope, error::CoreError, inbox::Inbox,
-    padding::PADDED_PLAINTEXT_BYTES,
-};
+use pigeon_core::{account::Account, envelope::Envelope, error::CoreError, inbox::Inbox, padding};
 use pigeon_crypto::mailbox_write_proof::PutSigner;
 use pigeon_crypto::{
     clock::Clock, mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
@@ -29,7 +26,7 @@ use zeroize::Zeroizing;
 use crate::{
     error::{SdkError, TransportError},
     linking::{
-        InboxOutcome, LinkingError, OwnLinking, ReplyEvent,
+        InboxOutcome, LinkingError, OwnLinking, ReplyError, ReplyEvent,
         existing::tests::scene::{PASSWORD, ProfileHold, Scene, permanent_key},
         test_support::SEED,
     },
@@ -330,23 +327,30 @@ fn the_floor_error_names_only_the_floor() {
 async fn a_reply_that_decrypts_but_does_not_parse_ends_the_linking_through_poll() {
     let mut scene = Scene::linking(Vec::new()).await;
     let linking = scene.share_device();
-    let size = PADDED_PLAINTEXT_BYTES[0];
+    // A one-byte reply in a plain ratchet padding (padding version 2) written
+    // by `padding::ratchet_header`: the padding is canonical, so the refusal is
+    // the reply's.
+    let reply = [0xFF_u8];
+    let size = padding::ratchet_padded_size(reply.len()).expect("size");
     let mut payload = SecretPayload::with_capacity(size).expect("capacity");
-    payload.extend_from_slice(&[1]).expect("version");
-    payload
-        .extend_from_slice(&1_u32.to_be_bytes())
-        .expect("length");
-    payload.extend_from_slice(&[0xFF]).expect("reply");
+    let header = padding::ratchet_header(reply.len()).expect("header");
+    payload.extend_from_slice(&header).expect("header");
+    payload.extend_from_slice(&reply).expect("reply");
     payload.pad_with_zeros_to(size).expect("padded");
     let blob = scene.blob_of_payload(&payload);
     let mut receiver = receiver_of(&scene, &linking, vec![blob]);
 
     let outcome = receiver.poll().await;
 
-    assert!(matches!(
-        outcome,
-        Err(SdkError::Linking(LinkingError::ReplyUnreadable(_)))
-    ));
+    assert!(
+        matches!(
+            outcome,
+            Err(SdkError::Linking(LinkingError::ReplyUnreadable(
+                ReplyError::Truncated
+            )))
+        ),
+        "a one-byte reply is refused by the reply reader, not by the padding"
+    );
     assert!(linking.lock().await.pending().is_none());
 }
 

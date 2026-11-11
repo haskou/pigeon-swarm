@@ -20,7 +20,7 @@ use pigeon_core::{
     error::CoreError,
     inbox::Inbox,
     outbound::OutboundConversation,
-    padding::{BUCKET_BYTES, MAX_PAYLOAD_BYTES},
+    padding::{BUCKET_BYTES, MAX_RATCHET_PAYLOAD_BYTES},
 };
 use pigeon_crypto::{
     clock::Clock, registration_id::RegistrationId, session::first_message_one_time_prekey_id,
@@ -140,7 +140,7 @@ fn the_largest_plaintext_still_fits_the_largest_blob() {
     let alice = Account::from_seed_bytes(ALICE_SEED, RegistrationId::generate()).unwrap();
     let mut bob = recipient(BOB_SEED);
     let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
-    let plaintext = vec![0x5A_u8; MAX_PAYLOAD_BYTES];
+    let plaintext = vec![0x5A_u8; MAX_RATCHET_PAYLOAD_BYTES];
 
     let sealed = conversation.seal(&plaintext).unwrap();
 
@@ -169,7 +169,7 @@ fn a_plaintext_past_the_limit_is_refused() {
     let bob = recipient(BOB_SEED);
     let mut conversation = OutboundConversation::start(&alice, &bob.card, clock()).unwrap();
 
-    let result = conversation.seal(&vec![0_u8; MAX_PAYLOAD_BYTES + 1]);
+    let result = conversation.seal(&vec![0_u8; MAX_RATCHET_PAYLOAD_BYTES + 1]);
 
     assert!(matches!(result, Err(CoreError::Padding(_))));
 }

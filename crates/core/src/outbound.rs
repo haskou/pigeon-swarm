@@ -177,7 +177,10 @@ impl OutboundConversation {
     ///
     /// The padding is inside the encryption, so the node sees a blob whose
     /// length depends only on the padded size and on whether this message
-    /// starts the session (spec section 4.8).
+    /// starts the session (spec section 4.8). It is the plain ratchet padding
+    /// (padding version 2, ADR 0011 section 2.6): fresh bytes in the first
+    /// cipher block, so a ratchet put back to an older copy never repeats a
+    /// ciphertext block (ADR 0002 section 2.10, risk R7).
     ///
     /// A device-bound conversation that is still session-starting does not seal
     /// here: the session refuses it ([`pigeon_crypto::error::CryptoError::BindingRequired`]),
@@ -185,13 +188,13 @@ impl OutboundConversation {
     /// [`OutboundConversation::seal_from_device`].
     ///
     /// # Errors
-    /// [`CoreError::Padding`] past `MAX_PAYLOAD_BYTES`; [`CoreError::Crypto`]
+    /// [`CoreError::Padding`] past `MAX_RATCHET_PAYLOAD_BYTES`; [`CoreError::Crypto`]
     /// if the session fails or refuses, with
     /// [`CryptoError::SessionNotSendReady`] for a device-bound conversation
     /// whose session is not `0x02` (rule R4: nothing is encrypted).
     pub fn seal(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, CoreError> {
         self.refuse_unless_send_ready()?;
-        let padded = Zeroizing::new(padding::pad(plaintext)?);
+        let padded = Zeroizing::new(padding::pad_ratchet(plaintext)?);
         let ciphertext = self.session.encrypt(&padded)?;
         Ok(self.envelope(ciphertext).encode())
     }

@@ -33,7 +33,7 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::MAX_RECORD_BYTES;
 use zeroize::Zeroizing;
 
-use crate::padding::MAX_PAYLOAD_BYTES;
+use crate::padding::MAX_SESSION_START_PAYLOAD_BYTES;
 
 /// Version of the frame layout; the first byte of every frame. A reader accepts
 /// exactly this version (floor and newest are both 1, ADR 0012 AG3).
@@ -49,8 +49,9 @@ const BINDING_END: usize = 1 + SIGNATURE_LEN;
 /// binding and two length prefixes (73, the number in ADR 0011 section 2.6).
 pub const FRAME_OVERHEAD_BYTES: usize = BINDING_END + 2 * LENGTH_PREFIX_BYTES;
 
-/// The largest frame: the largest payload the padding accepts.
-pub const MAX_FRAME_BYTES: usize = MAX_PAYLOAD_BYTES;
+/// The largest frame: the largest payload the session-starting padding
+/// (padding version 1) accepts.
+pub const MAX_FRAME_BYTES: usize = MAX_SESSION_START_PAYLOAD_BYTES;
 
 /// Why a frame could not be built or read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -156,10 +156,10 @@ impl Inbox {
         )?;
         let frame = padding::unpad_session_start(unbound.untrusted_plaintext())?;
         let layout = FrameLayout::locate(frame)?;
-        let frame_end = padding::HEADER_BYTES + frame.len();
+        let frame_end = padding::SESSION_START_HEADER_BYTES + frame.len();
         Ok(PendingFirstMessage {
             unbound,
-            frame_start: padding::HEADER_BYTES,
+            frame_start: padding::SESSION_START_HEADER_BYTES,
             frame_end,
             layout,
             claimed,

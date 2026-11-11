@@ -52,6 +52,7 @@ use rand09::{CryptoRng, RngCore, TryRngCore as _};
 use sha2::Sha256;
 use zeroize::{Zeroize as _, Zeroizing};
 
+pub mod padding_fresh;
 pub(crate) mod process_context;
 
 /// ADR 0013 row 3: the root key, hedged with the seed and the process context

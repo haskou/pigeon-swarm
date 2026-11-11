@@ -188,6 +188,7 @@ designs it.
 | 28 | AES-GCM nonce of the sealed mailbox key `MK` and write key `WK` (PS-510) | 12 | `crypto/src/local_protection/mailbox_key_wrap.rs` `MailboxKey::wrap`, `MailboxWriteKey::wrap` | `random::hedged` (`R` from the aborting draw path, section 3.6) | Hedged, bound to plaintext and AAD (rule D3 of section 3.2: the root key, hence `HK`, is in hand whenever a key is sealed; as rows 6 and 8). The count bound of random 96-bit nonces is not what the hedge covers: it covers a generator that repeats `R` (a cloned VM, a fork), which would give two seals under one root key the same nonce and leak the XOR of two scalars and the GHASH key | `HK` / the 32-byte scalar of the key | `pigeon.random.mailbox-key-nonce.v1` (`MK`), `pigeon.random.mailbox-write-key-nonce.v1` (`WK`) | u16 BE len(AAD) ‖ AAD (label `pigeon.store.mailbox-key.v1` or `pigeon.store.mailbox-write-key.v1` ‖ version ‖ mailbox id (32) ‖ public half (33): 93 or 99 bytes) | PS-510 |
 | 29 | AES-GCM nonce of the sealed recovery seed (PS-826; ADR 0001 [A27]) | 12 | `crypto/src/local_protection/seed_wrap.rs` `SealedSeed::seal` | `random::hedged` (`R` from the aborting draw path, section 3.6) | Hedged, bound to plaintext and AAD (rule D3 of section 3.2: the root key, hence `HK`, is in hand whenever the seed is sealed; as rows 23 and 28). Sealed once per profile (creation, recovery, linking activation, or the first seed-holding open of a profile that has no sealed seed yet) | `HK` / the 64 seed bytes (fixed length) | `pigeon.random.seed-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.seed.v1` ‖ version ‖ account id (32)) | PS-826 |
 | 30 | AES-GCM nonce of a sealed received write key (PS-864; ADR 0001 [A30], ADR 0021 §2.5) | 12 | `crypto/src/local_protection/mailbox_key_wrap/received.rs` `ReceivedWriteKey::wrap` | `random::hedged` (`R` from the aborting draw path, section 3.6) | Hedged, bound to plaintext and AAD (rule D3 of section 3.2: the root key, hence `HK`, is in hand whenever a received key is sealed; as row 28, with the same reason). The scalar `X` is chosen by the granter, not by this device. That does not weaken the nonce: `HK` and `R` stay secret, and a repeated `R` with the same scalar and AAD gives the same nonce only over the same plaintext | `HK` / the 32-byte scalar of the received key | `pigeon.random.received-write-key-nonce.v1` | u16 BE len(AAD) ‖ AAD (label `pigeon.store.received-write-key.v1` ‖ version ‖ mailbox id (32) ‖ public half (33): 100 bytes) | PS-864 |
+| 31 | Fresh bytes of a plain ratchet padded plaintext (ADR 0011 §2.6, padding version 2) | 11 | `crypto/src/random/padding_fresh.rs` `padding_fresh_bytes` (one caller: `core/src/padding.rs` `ratchet_header`) | `random::fill`, the aborting draw path (section 3.6) | **OS only**, no domain: the bytes only stop block equality under a message key that a rolled-back profile uses again (ADR 0002 §2.10, R7); why the hedge rule of section 3.2 does not bind is below the table | — | — | — | PS-951 |
 
 Rows 5 and 6 cover both wrap modes (password modes and the no-password mode); the mode byte in `context` and the AAD
 keeps their outputs independent.
@@ -226,6 +227,18 @@ plaintext, AAD), so two seals under one epoch key that get the same nonce have t
 2^-96 collision), whoever made them. The hedge secrets listed in 3.2 stay the only ones for values that must be
 unpredictable (G1).
 
+Why row 31 is OS only, as row 16 argues for the linking nonce: (a) the value only stops two plain ratchet messages
+under one reused message key from showing their common leading cipher blocks; those message keys and the ratchet keys
+they come from are row 14, drawn from the OS without a hedge (F5, user decision 2026-10-23), so a generator weak enough
+to defeat 11 OS bytes already makes those keys predictable, and a hedge here would protect nothing then; (b) in the case
+the value exists for (a copy of the profile file put back, R7) the generator is live and independent of the copy, so the
+OS bytes are fresh; (c) a hedge over the process context does not help in R4 (a VM resumed twice repeats `R`, the start
+time and the counter), and a hedge bound to the payload would need `HK`, hence a read of the root key on every send path
+of `pigeon-core` and `pigeon-sdk` and an HMAC over up to 258 KB per message: more exposure of the root key for a residual
+that row 14 already leaves open. Rule 3.8.2 (known-answer vectors) does not apply, because the row is not hedged, and no
+ADR 0001 [A4] domain is registered. The bytes are not a secret and nothing hashes, signs or deduplicates the padded
+plaintext that holds them (ADR 0011 §2.6), so a reader accepts any value.
+
 Why row 20 is hedged rather than OS only: the T1 value is the only software factor, read back from a store the user's
 login protects, and it guards the root-key wrap of every T1 desktop; a predictable T1 value would reduce that wrap to
 the password alone. Hedging costs one derivation at set-up, and the factor is still independent of the root key for
@@ -247,6 +260,11 @@ reveals nothing about `HK` or the root key.
   two T1 values of one root key (two re-wraps onto T1) never repeat either. A clone of a running VM, or a VM
   resumed twice, repeats the context too: that is residual risk R4 (section 6), which the context does not remove.
 - **libsignal and OpenMLS internals (rows 14, 17)** are drawn inside the libraries; section 3.5.
+- **Fresh bytes of a plain ratchet padded plaintext (row 31).** Drawn from the OS without a hedge although a secret
+  (`HK`) exists on every sending device: the bytes protect only against block equality under message keys that row 14
+  draws unhedged, so a hedge would add a root-key read to every send for no gain (reasons (a) to (c) under the table of
+  section 3.3). What covers them: the OS generator (section 3.1), the health check (section 3.7) and the abort
+  (section 3.6); a VM resumed twice is residual risk R4 (section 6).
 - **Third-party transports and storage (rows 18, 19)** use their own generators; section 3.5.
 
 ### 3.5 Randomness drawn inside libraries
@@ -549,7 +567,10 @@ Residual risks (G4):
   (finding 4 of SL-PS067) avoids with a per-wrap salt. It stays safe: the nonce is bound to the plaintext and the
   AAD (section 3.2), so the repeated wraps are byte-identical encryptions of the same root key, with no nonce reuse
   over different inputs, and a leaked wrap key opens nothing that the current wrap does not already protect (the
-  root key never changes in v1). Likewise a password wrap keeps its Argon2 salt across password changes, so an
+  root key never changes in v1). A VM resumed twice also repeats the fresh bytes of row 31, so two plain ratchet
+  messages under one reused message key show their common leading cipher blocks again; the clones share the whole
+  profile; on Linux since 5.18 the kernel reseeds on a VM generation change (section 3.1), and other platforms have no
+  such reseed. Likewise a password wrap keeps its Argon2 salt across password changes, so an
   attacker holding an old and a new wrap of one user tests each guess against both for one Argon2 cost; the salt's
   job, separating users, is kept by `HK`. With a working generator both salts are fresh per wrap, as ADR 0002 §2.7
   requires. Under a constant `R` the database key of row 7 also repeats for a given root key (its only inputs are `HK`
@@ -666,3 +687,4 @@ the amended text itself gave is that date; any other date is the commit date of 
 | 2026-11-07 | SL-RULE-PS1022 | Row 10, section 3.6, rule 3.8.4 and F6: the row 10 draw site ended when PS-501 removed `new_mailbox_id` from `crates/sdk/src/messenger.rs` and its `DRAW_SITES` entry; the only draw site outside `pigeon-crypto` is row 12 (`crates/node/src/nonce_source.rs`) until PS-240; the SDK has no draw site, so its error path in section 3.6 is gone |
 | 2026-11-07 | PS-1022 | Body rewritten to state the decision in force: every amendment mark above moved out of the body into this log, the list of draws of the first text moved into the PS-234 row and the search that finds draw sites into section 9, the section numbers, the headings and the row numbers are unchanged, and so is every rule except as the SL-RULE-PS1022 rows above state; the user decisions of section 5.1 and F5 and the residual risks R1 to R4 are kept byte for byte |
 | 2026-11-08 | PS-970 (ADR 0001 [A31]) | Section 3.5: libsignal `Fingerprint`, the base of the account safety number, draws no randomness (file and lines); no row of section 3.3 |
+| 2026-11-11 | PS-951 (holder SL-HOLD-PS951, addendum 1) | Row 31: the 11 fresh bytes of a plain ratchet padded plaintext (ADR 0011 §2.6, padding version 2), OS only through the aborting draw path, with the reasons under the table of section 3.3; a bullet in section 3.4; a sentence in R4 (section 6). No new domain, no `DRAW_SITES` change (`padding_fresh.rs` calls `random::fill` and names no generator) |

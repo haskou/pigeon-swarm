@@ -2208,7 +2208,7 @@ fn every_planted_way_to_read_the_seed_block_is_found() {
 const CAPABILITY_MANIFEST: &str = include_str!("../capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-const CAPABILITY_FILES: [(&str, &[u8]); 27] = [
+const CAPABILITY_FILES: [(&str, &[u8]); 28] = [
     ("src/creation.rs", include_bytes!("../../src/creation.rs")),
     ("src/seed.rs", include_bytes!("../../src/seed.rs")),
     (
@@ -2314,6 +2314,13 @@ const CAPABILITY_FILES: [(&str, &[u8]); 27] = [
     (
         "src/local_protection/database_key.rs",
         include_bytes!("../../src/local_protection/database_key.rs"),
+    ),
+    // PS-951 (SL-REV-PS951): a child of `random.rs` that draws through it reads
+    // its private items without naming `OsRng`, which the file-scoped draw-site
+    // rule does not see.
+    (
+        "src/random/padding_fresh.rs",
+        include_bytes!("../../src/random/padding_fresh.rs"),
     ),
 ];
 

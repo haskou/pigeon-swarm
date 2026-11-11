@@ -20,7 +20,8 @@ use pigeon_core::{
     outbound::{OutboundConversation, SendingDevice},
     own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
     padding::{
-        self, BUCKET_BYTES, HEADER_BYTES, MAX_PAYLOAD_BYTES, PADDED_PLAINTEXT_BYTES, PaddingError,
+        self, BUCKET_BYTES, MAX_SESSION_START_PAYLOAD_BYTES, PADDED_PLAINTEXT_BYTES, PaddingError,
+        SESSION_START_HEADER_BYTES,
     },
     registration::{first_records, network_ids},
 };
@@ -129,7 +130,7 @@ fn the_records_weigh_what_the_adr_measures() {
     assert_eq!(FRAME_WITHOUT_PAYLOAD_BYTES, 8_979);
     // The room left in the 16 KiB bucket for the payload: 13 307 bytes of
     // payload room minus the frame, the 4 328 bytes of the ADR.
-    let room = PADDED_PLAINTEXT_BYTES[1] - HEADER_BYTES - FRAME_WITHOUT_PAYLOAD_BYTES;
+    let room = PADDED_PLAINTEXT_BYTES[1] - SESSION_START_HEADER_BYTES - FRAME_WITHOUT_PAYLOAD_BYTES;
     assert_eq!(room, 4_328);
 }
 
@@ -162,7 +163,10 @@ fn a_session_starting_frame_never_pads_below_the_16_kib_bucket() {
     }
     // The control: a message that is not session-starting is not held to the
     // floor, and the same short payload fits the smallest bucket.
-    assert_eq!(padding::pad(b"x").unwrap().len(), PADDED_PLAINTEXT_BYTES[0]);
+    assert_eq!(
+        padding::pad_ratchet(b"x").unwrap().len(),
+        PADDED_PLAINTEXT_BYTES[0]
+    );
 }
 
 #[test]
@@ -171,8 +175,9 @@ fn a_frame_goes_in_the_smallest_bucket_that_holds_it_at_every_edge() {
     let mut bob = peer(BOB_SEED, false);
     let mut inbox = bob.inbox();
     // The largest payload that keeps the frame in the padded size `index`.
-    let room =
-        |index: usize| PADDED_PLAINTEXT_BYTES[index] - HEADER_BYTES - FRAME_WITHOUT_PAYLOAD_BYTES;
+    let room = |index: usize| {
+        PADDED_PLAINTEXT_BYTES[index] - SESSION_START_HEADER_BYTES - FRAME_WITHOUT_PAYLOAD_BYTES
+    };
 
     // 16 KiB bucket (padded 13 KiB), 64 KiB bucket (61 KiB), 256 KiB bucket.
     for index in 1..PADDED_PLAINTEXT_BYTES.len() {
@@ -193,7 +198,10 @@ fn a_frame_goes_in_the_smallest_bucket_that_holds_it_at_every_edge() {
             ));
         }
     }
-    assert_eq!(room(3) + FRAME_WITHOUT_PAYLOAD_BYTES, MAX_PAYLOAD_BYTES);
+    assert_eq!(
+        room(3) + FRAME_WITHOUT_PAYLOAD_BYTES,
+        MAX_SESSION_START_PAYLOAD_BYTES
+    );
 }
 
 #[test]
@@ -482,10 +490,17 @@ fn a_plaintext_padded_below_the_16_kib_bucket_is_refused() {
     let alice = peer(ALICE_SEED, false);
     let mut bob = peer(BOB_SEED, false);
     let sealed = crafted(&alice, &bob, |binding| {
-        // A frame that is not one of ours, in the smallest padded size.
+        // A frame that is not one of ours, in the session-starting layout
+        // (padding version 1) but in the smallest padded size: only the size
+        // is wrong.
         let mut frame = vec![FRAME_VERSION];
         frame.extend_from_slice(binding.as_bytes());
-        padding::pad(&frame).unwrap()
+        let mut padded = vec![1_u8];
+        padded.extend_from_slice(&u32::try_from(frame.len()).unwrap().to_be_bytes());
+        assert_eq!(padded.len(), SESSION_START_HEADER_BYTES);
+        padded.extend_from_slice(&frame);
+        padded.resize(PADDED_PLAINTEXT_BYTES[0], 0);
+        padded
     });
     let mut inbox = bob.inbox();
 

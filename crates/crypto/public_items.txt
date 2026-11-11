@@ -107,6 +107,7 @@ const fn prekey_batch::VerifiedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::VerifiedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::VerifiedPrekeyBatch::sequence(&self)->u64
 const fn prekeys::PublicBundle::device_key(&self)->Option<&DeviceAuthPublicKey>
+const fn random::padding_fresh::PaddingFreshBytes::as_bytes(&self)->&[u8;PADDING_FRESH_BYTES]
 const fn registration_id::RegistrationId::get(self)->u32
 const fn registration_id::RegistrationId::new(value:u32)->Result<Self,CryptoError>
 const fn session::binding::PendingBinding<'_>::binding(&self)->&SessionBinding
@@ -153,6 +154,7 @@ const mailbox_write_proof::WRITE_PROOF_SIGNED_LEN:usize
 const mailbox_write_proof::WRITE_PROOF_STORED_LEN:usize
 const prekeys::MAX_HELD_ONE_TIME_PREKEYS:usize
 const prekeys::MAX_PREKEY_ID:u32
+const random::padding_fresh::PADDING_FRESH_BYTES:usize
 const session::CIPHERTEXT_OVERHEAD_BYTES:usize
 const session::MAX_CIPHERTEXT_BYTES:usize
 const session::MAX_PLAINTEXT_BYTES:usize
@@ -917,6 +919,7 @@ fn prekeys::PublicBundle::to_bytes(&self)->Result<Vec<u8>,CryptoError>
 fn prekeys::generate_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn prekeys::generate_static_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn random::check_generator()
+fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes
 fn received_write_key::ReceivedWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedReceivedWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
 fn received_write_key::ReceivedWriteKey::public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 fn registration_id::RegistrationId::generate()->Self
@@ -1109,6 +1112,7 @@ mod password
 mod prekey_batch
 mod prekeys
 mod random
+mod random::padding_fresh
 mod received_write_key
 mod registration_id
 mod safety_number
@@ -1210,6 +1214,7 @@ struct prekey_batch::VerifiedPrekeyBatch
 struct prekeys::PrivateOneTimePrekeys
 struct prekeys::PrivatePrekeys
 struct prekeys::PublicBundle
+struct random::padding_fresh::PaddingFreshBytes
 struct received_write_key::ReceivedWriteKey
 struct registration_id::RegistrationId
 struct safety_number::SafetyNumber

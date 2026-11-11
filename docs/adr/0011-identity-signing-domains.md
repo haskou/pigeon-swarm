@@ -576,7 +576,8 @@ and account-named requests (class N: directory fetches, the first-message `Put`,
 and by default sends them to different nodes (ADR 0018 §6). A mailbox key no longer links a device's reads to an
 account across IP changes (ADR 0021 §3.1); what still links them is IP and timing.
 
-*The first-message frame.* Inside the padded plaintext (the layout of `padding.rs`, unchanged), the payload of a
+*The first-message frame.* Inside the padded plaintext (the session-starting layout of `padding.rs`, padding version 1:
+the version byte, the 4-byte length, the frame from offset 5, unchanged), the payload of a
 record-carrying message is a frame: a version byte, the **64-byte CB1 binding signature** (fixed length, no length
 prefix, right after the version byte), the `IdentityDoc` bytes and the `DeviceList` bytes in their wire
 form (above, "Wire form and canonical rebuild"), each after a 4-byte big-endian length, then the message payload. The
@@ -586,13 +587,49 @@ version rule or stale step, both signatures), so a frame has one encoding. A fra
 frame of this version and is refused. The exact version value and the frozen vector of the frame belong to the
 implementing card (PS-482; ADR 0012 AG rules). **Overflow (user decision of 2026-10-24, Q2):** a frame that does not
 fit the 16 KiB bucket goes in the smallest bucket of the ladder (4, 16, 64, 256 KiB; spec decision log, "Mailbox
-padding buckets") that holds it, never below 16 KiB; that is what `padding::pad` does with the frame as its payload, so
+padding buckets") that holds it, never below 16 KiB; that is what `padding::pad_session_start` does with the frame as its payload, so
 no new value is added. A frame larger than the largest plaintext of the 256 KiB bucket is refused like any oversized
 message (typed error, nothing sent): the payload of a session-starting message is smaller than the largest payload by
 the size of the records. The records go in **every message a session seals while
 it is session-starting** (libsignal sends a `PreKeySignalMessage` until the session decrypts a reply), because any of
 them may be the first to arrive. A receiver that already holds the contact treats them as any received records (a
 newer list is joined, a lower one goes to the stale step of point 6; identical bytes cost no signature).
+
+*Plain ratchet padding (padding version 2).* Every message that is not session-starting (a plain `SignalMessage`: every
+message of the responder, every message of the initiator once it decrypted a reply, the linking reply of ADR 0025
+§2.8.4, every message and every grant-only control message of ADR 0021 §2.5 on a two-way session, and, until the
+account-only mode is removed, every message of an account-only conversation) is padded in the **plain ratchet layout**,
+padding version 2. The pinned libsignal encrypts the body with AES-256-CBC under a key and an IV that both come from the
+message key, so a profile put back to an older copy encrypts again under a used key and IV (ADR 0002 §2.10, R7); the
+fresh bytes fill the rest of the first 16-byte AES block, so two such messages differ from their first cipher block on
+and, by CBC chaining, in every later block:
+
+| Offset | Bytes | Field |
+|---|---|---|
+| 0 | 1 | padding version `0x02` |
+| 1 | 4 | payload length `n`, `u32` BE (the same place as in version 1, one length rule) |
+| 5 | 11 | fresh bytes (ADR 0013 row 31; `pigeon_crypto::random::padding_fresh::padding_fresh_bytes`) |
+| 16 | `n` | the payload (the message payload; once the payload envelope lands, the envelope, for which ADR 0012 §2.2 reserves V21) |
+| 16 + `n` | to the size | zero bytes |
+
+The padded sizes are those of version 1 (1 024, 13 312, 62 464 and 258 048 bytes), so the stored blob length still
+depends only on the bucket and the message type (spec §4.5, §4.8); the payload room of each size shrinks by 11 bytes, to
+1 008, 13 296, 62 448 and 258 032 bytes (`padding::MAX_RATCHET_PAYLOAD_BYTES`). The one writer of the header is
+`padding::ratchet_header`, with `padding::ratchet_padded_size` for the size; a plaintext built inside a `SecretPayload`
+(the linking reply, a message that carries a write grant) writes that header, never one by hand. **Write grants
+(ADR 0021 §2.5, way 1):** a grant is a record of the payload, so it sits at offset 16 or later and never in the first
+block; every grant byte comes after the fresh block, so two restored sends of one text and one grant share no grant
+block either, and a grant-only message (at most 335 payload bytes) still fits the 1 024-byte size of the 4 KiB bucket.
+**Reader rule (canonical):** `padding::unpad_ratchet` checks, in this order, that the size is one of the padded sizes
+(before any byte is read), that byte 0 is `0x02` (version 1 is refused, `PaddingError::UnknownVersion`, and so is any
+other value), that the length fits after offset 16, that every byte after the payload is zero, and that the size is the
+smallest that holds 16 + `n` bytes; it never reads or checks bytes 5 to 16, so any value, all zero included, is
+accepted. `padding::unpad_session_start` accepts version 1 only. One payload therefore has one encoding up to the fresh
+bytes. That freedom is allowed only because nothing hashes, signs, identifies or deduplicates a padded plaintext (the
+libsignal MAC covers the ciphertext, the `Put` digest of ADR 0021 covers the stored blob, which is meant to differ, and
+the history id of ADR 0013 row 22 binds the history plaintext, not this one): **any later hash, signature, identifier
+or deduplication takes the unpadded payload, never the padded plaintext.** The version byte is a version carrier
+(ADR 0012 §2.2, V22).
 
 *Decrypt-then-bind.* `Session::accept_from_device` needs the sender's `RemoteDevice`, and under B the `DeviceList`
 that yields it is inside the ciphertext. The steps, split by crate (ADR 0004: `crypto` ← `core` ← `sdk`, so `crypto`
@@ -610,7 +647,7 @@ cannot depend on `core`, and the padding and the frame live in `core`):
   (borrowed, PS-163), so it changes no stored session or identity record, and only the commit of a bound message
   (step 6) stores the copies. A refused message stores none of them; its own transaction (step 6) stores only the
   contact with what the stale step learned and deletes the session rows of the keys that contact newly revokes.
-- **`pigeon-core`** owns the **unpad** (`padding.rs`, unchanged) and the **frame parse** (a new module next to
+- **`pigeon-core`** owns the **unpad** (`padding.rs`, `unpad_session_start`, padding version 1) and the **frame parse** (a new module next to
   `padding.rs` and `envelope.rs`), and the inbox flow that calls crypto's unbound open, unpads, parses and calls `bind`
   (steps 1, 2 and the parse of step 4).
 - **`pigeon-sdk`** owns the **record verification by the contact rules** (`contacts::accept`, the code behind
@@ -697,8 +734,8 @@ used everywhere (spec §4.5 too):
   passes the bucket at about 108 (all revoked) to 113 (all listed) device entries with one short network id, or at 17
   network ids of 255 bytes with two devices; at the caps (about 65.7 KiB) it passes the 64 KiB bucket too.
 - **Never below 16 KiB** holds by construction: the records alone (more than 8 KiB: the ML-DSA-65 key and the two ML-DSA-65 signatures take 8 579 encoded bytes) are larger than the 1 024
-  bytes of padded plaintext of the 4 KiB bucket (`padding.rs`, `PADDED_PLAINTEXT_BYTES[0]`), so `padding::pad` never
-  picks it and needs no change. Test (PS-482): `a_session_starting_frame_never_pads_below_the_16_kib_bucket`.
+  bytes of padded plaintext of the 4 KiB bucket (`padding.rs`, `PADDED_PLAINTEXT_BYTES[0]`), so `padding::pad_session_start`
+  would never pick it even without its 16 KiB floor. Test (PS-482): `a_session_starting_frame_never_pads_below_the_16_kib_bucket`.
 
 The overflow rule is Q2, decided above: a larger frame goes in the smallest bucket that holds it, at the caps the
 256 KiB bucket (spec §4.5).
@@ -1907,4 +1944,5 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-11-08 | PS-1069 (technical-director TD-PS1069; SL-PS921 review item 5, security-lead pick (a), user delegated 2026-11-07) | 2.6 decrypt-then-bind steps 4 and 6 state what a refused message stores: nothing, except the revocations the stale step learned from the attached list (and a newer attached `IdentityDoc` that verified, only with them), in a transaction of its own that spends no prekey, stores no session and deletes the session rows of the keys it newly revoked (merge list, points 6.1, 6.2, 6.5 and 6.8; PS-921, `keep_what_was_learned`); before: "storing nothing" (step 4) and "stores nothing" (step 6). Same rule applied to four sentences that restated it: CB1 rule V4 (before: "nothing is stored, shown or acknowledged"); the revocation bullet of "Revocation and newer lists" (before: "The message is refused and nothing is stored."); the provenance bullet (before: "a refused or replayed message changes no stored state"); and the label "No store changes before bind", now "The open writes only copies" (before: "the stored session and identity records are unchanged until the commit of step 6"; the label is cited nowhere else). No other rule changes meaning |
 | 2026-11-08 | PS-1099 (technical-director TD-PS1099; SL-PS1092-REV FU1) | 2.6 "What nodes already see" and Decision B reason 3: the adapted sealed sender is a v1 card of milestone M4 (card PS-1081; spec §1, decision-log row of 2026-11-08), not Phase 2; "who sends to whom is not protected" holds until then. The dated rows below it stay as history. Placement only; no value, rule or wire change |
 | 2026-11-09 | PS-1082 (sdk-engineer SE-PS1082; SL-RULE-PS1069 F1 and F2, security-lead holder SL-HOLD-PS1082, review SL-PS1082-REV F1 and F2, user rule 2026-11-08: no residual without an end) | 2.6 decrypt-then-bind step 6 widened to the refused commit: the contact the stale step made is also stored (same transaction rules, same `keep_what_was_learned`) when the commit of a bound message refuses it for any reason (its one-time prekey already spent, a store error, a swap lost to another handle); a store that loses its own swap reads the contact again and accepts the attached records again, at most `OPEN_ATTEMPTS` times, and only a store lost on every attempt stores nothing and returns the error of the commit. Before: "when step 4 or 5 refuses the message (a fork that taught, a refused `IdentityDoc` next to a list that taught, no active holder, a failed CB1 binding), in a transaction of its own" and, in the list of what is stored nothing for, "or when the commit of a bound message fails (its one-time prekey already spent, a store error, a swap lost on every attempt)". No other rule changes meaning |
+| 2026-11-11 | PS-951 (crypto-engineer CE-PS951; holder SL-HOLD-PS951, addendum 1) | 2.6: new paragraph "Plain ratchet padding (padding version 2)": every plain ratchet message has 11 fresh bytes at offsets 5 to 16 of its padded plaintext (ADR 0013 row 31), the payload at offset 16, the canonical reader rule, the rule that no hash, signature, identifier or deduplication covers the padded plaintext, and where a write grant of ADR 0021 §2.5 sits (offset 16 or later, never in the first block); the first-message frame keeps the session-starting layout, padding version 1, unchanged; `padding::pad` is now `pad_ratchet` (plain) and `pad_session_start` (frame), `unpad` is `unpad_ratchet`; Size bullets unchanged (5-byte header of version 1) |
 | 2026-11-11 | PS-1124 (crypto-engineer CE-PS1124; holder SL-HOLD-PS1124 as amended by SL-HOLD-PS1124-CHK, escape SL-G4-REV-474 item 1) | 2.6 merge list: point 3 adds the pinned state of a contact's reloaded list and its join (smallest id over all sides, revoked wins, listed iff a listed side carries that id; still a semilattice) and the lift rule (only a newer joined list that lists the key live at or below the pinned id); point 4: a pinned key takes part in the choice of its id and never holds it, reads as standby, and counts for every cap and room check; points 6.2 and 6.3: the stale step and the cap fallback read a pin as listed through one view (a tombstone of a pinned key is new) and never lift a pin. Point 5 (the reload across a restart, format 4) is PS-474's. |

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! PS-686 (SL-PS680 INFO I1): the provisioning plaintext of `pigeon-crypto`
-//! restates the layout of `pigeon-core`'s padding, because `crypto` cannot
-//! depend on `core` (ADR 0004). This test is the pin: it fails when
-//! `PROVISIONING_PADDING_HEADER_BYTES` differs from `padding::HEADER_BYTES`,
+//! restates the session-starting layout of `pigeon-core`'s padding (padding
+//! version 1, ADR 0011 section 2.6), because `crypto` cannot depend on `core`
+//! (ADR 0004). This test is the pin: it fails when
+//! `PROVISIONING_PADDING_HEADER_BYTES` differs from
+//! `padding::SESSION_START_HEADER_BYTES`,
 //! or `PROVISIONING_PLAINTEXT_BYTES` from the 256 KiB entry of
 //! `PADDED_PLAINTEXT_BYTES`, and it takes a provisioning through the real
 //! linking flow (real libsignal session, real signatures) and checks that its
@@ -11,9 +13,10 @@
 //! The provisioning plaintext has no read-back by design (ADR 0025 section
 //! 2.8.1), so the bytes that crypto wrote cannot be compared directly: the
 //! responder's `frame_range` (crypto's constants) accepted the real plaintext
-//! and returned its frame; core's `pad` of that frame must produce the layout
-//! that the constants of crypto describe, and core's `unpad` must give the
-//! frame back.
+//! and returned its frame; core's `pad_session_start` of that frame must
+//! produce the layout that the constants of crypto describe, and core's
+//! `unpad_session_start` must give the frame back. The provisioning is a first
+//! message, so it has no fresh bytes of the plain ratchet layout (version 2).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -21,7 +24,10 @@
 
 use crate::support;
 
-use pigeon_core::padding::{BUCKET_BYTES, HEADER_BYTES, PADDED_PLAINTEXT_BYTES, pad, unpad};
+use pigeon_core::padding::{
+    BUCKET_BYTES, PADDED_PLAINTEXT_BYTES, SESSION_START_HEADER_BYTES, pad_session_start,
+    unpad_session_start,
+};
 use pigeon_crypto::{
     account::AccountId,
     identity_records::linking_bundle::{
@@ -50,7 +56,7 @@ const BUNDLE_CREATED_AT_MS: u64 = 1_800_000_000_000;
 const BINDING_BYTES: usize = 64;
 
 /// A frame that cannot sit in a smaller padded size than 256 KiB: core's
-/// `unpad` takes the smallest size that holds the payload, so a short frame
+/// `unpad_session_start` takes the smallest size that holds the payload, so a short frame
 /// would be a non-minimal encoding at 256 KiB (and the provisioning gets its
 /// unpad floor from crypto's own check instead).
 const FRAME_BYTES: usize = 62 * 1024;
@@ -65,7 +71,10 @@ fn largest_bucket_index() -> usize {
 
 #[test]
 fn the_padding_header_of_crypto_is_the_header_of_core() {
-    assert_eq!(PROVISIONING_PADDING_HEADER_BYTES, HEADER_BYTES);
+    assert_eq!(
+        PROVISIONING_PADDING_HEADER_BYTES,
+        SESSION_START_HEADER_BYTES
+    );
 }
 
 #[test]
@@ -133,6 +142,6 @@ fn a_real_provisioning_frame_sits_in_the_layout_of_core() {
     described.extend_from_slice(&frame);
     described.resize(PROVISIONING_PLAINTEXT_BYTES, 0);
 
-    assert_eq!(unpad(&described).unwrap(), frame.as_slice());
-    assert_eq!(pad(&frame).unwrap(), described);
+    assert_eq!(unpad_session_start(&described).unwrap(), frame.as_slice());
+    assert_eq!(pad_session_start(&frame).unwrap(), described);
 }

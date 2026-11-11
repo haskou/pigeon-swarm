@@ -15,10 +15,14 @@
 //!
 //! The reply may carry private write keys, so the writer builds the padded
 //! plaintext inside one `SecretPayload` (ADR 0021 section 2.2, "Secret
-//! exits"): it never passes through a plain `Vec`. The padding is the normal
-//! rule of `pigeon_core::padding` (the smallest bucket that holds the reply).
+//! exits"): it never passes through a plain `Vec`. The reply is a plain
+//! ratchet message (the new device answers on the session as its responder),
+//! so its padding is the plain ratchet layout of `pigeon_core::padding`
+//! (padding version 2, ADR 0011 section 2.6): the header that
+//! `padding::ratchet_header` writes, with its fresh bytes, and the smallest
+//! bucket that holds the reply.
 
-use pigeon_core::padding::{self, HEADER_BYTES, PADDED_PLAINTEXT_BYTES, PaddingError};
+use pigeon_core::padding::{self, PaddingError};
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     secret_payload::{SecretPayload, SecretPayloadError},
@@ -27,11 +31,6 @@ use pigeon_crypto::{
 
 /// The only reply version (ADR 0025 section 2.8.4).
 pub const REPLY_VERSION: u8 = 1;
-
-/// The padding version byte of `pigeon_core::padding`, repeated here because
-/// the padded plaintext is built inside a `SecretPayload` (a test reads the
-/// result back with `padding::unpad`, so the two layouts cannot drift apart).
-const PADDING_VERSION: u8 = 1;
 
 const KIND_CONFIRMED: u8 = 1;
 const KIND_REFUSED: u8 = 2;
@@ -145,11 +144,9 @@ pub enum ReplyBody<'a> {
 /// passes the largest padded size.
 pub fn write_reply(body: &ReplyBody<'_>) -> Result<SecretPayload, ReplyError> {
     let length = reply_length(body)?;
-    let size = padded_size(length)?;
-    let declared = u32::try_from(length).map_err(|_| PaddingError::PayloadTooLarge)?;
+    let size = padding::ratchet_padded_size(length)?;
     let mut payload = SecretPayload::with_capacity(size)?;
-    payload.extend_from_slice(&[PADDING_VERSION])?;
-    payload.extend_from_slice(&declared.to_be_bytes())?;
+    payload.extend_from_slice(&padding::ratchet_header(length)?)?;
     payload.extend_from_slice(&[REPLY_VERSION])?;
     match body {
         ReplyBody::Refused => payload.extend_from_slice(&[KIND_REFUSED])?,
@@ -188,27 +185,16 @@ fn reply_length(body: &ReplyBody<'_>) -> Result<usize, ReplyError> {
     }
 }
 
-/// The smallest padded size that holds `length` reply bytes and the header.
-fn padded_size(length: usize) -> Result<usize, PaddingError> {
-    let needed = length
-        .checked_add(HEADER_BYTES)
-        .ok_or(PaddingError::PayloadTooLarge)?;
-    PADDED_PLAINTEXT_BYTES
-        .iter()
-        .copied()
-        .find(|size| *size >= needed)
-        .ok_or(PaddingError::PayloadTooLarge)
-}
-
-/// Unpads the plaintext of a reply canonically (the normal rule: the smallest
-/// bucket that holds it) and reads it strictly (rule A3).
+/// Unpads the plaintext of a reply canonically (the plain ratchet layout,
+/// padding version 2, in the smallest bucket that holds it) and reads it
+/// strictly (rule A3).
 ///
 /// # Errors
 ///
 /// [`ReplyError::Padding`] for a plaintext that is not canonically padded; the
 /// other variants for the first layout rule the reply breaks.
 pub fn read_padded_reply(plaintext: &[u8]) -> Result<ParsedReply, ReplyError> {
-    parse_reply(padding::unpad(plaintext)?)
+    parse_reply(padding::unpad_ratchet(plaintext)?)
 }
 
 /// Reads `reply` strictly: version, kind, exact length, canonical key, grant

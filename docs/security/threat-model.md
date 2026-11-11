@@ -145,9 +145,11 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   above. The roll back is bounded by the version floor of the node: a rolled-back device holds a superseded write key
   or grant, and the node refuses it ([ADR 0021 §2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission)).
   That bound covers the registration and the write permission only, not the persisted session ratchets in the same
-  file, which a rolled-back file rolls back too, so that later sends reuse message keys (an observer of the mailbox sees which
-  leading blocks two payloads share, the peer refuses the repeated counters, and a blob already read opens again if a
-  node serves it again; no one can forge a new message; a residual of R7, with its cost, in
+  file, which a rolled-back file rolls back too, so that later sends reuse message keys, which shows an observer of the
+  mailbox no more than a repeated ratchet header (a counter sent twice), because every plain ratchet and session-starting
+  message has fresh bytes in its first cipher block
+  ([ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)) (the peer refuses the repeated
+  counters, and a blob already read opens again if a node serves it again; no one can forge a new message; a residual of R7, with its cost, in
   [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
 The argument holds only for a backend that authenticates the record name together with the value. The web store has no
@@ -230,8 +232,11 @@ The other accepted risks of the password derivation, all from
 - R6: Unicode table drift. If a password normalizes differently after a table change, the user sees "wrong password"
   and can recover only from the seed, which may be lost.
 - R7: a file can be rolled back to an older valid copy (also in section 2.2). A rollback of the profile file also rolls
-  back the persisted session ratchets, which the version floor of the node does not bound: later sends reuse message keys
-  and an old blob can open again, with no forgery (the cost is in the R7 row of ADR 0002 §2.10).
+  back the persisted session ratchets, which the version floor of the node does not bound: later sends reuse message keys,
+  which shows an observer of the mailbox no more than a repeated ratchet header (a counter sent twice), because every
+  plain ratchet and session-starting message has fresh bytes in its first cipher block
+  ([ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), and an old blob can open
+  again, with no forgery (the cost is in the R7 row of ADR 0002 §2.10).
 - R8: a header raised on one reading of the machine can meet a smaller machine later; the last resort is the seed,
   never a silently weaker derivation.
 
@@ -1081,3 +1086,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-08 | [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences) | Section 2.9 and section 2.12: the "Closes it" text of every residual that had no full fix names its end by title, slice and gate: "Handshake pool and established slots", "IPv6 grouping", "Intro queue flood" and "QUIC Initial flood" (the M2.1 grouping and slot cards, the M2.3 QUIC cards, the distributed DoS run of M5), "Transport metadata" (the hybrid key exchange card of M2.3), "Active impersonation of a device session" (the crypto-agility review of each gate, Gate M5) and "Trust on first use of identity records" (the PQ verification string card, moved from M6 to M4). The signed texts are unchanged |
 | 2026-11-08 | [Spec §1](../architecture/v1-design.md#1-decisions) | Sections 2.1, 2.6 and 2.11: the adapted sealed sender is placed in milestone M4, before the v1 release gate (user decision delegated 2026-11-08), not in Phase 2; the grant-only link of section 2.6 and the closing paragraph of section 2.1 name its closer by title, slice and gate; the relay hop for mailbox reads is named for the reader's IP address. No value changes |
 | 2026-11-08 | [Spec §1](../architecture/v1-design.md#1-decisions) | Section 2.1: "Who sends to whom" is hidden from every storing node (the sealed sender does not hide it from a global observer). Section 2.12, "Transport metadata": the hybrid group is stated for QUIC, and for TCP only when TCP moves from Noise to TLS; if TCP keeps Noise, that half stays classical until its own closer is named. Section 2.9, "QUIC Initial flood": QUIC stays off by default until the distributed DoS run of M5, as the spec §1 row of 2026-11-08 now states. No value changes |
+| 2026-11-11 | [ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: a rolled-back profile still reuses message keys, but every plain ratchet message now has fresh bytes in its first cipher block (padding version 2, [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020); [ADR 0013](../adr/0013-randomness.md) row 31), and a session-starting one already had them (its signed binding), so an observer of the mailbox sees no more than a repeated ratchet header (a counter sent twice), not which leading blocks two payloads share; the refused repeated counters and the re-opened read blobs stay. |

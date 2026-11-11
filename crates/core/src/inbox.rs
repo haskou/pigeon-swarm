@@ -299,9 +299,10 @@ impl Inbox {
     }
 }
 
-/// The payload of a decrypted, padded plaintext, in a wiped-on-drop buffer.
+/// The payload of a decrypted plain ratchet padded plaintext (padding version
+/// 2, ADR 0011 section 2.6), in a wiped-on-drop buffer.
 fn remove_padding(padded: &[u8]) -> Result<Zeroizing<Vec<u8>>, CoreError> {
-    Ok(Zeroizing::new(padding::unpad(padded)?.to_vec()))
+    Ok(Zeroizing::new(padding::unpad_ratchet(padded)?.to_vec()))
 }
 
 #[cfg(test)]

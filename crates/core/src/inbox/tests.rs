@@ -204,7 +204,7 @@ fn established() -> (Device, Device, Inbox, MemorySessions, Session) {
 #[test]
 fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
-    let padded = padding::pad(b"after the reply").unwrap();
+    let padded = padding::pad_ratchet(b"after the reply").unwrap();
     let ciphertext = at_alice.encrypt(&padded).unwrap();
     assert!(!session::starts_session(&ciphertext).unwrap());
     let sealed = envelope_of(&alice, ciphertext);
@@ -220,7 +220,9 @@ fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
 #[test]
 fn the_established_path_refuses_a_sender_the_envelope_does_not_name() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
-    let ciphertext = at_alice.encrypt(&padding::pad(b"x").unwrap()).unwrap();
+    let ciphertext = at_alice
+        .encrypt(&padding::pad_ratchet(b"x").unwrap())
+        .unwrap();
     let sealed = envelope_of(&alice, ciphertext);
 
     let refused = inbox.open_established(&bob.account, &sealed, &bob.remote, &mut sessions);

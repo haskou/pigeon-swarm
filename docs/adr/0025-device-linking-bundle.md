@@ -633,7 +633,8 @@ How each substitution is caught:
   seed and the private write keys, zero padding) is written into one `SecretPayload` of 258 048 bytes, whose only exits
   encrypt (`seal_first_message` on the pending CB1 binding). The seed enters it through a `pigeon-crypto` function that
   writes into the payload (the provisioning exit of ADR 0001 §2.5); the grants through `WriteGrant::append_to` and `ReceivedWriteGrant::append_to` (ADR 0021 §2.5). The
-  existing `pad` and frame functions that return a `Vec<u8>` are **not** used for this message (requirement on
+  existing padding functions (`padding::pad_session_start`, `padding::pad_ratchet`) and frame functions that return a
+  `Vec<u8>` are **not** used for this message (requirement on
   PS-024/PS-594).
 - It travels with `ReserveIntro` and `PutIntro` into the temporary queue (ADR 0021 §2.7 step 2), on the node of the
   code, under the intro limiter, drawing on the linking reserve.
@@ -848,7 +849,8 @@ reply of kind "refused" or one that fails A3, A7 or A8, the local user's "the nu
 of **10 minutes** after the provisioning was sent (value LV10), or a restart of the app.
 
 **The reply** (new device to existing device): the plaintext of **one `SignalMessage` on the temporary session**,
-padded by the normal rule (the smallest bucket that holds it), built in a `SecretPayload` because it may carry
+padded by the plain ratchet rule (padding version 2, ADR 0011 §2.6: the header that `padding::ratchet_header` writes,
+with its 11 fresh bytes, and the smallest bucket that holds it), built in a `SecretPayload` because it may carry
 private write keys. Version 1, every integer big-endian:
 
 | Offset | Bytes | Field | Rule |
@@ -1296,8 +1298,9 @@ big-endian:
   Q2 (a user decision, as LV8 was) and would need its own unpad path; it is not proposed (R15 states what the sizes
   tell).
 - **Secret exit (ADR 0001 [A1], ADR 0021 §2.5).** Each padded plaintext is built in one `SecretPayload`, the grants
-  written with `WriteGrant::append_to` or `ReceivedWriteGrant::append_to`, and leaves it only by the session's encrypting exit. The `pad` and frame
-  functions that return a `Vec<u8>` are not used for a batch, as for the provisioning (2.8.1).
+  written with `WriteGrant::append_to` or `ReceivedWriteGrant::append_to`, and leaves it only by the session's encrypting exit. The padding
+  functions (`padding::pad_session_start`, `padding::pad_ratchet`) and frame functions that return a `Vec<u8>` are not
+  used for a batch, as for the provisioning (2.8.1).
 - **Kind.** In v1 a payload that a device receives from a device of its own account is a grant batch and nothing else
   (a copy of each message to the user's other devices is Phase 2, spec §8). The versioned payload envelope of spec §8,
   seam 1 (card PS-313) must reserve a type tag for the grant batch; from then on the batch travels as the body under
@@ -1903,3 +1906,4 @@ Every text below is applied in the document it names.
 | 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K9: section 8 lists the texts PS-594, PS-602 and PS-827 applied, in past tense; the quoted drafts are dropped (the applied text lives in ADR 0001, spec 3.2 and 4.8, the ADR 0021 digest). |
 | 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K10: 2.10 R8 bullet: the four prefixes spread their 1 MiB shares over each other's temporary queues, since a prefix holds at most 256 KiB of one queue (ADR 0021 2.7 sub-cap) and has 2 live bundles; the count of four is unchanged. |
 | 2026-11-08 | PS-1099 (technical-director TD-PS1099; SL-PS1092-REV FU1) | Sealed sender placement: 1.1 (clear envelope header), 2.8.6 C3 (rejected option), 2.11 (what each actor learns, the spec §4.8 row to apply) and R7 name the adapted sealed sender of milestone M4 (card PS-1081; spec §1, decision-log row of 2026-11-08) instead of Phase 2. The verdicts (C3 rejected, R7 not protected in v1) are unchanged; own-device sync stays Phase 2. No rule, value or wire change |
+| 2026-11-11 | PS-951 (crypto-engineer CE-PS951; holder SL-HOLD-PS951, addendum 1 A2) | 2.8.4: the reply is padded in the plain ratchet layout, padding version 2 of ADR 0011 §2.6 (11 fresh bytes in its first block, header written by `padding::ratchet_header`); 2.8.1 and 2.8.6: the padding functions are named `pad_session_start` and `pad_ratchet` (`pad` is removed); the provisioning and the batches keep the session-starting layout, padding version 1, unchanged |

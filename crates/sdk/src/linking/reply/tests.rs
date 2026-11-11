@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The layout of the reply (ADR 0025 section 2.8.4) with real keys and grants:
 //! what the writer produces, read back through a real libsignal session and
-//! the normal unpad, and every rule the strict reader enforces.
+//! the plain ratchet unpad (padding version 2), and every rule the strict
+//! reader enforces.
 
-use pigeon_core::padding::{self, PADDED_PLAINTEXT_BYTES};
+use pigeon_core::padding::{
+    self, PADDED_PLAINTEXT_BYTES, RATCHET_HEADER_BYTES, SESSION_START_HEADER_BYTES,
+};
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     mailbox_write_key::MailboxWriteKey,
@@ -36,7 +39,7 @@ fn grant_for(network: &[u8]) -> WriteGrant {
 fn unpadded(payload: &SecretPayload) -> Vec<u8> {
     let clock = manual_clock();
     let plaintext = crate::linking::test_support::through_a_session(payload, &clock);
-    padding::unpad(&plaintext)
+    padding::unpad_ratchet(&plaintext)
         .expect("canonical padding")
         .to_vec()
 }
@@ -201,7 +204,7 @@ fn a_grant_record_that_is_not_canonical_is_refused() {
 #[test]
 fn a_plaintext_that_is_not_canonically_padded_is_refused() {
     let reply = [REPLY_VERSION, 2];
-    let mut padded = padding::pad(&reply).expect("padded");
+    let mut padded = padding::pad_ratchet(&reply).expect("padded");
     assert!(read_padded_reply(&padded).is_ok());
     let last = padded.len() - 1;
     padded[last] = 1;
@@ -210,10 +213,10 @@ fn a_plaintext_that_is_not_canonically_padded_is_refused() {
         Some(ReplyError::Padding(PaddingError::NonZeroPadding))
     );
     let mut large = vec![0_u8; PADDED_PLAINTEXT_BYTES[1]];
-    large[0] = 1;
+    large[0] = 2;
     large[4] = 2;
-    large[5] = REPLY_VERSION;
-    large[6] = 2;
+    large[RATCHET_HEADER_BYTES] = REPLY_VERSION;
+    large[RATCHET_HEADER_BYTES + 1] = 2;
     assert_eq!(
         read_padded_reply(&large).err(),
         Some(ReplyError::Padding(PaddingError::NonMinimalSize))
@@ -242,14 +245,20 @@ fn grants_for_reply_of(reply_bytes: usize) -> Vec<WriteGrant> {
         .collect()
 }
 
-/// The writer builds the padded plaintext by hand inside a `SecretPayload`;
-/// at the edge of a bucket it must still be the byte string
-/// `padding::pad` makes of the reply (review SL-PS024 F7).
+/// The writer builds the padded plaintext inside a `SecretPayload`; at the
+/// edge of a bucket it must still be the byte string `padding::pad_ratchet`
+/// makes of the reply, except the fresh bytes, which each padding draws anew
+/// (review SL-PS024 F7).
 #[test]
 fn the_written_plaintext_equals_the_normal_padding_of_the_reply_at_the_bucket_edge() {
     let clock = manual_clock();
     let key = device_key();
-    for (reply_bytes, bucket) in [(1019, 0), (1020, 1)] {
+    let largest_in_the_smallest_bucket = PADDED_PLAINTEXT_BYTES[0] - RATCHET_HEADER_BYTES;
+    assert_eq!(largest_in_the_smallest_bucket, 1_008);
+    for (reply_bytes, bucket) in [
+        (largest_in_the_smallest_bucket, 0),
+        (largest_in_the_smallest_bucket + 1, 1),
+    ] {
         let grants = grants_for_reply_of(reply_bytes);
         let payload = write_reply(&ReplyBody::Confirmed {
             device_key: &key,
@@ -258,13 +267,24 @@ fn the_written_plaintext_equals_the_normal_padding_of_the_reply_at_the_bucket_ed
         .expect("written");
         assert_eq!(payload.len(), PADDED_PLAINTEXT_BYTES[bucket]);
         let written = crate::linking::test_support::through_a_session(&payload, &clock);
-        let reply = padding::unpad(&written)
+        let reply = padding::unpad_ratchet(&written)
             .expect("canonical padding")
             .to_vec();
         assert_eq!(reply.len(), reply_bytes);
         assert_eq!(&reply[..2], &[REPLY_VERSION, KIND_CONFIRMED]);
         assert_eq!(&reply[2..35], key.serialize().as_slice());
-        assert_eq!(written, padding::pad(&reply).expect("padded"));
+        let normal = padding::pad_ratchet(&reply).expect("padded");
+        assert_eq!(written.len(), normal.len());
+        assert_eq!(
+            written[..SESSION_START_HEADER_BYTES],
+            normal[..SESSION_START_HEADER_BYTES],
+            "version and length"
+        );
+        assert_eq!(
+            written[RATCHET_HEADER_BYTES..],
+            normal[RATCHET_HEADER_BYTES..],
+            "the reply and the zero tail"
+        );
     }
 }
 

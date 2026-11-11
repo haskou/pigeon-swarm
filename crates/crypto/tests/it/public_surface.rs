@@ -601,6 +601,22 @@ fn every_local_protection_function_has_the_documented_signature() {
     let _: fn(&PaddedPlaintext) -> bool = PaddedPlaintext::is_empty;
 }
 
+/// ADR 0013 row 31: the fresh bytes of a plain ratchet padded plaintext (ADR
+/// 0011 section 2.6, padding version 2), drawn per call.
+#[test]
+fn the_padding_fresh_bytes_have_the_documented_signature() {
+    let _: fn() -> pigeon_crypto::random::padding_fresh::PaddingFreshBytes =
+        pigeon_crypto::random::padding_fresh::padding_fresh_bytes;
+    let _: fn(
+        &pigeon_crypto::random::padding_fresh::PaddingFreshBytes,
+    ) -> &[u8; pigeon_crypto::random::padding_fresh::PADDING_FRESH_BYTES] =
+        pigeon_crypto::random::padding_fresh::PaddingFreshBytes::as_bytes;
+    assert_eq!(
+        pigeon_crypto::random::padding_fresh::PADDING_FRESH_BYTES,
+        11
+    );
+}
+
 /// PS-265 (ADR 0012 section 2.8): the ML-DSA-65 identity key and the dual
 /// signatures. No `ml_dsa` type appears in any of these signatures.
 #[test]

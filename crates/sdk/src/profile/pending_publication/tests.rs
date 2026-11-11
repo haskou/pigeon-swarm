@@ -18,10 +18,7 @@ use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_store::error::StoreError;
 
 use super::{FORMAT, MAX_NODE_ADDRESS_BYTES, PendingPublication, PublicationState, RECORD_NAME};
-use crate::{
-    kdf_slots::{KdfSlot, exclusive_memory_lock},
-    profile::{Profile, ProfileError},
-};
+use crate::profile::{Profile, ProfileError};
 
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &[u8] = b"pending publication test password";
@@ -30,18 +27,15 @@ const ADDRESS: &str = "/ip4/127.0.0.1/tcp/4001/p2p/a-node-peer-id";
 
 struct Disk {
     _directory: tempfile::TempDir,
-    _slot: KdfSlot,
     profile: Profile,
 }
 
 fn disk() -> Disk {
-    let slot = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let profile =
         Profile::open_or_create(&directory.path().join("profile.db"), PASSWORD, SEED).unwrap();
     Disk {
         _directory: directory,
-        _slot: slot,
         profile,
     }
 }

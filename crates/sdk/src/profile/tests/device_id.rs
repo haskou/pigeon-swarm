@@ -2,11 +2,11 @@
 //! The device id a profile keeps (PS-685): a real `SQLCipher` profile with the
 //! production Argon2id, a real seed and real accounts.
 
+use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
 use std::path::PathBuf;
 
 use super::*;
-use crate::kdf_slots::exclusive_memory_lock;
 use crate::profile::device_id::{RECORD_NAME, create_database, create_database_as};
 use pigeon_crypto::local_protection::database_key::{DatabaseKey, create_database_key};
 
@@ -40,12 +40,10 @@ fn files_without_the_lock(directory: &tempfile::TempDir) -> usize {
 }
 
 fn open_as(path: &std::path::Path, device_id: DeviceId) -> Result<Profile, ProfileError> {
-    let _lock = exclusive_memory_lock();
     Profile::open_or_create_as_device(path, PASSWORD, SEED, device_id)
 }
 
 fn open(path: &std::path::Path) -> Profile {
-    let _lock = exclusive_memory_lock();
     Profile::open_or_create(path, PASSWORD, SEED).unwrap()
 }
 
@@ -121,7 +119,6 @@ fn a_stored_record_that_is_not_one_valid_id_is_refused_and_left_alone() {
     for malformed in [&[0_u8][..], &[128], &[1, 2], &[]] {
         profile.database.put(RECORD_NAME, malformed).unwrap();
 
-        let _lock = exclusive_memory_lock();
         let refused = Profile::sharing_the_file(|| {
             Profile::open_or_create(&path(&directory), PASSWORD, SEED)
         })
@@ -254,7 +251,6 @@ fn creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole() {
     drop(made);
 
     let refused = {
-        let _lock = exclusive_memory_lock();
         Profile::create_with_seed_as_device(&path(&directory), PASSWORD, &seed(), id(2))
             .err()
             .unwrap()
@@ -272,7 +268,6 @@ fn creating_a_profile_where_none_exists_makes_one_with_the_given_id() {
     let directory = tempfile::tempdir().unwrap();
 
     let made = {
-        let _lock = exclusive_memory_lock();
         Profile::create_with_seed_as_device(&path(&directory), PASSWORD, &seed(), id(3)).unwrap()
     };
 
@@ -284,10 +279,7 @@ fn opening_the_existing_profile_keeps_its_id_and_creates_nothing_new() {
     let directory = tempfile::tempdir().unwrap();
     drop(open_as(&path(&directory), id(2)).unwrap());
 
-    let reopened = {
-        let _lock = exclusive_memory_lock();
-        Profile::open(&path(&directory), PASSWORD).unwrap()
-    };
+    let reopened = { Profile::open(&path(&directory), PASSWORD).unwrap() };
 
     assert_eq!(reopened.device_id(), id(2));
 }
@@ -296,10 +288,7 @@ fn opening_the_existing_profile_keeps_its_id_and_creates_nothing_new() {
 fn opening_an_existing_profile_where_there_is_none_creates_no_file() {
     let directory = tempfile::tempdir().unwrap();
 
-    let refused = {
-        let _lock = exclusive_memory_lock();
-        Profile::open(&path(&directory), PASSWORD).err().unwrap()
-    };
+    let refused = { Profile::open(&path(&directory), PASSWORD).err().unwrap() };
 
     assert!(matches!(
         refused,
@@ -376,7 +365,6 @@ fn a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and
     let directory = tempfile::tempdir().unwrap();
 
     let refused = {
-        let _lock = exclusive_memory_lock();
         Profile::open_in_as(
             &path(&directory),
             PASSWORD,
@@ -404,7 +392,8 @@ fn a_creation_handed_the_lock_of_another_database_touches_no_staging_file() {
     let key = a_database_key(&profile);
     let new_path = directory.path().join("second.db");
     test_files::write(staging_of(&new_path), b"left by a crash").unwrap();
-    let files = KeyFiles::new(&new_path, &PlatformFiles).unwrap();
+    let files =
+        KeyFiles::with_kdf_cost(&new_path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
     let mut lock_of_another = ProfileLock::acquire(&directory.path().join("third.db")).unwrap();
 
     let refused = create_database_as(
@@ -546,7 +535,6 @@ fn create_over(
     directory: &tempfile::TempDir,
     files: &dyn FileSystem,
 ) -> Result<Profile, ProfileError> {
-    let _lock = exclusive_memory_lock();
     Profile::open_in_as(
         &path(directory),
         PASSWORD,
@@ -600,10 +588,7 @@ fn a_creation_whose_directory_sync_fails_is_an_error_and_the_profile_opens_with_
         "{:?}",
         refused.err()
     );
-    let reopened = {
-        let _lock = exclusive_memory_lock();
-        Profile::open(&path(&directory), PASSWORD).unwrap()
-    };
+    let reopened = { Profile::open(&path(&directory), PASSWORD).unwrap() };
     assert_eq!(reopened.device_id(), id(2));
 }
 

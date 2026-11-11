@@ -21,7 +21,6 @@ use super::{
     drafted, seed,
 };
 use crate::{
-    kdf_slots::exclusive_memory_lock,
     new_device_draft::activate::LinkedFacts,
     profile::{Profile, own_observation::OwnDeviceEvent},
 };
@@ -149,10 +148,7 @@ fn the_listing_id_and_baseline_tombstones_survive_a_restart_unchanged() {
     let set_before = profile.observed_device_set(&account_id).unwrap();
     drop(profile);
 
-    let reopened = {
-        let _slot = exclusive_memory_lock();
-        Profile::open(&database_path(&directory), PASSWORD.as_bytes()).unwrap()
-    };
+    let reopened = { Profile::open(&database_path(&directory), PASSWORD.as_bytes()).unwrap() };
 
     let after = reopened.observation_anchor(&account_id).unwrap().unwrap();
     assert_eq!(after, before);

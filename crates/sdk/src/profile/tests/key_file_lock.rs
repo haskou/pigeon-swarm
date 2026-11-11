@@ -8,6 +8,7 @@
 //! that a kind change writes: it never opens, it only names the kind, as in the
 //! tests of `pigeon-store`.
 
+use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
 use std::{
     sync::{
@@ -58,8 +59,7 @@ fn leave_a_stray_locator(path: &Path) {
 /// The token of a real unlock of the key file at `path` with the production
 /// Argon2id.
 fn token_of_a_real_unlock(path: &Path) -> UnlockedKind {
-    let _lock = exclusive_memory_lock();
-    let (key_file, _) = KeyFiles::new(path, &PlatformFiles)
+    let (key_file, _) = KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
         .unwrap()
         .read_for_unlock()
         .unwrap();
@@ -98,7 +98,6 @@ pub(super) fn hardware_wrap_and_locator() -> (WrappedRootKey, Locator) {
 
 #[test]
 fn a_locator_of_another_kind_goes_when_the_lock_holder_opens_the_profile() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
@@ -111,7 +110,6 @@ fn a_locator_of_another_kind_goes_when_the_lock_holder_opens_the_profile() {
 
 #[test]
 fn a_second_open_is_refused_and_removes_no_locator_while_the_first_holds_the_lock() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let first = Profile::open(&path, PASSWORD.as_bytes()).unwrap();
@@ -128,7 +126,6 @@ fn a_second_open_is_refused_and_removes_no_locator_while_the_first_holds_the_loc
 
 #[test]
 fn a_handle_without_the_lock_removes_no_locator() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let _first = Profile::open(&path, PASSWORD.as_bytes()).unwrap();
@@ -144,7 +141,6 @@ fn a_handle_without_the_lock_removes_no_locator() {
 /// its own would be free, so an arm that took one would remove the locator.
 #[test]
 fn a_handle_without_the_lock_removes_no_locator_when_no_handle_holds_it() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
@@ -153,26 +149,6 @@ fn a_handle_without_the_lock_removes_no_locator_when_no_handle_holds_it() {
 
     assert!(sharing.is_ok());
     assert!(stray_locator(&path).exists());
-}
-
-/// Card PS-867: a handle without the lock stores no raised wrap, on a profile
-/// that the injected environment would raise. No first handle is alive, so an
-/// arm that took a lock of its own would get one and store the raise; the
-/// control that this environment raises is
-/// `an_unlock_that_may_raise_stores_the_raised_wrap`.
-#[test]
-fn a_handle_without_the_lock_stores_no_raised_wrap() {
-    let _lock = exclusive_memory_lock();
-    let directory = tempfile::tempdir().unwrap();
-    let path = existing_profile(&directory);
-    let before = key_file_bytes(&directory);
-    let files = WritesFail::new(false);
-
-    let opened = Profile::sharing_the_file(|| open_with(&path, &files, &raising_environment()));
-
-    assert!(opened.is_ok());
-    assert_eq!(files.attempts.load(Ordering::SeqCst), 0);
-    assert_eq!(key_file_bytes(&directory), before);
 }
 
 /// Card PS-867: a handle without the lock creates nothing, before any
@@ -191,7 +167,6 @@ fn a_handle_without_the_lock_creates_no_profile() {
 
 #[test]
 fn a_wrong_password_removes_no_locator() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
@@ -204,7 +179,6 @@ fn a_wrong_password_removes_no_locator() {
 
 #[test]
 fn a_seed_of_another_account_removes_no_locator() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
@@ -277,7 +251,6 @@ impl FileSystem for RemovalFails {
 
 #[test]
 fn a_failed_removal_does_not_fail_the_open_and_the_warning_names_no_secret() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_locator(&path);
@@ -402,10 +375,7 @@ impl FileSystem for Pauses {
 #[test]
 fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
     let directory = tempfile::tempdir().unwrap();
-    let path = {
-        let _lock = exclusive_memory_lock();
-        existing_profile(&directory)
-    };
+    let path = { existing_profile(&directory) };
     let stale_token = token_of_a_real_unlock(&path);
     let (wrap, locator) = hardware_wrap_and_locator();
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -422,7 +392,8 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
                 resume,
                 log: Arc::clone(&log),
             };
-            let key_files = KeyFiles::new(&path, &files).unwrap();
+            let key_files =
+                KeyFiles::with_kdf_cost(&path, &files, kdf_cost_of_this_build()).unwrap();
             let mut lock = ProfileLock::acquire(&path).unwrap();
             let source = CountingSource::default();
             #[expect(
@@ -458,7 +429,8 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
     // stale token asks for would delete it, so it must survive the refusal.
     let third_kind_locator = locator_file(&path, 0x02);
     test_files::write(&third_kind_locator, b"left by a crash").unwrap();
-    let key_files = KeyFiles::new(&path, &PlatformFiles).unwrap();
+    let key_files =
+        KeyFiles::with_kdf_cost(&path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
     let mut lock = ProfileLock::acquire(&path).unwrap();
     let removal = key_files.remove_other_locators(&mut lock, stale_token);
     assert_eq!(removal, Err(StoreError::UnlockTokenMismatch));
@@ -475,10 +447,7 @@ fn a_removal_of_locators_never_runs_between_the_steps_of_a_kind_change() {
 #[test]
 fn a_second_acquire_is_refused_while_the_removal_of_locators_runs() {
     let directory = tempfile::tempdir().unwrap();
-    let path = {
-        let _lock = exclusive_memory_lock();
-        existing_profile(&directory)
-    };
+    let path = { existing_profile(&directory) };
     let token = token_of_a_real_unlock(&path);
     leave_a_stray_locator(&path);
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -495,7 +464,8 @@ fn a_second_acquire_is_refused_while_the_removal_of_locators_runs() {
                 resume,
                 log: Arc::clone(&log),
             };
-            let key_files = KeyFiles::new(&path, &files).unwrap();
+            let key_files =
+                KeyFiles::with_kdf_cost(&path, &files, kdf_cost_of_this_build()).unwrap();
             let mut lock = ProfileLock::acquire(&path).unwrap();
             let result = key_files.remove_other_locators(&mut lock, token);
             log.lock().unwrap().push("removal: done");
@@ -615,7 +585,6 @@ fn stray_t1_state(path: &Path) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
 /// nor the list.
 #[test]
 fn a_refused_open_leaves_a_stray_t1_locator_untouched() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_t1_locator(&path);
@@ -631,7 +600,6 @@ fn a_refused_open_leaves_a_stray_t1_locator_untouched() {
 /// S2: a handle without the lock lists nothing and keeps the stray T1 locator.
 #[test]
 fn a_handle_without_a_lock_lists_nothing() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let _first = Profile::open(&path, PASSWORD.as_bytes()).unwrap();
@@ -650,7 +618,6 @@ fn a_handle_without_a_lock_lists_nothing() {
 /// password; the locator and the list stay.
 #[test]
 fn a_stray_that_cannot_be_listed_does_not_fail_the_open_and_the_warning_names_no_bytes() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     leave_a_stray_t1_locator(&path);

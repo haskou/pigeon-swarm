@@ -163,7 +163,9 @@ impl Profile {
     pub fn authorize(&self, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let password = Password::for_unlock(typed)?;
-        let files = KeyFiles::new(&self.database_path, &PlatformFiles)?;
+        let environment = Environment::without_raise();
+        let files =
+            KeyFiles::with_kdf_cost(&self.database_path, &PlatformFiles, environment.kdf_cost())?;
         let (key_file, locator) = files.read_for_unlock()?;
         // By the kind of the key file, as at an open (ADR 0008 section 2.7 rule
         // 4): a T1 profile confirms with the password and the factor. Nothing is
@@ -173,7 +175,7 @@ impl Profile {
             locator.as_ref(),
             &password,
             RamPolicy::Checked,
-            &Environment::without_raise(),
+            &environment,
         )?;
         // The wrap that the password opened is the one of **this** profile only
         // if its root key opens the seed sealed in this profile's database. A

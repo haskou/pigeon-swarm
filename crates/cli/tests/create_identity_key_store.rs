@@ -185,3 +185,31 @@ fn create_identity_with_the_password_only_flag_lowers_that_refusal_to_a_t2_profi
     assert!(directory.path().join("profile.db.rootkey").exists());
     assert!(!run.stderr.contains("PS994-PASSWORD-MARKER"));
 }
+
+/// The binary the tests spawn links the sdk without `cfg(test)`, so the key file it
+/// writes carries the production tuple of ADR 0002 section 2.3 (`m` of at least
+/// 256 MiB, `t` = 3, `p` = 4), never the test cost (amendment 2026-11-10): the test
+/// cost has no runtime selector for a spawned process to reach.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn the_spawned_cli_writes_a_production_tuple_key_file() {
+    // The key file version (1), the wrap preamble (4) and `alg`, `version` (2)
+    // come first; then `m`, `t` and `p`, four bytes each, little endian.
+    const MEMORY_OFFSET: usize = 7;
+    let _lock = exclusive_memory_lock();
+    in_the_stage();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+
+    // The run ends at the node, which does not exist: the profile was made first.
+    let run = create_identity(&profile, &["--password-only"]);
+
+    assert!(!run.succeeded, "{}", run.stderr);
+    let key_file = std::fs::read(directory.path().join("profile.db.rootkey")).unwrap();
+    let field = |index: usize| {
+        let start = MEMORY_OFFSET + 4 * index;
+        u32::from_le_bytes(key_file[start..start + 4].try_into().unwrap())
+    };
+    assert!(field(0) >= 262_144, "m is at least 256 MiB");
+    assert_eq!((field(1), field(2)), (3, 4), "t and p of the product tuple");
+}

@@ -27,7 +27,6 @@ use crate::profile::UserAuthorization;
 use crate::{
     directory::DirectoryClient,
     error::TransportError,
-    kdf_slots::{KdfSlot, exclusive_memory_lock},
     linking::{
         CarriedGrant, CodeOrigin, OwnLinking,
         existing::{
@@ -280,14 +279,12 @@ pub(crate) struct Scene {
     pub(crate) directory: DirectoryClient<ListNode>,
     pub(crate) node: ListNode,
     profile_dir: tempfile::TempDir,
-    _lock: KdfSlot,
 }
 
 /// What keeps the profile of a [`Scene`] usable after it left the scene: the
-/// folder that holds its files and the slot of the Argon2 memory budget.
+/// folder that holds its files.
 pub(crate) struct ProfileHold {
     profile_dir: tempfile::TempDir,
-    _lock: KdfSlot,
 }
 
 impl ProfileHold {
@@ -361,7 +358,6 @@ impl Scene {
     /// As [`Scene::linking`], for an account whose `IdentityDoc` lists exactly
     /// `listed`.
     pub(crate) async fn linking_listing(listed: &[Vec<u8>], grants: Vec<CarriedGrant>) -> Self {
-        let lock = exclusive_memory_lock();
         let clock = manual_clock();
         let monotonic = Arc::new(ManualMonotonic::stopped());
         let existing = Existing::listing_networks(SEED, listed, clock.as_ref());
@@ -393,7 +389,6 @@ impl Scene {
             directory: DirectoryClient::new(node.clone()),
             node,
             profile_dir: directory_dir,
-            _lock: lock,
         }
     }
 
@@ -413,23 +408,15 @@ impl Scene {
         self.profile.linking().clone()
     }
 
-    /// Gives the profile up, with what must outlive it: its folder and its
-    /// Argon2 slot. A test that hands the profile to a messenger keeps the
+    /// Gives the profile up, with what must outlive it: its folder. A test that hands the profile to a messenger keeps the
     /// second value until the end.
     pub(crate) fn into_profile(self) -> (Profile, ProfileHold) {
         let Self {
             profile,
             profile_dir,
-            _lock: slot,
             ..
         } = self;
-        (
-            profile,
-            ProfileHold {
-                profile_dir,
-                _lock: slot,
-            },
-        )
+        (profile, ProfileHold { profile_dir })
     }
 
     /// A second linking of the same account: a new existing-device state and a

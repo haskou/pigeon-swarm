@@ -2,7 +2,7 @@
 //! The `SQLCipher` database with real keys (PS-021 criteria 3, 4 and 5).
 //!
 //! Every key here comes from the real chain: `create_password_only` (Argon2id
-//! at 256 MiB, AES-256-GCM) then `create_database_key`. The "deleted secrets
+//! at the test cost of ADR 0002 section 2.3, AES-256-GCM) then `create_database_key`. The "deleted secrets
 //! cannot be recovered" oracle decrypts every page of the file with the
 //! `openssl` command of the `./dev` image, independently of `SQLCipher`
 //! (producer decision D1 on PS-021), and its negative control shows the same
@@ -10,9 +10,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::kdf_slots;
-
-use kdf_slots::exclusive_memory_lock;
 use std::cell::{Cell, RefCell};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -20,6 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_crypto::local_protection::database_key::{
@@ -92,14 +90,13 @@ fn with_environment<R>(run: impl FnOnce(&UnlockEnvironment<'_>) -> R) -> R {
         clock: &clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
-        kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
+        kdf_cost: test_cost::policy(),
     };
     run(&environment)
 }
 
 /// A root key and a database key from the real chain.
 fn real_keys() -> (RootKey, DatabaseKey, KeyFile) {
-    let _lock = exclusive_memory_lock();
     let password = Password::for_set("store test password").unwrap();
     let (root_key, wrapped_root) =
         with_environment(|environment| create_password_only(&password, environment).unwrap());
@@ -403,7 +400,8 @@ fn a_deleted_secret_cannot_be_recovered_from_the_file() {
 fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file() {
     let directory = tempfile::tempdir().unwrap();
     let database_path = directory.path().join("profile.db");
-    let files = KeyFiles::new(&database_path, &PlatformFiles).unwrap();
+    let files =
+        KeyFiles::with_kdf_cost(&database_path, &PlatformFiles, test_cost::policy()).unwrap();
     let (_, key, key_file) = real_keys();
     let mut creation_lock = ProfileLock::acquire(&database_path).unwrap();
     files.create(&mut creation_lock, &key_file, None).unwrap();
@@ -413,7 +411,6 @@ fn all_state_is_in_the_database_and_a_password_change_only_rewrites_the_key_file
     drop(database);
     let database_bytes = std::fs::read(&database_path).unwrap();
 
-    let _lock = exclusive_memory_lock();
     let old = Password::for_unlock("store test password").unwrap();
     let new = Password::for_set("a new store password").unwrap();
     let (stored, _) = files.read_for_unlock().unwrap();
@@ -556,7 +553,6 @@ impl FileSystem for CountingFiles {
 
 /// The kind token of a real unlock of `key_file` (password only, kind `0x20`).
 fn unlocked_kind_of(key_file: &KeyFile) -> UnlockedKind {
-    let _lock = exclusive_memory_lock();
     let unlocked = with_environment(|environment| {
         unlock_password_only(
             &key_file.root_key,
@@ -594,7 +590,7 @@ fn hardware_key_file() -> KeyFile {
 fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    let files = KeyFiles::with_kdf_cost(&database, &PlatformFiles, test_cost::policy()).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
     files.create(&mut profile_lock, &key_file, None).unwrap();
@@ -618,7 +614,7 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
     let directory = tempfile::tempdir().unwrap();
     let counting = CountingFiles::default();
     let database = directory.path().join("profile.db");
-    let files = KeyFiles::new(&database, &counting).unwrap();
+    let files = KeyFiles::with_kdf_cost(&database, &counting, test_cost::policy()).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     files
         .create(
@@ -651,7 +647,7 @@ fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let counting = CountingFiles::default();
     let database = directory.path().join("profile.db");
-    let files = KeyFiles::new(&database, &counting).unwrap();
+    let files = KeyFiles::with_kdf_cost(&database, &counting, test_cost::policy()).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
     files.create(&mut profile_lock, &key_file, None).unwrap();
@@ -679,7 +675,7 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let counting = CountingFiles::default();
     let database = directory.path().join("profile.db");
-    let files = KeyFiles::new(&database, &counting).unwrap();
+    let files = KeyFiles::with_kdf_cost(&database, &counting, test_cost::policy()).unwrap();
     let mut profile_lock = ProfileLock::acquire(&database).unwrap();
     let (_, _, key_file) = real_keys();
     files.create(&mut profile_lock, &key_file, None).unwrap();
@@ -690,7 +686,6 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
     let old = Password::for_unlock("store test password").unwrap();
     let new = Password::for_set("a new store password").unwrap();
     let rewrapped = {
-        let _lock = exclusive_memory_lock();
         with_environment(|environment| {
             change_password(&key_file.root_key, &old, &new, environment).unwrap()
         })
@@ -719,7 +714,7 @@ fn a_locator_removal_with_the_lock_of_another_database_is_refused_before_any_fil
     let two = directory.path().join("two.db");
     let (_, _, key_file) = real_keys();
     let mut lock_of_two = ProfileLock::acquire(&two).unwrap();
-    KeyFiles::new(&two, &PlatformFiles)
+    KeyFiles::with_kdf_cost(&two, &PlatformFiles, test_cost::policy())
         .unwrap()
         .create(&mut lock_of_two, &key_file, None)
         .unwrap();
@@ -730,7 +725,8 @@ fn a_locator_removal_with_the_lock_of_another_database_is_refused_before_any_fil
     let token = unlocked_kind_of(&key_file);
     let mut lock_of_one = ProfileLock::acquire(&one).unwrap();
     let counting = CountingFiles::default();
-    let counted_files_of_two = KeyFiles::new(&two, &counting).unwrap();
+    let counted_files_of_two =
+        KeyFiles::with_kdf_cost(&two, &counting, test_cost::policy()).unwrap();
 
     assert_eq!(
         counted_files_of_two.remove_other_locators(&mut lock_of_one, token),
@@ -810,7 +806,7 @@ impl T2Profile {
         let database = directory.path().join("profile.db");
         let (_, _, key_file) = real_keys();
         let mut lock = ProfileLock::acquire(&database).unwrap();
-        KeyFiles::new(&database, &PlatformFiles)
+        KeyFiles::with_kdf_cost(&database, &PlatformFiles, test_cost::policy())
             .unwrap()
             .create(&mut lock, &key_file, None)
             .unwrap();
@@ -826,7 +822,7 @@ impl T2Profile {
     /// `remove_other_locators` through `files`, with the token of the real unlock.
     fn remove_strays(&self, files: &dyn FileSystem) -> Result<(), StoreError> {
         let mut lock = ProfileLock::acquire(&self.database).unwrap();
-        KeyFiles::new(&self.database, files)
+        KeyFiles::with_kdf_cost(&self.database, files, test_cost::policy())
             .unwrap()
             .remove_other_locators(&mut lock, self.token)
     }
@@ -1158,13 +1154,12 @@ const T1_SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcde
 fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    let files = KeyFiles::with_kdf_cost(&database, &PlatformFiles, test_cost::policy()).unwrap();
     let keychain = MemoryKeychain::new(t1_name(3));
     let password = Password::for_set("store test password").unwrap();
     let seed = Seed::from_provisioning(T1_SEED).unwrap();
     let mut lock = ProfileLock::acquire(&database).unwrap();
     let wrapped = {
-        let _memory = exclusive_memory_lock();
         let attempt = files
             .record_attempt(&mut lock, keychain.prepare_locator().unwrap())
             .unwrap();
@@ -1192,7 +1187,6 @@ fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
         "the set-up dropped its entry"
     );
     let token = {
-        let _memory = exclusive_memory_lock();
         let name = KeyLocator::new(t1_name(3));
         let unlocked = with_environment(|environment| {
             unlock_with_factor(
@@ -1280,13 +1274,12 @@ fn a_stale_token_lists_nothing() {
     let old = Password::for_unlock("store test password").unwrap();
     let new = Password::for_set("a new store password").unwrap();
     let rewrapped = {
-        let _lock = exclusive_memory_lock();
         with_environment(|environment| {
             change_password(&profile.key_file.root_key, &old, &new, environment).unwrap()
         })
     };
     let mut lock = ProfileLock::acquire(&profile.database).unwrap();
-    KeyFiles::new(&profile.database, &PlatformFiles)
+    KeyFiles::with_kdf_cost(&profile.database, &PlatformFiles, test_cost::policy())
         .unwrap()
         .replace_root_key(&mut lock, &rewrapped)
         .unwrap();
@@ -1310,7 +1303,7 @@ fn a_stale_token_lists_nothing() {
 fn a_token_of_another_kind_lists_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+    let files = KeyFiles::with_kdf_cost(&database, &PlatformFiles, test_cost::policy()).unwrap();
     let mut lock = ProfileLock::acquire(&database).unwrap();
     files
         .create(
@@ -1346,7 +1339,7 @@ fn a_lock_of_another_database_lists_nothing() {
     let counting = CountingFiles::default();
 
     assert_eq!(
-        KeyFiles::new(&profile.database, &counting)
+        KeyFiles::with_kdf_cost(&profile.database, &counting, test_cost::policy())
             .unwrap()
             .remove_other_locators(&mut lock_of_other, profile.token),
         Err(StoreError::LockOfAnotherDatabase)
@@ -1371,7 +1364,7 @@ fn the_listed_stray_is_removed_by_the_next_clean_up() {
     let keychain = MemoryKeychain::new(t1_name(9));
 
     let mut lock = ProfileLock::acquire(&profile.database).unwrap();
-    let report = KeyFiles::new(&profile.database, &PlatformFiles)
+    let report = KeyFiles::with_kdf_cost(&profile.database, &PlatformFiles, test_cost::policy())
         .unwrap()
         .clean_up_attempts(&mut lock, &keychain)
         .unwrap();
@@ -1391,7 +1384,7 @@ fn a_profile_with_a_listed_stray_is_not_removed() {
 
     let mut lock = ProfileLock::acquire(&profile.database).unwrap();
     assert_eq!(
-        KeyFiles::new(&profile.database, &PlatformFiles)
+        KeyFiles::with_kdf_cost(&profile.database, &PlatformFiles, test_cost::policy())
             .unwrap()
             .remove_profile(&mut lock, &MemoryKeychain::new(t1_name(1))),
         Err(StoreError::KeyStoreNotReady)

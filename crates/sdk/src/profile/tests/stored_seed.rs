@@ -8,22 +8,18 @@ use std::sync::{Arc, Mutex};
 use tracing::{Event, Metadata, span};
 
 use super::*;
-use crate::kdf_slots::exclusive_memory_lock;
 
 const SEALED_SEED_RECORD: &str = "seed.sealed.v1";
 
 fn create(path: &Path, seed: &[u8]) -> Profile {
-    let _lock = exclusive_memory_lock();
     Profile::open_or_create(path, PASSWORD.as_bytes(), seed).unwrap()
 }
 
 fn open_password_only(path: &Path, password: &[u8]) -> Result<Profile, ProfileError> {
-    let _lock = exclusive_memory_lock();
     Profile::open(path, password)
 }
 
 fn open_with_seed(path: &Path, seed: &[u8]) -> Result<Profile, ProfileError> {
-    let _lock = exclusive_memory_lock();
     Profile::open_or_create(path, PASSWORD.as_bytes(), seed)
 }
 
@@ -236,7 +232,6 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
     let path = database_path(&directory);
     let seed = Seed::from_provisioning(SEED).unwrap();
     let profile = {
-        let _lock = exclusive_memory_lock();
         Profile::create_with_seed_as_device(
             &path,
             PASSWORD.as_bytes(),

@@ -378,10 +378,8 @@ fn a_damaged_mark_record_is_refused_at_open_and_not_rewritten() {
         profile.database.put(RECORD_NAME, &edited).unwrap();
         drop(profile);
 
-        let opened = {
-            let _lock = crate::kdf_slots::exclusive_memory_lock();
-            Profile::open_or_create(&disk.path, super::PASSWORD.as_bytes(), super::ALICE_SEED)
-        };
+        let opened =
+            { Profile::open_or_create(&disk.path, super::PASSWORD.as_bytes(), super::ALICE_SEED) };
 
         assert!(
             matches!(

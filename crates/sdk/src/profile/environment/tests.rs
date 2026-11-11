@@ -15,9 +15,7 @@ use pigeon_platform::{
 use pigeon_store::key_files::PlatformFiles;
 
 use super::{DraftEnvironment, Environment, noted_budget};
-use crate::{
-    kdf_slots::exclusive_memory_lock, profile::Profile, profile::test_environment::UnknownMemory,
-};
+use crate::{profile::Profile, profile::test_environment::UnknownMemory};
 
 const PASSWORD: &str = "correct horse battery staple";
 const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -31,11 +29,17 @@ fn budget_of_millis(millis: u64) -> UnlockBudget {
     UnlockBudget::new(Duration::from_millis(millis)).unwrap()
 }
 
+/// The environment of the opens that make a profile before a raise: no memory
+/// reading, so no raise, at the production cost. Every test of this module that
+/// reads or writes a stored memory cost runs at the production cost (the raise
+/// ladder and the floor of ADR 0002 section 2.5); the test cost never raises, so
+/// it could not show them.
 fn quiet_environment() -> Environment {
     Environment::with_ports(
         Box::new(UnknownMemory),
         Box::new(ManualMonotonicClock::stopped()),
     )
+    .with_production_cost()
 }
 
 #[test]
@@ -81,7 +85,6 @@ fn the_open_environment_carries_the_budget_it_is_asked_for() {
 /// the new entry passes the budget it was given, not a fixed one.
 #[test]
 fn open_or_create_asks_for_the_default_budget_and_the_new_entry_for_its_own() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("profile.db");
     noted_budget::take();
@@ -138,7 +141,6 @@ fn stored_memory_kib(key_file: &[u8]) -> u32 {
 }
 
 fn key_file_after_an_open_at(budget: UnlockBudget) -> (Vec<u8>, Vec<u8>) {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("profile.db");
     let key_file = directory.path().join("profile.db.rootkey");
@@ -158,7 +160,8 @@ fn key_file_after_an_open_at(budget: UnlockBudget) -> (Vec<u8>, Vec<u8>) {
         Box::new(RoomForOneStep),
         Box::new(ManualMonotonicClock::stepping(MEASURED_DERIVATION)),
     )
-    .with_unlock_budget(budget);
+    .with_unlock_budget(budget)
+    .with_production_cost();
     drop(
         Profile::open_in(
             &path,
@@ -250,7 +253,8 @@ impl ProfileAtTheFloor {
             Box::new(RoomForSeveralSteps),
             Box::new(ManualMonotonicClock::stepping(MEASURED_DERIVATION)),
         )
-        .with_unlock_budget(budget);
+        .with_unlock_budget(budget)
+        .with_production_cost();
         drop(
             Profile::open_in(
                 &self.directory.path().join("profile.db"),
@@ -280,7 +284,6 @@ impl ProfileAtTheFloor {
 /// control below shows that the fixture does).
 #[test]
 fn a_second_open_in_the_same_process_does_not_raise_again() {
-    let _lock = exclusive_memory_lock();
     let profile = ProfileAtTheFloor::new();
     let budget = budget_of_millis(BUDGET_FOR_ONE_STEP_MILLIS);
 
@@ -300,7 +303,6 @@ fn a_second_open_in_the_same_process_does_not_raise_again() {
 /// above is not vacuous: the budget and the memory would allow the second step.
 #[test]
 fn the_fixture_raises_a_second_step_with_a_fresh_gate() {
-    let _lock = exclusive_memory_lock();
     let profile = ProfileAtTheFloor::new();
     let budget = budget_of_millis(BUDGET_FOR_ONE_STEP_MILLIS);
 
@@ -322,7 +324,6 @@ fn the_fixture_raises_a_second_step_with_a_fresh_gate() {
 /// (900 * 320 > 1000 * 256, no plan); open B at 1200 ms then raises.
 #[test]
 fn an_open_the_budget_refuses_does_not_spend_the_attempt() {
-    let _lock = exclusive_memory_lock();
     let profile = ProfileAtTheFloor::new();
 
     let after_the_refused = profile.open_in_a_fresh_environment(UnlockBudget::DEFAULT);

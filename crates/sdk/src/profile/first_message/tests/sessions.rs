@@ -47,7 +47,6 @@ async fn party(word: &str, one_time_prekeys: usize) -> Party {
     let seed = seed_of(word);
     let directory = tempfile::tempdir().unwrap();
     let profile = {
-        let _lock = exclusive_memory_lock();
         Profile::open_or_create(
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
@@ -142,7 +141,6 @@ impl Party {
     /// database file survives.
     fn restart(&mut self) {
         let path = self.directory.path().join("profile.db");
-        let _lock = exclusive_memory_lock();
         self.profile = Profile::sharing_the_file(|| {
             Profile::open_or_create(&path, PASSWORD.as_bytes(), &self.seed)
         })

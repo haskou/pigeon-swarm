@@ -4,7 +4,6 @@
 //! records and prekey batches. The only doubles are the hooks that make another
 //! handle write in the gap between reading a record and replacing it.
 
-use crate::kdf_slots::exclusive_memory_lock;
 use std::{
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -304,7 +303,6 @@ impl Receiver {
     /// receiver's own profile may still be open, so this handle plays another
     /// process on the file and skips the single-open lock (card PS-730).
     fn restarted(&self) -> Profile {
-        let _lock = exclusive_memory_lock();
         Profile::sharing_the_file(|| {
             Profile::open_or_create(&self.database_path(), PASSWORD.as_bytes(), &self.seed)
         })
@@ -355,7 +353,6 @@ fn receiver_as_device(batch_size: usize, device_id: u8) -> Receiver {
     let seed = seed_of("receiver");
     let directory = tempfile::tempdir().unwrap();
     let profile = {
-        let _lock = exclusive_memory_lock();
         Profile::open_or_create_as_device(
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
@@ -688,7 +685,6 @@ fn a_profile_without_private_prekeys_refuses_a_first_message() {
     let directory = tempfile::tempdir().unwrap();
     let seed = seed_of("receiver");
     let profile = {
-        let _lock = exclusive_memory_lock();
         Profile::open_or_create(
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),

@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::hedge_probe::{PASSED_LINE, child_case, clock_before_1970, clock_in_2026, run_child};
-use crate::kdf_slots::exclusive_memory_lock;
 
 const CHILD_TEST: &str = "profile::tests::root_key_hedge::child";
 
@@ -55,7 +54,6 @@ fn child() {
         }
         "creation-accepts-a-clock-in-2026" => {
             let directory = tempfile::tempdir().unwrap();
-            let _lock = exclusive_memory_lock();
             Profile::open_in(
                 &directory.path().join("created.db"),
                 PASSWORD.as_bytes(),

@@ -11,7 +11,6 @@ use pigeon_proto::mailbox::MailboxId;
 use pigeon_store::offered_keys::{self, OfferedKeys};
 
 use crate::{
-    kdf_slots::{KdfSlot, exclusive_memory_lock},
     linking::{
         GrantSender,
         test_support::{fresh_scalar, received_write_grant_of},
@@ -22,8 +21,7 @@ use crate::{
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &str = "linked grants test password";
 
-fn profile() -> (tempfile::TempDir, KdfSlot, Profile) {
-    let lock = exclusive_memory_lock();
+fn profile() -> (tempfile::TempDir, Profile) {
     let directory = tempfile::tempdir().unwrap();
     let profile = Profile::open_or_create(
         &directory.path().join("profile.db"),
@@ -31,7 +29,7 @@ fn profile() -> (tempfile::TempDir, KdfSlot, Profile) {
         SEED,
     )
     .unwrap();
-    (directory, lock, profile)
+    (directory, profile)
 }
 
 /// The sender address of a device that was just linked, and its key.
@@ -58,7 +56,7 @@ fn grant_with(key: &[u8; 32], network: &[u8], version: u64) -> ReceivedWriteGran
 
 #[test]
 fn the_grants_are_stored_under_the_address_of_the_linked_device() {
-    let (_directory, _lock, profile) = profile();
+    let (_directory, profile) = profile();
     let (sender, device_key) = sender();
     let grants = [
         grant_with(&write_key(), b"public", 1),
@@ -74,7 +72,7 @@ fn the_grants_are_stored_under_the_address_of_the_linked_device() {
 
 #[test]
 fn no_grant_is_stored_for_an_empty_list() {
-    let (_directory, _lock, profile) = profile();
+    let (_directory, profile) = profile();
     let (sender, device_key) = sender();
     profile
         .store_linked_device_grants(&sender, &[], &device_key)
@@ -84,7 +82,7 @@ fn no_grant_is_stored_for_an_empty_list() {
 
 #[test]
 fn storing_the_same_grants_again_changes_nothing() {
-    let (_directory, _lock, profile) = profile();
+    let (_directory, profile) = profile();
     let (sender, device_key) = sender();
     let key = write_key();
     let grants = [grant_with(&key, b"public", 1)];
@@ -99,7 +97,7 @@ fn storing_the_same_grants_again_changes_nothing() {
 
 #[test]
 fn a_conflicting_grant_of_the_same_version_is_refused_and_the_first_stays() {
-    let (_directory, _lock, profile) = profile();
+    let (_directory, profile) = profile();
     let (sender, device_key) = sender();
     profile
         .store_linked_device_grants(
@@ -128,7 +126,7 @@ fn offer(profile: &Profile, keys: &[&DeviceAuthPublicKey]) {
 
 #[test]
 fn storing_the_grants_removes_the_offered_key_in_the_same_transaction() {
-    let (_directory, _lock, profile) = profile();
+    let (_directory, profile) = profile();
     let (sender, device_key) = sender();
     let (_, other) = self::sender();
     offer(&profile, &[&device_key, &other]);
@@ -149,7 +147,7 @@ fn storing_the_grants_removes_the_offered_key_in_the_same_transaction() {
 
 #[test]
 fn a_grant_that_cannot_be_stored_stores_none_of_the_batch_and_still_settles_the_key() {
-    let (_directory, _lock, profile) = profile();
+    let (_directory, profile) = profile();
     let (sender, device_key) = sender();
     profile
         .store_linked_device_grants(
@@ -185,7 +183,7 @@ fn a_grant_that_cannot_be_stored_stores_none_of_the_batch_and_still_settles_the_
 
 #[test]
 fn storing_grants_for_a_key_that_was_not_offered_leaves_the_offered_keys_alone() {
-    let (_directory, _lock, profile) = profile();
+    let (_directory, profile) = profile();
     let (sender, device_key) = sender();
     let (_, other) = self::sender();
     offer(&profile, &[&other]);
@@ -203,7 +201,7 @@ fn storing_grants_for_a_key_that_was_not_offered_leaves_the_offered_keys_alone()
 
 #[test]
 fn a_damaged_record_of_offered_keys_stops_the_storing_of_grants() {
-    let (_directory, _lock, profile) = profile();
+    let (_directory, profile) = profile();
     let (sender, device_key) = sender();
     profile
         .database

@@ -29,7 +29,6 @@ use pigeon_platform::clock::SystemClock;
 use super::node::Node;
 use crate::{
     directory::DirectoryClient,
-    kdf_slots::exclusive_memory_lock,
     new_device_draft::publish::{KeyFacts, PublishKeysError, PublishedKeys, publish_through},
     profile::Profile,
 };
@@ -86,7 +85,6 @@ impl Scene {
         let directory = tempfile::tempdir().unwrap();
         let seed = Seed::from_provisioning(SEED_TEXT).unwrap();
         let profile = {
-            let _slot = exclusive_memory_lock();
             Profile::create_with_seed_as_device(
                 &directory.path().join("profile.db"),
                 PASSWORD,

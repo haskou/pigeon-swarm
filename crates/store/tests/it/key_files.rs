@@ -11,8 +11,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::kdf_slots;
-
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,9 +18,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use kdf_slots::exclusive_memory_lock;
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::kdf::UnlockBudget;
+use pigeon_crypto::kdf::cost::{KdfCost, test_cost};
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, create_database_key, open_database_key,
@@ -98,7 +96,7 @@ fn sibling(database: &Path, suffix: &str) -> PathBuf {
 /// and released around the call, as a profile creation does. A locator of kind
 /// `0x10` goes the T1 way (card PS-967): its payload is recorded in the attempt
 /// list and the files are written from the attempt (`KeyFiles::create_t1`).
-fn create(
+pub(crate) fn create(
     database: &Path,
     key_file: &KeyFile,
     locator: Option<&Locator>,
@@ -2168,7 +2166,7 @@ fn a_staging_file_that_cannot_be_removed_still_tries_its_journal() {
 // ---- PS-868 (SL-PS866 F2): the store creates the staging database ----
 
 /// Unknown memory: no advisory check and never a raise.
-struct UnknownMemory;
+pub(crate) struct UnknownMemory;
 
 impl MemoryProbe for UnknownMemory {
     fn read(&self) -> Option<MemInfo> {
@@ -2176,11 +2174,10 @@ impl MemoryProbe for UnknownMemory {
     }
 }
 
-/// A root key and the wrapped database key it seals, from the real chain
-/// (Argon2id at the production parameters, AES-GCM). No doubles.
-fn real_keys() -> (RootKey, WrappedDatabaseKey) {
-    let _slot = exclusive_memory_lock();
-    let password = Password::for_set("store staging test password").unwrap();
+/// A real password-only root key and key file (Argon2id under `cost`,
+/// AES-256-GCM). No doubles.
+pub(crate) fn real_key_file_at(cost: KdfCost) -> (RootKey, KeyFile) {
+    let password = Password::for_set(PASSWORD_OF_THE_REAL_CHAIN).unwrap();
     let (memory, clock, gate) = (
         UnknownMemory,
         ManualMonotonicClock::stepping(Duration::from_millis(1)),
@@ -2192,11 +2189,24 @@ fn real_keys() -> (RootKey, WrappedDatabaseKey) {
         clock: &clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
-        kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
+        kdf_cost: cost,
     };
-    let (root_key, _wrapped_root) = create_password_only(&password, &environment).unwrap();
+    let (root_key, wrapped_root) = create_password_only(&password, &environment).unwrap();
     let (_database_key, wrapped) = create_database_key(&root_key).unwrap();
-    (root_key, wrapped)
+    let key_file = KeyFile {
+        root_key: wrapped_root,
+        database_key: wrapped,
+    };
+    (root_key, key_file)
+}
+
+pub(crate) const PASSWORD_OF_THE_REAL_CHAIN: &str = "store staging test password";
+
+/// A root key and the wrapped database key it seals, from the real chain at the
+/// test cost (ADR 0002 section 2.3, amendment 2026-11-10). No doubles.
+fn real_keys() -> (RootKey, WrappedDatabaseKey) {
+    let (root_key, key_file) = real_key_file_at(test_cost::policy());
+    (root_key, key_file.database_key)
 }
 
 /// A database key of the real chain; the derivation runs once per process.
@@ -2565,4 +2575,32 @@ fn a_directory_sync_that_fails_after_the_rename_keeps_the_key_file() {
         key_file_bytes
     );
     assert_eq!(files_left(&database), ["", ".lock", ".rootkey"]);
+}
+
+// ---- the cost policy of the key file reader (ADR 0002 section 2.3, amendment 2026-11-10) ----
+
+/// `KeyFiles::new` is the product reader: a key file whose root key was wrapped at
+/// the test cost is refused as malformed, before any derivation (the KDF header
+/// is outside the product window), and the same bytes read with the test cost.
+#[test]
+fn key_files_new_refuses_a_test_cost_key_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    let (_root_key, test_cost_file) = real_key_file_at(test_cost::policy());
+    create(&database, &test_cost_file, None).unwrap();
+
+    let refused = KeyFiles::new(&database, &PlatformFiles)
+        .unwrap()
+        .read_for_unlock();
+    let read_at_the_test_cost =
+        KeyFiles::with_kdf_cost(&database, &PlatformFiles, test_cost::policy())
+            .unwrap()
+            .read_for_unlock();
+
+    assert_eq!(refused.err(), Some(StoreError::KeyFileMalformed));
+    assert_eq!(
+        read_at_the_test_cost.unwrap().0.root_key.to_bytes(),
+        test_cost_file.root_key.to_bytes(),
+        "the refusal is the cost, not the bytes"
+    );
 }

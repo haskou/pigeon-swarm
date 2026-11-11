@@ -10,15 +10,14 @@
 //! structurally valid and never opened, as in `tests/it/key_files.rs`.
 //!
 //! The move onto T1 (card PS-973, holder SL-HOLD-PS973 5/7 cases S1 to S4) takes
-//! the token of a real re-wrap: a real password-only key file (Argon2id at 256
-//! MiB, AES-256-GCM) re-wrapped by `pigeon-crypto` through a T1 store kept in
-//! memory, which stands in for the OS credential store, not for cryptography.
-//! Those tests hold a slot of `kdf_slots` around each derivation and run in the
+//! the token of a real re-wrap: a real password-only key file (Argon2id at the
+//! test cost of ADR 0002 section 2.3, AES-256-GCM) re-wrapped by `pigeon-crypto`
+//! through a T1 store kept in memory, which stands in for the OS credential
+//! store, not for cryptography. The key files are read back with
+//! `KeyFiles::with_kdf_cost` and the test cost, so they run outside the
 //! `argon2-heavy` nextest group.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-
-use crate::kdf_slots;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -26,7 +25,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use kdf_slots::exclusive_memory_lock;
+use pigeon_crypto::kdf::cost::test_cost;
 use pigeon_crypto::kdf::{RamPolicy, UnlockBudget};
 use pigeon_crypto::local_protection::database_key::{
     WrappedDatabaseKey, create_database_key, open_database_key,
@@ -146,7 +145,7 @@ impl Profile {
     }
 
     fn files<'a>(&self, files: &'a dyn FileSystem) -> KeyFiles<'a> {
-        KeyFiles::new(&self.database, files).unwrap()
+        KeyFiles::with_kdf_cost(&self.database, files, test_cost::policy()).unwrap()
     }
 
     /// Records attempts `bytes` through the real file system.
@@ -452,7 +451,7 @@ impl FileSystem for Steps {
     ) -> Result<(), RecordAttemptError> {
         self.call();
         if let Some(database) = &self.watched {
-            let read = KeyFiles::new(database, &PlatformFiles)
+            let read = KeyFiles::with_kdf_cost(database, &PlatformFiles, test_cost::policy())
                 .unwrap()
                 .read_for_unlock()
                 .ok()
@@ -1453,7 +1452,7 @@ fn with_environment<R>(run: impl FnOnce(&UnlockEnvironment<'_>) -> R) -> R {
         clock: &clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
-        kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
+        kdf_cost: test_cost::policy(),
     };
     run(&environment)
 }
@@ -1461,7 +1460,6 @@ fn with_environment<R>(run: impl FnOnce(&UnlockEnvironment<'_>) -> R) -> R {
 /// A password-only key file from the real chain: `create_password_only`, then
 /// `create_database_key`. Not written anywhere.
 fn real_t2_key_file() -> KeyFile {
-    let _memory = exclusive_memory_lock();
     let (root_key, wrapped) =
         with_environment(|environment| create_password_only(&password(), environment).unwrap());
     let (_, database_key) = create_database_key(&root_key).unwrap();
@@ -1552,7 +1550,6 @@ fn rewrap_token<'lock>(
     keychain: &MemoryKeychain,
     attempt: RecordedAttempt<'lock>,
 ) -> ExistingRootKeyT1Wrap<'lock> {
-    let _memory = exclusive_memory_lock();
     with_environment(|environment| {
         rewrap_onto_os_keychain(
             &checked.root_key,
@@ -1612,7 +1609,6 @@ fn a_rewrap_of_this_key_file_moves_it_onto_t1_and_the_database_key_still_opens()
         Some(name(1).bytes())
     );
     assert_eq!(listed(&profile.database), NONE);
-    let _memory = exclusive_memory_lock();
     let root_key = with_environment(|environment| {
         unlock_with_factor(
             &stored.root_key,
@@ -1688,7 +1684,6 @@ fn a_key_file_rewritten_after_the_rewrap_is_refused() {
     let key_file = real_t2_key_file();
     profile.t2_profile_with(&key_file);
     let changed = {
-        let _memory = exclusive_memory_lock();
         with_environment(|environment| {
             change_password(
                 &key_file.root_key,

@@ -64,6 +64,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use pigeon_crypto::error::LocalProtectionError;
+use pigeon_crypto::kdf::cost::KdfCost;
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_platform::key_files::{KeyFileTarget, ReadError, SiblingFile};
@@ -125,7 +126,11 @@ impl KeyFile {
     /// KDF and no AEAD. A larger file never reaches this function: the bounded
     /// read refuses it (`TooLarge`), so a newer file above the cap reports
     /// [`StoreError::KeyFileMalformed`].
-    fn decode(bytes: &[u8]) -> Result<Self, StoreError> {
+    ///
+    /// The KDF header of the wrapped root key is read under `cost`
+    /// ([`KeyFiles::with_kdf_cost`]); with [`KdfCost::PRODUCTION`] a header
+    /// outside the product window is malformed, before any derivation.
+    fn decode(bytes: &[u8], cost: KdfCost) -> Result<Self, StoreError> {
         let Some((&version, rest)) = bytes.split_first() else {
             return Err(StoreError::KeyFileMalformed);
         };
@@ -136,7 +141,7 @@ impl KeyFile {
             .ok_or(StoreError::KeyFileMalformed)?;
         let (root_key, database_key) = rest.split_at(split);
         Ok(Self {
-            root_key: WrappedRootKey::from_bytes(root_key).map_err(wrap_error)?,
+            root_key: WrappedRootKey::from_bytes_with_cost(root_key, cost).map_err(wrap_error)?,
             database_key: WrappedDatabaseKey::from_bytes(database_key).map_err(wrap_error)?,
         })
     }
@@ -177,6 +182,10 @@ pub struct KeyFiles<'a> {
     /// every name below and of the lock.
     database: PathBuf,
     files: &'a dyn FileSystem,
+    /// The Argon2id cost policy whose KDF header window every read of a key file
+    /// uses ([`KeyFiles::with_kdf_cost`]); [`KdfCost::PRODUCTION`] for
+    /// [`KeyFiles::new`].
+    kdf_cost: KdfCost,
 }
 
 impl<'a> KeyFiles<'a> {
@@ -195,6 +204,24 @@ impl<'a> KeyFiles<'a> {
     /// touched then. [`StoreError::Io`] when its directory cannot be
     /// resolved.
     pub fn new(database: &Path, files: &'a dyn FileSystem) -> Result<Self, StoreError> {
+        Self::with_kdf_cost(database, files, KdfCost::PRODUCTION)
+    }
+
+    /// The key files of `database` as [`KeyFiles::new`], reading the KDF header
+    /// of every wrapped root key under `cost` instead of the product window. A
+    /// product build passes [`KdfCost::PRODUCTION`] (the `KeyFiles::new` form);
+    /// the test cost of `pigeon_crypto::kdf::cost::test_cost` exists only with
+    /// the crypto `test-support` feature, which a product build does not
+    /// compile, so no product code can pass it (ADR 0004 section 9).
+    ///
+    /// # Errors
+    ///
+    /// As [`KeyFiles::new`].
+    pub fn with_kdf_cost(
+        database: &Path,
+        files: &'a dyn FileSystem,
+        cost: KdfCost,
+    ) -> Result<Self, StoreError> {
         if database.file_name().is_none() {
             return Err(StoreError::InvalidPath);
         }
@@ -202,7 +229,11 @@ impl<'a> KeyFiles<'a> {
             io::ErrorKind::InvalidInput => StoreError::InvalidPath,
             _ => StoreError::from(error),
         })?;
-        Ok(Self { database, files })
+        Ok(Self {
+            database,
+            files,
+            kdf_cost: cost,
+        })
     }
 
     /// `<db>.rootkey`, for the reads and the mode checks. Private (card
@@ -356,7 +387,7 @@ impl<'a> KeyFiles<'a> {
             .files
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
-            Ok(bytes) => KeyFile::decode(&bytes)?,
+            Ok(bytes) => KeyFile::decode(&bytes, self.kdf_cost)?,
             Err(ReadError::NotFound) => return Err(StoreError::NoProfile),
             Err(ReadError::TooLarge) => return Err(StoreError::KeyFileMalformed),
             Err(ReadError::Io(error)) => return Err(error.into()),

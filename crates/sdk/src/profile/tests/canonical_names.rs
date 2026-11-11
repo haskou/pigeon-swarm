@@ -38,7 +38,6 @@ fn profile_and_link(directory: &tempfile::TempDir) -> Option<(PathBuf, PathBuf)>
     let path = database_path(directory);
     let link = directory.path().join("link.db");
     {
-        let _slot = exclusive_memory_lock();
         drop(Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap());
     }
     symlink("profile.db", &link).then_some((path, link))
@@ -52,15 +51,9 @@ fn a_profile_opens_through_a_symlinked_database_file_with_the_key_file_of_its_ta
     let Some((path, link)) = profile_and_link(&directory) else {
         return;
     };
-    let device_key = {
-        let _slot = exclusive_memory_lock();
-        public_key_of(&Profile::open(&path, PASSWORD.as_bytes()).unwrap())
-    };
+    let device_key = { public_key_of(&Profile::open(&path, PASSWORD.as_bytes()).unwrap()) };
 
-    let through_the_link = {
-        let _slot = exclusive_memory_lock();
-        Profile::open(&link, PASSWORD.as_bytes()).unwrap()
-    };
+    let through_the_link = { Profile::open(&link, PASSWORD.as_bytes()).unwrap() };
 
     assert_eq!(public_key_of(&through_the_link), device_key);
     assert!(!directory.path().join("link.db.rootkey").exists());
@@ -93,10 +86,7 @@ fn a_profile_is_not_created_through_a_dangling_link() {
         return;
     }
 
-    let refused = {
-        let _slot = exclusive_memory_lock();
-        Profile::open_or_create(&link, PASSWORD.as_bytes(), SEED)
-    };
+    let refused = { Profile::open_or_create(&link, PASSWORD.as_bytes(), SEED) };
 
     assert!(refused.is_err());
     assert_eq!(file_names(directory.path()), ["link.db"]);
@@ -127,7 +117,6 @@ fn a_creation_through_a_linked_directory_ends_at_the_canonical_database() {
     }
 
     {
-        let _slot = exclusive_memory_lock();
         drop(Profile::open_or_create(&link.join("profile.db"), PASSWORD.as_bytes(), SEED).unwrap());
     }
 
@@ -147,7 +136,6 @@ fn a_profile_is_not_created_at_the_name_of_a_file_beside_another_profile() {
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     {
-        let _slot = exclusive_memory_lock();
         drop(Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap());
     }
     let before = every_entry(directory.path());
@@ -155,10 +143,7 @@ fn a_profile_is_not_created_at_the_name_of_a_file_beside_another_profile() {
     for suffix in ["-wal", ".rootkey", ".lock"] {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);
-        let refused = {
-            let _slot = exclusive_memory_lock();
-            Profile::open_or_create(Path::new(&name), PASSWORD.as_bytes(), SEED)
-        };
+        let refused = { Profile::open_or_create(Path::new(&name), PASSWORD.as_bytes(), SEED) };
 
         assert!(refused.is_err(), "{suffix}");
     }
@@ -173,10 +158,8 @@ fn a_profile_is_not_created_at_a_name_a_file_system_folds_into_another() {
     for name in ["profile.db:x", "foo.creat\u{131}ng"] {
         let directory = tempfile::tempdir().unwrap();
 
-        let refused = {
-            let _slot = exclusive_memory_lock();
-            Profile::open_or_create(&directory.path().join(name), PASSWORD.as_bytes(), SEED)
-        };
+        let refused =
+            { Profile::open_or_create(&directory.path().join(name), PASSWORD.as_bytes(), SEED) };
 
         assert!(refused.is_err(), "{name}");
         assert_eq!(

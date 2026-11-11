@@ -24,7 +24,6 @@ use super::{
     drafted, network, seed,
 };
 use crate::{
-    kdf_slots::exclusive_memory_lock,
     linking::DeviceDrafter,
     mailbox_vault::MailboxVault,
     new_device_draft::{
@@ -107,10 +106,7 @@ fn a_draft_that_a_second_draft_replaced_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let first = drafted();
     let seed = seed();
-    let second = {
-        let _slot = exclusive_memory_lock();
-        first.drafter.draft(&seed).unwrap()
-    };
+    let second = { first.drafter.draft(&seed).unwrap() };
 
     let result = first.drafter.activate_in(
         &listed(&first, &seed, device(3)),
@@ -193,7 +189,6 @@ fn a_profile_that_is_gone_before_the_open_is_not_created_again() {
 
     let facts = listed(&drafted, &seed, device(3));
     let result = {
-        let _slot = exclusive_memory_lock();
         open_activated(
             &database,
             "a password for the new device",
@@ -220,7 +215,6 @@ fn a_profile_with_another_device_id_than_the_listing_is_not_returned() {
     drop(activate(&drafted, &database).unwrap());
 
     let result = {
-        let _slot = exclusive_memory_lock();
         open_activated(
             &database,
             "a password for the new device",

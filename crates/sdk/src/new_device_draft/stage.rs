@@ -96,7 +96,8 @@ pub(super) fn write_profile(
     // (cards PS-865, PS-866), and the path is looked at again once it is held.
     let mut lock = ProfileLock::acquire(database_path).map_err(lock_failure)?;
     refuse_anything_at(database_path, ports.stat)?;
-    let key_files = KeyFiles::new(database_path, ports.files).map_err(ActivationError::Step)?;
+    let key_files = KeyFiles::with_kdf_cost(database_path, ports.files, environment.kdf_cost())
+        .map_err(ActivationError::Step)?;
     clear_an_earlier_attempt(&key_files, &mut lock, environment)?;
     match build_on_its_tier(content, (&key_files, &mut lock), (environment, choice)) {
         Ok(()) => Ok(lock),

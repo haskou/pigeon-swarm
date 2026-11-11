@@ -8,6 +8,7 @@
 //! T1 store is the counting store of `test_environment`, installed on the thread
 //! of the test. A file-system double is used only to fail the one write.
 
+use crate::profile::environment::kdf_cost_of_this_build;
 use std::path::Path;
 
 use pigeon_crypto::{
@@ -52,7 +53,7 @@ fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 fn kind_on_disk(path: &Path) -> u8 {
-    KeyFiles::new(path, &PlatformFiles)
+    KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
         .unwrap()
         .read_for_unlock()
         .unwrap()
@@ -123,7 +124,6 @@ fn is_wrong_password_or_factor(result: &Result<Profile, ProfileError>) -> bool {
 
 #[test]
 fn a_changed_password_opens_the_profile_with_the_new_password() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut profile = t2_profile(&path);
@@ -145,7 +145,6 @@ fn a_changed_password_opens_the_profile_with_the_new_password() {
 
 #[test]
 fn a_changed_password_refuses_the_old_password() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut profile = t2_profile(&path);
@@ -161,7 +160,6 @@ fn a_changed_password_refuses_the_old_password() {
 
 #[test]
 fn a_wrong_current_password_changes_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut profile = t2_profile(&path);
@@ -182,7 +180,6 @@ fn a_wrong_current_password_changes_nothing() {
 
 #[test]
 fn a_new_password_that_cannot_be_set_changes_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut profile = t2_profile(&path);
@@ -199,7 +196,6 @@ fn a_new_password_that_cannot_be_set_changes_nothing() {
 
 #[test]
 fn a_new_password_that_is_not_utf8_changes_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut profile = t2_profile(&path);
@@ -213,7 +209,6 @@ fn a_new_password_that_is_not_utf8_changes_nothing() {
 
 #[test]
 fn a_failed_key_file_write_keeps_the_old_password_valid() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut profile = t2_profile(&path);
@@ -241,7 +236,6 @@ fn a_failed_key_file_write_keeps_the_old_password_valid() {
 
 #[test]
 fn a_t1_profile_changes_its_password_with_the_factor_and_keeps_item_and_locator() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -276,7 +270,6 @@ fn a_t1_profile_changes_its_password_with_the_factor_and_keeps_item_and_locator(
 
 #[test]
 fn a_t1_profile_opens_with_the_new_password_and_refuses_the_old_one() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -294,7 +287,6 @@ fn a_t1_profile_opens_with_the_new_password_and_refuses_the_old_one() {
 
 #[test]
 fn a_t1_change_with_a_wrong_password_changes_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -314,7 +306,6 @@ fn a_t1_change_with_a_wrong_password_changes_nothing() {
 
 #[test]
 fn a_t1_change_with_a_wrong_factor_changes_nothing_and_is_one_error_with_a_wrong_password() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -336,7 +327,6 @@ fn a_t1_change_with_a_wrong_factor_changes_nothing_and_is_one_error_with_a_wrong
 
 #[test]
 fn a_temporary_store_at_a_change_writes_nothing_removes_nothing_and_says_retry() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -354,7 +344,6 @@ fn a_temporary_store_at_a_change_writes_nothing_removes_nothing_and_says_retry()
 
 #[test]
 fn a_missing_item_at_a_change_is_key_loss_and_deletes_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -372,7 +361,6 @@ fn a_missing_item_at_a_change_is_key_loss_and_deletes_nothing() {
 
 #[test]
 fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (mut profile, store) = t1_profile(&path);
@@ -392,7 +380,7 @@ fn a_new_password_that_cannot_be_set_asks_the_store_nothing() {
 /// The key file and locator of a T1 profile at `path`, for the dispatch tests
 /// that call the re-wrap without any file write.
 fn key_file_and_locator_of(path: &Path) -> (KeyFile, Option<pigeon_store::key_files::Locator>) {
-    KeyFiles::new(path, &PlatformFiles)
+    KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
         .unwrap()
         .read_for_unlock()
         .unwrap()
@@ -407,7 +395,6 @@ fn passwords() -> (Password, Password) {
 
 #[test]
 fn a_t1_key_file_without_its_locator_is_key_loss_and_asks_the_store_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let (profile, store) = t1_profile(&path);
@@ -433,7 +420,6 @@ fn a_t1_key_file_without_its_locator_is_key_loss_and_asks_the_store_nothing() {
 
 #[test]
 fn a_wrap_of_another_kind_is_wrong_adapter_and_the_store_is_asked_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     drop(t2_profile(&path));

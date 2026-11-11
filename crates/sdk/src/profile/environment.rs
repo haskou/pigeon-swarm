@@ -25,7 +25,7 @@
 //! the two below and `ExistingDevice::with_platform_clock` (PS-765).
 
 use pigeon_crypto::{
-    kdf::UnlockBudget,
+    kdf::{UnlockBudget, cost::KdfCost},
     local_protection::{MonotonicClock, PasswordRule, UnlockEnvironment, UpgradeGate},
 };
 #[cfg(not(test))]
@@ -67,6 +67,10 @@ pub(crate) struct Environment {
     /// asked for another one. A value already range-checked by
     /// [`UnlockBudget::new`], never a number or a duration of this crate.
     budget: UnlockBudget,
+    /// The Argon2id cost policy of this environment and of every key file read
+    /// beside it (ADR 0002 section 2.3, amendment 2026-11-10): always from
+    /// [`kdf_cost_of_this_build`], never a parameter of a constructor.
+    kdf_cost: KdfCost,
 }
 
 impl Environment {
@@ -155,6 +159,7 @@ impl Environment {
             os_keychain: os_keychain_of_this_build(),
             first_run_choice: FirstRunChoice::FollowSelection,
             budget: UnlockBudget::DEFAULT,
+            kdf_cost: kdf_cost_of_this_build(),
         }
     }
 
@@ -173,6 +178,22 @@ impl Environment {
     pub(crate) const fn with_first_run_choice(mut self, choice: FirstRunChoice) -> Self {
         self.first_run_choice = choice;
         self
+    }
+
+    /// This environment at the production Argon2id cost, whatever the build
+    /// picks: the unit tests of the production set (the raise, the floor and
+    /// window refusals, the end-to-end open of this crate) read and write
+    /// product wraps through it.
+    #[cfg(test)]
+    pub(crate) const fn with_production_cost(mut self) -> Self {
+        self.kdf_cost = KdfCost::PRODUCTION;
+        self
+    }
+
+    /// The Argon2id cost policy of this environment: the one the key files of
+    /// the profile are read and written under (`KeyFiles::with_kdf_cost`).
+    pub(crate) const fn kdf_cost(&self) -> KdfCost {
+        self.kdf_cost
     }
 
     /// The first-run choice of this call.
@@ -214,7 +235,7 @@ impl Environment {
             clock: self.clock.as_ref(),
             budget: self.budget,
             upgrade_gate: self.gate,
-            kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
+            kdf_cost: self.kdf_cost,
         })
     }
 }
@@ -242,6 +263,26 @@ fn gate_of_this_build() -> &'static UpgradeGate {
         static THREAD_UPGRADE_GATE: &'static UpgradeGate = Box::leak(Box::new(UpgradeGate::new()));
     }
     THREAD_UPGRADE_GATE.with(|gate| *gate)
+}
+
+/// The Argon2id cost policy of a product build: [`KdfCost::PRODUCTION`], the
+/// only value that exists there. The policy of the unit tests is chosen by the
+/// twin below, which a product build does not compile, so no product code can
+/// name the test cost (ADR 0002 section 2.3, amendment 2026-11-10; ADR 0004
+/// section 9). A caller without an [`Environment`] at hand (a read of the key
+/// file by a `Profile` method) takes the policy from here.
+#[cfg(not(test))]
+pub(crate) const fn kdf_cost_of_this_build() -> KdfCost {
+    KdfCost::PRODUCTION
+}
+
+/// The Argon2id cost policy of the unit tests of this crate: the test cost
+/// (`m` = 64 MiB, `t` = 1, no raise), so a profile opened in a unit test is
+/// written and read at that cost. A unit test of the production set takes
+/// [`Environment::with_production_cost`] instead.
+#[cfg(test)]
+pub(crate) fn kdf_cost_of_this_build() -> KdfCost {
+    pigeon_crypto::kdf::cost::test_cost::policy()
 }
 
 /// The T1 store of a product build: the adapter of this target, from the one

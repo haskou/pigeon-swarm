@@ -20,7 +20,9 @@ use super::*;
 /// clean-up sites of the sdk and their test sites, and PS-978 re-pins the table from a keylint run:
 /// 49 rows, 91 sites; PS-023 adds the two re-wrap sites of the password change (`change.rs`, one new
 /// row): 50 rows, 93 sites; the counting sender of answers in `pigeon-node` (`drop_summary.rs`) and the test peer
-/// of the half-open test (`half_open.rs`) add one site each, in two new rows: 52 rows, 95 sites.
+/// of the half-open test (`half_open.rs`) add one site each, in two new rows: 52 rows, 95 sites;
+/// the test-cost slice deletes three sdk test helpers (`create_dir_all`, `remove_dir_all` and
+/// `open_lock_file` of `src/test_files.rs`): 52 rows, 92 sites.
 fn rows() -> Vec<(String, String)> {
     table()
         .expect("the checked-in table parses")
@@ -36,7 +38,7 @@ fn the_checked_in_table_parses_and_has_the_migrated_rows() {
     assert_eq!(table.rows.len(), 52);
     assert_eq!(
         table.rows.iter().map(|row| row.sites.len()).sum::<usize>(),
-        95
+        92
     );
     assert_eq!(table.gated.len(), 2);
 }

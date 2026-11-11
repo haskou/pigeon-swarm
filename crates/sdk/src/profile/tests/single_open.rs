@@ -9,7 +9,6 @@ use pigeon_platform::profile_lock::lock_path;
 
 #[test]
 fn a_second_profile_on_the_same_file_is_refused_while_the_first_is_open() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
@@ -21,7 +20,6 @@ fn a_second_profile_on_the_same_file_is_refused_while_the_first_is_open() {
 
 #[test]
 fn every_way_to_open_the_file_is_refused_while_a_profile_is_open() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
@@ -41,7 +39,6 @@ fn every_way_to_open_the_file_is_refused_while_a_profile_is_open() {
 
 #[test]
 fn the_profile_opens_again_once_the_first_is_dropped() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     drop(Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap());
@@ -53,7 +50,6 @@ fn the_profile_opens_again_once_the_first_is_dropped() {
 
 #[test]
 fn two_profile_files_in_one_directory_are_open_together() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let _one = Profile::open_or_create(&directory.path().join("one.db"), PASSWORD.as_bytes(), SEED)
         .unwrap();
@@ -65,7 +61,6 @@ fn two_profile_files_in_one_directory_are_open_together() {
 
 #[test]
 fn a_refused_open_leaves_the_profile_files_as_they_were() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
@@ -91,7 +86,6 @@ fn the_refusal_names_no_path_and_no_secret() {
 
 #[test]
 fn the_lock_sidecar_sits_beside_the_database_and_survives_the_profile() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
 
@@ -103,7 +97,6 @@ fn the_lock_sidecar_sits_beside_the_database_and_survives_the_profile() {
 
 #[test]
 fn the_play_of_a_second_process_opens_a_second_handle_in_unit_tests_only() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
@@ -149,7 +142,6 @@ fn an_open_handed_the_lock_of_another_database_is_refused_before_any_file_is_rea
 /// The profile keeps the lock it is handed for as long as it lives.
 #[test]
 fn an_open_handed_its_own_lock_keeps_it_while_the_profile_lives() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let held = ProfileLock::acquire(&path).unwrap();

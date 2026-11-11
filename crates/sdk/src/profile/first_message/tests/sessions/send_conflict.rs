@@ -47,7 +47,6 @@ impl OtherHandle {
     pub(super) fn of(from: &Party, to: &Party) -> Self {
         let path = from.directory.path().join("profile.db");
         let profile = {
-            let _lock = exclusive_memory_lock();
             Profile::sharing_the_file(|| {
                 Profile::open_or_create(&path, PASSWORD.as_bytes(), &from.seed)
             })

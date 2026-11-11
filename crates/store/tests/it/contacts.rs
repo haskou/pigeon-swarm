@@ -11,9 +11,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::kdf_slots;
-
-use kdf_slots::exclusive_memory_lock;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -61,7 +58,6 @@ struct Profile {
 
 impl Profile {
     fn new() -> Self {
-        let _lock = exclusive_memory_lock();
         let password = Password::for_set("contacts test password").unwrap();
         let (memory, clock, gate) = (
             UnknownMemory,
@@ -74,7 +70,7 @@ impl Profile {
             clock: &clock,
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &gate,
-            kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
+            kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
         };
         let (root_key, _) = create_password_only(&password, &environment).unwrap();
         let (database_key, wrapped): (DatabaseKey, WrappedDatabaseKey) =

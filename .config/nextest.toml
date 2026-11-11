@@ -11,11 +11,11 @@
 #   also hold the cross-process `exclusive_memory_lock` around the matrix itself);
 # - the group `nested-cargo` lets one nested-cargo test run at a time (two nested
 #   builds fight over the target directory lock and double the compiler memory).
-# Memory budget of `argon2-heavy` (PS-658): value x 256 MiB per derivation x slots
-# per test process. Each test is its own process, and the `kdf_slots` copies of
-# `sdk`, `store` and `cli` allow 2 derivations per process, so the worst case is
-# max-threads x 2 x 256 MiB = 1 GiB (2 x 256 MiB = 512 MiB when a test takes one
-# slot, the usual case). The other `test-threads` slots hold light tests, and one
+# Memory budget of `argon2-heavy` (PS-658): value x 256 MiB per derivation x 1 per
+# test process (each test is its own process; the `kdf_slots` copies of `sdk` and
+# `store` are gone, PS-1128, and the one of `cli` allows 2 derivations per process
+# under a plain `cargo test`), so the worst case is max-threads x 2 x 256 MiB =
+# 1 GiB. The other `test-threads` slots hold light tests, and one
 # nested `cargo` adds ~1 GiB, so the VM (7.5 GiB) keeps a wide margin: the largest
 # container peak seen in 7 workspace runs was 2.4 GiB (sampled `docker stats`),
 # with no OOM kill. Raising the value to 3 or 4 was measured and gave no wall-time
@@ -23,21 +23,27 @@
 # 50 s between identical runs hid any gain), so it stays 2. A host with other RAM
 # sets the value so that max-threads x 2 x 256 MiB + 2.5 GiB fits in its memory
 # (PS-641); `tools/dev/nextest-groups-check.py` pins the value.
-# Profile constructors (PS-830): `nextest-groups-check.py` marks every unit-test
-# module and test binary of `pigeon-sdk` that names `Profile` or a constructor of it
-# as argon2-heavy, since opening a profile runs the production Argon2id. Three
-# modules that only name the type (`profile::test_environment`, `profile::sharing`,
-# `scripted`: test support with no Argon2 test of its own) are grouped too, because
-# the check reads the word, not the meaning; that over-groups nothing that runs.
-# The same holds for the `linking::*` unit modules that name `linking::test_support`
-# (the check marks `test_support` in `pigeon-sdk`: its `Existing::profile()` opens a
-# profile): most of them only take its clock or seed, and run in the group for it.
+# The production set (PS-1128). `argon2-heavy` keeps its name; its filter is the
+# list of the tests that derive at the production cost (label `argon2-production`):
+# the vectors, floor, window and raise tests of `pigeon-crypto`, and of the other
+# crates only what shows the product reader, writer or raise end to end, the
+# sdk modules that open a profile through the product constructors (integration
+# binaries link the library without `cfg(test)`, so they are at the production
+# cost), the raise tests of the sdk unit tests (`profile::environment::tests`,
+# `profile::tests::raise`, `profile::tests::key_protection::raise`: the test cost
+# never raises), one open of `pigeon-store` (`production_cost`) and the `pigeon-cli`
+# tests, which spawn the binary or call the product constructors. Every other
+# test of `pigeon-sdk` and `pigeon-store` runs the test cost (ADR
+# 0002 section 2.3, amendment 2026-11-10: `m` = 64 MiB, `t` = 1) outside any
+# group, in parallel with the others. A test that derives at the production cost
+# outside this filter fails at run time: `pigeon-crypto` `argon2_group` panics
+# under nextest, naming the test (PS-832). `tools/dev/nextest-groups-check.py` no
+# longer scans for Argon2 calls (a source scan cannot tell the two costs apart);
+# it checks the `nested-cargo` markers, that every package, binary and module a
+# filter names exists, and the dev-dependency that compiles the holder in.
 # A test is in one group only (the first override that matches wins), so a test
 # that is both goes to `nested-cargo`, the stricter group; the order of the two
 # overrides below is that rule. Nothing is skipped and no retry is added.
-# `tools/dev/nextest-groups-check.py` (run by `just test`) finds the heavy tests
-# by their source and fails when one is outside its group; the filters name each
-# binary or unit-test module, so a new heavy test is added here (docs/dev.md).
 # Merged test binaries (SL-HOLD-S02S07, S07). A per-crate test merge turns the
 # integration binaries of a crate into the modules of one `tests/it/main.rs` binary
 # named `it`; the module is the old file stem, so a test is `x::name`. nextest
@@ -135,45 +141,14 @@ filter = """
     | test(/^local_protection::factor_modes::os_keychain::rewrap::tests::/)
   ))
 | (package(pigeon-sdk) & (
-    binary(argon2id_raise_on_open)
-    | binary(it) | binary(node_wire) | binary(os_keychain_profile_daemon)
-    | test(/^profile::key_protection::/)
-    | test(/^identity::tests::/) | test(/^kdf_slots::/) | test(/^profile::tests::/)
-    | test(/^profile::first_message::tests::/) | test(/^profile::own_records::tests::/)
-    | test(/^profile::received_grants::tests::/)
-    | test(/^profile::linked_grants::tests::/)
-    | test(/^profile::pending_publication::tests::/)
-    | test(/^profile::activation_records::tests::/)
-    | test(/^linking::existing::step_four::tests::/)
-    | test(/^linking::existing::route::tests::/)
-    | test(/^linking::existing::tests::/)
-    | test(/^linking::existing::accept::tests::/)
-    | test(/^linking::new_device::tests::/)
-    | test(/^linking::test_support::/)
-    | test(/^linking::grants::tests::/) | test(/^linking::invitation::tests::/)
-    | test(/^linking::offer::tests::/) | test(/^linking::payload::tests::/)
-    | test(/^linking::provisioning::tests::/) | test(/^linking::receive::tests::/)
-    | test(/^linking::reply::tests::/) | test(/^linking::sent_accounts::tests::/)
-    | test(/^linking::source_tests::/)
-    | test(/^profile::own_observation::tests::/)
-    | test(/^profile::own_exit::tests::/)
-    | test(/^profile::own_standing::tests::/)
-    | test(/^own_list::tests::/) | test(/^revocation::tests::/)
-    | test(/^recovery::tests::/)
-    | test(/^profile::test_environment::/) | test(/^profile::sharing::/) | test(/^scripted::/)
-    | test(/^profile::environment::tests::/)
-    | test(/^profile::stored_contacts::tests::/)
-    | test(/^new_device_draft::tests::/)
-  ))
-| (package(pigeon-store) & (
-    (binary(it) & (
-        test(/^batch_sequence::/) | test(/^contacts::/) | test(/^database::/)
-        | test(/^device_state::/) | test(/^kdf_slots::/) | test(/^kdf_slots_semantics::/)
-        | test(/^key_file_attempts::/) | test(/^key_files::/) | test(/^mailbox_common::/)
-        | test(/^own_mailboxes::/) | test(/^own_records::/) | test(/^private_prekeys::/)
-        | test(/^profile_records::/) | test(/^received_grants::/) | test(/^transaction::/)
+    binary(argon2id_raise_on_open) | binary(node_wire) | binary(os_keychain_profile_daemon)
+    | (binary(it) & (
+        test(/^linking_existing_device::/) | test(/^linking_new_device::/)
+        | test(/^linking_provisioning::/) | test(/^recovery::/)
       ))
-    | test(/^device_state::tests::/)
+    | test(/^profile::environment::tests::/) | test(/^profile::tests::raise::/)
+    | test(/^profile::tests::key_protection::raise::/)
   ))
+| (package(pigeon-store) & binary(it) & test(/^production_cost::/))
 """
 test-group = "argon2-heavy"

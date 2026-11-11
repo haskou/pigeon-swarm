@@ -7,10 +7,7 @@ use super::{
     ActivationRecords, FORMAT, GrantsPending, LISTED_RECORD, OVERFLOW_LEN, OVERFLOW_RECORD,
     OverflowCount,
 };
-use crate::{
-    kdf_slots::{KdfSlot, exclusive_memory_lock},
-    profile::{Profile, ProfileError},
-};
+use crate::profile::{Profile, ProfileError};
 
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &[u8] = b"activation records test password";
@@ -18,18 +15,15 @@ const INITIATOR: [u8; 32] = [0x3C; 32];
 
 struct Disk {
     _directory: tempfile::TempDir,
-    _slot: KdfSlot,
     profile: Profile,
 }
 
 fn disk() -> Disk {
-    let slot = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let profile =
         Profile::open_or_create(&directory.path().join("profile.db"), PASSWORD, SEED).unwrap();
     Disk {
         _directory: directory,
-        _slot: slot,
         profile,
     }
 }

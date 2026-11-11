@@ -342,12 +342,15 @@ is silent until the dependency arrives).
 
 ## 9. Dev-only edges to `pigeon-crypto` for the Argon2 group holder (amendment, card PS-832)
 
-**Context.** Every Argon2id derivation of the password KDF allocates a matrix of 256 MiB or more (ADR 0002
-section 2.4), and `.config/nextest.toml` caps how many run at once by putting the tests that derive into the
-nextest group `argon2-heavy`. Card PS-832 makes the one Argon2id entry of `pigeon-crypto`
+**Context.** A derivation of the password KDF at the production cost allocates a matrix of 256 MiB or more (ADR 0002
+section 2.4), and `.config/nextest.toml` caps how many run at once by putting the tests that derive at that cost
+into the nextest group `argon2-heavy`. Card PS-832 makes the production entry of `pigeon-crypto`
 (`kdf::derivation::argon2id`) fail a nextest test outside that group (`crates/crypto/src/argon2_group.rs`). The
 check is compiled only under `cfg(test)` or the `test-support` feature of `pigeon-crypto`, so a product build never
-carries it (`tools/dev/product-artifact-check.sh`, marker `argon2_group`). A test build of another crate gets it
+carries it (`tools/dev/product-artifact-check.sh`, marker `argon2_group`). The test-cost policy of the ADR 0002
+amendment of 2026-11-10 (`kdf::cost::test_cost`, 64 MiB) is a second Argon2id entry, gated by the same
+`test-support` feature and reached only through the hook-free `argon2id_core`, so a test at the test cost runs
+outside the group; the same marker rule (`test_cost` in `PAC_MARKERS`) keeps it out of every product artifact. A test build of another crate gets it
 only when its own graph enables the feature: `cargo nextest run --workspace` unifies it from any dev-dependency
 of the workspace, but `cargo nextest run -p <crate>` does not. The security review of PS-832 judged a crate whose
 `-p` run derives without the check an escape. `pigeon-sdk`, `pigeon-store` and `pigeon-node` already have a

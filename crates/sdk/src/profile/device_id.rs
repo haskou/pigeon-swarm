@@ -218,7 +218,11 @@ pub(super) fn create_database(
     let super::held_lock::HeldLock::Held(mut lock) = super::error::take_the_lock(path)? else {
         return Err(ProfileError::AlreadyOpen);
     };
-    let files = KeyFiles::new(path, &PlatformFiles)?;
+    let files = KeyFiles::with_kdf_cost(
+        path,
+        &PlatformFiles,
+        super::environment::kdf_cost_of_this_build(),
+    )?;
     create_database_as(path, key, (requested, false), account, (&files, &mut lock))
 }
 

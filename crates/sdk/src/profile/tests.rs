@@ -37,6 +37,7 @@ mod change_password;
 mod device_id;
 mod key_file_lock;
 mod key_protection;
+mod raise;
 mod removal;
 mod root_key_hedge;
 mod single_open;
@@ -44,7 +45,6 @@ mod stored_seed;
 
 use super::test_environment::UnknownMemory;
 use super::*;
-use crate::kdf_slots::exclusive_memory_lock;
 
 const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &str = "correct horse battery staple";
@@ -78,7 +78,6 @@ fn public_key_of(profile: &Profile) -> Vec<u8> {
 
 #[test]
 fn a_new_profile_is_a_database_and_its_key_file() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
 
     Profile::open_or_create(&database_path(&directory), PASSWORD.as_bytes(), SEED).unwrap();
@@ -91,7 +90,6 @@ fn a_new_profile_is_a_database_and_its_key_file() {
 
 #[test]
 fn reopening_gives_the_same_registration_id_and_auth_key() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
 
@@ -107,7 +105,6 @@ fn reopening_gives_the_same_registration_id_and_auth_key() {
 
 #[test]
 fn two_profiles_have_different_auth_keys() {
-    let _lock = exclusive_memory_lock();
     let (first_directory, second_directory) =
         (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
 
@@ -123,7 +120,6 @@ fn two_profiles_have_different_auth_keys() {
 
 #[test]
 fn a_wrong_password_is_refused_and_changes_no_file() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
@@ -204,7 +200,6 @@ fn a_database_file_without_a_key_file_is_refused_and_no_key_file_is_written() {
 
 #[test]
 fn neither_the_password_nor_the_seed_is_on_disk() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     Profile::open_or_create(&database_path(&directory), PASSWORD.as_bytes(), SEED).unwrap();
 
@@ -218,7 +213,6 @@ fn neither_the_password_nor_the_seed_is_on_disk() {
 
 #[test]
 fn a_missing_database_file_is_refused_and_not_silently_recreated() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
@@ -238,7 +232,6 @@ const OTHER_SEED: &[u8] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnop
 
 #[test]
 fn a_profile_refuses_the_seed_of_another_account_without_echoing_it() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
@@ -270,7 +263,6 @@ fn a_new_profile_can_be_checked_before_the_seed_is_shown() {
 
 #[test]
 fn a_new_profile_is_not_checked_over_an_existing_one() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
@@ -317,7 +309,6 @@ const DEVICE_STATE_RECORD: &str = "device.state.v1";
 
 #[test]
 fn a_seed_of_another_account_is_refused_before_any_device_state_is_written() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     // A profile bound to SEED that holds no device state yet.
@@ -348,7 +339,6 @@ fn a_seed_of_another_account_is_refused_before_any_device_state_is_written() {
 
 #[test]
 fn of_two_open_handles_only_the_first_to_claim_an_id_keeps_it() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let first = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
@@ -375,7 +365,6 @@ fn of_two_open_handles_only_the_first_to_claim_an_id_keeps_it() {
 
 #[test]
 fn an_id_is_not_handed_out_twice_by_the_same_claims() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let profile =
         Profile::open_or_create(&database_path(&directory), PASSWORD.as_bytes(), SEED).unwrap();
@@ -388,7 +377,6 @@ fn an_id_is_not_handed_out_twice_by_the_same_claims() {
 
 #[test]
 fn a_store_failure_while_claiming_is_reported_by_finish_and_stops_the_claims() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let profile =
         Profile::open_or_create(&database_path(&directory), PASSWORD.as_bytes(), SEED).unwrap();
@@ -406,27 +394,9 @@ fn a_store_failure_while_claiming_is_reported_by_finish_and_stops_the_claims() {
 
 // ---- PS-417: the raised wrap and an injected file system ------------------------
 
-/// Reports 2.5 GiB of RAM and plenty free: the policy of ADR 0002 section 2.5
-/// then allows exactly one step (256 to 320 MiB), so an unlock raises.
-struct RoomForOneStep;
-
-impl MemoryProbe for RoomForOneStep {
-    fn read(&self) -> Option<MemInfo> {
-        const GIB: u64 = 1024 * 1024 * 1024;
-        Some(MemInfo {
-            available: 64 * GIB,
-            total: GIB * 5 / 2,
-        })
-    }
-}
-
 /// A clock that advances one millisecond per reading: a fast unlock.
 fn fast_clock() -> ManualMonotonicClock {
     ManualMonotonicClock::stepping(Duration::from_millis(1))
-}
-
-fn raising_environment() -> Environment {
-    Environment::with_ports(Box::new(RoomForOneStep), Box::new(fast_clock()))
 }
 
 /// The real file system that can be told to fail its writes, and counts the
@@ -559,53 +529,27 @@ fn open_with(
     Profile::open_in(path, PASSWORD.as_bytes(), &seed, files, environment)
 }
 
+/// The unit tests of this crate write their profiles at the test cost (ADR 0002
+/// section 2.3, amendment 2026-11-10): `m` = 64 MiB, `t` = 1, `p` = 4 in the KDF
+/// header of the key file, `kdf_cost_of_this_build` of the test build.
 #[test]
-fn an_unlock_that_may_raise_stores_the_raised_wrap() {
-    let _lock = exclusive_memory_lock();
+fn sdk_unit_test_profiles_are_written_at_the_test_cost() {
+    // The key file version (1), the wrap preamble (4) and `alg`, `version` (2)
+    // come first; then `m`, `t` and `p`, four bytes each, little endian.
+    const MEMORY_OFFSET: usize = 7;
     let directory = tempfile::tempdir().unwrap();
-    let path = existing_profile(&directory);
-    let before = key_file_bytes(&directory);
-    let files = WritesFail::new(false);
+    existing_profile(&directory);
+    let key_file = key_file_bytes(&directory);
+    let field = |index: usize| {
+        let start = MEMORY_OFFSET + 4 * index;
+        u32::from_le_bytes(key_file[start..start + 4].try_into().unwrap())
+    };
 
-    open_with(&path, &files, &raising_environment()).unwrap();
-
-    // This is the control of the next test: the injected environment really
-    // makes the unlock raise, and the key file is the one that changes.
-    assert_eq!(files.attempts.load(Ordering::SeqCst), 1);
-    assert_ne!(key_file_bytes(&directory), before);
-    Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-}
-
-#[test]
-fn a_failed_write_of_the_raised_wrap_only_warns_and_the_unlock_succeeds() {
-    let _lock = exclusive_memory_lock();
-    let directory = tempfile::tempdir().unwrap();
-    let path = existing_profile(&directory);
-    let before = key_file_bytes(&directory);
-    let files = WritesFail::new(true);
-    let warnings = Warnings::default();
-
-    let opened = tracing::subscriber::with_default(warnings.clone(), || {
-        open_with(&path, &files, &raising_environment())
-    });
-
-    let profile = opened.expect("the unlock failed because the raised wrap was not stored");
-    assert_eq!(files.attempts.load(Ordering::SeqCst), 1);
     assert_eq!(
-        key_file_bytes(&directory),
-        before,
-        "the old wrap was changed"
+        (field(0), field(1), field(2)),
+        (65_536, 1, 4),
+        "m, t and p of the KDF header"
     );
-    let warnings = warnings.0.lock().unwrap();
-    assert_eq!(warnings.len(), 1, "expected one warning, got {warnings:?}");
-    assert!(warnings[0].contains("could not be stored"), "{warnings:?}");
-    assert!(warnings[0].contains("file system error"), "{warnings:?}");
-    assert!(!warnings[0].contains(PASSWORD), "{warnings:?}");
-    // The old wrap still opens, and the profile is the same one.
-    let expected = public_key_of(&profile);
-    drop(profile);
-    let again = Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap();
-    assert_eq!(public_key_of(&again), expected);
 }
 
 // ---- PS-248: the mode of the key files and of the database ----------------------
@@ -618,7 +562,6 @@ fn quiet_environment() -> Environment {
 /// reported once, and set back to 0600 only after a successful unlock.
 #[test]
 fn a_widened_key_file_is_reported_once_and_tightened_after_a_successful_unlock() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let key_file = directory.path().join("profile.db.rootkey");
@@ -655,7 +598,6 @@ fn a_widened_key_file_is_reported_once_and_tightened_after_a_successful_unlock()
 /// password changes no file.
 #[test]
 fn a_failed_unlock_leaves_a_widened_key_file_widened() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let key_file = directory.path().join("profile.db.rootkey");
@@ -687,7 +629,6 @@ fn a_failed_unlock_leaves_a_widened_key_file_widened() {
 /// owner-only, like the key files next to it.
 #[test]
 fn a_new_profile_database_is_created_with_mode_0600() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
 
     Profile::open_or_create(&database_path(&directory), PASSWORD.as_bytes(), SEED).unwrap();
@@ -790,7 +731,6 @@ impl FileSystem for ModeFaults {
 /// is reported, not refused; the unlock goes on and no secret is in the report.
 #[test]
 fn a_key_file_mode_that_cannot_be_read_is_reported_and_the_unlock_succeeds() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let key_file = directory.path().join("profile.db.rootkey");
@@ -825,7 +765,6 @@ fn a_key_file_mode_that_cannot_be_read_is_reported_and_the_unlock_succeeds() {
 /// for the next start.
 #[test]
 fn a_mode_that_cannot_be_set_back_is_reported_once_and_the_unlock_succeeds() {
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = existing_profile(&directory);
     let key_file = directory.path().join("profile.db.rootkey");

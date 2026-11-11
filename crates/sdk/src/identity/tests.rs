@@ -2,7 +2,6 @@
 //! Tests of the identity creation and publication use cases, over a directory
 //! double that replaces the transport only: seeds, keys and records are real.
 
-use crate::kdf_slots::exclusive_memory_lock;
 use std::{
     collections::BTreeSet,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -88,7 +87,6 @@ fn created_identity() -> Created {
         panic!("the asked group was refused");
     };
     let directory = tempfile::tempdir().unwrap();
-    let _lock = exclusive_memory_lock();
     let identity = confirmed
         .open_profile(&directory.path().join("profile.db"), PASSWORD.as_bytes())
         .unwrap();
@@ -361,7 +359,6 @@ async fn the_ids_are_used_even_when_the_node_refuses_the_batch() {
 /// The identity of `created` still holds its profile, so this handle plays
 /// another process on the file and skips the single-open lock (card PS-730).
 fn reopened_profile(created: &Created) -> Result<Profile, ProfileError> {
-    let _lock = exclusive_memory_lock();
     Profile::sharing_the_file(|| {
         Profile::open_or_create(
             &created.database_path(),

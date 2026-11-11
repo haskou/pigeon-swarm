@@ -136,7 +136,6 @@ impl Existing {
     pub(crate) fn profile(&self) -> (tempfile::TempDir, crate::profile::Profile) {
         const PASSWORD: &[u8] = b"linking unit test profile password";
         let directory = tempfile::tempdir().expect("profile directory");
-        let _slot = crate::kdf_slots::exclusive_memory_lock();
         let profile = crate::profile::Profile::open_or_create(
             &directory.path().join("profile.db"),
             PASSWORD,

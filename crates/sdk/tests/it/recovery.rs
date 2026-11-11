@@ -1117,6 +1117,37 @@ async fn a_bundle_the_node_refuses_after_the_list_keeps_the_profile() {
     assert_profile_is_kept_and_listed(&address, &first.seed, &directory).await;
 }
 
+/// The integration tests of this crate link the library without `cfg(test)`, so
+/// every profile they open through the product constructors is written at the
+/// production tuple (ADR 0002 section 2.3: `m` of at least 256 MiB, `t` = 3,
+/// `p` = 4), never at the test cost of the unit tests.
+#[test]
+fn an_integration_profile_is_written_at_the_production_tuple() {
+    // The key file version (1), the wrap preamble (4) and `alg`, `version` (2)
+    // come first; then `m`, `t` and `p`, four bytes each, little endian.
+    const MEMORY_OFFSET: usize = 7;
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("profile.db");
+    drop(
+        Profile::open_or_create(
+            &database,
+            PASSWORD.as_bytes(),
+            b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+        )
+        .unwrap(),
+    );
+    let mut key_file_name = database.as_os_str().to_owned();
+    key_file_name.push(".rootkey");
+    let key_file = std::fs::read(key_file_name).unwrap();
+    let field = |index: usize| {
+        let start = MEMORY_OFFSET + 4 * index;
+        u32::from_le_bytes(key_file[start..start + 4].try_into().unwrap())
+    };
+
+    assert!(field(0) >= 262_144, "m is at least 256 MiB");
+    assert_eq!((field(1), field(2)), (3, 4), "t and p of the product tuple");
+}
+
 mod conflict_merge;
 mod device_list_reconcile;
 mod finish;

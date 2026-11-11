@@ -4,6 +4,7 @@
 //! step that can fail has a test that names what is left (module
 //! documentation of `activate`).
 
+use crate::profile::environment::kdf_cost_of_this_build;
 use crate::test_files;
 use std::{
     fs, io,
@@ -32,7 +33,6 @@ use pigeon_store::{
 
 use super::{Drafted, drafted, network, seed};
 use crate::{
-    kdf_slots::exclusive_memory_lock,
     mailbox_vault::MailboxVault,
     new_device_draft::{
         ActivationError,
@@ -153,7 +153,6 @@ pub(super) fn activate_facts(
     facts: &LinkedFacts<'_>,
     database: &Path,
 ) -> Result<Profile, ActivationError> {
-    let _slot = exclusive_memory_lock();
     drafted.drafter.activate_in(
         facts,
         database,
@@ -171,7 +170,6 @@ pub(super) fn activate_through(
     ports: &Ports<'_>,
 ) -> Result<Profile, ActivationError> {
     let seed = seed();
-    let _slot = exclusive_memory_lock();
     drafted
         .drafter
         .activate_in(&listed(drafted, &seed, device(DEVICE)), database, ports)
@@ -370,7 +368,8 @@ fn a_crash_after_the_rename_leaves_a_profile_that_opens_with_the_password_alone(
     let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 0, 0);
     {
         let secrets = locked(&drafted.items);
-        let key_files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+        let key_files =
+            KeyFiles::with_kdf_cost(&database, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
         let mut lock = ProfileLock::acquire(&database).unwrap();
         crate::new_device_draft::stage::build(
             &secrets,
@@ -382,10 +381,7 @@ fn a_crash_after_the_rename_leaves_a_profile_that_opens_with_the_password_alone(
         .unwrap();
     }
 
-    let profile = {
-        let _slot = exclusive_memory_lock();
-        Profile::open(&database, PASSWORD.as_bytes()).unwrap()
-    };
+    let profile = { Profile::open(&database, PASSWORD.as_bytes()).unwrap() };
 
     assert_eq!(profile.device_id(), device(DEVICE));
     let account = profile.stored_account().unwrap();
@@ -400,10 +396,7 @@ fn an_activated_profile_reopens_with_the_password_alone() {
     let drafted = with_mailboxes();
     drop(activate(&drafted, &database).unwrap());
 
-    let reopened = {
-        let _slot = exclusive_memory_lock();
-        Profile::open(&database, PASSWORD.as_bytes()).unwrap()
-    };
+    let reopened = { Profile::open(&database, PASSWORD.as_bytes()).unwrap() };
 
     assert_eq!(reopened.device_id(), device(DEVICE));
     let expected = AccountId::of(&seed().identity().unwrap().public_key().unwrap());
@@ -441,7 +434,6 @@ fn the_device_id_is_stored_where_the_profile_reads_it() {
     let drafted = drafted();
     drop(activate(&drafted, &database).unwrap());
 
-    let _slot = exclusive_memory_lock();
     let same = Profile::open_or_create_as_device(
         &database,
         PASSWORD.as_bytes(),
@@ -968,10 +960,7 @@ fn an_activation_whose_directory_sync_fails_returns_no_profile_and_the_profile_o
     );
     assert_eq!(names(&directory), ["profile.db", "profile.db.rootkey"]);
     assert!(still_holds_everything(&drafted));
-    let opened = {
-        let _slot = exclusive_memory_lock();
-        Profile::open(&database, PASSWORD.as_bytes()).unwrap()
-    };
+    let opened = { Profile::open(&database, PASSWORD.as_bytes()).unwrap() };
     assert_eq!(opened.device_id(), device(DEVICE));
     drop(opened);
     assert!(matches!(

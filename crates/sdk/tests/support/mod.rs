@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Real device state for the `sdk` tests: a root key from the real
-//! password-only unlock chain (Argon2id at its production cost), a real
+//! password-only unlock chain (Argon2id at the test cost of ADR 0002 section
+//! 2.3, amendment 2026-11-10: the fixture reads and writes no key file), a real
 //! `SQLCipher` database file per device and `DeviceState::load_or_create` on
 //! it. No doubles.
 
@@ -88,11 +89,11 @@ pub fn confirmed_profile_for_seed(
 }
 
 /// The profile root key, derived once per test process: every test device
-/// has its own database, but they share one unlock.
+/// has its own database, but they share one unlock. It is derived at the test
+/// cost: no key file carries it, so no product reader meets its header.
 pub fn root_key() -> &'static RootKey {
     static ROOT_KEY: OnceLock<RootKey> = OnceLock::new();
     ROOT_KEY.get_or_init(|| {
-        let _lock = exclusive_memory_lock();
         let password = Password::for_set("sdk test device password").unwrap();
         let (memory, clock, gate) = (
             UnknownMemory,
@@ -105,7 +106,7 @@ pub fn root_key() -> &'static RootKey {
             clock: &clock,
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &gate,
-            kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
+            kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
         };
         #[expect(
             clippy::disallowed_methods,

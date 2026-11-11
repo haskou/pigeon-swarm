@@ -79,8 +79,6 @@ pub mod error;
 #[cfg(test)]
 mod hedge_probe;
 pub mod identity;
-#[cfg(test)]
-mod kdf_slots;
 pub mod libp2p_node;
 pub mod linking;
 pub mod linking_code;

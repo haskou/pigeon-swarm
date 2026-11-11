@@ -13,7 +13,6 @@ use pigeon_store::{
 };
 
 use crate::{
-    kdf_slots::{KdfSlot, exclusive_memory_lock},
     linking::{
         CarriedGrant, GrantSender, plan_grants,
         test_support::{
@@ -34,18 +33,15 @@ const ROOM_FOR_TWO_GRANTS: usize = 2 * (64 + 329);
 struct Disk {
     _directory: tempfile::TempDir,
     path: PathBuf,
-    _lock: KdfSlot,
 }
 
 impl Disk {
     fn new() -> (Self, Profile) {
-        let lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let disk = Self {
             _directory: directory,
             path,
-            _lock: lock,
         };
         let profile = disk.open();
         (disk, profile)

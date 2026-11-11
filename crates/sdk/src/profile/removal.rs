@@ -22,6 +22,7 @@
 use pigeon_platform::keystore::FactorSource;
 use pigeon_store::key_files::{FileSystem, KeyFiles, ProfileRemoved};
 
+use super::environment::kdf_cost_of_this_build;
 use super::{HeldLock, Profile, ProfileError};
 
 impl Profile {
@@ -61,7 +62,8 @@ impl Profile {
         match lock {
             HeldLock::Held(mut lock) => {
                 let removed =
-                    KeyFiles::new(&database_path, files)?.remove_profile(&mut lock, source)?;
+                    KeyFiles::with_kdf_cost(&database_path, files, kdf_cost_of_this_build())?
+                        .remove_profile(&mut lock, source)?;
                 // Released only now, after the last removal.
                 drop(lock);
                 Ok(removed)

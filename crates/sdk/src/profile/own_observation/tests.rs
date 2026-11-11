@@ -26,9 +26,7 @@ use pigeon_crypto::{
 use pigeon_store::own_device_notices::StoredNotice;
 
 use super::OwnDeviceEvent;
-use crate::{
-    error::SdkError, identity::AccountCreation, kdf_slots::exclusive_memory_lock, profile::Profile,
-};
+use crate::{error::SdkError, identity::AccountCreation, profile::Profile};
 
 mod answers;
 mod cap;
@@ -103,7 +101,6 @@ impl Scene {
     }
 
     fn open_at(path: &std::path::Path) -> Profile {
-        let _lock = exclusive_memory_lock();
         Profile::open_or_create(path, PASSWORD.as_bytes(), SEED).unwrap()
     }
 

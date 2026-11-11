@@ -10,6 +10,7 @@
 //! of the test, so the environments the product code makes itself see it. A
 //! file-system double is used only to fail one write.
 
+use crate::profile::environment::kdf_cost_of_this_build;
 use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -36,6 +37,8 @@ use super::super::{
     },
 };
 use super::*;
+
+mod raise;
 
 /// The kind byte of tier T1, `os-keychain` (ADR 0008 section 2.8).
 const T1_KIND: u8 = 0x10;
@@ -76,7 +79,7 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 
 /// The kind byte of the key file at `path`.
 fn kind_on_disk(path: &Path) -> u8 {
-    KeyFiles::new(path, &PlatformFiles)
+    KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
         .unwrap()
         .read_for_unlock()
         .unwrap()
@@ -86,7 +89,7 @@ fn kind_on_disk(path: &Path) -> u8 {
 
 /// The payload of the T1 locator of the key file at `path`.
 fn t1_name_on_disk(path: &Path) -> Vec<u8> {
-    let (_, locator) = KeyFiles::new(path, &PlatformFiles)
+    let (_, locator) = KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build())
         .unwrap()
         .read_for_unlock()
         .unwrap();
@@ -163,7 +166,8 @@ fn create_over(
 /// the creation and the activation run it.
 fn clean_up_at(store: &CountingKeyStore, path: &Path) {
     with_key_store(store, || {
-        let files = KeyFiles::new(path, &PlatformFiles).unwrap();
+        let files =
+            KeyFiles::with_kdf_cost(path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
         let mut lock = ProfileLock::acquire(path).unwrap();
         clean_up_under_lock(&files, &mut lock, &Environment::for_open());
     });
@@ -336,7 +340,6 @@ impl FileSystem for OneWriteFails {
 
 #[test]
 fn a_new_profile_on_an_answering_store_is_t1() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -371,7 +374,6 @@ fn a_new_profile_on_an_answering_store_is_t1() {
 
 #[test]
 fn a_new_profile_without_a_store_is_t2_with_no_locator() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::answering(Availability::Absent));
@@ -389,7 +391,6 @@ fn a_new_profile_without_a_store_is_t2_with_no_locator() {
 
 #[test]
 fn a_temporary_store_writes_nothing_and_asks_nothing_more() {
-    let _memory = exclusive_memory_lock();
     for reason in [
         TemporaryReason::StoreLocked,
         TemporaryReason::ServiceUnavailable,
@@ -413,7 +414,6 @@ fn a_temporary_store_writes_nothing_and_asks_nothing_more() {
 
 #[test]
 fn a_refused_password_or_database_file_asks_the_store_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -434,7 +434,6 @@ fn a_refused_password_or_database_file_asks_the_store_nothing() {
 
 #[test]
 fn check_new_refuses_on_a_temporary_store_before_a_seed_is_shown() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::answering(Availability::Temporary(
@@ -468,7 +467,6 @@ fn check_new_refuses_on_a_temporary_store_before_a_seed_is_shown() {
 
 #[test]
 fn an_existing_profile_never_asks_the_selection() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let absent = CountingKeyStore::new(Script::answering(Availability::Absent));
@@ -486,7 +484,6 @@ fn an_existing_profile_never_asks_the_selection() {
 
 #[test]
 fn a_recovered_profile_is_t1() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -508,7 +505,6 @@ fn a_recovered_profile_is_t1() {
 /// K5: what the explicit password-only choice does, row by row.
 #[test]
 fn the_explicit_password_only_choice_acts_only_on_a_refusal_before_a_write() {
-    let _memory = exclusive_memory_lock();
     let mut prepare_temporary = Script::present();
     prepare_temporary.prepare = Some(LOCKED);
     let mut create_temporary = Script::present();
@@ -555,7 +551,6 @@ fn the_explicit_password_only_choice_acts_only_on_a_refusal_before_a_write() {
 
 #[test]
 fn without_the_choice_a_refusal_before_a_write_is_temporary_and_writes_only_the_entry() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut script = Script::present();
@@ -572,7 +567,6 @@ fn without_the_choice_a_refusal_before_a_write_is_temporary_and_writes_only_the_
 
 #[test]
 fn a_record_refused_on_a_damaged_list_is_temporary_and_the_choice_gives_t2() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     test_files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
@@ -599,7 +593,6 @@ fn a_record_refused_on_a_damaged_list_is_temporary_and_the_choice_gives_t2() {
 
 #[test]
 fn an_unusable_stale_t1_locator_refuses_the_record_and_the_choice_gives_t2() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     test_files::write(sibling(&path, T1_LOCATOR), b"left by a crash").unwrap();
@@ -626,7 +619,6 @@ fn an_unusable_stale_t1_locator_refuses_the_record_and_the_choice_gives_t2() {
 
 #[test]
 fn a_t1_key_file_write_refused_before_it_writes_lets_the_choice_give_t2() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -657,7 +649,6 @@ fn a_t1_key_file_write_refused_before_it_writes_lets_the_choice_give_t2() {
 
 #[test]
 fn once_the_t1_key_file_write_began_the_choice_gives_no_fallback() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -687,7 +678,6 @@ fn once_the_t1_key_file_write_began_the_choice_gives_no_fallback() {
 /// hide itself. This one fails only the first, so a fallback would succeed.
 #[test]
 fn a_failed_t1_key_file_write_gives_no_t2_key_file_under_the_choice() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -716,7 +706,6 @@ fn a_failed_t1_key_file_write_gives_no_t2_key_file_under_the_choice() {
 /// answer now is a refusal the choice lowers; a store that lost its key is not.
 #[test]
 fn a_store_that_answers_key_loss_to_the_name_request_is_not_lowered_by_the_choice() {
-    let _memory = exclusive_memory_lock();
     for reason in [KeyLossReason::KeyMissing, KeyLossReason::KeyRejected] {
         let directory = tempfile::tempdir().unwrap();
         let path = database_path(&directory);
@@ -746,7 +735,6 @@ fn a_store_that_answers_key_loss_to_the_name_request_is_not_lowered_by_the_choic
 
 #[test]
 fn a_crash_after_the_record_before_create_item_leaves_a_listed_name_and_no_item() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut script = Script::present();
@@ -776,7 +764,6 @@ fn a_crash_after_the_record_before_create_item_leaves_a_listed_name_and_no_item(
 
 #[test]
 fn a_create_item_without_a_reply_leaves_an_item_the_next_clean_up_deletes() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut script = Script::present();
@@ -797,7 +784,6 @@ fn a_create_item_without_a_reply_leaves_an_item_the_next_clean_up_deletes() {
 
 #[test]
 fn a_crash_after_create_before_the_wrap_leaves_an_item_the_next_clean_up_deletes() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut script = Script::present();
@@ -817,7 +803,6 @@ fn a_crash_after_create_before_the_wrap_leaves_an_item_the_next_clean_up_deletes
 
 #[test]
 fn a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -847,7 +832,6 @@ fn a_durable_wrap_with_its_name_still_listed_is_dropped_without_a_call() {
 
 #[test]
 fn a_failed_rollback_removal_is_finished_by_the_next_clean_up() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let mut script = Script::present();
@@ -867,7 +851,6 @@ fn a_failed_rollback_removal_is_finished_by_the_next_clean_up() {
 
 #[test]
 fn a_failed_locator_or_key_file_write_keeps_the_entry_and_the_sdk_removes_nothing() {
-    let _memory = exclusive_memory_lock();
     for files in [
         OneWriteFails::new(Failure::Locator),
         OneWriteFails::new(Failure::KeyFile),
@@ -897,7 +880,6 @@ fn a_failed_locator_or_key_file_write_keeps_the_entry_and_the_sdk_removes_nothin
 
 #[test]
 fn a_key_file_linked_whose_write_reports_failure_is_dropped_live_and_never_removed() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -925,7 +907,6 @@ fn a_key_file_linked_whose_write_reports_failure_is_dropped_live_and_never_remov
 
 #[test]
 fn a_t1_profile_reopens_with_password_and_factor() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -945,7 +926,6 @@ fn a_t1_profile_reopens_with_password_and_factor() {
 
 #[test]
 fn a_wrong_password_and_a_wrong_factor_are_one_error() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -970,7 +950,6 @@ fn a_wrong_password_and_a_wrong_factor_are_one_error() {
 
 #[test]
 fn a_temporary_store_at_unlock_changes_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -989,7 +968,6 @@ fn a_temporary_store_at_unlock_changes_nothing() {
 
 #[test]
 fn a_missing_item_at_unlock_is_key_loss_and_deletes_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -1008,7 +986,6 @@ fn a_missing_item_at_unlock_is_key_loss_and_deletes_nothing() {
 
 #[test]
 fn an_unusable_locator_is_key_loss_and_asks_the_store_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -1032,14 +1009,14 @@ fn an_unusable_locator_is_key_loss_and_asks_the_store_nothing() {
 /// store is asked nothing.
 #[test]
 fn a_hardware_wrap_is_wrong_adapter_and_never_read_through_the_t1_store() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     drop(t2_profile(&path));
     let store = CountingKeyStore::new(Script::present());
     let (wrap, locator) = super::key_file_lock::hardware_wrap_and_locator();
     {
-        let key_files = KeyFiles::new(&path, &PlatformFiles).unwrap();
+        let key_files =
+            KeyFiles::with_kdf_cost(&path, &PlatformFiles, kdf_cost_of_this_build()).unwrap();
         let mut lock = ProfileLock::acquire(&path).unwrap();
         #[expect(
             clippy::disallowed_methods,
@@ -1064,43 +1041,7 @@ fn a_hardware_wrap_is_wrong_adapter_and_never_read_through_the_t1_store() {
 }
 
 #[test]
-fn a_raised_t1_wrap_stays_t1_and_reopens() {
-    let _memory = exclusive_memory_lock();
-    let directory = tempfile::tempdir().unwrap();
-    let path = database_path(&directory);
-    let store = CountingKeyStore::new(Script::present());
-    drop(create_on(&store, &path).unwrap());
-    let name = t1_name_on_disk(&path);
-    let wrap_before = std::fs::read(sibling(&path, KEY_FILE)).unwrap();
-    let seed = pigeon_crypto::seed::Seed::from_provisioning(SEED).unwrap();
-
-    let raised = with_key_store(&store, || {
-        Profile::open_in(
-            &path,
-            PASSWORD.as_bytes(),
-            &seed,
-            &PlatformFiles,
-            &raising_environment(),
-        )
-    });
-    drop(raised.unwrap());
-    let wrap_after = std::fs::read(sibling(&path, KEY_FILE)).unwrap();
-    let reopened = open_on(&store, &path).unwrap();
-
-    assert_ne!(wrap_after, wrap_before, "the open stored a raised wrap");
-    assert_eq!(kind_on_disk(&path), T1_KIND);
-
-    assert_eq!(
-        reopened.key_protection().unwrap(),
-        KeyProtection::OsKeychain
-    );
-    assert_eq!(t1_name_on_disk(&path), name, "the locator stays");
-    assert_eq!(store.count(is_remove), 0);
-}
-
-#[test]
 fn authorize_on_a_t1_profile_asks_the_factor() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -1146,7 +1087,6 @@ fn t2_profile(path: &Path) -> Profile {
 
 #[test]
 fn a_stray_listed_at_this_open_is_removed_at_this_open() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     drop(t2_profile(&path));
@@ -1170,7 +1110,6 @@ fn a_stray_listed_at_this_open_is_removed_at_this_open() {
 /// held and once for the stray it lists at this open, never twice.
 #[test]
 fn an_open_asks_for_each_listed_name_once_the_stray_of_this_open_included() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let pending = leave_pending_entries(&path, 1);
@@ -1203,7 +1142,6 @@ fn an_open_asks_for_each_listed_name_once_the_stray_of_this_open_included() {
 
 #[test]
 fn an_open_with_no_attempt_list_asks_the_store_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     drop(t2_profile(&path));
@@ -1216,7 +1154,6 @@ fn an_open_with_no_attempt_list_asks_the_store_nothing() {
 
 #[test]
 fn a_t2_profile_with_an_inherited_list_is_cleaned_through_the_os_keychain_source() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let pending = leave_pending_entries(&path, 2);
@@ -1238,7 +1175,6 @@ fn a_t2_profile_with_an_inherited_list_is_cleaned_through_the_os_keychain_source
 
 #[test]
 fn a_refused_open_runs_no_clean_up() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _pending = leave_pending_entries(&path, 1);
@@ -1262,7 +1198,6 @@ fn a_refused_open_runs_no_clean_up() {
 
 #[test]
 fn a_clean_up_failure_never_fails_the_open() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _pending = leave_pending_entries(&path, 1);
@@ -1287,7 +1222,6 @@ fn a_clean_up_failure_never_fails_the_open() {
 
 #[test]
 fn a_refused_t1_open_runs_no_clean_up() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = leave_pending_entries(&path, 1);
@@ -1315,7 +1249,6 @@ fn a_refused_t1_open_runs_no_clean_up() {
 
 #[test]
 fn a_clean_up_failure_warns_only_the_class_and_the_counts() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let pending = leave_pending_entries(&path, 1);
@@ -1354,7 +1287,6 @@ fn a_clean_up_failure_warns_only_the_class_and_the_counts() {
 
 #[test]
 fn the_open_clean_up_never_asks_available() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _pending = leave_pending_entries(&path, 1);
@@ -1373,7 +1305,6 @@ fn the_open_clean_up_never_asks_available() {
 
 #[test]
 fn the_clean_up_counts_per_flow() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     // One entry the store keeps answering AbsentPending for: each run asks it once.
@@ -1404,7 +1335,6 @@ fn the_clean_up_counts_per_flow() {
 
 #[test]
 fn a_t1_creation_cleans_the_inherited_list_before_it_records() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _pending = leave_pending_entries(&path, 1);
@@ -1425,7 +1355,6 @@ fn a_t1_creation_cleans_the_inherited_list_before_it_records() {
 
 #[test]
 fn a_t2_creation_asks_no_removal() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _pending = leave_pending_entries(&path, 1);
@@ -1442,7 +1371,6 @@ fn a_t2_creation_asks_no_removal() {
 
 #[test]
 fn a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let pending = leave_pending_entries(&path, 8);
@@ -1471,7 +1399,6 @@ fn a_full_list_the_clean_up_cannot_empty_is_temporary_and_the_choice_gives_t2() 
 
 #[test]
 fn a_failed_t1_creation_asks_the_store_no_removal_from_the_sdk() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -1493,7 +1420,6 @@ fn a_failed_t1_creation_asks_the_store_no_removal_from_the_sdk() {
 /// item is left that no file names.
 #[test]
 fn a_discarded_t1_recovery_leaves_no_unnamed_item() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let store = CountingKeyStore::new(Script::present());
@@ -1528,7 +1454,6 @@ fn a_discarded_t1_recovery_leaves_no_unnamed_item() {
 /// attempt list stays as it was.
 #[test]
 fn a_handle_without_the_lock_cleans_nothing() {
-    let _memory = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let path = database_path(&directory);
     let _pending = leave_pending_entries(&path, 1);

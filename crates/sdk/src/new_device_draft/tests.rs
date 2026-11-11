@@ -23,10 +23,7 @@ use pigeon_platform::{
 use pigeon_proto::identity_records::NetworkId;
 
 use super::{DraftEnvironment, MemoryDrafter, secrets::Shared};
-use crate::{
-    kdf_slots::exclusive_memory_lock,
-    linking::{DeviceDraft, DeviceDrafter},
-};
+use crate::linking::{DeviceDraft, DeviceDrafter};
 
 /// The seed of the account the tests link.
 pub(super) const SEED_TEXT: &[u8; 64] =
@@ -71,10 +68,7 @@ pub(super) struct Drafted {
 pub(super) fn drafted() -> Drafted {
     let drafter = drafter();
     // Argon2id at the spec floor: at most two derivations at once.
-    let draft = {
-        let _slot = exclusive_memory_lock();
-        drafter.draft(&seed()).expect("a draft")
-    };
+    let draft = { drafter.draft(&seed()).expect("a draft") };
     let items = drafter.live_items().expect("a live draft");
     Drafted {
         drafter,

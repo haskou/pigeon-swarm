@@ -21,6 +21,7 @@ use pigeon_store::{
     key_files::{KeyFiles, PlatformFiles},
 };
 
+use super::super::environment::kdf_cost_of_this_build;
 use super::super::{Environment, Profile, ProfileError};
 
 /// What a first run does when the OS credential store cannot answer now (ADR
@@ -116,7 +117,7 @@ pub(in crate::profile) fn check_first_run(
     choice: FirstRunChoice,
 ) -> Result<(), ProfileError> {
     let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
-    let files = KeyFiles::new(database_path, &PlatformFiles)?;
+    let files = KeyFiles::with_kdf_cost(database_path, &PlatformFiles, environment.kdf_cost())?;
     match files.read_for_unlock() {
         Ok(_) => return Err(ProfileError::AlreadyExists),
         Err(StoreError::NoProfile) => {}
@@ -163,8 +164,12 @@ impl Profile {
     /// [`ProfileError::Protection`] with `WrongAdapter` for a kind this build
     /// does not write.
     pub fn key_protection(&self) -> Result<KeyProtection, ProfileError> {
-        let (key_file, _locator) =
-            KeyFiles::new(&self.database_path, &PlatformFiles)?.read_for_unlock()?;
+        let (key_file, _locator) = KeyFiles::with_kdf_cost(
+            &self.database_path,
+            &PlatformFiles,
+            kdf_cost_of_this_build(),
+        )?
+        .read_for_unlock()?;
         match FactorKind::from_id(key_file.factor_kind()) {
             Some(FactorKind::OsKeychain) => Ok(KeyProtection::OsKeychain),
             Some(FactorKind::None) => Ok(KeyProtection::PasswordOnly),

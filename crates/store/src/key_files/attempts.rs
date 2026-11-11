@@ -123,7 +123,7 @@ impl KeyFiles<'_> {
             .files
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
-            Ok(bytes) => KeyFile::decode(&bytes),
+            Ok(bytes) => KeyFile::decode(&bytes, self.kdf_cost),
             Err(ReadError::NotFound) => {
                 // Listed or no locator: go on. The file stays until `create_t1`.
                 self.list_the_t1_name_without_a_key_file(lock)?;
@@ -311,7 +311,7 @@ impl KeyFiles<'_> {
             .files
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
-            Ok(bytes) => KeyFile::decode(&bytes)?,
+            Ok(bytes) => KeyFile::decode(&bytes, self.kdf_cost)?,
             Err(ReadError::NotFound) => return Ok(None),
             Err(ReadError::TooLarge) => return Err(StoreError::KeyFileMalformed),
             Err(ReadError::Io(error)) => return Err(error.into()),

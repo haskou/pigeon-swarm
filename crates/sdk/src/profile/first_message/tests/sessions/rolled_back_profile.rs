@@ -79,7 +79,6 @@ impl Party {
             test_files::write(path, bytes).unwrap();
         }
         let profile = {
-            let _lock = exclusive_memory_lock();
             Profile::open_or_create(
                 &directory.path().join("profile.db"),
                 PASSWORD.as_bytes(),

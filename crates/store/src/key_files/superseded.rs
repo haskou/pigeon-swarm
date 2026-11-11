@@ -344,7 +344,7 @@ impl KeyFiles<'_> {
             .files
             .read_bounded(&self.key_file_path(), KEY_FILE_MAX_LEN)
         {
-            Ok(bytes) => KeyFile::decode(&bytes),
+            Ok(bytes) => KeyFile::decode(&bytes, self.kdf_cost),
             Err(ReadError::NotFound) => Err(StoreError::NoProfile),
             Err(ReadError::TooLarge) => Err(StoreError::KeyFileMalformed),
             Err(ReadError::Io(error)) => Err(error.into()),

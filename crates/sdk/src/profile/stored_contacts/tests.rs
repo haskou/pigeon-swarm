@@ -6,7 +6,6 @@
 mod fixture;
 mod revoked_keys;
 
-use crate::kdf_slots::{KdfSlot, exclusive_memory_lock};
 use std::path::PathBuf;
 
 use pigeon_crypto::{
@@ -65,18 +64,15 @@ const PASSWORD: &str = "contacts test password";
 struct Disk {
     _directory: tempfile::TempDir,
     path: PathBuf,
-    _lock: KdfSlot,
 }
 
 impl Disk {
     fn new() -> (Self, Profile) {
-        let lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let disk = Self {
             _directory: directory,
             path,
-            _lock: lock,
         };
         // The first open makes the profile: no other handle is open yet, so it
         // takes the single-open lock, under which the key file of a new

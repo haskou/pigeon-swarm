@@ -4,7 +4,6 @@
 //! records really signed. A restart is the profile dropped and opened again
 //! from its file.
 
-use crate::kdf_slots::exclusive_memory_lock;
 use std::path::PathBuf;
 
 use pigeon_core::{account::Account, registration::network_ids};
@@ -52,10 +51,8 @@ impl Disk {
         // The first open makes the profile: no other handle is open yet, so it
         // takes the single-open lock, under which the key file of a new
         // profile is written (card PS-865).
-        let profile = {
-            let _lock = exclusive_memory_lock();
-            Profile::open_or_create(&disk.path, PASSWORD.as_bytes(), disk.seed).unwrap()
-        };
+        let profile =
+            { Profile::open_or_create(&disk.path, PASSWORD.as_bytes(), disk.seed).unwrap() };
         (disk, profile)
     }
 
@@ -64,7 +61,6 @@ impl Disk {
     /// The handle that made the disk may still be open, so this one plays
     /// another process on the file and skips the single-open lock (card PS-730).
     fn open(&self) -> Profile {
-        let _lock = exclusive_memory_lock();
         Profile::sharing_the_file(|| {
             Profile::open_or_create(&self.path, PASSWORD.as_bytes(), self.seed)
         })
@@ -74,7 +70,6 @@ impl Disk {
     /// Opens the profile as the recovery that made it does, whatever its
     /// unconfirmed mark says.
     fn open_unconfirmed(&self) -> Profile {
-        let _lock = exclusive_memory_lock();
         let seed = pigeon_crypto::seed::Seed::from_provisioning(self.seed).unwrap();
         Profile::open_unconfirmed_with_seed(&self.path, PASSWORD.as_bytes(), &seed).unwrap()
     }

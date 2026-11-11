@@ -177,7 +177,6 @@ impl DeviceState {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::OpenOptions;
     use std::time::Duration;
 
     use pigeon_crypto::kdf::UnlockBudget;
@@ -199,16 +198,10 @@ mod tests {
         }
     }
 
-    /// A real Argon2id root key (256 MiB), serialized across test processes
-    /// with the lock file `pigeon-crypto`'s tests use (handbook "Toolchain").
+    /// A real Argon2id root key at the test cost (64 MiB, `t` = 1): this test
+    /// reads no key file, so the cost policy only decides how long the
+    /// derivation takes.
     fn real_root_key() -> RootKey {
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"))
-            .expect("lock file");
-        lock.lock().expect("lock");
         let password = Password::for_set("device state unit test password").expect("password");
         let (memory, clock, gate) = (
             UnknownMemory,
@@ -221,7 +214,7 @@ mod tests {
             clock: &clock,
             budget: UnlockBudget::DEFAULT,
             upgrade_gate: &gate,
-            kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
+            kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
         };
         create_password_only(&password, &environment)
             .expect("root key")

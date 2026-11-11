@@ -11,11 +11,7 @@
 //! `unwrap` or assertion on the result. The rows of the sites are in
 //! `tools/guards/keylint/suppression-sites.txt`.
 
-use std::{
-    fs::{File, OpenOptions},
-    io,
-    path::Path,
-};
+use std::{io, path::Path};
 
 use pigeon_crypto::local_protection::database_key::DatabaseKey;
 use pigeon_store::{database::Database, error::StoreError};
@@ -72,19 +68,6 @@ pub(crate) fn create_dir(path: impl AsRef<Path>) -> io::Result<()> {
     result
 }
 
-/// Creates the directory `path` and its parents, as `std::fs::create_dir_all`.
-///
-/// # Errors
-/// The error of the call.
-pub(crate) fn create_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
-    )]
-    let result = std::fs::create_dir_all(path);
-    result
-}
-
 /// Removes the empty directory `path`, as `std::fs::remove_dir`.
 ///
 /// # Errors
@@ -95,19 +78,6 @@ pub(crate) fn remove_dir(path: impl AsRef<Path>) -> io::Result<()> {
         reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
     )]
     let result = std::fs::remove_dir(path);
-    result
-}
-
-/// Removes the directory `path` and what it holds, as `std::fs::remove_dir_all`.
-///
-/// # Errors
-/// The error of the call.
-pub(crate) fn remove_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): a unit test plants a file of its temporary profile"
-    )]
-    let result = std::fs::remove_dir_all(path);
     result
 }
 
@@ -122,22 +92,6 @@ pub(crate) fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u
     )]
     let result = std::fs::copy(from, to);
     result
-}
-
-/// Opens `path` for writing, creating it when it is missing and keeping what it
-/// holds: the advisory-lock file of a test (`kdf_slots`).
-///
-/// # Errors
-/// The error of the open.
-pub(crate) fn open_lock_file(path: impl AsRef<Path>) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.create(true).truncate(false).write(true);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed test site (PS-868): the lock file of a test slot"
-    )]
-    let file = options.open(path);
-    file
 }
 
 /// Creates the database file of a test at `path`, outside any profile lock: the

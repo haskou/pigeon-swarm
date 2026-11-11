@@ -37,10 +37,7 @@ const T1_NAME: &[u8] = b"pigeon-swarm-t1:0123456789abcdef0123456789abcdef";
 /// profile opens only as T2, so the T1 locator is planted after the open).
 fn profile_with_stray_locators(directory: &tempfile::TempDir) -> (PathBuf, Profile) {
     let path = database_path(directory);
-    let profile = {
-        let _slot = exclusive_memory_lock();
-        Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap()
-    };
+    let profile = { Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap() };
     test_files::write(sibling(&path, ".locator-01"), b"left by a crash").unwrap();
     test_files::write(
         sibling(&path, ".locator-10"),
@@ -293,10 +290,8 @@ fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_the_locators() 
 fn a_handle_without_the_lock_removes_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let (path, first) = profile_with_stray_locators(&directory);
-    let second = {
-        let _slot = exclusive_memory_lock();
-        Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes())).unwrap()
-    };
+    let second =
+        { Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes())).unwrap() };
     drop(first);
     let before = file_names(directory.path());
 
@@ -314,10 +309,8 @@ fn a_handle_without_the_lock_removes_nothing() {
 fn a_handle_without_a_lock_asks_the_source_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let (path, first) = profile_with_stray_locators(&directory);
-    let second = {
-        let _slot = exclusive_memory_lock();
-        Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes())).unwrap()
-    };
+    let second =
+        { Profile::sharing_the_file(|| Profile::open(&path, PASSWORD.as_bytes())).unwrap() };
     drop(first);
     let source = ScriptedSource::deleting();
 

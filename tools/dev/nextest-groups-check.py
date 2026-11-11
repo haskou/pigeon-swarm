@@ -33,7 +33,7 @@ and retries are a closed allowlist: nothing but the keys named here may set one.
   - every test binary (`tests/*.rs`, `tests/*/main.rs`) and every unit-test
     module (`src/**`: an inline `mod x { .. }` or a `mod x;` file gated by a cfg
     that names `test`, below) whose source, or the helper module it declares with
-    `mod x;`, contains a heavy marker lands in a group of that kind, taking
+    `mod x;`, contains a nested-cargo marker lands in the `nested-cargo` group, taking
     nextest's rule that the first matching override wins;
   - (PS-832, ADR 0004 section 9) when the tree has the package
     `pigeon-crypto`, it defines the feature `test-support`, and every workspace
@@ -53,29 +53,6 @@ and retries are a closed allowlist: nothing but the keys named here may set one.
 
 Heavy markers (source text, comments included: a comment that names one only
 over-groups a test, which is harmless):
-  - argon2-heavy: calls of `exclusive_memory_lock`, `create_password_only`,
-    `create_password_only_with_seed`, `unlock_password_only`, `change_password`,
-    `reduce_memory_use`, `strengthen_now`, `pw_key`, `take_slot` (the slot of
-    the `kdf_slots` copies in store, cli and sdk: a test that takes a slot runs
-    a derivation, so it must be inside the group too); and (PS-830) every
-    constructor of the sdk `Profile`, which derives the password key with the
-    production Argon2id: the bare method names `open_or_create`,
-    `open_or_create_as_device`,
-    `open_or_create_with_budget` (PS-1073),
-    `create_with_seed_as_device`, `open_unconfirmed_with_seed`, `open_in_as`,
-    `open_or_link` and `open_or_link_with` (whatever path or rename names them),
-    and, in `pigeon-sdk` and every package whose Cargo.toml depends on it (read
-    from the manifests: dependencies, dev- and build-dependencies, target tables,
-    `package =` renames), the word `Profile` itself (`SCOPED_MARKERS`): the plain
-    `open` and `open_in` are common names of other types, and the type name covers
-    every way to reach them (an alias, a `use` rename, `<Profile>::open`,
-    `<Profile as T>::open`); in `pigeon-sdk` also the word `test_support`, the
-    helper module whose `Existing::profile()` opens a profile for its callers. In
-    a dependent the word counts whatever it means (an over-group, never a miss).
-    Why a source scan: nextest group membership is scheduler configuration, so
-    rustc cannot hold it (guards-and-source-rules.md, "Mechanism first"). A new
-    constructor of `Profile` is added to the bare names, and a new heavy sdk
-    helper module to `SCOPED_MARKERS`, in the same card;
   - nested-cargo: the word `trybuild`; `env!("CARGO")`, `var_os("CARGO")` and
     `var("CARGO")` (also with `"RUSTC"`, also `option_env!`); and any string
     literal that is exactly `"cargo"`, `"rustc"`, `"cargo-clippy"` or
@@ -83,6 +60,20 @@ over-groups a test, which is harmless):
     the `"cargo".into()` fallback of `var_os("CARGO")` and `const TOOL: &str =
     "cargo"`. `CARGO_BIN_EXE_`, `"Cargo.toml"` and `"cargo-deny"` are not
     markers: they do not start a compiler.
+  - argon2-heavy has no marker (PS-1128). A test runs the production Argon2id
+    (256 MiB, `t` = 3) only by choosing the production cost, and the unit
+    tests, integration tests and fixtures of `pigeon-sdk`, `pigeon-store` and
+    `pigeon-cli` run the test cost (`m` = 64 MiB, `t` = 1) unless their name is
+    in the `argon2-heavy` filter, which is therefore the list of the
+    production set (label `argon2-production` in `.config/nextest.toml`). A
+    source scan cannot tell the two apart (a test names `Profile` or
+    `create_password_only` at either cost), so the runtime holder decides:
+    nextest sets `NEXTEST_TEST_GROUP` for each test, and `pigeon-crypto`
+    `argon2_group`, called by the one Argon2id entry
+    (`kdf::derivation::argon2id`) under `cfg(any(test, feature =
+    "test-support"))`, panics in a nextest test that derives at the production
+    tuple outside the group, naming it. The test tuple goes through the
+    hook-free `argon2id_core` and runs anywhere.
 
 Filter grammar (a subset of nextest's filterset language, anything else is an
 error so the check never guesses): `a | b`, `a & b`, parentheses and the
@@ -145,12 +136,9 @@ each test, and `pigeon-crypto` `argon2_group`, called by the one Argon2id entry
 panics in a nextest test whose group is not `argon2-heavy` (or the stricter
 `nested-cargo`, where a test that also starts `cargo` lands), naming the group.
 
-Why the argon2 markers stay (PS-832): the holder decides the group, in every
-nextest run of every package that links `pigeon-crypto` (the dev-dependency
-check above keeps it compiled in, `-p` runs included). The markers are only a
-fast pre-check: they fail in seconds, before any build, with the file to fix,
-where the holder fails once the test runs. A marker miss is caught by the
-holder, so the markers may over-group but no longer decide anything alone.
+The runtime holder (PS-832) still needs the dev-dependency entry above: it is
+compiled in every nextest run of every package that links `pigeon-crypto`, `-p`
+runs included.
 
 Use:    python3 tools/dev/nextest-groups-check.py [root]   (default: repo root)
         python3 tools/dev/nextest-groups-check.py --list [root]  (the inventory)
@@ -187,17 +175,6 @@ TIME_AND_RETRY_KEYS = ("slow-timeout", "retries", "global-timeout", "leak-timeou
 REQUIRED_GROUPS = {"nested-cargo": 1, "argon2-heavy": 2}
 
 MARKERS = {
-    "argon2-heavy": re.compile(
-        r"(?<!fn )\b(?:exclusive_memory_lock|create_password_only(?:_with_seed)?"
-        r"|unlock_password_only|change_password|reduce_memory_use|strengthen_now"
-        r"|pw_key|take_slot)\b"
-        # Every constructor of `pigeon-sdk` `Profile` derives the password key with
-        # the production Argon2id, whatever path names it (`Profile::x`, `Self::x`,
-        # a `use` rename, a function value), so the bare method name is the marker.
-        r"|(?<!fn )\b(?:open_or_create(?:_as_device|_with_budget)?"
-        r"|create_with_seed_as_device|open_unconfirmed_with_seed|open_in_as"
-        r"|open_or_link(?:_with)?)\b"
-    ),
     "nested-cargo": re.compile(
         r"""\btrybuild\b"""
         r"""|env!\(\s*"(?:CARGO|RUSTC)"\s*\)|var(?:_os)?\(\s*"(?:CARGO|RUSTC)"\s*\)"""
@@ -252,60 +229,8 @@ class Unit:
 # into one unit per module; any other `tests/<dir>/main.rs` stays one unit.
 MERGED_BINARY = "it"
 
-SDK_PACKAGE = "pigeon-sdk"
-
-# Markers that hold in some packages only (PS-830). `open` and `open_in` are
-# common names of other types, so they are not markers by themselves; the type is.
-# - scope "sdk-family" (`pigeon-sdk` and every package whose Cargo.toml depends on
-#   it, read from the manifests, not from a list): the word `Profile`. The sdk
-#   `Profile` has no cheap constructor, so a test that names it holds one made with
-#   Argon2id, and every alias, `use` rename, `<Profile>::open(..)` and
-#   `<Profile as T>::open(..)` form has to spell the word somewhere in the file
-#   (`ProfileError` does not match: no word boundary inside it). A package outside
-#   the family cannot name the type, and uses the word for other things (a record
-#   kind, a node store); the bare constructor names above still apply there.
-# - scope "sdk" (`pigeon-sdk` only): the names of its heavy helper modules, which
-#   open a profile for the test that calls them without naming `Profile` or a
-#   constructor itself: `test_support` (`linking::test_support`, `Existing::profile`).
-#   A new heavy helper module of the sdk is added here in the same card.
-SCOPED_MARKERS = {
-    "sdk-family": {"argon2-heavy": re.compile(r"\bProfile\b")},
-    "sdk": {"argon2-heavy": re.compile(r"\btest_support\b")},
-}
-
-
-def markers_in(text: str, scopes: frozenset[str]) -> frozenset[str]:
-    scoped = [SCOPED_MARKERS[scope] for scope in sorted(scopes)]
-    return frozenset(
-        name
-        for name in MARKERS
-        if MARKERS[name].search(text) or any(name in extra and extra[name].search(text) for extra in scoped)
-    )
-
-
-def dependency_tables(manifest: dict) -> list[dict]:
-    """Every dependency table of a parsed Cargo.toml, target-specific ones included."""
-    keys = ("dependencies", "dev-dependencies", "build-dependencies")
-    tables = [manifest.get(key, {}) for key in keys]
-    for target in manifest.get("target", {}).values():
-        tables += [target.get(key, {}) for key in keys]
-    return tables
-
-
-def depends_on_sdk(manifest: dict) -> bool:
-    """Whether a Cargo.toml names `pigeon-sdk`, also under a `package = ` rename."""
-    for table in dependency_tables(manifest):
-        for key, specification in table.items():
-            real = specification.get("package", key) if isinstance(specification, dict) else key
-            if real == SDK_PACKAGE:
-                return True
-    return False
-
-
-def scopes_of(package: str, manifest: dict) -> frozenset[str]:
-    if package == SDK_PACKAGE:
-        return frozenset({"sdk", "sdk-family"})
-    return frozenset({"sdk-family"}) if depends_on_sdk(manifest) else frozenset()
+def markers_in(text: str) -> frozenset[str]:
+    return frozenset(name for name in MARKERS if MARKERS[name].search(text))
 
 
 def read(path: Path) -> str:
@@ -430,20 +355,20 @@ def resolve_module(path: Path, is_root: bool, declaration: dict) -> Path:
     raise CheckError(f"cannot resolve `mod {name};` in {path} (looked for {', '.join(map(str, candidates))})")
 
 
-def module_markers(path: Path, is_root: bool, seen: set[Path], scopes: frozenset[str]) -> frozenset[str]:
+def module_markers(path: Path, is_root: bool, seen: set[Path]) -> frozenset[str]:
     """Markers of the file at `path` and of every `mod x;` module it declares."""
     if path in seen:
         return frozenset()
     seen.add(path)
     text = read(path)
-    found = set(markers_in(text, scopes))
+    found = set(markers_in(text))
     for declaration in module_declarations(text):
         child = resolve_module(path, is_root, declaration)
-        found |= module_markers(child, False, seen, scopes)
+        found |= module_markers(child, False, seen)
     return frozenset(found)
 
 
-def integration_units(package: str, directory: Path, scopes: frozenset[str]) -> list[Unit]:
+def integration_units(package: str, directory: Path) -> list[Unit]:
     tests = directory / "tests"
     if not tests.is_dir():
         return []
@@ -456,9 +381,9 @@ def integration_units(package: str, directory: Path, scopes: frozenset[str]) -> 
         else:
             continue
         if binary == MERGED_BINARY and root.name == "main.rs":
-            units += merged_units(package, binary, root, scopes)
+            units += merged_units(package, binary, root)
             continue
-        found = module_markers(root, True, set(), scopes)
+        found = module_markers(root, True, set())
         units.append(Unit(package, "test", binary, None, root, found))
     return units
 
@@ -543,7 +468,7 @@ def reached_modules(starts: set[str], modules: dict[str, dict]) -> set[str]:
     return reached
 
 
-def merged_units(package: str, binary: str, root: Path, scopes: frozenset[str]) -> list[Unit]:
+def merged_units(package: str, binary: str, root: Path) -> list[Unit]:
     """One unit per top-level module of a merged `tests/it/main.rs` binary (and one for its root).
 
     The markers of a module are its own, those of the modules below it, and those
@@ -553,11 +478,11 @@ def merged_units(package: str, binary: str, root: Path, scopes: frozenset[str]) 
     """
     text = read(root)
     modules: dict[str, dict] = {}
-    root_found = set(markers_in(text, scopes))
+    root_found = set(markers_in(text))
     root_code = code_view(text)
     for declaration in module_declarations(text):
         child = resolve_module(root, True, declaration)
-        found = module_markers(child, False, set(), scopes)
+        found = module_markers(child, False, set())
         if declaration["inline"]:
             root_found |= found
             continue
@@ -715,7 +640,7 @@ def declared_test_files(source: Path) -> set[Path]:
     return found
 
 
-def unit_test_units(package: str, directory: Path, scopes: frozenset[str]) -> list[Unit]:
+def unit_test_units(package: str, directory: Path) -> list[Unit]:
     source = directory / "src"
     if not source.is_dir():
         return []
@@ -732,7 +657,7 @@ def unit_test_units(package: str, directory: Path, scopes: frozenset[str]) -> li
             bodies = [(f"{base}::{name}" if base else name, body)
                       for name, body in inline_test_modules(text)]
         for module, body in bodies:
-            found = markers_in(body, scopes)
+            found = markers_in(body)
             if found:
                 units.append(Unit(package, kind, None, module, path, found))
     return units
@@ -751,9 +676,8 @@ def discover(root: Path) -> list[Unit]:
         for table in data.get("test", []):
             if "path" in table:
                 raise CheckError(f"{manifest}: a [[test]] with a custom path is not supported")
-        scopes = scopes_of(package, data)
-        units += integration_units(package, manifest.parent, scopes)
-        units += unit_test_units(package, manifest.parent, scopes)
+        units += integration_units(package, manifest.parent)
+        units += unit_test_units(package, manifest.parent)
     return [unit for unit in units if unit.needs]
 
 

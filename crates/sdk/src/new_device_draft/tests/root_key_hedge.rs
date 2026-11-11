@@ -8,7 +8,6 @@ use pigeon_platform::monotonic::ManualMonotonicClock;
 use super::{UnknownMemory, seed};
 use crate::{
     hedge_probe::{PASSED_LINE, child_case, clock_before_1970, clock_in_2026, run_child},
-    kdf_slots::exclusive_memory_lock,
     linking::DeviceDrafter,
     new_device_draft::{DraftEnvironment, MemoryDrafter},
 };
@@ -39,7 +38,6 @@ fn child() {
             assert!(drafter(clock_before_1970()).draft(&seed()).is_err());
         }
         "draft-accepts-a-clock-in-2026" => {
-            let _slot = exclusive_memory_lock();
             assert!(drafter(clock_in_2026()).draft(&seed()).is_ok());
         }
         other => panic!("unknown case {other}"),

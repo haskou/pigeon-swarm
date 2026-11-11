@@ -82,7 +82,7 @@ impl Profile {
             _lock: lock,
             ..
         } = self;
-        let files = KeyFiles::new(database_path, file_system)?;
+        let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
         key_protection::change_password(&files, lock, (current, new), environment)
     }
 }

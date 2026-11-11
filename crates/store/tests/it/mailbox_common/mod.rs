@@ -6,7 +6,6 @@
 
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
-use crate::kdf_slots::exclusive_memory_lock;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -47,7 +46,6 @@ impl Clock for FixedClock {
 
 /// A real root key, its wrapped database key and the database key itself.
 pub fn real_keys(password_text: &str) -> (RootKey, DatabaseKey, WrappedDatabaseKey) {
-    let _lock = exclusive_memory_lock();
     let password = Password::for_set(password_text).unwrap();
     let (memory, clock, gate) = (
         UnknownMemory,
@@ -60,7 +58,7 @@ pub fn real_keys(password_text: &str) -> (RootKey, DatabaseKey, WrappedDatabaseK
         clock: &clock,
         budget: UnlockBudget::DEFAULT,
         upgrade_gate: &gate,
-        kdf_cost: pigeon_crypto::kdf::cost::KdfCost::PRODUCTION,
+        kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
     };
     let (root_key, _) = create_password_only(&password, &environment).unwrap();
     let (database_key, wrapped) = create_database_key(&root_key).unwrap();

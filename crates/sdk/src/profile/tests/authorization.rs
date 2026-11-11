@@ -4,16 +4,13 @@
 //! way to a [`UserAuthorization`] is the password typed again.
 
 use super::*;
-use crate::kdf_slots::exclusive_memory_lock;
 use crate::test_files;
 
 fn created(directory: &tempfile::TempDir, seed: &[u8]) -> Profile {
-    let _lock = exclusive_memory_lock();
     Profile::open_or_create(&database_path(directory), PASSWORD.as_bytes(), seed).unwrap()
 }
 
 fn authorize(profile: &Profile, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
-    let _lock = exclusive_memory_lock();
     profile.authorize(password)
 }
 
@@ -96,7 +93,6 @@ fn a_key_file_of_another_profile_gives_no_authorization_for_this_one() {
     let own = created(&own_directory, SEED);
     let other_password = b"the password of the other profile";
     {
-        let _lock = exclusive_memory_lock();
         Profile::open_or_create(&database_path(&other_directory), other_password, OTHER_SEED)
             .unwrap();
     }

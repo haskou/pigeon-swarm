@@ -8,7 +8,6 @@ use zeroize::ZeroizeOnDrop;
 
 use super::{Drafted, drafted, drafter, network, seed};
 use crate::{
-    kdf_slots::exclusive_memory_lock,
     linking::DeviceDrafter,
     mailbox_vault::MailboxVault,
     new_device_draft::secrets::{Secrets, locked},
@@ -244,17 +243,13 @@ fn a_drafter_that_outlived_a_wipe_cannot_make_another_draft() {
     let mut drafted = full();
     drafted.draft.erase();
 
-    let _slot = exclusive_memory_lock();
     assert!(drafted.drafter.draft(&seed()).is_err());
 }
 
 #[test]
 fn a_draft_that_a_newer_one_replaced_does_not_take_the_password_of_the_newer() {
     let drafted = full();
-    let newer = {
-        let _slot = exclusive_memory_lock();
-        drafted.drafter.draft(&seed()).expect("a second draft")
-    };
+    let newer = { drafted.drafter.draft(&seed()).expect("a second draft") };
 
     drop(drafted.draft);
 

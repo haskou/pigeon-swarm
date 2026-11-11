@@ -9,6 +9,7 @@
 //! the counting store of `profile::test_environment`, installed on the thread
 //! while the draft is made, so the environment of the draft holds it.
 
+use crate::profile::environment::kdf_cost_of_this_build;
 use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -37,7 +38,6 @@ use super::{
     drafted, seed,
 };
 use crate::{
-    kdf_slots::exclusive_memory_lock,
     new_device_draft::{
         ActivationError,
         activate::{LinkedFacts, Ports},
@@ -87,7 +87,6 @@ fn activate_on(
         files,
         stat: &real_stat,
     };
-    let _slot = exclusive_memory_lock();
     with_key_store(store, || {
         drafted
             .drafter
@@ -130,7 +129,6 @@ fn leave_a_pending_entry(store: &CountingKeyStore, database: &Path) -> Vec<u8> {
     failing.create = Some(FactorSourceError::Temporary(TemporaryReason::StoreLocked));
     store.set_script(failing);
     let refused = {
-        let _slot = exclusive_memory_lock();
         with_key_store(store, || {
             Profile::open_or_create(database, PASSWORD.as_bytes(), SEED_TEXT)
         })
@@ -215,10 +213,11 @@ impl FileSystem for Scripted {
 
 /// The kind byte and the T1 locator payload of the key file at `database`.
 fn key_file_on_disk(database: &Path) -> (u8, Option<Vec<u8>>) {
-    let (key_file, locator) = KeyFiles::new(database, &PlatformFiles)
-        .unwrap()
-        .read_for_unlock()
-        .unwrap();
+    let (key_file, locator) =
+        KeyFiles::with_kdf_cost(database, &PlatformFiles, kdf_cost_of_this_build())
+            .unwrap()
+            .read_for_unlock()
+            .unwrap();
     (
         key_file.factor_kind(),
         locator.map(|locator| locator.payload().to_vec()),
@@ -236,11 +235,8 @@ fn a_linked_profile_on_an_answering_store_is_t1_with_the_draft_root_key() {
     let linked = activate_following(&store, &drafted, &database, &PlatformFiles).unwrap();
     assert_eq!(linked.key_protection().unwrap(), KeyProtection::OsKeychain);
     drop(linked);
-    let reopened = {
-        let _slot = exclusive_memory_lock();
-        with_key_store(&store, || Profile::open(&database, PASSWORD.as_bytes()))
-    }
-    .unwrap();
+    let reopened =
+        { with_key_store(&store, || Profile::open(&database, PASSWORD.as_bytes())) }.unwrap();
 
     let names_created = created_names(&store);
     assert_eq!(names_created.len(), 1);

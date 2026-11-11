@@ -155,7 +155,7 @@ impl Profile {
     ) -> Result<Self, ProfileError> {
         let (requested, mode) = request;
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
-        let files = KeyFiles::new(database_path, file_system)?;
+        let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
         let (root_key, database, token) = match files.read_for_unlock() {
             Ok(_) if mode == OpenMode::CreateNew => return Err(ProfileError::AlreadyExists),
             Ok((key_file, locator)) => {

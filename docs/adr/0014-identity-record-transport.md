@@ -532,7 +532,11 @@ batch `sequence`, nothing else (no bytes, no digest). Rules: (a) the floor belon
 new holder of a reused id starts at its own floor and the old holder's floor refuses only the old holder; (b) after a
 purge a write at or **below** the kept floor is `STALE`, an equal one included, because there are no stored bytes to
 compare with (the "byte-identical" idempotence of 2.9 needs a stored body); a device that comes back learns `current`
-after its signature verified (2.5 step 5) and continues above it; (c) the rows are bounded by the entries of the
+after its signature verified (2.5 step 5) and continues above it, inside a window: it signs again at
+`max(own, current) + 1` only when `current <= own + 1 024`, where `own` is the highest bundle version (or batch
+sequence) it signed under that key, kept durably in the profile (`publication.signed.v1`); above the window, with no
+`current`, or with no number above it, the answer is a fault of that node and the device tries the next one (2.9,
+"Resend of a signed bundle and batch"); (c) the rows are bounded by the entries of the
 account's join, so by 1 024, and only a signed `DeviceList` adds an entry; at about 80 bytes per row the worst case is
 under 100 KiB per account, inside the 1 MiB of spec §4.5; (d) they go with the account (removal, 2.10) and with
 nothing else; a revoked key's row is kept too (simpler than a rule on the reason, and bounded the same). The node
@@ -724,9 +728,21 @@ the floor row is all that is left: a bundle version or a batch sequence at or be
   captured batch cannot be replayed to the same node (sequence), to another node (peer id) or for another device
   (account and device id are signed).
 - **Resend of a signed bundle and batch.** A device that stopped after it signed its bundle and its batch sends the
-  same bytes again, which the node answers as already applied (2.6 rule 3, the table above). The two cases with no
-  way out in this version, and the residual the user signed on 2026-11-04, are the PS-738 row of section 8, kept
-  there verbatim.
+  same bytes again, which the node answers as already applied (2.6 rule 3, the table above). Every other refusal of
+  a resend signs nothing and keeps the record and the profile. The exit from a `STALE` answer (2.6 rule (b), after a
+  purge) is the device's: it checks that it is not removed, fetches and verifies the account's `DeviceList` in the
+  same call and requires that it lists the key as the active holder of its id, verifies its kept bundle under the
+  account keys and that device, and signs the same public content again at `max(own, reported) + 1` (the bound of
+  2.6 rule (b); the largest `u64` is never signed). The batch that goes with it is always **new**: new one-time keys
+  with new ids (2.6 rules 1 and 4), never the kept public keys, since some may have been served before the purge; its
+  count is the kept count, or the room under the cap of held private keys when that is smaller (no room is a batch
+  of no keys, which is valid). The record, the counter `publication.signed.v1` and the sealed private keys are
+  written in one transaction before the request leaves, and the private keys of the replaced batch stay held. At
+  most one message is signed again per message per call; a `STALE` answer to the bytes signed again is the same
+  node fault. One path does it for the linking tail, `activate`, `finish` and `resume`. The case of a publication
+  kept for a node that never returns is not closed by this: it keeps refusing with the other node's address until
+  the card named in the section 8 row of 2026-11-11, and a restored profile whose counter is more than 1 024 below
+  the floor of a node is the residual that row names.
 
 ### 2.10 What a node stores, and for how long
 
@@ -1045,3 +1061,4 @@ commit 79d8b74.
 | 2026-11-07 | PS-1023 (producer ruling on C4 and the C9 card id) | **Stale facts updated (documentation; the code was right).** Section 1 and 2.1: `/pigeon/mailbox/0` is retired; the mailbox protocol is `/pigeon/mailbox/1`, one request and one response per stream; `MAX_REQUEST_BYTES` is in `crates/proto/src/mailbox_v1/limits.rs`. Sections 3 and 6: `bundle_wire` version 2 makes the one-time prekey optional; the mailbox wire file is `crates/proto/proto/mailbox_v1.proto`. 2.12: the swarm keys are card PS-1033 |
 | 2026-11-07 | PS-1053 (technical-director TD-PS1053; SL-PS1034-REV INFO) | Context: the unsigned one-time prekeys cite ADR 0011 §2.6, bundle list, point 3 (was "last paragraph"). 2.6 "Unsigned stays unsigned": bundle point 3 covers both the withheld and the swapped one-time prekey. Every citation of a numbered point of ADR 0011 §2.6 names its list (merge list or bundle list). No rule, value or wire text changes |
 | 2026-11-08 | PS-1099 (technical-director TD-PS1099; SL-PS1092-REV FU1) | 2.11 bundle-fetch bullet: sealed sender no longer listed as "not protected in v1" (spec §4.8 drops it, spec §1 row of 2026-11-08, card PS-1092); the bullet says the adapted sealed sender of milestone M4 (card PS-1081) hides the sender of a blob from the node, not a bundle fetch. No rule, value or wire change |
+| 2026-11-11 | PS-962 (sdk-engineer; security-lead holder SL-HOLD-PS962; values: spec section 1, decision row "Re-sign window and publication exits", user decision 2026-11-07) | **The exit from a `STALE` answer to a resend (2.6 rule (b), 2.9 "Resend of a signed bundle and batch").** Closes the O2 case of the 2026-11-05 PS-738 row, which stays in force as the history of the refusal: a device whose resent bundle (or batch) is answered `STALE` signs its kept public content again at `max(own, reported) + 1` when `reported <= own + 1 024`, with a new batch of new one-time keys, once per message per call, after the removed check and a list verified in the same call, in one transaction with the counter `publication.signed.v1` (17 bytes: format 1, highest bundle version signed, highest batch sequence signed, strict decode, raised before the request leaves, bootstrap from the kept record). Beyond the window, with no floor reported or at the largest number, the answer is `ProfileError::PublicationNodeFault`: nothing is signed or written and the next node is tried. Still open and not closed here: (O1) a publication pending for a node that never returns is closed by card PS-1097 (M1.3: another node after 24 hours from the first refusal, the old batch keys kept 30 days after the new batch is published and then wiped, the state shown to the user); (a restored profile) a counter more than 1 024 below the floor of a node is closed by card PS-1098 (M1.3), which gives the stuck key up under the recovery gate and re-keys the device. The tests `a_stale_answer_to_a_resend_after_a_purge_is_signed_again_and_the_node_serves_the_new_bundle_and_a_new_key` (it replaces `a_stale_answer_to_a_resend_signs_nothing_and_keeps_the_record`) and `a_floor_one_above_the_window_is_a_node_fault_that_signs_nothing_and_the_next_resume_sends_the_kept_bytes` pin the exit. No wire, stored-by-node or signed layout and no node behaviour changes |

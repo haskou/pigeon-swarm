@@ -50,6 +50,17 @@
 //! ([`PublishKeysError::PendingForAnotherNode`](crate::new_device_draft::PublishKeysError::PendingForAnotherNode)),
 //! so a client that restarted and picked another node learns where to go.
 //!
+//! # A resend that is answered `STALE`
+//!
+//! Signatures are randomized, so the same bytes are answered as applied; but a
+//! node that purged the bundle of this key (it was displaced and came back) keeps
+//! only its floor and answers the same bytes `STALE`. The `exits` module signs
+//! the kept public content again above that floor, inside a window, and the
+//! `signed_floor` module keeps the highest bundle version and batch sequence the
+//! device signed (`publication.signed.v1`), raised in the transaction that keeps
+//! the signed bytes. A publication kept for a node that never returns still has
+//! no way out here (ADR 0014 section 2.9).
+//!
 //! # Layout
 //!
 //! `u8 format (1) || u8 len(peer id) || peer id || u16 BE len(address) ||
@@ -66,9 +77,13 @@ use pigeon_store::{error::StoreError, private_prekeys};
 
 use super::{Profile, ProfileError};
 
+mod exits;
 mod send;
+mod signed_floor;
 
+pub(crate) use exits::DeviceNotListed;
 pub(crate) use send::send_publication;
+use signed_floor::{SignedFloor, StoredFloor};
 
 /// The name of the record in the database. Crate-visible so that a test can
 /// damage the record by its name.
@@ -132,7 +147,9 @@ impl PendingPublication {
         &self.node_peer_id
     }
 
-    /// Hands out the signed messages to send.
+    /// Hands out the signed messages, for a test that compares them with what a
+    /// node received. The sender reads them in place (`send_publication`).
+    #[cfg(test)]
     pub(crate) fn into_messages(self) -> (DeviceBundle, PrekeyBatch) {
         (self.bundle, self.batch)
     }
@@ -283,16 +300,33 @@ impl Profile {
         Ok(())
     }
 
-    /// Writes `pending`, replacing a stale record. The record half of
+    /// Writes `pending`, replacing a stale record, and raises the signed counter
+    /// (`publication.signed.v1`) to what `pending` holds, in one transaction: a
+    /// signed value is never kept above the counter. The record half of
     /// [`Profile::keep_publication`], the only caller: no product path writes
     /// the record without the keys that go with it.
     ///
     /// # Errors
     /// [`ProfileError::PendingPublicationMalformed`] for messages that cannot
-    /// be encoded; [`ProfileError::Store`] when the write fails.
+    /// be encoded; [`ProfileError::SignedFloorMalformed`] for a damaged counter;
+    /// [`ProfileError::PublicationChanged`] when another write won;
+    /// [`ProfileError::Store`] when the write fails.
     fn write_pending_publication(&self, pending: &PendingPublication) -> Result<(), ProfileError> {
-        self.database.put(RECORD_NAME, &pending.encode()?)?;
-        Ok(())
+        let record = pending.encode()?;
+        let stored_record = self.database.get(RECORD_NAME)?;
+        let floor = StoredFloor::read(self, SignedFloor::NOTHING)?;
+        self.database
+            .transaction(|transaction| {
+                let written = match &stored_record {
+                    Some(old) => transaction.replace_if(RECORD_NAME, old, &record)?,
+                    None => transaction.put_if_absent(RECORD_NAME, &record)?,
+                };
+                if !written {
+                    return Err(StoreError::PrivatePrekeysChanged);
+                }
+                floor.raise_in(transaction, SignedFloor::of(pending))
+            })
+            .map_err(exits::publication_changed)
     }
 
     /// Writes the record alone, to stand for a stop between the two writes of
@@ -307,6 +341,29 @@ impl Profile {
         pending: &PendingPublication,
     ) -> Result<(), ProfileError> {
         self.write_pending_publication(pending)
+    }
+
+    /// The stored bytes of the publication record, for a test that compares the
+    /// state before and after a call.
+    ///
+    /// # Errors
+    /// [`ProfileError::Store`] when the record cannot be read.
+    #[cfg(test)]
+    pub(crate) fn stored_publication_record(&self) -> Result<Option<Vec<u8>>, ProfileError> {
+        Ok(self.database.get(RECORD_NAME)?.map(|bytes| bytes.to_vec()))
+    }
+
+    /// The stored bytes of the signed counter (`publication.signed.v1`), for a
+    /// test that states its layout and compares the state before and after a call.
+    ///
+    /// # Errors
+    /// [`ProfileError::Store`] when the record cannot be read.
+    #[cfg(test)]
+    pub(crate) fn stored_signed_floor_record(&self) -> Result<Option<Vec<u8>>, ProfileError> {
+        Ok(self
+            .database
+            .get(signed_floor::SIGNED_FLOOR_RECORD_NAME)?
+            .map(|bytes| bytes.to_vec()))
     }
 
     /// Deletes the record: the node took both messages.

@@ -16,7 +16,7 @@ use pigeon_store::error::StoreError;
 use crate::{
     error::{SdkError, TransportError},
     identity::ReconcileError,
-    profile::ProfileError,
+    profile::{ProfileError, pending_publication::DeviceNotListed},
 };
 
 /// Why a recovery from the seed stopped.
@@ -184,6 +184,15 @@ impl From<ReconcileError> for RecoveryError {
             }
             ReconcileError::Sdk(error) => Self::Sdk(error),
         }
+    }
+}
+
+impl From<DeviceNotListed> for RecoveryError {
+    /// A list the node serves that does not list the key of the profile as the
+    /// active holder of its id, found when a `STALE` answer to a resend would be
+    /// signed again, is a listing that is not confirmed: nothing was signed.
+    fn from(_: DeviceNotListed) -> Self {
+        Self::ListingNotConfirmed
     }
 }
 

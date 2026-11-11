@@ -239,6 +239,15 @@ enum Fault {
     LoseBatchRequest,
     /// The batch reaches the node, whose answer is lost on the wire.
     LoseBatchAnswer,
+    /// The node answers `STALE` to every bundle, reporting this floor, and the
+    /// bundle never reaches the real node (a node whose floor is not the one the
+    /// device signed under).
+    BundleStaleAt(u64),
+    /// As `BundleStaleAt`, for every batch of one-time prekeys.
+    BatchStaleAt(u64),
+    /// The node answers `STALE` to every bundle and reports no floor, which only
+    /// a faulty node does.
+    BundleStaleWithoutCurrent,
     /// The node refuses the `DeviceList` as `INTERNAL` without storing it.
     InternalWithoutStoring,
     /// The node takes the `DeviceList` and then answers `INTERNAL`: a failure
@@ -344,6 +353,28 @@ impl FaultNode {
     }
 }
 
+impl FaultNode {
+    /// The faults that answer a bundle or a batch `STALE` (card PS-962): with the
+    /// floor they carry, or with none, which only a faulty node does. The request
+    /// does not reach the real node.
+    fn stale_to_a_publication(&mut self, request: &DirectoryRequest) -> Option<DirectoryResponse> {
+        match (&self.fault, request) {
+            (Fault::BundleStaleAt(reported), DirectoryRequest::PublishBundle(_))
+            | (Fault::BatchStaleAt(reported), DirectoryRequest::PublishPrekeys(_)) => {
+                let reported = *reported;
+                Some(self.stale(reported, None))
+            }
+            (Fault::BundleStaleWithoutCurrent, DirectoryRequest::PublishBundle(_)) => {
+                Some(DirectoryResponse::Error {
+                    code: ErrorCode::Stale,
+                    current: None,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 impl DirectoryNode for FaultNode {
     fn node_peer_id(&self) -> Vec<u8> {
         self.inner.node_peer_id()
@@ -379,6 +410,9 @@ impl DirectoryNode for FaultNode {
             }
         );
         if fetches_list && let Some(answer) = self.next_list_fetch.take() {
+            return Ok(answer);
+        }
+        if let Some(answer) = self.stale_to_a_publication(&request) {
             return Ok(answer);
         }
         match (self.fault.clone(), &request) {
@@ -1151,5 +1185,6 @@ fn an_integration_profile_is_written_at_the_production_tuple() {
 mod conflict_merge;
 mod device_list_reconcile;
 mod finish;
+mod publication_exits;
 mod resume;
 mod resume_publication;

@@ -1096,7 +1096,12 @@ rule is made to hold by keeping the recovery profile until a verified list settl
    4. The served list lists K′ as the active holder of its id: the listing is confirmed, the mark is cleared, and the
       recovery goes on with the bundle and the one-time prekeys (the resume of card PS-693). A publication that an
       earlier attempt had started is finished with the exact signed bundle and batch the profile kept in its record
-      `publication.pending.v1` before the first request left, never with a bundle signed again (card PS-738).
+      `publication.pending.v1` before the first request left, never with a bundle signed again (card PS-738). The one
+      answer that is signed again is `STALE` to a resend after a purge: the bundle is signed again at
+      `max(own, reported) + 1` only when `reported <= own + 1 024` (`own` is the highest bundle version this device
+      signed), once per message, with a new batch of new one-time keys, written with the
+      counter `publication.signed.v1` before the request leaves (ADR 0014 §2.6 rule (b), §2.9; card PS-962). A publication
+      kept for a node that never returns is not closed here (card PS-1097) and keeps refusing.
    5. Otherwise (K′ is the only key of its id in the join, not revoked, and the served list does not list it): the
       device signs the join above `max(kept, fetched)` and publishes it with the rounds of LV15, which lists K′ again.
       K′ has its holder, so listing it again is correct. A list at the kept version is never signed again (a fork,
@@ -1906,4 +1911,5 @@ Every text below is applied in the document it names.
 | 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K9: section 8 lists the texts PS-594, PS-602 and PS-827 applied, in past tense; the quoted drafts are dropped (the applied text lives in ADR 0001, spec 3.2 and 4.8, the ADR 0021 digest). |
 | 2026-11-07 | SL-RULE-PS1028 | Ruling SL-RULE-PS1028 K10: 2.10 R8 bullet: the four prefixes spread their 1 MiB shares over each other's temporary queues, since a prefix holds at most 256 KiB of one queue (ADR 0021 2.7 sub-cap) and has 2 live bundles; the count of four is unchanged. |
 | 2026-11-08 | PS-1099 (technical-director TD-PS1099; SL-PS1092-REV FU1) | Sealed sender placement: 1.1 (clear envelope header), 2.8.6 C3 (rejected option), 2.11 (what each actor learns, the spec §4.8 row to apply) and R7 name the adapted sealed sender of milestone M4 (card PS-1081; spec §1, decision-log row of 2026-11-08) instead of Phase 2. The verdicts (C3 rejected, R7 not protected in v1) are unchanged; own-device sync stays Phase 2. No rule, value or wire change |
+| 2026-11-11 | PS-962 (sdk-engineer; security-lead holder SL-HOLD-PS962) | 2.8.4 A9, recovery paragraph, point 2 case 4: a resend that a node answers `STALE` after a purge is signed again at `max(own, reported) + 1` inside `own + 1 024` (the bundle and a new batch of new one-time keys, ADR 0014 §2.6 rule (b), once per message), by the one module the linking tail (2.8.5) and `activate`, `finish` and `resume` share; every other refusal still signs nothing. The publication kept for a node that never returns stays open (card PS-1097). No wire, stored-by-node or signed layout and no node behaviour changes |
 | 2026-11-11 | PS-951 (crypto-engineer CE-PS951; holder SL-HOLD-PS951, addendum 1 A2) | 2.8.4: the reply is padded in the plain ratchet layout, padding version 2 of ADR 0011 §2.6 (11 fresh bytes in its first block, header written by `padding::ratchet_header`); 2.8.1 and 2.8.6: the padding functions are named `pad_session_start` and `pad_ratchet` (`pad` is removed); the provisioning and the batches keep the session-starting layout, padding version 1, unchanged |

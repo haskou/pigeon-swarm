@@ -142,6 +142,7 @@ impl RecoveryCandidate {
                     to_publish(&profile)?,
                     &KeysRequest {
                         account: &unfinished.account,
+                        keys: unfinished.identity_doc.keys(),
                         node_address: &unfinished.node_address,
                         one_time_prekeys,
                         clock,

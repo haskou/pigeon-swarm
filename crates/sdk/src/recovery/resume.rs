@@ -51,12 +51,19 @@ impl RecoveryCandidate {
     /// - a publication that was signed for another node than the candidate's
     ///   is refused with [`RecoveryError::PublicationForAnotherNode`], which
     ///   names that node; the batch is signed for one node only;
-    /// - a resend that the node refuses (`STALE` after a purge, a key no longer
-    ///   active) signs nothing and keeps the publication and the profile. Two
-    ///   cases have no way out in this version and keep refusing until card
-    ///   PS-962: a bundle answered `STALE` after the key was displaced and
-    ///   purged, and a publication kept for a node that never returns (ADR 0014,
-    ///   amendment PS-738).
+    /// - a resend that the node answers `STALE` after a purge (the key was
+    ///   displaced and purged, and the node holds a floor above the kept
+    ///   bundle) is signed again, once per message: the kept bundle above the
+    ///   floor the node reports and a new batch of new one-time keys, only when
+    ///   the floor is at most 1 024 above the highest number the device signed
+    ///   (`publication.signed.v1`). Beyond that window, or when the node
+    ///   answers `STALE` to the bytes signed again, the call fails with
+    ///   `ProfileError::PublicationNodeFault` (as [`RecoveryError::Profile`]),
+    ///   which names the node, and the next node is tried; nothing is signed or
+    ///   written for that answer. Any other refusal (a key no longer active)
+    ///   signs nothing and keeps the publication and the profile. A publication
+    ///   kept for a node that never returns still has no way out in this
+    ///   version (ADR 0014 section 2.9).
     ///
     /// The profile must be one a recovery made; the profile of a linked new
     /// device, or of a first device, is refused with
@@ -136,6 +143,7 @@ impl RecoveryCandidate {
             what,
             &KeysRequest {
                 account: &account,
+                keys: self.identity_doc.keys(),
                 node_address: &self.node_address,
                 one_time_prekeys,
                 clock,

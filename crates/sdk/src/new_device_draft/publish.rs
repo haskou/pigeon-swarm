@@ -38,8 +38,13 @@
 //! profile that holds the record **and** the private prekeys sends the **same
 //! signed bytes** again, which the node
 //! answers as applied (`Identical`): signatures are randomized, so a bundle
-//! signed again at version 1 would be `STALE`. A record without private prekeys
-//! was never sent and is replaced. A profile that holds private prekeys and no
+//! signed again at version 1 would be `STALE`. A resend that a node answers
+//! `STALE` after a purge is signed again above the floor the node reports, once
+//! per message and only inside the window of
+//! `profile::pending_publication::exits` (ADR 0014 section 2.6 rule (b)); a
+//! floor beyond the window is [`PublishKeysError::Profile`] with
+//! `ProfileError::PublicationNodeFault`, and the caller tries another node. A
+//! record without private prekeys was never sent and is replaced. A profile that holds private prekeys and no
 //! record has published ([`PublishKeysError::AlreadyPublished`]). A record
 //! made for another node than the one asked is refused
 //! ([`PublishKeysError::PendingForAnotherNode`]): its batch is signed for the
@@ -73,7 +78,9 @@ use crate::{
     port::{DirectoryConnector, DirectoryNode},
     profile::{
         Profile, ProfileError,
-        pending_publication::{PendingPublication, PublicationState, send_publication},
+        pending_publication::{
+            DeviceNotListed, PendingPublication, PublicationState, send_publication,
+        },
     },
 };
 
@@ -154,6 +161,12 @@ pub enum PublishKeysError {
 impl From<pigeon_store::error::StoreError> for PublishKeysError {
     fn from(error: pigeon_store::error::StoreError) -> Self {
         Self::Sdk(error.into())
+    }
+}
+
+impl From<DeviceNotListed> for PublishKeysError {
+    fn from(_: DeviceNotListed) -> Self {
+        Self::DeviceNotListed
     }
 }
 
@@ -263,11 +276,12 @@ pub(crate) async fn publish_through<N: DirectoryNode>(
             false,
         ),
     };
-    let receipt = send_publication::<_, PublishKeysError>(directory, profile, pending).await?;
+    let sent =
+        send_publication::<_, PublishKeysError>(directory, profile, facts.keys, pending).await?;
     Ok(PublishedKeys {
         account_id: *facts.account_id.as_bytes(),
-        one_time_prekeys_stored: receipt.stored,
-        one_time_prekeys_rejected: receipt.rejected,
+        one_time_prekeys_stored: sent.receipt.stored,
+        one_time_prekeys_rejected: sent.receipt.rejected,
         device_list_version,
         resumed,
     })

@@ -418,3 +418,61 @@ async fn a_bundle_that_never_reached_the_node_is_published_by_the_retry_with_the
         .expect("the node serves the bundle");
     assert!(fetched.one_time_prekey.is_some());
 }
+
+/// The purge of ADR 0014 section 2.6 ("The purge deletes the bytes and the keys,
+/// never the floors"): a larger key takes the id of the new device (its bundle
+/// and keys are purged, its floor stays), then that key is revoked and the new
+/// key is active again.
+async fn purge_and_return(device: &Activated) {
+    let existing = &device.scene.world.existing;
+    let own = device.drafter.device_key();
+    let larger = loop {
+        let key = DeviceAuthKey::generate_for_tests()
+            .unwrap()
+            .public_key()
+            .unwrap();
+        if key.serialize() > own.serialize() {
+            break key;
+        }
+    };
+    let mut other = DeviceSet::new();
+    other.add(id(1), existing.public_key()).unwrap();
+    other.add(id(2), larger).unwrap();
+    let holds_the_id = existing
+        .list_with(Some((own, false)))
+        .merge(&other)
+        .unwrap();
+    device
+        .scene
+        .world
+        .publish_list(existing.signed_list(3, &holds_the_id))
+        .await;
+    let mut revoked = holds_the_id.clone();
+    revoked.revoke(&larger).unwrap();
+    device
+        .scene
+        .world
+        .publish_list(existing.signed_list(4, &revoked))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_answer_to_the_resend_after_a_purge_is_signed_again_and_the_node_serves_the_new_bundle()
+ {
+    let device = activated().await;
+    let connector = LossyConnector::losing("prekeys", Loss::TheAnswer);
+    assert!(device.publish_with(&connector, 3).await.is_err());
+    purge_and_return(&device).await;
+
+    let retried = device.publish_with(&Libp2pConnector, 3).await.unwrap();
+
+    assert!(retried.resumed);
+    assert_eq!(retried.one_time_prekeys_stored, 3);
+    assert_eq!(retried.device_list_version, 4);
+    let fetched = device
+        .fetch_bundle()
+        .await
+        .expect("the node serves the bundle signed again");
+    assert_eq!(fetched.bundle.version, 2, "the floor of the node plus one");
+    assert!(fetched.one_time_prekey.is_some());
+}

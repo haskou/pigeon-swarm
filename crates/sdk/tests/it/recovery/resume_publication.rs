@@ -14,7 +14,7 @@ use super::*;
 
 /// Resumes the recovery of `seed` over `connector`, asking for `count`
 /// one-time prekeys (a resend ignores the number).
-async fn resume_with<C: DirectoryConnector>(
+pub(super) async fn resume_with<C: DirectoryConnector>(
     connector: &C,
     address: &str,
     seed: &str,
@@ -27,7 +27,7 @@ async fn resume_with<C: DirectoryConnector>(
         .await
 }
 
-async fn resume_over<C: DirectoryConnector>(
+pub(super) async fn resume_over<C: DirectoryConnector>(
     connector: &C,
     address: &str,
     seed: &str,
@@ -39,7 +39,7 @@ async fn resume_over<C: DirectoryConnector>(
 /// A recovery whose `DeviceList` the node took and that `fault` stopped at the
 /// bundle step. Returns the connector that carried it, which remembers what it
 /// sent.
-async fn stopped_by(
+pub(super) async fn stopped_by(
     fault: Fault,
     address: &str,
     first: &FirstDevice,
@@ -56,7 +56,7 @@ async fn stopped_by(
 }
 
 /// The ids of the one-time prekeys a `PublishPrekeys` request names.
-fn batch_ids(request: &DirectoryRequest) -> Vec<u32> {
+pub(super) fn batch_ids(request: &DirectoryRequest) -> Vec<u32> {
     let DirectoryRequest::PublishPrekeys(batch) = request else {
         panic!("not a batch: {request:?}");
     };
@@ -64,7 +64,7 @@ fn batch_ids(request: &DirectoryRequest) -> Vec<u32> {
 }
 
 /// The bundle and the batch a connector carried, once each.
-fn bundle_and_batch(connector: &FaultConnector) -> (DirectoryRequest, DirectoryRequest) {
+pub(super) fn bundle_and_batch(connector: &FaultConnector) -> (DirectoryRequest, DirectoryRequest) {
     let mut bundles = connector.bundles_sent();
     let mut batches = connector.batches_sent();
     assert_eq!(bundles.len(), 1, "one bundle left");
@@ -628,20 +628,21 @@ async fn a_resume_on_a_profile_no_recovery_made_is_refused_before_any_request() 
     assert_eq!(connector.requests_sent(), 0);
 }
 
-#[tokio::test]
-async fn a_stale_answer_to_a_resend_signs_nothing_and_keeps_the_record() {
-    // Residual O2 of ADR 0014 (amendment PS-738): the bundle reached the node,
-    // then a larger key took the id (the node purges this key's bundle and
-    // keeps its floor), then that key was revoked and this key is active again.
-    // The resent bundle is at the floor, so the node answers `STALE` (2.6 rule
-    // b of the purge). The resume refuses, signs nothing and keeps the record,
-    // until card PS-962.
-    let (_node, address) = node();
-    let first = first_device(&address).await;
-    let directory = tempfile::tempdir().unwrap();
-    let stopped = stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
-    let (bundle, _) = bundle_and_batch(&stopped);
-    let served = served_list(&address, &first.seed).await;
+/// A recovery stopped after the bundle reached the node and its batch answer was
+/// lost, then a purge of the key at the node: the key was active, a larger key
+/// took its id (the node purges this key's bundle and keeps its floor), then
+/// that key was revoked and this key is active again. The resent bundle is at
+/// the floor, so the node answers `STALE` (ADR 0014 section 2.6 rule (b)).
+/// Returns the connector that carried the stop, and the bundle and batch it
+/// left.
+pub(super) async fn purged_after_a_stop(
+    address: &str,
+    first: &FirstDevice,
+    directory: &tempfile::TempDir,
+) -> (DirectoryRequest, DirectoryRequest) {
+    let stopped = stopped_by(Fault::LoseBatchAnswer, address, first, directory).await;
+    let kept = bundle_and_batch(&stopped);
+    let served = served_list(address, &first.seed).await;
     let own_key = served.devices().active_key(id(2)).unwrap();
     let first_key = served.devices().active_key(id(1)).unwrap();
     let larger = loop {
@@ -654,43 +655,95 @@ async fn a_stale_answer_to_a_resend_signs_nothing_and_keeps_the_record() {
     other.add(id(1), first_key).unwrap();
     other.add(id(2), larger).unwrap();
     let holds_the_id = served.devices().merge(&other).unwrap();
-    publish_list(&address, &first.seed, 3, &holds_the_id).await;
+    publish_list(address, &first.seed, 3, &holds_the_id).await;
     let mut revoked = holds_the_id.clone();
     revoked.revoke(&larger).unwrap();
-    publish_list(&address, &first.seed, 4, &revoked).await;
+    publish_list(address, &first.seed, 4, &revoked).await;
+    kept
+}
+
+/// The version of the bundle a `PublishBundle` request carries.
+pub(super) fn bundle_version(request: &DirectoryRequest) -> u64 {
+    let DirectoryRequest::PublishBundle(bundle) = request else {
+        panic!("not a bundle: {request:?}");
+    };
+    bundle.version
+}
+
+/// The sequence of the batch a `PublishPrekeys` request carries.
+pub(super) fn batch_sequence(request: &DirectoryRequest) -> u64 {
+    let DirectoryRequest::PublishPrekeys(batch) = request else {
+        panic!("not a batch: {request:?}");
+    };
+    batch.sequence
+}
+
+#[tokio::test]
+async fn a_stale_answer_to_a_resend_after_a_purge_is_signed_again_and_the_node_serves_the_new_bundle_and_a_new_key()
+ {
+    let (_node, address) = node();
+    let first = first_device(&address).await;
+    let directory = tempfile::tempdir().unwrap();
+    let (bundle, batch) = purged_after_a_stop(&address, &first, &directory).await;
     let connector = FaultConnector::new(Fault::Forward);
 
-    let outcome = resume_over(
+    let recovered = resume_over(
         &connector,
         &address,
         &first.seed,
         &recovered_path(&directory),
     )
-    .await;
+    .await
+    .unwrap();
 
-    assert!(
-        matches!(
-            outcome,
-            Err(RecoveryError::Sdk(SdkError::Transport(
-                TransportError::DirectoryRefused {
-                    code: ErrorCode::Stale,
-                    ..
-                }
-            )))
-        ),
-        "the node answers the bundle at its old floor as stale"
+    let bundles = connector.bundles_sent();
+    assert_eq!(
+        bundles.len(),
+        2,
+        "the kept bundle, then the one signed again"
     );
-    assert_eq!(connector.bundles_sent(), vec![bundle.clone()]);
-    assert_eq!(connector.batches_sent().len(), 0);
+    assert_eq!(
+        bundles[0], bundle,
+        "the kept bytes went first and were stale"
+    );
+    assert_eq!(
+        bundle_version(&bundles[1]),
+        2,
+        "the floor of the node plus one"
+    );
+    let batches = connector.batches_sent();
+    assert_eq!(batches.len(), 1, "the kept batch is not sent after a purge");
+    assert_eq!(batch_sequence(&batches[0]), 2);
+    let kept_ids = batch_ids(&batch);
+    let new_ids = batch_ids(&batches[0]);
+    assert_eq!(new_ids.len(), kept_ids.len());
+    assert!(
+        new_ids.iter().all(|id| !kept_ids.contains(id)),
+        "no one-time key of the kept batch is published again"
+    );
     assert_eq!(connector.list_publishes.load(Ordering::SeqCst), 0);
-    assert!(recovered_path(&directory).exists());
-    // The record and the profile stayed: the next resume sends the same bundle
-    // again (and is refused again; the publication is not given up).
-    let next = FaultConnector::new(Fault::Forward);
-    let again = resume_over(&next, &address, &first.seed, &recovered_path(&directory)).await;
-    assert!(matches!(again, Err(RecoveryError::Sdk(_))));
-    assert_eq!(next.bundles_sent(), vec![bundle]);
-    assert_eq!(next.list_publishes.load(Ordering::SeqCst), 0);
+    assert_eq!(recovered.published.one_time_prekeys_stored, 5);
+    assert_eq!(recovered.published.one_time_prekeys_rejected, 0);
+    let mut held = recovered.published.private_prekeys.one_time_prekey_ids();
+    let mut expected: Vec<u32> = kept_ids.iter().chain(&new_ids).copied().collect();
+    held.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(
+        held, expected,
+        "the private halves of both batches are held"
+    );
+    let account_id = *account_of(&first.seed).account_id().unwrap().as_bytes();
+    let fetched = directory_of(&address)
+        .await
+        .fetch_bundle(account_id, 2)
+        .await
+        .unwrap();
+    assert_eq!(fetched.bundle.version, 2, "the node serves the new bundle");
+    let served_key = fetched.one_time_prekey.unwrap();
+    assert!(
+        new_ids.contains(&served_key.id),
+        "the node serves a key of the new batch"
+    );
 }
 
 #[tokio::test]

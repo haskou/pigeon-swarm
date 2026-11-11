@@ -210,6 +210,7 @@ impl RecoveryCandidate {
             to_publish(profile)?,
             &KeysRequest {
                 account: &account,
+                keys: self.identity_doc.keys(),
                 node_address: &self.node_address,
                 one_time_prekeys,
                 clock,

@@ -20,17 +20,21 @@
 //! - A profile that published already (private prekeys held, no record) is
 //!   refused before any request, as the second set of private prekeys always was.
 //!
-//! A refusal of a resend (`STALE`, `DEVICE_NOT_ACTIVE`, any other) signs
-//! nothing and keeps the record and the profile. A `STALE` after a purge, and a
-//! publication kept for a node that never returns, have no way out in this
-//! version (ADR 0014, amendment PS-738; the way out is card PS-962).
+//! A refusal of a resend (`DEVICE_NOT_ACTIVE`, any other) signs nothing and
+//! keeps the record and the profile. A `STALE` after a purge is the one answer
+//! that is signed again: the bundle and a new batch above the floor the node
+//! reports, once per message and only inside the window of
+//! `profile::pending_publication::exits` (ADR 0014 section 2.6 rule (b)); beyond
+//! it the answer is `ProfileError::PublicationNodeFault` and the next node is
+//! tried. A publication kept for a node that never returns still has no way out
+//! in this version (ADR 0014 section 2.9).
 
 use pigeon_core::{
     account::Account,
     recovery::recovery_bundle,
     registration::{FIRST_VERSION, one_time_prekey_batch},
 };
-use pigeon_crypto::{clock::Clock, prekeys::PrivatePrekeys};
+use pigeon_crypto::{clock::Clock, identity_records::AccountKeys, prekeys::PrivatePrekeys};
 use pigeon_store::error::StoreError;
 
 use super::error::RecoveryError;
@@ -76,6 +80,10 @@ pub(super) fn to_publish(profile: &Profile) -> Result<ToPublish, RecoveryError> 
 pub(super) struct KeysRequest<'a> {
     /// The account of the device, built from the seed.
     pub(super) account: &'a Account,
+    /// The keys of the account (from its verified `IdentityDoc`): they verify the
+    /// kept bundle and the list when a `STALE` answer to a resend is signed
+    /// again (`profile::pending_publication::exits`).
+    pub(super) keys: &'a AccountKeys,
     /// The address of the node the connection reached: kept in the record, so
     /// that a resume at another node learns where the batch must go.
     pub(super) node_address: &'a str,
@@ -105,15 +113,25 @@ pub(super) async fn publish_device_keys<N: DirectoryNode>(
         ToPublish::Again(pending) => reload(directory, profile, *pending)?,
         ToPublish::Fresh => start(directory, profile, request)?,
     };
-    let receipt = send_publication::<_, RecoveryError>(directory, profile, pending).await?;
+    let sent =
+        send_publication::<_, RecoveryError>(directory, profile, request.keys, pending).await?;
+    // A message signed again added private keys to the sealed set after the set
+    // above was read: the ones returned are the ones the sent batch names.
+    let private_prekeys = if sent.signed_again {
+        profile
+            .load_held_private_prekeys()
+            .map_err(SdkError::from)?
+    } else {
+        private_prekeys
+    };
     Ok(Published {
         account_id: *request
             .account
             .account_id()
             .map_err(SdkError::from)?
             .as_bytes(),
-        one_time_prekeys_stored: receipt.stored,
-        one_time_prekeys_rejected: receipt.rejected,
+        one_time_prekeys_stored: sent.receipt.stored,
+        one_time_prekeys_rejected: sent.receipt.rejected,
         private_prekeys,
     })
 }

@@ -63,6 +63,32 @@ pub enum ProfileError {
     /// record", and nothing is rewritten over it.
     #[error("the record of the publication in progress is malformed")]
     PendingPublicationMalformed,
+    /// The record of the highest bundle version and batch sequence this device
+    /// signed (`publication.signed.v1`) is not exactly what the SDK writes:
+    /// local corruption. It is never read as "no record", and nothing is
+    /// signed or rewritten over it.
+    #[error("the record of the highest bundle and batch this device signed is malformed")]
+    SignedFloorMalformed,
+    /// A node answered `STALE` to a resent bundle or batch and no signature of
+    /// this device can answer it (ADR 0014 section 2.6 rule (b), spec section 1,
+    /// decision row "Re-sign window and publication exits"): the floor it
+    /// reported is more than 1 024 above the highest number this device signed,
+    /// it reported none, there is no number above it, or it answered `STALE` to
+    /// the bytes signed again. Nothing was signed or written for that answer;
+    /// the node at `node_address` (the address the publication was kept for) is
+    /// at fault, and the publication goes on at another node.
+    #[error(
+        "the node at {node_address} refused the publication with a floor this device cannot answer"
+    )]
+    PublicationNodeFault {
+        /// The address of the node the publication is signed for.
+        node_address: String,
+    },
+    /// The publication record, the signed counter or the sealed private
+    /// prekeys changed between the read and the write of a publication: another
+    /// handle wrote them. Nothing was written; read the state again.
+    #[error("the publication in progress changed while it was being written")]
+    PublicationChanged,
     /// The record of the `DeviceList` version that listed this device (card
     /// PS-817) is not exactly what the activation writes: local corruption.
     /// The publication after a restart refuses to go on without its floor.

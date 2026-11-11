@@ -25,12 +25,12 @@ const PASSWORD: &[u8] = b"pending publication test password";
 const NODE: &[u8] = b"a node peer id";
 const ADDRESS: &str = "/ip4/127.0.0.1/tcp/4001/p2p/a-node-peer-id";
 
-struct Disk {
+pub(super) struct Disk {
     _directory: tempfile::TempDir,
-    profile: Profile,
+    pub(super) profile: Profile,
 }
 
-fn disk() -> Disk {
+pub(super) fn disk() -> Disk {
     let directory = tempfile::tempdir().unwrap();
     let profile =
         Profile::open_or_create(&directory.path().join("profile.db"), PASSWORD, SEED).unwrap();
@@ -42,7 +42,17 @@ fn disk() -> Disk {
 
 /// A real signed bundle and batch of the profile's device, and the private
 /// halves that go with them.
-fn publication(profile: &Profile) -> (PendingPublication, PrivatePrekeys) {
+pub(super) fn publication(profile: &Profile) -> (PendingPublication, PrivatePrekeys) {
+    publication_at(profile, 1, 1)
+}
+
+/// As [`publication`], signed at `bundle_version` and `batch_sequence`: a device
+/// that signed more than once before it stopped.
+pub(super) fn publication_at(
+    profile: &Profile,
+    bundle_version: u64,
+    batch_sequence: u64,
+) -> (PendingPublication, PrivatePrekeys) {
     let seed = Seed::from_provisioning(SEED).unwrap();
     let identity = seed.identity().unwrap();
     let account_id = AccountId::of(&identity.public_key().unwrap());
@@ -55,7 +65,7 @@ fn publication(profile: &Profile) -> (PendingPublication, PrivatePrekeys) {
         &SystemClock,
     )
     .unwrap();
-    let bundle = sign_device_bundle(key, 1, &public).unwrap();
+    let bundle = sign_device_bundle(key, bundle_version, &public).unwrap();
     let (one_time, secrets) = generate_one_time_prekeys(2, &|_| false).unwrap();
     let batch = sign_prekey_batch(
         key,
@@ -63,7 +73,7 @@ fn publication(profile: &Profile) -> (PendingPublication, PrivatePrekeys) {
         PrekeyBatchContent {
             account_id: &account_id,
             device_id: DeviceId::new(device_id.get()).unwrap(),
-            sequence: 1,
+            sequence: batch_sequence,
             one_time_prekeys: one_time,
         },
     )

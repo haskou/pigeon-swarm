@@ -21,6 +21,7 @@ async fn a_removed_device_publishes_no_bundle_and_no_prekeys() {
     let scene = Scene::new();
     scene.remove_this_device();
     let account = scene.profile.stored_account().unwrap();
+    let keys = scene.keys();
     let mut directory = DirectoryClient::new(ScriptedNode::answering(Vec::new()));
 
     let published = publish_device_keys(
@@ -29,6 +30,7 @@ async fn a_removed_device_publishes_no_bundle_and_no_prekeys() {
         ToPublish::Fresh,
         &KeysRequest {
             account: &account,
+            keys: &keys,
             node_address: "/ip4/127.0.0.1/tcp/4001/p2p/a-scripted-node",
             one_time_prekeys: 1,
             clock: &TestClock,

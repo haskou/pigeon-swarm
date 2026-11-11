@@ -144,6 +144,28 @@ RUN rustup target add \
       case " ${installed}" in *" ${triple} "*) ;; *) echo "rust-std of ${triple} is missing" >&2; exit 1 ;; esac; \
     done
 
+# cargo-mutants 27.1.0 (MIT licence, read from the crate's own Cargo.toml), a patch generator
+# only: tools/dev/mutants-gen.sh lists the mutants of a card's diff with it and never builds or tests
+# (docs/dev.md, "Generated mutants"). `--root /opt/cargo-mutants` puts the binary at
+# /opt/cargo-mutants/bin/cargo-mutants, which is NOT on PATH: `./dev cargo mutants` fails, so no
+# other script can start it with a card volume mounted and the compiler cache on. `--locked` uses the
+# crate's published Cargo.lock; cargo checks a .crate against the checksum of the index, which is not
+# the value recorded here, so the same RUN compares the downloaded file
+# cargo-mutants-27.1.0.crate with sha256
+# 07072e7bcdeb425d5e5fdbfd9f15a2c749e23cb2edf5ef40aee5876760ae1cf9 (recomputed from the downloaded
+# file in the probe run SL-PROBE-998-992, 2026-11-10) and the build fails on a mismatch (the same
+# pattern as the shellcheck and sccache archives above). Its build scripts and proc macros run here,
+# at image build, never on the host. A layer of its own after every other tool layer: a bump
+# rebuilds nothing before it. Bump: change the version and the sha256 here, in docs/dev.md and in
+# the version check below, and record the licence.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    cargo install --locked --root /opt/cargo-mutants cargo-mutants@27.1.0 \
+ && set -- /usr/local/cargo/registry/cache/*/cargo-mutants-27.1.0.crate \
+ && test "$#" = 1 \
+ && echo "07072e7bcdeb425d5e5fdbfd9f15a2c749e23cb2edf5ef40aee5876760ae1cf9  $1" | sha256sum -c - \
+ && test "$(/opt/cargo-mutants/bin/cargo-mutants mutants --version)" = "cargo-mutants 27.1.0"
+
 # ./dev starts the container as root only to fix volume ownership, then drops
 # to the caller's uid/gid (files created in the project are not root-owned).
 # /sccache is the mount point of the shared compiler cache volume; it is

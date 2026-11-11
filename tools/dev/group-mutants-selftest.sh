@@ -44,7 +44,10 @@ P = {
  "mutants run after a red tier": ("  if [ \"$GM_TIER_RED\" = 1 ]; then", "  if [ \"$GM_TIER_RED\" = 99 ]; then"),
  "review before mutants": ("  gm_check_patches\n  gm_check_killers", "  gm_dev_plain just ci-crate-review $GM_CRATES >/dev/null 2>&1\n  gm_check_patches\n  gm_check_killers"),
  "DEV_MIN_FREE_GB=0 accepted": ("if [ \"$GM_MIN_FREE_GB\" -lt \"$GM_DEFAULT_MIN_FREE_GB\" ]; then", "if [ \"$GM_MIN_FREE_GB\" -lt 0 ]; then"),
- "--exclude-standard in the hash": ("\"--others\", \"--exclude-per-directory=.gitignore\")", "\"--others\", \"--exclude-standard\")"),
+ "--exclude-standard in the hash": ("\"--others\", \"--exclude-per-directory=.gitignore\").split(", "\"--others\", \"--exclude-standard\").split("),
+ "ignored untracked file accepted": ("        if path not in untracked:", "        if False:"),
+ "untracked symlink accepted": ("        if os.path.islink(os.path.join(root, text)) or not os.path.isfile(os.path.join(root, text)):", "        if False:"),
+ "--exclude-standard in the untracked set of the patch check": ("\"--others\", \"--exclude-per-directory=.gitignore\")[1]", "\"--others\", \"--exclude-standard\")[1]"),
  "trap dropped": ("  trap '\''gm_on_signal TERM'\'' TERM\n", "  :\n"),
  "non-Rust file adds no requirement": ("      *)\n        # Every other patched file too", "      *.rs | */Cargo.toml | Cargo.toml)\n        # Every other patched file too"),
  "post-revert failure does not stop the run": ("    if [ \"$GM_REVERT_BAD\" = 1 ]; then", "    if false; then"),
@@ -79,6 +82,9 @@ PLANTS=(
   "review before mutants"
   "DEV_MIN_FREE_GB=0 accepted"
   "--exclude-standard in the hash"
+  "ignored untracked file accepted"
+  "untracked symlink accepted"
+  "--exclude-standard in the untracked set of the patch check"
   "trap dropped"
   "non-Rust file adds no requirement"
   "post-revert failure does not stop the run"
@@ -104,6 +110,7 @@ plant_cases() {
     "review before mutants") echo call_order ;;
     "DEV_MIN_FREE_GB=0 accepted") echo disk_refused ;;
     "--exclude-standard in the hash") echo tree_hash_covers_untracked ;;
+    "ignored untracked file accepted" | "untracked symlink accepted" | "--exclude-standard in the untracked set of the patch check") echo untracked_patch_rules ;;
     "trap dropped") echo interrupted ;;
     "non-Rust file adds no requirement") echo non_rust_file_needs_the_compiling_line ;;
     "post-revert failure does not stop the run") echo revert_not_rebuilt_stops_the_run ;;
@@ -127,6 +134,7 @@ ALL_CASES=(
   index_refused worktree_refused volume_refused disk_refused manifest_strict runner_end_to_end
   runner_refuses_a_foreign_self_dir just_baseline_keys_are_whole_lines non_rust_file_needs_the_compiling_line
   revert_not_rebuilt_stops_the_run just_expect_line_is_checked_in_the_baseline volume_busy_before_a_patch
+  untracked_patch_rules
 )
 
 # --- the harness ------------------------------------------------------------------------------
@@ -182,6 +190,7 @@ run_case() {
     review_red) case_review_red ;;
     call_order) case_call_order ;;
     tree_hash_covers_untracked) case_tree_hash_covers_untracked ;;
+    untracked_patch_rules) case_untracked_patch_rules ;;
     index_refused) case_index_refused ;;
     worktree_refused) case_worktree_refused ;;
     volume_refused) case_volume_refused ;;
@@ -882,7 +891,7 @@ case_tier_red() {
 
 case_patch_refused() {
   fx_new refused
-  for p in stale create delete rename mode binary dev justfile tooldev untracked; do
+  for p in stale create delete rename mode binary dev justfile tooldev; do
     : >"$FK/calls.log"
     one mf_nextest m1 "$p"
     expect_rc 85
@@ -1078,6 +1087,40 @@ for index, (tag, mutant_env, cache, dargs) in enumerate(tags):
   [ "$(sed -n '1p' "$FX/order.out")" = fuCLLNREDBNRNBDBNRNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
   _extra=$(grep -vE '^(volume inspect|ps -q)' "$FK/docker.log")
   if [ -n "$_extra" ]; then fail "docker was called for more than volume inspect and ps: $(cat "$FK/docker.log")"; fi
+}
+
+# The runner accepts a patch of an untracked, not ignored, regular file (a new file of the group
+# tree) and keeps every other refusal; the revert is checked byte for byte by the tree hash.
+case_untracked_patch_rules() {
+  fx_new untracked-patch
+  local got
+  # Accepted: the untracked file of the fixture, and one that only .git/info/exclude hides.
+  got=$(gm_py "$GM_PY_PATCH_FILES" "$WT" "$PD/untracked.patch" 2>"$FX/pf.err") || fail "an untracked file is refused: $(cat "$FX/pf.err")"
+  [ "$got" = crates/store/new.rs ] || fail "the untracked patch names $got"
+  git -C "$WT" apply --check -- "$PD/untracked.patch" || fail "git does not accept the untracked patch"
+  git -C "$WT" apply -- "$PD/untracked.patch" || fail "the untracked patch does not apply"
+  [ "$(th)" != "$H_BEFORE" ] || fail "an applied untracked patch does not change the tree hash"
+  grep -qx FOUR "$WT/crates/store/new.rs" || fail "the untracked patch did not change the file"
+  git -C "$WT" apply -R -- "$PD/untracked.patch" || fail "the untracked patch does not revert"
+  [ "$(th)" = "$H_BEFORE" ] || fail "the tree hash differs after the revert of an untracked patch"
+  mkdir -p "$MAIN/.git/info"
+  echo 'crates/store/hidden.rs' >>"$MAIN/.git/info/exclude"
+  cp "$WT/crates/store/new.rs" "$WT/crates/store/hidden.rs"
+  (cd "$WT" && diff -u --label a/crates/store/hidden.rs --label b/crates/store/hidden.rs crates/store/hidden.rs "$FX/new.rs.changed") >"$PD/hidden.patch"
+  got=$(gm_py "$GM_PY_PATCH_FILES" "$WT" "$PD/hidden.patch" 2>"$FX/pf.err") || fail "a file hidden only by .git/info/exclude is refused: $(cat "$FX/pf.err")"
+  [ "$got" = crates/store/hidden.rs ] || fail "the hidden-file patch names $got"
+  # Refused: an ignored file (target/ is in .gitignore), a symlink, a path that does not exist.
+  mkdir -p "$WT/target"
+  cp "$WT/crates/store/new.rs" "$WT/target/ign.rs"
+  (cd "$WT" && diff -u --label a/target/ign.rs --label b/target/ign.rs target/ign.rs "$FX/new.rs.changed") >"$PD/ignored.patch"
+  gm_py "$GM_PY_PATCH_FILES" "$WT" "$PD/ignored.patch" >"$FX/pf.out" 2>"$FX/pf.err" && fail "an ignored file is accepted"
+  grep -q 'neither a tracked file nor an untracked file' "$FX/pf.err" || fail "the refusal of an ignored file has another reason: $(cat "$FX/pf.err")"
+  ln -s new.rs "$WT/crates/store/link.rs"
+  (cd "$WT" && diff -u --label a/crates/store/link.rs --label b/crates/store/link.rs crates/store/new.rs "$FX/new.rs.changed") >"$PD/link.patch"
+  gm_py "$GM_PY_PATCH_FILES" "$WT" "$PD/link.patch" >"$FX/pf.out" 2>"$FX/pf.err" && fail "an untracked symlink is accepted"
+  grep -q 'not a regular file' "$FX/pf.err" || fail "the refusal of a symlink has another reason: $(cat "$FX/pf.err")"
+  sed 's#^--- a/crates/store/new.rs#--- a/crates/store/absent.rs#; s#^+++ b/crates/store/new.rs#+++ b/crates/store/absent.rs#' "$PD/untracked.patch" >"$PD/absent.patch"
+  gm_py "$GM_PY_PATCH_FILES" "$WT" "$PD/absent.patch" >"$FX/pf.out" 2>"$FX/pf.err" && fail "a patch of a path that does not exist is accepted"
 }
 
 case_tree_hash_covers_untracked() {

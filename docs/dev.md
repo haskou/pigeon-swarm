@@ -893,6 +893,7 @@ native builds), and:
 | reuse | 6.2.0 (Python venv at `/opt/reuse`, packages pinned by hash, see "Python modules") |
 | shellcheck | 0.11.0 (upstream release binary, sha256 checked while the image builds) |
 | sccache | 0.18.0 (upstream release binary, sha256 checked while the image builds; wired by `./dev`, see "Compiler cache") |
+| cargo-mutants | 27.1.0, MIT (`cargo install --locked --root /opt/cargo-mutants`; the `.crate` sha256 is `07072e7bcdeb425d5e5fdbfd9f15a2c749e23cb2edf5ef40aee5876760ae1cf9`, and the same `RUN` fails the build when the downloaded file differs; not on the `PATH`, so it is not a cargo subcommand and `./dev cargo mutants` fails; a patch generator only, see "Generated mutants") |
 
 The toolchain in the image is the only one installed, and
 `RUSTUP_AUTO_INSTALL=0` is set. If a `rust-toolchain.toml` names a different
@@ -1495,9 +1496,14 @@ Fields of a `mutant` record: `id`, `card`, `patch` (an absolute path outside the
 `filter=<one word>`; kind `nextest` also names `killer=<binary-id>/<test>` (one or more), kind
 `generated` names none. For `just`: `recipe=deny`, `expect-rc=<1-255>` and `expect-line=<fixed
 text>`; kind `just` builds nothing (the recipe reads files), so it has no build and no `Compiling`
-check. A patch may only edit tracked files: it must not create, delete, rename, change the mode of
-or binary-patch a file, and it must not touch `dev`, `justfile`, `tools/dev/`, `.config/` or a
-`.git*` path (those are mutated through their own self-test copies).
+check. A patch may only edit a tracked file or an untracked, not ignored, regular file (a new file
+of the group tree, which the generator lists too): the path must be one that `git ls-files --others
+--exclude-per-directory=.gitignore` lists, the same list the tree hash reads, so a file hidden
+only by `.git/info/exclude` is accepted and an ignored file is refused, and a symlink is refused. A
+patch must not create, delete, rename, change the mode of or binary-patch a file, and it must not
+touch `dev`, `justfile`, `tools/dev/`, `.config/` or a `.git*` path (those are mutated through
+their own self-test copies). The tree hash covers an untracked file's path, mode and content, so
+the revert of a patch of a new file is checked byte for byte like any other.
 
 For each mutant, in this order: the volume must still be idle (no running container mounts it)
 and the free disk is checked (the run stops at `DEV_MIN_FREE_GB` plus
@@ -1563,7 +1569,10 @@ Self-test, docker-free: `bash tools/dev/group-mutants-selftest.sh`, also part of
 ci-selftest`. It builds a git fixture (a card worktree with an uncommitted edit and an untracked
 file) and a fake `./dev`, `docker` and `touch` that replay the nextest output of a real group run
 (list lines, a FAIL line below the Summary line, exit 100, `just deny` exit 4). One case per
-verdict and per named exit, plus: an untracked file that changes between hashes, a file hidden
+verdict and per named exit, plus: a patch of an untracked file (accepted, applied and reverted with
+the same tree hash; one hidden only by `.git/info/exclude` accepted; an ignored file, a symlink and
+a path that does not exist refused; planted: the check that the path is listed dropped, the
+symlink check dropped, `--exclude-standard` in the list), an untracked file that changes between hashes, a file hidden
 only by `.git/info/exclude`, an assume-unchanged file, a passing killer next to another failure, a
 disk value planted under the threshold before the second patch, a red tier that runs no mutant,
 the whole call order (tier, lists, baseline, preflight, mutants, review last), no volume create or
@@ -1581,6 +1590,316 @@ without `expect-line`, the baseline list of done keys matched as a substring, th
 kill; the no-op copy comes first and must stay green) and requires each to be caught. The fake
 `touch` models the one fact that matters: cargo recompiles a package only when a file of it was
 touched since the last build.
+
+### Generated mutants
+
+The mutants of a security card's own diff come from cargo-mutants 27.1.0, used as a patch
+generator only: it lists the mutants of the diff (`--list --json --diff --in-diff`) and nothing
+else. It builds nothing, tests nothing, never uses `--in-place` and never touches the worktree.
+The generator turns that list into one patch per mutant and one manifest record of kind
+`generated` per patch; the in-place runner of the previous section applies, builds, tests and
+reverts each one with all its per-mutant checks. cargo-mutants lives at
+`/opt/cargo-mutants/bin/cargo-mutants` and is not on the `PATH`, so it is not a cargo subcommand in
+the image: `./dev cargo mutants` fails with "no such command". That keeps a stray `cargo mutants`
+from starting it with a card volume mounted and the compiler cache on; it is not a lock (an absolute
+path through `./dev` still starts it), so only the report of a run of this generator counts as
+evidence, never a cargo-mutants started by hand. The derived images (wasm, refactor, keylint, fuzz) are built `FROM` the image and carry
+the binary too. Why a generator and not `cargo mutants --in-place`: the per-mutant checks of the
+runner (the tree hash after every revert, the named killer, the `Compiling` line, the `touch`)
+cannot be checked from outside one cargo-mutants process, and a killed process would leave the
+tree mutated.
+
+```sh
+cd ../new-pigeon-swarm-wt/ps-NNN        # the card worktree (also: a group worktree)
+bash tools/dev/mutants-gen.sh --card PS-NNN --outdir /path/to/scratch \
+  --path crates/core --path docs/x.md \
+  --pkg pigeon-core --filter 'binary(my_tests)' \
+  [--base <sha>] [--scope-file <path>]... [--scope-fn <Type::function>]... [--hand-patched <path>]...
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--card PS-NNN` | names the files and the ids of the mutants |
+| `--outdir <abs dir>` | existing directory outside the tree; the patches, the records and the report go here, and `./dev` mounts it read-only at `/scratch` |
+| `--path <path>` | one path of the card (its `nogit:` list), at least one; the diff is limited to these paths |
+| `--pkg <name>` (one or more) or `--manifest <Cargo.toml>` | the selection of the manifest records: `pkg=...` or `manifest=...` |
+| `--filter <word>` | the card's nextest filterset, one word, as in the manifest |
+| `--base <sha>` | optional; it may only repeat the configured base |
+| `--scope-file`, `--scope-fn` | the security-lead note's scope: a file path, or a function name exactly as cargo-mutants prints it (`Type::function`; a function of a trait impl, `<impl Trait for T>::f`, cannot be named this way and fails closed as EXPECT-MISSING, so scope its file with `--scope-file`) |
+| `--hand-patched <path>` | repeatable; names one changed `.rs` path outside the root workspace (below), exactly as the diff spells it: the generator gives it no mutants and the report says `hand-patched <path>`; the card keeps hand patches for it |
+
+What it does, in this order; each refusal has its own exit and comes before the next step:
+
+1. The arguments (a closed character set per option), the environment (no `GIT_*` variable at all
+   except the three entries that `./dev` sets itself in its containers, `GIT_CONFIG_COUNT=1`,
+   `GIT_CONFIG_KEY_0=safe.directory` and `GIT_CONFIG_VALUE_0=/w`: the class is refused, not a list of
+   names, because `GIT_CONFIG` would name the file that answers `git config --get` for the card base
+   and `GIT_DIFF_OPTS` or `GIT_EXTERNAL_DIFF` would change the bytes of the diff; `GIT_EDITOR` and the like are refused too, so run the
+   generator with every `GIT_*` variable unset, for example `env -u GIT_EDITOR bash tools/dev/mutants-gen.sh ...`), and the worktree:
+   the root of a `card/PS-<number>` worktree, never the main tree, with the outdir outside it. Every
+   git call of the generator then runs with a built environment, never the caller's: `PATH`, `LC_ALL=C`,
+   `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_OPTIONAL_LOCKS=0`,
+   `GIT_NO_REPLACE_OBJECTS=1`, a `HOME` inside the work directory, and the `./dev` entries when set.
+2. The card base: the generator reads `branch.<branch>.pigeonBase` itself (written once at the cut
+   by `tools/studio/worktree.sh create`) and refuses a value that is absent, is not 40 or 64
+   lowercase hex digits, is not an ancestor of `HEAD`, or differs from `--base`, and a shallow
+   repository. A base that only the caller supplies would let a run be judged against a smaller
+   diff. A worktree cut without the base keeps hand patches.
+3. The disk: the free Docker disk must be at the floor `DEV_MIN_FREE_GB` (default 10, below it or `0`
+   is refused, never lowered). The container copies the tree into its `/tmp`.
+4. The card diff, built read-only with git: `git diff <base> -- <paths>` with pinned flags
+   (`--no-color --no-ext-diff --no-textconv --no-renames --text --src-prefix=a/ --dst-prefix=b/
+   --no-relative --diff-algorithm=myers --no-indent-heuristic -U3 --ignore-submodules=none`, in the
+   built environment of step 1), plus every untracked file
+   inside the paths, listed with `git ls-files --others --exclude-per-directory=.gitignore` (not
+   `--exclude-standard`: a new file named in `.git/info/exclude` would vanish from the diff and its
+   mutants would never be generated) and diffed with `git diff --no-index -- /dev/null <file>`
+   (exit 1 is a diff; any other exit is a refusal, never ignored). Refused, each with exit 113 or
+   114: an index entry that is assume-unchanged, skip-worktree or unmerged; a path git must quote
+   (non-ASCII, a quote, a backslash, a control character); a binary marker; a changed gitlink; an
+   untracked symlink or nested repository; a changed `.rs` file whose diff has no section or no
+   hunk. An empty diff is NO-MUTANTS, never a pass.
+5. One container run: `DEV_SCCACHE=0`, `DEV_DOCKER_ARGS='--network none'`, `DEV_SCRATCH=<outdir>`.
+   Inside, `git archive HEAD` plus the working-tree changes against `HEAD` and every untracked file
+   are copied into the container `/tmp`, so cargo-mutants never reads `/w`. The copy is then checked
+   against the tree: `git archive` obeys `export-ignore`, `export-subst` and the end-of-line
+   attributes of `.gitattributes` and of `$GIT_COMMON_DIR/info/attributes`, so a dropped or rewritten
+   file would make a changed module unreachable for cargo-mutants, which skips it without a word.
+   The file set of the copy must equal the tracked files of `HEAD`, minus the deleted, plus the put
+   paths, and every file must be byte-equal to the tree (a symlink: the same target); else the
+   container exits 97 and the run is GEN-ERROR. Then the container reads the member packages of the
+   root workspace (`cargo metadata --no-deps --offline`) and every `Cargo.toml` of the copy, each as
+   its own frame; then
+   `env -i` with the image's own `PATH` and only `HOME`, `CARGO_HOME`, `RUSTUP_HOME`,
+   `RUSTUP_AUTO_INSTALL=0`, `TMPDIR`, `LC_ALL=C`, `CARGO_TERM_COLOR=never`, `CARGO_NET_OFFLINE=true`,
+   `CARGO_INCREMENTAL=0` and a throwaway `CARGO_TARGET_DIR` runs
+   `cargo-mutants mutants --no-config --list --json --diff --in-diff <diff> --dir <copy>` (no
+   `CARGO_MUTANTS_*`, no `RUSTFLAGS`, no compiler wrapper and no caller `PATH` can reach it;
+   `--no-config` makes a `.cargo/mutants.toml` inside the diff inert), once for the whole diff and
+   once per scope item (`--file <path>` or `--re <name>`). The output returns on stdout in
+   byte-exact frames; nothing is written to the tree.
+6. The tree is snapshotted again: the diff and the copy list must be unchanged and there must be no
+   `mutants.out` (TREE-CHANGED otherwise; the result is discarded).
+7. The list is parsed strictly (`python3 -I tools/dev/mutants-gen-plan.py`, below), the workspace
+   rule and the scope rule are applied, each patch is built and must pass `git apply --check` on the
+   worktree, and only then are files written. The outputs of an earlier run of the same card in the
+   outdir (`<card>-gen-<64 hex>.patch`, `<card>-gen.manifest-lines`, `<card>-gen-report.txt`) are
+   removed right after the worktree check, before any step that can refuse, so a refused run leaves
+   no result that the runner or a reviewer could read as the current one (a run refused by the
+   worktree check itself clears nothing). The Python parts are files, not shell text:
+   `tools/dev/mutants-gen-snapshot.py` (the diff and the copy list) and
+   `tools/dev/mutants-gen-plan.py` (arguments, list, rules, patches).
+
+The workspace rule (OUTSIDE-WORKSPACE, 124). cargo-mutants runs on the root workspace of the copy and
+skips a diff file that no member package owns, without an error or a warning, so a card that also
+changes `tools/guards/src/x.rs` would get the mutants of its crates only and exit 0. Every changed,
+not deleted `.rs` file of the diff must therefore have, as its nearest enclosing `Cargo.toml`, the
+manifest of a member package of the root workspace (`cargo metadata --no-deps`; an excluded folder
+such as `tools/`, `fuzz/` or `spikes/*`, and a crate with its own `[workspace]` inside a member
+folder, are outside). A file outside is refused unless `--hand-patched <exact changed path>` names
+it; the report then says `hand-patched <path>`. Never shrink `--path` instead: the reviewer
+compares the pathspecs with the card's paths. The generator covers root-workspace members only:
+cards that change `tools/`, `fuzz/` or `spikes/` code (the key-type lint driver included) keep hand
+patches for those files.
+
+A generation before a later source edit is no evidence: the patches were cut from a tree that no
+longer exists, and the runner checks that each one applies, not that the list is still complete.
+Generate after the final edit of the group tree, right before the runner; the report names the diff
+sha256, and the reviewer recomputes it.
+
+The list. cargo-mutants must exit 0 with a JSON list on stdout. An entry has exactly the keys
+`diff`, `file`, `function`, `genre`, `name`, `package`, `replacement` and `span` (a missing, an
+extra or a repeated key, a non-string where a string was seen, `function` without a string
+`function_name`, a `NaN`, text after the list: GEN-ERROR). Empty output is the zero-mutant answer
+(NO-MUTANTS, never a pass) only when stderr is exactly one of `INFO Diff changes no Rust source
+files`, `INFO Diff file is empty` or `INFO No mutants to filter`; exit 5 is DIFF-MISMATCH (the diff
+does not match the tree); anything else is GEN-ERROR.
+
+The scope rule (SL-M13B Q11). With N mutants listed: up to 60 all of them run, and a scope item
+only has to select a mutant (a scope function with none is EXPECT-MISSING: a skipped or
+cfg-gated function, or one that is not in the diff; a scope file with none is SCOPE-ITEM-EMPTY).
+Above 60 without a scope the generator refuses (SCOPE-REQUIRED) and prints the count per file so
+the security-lead note can name the scope; with a scope every item must select a mutant, and only
+the mutants selected by an item run. The scoped lists of cargo-mutants (`--file`, `--re`) must be
+equal to the exact match on the file path or the `function_name` (the flags may only agree with it:
+a flag that drops a mutant is GEN-ERROR).
+
+The patch. The `diff` field of an entry is accepted only when its first line is exactly
+`--- <file>`, its second line starts with `+++ ` (cargo-mutants 27.1.0 writes a label there, not a
+path, so as emitted `git apply` refuses it), and the rest are hunks whose line counts add up, with
+nothing after the last hunk (one file header). The header is rewritten to `--- a/<file>` and
+`+++ b/<file>`, the form `git apply` reads at the tree root; anything else is GEN-PATCH-REFUSED.
+The file is `<card>-gen-<sha256 of its bytes>.patch`, and `git apply --check` on the worktree must
+accept it (GEN-PATCH-REFUSED), because a stale or wrong hunk is refused before anything is
+published. A mutant carries cargo-mutants' marker comment `/* ~ changed by cargo-mutants ~ */`.
+
+Output, in the outdir: the patches; `<card>-gen.manifest-lines`, one record per patch, which the
+producer puts under the `worktree`, `volume`, `outdir` and `crates` records of the group manifest
+
+```
+mutant id=PS-NNN-gen-<16 hex> card=PS-NNN patch=<outdir>/PS-NNN-gen-<64 hex>.patch kind=generated pkg=<name>... filter=<word> repeat=1
+```
+
+and `<card>-gen-report.txt` (the base, the worktree and `HEAD`, the pathspecs, the sha256 and byte
+count of the diff, the sha256 of the copy list, every changed path, the counts listed and
+selected, one line per mutant). The reviewer recomputes the diff from the base and the card paths
+and compares the changed paths with the card paths: a mismatch means the run is stale and is no
+evidence. `<card>-gen-input.diff` and `.overlay` are the inputs the container read.
+
+A mutant of an untracked new file is listed too (a new file is in the diff). The runner accepts a
+patch of an untracked, not ignored, regular file (the previous section), so those records run in
+place like any other; the generator flags each in the report (` untracked-file`) and says so on
+stderr, so the reviewer sees which mutants belong to a file that is not committed yet.
+
+| Exit | Name | Cause |
+| --- | --- | --- |
+| 2 | usage | bad arguments |
+| 110 | BASE-REFUSED | no, malformed or non-ancestor `pigeonBase`, `--base` differs, shallow repository |
+| 111 | WORKTREE-REFUSED | not the root of a `card/PS-<number>` worktree, the main tree, or an outdir inside the tree |
+| 112 | ENV-REFUSED | a git location or config variable in the environment |
+| 113 | INDEX-REFUSED | an index entry that hides an edit |
+| 114 | DIFF-REFUSED | a refusal of step 4, or a failing `git diff --no-index` |
+| 115 | TREE-CHANGED | the diff or file set changed during the generation, or `mutants.out` is in the tree |
+| 116 | DIFF-MISMATCH | cargo-mutants exit 5 |
+| 117 | NO-MUTANTS | an empty diff, or no mutant listed (never a pass) |
+| 118 | SCOPE-REQUIRED | more than 60 mutants and no scope |
+| 119 | SCOPE-ITEM-EMPTY | a scope item selects no mutant |
+| 120 | EXPECT-MISSING | a scope function has no listed mutant |
+| 121 | GEN-PATCH-REFUSED | the header rule, the hunk structure or `git apply --check` |
+| 122 | GEN-ERROR | cargo-mutants failed, or an output or JSON shape that was not probed |
+| 123 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, or free disk below it |
+| 124 | OUTSIDE-WORKSPACE | a changed `.rs` file outside the root workspace members and not named by `--hand-patched`, or a `--hand-patched` path that is not such a file |
+
+They sit outside 0-6 (cargo-mutants), 70-75 (`mutate.sh`) and 80-93 (the runner). 124 is also the code of GNU `timeout` when a command times out; nothing in the repository wraps the generator in `timeout`, so a 124 from it is OUTSIDE-WORKSPACE (its first line on stderr names it).
+
+What was probed (SL-PROBE-998-992, cargo-mutants 27.1.0 installed into a container `/tmp`): the
+flags `--in-diff`, `--no-config`, `--dir`, `--file`, `--re`, `--list`, `--json` and `--diff` exist
+(there is no `--examine-re`; `--re` is its flag); `--list` builds nothing and writes nothing
+outside its `--dir`; 21 mutants without `--in-diff` and 14 with it on the two-package fixture,
+the untracked file included; `.cargo/mutants.toml` with `exclude_globs = ["**"]` gives 0 mutants
+when the config is read and 14 with `--no-config`; a diff with no Rust file or an empty diff gives
+exit 0, empty stdout and one `INFO` line; a diff whose content does not match the tree gives exit
+5. The raw JSON was not kept, so the self-test uses the probed key set and one verbatim diff and
+derives the rest.
+
+Keylint (a security-lead question of the M1.3B review, acceptance criterion 2 of the generator card): whether cargo-mutants can list mutants of the nightly key-type
+lint driver workspace in the analysis image is **not answered yet**: the probe run left it to the
+card, and the owner lane has no Docker run, so the producer runs the command below in the group run.
+No answer changes which cards use the generator: it covers root-workspace members only (the
+workspace rule above; cargo-mutants matches diff paths relative to its `--dir`), so a card that
+changes keylint, `tools/`, `fuzz/` or `spikes/` code keeps hand patches whatever the answer. The
+command is read only (network off, the keylint workspace and the registry and git volumes mounted
+read-only, writes only to the container `/tmp`, run as the caller's uid and gid, never root on a
+shared volume); `image.sh` may build the keylint image, which the group run builds anyway:
+
+```sh
+tag=$(bash tools/guards/keylint/image.sh)
+nightly=$(sed -n 's/^NIGHTLY=//p' tools/guards/keylint/pin.env)
+docker run --rm --network none --user "$(id -u):$(id -g)" --entrypoint sh -e RUSTUP_TOOLCHAIN="$nightly" \
+  -v "$PWD/tools/guards/keylint:/src:ro" \
+  -v pigeon-cargo-registry:/usr/local/cargo/registry:ro -v pigeon-cargo-git:/usr/local/cargo/git:ro "$tag" -c \
+  'mkdir /tmp/g6 && cp -R /src/. /tmp/g6/ && rm -rf /tmp/g6/target && cd /tmp/g6 && env -i PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN" CARGO_NET_OFFLINE=true /opt/cargo-mutants/bin/cargo-mutants mutants --no-config --list --dir /tmp/g6'
+```
+
+The whole keylint workspace is mounted (its root `Cargo.toml` and `Cargo.lock` list the members
+`support` and `driver`). Three outcomes: yes is exit 0 with mutants listed; no is a cargo-mutants
+error about the workspace itself; no answer is any cargo resolve or lock error (a dependency the
+read-only registry volume does not hold, a read-only file system): fetch the dependencies with the
+normal keylint run and repeat. The answer goes on the board only, in a note of the card.
+
+Supply chain. cargo-mutants' build scripts and proc macros run inside the image build (network on),
+never on the host; the build-script and proc-macro allowlist of ADR 0004 and `cargo deny` cover
+the workspace, not the tools of the image, so this is a residual of ADR 0004 section 10 of the
+same class as nextest, deny and llvm-cov, and ADR 0004 section 10 row 4 names it with them. The
+Dockerfile compares the downloaded `cargo-mutants-27.1.0.crate` with its recorded sha256 in the same
+`RUN` (cargo checks the index checksum, which is another value), and the build fails on a
+mismatch. At run time it sees the copy in the container `/tmp`, the cargo registry and git volumes,
+the worktree at `/w` and the target volume at `/target` (`./dev` mounts both read-write; the
+container script reads `/w` and writes only its copy, and the second snapshot of step 6 proves the
+tree untouched), no network and no docker socket. The `cargo install` layer is the last tool layer,
+so every earlier layer stays in the build cache.
+
+Reviewer steps. Recompute the diff and compare the changed paths with the card paths. Grep the added
+lines of the card's `.rs` diff for `mutants` followed by `::` and for `cfg_attr(` holding `test`:
+any hit on a non-test item is a finding (`#[mutants::skip]` and its spellings hide a function from
+the list; the scope-function check above catches them for the functions the note names, and this
+step covers the rest of the diff).
+
+Self-test, docker-free: `bash tools/dev/mutants-gen-selftest.sh`, also part of `just ci-selftest`. It builds
+a git fixture (a card worktree whose base is in `branch.card/PS-<n>.pigeonBase`, a committed change
+since the base, an uncommitted edit, an untracked file named in `.git/info/exclude`, an ignored
+file, a deleted file), a fake `./dev` that runs the real container script text with a fake
+cargo-mutants and a fake cargo (they log their argv and their environment and print canned output;
+the real tools are not run), and a `git` shim for the cases where git must fail or say something it
+never says, and that logs the environment of every call of the generator. The cases: patches named
+by their sha256, applied and reverted byte for byte, accepted by the runner's own patch check
+(`GM_PY_PATCH_FILES`, the patch of the untracked new file included) and the records read by its
+manifest parser; the copy holds the uncommitted and untracked files and not the ignored ones; a file
+hidden by `.git/info/exclude` is still in the diff; the pinned argv and environment names of
+cargo-mutants and of cargo and a polluted caller environment; the networkless, cacheless `./dev`
+call; the scope flags; every base refusal; the worktree and environment refusals (every `GIT_*`
+variable named by a finding, and the `./dev` triple that passes); the environment of every git call
+is the built one, with a caller `HOME`, `XDG_CONFIG_HOME` and the like in the way; an `info/attributes`
+that drops a file or rewrites its line ends; a changed file under `tools/`, one in a nested crate of
+a member, the `--hand-patched` carve-out and its refusals, and a failing `cargo metadata`; the outputs of an earlier run cleared, also by a refused run; an assume-unchanged and a
+skip-worktree entry; a quoted path, a hunkless change, a missing section, a binary marker, an
+untracked symlink and a failing `git diff --no-index`; malformed JSON, an unknown, a missing and a
+repeated key, wrong types; every zero-mutant shape and the exit 5; the scope rule at 60 and 61
+mutants, narrowing, a flag that drops a mutant, the expect list; every header rule; a patch git
+refuses; a tree edited during the run and a `mutants.out`; the disk; every usage error; an empty
+diff that starts no container. It then runs the cases against twenty-six planted-bug copies of the
+library (a copy holds `mutants-gen-lib.sh`, `mutants-gen-snapshot.py` and `mutants-gen-plan.py`, and
+one exact text of one of them is replaced): `--exclude-standard`, the `git diff --no-index` exit
+ignored, the ancestry check dropped, the `--base` comparison dropped, the expect check dropped,
+narrowing at 60 mutants or fewer, `--no-config` dropped, an unknown JSON key accepted, NO-MUTANTS
+mapped to a pass, `env -i` dropped, the apply check dropped, the header rule dropped, the network
+not disabled, the post-run tree compare dropped, any stderr accepted for zero mutants, the index tag
+check dropped, the no-hunk check dropped, the git environment inherited (the Python side and the
+shell side), the `GIT_*` refusal narrowed to `GIT_CONFIG_*`, the copy file-set check dropped, the copy
+byte check dropped, the workspace membership check dropped, a `--hand-patched` path outside the
+carve-out accepted, the nearest-manifest rule dropped, and the clearing of the earlier outputs dropped; the no-op
+copy comes first and must stay green. Every plant must be caught.
+
+Acceptance run with the real tool (a recipe for the group run, not a `ci-selftest` line; it needs the
+rebuilt image). It generates mutants for a two-package fixture with the real container script and
+the real `./dev` of a fixture repository in the scratch directory, then checks, for every generated
+patch, that the runner's own patch check accepts it, that it applies, reverts and leaves the tree as
+it was, that the records parse in the runner, and that the fixture tree is unchanged:
+
+```sh
+S=/path/to/scratch/ps998-e2e; R=$(git rev-parse --show-toplevel)   # run from the repository
+export DEV_VOL_TARGET=pigeon-ps998-e2e-target   # ./dev would otherwise name the volume pigeon-target-ps1
+rm -rf "$S" && mkdir -p "$S/main/pa/src" "$S/main/pb/src" "$S/main/tools" "$S/out" && cd "$S/main"
+git init -q -b main && cp "$R/dev" . && cp -R "$R/tools/dev" tools/dev
+printf '[workspace]\nmembers = ["pa", "pb"]\nresolver = "2"\n' >Cargo.toml
+for p in pa pb; do printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$p" >"$p/Cargo.toml"; done
+printf 'pub fn old(x: u32) -> u32 {\n    x + 1\n}\n' >pa/src/lib.rs
+printf 'pub fn other(x: u32) -> bool {\n    x == 7\n}\n' >pb/src/lib.rs
+printf 'target/\n' >.gitignore
+git add -A && git -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m base
+n=1; card=PS-$n   # the generator wants a card id of this shape
+git worktree add -q -b "card/$card" "$S/ps-1" && git config "branch.card/$card.pigeonBase" "$(git rev-parse HEAD)"
+cd "$S/ps-1" && printf 'pub fn old(x: u32) -> u32 {\n    x + 1\n}\npub fn added(x: u32) -> bool {\n    x > 3 && x < 10\n}\n' >pa/src/lib.rs
+git status --porcelain >"$S/before.txt"
+bash tools/dev/mutants-gen.sh --card "$card" --outdir "$S/out" --path pa --pkg pa --filter 'binary(pa)'; echo "exit $?"
+git status --porcelain | cmp - "$S/before.txt" && echo "tree unchanged"
+for patch in "$S"/out/"$card"-gen-*.patch; do
+  (. "$R/tools/dev/group-mutants-lib.sh" && gm_py "$GM_PY_PATCH_FILES" "$PWD" "$patch") || echo "the runner refuses $patch"
+  git apply --check -- "$patch" && git apply -- "$patch" && git apply -R -- "$patch" || echo "git refuses $patch"
+  git status --porcelain | cmp - "$S/before.txt" || echo "the tree differs after $patch"
+done
+{ printf 'worktree %s\noutdir %s\nvolume pigeon-ps998-e2e-target\ncrates pigeon-core\n' "$S/ps-1" "$S/out"; cat "$S/out/$card-gen.manifest-lines"; } >"$S/manifest.txt"
+(. "$R/tools/dev/group-mutants-lib.sh" && gm_py "$GM_PY_MANIFEST" "$S/manifest.txt")
+```
+
+Expected: exit 0; mutants of `added` only (the unchanged `old` has none, which `--in-diff` proves);
+`tree unchanged`; no `the runner refuses`, `git refuses` or `the tree differs` line; the manifest
+parses. Remove `$S` and the volume afterwards (`docker volume rm pigeon-ps998-e2e-target`; the
+fixture worktree entries go with `$S`).
+
+The recipe does not run the full runner with a fake `./dev` (SL-REV-PS998, Q3): the first live run of
+generated records in the next security group run is the integration proof of the runner and the
+generator together.
 
 ## Card worktrees
 

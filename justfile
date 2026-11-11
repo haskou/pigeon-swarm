@@ -37,6 +37,7 @@ ci-selftest:
     bash tools/dev/disk-guard-selftest.sh
     bash tools/dev/mutate-selftest.sh
     bash tools/dev/group-mutants-selftest.sh
+    bash tools/dev/mutants-gen-selftest.sh
     bash tools/dev/wasm/selftest.sh
     bash tools/dev/secret-service/selftest.sh
     bash tools/dev/fuzz/selftest.sh

@@ -10,7 +10,8 @@
 # named killer tests on the group's own target volume. Doing that in place is only evidence when
 # nothing can go wrong silently, so every check lives here, not in a per-group script:
 #   - the tree is hashed before the first patch and after every revert (a mismatch stops the run);
-#   - each patch is checked with git before it is applied and may only edit tracked files;
+#   - each patch is checked with git before it is applied and may only edit tracked files or
+#     untracked regular files that .gitignore leaves visible (a new file of the group tree);
 #   - every named killer test must be listed by `cargo nextest list` and the unmutated tree must
 #     pass the killer command (a filter that selects the wrong test proves nothing);
 #   - a mutant is KILLED only by a FAIL line of every named killer test, never by a bare exit
@@ -343,10 +344,17 @@ gm_tree_hash() {
 
 # --- patches ----------------------------------------------------------------------------------
 
-# Prints one tracked path per line for a patch git itself parses, or refuses with exit 4 and a
-# reason on stderr: an empty patch, a binary hunk, a create, a delete, a rename, a mode change, a
-# path outside the tree, an untracked file, or a path in the forbidden set (`dev`, `justfile`,
-# tools/dev/, .config/, any .git* component: those are mutated through their own self-test copies).
+# Prints one path per line for a patch git itself parses, or refuses with exit 4 and a reason on
+# stderr: an empty patch, a binary hunk, a create, a delete, a rename, a mode change, a path outside
+# the tree, a path that is neither tracked nor an untracked file, an untracked path that is a symlink
+# or not a regular file, or a path in the forbidden set (`dev`, `justfile`, tools/dev/, .config/,
+# any .git* component: those are mutated through their own self-test copies).
+#
+# An untracked path is accepted when `git ls-files --others --exclude-per-directory=.gitignore`
+# lists it (the list the tree hash D6 uses, so a file hidden only by .git/info/exclude is in it and
+# an ignored file is not) and it is a regular file, not a symlink: the mutants of a new file of the
+# group tree are generated against it. The tree hash covers the file's path, mode and content, so
+# the revert is checked byte for byte like any other.
 # shellcheck disable=SC2016
 GM_PY_PATCH_FILES='
 import os, re, subprocess, sys
@@ -383,6 +391,7 @@ for item in numstat.split(b"\0"):
 if not paths:
     refuse("the patch changes no file")
 tracked = set(p for p in git("ls-files", "-z")[1].split(b"\0") if p)
+untracked = set(p for p in git("ls-files", "-z", "--others", "--exclude-per-directory=.gitignore")[1].split(b"\0") if p)
 for path in paths:
     if b"\n" in path or b"\t" in path:
         refuse("a path holds a tab or newline: %r" % path)
@@ -391,7 +400,10 @@ for path in paths:
     if text.startswith("/") or any(part in ("", ".", "..") for part in parts):
         refuse("path outside the tree: " + text)
     if path not in tracked:
-        refuse("path is not a tracked file: " + text)
+        if path not in untracked:
+            refuse("path is neither a tracked file nor an untracked file that .gitignore leaves visible: " + text)
+        if os.path.islink(os.path.join(root, text)) or not os.path.isfile(os.path.join(root, text)):
+            refuse("an untracked path that is not a regular file: " + text)
     if text in ("dev", "justfile") or text.startswith("tools/dev/") or text.startswith(".config/") \
             or any(part.startswith(".git") for part in parts):
         refuse("forbidden path (gate or tool file): " + text)

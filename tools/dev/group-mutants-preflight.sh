@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=bash
-# The in-place group mutant runner: what runs before the first patch (worktree, volume, index and disk refusals, the
-# Sourced by tools/dev/group-mutants-lib.sh, which holds the state and the helpers every part uses
-# (docs/dev.md, "Group-run mutants in place"). Bash 3.2 safe: the runner starts on the macOS host.
-
-# stale-state marker, the killer list, the baseline and the container environment).
+# The in-place group mutant runner: what runs before the first patch (worktree, volume, index and
+# disk-floor refusals, the stale-state marker, the killer list, the baseline and the container
+# environment). Sourced by tools/dev/group-mutants-lib.sh, which holds the state and the helpers
+# every part uses (docs/dev.md, "Group-run mutants in place"). Bash 3.2 safe: the runner starts on
+# the macOS host.
 
 # gm_volume_idle: no running container mounts the group volume (another build on it would test a
 # mutant, or be tested by one). Checked in the preflight and again before every patch.
@@ -107,6 +107,8 @@ gm_check_killers() {
   _gm_i=0
   while [ "$_gm_i" -lt "${#GM_M_ID[@]}" ]; do
     _gm_id=${GM_M_ID[$_gm_i]}
+    # A row carried over from the resumed run runs no list (it is not applied or run again).
+    if [ "${GM_M_SKIP[$_gm_i]-0}" = 1 ]; then _gm_i=$((_gm_i + 1)); continue; fi
     if [ "${GM_M_KIND[$_gm_i]}" != just ]; then
       gm_nextest_argv list "${GM_M_SELECT[$_gm_i]}" "${GM_M_FILTER[$_gm_i]}"
       gm_dev_plain "${GM_ARGV[@]}" >"$GM_RUN_DIR/list-$_gm_id.out" 2>"$GM_RUN_DIR/list-$_gm_id.err" ||
@@ -138,6 +140,8 @@ gm_baseline() {
   _gm_i=0
   while [ "$_gm_i" -lt "${#GM_M_ID[@]}" ]; do
     _gm_id=${GM_M_ID[$_gm_i]}
+    # A row carried over from the resumed run needs no baseline (it was green when it was recorded).
+    if [ "${GM_M_SKIP[$_gm_i]-0}" = 1 ]; then _gm_i=$((_gm_i + 1)); continue; fi
     _gm_key="${GM_M_KIND[$_gm_i]}|${GM_M_SELECT[$_gm_i]}|${GM_M_FILTER[$_gm_i]}|${GM_M_RECIPE[$_gm_i]}|${GM_M_EXPECT_LINE[$_gm_i]}"
     # One key per line, matched as a whole line: an expect-line may hold spaces, so a space-joined
     # list would let the key `...|licenses` match inside `...|licenses FAILED`.

@@ -1533,11 +1533,16 @@ The runner copies itself, its library with the parts and the Python scripts next
 the files during a run changes nothing). The library refuses to load when a part is missing, a link, empty or
 truncated (its last line must be `# end of <file name>`). The runner copies the target file of a link and checks that copy,
 so it refuses an empty or truncated part and exits 2. It binds `./dev`, `docker` and `touch` as literals: no
-variable or option replaces them. The fixed order is: preflight; the card tier (`just flows`,
+variable or option replaces them. The fixed order is: preflight; the in-flight marker check (the stale-volume
+clean, below); the start disk check (the free disk must be at least `DEV_MIN_FREE_GB` plus 5 GiB, the floor of
+the mutant stage, else DISK-REFUSED, exit 83, before any stage: a run that would stop at its first patch no
+longer spends a full card tier first, and the clean comes first because it frees space; the
+figure is the `free-kib-start` line of the report); the card tier (`just flows`,
 `just reuse`, `just ci-crate <crates>`, then each `extra` stage, compiler cache on); a check of
 every patch with git; the killer list; the baseline; the mutants; `just ci-crate-review` last,
 whose clean and sweep purge every mutant artifact from the volume. No mutant runs after a red
-tier. Logs and a report (worktree, HEAD, the full tree hash, the volume, the sha256 of the
+tier. `--resume <run dir>` (section "Resume a stopped run", below) skips the `ci-crate` and `extra`
+stages and the rows that a stopped run proved, and nothing else. Logs and a report (worktree, HEAD, the full tree hash, the volume, the sha256 of the
 manifest, of each patch and of the runner, its parts and its disk-guard copy, the free disk before each patch, each verdict with the
 names of the failing tests, and for a generated mutant the listed tests) go to the `outdir` of the manifest, one file per step; each verdict
 line is printed as soon as the mutant is done.
@@ -1621,7 +1626,7 @@ Named exits, each with its own number; a refusal comes before any mutant build:
 | 80 | WORKTREE-REFUSED | not the worktree root, the main tree, or not a `card/PS-<number>` branch |
 | 81 | VOLUME-REFUSED | `pigeon-target`, a missing volume, or one that a running container mounts (checked again before every patch) |
 | 82 | INDEX-REFUSED | an index entry that hides an edit from the tree hash |
-| 83 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, zero or not a whole number |
+| 83 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, zero or not a whole number; or, at the start (after the stale-volume clean, before the card tier), free disk below `DEV_MIN_FREE_GB` plus 5 GiB |
 | 84 | TIER-RED | a card-tier stage is red: no mutant, no review |
 | 85 | PATCH-REFUSED | git refuses the patch, or it is outside the rules above |
 | 86 | KILLER-UNLISTED | `cargo nextest list` fails, or does not list a named killer (kind `generated`: lists nothing) |
@@ -1632,13 +1637,108 @@ Named exits, each with its own number; a refusal comes before any mutant build:
 | 91 | PATCH-NO-OP | the patch leaves the tree unchanged |
 | 92 | INTERRUPTED | INT, TERM or HUP: the patch in flight was reverted and the tree re-hashed (the marker stays); or the container did not show the files of the patch with the host's content hash and modification time within the wait (30 reads, one second apart) after the apply or after the revert, or the check itself failed: the mutant is ERROR and no build ran on them; after the apply the patch is reverted; after the revert the volume may still hold the mutant's artifacts, so the marker stays (the next run empties the volume first) and no review runs |
 | 93 | REVERT-NOT-REBUILT | after a revert `just node-prebuild` or the rebuild failed or showed no `Compiling` line: the volume may hold the mutant; the run stops, the marker stays, no review |
+| 94 | RESUME-REFUSED | the run directory named by `--resume` fails a check of "Resume a stopped run" (before any stage and before any `./dev` call), or a file of it that is a link when the run reads it later |
+| 95 | WRITE-FAILED | a record line, a carried log or list, or the folder of a row could not be written into the run directory (a full scratch disk); the row gets no verdict line and no mutant runs after it, the marker stays when it was written, no review |
 
 The in-flight marker is `group-mutants-in-flight` in the worktree's git directory, outside the
 tree. A run that finds it empties the group volume first (every entry under `/target` is removed inside
 a container; the folder itself stays, because it is the mount point and `cargo clean` fails on it with
 Permission denied; the run stops TIER-RED with the marker in place when an entry is left; a cold build
 costs time, never a stale artifact) and removes it; a green review removes it at the end. It holds the
-first tree hash, the run folder and the id of the mutant in flight.
+first tree hash, the run folder and the id of the mutant in flight. The marker is written where it was
+(after the tier, before the first patch); a run that stopped after its tier therefore leaves it, and the next
+run, a resume included, empties the volume first.
+
+#### Resume a stopped run
+
+```sh
+bash tools/dev/group-mutants.sh --resume <outdir>/group-mutants-<yyyymmdd>T<hhmmss>Z-<pid> /path/to/group-manifest.txt
+```
+
+A run that stopped after a green card tier (a disk stop, a signal) made the next run repeat its full card tier
+and every row it had already killed. `--resume` carries over the `ci-crate` and `extra` stages and the
+KILLED rows that the named run proved, and nothing else. No variable of the environment and no other option
+turns a skip on (the library resets the resume state when it loads). Every run, resumed or not, writes
+`resume-record.txt` in its run directory: whole lines of a fixed format and only digests, never a value of the
+environment:
+
+```text
+resume-record 1
+worktree <abs path>
+tree <64 hex: the tree hash at the start>
+facts tree=<64 hex> main=<40 hex> base=<40 hex> crates=<64 hex> extras=<64 hex> volume=<name> runner=<64 hex> image=<64 hex> env=<64 hex>
+tier green|red <facts or the word facts-invalid> log=<64 hex, or none> extra-logs=<64 hex, or none>
+row <id> <VERDICT> <facts or the word facts-invalid> patch=<64 hex> plan=<64 hex> logs=<64 hex, or none when the row left no killer log>
+from tier <run directory name>
+from row <id> <run directory name>
+```
+
+The facts, computed once per run (a fact that is missing, of the wrong length or not lowercase hex makes the
+run skip nothing and write no `facts` line, the report says `facts-invalid <fact>`, and its `tier` and `row` lines
+carry the word `facts-invalid` instead of the facts: no lookup ever builds that word, so such a line never
+allows a skip, but the newer-run scan below sees the run and its result): `tree` is the full tree
+hash, which includes HEAD; `main` is `refs/heads/main` and `base` is the merge base of HEAD and `main` (which
+`tools/dev/guards-select.sh` reads to pick the guard families; it follows from the other two and is recorded
+as evidence); `crates` and `extras` are the sha256 of the manifest parser's own output lines, never of raw
+words; `volume`; `runner` is the sha256 of the sorted `name sha256` lines of every file of the runner copy
+(`group-mutants.sh`, the library, every part and Python script, and the disk guard); `image` is the sha256 of the
+image ids of the dev image and of the key-type lint image of the tag that `./dev @image` prints (the lint image
+keeps its tag when its base is rebuilt, so the id is bound, not the tag); `env` is derived by
+`group-mutants-env-digest.py`: the sha256 of the sorted, NUL-terminated `NAME=VALUE` pairs of the variables whose
+name starts with `DEV_`, `KEYLINT_`, `CARGO`, `RUST`, `SCCACHE_`, `NEXTEST_`, `PIGEON_`, `CI_`, `TRYBUILD`,
+`PROPTEST` or `GM_`. That is the set `./dev` and the files it sources read; the container environment is closed by
+the forward list of `./dev`, so no other variable reaches a stage.
+
+What binds a skip. The resumed run builds the complete line it would trust from its own facts and from the
+hashes of the files in the named directory, and asks whether that exact line is in the old record
+(`grep -qxF`: the whole line, no parsing; a truncated line, a line with extra text or one changed byte never
+matches):
+
+- The tier is skipped only when the old record holds `tier green <facts> log=<sha256 of tier-ci-crate.log>
+  extra-logs=<sha256 of the extra logs>` for this run's facts. The line is written only when `flows`, `reuse`,
+  `ci-crate` and every extra ended rc 0 AND the tree hashes to the start hash again right after the tier (a
+  stage that wrote into the tree proves nothing about the tree it started on); otherwise the run writes `tier
+  red ...`, which never matches (the report says `resume: tier record red, not used`). Only `ci-crate` and the
+  extras are skipped: `flows` and `reuse` read the ignored studio links that the tree hash does not cover, so
+  they always run.
+- A row is skipped only when the old record holds `row <id> KILLED <facts> patch=<sha256 of the patch file>
+  plan=<sha256 of the row's plan record: id, card, patch path, kind, repeat, selection, filter, killers,
+  recipe, expected code and line> logs=<sha256 of the lines "n sha256-of-run<n>.log exit-code">` AND the old
+  logs, with the exit codes saved next to them (`<id>/run<n>.rc`), give KILLED for every repeat when they go
+  through the current classifier with the current killers: the word of the old line is never trusted alone.
+  The line is written after the post-revert tree hash passed and both rebuilds were green. UNVIABLE, SURVIVED,
+  ERROR, TIMEOUT and NOT-REBUILT rows always run again. A skipped row is never applied; the patch checks still
+  run for every row, the killer lists and baselines only for the rows that run, and the marker is written before
+  every apply as before.
+- Never skipped, whatever the record says: the preflight and the marker check, the start disk check, `just
+  flows`, `just reuse`, the patch checks, the environment preflight, the per-patch disk check, and
+  `just ci-crate-review`, which runs last also when every row was carried over (it is no substitute for the
+  tier: it has no `fmt`, closure clippy, `doc`, guards or wasm).
+
+The run directory named by `--resume` is checked before any stage and before any `./dev` call, else exit 94 (a file of it that is a link when the run reads it later stops the run with the same exit): a
+real directory (not a link) owned by the caller, named like a run directory, directly in the `outdir` of the
+manifest, not the current run and outside the worktree, holding no link, with a regular `resume-record.txt` of
+this format and this worktree (a directory of an older runner has no record). Newer-run rule: it is refused too
+when another run directory of the same `outdir` that started at or after it (the same second counts) has the same
+worktree and the same tree hash and holds a tier or row line, because that run is the newer evidence for this
+tree (the flake of the ps-992 group: a later run was red on the hash the earlier one had green). Only names in
+the `outdir` are read and no link is followed.
+
+Evidence. The report names the run it resumed (`resume-from <dir> record-sha256 <hash>`), for the tier the hash of
+the matched line and of the old `ci-crate` log (`skip tier ci-crate+extras line-sha256 ...`), for every row its tree,
+patch hash and matched line (`skip row <id> tree=... patch=... line-sha256 ...`), the verdict line of a carried
+row ends `KILLED skipped-from <dir> line-sha256 <hash>`, and the last lines count them (`resume-summary
+tier-skipped <0|1> rows-skipped <n> of <m>`). The record of a resumed run holds the matched lines unchanged and a
+`from` line for each, and the old logs are copied into the new run directory, so a resume of a resume reads only the
+newest directory. What a carry copies, exactly: for the tier, `tier-ci-crate.log` and every
+`tier-extra-<name>.log`; for a row, `<id>/run<n>.log` and `<id>/run<n>.rc` of every repeat and, for a generated
+row, `list-<id>.out` (the listed tests, reported again as `listed <id>: <n> tests (carried from <dir>)` and the
+lines; the list is evidence only, what binds the skip is the line and the logs, and an old run of a generated
+row without its list does not carry the row). The build, prebuild, visibility, baseline and `list-*.err` logs of
+a row stay in the old directory. A carry that fails stops the run with exit 95 WRITE-FAILED: the row gets no
+verdict line, and no line says GREEN, so a verdict never appears without its logs and its record line in the run
+directory; the same exit stops a run whose record line or row folder cannot be written. The record has no signature: it is a plain file in the scratch folder like `report.txt`; the binds
+above, the checks of the directory and the newer-run rule are what a hand edit would have to get past.
 
 Self-test, docker-free: `bash tools/dev/group-mutants-selftest.sh`, also part of `just
 ci-selftest`. It builds a git fixture (a card worktree with an uncommitted edit and an untracked
@@ -1658,8 +1758,25 @@ that shows the patched files late (a fake hasher answers a wrong hash for the fi
 container loop retries and the verdict is right; the same for the modification time), the container
 that never shows them after the apply, after the revert or with the host time (exit 92, mutant ERROR,
 no build, no review), a file the host lacks that the container shows, a compile error that names a
-missing patched file (ERROR, never UNVIABLE), a stale-volume clean that leaves an entry, and one whose listing fails (TIER-RED, the marker stays, an error never reads as an empty folder). It then runs the
-cases against thirty-seven planted-bug copies of the library, its parts and its Python scripts (the three untracked-file plants named above, and: the revert hash check dropped, any
+missing patched file (ERROR, never UNVIABLE), a stale-volume clean that leaves an entry, and one whose listing fails (TIER-RED, the marker stays, an error never reads as an empty folder). The cases of the start disk check and of the
+resume record are in `tools/dev/group-mutants-selftest-resume.sh`, which the main file sources: the disk refused one
+KiB below 15 GiB and accepted at 15 GiB, the check that follows the stale-volume clean; a real first run, then one
+changed input, then a resume: one byte of the tree, an untracked file, `main`, the crates, the extras, the volume, a
+part of the runner, an image id, the old tier log, and one variable per prefix of the environment digest each
+make the tier run again; an unreadable fact (its tier and row lines say `facts-invalid`), a red tier, a tier that wrote into the tree, a truncated line and a line
+with extra text skip nothing; a changed patch, filter, repeat or killer list, a row recorded as SURVIVED or
+UNVIABLE, a record that says SURVIVED over a kill log and one that says KILLED over a log that survived make the
+row run again; a link, a foreign name, a directory without a record, another worktree's record, a link inside the
+directory and a directory outside the `outdir` are refused with exit 94 before any `./dev` call, as is a record
+that a newer run of the same tree outdates, also when that run had invalid facts and a red tier; a carry that fails
+(a `cp` that fails into the row folder, or into the run directory) stops with exit 95 and no GREEN; a carried
+generated row reports its listed tests, also after the first directory is removed, and one whose old list is
+missing runs again; a resume of a resume reads one directory; the call order of a full
+skip is the start disk check, `flows`, `reuse`, the environment preflight and the review; and the real runner
+ignores `GM_RESUME_DIR` in its environment. It then runs the
+cases against one planted-bug copy of the library, its parts and its Python scripts per entry of the `PLANTS` list
+of the self-test (its length is printed at the end of the run and is not written here; the plants are the three
+untracked-file plants named above, and: the revert hash check dropped, any
 nonzero exit counted as a kill, the build exit ignored, any build failure counted as unviable, the
 killer list check dropped, `touch`
 dropped, the rebuild after the revert dropped, `just node-prebuild` after the revert dropped,
@@ -1667,7 +1784,7 @@ mutants after a red tier, the review before the mutants, `DEV_MIN_FREE_GB=0` acc
 `--exclude-standard` in the hash, the INT, TERM and HUP traps dropped (one plant each), a non-Rust patched file with no `Compiling`
 requirement, a failed rebuild after a revert that does not stop the run, a recipe baseline keyed
 without `expect-line`, the baseline list of done keys matched as a substring, the volume not rechecked before a patch, the marker ignored, a timeout counted as a
-kill, the part check dropped, the tree hash length check dropped, the tree hash hex check dropped, the visibility check after the apply dropped, after the revert dropped, the container hash never compared, a missing patched file counted as unviable, the container time never compared, the absent branch of the container check dropped, the stale-volume clean that leaves entries unchecked, its exit status ignored, the clean that removes the mount point; the no-op copy comes first and must stay green) and requires each to be caught. The fake
+kill, the part check dropped, the tree hash length check dropped, the tree hash hex check dropped, the visibility check after the apply dropped, after the revert dropped, the container hash never compared, a missing patched file counted as unviable, the container time never compared, the absent branch of the container check dropped, the stale-volume clean that leaves entries unchecked, its exit status ignored, the clean that removes the mount point; for the resume record, one plant for each comparison of the facts that is dropped (the tree, `main` and `base`, the crates, the extras, the volume, the runner, the image, the environment), one for each prefix of the environment digest, and one for the fact validation, the patch hash, the plan hash, a verdict other than KILLED accepted, the log re-classification, a red tier written green, the tier re-hash, the tier logs not compared, the whole-line match turned into a substring match, the checks of the source directory, the newer-run scan, the carried tier logs and row logs, the review skipped when every row is carried over, `flows` and `reuse` skipped with the tier, the start floor of 10 GiB instead of 15, the start disk check before the stale-volume clean, the per-patch disk check removed, the resume directory read from the environment, the carry failure of a row or of the tier ignored, the tier or row line of a run with invalid facts not written, the listed tests of a carried row not carried, and a generated row with no old list carried; the no-op copy comes first and must stay green) and requires each to be caught. The fake
 `touch` models the one fact that matters: cargo recompiles a package only when a file of it was
 touched since the last build.
 

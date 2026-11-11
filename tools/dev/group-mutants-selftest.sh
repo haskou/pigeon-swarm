@@ -43,7 +43,7 @@ P = {
  "post-revert rebuild dropped": ("group-mutants-mutant.sh", "    if ! gm_build_check \"$_gm_i\" build2; then", "    if false; then"),
  "node-prebuild after revert dropped": ("group-mutants-mutant.sh", "    if ! gm_dev_mutant just node-prebuild >\"$GM_RUN_DIR/$_gm_id/prebuild2.log\" 2>&1; then", "    if false; then"),
  "mutants run after a red tier": ("group-mutants-run.sh", "  if [ \"$GM_TIER_RED\" = 1 ]; then", "  if [ \"$GM_TIER_RED\" = 99 ]; then"),
- "review before mutants": ("group-mutants-run.sh", "  gm_check_patches\n  gm_check_killers", "  gm_dev_plain just ci-crate-review $GM_CRATES >/dev/null 2>&1\n  gm_check_patches\n  gm_check_killers"),
+ "review before mutants": ("group-mutants-run.sh", "  gm_check_patches\n  gm_decide_row_skips", "  gm_dev_plain just ci-crate-review $GM_CRATES >/dev/null 2>&1\n  gm_check_patches\n  gm_decide_row_skips"),
  "DEV_MIN_FREE_GB=0 accepted": ("group-mutants-preflight.sh", "if [ \"$GM_MIN_FREE_GB\" -lt \"$GM_DEFAULT_MIN_FREE_GB\" ]; then", "if [ \"$GM_MIN_FREE_GB\" -lt 0 ]; then"),
  "--exclude-standard in the hash": ("group-mutants-tree-hash.py", "\"--others\", \"--exclude-per-directory=.gitignore\").split(", "\"--others\", \"--exclude-standard\").split("),
  "ignored untracked file accepted": ("group-mutants-patch-files.py", "        if path not in untracked:", "        if False:"),
@@ -71,6 +71,53 @@ P = {
  "container mtime never compared": ("group-mutants-lib.sh", "        if [ \"$seen\" != \"$mtime\" ]; then bad=\"$bad $path\"; fi", "        :"),
  "container absent branch dropped": ("group-mutants-lib.sh", "      if [ -e \"$path\" ]; then bad=\"$bad $path\"; fi", "      :"),
  "missing patched file counted as unviable": ("group-mutants-mutant.sh", "  ! gm_log_names_missing_patched_file \"$1\"\n", "  :\n"),
+ # The resume binds (PS-1161): one plant per comparison that is dropped, per prefix of the environment
+ # digest, and per order or skip rule. The cases that guard them are in group-mutants-selftest-resume.sh.
+ "resume: tree not compared": ("group-mutants-resume.sh", "  GM_FACTS=\"tree=$GM_H_START\"\n", "  GM_FACTS=\"tree=0000000000000000000000000000000000000000000000000000000000000000\"\n"),
+ "resume: main and base not compared": ("group-mutants-resume.sh", "main=$_gm_f_main base=$_gm_f_base\"", "main=0000000000000000000000000000000000000000 base=0000000000000000000000000000000000000000\""),
+ "resume: crates not compared": ("group-mutants-resume.sh", "crates=$_gm_f_crates\"", "crates=0000000000000000000000000000000000000000000000000000000000000000\""),
+ "resume: extras not compared": ("group-mutants-resume.sh", "extras=$_gm_f_extras\"", "extras=0000000000000000000000000000000000000000000000000000000000000000\""),
+ "resume: volume not compared": ("group-mutants-resume.sh", "volume=$GM_VOLUME\"", "volume=x\""),
+ "resume: runner not compared": ("group-mutants-resume.sh", "runner=$_gm_f_runner\"", "runner=0000000000000000000000000000000000000000000000000000000000000000\""),
+ "resume: image not compared": ("group-mutants-resume.sh", "image=$_gm_f_image\"", "image=0000000000000000000000000000000000000000000000000000000000000000\""),
+ "resume: env not compared": ("group-mutants-resume.sh", "env=$_gm_f_env\"", "env=0000000000000000000000000000000000000000000000000000000000000000\""),
+ "resume: env prefix DEV_ dropped": ("group-mutants-env-digest.py", "    \"DEV_\",\n", ""),
+ "resume: env prefix KEYLINT_ dropped": ("group-mutants-env-digest.py", "    \"KEYLINT_\",\n", ""),
+ "resume: env prefix CARGO dropped": ("group-mutants-env-digest.py", "    \"CARGO\",\n", ""),
+ "resume: env prefix RUST dropped": ("group-mutants-env-digest.py", "    \"RUST\",\n", ""),
+ "resume: env prefix SCCACHE_ dropped": ("group-mutants-env-digest.py", "    \"SCCACHE_\",\n", ""),
+ "resume: env prefix NEXTEST_ dropped": ("group-mutants-env-digest.py", "    \"NEXTEST_\",\n", ""),
+ "resume: env prefix PIGEON_ dropped": ("group-mutants-env-digest.py", "    \"PIGEON_\",\n", ""),
+ "resume: env prefix CI_ dropped": ("group-mutants-env-digest.py", "    \"CI_\",\n", ""),
+ "resume: env prefix TRYBUILD dropped": ("group-mutants-env-digest.py", "    \"TRYBUILD\",\n", ""),
+ "resume: env prefix PROPTEST dropped": ("group-mutants-env-digest.py", "    \"PROPTEST\",\n", ""),
+ "resume: env prefix GM_ dropped": ("group-mutants-env-digest.py", "    \"GM_\",\n", ""),
+ "resume: fact validation dropped": ("group-mutants-resume.sh", "gm_hex_is() {\n", "gm_hex_is() {\n  return 0\n"),
+ "resume: patch not compared": ("group-mutants-skip.sh", "patch=${GM_M_PATCH_SHA[$1]}\"", "patch=0000000000000000000000000000000000000000000000000000000000000000\""),
+ "resume: plan not compared": ("group-mutants-skip.sh", "plan=$(gm_plan_digest \"$1\")\"", "plan=0000000000000000000000000000000000000000000000000000000000000000\""),
+ "resume: non-KILLED verdict accepted": ("group-mutants-skip.sh", "  _gm_rs_line=$(gm_row_line \"$1\" KILLED \"$GM_ROW_LOGS\")", "  _gm_rs_line=$(gm_row_line \"$1\" SURVIVED \"$GM_ROW_LOGS\")"),
+ "resume: log re-classification dropped": ("group-mutants-skip.sh", "gm_row_reclassify() {\n", "gm_row_reclassify() {\n  return 0\n"),
+ "resume: red tier written green": ("group-mutants-skip.sh", "  if [ \"$GM_TIER_RED\" = 0 ]; then\n", "  if true; then\n"),
+ "resume: tier re-hash dropped": ("group-mutants-skip.sh", "    if [ \"$_gm_tr_post\" = \"$GM_H_START\" ]; then _gm_tr_state=green; fi", "    _gm_tr_state=green"),
+ "resume: tier logs not compared": ("group-mutants-skip.sh", "\"$1\" \"$(gm_facts_field)\" \"$2\" \"$3\"", "\"$1\" \"$(gm_facts_field)\" 0 0"),
+ "resume: record line matched as a substring": ("group-mutants-resume.sh", "  grep -qxF -- \"$1\" \"$GM_RESUME_DIR/resume-record.txt\"", "  grep -qF -- \"$1\" \"$GM_RESUME_DIR/resume-record.txt\""),
+ "resume: source directory checks dropped": ("group-mutants-resume.sh", "gm_resume_check_dir() {\n", "gm_resume_check_dir() {\n  GM_RESUME_DIR=${1%/}\n  GM_RESUME_NAME=${GM_RESUME_DIR##*/}\n  return 0\n"),
+ "resume: newer-run scan dropped": ("group-mutants-resume.sh", "gm_resume_newer_run() {\n", "gm_resume_newer_run() {\n  return 0\n"),
+ "resume: tier logs not carried": ("group-mutants-skip.sh", "    cp -- \"$_gm_tr_src/\"* \"$GM_RUN_DIR/\" || gm_write_failed \"the old tier logs could not be carried into $GM_RUN_DIR\"\n", "    :\n"),
+ "resume: row logs not carried": ("group-mutants-skip.sh", "  cp -- \"$GM_WORK/old-row-$1/$_gm_sk_id/\"* \"$GM_RUN_DIR/$_gm_sk_id/\" || return 1\n", "  :\n"),
+ "resume: review skipped when every row is carried": ("group-mutants-run.sh", "  gm_dev_plain just ci-crate-review $GM_CRATES >\"$GM_RUN_DIR/tier-ci-crate-review.log\" 2>&1\n", "  if [ \"$GM_ROWS_SKIPPED\" -lt \"${#GM_M_ID[@]}\" ]; then gm_dev_plain just ci-crate-review $GM_CRATES >\"$GM_RUN_DIR/tier-ci-crate-review.log\" 2>&1; fi\n"),
+ "resume: flows skipped with the tier": ("group-mutants-run.sh", "  gm_stage flows just flows\n", "  if [ \"$GM_SKIP_TIER\" = 0 ]; then gm_stage flows just flows; fi\n"),
+ "resume: reuse skipped with the tier": ("group-mutants-run.sh", "  gm_stage reuse just reuse\n", "  if [ \"$GM_SKIP_TIER\" = 0 ]; then gm_stage reuse just reuse; fi\n"),
+ "start floor 10 instead of 15": ("group-mutants-mutant.sh", "DISK-REFUSED \"$GM_STOP_EXTRA_GB\"", "DISK-REFUSED 0"),
+ "start disk check before the stale clean": ("group-mutants-run.sh", "  gm_marker_check\n  gm_start_disk_check\n", "  gm_start_disk_check\n  gm_marker_check\n"),
+ "resume: row carry failure ignored": ("group-mutants-run.sh", " || gm_write_failed \"${GM_M_ID[$_gm_i]}: the logs of the row could not be carried from $GM_RESUME_NAME into $GM_RUN_DIR (the row gets no verdict)\"", " || true"),
+ "resume: tier carry failure ignored": ("group-mutants-skip.sh", " || gm_write_failed \"the old tier logs could not be carried into $GM_RUN_DIR\"", " || true"),
+ "resume: invalid-facts tier line not written": ("group-mutants-skip.sh", "  gm_record_line \"$(gm_tier_line \"$_gm_tr_state\" \"$GM_TL_LOG\" \"$GM_TL_EXTRA\")\"\n", "  [ -z \"$GM_FACTS\" ] || gm_record_line \"$(gm_tier_line \"$_gm_tr_state\" \"$GM_TL_LOG\" \"$GM_TL_EXTRA\")\"\n"),
+ "resume: invalid-facts row line not written": ("group-mutants-skip.sh", "  gm_record_line \"$(gm_row_line \"$1\" \"$GM_VERDICT\" \"$_gm_rw_logs\")\"\n", "  [ -z \"$GM_FACTS\" ] || gm_record_line \"$(gm_row_line \"$1\" \"$GM_VERDICT\" \"$_gm_rw_logs\")\"\n"),
+ "resume: listed tests of a carried row not carried": ("group-mutants-skip.sh", "    cp -- \"$GM_WORK/old-row-$1/list-$_gm_sk_id.out\" \"$GM_RUN_DIR/list-$_gm_sk_id.out\" || return 1\n", "    : >\"$GM_RUN_DIR/list-$_gm_sk_id.out\"\n"),
+ "resume: generated row without an old list carried": ("group-mutants-skip.sh", "    gm_snapshot_file \"$GM_RESUME_DIR/list-$_gm_rs_id.out\" \"$GM_WORK/old-row-$1/list-$_gm_rs_id.out\" || return 1\n", "    gm_snapshot_file \"$GM_RESUME_DIR/list-$_gm_rs_id.out\" \"$GM_WORK/old-row-$1/list-$_gm_rs_id.out\" || : >\"$GM_WORK/old-row-$1/list-$_gm_rs_id.out\"\n"),
+ "per-patch disk check removed": ("group-mutants-mutant.sh", "  gm_disk_check\n  gm_verify_tree \"before $_gm_id\"", "  :\n  gm_verify_tree \"before $_gm_id\""),
+ "resume directory taken from the environment": ("group-mutants-lib.sh", "GM_RESUME_DIR='\'''\''\n", "GM_RESUME_DIR=${GM_RESUME_DIR-}\n"),
 }
 file, old, new = P[name]
 path = os.path.join(where, file)
@@ -157,7 +204,8 @@ plant_cases() {
     "missing patched file counted as unviable") echo a_compile_error_naming_a_missing_patched_file_is_an_error ;;
     "part check dropped") echo part_check_refuses_an_empty_sh_part part_check_refuses_a_truncated_sh_part part_check_refuses_an_empty_py_part part_check_refuses_a_linked_part ;;
     "tree hash length check dropped" | "tree hash hex check dropped") echo tree_hash_must_be_64_lowercase_hex ;;
-    *) echo '' ;;
+    "per-patch disk check removed") echo disk_stop ;;
+    *) resume_plant_cases "$1" ;;
   esac
 }
 
@@ -260,7 +308,10 @@ run_case() {
     container_must_not_see_a_file_the_host_lacks) case_container_must_not_see_a_file_the_host_lacks ;;
     stale_clean_that_leaves_an_entry_stops_the_run) case_stale_clean_that_leaves_an_entry_stops_the_run ;;
     stale_clean_with_a_failing_listing_stops_the_run) case_stale_clean_with_a_failing_listing_stops_the_run ;;
-    *) echo "unknown case: $1" >&2; exit 2 ;;
+    *)
+      # The cases of the resume record (group-mutants-selftest-resume.sh) are functions named case_<name>.
+      if declare -F "case_$1" >/dev/null; then "case_$1"; else echo "unknown case: $1" >&2; exit 2; fi
+      ;;
   esac
   if [ "$CASE_BAD" = 0 ]; then note "ok   $1"; else CASES_FAIL=$((CASES_FAIL + 1)); echo "FAIL $1"; fi
   CASES_RUN=$((CASES_RUN + 1))
@@ -458,17 +509,26 @@ emit_fake_dev() {
     printf '#!/usr/bin/env bash\nFK=%q\n' "$FK"
     cat <<'FAKE'
 set -u
+# The image tag of the resume facts: ./dev answers it without a docker call, so it is not logged.
+if [ "${1-}" = @image ]; then cat "$FK/image-tag" 2>/dev/null || echo pigeon-dev:fixture; exit 0; fi
 n=$(cat "$FK/seq" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$FK/seq"
 flat=$(printf '%s ' "$@" | tr '\n' ' ')
 printf '%s vol=%s sccache=%s dargs=%s :: %s\n' "$n" "${DEV_VOL_TARGET-}" "${DEV_SCCACHE-}" "${DEV_DOCKER_ARGS-}" "${flat% }" >>"$FK/calls.log"
 rc_of() { cat "$FK/rc.$1" 2>/dev/null || echo 0; }
 bump() { c=$(cat "$FK/count.$1" 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" >"$FK/count.$1"; echo "$c"; }
 scenario() { grep -h 'scenario: ' crates/store/src/lib.rs deny.toml crates/store/data.txt | sed 's/.*scenario: //' | grep -v '^none$' | head -n1; }
-stage() { echo "$1 ran"; exit "$(rc_of "$1")"; }
+stage() {
+  echo "$1 ran"
+  # A card-tier stage that writes into the tree (the tier is then not green for the tree it started on).
+  if [ "$1" = ci-crate ] && [ -e "$FK/tier-dirties" ]; then echo changed >crates/store/tier-made.rs; fi
+  exit "$(rc_of "$1")"
+}
 case "$*" in
   "df -Pk /target")
     c=$(bump df); avail=$(sed -n "${c}p" "$FK/disk" 2>/dev/null); [ -n "$avail" ] || avail=$(tail -n1 "$FK/disk" 2>/dev/null)
     [ -n "$avail" ] || avail=104857600
+    # The disk is full while the stale volume still holds entries and has room once it is emptied.
+    if [ -e "$FK/df-low-until-clean" ] && [ -n "$(ls -A "$FK/target-dir")" ]; then avail=1048576; fi
     printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda1 209715200 104857600 %s 50%% /target\n' "$avail" ;;
   "just flows") stage flows ;;
   "just reuse") stage reuse ;;
@@ -564,6 +624,11 @@ emit_fake_docker() {
 echo "$*" >>"$FK/docker.log"
 case "${1-} ${2-}" in
   "volume inspect") if [ -e "$FK/no-volume" ]; then exit 1; fi; echo "$3" ;;
+  "image inspect")
+    # The id of an image: a file per repository (`image-id.<repo>`) when the case sets one, else the hash of the reference.
+    if [ -e "$FK/no-image" ]; then exit 1; fi
+    repo=${5%%:*}
+    if [ -s "$FK/image-id.$repo" ]; then cat "$FK/image-id.$repo"; else printf 'sha256:%s\n' "$(printf '%s' "$5" | shasum -a 256 | cut -d' ' -f1)"; fi ;;
   "ps -q")
     c=$(cat "$FK/ps-count" 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" >"$FK/ps-count"
     cat "$FK/ps-out" 2>/dev/null
@@ -1074,8 +1139,8 @@ case_patch_no_op() {
 
 case_disk_stop() {
   fx_new diskstop
-  # 100 GiB before patch 1, 10 GiB before patch 2 (the stop is at 10 + 5 GiB).
-  printf '104857600\n10485760\n' >"$FK/disk"
+  # 100 GiB at the start and before patch 1, 10 GiB before patch 2 (the stop is at 10 + 5 GiB).
+  printf '104857600\n104857600\n10485760\n' >"$FK/disk"
   { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
   run_gm
   expect_rc 89
@@ -1276,10 +1341,11 @@ for index, (tag, mutant_env, cache, dargs) in enumerate(tags):
     if not in_mutants and (cache != "1" or dargs != ""):
         print("a non-mutant call without the cache on: %d %s" % (index, tag)); sys.exit(1)
 ' "$FK/calls.log" >"$FX/order.out" 2>&1 || fail "call order: $(cat "$FX/order.out")"
-  # tier (f u C), killer lists (L L), baseline (N R), preflight (E), per mutant D S B N R S N B (S: the
-  # container sees the patched files, after the apply and after the revert), review V.
-  [ "$(sed -n '1p' "$FX/order.out")" = fuCLLNREDSBNRSNBDSBNRSNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
-  _extra=$(grep -vE '^(volume inspect|ps -q)' "$FK/docker.log")
+  # start disk check (D), tier (f u C), killer lists (L L), baseline (N R), preflight (E), per mutant
+  # D S B N R S N B (S: the container sees the patched files, after the apply and after the revert),
+  # review V.
+  [ "$(sed -n '1p' "$FX/order.out")" = DfuCLLNREDSBNRSNBDSBNRSNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
+  _extra=$(grep -vE '^(volume inspect|ps -q|image inspect)' "$FK/docker.log")
   if [ -n "$_extra" ]; then fail "docker was called for more than volume inspect and ps: $(cat "$FK/docker.log")"; fi
 }
 
@@ -1675,6 +1741,11 @@ probe_container_sees() {
   return "$_probe_rc"
 }
 
+# The cases and plants of the resume record and of the start disk check (PS-1161): they add their own
+# entries to ALL_CASES and PLANTS and define resume_plant_cases.
+# shellcheck source=tools/dev/group-mutants-selftest-resume.sh
+. "$here/group-mutants-selftest-resume.sh" || exit 2
+
 # --- modes ------------------------------------------------------------------------------------
 
 cases_mode() {
@@ -1710,11 +1781,11 @@ full_mode() {
   for name in "${PLANTS[@]}"; do
     dir=$work/$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_')
     mkdir -p "$dir"
-    cp "$here"/group-mutants-lib.sh "$here"/group-mutants-verdicts.sh "$here"/group-mutants-patches.sh \
-      "$here"/group-mutants-preflight.sh "$here"/group-mutants-mutant.sh "$here"/group-mutants-run.sh \
-      "$here"/group-mutants-manifest.py "$here"/group-mutants-tree-hash.py "$here"/group-mutants-patch-files.py \
-      "$here"/group-mutants-package-of.py "$here"/group-mutants-stray-paths.py "$here"/group-mutants-sha256.py \
-      "$here/disk-guard.sh" "$dir/"
+    cp "$here"/group-mutants.sh "$here"/group-mutants-lib.sh "$here"/group-mutants-verdicts.sh "$here"/group-mutants-patches.sh \
+      "$here"/group-mutants-preflight.sh "$here"/group-mutants-mutant.sh "$here"/group-mutants-resume.sh \
+      "$here"/group-mutants-skip.sh "$here"/group-mutants-run.sh "$here"/group-mutants-manifest.py "$here"/group-mutants-tree-hash.py \
+      "$here"/group-mutants-patch-files.py "$here"/group-mutants-package-of.py "$here"/group-mutants-stray-paths.py \
+      "$here"/group-mutants-sha256.py "$here"/group-mutants-env-digest.py "$here/disk-guard.sh" "$dir/"
     python3 -I -c "$PLANT_PY" "$dir" "$name" || { echo "self-test broken: plant '$name' does not apply"; exit 2; }
     if [ "${name%% *}" = M0 ]; then
       if bash "$0" --cases "$dir" --quiet >"$dir/out" 2>&1; then

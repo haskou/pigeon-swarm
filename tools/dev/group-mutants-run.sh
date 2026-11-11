@@ -37,14 +37,82 @@ gm_on_exit() {
   exit "$_gm_status"
 }
 
+# --- the card tier and the rows ---------------------------------------------------------------
+
+# gm_card_tier: flows and reuse always run (they read the ignored studio links that the tree hash does
+# not cover); ci-crate and the extra stages run unless a resume proved them (gm_tier_skippable). Any
+# red stage stops before a mutant (no mutant after a red tier).
+gm_card_tier() {
+  gm_tier_skippable || true
+  gm_stage flows just flows
+  gm_stage reuse just reuse
+  if [ "$GM_SKIP_TIER" = 0 ]; then
+    # shellcheck disable=SC2086 # the crates are validated words
+    gm_stage ci-crate just ci-crate $GM_CRATES
+    _gm_i=0
+    while [ "$_gm_i" -lt "${#GM_EXTRA_NAMES[@]}" ]; do
+      # shellcheck disable=SC2086 # the words are validated, never a shell text
+      gm_stage "extra-${GM_EXTRA_NAMES[$_gm_i]}" ${GM_EXTRA_ARGV[$_gm_i]}
+      _gm_i=$((_gm_i + 1))
+    done
+  fi
+  gm_record_tier_result
+  if [ "$GM_TIER_RED" = 1 ]; then
+    gm_die "$GM_EX_TIER_RED" TIER-RED "the card tier is red: no mutant and no review (see tier-*.log)"
+  fi
+}
+
+# The rows: whether one is not KILLED (a generated UNVIABLE is allowed), and how many a resume carried.
+GM_ROWS_RED=0
+GM_ROWS_SKIPPED=0
+
+# gm_report_fails: the names of the failing tests of the last verdict, indented under its line.
+gm_report_fails() {
+  if [ -n "$GM_FAILS" ]; then printf '%s\n' "$GM_FAILS" | sed 's/^/    /' | tee -a "$GM_REPORT" >&3; fi
+}
+
+# gm_run_rows: every row of the plan, in order: carried over from the resumed run, or applied, run and
+# reverted (and then recorded).
+gm_run_rows() {
+  _gm_i=0
+  while [ "$_gm_i" -lt "${#GM_M_ID[@]}" ]; do
+    if [ "${GM_M_SKIP[$_gm_i]-0}" = 1 ]; then
+      gm_skip_row "$_gm_i" || gm_write_failed "${GM_M_ID[$_gm_i]}: the logs of the row could not be carried from $GM_RESUME_NAME into $GM_RUN_DIR (the row gets no verdict)"
+      GM_ROWS_SKIPPED=$((GM_ROWS_SKIPPED + 1))
+      gm_report_fails
+    else
+      gm_one_mutant "$_gm_i"
+      gm_report "mutant ${GM_M_ID[$_gm_i]} card ${GM_M_CARD[$_gm_i]} kind ${GM_M_KIND[$_gm_i]} $GM_VERDICT free-kib-before $GM_LAST_FREE_KIB revert-ok"
+      gm_report_fails
+      if [ "$GM_REVERT_BAD" = 1 ]; then
+        gm_die "$GM_EX_REVERT_NOT_REBUILT" REVERT-NOT-REBUILT "${GM_M_ID[$_gm_i]}: after the revert the node or the build did not rebuild clean: the volume may hold the mutant (marker stays, no review)"
+      fi
+      gm_record_row "$_gm_i"
+    fi
+    case "$GM_VERDICT:${GM_M_KIND[$_gm_i]}" in
+      KILLED:*) ;;
+      UNVIABLE:generated) ;;
+      *) GM_ROWS_RED=1 ;;
+    esac
+    _gm_i=$((_gm_i + 1))
+  done
+}
+
 # --- main -------------------------------------------------------------------------------------
 
-# gm_main <manifest>: runs the whole group mutant run. GM_DEV, GM_DOCKER and GM_TOUCH must be
-# bound by the caller; the current directory must be the card worktree.
+# gm_main [--resume <run dir>] <manifest>: runs the whole group mutant run. GM_DEV, GM_DOCKER and
+# GM_TOUCH must be bound by the caller; the current directory must be the card worktree.
 gm_main() {
   exec 3>&1 4>&2
+  _gm_resuming=0
+  _gm_resume_arg=''
+  if [ "${1-}" = --resume ] && [ "$#" -eq 3 ]; then
+    _gm_resuming=1
+    _gm_resume_arg=$2
+    shift 2
+  fi
   if [ "$#" -ne 1 ]; then
-    gm_say "usage: group-mutants.sh <manifest file>"
+    gm_say "usage: group-mutants.sh [--resume <run dir>] <manifest file>"
     exit 2
   fi
   if [ -z "${GM_DEV-}" ] || [ -z "${GM_DOCKER-}" ] || [ -z "${GM_TOUCH-}" ]; then
@@ -70,6 +138,7 @@ gm_main() {
   : >"$GM_REPORT"
   _gm_head=$(gm_git rev-parse HEAD)
   GM_H_START=$(gm_tree_hash "$GM_WORK/snap-start") || gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "the tree could not be hashed"
+  gm_record_open
   gm_report "group-mutants report"
   gm_report "worktree $GM_WORKTREE"
   gm_report "head $_gm_head"
@@ -88,25 +157,18 @@ gm_main() {
   done
   _gm_i=0
   while [ "$_gm_i" -lt "${#GM_M_ID[@]}" ]; do
-    gm_report "patch ${GM_M_ID[$_gm_i]} $(gm_sha256_file "${GM_M_PATCH[$_gm_i]}")"
+    GM_M_PATCH_SHA[_gm_i]=$(gm_sha256_file "${GM_M_PATCH[$_gm_i]}")
+    gm_report "patch ${GM_M_ID[$_gm_i]} ${GM_M_PATCH_SHA[$_gm_i]}"
     _gm_i=$((_gm_i + 1))
   done
+  # Every refusal of the resume source comes before the first ./dev call.
+  if [ "$_gm_resuming" = 1 ]; then gm_resume_open "$_gm_resume_arg"; fi
   gm_marker_check
-  # The card tier, sccache on: any red stage stops before a mutant (no mutant after a red tier).
-  gm_stage flows just flows
-  gm_stage reuse just reuse
-  # shellcheck disable=SC2086 # the crates are validated words
-  gm_stage ci-crate just ci-crate $GM_CRATES
-  _gm_i=0
-  while [ "$_gm_i" -lt "${#GM_EXTRA_NAMES[@]}" ]; do
-    # shellcheck disable=SC2086 # the words are validated, never a shell text
-    gm_stage "extra-${GM_EXTRA_NAMES[$_gm_i]}" ${GM_EXTRA_ARGV[$_gm_i]}
-    _gm_i=$((_gm_i + 1))
-  done
-  if [ "$GM_TIER_RED" = 1 ]; then
-    gm_die "$GM_EX_TIER_RED" TIER-RED "the card tier is red: no mutant and no review (see tier-*.log)"
-  fi
+  gm_start_disk_check
+  gm_facts
+  gm_card_tier
   gm_check_patches
+  gm_decide_row_skips
   gm_check_killers
   gm_baseline
   gm_env_preflight
@@ -114,33 +176,20 @@ gm_main() {
   [ "$GM_H0" = "$GM_H_START" ] || gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "the card tier changed the tree: $GM_H_START != $GM_H0"
   gm_report "tree-hash-h0 $GM_H0"
   printf 'h0 %s\nrun %s\n' "$GM_H0" "$GM_RUN_DIR" >"$GM_GITDIR/$GM_MARKER_NAME"
-  _gm_red=0
-  _gm_i=0
-  while [ "$_gm_i" -lt "${#GM_M_ID[@]}" ]; do
-    gm_one_mutant "$_gm_i"
-    gm_report "mutant ${GM_M_ID[$_gm_i]} card ${GM_M_CARD[$_gm_i]} kind ${GM_M_KIND[$_gm_i]} $GM_VERDICT free-kib-before $GM_LAST_FREE_KIB revert-ok"
-    if [ -n "$GM_FAILS" ]; then printf '%s\n' "$GM_FAILS" | sed 's/^/    /' | tee -a "$GM_REPORT" >&3; fi
-    if [ "$GM_REVERT_BAD" = 1 ]; then
-      gm_die "$GM_EX_REVERT_NOT_REBUILT" REVERT-NOT-REBUILT "${GM_M_ID[$_gm_i]}: after the revert the node or the build did not rebuild clean: the volume may hold the mutant (marker stays, no review)"
-    fi
-    case "$GM_VERDICT:${GM_M_KIND[$_gm_i]}" in
-      KILLED:*) ;;
-      UNVIABLE:generated) ;;
-      *) _gm_red=1 ;;
-    esac
-    _gm_i=$((_gm_i + 1))
-  done
-  # The review runs last: its clean and sweep purge every mutant artifact from the volume.
+  gm_run_rows
+  # The review runs last: its clean and sweep purge every mutant artifact from the volume. It also
+  # runs when a resume carried every row over.
   # shellcheck disable=SC2086
   gm_dev_plain just ci-crate-review $GM_CRATES >"$GM_RUN_DIR/tier-ci-crate-review.log" 2>&1
   _gm_rc=$?
   gm_report "stage ci-crate-review rc=$_gm_rc"
+  gm_report "resume-summary tier-skipped $GM_SKIP_TIER rows-skipped $GM_ROWS_SKIPPED of ${#GM_M_ID[@]}"
   if [ "$_gm_rc" -ne 0 ]; then
     gm_report "RED: ci-crate-review failed (the in-flight marker stays)"
     exit 1
   fi
   rm -f "$GM_GITDIR/$GM_MARKER_NAME"
-  if [ "$_gm_red" = 1 ]; then
+  if [ "$GM_ROWS_RED" = 1 ]; then
     gm_report "RED: a mutant is not KILLED (see the verdicts above)"
     exit 1
   fi

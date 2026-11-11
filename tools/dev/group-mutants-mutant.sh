@@ -6,19 +6,36 @@
 # (docs/dev.md, "Group-run mutants in place"). Bash 3.2 safe: the runner starts on the macOS host.
 
 
-# gm_disk_check: the volume is still idle, and the free space on its disk stays at the guard floor
-# plus 5 GiB.
-gm_disk_check() {
-  gm_volume_idle
+# gm_free_disk_check <exit code> <NAME> <extra GiB> <what follows>: the free space on the disk of the
+# group volume is at least the guard floor (DEV_MIN_FREE_GB) plus the extra room, else the named
+# refusal. Sets GM_LAST_FREE_KIB. The caller decides whether the volume must be idle too.
+gm_free_disk_check() {
   _gm_df=$(gm_dev_plain df -Pk /target 2>"$GM_WORK/df.err") ||
-    gm_die "$GM_EX_DISK_STOP" DISK-STOP "could not read the free disk space of $GM_VOLUME"
-  _gm_need=$((GM_MIN_FREE_GB + GM_STOP_EXTRA_GB))
+    gm_die "$1" "$2" "could not read the free disk space of $GM_VOLUME"
+  _gm_need=$((GM_MIN_FREE_GB + $3))
   _gm_free=$(printf '%s\n' "$_gm_df" | disk_guard_free_kib 2>>"$GM_WORK/df.err") ||
-    gm_die "$GM_EX_DISK_STOP" DISK-STOP "unreadable df output"
+    gm_die "$1" "$2" "unreadable df output"
   # shellcheck disable=SC2034 # read by gm_main in group-mutants-run.sh
   GM_LAST_FREE_KIB=$_gm_free
   printf '%s\n' "$_gm_df" | disk_guard_evaluate "$_gm_need" "$GM_VOLUME" 2>"$GM_WORK/df.err" ||
-    gm_die "$GM_EX_DISK_STOP" DISK-STOP "free disk ${_gm_free} KiB is below $_gm_need GiB (DEV_MIN_FREE_GB $GM_MIN_FREE_GB + $GM_STOP_EXTRA_GB); the run stops before the next patch"
+    gm_die "$1" "$2" "free disk ${_gm_free} KiB is below $_gm_need GiB (DEV_MIN_FREE_GB $GM_MIN_FREE_GB + $3); $4"
+}
+
+# gm_disk_check: the volume is still idle, and the free space on its disk stays at the guard floor
+# plus 5 GiB. Before every patch.
+gm_disk_check() {
+  gm_volume_idle
+  gm_free_disk_check "$GM_EX_DISK_STOP" DISK-STOP "$GM_STOP_EXTRA_GB" "the run stops before the next patch"
+}
+
+# gm_start_disk_check: the same floor before the card tier, so a run that would stop at its first
+# patch is refused before 15 to 25 minutes of tier (the G-M13-3 r3 run passed its tier and stopped
+# at 13 GiB). It runs after the stale-volume clean, which frees space, and does not repeat the volume
+# check of the preflight. The manifest always holds a mutant row (the parser refuses an empty run), so
+# the check needs no condition. It also gives the first free-disk figure of the report.
+gm_start_disk_check() {
+  gm_free_disk_check "$GM_EX_DISK_REFUSED" DISK-REFUSED "$GM_STOP_EXTRA_GB" "refused before the card tier, which would end at the first patch"
+  gm_report "free-kib-start $GM_LAST_FREE_KIB"
 }
 
 # gm_run_killer <index> <attempt>: runs the killer command in a mutant container into its own
@@ -37,6 +54,8 @@ gm_run_killer() {
     _gm_rc=$?
     GM_RK_OUT=$(gm_classify_nextest "$_gm_log" "$_gm_rc" "${GM_M_KIND[$_gm_i]}" "${GM_M_KILLERS[$_gm_i]}")
   fi
+  # The exit code goes next to the log: a later resume classifies the old log again and needs it.
+  printf '%s\n' "$_gm_rc" >"${_gm_log%.log}.rc"
   GM_RK_VERDICT=$(printf '%s\n' "$GM_RK_OUT" | sed -n '1p')
   GM_RK_FAILS=$(printf '%s\n' "$GM_RK_OUT" | sed '1d')
 }
@@ -102,7 +121,7 @@ gm_build_check() {
 gm_one_mutant() {
   _gm_i=$1
   _gm_id=${GM_M_ID[$_gm_i]}
-  mkdir -p "$GM_RUN_DIR/$_gm_id"
+  mkdir -p "$GM_RUN_DIR/$_gm_id" || gm_write_failed "$_gm_id: the folder of the row could not be created in $GM_RUN_DIR"
   GM_VERDICT=ERROR
   GM_FAILS=''
   GM_REVERT_BAD=0

@@ -32,15 +32,19 @@
 #   group-mutants-patches.sh     what each patch may touch, its packages, apply and revert
 #   group-mutants-preflight.sh   everything before the first patch
 #   group-mutants-mutant.sh      one mutant, from the disk check to the revert
+#   group-mutants-resume.sh      the resume record, its facts and the check of the run directory a resume reads
+#   group-mutants-skip.sh        what a resume may skip: the card tier and the rows, and the lines that record them
 #   group-mutants-run.sh         the card-tier stages, the signal handlers and gm_main
 # The Python is in files next to this one, each run as `python3 -I <file>` (the pattern of
 # tools/dev/mutants-gen-*.py): group-mutants-manifest.py, -tree-hash.py, -patch-files.py,
-# -package-of.py, -stray-paths.py and -sha256.py. A copy of the runner holds every one of them.
+# -package-of.py, -stray-paths.py, -sha256.py and -env-digest.py. A copy of the runner holds every one of them.
 #
 # Parameters bound by the runner (literals in tools/dev/group-mutants.sh, never read from the
 # environment) and by the self-test (fakes): GM_DEV (the ./dev command, run from the worktree),
-# GM_DOCKER (the docker command, used for the volume checks only), GM_TOUCH (touch).
-# Exit codes: 0 green, 1 red verdict or red review, 2 usage or bad manifest, 80-93 named refusals.
+# GM_DOCKER (the docker command, used for the volume checks and the image ids of the resume facts
+# only), GM_TOUCH (touch). `--resume <run dir>` is the only switch that can skip a stage (see
+# group-mutants-skip.sh); no environment variable turns a skip on.
+# Exit codes: 0 green, 1 red verdict or red review, 2 usage or bad manifest, 80-95 named refusals.
 
 GM_EX_WORKTREE=80
 GM_EX_VOLUME=81
@@ -56,6 +60,8 @@ GM_EX_TREE_MISMATCH=90
 GM_EX_PATCH_NO_OP=91
 GM_EX_INTERRUPTED=92
 GM_EX_REVERT_NOT_REBUILT=93
+GM_EX_RESUME_REFUSED=94
+GM_EX_WRITE_FAILED=95
 
 # docs/dev.md, "Disk guard": the floor a group run may not lower, and the extra room it keeps.
 GM_DEFAULT_MIN_FREE_GB=10
@@ -71,6 +77,19 @@ GM_WORK=''
 GM_GITDIR=''
 GM_SELF_DIR=''
 GM_H0=''
+GM_H_START=''
+# The resume state (group-mutants-resume.sh). Every one starts empty or off here, so a variable of
+# the environment cannot turn a skip on: only `--resume <run dir>` sets GM_RESUME_DIR.
+GM_RESUME_DIR=''
+GM_RECORD=''
+GM_FACTS=''
+GM_RESUME_NAME=''
+GM_TIER_LINE=''
+GM_SKIP_TIER=0
+GM_M_PATCH_SHA=()
+GM_M_SKIP=()
+GM_M_SKIP_LINE=()
+GM_M_SKIP_FAILS=()
 GM_APPLIED=0
 GM_REVERT_BAD=0
 GM_APPLIED_PATCH=''
@@ -86,6 +105,7 @@ GM_PY_PATCH_FILES=$GM_LIB_DIR/group-mutants-patch-files.py
 GM_PY_PACKAGE_OF=$GM_LIB_DIR/group-mutants-package-of.py
 GM_PY_STRAY_PATHS=$GM_LIB_DIR/group-mutants-stray-paths.py
 GM_PY_SHA256=$GM_LIB_DIR/group-mutants-sha256.py
+GM_PY_ENV_DIGEST=$GM_LIB_DIR/group-mutants-env-digest.py
 
 # The run's own messages go to the original stdout and stderr (fd 3 and 4, set in gm_main): a trap
 # handler runs inside the redirections of the command it interrupted, so plain stdout would land
@@ -293,9 +313,10 @@ gm_load_plan() {
 # list. (disk-guard.sh belongs to another script and is hashed on its own line.)
 GM_PARTS=(
   group-mutants-verdicts.sh group-mutants-patches.sh group-mutants-preflight.sh
-  group-mutants-mutant.sh group-mutants-run.sh
+  group-mutants-mutant.sh group-mutants-resume.sh group-mutants-skip.sh group-mutants-run.sh
   group-mutants-manifest.py group-mutants-tree-hash.py group-mutants-patch-files.py
   group-mutants-package-of.py group-mutants-stray-paths.py group-mutants-sha256.py
+  group-mutants-env-digest.py
 )
 
 # gm_check_parts: 0 when every part of GM_PARTS passes the checks above; names the first that fails.
@@ -321,5 +342,9 @@ gm_check_parts || return 1
 . "$GM_LIB_DIR/group-mutants-preflight.sh" || return 1
 # shellcheck source=tools/dev/group-mutants-mutant.sh
 . "$GM_LIB_DIR/group-mutants-mutant.sh" || return 1
+# shellcheck source=tools/dev/group-mutants-resume.sh
+. "$GM_LIB_DIR/group-mutants-resume.sh" || return 1
+# shellcheck source=tools/dev/group-mutants-skip.sh
+. "$GM_LIB_DIR/group-mutants-skip.sh" || return 1
 # shellcheck source=tools/dev/group-mutants-run.sh
 . "$GM_LIB_DIR/group-mutants-run.sh" || return 1

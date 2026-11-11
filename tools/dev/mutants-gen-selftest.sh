@@ -69,6 +69,9 @@ P = {
  "workspace membership check dropped": (PLAN, "if unnamed:", "if False:"),
  "hand-patched path outside the carve-out accepted": (PLAN, "    if path not in outside:", "    if False:"),
  "nearest manifest rule dropped": (PLAN, "if owner_dir(path, manifests) not in members]", "if owner_dir(path, members) not in members]"),
+ "null function rejected": (PLAN, "    if function is not None and (not isinstance(function, dict)", "    if (not isinstance(function, dict)"),
+ "function check dropped for objects": (PLAN, "    if function is not None and (not isinstance(function, dict)", "    if function is not None and False and (not isinstance(function, dict)"),
+ "null function selected by a scope function": (PLAN, "    return entry[\"function\"] is not None and entry[\"function\"][\"function_name\"] == value", "    return entry[\"function\"] is None or entry[\"function\"][\"function_name\"] == value"),
  "stale outputs kept": (LIB, "  mg_clear_outdir\n  mg_read_base", "  mg_read_base"),
 }
 filename, old, new = P[name]
@@ -107,6 +110,9 @@ PLANTS=(
   "workspace membership check dropped"
   "hand-patched path outside the carve-out accepted"
   "nearest manifest rule dropped"
+  "null function rejected"
+  "function check dropped for objects"
+  "null function selected by a scope function"
   "stale outputs kept"
 )
 # plant name -> the cases that guard it.
@@ -130,6 +136,8 @@ plant_cases() {
     "GIT_* refusal narrowed to GIT_CONFIG_*") echo worktree_and_env_refusals ;;
     "copy file set check dropped" | "copy byte check dropped") echo copy_fidelity_is_checked ;;
     "workspace membership check dropped" | "hand-patched path outside the carve-out accepted" | "nearest manifest rule dropped") echo outside_workspace_is_refused ;;
+    "null function rejected" | "null function selected by a scope function") echo null_function_entry ;;
+    "function check dropped for objects") echo strict_json ;;
     "stale outputs kept") echo stale_patches_are_cleared ;;
     *) echo '' ;;
   esac
@@ -142,7 +150,7 @@ ALL_CASES=(
   index_refused diff_refusals no_index_failure_is_refused strict_json zero_mutants scope_rule
   patch_header_rule a_patch_git_refuses_is_refused tree_changed_during_the_run disk_refusals
   usage_refusals an_empty_diff_starts_no_container git_environment_is_built copy_fidelity_is_checked
-  outside_workspace_is_refused stale_patches_are_cleared
+  outside_workspace_is_refused stale_patches_are_cleared null_function_entry
 )
 
 # --- the harness ------------------------------------------------------------------------------
@@ -196,6 +204,7 @@ run_case() {
     copy_fidelity_is_checked) case_copy_fidelity_is_checked ;;
     outside_workspace_is_refused) case_outside_workspace_is_refused ;;
     stale_patches_are_cleared) case_stale_patches_are_cleared ;;
+    null_function_entry) case_null_function_entry ;;
     *) echo "unknown case: $1" >&2; exit 2 ;;
   esac
   if [ "$CASE_BAD" = 0 ]; then note "ok   $1"; else CASES_FAIL=$((CASES_FAIL + 1)); echo "FAIL $1"; fi
@@ -209,7 +218,9 @@ run_case() {
 #   fresh:<replacement> a mutant of `untracked_fn` in the untracked file pa/src/fresh.rs (derived)
 #   many:<n>            n mutants of `added` (derived: the replacement is `x > <i>`)
 # Mods change one entry: extra (an unknown key), nospan (a missing key), pkgint (a number where a
-# string belongs), fnstr (`function` is a string), hdr (the first header line names another file),
+# string belongs), fnstr (`function` is a string), fnnull (`function` is null, a mutant outside any
+# function, PS-1154), fnnoname (`function` is an object without `function_name`), fnempty (an empty
+# `function_name`), hdr (the first header line names another file),
 # nopluses (no +++ line), twofiles (a second file header after the hunk), truncated (a hunk cut
 # short), extraline (a stray line after the hunk), ctx (the context does not match the tree).
 # shellcheck disable=SC2016
@@ -234,6 +245,9 @@ def apply_mod(item, mod):
     elif mod == "nospan": del item["span"]
     elif mod == "pkgint": item["package"] = 5
     elif mod == "fnstr": item["function"] = "added"
+    elif mod == "fnnull": item["function"] = None
+    elif mod == "fnnoname": item["function"] = {"return_type": "-> bool"}
+    elif mod == "fnempty": item["function"]["function_name"] = ""
     elif mod == "hdr": item["diff"] = diff.replace("--- pa/src/lib.rs", "--- other/path.rs", 1)
     elif mod == "nopluses":
         lines = diff.split("\n"); lines[1] = "replace nothing"; item["diff"] = "\n".join(lines)
@@ -787,6 +801,8 @@ missing-key|spec|lib:true~nospan
 unknown-key|spec|lib:true~extra
 package-number|spec|lib:true~pkgint
 function-string|spec|lib:true~fnstr
+function-no-name|spec|lib:true~fnnoname
+function-empty-name|spec|lib:true~fnempty
 EOF
   fx_new json-duplicate-key
   put_raw 1 '[{"diff":"x","diff":"y","file":"pa/src/lib.rs","function":{"function_name":"added"},"genre":"FnValue","name":"n","package":"pa","replacement":"true","span":{}}]'
@@ -887,6 +903,49 @@ case_scope_rule() {
   expect_out 'SCOPE-ITEM-EMPTY'
   fx_new scope-61-empty-item
   put_list 1 many:61
+  gen_std --scope-fn untracked_fn
+  expect_rc 119
+  expect_out 'SCOPE-ITEM-EMPTY'
+  expect_no_patch
+}
+
+# A mutant outside any function (cargo-mutants 27.1.0: `function` null) runs like any other; a scope
+# file selects it, a scope function never does (PS-1154).
+case_null_function_entry() {
+  local report
+  fx_new null-fn-listed
+  report=$OUTD/PS-1-gen-report.txt
+  put_list 1 lib:true~fnnull lib:false
+  gen_std
+  expect_rc 0
+  [ "$(count_patches)" = 2 ] || fail "a null-function entry must make its patch, wanted 2 patches"
+  grep -q '^mutant PS-1-gen-[0-9a-f]\{16\} pa/src/lib.rs <no-function> FnValue "true"' "$report" || fail "the report does not name the null-function mutant with the fixed word"
+  grep -q ' pa/src/lib.rs added FnValue "false"' "$report" || fail "the report lost the function name of the other mutant"
+  local patch
+  for patch in "$OUTD"/PS-1-gen-*.patch; do
+    git -C "$WT" apply --check -- "$patch" || fail "${patch##*/} does not apply"
+  done
+  expect_tree
+  fx_new null-fn-scope-fn
+  put_list 1 lib:true~fnnull
+  gen_std --scope-fn added
+  expect_rc 120
+  expect_out 'EXPECT-MISSING'
+  expect_no_patch
+  fx_new null-fn-scope-file
+  put_list 1 lib:true~fnnull
+  gen_std --scope-file pa/src/lib.rs
+  expect_rc 0
+  [ "$(count_patches)" = 1 ] || fail "a scope file must select the null-function mutant"
+  fx_new null-fn-narrow-by-file
+  put_list 1 many:60 fresh:0~fnnull
+  put_list 2 fresh:0~fnnull
+  gen_std --scope-file pa/src/fresh.rs
+  expect_rc 0
+  [ "$(count_patches)" = 1 ] || fail "over 60 mutants a scope file must narrow to the null-function mutant"
+  fx_new null-fn-narrow-by-fn
+  put_list 1 many:60 fresh:0~fnnull
+  put_list 2 fresh:0~fnnull
   gen_std --scope-fn untracked_fn
   expect_rc 119
   expect_out 'SCOPE-ITEM-EMPTY'

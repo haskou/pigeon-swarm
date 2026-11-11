@@ -27,14 +27,17 @@ The list: cargo-mutants must exit 0 with a JSON list on stdout. Empty output is 
 answer only when stderr is exactly one of the three INFO lines the probe run recorded; exit 5 is a
 diff that does not match the tree; everything else is an error. Each entry has exactly the keys the
 probe recorded (diff, file, function, genre, name, package, replacement, span), strings where strings
-were seen, and `function` an object with a string `function_name`.
+were seen, and `function` an object with a non-empty string `function_name` or null (cargo-mutants
+27.1.0 lists a mutant outside any function with null). Nothing else is accepted for `function`.
 
 The scope rule: N listed mutants. N = 0 is never a pass. Up to 60 run, all of them: a scope item only
 has to select a mutant (a scope function with none is EXPECT-MISSING, the control for a skipped or
 cfg-gated function, a scope file with none is SCOPE-ITEM-EMPTY). Above 60 a scope is required, every
 item must select a mutant, and only the mutants selected by an item run; the scoped lists that
 cargo-mutants gave for `--file` and `--re` must equal the exact match on file path or
-`function_name`, else GEN-ERROR (a scope flag that drops a mutant is never trusted).
+`function_name`, else GEN-ERROR (a scope flag that drops a mutant is never trusted). A mutant with a
+null function is selected by a scope file only, never by a scope function; the report names it with
+the fixed word `<no-function>`.
 
 The patch: the entry's diff is accepted only when its first line is `--- <file>`, its second line
 starts with `+++ `, and the rest is hunks that add up (one file header, nothing after the last
@@ -76,6 +79,8 @@ frames_path, stage, outdir, card, flt, selection, diff_sha, stat_path, run_src, 
 item_args = sys.argv[12:]
 LIMIT = int(limit)
 KEYS = {"diff", "file", "function", "genre", "name", "package", "replacement", "span"}
+# The report word of a mutant whose `function` is null (outside any function); one word, no space.
+NO_FUNCTION = "<no-function>"
 INFO = ("INFO Diff changes no Rust source files", "INFO Diff file is empty", "INFO No mutants to filter")
 FILE_WORD = re.compile(r"^[A-Za-z0-9_@+=,-][A-Za-z0-9_./@+=,-]*$")
 PACKAGE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -230,8 +235,8 @@ def parse_list(out, label):
             if not isinstance(entry[key], str):
                 bad("entry field %s is not a string" % key)
         function = entry["function"]
-        if not isinstance(function, dict) or not isinstance(function.get("function_name"), str) or not function["function_name"]:
-            bad("entry field function is not an object with a function_name")
+        if function is not None and (not isinstance(function, dict) or not isinstance(function.get("function_name"), str) or not function["function_name"]):
+            bad("entry field function is neither null nor an object with a function_name")
         if not isinstance(entry["span"], dict):
             bad("entry field span is not an object")
         if not FILE_WORD.match(entry["file"]) or ".." in entry["file"].split("/") or not entry["file"].endswith(".rs"):
@@ -256,7 +261,12 @@ def selects(entry, item):
     kind, value = item
     if kind == "file":
         return entry["file"] == value
-    return entry["function"]["function_name"] == value
+    return entry["function"] is not None and entry["function"]["function_name"] == value
+
+def function_word(entry):
+    if entry["function"] is None:
+        return NO_FUNCTION
+    return entry["function"]["function_name"]
 
 def key_of(entry):
     return (entry["name"], entry["diff"])
@@ -361,7 +371,7 @@ for entry in chosen:
     if entry["file"] in untracked:
         flag = " untracked-file"
         in_untracked += 1
-    report_lines.append("mutant %s %s %s %s %s%s" % (mutant_id, entry["file"], entry["function"]["function_name"], entry["genre"], json.dumps(entry["replacement"])[:80], flag))
+    report_lines.append("mutant %s %s %s %s %s%s" % (mutant_id, entry["file"], function_word(entry), entry["genre"], json.dumps(entry["replacement"])[:80], flag))
 with open(os.path.join(stage, "manifest-lines"), "w", encoding="utf-8") as handle:
     handle.write("\n".join(manifest_lines) + "\n")
 with open(os.path.join(stage, "plan.tsv"), "w", encoding="utf-8") as handle:

@@ -1712,11 +1712,11 @@ sha256, and the reviewer recomputes it.
 
 The list. cargo-mutants must exit 0 with a JSON list on stdout. An entry has exactly the keys
 `diff`, `file`, `function`, `genre`, `name`, `package`, `replacement` and `span` (a missing, an
-extra or a repeated key, a non-string where a string was seen, `function` without a string
-`function_name`, a `NaN`, text after the list: GEN-ERROR). Empty output is the zero-mutant answer
-(NO-MUTANTS, never a pass) only when stderr is exactly one of `INFO Diff changes no Rust source
-files`, `INFO Diff file is empty` or `INFO No mutants to filter`; exit 5 is DIFF-MISMATCH (the diff
-does not match the tree); anything else is GEN-ERROR.
+extra or a repeated key, a non-string where a string was seen, `function` neither null nor an
+object with a non-empty string `function_name`, a `NaN`, text after the list: GEN-ERROR). Empty
+output is the zero-mutant answer (NO-MUTANTS, never a pass) only when stderr is exactly one of
+`INFO Diff changes no Rust source files`, `INFO Diff file is empty` or `INFO No mutants to filter`;
+exit 5 is DIFF-MISMATCH (the diff does not match the tree); anything else is GEN-ERROR.
 
 The scope rule (SL-M13B Q11). With N mutants listed: up to 60 all of them run, and a scope item
 only has to select a mutant (a scope function with none is EXPECT-MISSING: a skipped or
@@ -1725,7 +1725,9 @@ Above 60 without a scope the generator refuses (SCOPE-REQUIRED) and prints the c
 the security-lead note can name the scope; with a scope every item must select a mutant, and only
 the mutants selected by an item run. The scoped lists of cargo-mutants (`--file`, `--re`) must be
 equal to the exact match on the file path or the `function_name` (the flags may only agree with it:
-a flag that drops a mutant is GEN-ERROR).
+a flag that drops a mutant is GEN-ERROR). A mutant outside any function (cargo-mutants 27.1.0 lists
+it with `function` null) is selected by a scope file only, never by a scope function, and the report
+names it `<no-function>`.
 
 The patch. The `diff` field of an entry is accepted only when its first line is exactly
 `--- <file>`, its second line starts with `+++ ` (cargo-mutants 27.1.0 writes a label there, not a

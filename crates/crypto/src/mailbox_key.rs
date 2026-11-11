@@ -25,10 +25,10 @@
 //! draw keys through `MailboxKey::generate_for_tests`, compiled only with the
 //! `test-support` feature.
 //!
-//! `MK` signs only its registered domains (`pigeon.mailbox-keys.v1` in
-//! [`crate::mailbox_registration`] and `pigeon.mailbox-read.v1` in
-//! [`crate::mailbox_read_proof`]); there is no public "sign these bytes"
-//! method.
+//! `MK` signs only its registered domains: `pigeon.mailbox-keys.v1` in
+//! [`crate::mailbox_registration`], `pigeon.mailbox-read.v1` in
+//! [`crate::mailbox_read_proof`] and `pigeon.mailbox-confirm.v1` in
+//! [`crate::mailbox_confirm_proof`]; there is no public "sign these bytes" method.
 
 use std::fmt;
 

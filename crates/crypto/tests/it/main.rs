@@ -53,6 +53,7 @@ mod vector_files {
 }
 
 mod accept_borrows_prekeys;
+mod confirm_properties;
 mod contact_reload_pins;
 mod contact_stale_lists;
 mod cost;

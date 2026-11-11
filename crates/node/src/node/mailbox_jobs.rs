@@ -59,7 +59,9 @@ use crate::{
 pub(super) enum JobClass {
     /// `Register`: a signature check, and for an accepted record a commit.
     Register,
-    /// A request that may change a stored row.
+    /// A request that may change a stored row. The mailbox confirm and the
+    /// intro confirm are writes: they delete the rows they confirm (ADR 0021
+    /// sections 2.7 and 2.8), even while the node still answers them `DENIED`.
     Write,
     /// A request whose own effect only reads or touches memory. `ReserveIntro`
     /// and `FetchLinkingBundle` first run the due linking expiry, a bounded
@@ -83,7 +85,9 @@ impl JobClass {
             | Request::ReadIntro(_)
             | Request::PublishLinkingBundle(_)
             | Request::CloseLinking(_)
-            | Request::ConfirmLinkingIntro(_) => Self::Write,
+            | Request::ConfirmLinkingIntro(_)
+            | Request::ConfirmMailbox(_)
+            | Request::ConfirmIntro(_) => Self::Write,
             Request::Get(_)
             | Request::ReserveIntro(_)
             | Request::FetchLinkingBundle(_)

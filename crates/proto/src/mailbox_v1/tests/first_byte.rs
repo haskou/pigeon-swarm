@@ -6,7 +6,10 @@
 
 use super::*;
 use crate::mailbox_v1::{
-    limits::{MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES, MAX_REQUEST_BYTES},
+    limits::{
+        MAX_CONFIRM_INTRO_REQUEST_BYTES, MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES,
+        MAX_CONFIRM_MAILBOX_REQUEST_BYTES, MAX_REQUEST_BYTES,
+    },
     request::{body_cap_by_first_byte, first_byte_error},
 };
 
@@ -44,12 +47,27 @@ fn every_request_starts_with_the_tag_whose_cap_is_the_cap_of_its_variant() {
 }
 
 #[test]
-fn only_the_eleven_body_tags_name_a_cap() {
+fn only_the_thirteen_body_tags_name_a_cap() {
     let tags: Vec<u8> = (0..=u8::MAX)
         .filter(|byte| body_cap_by_first_byte(*byte).is_some())
         .collect();
-    let expected: Vec<u8> = (1..=11).map(|field| (field << 3) | 2).collect();
+    let expected: Vec<u8> = (1..=13).map(|field| (field << 3) | 2).collect();
     assert_eq!(tags, expected);
+}
+
+#[test]
+fn the_confirm_tags_name_the_confirm_caps() {
+    // ADR 0021 §2.12: field 12 (mailbox confirm) and 13 (intro confirm).
+    assert_eq!(
+        body_cap_by_first_byte(0x62),
+        Some(MAX_CONFIRM_MAILBOX_REQUEST_BYTES)
+    );
+    assert_eq!(
+        body_cap_by_first_byte(0x6a),
+        Some(MAX_CONFIRM_INTRO_REQUEST_BYTES)
+    );
+    assert_eq!(MAX_CONFIRM_MAILBOX_REQUEST_BYTES, 2960);
+    assert_eq!(MAX_CONFIRM_INTRO_REQUEST_BYTES, 3004);
 }
 
 /// The escape SL-PS827 item 1 names: behind a leading unknown field the

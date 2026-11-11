@@ -27,7 +27,7 @@
 - Supersedes: the state recorded by PS-485 (spec §1 row "The mailbox key names the device", spec §4.8 gateway and
   swarm rows, ADR 0014 §2.11, ADR 0018 §4.1 note): those described the code before this ADR, which this ADR replaces.
 - Non-goals: sealed sender (its own card, PS-1081, placed in v1 milestone M4, spec §1 decision log); hiding the client's IP address (spec §4.8, not protected in v1); the
-  wire of the read-and-confirm protocol (PS-162), the replication of mailbox state between swarm nodes (PS-124 and the
+  node side of the confirm (PS-162; the wire of both confirms is in force, 2.12), the replication of mailbox state between swarm nodes (PS-124 and the
   swarm card) and the temporary bundle of linking (PS-024, ADR 0014 O3), for which this ADR states only the
   requirements; any code.
 
@@ -226,7 +226,7 @@ expired:
 
 | Purpose | Subject | Issued by | Redeemed by |
 |---|---|---|---|
-| mailbox read | mailbox id | `Challenge` | `Get`, mailbox confirm |
+| mailbox read | mailbox id | `Challenge` | `Get` only (the mailbox confirm carries no nonce: it is self-certifying, 2.8, 2.11) |
 | intro read | intro queue key | `Challenge` | `ReadIntro`, intro confirm (for the temporary queue of device linking: `ConfirmLinkingIntro`, ADR 0025 §2.6.8) |
 | intro ticket | intro queue key | `ReserveIntro` only, after the intro limiter (2.7) | `PutIntro` only |
 | linking close (ADR 0025 §2.6.5) | intro queue key of (temporary `AccountId`, 1) | `Challenge` | `CloseLinking` only |
@@ -685,8 +685,20 @@ take the space of a linking provisioning.
    ```
 
    The device key is the right key here because the queue is already named by the account: using it links nothing
-   new, and it lets the node refuse a revoked key and purge its queue (2.6). Confirming intro blobs follows PS-162
-   (2.11).
+   new, and it lets the node refuse a revoked key and purge its queue (2.6).
+
+   **The intro confirm.** After a read, the device confirms the blobs it has processed with `ConfirmIntro(account_id,
+   device_id, names, auth_proof, challenge_nonce)`: 1 to 64 names (the `SHA-256` of each blob, the names of the
+   `ReadIntro` answer), strictly ascending, under the nonce of an "intro read" challenge of this node and a proof by the
+   same device authentication key:
+
+   ```text
+   pigeon.intro-confirm.v1 || u8 len(node_peer_id) || node_peer_id || queue_key (32) || nonce (32) || u8 n || n names (32 each)
+   ```
+
+   The queue key is derived from `account_id` and `device_id` on both sides. The layout is the one of the linking
+   confirm (ADR 0025 §2.8.3) under its own domain, so the domain is the only separator. The encoded request is at most
+   3 004 bytes (2.12). The node side (the join lookup, the deletion, the release of the share) is PS-162's (2.11).
 
    **A queue with no owner key.** A `ReadIntro` on a queue that has no linking binding and no custodian key
    (an unknown account, a listed account whose prekeys this node does not hold, a revoked key, a lookup that failed) is
@@ -817,8 +829,18 @@ another node.
   it could replay it (the transport is encrypted), and they meet the checks below.
 - **Duplicates.** A node refuses to store a second blob with the same digest in the same mailbox while the first is
   stored (answered as applied).
-- **Confirm time and floor (requirement for PS-162).** The confirm, signed by `MK`, carries `confirm_ts`, the reading
-  device's clock in milliseconds, inside the signed bytes. A node refuses a confirm with `confirm_ts` more than `W` in
+- **Confirm time and floor (requirement for PS-162).** The confirm, `ConfirmMailbox(mailbox_id, confirm_ts, digests,
+  signature)`, signed by `MK`, carries `confirm_ts`, the reading device's clock in milliseconds, inside the signed
+  bytes, with 1 to 64 blob digests (the `SHA-256` of each blob, the digest its write proof signs, 2.5), strictly
+  ascending:
+
+  ```text
+  pigeon.mailbox-confirm.v1 || mailbox_id (32) || u64 BE confirm_ts || u8 n || n digests (32 each)
+  ```
+
+  It is self-certifying and carries no node peer id and no nonce (2.11), so the replicas apply the same confirm; the
+  encoded request is at most 2 960 bytes (2.12). A replay is seen only by nodes (the transport is encrypted) and is
+  idempotent: the floor only rises and a digest already in the confirmed set stays there, so it needs no residual row. A node refuses a confirm with `confirm_ts` more than `W` in
   its future. Each accepted confirm moves the mailbox's floor to `max(floor, confirm_ts - 2 W)`. Since
   `confirm_ts <= confirm_node_time + W`, the floor is at most `confirm_node_time - W`, and every later `Put` without
   replica treatment carries a timestamp of at least `now - W >= confirm_node_time - W`: **no fresh client write is ever
@@ -871,13 +893,15 @@ The strings of this ADR are held by the registry of `pigeon.` strings (ADR 0001 
 | `pigeon.mailbox-read.v1` | 22 | signing domain (mailbox key) | Read proof (2.4) |
 | `pigeon.mailbox-put.v1` | 21 | signing domain (**mailbox write key**, new key kind) | Write proof (2.5) |
 | `pigeon.intro-read.v1` | 20 | signing domain (device auth key) | Intro-queue read proof (2.7), by the active device key or, for linking, the temporary bundle's device key |
+| `pigeon.mailbox-confirm.v1` | 25 | signing domain (mailbox key) | Mailbox confirm (2.8), self-certifying (ADR 0001 [A32]) |
+| `pigeon.intro-confirm.v1` | 23 | signing domain (device auth key) | Intro confirm (2.7), node-bound, by the active device key (ADR 0001 [A32]) |
 | `pigeon.random.mailbox-key.v1` | 28 | HKDF info | Hedged `MK` (2.9) |
 | `pigeon.random.mailbox-write-key.v1` | 34 | HKDF info | Hedged `WK` (2.9) |
 | `pigeon.store.received-write-key.v1`, `pigeon.random.received-write-key-nonce.v1` | 34, 41 | AEAD associated data, HKDF info | Seal of a key read from a grant (2.2, 2.5; ADR 0001 [A30]) |
 | `pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1` | 21, 26 | signing domain (device auth key) | **Retired**: stay registered (old signatures exist), never signed again |
 | `pigeon.random.mailbox-id.v1` | 27 | HKDF info | **Withdrawn** (2.9); stays registered so no other card takes it |
 
-The two confirm domains (by `MK`, and by the device key for intro blobs) are PS-162's to register (2.11). The grant
+The two confirm domains (by `MK`, and by the device key for intro blobs) are registered (ADR 0001 [A32]). The grant
 record and the challenge purposes are not signed strings and need no registry row. The grant record has no string at
 all, only its version byte, which is `1`, and its network id, which is 1 to 255 bytes with the empty id refused (2.5);
 `crates/crypto/src/write_grant.rs` (`WRITE_GRANT_VERSION`, `WriteGrantError::EmptyNetworkId`) holds both.
@@ -885,7 +909,8 @@ The local record name of a stored grant (`grant.v1.<sender device address>.<netw
 hashed string, and needs no registry row either; the rules the store applies to it are in 2.5, "What the store enforces
 for a received grant".
 
-Checked for the registry rules (ADR 0001 [A4]): the four new signing domains are prefix-free against each other and
+Checked for the registry rules (ADR 0001 [A4]): the six signing domains of this ADR (the four above and the two
+confirms) are prefix-free against each other and
 against every registered or proposed domain (`pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1`,
 `pigeon.device-bundle.v1`, `pigeon.prekey-batch.v1`, `pigeon.handle-entry.v1`, `pigeon.identity-doc.v1`,
 `pigeon.device-list.v1`, `pigeon.profile.v1`, `pigeon.governance-op.v1`, `pigeon.mls-binding.v1`,
@@ -893,15 +918,18 @@ against every registered or proposed domain (`pigeon.mailbox-get.v1`, `pigeon.ma
 string is distinct from every other; all start with `p` (`0x70`), never a libsignal key-type byte. The two new key
 kinds get their own lists (`MAILBOX_KEY_SIGNING_DOMAINS`, `MAILBOX_WRITE_KEY_SIGNING_DOMAINS`) with the rules of the
 device auth key (each key signs only its registered domains; prefix-free against every other list), as [A19] did for
-the node network key. ADR 0012 §2.2 gets rows for the new domains, the two hash prefixes and the protocol id of 2.12.
+the node network key. ADR 0012 §2.2 gets rows for the new domains, the two hash prefixes and the protocol id of 2.12. The mailbox confirm
+differs from `pigeon.mailbox-keys.v1` and `pigeon.mailbox-read.v1` at byte 15 (from 0); the intro confirm differs from
+`pigeon.intro-read.v1` at byte 13 and from `pigeon.linking-confirm.v1` at byte 7.
 
 ### 2.11 Requirements this ADR places on other cards
 
 - **PS-162 (read and confirm).** The confirm of a mailbox is signed by `MK`, not by the device key, carries
   `confirm_ts` inside the signed bytes, is refused beyond `now + W`, and moves the floor and the confirmed set of 2.8;
   it is self-certifying (not node-bound) so replicas can apply it. The confirm of intro blobs is signed by the device
-  key under the node's join (or, for a temporary queue, the temporary bundle's key). Both are new domains that PS-162
-  registers.
+  key under the node's join (or, for a temporary queue, the temporary bundle's key, `ConfirmLinkingIntro`). Both
+  domains are registered and both wire requests exist (2.7, 2.8, 2.12); the node answers them `DENIED` until PS-162
+  builds the node side: the registration lookup, the time window, the floor and the confirmed set, the deletion.
 - **PS-124 (replication of registrations).** Replicates the registration record of 2.3 with its version floor, on
   connections with replica treatment (2.5). A conflicting key for one id cannot exist (2.1); the conflict to handle is
   between versions (higher wins, floor).
@@ -960,7 +988,11 @@ the node network key. ADR 0012 §2.2 gets rows for the new domains, the two hash
   change of meaning"). It keeps one request and one response per stream and the limits of `pigeon-proto`. It adds
   `ReserveIntro`, `PutIntro` and `ReadIntro`; `ChallengeRequest` takes a purpose ("mailbox read", "intro read" or "linking close"; "intro ticket" is refused, 2.4) and a
   32-byte subject (a mailbox id or an intro queue key); `KEY_CONFLICT` disappears (an id cannot have two keys); a
-  timestamp refusal carries the node's time. The intro requests ride on the mailbox protocol, not on
+  timestamp refusal carries the node's time. Inside `/1` it carries the two confirms: `ConfirmMailbox` (request field
+  12, response field 14; at most 2 960 bytes: mailbox id, 64 digests, signature and framing) and `ConfirmIntro`
+  (request field 13, response field 15; at most 3 004 bytes: account id, device id, 64 names, proof, nonce and
+  framing), both caps applied from the first byte before protobuf reads anything; both answers are empty and say
+  nothing about whether a named blob was stored. The intro requests ride on the mailbox protocol, not on
   `/pigeon/directory/0`, because a first message above the 16 KiB bucket (64 or 256 KiB, spec §4.5) does not fit the
   directory's 64 KiB message cap. Blobs above 64 KiB move to the data plane with PS-031, intro blobs included.
 - **Migration, and `/pigeon/mailbox/0`.** v1 is a greenfield (spec §0: no data migration, no compatibility with
@@ -1493,3 +1525,4 @@ cards and the requirements on PS-124 and PS-162 are in section 8 and 2.11.
 | 2026-11-08 | PS-1092 (technical-director TD-PS1092; security-lead SL-RULE-SLOTS Q1 and Q3, user delegated 2026-11-08: safest, security-lead pick) | Section 4: the rows "IP and timing still link" (closer PS-1089, M4), "The clear sender header" (closer PS-1081, M4), "Intro denial of service: the target's ticket limit" and "filling the intro budget" (closers PS-1085, M2.1, and PS-1088, M5) name their closing cards; the ticket-limit closer says PS-1088 measures the remainder against the node-guide host rules and that a bound worse than the row opens a fix card before Gate PS-065 (no claim that a host rule ends it). Sealed sender is placed in v1 milestone M4, not Phase 2: header, non-goals, "What every blob shows" (1.2), 2.6 (Q14 residual, item 5), 2.11 (the Q14 sentence), section 3, section 4 (including its revoked-device row), section 5 item 5 and Q14 (section 7) read M4; own-device sync stays Phase 2. The user decision of Q14 (accepted until the adapted sealed sender) is unchanged; only its placement moved. No value, rule or wire change |
 | 2026-11-09 | PS-597 (security-lead SL-HOLD-PS597, SL-DEC-PS597, SL-DEC-PS597-r2; user delegated 2026-11-08: safest, SL pick) | 2.3: the signature is checked first, before the store mutex and the floor, on a verified record; the `SQLite` store reads on plain reads and opens `BEGIN IMMEDIATE` only for an insert or a replace, which reads the floor again and decides again; a refusal opens no write transaction; `Register` has a rate per source prefix (burst 64, 60 an hour) and job slots (16/32/32 by class) off the swarm loop. 2.7: one sentence reconciles "no pool state" with ADR 0014 §2.11. 2.14: the Registration row prices the accepted record as the signature outside the mutex plus `t_w(138)` under it and `QUOTA_EXCEEDED` as the accepted work without the write plus `T_count(N)` (closer PS-1105); measured rows before and after M2, the contact `Put` and `Get` under `Register` saturation, `t_cust`, the contention count and who can force a commit (rows, not gates); the 1 ms rule of the step 0 is withdrawn. Section 4: "Mailbox slots" figures follow the `Register` limiter (about 16 h from one prefix, user sign-off pending kept); new residual "Key custody" (user sign-off pending, closer PS-598). No wire change |
 | 2026-11-11 | PS-597 (user sign-off) | Section 4, "Key custody": the residual is signed by the user (closer PS-598). Spec section 4.5, the `Register` prefix table at its cap: the residual is signed by the user (closers PS-1085 and PS-1088). No wire change |
+| 2026-11-11 | PS-1004 (CE-PS1004; holder SL-HOLD-PS1004, ADR 0001 [A32]) | 2.4: the mailbox read challenge is redeemed by `Get` only; the mailbox confirm carries no nonce (it is self-certifying, 2.11; the old row contradicted 2.11, security-lead pick, user delegated 2026-11-07). 2.7 and 2.8: the layouts of the intro confirm and the mailbox confirm. 2.10: both confirm domains registered, six domains prefix-free. 2.11: the PS-162 bullet in force. 2.12: `ConfirmMailbox` (fields 12 and 14, 2 960 bytes) and `ConfirmIntro` (fields 13 and 15, 3 004 bytes). Header non-goal: the wire of the confirms is in force |

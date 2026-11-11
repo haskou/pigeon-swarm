@@ -10,13 +10,14 @@
 use prost::Message as _;
 
 use super::{
-    ChallengeRequest, CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, Get, IntroBlobName,
-    IntroBlobNames, IntroQueueKey, IntroTicket, LinkingBundleBytes, MailboxV1Error, Put, PutIntro,
+    ChallengeRequest, CloseLinking, ConfirmIntro, ConfirmLinkingIntro, ConfirmMailbox,
+    FetchLinkingBundle, Get, IntroBlobName, IntroBlobNames, IntroQueueKey, IntroTicket,
+    LinkingBundleBytes, MailboxBlobDigest, MailboxBlobDigests, MailboxV1Error, Put, PutIntro,
     ReadIntro, RegistrationRecord, Request, ReserveIntro, Response, WriteProof,
     limits::{
         ACCOUNT_ID_BYTES, CHALLENGE_NONCE_BYTES, INTRO_BLOB_NAME_BYTES, INTRO_QUEUE_KEY_BYTES,
-        INTRO_TICKET_BYTES, LINKING_BUNDLE_BYTES, MAILBOX_ID_BYTES, MAILBOX_PUBLIC_KEY_BYTES,
-        SIGNATURE_BYTES,
+        INTRO_TICKET_BYTES, LINKING_BUNDLE_BYTES, MAILBOX_BLOB_DIGEST_BYTES, MAILBOX_ID_BYTES,
+        MAILBOX_PUBLIC_KEY_BYTES, SIGNATURE_BYTES,
     },
     wire,
 };
@@ -24,6 +25,7 @@ use crate::{challenge::ChallengeNonce, mailbox_id::MailboxId};
 
 mod canonical;
 mod confirm;
+mod confirm_kinds;
 mod fields;
 mod first_byte;
 mod limits;
@@ -139,6 +141,36 @@ fn confirm_linking_intro() -> ConfirmLinkingIntro {
     }
 }
 
+/// The digests `1, 2, ..., count` (first byte), strictly ascending.
+fn ascending_digests(count: usize) -> Vec<MailboxBlobDigest> {
+    (1..=count)
+        .map(|index| {
+            let mut digest = [0_u8; MAILBOX_BLOB_DIGEST_BYTES];
+            digest[0] = u8::try_from(index).expect("at most 255 digests in a test");
+            MailboxBlobDigest::new(digest)
+        })
+        .collect()
+}
+
+fn confirm_mailbox() -> ConfirmMailbox {
+    ConfirmMailbox {
+        mailbox_id: mailbox_id(),
+        confirm_ts_ms: 1_761_300_000_456,
+        digests: MailboxBlobDigests::new(ascending_digests(2)).expect("two ascending digests"),
+        signature: [0x9A; SIGNATURE_BYTES],
+    }
+}
+
+fn confirm_intro() -> ConfirmIntro {
+    ConfirmIntro {
+        account_id: [0xA0; ACCOUNT_ID_BYTES],
+        device_id: 3,
+        names: IntroBlobNames::new(ascending_names(2)).expect("two ascending names"),
+        auth_proof: [0x9B; SIGNATURE_BYTES],
+        challenge_nonce: nonce(),
+    }
+}
+
 fn intro_queue_key() -> IntroQueueKey {
     IntroQueueKey::new([9; INTRO_QUEUE_KEY_BYTES])
 }
@@ -159,6 +191,8 @@ fn all_requests() -> Vec<Request> {
         Request::FetchLinkingBundle(fetch_linking_bundle()),
         Request::CloseLinking(close_linking()),
         Request::ConfirmLinkingIntro(confirm_linking_intro()),
+        Request::ConfirmMailbox(confirm_mailbox()),
+        Request::ConfirmIntro(confirm_intro()),
     ]
 }
 
@@ -189,6 +223,8 @@ fn all_responses() -> Vec<Response> {
             bundle: linking_bundle(),
         },
         Response::CloseLinking,
+        Response::ConfirmMailbox,
+        Response::ConfirmIntro,
     ]
 }
 

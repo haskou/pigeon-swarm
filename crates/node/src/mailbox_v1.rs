@@ -24,6 +24,9 @@
 //!   answered `DENIED`. A confirm finds a binding only for a temporary queue the
 //!   [`LinkingService`] opened, so on a node that does not serve device linking
 //!   it is always `DENIED`.
+//! - **`ConfirmMailbox`** and **`ConfirmIntro`** (ADR 0021 sections 2.7 and
+//!   2.8) are answered `DENIED` until the confirm service is wired: nothing is
+//!   deleted.
 //! - **`PublishLinkingBundle`**, **`FetchLinkingBundle`**, **`CloseLinking`**
 //!   and the `Challenge` with the purpose "linking close" are handed to the
 //!   [`LinkingService`] when the node serves
@@ -35,8 +38,9 @@
 //! hands the node a [`WireRequest::Refused`](pigeon_net::mailbox_v1::WireRequest) and
 //! the node answers `INVALID` for every such failure (`crate::node`).
 //!
-//! The intro confirm (PS-162, which adds it to the wire) is the one request that
-//! does not exist yet.
+//! Both confirms, `ConfirmMailbox` and `ConfirmIntro`, are on the wire (ADR
+//! 0021 section 2.12); the node answers both `DENIED` until their handler, the
+//! node side of ADR 0021 sections 2.7, 2.8 and 2.11, lands.
 //!
 //! **One answer shape for refusals.** Every reason a record or a read is
 //! refused is `DENIED`: a version at or below the floor, a tombstone, the held
@@ -178,6 +182,9 @@ impl MailboxV1Service {
             Request::Challenge(ChallengeRequest::LinkingClose(queue)) => {
                 self.close_linking_challenge(queue, peers.remote)
             }
+            // ADR 0021 §2.7, §2.8, §2.11: the confirm service is not wired
+            // yet, so both confirms fail closed: nothing is deleted.
+            Request::ConfirmMailbox(_) | Request::ConfirmIntro(_) => denied(),
         }
     }
 

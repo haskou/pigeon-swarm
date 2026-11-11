@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Card PS-494 (ADR 0021 sections 2.4, 2.5, 2.7): the signature of every public
-//! function of the three mailbox proofs, the write grant and the secret payload
+//! function of the mailbox proofs (the two confirms of section 2.8 included), the write grant and the secret payload
 //! is pinned here, next to the list `public_items.txt` that `public_inventory.rs`
 //! compares with the source. A change of a parameter or a return type fails the
 //! coercion, not only the list.
@@ -13,8 +13,10 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, SIGNATURE_LEN};
 use pigeon_crypto::error::CryptoError;
+use pigeon_crypto::intro_confirm_proof::IntroConfirmProof;
 use pigeon_crypto::intro_queue_key::intro_queue_key;
 use pigeon_crypto::intro_read_proof::IntroReadProof;
+use pigeon_crypto::mailbox_confirm_proof::{MailboxConfirmProof, confirm_digest};
 use pigeon_crypto::mailbox_key::{
     MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature,
 };
@@ -36,7 +38,9 @@ use pigeon_crypto::write_grant::{
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox::MailboxId;
-use pigeon_proto::mailbox_v1::IntroQueueKey;
+use pigeon_proto::mailbox_v1::{
+    IntroBlobNames, IntroQueueKey, MailboxBlobDigest, MailboxBlobDigests,
+};
 
 #[test]
 fn the_write_proof_functions_have_the_documented_signatures() {
@@ -125,6 +129,62 @@ fn the_intro_read_proof_functions_have_the_documented_signatures() {
     let _: fn(&[u8], &AccountId, DeviceId, &ChallengeNonce) -> Result<Vec<u8>, MailboxProofError> =
         IntroReadProof::signed_bytes;
     let _: for<'a> fn(&'a IntroReadProof) -> &'a [u8; SIGNATURE_LEN] = IntroReadProof::as_bytes;
+}
+
+/// ADR 0021 sections 2.7, 2.8 and 2.10: the confirm signers take the one key
+/// whose domain they sign, the mailbox key and the device key, never a raw
+/// message.
+#[test]
+fn the_mailbox_confirm_proof_functions_have_the_documented_signatures() {
+    let _: fn(
+        &MailboxKey,
+        u64,
+        &MailboxBlobDigests,
+    ) -> Result<MailboxConfirmProof, MailboxProofError> = MailboxConfirmProof::sign;
+    let _: fn(&[u8]) -> Result<MailboxConfirmProof, MailboxProofError> =
+        MailboxConfirmProof::from_bytes;
+    let _: fn(
+        &MailboxConfirmProof,
+        &MailboxPublicKey,
+        u64,
+        &MailboxBlobDigests,
+    ) -> Result<(), MailboxProofError> = MailboxConfirmProof::verify;
+    let _: fn(&MailboxId, u64, &MailboxBlobDigests) -> Vec<u8> = MailboxConfirmProof::signed_bytes;
+    let _: for<'a> fn(&'a MailboxConfirmProof) -> &'a [u8; MAILBOX_SIGNATURE_LEN] =
+        MailboxConfirmProof::as_bytes;
+    let _: fn(&BlobDigest) -> MailboxBlobDigest = confirm_digest;
+}
+
+#[test]
+fn the_intro_confirm_proof_functions_have_the_documented_signatures() {
+    let _: fn(
+        &DeviceAuthKey,
+        &[u8],
+        &AccountId,
+        DeviceId,
+        &ChallengeNonce,
+        &IntroBlobNames,
+    ) -> Result<IntroConfirmProof, MailboxProofError> = IntroConfirmProof::sign;
+    let _: fn(&[u8]) -> Result<IntroConfirmProof, MailboxProofError> =
+        IntroConfirmProof::from_bytes;
+    let _: fn(
+        &IntroConfirmProof,
+        &DeviceAuthPublicKey,
+        &[u8],
+        &AccountId,
+        DeviceId,
+        &ChallengeNonce,
+        &IntroBlobNames,
+    ) -> Result<(), MailboxProofError> = IntroConfirmProof::verify;
+    let _: fn(
+        &[u8],
+        &AccountId,
+        DeviceId,
+        &ChallengeNonce,
+        &IntroBlobNames,
+    ) -> Result<Vec<u8>, MailboxProofError> = IntroConfirmProof::signed_bytes;
+    let _: for<'a> fn(&'a IntroConfirmProof) -> &'a [u8; SIGNATURE_LEN] =
+        IntroConfirmProof::as_bytes;
 }
 
 #[test]

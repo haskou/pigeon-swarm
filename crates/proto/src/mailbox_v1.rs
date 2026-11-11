@@ -14,6 +14,9 @@
 //! purpose), additive inside version 1 (ADR 0012 V10). ADR 0025 §2.8.3 adds
 //! the blob names of `ReadIntroResponse` ([`IntroBlobName`]) and
 //! `ConfirmLinkingIntro`, which deletes named blobs of the temporary queue.
+//! ADR 0021 §2.7, §2.8 and §2.11 add the two confirms of processed blobs,
+//! [`ConfirmMailbox`] (by the mailbox key, with [`MailboxBlobDigests`]) and
+//! [`ConfirmIntro`] (by the device key, with [`IntroBlobNames`]).
 //!
 //! What this module guarantees, before any other code sees a message:
 //!
@@ -37,6 +40,7 @@
 //! `pigeon-crypto`.
 
 mod blob_names;
+mod confirm_kinds;
 mod confirm_statement;
 mod domains;
 mod error;
@@ -51,11 +55,16 @@ mod response_entries;
 #[cfg(test)]
 mod tests;
 
-pub use blob_names::{IntroBlobName, IntroBlobNames};
-pub use confirm_statement::{ConfirmStatementError, linking_confirm_signed_bytes};
+pub use blob_names::{IntroBlobName, IntroBlobNames, MailboxBlobDigest, MailboxBlobDigests};
+pub use confirm_kinds::{ConfirmIntro, ConfirmMailbox};
+pub use confirm_statement::{
+    ConfirmStatementError, intro_confirm_signed_bytes, linking_confirm_signed_bytes,
+    mailbox_confirm_signed_bytes,
+};
 pub use domains::{
-    INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN, LINKING_CONFIRM_DOMAIN,
-    MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
+    INTRO_CONFIRM_DOMAIN, INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN,
+    LINKING_CONFIRM_DOMAIN, MAILBOX_CONFIRM_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN,
+    MAILBOX_READ_DOMAIN,
 };
 pub use error::{MailboxField, MailboxV1Error};
 pub use identifiers::{ChallengePurpose, IntroQueueKey, IntroTicket};

@@ -204,12 +204,14 @@ Tests: `every_registered_string_follows_the_label_form` (per kind), planted-bug 
 | `pigeon.intro-queue-key.v1` | 25 | hash prefix | SHA-256 of an `AccountId` and a device id | `crates/crypto/src/intro_queue_key.rs`, `INTRO_QUEUE_KEY_PREFIX` (carrier type `IntroQueueKey` in `crates/proto/src/mailbox_v1/identifiers.rs`) | **[A21]** Intro queue key and challenge subject: `SHA-256("pigeon.intro-queue-key.v1" \|\| account_id (32) \|\| u8 device_id)`; also the temporary identity of linking (ADR 0021 §2.7) |
 | `pigeon.mailbox-keys.v1` | 22 | signing domain (mailbox key) | `XEdDSA` signature by the mailbox key `MK` | `crates/proto/src/mailbox_v1/domains.rs`, `MAILBOX_KEYS_DOMAIN` | **[A21]** Registration record: binds a mailbox id to its read key and its current write key, signed by `MK` (ADR 0021 §2.3) |
 | `pigeon.mailbox-read.v1` | 22 | signing domain (mailbox key) | `XEdDSA` signature by the mailbox key `MK` | `crates/proto/src/mailbox_v1/domains.rs`, `MAILBOX_READ_DOMAIN` | **[A21]** Read proof of `Get` over a read challenge (ADR 0021 §2.4) |
+| `pigeon.mailbox-confirm.v1` | 25 | signing domain (mailbox key) | `XEdDSA` signature by the mailbox key `MK`, not node-bound | `crates/proto/src/mailbox_v1/domains.rs`, `MAILBOX_CONFIRM_DOMAIN` | **[A32]** Confirm of processed mailbox blobs: `"pigeon.mailbox-confirm.v1" \|\| mailbox_id (32) \|\| u64 BE confirm_ts_ms \|\| u8 n \|\| n digests (32 each, strictly ascending, 1 <= n <= 64)`; self-certifying, no nonce (ADR 0021 §2.8, §2.11; bytes built by `mailbox_confirm_signed_bytes`) |
 | `pigeon.mailbox-put.v1` | 21 | signing domain (mailbox write key) | `XEdDSA` signature by the mailbox write key `WK` | `crates/proto/src/mailbox_v1/domains.rs`, `MAILBOX_PUT_DOMAIN` | **[A21]** Write proof of `Put` (ADR 0021 §2.5) |
 | `pigeon.intro-read.v1` | 20 | signing domain (device auth key) | `XEdDSA` signature by the device auth key | `crates/proto/src/mailbox_v1/domains.rs`, `INTRO_READ_DOMAIN` | **[A21]** Intro-queue read proof (ADR 0021 §2.7), by the active device key or, for linking, the temporary bundle's device key |
 | `pigeon.linking-bundle.v1` | 24 | signing domain (identity key) | `XEdDSA` signature by a temporary identity key of device linking | `crates/proto/src/mailbox_v1/domains.rs`, `LINKING_BUNDLE_DOMAIN` | Linking bundle: `"pigeon.linking-bundle.v1" \|\| account_id (32) \|\| bundle[0..1817]` (ADR 0025 §2.3) |
 | `pigeon.linking-fingerprint.v1` | 29 | hash prefix | SHA-256 of a 1 881-byte linking bundle | `crates/crypto/src/identity_records/linking_bundle/fingerprint.rs`, `LINKING_FINGERPRINT_PREFIX` | Fingerprint of the linking code: `SHA-256("pigeon.linking-fingerprint.v1" \|\| bundle (1881))` (ADR 0025 §2.4) |
 | `pigeon.linking-close.v1` | 23 | signing domain (device auth key) | `XEdDSA` signature by a temporary device key, node-bound | `crates/proto/src/mailbox_v1/domains.rs`, `LINKING_CLOSE_DOMAIN` | Close proof: `"pigeon.linking-close.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| account_id (32) \|\| nonce (32)` (ADR 0025 §2.6.5) |
 | `pigeon.linking-confirm.v1` | 25 | signing domain (device auth key) | `XEdDSA` signature by a temporary device key, node-bound | `crates/proto/src/mailbox_v1/domains.rs`, `LINKING_CONFIRM_DOMAIN` | **[A29]** Confirm of the temporary intro queue: `"pigeon.linking-confirm.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| queue_key (32) \|\| nonce (32) \|\| u8 n \|\| n names (32 each, strictly ascending, 1 <= n <= 64)` (ADR 0025 §2.8.3; bytes built by `linking_confirm_signed_bytes`) |
+| `pigeon.intro-confirm.v1` | 23 | signing domain (device auth key) | `XEdDSA` signature by the device auth key, node-bound | `crates/proto/src/mailbox_v1/domains.rs`, `INTRO_CONFIRM_DOMAIN` | **[A32]** Confirm of processed blobs of a device's intro queue: `"pigeon.intro-confirm.v1" \|\| u8 len(node_peer_id) \|\| node_peer_id \|\| queue_key (32) \|\| nonce (32) \|\| u8 n \|\| n names (32 each, strictly ascending, 1 <= n <= 64)`, the linking confirm layout under its own domain (ADR 0021 §2.7; bytes built by `intro_confirm_signed_bytes`) |
 | `pigeon.handle-entry.v1` | 22 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (PS-157, `pigeon-proto`) | `HandleEntry`: `"pigeon.handle-entry.v1" \|\| u8 kind \|\| u8 len(name) \|\| name \|\| account_id (32) \|\| identity_public_key (33) \|\| u8 len(network_id) \|\| network_id \|\| u64 version (BE) \|\| u64 published_at (BE)` (spec §3.6.4) |
 | `pigeon.handle-index-key.v1` | 26 | hash prefix | SHA-256 of a full handle | not yet in code (PS-157) | Full-handle index key: `SHA-256("pigeon.handle-index-key.v1" \|\| u8 len(name) \|\| name \|\| first 10 bytes of account_id)` (spec §3.6.4) |
 | `pigeon.handle-name-key.v1` | 25 | hash prefix | SHA-256 of a bare name | not yet in code (PS-157) | Name-only index key: `SHA-256("pigeon.handle-name-key.v1" \|\| u8 len(name) \|\| name)` (spec §3.6.4) |
@@ -365,7 +367,8 @@ would be the length byte of a 112-byte envelope domain, and libp2p defines none.
 **Rules for signing domains of the mailbox key and of the mailbox write key** (ADR 0021 §2.1, §2.10): a mailbox
 key `MK` and a write key `WK` are libsignal key pairs (`XEdDSA`), never the device auth key, the identity key or any key
 derived from them or from the seed. Each has its own list in `crates/proto/src/signing_domains.rs`, with the rules of the
-device auth key: `MAILBOX_KEY_SIGNING_DOMAINS` (`pigeon.mailbox-keys.v1`, `pigeon.mailbox-read.v1`) and
+device auth key: `MAILBOX_KEY_SIGNING_DOMAINS` (`pigeon.mailbox-keys.v1`, `pigeon.mailbox-read.v1`,
+`pigeon.mailbox-confirm.v1` [A32]) and
 `MAILBOX_WRITE_KEY_SIGNING_DOMAINS` (`pigeon.mailbox-put.v1`). Each key signs only the domains of its own list; every
 domain is prefix-free against every domain of every other list (`no_identity_key_domain_is_prefix_related_to_a_device_auth_domain`
 covers all lists), never `.v10`, defined in `pigeon-proto` once coded, and starts with `p` (`0x70`), never a libsignal key
@@ -1375,7 +1378,7 @@ A.3), X25519 per RFC 7748 §5 (asserted against the RFC 7748 §5.2 vector).
 
 ## 9. Decision log
 
-Each row is one decision on this ADR, oldest first. The tag (A1 to A31) is the name other documents and the code
+Each row is one decision on this ADR, oldest first. The tag (A1 to A32) is the name other documents and the code
 cite ("ADR 0001 [A23]"); the parenthesis at the end of a row names where the rule lives in the body. The full
 amendment records (finding tables, verification notes, superseded wording) are in git, commit 79d8b74; the texts a
 user decided or that were quoted verbatim are kept below the table.
@@ -1428,6 +1431,7 @@ user decided or that were quoted verbatim are kept below the table.
 | 2026-11-07 | PS-1015 | Section 7 (compliance with the card) merged into the PS-066 and PS-079 rows |
 | 2026-11-08 | PS-970 (A31, CE-PS970; SL-HOLD-PS970) | Account safety number: 2.11 (libsignal `Fingerprint`, version 2 pass-through and 5200 iterations read from the pinned tree with file and line, no caller default exists in it; numeric form only), no registry row (no `pigeon.` string is added); known answers `crates/crypto/tests/vectors/safety_number_v1.txt` with a hashlib-only oracle; ADR 0013 section 3.5 states that `Fingerprint` draws no randomness |
 | 2026-11-09 | PS-260 (ADR 0012 §4 PQ-2; SL-HOLD-PS260) | 2.8: the pin-bump checklist gains the session floor: re-read `min_version` and the usability flags. The floor itself is `crates/crypto/src/session/floor.rs` (import and store gate; ADR 0012 §4 PQ-2) |
+| 2026-11-11 | PS-1004 (A32, CE-PS1004; SL-HOLD-PS1004) | Two signing domains in 2.3 [A4]: `pigeon.mailbox-confirm.v1` (mailbox key, joins `MAILBOX_KEY_SIGNING_DOMAINS`) and `pigeon.intro-confirm.v1` (device auth key, joins `DEVICE_AUTH_SIGNING_DOMAINS`), ADR 0021 §2.7, §2.8, §2.10; prefix-free: the mailbox confirm differs from `pigeon.mailbox-keys.v1` and `pigeon.mailbox-read.v1` at byte 15, the intro confirm from `pigeon.intro-read.v1` at byte 13 and from `pigeon.linking-confirm.v1` at byte 7 (from 0); one encoding held by `MailboxBlobDigests` and `IntroBlobNames`, `crates/proto/src/mailbox_v1/confirm_statement.rs` (2.3 [A4]) |
 
 Texts kept verbatim from the amendment records:
 

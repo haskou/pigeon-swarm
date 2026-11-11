@@ -14,9 +14,10 @@ use std::{
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        ChallengeRequest, CloseLinking, ConfirmLinkingIntro, FetchLinkingBundle, Get,
-        IntroBlobName, IntroBlobNames, IntroQueueKey, IntroTicket, LinkingBundleBytes, Put,
-        PutIntro, ReadIntro, RegistrationRecord, ReserveIntro, WriteProof,
+        ChallengeRequest, CloseLinking, ConfirmIntro, ConfirmLinkingIntro, ConfirmMailbox,
+        FetchLinkingBundle, Get, IntroBlobName, IntroBlobNames, IntroQueueKey, IntroTicket,
+        LinkingBundleBytes, MailboxBlobDigest, MailboxBlobDigests, Put, PutIntro, ReadIntro,
+        RegistrationRecord, ReserveIntro, WriteProof,
         limits::{LINKING_BUNDLE_BYTES, SIGNATURE_BYTES},
     },
 };
@@ -186,6 +187,27 @@ fn register_and_write_cases() -> Vec<(&'static str, Request, JobClass)> {
             "ConfirmLinkingIntro",
             Request::ConfirmLinkingIntro(ConfirmLinkingIntro {
                 account_id: account,
+                names: IntroBlobNames::new(vec![IntroBlobName::new([1; 32])]).unwrap(),
+                auth_proof: proof,
+                challenge_nonce: nonce,
+            }),
+            JobClass::Write,
+        ),
+        (
+            "ConfirmMailbox (its handler deletes rows)",
+            Request::ConfirmMailbox(ConfirmMailbox {
+                mailbox_id: id,
+                confirm_ts_ms: 1,
+                digests: MailboxBlobDigests::new(vec![MailboxBlobDigest::new([1; 32])]).unwrap(),
+                signature: proof,
+            }),
+            JobClass::Write,
+        ),
+        (
+            "ConfirmIntro (its handler deletes rows)",
+            Request::ConfirmIntro(ConfirmIntro {
+                account_id: account,
+                device_id: 1,
                 names: IntroBlobNames::new(vec![IntroBlobName::new([1; 32])]).unwrap(),
                 auth_proof: proof,
                 challenge_nonce: nonce,

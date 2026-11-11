@@ -35,3 +35,15 @@ pub const LINKING_CLOSE_DOMAIN: &[u8] = b"pigeon.linking-close.v1";
 /// §2.8.3; ADR 0001 \[A4\]). The signed bytes are
 /// [`linking_confirm_signed_bytes`](super::linking_confirm_signed_bytes).
 pub const LINKING_CONFIRM_DOMAIN: &[u8] = b"pigeon.linking-confirm.v1";
+
+/// Signing domain of the confirm of `ConfirmMailbox`, signed by the mailbox
+/// key `MK`. Self-certifying, not bound to a node (ADR 0021 §2.8, §2.11; ADR
+/// 0001 \[A32\]). The signed bytes are
+/// [`mailbox_confirm_signed_bytes`](super::mailbox_confirm_signed_bytes).
+pub const MAILBOX_CONFIRM_DOMAIN: &[u8] = b"pigeon.mailbox-confirm.v1";
+
+/// Signing domain of the confirm of `ConfirmIntro`, signed by the device
+/// authentication key and bound to one node (ADR 0021 §2.7, §2.11; ADR 0001
+/// \[A32\]). The signed bytes are
+/// [`intro_confirm_signed_bytes`](super::intro_confirm_signed_bytes).
+pub const INTRO_CONFIRM_DOMAIN: &[u8] = b"pigeon.intro-confirm.v1";

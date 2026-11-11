@@ -40,6 +40,8 @@ impl Response {
             | Self::FetchLinkingBundle { .. }
             | Self::CloseLinking
             | Self::ConfirmLinkingIntro
+            | Self::ConfirmMailbox
+            | Self::ConfirmIntro
             | Self::Challenge { .. }
             | Self::ReserveIntro { .. }
             | Self::TimestampRefused { .. }
@@ -60,6 +62,8 @@ impl Response {
             | Self::PublishLinkingBundle
             | Self::CloseLinking
             | Self::ConfirmLinkingIntro
+            | Self::ConfirmMailbox
+            | Self::ConfirmIntro
             | Self::Challenge { .. }
             | Self::ReserveIntro { .. }
             | Self::TimestampRefused { .. }
@@ -85,6 +89,8 @@ impl Response {
             Self::ConfirmLinkingIntro => {
                 Body::ConfirmLinkingIntro(wire::ConfirmLinkingIntroResponse {})
             }
+            Self::ConfirmMailbox => Body::ConfirmMailbox(wire::ConfirmMailboxResponse {}),
+            Self::ConfirmIntro => Body::ConfirmIntro(wire::ConfirmIntroResponse {}),
             Self::FetchLinkingBundle { bundle } => {
                 Body::FetchLinkingBundle(wire::FetchLinkingBundleResponse {
                     bundle: bundle.as_bytes().to_vec(),
@@ -145,6 +151,8 @@ impl Response {
             Body::PublishLinkingBundle(_) => Self::PublishLinkingBundle,
             Body::CloseLinking(_) => Self::CloseLinking,
             Body::ConfirmLinkingIntro(_) => Self::ConfirmLinkingIntro,
+            Body::ConfirmMailbox(_) => Self::ConfirmMailbox,
+            Body::ConfirmIntro(_) => Self::ConfirmIntro,
             Body::FetchLinkingBundle(fetch) => Self::FetchLinkingBundle {
                 bundle: LinkingBundleBytes::from_wire(&fetch.bundle)?,
             },

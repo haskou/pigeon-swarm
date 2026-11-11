@@ -44,6 +44,12 @@ pub const LINKING_BUNDLE_BYTES: usize = 1881;
 /// §2.8.3, "The confirm"). Fixed length, so a list of names has one encoding.
 pub const INTRO_BLOB_NAME_BYTES: usize = 32;
 
+/// The digest of a mailbox blob in `ConfirmMailboxRequest`: the `SHA-256` of
+/// the blob bytes, the digest the write proof of its `Put` signs, which
+/// `pigeon-crypto` computes (ADR 0021 §2.5, §2.8). Fixed length, so a list of
+/// digests has one encoding.
+pub const MAILBOX_BLOB_DIGEST_BYTES: usize = 32;
+
 /// One field's tag (one byte, every field number is below 16) and its varint
 /// length prefix (at most 3 bytes for anything below 2 MiB) or a varint value
 /// (at most 10 bytes for a `uint64`): 12 bounds both.
@@ -111,6 +117,25 @@ pub const MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES: usize = ACCOUNT_ID_BYTES
     + SIGNATURE_BYTES
     + CHALLENGE_NONCE_BYTES
     + 4 * FIELD_OVERHEAD;
+/// Largest encoded `ConfirmMailboxRequest`: mailbox id, at most
+/// [`MAX_GET_BLOBS`] digests, the signature and the time, and the framing of
+/// the envelope, of each digest and of the three other fields (ADR 0021
+/// §2.12, 32 + 64 x (32 + 12) + 64 + 4 x 12 = 2 960). The time is a varint of
+/// at most 10 bytes inside the framing unit of its field.
+pub const MAX_CONFIRM_MAILBOX_REQUEST_BYTES: usize = MAILBOX_ID_BYTES
+    + MAX_GET_BLOBS * (MAILBOX_BLOB_DIGEST_BYTES + FIELD_OVERHEAD)
+    + SIGNATURE_BYTES
+    + 4 * FIELD_OVERHEAD;
+/// Largest encoded `ConfirmIntroRequest`: account id, at most
+/// [`MAX_GET_BLOBS`] names, proof and nonce, and the framing of the envelope,
+/// of each name and of the four other fields, the device id one of them, as in
+/// [`MAX_READ_INTRO_REQUEST_BYTES`] (ADR 0021 §2.12,
+/// 32 + 64 x (32 + 12) + 64 + 32 + 5 x 12 = 3 004).
+pub const MAX_CONFIRM_INTRO_REQUEST_BYTES: usize = ACCOUNT_ID_BYTES
+    + MAX_GET_BLOBS * (INTRO_BLOB_NAME_BYTES + FIELD_OVERHEAD)
+    + SIGNATURE_BYTES
+    + CHALLENGE_NONCE_BYTES
+    + 5 * FIELD_OVERHEAD;
 /// Largest encoded `ReadIntroResponse`: at most [`MAX_GET_RESPONSE_BLOB_BYTES`]
 /// of blobs, one name per blob, the framing of each blob and each name, and of
 /// the envelope and its one field. It must stay within [`MAX_RESPONSE_BYTES`],
@@ -135,6 +160,8 @@ pub const MAX_REQUEST_BYTES: usize = max_of(&[
     MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
     MAX_CLOSE_LINKING_REQUEST_BYTES,
     MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES,
+    MAX_CONFIRM_MAILBOX_REQUEST_BYTES,
+    MAX_CONFIRM_INTRO_REQUEST_BYTES,
 ]);
 
 const fn max_of(values: &[usize]) -> usize {
@@ -175,3 +202,10 @@ const _: () = assert!(MAX_READ_INTRO_RESPONSE_BYTES <= MAX_RESPONSE_BYTES);
 const _: () = assert!(MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES < MAX_RESPONSE_BYTES);
 const _: () = assert!(MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES < MAX_REQUEST_BYTES);
 const _: () = assert!(MAX_CONFIRM_LINKING_INTRO_REQUEST_BYTES < MAX_REQUEST_BYTES);
+// The confirms of ADR 0021 §2.12, as the ADR states them; neither raises the
+// overall request cap.
+const _: () = assert!(MAILBOX_BLOB_DIGEST_BYTES == 32);
+const _: () = assert!(MAX_CONFIRM_MAILBOX_REQUEST_BYTES == 2960);
+const _: () = assert!(MAX_CONFIRM_INTRO_REQUEST_BYTES == 3004);
+const _: () = assert!(MAX_CONFIRM_MAILBOX_REQUEST_BYTES < MAX_REQUEST_BYTES);
+const _: () = assert!(MAX_CONFIRM_INTRO_REQUEST_BYTES < MAX_REQUEST_BYTES);

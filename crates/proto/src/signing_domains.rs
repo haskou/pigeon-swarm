@@ -47,8 +47,9 @@ use crate::challenge::{GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN};
 use crate::directory::{DEVICE_BUNDLE_DOMAIN, PREKEY_BATCH_DOMAIN};
 use crate::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN, PROFILE_DOMAIN};
 use crate::mailbox_v1::{
-    INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN, LINKING_CONFIRM_DOMAIN,
-    MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN,
+    INTRO_CONFIRM_DOMAIN, INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN, LINKING_CLOSE_DOMAIN,
+    LINKING_CONFIRM_DOMAIN, MAILBOX_CONFIRM_DOMAIN, MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN,
+    MAILBOX_READ_DOMAIN,
 };
 use crate::session_binding::SESSION_BINDING_DOMAIN;
 
@@ -66,6 +67,8 @@ use crate::session_binding::SESSION_BINDING_DOMAIN;
 /// close proof of a device-linking invitation, signed by the temporary device
 /// key (ADR 0025 §2.6.5, PS-594). [A29] The eighth is the confirm of the
 /// temporary intro queue, signed by the same key (ADR 0025 §2.8.3, PS-827).
+/// [A32] The ninth is the confirm of a device's own intro queue, signed by its
+/// device auth key and bound to one node (ADR 0021 §2.7, §2.10).
 const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     GET_PROOF_DOMAIN,
     REGISTER_PROOF_DOMAIN,
@@ -75,13 +78,18 @@ const DEVICE_AUTH_SIGNING_DOMAINS: &[&[u8]] = &[
     INTRO_READ_DOMAIN,
     LINKING_CLOSE_DOMAIN,
     LINKING_CONFIRM_DOMAIN,
+    INTRO_CONFIRM_DOMAIN,
 ];
 
 /// [A21] Every domain prefix signed with a mailbox key `MK` (a per-mailbox
 /// libsignal key pair, never the device auth key; ADR 0021 §2.1): the
-/// registration record (§2.3) and the read proof (§2.4). Both are defined in
-/// `mailbox_v1/domains.rs` (PS-493, PS-494).
-const MAILBOX_KEY_SIGNING_DOMAINS: &[&[u8]] = &[MAILBOX_KEYS_DOMAIN, MAILBOX_READ_DOMAIN];
+/// registration record (§2.3), the read proof (§2.4) and, [A32], the mailbox
+/// confirm (§2.8, §2.10). All are defined in `mailbox_v1/domains.rs`.
+const MAILBOX_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
+    MAILBOX_KEYS_DOMAIN,
+    MAILBOX_READ_DOMAIN,
+    MAILBOX_CONFIRM_DOMAIN,
+];
 
 /// [A21] Every domain prefix signed with a mailbox write key `WK` (ADR 0021
 /// §2.1): the write proof of `Put` (§2.5), defined in `mailbox_v1/domains.rs`
@@ -261,8 +269,9 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
     // [A10] ADR 0013: PS-235 defined the first six, PS-238 the device auth
-    // key and PS-211 the T1 value (`pigeon-crypto` `random.rs`); PS-239 and
-    // PS-240 follow.
+    // key and PS-211 the T1 value (`pigeon-crypto` `random.rs`). The three
+    // below are not in code yet; their rows and closing cards are in the
+    // inventory of ADR 0013 section 3.3 (rows 10 to 12).
     "pigeon.random.mailbox-id.v1",
     "pigeon.random.node-hedge-key.v1",
     "pigeon.random.challenge-nonce.v1",
@@ -855,6 +864,22 @@ mod tests {
     }
 
     #[test]
+    fn the_device_auth_list_registers_the_intro_confirm_domain() {
+        // [A32] ADR 0021 §2.7, §2.10: the intro confirm is signed by the
+        // device auth key, never by a mailbox key, and its domain is its own
+        // (it differs from the linking confirm only by the domain).
+        assert!(DEVICE_AUTH_SIGNING_DOMAINS.contains(&INTRO_CONFIRM_DOMAIN));
+        assert!(!MAILBOX_KEY_SIGNING_DOMAINS.contains(&INTRO_CONFIRM_DOMAIN));
+        assert_eq!(INTRO_CONFIRM_DOMAIN, b"pigeon.intro-confirm.v1");
+        assert_eq!(INTRO_CONFIRM_DOMAIN.len(), 23);
+        assert_ne!(INTRO_CONFIRM_DOMAIN, LINKING_CONFIRM_DOMAIN);
+        assert!(!DESIGNED_NOT_YET_IN_CODE.contains(&"pigeon.intro-confirm.v1"));
+        // The mailbox confirm belongs to `MK` alone.
+        assert!(!DEVICE_AUTH_SIGNING_DOMAINS.contains(&MAILBOX_CONFIRM_DOMAIN));
+        assert_eq!(MAILBOX_CONFIRM_DOMAIN.len(), 25);
+    }
+
+    #[test]
     fn the_linking_strings_are_registered_under_their_kinds() {
         // [A4] ADR 0025 §2.12 (PS-594): the bundle is signed by the temporary
         // identity key, the close proof by the temporary device key, and the
@@ -881,23 +906,26 @@ mod tests {
 
     #[test]
     fn the_mailbox_key_lists_register_their_domains() {
-        // [A21] ADR 0021 §2.10: two domains for `MK`, one for `WK`; each key
-        // signs only its own list.
+        // [A21] ADR 0021 §2.10: three domains for `MK` (the confirm since
+        // [A32]), one for `WK`; each key signs only its own list.
         assert_eq!(
             MAILBOX_KEY_SIGNING_DOMAINS,
             [
                 b"pigeon.mailbox-keys.v1".as_slice(),
-                b"pigeon.mailbox-read.v1"
+                b"pigeon.mailbox-read.v1",
+                b"pigeon.mailbox-confirm.v1"
             ]
         );
         assert_eq!(
             MAILBOX_WRITE_KEY_SIGNING_DOMAINS,
             [b"pigeon.mailbox-put.v1".as_slice()]
         );
-        // PS-493 defined the registration domain; PS-494 the other two.
+        // PS-493 defined the registration domain; PS-494 the read and put
+        // domains; ADR 0001 [A32] the confirm.
         for domain in [
             "pigeon.mailbox-keys.v1",
             "pigeon.mailbox-read.v1",
+            "pigeon.mailbox-confirm.v1",
             "pigeon.mailbox-put.v1",
         ] {
             assert!(

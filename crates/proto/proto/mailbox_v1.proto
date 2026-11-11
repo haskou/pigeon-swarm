@@ -7,6 +7,13 @@
 // meaning needs a new package (ADR 0012 V10). A reader accepts only the
 // canonical encoding, so an old reader refuses a field it does not know
 // (`NotCanonical`); an additive field ships with a reader update.
+//
+// The body fields of `MailboxRequest` have numbers 1 to 13 and those of
+// `MailboxResponse` 1 to 15, so the tag of every body is one byte and names
+// its variant (`body_cap_by_first_byte`, `first_byte_error`). Field 15 of
+// `MailboxResponse` is the last one-byte tag:
+// a 16th body field of either envelope needs a two-byte tag and a change of
+// both functions first.
 syntax = "proto3";
 
 package pigeon.mailbox.v1;
@@ -18,7 +25,7 @@ enum ChallengePurpose {
   // Subject: the mailbox id. Issued by `ChallengeRequest`, redeemed by `Get`.
   CHALLENGE_PURPOSE_MAILBOX_READ = 1;
   // Subject: the intro queue key. Issued by `ChallengeRequest`, redeemed by
-  // `ReadIntro` and `ConfirmLinkingIntro`.
+  // `ReadIntro`, `ConfirmIntro` and `ConfirmLinkingIntro`.
   CHALLENGE_PURPOSE_INTRO_READ = 2;
   // Subject: the intro queue key. Issued only by `ReserveIntro`, redeemed only
   // by `PutIntro`. A `ChallengeRequest` that names it is refused.
@@ -204,6 +211,48 @@ message ConfirmLinkingIntroRequest {
 // nothing about how many blobs were deleted.
 message ConfirmLinkingIntroResponse {}
 
+// The reader of a mailbox confirms blobs it has processed, proven by the
+// mailbox key (ADR 0021 section 2.8 and 2.11). Self-certifying, not bound to a
+// node and without a challenge: the nodes of the mailbox swarm apply the same
+// confirm, and a replay is idempotent.
+message ConfirmMailboxRequest {
+  // Mailbox identifier, exactly 32 bytes.
+  bytes mailbox_id = 1;
+  // Milliseconds since the Unix epoch on the reader's clock, inside the
+  // signed message.
+  uint64 confirm_ts = 2;
+  // 1 to `MAX_GET_BLOBS` blob digests, each exactly 32 bytes (the `SHA-256`
+  // of the blob, the digest the `Put` proof signs), strictly ascending.
+  repeated bytes digests = 3;
+  // `XEdDSA` signature by the mailbox key over the `pigeon.mailbox-confirm.v1`
+  // message, exactly 64 bytes.
+  bytes signature = 4;
+}
+
+// Answered whether or not a named blob was stored.
+message ConfirmMailboxResponse {}
+
+// A device confirms blobs of its intro queue that it has processed (ADR 0021
+// section 2.7), proven by its device authentication key and bound to one node
+// by an `INTRO_READ` challenge.
+message ConfirmIntroRequest {
+  // The queue's account, exactly 32 bytes.
+  bytes account_id = 1;
+  // The queue's device, 1 to 127, checked as received before it is narrowed.
+  uint32 device_id = 2;
+  // 1 to `MAX_GET_BLOBS` names from `ReadIntroResponse.names`, each exactly
+  // 32 bytes, strictly ascending.
+  repeated bytes names = 3;
+  // `XEdDSA` signature by the device authentication key over the
+  // `pigeon.intro-confirm.v1` message, exactly 64 bytes.
+  bytes auth_proof = 4;
+  // The nonce of an `INTRO_READ` challenge, exactly 32 bytes.
+  bytes challenge_nonce = 5;
+}
+
+// Answered whether or not a named blob was stored.
+message ConfirmIntroResponse {}
+
 enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;
   // Not authorized, no challenge or ticket could be issued, unknown mailbox
@@ -248,6 +297,8 @@ message MailboxRequest {
     FetchLinkingBundleRequest fetch_linking_bundle = 9;
     CloseLinkingRequest close_linking = 10;
     ConfirmLinkingIntroRequest confirm_linking_intro = 11;
+    ConfirmMailboxRequest confirm_mailbox = 12;
+    ConfirmIntroRequest confirm_intro = 13;
   }
 }
 
@@ -266,5 +317,7 @@ message MailboxResponse {
     FetchLinkingBundleResponse fetch_linking_bundle = 11;
     CloseLinkingResponse close_linking = 12;
     ConfirmLinkingIntroResponse confirm_linking_intro = 13;
+    ConfirmMailboxResponse confirm_mailbox = 14;
+    ConfirmIntroResponse confirm_intro = 15;
   }
 }

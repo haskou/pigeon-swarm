@@ -355,3 +355,65 @@ fn intro_requests_are_denied_and_touch_nothing_without_an_intro_service() {
     assert_eq!(node.store.blob_count(&MailboxId::new([0; 32])).unwrap(), 0);
     assert_eq!(node.store.blob_count(&mailbox_id).unwrap(), 0);
 }
+
+/// ADR 0021 §2.7, §2.8: until the confirm service is wired, a confirm with a
+/// valid proof by the right key is still `DENIED` and deletes nothing.
+#[test]
+fn both_confirm_kinds_are_denied_until_the_confirm_service_is_wired() {
+    use pigeon_crypto::{
+        account::AccountId,
+        device::DeviceId,
+        device_auth::DeviceAuthKey,
+        identity::IdentityPublicKey,
+        intro_confirm_proof::IntroConfirmProof,
+        mailbox_confirm_proof::{MailboxConfirmProof, confirm_digest},
+        mailbox_key::MailboxKey,
+        mailbox_write_proof::BlobDigest,
+    };
+    use pigeon_proto::mailbox_v1::{
+        ConfirmIntro, ConfirmMailbox, IntroBlobName, IntroBlobNames, MailboxBlobDigests,
+    };
+
+    let node = Node::new(open(4));
+    let mailbox_key = MailboxKey::generate_for_tests().unwrap();
+    let record = MailboxRegistration::sign(&mailbox_key, 1, &fresh_write_public_key()).unwrap();
+    assert_eq!(node.register(&record), Response::Register);
+    let mailbox_id = mailbox_key.public_key().unwrap().mailbox_id();
+    store_blob(node.store.as_ref(), &mailbox_id, b"one");
+    let digests = MailboxBlobDigests::new(vec![confirm_digest(&BlobDigest::of(b"one"))]).unwrap();
+    let confirm_ts_ms = 1_800_000_000_000;
+    let proof = MailboxConfirmProof::sign(&mailbox_key, confirm_ts_ms, &digests).unwrap();
+    let confirm_mailbox = Request::ConfirmMailbox(ConfirmMailbox {
+        mailbox_id,
+        confirm_ts_ms,
+        digests,
+        signature: *proof.as_bytes(),
+    });
+    assert_eq!(node.handle(&confirm_mailbox), denied());
+    assert_eq!(node.store.blob_count(&mailbox_id).unwrap(), 1);
+
+    let device_key = DeviceAuthKey::generate_for_tests().unwrap();
+    let identity =
+        IdentityPublicKey::from_serialized(&device_key.public_key().unwrap().serialize()).unwrap();
+    let account = AccountId::of(&identity);
+    let device = DeviceId::new(1).unwrap();
+    let nonce = ChallengeNonce::new([0x2a; 32]);
+    let names = IntroBlobNames::new(vec![IntroBlobName::new([0x4e; 32])]).unwrap();
+    let intro_proof = IntroConfirmProof::sign(
+        &device_key,
+        &node.local.to_bytes(),
+        &account,
+        device,
+        &nonce,
+        &names,
+    )
+    .unwrap();
+    let confirm_intro = Request::ConfirmIntro(ConfirmIntro {
+        account_id: *account.as_bytes(),
+        device_id: device.get(),
+        names,
+        auth_proof: *intro_proof.as_bytes(),
+        challenge_nonce: nonce,
+    });
+    assert_eq!(node.handle(&confirm_intro), denied());
+}

@@ -194,9 +194,15 @@ async fn a_linking_request_at_its_exact_size_is_read_whole_and_accepted() {
 
 #[tokio::test]
 async fn every_other_first_byte_keeps_the_overall_request_cap() {
-    // B9: the cap of the linking tags does not leak to any other first byte.
+    // B9: the tight caps of the table (linking requests and confirms) do not
+    // leak to any other first byte; the request cap stays the largest kind.
+    let tight: Vec<u8> = caps::TIGHT_REQUEST_CAPS
+        .iter()
+        .map(|(tag, _)| *tag)
+        .collect();
+    assert_eq!(tight, [PUBLISH_TAG, FETCH_TAG, CLOSE_TAG, 0x5a, 0x62, 0x6a]);
     for first_byte in 0..=u8::MAX {
-        if [PUBLISH_TAG, FETCH_TAG, CLOSE_TAG].contains(&first_byte) {
+        if tight.contains(&first_byte) {
             continue;
         }
         let (read, taken) = node_reads(stream_of(first_byte, MAX_REQUEST_BYTES * 2)).await;
@@ -333,8 +339,10 @@ async fn a_fetch_response_at_its_cap_is_read_whole_and_one_over_is_refused() {
     let response = Response::FetchLinkingBundle {
         bundle: LinkingBundleBytes::new([0x5A; LINKING_BUNDLE_BYTES]),
     };
+    // Padded with field 16 (a two-byte tag), unknown to the response envelope:
+    // field 15 is the intro confirm response (ADR 0021 section 2.12).
     let mut at_cap = response.encode().unwrap();
-    at_cap.extend_from_slice(&[0x7A, 16]);
+    at_cap.extend_from_slice(&[0x82, 0x01, 15]);
     at_cap.resize(MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES, 0);
     let mut wire = Cursor::new(at_cap);
     let error = MailboxV1ClientCodec

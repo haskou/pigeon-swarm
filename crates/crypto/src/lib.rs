@@ -28,7 +28,10 @@
 //! - [`mailbox_write_proof`], [`mailbox_read_proof`] and [`intro_read_proof`] are
 //!   the three proofs of the mailbox protocol: the write key's proof of a `Put`,
 //!   the mailbox key's proof of a `Get` and the device key's proof of a
-//!   `ReadIntro` (ADR 0021 sections 2.4, 2.5 and 2.7, PS-494). [`write_grant`]
+//!   `ReadIntro` (ADR 0021 sections 2.4, 2.5 and 2.7, PS-494).
+//!   [`mailbox_confirm_proof`] and [`intro_confirm_proof`] are the confirms of
+//!   processed blobs, by the mailbox key and by the device key (sections 2.7,
+//!   2.8 and 2.11). [`write_grant`]
 //!   carries the private write key to a grantee, and only inside a
 //!   [`secret_payload::SecretPayload`] that a session encrypts; what the grantee
 //!   reads is a [`received_write_key::ReceivedWriteKey`], never a
@@ -112,10 +115,12 @@ pub mod history;
 pub mod identity;
 pub mod identity_pq;
 pub mod identity_records;
+pub mod intro_confirm_proof;
 pub mod intro_queue_key;
 pub mod intro_read_proof;
 pub mod kdf;
 pub mod local_protection;
+pub mod mailbox_confirm_proof;
 pub mod mailbox_key;
 pub mod mailbox_proof;
 pub mod mailbox_read_proof;

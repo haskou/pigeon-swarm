@@ -5,8 +5,8 @@
 //! One request and one response per stream. Reads are capped at the limit of
 //! the message plus one byte *before* anything is buffered or parsed, so a peer
 //! can never make the reader allocate more than the limit: the protocol limit,
-//! or for a linking request the much smaller one its first byte names (`caps`,
-//! ADR 0025 section 2.5). `pigeon-proto` then
+//! or for a linking request or a confirm the much smaller one its first byte
+//! names (`caps`, ADR 0025 section 2.5, ADR 0021 section 2.12). `pigeon-proto` then
 //! applies the size cap of the request kind, the field checks and the canonical
 //! re-encode check, so a message that reaches the service has one encoding.
 //!
@@ -208,6 +208,9 @@ impl request_response::Codec for MailboxV1ClientCodec {
 
 #[cfg(test)]
 mod caps_tests;
+
+#[cfg(test)]
+mod confirm_caps_tests;
 
 #[cfg(test)]
 mod tests {

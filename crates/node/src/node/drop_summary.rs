@@ -136,6 +136,52 @@ impl DropSummary {
     }
 }
 
+/// What the mailbox jobs dropped before any work: a `Register` over the rate of
+/// its source prefix, and a request that found its job class full. Both are
+/// caused by the peer, so, like [`DropSummary`], neither writes a line of its own:
+/// [`JobDrops::flush`] writes one line a minute at most, with the counts and no
+/// peer id, prefix or address.
+#[derive(Debug, Default)]
+pub(super) struct JobDrops {
+    register_over_rate: u64,
+    class_full: u64,
+}
+
+impl JobDrops {
+    /// Counts one `Register` dropped for the rate of its source prefix.
+    pub(super) fn register_over_rate(&mut self) {
+        self.register_over_rate = self.register_over_rate.saturating_add(1);
+    }
+
+    /// Counts one request dropped because its job class was full.
+    pub(super) fn class_full(&mut self) {
+        self.class_full = self.class_full.saturating_add(1);
+    }
+
+    /// The counts so far: `Register`s over the rate, requests over a class bound
+    /// (tests).
+    #[cfg(test)]
+    pub(super) const fn counts(&self) -> (u64, u64) {
+        (self.register_over_rate, self.class_full)
+    }
+
+    /// Writes one line when something was counted, then starts the counts again.
+    pub(super) fn flush(&mut self) {
+        let counts = std::mem::take(self);
+        if counts.register_over_rate == 0 && counts.class_full == 0 {
+            return;
+        }
+        tracing::warn!(
+            protocol = Protocol::MailboxV1.name(),
+            interval_secs = SUMMARY_INTERVAL.as_secs(),
+            register_over_rate = counts.register_over_rate,
+            job_class_full = counts.class_full,
+            "requests dropped before any work in the last interval: a Register over the rate of \
+             its source prefix, or a request that found its job class full"
+        );
+    }
+}
+
 #[cfg(test)]
 mod send_tests;
 

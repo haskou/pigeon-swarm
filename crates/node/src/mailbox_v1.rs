@@ -42,9 +42,10 @@
 //! refused is `DENIED`: a version at or below the floor, a tombstone, the held
 //! version with other bytes and a signature that does not verify (a record),
 //! and an unknown mailbox, a bad proof and a foreign or spent challenge (a
-//! read). The floor is checked before the signature (section 2.3), so a
-//! distinct code for "version not above the floor" would tell a prober that is
-//! not the owner which mailbox keys the node holds or held. A client that must
+//! read). The signature is checked first and the floor after it (section 2.3),
+//! so a record that fails both reads as a bad signature, and a distinct code for
+//! "version not above the floor" would tell a prober that is not the owner which
+//! mailbox keys the node holds or held. A client that must
 //! rotate learns it from its own record, which it holds: after a refusal of
 //! its current record it submits the next version (see `docs/guide/node.md`).
 

@@ -14,7 +14,7 @@ use clap::{Arg, ArgGroup, Command as ClapCommand, value_parser};
 
 use super::{
     builder::option, id, identity_admission::IdentityAdmissionArgs, intro::IntroArgs,
-    verification_limits::VerificationArgs, write::WriteArgs,
+    mailbox_jobs::MailboxJobArgs, verification_limits::VerificationArgs, write::WriteArgs,
 };
 
 /// The whole program: `pigeon-node` and its `health` command.
@@ -45,6 +45,13 @@ pub(super) fn command() -> ClapCommand {
             id::MAX_DIRECTORY_JOBS,
             id::MAX_CONCURRENT_PUBLISHES_PER_PREFIX,
         ]))
+        .group(ArgGroup::new("MailboxJobArgs").multiple(true).args([
+            id::MAX_MAILBOX_REGISTER_JOBS,
+            id::MAX_MAILBOX_WRITE_JOBS,
+            id::MAX_MAILBOX_READ_JOBS,
+            id::REGISTER_BURST_PER_PREFIX,
+            id::REGISTERS_PER_HOUR_PER_PREFIX,
+        ]))
         .args(serving::arguments())
         .args(policy::mailbox_arguments())
         .args(IdentityAdmissionArgs::arguments())
@@ -52,6 +59,7 @@ pub(super) fn command() -> ClapCommand {
         .args(IntroArgs::arguments())
         .args(WriteArgs::arguments())
         .args(VerificationArgs::arguments())
+        .args(MailboxJobArgs::arguments())
         .args(status_arguments())
         .subcommand(health())
 }

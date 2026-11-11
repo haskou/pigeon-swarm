@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Running `/pigeon/mailbox/1` requests off the event loop of the swarm (ADR
+//! 0021 sections 2.3 and 2.14, spec 4.5, holder SL-HOLD-PS597).
+//!
+//! A mailbox request can verify a signature and wait for the store mutex, which
+//! a database commit holds (`synchronous = FULL`, ADR 0021 section 2.14). Run on
+//! the event loop it would stop every connection of the node, so the request runs
+//! on the blocking pool and its answer comes back through a channel to the loop,
+//! which owns the response channel of the stream (the pattern of the directory
+//! jobs).
+//!
+//! **Three classes, each with a bound of its own** (`--max-mailbox-register-jobs`,
+//! `--max-mailbox-write-jobs`, `--max-mailbox-read-jobs`), so a flood of one class
+//! never takes a slot another needs. The rule of the classes: *a request that may
+//! change a stored row is a write*. `ReadIntro` is one, because it deletes the
+//! rows of expired blobs. `ReserveIntro` and `FetchLinkingBundle` are reads
+//! although each first runs the due linking expiry, which deletes the expired
+//! linking queues from the intro store: a bounded delete on that store's own
+//! connection, once per due queue, so the request rate does not multiply it (the
+//! periodic sweep runs the same step). The challenges only touch memory. [`JobClass::of`] is a `match` with no catch-all arm, so a new kind of
+//! request does not compile until it has a class, and its author checks the
+//! handler against the rule.
+//!
+//! **Before the slot, on the loop, the `Register` rate of the source prefix**
+//! ([`RegisterLimiter`]): a `Register` over the rate is dropped unanswered with no
+//! slot, no thread and no signature check. It is charged for every `Register` the
+//! per-connection request bucket let through, a bad signature included, and the
+//! `--peer`s have no exemption.
+//!
+//! A request takes a slot of its class on the loop before any task is spawned,
+//! and a request that finds its class full is dropped unanswered, like one over
+//! the rate: the stream ends with no bytes, so a flood cannot grow the memory of
+//! queued requests without limit. The slot returns when the loop has taken the
+//! answer, not when the work ends, and on an unwind too. A bounded number of
+//! blocking threads alone would not bound this (the pending queue of the tokio
+//! runtime is unbounded), so `main` sets the thread cap to the sum of
+//! [`Config::blocking_threads`](crate::config::Config::blocking_threads), and no
+//! job waits there. A job that panics is answered `INTERNAL`.
+//!
+//! A request the codec refused is answered `INVALID` inline: it costs no work and
+//! touches no store, so it takes no slot.
+
+use std::{sync::Arc, time::Instant};
+
+use libp2p::{PeerId, request_response::ResponseChannel};
+use pigeon_proto::mailbox_v1::{ErrorCode, Request, Response};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+
+use super::drop_summary::JobDrops;
+use crate::{
+    config::MailboxJobLimits,
+    connection_gate::SourcePrefix,
+    mailbox_v1::{MailboxV1Service, Peers},
+    registration::rate::RegisterLimiter,
+};
+
+/// The three classes of `/pigeon/mailbox/1` request, each with a job bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum JobClass {
+    /// `Register`: a signature check, and for an accepted record a commit.
+    Register,
+    /// A request that may change a stored row.
+    Write,
+    /// A request whose own effect only reads or touches memory. `ReserveIntro`
+    /// and `FetchLinkingBundle` first run the due linking expiry, a bounded
+    /// delete of expired queues on the intro store's own connection.
+    Read,
+}
+
+impl JobClass {
+    /// The class of `request`. The `match` has no catch-all arm, so a new kind of
+    /// request does not compile until it has a class.
+    ///
+    /// Every `Challenge` is a read: it issues a nonce from memory and changes no
+    /// stored row. The purposes are not listed because the surface guard of the
+    /// node tests lets only the reviewed handlers name the close purpose; a
+    /// purpose that ever changed a stored row would have to be split out here.
+    pub(super) const fn of(request: &Request) -> Self {
+        match request {
+            Request::Register(_) => Self::Register,
+            Request::Put(_)
+            | Request::PutIntro(_)
+            | Request::ReadIntro(_)
+            | Request::PublishLinkingBundle(_)
+            | Request::CloseLinking(_)
+            | Request::ConfirmLinkingIntro(_) => Self::Write,
+            Request::Get(_)
+            | Request::ReserveIntro(_)
+            | Request::FetchLinkingBundle(_)
+            | Request::Challenge(_) => Self::Read,
+        }
+    }
+}
+
+/// The job slots of the three classes. A slot is held by a [`JobSlot`].
+#[derive(Clone, Debug)]
+pub(super) struct JobSlots {
+    register: Arc<Semaphore>,
+    write: Arc<Semaphore>,
+    read: Arc<Semaphore>,
+}
+
+impl JobSlots {
+    /// The slots of the bounds in `limits`.
+    pub(super) fn new(limits: &MailboxJobLimits) -> Self {
+        Self {
+            register: Arc::new(Semaphore::new(limits.register().get())),
+            write: Arc::new(Semaphore::new(limits.write().get())),
+            read: Arc::new(Semaphore::new(limits.read().get())),
+        }
+    }
+
+    /// A slot of `class`, or `None` when the class is full: the caller drops the
+    /// request unanswered. Never waits.
+    pub(super) fn try_take(&self, class: JobClass) -> Option<JobSlot> {
+        let semaphore = match class {
+            JobClass::Register => &self.register,
+            JobClass::Write => &self.write,
+            JobClass::Read => &self.read,
+        };
+        semaphore
+            .clone()
+            .try_acquire_owned()
+            .ok()
+            .map(|permit| JobSlot { _permit: permit })
+    }
+}
+
+/// One taken job slot; it returns when this is dropped.
+#[derive(Debug)]
+pub(super) struct JobSlot {
+    _permit: OwnedSemaphorePermit,
+}
+
+/// The two ends of a request, owned so a job can carry them to the blocking
+/// pool: this node, the peer the transport authenticated and the source prefix
+/// of its address. Neither comes from the message.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Caller {
+    pub(super) local: PeerId,
+    pub(super) remote: PeerId,
+    pub(super) source: Option<SourcePrefix>,
+    pub(super) replica_treatment: bool,
+}
+
+impl Caller {
+    fn peers(&self) -> Peers<'_> {
+        Peers {
+            local: &self.local,
+            remote: &self.remote,
+            source: self.source,
+            replica_treatment: self.replica_treatment,
+        }
+    }
+}
+
+/// An answer ready to be sent on the stream it belongs to. `C` is the channel of
+/// the stream: a `ResponseChannel` in the node, anything in a test, which has no
+/// swarm.
+pub(super) struct Finished<C = ResponseChannel<Response>> {
+    pub(super) channel: C,
+    pub(super) response: Response,
+    /// Held until the loop has taken the answer, so a slot is not free while its
+    /// request still waits to be sent.
+    pub(super) slot: JobSlot,
+}
+
+/// The mailbox service of a node, if it serves one, the `Register` limiter, and
+/// the way the answers return to the swarm loop.
+pub(super) struct MailboxJobs<C = ResponseChannel<Response>> {
+    service: Option<Arc<MailboxV1Service>>,
+    slots: JobSlots,
+    register_limiter: RegisterLimiter,
+    drops: JobDrops,
+    finished_sender: mpsc::UnboundedSender<Finished<C>>,
+    finished: mpsc::UnboundedReceiver<Finished<C>>,
+}
+
+impl<C: Send + 'static> MailboxJobs<C> {
+    /// A node that serves no mailbox: requests on the protocol get no answer.
+    pub(super) fn none(limits: &MailboxJobLimits, register_limiter: RegisterLimiter) -> Self {
+        let (finished_sender, finished) = mpsc::unbounded_channel();
+        Self {
+            service: None,
+            slots: JobSlots::new(limits),
+            register_limiter,
+            drops: JobDrops::default(),
+            finished_sender,
+            finished,
+        }
+    }
+
+    /// Serve `/pigeon/mailbox/1` with `service`.
+    pub(super) fn serve(&mut self, service: MailboxV1Service) {
+        self.service = Some(Arc::new(service));
+    }
+
+    /// Whether this node serves `/pigeon/mailbox/1` at all.
+    pub(super) const fn serves(&self) -> bool {
+        self.service.is_some()
+    }
+
+    /// Starts answering `request` at `now`. Without a service, when a `Register`
+    /// is over the rate of its source prefix, or when its class is full, the
+    /// channel is dropped, which ends the stream with no answer, as a request over
+    /// the rate of its connection.
+    pub(super) fn start(&mut self, caller: Caller, request: Request, channel: C, now: Instant) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        let class = JobClass::of(&request);
+        // On the loop, before any task exists: a flood costs no task, no thread
+        // and no memory beyond this request. The rate of the prefix comes first,
+        // so a `Register` over it takes no slot and no signature check.
+        if class == JobClass::Register && !self.register_limiter.admit(caller.source, now) {
+            self.drops.register_over_rate();
+            return;
+        }
+        let Some(slot) = self.slots.try_take(class) else {
+            self.drops.class_full();
+            return;
+        };
+        self.spawn(slot, channel, move || {
+            service.handle(caller.peers(), &request)
+        });
+    }
+
+    /// Runs `job` on the blocking pool and queues its answer, with `slot` and
+    /// `channel`, for the loop. The slot goes with the answer, not before it.
+    fn spawn(&self, slot: JobSlot, channel: C, job: impl FnOnce() -> Response + Send + 'static) {
+        let finished = self.finished_sender.clone();
+        tokio::spawn(async move {
+            let response = run_blocking(job).await;
+            // The loop owns the receiver; it is gone only when the node stops.
+            let _ = finished.send(Finished {
+                channel,
+                response,
+                slot,
+            });
+        });
+    }
+
+    /// The next answer that is ready. Never ends: this struct keeps a sender.
+    pub(super) async fn next_finished(&mut self) -> Option<Finished<C>> {
+        self.finished.recv().await
+    }
+
+    /// Drops the `Register` buckets that are full again (once a minute).
+    pub(super) fn sweep(&mut self, now: Instant) {
+        self.register_limiter.sweep(now);
+    }
+
+    /// Writes the summary line of what was dropped, if anything, and starts the
+    /// counts again.
+    pub(super) fn flush_summary(&mut self) {
+        self.drops.flush();
+    }
+}
+
+/// Runs `job` on the blocking pool. A job that panics (a store that broke an
+/// invariant) is answered `INTERNAL` instead of leaving the stream unanswered.
+async fn run_blocking(job: impl FnOnce() -> Response + Send + 'static) -> Response {
+    tokio::task::spawn_blocking(job).await.unwrap_or_else(|_| {
+        tracing::error!("a mailbox request panicked");
+        Response::Error(ErrorCode::Internal)
+    })
+}
+
+#[cfg(test)]
+mod tests;

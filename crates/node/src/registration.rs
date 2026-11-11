@@ -8,9 +8,10 @@
 //! is needed and any node can check a record it is handed. Two things decide
 //! whether a record is accepted, and they are kept apart:
 //!
-//! - **The record rules** (key forms, the mailbox id, the version floor, the
-//!   signature), checked by `pigeon-crypto` inside the registry's atomic step
-//!   ([`MailboxRegistry::register`]).
+//! - **The record rules** (key forms, the mailbox id, the signature, the
+//!   version floor), checked by `pigeon-crypto`: the signature first, before the
+//!   registry takes its lock, then the floor inside the registry's atomic step
+//!   that stores the record ([`MailboxRegistry::register`]).
 //! - **Admission** ([`AdmissionPolicy`]): the node owner's choice to allow new
 //!   mailboxes through this node at all, and how many it keeps. It applies only
 //!   to an id the node does not hold; a new version of a held registration is
@@ -23,6 +24,8 @@ use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_proto::mailbox_v1::{ErrorCode, RegistrationRecord};
 
 use crate::registry::{MailboxRegistry, RegisterOutcome, RegisterRefusal};
+
+pub mod rate;
 
 /// Whether this node accepts mailboxes it has not seen before (spec §4.5:
 /// "allow or not new identities through this node").
@@ -58,9 +61,9 @@ pub enum RegisterDecision {
     /// A key in the record is not in canonical form (a well-formed message
     /// that breaks a rule).
     Invalid,
-    /// The record is refused: its version is not above the floor of the mailbox
-    /// (a tombstone included), it has the held version with other bytes, or its
-    /// signature does not verify. One answer for every reason, so it tells a
+    /// The record is refused: its signature does not verify, its version is not
+    /// above the floor of the mailbox (a tombstone included), or it has the held
+    /// version with other bytes. One answer for every reason, so it tells a
     /// prober nothing about which mailboxes exist.
     Denied,
     /// The registry failed; the cause is in the node log.
@@ -129,8 +132,11 @@ impl RegistrationService {
     ///
     /// The record was sent by a client, so it is untrusted: nothing it claims
     /// is used before `pigeon-crypto` has checked it (ADR 0021 section 2.3:
-    /// keys canonical, the id derived from the key, the version above the
-    /// floor, the signature, then admission).
+    /// keys canonical, the id derived from the key, the signature, the version
+    /// above the floor, then admission).
+    ///
+    /// It runs on a blocking thread of the node (`crate::node`), never on the
+    /// swarm loop.
     #[must_use]
     pub fn register(&self, record: &RegistrationRecord) -> RegisterDecision {
         let Ok(registration) = MailboxRegistration::from_parts(

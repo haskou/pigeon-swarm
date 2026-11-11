@@ -63,8 +63,9 @@ pub const DEFAULT_DIRECTORY_JOBS: u32 = 256;
 /// pair check refuses a bound that does not exceed the limit plus the queue.
 pub const DIRECTORY_JOBS_RANGE: (u32, u32) = (1, 2_048);
 
-/// Blocking threads the node needs beside the directory jobs: the intro expiry
-/// sweep, the only other `spawn_blocking` of the node.
+/// Blocking threads the directory share of the node needs beside its jobs: the
+/// intro expiry sweep. The mailbox job classes add their own threads in
+/// `Config::blocking_threads`, which is the number `main` gives the runtime.
 const SWEEP_BLOCKING_THREADS: usize = 1;
 
 /// Why a set of verification limits is refused at start-up.
@@ -165,10 +166,12 @@ impl VerificationLimits {
         self.directory_jobs
     }
 
-    /// The blocking threads the runtime must allow: one for each job of both
-    /// classes and one for the intro expiry sweep. With fewer, a job past its
+    /// The directory share of the blocking threads the runtime must allow: one
+    /// for each job of both classes and one for the intro expiry sweep. The node
+    /// adds the threads of the mailbox job classes (`Config::blocking_threads`
+    /// is the sum the runtime gets). With fewer than the sum, a job past its
     /// bound would wait in the pending queue of tokio, which is unbounded; with
-    /// this many no job waits there (holder note H7). Saturates, which only
+    /// the sum no job waits there (holder note H7). Saturates, which only
     /// widens the cap.
     #[must_use]
     pub fn blocking_threads(&self) -> usize {

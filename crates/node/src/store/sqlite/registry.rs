@@ -3,15 +3,19 @@
 //! implementation over the `mailbox_registrations` and `mailbox_tombstones`
 //! tables (schema v2, see [`registry_schema`](super::registry_schema)).
 //!
-//! The accept rule is [`decide`], the same function the in-memory adapter
-//! uses. Here it runs inside a `BEGIN IMMEDIATE` transaction, so the floor
-//! lookup, the signature check, the quota count and the write are one step even
-//! when a second handle (another process) registers at the same time. The
-//! count is a table scan, so [`decide`] asks for it only on the admission path
-//! (ADR 0021 section 2.14). Every
-//! record is re-parsed with `pigeon-crypto` when it is read, and its mailbox id
-//! must be the hash of its key: a corrupt row is an error, never "no
-//! registration".
+//! The signature of a record is checked first, before the store mutex is taken
+//! ([`verify_before_lock`]), so a bad signature costs no lock, no floor read and
+//! no transaction. Under the mutex the accept rule is [`decide_verified`], the
+//! same function the in-memory adapter uses, and it first runs on plain reads
+//! (no `BEGIN`): a refusal, a repeat and a quota refusal return without a write
+//! transaction. Only a decision to write opens `BEGIN IMMEDIATE`, re-reads the
+//! floor and decides again on the same verified record (no second signature
+//! check), so the floor lookup, the quota count and the write are one step even
+//! when a second handle (another process) registers at the same time. The count
+//! is a table scan, so [`decide_verified`] asks for it only on the admission
+//! path (ADR 0021 section 2.14). Every record is re-parsed with `pigeon-crypto`
+//! when it is read, and its mailbox id must be the hash of its key: a corrupt
+//! row is an error, never "no registration".
 
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_proto::mailbox::MailboxId;
@@ -23,7 +27,10 @@ use super::{
 };
 use crate::{
     registration::AdmissionPolicy,
-    registry::{Decision, MailboxRegistry, RegisterOutcome, StoredFloor, decide, outcome_of},
+    registry::{
+        Decision, MailboxRegistry, RegisterOutcome, SignedRecord, StoredFloor, decide_verified,
+        outcome_of, verify_before_lock,
+    },
     store::{StoreError, lock},
 };
 
@@ -33,19 +40,25 @@ impl MailboxRegistry for SqliteMailboxStore {
         record: &MailboxRegistration,
         admission: AdmissionPolicy,
     ) -> Result<RegisterOutcome, StoreError> {
+        let signed = match verify_before_lock(record) {
+            Ok(signed) => signed,
+            Err(refusal) => return Ok(refusal),
+        };
         let mut guard = lock(&self.inner);
         let SqliteInner { conn, .. } = &mut *guard;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mailbox_id = record.mailbox_id();
-        let floor = load_floor(&tx, &mailbox_id, &self.stand_in)?;
-        let decision = decide(record, &floor, || count_registrations(&tx), admission)?;
-        if matches!(decision, Decision::Insert | Decision::Replace) {
-            store_record(&tx, &mailbox_id, record)?;
+        // Plain reads first: only a decision to write opens a transaction.
+        let floor = load_floor(conn, signed.mailbox_id(), &self.stand_in)?;
+        let decision = decide_verified(
+            signed.verified(),
+            &floor,
+            || count_registrations(conn),
+            admission,
+        )?;
+        if !matches!(decision, Decision::Insert | Decision::Replace) {
+            return Ok(outcome_of(decision));
         }
-        // A refusal changes nothing; committing an unchanged transaction is
-        // cheap and ends the write lock.
-        tx.commit()?;
-        Ok(outcome_of(decision))
+        race_seam::after_plain_reads();
+        self.write_decided(conn, &signed, admission)
     }
 
     fn registration(
@@ -77,6 +90,34 @@ impl MailboxRegistry for SqliteMailboxStore {
 
     fn mailbox_count(&self) -> Result<u64, StoreError> {
         count_registrations(&lock(&self.inner).conn)
+    }
+}
+
+impl SqliteMailboxStore {
+    /// The write half of a `Register` that the plain reads decided to store.
+    /// Inside `BEGIN IMMEDIATE` the floor is read again and the rule is applied
+    /// again to the same verified record: a second handle may have written
+    /// since the plain reads, so the first decision is only a reason to open the
+    /// transaction. A refusal found here commits nothing.
+    fn write_decided(
+        &self,
+        conn: &mut Connection,
+        signed: &SignedRecord,
+        admission: AdmissionPolicy,
+    ) -> Result<RegisterOutcome, StoreError> {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let floor = load_floor(&tx, signed.mailbox_id(), &self.stand_in)?;
+        let decision = decide_verified(
+            signed.verified(),
+            &floor,
+            || count_registrations(&tx),
+            admission,
+        )?;
+        if matches!(decision, Decision::Insert | Decision::Replace) {
+            store_record(&tx, signed.mailbox_id(), signed.record())?;
+        }
+        tx.commit()?;
+        Ok(outcome_of(decision))
     }
 }
 
@@ -210,6 +251,40 @@ pub(super) fn decode(
         ));
     }
     Ok(record)
+}
+
+/// The moment between the plain reads and `BEGIN IMMEDIATE`, where a second
+/// handle (another process) can change the floor or the count. Only a test can
+/// act there: it sets a hook that runs once, on its own thread, so the
+/// interleaving is chosen and not left to the scheduler.
+#[cfg(test)]
+mod race_seam {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static AFTER_PLAIN_READS: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `hook` once, at the next [`after_plain_reads`] of this thread.
+    pub(super) fn run_once_after_plain_reads(hook: impl FnOnce() + 'static) {
+        AFTER_PLAIN_READS.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    /// Called by `register` after a decision to write and before the write
+    /// transaction opens.
+    pub(super) fn after_plain_reads() {
+        let hook = AFTER_PLAIN_READS.with(|slot| slot.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
+/// In a product build the seam is empty.
+#[cfg(not(test))]
+mod race_seam {
+    /// Nothing happens between the plain reads and the write transaction.
+    pub(super) const fn after_plain_reads() {}
 }
 
 #[cfg(test)]

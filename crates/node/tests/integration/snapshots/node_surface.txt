@@ -104,6 +104,16 @@ Options:
           Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
       --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
           Publish requests one source prefix may have in flight, from admission until the answer is taken (spec §4.5). A publish over the share is dropped unanswered before it takes a job or a place in the verification queue. At least 1 and at most `--max-concurrent-record-verifications`. Default: 2, or that limit when it is smaller [env: PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX=]
+      --max-mailbox-register-jobs <MAX_MAILBOX_REGISTER_JOBS>
+          `Register` requests in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 256 [env: PIGEON_MAX_MAILBOX_REGISTER_JOBS=] [default: 16]
+      --max-mailbox-write-jobs <MAX_MAILBOX_WRITE_JOBS>
+          Requests that can change a stored row (`Put`, the intro and linking writes) in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 512 [env: PIGEON_MAX_MAILBOX_WRITE_JOBS=] [default: 32]
+      --max-mailbox-read-jobs <MAX_MAILBOX_READ_JOBS>
+          Requests that only read (`Get`, `ReserveIntro`, `FetchLinkingBundle` and every challenge) in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 512 [env: PIGEON_MAX_MAILBOX_READ_JOBS=] [default: 32]
+      --register-burst-per-prefix <REGISTER_BURST_PER_PREFIX>
+          `Register` requests one source prefix may send at once after being idle (spec §4.5): the default is one linking device in every network. 1 to 1024 [env: PIGEON_REGISTER_BURST_PER_PREFIX=] [default: 64]
+      --registers-per-hour-per-prefix <REGISTERS_PER_HOUR_PER_PREFIX>
+          `Register` requests one source prefix gets per hour (spec §4.5). A request over the rate is dropped unanswered, before any signature check. 1 to 3600 [env: PIGEON_REGISTERS_PER_HOUR_PER_PREFIX=] [default: 60]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -222,6 +232,16 @@ Options:
           Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
       --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
           Publish requests one source prefix may have in flight, from admission until the answer is taken (spec §4.5). A publish over the share is dropped unanswered before it takes a job or a place in the verification queue. At least 1 and at most `--max-concurrent-record-verifications`. Default: 2, or that limit when it is smaller [env: PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX=]
+      --max-mailbox-register-jobs <MAX_MAILBOX_REGISTER_JOBS>
+          `Register` requests in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 256 [env: PIGEON_MAX_MAILBOX_REGISTER_JOBS=] [default: 16]
+      --max-mailbox-write-jobs <MAX_MAILBOX_WRITE_JOBS>
+          Requests that can change a stored row (`Put`, the intro and linking writes) in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 512 [env: PIGEON_MAX_MAILBOX_WRITE_JOBS=] [default: 32]
+      --max-mailbox-read-jobs <MAX_MAILBOX_READ_JOBS>
+          Requests that only read (`Get`, `ReserveIntro`, `FetchLinkingBundle` and every challenge) in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 512 [env: PIGEON_MAX_MAILBOX_READ_JOBS=] [default: 32]
+      --register-burst-per-prefix <REGISTER_BURST_PER_PREFIX>
+          `Register` requests one source prefix may send at once after being idle (spec §4.5): the default is one linking device in every network. 1 to 1024 [env: PIGEON_REGISTER_BURST_PER_PREFIX=] [default: 64]
+      --registers-per-hour-per-prefix <REGISTERS_PER_HOUR_PER_PREFIX>
+          `Register` requests one source prefix gets per hour (spec §4.5). A request over the rate is dropped unanswered, before any signature check. 1 to 3600 [env: PIGEON_REGISTERS_PER_HOUR_PER_PREFIX=] [default: 60]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -356,6 +376,16 @@ Options:
           Directory requests in flight for each of two classes, publishes and fetches, so queued request memory is bounded (spec §4.5). A request over its class bound is dropped unanswered, as one over the rate is. Must exceed `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. 1 to 2048 [env: PIGEON_MAX_DIRECTORY_JOBS=] [default: 256]
       --max-concurrent-publishes-per-prefix <MAX_CONCURRENT_PUBLISHES_PER_PREFIX>
           Publish requests one source prefix may have in flight, from admission until the answer is taken (spec §4.5). A publish over the share is dropped unanswered before it takes a job or a place in the verification queue. At least 1 and at most `--max-concurrent-record-verifications`. Default: 2, or that limit when it is smaller [env: PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX=]
+      --max-mailbox-register-jobs <MAX_MAILBOX_REGISTER_JOBS>
+          `Register` requests in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 256 [env: PIGEON_MAX_MAILBOX_REGISTER_JOBS=] [default: 16]
+      --max-mailbox-write-jobs <MAX_MAILBOX_WRITE_JOBS>
+          Requests that can change a stored row (`Put`, the intro and linking writes) in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 512 [env: PIGEON_MAX_MAILBOX_WRITE_JOBS=] [default: 32]
+      --max-mailbox-read-jobs <MAX_MAILBOX_READ_JOBS>
+          Requests that only read (`Get`, `ReserveIntro`, `FetchLinkingBundle` and every challenge) in flight on the blocking pool (spec §4.5). A request over the bound is dropped unanswered. 1 to 512 [env: PIGEON_MAX_MAILBOX_READ_JOBS=] [default: 32]
+      --register-burst-per-prefix <REGISTER_BURST_PER_PREFIX>
+          `Register` requests one source prefix may send at once after being idle (spec §4.5): the default is one linking device in every network. 1 to 1024 [env: PIGEON_REGISTER_BURST_PER_PREFIX=] [default: 64]
+      --registers-per-hour-per-prefix <REGISTERS_PER_HOUR_PER_PREFIX>
+          `Register` requests one source prefix gets per hour (spec §4.5). A request over the rate is dropped unanswered, before any signature check. 1 to 3600 [env: PIGEON_REGISTERS_PER_HOUR_PER_PREFIX=] [default: 60]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -1178,6 +1208,46 @@ exit: 1
 
 --- stderr ---
 pigeon-node health: --max-concurrent-publishes-per-prefix must be at least 1
+
+--- end ---
+=== PIGEON_MAX_MAILBOX_REGISTER_JOBS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-mailbox-register-jobs must be 1 to 256
+
+--- end ---
+=== PIGEON_MAX_MAILBOX_WRITE_JOBS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-mailbox-write-jobs must be 1 to 512
+
+--- end ---
+=== PIGEON_MAX_MAILBOX_READ_JOBS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-mailbox-read-jobs must be 1 to 512
+
+--- end ---
+=== PIGEON_REGISTER_BURST_PER_PREFIX=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --register-burst-per-prefix must be 1 to 1024
+
+--- end ---
+=== PIGEON_REGISTERS_PER_HOUR_PER_PREFIX=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --registers-per-hour-per-prefix must be 1 to 3600
 
 --- end ---
 === PIGEON_STATUS_INTERVAL_SECS=0 pigeon-node health

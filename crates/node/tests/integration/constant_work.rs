@@ -14,11 +14,15 @@
 //! exactly. The counts belong to the calling thread; every step under test runs
 //! on the test's own thread (the services are synchronous).
 //!
-//! - `Register` refused for the version floor, a tombstone or the held version
-//!   with other bytes costs one signature check, like a record that is accepted
-//!   again (the reference: the held record sent a second time, which verifies
-//!   its signature and changes nothing). Counted at the registry port, where the
-//!   rule lives.
+//! - `Register` costs one signature check and the hash of the mailbox id,
+//!   whatever its answer. The signature is checked first, before the registry
+//!   takes its lock (`verify_before_lock` of `registry.rs`), so a bad signature
+//!   for a held id and for an unknown id, a record refused for the version
+//!   floor, for a tombstone or for the held version with other bytes (all with a
+//!   valid signature), and a record accepted again (the reference: the held
+//!   record sent a second time, which verifies its signature and changes
+//!   nothing) all do the same counted work. Counted at the registry port, where
+//!   the rule lives.
 //! - `Put` of an unknown mailbox costs the hash and the signature check of a
 //!   bad proof for a registered mailbox (the reference). A big blob and a tiny
 //!   one are counted apart, so the hashed bytes follow the blob.
@@ -57,10 +61,10 @@
 //! the `StandInListRecord` is not counted either. It is a residual of
 //! microseconds that no gate could resolve on a loaded machine (BUG-015,
 //! BUG-016); it stays an on-demand measurement for a human, not an assertion.
-//! Planted-bug control: remove the
-//! extra check in `verify_with_constant_work` of `registry.rs`, let the `Put`
-//! skip the stand-in verification or the hash, or remove the stand-in or its
-//! decode on a `ReadIntro`, and these tests fail on a changed count.
+//! Planted-bug control: verify the signature a second time under the lock in
+//! `registry.rs`, skip the hash of the mailbox id on the bad-signature path, let
+//! the `Put` skip the stand-in verification or the hash, or remove the stand-in
+//! or its decode on a `ReadIntro`, and these tests fail on a changed count.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -242,6 +246,40 @@ fn a_refused_register_does_the_signature_work_of_an_accepted_one() {
     ] {
         let (_, work) = counted(|| registry.register(refused, admission).unwrap());
         assert_eq!(work, reference, "register: {name}");
+    }
+}
+
+/// A record for the id of `record` at the next version whose signature is the
+/// one of `record`: a real signature that does not cover these fields.
+fn forged_next_version(record: &MailboxRegistration) -> MailboxRegistration {
+    MailboxRegistration::from_parts(
+        &record.mailbox_public_key().serialize(),
+        record.version() + 1,
+        &record.write_public_key().serialize(),
+        record.signature().as_bytes(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_bad_signature_does_the_work_of_an_accepted_register_for_a_held_and_an_unknown_id() {
+    let (registry, service) = registration_service();
+    let held = Owner::new().record(2);
+    assert_eq!(service.register(&wire(&held)), RegisterDecision::Registered);
+    let for_held_id = forged_next_version(&held);
+    let for_unknown_id = forged_next_version(&Owner::new().record(1));
+    for forged in [&for_held_id, &for_unknown_id] {
+        assert_eq!(service.register(&wire(forged)), RegisterDecision::Denied);
+    }
+    let admission = AdmissionPolicy::Open {
+        max_mailboxes: NonZeroU64::new(8).unwrap(),
+    };
+    for (name, forged) in [
+        ("bad signature, held id", &for_held_id),
+        ("bad signature, unknown id", &for_unknown_id),
+    ] {
+        let (_, work) = counted(|| registry.register(forged, admission).unwrap());
+        assert_eq!(work, REGISTER_WORK, "register: {name}");
     }
 }
 

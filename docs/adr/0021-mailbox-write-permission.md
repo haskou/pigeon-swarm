@@ -145,9 +145,9 @@ pigeon.mailbox-keys.v1 || mailbox_public_key (33) || u64 version (BE) || write_p
 96 signed bytes, every field fixed length, so one value has one encoding. On the wire the record is
 `mailbox_public_key`, `version`, `write_public_key` and the 64-byte signature (138 bytes of content). A node accepts a
 record when, in this order: the size cap; the canonical protobuf re-encoding; both keys canonical; the mailbox id
-computed from `mailbox_public_key`; the version above the node's floor for that id, or equal with identical bytes
-(idempotent); the signature under `mailbox_public_key` (canonical scalar, `s < L`, as ADR 0014 amendment PS-310 (g));
-then, for a record of an id the node does not hold that arrives **without replica treatment** (2.5, "Replica
+computed from `mailbox_public_key`; the signature under `mailbox_public_key` (canonical scalar, `s < L`, as ADR 0014
+amendment PS-310 (g)), checked **before the store mutex is taken and before the floor is read**; the version above the
+node's floor for that id, or equal with identical bytes (idempotent); then, for a record of an id the node does not hold that arrives **without replica treatment** (2.5, "Replica
 treatment"; this is what "client-submitted" means), the owner's admission policy and `max_mailboxes` (spec §4.5,
 unchanged). A record with replica treatment skips the admission switch and is bounded by the per-network quota of
 spec §4.4 (as records are, ADR 0014 O6). Every refusal of the record itself (a version at or below the floor, a
@@ -156,6 +156,31 @@ prober that knows only `mailbox_public_key` cannot learn from the code whether t
 the distinct codes `REGISTRATION_CLOSED` and `QUOTA_EXCEEDED` come only after the signature check, so only a holder of a
 validly signed record (the owner, or a node that holds the registration) can observe them (security-lead ruling,
 PS-527). A refusal also costs what an accepted record costs (the equal-work paragraph of 2.5).
+
+- **The signature is checked outside the store mutex, and a refusal opens no write transaction.** The signature is the
+  only slow step of a refusal (2.14), so the node does it first, on a blocking thread, before the mutex that every
+  store operation shares: a flood of forged records holds no lock a `Put` or a `Get` needs. The signature check
+  returns a verified record (`VerifiedMailboxRegistration`, `pigeon-crypto`); the floor is checked on that value, so
+  the signature is never checked twice on the `Register` path. Under the mutex the `SQLite` store reads the floor and
+  decides on plain reads. Only an insert or a replace opens the write transaction (`BEGIN IMMEDIATE`); inside it the
+  node reads the floor again and decides again on the same verified record, so a second handle on the database file
+  that registered in between is seen. A refused, repeated or over-quota record opens no write transaction. The mailbox
+  id is hashed first on every path, so a forged record costs the same hashed bytes as an accepted one
+  (`REGISTER_WORK`: 1 signature check, 53 hashed bytes; `crates/node/tests/integration/constant_work.rs`).
+- **`Register` has a rate per source prefix and its own job slots.** The requests of a `Register` take a token bucket of
+  their source prefix before a job slot: 64 at once after being idle (one linking device registers one mailbox in each of
+  at most `MAX_NETWORKS` = 64 networks) and 60 an hour (`--register-burst-per-prefix`, `--registers-per-hour-per-prefix`,
+  ranges 1 to 1 024 and 1 to 3 600). A request over the rate is dropped unanswered, counted in the drop summary, with no
+  slot, no thread and no signature check. Every admitted `Register` is charged, a forged one included, since the node
+  cannot know the signature is bad without paying for the check; a `--peer` is not exempt (a `Register` is never
+  replicated by this node), and no `PeerId` is kept (a client picks it for every connection). The handlers of the mailbox
+  protocol run off the swarm loop on blocking threads, in three classes, each with its own bound
+  (`--max-mailbox-register-jobs` 16, `--max-mailbox-write-jobs` 32, `--max-mailbox-read-jobs` 32): `Register`; writes
+  (`Put`, `PutIntro`, `ReadIntro`, whose expiry deletes rows, and the linking publishes); reads (`Get`, `ReserveIntro`,
+  `FetchLinkingBundle` and the challenges). A full class drops the request unanswered and a job that panics answers
+  `INTERNAL`. The rule of the classes is that a request whose own effect may change a stored row is a write; `ReserveIntro` and `FetchLinkingBundle` run the due linking expiry first, which deletes only expired linking queues, once each, on the intro store's own connection (the step of the periodic sweep), and stay reads. The bounds, the
+  bytes a slot holds and the thread sum are in the node guide and in spec §4.5 (the decision row "Record-verification
+  limit, its queue and the directory job bound" has the same shape for the directory).
 
 - **The version floor outlives the registration.** If a registration is ever removed (garbage collection, O3), the
   node keeps a tombstone row (mailbox id, highest version), as ADR 0014 §2.6 keeps floor rows after a purge
@@ -358,8 +383,9 @@ prober whether a mailbox exists or where its floor is. They also do the same **w
 after the digest, against a stand-in write key whose private half was dropped at creation (as the read path does with
 its stand-in mailbox key, 2.4), so it costs the hash and the signature check of a bad proof for a registered mailbox.
 The same holds for `Register` (2.3): a record refused for the version floor, a tombstone or the held version with
-other bytes gets the signature check of an accepted one before it is refused, so the response time does not tell
-whether the node holds or held a mailbox. Tests: `crates/node/tests/integration/constant_work.rs` (operation counts of each refusal
+other bytes gets the signature check of an accepted one before it is refused, and a record with a bad signature gets
+it before the floor is read, for a held and for an unknown id alike, so the response time does not tell whether the
+node holds or held a mailbox. Tests: `crates/node/tests/integration/constant_work.rs` (operation counts of each refusal
 against its reference, 2.14).
 
 Constant work is proved by equal operation counts, not by wall-clock bounds (user decision 2026-10-28, with the
@@ -637,6 +663,10 @@ take the space of a linking provisioning.
    custodian of that device, when the device or account is unknown and when the key is revoked, the answer is the same:
    no ticket, same shape. It reveals no more than the one-time prekey answer of ADR 0014 §2.11, except that a requester
    can tell, from its own request count and the tickets it had before, that it, or the target's budget, is over a limit.
+   The two texts agree on what "no pool state" means: it is the one-time prekey count and the requester's rate state.
+   Whether this node holds a device's bundle is public anyway, through `FetchBundle` (`NOT_FOUND`, ADR 0014 §2.11), so a
+   ticket or `DENIED` shows a prober no more than that, at the request rate and with refusals uncharged (the row "Key
+   custody" of section 4 states the rate).
 2. `PutIntro(account_id, device_id, ticket, blob)` on the same connection. The node checks: the replica flag is absent
    (an intro write never has replica treatment); size cap; canonical decode; the blob at least the 16 KiB bucket (exactly
    16, 64 or 256 KiB once PS-033 criterion 3 pads to the bucket; until then, longer than the 4 KiB bucket); the ticket:
@@ -981,7 +1011,7 @@ in-memory lookups, 2.7); `t_rl` the three intro buckets; `t_cust` one custodian 
 | Contact `Put` (edge or replica) | `t_dec(B) + t_reg + t_sha(B) + t_xv + t_dup + t_q + t_w(B + 72 + 32)` | replica flag without treatment, size: the bounded read only; timestamp: `t_dec(B)`; unknown id: `t_dec(B) + t_reg`; bad or superseded key: `t_dec(B) + t_reg + t_sha(B) + t_xv` |
 | `ReserveIntro` | `t_dec + t_cust + t_rl + t_tk` (insert, one nonce draw) | every refusal (over a limit, not a custodian, unknown or revoked device, a linking queue over a limit): `t_dec + t_cust + t_rl`. A challenge store that cannot insert (limits of zero, an expiry that does not fit, a random source that fails) costs the accepted work without the insert: node-wide, so it tells nothing about one device. The order is the custodian lookup, the limiter, the ticket, the charge; both answers are read before either refuses |
 | `PutIntro` | `t_dec(B) + t_tk + t_pq + t_q + t_w(B)` (no signature) | bad ticket or wrong purpose: `t_dec(B) + t_tk`; queue cap, source prefix part of the queue or source prefix share: `t_dec(B) + t_tk + t_pq` |
-| Registration | `t_dec + 2 x key form + SHA-256(33) + t_xv + t_w(138)` | size, protobuf or a key not canonical: before the signature (`t_dec`, at most `2 x key form`); a version at or below the floor, a tombstone, the held version with other bytes, a bad signature, `REGISTRATION_CLOSED` or `QUOTA_EXCEEDED`: the work of an accepted record without the write, `t_dec + 2 x key form + SHA-256(33) + t_xv` (2.3, 2.5 equal work) |
+| Registration | `t_dec + 2 x key form + SHA-256(33) + t_xv` outside the store mutex, then `t_w(138)` under it (an insert or a replace only; `t_w` is bound by the fsync of the commit, `synchronous=FULL`) | size, protobuf or a key not canonical: before the signature (`t_dec`, at most `2 x key form`); a bad signature: `t_dec + 2 x key form + SHA-256(33) + t_xv`, no lock, no floor read, no transaction; a version at or below the floor, a tombstone, the held version with other bytes, a repeat and `REGISTRATION_CLOSED`: that plus one primary-key read of the floor under the mutex and no write transaction; `QUOTA_EXCEEDED`: that plus `T_count(N)`, the `SELECT COUNT(*)` scan of the registered mailboxes under the store mutex, which grows with the number `N` of registered mailboxes (a stated cost, not a constant; closing card PS-1105, which keeps the count in memory) (2.3, 2.5 equal work). A request over the rate of its source prefix costs `t_dec` and one in-memory lookup on the swarm loop and nothing else |
 | Read (`Get`, `ReadIntro`) | one `t_xv` per read plus the challenge | `ReadIntro` on a queue with no linking binding and no custodian key is verified against a stand-in key whose private half was dropped (2.7), so it costs the same signature check and answers the same `DENIED` as a bad proof on a queue with an owner. `ReadIntro` with a bad proof costs the same for a custodian queue, an account the node lists without holding its prekeys, an unknown account and a linking queue: a miss reads one pool row and decodes a stand-in join of 4 devices (`StandInDeviceJoin`), and a linking queue makes the same lookup; the four medians are within 0.5 to 1.1 us of each other in release (127 to 128 us, one signature check 24 us) and within 3.3 us in debug (956 us, signature check 183 us). **The gate is equal operation counts, not a time bound (user decision 2026-10-28, conditions from the security-lead review SL-PS653R1):** the four cases do the same signature checks, canonical key checks and hashed bytes, read from `pigeon_crypto::work_count`, and `crates/node/tests/integration/constant_work.rs` fails on any difference of one count (it sees a missing or an extra signature check, key check or hashed byte, however small its time; it does not see a difference in the cost of one operation or in uncounted work). The equality holds under these conditions: (a) a join of `StandInDeviceJoin::TYPICAL_DEVICE_COUNT` = 4 entries, the size of the stand-in; at another size the decode costs one canonical key check per entry and the counts differ, which is the residual (about 24.5 us per device per bad-proof `ReadIntro` in release, one lookup: a bad proof is refused before the second one; measured with real joins, a hit costs 54 us at 1 device, 79 us at 2 and 127 us at 4, so an account with 1 or 2 devices is 73 or 49 us cheaper than the 127 us miss); (b) a warm identity-key cache: a lookup of a stored account whose keys are not in the cache runs `VerifiedIdentityDoc::verify`, for a custodian or a listed account only, and counts more. The cache is cold in two cases: after a restart, and at run time when `remember()` (`crates/node/src/records/identity_doc/sqlite.rs`) clears it on reaching `KEY_CACHE_ENTRIES` = 4096, so a prober can flush it by cycling 4 096 stored accounts. This residual is accepted because the fact it shows, that the node stores the account, is already public through `FetchRecord` (ADR 0014); (c) the work that is not counted: the database row reads (a custodian queue reads the `device_lists` row and the pool row; an unknown account and a linking queue read the `IdentityDoc` row, a miss, and 2 pool rows), the copy and `peek` of the `StandInListRecord`, and the cost of each operation, which stay an on-demand measurement for a human and not an assertion. A gap of 12.7 to 13.7 us in debug has no root cause found and is not attributed to the cache or the heap layout; (d) a linking queue makes the same custodian lookup and drops its answer (`queue_owner` in `intro/service.rs`), so its map hit adds no residual. This is accepted: join presence is already public through `FetchRecord(DeviceList)`, and the lookup still cannot tell a custodian from a listed account without prekeys (`crates/node/tests/integration/constant_work.rs`) |
 
 **`ReserveIntro` equal work.** `IntroService::reserve` (`crates/node/src/intro/service/reserve.rs`) makes the custodian lookup first, under the intro state lock as `ReadIntro` does (a lookup before the lock would leave a revocation window up to the ticket), then reads the limiter, and refuses only after both answers are known; so a limiter refusal, the refusal for a device the node holds no prekeys for and the refusal for an unknown account all pay `t_cust`, which an accepted request pays too. Before, the limiter ran first and a limiter refusal cost one lookup less than the refusal of an unserved device, so the response time told an exhausted bucket from a device this node does not serve. The invariants stay: a ticket is issued only after the limiter said yes, the limiter is charged only after a ticket was issued, and every refusal is the same `DENIED`. The lookup of a refusal reads reader connections only and never waits on the writer, and an unserved device already paid it on every request without charging a bucket, so the per-request ceiling (request rate times one lookup) does not change. The gate is equal operation counts, as for `ReadIntro`: `crates/node/tests/integration/constant_work.rs` pins a ticket on a custodian queue at 0 signature checks, 4 canonical key checks and 58 hashed bytes (the queue key: 25 + 32 + 1), and requires the refusal over the burst of the queue, the refusal over the burst of the source prefix (for a custodian queue, an unserved device, an unknown account and a linking queue), the refusal for a listed device without prekeys and the refusal for an unknown account to equal it, and a ticket on a linking queue too. The limiter, the nonce draw and the charge are in-memory work and are not counted. Condition (a) of the `ReadIntro` row (a join of 4 entries) applies to this row too: for a custodian whose join has another size the lookup of its queue costs one canonical key check per entry more or less than the lookup of an account without a join, with the same accepted residual (join presence is public through `FetchRecord(DeviceList)`); conditions (b) and (d) do not enter (the lookup reads no identity key), and the uncounted row reads of condition (c) stay uncounted.
@@ -1021,8 +1051,55 @@ also needs bandwidth: 5 120 requests per second of 256 KiB are about 10.7 Gbit/s
 reaching 1.65 CPU-seconds per second takes. With 4 KiB blobs (the smallest bucket) the same request count costs about
 5 120 x 93 us = 0.48 CPU-seconds per second (`t_dec` + `t_sha(4 096)` + `t_xv`), the realistic worst case and the same
 order as the one `t_xv` per `Get` that the node already accepts. Peers in the node's `--peer` list are exempt from the
-request rate (they are trusted by configuration), so their writes are bounded only by the connection limits. An
+request rate of a `Put` (they are trusted by configuration), so their writes are bounded only by the connection limits;
+they are not exempt from the rate of a `Register`. An
 unknown id and a refusal before the registration cost only the decode.
+
+
+**Register, contact `Put` and `Get` under load (rows, not gates).** `crates/node/tests/integration/write_cost.rs`
+(`the_cost_of_a_register_is_reported_...`, `the_cost_of_a_contact_put_and_get_is_reported_...` and
+`the_cost_of_a_reserve_intro_refusal_is_reported_...`, run on demand with `--ignored --nocapture`) times them. These are
+figures to read, not limits: no test asserts a time (user decision 2026-10-28, PS-656), and the equal-work gate stays
+the operation counts of `constant_work.rs`. **Machine:** the build container of `./dev` (Linux `aarch64`, the Docker VM
+at 5 CPUs, overlay file system, `SQLite` rollback journal, `synchronous=FULL`), release build, a macOS host that is
+not otherwise idle; the VM had 5 CPUs here and 6 for the table above, so figures of the two tables are not comparable.
+Medians of 300 runs for the `Register` rows, of 100 for the contact rows and of 1 000 for `t_cust`. "Before M2" is the
+same test on the tree before the signature moved out of the lock (four runs, the last under host load); "after M2" is
+the tree of this change (three runs).
+
+| Row | Before M2 | After M2 |
+|---|---|---|
+| Accepted `Register`, new mailbox, `SQLite` | 1.774, 1.769, 1.777, 2.352 ms | 1.012, 0.959, 0.937 ms |
+| Accepted `Register`, higher version (replace), `SQLite` | not measured | 0.996, 0.937, 0.898 ms |
+| Accepted `Register`, in-memory registry (no commit) | 34.3, 42.8 us (two runs) | 28.0, 24.7, 25.3 us |
+| Bad signature, `SQLite` | 107.2, 110.0, 111.6, 146.8 us | 33.3, 29.9, 29.9 us |
+| Refused for the version floor (the held version with other bytes), `SQLite` | 108.8, 108.8, 113.3, 146.4 us | 85.6, 78.1, 77.9 us |
+| Accepted contact `Put` commit, 4 KiB blob | not measured | 970.5, 939.7, 928.3 us |
+| Accepted contact `Put` commit, 256 KiB blob | not measured | 1.391, 1.317, 1.237 ms |
+| `Put` 4 KiB, store idle / while 16 `Register` slots commit accepted replaces | not measured | 977.7 us / 17.12 ms; 938.1 us / 17.01 ms; 977.9 us / 17.24 ms |
+| `Get` (store read), store idle / while 16 `Register` slots commit accepted replaces | not measured | 232.5 us / 16.87 ms; 217.3 us / 16.13 ms; 222.1 us / 16.28 ms |
+| Replaces committed while measuring (the saturation) | not measured | 3 232, 3 230, 3 101 |
+| `ReserveIntro` refused for a device the node does not serve (`t_cust`) | not measured | 33.2, 30.2, 29.5 us |
+
+What the rows say. Before M2 every `Register` took the store mutex, opened a write transaction and, for a refusal, committed it
+unchanged, with the signature check inside; that is why a bad signature cost about 110 us; after M2 it costs the signature check alone, outside the mutex, and a
+refusal that must read the floor adds one plain read under it. An accepted `Register` is the signature check outside the
+mutex (about 25 us, the in-memory row) plus `t_w(138)` under it, the commit of about 0.9 ms that is bound by the fsync
+(the contact `Put` commit has the same cost, 0.93 to 0.97 ms at 4 KiB). **Contention is a count, not a wait bound:** every
+store operation takes the one store mutex, so at most `--max-mailbox-register-jobs` (16 by default) `Register` commits
+and up to `--max-mailbox-write-jobs` (32 by default) contact `Put` commits, which take the same mutex and an immediate
+transaction, queue on one acquisition, and a `Put` or a `Get` that arrives while every `Register` slot is committing waits for the commits ahead of
+it: 17 ms against 1 ms idle for a `Put`, and 16 to 17 ms against 0.2 ms for a `Get`, which is about 16 commits
+(measured with the `Register` class alone saturated; with the write class saturated by contact `Put` commits the
+count rises by up to 32 more, still a count and not a wait bound). This is
+the price of the saturation by accepted work and the reason the number of `Register` slots is a flag and not a
+constant; a forged record does not add to it (it holds no lock, and a read of a refusal holds it for one plain read).
+**Who can force a commit.** With closed admission (the default) an unauthenticated source can force none (a new
+mailbox is refused `REGISTRATION_CLOSED` after the signature, and a refusal opens no transaction). With open admission an unauthenticated
+source can force an insert for each mailbox up to `max_mailboxes`. An authenticated owner can force a replace each
+time it sends a higher version, bounded by the rate of its source prefix (60 an hour after a burst of 64) until PS-1105
+bounds the commits of one mailbox. The `QUOTA_EXCEEDED` refusal pays `T_count(N)` (a table scan) under the mutex per
+admitted request, and is charged to the same prefix rate; PS-1105 closes it.
 
 **Mailbox byte cap.** One mailbox may hold at most `max_total_bytes / max(held, max_mailboxes, 1)` bytes, where `held`
 is the number of registered mailboxes when the node starts and `max_mailboxes` counts only when admission is open
@@ -1229,14 +1306,27 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   mailboxes does not start.
   **Impact:** on a node whose owner opted in with `--allow-new-mailboxes`, a source that registers mailboxes faster than
   the owner's users can take the slots; from then on a new user's `Register` answers `QUOTA_EXCEEDED` until the owner
-  raises `--max-mailboxes` (and `--max-total-bytes` with it), and nothing is removed. The registration limiter fills 1 024
-  slots in about 100 s from one connection (10 a second after a burst of 20) and in under 5 s from one source prefix
-  (160 a second after a burst of 320; `docs/security/M1-review.md`, L14). **Precondition:** the owner turned admission
+  raises `--max-mailboxes` (and `--max-total-bytes` with it), and nothing is removed. The `Register` limiter fills 1 024
+  slots from one source prefix in about 16 h (60 an hour after a burst of 64, `--register-burst-per-prefix` and
+  `--registers-per-hour-per-prefix`; 2.3); a node with several prefixes fills them in proportion, and a connection is not a
+  separate figure, since the limiter is per prefix. **Precondition:** the owner turned admission
   on; a node with closed admission, the default, never adds a mailbox. **Closing cards:** PS-1076 (slice M2.1: owner-issued admission tokens close it on a node that admits by token, and a per-source-prefix share of the slots narrows it on an open node) and PS-1077 (slice M2.7: idle slots are reclaimed by the rule of O3, so a slot that its holder does not keep renewing returns); Gate M2 (PS-038) depends on both. **Pinned by**
   `a_new_mailbox_over_the_quota_is_refused_and_nothing_is_removed` (`crates/node/src/registration/tests.rs`) and
   `a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below`
   (`crates/node/tests/integration/registration.rs`). **Limit of the sums:** the totals are kept in memory, so a second
   process that writes the same database file is not seen until the node restarts (the same limit `total_bytes` has).
+- **Key custody (a stated residual; signed by the user 2026-11-11).** `ReserveIntro` answers a ticket or `DENIED`, and the
+  answer shape tells a requester whether this node is a custodian of a device (2.7, `FetchBundle` answers `NOT_FOUND`
+  for a device the node does not hold in any case, ADR 0014 §2.11, so this is not a fact the node can hide). The
+  timing gap that carried the same fact was closed in 2.14 (every refusal pays `t_cust`). **Bound:** a refusal is not
+  charged to any bucket, so a prober learns custody at the request rate: per connection 10 a second after a burst of 20,
+  per source prefix 160 a second, per node 5 120 a second (the defaults), each probe one custodian lookup `t_cust` under
+  the intro state lock, measured at 30 to 33 us in release (2.14), a CPU ceiling of `5 120 x t_cust`, about 0.17
+  CPU-seconds per second. Nothing is stored for a refused probe. **Closing card:** PS-598 (slice M2.6, Gate M2).
+  **Pinned by** `a_prober_from_one_prefix_learns_custody_at_the_request_rate_and_nothing_else_is_charged`
+  (`crates/node/tests/integration/intro_node.rs`): more than 20 refused `ReserveIntro` from one prefix are all `DENIED`,
+  a custodian `ReserveIntro` from the same prefix still gets a ticket, and `FetchBundle` for the unserved device is
+  `NOT_FOUND`.
 
 ## 5. Alternatives rejected
 
@@ -1285,7 +1375,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
 
 - **DoS cost before rejection.** 2.5 order: no signature before the replica-flag, size, timestamp and registration
   checks; intro writes verify nothing and are bounded by single-use tickets from a three-bucket limiter and by a
-  separate storage budget; registration verifies one signature after the floor.
+  separate storage budget; registration verifies one signature before the store mutex and the floor (2.3).
 - **Canonical form.** Mailbox key before hashing; the record, the write proof, the read proofs: fixed-length fields;
   `s < L` on every `XEdDSA` signature verified by a node.
 - **Bypass paths.** `Put` is the only way into a contact mailbox, `PutIntro` the only way into an intro queue; only
@@ -1401,3 +1491,5 @@ cards and the requirements on PS-124 and PS-162 are in section 8 and 2.11.
 | 2026-11-08 | PS-1078 (technical-director TD-PS1078; SL-RULE-SLOTS, user rule 2026-11-08: no residual without an end) | Section 4, "Mailbox slots": the closer sentence names PS-1076 (slice M2.1) and PS-1077 (slice M2.7) and Gate M2 (PS-038) (before: "No closing card, and why none", with the reason that the registration rate limit of PS-597 is the one lever); section 4, "Abandoned mailboxes" and section 8, O3: owned by PS-1077, which waits for the user's value (before: "no card on purpose", owner "producer, with the user"); section 4, "A grantee that spams": the storage effect of garbage is not removed by PS-162 (a reader confirms a blob only after its plaintext is stored or shown, PS-169) and stays until PS-1083 lets a reader delete a blob that can never open, and attribution is stated as a consequence of the design (before: "per-contact mailboxes are the later remedy"); 2.5, "Registry lookup": the 0.25 us difference is not a gate, the rule is equal operation counts (PS-656 row; before: "a residual that no gate resolves"). No rule, value or wire change |
 | 2026-11-08 | PS-1062 (SL-RULE-PS1024 F1) | 2.14: the `ReserveIntro` refusals cost the same. The custodian lookup now runs before the limiter, so a limiter refusal pays it like a refusal for an unserved device and like a ticket (before, the limiter ran first and the response time told an exhausted bucket from a device the node does not serve). New symbol `t_cust` (notation, not a value); accepted `t_dec + t_cust + t_rl + t_tk`, refused (every reason) `t_dec + t_cust + t_rl`, a challenge store that cannot insert costs the accepted work without the insert; order lookup, limiter, ticket, charge; residual (a) applies. `constant_work.rs` gains the cases. No wire, value, setting or answer change |
 | 2026-11-08 | PS-1092 (technical-director TD-PS1092; security-lead SL-RULE-SLOTS Q1 and Q3, user delegated 2026-11-08: safest, security-lead pick) | Section 4: the rows "IP and timing still link" (closer PS-1089, M4), "The clear sender header" (closer PS-1081, M4), "Intro denial of service: the target's ticket limit" and "filling the intro budget" (closers PS-1085, M2.1, and PS-1088, M5) name their closing cards; the ticket-limit closer says PS-1088 measures the remainder against the node-guide host rules and that a bound worse than the row opens a fix card before Gate PS-065 (no claim that a host rule ends it). Sealed sender is placed in v1 milestone M4, not Phase 2: header, non-goals, "What every blob shows" (1.2), 2.6 (Q14 residual, item 5), 2.11 (the Q14 sentence), section 3, section 4 (including its revoked-device row), section 5 item 5 and Q14 (section 7) read M4; own-device sync stays Phase 2. The user decision of Q14 (accepted until the adapted sealed sender) is unchanged; only its placement moved. No value, rule or wire change |
+| 2026-11-09 | PS-597 (security-lead SL-HOLD-PS597, SL-DEC-PS597, SL-DEC-PS597-r2; user delegated 2026-11-08: safest, SL pick) | 2.3: the signature is checked first, before the store mutex and the floor, on a verified record; the `SQLite` store reads on plain reads and opens `BEGIN IMMEDIATE` only for an insert or a replace, which reads the floor again and decides again; a refusal opens no write transaction; `Register` has a rate per source prefix (burst 64, 60 an hour) and job slots (16/32/32 by class) off the swarm loop. 2.7: one sentence reconciles "no pool state" with ADR 0014 §2.11. 2.14: the Registration row prices the accepted record as the signature outside the mutex plus `t_w(138)` under it and `QUOTA_EXCEEDED` as the accepted work without the write plus `T_count(N)` (closer PS-1105); measured rows before and after M2, the contact `Put` and `Get` under `Register` saturation, `t_cust`, the contention count and who can force a commit (rows, not gates); the 1 ms rule of the step 0 is withdrawn. Section 4: "Mailbox slots" figures follow the `Register` limiter (about 16 h from one prefix, user sign-off pending kept); new residual "Key custody" (user sign-off pending, closer PS-598). No wire change |
+| 2026-11-11 | PS-597 (user sign-off) | Section 4, "Key custody": the residual is signed by the user (closer PS-598). Spec section 4.5, the `Register` prefix table at its cap: the residual is signed by the user (closers PS-1085 and PS-1088). No wire change |

@@ -199,6 +199,49 @@ fn only_a_node_that_holds_the_prekey_pool_of_the_active_key_is_the_custodian() {
     ));
 }
 
+/// The Key custody residual of ADR 0021 section 4 (holder SL-HOLD-PS597, case
+/// C10): a `ReserveIntro` for a device the node does not serve is refused
+/// without charging any bucket, so a prober from one source prefix can ask at
+/// the request rate of its connection for ever, and what it learns (a ticket or
+/// `DENIED`) is whether the node is the custodian of a device. That fact is
+/// already public through `FetchBundle`, which answers `NOT_FOUND` for a device
+/// the node holds no bundle of.
+#[test]
+fn a_prober_from_one_prefix_learns_custody_at_the_request_rate_and_nothing_else_is_charged() {
+    use pigeon_net::directory::ErrorCode as DirectoryErrorCode;
+
+    let node = IntroNode::new(&[]);
+    let (account, custodian_device) = (Account::alice(), Device::new(1));
+    node.make_custodian(&account, &custodian_device);
+    let prober = PeerId::random();
+
+    // More than the burst of the source prefix (20): every one is `DENIED`, for
+    // devices the node does not serve, and the repeats of one device too.
+    for attempt in 0..30_u8 {
+        let unserved = 2 + attempt % 25;
+        assert_eq!(
+            node.handle(&prober, &reserve_request(&account, unserved)),
+            denied(),
+            "attempt {attempt}"
+        );
+    }
+    // The refusals charged nothing: the same prefix, with a full allowance, still
+    // gets a ticket for the device the node is the custodian of.
+    assert!(matches!(
+        node.handle(&prober, &reserve_request(&account, 1)),
+        Response::ReserveIntro { .. }
+    ));
+    // The fact the probe shows is public anyway: a bundle the node does not hold
+    // is `NOT_FOUND` on the directory.
+    assert_eq!(
+        node.directory_request(DirectoryRequest::FetchBundle {
+            account_id: account.id(),
+            device_id: 2,
+        }),
+        DirectoryResponse::error(DirectoryErrorCode::NotFound)
+    );
+}
+
 #[test]
 fn a_prekey_pool_of_a_key_that_is_not_the_active_holder_does_not_make_a_custodian() {
     // The pool is published by the first key; a later list makes another key

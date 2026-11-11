@@ -860,12 +860,12 @@ fn a_changed_or_repeated_signed_text_is_reported() {
     assert_eq!(occurrences_of(signed, ""), 0);
 }
 
-/// The bullet "Mailbox slots" of `adr`, white space collapsed: from its `- **`
-/// marker to the first blank line or heading, which ends a bullet. It is the
-/// last bullet of its section, so ending it at the next bullet alone would read
-/// on through the following sections.
-fn slots_row_in(adr: &str) -> Option<String> {
-    let row = &adr[adr.find("- **Mailbox slots")?..];
+/// The bullet of `adr` that starts with `marker`, white space collapsed: from
+/// its `- **` marker to the first blank line, heading or next bullet, which ends
+/// a bullet. A bullet can be the last of its section, so ending it at the next
+/// bullet alone would read on through the following sections.
+fn bullet_in(adr: &str, marker: &str) -> Option<String> {
+    let row = &adr[adr.find(marker)?..];
     let end = row
         .find("\n\n")
         .into_iter()
@@ -874,6 +874,11 @@ fn slots_row_in(adr: &str) -> Option<String> {
         .min()
         .unwrap_or(row.len());
     Some(row[..end].split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The bullet "Mailbox slots" of `adr`.
+fn slots_row_in(adr: &str) -> Option<String> {
+    bullet_in(adr, "- **Mailbox slots")
 }
 
 /// The text of the ADR row "Mailbox slots" and the tests it names.
@@ -918,11 +923,11 @@ fn a_figure_planted_after_the_row_does_not_satisfy_the_row_pins() {
     }
 }
 
-/// Seconds a source needs to take `slots` mailbox slots with `Register`
-/// requests at `rate` a second after a burst of `burst`.
-fn seconds_to_fill(slots: u64, burst: u64, rate: u64) -> f64 {
+/// Hours a source prefix needs to take `slots` mailbox slots with `Register`
+/// requests at `per_hour` an hour after a burst of `burst`.
+fn hours_to_fill(slots: u64, burst: u64, per_hour: u64) -> f64 {
     let after_burst = u32::try_from(slots.saturating_sub(burst)).unwrap();
-    f64::from(after_burst) / f64::from(u32::try_from(rate).unwrap())
+    f64::from(after_burst) / f64::from(u32::try_from(per_hour).unwrap())
 }
 
 /// A count written the way the ADR writes it: groups of three digits apart by a
@@ -940,26 +945,21 @@ fn grouped_by_three(count: u64) -> String {
 }
 
 /// The fill figures of the row "Mailbox slots", derived from the defaults of
-/// the registration limiter ([`Config`]: one connection's rate and burst, and
-/// the connections of one source prefix) and the slots of the floor.
+/// the `Register` limiter ([`Config::register_rate`]: the rate and the burst of
+/// one source prefix) and the slots of the floor.
 fn row_fill_figures() -> Vec<String> {
     let config = Config::try_parse_from(["pigeon-node"]).unwrap();
     let slots = config.max_total_bytes / MIN_MAILBOX_BYTES;
-    let rate = u64::from(config.requests_per_second.get());
-    let burst = u64::from(config.request_burst.get());
-    let connections = u64::from(config.max_incoming_per_prefix);
-    let (prefix_rate, prefix_burst) = (rate * connections, burst * connections);
-    let connection = seconds_to_fill(slots, burst, rate);
-    let prefix = seconds_to_fill(slots, prefix_burst, prefix_rate);
-    // "about 100 s" is the time to the nearest ten seconds; "under 5 s" is the
-    // whole second above the prefix time.
-    let about = (connection / 10.0).round() * 10.0;
-    let under = prefix.ceil();
+    let rate = config.register_rate().unwrap();
+    let (burst, per_hour) = (u64::from(rate.burst()), u64::from(rate.per_hour()));
+    // "about 16 h" is the time to the nearest hour.
+    let about = hours_to_fill(slots, burst, per_hour).round();
     vec![
-        format!("{} slots in about {about} s", grouped_by_three(slots)),
-        format!("{rate} a second after a burst of {burst}"),
-        format!("in under {under} s from one source prefix"),
-        format!("{prefix_rate} a second after a burst of {prefix_burst}"),
+        format!(
+            "{} slots from one source prefix in about {about} h",
+            grouped_by_three(slots)
+        ),
+        format!("{per_hour} an hour after a burst of {burst}"),
     ]
 }
 
@@ -1002,13 +1002,21 @@ fn the_mailbox_slots_row_states_its_bound_pins_closers_and_that_nobody_signed_it
 fn a_fill_time_in_the_row_that_the_limiter_does_not_give_is_reported() {
     let row = mailbox_slots_row();
     for (right, wrong, lacks) in [
-        ("in about 100 s", "in about 90 s", "slots in about 100 s"),
         (
-            "in under 5 s from one source prefix",
-            "in under 4 s from one source prefix",
-            "in under 5 s from one source prefix",
+            "in about 16 h",
+            "in about 12 h",
+            "slots from one source prefix in about 16 h",
         ),
-        ("burst of 320", "burst of 160", "burst of 320"),
+        (
+            "60 an hour after a burst of 64",
+            "60 an hour after a burst of 32",
+            "60 an hour after a burst of 64",
+        ),
+        (
+            "60 an hour after a burst of 64",
+            "6 an hour after a burst of 64",
+            "60 an hour after a burst of 64",
+        ),
     ] {
         assert!(
             row.contains(right),
@@ -1084,4 +1092,73 @@ fn a_test_the_row_names_but_no_file_holds_is_reported() {
         missing_tests(&repository_root(), &tests_named_by(&moved)).len(),
         1
     );
+}
+
+/// The text of the ADR row "Key custody".
+fn key_custody_row() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/adr/0021-mailbox-write-permission.md");
+    bullet_in(&std::fs::read_to_string(path).unwrap(), "- **Key custody").unwrap()
+}
+
+/// The bound of the row "Key custody", derived from the defaults of the request
+/// limits: what a prober learns of custody is limited by the request rate only.
+fn custody_figures() -> Vec<String> {
+    let config = Config::try_parse_from(["pigeon-node"]).unwrap();
+    let rate = u64::from(config.requests_per_second.get());
+    let burst = u64::from(config.request_burst.get());
+    let prefix = rate * u64::from(config.max_incoming_per_prefix);
+    let node = rate * u64::from(config.max_incoming_connections);
+    vec![
+        format!("per connection {rate} a second after a burst of {burst}"),
+        format!("per source prefix {prefix} a second"),
+        format!("per node {} a second", grouped_by_three(node)),
+    ]
+}
+
+#[test]
+fn the_key_custody_row_states_its_bound_closer_pin_and_that_the_user_signed_it() {
+    let row = key_custody_row();
+    let missing: Vec<String> = custody_figures()
+        .into_iter()
+        .filter(|figure| !row.contains(figure.as_str()))
+        .collect();
+    assert!(missing.is_empty(), "the row lacks {missing:?}");
+    // Signed by the user on 2026-11-11: the pending marker is gone.
+    assert!(row.contains("signed by the user 2026-11-11"), "{row}");
+    assert!(!row.contains("user sign-off pending"), "{row}");
+    for closer in ["**Closing card:** PS-598", "Gate M2", "t_cust"] {
+        assert!(row.contains(closer), "the row lacks `{closer}`");
+    }
+    // The residual is pinned by a test that exists.
+    let named = tests_named_by(&row);
+    assert_eq!(named.len(), 1, "the row names {named:?}");
+    let missing = missing_tests(&repository_root(), &named);
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
+#[test]
+fn a_custody_rate_in_the_row_that_the_limits_do_not_give_is_reported() {
+    let row = key_custody_row();
+    let figures = custody_figures();
+    for (right, wrong) in [
+        (
+            "per source prefix 160 a second",
+            "per source prefix 100 a second",
+        ),
+        ("per node 5 120 a second", "per node 5 000 a second"),
+        ("a burst of 20", "a burst of 30"),
+    ] {
+        assert!(
+            row.contains(right),
+            "the control must change the row: {right}"
+        );
+        let changed = row.replace(right, wrong);
+        assert!(
+            figures
+                .iter()
+                .any(|figure| !changed.contains(figure.as_str())),
+            "{wrong}"
+        );
+    }
 }

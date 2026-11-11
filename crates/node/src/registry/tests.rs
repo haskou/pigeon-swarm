@@ -358,7 +358,8 @@ fn the_memory_registry_meets_the_contract() {
     contract(|| Box::new(MemoryMailboxRegistry::new()));
 }
 
-/// `decide` with a count that records how often it is asked.
+/// `decide_verified` on a record whose signature verifies, with a count that
+/// records how often it is asked.
 fn decide_counting(
     record: &MailboxRegistration,
     floor: &StoredFloor,
@@ -366,8 +367,9 @@ fn decide_counting(
     admission: AdmissionPolicy,
 ) -> (Decision, usize) {
     let calls = std::cell::Cell::new(0_usize);
-    let decision = decide(
-        record,
+    let verified = record.verify_signature().unwrap();
+    let decision = decide_verified(
+        &verified,
         floor,
         || {
             calls.set(calls.get() + 1);
@@ -381,7 +383,7 @@ fn decide_counting(
 
 #[test]
 fn a_record_for_a_held_id_is_never_a_quota_question() {
-    // `decide` on its own: at the quota, a new version of a held record is
+    // `decide_verified` on its own: at the quota, a new version of a held record is
     // replaced and a new id is refused.
     let owner = Owner::new();
     let held = owner.record(1);
@@ -407,11 +409,34 @@ fn the_signature_is_checked_before_admission() {
     // the order of ADR 0021 section 2.3.
     let forged = with_swapped_write_key(&Owner::new().record(1));
     assert_eq!(
-        decide_counting(&forged, &StoredFloor::Unset, 0, closed()).0,
-        Decision::Refuse(RegisterRefusal::Record(
-            MailboxRegistrationError::InvalidSignature
-        ))
+        MemoryMailboxRegistry::new()
+            .register(&forged, closed())
+            .unwrap(),
+        refused(MailboxRegistrationError::InvalidSignature)
     );
+}
+
+#[test]
+fn a_forged_record_below_the_floor_is_refused_for_its_signature() {
+    // Signature first: a record that fails both checks reads as a bad
+    // signature; the floor of the held record is not even read.
+    let owner = Owner::new();
+    let registry = MemoryMailboxRegistry::new();
+    registry.register(&owner.record(3), open(5)).unwrap();
+    let forged = with_swapped_write_key(&owner.record(2));
+    assert_eq!(
+        registry.register(&forged, open(5)).unwrap(),
+        refused(MailboxRegistrationError::InvalidSignature)
+    );
+}
+
+#[test]
+fn a_valid_record_passes_the_signature_step_with_its_mailbox_id() {
+    let owner = Owner::new();
+    let record = owner.record(1);
+    let signed = verify_before_lock(&record).unwrap();
+    assert_eq!(*signed.mailbox_id(), owner.id());
+    assert_eq!(*signed.record(), record);
 }
 
 #[test]
@@ -431,21 +456,16 @@ fn a_floor_of_another_mailbox_is_refused_not_compared() {
     );
 }
 
-/// ADR 0021 section 2.14: a refusal has no cost that grows with the number of
-/// mailboxes, so the count is not asked for.
+/// A forged record never reaches the floor or the count: the signature step
+/// refuses it first, so no refusal has a term that grows with the number of
+/// mailboxes (ADR 0021 section 2.14).
 #[test]
-fn a_forged_record_is_refused_without_counting_the_mailboxes() {
+fn a_forged_record_is_refused_before_the_floor_and_the_count() {
     let forged = with_swapped_write_key(&Owner::new().record(1));
-    for admission in [closed(), open(5)] {
-        let (decision, calls) = decide_counting(&forged, &StoredFloor::Unset, 0, admission);
-        assert_eq!(
-            decision,
-            Decision::Refuse(RegisterRefusal::Record(
-                MailboxRegistrationError::InvalidSignature
-            ))
-        );
-        assert_eq!(calls, 0);
-    }
+    assert_eq!(
+        verify_before_lock(&forged).unwrap_err(),
+        refused(MailboxRegistrationError::InvalidSignature)
+    );
 }
 
 #[test]
@@ -525,11 +545,24 @@ fn a_valid_new_mailbox_under_an_open_node_counts_the_mailboxes_exactly_once() {
 #[test]
 fn a_failing_count_is_an_error_not_an_admission() {
     let record = Owner::new().record(1);
-    let result = decide(
-        &record,
+    let verified = record.verify_signature().unwrap();
+    let result = decide_verified(
+        &verified,
         &StoredFloor::Unset,
         || Err(rusqlite::Error::InvalidQuery.into()),
         open(5),
     );
     assert!(result.is_err());
+}
+
+#[test]
+fn a_record_refused_for_the_quota_pays_the_count_once() {
+    // The quota refusal is the one refusal that counts (ADR 0021 section 2.14,
+    // `T_count(N)`): the count is asked exactly once and decides it.
+    let (decision, calls) =
+        decide_counting(&Owner::new().record(1), &StoredFloor::Unset, 5, open(5));
+    assert_eq!(
+        (decision, calls),
+        (Decision::Refuse(RegisterRefusal::QuotaExceeded), 1)
+    );
 }

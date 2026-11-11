@@ -15,7 +15,10 @@
 //! node then warns once at start (spec section 4.5, "Residual, QUIC listener
 //! turned on by its owner").
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use libp2p::{
     Multiaddr, PeerId, Swarm, futures::StreamExt as _, identify, identity::Keypair,
@@ -28,16 +31,19 @@ use crate::{
     config::{Config, PeerAddr},
     directory::{DirectoryService, Requester},
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
+    registration::rate::RegisterLimiter,
 };
 
 mod directory_jobs;
 mod drop_summary;
+mod mailbox_jobs;
 mod mailbox_v1_events;
 mod request_policy;
 mod swarm;
 
 use directory_jobs::{DirectoryJobs, Finished};
 use drop_summary::{Protocol, SUMMARY_INTERVAL};
+use mailbox_jobs::MailboxJobs;
 use request_policy::RequestPolicy;
 pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm, build_swarm_with_identity};
 
@@ -66,8 +72,10 @@ pub struct Node {
     request_policy: RequestPolicy,
     /// The directory service, when this node serves one (PS-353).
     directory: DirectoryJobs,
-    /// The `/pigeon/mailbox/1` service, when this node serves one (PS-527).
-    mailbox_v1: Option<MailboxV1Service>,
+    /// The `/pigeon/mailbox/1` service, when this node serves one (PS-527), run
+    /// off the swarm loop in three classes of job, behind the `Register` rate of
+    /// the source prefix.
+    mailbox_jobs: MailboxJobs,
     connected: HashSet<PeerId>,
 }
 
@@ -121,6 +129,15 @@ impl Node {
             .map_err(|err| NodeError::Build(err.to_string()))?
             .directory_jobs()
             .get();
+        let mailbox_limits = config
+            .mailbox_job_limits()
+            .map_err(|err| NodeError::Build(err.to_string()))?;
+        let register_limiter = RegisterLimiter::new(
+            config
+                .register_rate()
+                .map_err(|err| NodeError::Build(err.to_string()))?,
+            config.parking_limits().total,
+        );
         let mut swarm = build_swarm_with_identity(
             keypair,
             config.request_timeout(),
@@ -146,7 +163,7 @@ impl Node {
             redial_interval: config.redial_interval(),
             request_policy: RequestPolicy::new(config, &gate_limits),
             directory: DirectoryJobs::none(job_bound),
-            mailbox_v1: None,
+            mailbox_jobs: MailboxJobs::none(&mailbox_limits, register_limiter),
             connected: HashSet::new(),
         })
     }
@@ -165,7 +182,7 @@ impl Node {
     /// or signature check, like a request over the rate limit.
     #[must_use]
     pub fn serving_mailbox_v1(mut self, service: MailboxV1Service) -> Self {
-        self.mailbox_v1 = Some(service);
+        self.mailbox_jobs.serve(service);
         self
     }
 
@@ -193,13 +210,23 @@ impl Node {
             tokio::select! {
                 () = &mut shutdown => break,
                 _ = redial.tick() => self.dial_missing_peers(),
-                _ = summary.tick() => self.request_policy.flush_summary(),
+                _ = summary.tick() => self.flush_summaries(),
                 event = self.swarm.select_next_some() => self.on_swarm_event(event, &events),
                 Some(finished) = self.directory.next_finished() => self.send_directory_answer(finished),
+                Some(finished) = self.mailbox_jobs.next_finished() => self.send_mailbox_answer(finished),
             }
         }
-        self.request_policy.flush_summary();
+        self.flush_summaries();
         tracing::info!("node stopped");
+    }
+
+    /// Writes the summary lines of what was dropped, and drops the `Register`
+    /// buckets that are full again (every `SUMMARY_INTERVAL`, and when the node
+    /// stops).
+    fn flush_summaries(&mut self) {
+        self.request_policy.flush_summary();
+        self.mailbox_jobs.flush_summary();
+        self.mailbox_jobs.sweep(Instant::now());
     }
 
     /// `address` in the form the node reports: ending in `/p2p/<own peer id>`.
@@ -326,6 +353,24 @@ impl Node {
             }
             Event::Message { .. } | Event::OutboundFailure { .. } | Event::ResponseSent { .. } => {}
         }
+    }
+
+    fn send_mailbox_answer(&mut self, finished: mailbox_jobs::Finished) {
+        let mailbox_jobs::Finished {
+            channel,
+            response,
+            slot,
+        } = finished;
+        // Counted, not logged: a peer can make this happen with every request it
+        // sends.
+        self.request_policy.send_answer(
+            Protocol::MailboxV1,
+            &mut self.swarm.behaviour_mut().mailbox_v1,
+            channel,
+            response,
+        );
+        // The job slot returns only now, with the answer taken by the swarm.
+        drop(slot);
     }
 
     fn send_directory_answer(&mut self, finished: Finished) {

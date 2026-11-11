@@ -6,17 +6,21 @@
 //! for the intro ticket purpose) is answered `INVALID` here, whatever the
 //! reason, and never reaches the service.
 
+use std::time::Instant;
+
 use libp2p::request_response::{self, Event, Message};
 use pigeon_net::mailbox_v1::WireRequest;
 use pigeon_proto::mailbox_v1::{ErrorCode, Response};
 
-use super::{Node, drop_summary::Protocol};
-use crate::mailbox_v1::Peers;
+use super::{Node, drop_summary::Protocol, mailbox_jobs::Caller};
 
 impl Node {
     /// A request of `/pigeon/mailbox/1`. It spends one token of its connection
     /// like every other request (PS-128); over the rate it is dropped
-    /// unanswered, before any store access, challenge or signature check.
+    /// unanswered, before any store access, challenge or signature check. A
+    /// request that passes goes to the mailbox jobs, which run it off the swarm
+    /// loop (`mailbox_jobs`); the answer comes back through
+    /// [`Node::send_mailbox_answer`].
     pub(super) fn on_mailbox_v1_event(
         &mut self,
         event: request_response::Event<WireRequest, Response>,
@@ -36,37 +40,35 @@ impl Node {
                 {
                     return;
                 }
-                let Some(service) = &self.mailbox_v1 else {
-                    // Not served: the channel is dropped, the stream ends.
-                    return;
-                };
-                let response = match request {
+                match request {
                     WireRequest::Request(request) => {
-                        let local = *self.swarm.local_peer_id();
-                        service.handle(
-                            Peers {
-                                local: &local,
-                                remote: &peer,
-                                source: self.request_policy.source_of(connection_id),
-                                replica_treatment: self.replica_peers.grants(&peer),
-                            },
-                            &request,
-                        )
+                        let caller = Caller {
+                            local: *self.swarm.local_peer_id(),
+                            remote: peer,
+                            source: self.request_policy.source_of(connection_id),
+                            replica_treatment: self.replica_peers.grants(&peer),
+                        };
+                        // Not served, over the `Register` rate or class full:
+                        // the channel is dropped, the stream ends.
+                        self.mailbox_jobs
+                            .start(caller, request, channel, Instant::now());
                     }
                     WireRequest::Refused(reason) => {
+                        if !self.mailbox_jobs.serves() {
+                            return;
+                        }
                         // The reason names a limit or a rule, never content.
                         tracing::debug!(%peer, %reason, "mailbox/1 request refused");
-                        Response::Error(ErrorCode::Invalid)
+                        // A requester that closed its stream is counted, not
+                        // logged: a peer can make this happen with every request.
+                        self.request_policy.send_answer(
+                            Protocol::MailboxV1,
+                            &mut self.swarm.behaviour_mut().mailbox_v1,
+                            channel,
+                            Response::Error(ErrorCode::Invalid),
+                        );
                     }
-                };
-                // A requester that closed its stream is counted, not logged: a
-                // peer can make this happen with every request it sends.
-                self.request_policy.send_answer(
-                    Protocol::MailboxV1,
-                    &mut self.swarm.behaviour_mut().mailbox_v1,
-                    channel,
-                    response,
-                );
+                }
             }
             Event::InboundFailure { peer, error, .. } => {
                 // Includes requests rejected by the size limits of the codec.

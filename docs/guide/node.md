@@ -145,6 +145,11 @@ meaning and what validation refuses.
 | `--max-queued-record-verifications <n>` | `PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS` | 64 | Requests that wait, in arrival order, for a verification place when every one is taken; a request that finds the queue full is dropped without an answer. 1 to 1024; zero is refused. |
 | `--max-directory-jobs <n>` | `PIGEON_MAX_DIRECTORY_JOBS` | 256 | Directory requests in flight for each of two classes, publishes and fetches; a request over its class bound is dropped without an answer. 1 to 2048, and greater than `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. |
 | `--max-concurrent-publishes-per-prefix <n>` | `PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX` | 2, or the verification limit when that is smaller | Publish requests one source prefix may have in flight, from the moment the node takes the request until the answer is taken; a publish over the share is dropped without an answer. At least 1 and at most `--max-concurrent-record-verifications`. See [Limits on record verification](#limits-on-record-verification). |
+| `--max-mailbox-register-jobs <n>` | `PIGEON_MAX_MAILBOX_REGISTER_JOBS` | 16 | `Register` requests in flight on the blocking pool; a request over the bound is dropped without an answer (see [Mailbox jobs and the Register rate](#mailbox-jobs-and-the-register-rate)). 1 to 256. |
+| `--max-mailbox-write-jobs <n>` | `PIGEON_MAX_MAILBOX_WRITE_JOBS` | 32 | Requests that can change a stored row (`Put`, `PutIntro`, `ReadIntro`, and the linking publish, close and confirm) in flight; a request over the bound is dropped without an answer. 1 to 512. |
+| `--max-mailbox-read-jobs <n>` | `PIGEON_MAX_MAILBOX_READ_JOBS` | 32 | Requests that read (`Get`, `ReserveIntro`, `FetchLinkingBundle` and every challenge; `ReserveIntro` and `FetchLinkingBundle` first delete the intro queues that expired) in flight; a request over the bound is dropped without an answer. 1 to 512. |
+| `--register-burst-per-prefix <n>` | `PIGEON_REGISTER_BURST_PER_PREFIX` | 64 | `Register` requests one source prefix may send at once after being idle: one linking device in every network. 1 to 1024. |
+| `--registers-per-hour-per-prefix <n>` | `PIGEON_REGISTERS_PER_HOUR_PER_PREFIX` | 60 | `Register` requests one source prefix gets per hour; a request over the rate is dropped without an answer, before any signature check. 1 to 3600. |
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 
@@ -282,6 +287,56 @@ address, 2 in flight is the limit for all of them together, and an operator in
 that position should raise the flag, up to `--max-concurrent-record-verifications`.
 The prefix is the address the transport saw, cut as the connection gate cuts it.
 
+## Mailbox jobs and the Register rate
+
+A request of `/pigeon/mailbox/1` is never worked on by the thread that keeps the
+connections of the node running. It runs on a pool of blocking threads, in one of
+three classes with a bound of its own, so a flood of one class cannot take a place
+that another needs:
+
+- **Register**: `Register` (`--max-mailbox-register-jobs`, default 16).
+- **Write**: every request that may change a stored row: `Put`, `PutIntro`,
+  `ReadIntro` (it deletes the rows of expired blobs), and the linking publish,
+  close and confirm (`--max-mailbox-write-jobs`, default 32).
+- **Read**: `Get`, `ReserveIntro`, `FetchLinkingBundle` and every challenge
+  (`--max-mailbox-read-jobs`, default 32). `ReserveIntro` and `FetchLinkingBundle`
+  first delete the intro queues that have expired, as the periodic sweep does:
+  each expired queue is deleted once, whatever the request rate, on the intro
+  store's own connection and not the mailbox store's.
+
+A request that finds its class full is **dropped without an answer**, like one
+over the request rate of its connection: the stream ends with no bytes, so a
+flood cannot make the node queue requests without limit. A client that gets no
+answer sends the request again later. The place returns when the node has taken
+the answer. At the defaults the requests held by the three classes are at most
+64 MiB (a write or a read can hold up to 1 MiB of blobs and a `Register` a few
+hundred bytes), at the ceilings about 1 GiB. The node allows one blocking thread
+for each job of every class, the two directory classes included, and one more for
+the intro sweep: 593 at the defaults, so no job ever waits in an unbounded queue
+of the runtime.
+
+**The Register rate.** Before a `Register` takes a place, the node counts it
+against its source prefix (the same unit as `--max-incoming-per-prefix`):
+`--register-burst-per-prefix` at once after being idle, then
+`--registers-per-hour-per-prefix`. The defaults, 64 and 60 an hour, let one
+linking device register a mailbox in each of up to 64 networks at once, and then
+a prefix sends one `Register` a minute. A `Register` over the rate is dropped
+without an answer, with no place, no thread and no signature check. Every
+`Register` that passes the request rate of its connection is counted, a bad
+signature included, and so is every `--peer`: a node never replicates a
+registration. A connection the node dialed has no source prefix, and all of them
+share one count. The count is in memory: a restart clears it. The node keeps at
+most `--max-parked-request-buckets` of these counts; when an attacker holds them
+all, a prefix that has none starts empty and its first `Register` waits up to a
+minute. A rotation (a new version of a mailbox the node holds) counts like any
+other `Register`, so a client that rotates many mailboxes from one address, or a
+node behind a shared address, may see the answers stop for a while: send the
+newest version again after a minute, and do not rotate again because of silence.
+
+The drops are counted, not logged one by one: once a minute the node writes one
+line with the number of `Register` requests dropped over the rate and the number
+of requests dropped for a full class.
+
 ## Mailbox registrations and upgrading
 
 A mailbox is registered with a record signed by the mailbox's own key
@@ -297,8 +352,10 @@ counted against them.
 
 - `Register` takes the record. A node without `--allow-new-mailboxes` answers
   `REGISTRATION_CLOSED`; a node that holds `--max-mailboxes` answers
-  `QUOTA_EXCEEDED` and removes nothing. Registering the exact record again
-  answers success.
+  `QUOTA_EXCEEDED` and removes nothing (the node counts its mailboxes to know,
+  which is a scan of the registrations, so a node that sits at its limit pays
+  that scan for every valid new mailbox it refuses). Registering the exact
+  record again answers success.
 - `Get` reads a mailbox. The reader first asks for a challenge, then signs it
   with the mailbox key, bound to this node's peer id. A challenge is good for
   one try, for the peer it was issued to and for `--challenge-ttl-secs`;
@@ -398,9 +455,12 @@ replica can verify the write later. A `Put` for an unknown mailbox costs the
 same hash and signature check as a bad proof for a registered one (the node
 verifies against a key nobody holds), so the time of the answer does not tell
 a prober whether the node holds a mailbox; the lookup of the registration costs
-the same when it finds a record (and decodes it) as when it finds nothing. A `Register` refused for the version
-floor, a removed registration or the held version with other bytes gets the same
-signature check as an accepted one.
+the same when it finds a record (and decodes it) as when it finds nothing. A `Register` is checked for its
+signature first, before the node takes the lock of its store, so a record with a
+bad signature costs one signature check and never waits for the store; a record
+refused for the version floor, a removed registration or the held version with
+other bytes gets the same signature check as an accepted one. A refusal opens no
+write transaction: only a record the node stores does.
 
 **Replica treatment.** A write that a node replicates from another node is not
 bound by the lower timestamp limit or the confirm floor, since it may arrive

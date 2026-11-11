@@ -203,6 +203,7 @@ derive Clone for identity_records::device_list::observation::notice::OwnDeviceNo
 derive Clone for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 derive Clone for identity_records::device_list::observation::observed_set::ObservedKeyState
 derive Clone for identity_records::device_list::observation::observed_set::ObservedSet
+derive Clone for identity_records::device_list::reload::ReloadPairs
 derive Clone for identity_records::identity_doc::VerifiedIdentityDoc
 derive Clone for identity_records::linking_bundle::bundle::LinkingBundle
 derive Clone for identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -361,6 +362,7 @@ derive Debug for identity_records::device_list::observation::notice::OwnDeviceNo
 derive Debug for identity_records::device_list::observation::observed_set::ObservedKeyState
 derive Debug for identity_records::device_list::observation::observed_set::ObservedSet
 derive Debug for identity_records::device_list::observation::transition::ObservedTransition
+derive Debug for identity_records::device_list::reload::ReloadPairs
 derive Debug for identity_records::identity_doc::VerifiedIdentityDoc
 derive Debug for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Debug for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
@@ -440,6 +442,7 @@ derive Eq for identity_records::device_list::observation::notice::OwnDeviceNotic
 derive Eq for identity_records::device_list::observation::observed_set::ObservedKeyState
 derive Eq for identity_records::device_list::observation::observed_set::ObservedSet
 derive Eq for identity_records::device_list::observation::transition::ObservedTransition
+derive Eq for identity_records::device_list::reload::ReloadPairs
 derive Eq for identity_records::identity_doc::VerifiedIdentityDoc
 derive Eq for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Eq for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
@@ -561,6 +564,7 @@ derive PartialEq for identity_records::device_list::observation::notice::OwnDevi
 derive PartialEq for identity_records::device_list::observation::observed_set::ObservedKeyState
 derive PartialEq for identity_records::device_list::observation::observed_set::ObservedSet
 derive PartialEq for identity_records::device_list::observation::transition::ObservedTransition
+derive PartialEq for identity_records::device_list::reload::ReloadPairs
 derive PartialEq for identity_records::identity_doc::VerifiedIdentityDoc
 derive PartialEq for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive PartialEq for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
@@ -734,7 +738,7 @@ fn identity_records::device_list::VerifiedDeviceList::learn_from_stale(bytes:&[u
 fn identity_records::device_list::VerifiedDeviceList::merge(&self,other:&Self)->Result<(DeviceSet,u64),RecordError>
 fn identity_records::device_list::VerifiedDeviceList::verify(bytes:&[u8],keys:&AccountKeys,known:Option<&Self>)->Result<Self,RecordError>
 fn identity_records::device_list::VerifiedDeviceList::with_trusted_revocations(&self,revoked:&[(DeviceId,DeviceAuthPublicKey)])->Result<Self,RecordError>
-fn identity_records::device_list::allowed::VerifiedDeviceList::restricted_to_allowed_pairs(&self,allowed:&[(DeviceId,DeviceAuthPublicKey)],revoked:&[(DeviceId,DeviceAuthPublicKey)])->Result<Self,RecordError>
+fn identity_records::device_list::allowed::VerifiedDeviceList::restricted_to_allowed_pairs(&self,allowed:&[(DeviceId,DeviceAuthPublicKey)],pinned:&[(DeviceId,DeviceAuthPublicKey)],revoked:&[(DeviceId,DeviceAuthPublicKey)])->Result<Self,RecordError>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::baseline_tombstones(&self)->Vec<DeviceAuthPublicKey>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::from_bytes(bytes:&[u8],observed:&ObservedSet)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::anchor::OwnDeviceAnchor::to_bytes(&self)->Vec<u8>
@@ -758,8 +762,11 @@ fn identity_records::device_list::observation::transition::ObservedTransition::o
 fn identity_records::device_list::observation::transition::ObservedTransition::observe_received(bytes:&[u8],keys:&AccountKeys,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::observe_verified(list:&VerifiedDeviceList,observed:&ObservedSet,anchor:&OwnDeviceAnchor)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::recovery(baseline:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
-fn identity_records::device_list::room::VerifiedDeviceList::held_entry_count(&self)->usize
-fn identity_records::device_list::room::VerifiedDeviceList::with_held_entry_count(&self,count:usize)->Result<Self,RecordError>
+fn identity_records::device_list::reload::ReloadPairs::allowed(&self)->&[(DeviceId,DeviceAuthPublicKey)]
+fn identity_records::device_list::reload::ReloadPairs::pinned(&self)->&[(DeviceId,DeviceAuthPublicKey)]
+fn identity_records::device_list::reload::VerifiedDeviceList::admits_no_more_than(&self,joined:&Self)->bool
+fn identity_records::device_list::reload::VerifiedDeviceList::held_entry_count(&self)->usize
+fn identity_records::device_list::reload::VerifiedDeviceList::reload_pairs(&self,newest:&Self)->Result<ReloadPairs,RecordError>
 fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 fn identity_records::identity_doc::VerifiedIdentityDoc::network_ids(&self)->&[NetworkId]
 fn identity_records::identity_doc::VerifiedIdentityDoc::verify(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>)->Result<Self,RecordError>
@@ -1062,7 +1069,7 @@ mod identity_records::device_list::observation::intended
 mod identity_records::device_list::observation::notice
 mod identity_records::device_list::observation::observed_set
 mod identity_records::device_list::observation::transition
-mod identity_records::device_list::room
+mod identity_records::device_list::reload
 mod identity_records::identity_doc
 mod identity_records::linking_bundle
 mod identity_records::linking_bundle::bundle
@@ -1152,6 +1159,7 @@ struct identity_records::device_list::observation::intended::ListIntent
 struct identity_records::device_list::observation::notice::OwnDeviceNotice
 struct identity_records::device_list::observation::observed_set::ObservedSet
 struct identity_records::device_list::observation::transition::ObservedTransition
+struct identity_records::device_list::reload::ReloadPairs
 struct identity_records::identity_doc::VerifiedIdentityDoc
 struct identity_records::linking_bundle::bundle::LinkingBundle
 struct identity_records::linking_bundle::close_proof::LinkingCloseProof

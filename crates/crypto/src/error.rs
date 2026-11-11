@@ -306,7 +306,9 @@ pub enum RecordError {
     /// valid, or another account's state).
     #[error("the stored device list join is not valid")]
     InvalidJoinState,
-    /// A library refused to sign; nothing about the input.
+    /// A library refused to sign, a contact's reload state (a set holding a
+    /// pin) was given to the signer, or an internal invariant of the pinned
+    /// view broke; nothing about the input.
     #[error("internal error while signing an identity record")]
     Internal,
 }

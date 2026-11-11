@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The held entry count of `VerifiedDeviceList` (ADR 0011
-//! section 2.6, merge list, points 4, 5 and 6.3): a reload that dropped
-//! entries must not free room under `MAX_DEVICE_ENTRIES` that the held state
-//! refused, so the cap decision of a join counts the entries a holder freed.
+//! The held entry count of `VerifiedDeviceList` (ADR 0011 section 2.6, merge
+//! list, points 4, 5 and 6.3): a reload keeps every live entry it cannot list
+//! as a pin, and a pin counts as an entry for every cap and room check, so a
+//! reload frees no room under `MAX_DEVICE_ENTRIES` that the held state
+//! refused (pins replace the freed count of the first held-count rule).
 //!
 //! Real `XEdDSA` and ML-DSA-65 keys, real device keys, real signatures
-//! (`RecordSigner::device_list`); no doubles. The count is raised only through
-//! `with_held_entry_count`, the way a verifier reloads the count it stored.
+//! (`RecordSigner::device_list`); no doubles. Pins are made only through
+//! `restricted_to_allowed_pairs`, the way a verifier reloads them.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -17,7 +18,6 @@ mod support;
 
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
-use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
@@ -25,6 +25,9 @@ use pigeon_crypto::identity_records::device_list::{
 use pigeon_crypto::seed::Seed;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use support::SEED_V1;
+
+/// The id of the fresh pins: no listed device of these tests uses it.
+const PIN_ID: u8 = 99;
 
 struct Account {
     seed: Seed,
@@ -116,17 +119,24 @@ fn listed_and_revoked(
     set
 }
 
-/// `list` holding `count` entries against the cap, as a verifier reloads the
-/// count it stored.
-fn raised(list: &VerifiedDeviceList, count: usize) -> VerifiedDeviceList {
-    list.with_held_entry_count(count)
-        .expect("a count that raises")
+/// `count` fresh keys pinned under [`PIN_ID`].
+fn pins(count: usize) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
+    (0..count).map(|_| (id(PIN_ID), new_key())).collect()
 }
 
-/// The pair of the contact of the full-cap cases: a held list with the key
-/// `anchor` under id 1 and the key `second` under id 5, version 10, raised to
-/// `count`.
-fn two_entry_list_raised_to(
+/// `list` reloaded with every active pair allowed and `pinned` pinned.
+fn with_pins(
+    list: &VerifiedDeviceList,
+    pinned: &[(DeviceId, DeviceAuthPublicKey)],
+) -> VerifiedDeviceList {
+    list.restricted_to_allowed_pairs(&list.devices().active(), pinned, &[])
+        .expect("a reload that fits")
+}
+
+/// The contact of the full-cap cases: a held list with the key `anchor` under
+/// id 1 and the key `second` under id 5, version 10, reloaded with fresh pins
+/// until it holds `count` entries.
+fn two_entry_list_pinned_to(
     account: &Account,
     anchor: DeviceAuthPublicKey,
     second: DeviceAuthPublicKey,
@@ -138,18 +148,20 @@ fn two_entry_list_raised_to(
         2,
         "a verified first list holds its entries"
     );
-    raised(&held, count)
+    let reloaded = with_pins(&held, &pins(count - 2));
+    assert_eq!(reloaded.held_entry_count(), count, "the pins are entries");
+    reloaded
 }
 
-// C1: the cap decision of a join counts the freed entries.
+// C1: the cap decision of a join counts the pins.
 
 #[test]
-fn a_join_that_fits_only_without_the_freed_entries_takes_no_listed_key() {
+fn a_join_that_fits_only_without_the_pinned_entries_takes_no_listed_key() {
     let account = Account::new();
     let (anchor, second, new_device, unknown) = (new_key(), new_key(), new_key(), new_key());
-    let held = two_entry_list_raised_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
+    let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES - 1);
     // Newer list: the second key revoked, one new listed key, one unknown
-    // revoked key. The union is 4 entries, 4 + 1022 freed = 1026 > 1024.
+    // revoked key. The union is 1 023 + 2 = 1 025 entries; 4 without the pins.
     let newer = listed_and_revoked(
         &[(1, anchor), (7, new_device)],
         &[(5, second), (6, unknown)],
@@ -162,6 +174,7 @@ fn a_join_that_fits_only_without_the_freed_entries_takes_no_listed_key() {
         joined.devices().status(&second),
         Some(DeviceStatus::Revoked(id(5)))
     );
+    // The one entry of room takes the unknown tombstone.
     assert_eq!(
         joined.devices().status(&unknown),
         Some(DeviceStatus::Revoked(id(6)))
@@ -171,11 +184,11 @@ fn a_join_that_fits_only_without_the_freed_entries_takes_no_listed_key() {
 }
 
 #[test]
-fn a_join_whose_entries_and_freed_entries_reach_the_cap_exactly_merges() {
+fn a_join_whose_entries_with_the_pins_reach_the_cap_exactly_merges() {
     let account = Account::new();
     let (anchor, second, new_device) = (new_key(), new_key(), new_key());
-    let held = two_entry_list_raised_to(&account, anchor, second, MAX_DEVICE_ENTRIES - 1);
-    // Union 3 entries + 1021 freed = 1024: it fits.
+    let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES - 1);
+    // Union 1 023 + 1 = 1 024: it fits.
     let newer = listed(&[(1, anchor), (5, second), (7, new_device)]);
 
     let joined = account.join_newer(&held, 11, &newer);
@@ -188,11 +201,11 @@ fn a_join_whose_entries_and_freed_entries_reach_the_cap_exactly_merges() {
 }
 
 #[test]
-fn a_join_one_entry_past_the_cap_with_the_freed_entries_takes_no_listed_key() {
+fn a_join_one_entry_past_the_cap_with_the_pins_takes_no_listed_key() {
     let account = Account::new();
     let (anchor, second, new_device) = (new_key(), new_key(), new_key());
-    let held = two_entry_list_raised_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
-    // Union 3 entries + 1022 freed = 1025: it falls back.
+    let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
+    // Union 1 024 + 1 = 1 025: it falls back.
     let newer = listed(&[(1, anchor), (5, second), (7, new_device)]);
 
     let joined = account.join_newer(&held, 11, &newer);
@@ -205,36 +218,54 @@ fn a_join_one_entry_past_the_cap_with_the_freed_entries_takes_no_listed_key() {
     assert_eq!(joined.held_entry_count(), MAX_DEVICE_ENTRIES);
 }
 
-// C2: every site that builds a list from one it holds carries the count.
+// C2: every site that builds a list from one it holds keeps the pins.
 
 /// Ten listed devices under ids 1 to 10, their keys, and the list held at
-/// version 5.
-fn ten_devices(account: &Account) -> (VerifiedDeviceList, Vec<DeviceAuthPublicKey>) {
+/// version 5, reloaded with five fresh pins.
+fn ten_devices_and_five_pins(
+    account: &Account,
+) -> (
+    VerifiedDeviceList,
+    Vec<DeviceAuthPublicKey>,
+    Vec<(DeviceId, DeviceAuthPublicKey)>,
+) {
     let keys: Vec<DeviceAuthPublicKey> = (0..10).map(|_| new_key()).collect();
     let entries: Vec<(u8, DeviceAuthPublicKey)> = (1..=10).zip(keys.iter().copied()).collect();
-    (account.first(5, &listed(&entries)), keys)
+    let pinned = pins(5);
+    let held = with_pins(&account.first(5, &listed(&entries)), &pinned);
+    (held, keys, pinned)
+}
+
+/// Asserts that every key of `pinned` is still a pin of `list`.
+fn assert_pins_kept(list: &VerifiedDeviceList, pinned: &[(DeviceId, DeviceAuthPublicKey)]) {
+    for (device_id, key) in pinned {
+        assert_eq!(
+            list.devices().status(key),
+            Some(DeviceStatus::Standby(*device_id))
+        );
+    }
+    assert_eq!(list.devices().active_key(id(PIN_ID)), None);
 }
 
 #[test]
-fn the_held_count_survives_a_join_that_fits() {
+fn the_pins_survive_a_join_that_fits() {
     let account = Account::new();
-    let (held, keys) = ten_devices(&account);
-    let held = raised(&held, 15);
+    let (held, keys, pinned) = ten_devices_and_five_pins(&account);
     let mut entries: Vec<(u8, DeviceAuthPublicKey)> = (1..=10).zip(keys.iter().copied()).collect();
     entries.extend((11..=16).map(|number| (number, new_key())));
 
     let joined = account.join_newer(&held, 6, &listed(&entries));
 
     assert_eq!(joined.devices().active().len(), 16);
-    // 16 entries + 5 freed; a floor taken as the larger of the two would say 16.
+    assert_pins_kept(&joined, &pinned);
+    // 16 entries + 5 pins.
     assert_eq!(joined.held_entry_count(), 21);
 }
 
 #[test]
-fn the_held_count_survives_learn_from_stale() {
+fn the_pins_survive_learn_from_stale() {
     let account = Account::new();
-    let (held, keys) = ten_devices(&account);
-    let held = raised(&held, 15);
+    let (held, keys, pinned) = ten_devices_and_five_pins(&account);
     // A list below the held version that revokes two keys the held list lacks.
     let stale = listed_and_revoked(&[(1, keys[0])], &[(20, new_key()), (21, new_key())]);
 
@@ -244,112 +275,53 @@ fn the_held_count_survives_learn_from_stale() {
 
     assert_eq!(learned.devices().revoked().len(), 2);
     assert_eq!(learned.version(), held.version());
-    // 12 entries + 5 freed.
+    assert_pins_kept(&learned, &pinned);
+    // 12 entries + 5 pins.
     assert_eq!(learned.held_entry_count(), 17);
 }
 
 #[test]
-fn the_held_count_survives_with_trusted_revocations() {
+fn the_pins_survive_with_trusted_revocations() {
     let account = Account::new();
-    let (held, _) = ten_devices(&account);
-    let held = raised(&held, 15);
+    let (held, _, pinned) = ten_devices_and_five_pins(&account);
 
     let after = held
         .with_trusted_revocations(&[(id(30), new_key())])
         .unwrap();
 
-    // 11 entries + 5 freed.
+    assert_pins_kept(&after, &pinned);
+    // 11 entries + 5 pins.
     assert_eq!(after.held_entry_count(), 16);
 }
 
 #[test]
-fn the_held_count_survives_restricted_to_allowed_pairs() {
+fn a_reload_holds_exactly_the_pairs_and_pins_it_is_given() {
     let account = Account::new();
-    let (held, keys) = ten_devices(&account);
-    let held = raised(&held, 15);
+    let (held, keys, pinned) = ten_devices_and_five_pins(&account);
     let allowed: Vec<(DeviceId, DeviceAuthPublicKey)> = (1..=4)
         .zip(keys.iter().copied())
         .map(|(number, key)| (id(number), key))
         .collect();
 
-    let after = held.restricted_to_allowed_pairs(&allowed, &[]).unwrap();
+    let after = held
+        .restricted_to_allowed_pairs(&allowed, &pinned, &[])
+        .unwrap();
 
     assert_eq!(after.devices().active().len(), 4);
-    // 4 entries + the 5 freed entries of the held list: the reload drops 6
-    // entries, so the count falls by them, and the freed entries are carried.
+    assert_pins_kept(&after, &pinned);
+    // 4 listed + 5 pins: the six dropped listed keys free their entries, the
+    // pins are kept.
     assert_eq!(after.held_entry_count(), 9);
 }
 
-// C3: the constructor only raises, and never past the cap.
+// C4: a list that never held a pin counts exactly its entries.
 
 #[test]
-fn with_held_entry_count_refuses_a_count_above_the_cap_or_below_the_held_count() {
+fn a_list_that_never_held_a_pin_holds_exactly_its_entries() {
     let account = Account::new();
-    let (held, _) = ten_devices(&account);
-
-    // The held count is accepted and returns an equal value.
-    assert_eq!(held.held_entry_count(), 10);
-    assert_eq!(held.with_held_entry_count(10).unwrap(), held);
-    // One below the held count.
-    assert_eq!(
-        held.with_held_entry_count(9),
-        Err(RecordError::InvalidJoinState)
-    );
-    // The cap is accepted, one above is refused.
-    assert_eq!(
-        held.with_held_entry_count(MAX_DEVICE_ENTRIES)
-            .unwrap()
-            .held_entry_count(),
-        MAX_DEVICE_ENTRIES
-    );
-    assert_eq!(
-        held.with_held_entry_count(MAX_DEVICE_ENTRIES + 1),
-        Err(RecordError::DeviceListFull)
-    );
-}
-
-#[test]
-fn with_held_entry_count_never_lowers_a_raised_count() {
-    let account = Account::new();
-    let (held, _) = ten_devices(&account);
-    let raised_to_500 = raised(&held, 500);
-
-    // Above the 10 entries, below the held 500: a lowering, refused.
-    assert_eq!(
-        raised_to_500.with_held_entry_count(499),
-        Err(RecordError::InvalidJoinState)
-    );
-    assert_eq!(
-        raised_to_500.with_held_entry_count(10),
-        Err(RecordError::InvalidJoinState)
-    );
-    assert_eq!(raised_to_500.held_entry_count(), 500);
-}
-
-#[test]
-fn after_a_raise_the_held_count_is_exactly_the_count_and_the_list_is_kept() {
-    let account = Account::new();
-    let (held, _) = ten_devices(&account);
-
-    let after = held.with_held_entry_count(700).unwrap();
-
-    assert_eq!(after.held_entry_count(), 700);
-    assert_eq!(after.account_id(), held.account_id());
-    assert_eq!(after.version(), held.version());
-    assert_eq!(after.devices(), held.devices());
-    // Raising again to a higher count is exact too.
-    assert_eq!(
-        after.with_held_entry_count(800).unwrap().held_entry_count(),
-        800
-    );
-}
-
-// C4: a list that never freed room counts exactly its entries.
-
-#[test]
-fn a_list_that_never_freed_room_holds_exactly_its_entries() {
-    let account = Account::new();
-    let (held, keys) = ten_devices(&account);
+    let keys: Vec<DeviceAuthPublicKey> = (0..10).map(|_| new_key()).collect();
+    let entries: Vec<(u8, DeviceAuthPublicKey)> = (1..=10).zip(keys.iter().copied()).collect();
+    let held = account.first(5, &listed(&entries));
     assert_eq!(held.held_entry_count(), 10);
 
     let joined = account.join_newer(&held, 6, &listed(&[(1, keys[0]), (50, new_key())]));
@@ -357,56 +329,43 @@ fn a_list_that_never_freed_room_holds_exactly_its_entries() {
     assert_eq!(joined.held_entry_count(), 11);
 }
 
-// C5: the freed entries stop at the cap.
+// C5: the pins take the room under the cap.
 
-/// The list of C5a: the two-entry list raised to the cap, then a stale list
-/// that revokes three keys it lacks. Returns the list, the anchor key, the
-/// second key and the three revoked keys.
-fn full_count_after_a_stale_list(
-    account: &Account,
-) -> (
-    VerifiedDeviceList,
-    DeviceAuthPublicKey,
-    DeviceAuthPublicKey,
-    [DeviceAuthPublicKey; 3],
-) {
+#[test]
+fn a_stale_list_finds_no_room_that_the_pins_hold() {
+    let account = Account::new();
     let (anchor, second) = (new_key(), new_key());
-    let held = two_entry_list_raised_to(account, anchor, second, MAX_DEVICE_ENTRIES);
-    let unknown = [new_key(), new_key(), new_key()];
+    let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES - 1);
+    let mut unknown = [new_key(), new_key(), new_key()];
+    unknown.sort_by_key(DeviceAuthPublicKey::serialize);
     let stale = listed_and_revoked(
         &[(1, anchor), (5, second)],
         &[(20, unknown[0]), (21, unknown[1]), (22, unknown[2])],
     );
+
     let StaleListOutcome::Learned(learned) = account.learn(&held, 9, &stale) else {
-        panic!("three new tombstones are learned");
+        panic!("one new tombstone is learned");
     };
-    (learned, anchor, second, unknown)
-}
 
-#[test]
-fn the_held_entry_count_stops_at_the_cap() {
-    let account = Account::new();
-
-    let (learned, _, _, unknown) = full_count_after_a_stale_list(&account);
-
-    for key in unknown {
-        assert!(matches!(
-            learned.devices().status(&key),
-            Some(DeviceStatus::Revoked(_))
-        ));
-    }
-    // 5 entries; the 1022 freed entries are clamped to the 1019 that fit.
+    // One entry of room: the smallest unknown key only.
+    assert_eq!(
+        learned.devices().status(&unknown[0]),
+        Some(DeviceStatus::Revoked(id(20)))
+    );
+    assert_eq!(learned.devices().status(&unknown[1]), None);
+    assert_eq!(learned.devices().status(&unknown[2]), None);
     assert_eq!(learned.held_entry_count(), MAX_DEVICE_ENTRIES);
 }
 
 #[test]
-fn at_a_full_held_count_a_list_that_adds_no_key_merges_as_today() {
+fn at_a_full_count_a_list_that_adds_no_key_merges_as_today() {
     let account = Account::new();
-    let (learned, anchor, second, _) = full_count_after_a_stale_list(&account);
+    let (anchor, second) = (new_key(), new_key());
+    let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
 
-    // Newer list: the same keys, the second under a lower free id. 5 entries
-    // + 1019 freed = 1024: it fits, so the join takes the lower id.
-    let merged = account.join_newer(&learned, 11, &listed(&[(1, anchor), (2, second)]));
+    // Newer list: the same keys, the second under a lower free id. 1 024
+    // entries: it fits, so the join takes the lower id.
+    let merged = account.join_newer(&held, 11, &listed(&[(1, anchor), (2, second)]));
 
     assert_eq!(
         merged.devices().status(&second),
@@ -416,14 +375,15 @@ fn at_a_full_held_count_a_list_that_adds_no_key_merges_as_today() {
 }
 
 #[test]
-fn at_a_full_held_count_a_list_that_adds_a_key_takes_the_fallback() {
+fn at_a_full_count_a_list_that_adds_a_key_takes_the_fallback() {
     let account = Account::new();
-    let (learned, anchor, second, _) = full_count_after_a_stale_list(&account);
+    let (anchor, second) = (new_key(), new_key());
+    let held = two_entry_list_pinned_to(&account, anchor, second, MAX_DEVICE_ENTRIES);
     let new_device = new_key();
 
-    // The same list plus one key: 6 entries + 1019 freed = 1025, over the cap.
+    // The same list plus one key: 1 025 entries, over the cap.
     let merged = account.join_newer(
-        &learned,
+        &held,
         11,
         &listed(&[(1, anchor), (2, second), (7, new_device)]),
     );

@@ -172,7 +172,7 @@ fn displacing_entries(
         // Rule (a), only for a key the set holds or takes in (the
         // `ObservationFull` notice covers one it cannot hold).
         let held = observed.entry(&key_bytes).is_some() || admitted.contains(&key_bytes);
-        if !entry.revoked
+        if !entry.is_revoked()
             && key_bytes > own_bytes
             && entry.device_id == anchor.listing_id()
             && !anchor.is_baseline_tombstone(&key_bytes)
@@ -203,7 +203,7 @@ fn revived_tombstones(
         .collect();
     let lists_own_key = by_key
         .get(&anchor.own_key().serialize())
-        .is_some_and(|entry| !entry.revoked);
+        .is_some_and(|entry| !entry.is_revoked());
     if !lists_own_key {
         return Vec::new();
     }
@@ -213,7 +213,7 @@ fn revived_tombstones(
         .filter(|(key_bytes, _)| !marks.keys.contains(*key_bytes))
         .filter_map(|(key_bytes, key)| {
             let device_id = match by_key.get(key_bytes) {
-                Some(entry) if entry.revoked => return None,
+                Some(entry) if entry.is_revoked() => return None,
                 Some(entry) => entry.device_id,
                 // Absent: shown under its id in the observed set, which holds
                 // every key of T (display only).

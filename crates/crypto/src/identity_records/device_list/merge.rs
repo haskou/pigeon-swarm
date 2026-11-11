@@ -4,21 +4,32 @@
 
 use std::collections::BTreeMap;
 
-use pigeon_proto::identity_records::{DeviceEntry, MAX_DEVICE_ENTRIES};
-
 use super::DeviceSet;
-use super::entry::{Entry, KeyBytes};
-use super::room::carried_freed_entries;
+use super::entry::{Entry, EntryState, KeyBytes};
+use super::reload::PinnedView;
 use crate::error::RecordError;
-use crate::identity_records::device_join::stale::{new_tombstones, with_tombstones};
 
 impl Entry {
-    /// The join of two entries of one key (module documentation).
+    /// The join of two entries of one key (module documentation; ADR 0011
+    /// section 2.6, merge list, point 3): the smallest id of both sides;
+    /// revoked if either side is; else listed if a listed side carries that
+    /// id, else pinned. So a pin is lifted only by a listed entry at or below
+    /// its id, and never by another pin.
     pub(super) fn join(self, other: Self) -> Self {
+        let device_id = self.device_id.min(other.device_id);
+        let listed_at_the_id =
+            |entry: Self| entry.state == EntryState::Listed && entry.device_id == device_id;
+        let state = if self.is_revoked() || other.is_revoked() {
+            EntryState::Revoked
+        } else if listed_at_the_id(self) || listed_at_the_id(other) {
+            EntryState::Listed
+        } else {
+            EntryState::Pinned
+        };
         Self {
             key: self.key,
-            device_id: self.device_id.min(other.device_id),
-            revoked: self.revoked || other.revoked,
+            device_id,
+            state,
         }
     }
 }
@@ -45,58 +56,35 @@ pub(super) fn join(
 /// lacks is added as revoked while there is room under the cap (ADR 0011
 /// section 2.6, merge list, point 6.3: a revocation the contact has room for is never
 /// dropped, or a later list that lists the key would make it active). An
-/// addition the contact cannot hold is not trusted.
+/// addition the contact cannot hold is not trusted. The pins of `ours` go
+/// through the one view of `reload` (a pin counts for the room, a tombstone of
+/// a pinned key is new, and every other pin is kept: the fallback never lifts
+/// a pin).
 ///
 /// # Errors
 ///
-/// [`RecordError::DeviceListFull`] never for maps that came from
+/// [`RecordError::DeviceListFull`] never for sets that came from
 /// `DeviceSet`; the stale step's functions are fallible.
-pub(super) fn with_revocations_of(
-    ours: &BTreeMap<KeyBytes, Entry>,
-    theirs: &BTreeMap<KeyBytes, Entry>,
-) -> Result<BTreeMap<KeyBytes, Entry>, RecordError> {
-    let held = records_of(ours);
-    let tombstones = new_tombstones(&held, &records_of(theirs));
-    with_tombstones(&held, &tombstones)?
-        .iter()
-        .map(|record| {
-            let entry = Entry::from_record(record)?;
-            Ok((entry.key.serialize(), entry))
-        })
-        .collect()
+fn with_revocations_of(ours: &DeviceSet, theirs: &DeviceSet) -> Result<DeviceSet, RecordError> {
+    let (_, devices) = PinnedView::of(ours).learn(&theirs.entries())?;
+    Ok(devices)
 }
 
-/// The record entries of a map, in ascending key order.
-fn records_of(entries: &BTreeMap<KeyBytes, Entry>) -> Vec<DeviceEntry> {
-    entries.values().copied().map(Entry::to_record).collect()
-}
-
-/// The devices of a verified list and the freed entries it carries:
-/// `received` alone for a first list (no freed entries), otherwise the join
-/// with what the verifier `known` holds, or, if that join plus the freed
-/// entries of `known` would pass the cap, `known` with only the received
-/// tombstones (`VerifiedDeviceList::verify`). `known` is its devices and its
-/// freed entries (`room`); the freed entries are carried, clamped to the room
-/// the result leaves.
+/// The devices of a verified list: `received` alone for a first list,
+/// otherwise the join with what the verifier `known` holds, or, if that join
+/// would pass the cap (pins count), `known` with only the received tombstones
+/// (`VerifiedDeviceList::verify`).
 pub(super) fn join_known(
-    known: Option<(&DeviceSet, usize)>,
+    known: Option<&DeviceSet>,
     received: DeviceSet,
-) -> Result<(DeviceSet, usize), RecordError> {
-    let Some((known, freed_entries)) = known else {
-        return Ok((received, 0));
+) -> Result<DeviceSet, RecordError> {
+    let Some(known) = known else {
+        return Ok(received);
     };
     // `merge` fails only over the cap; either way the fallback is the safe side.
-    let fits = known
+    known
         .merge(&received)
-        .ok()
-        .filter(|merged| merged.0.len() + freed_entries <= MAX_DEVICE_ENTRIES);
-    let devices = if let Some(merged) = fits {
-        merged
-    } else {
-        DeviceSet(with_revocations_of(&known.0, &received.0)?)
-    };
-    let freed_entries = carried_freed_entries(freed_entries, devices.0.len());
-    Ok((devices, freed_entries))
+        .or_else(|_| with_revocations_of(known, &received))
 }
 
 #[cfg(test)]
@@ -162,8 +150,8 @@ mod tests {
         received_entries.push((2, active, true));
         received_entries.extend(unknown.map(|key| (1, key, true)));
         let held = set_of(&held_entries);
-        let (joined, _) =
-            join_known(Some((&held, 0)), set_of(&received_entries)).expect("the fallback joins");
+        let joined =
+            join_known(Some(&held), set_of(&received_entries)).expect("the fallback joins");
         let dropped = unknown[2];
         assert_eq!(
             joined.status(&dropped),
@@ -172,7 +160,7 @@ mod tests {
         );
 
         let later = set_of(&[(7, dropped, false)]);
-        let (after, _) = join_known(Some((&joined, 0)), later).expect("the fallback joins");
+        let after = join_known(Some(&joined), later).expect("the fallback joins");
 
         assert!(
             matches!(

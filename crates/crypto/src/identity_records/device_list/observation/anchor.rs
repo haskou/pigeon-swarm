@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 
 use pigeon_proto::identity_records::{DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES};
 
-use super::super::entry::KeyBytes;
+use super::super::entry::{Entry, KeyBytes};
 use super::error::ObservationError;
 use super::observed_set::ObservedSet;
 use crate::device::DeviceId;
@@ -192,7 +192,7 @@ impl OwnDeviceAnchor {
         let own_bytes = self.own_key.serialize();
         let marks = observed.marks();
         let tombstones_held_revoked = self.baseline_tombstones.keys().all(|key_bytes| {
-            *key_bytes > own_bytes && observed.entry(key_bytes).is_some_and(|entry| entry.revoked)
+            *key_bytes > own_bytes && observed.entry(key_bytes).is_some_and(Entry::is_revoked)
         });
         let consistent = observed.entry(&own_bytes).is_some()
             && tombstones_held_revoked

@@ -400,7 +400,7 @@ fn listing_id_in(
 ) -> Result<DeviceId, ObservationError> {
     entries
         .iter()
-        .find(|entry| entry.key == *own_key && !entry.revoked)
+        .find(|entry| entry.key == *own_key && !entry.is_revoked())
         .map(|entry| entry.device_id)
         .ok_or(ObservationError::OwnKeyNotListed)
 }
@@ -415,7 +415,7 @@ fn revoked_larger_than(
     let own_bytes = own_key.serialize();
     entries
         .iter()
-        .filter(|entry| entry.revoked && entry.key.serialize() > own_bytes)
+        .filter(|entry| entry.is_revoked() && entry.key.serialize() > own_bytes)
         .filter(|entry| only_under.is_none_or(|device_id| entry.device_id == device_id))
         .map(|entry| entry.key)
         .collect()

@@ -10,6 +10,12 @@
 //! session is opened with a `RemoteDevice`, whose libsignal address name
 //! includes a hash of the device key, so a session opened with the revoked
 //! holder of an id is never found for the new holder.
+//!
+//! **Pinned entries** (ADR 0011 section 2.6, merge list, points 3 and 4) exist
+//! only in a contact's reloaded list (`reload`): a live key the reload could
+//! not keep as listed. No pin leaves this crate on the wire: the record entry
+//! of a pin is a tombstone ([`Entry::to_record`]), and the signer refuses a set
+//! that holds one.
 
 use std::collections::BTreeMap;
 
@@ -23,29 +29,63 @@ use crate::error::RecordError;
 /// The bytes of a device key, the order of the list.
 pub(super) type KeyBytes = [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES];
 
-/// One key's entry: the id it was added under and its tombstone flag.
+/// What one key is in a set.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum EntryState {
+    /// Listed by a list: it may hold its id.
+    Listed,
+    /// Live, but held back by a contact's reload: it takes part in the choice
+    /// of its id and never holds it (a pinned winner leaves the id with no
+    /// active key). Lifted only by a newer joined list that lists the key
+    /// under an id at or below the pinned one (`Entry::join`).
+    Pinned,
+    /// Revoked for good.
+    Revoked,
+}
+
+/// One key's entry: the id it was added under and its state.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Entry {
     pub(super) key: DeviceAuthPublicKey,
     pub(super) device_id: DeviceId,
-    pub(super) revoked: bool,
+    pub(super) state: EntryState,
 }
 
 impl Entry {
-    /// The record entry of this key.
+    /// A listed entry of `key` under `device_id` (an owner's addition).
+    pub(super) const fn listed(key: DeviceAuthPublicKey, device_id: DeviceId) -> Self {
+        Self {
+            key,
+            device_id,
+            state: EntryState::Listed,
+        }
+    }
+
+    /// Whether the key is revoked.
+    pub(super) const fn is_revoked(&self) -> bool {
+        matches!(self.state, EntryState::Revoked)
+    }
+
+    /// Whether the key is pinned.
+    pub(super) const fn is_pinned(&self) -> bool {
+        matches!(self.state, EntryState::Pinned)
+    }
+
+    /// The record entry of this key. A pin is written as a tombstone: the
+    /// fail-closed form for any path that would put it on the wire.
     pub(super) fn to_record(self) -> DeviceEntry {
         DeviceEntry {
             auth_public_key: self.key.serialize(),
             device_id: self.device_id.get(),
-            state: if self.revoked {
-                DeviceState::Revoked
-            } else {
-                DeviceState::Listed
+            state: match self.state {
+                EntryState::Listed => DeviceState::Listed,
+                EntryState::Pinned | EntryState::Revoked => DeviceState::Revoked,
             },
         }
     }
 
-    /// The entry of a decoded record entry, with its key and id validated.
+    /// The entry of a decoded record entry, with its key and id validated. A
+    /// record holds no pin.
     pub(super) fn from_record(record: &DeviceEntry) -> Result<Self, RecordError> {
         let key = DeviceAuthPublicKey::from_serialized(&record.auth_public_key)
             .map_err(|_| RecordError::InvalidKey)?;
@@ -53,7 +93,11 @@ impl Entry {
         Ok(Self {
             key,
             device_id,
-            revoked: record.state == DeviceState::Revoked,
+            state: if record.state == DeviceState::Revoked {
+                EntryState::Revoked
+            } else {
+                EntryState::Listed
+            },
         })
     }
 }
@@ -75,5 +119,125 @@ impl DeviceSet {
             set.insert(entry.key.serialize(), entry);
         }
         Ok(Self(set))
+    }
+
+    /// Whether the set holds a pinned entry (the signer refuses such a set).
+    pub(super) fn holds_a_pin(&self) -> bool {
+        self.0.values().any(Entry::is_pinned)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The record entry of a pin, and the join of entries with pins (ADR 0011
+    //! section 2.6, merge list, point 3), with real device keys.
+
+    use pigeon_proto::identity_records::DeviceState;
+    use proptest::prelude::*;
+    use proptest::test_runner::Config;
+
+    use super::{Entry, EntryState};
+    use crate::device::DeviceId;
+    use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+
+    fn real_key() -> DeviceAuthPublicKey {
+        DeviceAuthKey::generate_for_tests()
+            .expect("key")
+            .public_key()
+            .expect("public")
+    }
+
+    fn entry(key: DeviceAuthPublicKey, number: u8, state: EntryState) -> Entry {
+        Entry {
+            key,
+            device_id: DeviceId::new(number).expect("valid id"),
+            state,
+        }
+    }
+
+    #[test]
+    fn a_pinned_entry_converts_to_a_tombstone() {
+        let record = entry(real_key(), 4, EntryState::Pinned).to_record();
+
+        assert_eq!(record.state, DeviceState::Revoked);
+        assert_eq!(record.device_id, 4);
+        assert_eq!(
+            entry(real_key(), 4, EntryState::Listed).to_record().state,
+            DeviceState::Listed
+        );
+    }
+
+    #[test]
+    fn a_pin_is_lifted_only_by_a_listed_entry_at_or_below_its_id() {
+        let key = real_key();
+        let pin = entry(key, 5, EntryState::Pinned);
+        for (listed_id, expected) in [
+            (4, entry(key, 4, EntryState::Listed)),
+            (5, entry(key, 5, EntryState::Listed)),
+            (6, entry(key, 5, EntryState::Pinned)),
+        ] {
+            let listed = entry(key, listed_id, EntryState::Listed);
+            assert_eq!(pin.join(listed), expected, "listed at {listed_id}");
+            assert_eq!(listed.join(pin), expected, "listed at {listed_id}");
+        }
+        // A pin never lifts a pin.
+        assert_eq!(
+            pin.join(entry(key, 2, EntryState::Pinned)),
+            entry(key, 2, EntryState::Pinned)
+        );
+    }
+
+    #[test]
+    fn a_revoked_side_wins_and_gives_the_smallest_id_of_all_sides() {
+        let key = real_key();
+        let revoked = entry(key, 7, EntryState::Revoked);
+        for other in [EntryState::Listed, EntryState::Pinned] {
+            assert_eq!(
+                revoked.join(entry(key, 2, other)),
+                entry(key, 2, EntryState::Revoked)
+            );
+            assert_eq!(
+                entry(key, 2, other).join(revoked),
+                entry(key, 2, EntryState::Revoked)
+            );
+        }
+    }
+
+    fn state() -> impl Strategy<Value = EntryState> {
+        prop_oneof![
+            Just(EntryState::Listed),
+            Just(EntryState::Pinned),
+            Just(EntryState::Revoked),
+        ]
+    }
+
+    fn side() -> impl Strategy<Value = (u8, EntryState)> {
+        (1_u8..=127, state())
+    }
+
+    fn config() -> Config {
+        // No regression files in the source tree.
+        Config {
+            cases: 512,
+            failure_persistence: None,
+            ..Config::default()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        /// The join of one key's entries is commutative, associative and
+        /// idempotent over all three states, and its id is the smallest id of
+        /// all sides, revoked ones included.
+        #[test]
+        fn the_entry_join_with_pins_is_a_semilattice(a in side(), b in side(), c in side()) {
+            let key = real_key();
+            let [a, b, c] = [a, b, c].map(|(number, state)| entry(key, number, state));
+            prop_assert_eq!(a.join(b), b.join(a));
+            prop_assert_eq!(a.join(b).join(c), a.join(b.join(c)));
+            prop_assert_eq!(a.join(a), a);
+            prop_assert_eq!(a.join(b).device_id, a.device_id.min(b.device_id));
+        }
     }
 }

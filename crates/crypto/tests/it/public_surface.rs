@@ -44,6 +44,7 @@ use pigeon_crypto::identity_pq::{
 };
 use pigeon_crypto::identity_records::device_join::stand_in::StandInDeviceJoin;
 use pigeon_crypto::identity_records::device_join::{AcceptOutcome, DeviceListJoin, StaleOutcome};
+use pigeon_crypto::identity_records::device_list::reload::ReloadPairs;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, StaleListOutcome, VerifiedDeviceList,
 };
@@ -700,6 +701,7 @@ fn every_identity_record_function_has_the_documented_signature() {
         &VerifiedDeviceList,
         &[(DeviceId, DeviceAuthPublicKey)],
         &[(DeviceId, DeviceAuthPublicKey)],
+        &[(DeviceId, DeviceAuthPublicKey)],
     ) -> Result<VerifiedDeviceList, RecordError> = VerifiedDeviceList::restricted_to_allowed_pairs;
     let _: for<'a> fn(&'a VerifiedDeviceList) -> &'a AccountId = VerifiedDeviceList::account_id;
     let _: fn(&VerifiedDeviceList) -> u64 = VerifiedDeviceList::version;
@@ -709,8 +711,14 @@ fn every_identity_record_function_has_the_documented_signature() {
     let _: fn(&VerifiedDeviceList, DeviceId) -> Option<RemoteDevice> =
         VerifiedDeviceList::active_device;
     let _: fn(&VerifiedDeviceList) -> usize = VerifiedDeviceList::held_entry_count;
-    let _: fn(&VerifiedDeviceList, usize) -> Result<VerifiedDeviceList, RecordError> =
-        VerifiedDeviceList::with_held_entry_count;
+    let _: fn(&VerifiedDeviceList, &VerifiedDeviceList) -> Result<ReloadPairs, RecordError> =
+        VerifiedDeviceList::reload_pairs;
+    let _: fn(&VerifiedDeviceList, &VerifiedDeviceList) -> bool =
+        VerifiedDeviceList::admits_no_more_than;
+    let _: for<'a> fn(&'a ReloadPairs) -> &'a [(DeviceId, DeviceAuthPublicKey)] =
+        ReloadPairs::allowed;
+    let _: for<'a> fn(&'a ReloadPairs) -> &'a [(DeviceId, DeviceAuthPublicKey)] =
+        ReloadPairs::pinned;
     let _: for<'a> fn(&'a RemoteDevice) -> &'a AccountId = RemoteDevice::account_id;
     let _: fn(&RemoteDevice) -> DeviceId = RemoteDevice::device_id;
     let _: for<'a> fn(&'a RemoteDevice) -> &'a DeviceAuthPublicKey = RemoteDevice::key;

@@ -62,7 +62,7 @@ impl Step<'_> {
         for (entry, novelty) in &evidence.entries {
             notices.extend(self.classify(entry, *novelty));
             let newly = *novelty == Novelty::RevokesListed
-                || (*novelty == Novelty::NewKey && entry.revoked);
+                || (*novelty == Novelty::NewKey && entry.is_revoked());
             if newly {
                 let device_id = entries
                     .get(&entry.key.serialize())
@@ -137,7 +137,7 @@ impl Step<'_> {
         let is_own_key = entry.key == *self.anchor.own_key();
         let kind = match novelty {
             Novelty::Known | Novelty::LowerId => return None,
-            Novelty::NewKey if !entry.revoked => {
+            Novelty::NewKey if !entry.is_revoked() => {
                 if self.exempt.lists(&key_bytes) {
                     return None;
                 }

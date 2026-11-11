@@ -284,12 +284,21 @@ account to 127 device ids for its whole life, so:
 2. A device id is **reused** once its holder is revoked: `add` refuses only an id that an active key holds.
 3. The merge is a join **per key**: the entries of one key in two lists join to (the smaller device id, revoked in
    either). Minimum and logical or are semilattices, so their product is one: the merge is commutative, associative and
-   idempotent, and a revoked key stays revoked in every merge.
+   idempotent, and a revoked key stays revoked in every merge. **Pinned keys** (PS-1124): a contact's reloaded list
+   (point 5) can hold a key in a third state, pinned, never on the wire. The join of one key keeps the smallest id of
+   all sides, revoked ones included; it is revoked if either side is; otherwise it is listed if a listed side carries
+   that smallest id, and pinned if not (listed at x joined with pinned at x is listed at x, in both orders). It is the
+   image of (smallest listed id, smallest pinned id, smallest revoked id), so it is still commutative, associative and
+   idempotent (proptest `the_entry_join_with_pins_is_a_semilattice`). So a pin is **lifted** only by a newer list the
+   join takes that lists the key live under an id at or below the pinned one, and the key is then listed under that
+   id: exactly the state the joined list held before the reload. Another pin never lifts it.
 4. **Which key holds an id** is computed when the set is read, never stored: among the keys that carry the id and are
    not revoked, the largest (byte order) is **active**; the others are **standby** (two devices linked concurrently
    under one id). A standby key is valid for nothing; the device sees it, revokes its own key and links again. Because
    the view is a function of the merged set, it does not depend on the order of merges, and a revoked key is never
-   active. **Contacts join and never replace**: a verifier that holds a list for the
+   active. A pinned key (point 3; only in a contact's reloaded list) takes part in the choice of its id and never holds
+   it: if the largest live key of an id is pinned, no key holds that id (fail closed), and a pinned key reads as
+   standby. A pin counts as an entry for every cap and room check. **Contacts join and never replace**: a verifier that holds a list for the
    account passes it to `VerifiedDeviceList::verify(bytes, keys, Some(&known))`; the received version must be higher,
    and the result is `known ⊔ received` with the received version. An owner device may publish a higher version that
    did not see a revocation yet (a list that was never merged); replacing the held list with it would bring the revoked
@@ -325,7 +334,11 @@ account to 127 device ids for its whole life, so:
       decode and map lookups. Otherwise both signatures under the keys of "Which keys verify" above (`XEdDSA` first,
       ML-DSA-65 only if it passed); a failure teaches nothing. The result is the held list with only those tombstones
       applied: a held key is marked revoked and keeps its id, an unknown key is added as revoked under the list's id.
-      No listed key, no addition, no id and no version of the stale list is taken.
+      No listed key, no addition, no id and no version of the stale list is taken. A pinned key of the held list
+      (point 3) is read as listed, both for the check that finds nothing new and for the result: a stale tombstone of a
+      pinned key is new (it revokes a live key), a pin counts for the room, and the stale step never lifts a pin (every
+      pinned key it does not revoke stays pinned; one view, `PinnedView` in
+      `crates/crypto/src/identity_records/device_list/reload.rs`, serves every such site).
    3. **A list that revives a key** (the `CONFLICT` list of ADR 0014 §2.4). A contact does not
       refuse it: point 4 joins, so a newer v6 that lists K (revoked in the held v4) and revokes J leaves K and J
       revoked, with v6's additions and version. The client keeps a `VerifiedDeviceList`, not the node's
@@ -337,7 +350,9 @@ account to 127 device ids for its whole life, so:
       for is never dropped, also one for a key the held list lacks. A fallback that marked revoked only the keys the
       held list has would drop that tombstone even with room for it, and a later newer list that lists that key, with
       a union under the cap, would then make it active for the contact although a verified list revoked it (reachable
-      only near the 1 024 lifetime entries, with a fork).
+      only near the 1 024 lifetime entries, with a fork). The pins of the held list count for the cap decision and the
+      room, and go through the same view as in the stale step (2): a tombstone of a pinned key revokes it, and the
+      fallback never lifts a pin, even when the received list lists the key under its id.
    4. **Both orders** (v4 revokes K and lists J; v6 lists K, revokes J and never saw v4). v4 then v6: the join is v6
       with K and J revoked. v6 then v4: the held list stays v6, K is learned from v4, K and J are revoked. The revoked
       set is the same in both orders. The active set can differ only by the additions of the lower list, which the
@@ -1892,3 +1907,4 @@ target: about 1 minute; cold build of `pigeon-proto` and `prost`: about 2 minute
 | 2026-11-08 | PS-1069 (technical-director TD-PS1069; SL-PS921 review item 5, security-lead pick (a), user delegated 2026-11-07) | 2.6 decrypt-then-bind steps 4 and 6 state what a refused message stores: nothing, except the revocations the stale step learned from the attached list (and a newer attached `IdentityDoc` that verified, only with them), in a transaction of its own that spends no prekey, stores no session and deletes the session rows of the keys it newly revoked (merge list, points 6.1, 6.2, 6.5 and 6.8; PS-921, `keep_what_was_learned`); before: "storing nothing" (step 4) and "stores nothing" (step 6). Same rule applied to four sentences that restated it: CB1 rule V4 (before: "nothing is stored, shown or acknowledged"); the revocation bullet of "Revocation and newer lists" (before: "The message is refused and nothing is stored."); the provenance bullet (before: "a refused or replayed message changes no stored state"); and the label "No store changes before bind", now "The open writes only copies" (before: "the stored session and identity records are unchanged until the commit of step 6"; the label is cited nowhere else). No other rule changes meaning |
 | 2026-11-08 | PS-1099 (technical-director TD-PS1099; SL-PS1092-REV FU1) | 2.6 "What nodes already see" and Decision B reason 3: the adapted sealed sender is a v1 card of milestone M4 (card PS-1081; spec §1, decision-log row of 2026-11-08), not Phase 2; "who sends to whom is not protected" holds until then. The dated rows below it stay as history. Placement only; no value, rule or wire change |
 | 2026-11-09 | PS-1082 (sdk-engineer SE-PS1082; SL-RULE-PS1069 F1 and F2, security-lead holder SL-HOLD-PS1082, review SL-PS1082-REV F1 and F2, user rule 2026-11-08: no residual without an end) | 2.6 decrypt-then-bind step 6 widened to the refused commit: the contact the stale step made is also stored (same transaction rules, same `keep_what_was_learned`) when the commit of a bound message refuses it for any reason (its one-time prekey already spent, a store error, a swap lost to another handle); a store that loses its own swap reads the contact again and accepts the attached records again, at most `OPEN_ATTEMPTS` times, and only a store lost on every attempt stores nothing and returns the error of the commit. Before: "when step 4 or 5 refuses the message (a fork that taught, a refused `IdentityDoc` next to a list that taught, no active holder, a failed CB1 binding), in a transaction of its own" and, in the list of what is stored nothing for, "or when the commit of a bound message fails (its one-time prekey already spent, a store error, a swap lost on every attempt)". No other rule changes meaning |
+| 2026-11-11 | PS-1124 (crypto-engineer CE-PS1124; holder SL-HOLD-PS1124 as amended by SL-HOLD-PS1124-CHK, escape SL-G4-REV-474 item 1) | 2.6 merge list: point 3 adds the pinned state of a contact's reloaded list and its join (smallest id over all sides, revoked wins, listed iff a listed side carries that id; still a semilattice) and the lift rule (only a newer joined list that lists the key live at or below the pinned id); point 4: a pinned key takes part in the choice of its id and never holds it, reads as standby, and counts for every cap and room check; points 6.2 and 6.3: the stale step and the cap fallback read a pin as listed through one view (a tombstone of a pinned key is new) and never lift a pin. Point 5 (the reload across a restart, format 4) is PS-474's. |

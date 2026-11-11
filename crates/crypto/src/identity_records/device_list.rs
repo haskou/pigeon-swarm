@@ -16,14 +16,16 @@
 //!
 //! a product of two semilattices (minimum, logical or), so the merge is
 //! commutative, associative and idempotent, and a revoked key stays revoked
-//! in every merge (proptests in `tests/it/identity_records_merge.rs`).
+//! in every merge (proptests in `tests/it/identity_records_merge.rs`). A
+//! contact's reload can also hold **pinned** keys (`reload`, `Entry::join`).
 //!
 //! **Which key holds an id** is a pure function of the set, computed when it
 //! is read: among the keys that are not revoked and carry that id, the
-//! largest (byte order) is **active**; the others are **standby** (two
-//! devices linked concurrently under one id; the loser sees `Standby`,
-//! revokes its own key and links again under a free id). Because the view is
-//! computed from the merged set, it never depends on the order of merges.
+//! largest (byte order) is **active** unless pinned (then no key is); the
+//! others are **standby** (two devices linked concurrently under one id; the
+//! loser sees `Standby`, revokes its own key and links again under a free id).
+//! The view is computed from the merged set, so it never depends on the order
+//! of merges.
 //!
 //! **Contacts join, never replace** (security-lead finding on PS-020):
 //! [`VerifiedDeviceList::verify`] takes the list the verifier already holds and
@@ -45,9 +47,9 @@ mod entry;
 mod learn;
 mod merge;
 pub mod observation;
-pub mod room;
+pub mod reload;
 
-use self::entry::{Entry, KeyBytes};
+use self::entry::{Entry, EntryState, KeyBytes};
 use super::{AccountKeys, RecordCodec, RecordSigner, next_version, verify_decoded_with};
 use crate::account::AccountId;
 use crate::device::DeviceId;
@@ -59,9 +61,9 @@ use crate::error::RecordError;
 pub enum DeviceStatus {
     /// The key holds this id: it may register and read mailboxes (spec §3.2).
     Active(DeviceId),
-    /// Not revoked, but a larger key holds the same id; not valid for
-    /// anything until that key is revoked. The device should revoke itself
-    /// and link again.
+    /// Not revoked, but a larger key holds the same id, or the key is pinned
+    /// by a contact's reload (`reload`); not valid for anything. The device
+    /// should revoke itself and link again.
     Standby(DeviceId),
     /// Revoked for good, under the id it had.
     Revoked(DeviceId),
@@ -86,7 +88,7 @@ impl DeviceSet {
     ///
     /// [`RecordError::DeviceKeyKnown`] if the key is already listed (active,
     /// standby or revoked: a revoked key never comes back);
-    /// [`RecordError::DeviceIdTaken`] if an active key holds the id;
+    /// [`RecordError::DeviceIdTaken`] if a live key (pins too) holds the id;
     /// [`RecordError::DeviceListFull`] if the set already has
     /// [`MAX_DEVICE_ENTRIES`] entries (a revocation still works then: it
     /// changes an entry, it adds none).
@@ -102,17 +104,10 @@ impl DeviceSet {
         if self.0.len() >= MAX_DEVICE_ENTRIES {
             return Err(RecordError::DeviceListFull);
         }
-        if self.active_key(device_id).is_some() {
+        if self.holder(device_id).is_some() {
             return Err(RecordError::DeviceIdTaken(device_id.get()));
         }
-        self.0.insert(
-            key_bytes,
-            Entry {
-                key,
-                device_id,
-                revoked: false,
-            },
-        );
+        self.0.insert(key_bytes, Entry::listed(key, device_id));
         Ok(())
     }
 
@@ -127,7 +122,7 @@ impl DeviceSet {
             .0
             .get_mut(&key.serialize())
             .ok_or(RecordError::UnknownDevice)?;
-        entry.revoked = true;
+        entry.state = EntryState::Revoked;
         Ok(())
     }
 
@@ -150,7 +145,7 @@ impl DeviceSet {
     #[must_use]
     pub fn status(&self, key: &DeviceAuthPublicKey) -> Option<DeviceStatus> {
         let entry = self.0.get(&key.serialize())?;
-        Some(if entry.revoked {
+        Some(if entry.is_revoked() {
             DeviceStatus::Revoked(entry.device_id)
         } else if self.active_key(entry.device_id) == Some(entry.key) {
             DeviceStatus::Active(entry.device_id)
@@ -160,25 +155,32 @@ impl DeviceSet {
     }
 
     /// The key that holds `device_id`: the largest key listed under it that
-    /// is not revoked.
+    /// is not revoked, or `None` if there is none or it is pinned.
     #[must_use]
     pub fn active_key(&self, device_id: DeviceId) -> Option<DeviceAuthPublicKey> {
-        // The map is in ascending key order, so the last match is the largest.
+        self.holder(device_id)
+            .filter(|entry| !entry.is_pinned())
+            .map(|entry| entry.key)
+    }
+
+    /// The winner of `device_id`: the largest live key under it, pinned or not
+    /// (the map is in ascending key order, so the last match).
+    fn holder(&self, device_id: DeviceId) -> Option<&Entry> {
         self.0
             .values()
-            .rfind(|entry| !entry.revoked && entry.device_id == device_id)
-            .map(|entry| entry.key)
+            .rfind(|entry| !entry.is_revoked() && entry.device_id == device_id)
     }
 
     /// The active devices and their keys, in ascending id order.
     #[must_use]
     pub fn active(&self) -> Vec<(DeviceId, DeviceAuthPublicKey)> {
-        let mut holders: BTreeMap<DeviceId, DeviceAuthPublicKey> = BTreeMap::new();
-        for entry in self.0.values().filter(|entry| !entry.revoked) {
+        let mut holders: BTreeMap<DeviceId, &Entry> = BTreeMap::new();
+        for entry in self.0.values().filter(|entry| !entry.is_revoked()) {
             // Ascending key order: a later key with the same id is larger.
-            holders.insert(entry.device_id, entry.key);
+            holders.insert(entry.device_id, entry);
         }
-        holders.into_iter().collect()
+        let listed = holders.into_values().filter(|entry| !entry.is_pinned());
+        listed.map(|entry| (entry.device_id, entry.key)).collect()
     }
 
     /// The revoked keys, in ascending key order.
@@ -186,7 +188,7 @@ impl DeviceSet {
     pub fn revoked(&self) -> Vec<DeviceAuthPublicKey> {
         self.0
             .values()
-            .filter(|entry| entry.revoked)
+            .filter(|entry| entry.is_revoked())
             .map(|entry| entry.key)
             .collect()
     }
@@ -248,8 +250,6 @@ pub struct VerifiedDeviceList {
     account_id: AccountId,
     version: u64,
     devices: DeviceSet,
-    /// Entries a reload dropped but the held state still counts against the cap (`room`).
-    freed_entries: usize,
 }
 
 impl VerifiedDeviceList {
@@ -264,10 +264,11 @@ impl VerifiedDeviceList {
     /// the received ones alone (security-lead finding on PS-020; ADR 0011
     /// section 2.6, merge list, point 4): an owner device may publish a higher version that
     /// did not see a revocation yet, and replacing would bring the revoked key
-    /// back. The result carries the received version. If the join, plus the
-    /// freed entries of `known` (`room`), would pass [`MAX_DEVICE_ENTRIES`], the result is `known` with the received
-    /// tombstones applied by the rule of [`Self::learn_from_stale`] and no
-    /// listed key added (a revocation the contact has room for is never lost).
+    /// back. The result carries the received version. If the join would pass
+    /// [`MAX_DEVICE_ENTRIES`] (pins count), the result is `known` with the
+    /// received tombstones applied by the rule of [`Self::learn_from_stale`],
+    /// no listed key added and no pin lifted (a revocation it has room for is
+    /// never lost).
     ///
     /// # Errors
     ///
@@ -297,24 +298,21 @@ impl VerifiedDeviceList {
         let received = DeviceSet::from_entries(&signed.fields.devices)?;
         let known_version = known.map(|known| known.version);
         verify_decoded_with(&signed, keys, None, known_version, before_signature)?;
-        let held = known.map(|known| (&known.devices, known.freed_entries));
-        let (devices, freed_entries) = merge::join_known(held, received)?;
+        let devices = merge::join_known(known.map(|known| &known.devices), received)?;
         Ok(Self {
             account_id: keys.account_id,
             version: signed.fields.version,
             devices,
-            freed_entries,
         })
     }
 
-    /// A list from stored parts (the node's join state, `device_join`); it
-    /// carries no freed entries (`room`).
+    /// A list from stored parts (the node's join state, `device_join`, which
+    /// holds no pins).
     pub(super) const fn stored(account_id: AccountId, version: u64, devices: DeviceSet) -> Self {
         Self {
             account_id,
             version,
             devices,
-            freed_entries: 0,
         }
     }
 
@@ -418,8 +416,12 @@ impl RecordSigner<'_> {
     ///
     /// # Errors
     ///
-    /// [`RecordError::Internal`] if a library refuses to sign.
+    /// [`RecordError::Internal`] if a library refuses to sign, or `devices`
+    /// holds a pin (a contact's reload state, never an owner's list).
     pub fn device_list(&self, version: u64, devices: &DeviceSet) -> Result<Vec<u8>, RecordError> {
+        if devices.holds_a_pin() {
+            return Err(RecordError::Internal);
+        }
         self.sign(DeviceList {
             account_id: *self.keys().account_id().as_bytes(),
             version,

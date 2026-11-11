@@ -210,7 +210,7 @@ impl ObservedSet {
         for (key_bytes, entry) in &self.entries {
             bytes.extend_from_slice(key_bytes);
             bytes.push(entry.device_id.get());
-            bytes.push(if entry.revoked {
+            bytes.push(if entry.is_revoked() {
                 STATE_REVOKED
             } else {
                 STATE_LISTED
@@ -320,7 +320,7 @@ fn own_key_ids_from(bytes: &[u8]) -> Result<BTreeSet<DeviceId>, ObservationError
 
 /// The state of one entry.
 const fn state_of(entry: &Entry) -> ObservedKeyState {
-    if entry.revoked {
+    if entry.is_revoked() {
         ObservedKeyState::Revoked
     } else {
         ObservedKeyState::Listed

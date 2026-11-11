@@ -53,28 +53,28 @@ fn method_value(list: &VerifiedDeviceList) {
 
 /// `restricted_to_allowed_pairs` through a method call.
 fn restricted_method_call(list: &VerifiedDeviceList) {
-    let _ = list.restricted_to_allowed_pairs(&[], &[]);
+    let _ = list.restricted_to_allowed_pairs(&[], &[], &[]);
 }
 
 /// `restricted_to_allowed_pairs` through the fully qualified path.
 fn restricted_ufcs(list: &VerifiedDeviceList) {
-    let _ = VerifiedDeviceList::restricted_to_allowed_pairs(list, &[], &[]);
+    let _ = VerifiedDeviceList::restricted_to_allowed_pairs(list, &[], &[], &[]);
 }
 
 /// `restricted_to_allowed_pairs` through the `<T>::` form.
 fn restricted_angle_bracket_form(list: &VerifiedDeviceList) {
-    let _ = <VerifiedDeviceList>::restricted_to_allowed_pairs(list, &[], &[]);
+    let _ = <VerifiedDeviceList>::restricted_to_allowed_pairs(list, &[], &[], &[]);
 }
 
 /// `restricted_to_allowed_pairs` through a type alias.
 fn restricted_through_an_alias(list: &Held) {
-    let _ = Held::restricted_to_allowed_pairs(list, &[], &[]);
+    let _ = Held::restricted_to_allowed_pairs(list, &[], &[], &[]);
 }
 
 /// `restricted_to_allowed_pairs` taken as a method value and called through it.
 fn restricted_method_value(list: &VerifiedDeviceList) {
     let apply = VerifiedDeviceList::restricted_to_allowed_pairs;
-    let _ = apply(list, &[], &[]);
+    let _ = apply(list, &[], &[], &[]);
 }
 
 fn main() {}

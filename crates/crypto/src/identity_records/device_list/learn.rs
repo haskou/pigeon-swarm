@@ -2,15 +2,17 @@
 //! The stale step of a verifier that holds a list
 //! ([`VerifiedDeviceList::learn_from_stale`]): the steps in the order of its
 //! documentation. The tombstone rule is the node's (`new_tombstones`,
-//! `with_tombstones`), not a copy of it.
+//! `with_tombstones`), not a copy of it, read through the one view of
+//! `reload` (a held list may hold pins: a tombstone of a pinned key is new, and
+//! no other pin is lifted).
 
 use pigeon_proto::identity_records::{DeviceEntry, DeviceList, DeviceState};
 
+use super::reload::PinnedView;
 use super::{DeviceSet, StaleListOutcome, VerifiedDeviceList};
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::RecordError;
-use crate::identity_records::device_join::stale::{new_tombstones, with_tombstones};
 use crate::identity_records::{AccountKeys, RecordCodec, verify_decoded};
 
 /// See [`VerifiedDeviceList::learn_from_stale`].
@@ -30,16 +32,16 @@ pub(super) fn learn_from_stale(
     if signed.fields.version > held.version {
         return Ok(StaleListOutcome::NotStale);
     }
-    let held_entries = held.devices.entries();
-    let tombstones = new_tombstones(&held_entries, &received.entries());
+    // The check for "nothing new" and the result read one view, so a
+    // tombstone of a pinned key is new on both.
+    let view = PinnedView::of(&held.devices);
+    let tombstones = view.new_tombstones(&received.entries());
     if tombstones.is_empty() {
         return Ok(StaleListOutcome::NothingNew);
     }
     verify_decoded(&signed, keys, None, None)?;
-    let devices = DeviceSet::from_entries(&with_tombstones(&held_entries, &tombstones)?)?;
-    Ok(StaleListOutcome::Learned(
-        held.with_devices_keeping_room(devices),
-    ))
+    let devices = view.applied(&tombstones)?;
+    Ok(StaleListOutcome::Learned(held.with_devices(devices)))
 }
 
 /// See [`VerifiedDeviceList::with_trusted_revocations`].
@@ -55,6 +57,6 @@ pub(super) fn with_trusted_revocations(
             state: DeviceState::Revoked,
         })
         .collect();
-    let devices = DeviceSet::from_entries(&with_tombstones(&held.devices.entries(), &tombstones)?)?;
-    Ok(held.with_devices_keeping_room(devices))
+    let devices = PinnedView::of(&held.devices).applied(&tombstones)?;
+    Ok(held.with_devices(devices))
 }

@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The versioned payload envelope (spec §8 seam 1, ADR 0012 row V21): the
+//! bytes inside the session-authenticated plaintext that say what a message
+//! carries. A message is a list of entries, each with its own kind, so one
+//! message can carry text beside a write grant (ADR 0021 §2.5, way 1).
+//!
+//! Layout, version 1, every number big-endian, no protobuf and no varint:
+//!
+//! | Offset | Bytes | Field |
+//! |---|---|---|
+//! | 0 | 1 | [`ENVELOPE_VERSION`] |
+//! | 1 | 1 | entry kind, a [`PayloadKind`] |
+//! | 2 | 4 | body length `n` (`u32`) |
+//! | 6 | `n` | body |
+//! | … | | the next entry: kind, length, body, up to the last byte |
+//!
+//! One value has one encoding: at least one entry; the last body ends exactly
+//! at the last byte; kinds strictly ascending, so there is at most one entry
+//! per kind and one order; every body has at least one byte (each planned
+//! body starts with a version or state byte of its own); lengths have a fixed
+//! width, so no padded form exists.
+//!
+//! Nothing here is signed or hashed. The envelope sits inside the padded
+//! Signal plaintext (the payload of the plain ratchet layout, ADR 0011 §2.6,
+//! or of the first-message frame), so the session authenticates it.
+//!
+//! # Kinds
+//! Only the kinds in [`PayloadKind`] decode. [`RESERVED_PAYLOAD_KINDS`] lists
+//! the values held for later kinds, so they are never reused; a reserved or
+//! unassigned value is [`PayloadEnvelopeError::UnknownKind`], and it is
+//! refused before its length is read (ADR 0011 §2.1, rule 2). `0x00` is never
+//! a kind, so a zeroed buffer never parses.
+//!
+//! # Network input
+//! [`EnvelopeLayout::locate`] compares the length of the bytes with
+//! [`MAX_ENVELOPE_BYTES`] before it reads any byte, then walks at most one
+//! entry header per kind. It never allocates by an input length and never
+//! reads a body: it returns ranges, and the plaintext stays in the caller's
+//! buffer. This crate holds no body, so the sender side is a plan check
+//! ([`check_plan`]) and a header builder ([`entry_header`]); the caller writes
+//! the version byte, then each header and body into its own buffer.
+//!
+//! The decoder is the authority: both carriers, the plain ratchet plaintext
+//! after unpadding and the first-message frame payload, go through
+//! [`EnvelopeLayout::locate`].
+
+use std::ops::Range;
+
+use thiserror::Error;
+
+/// The version byte at offset 0 (ADR 0012 row V21). The floor and the newest
+/// version are both 1: a reader accepts exactly this one and refuses every
+/// other byte, `0x00` included, as [`PayloadEnvelopeError::UnknownVersion`].
+pub const ENVELOPE_VERSION: u8 = 0x01;
+
+/// The most bytes of an envelope: the largest plaintext of spec §4.5, 258 048
+/// bytes (256 KiB minus the 4 KiB ciphertext overhead, `MAX_PLAINTEXT_BYTES`
+/// in `pigeon-crypto`), minus the 16 bytes of the plain ratchet header (the
+/// version, the 4-byte length and the 11 fresh bytes,
+/// `RATCHET_HEADER_BYTES` in `pigeon-core`). `pigeon-core` pins the equality
+/// with `padding::MAX_RATCHET_PAYLOAD_BYTES`, because this crate sits below
+/// both and cannot name them (ADR 0004).
+pub const MAX_ENVELOPE_BYTES: usize = 258_032;
+
+/// Bytes of an entry header: the kind and the 4-byte body length.
+pub const ENTRY_HEADER_BYTES: usize = 5;
+
+/// The most bytes of a write grant body: one grant record of ADR 0021 §2.5,
+/// 1 + 1 + 255 + 32 + 32 + 8. The equality with the record writer of
+/// `pigeon-crypto` is tested where the grant kind is built, not here.
+pub const MAX_WRITE_GRANT_BODY_BYTES: usize = 329;
+
+/// The most bytes of a text body: what is left of [`MAX_ENVELOPE_BYTES`] after
+/// the version byte and one entry header. The rules of the text body are
+/// later work; this is only the room of the container.
+pub const MAX_TEXT_BODY_BYTES: usize = MAX_ENVELOPE_BYTES - VERSION_BYTES - ENTRY_HEADER_BYTES;
+
+/// Bytes of the version at the start of an envelope.
+const VERSION_BYTES: usize = 1;
+
+/// The kind values held for later kinds (spec §8 seam 1, ADR 0021 §2.5 and
+/// ADR 0025 §2.8.6). They never decode today and are never reused for
+/// another meaning: `0x02` reply, `0x03` edit, `0x04` delete, `0x05`
+/// reaction, `0x06` receipt, `0x07` typing, `0x08` attachment descriptor,
+/// `0x09` sticker reference, `0x0A` call signal, `0x0B` poll, `0x0D` own
+/// device grant batch. `0x00` is never a kind and `0x0E` to `0xFF` are
+/// unassigned. A retired kind stays listed here as retired.
+pub const RESERVED_PAYLOAD_KINDS: [u8; 11] = [
+    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0D,
+];
+
+/// What an entry of the envelope carries: the closed list of the kinds that
+/// decode today. The value is the kind byte on the wire and never changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PayloadKind {
+    /// User text; the container kind, the rules of its body come later.
+    Text = 0x01,
+    /// A write grant, one grant record as `pigeon-crypto` writes it (ADR 0021
+    /// §2.5).
+    WriteGrant = 0x0C,
+}
+
+impl PayloadKind {
+    /// Every kind that decodes, in ascending wire order.
+    pub const ALL: [Self; 2] = [Self::Text, Self::WriteGrant];
+
+    /// The kind with this wire byte, or `None` for a reserved, unassigned or
+    /// zero byte.
+    #[must_use]
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0x01 => Some(Self::Text),
+            0x0C => Some(Self::WriteGrant),
+            _ => None,
+        }
+    }
+
+    /// The wire byte of this kind.
+    #[must_use]
+    pub const fn as_byte(self) -> u8 {
+        self as u8
+    }
+
+    /// The most body bytes an entry of this kind may carry.
+    #[must_use]
+    pub const fn max_body_bytes(self) -> usize {
+        match self {
+            Self::Text => MAX_TEXT_BODY_BYTES,
+            Self::WriteGrant => MAX_WRITE_GRANT_BODY_BYTES,
+        }
+    }
+}
+
+/// Why bytes are not one canonical envelope. Carries no content byte, so it
+/// is safe to log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum PayloadEnvelopeError {
+    /// More than [`MAX_ENVELOPE_BYTES`] bytes; refused before any byte is read.
+    #[error("the payload envelope is larger than the limit")]
+    TooLarge,
+    /// The version byte is not [`ENVELOPE_VERSION`].
+    #[error("the payload envelope version is not supported")]
+    UnknownVersion,
+    /// The envelope has no entry.
+    #[error("the payload envelope has no entry")]
+    Empty,
+    /// The bytes end inside an entry header or a body, or bytes too few for
+    /// an entry header follow the last entry.
+    #[error("the payload envelope ends inside an entry")]
+    Truncated,
+    /// An entry kind that is not in the closed list of [`PayloadKind`].
+    #[error("the payload envelope has an unknown entry kind")]
+    UnknownKind,
+    /// A kind repeats or is not above the kind before it.
+    #[error("the payload envelope entries are not in ascending kind order")]
+    KindOutOfOrder,
+    /// An entry with a body of zero bytes.
+    #[error("the payload envelope has an entry with an empty body")]
+    EmptyBody,
+    /// A body longer than the cap of its kind.
+    #[error("the payload envelope has an entry body over the cap of its kind")]
+    BodyTooLarge,
+}
+
+/// Where the bodies of one checked envelope are, as ranges into the bytes it
+/// was located in. Holds no body: `Debug` prints ranges only.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EnvelopeLayout {
+    text: Option<Range<usize>>,
+    write_grant: Option<Range<usize>>,
+}
+
+impl EnvelopeLayout {
+    /// Checks that `bytes` are one canonical envelope and finds its bodies.
+    /// The size is checked first, the version next, then each entry header;
+    /// nothing is allocated by a length from the bytes, and no body is read.
+    ///
+    /// # Errors
+    /// [`PayloadEnvelopeError::TooLarge`] past [`MAX_ENVELOPE_BYTES`];
+    /// [`PayloadEnvelopeError::Truncated`] for no bytes at all, an entry cut
+    /// short, or a leftover too short for an entry header (a trailing byte);
+    /// [`PayloadEnvelopeError::UnknownVersion`];
+    /// [`PayloadEnvelopeError::Empty`] for a version byte alone;
+    /// [`PayloadEnvelopeError::UnknownKind`] (before the length is read);
+    /// [`PayloadEnvelopeError::KindOutOfOrder`];
+    /// [`PayloadEnvelopeError::EmptyBody`];
+    /// [`PayloadEnvelopeError::BodyTooLarge`] (before the bytes are checked).
+    pub fn locate(bytes: &[u8]) -> Result<Self, PayloadEnvelopeError> {
+        if bytes.len() > MAX_ENVELOPE_BYTES {
+            return Err(PayloadEnvelopeError::TooLarge);
+        }
+        let version = bytes.first().ok_or(PayloadEnvelopeError::Truncated)?;
+        if *version != ENVELOPE_VERSION {
+            return Err(PayloadEnvelopeError::UnknownVersion);
+        }
+        if bytes.len() == VERSION_BYTES {
+            return Err(PayloadEnvelopeError::Empty);
+        }
+        let mut layout = Self::default();
+        let mut previous: Option<PayloadKind> = None;
+        let mut position = VERSION_BYTES;
+        while position < bytes.len() {
+            let (kind, body) = read_entry(bytes, position, previous)?;
+            position = body.end;
+            layout.set(kind, body);
+            previous = Some(kind);
+        }
+        Ok(layout)
+    }
+
+    /// The range of the body of `kind` in the located bytes, if the envelope
+    /// has an entry of that kind.
+    #[must_use]
+    pub const fn range(&self, kind: PayloadKind) -> Option<&Range<usize>> {
+        match kind {
+            PayloadKind::Text => self.text.as_ref(),
+            PayloadKind::WriteGrant => self.write_grant.as_ref(),
+        }
+    }
+
+    /// The body of `kind` inside `bytes`, which must be the bytes this layout
+    /// was located in; `None` when there is no such entry.
+    #[must_use]
+    pub fn body<'a>(&self, kind: PayloadKind, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        self.range(kind).and_then(|range| bytes.get(range.clone()))
+    }
+
+    fn set(&mut self, kind: PayloadKind, body: Range<usize>) {
+        match kind {
+            PayloadKind::Text => self.text = Some(body),
+            PayloadKind::WriteGrant => self.write_grant = Some(body),
+        }
+    }
+}
+
+/// Reads the entry that starts at `at`: its kind, then its body range. The
+/// kind is checked before the length is read, and the cap of the kind before
+/// the bytes the body would need.
+fn read_entry(
+    bytes: &[u8],
+    at: usize,
+    previous: Option<PayloadKind>,
+) -> Result<(PayloadKind, Range<usize>), PayloadEnvelopeError> {
+    let header = at
+        .checked_add(ENTRY_HEADER_BYTES)
+        .and_then(|end| bytes.get(at..end))
+        .ok_or(PayloadEnvelopeError::Truncated)?;
+    let (&kind_byte, length_bytes) = header
+        .split_first()
+        .ok_or(PayloadEnvelopeError::Truncated)?;
+    let kind = PayloadKind::from_byte(kind_byte).ok_or(PayloadEnvelopeError::UnknownKind)?;
+    if previous.is_some_and(|before| kind_byte <= before.as_byte()) {
+        return Err(PayloadEnvelopeError::KindOutOfOrder);
+    }
+    let length = body_length(length_bytes)?;
+    if length == 0 {
+        return Err(PayloadEnvelopeError::EmptyBody);
+    }
+    if length > kind.max_body_bytes() {
+        return Err(PayloadEnvelopeError::BodyTooLarge);
+    }
+    let start = at + ENTRY_HEADER_BYTES;
+    let end = start
+        .checked_add(length)
+        .filter(|end| *end <= bytes.len())
+        .ok_or(PayloadEnvelopeError::Truncated)?;
+    Ok((kind, start..end))
+}
+
+/// The body length of the 4 big-endian bytes of an entry header.
+fn body_length(length_bytes: &[u8]) -> Result<usize, PayloadEnvelopeError> {
+    let length = <[u8; 4]>::try_from(length_bytes).map_err(|_| PayloadEnvelopeError::Truncated)?;
+    usize::try_from(u32::from_be_bytes(length)).map_err(|_| PayloadEnvelopeError::BodyTooLarge)
+}
+
+/// Checks the entries a sender plans to write, as pairs of kind and body
+/// length in the order they would be written, and returns the total size of
+/// the envelope: the version byte, then each header and body.
+///
+/// # Errors
+/// [`PayloadEnvelopeError::Empty`] for no entry;
+/// [`PayloadEnvelopeError::KindOutOfOrder`] for a repeated or descending
+/// kind; [`PayloadEnvelopeError::EmptyBody`] and
+/// [`PayloadEnvelopeError::BodyTooLarge`] as [`entry_header`];
+/// [`PayloadEnvelopeError::TooLarge`] when the total passes
+/// [`MAX_ENVELOPE_BYTES`], so the caller never builds what [`EnvelopeLayout::locate`]
+/// refuses.
+pub fn check_plan(entries: &[(PayloadKind, usize)]) -> Result<usize, PayloadEnvelopeError> {
+    if entries.is_empty() {
+        return Err(PayloadEnvelopeError::Empty);
+    }
+    let mut total = VERSION_BYTES;
+    let mut previous: Option<PayloadKind> = None;
+    for &(kind, body_length) in entries {
+        entry_header(kind, body_length)?;
+        if previous.is_some_and(|before| kind.as_byte() <= before.as_byte()) {
+            return Err(PayloadEnvelopeError::KindOutOfOrder);
+        }
+        total = total
+            .checked_add(ENTRY_HEADER_BYTES)
+            .and_then(|sum| sum.checked_add(body_length))
+            .filter(|sum| *sum <= MAX_ENVELOPE_BYTES)
+            .ok_or(PayloadEnvelopeError::TooLarge)?;
+        previous = Some(kind);
+    }
+    Ok(total)
+}
+
+/// The header of an entry of `kind` whose body has `body_length` bytes: the
+/// kind byte and the length, 4 bytes big-endian.
+///
+/// # Errors
+/// [`PayloadEnvelopeError::EmptyBody`] for a length of zero;
+/// [`PayloadEnvelopeError::BodyTooLarge`] over the cap of the kind.
+pub fn entry_header(
+    kind: PayloadKind,
+    body_length: usize,
+) -> Result<[u8; ENTRY_HEADER_BYTES], PayloadEnvelopeError> {
+    if body_length == 0 {
+        return Err(PayloadEnvelopeError::EmptyBody);
+    }
+    if body_length > kind.max_body_bytes() {
+        return Err(PayloadEnvelopeError::BodyTooLarge);
+    }
+    let length = u32::try_from(body_length).map_err(|_| PayloadEnvelopeError::BodyTooLarge)?;
+    let [first, second, third, fourth] = length.to_be_bytes();
+    Ok([kind.as_byte(), first, second, third, fourth])
+}
+
+#[cfg(test)]
+mod tests;

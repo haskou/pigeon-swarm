@@ -34,6 +34,11 @@
 //! [`session_binding`] holds the CB1 session binding statement (ADR 0011 §2.6): the
 //! signing domain and the 190 bytes the initiating device signs (PS-481).
 //!
+//! [`payload_envelope`] holds the versioned payload envelope (spec §8 seam 1,
+//! ADR 0012 row V21): the version byte, the kind of each entry, the size limit
+//! and the one canonical layout, checked before any body is read. It depends on
+//! nothing else in the crate.
+//!
 //! `signing_domains` (tests only) is the registry of the domain prefixes signed
 //! with the device auth key and checks that no two are prefix-related (ADR 0001
 //! §2.3, addendum A4).
@@ -47,6 +52,7 @@ pub mod mailbox;
 mod mailbox_id;
 pub mod mailbox_v1;
 pub mod one_body;
+pub mod payload_envelope;
 pub mod session_binding;
 #[cfg(test)]
 mod signing_domains;

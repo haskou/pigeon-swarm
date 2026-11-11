@@ -1465,14 +1465,17 @@ cd ../new-pigeon-swarm-wt/ps-NNN
 DEV_WASM=1 bash tools/dev/group-mutants.sh /path/to/scratch/group-manifest.txt
 ```
 
-The runner copies itself and its library into a private directory and runs the copy (an edit of
-the files during a run changes nothing). It binds `./dev`, `docker` and `touch` as literals: no
+The runner copies itself, its library with the parts and the Python scripts next to it
+(`group-mutants-*.sh`, `group-mutants-*.py`) and the disk guard into a private directory and runs the copy (an edit of
+the files during a run changes nothing). The library refuses to load when a part is missing, a link, empty or
+truncated (its last line must be `# end of <file name>`). The runner copies the target file of a link and checks that copy,
+so it refuses an empty or truncated part and exits 2. It binds `./dev`, `docker` and `touch` as literals: no
 variable or option replaces them. The fixed order is: preflight; the card tier (`just flows`,
 `just reuse`, `just ci-crate <crates>`, then each `extra` stage, compiler cache on); a check of
 every patch with git; the killer list; the baseline; the mutants; `just ci-crate-review` last,
 whose clean and sweep purge every mutant artifact from the volume. No mutant runs after a red
 tier. Logs and a report (worktree, HEAD, the full tree hash, the volume, the sha256 of the
-manifest, of each patch and of the runner with its disk-guard copy, the free disk before each patch, each verdict with the
+manifest, of each patch and of the runner, its parts and its disk-guard copy, the free disk before each patch, each verdict with the
 names of the failing tests, and for a generated mutant the listed tests) go to the `outdir` of the manifest, one file per step; each verdict
 line is printed as soon as the mutant is done.
 
@@ -1579,7 +1582,7 @@ the whole call order (tier, lists, baseline, preflight, mutants, review last), n
 clone call, the mutant environment on every mutant call and only on those, a signal in the middle
 of a mutant that leaves the tree equal to the first hash, a present marker, the real runner with
 its self-copy and its literal bindings (variables of the environment are ignored). It then runs the
-cases against twenty-two planted-bug copies of the library (the revert hash check dropped, any
+cases against twenty-eight planted-bug copies of the library, its parts and its Python scripts (the three untracked-file plants named above, and: the revert hash check dropped, any
 nonzero exit counted as a kill, the build exit ignored, any build failure counted as unviable, the
 killer list check dropped, `touch`
 dropped, the rebuild after the revert dropped, `just node-prebuild` after the revert dropped,
@@ -1587,7 +1590,7 @@ mutants after a red tier, the review before the mutants, `DEV_MIN_FREE_GB=0` acc
 `--exclude-standard` in the hash, the INT, TERM and HUP traps dropped (one plant each), a non-Rust patched file with no `Compiling`
 requirement, a failed rebuild after a revert that does not stop the run, a recipe baseline keyed
 without `expect-line`, the baseline list of done keys matched as a substring, the volume not rechecked before a patch, the marker ignored, a timeout counted as a
-kill; the no-op copy comes first and must stay green) and requires each to be caught. The fake
+kill, the part check dropped, the tree hash length check dropped, the tree hash hex check dropped; the no-op copy comes first and must stay green) and requires each to be caught. The fake
 `touch` models the one fact that matters: cargo recompiles a package only when a file of it was
 touched since the last build.
 

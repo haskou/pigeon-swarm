@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of the in-place group mutant runner (tools/dev/group-mutants-lib.sh and
-# tools/dev/group-mutants.sh), with planted-bug controls.
+# Docker-free self-test of the in-place group mutant runner (tools/dev/group-mutants.sh, its library
+# tools/dev/group-mutants-lib.sh and the parts and Python scripts next to it), with planted-bug controls.
 #
 #   bash tools/dev/group-mutants-selftest.sh                 every case, then every planted bug
 #   bash tools/dev/group-mutants-selftest.sh --cases <dir> [--quiet] [case ...]
@@ -26,43 +26,48 @@ set -u
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 
-# The plants: <name> <old text> <new text>, applied to a copy of the library.
+# The plants: <name> <file> <old text> <new text>, applied to a copy of the library (the library and
+# every part and Python script next to it; the file is the one that holds the text).
 # shellcheck disable=SC2016
 PLANT_PY='
-import sys
-path, name = sys.argv[1], sys.argv[2]
+import os, sys
+where, name = sys.argv[1], sys.argv[2]
 P = {
- "M0 no-op copy": ("gm_say() {", "gm_say() {"),
- "revert hash check dropped": ("  gm_verify_tree \"after the revert of $_gm_id\"\n", "  :\n"),
- "any nonzero rc counted as a kill": ("    100) ;;\n    *) echo ERROR; return 0 ;;", "    100) ;;\n    *) echo KILLED; return 0 ;;"),
- "build rc ignored": ("  if [ \"$_gm_brc\" -ne 0 ]; then", "  if false; then"),
- "any build failure counted as unviable": ("    if [ \"$_gm_brc\" = 101 ] && gm_compile_error \"$_gm_dir/$2.log\"; then return 1; fi\n    return 3", "    return 1"),
- "killer list check dropped": ("          grep -qxF -- \"$_gm_binary $_gm_test\" \"$GM_RUN_DIR/list-$_gm_id.out\" ||", "          true ||"),
- "touch dropped": ("    \"$GM_TOUCH\" \"$GM_WORKTREE/$_gm_path\" || return 1", "    : \"$GM_WORKTREE/$_gm_path\" || return 1"),
- "post-revert rebuild dropped": ("    if ! gm_build_check \"$_gm_i\" build2; then", "    if false; then"),
- "node-prebuild after revert dropped": ("    if ! gm_dev_mutant just node-prebuild >\"$GM_RUN_DIR/$_gm_id/prebuild2.log\" 2>&1; then", "    if false; then"),
- "mutants run after a red tier": ("  if [ \"$GM_TIER_RED\" = 1 ]; then", "  if [ \"$GM_TIER_RED\" = 99 ]; then"),
- "review before mutants": ("  gm_check_patches\n  gm_check_killers", "  gm_dev_plain just ci-crate-review $GM_CRATES >/dev/null 2>&1\n  gm_check_patches\n  gm_check_killers"),
- "DEV_MIN_FREE_GB=0 accepted": ("if [ \"$GM_MIN_FREE_GB\" -lt \"$GM_DEFAULT_MIN_FREE_GB\" ]; then", "if [ \"$GM_MIN_FREE_GB\" -lt 0 ]; then"),
- "--exclude-standard in the hash": ("\"--others\", \"--exclude-per-directory=.gitignore\").split(", "\"--others\", \"--exclude-standard\").split("),
- "ignored untracked file accepted": ("        if path not in untracked:", "        if False:"),
- "untracked symlink accepted": ("        if os.path.islink(os.path.join(root, text)) or not os.path.isfile(os.path.join(root, text)):", "        if False:"),
- "--exclude-standard in the untracked set of the patch check": ("\"--others\", \"--exclude-per-directory=.gitignore\")[1]", "\"--others\", \"--exclude-standard\")[1]"),
- "trap dropped": ("  trap '\''gm_on_signal TERM'\'' TERM\n", "  :\n"),
- "non-Rust file adds no requirement": ("      *)\n        # Every other patched file too", "      *.rs | */Cargo.toml | Cargo.toml)\n        # Every other patched file too"),
- "post-revert failure does not stop the run": ("    if [ \"$GM_REVERT_BAD\" = 1 ]; then", "    if false; then"),
- "INT trap dropped": ("  trap '\''gm_on_signal INT'\'' INT\n", "  :\n"),
- "HUP trap dropped": ("  trap '\''gm_on_signal HUP'\'' HUP\n", "  :\n"),
- "just baseline key without expect-line": ("|${GM_M_RECIPE[$_gm_i]}|${GM_M_EXPECT_LINE[$_gm_i]}\"", "|${GM_M_RECIPE[$_gm_i]}\""),
- "volume not rechecked before a patch": ("gm_disk_check() {\n  gm_volume_idle\n", "gm_disk_check() {\n"),
- "baseline done-list matched as a substring": ("    if grep -qxF -- \"$_gm_key\" \"$GM_WORK/baselines-done\"; then", "    if grep -qF -- \"$_gm_key\" \"$GM_WORK/baselines-done\"; then"),
- "marker ignored": ("  if [ -e \"$GM_GITDIR/$GM_MARKER_NAME\" ]; then", "  if false; then"),
- "TIMEOUT mapped to a kill": ("  if [ \"$_gm_timed_out\" = 1 ]; then echo TIMEOUT; return 0; fi", "  if [ \"$_gm_timed_out\" = 1 ]; then echo KILLED; return 0; fi"),
+ "M0 no-op copy": ("group-mutants-lib.sh", "gm_say() {", "gm_say() {"),
+ "revert hash check dropped": ("group-mutants-mutant.sh", "  gm_verify_tree \"after the revert of $_gm_id\"\n", "  :\n"),
+ "any nonzero rc counted as a kill": ("group-mutants-verdicts.sh", "    100) ;;\n    *) echo ERROR; return 0 ;;", "    100) ;;\n    *) echo KILLED; return 0 ;;"),
+ "build rc ignored": ("group-mutants-mutant.sh", "  if [ \"$_gm_brc\" -ne 0 ]; then", "  if false; then"),
+ "any build failure counted as unviable": ("group-mutants-mutant.sh", "    if [ \"$_gm_brc\" = 101 ] && gm_compile_error \"$_gm_dir/$2.log\"; then return 1; fi\n    return 3", "    return 1"),
+ "killer list check dropped": ("group-mutants-preflight.sh", "          grep -qxF -- \"$_gm_binary $_gm_test\" \"$GM_RUN_DIR/list-$_gm_id.out\" ||", "          true ||"),
+ "touch dropped": ("group-mutants-patches.sh", "    \"$GM_TOUCH\" \"$GM_WORKTREE/$_gm_path\" || return 1", "    : \"$GM_WORKTREE/$_gm_path\" || return 1"),
+ "post-revert rebuild dropped": ("group-mutants-mutant.sh", "    if ! gm_build_check \"$_gm_i\" build2; then", "    if false; then"),
+ "node-prebuild after revert dropped": ("group-mutants-mutant.sh", "    if ! gm_dev_mutant just node-prebuild >\"$GM_RUN_DIR/$_gm_id/prebuild2.log\" 2>&1; then", "    if false; then"),
+ "mutants run after a red tier": ("group-mutants-run.sh", "  if [ \"$GM_TIER_RED\" = 1 ]; then", "  if [ \"$GM_TIER_RED\" = 99 ]; then"),
+ "review before mutants": ("group-mutants-run.sh", "  gm_check_patches\n  gm_check_killers", "  gm_dev_plain just ci-crate-review $GM_CRATES >/dev/null 2>&1\n  gm_check_patches\n  gm_check_killers"),
+ "DEV_MIN_FREE_GB=0 accepted": ("group-mutants-preflight.sh", "if [ \"$GM_MIN_FREE_GB\" -lt \"$GM_DEFAULT_MIN_FREE_GB\" ]; then", "if [ \"$GM_MIN_FREE_GB\" -lt 0 ]; then"),
+ "--exclude-standard in the hash": ("group-mutants-tree-hash.py", "\"--others\", \"--exclude-per-directory=.gitignore\").split(", "\"--others\", \"--exclude-standard\").split("),
+ "ignored untracked file accepted": ("group-mutants-patch-files.py", "        if path not in untracked:", "        if False:"),
+ "untracked symlink accepted": ("group-mutants-patch-files.py", "        if os.path.islink(os.path.join(root, text)) or not os.path.isfile(os.path.join(root, text)):", "        if False:"),
+ "--exclude-standard in the untracked set of the patch check": ("group-mutants-patch-files.py", "\"--others\", \"--exclude-per-directory=.gitignore\")[1]", "\"--others\", \"--exclude-standard\")[1]"),
+ "trap dropped": ("group-mutants-run.sh", "  trap '\''gm_on_signal TERM'\'' TERM\n", "  :\n"),
+ "non-Rust file adds no requirement": ("group-mutants-patches.sh", "      *)\n        # Every other patched file too", "      *.rs | */Cargo.toml | Cargo.toml)\n        # Every other patched file too"),
+ "post-revert failure does not stop the run": ("group-mutants-run.sh", "    if [ \"$GM_REVERT_BAD\" = 1 ]; then", "    if false; then"),
+ "INT trap dropped": ("group-mutants-run.sh", "  trap '\''gm_on_signal INT'\'' INT\n", "  :\n"),
+ "HUP trap dropped": ("group-mutants-run.sh", "  trap '\''gm_on_signal HUP'\'' HUP\n", "  :\n"),
+ "just baseline key without expect-line": ("group-mutants-preflight.sh", "|${GM_M_RECIPE[$_gm_i]}|${GM_M_EXPECT_LINE[$_gm_i]}\"", "|${GM_M_RECIPE[$_gm_i]}\""),
+ "volume not rechecked before a patch": ("group-mutants-mutant.sh", "gm_disk_check() {\n  gm_volume_idle\n", "gm_disk_check() {\n"),
+ "baseline done-list matched as a substring": ("group-mutants-preflight.sh", "    if grep -qxF -- \"$_gm_key\" \"$GM_WORK/baselines-done\"; then", "    if grep -qF -- \"$_gm_key\" \"$GM_WORK/baselines-done\"; then"),
+ "marker ignored": ("group-mutants-preflight.sh", "  if [ -e \"$GM_GITDIR/$GM_MARKER_NAME\" ]; then", "  if false; then"),
+ "part check dropped": ("group-mutants-lib.sh", "gm_check_parts || return 1\n", ":\n"),
+ "tree hash hex check dropped": ("group-mutants-lib.sh", "    '\'''\'' | *[!0-9a-f]*) return 1 ;;\n", "    '\'''\'') return 1 ;;\n"),
+ "tree hash length check dropped": ("group-mutants-lib.sh", "  [ \"${#_gm_th}\" = 64 ] || return 1\n", "  :\n"),
+ "TIMEOUT mapped to a kill": ("group-mutants-verdicts.sh", "  if [ \"$_gm_timed_out\" = 1 ]; then echo TIMEOUT; return 0; fi", "  if [ \"$_gm_timed_out\" = 1 ]; then echo KILLED; return 0; fi"),
 }
-old, new = P[name]
+file, old, new = P[name]
+path = os.path.join(where, file)
 text = open(path).read()
 if text.count(old) != 1:
-    sys.stderr.write("plant %r: the text occurs %d times, wanted once\n" % (name, text.count(old)))
+    sys.stderr.write("plant %r: the text occurs %d times in %s, wanted once\n" % (name, text.count(old), file))
     sys.exit(2)
 open(path, "w").write(text.replace(old, new))
 '
@@ -95,6 +100,9 @@ PLANTS=(
   "baseline done-list matched as a substring"
   "marker ignored"
   "TIMEOUT mapped to a kill"
+  "part check dropped"
+  "tree hash length check dropped"
+  "tree hash hex check dropped"
 )
 plant_cases() {
   case "$1" in
@@ -120,6 +128,8 @@ plant_cases() {
     "baseline done-list matched as a substring") echo just_baseline_keys_are_whole_lines ;;
     "marker ignored") echo stale_marker ;;
     "TIMEOUT mapped to a kill") echo timeout_is_never_a_kill ;;
+    "part check dropped") echo part_check_refuses_an_empty_sh_part part_check_refuses_a_truncated_sh_part part_check_refuses_an_empty_py_part part_check_refuses_a_linked_part ;;
+    "tree hash length check dropped" | "tree hash hex check dropped") echo tree_hash_must_be_64_lowercase_hex ;;
     *) echo '' ;;
   esac
 }
@@ -135,6 +145,8 @@ ALL_CASES=(
   runner_refuses_a_foreign_self_dir just_baseline_keys_are_whole_lines non_rust_file_needs_the_compiling_line
   revert_not_rebuilt_stops_the_run just_expect_line_is_checked_in_the_baseline volume_busy_before_a_patch
   untracked_patch_rules
+  part_check_refuses_an_empty_sh_part part_check_refuses_a_truncated_sh_part part_check_refuses_an_empty_py_part
+  part_check_refuses_a_linked_part tree_hash_must_be_64_lowercase_hex
 )
 
 # --- the harness ------------------------------------------------------------------------------
@@ -203,6 +215,11 @@ run_case() {
     revert_not_rebuilt_stops_the_run) case_revert_not_rebuilt_stops_the_run ;;
     just_expect_line_is_checked_in_the_baseline) case_just_expect_line_is_checked_in_the_baseline ;;
     volume_busy_before_a_patch) case_volume_busy_before_a_patch ;;
+    part_check_refuses_an_empty_sh_part) case_part_check_refuses_an_empty_sh_part ;;
+    part_check_refuses_a_truncated_sh_part) case_part_check_refuses_a_truncated_sh_part ;;
+    part_check_refuses_an_empty_py_part) case_part_check_refuses_an_empty_py_part ;;
+    part_check_refuses_a_linked_part) case_part_check_refuses_a_linked_part ;;
+    tree_hash_must_be_64_lowercase_hex) case_tree_hash_must_be_64_lowercase_hex ;;
     *) echo "unknown case: $1" >&2; exit 2 ;;
   esac
   if [ "$CASE_BAD" = 0 ]; then note "ok   $1"; else CASES_FAIL=$((CASES_FAIL + 1)); echo "FAIL $1"; fi
@@ -1267,6 +1284,11 @@ case_runner_end_to_end() {
   expect_out 'GREEN'
   grep -q '^runner-sha256 [0-9a-f]\{64\} [0-9a-f]\{64\} [0-9a-f]\{64\}$' "$FX"/out/group-mutants-*/report.txt || fail "the report lacks the runner hashes"
   [ -z "$(ls "$FX/tmp")" ] || fail "the self-copy was not removed: $(ls "$FX/tmp")"
+  local part
+  for part in "${GM_PARTS[@]}"; do
+    grep -q "^runner-part-sha256 $part [0-9a-f]\{64\}$" "$FX"/out/group-mutants-*/report.txt || fail "the report has no 64-hex hash line for the part $part"
+  done
+  [ "$(grep -c '^runner-part-sha256 ' "$FX"/out/group-mutants-*/report.txt)" = "${#GM_PARTS[@]}" ] || fail "the report does not hash exactly the listed parts"
   expect_tree
 }
 
@@ -1283,6 +1305,85 @@ case_runner_refuses_a_foreign_self_dir() {
   expect_rc 2
 }
 
+# A library directory with one part broken is refused at load (an emptied verdicts part would book
+# every mutant as KILLED). part_lib_copy makes a clean copy in $FX/lib; part_lib_load sources it in
+# a fresh shell and leaves the exit code in RC and the output in run.out.
+part_lib_copy() {
+  local part
+  mkdir -p "$FX/lib"
+  cp "$libdir/group-mutants-lib.sh" "$libdir/disk-guard.sh" "$here/group-mutants.sh" "$FX/lib/"
+  for part in "${GM_PARTS[@]}"; do cp "$libdir/$part" "$FX/lib/"; done
+}
+part_lib_load() {
+  bash -c '. "$1"' _ "$FX/lib/group-mutants-lib.sh" >"$FX/run.out" 2>&1
+  RC=$?
+}
+# The broken copy is refused with the part named.
+part_lib_expect_refused() { # <part name>
+  part_lib_load
+  expect_rc 1
+  expect_out "the part $1 is missing, a link, empty or truncated"
+}
+# The real runner copies the files, so it refuses an empty or truncated part too (it exits 2 and
+# removes its private copy; a link is copied as the file it points to).
+part_runner_expect_refused() {
+  { mf_head; mf_nextest m1 kill; } >"$MF"
+  ( cd "$WT" && TMPDIR=$FX/tmp PATH="$FX/bin:$PATH" bash "$FX/lib/group-mutants.sh" "$MF" ) >"$FX/run.out" 2>&1
+  RC=$?
+  expect_rc 2
+  expect_out "could not load the library"
+  [ -z "$(ls "$FX/tmp")" ] || fail "the self-copy was not removed: $(ls "$FX/tmp")"
+}
+
+case_part_check_refuses_an_empty_sh_part() {
+  fx_new part-empty-sh
+  part_lib_copy
+  part_lib_load
+  expect_rc 0
+  : >"$FX/lib/group-mutants-verdicts.sh"
+  part_lib_expect_refused group-mutants-verdicts.sh
+  part_runner_expect_refused
+}
+
+case_part_check_refuses_a_truncated_sh_part() {
+  fx_new part-truncated-sh
+  part_lib_copy
+  sed '$d' "$FX/lib/group-mutants-mutant.sh" >"$FX/lib/cut" && mv "$FX/lib/cut" "$FX/lib/group-mutants-mutant.sh"
+  part_lib_expect_refused group-mutants-mutant.sh
+  part_runner_expect_refused
+}
+
+case_part_check_refuses_an_empty_py_part() {
+  fx_new part-empty-py
+  part_lib_copy
+  : >"$FX/lib/group-mutants-package-of.py"
+  part_lib_expect_refused group-mutants-package-of.py
+  part_runner_expect_refused
+}
+
+case_part_check_refuses_a_linked_part() {
+  fx_new part-linked
+  part_lib_copy
+  mkdir -p "$FX/elsewhere"
+  mv "$FX/lib/group-mutants-stray-paths.py" "$FX/elsewhere/"
+  ln -s "$FX/elsewhere/group-mutants-stray-paths.py" "$FX/lib/group-mutants-stray-paths.py"
+  part_lib_expect_refused group-mutants-stray-paths.py
+}
+
+# A tree hash is 64 lowercase hex characters: a script that prints nothing, a short or an upper case
+# answer would make two hashes equal and the check of D6 empty.
+case_tree_hash_must_be_64_lowercase_hex() {
+  fx_new hash-format
+  local answer out
+  for answer in '' 'abc' 'ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789' \
+    'abcdef0123456789abcdef0123456789abcdef0123456789abcdef01234567890'; do
+    printf 'print("%s")\n' "$answer" >"$FX/hash-stub.py"
+    out=$(GM_PY_TREE_HASH=$FX/hash-stub.py GM_WORKTREE=$WT gm_tree_hash "$FX/snap.tmp") && fail "the answer '$answer' is taken for a tree hash"
+    [ -z "$out" ] || fail "a refused answer was printed: $out"
+  done
+  [ "${#H_BEFORE}" = 64 ] || fail "the real tree hash is not 64 characters"
+}
+
 # --- modes ------------------------------------------------------------------------------------
 
 cases_mode() {
@@ -1290,7 +1391,7 @@ cases_mode() {
   shift
   if [ "${1-}" = --quiet ]; then QUIET=1; shift; fi
   # shellcheck source=tools/dev/group-mutants-lib.sh
-  . "$libdir/group-mutants-lib.sh"
+  . "$libdir/group-mutants-lib.sh" || exit 2
   unset DEV_MIN_FREE_GB DEV_SCCACHE DEV_DOCKER_ARGS DEV_VOL_TARGET
   export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid
   T=$(mktemp -d "${TMPDIR:-/tmp}/group-mutants-selftest.XXXXXX") || exit 2
@@ -1313,8 +1414,12 @@ full_mode() {
   for name in "${PLANTS[@]}"; do
     dir=$work/$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_')
     mkdir -p "$dir"
-    cp "$here/group-mutants-lib.sh" "$here/disk-guard.sh" "$dir/"
-    python3 -I -c "$PLANT_PY" "$dir/group-mutants-lib.sh" "$name" || { echo "self-test broken: plant '$name' does not apply"; exit 2; }
+    cp "$here"/group-mutants-lib.sh "$here"/group-mutants-verdicts.sh "$here"/group-mutants-patches.sh \
+      "$here"/group-mutants-preflight.sh "$here"/group-mutants-mutant.sh "$here"/group-mutants-run.sh \
+      "$here"/group-mutants-manifest.py "$here"/group-mutants-tree-hash.py "$here"/group-mutants-patch-files.py \
+      "$here"/group-mutants-package-of.py "$here"/group-mutants-stray-paths.py "$here"/group-mutants-sha256.py \
+      "$here/disk-guard.sh" "$dir/"
+    python3 -I -c "$PLANT_PY" "$dir" "$name" || { echo "self-test broken: plant '$name' does not apply"; exit 2; }
     if [ "${name%% *}" = M0 ]; then
       if bash "$0" --cases "$dir" --quiet >"$dir/out" 2>&1; then
         echo "plant M0 (no-op copy): green, as it must be"

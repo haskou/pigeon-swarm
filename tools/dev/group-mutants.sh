@@ -8,8 +8,9 @@
 # killer tests on the group's own target volume, reverts, and proves after every revert that the
 # tree is byte for byte what it was. Order: card tier, patch and killer checks, baseline, mutants,
 # `ci-crate-review` last. It never clones a volume, never builds into the shared `pigeon-target`
-# and never lowers DEV_MIN_FREE_GB. Every check is in tools/dev/group-mutants-lib.sh; the
-# self-test is tools/dev/group-mutants-selftest.sh.
+# and never lowers DEV_MIN_FREE_GB. Every check is in tools/dev/group-mutants-lib.sh and the parts it
+# sources (group-mutants-*.sh, with the Python in group-mutants-*.py); the self-test is
+# tools/dev/group-mutants-selftest.sh.
 #
 # Exit: 0 green; 1 a mutant is not KILLED or the review is red; 2 usage or a bad manifest;
 # 80 WORKTREE-REFUSED, 81 VOLUME-REFUSED, 82 INDEX-REFUSED, 83 DISK-REFUSED, 84 TIER-RED,
@@ -19,14 +20,19 @@ set -u
 
 # Self-copy: bash reads a script while it runs, so an edit of this file or of the library by
 # another agent in the minutes a run takes would run half of the old text and half of the new.
-# The first stage copies the three files into a private directory and runs the copy, which
-# removes the directory when it ends. The copy checks that this very run made the directory:
-# a name of ours, a real directory owned by the caller, and an `owner` file holding its process id
-# (exec keeps the id). The hand-over is by arguments, never by the environment.
+# The first stage copies the runner, its library with every part and Python script, and the disk
+# guard into a private directory and runs the copy, which removes the directory when it ends. The
+# copy checks that this very run made the directory: a name of ours, a real directory owned by the
+# caller, and an `owner` file holding its process id (exec keeps the id). The hand-over is by
+# arguments, never by the environment.
 if [ "${1-}" != --self-copy ]; then
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || exit 2
   self_dir=$(mktemp -d "${TMPDIR:-/tmp}/group-mutants-self.XXXXXX") || exit 2
-  if ! cp "$here/group-mutants.sh" "$here/group-mutants-lib.sh" "$here/disk-guard.sh" "$self_dir/" ||
+  if ! cp "$here/group-mutants.sh" "$here/group-mutants-lib.sh" "$here/group-mutants-verdicts.sh" \
+    "$here/group-mutants-patches.sh" "$here/group-mutants-preflight.sh" "$here/group-mutants-mutant.sh" \
+    "$here/group-mutants-run.sh" "$here/group-mutants-manifest.py" "$here/group-mutants-tree-hash.py" \
+    "$here/group-mutants-patch-files.py" "$here/group-mutants-package-of.py" \
+    "$here/group-mutants-stray-paths.py" "$here/group-mutants-sha256.py" "$here/disk-guard.sh" "$self_dir/" ||
     ! echo "$$" >"$self_dir/owner"; then
     rm -rf "$self_dir"
     echo "group-mutants: could not copy the runner to $self_dir" >&2
@@ -50,7 +56,7 @@ if [ -L "$self_dir" ] || [ ! -d "$self_dir" ] || [ ! -O "$self_dir" ] || [ "$own
 fi
 
 # shellcheck source=tools/dev/group-mutants-lib.sh
-. "$self_dir/group-mutants-lib.sh"
+. "$self_dir/group-mutants-lib.sh" || { rm -rf "$self_dir"; echo "group-mutants: could not load the library in $self_dir" >&2; exit 2; }
 GM_SELF_DIR=$self_dir
 # The three commands the library runs, bound here as literals: ./dev of the worktree (the current
 # directory, checked by the library), docker, touch. No environment variable and no option can

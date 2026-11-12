@@ -4,7 +4,7 @@
 //! functions; this file also holds the helpers that other test modules use to
 //! make records.
 
-use std::num::NonZeroU64;
+use std::{num::NonZeroU64, time::Duration};
 
 use libp2p::PeerId;
 use pigeon_crypto::{
@@ -17,6 +17,7 @@ use pigeon_crypto::{
 use pigeon_proto::challenge::ChallengeNonce;
 
 use super::*;
+use crate::registration::rate::advance_clock;
 
 /// The owner device of one mailbox: it holds `MK` and signs records.
 pub(crate) struct Owner {
@@ -341,6 +342,40 @@ pub(crate) fn mailboxes_are_independent(registry: &dyn MailboxRegistry) {
     );
 }
 
+/// A new version and a repeat leave the count of registered mailboxes as it was,
+/// an insert adds one, a removal that deleted a row takes one, and a removal of
+/// an id that is not registered changes nothing (PS-1105, case C19).
+pub(crate) fn only_an_insert_and_a_removal_change_the_count(registry: &dyn MailboxRegistry) {
+    let (first, second) = (Owner::new(), Owner::new());
+    registry.register(&first.record(1), open(10)).unwrap();
+    registry.register(&second.record(1), open(10)).unwrap();
+    assert_eq!(registry.mailbox_count().unwrap(), 2);
+
+    let replacement = first.record(2);
+    assert_eq!(
+        registry.register(&replacement, open(10)).unwrap(),
+        RegisterOutcome::Updated
+    );
+    assert_eq!(registry.mailbox_count().unwrap(), 2, "a replace");
+    assert_eq!(
+        registry.register(&replacement, open(10)).unwrap(),
+        RegisterOutcome::AlreadyRegistered
+    );
+    assert_eq!(registry.mailbox_count().unwrap(), 2, "a keep");
+
+    assert!(!registry.remove(&Owner::new().id()).unwrap());
+    assert_eq!(registry.mailbox_count().unwrap(), 2, "an unknown id");
+    assert!(registry.remove(&first.id()).unwrap());
+    assert_eq!(registry.mailbox_count().unwrap(), 1, "a removal");
+    assert!(!registry.remove(&first.id()).unwrap());
+    assert_eq!(registry.mailbox_count().unwrap(), 1, "a second removal");
+    assert_eq!(
+        registry.register(&first.record(3), open(10)).unwrap(),
+        RegisterOutcome::Registered
+    );
+    assert_eq!(registry.mailbox_count().unwrap(), 2, "an insert again");
+}
+
 /// Runs the whole contract, each part on its own fresh registry.
 pub(crate) fn contract(fresh: impl Fn() -> Box<dyn MailboxRegistry>) {
     registers_and_repeats(&*fresh());
@@ -351,6 +386,146 @@ pub(crate) fn contract(fresh: impl Fn() -> Box<dyn MailboxRegistry>) {
     closed_admission_refuses_only_new_mailboxes(&*fresh());
     the_quota_covers_new_mailboxes_only(&*fresh());
     mailboxes_are_independent(&*fresh());
+    only_an_insert_and_a_removal_change_the_count(&*fresh());
+}
+
+/// The commit bound of one mailbox (PS-1105, case C15), in the order of the
+/// holder: an insert is accepted and charged; a thousand repeats of the held
+/// record, a thousand records of an older version and a thousand bad signatures
+/// charge nothing; fifteen replaces are all accepted (sixteen commits, the
+/// burst); then the next new version is `CommitRate`, with no write transaction.
+/// An empty bucket changes no other answer (the tail), and another mailbox is
+/// unaffected.
+///
+/// `while_writes_are_blocked` runs its body while a second connection holds the
+/// write lock, if the adapter has one: a `CommitRate` that opened a write
+/// transaction would wait for it and fail with a store error. The whole test
+/// runs in well under a minute, so a refill (one commit a minute) can only fail
+/// it, never pass it.
+pub(crate) fn a_commit_bound_charges_accepted_commits_only(
+    registry: &dyn MailboxRegistry,
+    while_writes_are_blocked: &dyn Fn(&mut dyn FnMut()),
+) {
+    let owner = Owner::new();
+    let held = owner.record(5);
+    assert_eq!(
+        registry.register(&held, open(10)).unwrap(),
+        RegisterOutcome::Registered
+    );
+    for _ in 0..1_000 {
+        assert_eq!(
+            registry.register(&held, open(10)).unwrap(),
+            RegisterOutcome::AlreadyRegistered
+        );
+    }
+    for _ in 0..1_000 {
+        assert_eq!(
+            registry.register(&owner.record(4), open(10)).unwrap(),
+            refused(MailboxRegistrationError::VersionNotAboveFloor)
+        );
+    }
+    let forged = with_swapped_write_key(&held);
+    for _ in 0..1_000 {
+        assert_eq!(
+            registry.register(&forged, open(10)).unwrap(),
+            refused(MailboxRegistrationError::InvalidSignature)
+        );
+    }
+    let mut last = held;
+    for version in 6..=20 {
+        last = owner.record(version);
+        assert_eq!(
+            registry.register(&last, open(10)).unwrap(),
+            RegisterOutcome::Updated,
+            "replace {version} is commit {} of 16",
+            version - 4
+        );
+    }
+
+    while_writes_are_blocked(&mut || {
+        assert_eq!(
+            registry.register(&owner.record(21), open(10)).unwrap(),
+            RegisterOutcome::Refused(RegisterRefusal::CommitRate)
+        );
+    });
+    assert_eq!(registry.registration(&owner.id()).unwrap(), Some(last));
+
+    // An empty bucket changes no other answer.
+    assert_eq!(
+        registry.register(&last, open(10)).unwrap(),
+        RegisterOutcome::AlreadyRegistered
+    );
+    assert_eq!(
+        registry.register(&owner.record(19), open(10)).unwrap(),
+        refused(MailboxRegistrationError::VersionNotAboveFloor)
+    );
+    assert_eq!(
+        registry
+            .register(&with_swapped_write_key(&last), open(10))
+            .unwrap(),
+        refused(MailboxRegistrationError::InvalidSignature)
+    );
+    assert_eq!(
+        registry
+            .register(&Owner::new().record(1), open(10))
+            .unwrap(),
+        RegisterOutcome::Registered,
+        "another mailbox has its own bucket"
+    );
+}
+
+/// Replays of older signed versions cannot hold back the newest one (the mark
+/// of the bucket, finding of the review of PS-1105, case C22). The node holds
+/// version 1 and lags: another party holds the versions 2 to 20 of the same
+/// mailbox, each a valid new version here. Sixteen of them drain the bucket;
+/// the newest is refused `CommitRate`. At the refill a lower version is refused
+/// `CommitRate` too, with the token still there, so the newest then takes it.
+/// The clock moves by `advance_clock`, a test seam of the bucket module, so the
+/// refill needs no sleep.
+pub(crate) fn a_replay_of_older_versions_cannot_hold_back_the_newest(
+    registry: &dyn MailboxRegistry,
+) {
+    let owner = Owner::new();
+    let versions: Vec<MailboxRegistration> =
+        (1..=20).map(|version| owner.record(version)).collect();
+    let commit_rate = RegisterOutcome::Refused(RegisterRefusal::CommitRate);
+    assert_eq!(
+        registry.register(&versions[0], open(10)).unwrap(),
+        RegisterOutcome::Registered
+    );
+    // Versions 2 to 16 are the other fifteen commits of the burst.
+    for record in &versions[1..16] {
+        assert_eq!(
+            registry.register(record, open(10)).unwrap(),
+            RegisterOutcome::Updated,
+            "version {}",
+            record.version()
+        );
+    }
+    assert_eq!(
+        registry.register(&versions[19], open(10)).unwrap(),
+        commit_rate,
+        "the newest version meets an empty bucket"
+    );
+
+    advance_clock(Duration::from_mins(1));
+    // A token is there now, and a replay of an older version must not take it.
+    for _ in 0..3 {
+        assert_eq!(
+            registry.register(&versions[16], open(10)).unwrap(),
+            commit_rate,
+            "version 17 is below the version refused before"
+        );
+    }
+    assert_eq!(
+        registry.register(&versions[19], open(10)).unwrap(),
+        RegisterOutcome::Updated,
+        "the newest version takes the refilled token"
+    );
+    assert_eq!(
+        registry.registration(&owner.id()).unwrap(),
+        Some(versions[19])
+    );
 }
 
 #[test]
@@ -359,7 +534,7 @@ fn the_memory_registry_meets_the_contract() {
 }
 
 /// `decide_verified` on a record whose signature verifies, with a count that
-/// records how often it is asked.
+/// records how often it is asked, and a commit bucket that always has a token.
 fn decide_counting(
     record: &MailboxRegistration,
     floor: &StoredFloor,
@@ -376,6 +551,7 @@ fn decide_counting(
             Ok(registered)
         },
         admission,
+        || true,
     )
     .unwrap();
     (decision, calls.get())
@@ -551,18 +727,105 @@ fn a_failing_count_is_an_error_not_an_admission() {
         &StoredFloor::Unset,
         || Err(rusqlite::Error::InvalidQuery.into()),
         open(5),
+        || true,
     );
     assert!(result.is_err());
 }
 
 #[test]
 fn a_record_refused_for_the_quota_pays_the_count_once() {
-    // The quota refusal is the one refusal that counts (ADR 0021 section 2.14,
-    // `T_count(N)`): the count is asked exactly once and decides it.
+    // The quota refusal is the one refusal that asks for the count (the adapter
+    // keeps it, ADR 0021 section 2.14): it is asked exactly once and decides it.
     let (decision, calls) =
         decide_counting(&Owner::new().record(1), &StoredFloor::Unset, 5, open(5));
     assert_eq!(
         (decision, calls),
         (Decision::Refuse(RegisterRefusal::QuotaExceeded), 1)
+    );
+}
+
+#[test]
+fn the_memory_registry_does_not_let_a_replay_hold_back_the_newest_version() {
+    a_replay_of_older_versions_cannot_hold_back_the_newest(&MemoryMailboxRegistry::new());
+}
+
+#[test]
+fn the_memory_registry_bounds_the_commits_of_one_mailbox() {
+    a_commit_bound_charges_accepted_commits_only(&MemoryMailboxRegistry::new(), &|body| body());
+}
+
+/// `decide_verified` on its own: the bucket is asked for a decision to store
+/// and for nothing else, so an empty bucket changes no other answer.
+fn decide_with_bucket(
+    record: &MailboxRegistration,
+    floor: &StoredFloor,
+    admission: AdmissionPolicy,
+) -> (Decision, usize) {
+    let asked = std::cell::Cell::new(0_usize);
+    let verified = record.verify_signature().unwrap();
+    let decision = decide_verified(
+        &verified,
+        floor,
+        || Ok(0),
+        admission,
+        || {
+            asked.set(asked.get() + 1);
+            false
+        },
+    )
+    .unwrap();
+    (decision, asked.get())
+}
+
+#[test]
+fn an_empty_bucket_refuses_an_insert_and_a_replace_as_commit_rate() {
+    let owner = Owner::new();
+    let held = owner.record(1);
+    let limited = Decision::Refuse(RegisterRefusal::CommitRate);
+    assert_eq!(
+        decide_with_bucket(&owner.record(2), &StoredFloor::Held(held), open(5)),
+        (limited, 1)
+    );
+    assert_eq!(
+        decide_with_bucket(&owner.record(2), &StoredFloor::Unset, open(5)),
+        (limited, 1)
+    );
+}
+
+#[test]
+fn the_bucket_is_not_asked_for_a_repeat_a_refusal_or_a_closed_node() {
+    let owner = Owner::new();
+    let held = owner.record(3);
+    // A repeat, a version below the floor, a closed node and a full quota.
+    assert_eq!(
+        decide_with_bucket(&held, &StoredFloor::Held(held), open(5)),
+        (Decision::Keep, 0)
+    );
+    let (decision, asked) = decide_with_bucket(&owner.record(2), &StoredFloor::Held(held), open(5));
+    assert!(matches!(
+        decision,
+        Decision::Refuse(RegisterRefusal::Record(_))
+    ));
+    assert_eq!(asked, 0);
+    assert_eq!(
+        decide_with_bucket(&owner.record(4), &StoredFloor::Unset, closed()),
+        (Decision::Refuse(RegisterRefusal::Closed), 0)
+    );
+    let verified = owner.record(4).verify_signature().unwrap();
+    let asked = std::cell::Cell::new(0_usize);
+    let decision = decide_verified(
+        &verified,
+        &StoredFloor::Unset,
+        || Ok(5),
+        open(5),
+        || {
+            asked.set(asked.get() + 1);
+            false
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        (decision, asked.get()),
+        (Decision::Refuse(RegisterRefusal::QuotaExceeded), 0)
     );
 }

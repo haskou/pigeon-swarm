@@ -28,8 +28,14 @@
 //! transaction. On a closed node (the default) an unauthenticated sender
 //! forces none; on an open node a record for a new id writes at most
 //! `max_mailboxes` times over the life of the node; a new version of a held
-//! mailbox needs the mailbox key and is bounded by the per-prefix `Register`
-//! rate of the node (`crate::registration::rate`).
+//! mailbox needs a record signed with the mailbox key and is bounded by the
+//! per-prefix `Register` rate of the node and, per mailbox, by its commit bucket
+//! (`MailboxCommitBuckets`, `crate::registration::rate`): at most
+//! `MAILBOX_COMMIT_BURST` accepted commits at once and `MAILBOX_COMMITS_PER_HOUR`
+//! an hour, however many prefixes the sender uses, and replays of older signed
+//! versions cannot hold back the newest one (the mark of the bucket). Every
+//! adapter and the replication intake (PS-124) must reach the store through
+//! `decide_verified`, which asks for that bucket.
 //!
 //! [`SqliteMailboxStore`](crate::store::SqliteMailboxStore) is the node's
 //! registry; [`MemoryMailboxRegistry`] is for unit tests.
@@ -47,7 +53,13 @@ use pigeon_crypto::{
 };
 use pigeon_proto::mailbox::MailboxId;
 
-use crate::{registration::AdmissionPolicy, store::StoreError};
+use crate::{
+    registration::{
+        AdmissionPolicy,
+        rate::{MailboxCommitBuckets, commit_clock},
+    },
+    store::StoreError,
+};
 
 /// What the registry holds for a mailbox id, owned (the borrowed form is
 /// [`VersionFloor`]).
@@ -86,6 +98,10 @@ pub enum RegisterRefusal {
     /// The mailbox is new here and the registry already holds the most
     /// mailboxes allowed; nothing was removed to make room.
     QuotaExceeded,
+    /// The record would be stored, but its mailbox has used the commits its
+    /// bucket allows for now; it can be sent again later. Answered
+    /// `QUOTA_EXCEEDED` on the wire, as the owner's retry is the same.
+    CommitRate,
     /// The record breaks a rule of ADR 0021 section 2.3 (version floor, equal
     /// version with other bytes, signature).
     Record(MailboxRegistrationError),
@@ -178,11 +194,20 @@ pub(crate) fn verify_before_lock(
 /// called at most once, and only when the record is a new version, is for an id
 /// that is not held, and the owner admits new mailboxes: every refusal before
 /// that point (floor, repeat, closed node) and a new version of a held record
-/// cost no count. A record refused for the quota *does* pay the count: on
-/// `SQLite` that is a table scan under the store lock, which ADR 0021 section
-/// 2.14 prices as `T_count(N)`. A record for an id that is held is never
+/// cost no count. A record refused for the quota pays the count too, but the
+/// adapter keeps it (`SQLite`: the count of the last read and the
+/// `data_version` it was read at, so the refusal runs no scan under the store
+/// lock, ADR 0021 section 2.14). A record for an id that is held is never
 /// counted against the quota or the admission switch; a record for an id with
 /// only a tombstone is a new mailbox again.
+///
+/// `has_commit_token` asks the commit bucket of the mailbox (the adapter's
+/// `MailboxCommitBuckets`, for the version of the record). It is pure, and
+/// called only for a decision to store (`Insert` or `Replace`) after
+/// admission: a repeat or a refusal never reads the bucket, so an empty bucket
+/// changes no other answer. `false` makes the decision
+/// [`RegisterRefusal::CommitRate`]. The adapter charges the bucket after the
+/// commit and marks a `CommitRate` refusal, both under its lock, never here.
 ///
 /// # Errors
 /// The error of `count_registered`, when it is called and fails.
@@ -191,16 +216,23 @@ pub(crate) fn decide_verified(
     floor: &StoredFloor,
     count_registered: impl FnOnce() -> Result<u64, StoreError>,
     admission: AdmissionPolicy,
+    has_commit_token: impl FnOnce() -> bool,
 ) -> Result<Decision, StoreError> {
-    Ok(match verified.check_floor(&floor.as_floor()) {
-        Err(error) => Decision::Refuse(RegisterRefusal::Record(error)),
-        Ok(RegistrationOutcome::Repeat) => Decision::Keep,
+    let decision = match verified.check_floor(&floor.as_floor()) {
+        Err(error) => return Ok(Decision::Refuse(RegisterRefusal::Record(error))),
+        Ok(RegistrationOutcome::Repeat) => return Ok(Decision::Keep),
         Ok(RegistrationOutcome::Newer) => match floor {
             StoredFloor::Held(_) => Decision::Replace,
             StoredFloor::Unset | StoredFloor::Tombstone { .. } => {
                 admit_new(count_registered, admission)?
             }
         },
+    };
+    let stores = matches!(decision, Decision::Insert | Decision::Replace);
+    Ok(if stores && !has_commit_token() {
+        Decision::Refuse(RegisterRefusal::CommitRate)
+    } else {
+        decision
     })
 }
 
@@ -294,6 +326,7 @@ pub struct MemoryMailboxRegistry {
 struct MemoryState {
     records: HashMap<MailboxId, MailboxRegistration>,
     tombstones: HashMap<MailboxId, u64>,
+    commits: MailboxCommitBuckets,
 }
 
 impl MemoryState {
@@ -335,18 +368,28 @@ impl MailboxRegistry for MemoryMailboxRegistry {
             Ok(signed) => signed,
             Err(refusal) => return Ok(refusal),
         };
-        let mut state = self.state();
+        let mut guard = self.state();
         let mailbox_id = *signed.mailbox_id();
-        let floor = state.floor(&mailbox_id);
+        let floor = guard.floor(&mailbox_id);
+        let MemoryState {
+            records,
+            tombstones,
+            commits,
+        } = &mut *guard;
+        let version = signed.record().version();
         let decision = decide_verified(
             signed.verified(),
             &floor,
-            || Ok(state.records.len() as u64),
+            || Ok(records.len() as u64),
             admission,
+            || commits.has_token(&mailbox_id, version, commit_clock()),
         )?;
         if matches!(decision, Decision::Insert | Decision::Replace) {
-            state.tombstones.remove(&mailbox_id);
-            state.records.insert(mailbox_id, *signed.record());
+            tombstones.remove(&mailbox_id);
+            records.insert(mailbox_id, *signed.record());
+            commits.charge(&mailbox_id, commit_clock());
+        } else if decision == Decision::Refuse(RegisterRefusal::CommitRate) {
+            commits.mark_refused(&mailbox_id, version);
         }
         Ok(outcome_of(decision))
     }

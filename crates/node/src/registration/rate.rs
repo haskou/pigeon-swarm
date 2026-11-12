@@ -40,6 +40,9 @@
 //! the standard library, not measured): about 16 MiB at the default cap of 65536.
 //! A restart clears the table.
 //!
+//! The bound on the commits one mailbox may cause, which reuses this arithmetic,
+//! is the child module `mailbox_commits` ([`MailboxCommitBuckets`]).
+//!
 //! The arithmetic is in integers, in units of 1/3 600 000 000 000 of a request:
 //! a bucket gains `per_hour` units every nanosecond, so a long-lived bucket never
 //! drifts. The clock is monotonic ([`Instant`]); a step backwards refills
@@ -53,6 +56,12 @@ use std::{
 };
 
 use crate::connection_gate::SourcePrefix;
+
+mod mailbox_commits;
+#[cfg(test)]
+pub(crate) use mailbox_commits::advance_clock;
+pub(crate) use mailbox_commits::now as commit_clock;
+pub use mailbox_commits::{MAILBOX_COMMIT_BURST, MAILBOX_COMMITS_PER_HOUR, MailboxCommitBuckets};
 
 /// Nanoseconds in an hour, which is also the units of one request: with
 /// `per_hour` units gained per nanosecond, one request takes exactly
@@ -134,6 +143,26 @@ impl RegisterRate {
         u64::try_from(elapsed.as_nanos())
             .unwrap_or(u64::MAX)
             .saturating_mul(u64::from(self.per_hour))
+    }
+
+    /// `entry` brought up to date at `now`. `now` going backwards refills
+    /// nothing and does not rewind the bucket's clock.
+    fn refreshed(self, mut entry: Entry, now: Instant) -> Entry {
+        let elapsed = now.saturating_duration_since(entry.refreshed_at);
+        entry.refreshed_at = entry.refreshed_at.max(now);
+        entry.units = entry
+            .units
+            .saturating_add(self.gain(elapsed))
+            .min(self.capacity());
+        entry
+    }
+
+    /// When `entry` will be full again.
+    fn full_at(self, entry: &Entry) -> Instant {
+        let missing = self.capacity().saturating_sub(entry.units);
+        // `per_hour` units gained per nanosecond.
+        let nanos = missing.div_ceil(u64::from(self.per_hour));
+        entry.refreshed_at + Duration::from_nanos(nanos)
     }
 }
 
@@ -259,24 +288,14 @@ impl RegisterLimiter {
         }
     }
 
-    /// `entry` brought up to date at `now`. `now` going backwards refills
-    /// nothing and does not rewind the bucket's clock.
-    fn refreshed(&self, mut entry: Entry, now: Instant) -> Entry {
-        let elapsed = now.saturating_duration_since(entry.refreshed_at);
-        entry.refreshed_at = entry.refreshed_at.max(now);
-        entry.units = entry
-            .units
-            .saturating_add(self.rate.gain(elapsed))
-            .min(self.rate.capacity());
-        entry
+    /// `entry` brought up to date at `now` ([`RegisterRate::refreshed`]).
+    fn refreshed(&self, entry: Entry, now: Instant) -> Entry {
+        self.rate.refreshed(entry, now)
     }
 
-    /// When `entry` will be full again.
+    /// When `entry` will be full again ([`RegisterRate::full_at`]).
     fn full_at(&self, entry: &Entry) -> Instant {
-        let missing = self.rate.capacity().saturating_sub(entry.units);
-        // `per_hour` units gained per nanosecond.
-        let nanos = missing.div_ceil(u64::from(self.rate.per_hour));
-        entry.refreshed_at + Duration::from_nanos(nanos)
+        self.rate.full_at(entry)
     }
 
     /// Stores `entry` for `source` under its new place in the order index.

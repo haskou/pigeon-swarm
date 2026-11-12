@@ -19,7 +19,8 @@ use pigeon_proto::mailbox::MailboxId;
 use rusqlite::Connection;
 
 use super::{MIN_MAILBOX_BYTES, StoreError, StoreLimits, mailbox_byte_cap_over};
-use crate::storage_policy;
+use crate::{registration::rate::MailboxCommitBuckets, storage_policy};
+use registry::RegisteredCount;
 use stand_in::StandInRecord;
 
 /// The floor of the share of a mailbox that `open` enforces. The unit tests of
@@ -52,6 +53,10 @@ pub struct SqliteMailboxStore {
 /// 41 times the blob count in the measurement of ADR 0021 section 2.14. A second
 /// process writing the same file is not seen until the store reopens, as with
 /// `total_bytes`.
+///
+/// The registered-mailbox count is kept here too, but it *does* see a second
+/// process: it is read again when `PRAGMA data_version` says another connection
+/// committed ([`RegisteredCount`]), because the quota must hold across handles.
 #[derive(Debug)]
 struct SqliteInner {
     conn: Connection,
@@ -59,6 +64,11 @@ struct SqliteInner {
     /// Bytes of the mailboxes that hold blobs; at most the held mailboxes,
     /// because a `Put` reaches the store only for a registered one.
     mailbox_bytes: HashMap<MailboxId, u64>,
+    /// The registered mailboxes, counted once at open and kept by bookkeeping.
+    registered: RegisteredCount,
+    /// The accepted `Register` commits of each mailbox this handle made, which
+    /// a restart forgets (per handle, `MailboxCommitBuckets`).
+    commits: MailboxCommitBuckets,
 }
 
 impl SqliteMailboxStore {
@@ -109,7 +119,9 @@ impl SqliteMailboxStore {
         registry_schema::prepare(&mut conn)?;
         conn.execute_batch(blobs::SCHEMA)?;
         let stored = blobs::stored_bytes(&conn)?;
-        let held = registry::count_registrations(&conn)?;
+        // The first `current` of a new count reads `data_version` and then counts.
+        let mut registered = RegisteredCount::default();
+        let held = registered.current(&conn)?;
         let stored_per_mailbox: Vec<u64> = stored.per_mailbox.values().copied().collect();
         let mailbox_byte_cap = mailbox_byte_cap_over(
             limits.max_total_bytes,
@@ -125,6 +137,8 @@ impl SqliteMailboxStore {
                 conn,
                 total_bytes: stored.total,
                 mailbox_bytes: stored.per_mailbox,
+                registered,
+                commits: MailboxCommitBuckets::new(),
             }),
             stand_in: StandInRecord::new()?,
         })

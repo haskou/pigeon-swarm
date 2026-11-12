@@ -103,7 +103,7 @@ meaning and what validation refuses.
 | `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created when missing. |
 | `--put-replay-window-secs <n>` | `PIGEON_PUT_REPLAY_WINDOW_SECS` | 300 | Seconds a `Put` timestamp may differ from the node's clock (see [Writing to a mailbox](#writing-to-a-mailbox)). 1 to 300. |
 | `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | Let identities register new mailboxes here. Needs `--max-mailboxes`. A node without it only serves mailboxes it already has. |
-| `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. `--max-total-bytes` divided by this value must be at least 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
+| `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration of a mailbox the node does not hold gets a quota error (`QUOTA_EXCEEDED`) and nothing is removed. The same error also answers a new version of one mailbox that has used its commits (16 at once, then one a minute): both mean wait and retry later, never rotate to a new key. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. `--max-total-bytes` divided by this value must be at least 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
 | `--allow-new-identities` | `PIGEON_ALLOW_NEW_IDENTITIES` | off | Let a client bring a new identity into a network through this node. Needs `--max-identities` and `--served-network`. Identities that reach the node by replication or from a bridge are not affected. |
 | `--max-identities <n>` | `PIGEON_MAX_IDENTITIES` | none | Most identities that entered through this node; over it, a new identity gets a quota error and nothing is removed. Greater than zero, and only valid with `--allow-new-identities`. There is no default: the owner chooses. |
 | `--served-network <hex>` | `PIGEON_SERVED_NETWORKS` | none | A network this node serves, written as the hexadecimal of its id (1 to 255 bytes). A new identity is taken only if it lists one of them. Repeat the flag, or comma-separate in the variable. Needed with `--allow-new-identities`, and only valid with it. |
@@ -352,10 +352,15 @@ counted against them.
 
 - `Register` takes the record. A node without `--allow-new-mailboxes` answers
   `REGISTRATION_CLOSED`; a node that holds `--max-mailboxes` answers
-  `QUOTA_EXCEEDED` and removes nothing (the node counts its mailboxes to know,
-  which is a scan of the registrations, so a node that sits at its limit pays
-  that scan for every valid new mailbox it refuses). Registering the exact
-  record again answers success.
+  `QUOTA_EXCEEDED` and removes nothing (the node keeps the count of its
+  mailboxes, so a node that sits at its limit scans nothing to refuse a new
+  mailbox, even when it is asked again and again). A mailbox may cause at most 16
+  accepted registrations at once and then one a minute, however many addresses
+  the owner sends them from: past that the node answers `QUOTA_EXCEEDED` too,
+  which means the same, wait and retry later with the newest version.
+  Replaying older signed versions of the mailbox does not delay the newest one.
+  Registering the exact record again answers success and uses none of that
+  allowance.
 - `Get` reads a mailbox. The reader first asks for a challenge, then signs it
   with the mailbox key, bound to this node's peer id. A challenge is good for
   one try, for the peer it was issued to and for `--challenge-ttl-secs`;

@@ -459,14 +459,22 @@ fn measure_contact_put(blob_bytes: usize) -> Duration {
     )
 }
 
+/// Accepted commits one mailbox takes before a saturation worker moves to a
+/// fresh mailbox: the insert and fourteen replaces, under the burst of sixteen
+/// that bounds the commits of one mailbox (ADR 0021 section 2.3). A worker that
+/// rotated one mailbox forever would meet `CommitRate` at its seventeenth commit,
+/// and a test that tolerated it would stop measuring the saturation.
+const COMMITS_PER_OWNER: u64 = 15;
+
 /// The medians of a `Put` of 4 KiB and of the store read a `Get` makes, with
-/// the store idle and while every `Register` slot commits accepted replaces of
-/// distinct mailboxes without pause.
+/// the store idle and while every `Register` slot commits accepted writes
+/// (an insert of a fresh mailbox, then replaces of it) without pause.
 struct ContactCosts {
     put_idle: Duration,
     get_idle: Duration,
     put_saturated: Duration,
     get_saturated: Duration,
+    inserts_committed: usize,
     replaces_committed: usize,
 }
 
@@ -502,23 +510,31 @@ fn measure_contact_costs_under_register_saturation() -> ContactCosts {
     let get_idle = median_of((0..CONTACT_RUNS).map(|_| get()).collect());
 
     let stop = Arc::new(AtomicBool::new(false));
+    let inserted = Arc::new(AtomicUsize::new(0));
     let committed = Arc::new(AtomicUsize::new(0));
     let workers: Vec<_> = (0..REGISTER_SLOTS)
         .map(|_| {
-            let (store, stop, committed) = (store.clone(), stop.clone(), committed.clone());
+            let store = store.clone();
+            let (stop, inserted, committed) = (stop.clone(), inserted.clone(), committed.clone());
             std::thread::spawn(move || {
-                let owner = Owner::new();
-                store.register(&owner.record(1), roomy_admission()).unwrap();
-                for version in 2_u64.. {
-                    if stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let record = owner.record(version);
+                while !stop.load(Ordering::Relaxed) {
+                    let owner = Owner::new();
                     assert_eq!(
-                        store.register(&record, roomy_admission()).unwrap(),
-                        RegisterOutcome::Updated
+                        store.register(&owner.record(1), roomy_admission()).unwrap(),
+                        RegisterOutcome::Registered
                     );
-                    committed.fetch_add(1, Ordering::Relaxed);
+                    inserted.fetch_add(1, Ordering::Relaxed);
+                    for version in 2..=COMMITS_PER_OWNER {
+                        if stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let record = owner.record(version);
+                        assert_eq!(
+                            store.register(&record, roomy_admission()).unwrap(),
+                            RegisterOutcome::Updated
+                        );
+                        committed.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             })
         })
@@ -552,6 +568,7 @@ fn measure_contact_costs_under_register_saturation() -> ContactCosts {
         get_idle,
         put_saturated,
         get_saturated,
+        inserts_committed: inserted.load(Ordering::Relaxed),
         replaces_committed: committed.load(Ordering::Relaxed),
     }
 }
@@ -579,6 +596,7 @@ fn each_measured_contact_operation_runs_with_the_outcome_it_names() {
     // The asserts inside the measurements are the test.
     let _ = measure_contact_put(4_096);
     let costs = measure_contact_costs_under_register_saturation();
+    assert!(costs.inserts_committed > 0);
     assert!(costs.replaces_committed > 0);
     let _ = measure_reserve_refusal();
 }
@@ -598,7 +616,10 @@ fn the_cost_of_a_contact_put_and_get_is_reported_idle_and_under_register_saturat
         measure_contact_put(LARGEST_BLOB_BYTES)
     );
     let costs = measure_contact_costs_under_register_saturation();
-    println!("{REGISTER_SLOTS} Register slots committing accepted replaces on distinct mailboxes");
+    println!(
+        "{REGISTER_SLOTS} Register slots committing accepted writes, one insert and {} replaces per fresh mailbox",
+        COMMITS_PER_OWNER - 1
+    );
     println!(
         "Put 4 KiB, store idle                    {:?}",
         costs.put_idle
@@ -614,6 +635,10 @@ fn the_cost_of_a_contact_put_and_get_is_reported_idle_and_under_register_saturat
     println!(
         "Get store read, Register saturated       {:?}",
         costs.get_saturated
+    );
+    println!(
+        "inserts committed while measuring        {}",
+        costs.inserts_committed
     );
     println!(
         "replaces committed while measuring       {}",
@@ -725,4 +750,105 @@ fn the_cost_of_the_byte_sum_of_a_full_mailbox_is_reported_against_the_count() {
         "SUM / COUNT = {:.2}",
         t_sum.as_secs_f64() / t_count.as_secs_f64()
     );
+}
+
+/// The count of registered mailboxes that a quota refusal paid under the store
+/// mutex before PS-1105 (ADR 0021 section 2.14, `T_count(N)`).
+const REGISTRATION_COUNT_QUERY: &str = "SELECT COUNT(*) FROM mailbox_registrations";
+
+/// A database file of the node's own schema holding `rows` registrations with
+/// distinct ids and zero bytes in the other columns, inserted by raw SQL (a
+/// count reads no column, so no signature is needed), before any store is
+/// opened on it; returns its directory and path.
+fn database_with_registrations(rows: u64) -> (tempfile::TempDir, std::path::PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mailboxes.db");
+    drop(roomy_store_at(&path));
+    let mut writer = Connection::open(&path).unwrap();
+    let transaction = writer.transaction().unwrap();
+    {
+        let mut insert = transaction
+            .prepare(
+                "INSERT INTO mailbox_registrations
+                     (mailbox_id, mailbox_public_key, version, write_public_key, signature)
+                 VALUES (?1, zeroblob(33), zeroblob(8), zeroblob(33), zeroblob(64))",
+            )
+            .unwrap();
+        for row in 0..rows {
+            let mut id = [0_u8; 32];
+            id[..8].copy_from_slice(&row.to_be_bytes());
+            insert.execute([id.as_slice()]).unwrap();
+        }
+    }
+    transaction.commit().unwrap();
+    drop(writer);
+    (directory, path)
+}
+
+fn roomy_store_at(path: &std::path::Path) -> SqliteMailboxStore {
+    SqliteMailboxStore::open(
+        path,
+        StoreLimits {
+            max_total_bytes: u64::MAX,
+            max_blobs_per_mailbox: 10_000,
+            mailbox_slots: None,
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_quota_refusal_on_a_filled_registry_answers_quota_exceeded() {
+    let (_directory, path) = database_with_registrations(8);
+    let store = roomy_store_at(&path);
+    let admission = AdmissionPolicy::Open {
+        max_mailboxes: std::num::NonZeroU64::new(8).unwrap(),
+    };
+    assert_eq!(
+        store.register(&Owner::new().record(1), admission).unwrap(),
+        RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded)
+    );
+    assert_eq!(store.mailbox_count().unwrap(), 8);
+}
+
+#[test]
+#[ignore = "prints timings and fills two databases; run on demand, in release mode"]
+fn the_cost_of_the_registered_mailbox_count_and_of_a_quota_refusal_is_reported() {
+    const REFUSALS: usize = 50;
+    println!(
+        "registered-mailbox count and quota refusal, median of {REFUSALS} runs, release build"
+    );
+    for rows in [1_024_u64, 65_536] {
+        let (_directory, path) = database_with_registrations(rows);
+        let scan = Connection::open(&path).unwrap();
+        let t_count = median(50, || {
+            let _: i64 = scan
+                .query_row(REGISTRATION_COUNT_QUERY, [], |row| row.get(0))
+                .unwrap();
+        });
+        // The store opens on the filled file, which is its one count; the
+        // records are signed before the clock starts.
+        let store = roomy_store_at(&path);
+        let admission = AdmissionPolicy::Open {
+            max_mailboxes: std::num::NonZeroU64::new(rows).unwrap(),
+        };
+        let records: Vec<_> = (0..REFUSALS).map(|_| Owner::new().record(1)).collect();
+        let t_refusal = median_of(
+            records
+                .iter()
+                .map(|record| {
+                    let start = Instant::now();
+                    let outcome = store.register(record, admission).unwrap();
+                    let elapsed = start.elapsed();
+                    assert_eq!(
+                        outcome,
+                        RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded)
+                    );
+                    elapsed
+                })
+                .collect(),
+        );
+        println!("N = {rows:>6}  T_count (COUNT(*) scan, before PS-1105)  {t_count:?}");
+        println!("N = {rows:>6}  quota refusal, whole Register (after)    {t_refusal:?}");
+    }
 }

@@ -87,6 +87,8 @@ impl MailboxStore for SqliteMailboxStore {
             conn,
             total_bytes,
             mailbox_bytes,
+            registered: _,
+            commits: _,
         } = &mut *guard;
         let len = write.blob().len() as u64;
         // Immediate: the duplicate check, the quota check (blob count, node

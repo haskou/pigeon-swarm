@@ -53,8 +53,9 @@ pub enum RegisterDecision {
     Registered,
     /// The node already held exactly this record; nothing changed.
     AlreadyRegistered,
-    /// The node holds as many mailboxes as allowed; nothing was registered and
-    /// nothing was removed.
+    /// The node holds as many mailboxes as allowed, or the mailbox has used the
+    /// commits its bucket allows for now (ADR 0021 section 2.3); nothing was
+    /// registered and nothing was removed. Both mean retry later.
     QuotaExceeded,
     /// The node owner does not allow new mailboxes.
     Closed,
@@ -92,7 +93,12 @@ fn decision_for(outcome: RegisterOutcome) -> RegisterDecision {
         RegisterOutcome::Registered | RegisterOutcome::Updated => RegisterDecision::Registered,
         RegisterOutcome::AlreadyRegistered => RegisterDecision::AlreadyRegistered,
         RegisterOutcome::Refused(RegisterRefusal::Closed) => RegisterDecision::Closed,
-        RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded) => RegisterDecision::QuotaExceeded,
+        // The per-mailbox commit bound and the mailbox quota both answer
+        // `QUOTA_EXCEEDED`: the owner's reaction is the same, retry later and
+        // never rotate to a new key (ADR 0021 section 2.3).
+        RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded | RegisterRefusal::CommitRate) => {
+            RegisterDecision::QuotaExceeded
+        }
         RegisterOutcome::Refused(RegisterRefusal::Record(_)) => RegisterDecision::Denied,
     }
 }

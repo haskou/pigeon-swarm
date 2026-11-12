@@ -88,10 +88,12 @@ impl Profile {
     /// handle changed the record since it was read.
     ///
     /// # Errors
-    /// [`SdkError::PeerRecord`] with `DeviceListFull` when the record would not
-    /// read back; [`SdkError::Store`] with `ContactChanged` when another handle
-    /// wrote the contact since it was read (nothing was written), and the other
-    /// store errors of [`contacts::replace`].
+    /// [`SdkError::Store`] with `ContactMalformed` when the record would not
+    /// read back, or what it reads back would admit more than `contact`
+    /// (`StoredContact::to_record`; nothing was written);
+    /// [`SdkError::Store`] with `ContactChanged` when another handle wrote the
+    /// contact since it was read (nothing was written), and the other store
+    /// errors of [`contacts::replace`].
     pub(super) fn store_contact(
         &self,
         account_id: &AccountId,

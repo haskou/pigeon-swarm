@@ -289,6 +289,7 @@ fn the_same_list_served_again_still_selects_the_active_device() {
     assert!(story.is_revoked_in(&story.contact(&reopened)));
 }
 
+mod cap;
 mod fork;
 mod key_set;
 mod legacy_migration;

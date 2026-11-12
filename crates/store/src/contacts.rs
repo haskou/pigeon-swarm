@@ -13,16 +13,20 @@
 //! all. Layout, all integers big endian:
 //!
 //! ```text
-//! format (1)                        = 1, 2 (legacy) or 3 (revoked keys)
+//! format (1)                        = 1, 2 (legacy), 3 (revoked keys) or 4 (reload guard)
 //! identity_doc_version (8)
 //! device_list_version (8)
 //! pinned ML-DSA-65 identity key (1952)
 //! identity_doc_len (4)              1..=MAX_SIGNED_RECORD_BYTES
 //! device_list_len (4)               1..=MAX_SIGNED_RECORD_BYTES
-//! count (2)                         format 3 only: 1..=MAX_REVOKED_KEYS
+//! count (2)                         format 3: 1..=MAX_REVOKED_KEYS; format 4: 0..=MAX_REVOKED_KEYS
 //! stale_count (1)                   format 2 only: 1..=8
 //! identity_doc bytes, device_list bytes
-//! per revoked key (format 3 only): device id (1), key (33), ascending by key
+//! per revoked key (formats 3 and 4): device id (1), key (33), ascending by key
+//! allowed count (1)                 format 4 only: 0..=MAX_ALLOWED_PAIRS
+//! per allowed pair (format 4):      device id (1), key (33), ascending by key, ids distinct
+//! pinned count (2)                  format 4 only: 0..=MAX_PINNED_PAIRS
+//! per pinned pair (format 4):       device id (1), key (33), ascending by key, ids may repeat
 //! per stale list (format 2 only): len (4) 1..=MAX_SIGNED_RECORD_BYTES, bytes
 //! ```
 //!
@@ -35,7 +39,20 @@
 //! a set over [`MAX_REVOKED_KEYS`] is refused whole, never trimmed. The store
 //! checks the shape (canonical keys, one entry per key, ascending order, the
 //! cap, so one set has one encoding); signatures are the caller's business.
-//! An encoder writes format 1 when there are no keys and format 3 otherwise.
+//! An encoder writes format 4 when the record has a reload guard, else format 1
+//! when there are no keys and format 3 otherwise.
+//!
+//! **The reload guard** (format 4, ADR 0011 section 2.6, merge list, points 3 to
+//! 5) holds the allowed and the pinned pairs with which the caller rebuilds the
+//! list it joined in memory from the newest signed bytes after a restart, so a
+//! restart never admits more than the joined list did. The revoked keys, the
+//! allowed pairs and the pinned pairs hold pairwise different keys, at most
+//! 1024 entries in all (every key canonical, no key in two sets, the three
+//! sets within the entry cap, checked at every constructor and at decode,
+//! every count before anything is read with it), so one record has one
+//! encoding. The layout, the direction of each edit and the rule of a
+//! replacement are in [`ReloadGuard`] and in `reload_pairs`; a replacement that
+//! holds a guard never forgets a held pin (see [`replace`]).
 //!
 //! **Format 2** is what PS-449 wrote: older signed `DeviceList` bytes that
 //! taught a revocation, to be learned again (with their signatures verified)
@@ -64,6 +81,7 @@
 //! `expected` against the stored bytes.
 
 mod codec;
+mod reload_pairs;
 mod revoked;
 
 use std::fmt::Write as _;
@@ -73,6 +91,7 @@ use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
+pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
 use crate::database::{Database, RecordWriter, Transaction};
@@ -134,6 +153,7 @@ pub struct ContactRecord {
     identity_doc: SignedRecord,
     device_list: SignedRecord,
     revoked_keys: RevokedKeys,
+    reload_guard: Option<ReloadGuard>,
     legacy_stale_device_lists: Vec<Vec<u8>>,
 }
 
@@ -151,6 +171,7 @@ impl ContactRecord {
             identity_doc,
             device_list,
             revoked_keys: RevokedKeys::empty(),
+            reload_guard: None,
             legacy_stale_device_lists: Vec::new(),
         }
     }
@@ -163,9 +184,38 @@ impl ContactRecord {
     ///
     /// [`StoreError::ContactRevokedKeysFull`] for more than
     /// [`MAX_REVOKED_KEYS`] entries (nothing is trimmed);
-    /// [`StoreError::ContactMalformed`] when two entries hold the same key.
+    /// [`StoreError::ContactMalformed`] when two entries hold the same key, or
+    /// a key is also in the reload guard the record holds, or the sets
+    /// together pass the entry cap.
     pub fn with_revoked_keys(mut self, revoked: Vec<RevokedKey>) -> Result<Self, StoreError> {
-        self.revoked_keys = RevokedKeys::new(revoked)?;
+        let revoked = RevokedKeys::new(revoked)?;
+        if let Some(guard) = &self.reload_guard {
+            guard.fits(&revoked)?;
+        }
+        self.revoked_keys = revoked;
+        self.legacy_stale_device_lists = Vec::new();
+        Ok(self)
+    }
+
+    /// This contact with the reload guard of `allowed` and `pinned` pairs (see
+    /// the module documentation), each in any order; the record is then written
+    /// as format 4. It holds no legacy stale list, as with
+    /// [`ContactRecord::with_revoked_keys`].
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::ContactMalformed`] when a key repeats within or across the
+    /// two sets or the revoked keys of the record, two allowed pairs share an
+    /// id, or a count passes its cap (127 allowed, 1024 pinned, 1024 entries
+    /// with the revoked keys).
+    pub fn with_reload_guard(
+        mut self,
+        allowed: Vec<ReloadPair>,
+        pinned: Vec<ReloadPair>,
+    ) -> Result<Self, StoreError> {
+        let guard = ReloadGuard::new(allowed, pinned)?;
+        guard.fits(&self.revoked_keys)?;
+        self.reload_guard = Some(guard);
         self.legacy_stale_device_lists = Vec::new();
         Ok(self)
     }
@@ -195,6 +245,12 @@ impl ContactRecord {
         self.revoked_keys.as_slice()
     }
 
+    /// The reload guard of a format 4 record; `None` for every other record.
+    #[must_use]
+    pub const fn reload_guard(&self) -> Option<&ReloadGuard> {
+        self.reload_guard.as_ref()
+    }
+
     /// The older `DeviceList` bytes a format 2 record holds (PS-449), in the
     /// order they were learned; empty for every other record. The caller
     /// verifies them and migrates the contact to revoked keys; they are never
@@ -205,10 +261,12 @@ impl ContactRecord {
     }
 
     /// Whether replacing `self` by `newer` keeps the pin, goes forward on both
-    /// records and never forgets a revoked key: `newer` holds the key of every
-    /// entry of `self`, whatever its `DeviceList` version, because a revocation
-    /// learned once must not be dropped by a newer list that omits it or by a
-    /// writer that only re-wrote the contact (PS-464).
+    /// records, never forgets a revoked key and never gives up a held pin:
+    /// `newer` holds the key of every entry of `self`, whatever its
+    /// `DeviceList` version, because a revocation learned once must not be
+    /// dropped by a newer list that omits it or by a writer that only
+    /// re-wrote the contact (ADR 0011 section 2.6, merge list, point 4); the
+    /// rule for the reload guard is `ReloadGuard::is_followed_by`.
     fn is_followed_by(&self, newer: &Self) -> Result<(), StoreError> {
         if self.identity_pq != newer.identity_pq {
             return Err(StoreError::ContactPinChanged);
@@ -216,6 +274,12 @@ impl ContactRecord {
         if self.identity_doc.is_followed_by(&newer.identity_doc)
             && self.device_list.is_followed_by(&newer.device_list)
             && self.revoked_keys.is_kept_by(&newer.revoked_keys)
+            && ReloadGuard::is_followed_by(
+                self.reload_guard.as_ref(),
+                newer.reload_guard.as_ref(),
+                &newer.revoked_keys,
+                self.device_list.version == newer.device_list.version,
+            )
         {
             Ok(())
         } else {
@@ -304,7 +368,8 @@ fn account_of_record(name: &str, record: &[u8]) -> Result<AccountId, StoreError>
 /// `expected`; [`StoreError::ContactNotNewer`] when a version of `new` is
 /// below the one in `expected`, equal with other bytes, or when `new` forgets
 /// the key of a revoked entry of `expected` (whatever its `DeviceList`
-/// version);
+/// version) or gives up a pin of its reload guard (the rule is
+/// `ReloadGuard::is_followed_by`);
 /// [`StoreError::ContactChanged`] when the stored value is no longer
 /// `expected` (read again and decide again; nothing was written);
 /// [`StoreError::Sqlite`].

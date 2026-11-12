@@ -19,11 +19,17 @@ impl StoredContact {
     /// Rebuilds a contact from what the store holds by verifying both records
     /// again (see the module documentation).
     ///
+    /// The list is rebuilt from the newest bytes, the revoked set and, for a
+    /// format 4 record, its reload guard (`revoked::reload`), never from the
+    /// newest bytes alone: a restart admits no more than the joined list the
+    /// record was written from (ADR 0011 section 2.6, merge list, point 5).
+    ///
     /// # Errors
     ///
     /// [`SdkError::PeerRecord`] when a record, or a legacy stale list, does not
     /// verify; [`SdkError::Store`] with `ContactMalformed` when a stored
-    /// version is not the version of its record or a legacy stale list teaches
+    /// version is not the version of its record, the reload guard does not
+    /// rebuild or is not what this build writes, or a legacy stale list teaches
     /// nothing.
     pub(crate) fn from_record(
         account_id: &AccountId,
@@ -43,9 +49,12 @@ impl StoredContact {
         {
             return Err(StoreError::ContactMalformed.into());
         }
-        let with_set = revoked::with_stored_set(newest, record.revoked_keys())?;
+        let guard = record
+            .reload_guard()
+            .map(|guard| (guard.allowed(), guard.pinned()));
+        let reloaded = revoked::reload(newest, record.revoked_keys(), guard)?;
         let device_list = revoked::learn_legacy_lists(
-            with_set,
+            reloaded,
             identity_doc.keys(),
             record.legacy_stale_device_lists(),
         )?;
@@ -60,31 +69,50 @@ impl StoredContact {
     }
 
     /// What the store keeps for this contact: the versions of the verified
-    /// records and the full revoked set of the list the contact holds. It
-    /// holds no legacy stale list, so a contact read from a format 2 record is
-    /// migrated by storing this.
+    /// records, the full revoked set of the list the contact holds and, exactly
+    /// when a plain rebuild fails or differs from the rebuild with the pairs
+    /// (a standby key alone makes them differ), the reload guard
+    /// (`revoked::guard_pairs`). It holds no legacy stale list, so a contact
+    /// read from a format 2 record is migrated by storing this.
     ///
-    /// The record is only returned if it **reads back**: the newest bytes
-    /// verified again with the set applied (`revoked::ensure_rebuilds`). At the
-    /// entry cap the joined list can hold more revoked keys than a newer list's
-    /// own entries leave room for; such a record is refused here, before
-    /// anything is written, so the held record stays readable.
+    /// The record is only returned if it **reads back** and admits no more than
+    /// this list: the newest bytes verified again and rebuilt from what the
+    /// record stores (`revoked::ensure_rebuilds`). At the entry cap the joined
+    /// list can hold more revoked keys than a newer list's own entries leave
+    /// room for, and a joined list can hold live keys the newest bytes do not
+    /// list the same way; the guard carries both, so the revocations of such a
+    /// list are stored and its refused additions stay refused. A record that
+    /// still would not read back is refused here, before anything is written,
+    /// so the held record stays readable.
     ///
     /// # Errors
     ///
-    /// [`SdkError::PeerRecord`] with `DeviceListFull` when the record would not
-    /// read back; [`SdkError::Store`] with `ContactMalformed` for bytes the
-    /// store cannot hold (empty, or over its cap; verified records cannot be
-    /// either), or `ContactRevokedKeysFull` for a set over the cap (a verified
-    /// list cannot carry one, so nothing is trimmed and nothing is written).
+    /// [`SdkError::PeerRecord`] when the newest bytes do not verify or are not
+    /// the list this contact was joined to; [`SdkError::Store`] with
+    /// `ContactMalformed` for bytes the store cannot hold (empty, or over its
+    /// cap; verified records cannot be either), for a record whose rebuild
+    /// would admit more than this list, or for a set that does not fit beside
+    /// the guard, or `ContactRevokedKeysFull` for a set over the cap (a
+    /// verified list cannot carry one, so nothing is trimmed and nothing is
+    /// written).
     pub(crate) fn to_record(&self) -> Result<ContactRecord, SdkError> {
+        let newest =
+            VerifiedDeviceList::verify(&self.device_list_bytes, self.identity_doc.keys(), None)?;
         let set = revoked::revoked_set(&self.device_list)?;
-        revoked::ensure_rebuilds(&self.device_list_bytes, self.identity_doc.keys(), &set)?;
-        Ok(ContactRecord::new(
+        let pairs = revoked::guard_pairs(&self.device_list, &newest, &set)?;
+        let mut record = ContactRecord::new(
             self.identity_pq.clone(),
             SignedRecord::new(self.identity_doc.version(), self.identity_doc_bytes.clone())?,
             SignedRecord::new(self.device_list.version(), self.device_list_bytes.clone())?,
         )
-        .with_revoked_keys(set)?)
+        .with_revoked_keys(set)?;
+        if let Some(pairs) = pairs {
+            record = record.with_reload_guard(pairs.allowed().to_vec(), pairs.pinned().to_vec())?;
+        }
+        let guard = record
+            .reload_guard()
+            .map(|guard| (guard.allowed(), guard.pinned()));
+        revoked::ensure_rebuilds(&self.device_list, newest, record.revoked_keys(), guard)?;
+        Ok(record)
     }
 }

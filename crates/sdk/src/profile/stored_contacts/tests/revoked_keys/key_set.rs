@@ -2,9 +2,7 @@
 //! The stored revoked set: trusted on load, bounded by the entry cap, and never
 //! written in a form that does not read back (PS-464).
 
-use pigeon_crypto::{
-    device_auth::DeviceAuthKey, error::RecordError, identity_records::device_list::DeviceStatus,
-};
+use pigeon_crypto::{device_auth::DeviceAuthKey, identity_records::device_list::DeviceStatus};
 use pigeon_store::{
     contacts::{self, MAX_REVOKED_KEYS, RevokedKey},
     error::StoreError,
@@ -141,7 +139,8 @@ fn a_set_at_the_cap_refuses_one_more_key_whole_and_no_held_key_is_lost() {
 }
 
 #[test]
-fn a_newer_list_that_would_not_read_back_with_the_revoked_set_is_refused_and_nothing_is_lost() {
+fn a_newer_list_that_does_not_fit_beside_the_revoked_set_is_stored_with_its_revocations_and_without_its_devices()
+ {
     let (disk, profile) = Disk::new();
     let alice = alice();
     let doc = alice.identity_doc(1, &[PUBLIC]);
@@ -155,31 +154,30 @@ fn a_newer_list_that_would_not_read_back_with_the_revoked_set_is_refused_and_not
         .accept_contact(&alice.account_id(), &doc, &filling)
         .unwrap();
     // Version 21 lists device 1 and a new device 3. The join at the cap keeps
-    // the held entries and takes no listed key from it, but the stored record
-    // would be these two entries plus 1023 revoked keys: past the cap.
-    let mut with_device_three = alice.first_devices();
-    with_device_three
-        .add(
-            device(3),
-            DeviceAuthKey::generate_for_tests()
-                .unwrap()
-                .public_key()
-                .unwrap(),
-        )
+    // the held entries and takes no listed key from it, and the stored record
+    // would be these two entries plus 1023 revoked keys, past the cap: so the
+    // record carries a reload guard that keeps device 3 out and the revoked
+    // keys in (ADR 0011 section 2.6, merge list, point 5).
+    let device_three = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
         .unwrap();
+    let mut with_device_three = alice.first_devices();
+    with_device_three.add(device(3), device_three).unwrap();
     let newer = alice.device_list(21, &with_device_three);
 
-    let refused = profile.accept_contact(&alice.account_id(), &doc, &newer);
+    let accepted = profile
+        .accept_contact(&alice.account_id(), &doc, &newer)
+        .unwrap();
 
-    assert_eq!(
-        refused.err(),
-        Some(SdkError::PeerRecord(RecordError::DeviceListFull))
-    );
+    assert_eq!(accepted.device_list().version(), 21);
     let same_handle = held(&profile, &alice);
     drop(profile);
     let restarted = held(&disk.open(), &alice);
-    for contact in [same_handle, restarted] {
-        assert_eq!(contact.device_list().version(), 20);
+    for contact in [accepted, same_handle, restarted] {
+        assert_eq!(contact.device_list().version(), 21);
+        assert!(contact.device_list().active_device(device(3)).is_none());
+        assert!(contact.device_list().active_device(device(1)).is_some());
         for (device_id, key) in &revoked {
             assert_eq!(
                 contact.device_list().devices().status(key),
@@ -190,5 +188,7 @@ fn a_newer_list_that_would_not_read_back_with_the_revoked_set_is_refused_and_not
     let record = contacts::load(&disk.open().database, &alice.account_id())
         .unwrap()
         .unwrap();
-    assert_eq!(record.device_list().bytes(), main);
+    assert_eq!(record.device_list().bytes(), newer);
+    assert_eq!(record.revoked_keys().len(), revoked.len());
+    assert!(record.reload_guard().is_some());
 }

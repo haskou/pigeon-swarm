@@ -42,9 +42,21 @@
 //!   writes the set and why reading it back without a signature is trusted.
 //!   A contact written by PS-449 (format 2: older signed lists) is migrated on
 //!   its first load: the lists are verified, their revocations written as the
-//!   set, the lists dropped.
+//!   set, the lists dropped. The joined list is in memory only, and a rebuild
+//!   from the newest bytes and the revoked set alone can make active a key the
+//!   join had refused at the entry cap, a standby key, or a key listed under
+//!   another id (ADR 0011 section 2.6, merge list, point 5). Exactly when the
+//!   plain rebuild fails or differs from the rebuild with the pairs (a standby
+//!   key alone makes them differ), the record also holds the **allowed pairs**
+//!   (the active keys the newest bytes list under the same id) and the
+//!   **pinned pairs** (every other live key, which counts for the cap and is
+//!   unusable until a newer list lists it again at or below its id): store
+//!   format 4. The record is written only if
+//!   the list rebuilt from it admits no more than the joined list, and is read
+//!   back only as a rebuild from it.
 //!
-//! The listed (active) devices come from the newest bytes alone.
+//! The listed (active) devices come from the newest bytes, less every key a
+//! pinned pair holds back.
 
 mod accept;
 mod doc;

@@ -91,6 +91,7 @@ site keystore::secret_service::bus::{impl#1}::establish let_statement 17be940aee
 site keystore::secret_service::bus::{impl#1}::call let_statement 460dfa8c891daace09712606d0f41da1dcdf3975b8dea9b33f72bf818ca2be3d
 row pigeon-sdk src/contacts/revoked.rs disallowed_methods
 site contacts::revoked::with_stored_set let_statement 76c7c81bc43cbfe9a5246138a4d66830b6f326b1dc09c7a9e3fd637b57d23298
+site contacts::revoked::with_stored_set let_statement b1864725163b74a7dd03c5d4b551197e36c3db4d2e19c158dff492a9a46ba1eb
 row pigeon-sdk src/identity.rs disallowed_methods
 site identity::{impl#2}::publish_through let_statement 522b4dcc6b57ea3d2ec5ab0662bf45e14dac38e513115d8abb34e01b24b5b9d9
 row pigeon-sdk src/linking/existing.rs disallowed_methods

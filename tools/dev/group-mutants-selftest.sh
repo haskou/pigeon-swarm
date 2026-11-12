@@ -4,6 +4,7 @@
 # tools/dev/group-mutants-lib.sh and the parts and Python scripts next to it), with planted-bug controls.
 #
 #   bash tools/dev/group-mutants-selftest.sh                 every case, then every planted bug
+#   bash tools/dev/group-mutants-selftest.sh --list          the inventory: every case, every plant and its guard cases
 #   bash tools/dev/group-mutants-selftest.sh --cases <dir> [--quiet] [case ...]
 #                                                            the cases against the library in <dir>
 #
@@ -57,7 +58,7 @@ P = {
  "just baseline key without expect-line": ("group-mutants-preflight.sh", "|${GM_M_RECIPE[$_gm_i]}|${GM_M_EXPECT_LINE[$_gm_i]}\"", "|${GM_M_RECIPE[$_gm_i]}\""),
  "volume not rechecked before a patch": ("group-mutants-mutant.sh", "gm_disk_check() {\n  gm_volume_idle\n", "gm_disk_check() {\n"),
  "baseline done-list matched as a substring": ("group-mutants-preflight.sh", "    if grep -qxF -- \"$_gm_key\" \"$GM_WORK/baselines-done\"; then", "    if grep -qF -- \"$_gm_key\" \"$GM_WORK/baselines-done\"; then"),
- "marker ignored": ("group-mutants-preflight.sh", "  if [ -e \"$GM_GITDIR/$GM_MARKER_NAME\" ]; then", "  if false; then"),
+ "marker ignored": ("group-mutants-preflight.sh", "  if [ ! -e \"$GM_GITDIR/$GM_MARKER_NAME\" ] && [ ! -L \"$GM_GITDIR/$GM_MARKER_NAME\" ]; then return 0; fi\n", "  return 0\n"),
  "part check dropped": ("group-mutants-lib.sh", "gm_check_parts || return 1\n", ":\n"),
  "tree hash hex check dropped": ("group-mutants-lib.sh", "    '\'''\'' | *[!0-9a-f]*) return 1 ;;\n", "    '\'''\'') return 1 ;;\n"),
  "tree hash length check dropped": ("group-mutants-lib.sh", "  [ \"${#_gm_th}\" = 64 ] || return 1\n", "  :\n"),
@@ -109,7 +110,7 @@ P = {
  "resume: flows skipped with the tier": ("group-mutants-run.sh", "  gm_stage flows just flows\n", "  if [ \"$GM_SKIP_TIER\" = 0 ]; then gm_stage flows just flows; fi\n"),
  "resume: reuse skipped with the tier": ("group-mutants-run.sh", "  gm_stage reuse just reuse\n", "  if [ \"$GM_SKIP_TIER\" = 0 ]; then gm_stage reuse just reuse; fi\n"),
  "start floor 10 instead of 15": ("group-mutants-mutant.sh", "DISK-REFUSED \"$GM_STOP_EXTRA_GB\"", "DISK-REFUSED 0"),
- "start disk check before the stale clean": ("group-mutants-run.sh", "  gm_marker_check\n  gm_start_disk_check\n", "  gm_start_disk_check\n  gm_marker_check\n"),
+ "start disk check before the stale clean": ("group-mutants-run.sh", "  gm_marker_check\n  gm_workspace_sweep\n  gm_start_disk_check\n", "  gm_start_disk_check\n  gm_marker_check\n  gm_workspace_sweep\n"),
  "resume: row carry failure ignored": ("group-mutants-run.sh", " || gm_write_failed \"${GM_M_ID[$_gm_i]}: the logs of the row could not be carried from $GM_RESUME_NAME into $GM_RUN_DIR (the row gets no verdict)\"", " || true"),
  "resume: tier carry failure ignored": ("group-mutants-skip.sh", " || gm_write_failed \"the old tier logs could not be carried into $GM_RUN_DIR\"", " || true"),
  "resume: invalid-facts tier line not written": ("group-mutants-skip.sh", "  gm_record_line \"$(gm_tier_line \"$_gm_tr_state\" \"$GM_TL_LOG\" \"$GM_TL_EXTRA\")\"\n", "  [ -z \"$GM_FACTS\" ] || gm_record_line \"$(gm_tier_line \"$_gm_tr_state\" \"$GM_TL_LOG\" \"$GM_TL_EXTRA\")\"\n"),
@@ -146,7 +147,7 @@ P = {
  "src-only hit ignored": ("group-mutants-readers.py", "            folders[:] = [name for name in folders if name != \"target\"]", "            folders[:] = [name for name in folders if name not in (\"target\", \"src\")]"),
  "non-member owner accepted": ("group-mutants-readers.py", "                if owner not in names:", "                if False:"),
  "refusal text of the classifier changed": ("group-mutants-verdicts.sh", "'\''PIGEON_NODE_BIN is not set'\'' \"$_gm_log\"", "'\''PIGEON_NODE_BIN is unset'\'' \"$_gm_log\""),
- "readers.py dropped from GM_PARTS": ("group-mutants-lib.sh", "  group-mutants-env-digest.py group-mutants-readers.py\n)", "  group-mutants-env-digest.py\n)"),
+ "readers.py dropped from GM_PARTS": ("group-mutants-lib.sh", "  group-mutants-env-digest.py group-mutants-readers.py\n  group-mutants-marker.py\n)", "  group-mutants-env-digest.py\n  group-mutants-marker.py\n)"),
  # The rebuild after the revert once per block of rows (PS-1163): one plant per term of the deferral predicate and per
  # place that proves, records or reports a deferral. The cases that guard them are in group-mutants-selftest-defer.sh.
  "deferral: files compared as packages": ("group-mutants-mutant.sh", "    grep -qxF -- \"$_gm_dd_f\" <<<\"${GM_M_FILES[$_gm_dd_n]}\" || return 1", "    grep -qxF -- \"$(gm_py \"$GM_PY_PACKAGE_OF\" \"$GM_WORKTREE\" \"$_gm_dd_f\")\" <<<\"${GM_M_REQUIRED[$_gm_dd_n]}\" || return 1"),
@@ -173,6 +174,38 @@ P = {
  "deferral: a row that builds nothing proves a deferral": ("group-mutants-mutant.sh", "  if [ \"${GM_M_KIND[$1]}\" = just ]; then\n    gm_report \"mutant $_gm_defer_id", "  if false; then\n    gm_report \"mutant $_gm_defer_id"),
  "rebuild field dropped from the report line": ("group-mutants-run.sh", "$GM_VERDICT free-kib-before $GM_LAST_FREE_KIB revert-ok build2=$GM_BUILD2\"", "$GM_VERDICT free-kib-before $GM_LAST_FREE_KIB revert-ok\""),
  "deferral: checked packages not reported": ("group-mutants-mutant.sh", "checked: $(gm_required_with_deferred \"$1\" | tr '\''\\n'\'' '\'' '\'' | sed '\''s/ $//'\'')\"", "checked\""),
+ # The in-flight marker and the workspace sweep (PS-1170). The cases that guard them are in group-mutants-selftest-marker.sh.
+ "marker rewrite dropped": ("group-mutants-run.sh", "        gm_marker_write clean || gm_report \"marker-rewrite-failed: the marker of ${GM_M_ID[$_gm_i]} stays in flight (the next run cleans the workspace output)\"\n", "        :\n"),
+ "marker rewrite before the revert-not-rebuilt check": ("group-mutants-run.sh", "    if [ \"$GM_REVERT_BAD\" = 1 ]; then", "    gm_marker_write clean\n      if [ \"$GM_REVERT_BAD\" = 1 ]; then"),
+ "marker rewrite before the tree check of the revert": ("group-mutants-mutant.sh", "  gm_verify_tree \"after the revert of $_gm_id\"\n", "  gm_marker_write clean\n  gm_verify_tree \"after the revert of $_gm_id\"\n"),
+ "marker rewritten after a deferred row": ("group-mutants-run.sh", "      if [ \"$GM_BUILD2\" = run ] && [ -z \"$GM_DEFER_FROM\" ]; then\n", "      if true; then\n"),
+ "marker rewrite without the idle check": ("group-mutants-run.sh", "        gm_volume_idle\n", "        :\n"),
+ "mutant marker write status ignored": ("group-mutants-mutant.sh", "  gm_marker_write inflight \"$_gm_i\" || gm_die \"$GM_EX_PATCH_REFUSED\" PATCH-REFUSED \"$_gm_id: the in-flight marker could not be written", "  gm_marker_write inflight \"$_gm_i\" || true # \"$GM_EX_PATCH_REFUSED\" PATCH-REFUSED \"$_gm_id: the in-flight marker could not be written"),
+ "clean marker write at h0 status ignored": ("group-mutants-run.sh", "  gm_marker_write clean || gm_die \"$GM_EX_PATCH_REFUSED\" PATCH-REFUSED \"the in-flight marker could not be written", "  gm_marker_write clean || true # \"$GM_EX_PATCH_REFUSED\" PATCH-REFUSED \"the in-flight marker could not be written"),
+ "mutant marker written after the apply": ("group-mutants-mutant.sh", "  gm_marker_write inflight \"$_gm_i\" || gm_die \"$GM_EX_PATCH_REFUSED\" PATCH-REFUSED \"$_gm_id: the in-flight marker could not be written (a field outside its charset, or the marker or its temp file is a link or a folder): nothing was applied\"\n  gm_apply || gm_die \"$GM_EX_PATCH_REFUSED\" PATCH-REFUSED \"$_gm_id: git apply failed on the tree that just passed --check\"\n", "  gm_apply || gm_die \"$GM_EX_PATCH_REFUSED\" PATCH-REFUSED \"$_gm_id: git apply failed on the tree that just passed --check\"\n  gm_marker_write inflight \"$_gm_i\" || gm_die \"$GM_EX_PATCH_REFUSED\" PATCH-REFUSED \"$_gm_id: the in-flight marker could not be written (a field outside its charset, or the marker or its temp file is a link or a folder): nothing was applied\"\n"),
+ "marker written in place": ("group-mutants-preflight.sh", "  mv -f \"$_gm_mw_tmp\" \"$_gm_mw_final\" || { rm -f \"$_gm_mw_tmp\"; return 1; }\n", "  rm -f \"$_gm_mw_tmp\"\n  printf '\''%s\\n'\'' \"$_gm_mw_text\" >\"$_gm_mw_final\" || return 1\n"),
+ "marker parse without the canonical compare": ("group-mutants-marker.py", "    need(render(form, values) == text, \"the marker is not in its one canonical text\")\n", "    pass\n"),
+ "inflight form starts with the clean lines": ("group-mutants-marker.py", "INFLIGHT_KEYS = (\"mutant\", \"patch\", \"files\", \"packages\") + CLEAN_KEYS", "INFLIGHT_KEYS = CLEAN_KEYS + (\"mutant\", \"patch\", \"files\", \"packages\")"),
+ "inflight form written as the clean form": ("group-mutants-marker.py", "    return lines_of(INFLIGHT_KEYS, values)\n", "    return lines_of(CLEAN_KEYS, values)\n"),
+ "marker volume not compared": ("group-mutants-preflight.sh", "  if [ \"$GM_MARKER_VOLUME\" != \"$GM_VOLUME\" ]; then\n", "  if false; then\n"),
+ "marker tree check dropped": ("group-mutants-preflight.sh", "  if [ \"$GM_MARKER_FORM\" = inflight ]; then gm_marker_tree_check; fi\n", "  :\n"),
+ "marker forward check dropped": ("group-mutants-preflight.sh", "  if ! gm_git apply --check -- \"$_gm_ps_path\" 2>\"$GM_WORK/marker-apply.err\"; then\n", "  if false; then\n"),
+ "marker reverse check dropped": ("group-mutants-preflight.sh", "  if gm_git apply -R --check -- \"$_gm_ps_path\" 2>\"$GM_WORK/marker-apply.err\"; then\n", "  if false; then\n"),
+ "marker patch sha not compared": ("group-mutants-preflight.sh", "  if [ \"$_gm_ps_sha\" != \"$GM_MARKER_PATCH_SHA\" ]; then\n", "  if false; then\n"),
+ "marker scope refuses nothing": ("group-mutants-preflight.sh", "  if gm_marker_scope; then\n", "  if true; then\n"),
+ "marker scope as a denylist": ("group-mutants-preflight.sh", "    case \"$_gm_sc_path\" in\n      crates/* | apps/*) ;;\n      *)\n        GM_MARKER_WHY=\"the file $_gm_sc_path is not under crates/ or apps/\"\n        return 1\n        ;;\n    esac\n    if [ -L \"$GM_WORKTREE/$_gm_sc_path\" ] || [ ! -f \"$GM_WORKTREE/$_gm_sc_path\" ]; then\n      GM_MARKER_WHY=\"the file $_gm_sc_path is not a regular file of the tree\"\n      return 1\n    fi\n    _gm_sc_real=$(cd \"$GM_WORKTREE/$(dirname \"$_gm_sc_path\")\" 2>/dev/null && pwd -P) || _gm_sc_real='\'''\''\n    case \"$_gm_sc_real/\" in\n      \"$GM_WORKTREE\"/crates/* | \"$GM_WORKTREE\"/apps/*) ;;\n      *)\n        GM_MARKER_WHY=\"the folder of $_gm_sc_path does not resolve under crates/ or apps/\"\n        return 1\n        ;;\n    esac\n", "    case \"$_gm_sc_path\" in\n      tools/*)\n        GM_MARKER_WHY=\"the file $_gm_sc_path is not under crates/ or apps/\"\n        return 1\n        ;;\n    esac\n    if [ -L \"$GM_WORKTREE/$_gm_sc_path\" ] || [ ! -f \"$GM_WORKTREE/$_gm_sc_path\" ]; then\n      GM_MARKER_WHY=\"the file $_gm_sc_path is not a regular file of the tree\"\n      return 1\n    fi\n"),
+ "marker scope link not refused": ("group-mutants-preflight.sh", "    if [ -L \"$GM_WORKTREE/$_gm_sc_path\" ] || [ ! -f \"$GM_WORKTREE/$_gm_sc_path\" ]; then\n", "    if [ ! -f \"$GM_WORKTREE/$_gm_sc_path\" ]; then\n"),
+ "marker scope parent folder not resolved": ("group-mutants-preflight.sh", "      \"$GM_WORKTREE\"/crates/* | \"$GM_WORKTREE\"/apps/*) ;;\n", "      *) ;;\n      \"$GM_WORKTREE\"/crates/* | \"$GM_WORKTREE\"/apps/*) ;;\n"),
+ "marker scope packages not compared": ("group-mutants-preflight.sh", "  if [ \"$_gm_sc_now\" != \"$GM_MARKER_PACKAGES\" ]; then\n", "  if false; then\n"),
+ "workspace sweep not run": ("group-mutants-run.sh", "  gm_workspace_sweep\n  gm_start_disk_check\n", "  gm_start_disk_check\n"),
+ "workspace sweep after the card tier": ("group-mutants-run.sh", "  gm_workspace_sweep\n  gm_start_disk_check\n  gm_facts\n  gm_card_tier\n", "  gm_start_disk_check\n  gm_facts\n  gm_card_tier\n  gm_workspace_sweep\n"),
+ "workspace sweep before the marker check": ("group-mutants-run.sh", "  gm_marker_check\n  gm_workspace_sweep\n", "  gm_workspace_sweep\n  gm_marker_check\n"),
+ "workspace sweep without --prebuilt": ("group-mutants-preflight.sh", "    _gm_ws_argv+=(--prebuilt)\n", "    :\n"),
+ "clean-only exit 3 not a fallback": ("group-mutants-preflight.sh", "  if [ \"$_gm_ws_rc\" = 3 ] && [ \"$GM_MARKER_STATE\" = packages ]; then\n", "  if false; then\n"),
+ "workspace sweep status ignored": ("group-mutants-preflight.sh", "  if [ \"$_gm_ws_rc\" != 0 ]; then\n", "  if false; then\n"),
+ "workspace sweep summary not required": ("group-mutants-preflight.sh", "  if [ -z \"$_gm_ws_summary\" ]; then\n", "  if false; then\n"),
+ "marker removed before the workspace sweep": ("group-mutants-preflight.sh", "  gm_dev_plain \"${_gm_ws_argv[@]}\" >\"$_gm_ws_log\" 2>&1\n", "  rm -f \"$GM_GITDIR/$GM_MARKER_NAME\"\n  gm_dev_plain \"${_gm_ws_argv[@]}\" >\"$_gm_ws_log\" 2>&1\n"),
+ "marker.py dropped from GM_PARTS": ("group-mutants-lib.sh", "  group-mutants-marker.py\n)\n", ")\n"),
 }
 file, old, new = P[name]
 path = os.path.join(where, file)
@@ -310,6 +343,7 @@ plant_cases() {
     *)
       # The plants of the rebuild after the revert (group-mutants-selftest-defer.sh), then those of the resume record.
       _plant_cases=$(defer_plant_cases "$1")
+      if [ -z "$_plant_cases" ]; then _plant_cases=$(marker_plant_cases "$1"); fi
       if [ -n "$_plant_cases" ]; then echo "$_plant_cases"; else resume_plant_cases "$1"; fi
       ;;
   esac
@@ -705,6 +739,26 @@ case "$*" in
   "just doc") stage doc ;;
   "just ci-crate-review "*) stage review ;;
   "just ci-crate "*) stage ci-crate ;;
+  "bash tools/dev/ci-crate.sh --clean-only /target"*)
+    # The clean-only entry of ci-crate.sh: the workspace sweep (W) and, with --prebuilt, the dirty path of a marker (K). It removes
+    # the workspace output of the fixture volume (libpigeon_* anywhere), with --prebuilt the prebuilt node too, and keeps every
+    # third-party entry. rc.sweep.<n> (the n-th call) or rc.sweep sets the exit code; a failed call removes nothing.
+    c=$(bump sweep)
+    rc=$(cat "$FK/rc.sweep.$c" 2>/dev/null || cat "$FK/rc.sweep" 2>/dev/null || echo 0)
+    # sweep-prints: a failing call still prints its sweep line (the exit status alone must stop the run); sweep-silent: an
+    # exit 0 that prints no sweep line (the run must not take it for a sweep).
+    if [ "$rc" != 0 ]; then
+      if [ -e "$FK/sweep-prints" ]; then echo "ci-crate: sweep: 5 .fingerprint folders under /target, 0 entries removed"; fi
+      echo "ci-crate: clean-only: the fake sweep exits $rc" >&2
+      exit "$rc"
+    fi
+    if [ -e "$FK/sweep-silent" ]; then exit 0; fi
+    removed=$(find "$FK/target-dir" -name 'libpigeon_*' | grep -c .)
+    find "$FK/target-dir" -name 'libpigeon_*' -exec /bin/rm -rf {} +
+    case "$*" in *" --prebuilt"*) /bin/rm -rf "$FK/target-dir/prebuilt" ;; esac
+    echo "ci-crate: sweep: 5 .fingerprint folders under /target, $removed entries removed"
+    echo "ci-crate: check: 5 .fingerprint folders under /target, 0 entries removed"
+    exit 0 ;;
   "sh -c gm_clean_target=1"*)
     # The real clean text, run on a folder of the fixture instead of /target (the last argument).
     args=("$@")
@@ -1461,8 +1515,9 @@ case_just_baseline_keys_are_whole_lines() {
 # The volume is checked again before every patch.
 case_volume_busy_before_a_patch() {
   fx_new busy
-  # docker ps call 1 is the preflight, 2 the check before patch 1, 3 the check before patch 2.
-  echo 3 >"$FK/ps-busy-from"
+  # docker ps call 1 is the preflight, 2 the check before patch 1, 3 the check before the marker rewrite after row 1,
+  # 4 the check before patch 2.
+  echo 4 >"$FK/ps-busy-from"
   { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
   run_gm
   expect_rc 81
@@ -1473,7 +1528,9 @@ case_volume_busy_before_a_patch() {
 
 case_stale_marker() {
   fx_new stale
-  printf 'h0 stale\nrun x\n' >"$MAIN/.git/worktrees/wt/group-mutants-in-flight"
+  # A valid INFLIGHT marker of a file outside crates/ and apps/ (its h0 is the tree hash of the fixture, so the tree
+  # check passes): the full empty of the volume (X), then the workspace sweep (W).
+  marker_inflight_text m1 kill tools/guards/src/lib.rs '*' >"$(marker_path)"
   # The volume of the fixture: entries at the top (one hidden) and below; the folder itself is the mount point.
   mkdir -p "$FK/target-dir/debug/deps"
   : >"$FK/target-dir/debug/deps/old"
@@ -1482,6 +1539,7 @@ case_stale_marker() {
   expect_rc 0
   _first_call=$(sed -n '1p' "$FK/calls.log")
   grep -q 'gm_clean_target=1.* sh /target$' <<<"$_first_call" || fail "the first dev call is not the clean of /target"
+  [ "$(call_tags | cut -c1-2)" = XW ] || fail "the full empty is not followed by the workspace sweep: $(call_tags)"
   [ -d "$FK/target-dir" ] || fail "the clean removed the target folder itself (the mount point)"
   [ -z "$(ls -A "$FK/target-dir")" ] || fail "the clean left entries: $(ls -A "$FK/target-dir")"
   [ ! -e "$MAIN/.git/worktrees/wt/group-mutants-in-flight" ] || fail "the marker is left"
@@ -1492,7 +1550,7 @@ case_stale_marker() {
 # empty folder: the run stops, the marker stays.
 case_stale_clean_with_a_failing_listing_stops_the_run() {
   fx_new stalelist
-  printf 'h0 stale\nrun x\n' >"$MAIN/.git/worktrees/wt/group-mutants-in-flight"
+  marker_inflight_text m1 kill tools/guards/src/lib.rs '*' >"$(marker_path)"
   : >"$FK/find-fails"
   one mf_nextest m1 kill
   expect_rc 84
@@ -1505,7 +1563,7 @@ case_stale_clean_with_a_failing_listing_stops_the_run() {
 # the marker still in place.
 case_stale_clean_that_leaves_an_entry_stops_the_run() {
   fx_new staleleft
-  printf 'h0 stale\nrun x\n' >"$MAIN/.git/worktrees/wt/group-mutants-in-flight"
+  marker_inflight_text m1 kill tools/guards/src/lib.rs '*' >"$(marker_path)"
   : >"$FK/target-dir/leftover"
   : >"$FK/rm-noop"
   one mf_nextest m1 kill
@@ -1552,6 +1610,8 @@ for line in lines:
     elif argv.startswith("cargo test --no-run"): tag = "B"
     elif argv.startswith("sh -c gm_visible_check=1"): tag = "S"
     elif argv.startswith("sh -c test"): tag = "E"
+    elif argv.startswith("bash tools/dev/ci-crate.sh --clean-only /target --prebuilt "): tag = "K"
+    elif argv == "bash tools/dev/ci-crate.sh --clean-only /target": tag = "W"
     elif "cargo nextest run" in argv: tag = "R"
     else: print("unclassified call: " + line); sys.exit(1)
     tags.append((tag, mutant_env, cache, dargs))
@@ -1569,11 +1629,11 @@ for index, (tag, mutant_env, cache, dargs) in enumerate(tags):
     if not in_mutants and (cache != "1" or dargs != ""):
         print("a non-mutant call without the cache on: %d %s" % (index, tag)); sys.exit(1)
 ' "$FK/calls.log" >"$FX/order.out" 2>&1 || fail "call order: $(cat "$FX/order.out")"
-  # start disk check (D), tier (f u C), the killer list (L: both rows have the same selection and filter, so one
+  # workspace sweep (W), start disk check (D), tier (f u C), the killer list (L: both rows have the same selection and filter, so one
   # list), baseline (N R: the node, once, for the reader row; the baseline of the second row is the same key),
   # preflight (E), per mutant D S B N R S N B (S: the container sees the patched files, after the apply and
   # after the revert; the two N are the prebuilt node of a reader row), review V.
-  [ "$(sed -n '1p' "$FX/order.out")" = DfuCLNREDSBNRSNBDSBNRSNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
+  [ "$(sed -n '1p' "$FX/order.out")" = WDfuCLNREDSBNRSNBDSBNRSNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
   _extra=$(grep -vE '^(volume inspect|ps -q|image inspect)' "$FK/docker.log")
   if [ -n "$_extra" ]; then fail "docker was called for more than volume inspect and ps: $(cat "$FK/docker.log")"; fi
 }
@@ -2243,7 +2303,7 @@ case_reader_rows_run_both_prebuilds() {
   fx_new bothpre
   one mf_nextest m1 kill
   expect_rc 0
-  [ "$(call_tags)" = DfuCLNREDSBNRSNBV ] || fail "call sequence: $(call_tags)"
+  [ "$(call_tags)" = WDfuCLNREDSBNRSNBV ] || fail "call sequence: $(call_tags)"
   [ "$(grep -c 'just node-prebuild' "$FK/calls.log")" = 3 ] || fail "the node was not built three times (baseline, patched tree, reverted tree)"
   [ -e "$(last_rd)/m1/prebuild1.log" ] || fail "no node build after the patch"
   [ -e "$(last_rd)/m1/prebuild2.log" ] || fail "no node build after the revert"
@@ -2259,7 +2319,7 @@ case_non_reader_rows_run_none() {
   node_list
   one mf_node_generated g1 nodekill
   expect_rc 0
-  [ "$(call_tags)" = DfuCLREDSBRSBV ] || fail "call sequence: $(call_tags)"
+  [ "$(call_tags)" = WDfuCLREDSBRSBV ] || fail "call sequence: $(call_tags)"
   expect_no_call 'just node-prebuild'
   expect_out 'row g1 prebuild skipped (no selected package reads the prebuilt node)'
   [ ! -e "$(last_rd)/g1/prebuild1.log" ] || fail "a node build after the patch"
@@ -2278,7 +2338,7 @@ case_a_reader_row_and_a_non_reader_row_in_one_run() {
   { mf_head; mf_nextest m1 kill; mf_node_generated g1 nodekill; } >"$MF"
   run_gm
   expect_rc 0
-  [ "$(call_tags)" = DfuCLLNRREDSBNRSNBDSBRSBV ] || fail "call sequence: $(call_tags)"
+  [ "$(call_tags)" = WDfuCLLNRREDSBNRSNBDSBRSBV ] || fail "call sequence: $(call_tags)"
   expect_out 'row m1 prebuild ran'
   expect_out 'row g1 prebuild skipped'
   [ -e "$(last_rd)/m1/prebuild1.log" ] || fail "the reader row did not build the node after the patch"
@@ -2436,6 +2496,12 @@ case_part_check_refuses_an_empty_readers_part() {
 # shellcheck source=tools/dev/group-mutants-selftest-defer.sh
 . "$here/group-mutants-selftest-defer.sh" || exit 2
 
+# The helpers, cases and planted bugs of the in-flight marker and of the workspace sweep (PS-1170): they add their own
+# entries to ALL_CASES and PLANTS and define marker_plant_cases, marker_path, marker_inflight_text and marker_clean_text
+# (used by the stale-marker cases above and by the resume cases).
+# shellcheck source=tools/dev/group-mutants-selftest-marker.sh
+. "$here/group-mutants-selftest-marker.sh" || exit 2
+
 # --- modes ------------------------------------------------------------------------------------
 
 cases_mode() {
@@ -2475,7 +2541,8 @@ full_mode() {
       "$here"/group-mutants-preflight.sh "$here"/group-mutants-mutant.sh "$here"/group-mutants-resume.sh \
       "$here"/group-mutants-skip.sh "$here"/group-mutants-run.sh "$here"/group-mutants-manifest.py "$here"/group-mutants-tree-hash.py \
       "$here"/group-mutants-patch-files.py "$here"/group-mutants-package-of.py "$here"/group-mutants-stray-paths.py \
-      "$here"/group-mutants-sha256.py "$here"/group-mutants-env-digest.py "$here"/group-mutants-readers.py "$here/disk-guard.sh" "$dir/"
+      "$here"/group-mutants-sha256.py "$here"/group-mutants-env-digest.py "$here"/group-mutants-readers.py "$here"/group-mutants-marker.py \
+      "$here/disk-guard.sh" "$dir/"
     python3 -I -c "$PLANT_PY" "$dir" "$name" || { echo "self-test broken: plant '$name' does not apply"; exit 2; }
     if [ "${name%% *}" = M0 ]; then
       if bash "$0" --cases "$dir" --quiet >"$dir/out" 2>&1; then
@@ -2488,6 +2555,8 @@ full_mode() {
       continue
     fi
     planted=$((planted + 1))
+    # A plant with no guard case would run every case and be "caught" by any of them: refuse it.
+    if [ -z "$(plant_cases "$name")" ]; then echo "self-test broken: plant '$name' names no guard case"; exit 2; fi
     # shellcheck disable=SC2046 # the case names are words
     if bash "$0" --cases "$dir" --quiet $(plant_cases "$name") >"$dir/out" 2>&1; then
       echo "plant '$name': SURVIVED (the cases $(plant_cases "$name") stayed green)"
@@ -2508,12 +2577,22 @@ case "${1-}" in
     cases_mode "$@"
     exit $?
     ;;
+  --list)
+    # The inventory: every case, then every plant with the cases that guard it. A plant without a guard case is refused.
+    printf 'case %s\n' "${ALL_CASES[@]}"
+    bad=0
+    for name in "${PLANTS[@]}"; do
+      printf 'plant %s :: %s\n' "$name" "$(plant_cases "$name")"
+      if [ "${name%% *}" != M0 ] && [ -z "$(plant_cases "$name")" ]; then echo "plant '$name' names no guard case" >&2; bad=1; fi
+    done
+    exit "$bad"
+    ;;
   '')
     full_mode
     exit $?
     ;;
   *)
-    echo "usage: group-mutants-selftest.sh [--cases <library dir> [--quiet] [case ...]]" >&2
+    echo "usage: group-mutants-selftest.sh [--list | --cases <library dir> [--quiet] [case ...]]" >&2
     exit 2
     ;;
 esac

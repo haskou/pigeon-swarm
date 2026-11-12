@@ -33,7 +33,7 @@ ALL_CASES+=(
   build1_without_the_deferred_package_line_exits_93
   a_failed_build1_after_a_deferral_runs_build2_with_the_union_check
   report_names_build2_and_the_checked_packages
-  a_stop_inside_a_block_empties_the_volume_on_the_next_run
+  a_stop_after_a_deferred_row_keeps_the_in_flight_marker a_block_that_ends_with_build2_run_leaves_the_clean_marker
   a_deferred_row_is_recorded_only_after_its_revert_is_proven
   the_checks_after_the_revert_stay_on_a_row_that_defers
   a_deferral_needs_every_term_of_the_predicate
@@ -73,7 +73,7 @@ defer_plant_cases() {
     "deferral: failed build accepted") echo a_deferral_needs_every_term_of_the_predicate ;;
     "deferral: missing proof falls to the row mark") echo build1_without_the_deferred_package_line_exits_93 ;;
     "deferral: deferred packages left out of the build check") echo a_build_check_after_a_deferral_needs_the_deferred_package ;;
-    "deferral: marker removed after a deferred row") echo a_stop_inside_a_block_empties_the_volume_on_the_next_run ;;
+    "deferral: marker removed after a deferred row") echo a_stop_after_a_deferred_row_keeps_the_in_flight_marker ;;
     "deferral: deferred row recorded at once" | "deferral: deferred row recorded with the verdict of the next row") echo a_deferred_row_is_recorded_only_after_its_revert_is_proven ;;
     "deferral: settled after a failed rebuild") echo a_failed_build1_after_a_deferral_runs_build2_with_the_union_check ;;
     "deferral: pending deferral not checked" | "deferral: two deferrals at once" | "deferral: a row that builds nothing proves a deferral") echo an_unproven_deferral_stops_the_run ;;
@@ -136,16 +136,16 @@ defer_rows() {
 
 # expect_seq <call tags>: the whole sequence of ./dev calls (call_tags of the resume file: D df, f flows, u reuse,
 # C ci-crate, L list, N node-prebuild, R nextest run, E environment preflight, S visibility check, B build,
-# V review, X stale clean).
+# V review, X stale clean, W workspace sweep, K workspace sweep with the prebuilt node).
 expect_seq() {
   local got
   got=$(call_tags)
   [ "$got" = "$1" ] || fail "call sequence $got, wanted $1"
 }
 
-# The start of every run of non-reader rows: the disk (D), the tier (f u C), one list (L), one baseline (R), the
-# environment preflight (E). A row that rebuilds is D S B R S B; a row that defers is D S B R S.
-DEFER_START=DfuCLRE
+# The start of every run of non-reader rows: the workspace sweep (W), the disk (D), the tier (f u C), one list (L), one
+# baseline (R), the environment preflight (E). A row that rebuilds is D S B R S B; a row that defers is D S B R S.
+DEFER_START=WDfuCLRE
 
 # expect_builds <number>: the builds (`cargo test --no-run`) of the run.
 expect_builds() {
@@ -236,7 +236,7 @@ case_a_row_before_a_different_selection_runs_build2() {
   } >"$MF"
   run_gm
   expect_rc 0
-  expect_seq DfuCLLRREDSBRSBDSBRSBV
+  expect_seq WDfuCLLRREDSBRSBDSBRSBV
   expect_no_deferral
 }
 
@@ -351,7 +351,7 @@ case_a_reader_row_runs_both_prebuilds_and_build2() {
   : >"$FK/calls.log"
   run_gm
   expect_rc 0
-  expect_seq DfuCLNREDSBNRSNBDSBNRSNBV
+  expect_seq WDfuCLNREDSBNRSNBDSBNRSNBV
   expect_no_deferral
   expect_out 'revert-ok build2=run'
 }
@@ -368,7 +368,7 @@ case_a_row_before_a_reader_row_runs_build2() {
   } >"$MF"
   run_gm
   expect_rc 0
-  expect_seq DfuCLLRNREDSBRSBDSBNRSNBV
+  expect_seq WDfuCLLRNREDSBRSBDSBNRSNBV
   expect_no_deferral
 }
 
@@ -383,7 +383,7 @@ case_a_reader_row_before_a_non_reader_row_runs_build2() {
   } >"$MF"
   run_gm
   expect_rc 0
-  expect_seq DfuCLLNRREDSBNRSNBDSBRSBV
+  expect_seq WDfuCLLNRREDSBNRSNBDSBRSBV
   expect_no_deferral
 }
 
@@ -474,8 +474,10 @@ case_report_names_build2_and_the_checked_packages() {
 }
 
 # C6: no path clears the marker between rows. The disk stops the run before the second patch of a block (exit 89): the
-# marker stays, so the next run empties the volume first (its first ./dev call is the clean).
-case_a_stop_inside_a_block_empties_the_volume_on_the_next_run() {
+# first row deferred its rebuild, so the volume still holds its output and the marker is still the INFLIGHT form of n1
+# (a CLEAN marker here would let the next run keep a volume that holds a mutant build). The next run, with the tree at h0,
+# takes the dirty path (K: the workspace packages and the prebuilt node) and keeps the third-party output.
+case_a_stop_after_a_deferred_row_keeps_the_in_flight_marker() {
   fx_new defer-stop
   node_list
   set_disk 104857600 104857600 10485760
@@ -484,15 +486,36 @@ case_a_stop_inside_a_block_empties_the_volume_on_the_next_run() {
   expect_out 'DISK-STOP'
   expect_out 'build2=deferred-to-n2'
   marker_is_there || fail "the marker is gone after a stop inside a block"
+  expect_marker_form inflight n1
   mkdir -p "$FK/target-dir/debug"
-  : >"$FK/target-dir/debug/old"
+  : >"$FK/target-dir/debug/third-party-dep"
   wait_a_second
   set_disk 104857600
   run_gm
   expect_rc 0
-  grep -q 'gm_clean_target=1.* sh /target$' <<<"$(sed -n '1p' "$FK/calls.log")" || fail "the first dev call of the next run is not the clean of /target"
-  [ -z "$(ls -A "$FK/target-dir")" ] || fail "the volume was not emptied: $(ls -A "$FK/target-dir")"
-  expect_out 'stale-state'
+  expect_first_calls K
+  grep -q ':: bash tools/dev/ci-crate.sh --clean-only /target --prebuilt pigeon-node$' "$FK/calls.log" || fail "the dirty path did not name the package of the marker"
+  [ -e "$FK/target-dir/debug/third-party-dep" ] || fail "the third-party output of the kept volume was removed"
+  expect_out 'stale-state: in-flight marker of n1'
+}
+
+# A block that ends with a row whose rebuild ran leaves the CLEAN marker at the disk stop that follows: the volume was
+# rebuilt from the reverted tree, so the next run keeps it (W only, no K, no X).
+case_a_block_that_ends_with_build2_run_leaves_the_clean_marker() {
+  fx_new defer-block-end
+  node_list
+  set_disk 104857600 104857600 104857600 10485760
+  defer_rows n1 d_nodekill n2 d_nodekill_other n3 d_nodekill
+  expect_rc 89
+  expect_out 'build2=deferred-to-n2'
+  expect_out 'mutant n2 card PS-1 kind nextest KILLED'
+  expect_marker_form clean
+  wait_a_second
+  set_disk 104857600
+  run_gm
+  expect_first_calls W
+  case "$(call_tags)" in *K* | *X*) fail "a clean marker emptied the volume or took the dirty path: $(call_tags)" ;; esac
+  expect_out 'marker without a mutant'
 }
 
 # H3: a deferred row goes into the record after its revert is proven and with its own verdict: the line of n1 is

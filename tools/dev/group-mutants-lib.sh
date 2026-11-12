@@ -118,6 +118,7 @@ GM_PY_READERS=$GM_LIB_DIR/group-mutants-readers.py
 GM_PY_STRAY_PATHS=$GM_LIB_DIR/group-mutants-stray-paths.py
 GM_PY_SHA256=$GM_LIB_DIR/group-mutants-sha256.py
 GM_PY_ENV_DIGEST=$GM_LIB_DIR/group-mutants-env-digest.py
+GM_PY_MARKER=$GM_LIB_DIR/group-mutants-marker.py
 
 # The run's own messages go to the original stdout and stderr (fd 3 and 4, set in gm_main): a trap
 # handler runs inside the redirections of the command it interrupted, so plain stdout would land
@@ -332,6 +333,7 @@ GM_PARTS=(
   group-mutants-manifest.py group-mutants-tree-hash.py group-mutants-patch-files.py
   group-mutants-package-of.py group-mutants-stray-paths.py group-mutants-sha256.py
   group-mutants-env-digest.py group-mutants-readers.py
+  group-mutants-marker.py
 )
 
 # gm_check_parts: 0 when every part of GM_PARTS passes the checks above; names the first that fails.

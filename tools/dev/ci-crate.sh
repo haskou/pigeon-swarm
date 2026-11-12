@@ -76,6 +76,16 @@
 # directory is swept of `<package>-*` too, and the sweep is checked afterwards, because
 # the exit status of `cargo clean` proves nothing (it can remove nothing and exit 0).
 #
+# Clean only (PS-1170): `bash tools/dev/ci-crate.sh --clean-only <target> [--prebuilt <package>...]` runs steps 2 and
+# 3 of the review mode alone, for the in-place group mutant runner (tools/dev/group-mutants-preflight.sh,
+# gm_workspace_sweep): the same `cargo clean -p` of EVERY package whose source is null, the same fingerprint sweep and
+# post-check, and with `--prebuilt` the removal of <target>/prebuilt (the prebuilt node) too, checked afterwards. It runs
+# no self-test and no stage, and it removes nothing else: the third-party output of the volume stays. It refuses
+# BEFORE removing anything, with exit 3, when cargo metadata fails or is unsafe, when <target> is not the target
+# directory of the metadata, or when a `--prebuilt` name is not a package to clean. Exit 0 swept and checked, 1 a
+# step failed, 2 usage. The package that a mutant patch touched is cleaned with all the others: a clean of a
+# package never reaches the packages that depend on it.
+#
 # Use:   bash tools/dev/ci-crate.sh [--plan] [--review] <package>...
 #        `--plan` prints the closure, the stage list and every command without
 #        running anything (the self-test drives it this way).
@@ -721,6 +731,100 @@ cc_stage_review_test() {
     cc_stage_test
 }
 
+# ---------------------------------------------------------------------------
+# Clean only (PS-1170). See the header.
+# ---------------------------------------------------------------------------
+
+cc_clean_only_usage() {
+    echo "usage: bash tools/dev/ci-crate.sh --clean-only <target directory> [--prebuilt <package>...]" >&2
+}
+
+# Removes <target>/prebuilt (the prebuilt node) and checks that nothing of it is left: a removal that
+# exits 0 and leaves the node behind would hand a stale binary to the next run.
+cc_remove_prebuilt() {
+    local target=$1
+    rm -rf -- "$target/prebuilt" || return 1
+    if [[ -e $target/prebuilt || -L $target/prebuilt ]]; then
+        echo "ci-crate: clean-only: $target/prebuilt is still there after its removal" >&2
+        return 1
+    fi
+    echo "ci-crate: clean-only: $target/prebuilt removed"
+}
+
+# The inputs of a clean-only run, read in the current shell: the review inputs of the metadata in
+# CC_REVIEW_TARGET and CC_REVIEW_NAMES. Returns 3, with the reason on stderr and before anything is
+# removed, for metadata that cannot be read or is unsafe, a target that is not the metadata's own
+# target directory, and a given package name that is not one of the packages to clean.
+# cc_clean_only_inputs <target directory> [<package>...]
+cc_clean_only_inputs() {
+    local target=$1 inputs name known candidate
+    shift
+    # In an `if`, so that a failing `cargo metadata` (no errexit here) reaches the empty-file test.
+    if ! cc_metadata_file >/dev/null || [[ ! -s ${CC_METADATA_FILE:-} ]]; then
+        echo "ci-crate: clean-only: cargo metadata failed: nothing was removed" >&2
+        return 3
+    fi
+    if ! inputs=$(cc_review_inputs "$CC_METADATA_FILE"); then
+        echo "ci-crate: clean-only: the cargo metadata is not safe to sweep on: nothing was removed" >&2
+        return 3
+    fi
+    CC_REVIEW_TARGET=${inputs%%$'\n'*}
+    CC_REVIEW_NAMES=()
+    while IFS= read -r name; do
+        if [[ -n $name ]]; then
+            CC_REVIEW_NAMES+=("$name")
+        fi
+    done < <(printf '%s\n' "${inputs#*$'\n'}")
+    if [[ $CC_REVIEW_TARGET != "$target" ]]; then
+        echo "ci-crate: clean-only: $target is not the target directory of the metadata ($CC_REVIEW_TARGET): nothing was removed" >&2
+        return 3
+    fi
+    for name in "$@"; do
+        known=0
+        for candidate in "${CC_REVIEW_NAMES[@]}"; do
+            if [[ $candidate == "$name" ]]; then
+                known=1
+            fi
+        done
+        if [[ $known -eq 0 ]]; then
+            echo "ci-crate: clean-only: $name is not a package to clean: nothing was removed" >&2
+            return 3
+        fi
+    done
+}
+
+# --clean-only <target directory> [--prebuilt <package>...]: the arguments after the option.
+cc_clean_only_main() {
+    CC_MODE=review
+    CC_RESULT_NAME=clean-only
+    CC_PLAN=0
+    local target=${1:-} status=0
+    if [[ -z $target ]]; then
+        cc_clean_only_usage
+        return 2
+    fi
+    shift
+    local -a prebuilt=()
+    if [[ $# -gt 0 ]]; then
+        if [[ $1 != --prebuilt || $# -lt 2 ]]; then
+            cc_clean_only_usage
+            return 2
+        fi
+        shift
+        prebuilt=("$@")
+    fi
+    cc_warn_overrides
+    cc_clean_only_inputs "$target" ${prebuilt[@]+"${prebuilt[@]}"} || status=$?
+    if [[ $status -ne 0 ]]; then
+        return "$status"
+    fi
+    echo "ci-crate: clean-only: ${#CC_REVIEW_NAMES[@]} packages under $target"
+    cc_review_clean "$target" "${CC_REVIEW_NAMES[@]}" || return 1
+    if [[ ${#prebuilt[@]} -gt 0 ]]; then
+        cc_remove_prebuilt "$target" || return 1
+    fi
+}
+
 # The review run. cc_review_main <metadata file> <plan: 0|1>
 cc_review_main() {
     local metadata=$1 plan=$2
@@ -755,6 +859,11 @@ cc_main() {
         case $1 in
             --plan) plan=1 ;;
             --review) review=1 ;;
+            --clean-only)
+                shift
+                cc_clean_only_main "$@"
+                return
+                ;;
             *)
                 echo "ci-crate: unknown option: $1" >&2
                 cc_usage

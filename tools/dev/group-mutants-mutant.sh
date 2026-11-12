@@ -30,8 +30,8 @@ gm_disk_check() {
 
 # gm_start_disk_check: the same floor before the card tier, so a run that would stop at its first
 # patch is refused before 15 to 25 minutes of tier (the G-M13-3 r3 run passed its tier and stopped
-# at 13 GiB). It runs after the stale-volume clean, which frees space, and does not repeat the volume
-# check of the preflight. The manifest always holds a mutant row (the parser refuses an empty run), so
+# at 13 GiB). It runs after the workspace sweep, which frees space when it removes workspace output (a
+# kept volume frees nothing), and does not repeat the volume check of the preflight. The manifest always holds a mutant row (the parser refuses an empty run), so
 # the check needs no condition. It also gives the first free-disk figure of the report.
 gm_start_disk_check() {
   gm_free_disk_check "$GM_EX_DISK_REFUSED" DISK-REFUSED "$GM_STOP_EXTRA_GB" "refused before the card tier, which would end at the first patch"
@@ -269,7 +269,7 @@ gm_one_mutant() {
   cp "$GM_WORK/snap-now" "$GM_WORK/snap-before"
   GM_APPLIED_PATCH=${GM_M_PATCH[$_gm_i]}
   GM_APPLIED_FILES=${GM_M_FILES[$_gm_i]}
-  printf 'h0 %s\nrun %s\nmutant %s\n' "$GM_H0" "$GM_RUN_DIR" "$_gm_id" >"$GM_GITDIR/$GM_MARKER_NAME"
+  gm_marker_write inflight "$_gm_i" || gm_die "$GM_EX_PATCH_REFUSED" PATCH-REFUSED "$_gm_id: the in-flight marker could not be written (a field outside its charset, or the marker or its temp file is a link or a folder): nothing was applied"
   gm_apply || gm_die "$GM_EX_PATCH_REFUSED" PATCH-REFUSED "$_gm_id: git apply failed on the tree that just passed --check"
   _gm_after=$(gm_tree_hash "$GM_WORK/snap-after") || gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "$_gm_id: the patched tree could not be hashed"
   if [ "$_gm_after" = "$GM_H0" ]; then

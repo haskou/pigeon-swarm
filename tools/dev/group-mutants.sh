@@ -37,7 +37,7 @@ if [ "${1-}" != --self-copy ]; then
     "$here/group-mutants-resume.sh" "$here/group-mutants-skip.sh" "$here/group-mutants-run.sh" "$here/group-mutants-manifest.py" \
     "$here/group-mutants-tree-hash.py" "$here/group-mutants-patch-files.py" "$here/group-mutants-package-of.py" \
     "$here/group-mutants-stray-paths.py" "$here/group-mutants-sha256.py" "$here/group-mutants-env-digest.py" \
-    "$here/group-mutants-readers.py" "$here/disk-guard.sh" "$self_dir/" ||
+    "$here/group-mutants-readers.py" "$here/group-mutants-marker.py" "$here/disk-guard.sh" "$self_dir/" ||
     ! echo "$$" >"$self_dir/owner"; then
     rm -rf "$self_dir"
     echo "group-mutants: could not copy the runner to $self_dir" >&2

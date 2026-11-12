@@ -90,6 +90,13 @@ gm_run_rows() {
       if [ "$GM_REVERT_BAD" = 1 ]; then
         gm_die "$GM_EX_REVERT_NOT_REBUILT" REVERT-NOT-REBUILT "${GM_M_ID[$_gm_i]}: after the revert the node or the build did not rebuild clean: the volume may hold the mutant (marker stays, no review)"
       fi
+      # The volume is clean only after a row whose build2 ran (GM_BUILD2=run, GM_REVERT_BAD=0 above) and with no
+      # deferral open: after build2=deferred-to-<id> it still holds this row's artifacts until the next row's build
+      # proves its revert, so the marker stays the INFLIGHT of the row. A failed rewrite leaves the INFLIGHT.
+      if [ "$GM_BUILD2" = run ] && [ -z "$GM_DEFER_FROM" ]; then
+        gm_volume_idle
+        gm_marker_write clean || gm_report "marker-rewrite-failed: the marker of ${GM_M_ID[$_gm_i]} stays in flight (the next run cleans the workspace output)"
+      fi
       if [ "$GM_DEFER_FROM" != "$_gm_i" ]; then gm_record_row "$_gm_i"; fi
     fi
     case "$GM_VERDICT:${GM_M_KIND[$_gm_i]}" in
@@ -168,6 +175,7 @@ gm_main() {
   # Every refusal of the resume source comes before the first ./dev call.
   if [ "$_gm_resuming" = 1 ]; then gm_resume_open "$_gm_resume_arg"; fi
   gm_marker_check
+  gm_workspace_sweep
   gm_start_disk_check
   gm_facts
   gm_card_tier
@@ -184,7 +192,7 @@ gm_main() {
   GM_H0=$(gm_tree_hash "$GM_WORK/snap-h0") || gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "the tree could not be hashed"
   [ "$GM_H0" = "$GM_H_START" ] || gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "the card tier changed the tree: $GM_H_START != $GM_H0"
   gm_report "tree-hash-h0 $GM_H0"
-  printf 'h0 %s\nrun %s\n' "$GM_H0" "$GM_RUN_DIR" >"$GM_GITDIR/$GM_MARKER_NAME"
+  gm_marker_write clean || gm_die "$GM_EX_PATCH_REFUSED" PATCH-REFUSED "the in-flight marker could not be written (a field outside its charset, or the marker or its temp file is a link or a folder): nothing was applied"
   gm_run_rows
   # The review runs last: its clean and sweep purge every mutant artifact from the volume. It also
   # runs when a resume carried every row over.

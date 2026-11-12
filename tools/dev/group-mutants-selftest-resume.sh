@@ -174,7 +174,8 @@ open(path, "w").write("".join(line + "\n" for line in lines))' "$1" "$2" || exit
 
 # call_tags: the calls of the fake ./dev as one letter each, in order: D df, f flows, u reuse, C ci-crate,
 # V ci-crate-review, L nextest list, N node-prebuild, B build, S visibility check, E environment
-# preflight, R nextest run, X stale-volume clean.
+# preflight, R nextest run, X full empty of the volume, W the workspace sweep (`ci-crate.sh --clean-only /target`),
+# K the same with `--prebuilt` (the dirty path of an in-flight marker in scope).
 call_tags() {
   sed 's/^.* :: //' "$FK/calls.log" | awk '
     /^df -Pk/ { printf "D"; next }
@@ -188,6 +189,8 @@ call_tags() {
     /^sh -c gm_visible_check=1/ { printf "S"; next }
     /^sh -c test/ { printf "E"; next }
     /^sh -c gm_clean_target/ { printf "X"; next }
+    /^bash tools\/dev\/ci-crate.sh --clean-only \/target --prebuilt / { printf "K"; next }
+    $0 == "bash tools/dev/ci-crate.sh --clean-only /target" { printf "W"; next }
     /cargo nextest run/ { printf "R"; next }
     { printf "?" }
     END { print "" }'
@@ -264,7 +267,8 @@ case_disk_at_the_mutant_floor_starts_the_run() {
 # The stale clean frees the space: a disk that is full before it and has room after it starts the run.
 case_disk_check_at_start_follows_the_stale_clean() {
   fx_new diskstale
-  printf 'h0 stale\nrun x\n' >"$MAIN/.git/worktrees/wt/group-mutants-in-flight"
+  # A valid INFLIGHT marker of a file outside crates/ and apps/: the full empty (X), then the sweep (W).
+  marker_inflight_text m1 kill tools/guards/src/lib.rs '*' >"$(marker_path)"
   mkdir -p "$FK/target-dir/debug"
   : >"$FK/target-dir/debug/old"
   : >"$FK/df-low-until-clean"
@@ -336,9 +340,11 @@ case_resume_skips_a_killed_row_and_runs_the_rest() {
     fail "the report does not name the tree, the patch and the matched line of the row"
   expect_out 'mutant m2 card PS-1 kind nextest SURVIVED'
   expect_out 'resume-summary tier-skipped 1 rows-skipped 1 of 2'
-  # The stopped run left its in-flight marker: the volume is emptied first (X), as in any run. m1 is not
-  # listed, not a baseline, not built; m2 is: list, baseline run, 2 builds, killer run.
-  [ "$(call_tags)" = XDfuLNREDSBNRSNBV ] || fail "call sequence: $(call_tags)"
+  # The stopped run's last row (m1, build2=run) proved its revert and left the clean marker: the volume is kept, no
+  # clean of it (no X), and the workspace sweep (W) comes first. m1 is not listed, not a baseline, not built; m2 is:
+  # list, baseline run, 2 builds, killer run.
+  expect_out 'volume was clean at the stop, kept'
+  [ "$(call_tags)" = WDfuLNREDSBNRSNBV ] || fail "call sequence: $(call_tags)"
 }
 
 case_resume_always_runs_flows_reuse_and_the_review_last() {
@@ -349,7 +355,7 @@ case_resume_always_runs_flows_reuse_and_the_review_last() {
   expect_out 'resume-summary tier-skipped 1 rows-skipped 1 of 1'
   expect_out 'GREEN'
   # start disk check, flows, reuse, the environment preflight and the review: nothing else.
-  [ "$(call_tags)" = DfuEV ] || fail "call sequence of a full skip: $(call_tags)"
+  [ "$(call_tags)" = WDfuEV ] || fail "call sequence of a full skip: $(call_tags)"
   expect_tree
 }
 
@@ -685,7 +691,7 @@ case_resume_of_a_resume_reads_one_directory() {
   expect_out "KILLED skipped-from $rd2"
   expect_no_call 'just ci-crate pigeon'
   # The second run ended with its review, so it left no marker: no clean first.
-  [ "$(call_tags)" = DfuLNREDSBNRSNBV ] || fail "call sequence: $(call_tags)"
+  [ "$(call_tags)" = WDfuLNREDSBNRSNBV ] || fail "call sequence: $(call_tags)"
 }
 
 # No variable of the environment and no option but --resume turns a skip on: the real runner (its

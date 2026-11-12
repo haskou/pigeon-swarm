@@ -2077,6 +2077,145 @@ if [[ -s $work/rv-cargo.log ]] && grep -Eq '^(clean|nextest|clippy) ' "$work/rv-
     fail "review_without_a_package_or_with_guards_exits_two: a command ran"
 fi
 
+# Clean only (PS-1170): `--clean-only <target> [--prebuilt <package>...]` is steps 2 and 3 of the review mode alone, for the
+# in-place group mutant runner. It cleans EVERY package whose source is null, sweeps every fingerprint folder, removes the
+# prebuilt node only on request, refuses with exit 3 before removing anything, and runs no self-test and no stage.
+rv_prepare() { # rv_prepare: a fresh target directory with stale fingerprints, a prebuilt node and third-party output
+    rm -rf "$rv_target"
+    rv_fingerprints "$rv_target"
+    mkdir -p "$rv_target/prebuilt" "$rv_target/debug/deps"
+    printf 'node\n' >"$rv_target/prebuilt/pigeon-node"
+    printf 'dep\n' >"$rv_target/debug/deps/libserde-dddd.rlib"
+}
+rv_untouched() { # rv_untouched <label>: nothing was cleaned or swept, the prebuilt node and the third-party output stay
+    if [[ -s $work/rv-cargo.log ]] && grep -Eq '^(clean|nextest|clippy) ' "$work/rv-cargo.log"; then
+        fail "$1: a command ran: $(<"$work/rv-cargo.log")"
+    fi
+    [[ $(find "$rv_target" -path '*/.fingerprint/pigeon-core-aaaa' | wc -l | tr -d ' ') -eq 5 ]] || fail "$1: the target was swept"
+    [[ -f $rv_target/prebuilt/pigeon-node ]] || fail "$1: the prebuilt node was removed"
+    [[ -f $rv_target/debug/deps/libserde-dddd.rlib ]] || fail "$1: the third-party output was removed"
+}
+
+# Case 50: a plain clean-only run cleans every package of the metadata (13 calls), sweeps every kind of folder, keeps the
+# prebuilt node and the third-party output, runs no test and no clippy, and says it is no card-tier result.
+rv_prepare
+rv_run "$work/rv-fixture.json" --clean-only "$rv_target"
+[[ $rv_code -eq 0 ]] || fail "clean_only_cleans_every_package_and_sweeps_every_folder: exit $rv_code, want 0: $rv_out"
+rv_cleaned=$(grep '^clean ' "$work/rv-cargo.log" | sed 's/^clean --locked -p //' | tr '\n' ' ' || true)
+[[ $rv_cleaned == "$review_names " ]] \
+    || fail "clean_only_cleans_every_package_and_sweeps_every_folder: cleaned '$rv_cleaned', want '$review_names '"
+if grep -Eq '^(nextest|clippy|metadata) ' "$work/rv-cargo.log"; then
+    fail "clean_only_cleans_every_package_and_sweeps_every_folder: a test, clippy or metadata command ran: $(<"$work/rv-cargo.log")"
+fi
+if find "$rv_target" -path '*/.fingerprint/pigeon-*' | grep . >/dev/null; then
+    fail "clean_only_cleans_every_package_and_sweeps_every_folder: entries survived: $(find "$rv_target" -path '*/.fingerprint/pigeon-*' | tr '\n' ' ')"
+fi
+[[ $(find "$rv_target" -path '*/.fingerprint/serde-dddd' | wc -l | tr -d ' ') -eq 5 ]] \
+    || fail "clean_only_cleans_every_package_and_sweeps_every_folder: a registry crate entry was removed"
+[[ -f $rv_target/prebuilt/pigeon-node ]] || fail "clean_only_keeps_the_prebuilt_node_without_the_option: the prebuilt node was removed"
+[[ -f $rv_target/debug/deps/libserde-dddd.rlib ]] || fail "clean_only_cleans_every_package_and_sweeps_every_folder: the third-party output was removed"
+grep -q '^ci-crate: sweep: 5 .fingerprint folders under .*, 15 entries removed$' <<<"$rv_out" \
+    || fail "clean_only_cleans_every_package_and_sweeps_every_folder: no sweep line (the runner reads it): $rv_out"
+grep -q '^ci-crate: check: 5 .fingerprint folders under .*, 0 entries removed$' <<<"$rv_out" \
+    || fail "clean_only_cleans_every_package_and_sweeps_every_folder: no check line: $rv_out"
+grep -qF 'is not a clean-only result' <<<"$rv_out" || fail "clean_only_says_it_is_no_card_tier_result: no override warning: $rv_out"
+if grep -qE 'selftest|owner mode|ci: all stages' <<<"$rv_out"; then
+    fail "clean_only_runs_no_selftest_and_no_stage: $rv_out"
+fi
+
+# Case 51: with --prebuilt the prebuilt node goes too, and all the other packages are cleaned all the same (13 calls, not 2).
+rv_prepare
+rv_run "$work/rv-fixture.json" --clean-only "$rv_target" --prebuilt pigeon-core pigeon-platform
+[[ $rv_code -eq 0 ]] || fail "clean_only_removes_the_prebuilt_node_and_cleans_every_package: exit $rv_code, want 0: $rv_out"
+[[ ! -e $rv_target/prebuilt ]] || fail "clean_only_removes_the_prebuilt_node_and_cleans_every_package: the prebuilt node is left"
+[[ $(grep -c '^clean ' "$work/rv-cargo.log" || true) -eq 13 ]] \
+    || fail "clean_only_removes_the_prebuilt_node_and_cleans_every_package: $(grep -c '^clean ' "$work/rv-cargo.log" || true) clean calls, want 13"
+[[ -f $rv_target/debug/deps/libserde-dddd.rlib ]] || fail "clean_only_removes_the_prebuilt_node_and_cleans_every_package: the third-party output was removed"
+if find "$rv_target" -path '*/.fingerprint/pigeon-*' | grep . >/dev/null; then
+    fail "clean_only_removes_the_prebuilt_node_and_cleans_every_package: entries survived"
+fi
+
+# Case 52: refusals with exit 3, before anything is removed: a target that is not the metadata's own, a name that is no
+# package to clean (the first, the last or the only one), metadata without members, an unsafe target directory, and a
+# `cargo metadata` that fails.
+rv_prepare
+rv_run "$work/rv-fixture.json" --clean-only "$work/rv-other-target" --prebuilt pigeon-core
+[[ $rv_code -eq 3 ]] || fail "clean_only_refuses_a_foreign_target_with_exit_3: exit $rv_code, want 3: $rv_out"
+grep -qF 'is not the target directory of the metadata' <<<"$rv_out" || fail "clean_only_refuses_a_foreign_target_with_exit_3: no reason: $rv_out"
+rv_untouched clean_only_refuses_a_foreign_target_with_exit_3
+for rv_names in 'pigeon-nope' 'pigeon-nope pigeon-core' 'pigeon-core pigeon-nope' 'pigeon-core serde'; do
+    rv_prepare
+    # shellcheck disable=SC2086 # the names are words
+    rv_run "$work/rv-fixture.json" --clean-only "$rv_target" --prebuilt $rv_names
+    [[ $rv_code -eq 3 ]] || fail "clean_only_refuses_a_name_that_is_no_package_to_clean: '$rv_names': exit $rv_code, want 3: $rv_out"
+    grep -qF 'is not a package to clean' <<<"$rv_out" || fail "clean_only_refuses_a_name_that_is_no_package_to_clean: '$rv_names': no reason: $rv_out"
+    rv_untouched "clean_only_refuses_a_name_that_is_no_package_to_clean ($rv_names)"
+done
+rv_variant "$work/rv-bad.json" "$rv_target" 'del data["workspace_members"]'
+rv_prepare
+rv_run "$work/rv-bad.json" --clean-only "$rv_target"
+[[ $rv_code -eq 3 ]] || fail "clean_only_refuses_unsafe_metadata_with_exit_3: no members: exit $rv_code, want 3: $rv_out"
+rv_untouched "clean_only_refuses_unsafe_metadata_with_exit_3 (no members)"
+rv_variant "$work/rv-bad.json" "/" ''
+rv_prepare
+rv_run "$work/rv-bad.json" --clean-only /
+[[ $rv_code -eq 3 ]] || fail "clean_only_refuses_unsafe_metadata_with_exit_3: root target: exit $rv_code, want 3: $rv_out"
+rv_untouched "clean_only_refuses_unsafe_metadata_with_exit_3 (root target)"
+rv_prepare
+rv_code=0
+rv_out=$(CC_SCRIPT="$here/ci-crate.sh" RV_CWD="$work/rv-cwd" RV_CARGO_LOG="$work/rv-cargo.log" RV_FIXTURE="$work/rv-no-such-metadata.json" \
+    CI_CRATE_METADATA='' CI_CRATE_SELFTEST_RUNNING=1 PATH="$work/rv-bin:$PATH" bash "$work/rv-driver.sh" --clean-only "$rv_target" 2>&1) || rv_code=$?
+[[ $rv_code -eq 3 ]] || fail "clean_only_refuses_when_cargo_metadata_fails_with_exit_3: exit $rv_code, want 3: $rv_out"
+grep -qF 'cargo metadata failed' <<<"$rv_out" || fail "clean_only_refuses_when_cargo_metadata_fails_with_exit_3: no reason: $rv_out"
+if grep -Eq '^clean ' "$work/rv-cargo.log"; then fail "clean_only_refuses_when_cargo_metadata_fails_with_exit_3: a clean ran"; fi
+[[ -f $rv_target/prebuilt/pigeon-node ]] || fail "clean_only_refuses_when_cargo_metadata_fails_with_exit_3: the prebuilt node was removed"
+
+# Case 53: a clean that fails (exit 1) stops before the sweep and before the prebuilt removal; a fingerprint that survives the
+# sweep, a prebuilt node that is still there and a removal that fails are exit 1 too.
+rv_prepare
+RV_FAIL_CLEAN=pigeon-core rv_run "$work/rv-fixture.json" --clean-only "$rv_target" --prebuilt pigeon-core
+[[ $rv_code -eq 1 ]] || fail "clean_only_failure_is_exit_1_and_removes_nothing_more: exit $rv_code, want 1: $rv_out"
+[[ -f $rv_target/prebuilt/pigeon-node ]] || fail "clean_only_failure_is_exit_1_and_removes_nothing_more: the prebuilt node was removed after a failed clean"
+[[ $(find "$rv_target" -path '*/.fingerprint/pigeon-core-aaaa' | wc -l | tr -d ' ') -eq 5 ]] \
+    || fail "clean_only_failure_is_exit_1_and_removes_nothing_more: the sweep ran after a refused clean"
+rv_prepare
+rv_co_code=0
+rv_co_out=$(
+    # shellcheck disable=SC2329 # replaces the sourced function that cc_review_clean calls
+    cc_sweep_fingerprints() { :; }
+    CI_CRATE_METADATA="$work/rv-fixture.json" CI_CRATE_SELFTEST_RUNNING=1 PATH="$work/rv-bin:$PATH" RV_CARGO_LOG="$work/rv-cargo.log" RV_FIXTURE="$fixture" \
+        cc_clean_only_main "$rv_target" --prebuilt pigeon-core 2>&1
+) || rv_co_code=$?
+[[ $rv_co_code -eq 1 ]] || fail "clean_only_failure_is_exit_1_and_removes_nothing_more: a surviving fingerprint: exit $rv_co_code, want 1: $rv_co_out"
+grep -qF "survived the sweep: $rv_target/" <<<"$rv_co_out" || fail "clean_only_failure_is_exit_1_and_removes_nothing_more: the survivor is not named: $rv_co_out"
+[[ -f $rv_target/prebuilt/pigeon-node ]] || fail "clean_only_failure_is_exit_1_and_removes_nothing_more: the prebuilt node was removed after a failed post-check"
+rv_prepare
+rv_co_code=0
+rv_co_out=$(
+    # shellcheck disable=SC2329 # replaces the command that cc_remove_prebuilt calls: it exits 0 and removes nothing
+    rm() { :; }
+    CI_CRATE_METADATA="$work/rv-fixture.json" CI_CRATE_SELFTEST_RUNNING=1 PATH="$work/rv-bin:$PATH" RV_CARGO_LOG="$work/rv-cargo.log" RV_FIXTURE="$fixture" \
+        cc_clean_only_main "$rv_target" --prebuilt pigeon-core 2>&1
+) || rv_co_code=$?
+[[ $rv_co_code -eq 1 ]] || fail "clean_only_fails_when_the_prebuilt_node_is_still_there: exit $rv_co_code, want 1: $rv_co_out"
+grep -qF 'is still there after its removal' <<<"$rv_co_out" || fail "clean_only_fails_when_the_prebuilt_node_is_still_there: no reason: $rv_co_out"
+
+# Case 54: usage errors (exit 2): no target, an unknown word after the target, --prebuilt without a name. Nothing is cleaned.
+for rv_args in '' "$rv_target --bogus" "$rv_target --prebuilt" "$rv_target extra"; do
+    rv_prepare
+    # shellcheck disable=SC2086 # the arguments are words
+    rv_run "$work/rv-fixture.json" --clean-only $rv_args
+    [[ $rv_code -eq 2 ]] || fail "clean_only_usage_errors_exit_2: '$rv_args': exit $rv_code, want 2: $rv_out"
+    rv_untouched "clean_only_usage_errors_exit_2 ($rv_args)"
+done
+
+# Case 55: the script can be sourced by another script (tools/dev/warm-target.sh does): sourcing prints nothing, runs
+# nothing and defines the entry.
+rv_source_out=$(bash -c 'source "$1"; declare -F cc_clean_only_main cc_remove_prebuilt cc_clean_only_inputs' _ "$here/ci-crate.sh" 2>&1) \
+    || fail "clean_only_is_functions_only_when_sourced: sourcing failed: $rv_source_out"
+[[ $(grep -c -E '^(cc_clean_only_main|cc_remove_prebuilt|cc_clean_only_inputs)$' <<<"$rv_source_out") -eq 3 ]] \
+    || fail "clean_only_is_functions_only_when_sourced: the entry functions are missing or sourcing printed something: $rv_source_out"
+
 # Case 27: the recipes that build the guard tool depend on a private recipe that runs tools/dev/guards-clean.sh
 # (one variable-free line, so the dry-run pin of case 40 in guards-select-selftest.sh holds), and the script tags
 # the target root and then cleans the guard tool package. The texts are the contract (the guard tool is one

@@ -61,27 +61,306 @@ gm_preflight() {
   export DEV_MIN_FREE_GB=$GM_MIN_FREE_GB
 }
 
-# gm_marker_check: a marker left by an interrupted or mismatched run means the group volume may
-# hold mutant artifacts: empty it before anything is built. `cargo clean` cannot do it: it removes
-# the target directory itself, and /target is the mount point of the volume (Permission denied, the
-# G-M13-1 r2 run). So every entry under /target goes, the directory stays, and the run stops
-# (TIER-RED, the marker stays) when the container still shows an entry after that, or when any step of
-# the clean fails: every exit status is checked and the listing is read without a pipe, so an error can
-# never read as an empty folder.
-gm_marker_check() {
-  if [ -e "$GM_GITDIR/$GM_MARKER_NAME" ]; then
-    gm_report "stale-state: in-flight marker found ($(tr '\n' ' ' <"$GM_GITDIR/$GM_MARKER_NAME")); emptying $GM_VOLUME"
-    # shellcheck disable=SC2016 # the text is for the container shell, which expands it
-    gm_dev_plain sh -c 'gm_clean_target=1
+# --- the in-flight marker ---------------------------------------------------------------------
+#
+# The marker `group-mutants-in-flight` is a plain file in the worktree's git directory, outside the tree.
+# It says what the group volume may hold and what the tree may hold (docs/dev.md, "Group-run mutants in
+# place"). It has two forms, made and read by one script, tools/dev/group-mutants-marker.py:
+#   CLEAN     volume, h0, run                                             the volume holds no mutant output
+#   INFLIGHT  mutant, patch, files, packages, volume, h0, run             a mutant may be applied, or its
+#                                                                         output may be on the volume
+# Every write goes through gm_marker_write (a temp file, a readback and one rename); a marker that cannot be
+# written stops the run before the patch is applied (exit 85).
+GM_MARKER_STATE=none   # none, clean, packages (INFLIGHT in scope) or empty (INFLIGHT out of scope), after gm_marker_check
+GM_MARKER_FORM=''
+GM_MARKER_MUTANT=''
+GM_MARKER_PATCH_SHA=''
+GM_MARKER_PATCH=''
+GM_MARKER_FILES=''     # one path per line
+GM_MARKER_PACKAGES=''  # one name per line
+GM_MARKER_VOLUME=''
+GM_MARKER_H0=''
+GM_MARKER_RUN=''
+GM_MARKER_WHY=''       # the reason of the last refusal of gm_marker_read, gm_marker_patch_state or gm_marker_scope
+
+# gm_marker_text clean | inflight <row index>: prints the text of the marker of this run from the one renderer;
+# it fails, printing nothing, for a field outside the charset of the marker.
+gm_marker_text() {
+  case "$1" in
+    clean) gm_py "$GM_PY_MARKER" render clean "$GM_VOLUME" "$GM_H0" "$GM_RUN_DIR" ;;
+    inflight)
+      _gm_mt_files=$(printf '%s' "${GM_M_FILES[$2]}" | tr '\n' '\t')
+      _gm_mt_packages=$(printf '%s' "${GM_M_REQUIRED[$2]}" | tr '\n' '\t')
+      gm_py "$GM_PY_MARKER" render inflight "${GM_M_ID[$2]}" "${GM_M_PATCH_SHA[$2]}" "${GM_M_PATCH[$2]}" \
+        "$_gm_mt_files" "$_gm_mt_packages" "$GM_VOLUME" "$GM_H0" "$GM_RUN_DIR"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# gm_marker_write clean | inflight <row index>: the one writer of the marker. The text goes to a temp file next
+# to the marker, is read back and compared, and replaces the marker with one rename, so a stop in between
+# leaves the old marker whole. Fails (and leaves the old marker) when the marker or the temp file is a link or a
+# folder, when a field is outside the charset, or when any step fails. It is never called from a trap.
+gm_marker_write() {
+  _gm_mw_final=$GM_GITDIR/$GM_MARKER_NAME
+  _gm_mw_tmp=$_gm_mw_final.tmp
+  for _gm_mw_path in "$_gm_mw_final" "$_gm_mw_tmp"; do
+    if [ -L "$_gm_mw_path" ] || { [ -e "$_gm_mw_path" ] && [ ! -f "$_gm_mw_path" ]; }; then return 1; fi
+  done
+  _gm_mw_text=$(gm_marker_text "$@") || return 1
+  [ -n "$_gm_mw_text" ] || return 1
+  printf '%s\n' "$_gm_mw_text" >"$_gm_mw_tmp" || { rm -f "$_gm_mw_tmp"; return 1; }
+  printf '%s\n' "$_gm_mw_text" | cmp -s - "$_gm_mw_tmp" || { rm -f "$_gm_mw_tmp"; return 1; }
+  mv -f "$_gm_mw_tmp" "$_gm_mw_final" || { rm -f "$_gm_mw_tmp"; return 1; }
+}
+
+# gm_marker_read: parses the marker once, from a copy in the work folder (the file is read at most 64 KiB and
+# one more byte, so a huge file costs nothing). 0 and the GM_MARKER_* fields for a valid marker; 1 and
+# GM_MARKER_WHY (the byte count and the fixed reason of the parser, never the content) for a link, a file that
+# is not regular, or any text that is not exactly one marker.
+gm_marker_read() {
+  GM_MARKER_FORM=''
+  GM_MARKER_MUTANT=''
+  GM_MARKER_PATCH_SHA=''
+  GM_MARKER_PATCH=''
+  GM_MARKER_FILES=''
+  GM_MARKER_PACKAGES=''
+  GM_MARKER_VOLUME=''
+  GM_MARKER_H0=''
+  GM_MARKER_RUN=''
+  GM_MARKER_WHY=''
+  _gm_mr_file=$GM_GITDIR/$GM_MARKER_NAME
+  if [ -L "$_gm_mr_file" ] || [ ! -f "$_gm_mr_file" ]; then
+    GM_MARKER_WHY='it is a link or not a regular file'
+    return 1
+  fi
+  if ! head -c 65537 <"$_gm_mr_file" >"$GM_WORK/marker-copy"; then
+    GM_MARKER_WHY='it cannot be read'
+    return 1
+  fi
+  _gm_mr_bytes=$(wc -c <"$GM_WORK/marker-copy" | tr -d ' ')
+  if ! _gm_mr_text=$(gm_py "$GM_PY_MARKER" parse "$GM_WORK/marker-copy" 2>"$GM_WORK/marker-parse.err"); then
+    GM_MARKER_WHY="$_gm_mr_bytes bytes: $(sed -n '1s/^group-mutants-marker: //p' "$GM_WORK/marker-parse.err")"
+    return 1
+  fi
+  while IFS= read -r _gm_mr_line; do
+    case "$_gm_mr_line" in
+      "form "*) GM_MARKER_FORM=${_gm_mr_line#form } ;;
+      "mutant "*) GM_MARKER_MUTANT=${_gm_mr_line#mutant } ;;
+      "patch "*)
+        _gm_mr_rest=${_gm_mr_line#patch }
+        GM_MARKER_PATCH_SHA=${_gm_mr_rest%% *}
+        GM_MARKER_PATCH=${_gm_mr_rest#* }
+        ;;
+      "files "*) GM_MARKER_FILES=$(printf '%s' "${_gm_mr_line#files }" | tr '\t' '\n') ;;
+      "packages "*) GM_MARKER_PACKAGES=$(printf '%s' "${_gm_mr_line#packages }" | tr '\t' '\n') ;;
+      "volume "*) GM_MARKER_VOLUME=${_gm_mr_line#volume } ;;
+      "h0 "*) GM_MARKER_H0=${_gm_mr_line#h0 } ;;
+      "run "*) GM_MARKER_RUN=${_gm_mr_line#run } ;;
+    esac
+  done <<EOF
+$_gm_mr_text
+EOF
+  case "$GM_MARKER_FORM" in
+    clean | inflight) ;;
+    *)
+      GM_MARKER_WHY="$_gm_mr_bytes bytes: the parser named no form"
+      return 1
+      ;;
+  esac
+}
+
+# gm_marker_patch_state: for an INFLIGHT marker whose tree hash is not the start hash. 0 when the patch file named
+# by the marker is the one it was written for (a regular file outside the worktree whose sha256 is the marked
+# one) and the tree holds none of it: the patch applies forward (`git apply --check`) and does not apply backward
+# (`git apply -R --check`). The forward check is needed too: a kill inside `git apply` can leave a part of the
+# patch applied, which fails the backward check as well. 1 and GM_MARKER_WHY for anything else.
+gm_marker_patch_state() {
+  _gm_ps_path=$GM_MARKER_PATCH
+  if [ -L "$_gm_ps_path" ] || [ ! -f "$_gm_ps_path" ]; then
+    GM_MARKER_WHY="the patch file $_gm_ps_path is missing or not a regular file"
+    return 1
+  fi
+  case "$(cd "$(dirname "$_gm_ps_path")" && pwd -P)/" in
+    "$GM_WORKTREE"/*)
+      GM_MARKER_WHY="the patch file lies inside the worktree"
+      return 1
+      ;;
+  esac
+  _gm_ps_sha=$(gm_sha256_file "$_gm_ps_path") || {
+    GM_MARKER_WHY="the patch file could not be hashed"
+    return 1
+  }
+  if [ "$_gm_ps_sha" != "$GM_MARKER_PATCH_SHA" ]; then
+    GM_MARKER_WHY="the patch file changed since the marker was written (its sha256 differs)"
+    return 1
+  fi
+  if ! gm_git apply --check -- "$_gm_ps_path" 2>"$GM_WORK/marker-apply.err"; then
+    GM_MARKER_WHY="the patch does not apply to the tree: the tree holds a part or all of it"
+    return 1
+  fi
+  if gm_git apply -R --check -- "$_gm_ps_path" 2>"$GM_WORK/marker-apply.err"; then
+    GM_MARKER_WHY="the patch reverse-applies: the tree still holds the mutant"
+    return 1
+  fi
+}
+
+# gm_marker_scope: 0 when the dirty path may clean the workspace packages only, 1 and GM_MARKER_WHY otherwise (the
+# full empty). A positive rule: every patched file of the INFLIGHT marker is a regular file, not a link, under
+# crates/ or apps/ of the worktree (the parent folder resolves there too), no package is `*`, and the packages
+# that the files map to now are exactly the packages the marker recorded (a renamed package or a removed crate
+# differs). Anything else (tools/guards, keylint, fuzz, spikes, a root file, a file that moved) may have left
+# output that no workspace package clean reaches.
+gm_marker_scope() {
+  if grep -qxF '*' <<<"$GM_MARKER_PACKAGES"; then
+    GM_MARKER_WHY="a patched file names no package (a root file such as Cargo.lock)"
+    return 1
+  fi
+  while IFS= read -r _gm_sc_path; do
+    case "$_gm_sc_path" in
+      crates/* | apps/*) ;;
+      *)
+        GM_MARKER_WHY="the file $_gm_sc_path is not under crates/ or apps/"
+        return 1
+        ;;
+    esac
+    if [ -L "$GM_WORKTREE/$_gm_sc_path" ] || [ ! -f "$GM_WORKTREE/$_gm_sc_path" ]; then
+      GM_MARKER_WHY="the file $_gm_sc_path is not a regular file of the tree"
+      return 1
+    fi
+    _gm_sc_real=$(cd "$GM_WORKTREE/$(dirname "$_gm_sc_path")" 2>/dev/null && pwd -P) || _gm_sc_real=''
+    case "$_gm_sc_real/" in
+      "$GM_WORKTREE"/crates/* | "$GM_WORKTREE"/apps/*) ;;
+      *)
+        GM_MARKER_WHY="the folder of $_gm_sc_path does not resolve under crates/ or apps/"
+        return 1
+        ;;
+    esac
+  done <<EOF
+$GM_MARKER_FILES
+EOF
+  _gm_sc_now=$(gm_required_packages "$GM_MARKER_FILES") || {
+    GM_MARKER_WHY="a Cargo.toml above a patched file does not parse"
+    return 1
+  }
+  if [ "$_gm_sc_now" != "$GM_MARKER_PACKAGES" ]; then
+    GM_MARKER_WHY="the packages of the files are now $(printf '%s' "$_gm_sc_now" | tr '\n' ' '), the marker recorded $(printf '%s' "$GM_MARKER_PACKAGES" | tr '\n' ' ')"
+    return 1
+  fi
+}
+
+# gm_marker_tree_check: for an INFLIGHT marker. The tree must be one that holds no patch of the mutant it names
+# (a hard kill, a power loss or a Docker restart in the middle of a killer leaves it patched, and the run would
+# take that tree for its start tree). Either the tree hash at the start is the first hash of the marker, or the
+# marked patch file passes gm_marker_patch_state. Whether the mutant is still in the manifest plays no part. A
+# refusal is TREE-MISMATCH (exit 90) before any ./dev call, the marker stays, and the report names the mutant,
+# its files, the run and the check.
+gm_marker_tree_check() {
+  [ "$GM_H_START" != "$GM_MARKER_H0" ] || return 0
+  if ! gm_marker_patch_state; then
+    gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "the in-flight marker names $GM_MARKER_MUTANT (files: $(printf '%s' "$GM_MARKER_FILES" | tr '\n' ' ') run $GM_MARKER_RUN) and the tree hash is not the one it recorded: $GM_MARKER_WHY; restore the tree (docs/dev.md, exit 90); the marker stays"
+  fi
+}
+
+# gm_empty_volume: the volume may hold output that a workspace clean does not reach: empty it before anything is
+# built. `cargo clean` cannot do it: it removes the target directory itself, and /target is the mount point of
+# the volume (Permission denied, the G-M13-1 r2 run). So every entry under /target goes, the directory stays, and
+# the run stops (TIER-RED, the marker stays) when the container still shows an entry after that, or when any step
+# of the clean fails: every exit status is checked and the listing is read without a pipe, so an error can never
+# read as an empty folder.
+gm_empty_volume() {
+  # shellcheck disable=SC2016 # the text is for the container shell, which expands it
+  gm_dev_plain sh -c 'gm_clean_target=1
 dir=$1
 if [ ! -d "$dir" ] || [ "$dir" = / ]; then echo "not a target directory: $dir"; exit 1; fi
 find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || exit 1
 [ -d "$dir" ] || exit 1
 left=$(find "$dir" -mindepth 1 -maxdepth 1 -print) || exit 1
 if [ -n "$left" ]; then echo "entries are left in $dir:"; echo "$left"; exit 1; fi' sh /target \
-      >"$GM_RUN_DIR/stale-clean.log" 2>&1 ||
-      gm_die "$GM_EX_TIER_RED" TIER-RED "emptying the stale volume failed or left entries (stale-clean.log); the marker stays"
-    rm -f "$GM_GITDIR/$GM_MARKER_NAME"
+    >"$GM_RUN_DIR/stale-clean.log" 2>&1 ||
+    gm_die "$GM_EX_TIER_RED" TIER-RED "emptying the stale volume failed or left entries (stale-clean.log); the marker stays"
+}
+
+# gm_marker_check: what a marker left by an earlier run says about the tree and the volume, decided on the host
+# before any ./dev call and in this order. No marker: state none. A marker that is a link, not a regular file, longer
+# than 64 KiB or not exactly one marker (the forms of the PS-1163 era included): TREE-MISMATCH (exit 90), because
+# the tree cannot be proven free of a patch and emptying a volume never proves a tree. An INFLIGHT marker: the tree
+# check (gm_marker_tree_check, exit 90). A marker of another volume (either form): VOLUME-REFUSED (exit 81), so the
+# dirty volume stays marked. CLEAN: the volume was verified clean at the stop, state clean, the volume is kept.
+# INFLIGHT: state packages when the scope rule holds (gm_marker_scope), else state empty and the full empty runs
+# here. This function never removes the marker: gm_workspace_sweep does, after a green sweep.
+gm_marker_check() {
+  GM_MARKER_STATE=none
+  if [ ! -e "$GM_GITDIR/$GM_MARKER_NAME" ] && [ ! -L "$GM_GITDIR/$GM_MARKER_NAME" ]; then return 0; fi
+  if ! gm_marker_read; then
+    gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "unreadable marker ($GM_MARKER_WHY): the tree cannot be proven free of an in-flight patch; the marker stays and no ./dev call ran (docs/dev.md, exit 90)"
+  fi
+  if [ "$GM_MARKER_FORM" = inflight ]; then gm_marker_tree_check; fi
+  if [ "$GM_MARKER_VOLUME" != "$GM_VOLUME" ]; then
+    gm_die "$GM_EX_VOLUME" VOLUME-REFUSED "the marker names the volume $GM_MARKER_VOLUME and this run uses $GM_VOLUME; the tree check passed; run on $GM_MARKER_VOLUME; when it is gone, create a volume of the same name (the marker then applies to the new, empty volume, docs/dev.md, exit 81)"
+  fi
+  if [ "$GM_MARKER_FORM" = clean ]; then
+    GM_MARKER_STATE=clean
+    gm_report "stale-state: marker without a mutant: volume was clean at the stop, kept"
+    return 0
+  fi
+  if gm_marker_scope; then
+    GM_MARKER_STATE=packages
+    gm_report "stale-state: in-flight marker of $GM_MARKER_MUTANT (files: $(printf '%s' "$GM_MARKER_FILES" | tr '\n' ' ') run $GM_MARKER_RUN): the workspace packages and the prebuilt node are cleaned, the third-party output of $GM_VOLUME is kept"
+    return 0
+  fi
+  GM_MARKER_STATE=empty
+  gm_report "stale-state: in-flight marker of $GM_MARKER_MUTANT (files: $(printf '%s' "$GM_MARKER_FILES" | tr '\n' ' ') run $GM_MARKER_RUN) out of scope ($GM_MARKER_WHY); emptying $GM_VOLUME"
+  gm_empty_volume
+}
+
+# gm_sweep_summary <log>: `<fingerprint folders> <entries removed>` from the sweep line of a clean-only run, or nothing.
+gm_sweep_summary() {
+  sed -n 's/^ci-crate: sweep: \([0-9][0-9]*\) \.fingerprint folders under .*, \([0-9][0-9]*\) entries removed$/\1 \2/p' "$1" | head -n 1
+}
+
+# gm_workspace_sweep: the review sweep of tools/dev/ci-crate.sh on the group volume, on every run, after
+# gm_marker_check and before the start disk check and the card tier (`--clean-only /target`, through the plain dev
+# call; it names no cargo or just word, so the disk guard of ./dev refuses nothing). Every tree is mounted at /w and
+# cargo decides freshness from file times alone, so a clone of the warm volume can carry workspace output newer
+# than the sources of this worktree: a green card tier would then judge main-tree code. The sweep removes the
+# output of every package of the worktree's metadata (cargo clean -p, every .fingerprint folder at any depth, a
+# post-check). In state packages the same entry also removes the prebuilt node (`--prebuilt` and the marker's package
+# names); when it refuses before removing anything (exit 3: the metadata is unsafe, the target is not /target, or a
+# name is not a package of the tree) the full empty runs and then the plain sweep. Any other failure is TIER-RED
+# before any build, with the marker kept; the marker is removed only after a green sweep, so a failed sweep never
+# leaves a dirty volume unmarked. One report line: `workspace-sweep <folders> <removed>`.
+gm_workspace_sweep() {
+  _gm_ws_log=$GM_RUN_DIR/workspace-sweep.log
+  _gm_ws_argv=(bash tools/dev/ci-crate.sh --clean-only /target)
+  if [ "$GM_MARKER_STATE" = packages ]; then
+    _gm_ws_argv+=(--prebuilt)
+    while IFS= read -r _gm_ws_name; do
+      _gm_ws_argv+=("$_gm_ws_name")
+    done <<EOF
+$GM_MARKER_PACKAGES
+EOF
+  fi
+  gm_dev_plain "${_gm_ws_argv[@]}" >"$_gm_ws_log" 2>&1
+  _gm_ws_rc=$?
+  if [ "$_gm_ws_rc" = 3 ] && [ "$GM_MARKER_STATE" = packages ]; then
+    gm_report "workspace-sweep refused before removing anything: full empty of $GM_VOLUME, then the plain sweep"
+    GM_MARKER_STATE=empty
+    gm_empty_volume
+    gm_dev_plain bash tools/dev/ci-crate.sh --clean-only /target >"$_gm_ws_log" 2>&1
+    _gm_ws_rc=$?
+  fi
+  if [ "$_gm_ws_rc" != 0 ]; then
+    gm_die "$GM_EX_TIER_RED" TIER-RED "the workspace sweep of $GM_VOLUME failed or was refused (exit $_gm_ws_rc, workspace-sweep.log): no build ran; any marker stays"
+  fi
+  _gm_ws_summary=$(gm_sweep_summary "$_gm_ws_log")
+  if [ -z "$_gm_ws_summary" ]; then
+    gm_die "$GM_EX_TIER_RED" TIER-RED "the workspace sweep printed no sweep line (workspace-sweep.log): no build ran; any marker stays"
+  fi
+  gm_report "workspace-sweep $_gm_ws_summary"
+  if [ "$GM_MARKER_STATE" != none ]; then
+    rm -f "$GM_GITDIR/$GM_MARKER_NAME" || gm_report "marker-not-removed: the next marker write replaces it"
   fi
 }
 

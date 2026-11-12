@@ -152,10 +152,14 @@ against 747 s, node 314 s against 311 s). A clone of the clean volume is 13 GB
 at peak, so two code cards build at once beside it and the 10 GiB guard;
 mutation clones run one at a time.
 
-The rebuild ends with a sweep of the new volume (step 3b below). A clone never
-reuses the workspace output of the warm volume: the review run deletes it first
-(`cargo clean -p` and a fingerprint sweep) and a fresh worktree has new file
-times, so cargo rebuilds it anyway. Measured on 2026-11-11 before the sweep:
+The rebuild ends with a sweep of the new volume (step 3b below). A clone can
+hold workspace output that cargo takes for fresh: every worktree is mounted at `/w`
+and cargo decides that a unit is fresh from file times alone, so output built from
+the main tree can be newer than the sources of the card worktree, and a green card
+tier would then judge code of another tree. The review run deletes the workspace
+output first (`cargo clean -p` and a fingerprint sweep), and the group runner does
+the same on every run before its card tier (`bash tools/dev/ci-crate.sh --clean-only
+/target`, "Group-run mutants in place"). Measured on 2026-11-11 before the sweep:
 13.28 GB, of which about 4.1 GB were workspace units (3.06 GB in `debug/deps`,
 0.13 GB `build`, 0.02 GB `release`), orphan test executables (0.53 GB), and
 workspace output of `tests/trybuild` (0.22 GB) and `keylint-ws` (0.14 GB). Size
@@ -637,15 +641,29 @@ reused target folders too, and each now cleans first:
 
 **R0**, the cost of the review run: measured once on one card (2026-11-04), `./dev just ci-crate-review pigeon-store pigeon-core`, on the card volume (a clone of the warm `pigeon-target`), sccache on, two other containers running on the host: 1103 s in all, of which `review_test` 1039 s (the rebuild of the 13 workspace packages after the clean, then 2123 tests: `pigeon-core` has dependents in sdk, node, cli and sdk-node) and `review_clippy` 43 s. The sweep found one `.fingerprint` folder (`target/debug`): the volume held no nested trybuild build, so any trybuild case built cold inside `review_test`. The earlier 62 s (SL-PS952) predates the sweep and the forced rebuild. The cost is the price of a result that an old-mtime edit cannot make stale; a leaf crate has fewer dependents and costs less. Run it once, on the final tree.
 
+**Clean only**: `bash tools/dev/ci-crate.sh --clean-only <target> [--prebuilt <package>...]` runs steps 2 and 3
+of the review mode on their own, for the group runner (`gm_workspace_sweep`, "Group-run mutants in place"): the
+`cargo clean -p` of every package whose source is null (every workspace member and path dependency, whatever the
+`--prebuilt` names), the fingerprint sweep of every `.fingerprint` folder below the target and its post-check, and with
+`--prebuilt` the removal of `<target>/prebuilt` (the prebuilt node), checked afterwards. It runs no self-test and no
+stage, prints the loud override line when a test override is set, and removes nothing else: the third-party output of
+the volume stays. It refuses with exit 3, before removing anything, when `cargo metadata` fails or is unsafe, when
+`<target>` is not the target directory of the metadata, or when a `--prebuilt` name is not a package to clean. Exit 0
+swept and checked, 1 a step failed (a clean, a surviving fingerprint, a prebuilt node still there), 2 usage. Its sweep
+line is the one the runner reads: `ci-crate: sweep: <folders> .fingerprint folders under <target>, <n> entries removed`.
+`tools/dev/warm-target.sh` sources the script, which defines functions only.
+
 Self-tests: `bash tools/dev/ci-crate-selftest.sh` (docker-free; fake metadata with
 dev, build and target-specific edges, planted bugs in the set computation, the golden
 plan of every command line, and `cc_main` run end to end with a fake command runner:
 each command prefix failing in turn must turn its own stage red, exit codes 0, 1
 and 2, and the review mode with a fake cargo: the golden plan, the clean of every member and of a
 path dependency outside the closure, the sweep over every kind of `.fingerprint` folder, a surviving
-fingerprint, a failed clean, the unsafe metadata refusals and the exit codes; part of
+fingerprint, a failed clean, the unsafe metadata refusals and the exit codes, and the clean-only entry
+(every package cleaned, every kind of folder swept, the prebuilt node removed only on request and checked, the
+refusals with exit 3 before anything is removed, the failures with exit 1, the usage errors with exit 2); part of
 `just ci-selftest`), `bash tools/dev/ci-crate-mutants.sh` (docker-free;
-mutates a copy of `ci-crate.sh` in 47 ways and a copy of the self-test in 10 (57 mutants in all; a
+mutates a copy of `ci-crate.sh` in 59 ways and a copy of the self-test in 10 (69 mutants in all; a
 dropped guard marker or anchor control), for example a masked clippy
 status, `fmt` without `--check`, dropped build or target edges, dropped scan terms; the self-test must
 fail for every one, and the runner exits 1 listing any survivor; the copies sit in the layout
@@ -1537,11 +1555,11 @@ The runner copies itself, its library with the parts and the Python scripts next
 the files during a run changes nothing). The library refuses to load when a part is missing, a link, empty or
 truncated (its last line must be `# end of <file name>`). The runner copies the target file of a link and checks that copy,
 so it refuses an empty or truncated part and exits 2. It binds `./dev`, `docker` and `touch` as literals: no
-variable or option replaces them. The fixed order is: preflight; the in-flight marker check (the stale-volume
-clean, below); the start disk check (the free disk must be at least `DEV_MIN_FREE_GB` plus 5 GiB, the floor of
+variable or option replaces them. The fixed order is: preflight; the in-flight marker check; the workspace sweep (both below, on every run); the start
+disk check (the free disk must be at least `DEV_MIN_FREE_GB` plus 5 GiB, the floor of
 the mutant stage, else DISK-REFUSED, exit 83, before any stage: a run that would stop at its first patch no
-longer spends a full card tier first, and the clean comes first because it frees space; the
-figure is the `free-kib-start` line of the report); the card tier (`just flows`,
+longer spends a full card tier first; only the full empty of a marker out of scope frees space, a kept volume frees
+none; the figure is the `free-kib-start` line of the report); the card tier (`just flows`,
 `just reuse`, `just ci-crate <crates>`, then each `extra` stage, compiler cache on); a check of
 every patch with git; the killer lists (one `cargo nextest list` per distinct selection and filter, below); the
 reader derivation (which rows build the node, below); the baseline; the mutants; `just ci-crate-review` last,
@@ -1634,30 +1652,99 @@ Named exits, each with its own number; a refusal comes before any mutant build:
 | --- | --- | --- |
 | 2 | usage | bad arguments, bad manifest, no `python3` with `tomllib` |
 | 80 | WORKTREE-REFUSED | not the worktree root, the main tree, or not a `card/PS-<number>` branch |
-| 81 | VOLUME-REFUSED | `pigeon-target`, a missing volume, or one that a running container mounts (checked again before every patch) |
+| 81 | VOLUME-REFUSED | `pigeon-target`, a missing volume, one that a running container mounts (checked again before every patch and before the marker goes back to its CLEAN form after a row), or a marker that names another volume (the tree check passed; run on the volume of the marker; a volume lost and created again under the same name is the marker's volume) |
 | 82 | INDEX-REFUSED | an index entry that hides an edit from the tree hash |
-| 83 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, zero or not a whole number; or, at the start (after the stale-volume clean, before the card tier), free disk below `DEV_MIN_FREE_GB` plus 5 GiB |
-| 84 | TIER-RED | a card-tier stage is red: no mutant, no review |
-| 85 | PATCH-REFUSED | git refuses the patch, or it is outside the rules above |
+| 83 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, zero or not a whole number; or, at the start (after the marker check and the workspace sweep, before the card tier), free disk below `DEV_MIN_FREE_GB` plus 5 GiB |
+| 84 | TIER-RED | a card-tier stage is red: no mutant, no review; or the workspace sweep failed, was refused (a plain sweep, or the one after a full empty) or printed no sweep line, or the full empty of an out-of-scope marker failed or left an entry: before any build, the marker stays |
+| 85 | PATCH-REFUSED | git refuses the patch, or it is outside the rules above; or the marker could not be written (a patched file name outside its charset, such as a hidden file, or the marker or its temp file is a link or a folder): before the patch is applied |
 | 86 | KILLER-UNLISTED | `cargo nextest list` fails (the message names every row of its key), or does not list a named killer of the row (kind `generated`: lists nothing) |
 | 87 | BASELINE-RED | the killer command is red on the unmutated tree (also: a row without a reader that needs the node, `PIGEON_NODE_BIN is not set`) |
 | 88 | ENV-PREFLIGHT | a mutant container lacks `CARGO_INCREMENTAL=0` or shows a compiler wrapper variable |
-| 89 | DISK-STOP | free disk below `DEV_MIN_FREE_GB` plus 5 GiB before a patch |
-| 90 | TREE-MISMATCH | the tree hash differs from the first one (the marker stays) |
+| 89 | DISK-STOP | free disk below `DEV_MIN_FREE_GB` plus 5 GiB before a patch (the marker is then the CLEAN form of the last verified row, or the INFLIGHT form when that row's rebuild is deferred) |
+| 90 | TREE-MISMATCH | the tree hash differs from the first one (the marker stays); or, at the start and before any `./dev` call, a marker that is a link, not a regular file, longer than 64 KiB or not exactly one marker (a marker of the earlier form included), or an in-flight marker whose tree is not proven free of the patch (below) |
 | 91 | PATCH-NO-OP | the patch leaves the tree unchanged |
-| 92 | INTERRUPTED | INT, TERM or HUP: the patch in flight was reverted and the tree re-hashed (the marker stays); or the container did not show the files of the patch with the host's content hash and modification time within the wait (30 reads, one second apart) after the apply or after the revert, or the check itself failed: the mutant is ERROR and no build ran on them; after the apply the patch is reverted; after the revert the volume may still hold the mutant's artifacts, so the marker stays (the next run empties the volume first) and no review runs |
+| 92 | INTERRUPTED | INT, TERM or HUP: the patch in flight was reverted and the tree re-hashed (the marker stays); or the container did not show the files of the patch with the host's content hash and modification time within the wait (30 reads, one second apart) after the apply or after the revert, or the check itself failed: the mutant is ERROR and no build ran on them; after the apply the patch is reverted; after the revert the volume may still hold the mutant's artifacts, so the marker stays INFLIGHT (the next run cleans the workspace packages, or empties the volume for a file outside `crates/` and `apps/`) and no review runs |
 | 93 | REVERT-NOT-REBUILT | after a revert `just node-prebuild` (a reader row) or the rebuild failed or showed no `Compiling` line; or, after a deferred rebuild, the first build of the next row shows no `Compiling` line for a package of either row (the row is reported NOT-REBUILT, no killer runs for it), or a deferral is still unproven at a carried row or after the last row: the volume may hold the mutant; the run stops, the marker stays, no review |
 | 94 | RESUME-REFUSED | the run directory named by `--resume` fails a check of "Resume a stopped run" (before any stage and before any `./dev` call), or a file of it that is a link when the run reads it later |
 | 95 | WRITE-FAILED | a record line, a carried log or list, or the folder of a row could not be written into the run directory (a full scratch disk); the row gets no verdict line and no mutant runs after it, the marker stays when it was written, no review |
 
-The in-flight marker is `group-mutants-in-flight` in the worktree's git directory, outside the
-tree. A run that finds it empties the group volume first (every entry under `/target` is removed inside
-a container; the folder itself stays, because it is the mount point and `cargo clean` fails on it with
-Permission denied; the run stops TIER-RED with the marker in place when an entry is left; a cold build
-costs time, never a stale artifact) and removes it; a green review removes it at the end. It holds the
-first tree hash, the run folder and the id of the mutant in flight. The marker is written where it was
-(after the tier, before the first patch); a run that stopped after its tier therefore leaves it, and the next
-run, a resume included, empties the volume first.
+The in-flight marker is `group-mutants-in-flight` in the worktree's git directory, outside the tree. It says what the
+group volume and the tree may hold, in one of two forms. One script, `tools/dev/group-mutants-marker.py` (a part of
+the library), renders both and parses both: it splits the text, renders it again from the fields and compares the
+bytes, so a marker has exactly one text and an extra space, a CR, a blank line, a third unknown line or another order
+is no marker.
+
+```text
+CLEAN (3 lines)           INFLIGHT (7 lines, the mutant first)
+volume <volume>           mutant <id>
+h0 <64 hex>               patch <64 hex sha256> <absolute path of the patch file>
+run <run directory>       files <path>(TAB<path>)*
+                          packages <name>(TAB<name>)*
+                          volume <volume>
+                          h0 <64 hex>
+                          run <run directory>
+```
+
+Lines 5 to 7 of INFLIGHT are the CLEAN form of the same run, so no prefix of an INFLIGHT text reads as CLEAN, and no
+proper byte prefix of either form is a marker. The marker holds hashes, paths, ids and names, nothing secret, and is at
+most 64 KiB. Every write is a temp file next to the marker, a readback compare and one rename, so a stop in between
+leaves the old marker whole; a write that fails (or a patched file name outside the marker's charset, such as a hidden
+file) stops the run with exit 85 before the patch is applied. The marker is written CLEAN after the baseline (before
+the first patch), INFLIGHT before every `git apply`, and CLEAN again after a row whose revert was verified (the tree
+hash), whose rebuild ran (`build2=run`, no deferral open) and whose volume is idle (checked again, exit 81 when it is
+not). After a deferred row it stays INFLIGHT: the volume still holds that row's output until the next row's build
+proves the revert. A rewrite that fails is a report line (`marker-rewrite-failed`) and leaves the INFLIGHT form. A green
+review removes the marker at the end.
+
+At the start, on the host and before any `./dev` call, a marker is decided in this order:
+
+| Marker | Result |
+| --- | --- |
+| absent | no marker state; the sweep below runs |
+| a link, not a regular file, longer than 64 KiB, or not exactly one marker (a marker of the earlier form too) | exit 90, the marker stays |
+| INFLIGHT, tree not proven free of the patch (below) | exit 90, naming the mutant, its files, the run and the failed check; the marker stays |
+| the volume line is not the volume of this run | exit 81, the marker stays |
+| CLEAN | the volume was verified clean at the stop: it is kept (report `stale-state: marker without a mutant: volume was clean at the stop, kept`) |
+| INFLIGHT, every patched file a regular file under `crates/` or `apps/` of the tree (the folder resolves there too, no link, no `*` package) and the packages of the files now are the packages the marker recorded | the dirty path: the workspace sweep also cleans the prebuilt node, the third-party output is kept |
+| any other INFLIGHT (a file of `tools/guards`, keylint, `fuzz`, `spikes`, `e2e`, a root file such as `Cargo.lock`, a removed or renamed crate, a link) | the full empty of the volume (every entry under `/target` inside a container; the folder stays because it is the mount point and `cargo clean` fails on it with Permission denied; TIER-RED with the marker in place when an entry is left), then the plain sweep |
+
+The tree check of an INFLIGHT marker: when the tree hash at the start is the `h0` of the marker the tree holds no
+patch. Otherwise the patch file named by the marker must be a regular file, not a link, outside the worktree and with the
+marked sha256, `git apply --check` must pass (the whole patch applies, so no part of it is in the tree) and
+`git apply -R --check` must fail (it is not in the tree either): a kill in the middle of a killer, a power loss or a
+Docker restart leaves the tree patched, and the run would take that tree for its first tree. Whether the mutant is still
+in the manifest plays no part. Exit 81: run on the volume the marker names; when that volume is gone, create a volume
+of the same name (the marker then applies to the new, empty volume).
+
+Recovery for exit 90 and exit 84. Never remove the marker alone: without a marker the run takes whatever tree it finds
+as its first tree and a patched tree would pass as reviewed code. Every path below first brings the tree back to its
+pre-patch state and proves it, and only then touches the marker or the volume. The proof is the tree hash,
+`python3 -I tools/dev/group-mutants-tree-hash.py <worktree> <scratch file outside the worktree>`, which must print the
+`h0` line of the marker (or, when the marker cannot be read, the `tree-hash-start` line of the report of the last green
+run); a different hash means the tree is not restored yet.
+- INFLIGHT refused: apply `git apply -R` with the patch file the message names, or restore the named files from the
+  last reviewed snapshot, until the hash matches; then rerun (the rerun passes the tree check by the first rule).
+- The patch file is missing or changed: restore the named files from the last reviewed snapshot until the hash
+  matches, remove the group volume and recreate it under the same name (a clone of the warm volume), then remove the
+  marker file by hand.
+- The marker cannot be read (the earlier forms included): read its bytes by hand. When it names a mutant, check that
+  mutant's patch by hand (`git apply -R --check` must fail on a restored tree) and restore the files first as above;
+  when it names none, compare the tree hash with the last green run. Then remove the group volume, recreate it under
+  the same name and remove the marker file by hand.
+- Exit 84: the marker stays; fix the cause and rerun, or remove the group volume, recreate it under the same name and
+  rerun (the marker then takes its path again). Do not remove the marker to get past it: a sweep that failed may have
+  left output that the plain sweep of the root packages does not reach (`tools/guards`, keylint).
+
+The workspace sweep (`gm_workspace_sweep`) runs on every run, a resume and a skipped card tier included, after the
+marker check and before the start disk check: every worktree is mounted at `/w` and cargo decides freshness from file
+times alone, so a clone of the warm volume can carry workspace output newer than the sources of this worktree, and a
+green card tier would judge main-tree code. It is `bash tools/dev/ci-crate.sh --clean-only /target` ("Card tier",
+"Clean only"), with `--prebuilt <the packages of the marker>` on the dirty path. When that entry refuses before removing
+anything (exit 3) on the dirty path, the volume is emptied and the plain sweep runs. Any other failure, a refused plain
+sweep, or a run that printed no sweep line is TIER-RED (exit 84) before any build, with the marker kept: the marker is
+removed only after a green sweep. The report line is `workspace-sweep <folders> <entries removed>`; the seconds of the
+stage and the third-party units that stay are read from the group-run log (the sweep makes the next card tier rebuild
+every workspace unit, so a saving against a full empty is not promised here).
 
 #### One rebuild per block of rows
 
@@ -1689,8 +1776,9 @@ is reverted, the marker stays and no review runs. If that build fails for anothe
 
 Nothing else changes. Every row, deferred or not, keeps the container check after the revert and the tree hash
 check after the revert (`revert-ok` on a deferred row means those two checks passed; the proof of the build is the
-`build2=` field and the next row's build line). No path clears the in-flight marker between rows: only the green
-review removes it, so a stop inside a block (exit 89, 90, 92 or 93) empties the whole volume at the next run. A
+`build2=` field and the next row's build line). The marker goes back to its CLEAN form only after a row whose `build2` ran, never after a deferred row
+(it stays the INFLIGHT form of that row), so a stop inside a block (exit 89, 90, 92 or 93) takes the dirty path at the next run: the workspace packages and the
+prebuilt node are cleaned, the third-party output stays, and a file outside `crates/` and `apps/` empties the volume. A
 deferred row goes into the resume record only after its revert is proven (by the next row's build, or by that row's
 own `build2`) and before that row's own line, so a resume of a stopped block reruns it.
 
@@ -1814,7 +1902,7 @@ matches):
   ERROR, TIMEOUT and NOT-REBUILT rows always run again. A skipped row is never applied; the patch checks still
   run for every row, the killer lists and baselines only for the rows that run, and the marker is written before
   every apply as before.
-- Never skipped, whatever the record says: the preflight and the marker check, the start disk check, `just
+- Never skipped, whatever the record says: the preflight, the marker check and the workspace sweep, the start disk check, `just
   flows`, `just reuse`, the patch checks, the environment preflight, the per-patch disk check, and
   `just ci-crate-review`, which runs last also when every row was carried over (it is no substitute for the
   tier: it has no `fmt`, closure clippy, `doc`, guards or wasm).
@@ -1864,7 +1952,7 @@ that never shows them after the apply, after the revert or with the host time (e
 no build, no review), a file the host lacks that the container shows, a compile error that names a
 missing patched file (ERROR, never UNVIABLE), a stale-volume clean that leaves an entry, and one whose listing fails (TIER-RED, the marker stays, an error never reads as an empty folder). The cases of the reader derivation and of the unset variable: the derivation on small workspaces (a hit in `src/`, `build.rs` or `benches/`; a literal `#[path]` and an `include!` of a file outside every member; a file reached only through the `mod` declarations of an included file (a module root and a file that is not one, the including package not depending on the owner), and an inline module or a missing module file that pulls nothing in; a missing target ignored; dependents by workspace entry, rename, dev table, target table and a second hop), every fail-closed rule (an empty set, a hit under a manifest that does not parse or under a nested package that is no member, a symlink, a script that fails, prints an unknown line, stops before `end` or prints a reader without a reason), a row selected by `manifest=` or naming a package that is no member, a list that shows a binary of a reader package or a line that does not parse, the derivation run on the worktree while the runner stands in the main tree, the report lines; a reader row that builds the node twice, a non-reader row that builds none (the call sequence has no `node-prebuild`; the build after the revert, the visibility check and the hash stay), a mutant that breaks only the build of the node, on a non-reader row, ending SURVIVED and never UNVIABLE, one run with both, the baseline, every killer run and every repeat of a non-reader row with the variable unset (the fake container runs the runner's own text with a stale value in the environment and a cargo that reports it), a missed reader that turns the baseline red before any patch, the refusal text as ERROR for a hand row and a generated row, the text tied to both `node_process.rs` sources; one list for rows with the same selection and filter and one for a key that only starts with another, each row checked against the list of its own key, a failed list that names every row of its key; and, in the resume file, a carried row that starts no list key, an old log with the refusal text that is not carried, and a changed readers script that makes the tier run again. The cases of the start disk check and of the
 resume record are in `tools/dev/group-mutants-selftest-resume.sh`, which the main file sources: the disk refused one
-KiB below 15 GiB and accepted at 15 GiB, the check that follows the stale-volume clean; a real first run, then one
+KiB below 15 GiB and accepted at 15 GiB, the check that follows the marker check and the sweep; a real first run, then one
 changed input, then a resume: one byte of the tree, an untracked file, `main`, the crates, the extras, the volume, a
 part of the runner, an image id, the old tier log, and one variable per prefix of the environment digest each
 make the tier run again; an unreadable fact (its tier and row lines say `facts-invalid`), a red tier, a tier that wrote into the tree, a truncated line and a line
@@ -1886,13 +1974,13 @@ with a `*` requirement and a row before one, a row before a recipe row, a row be
 rows (two reader rows, a row before a reader row and a reader row before a row without a reader), the last row rebuilding
 before the review, a build after a deferral without the `Compiling` line (exit 93, marker, no killer, no review, the
 deferred row not recorded), a failed build after a deferral whose `build2` then checks both rows (and stops with exit
-93 when its line is missing), the `build2=` field and the checked packages in the report, a stop inside a block (the next
-run empties the volume first), the record of a deferred row (after the proof, with its own verdict, rerun by a
+93 when its line is missing), the `build2=` field and the checked packages in the report, a stop inside a block (the marker stays the INFLIGHT form, the next
+run takes the dirty path), a block that ends with a rebuild (the CLEAN form), the record of a deferred row (after the proof, with its own verdict, rerun by a
 resume of a stopped block), the visibility and tree checks after the revert of a deferred row, the predicate of
 the deferral term by term, the state functions (a pending deferral at a carried row or the end, two at once, one proven
 by a row that builds nothing) and the build check with the packages of a pending deferral. It then runs the
 cases against one planted-bug copy of the library, its parts and its Python scripts per entry of the `PLANTS` list
-of the self-test (its length is printed at the end of the run and is not written here; the plants are the three
+of the self-test (`bash tools/dev/group-mutants-selftest.sh --list` prints every case and every plant with its guard cases, and a plant that names no guard case stops the run with exit 2; the length of the list is printed at the end of the run and is not written here; the plants are the three
 untracked-file plants named above, and: the revert hash check dropped, any
 nonzero exit counted as a kill, the build exit ignored, any build failure counted as unviable, the
 killer list check dropped, `touch`
@@ -1908,7 +1996,23 @@ row, the reader flag of the row or of the next row, a failed build accepted) and
 falls to the row mark, the deferred packages left out of the build check, the marker removed after a deferred row, the
 deferred row recorded at once or with the verdict of the next row, a deferral settled after a failed rebuild, a pending
 deferral not checked at a carried row or the end, two deferrals at once, a row that builds nothing proving a deferral,
-the `build2=` field and the checked packages dropped from the report); the no-op copy comes first and must stay green) and requires each to be caught. The fake
+the `build2=` field and the checked packages dropped from the report); for the marker and the sweep (the cases
+are in `tools/dev/group-mutants-selftest-marker.sh`, which the main file sources: the unusable markers of 22 shapes
+refused with exit 90 before any `./dev` call, no prefix of an INFLIGHT text read as CLEAN, the renderer against a
+hand-written text, a file name outside the charset and an unwritable marker stopping before the patch, every write a temp
+file and a rename, the marker each stop leaves, the scope of the dirty path file by file, the exit-3 fallback, the
+failures of the sweep, the order of the sweep, the tree check of a patched, partly patched, changed, moved or
+reverse-applying patch, a volume of another name, and the marker script among the parts), one plant for each of: the
+CLEAN rewrite dropped, placed before the check of a failed rebuild or before the tree check of the revert, kept after a
+deferred row, or made without the idle check; the status of either marker write ignored, the INFLIGHT form written
+after the apply, a write in place; the parse without the exact compare, an INFLIGHT order that starts with the CLEAN
+lines, the INFLIGHT form written as CLEAN; the volume, the tree check, the forward check, the backward check or the patch
+hash dropped; the scope that refuses nothing, as a denylist, with links accepted, with the folder not resolved, or with
+the packages not compared; the sweep not run, run after the card tier or before the marker check, without `--prebuilt`,
+with the exit-3 fallback dropped, its status or its sweep line not required, or the marker removed before it; the marker
+script left out of the parts. The equivalent mutants (dropping either `"$GM_BUILD2" = run` or `-z "$GM_DEFER_FROM"`
+alone from the CLEAN rewrite's guard: `gm_defer_open` sets both together, and after the 93 block `GM_BUILD2=run` implies
+no open deferral; the plant drops both) have no plant; the no-op copy comes first and must stay green) and requires each to be caught. The fake
 `touch` models the one fact that matters: cargo recompiles a package only when a file of it was
 touched since the last build.
 

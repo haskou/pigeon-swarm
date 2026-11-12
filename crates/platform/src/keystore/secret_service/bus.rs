@@ -67,8 +67,9 @@ const CALL_BOUND: Duration = Duration::from_secs(2);
 
 /// The bound of one port call, handshake included: five calls of [`CALL_BOUND`]
 /// (ADR 0008 section 2.7, user decision 2026-11-04). `create` makes six calls under
-/// it, the handshake, `OpenSession`, `ReadAlias`, the search of the name, the search
-/// of the mark of the name and `CreateItem` (card PS-966, ruling SL-ASK-PS966): the
+/// it, the handshake, `ReadAlias`, `OpenSession`, the search of the name, the search
+/// of the mark of the name and `CreateItem` (card PS-966, ruling SL-ASK-PS966; the
+/// order of `ReadAlias` and `OpenSession` is card PS-1100): the
 /// deadline stays, and a store too slow for it is temporary. An absence proof over
 /// many collections can need more calls; it stops here too, as temporary.
 pub(super) const OPERATION_DEADLINE: Duration = Duration::from_secs(10);

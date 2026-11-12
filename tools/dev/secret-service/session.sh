@@ -39,5 +39,10 @@ env HOME="$scratch/home" \
     PIGEON_SECRET_SERVICE_SESSION=1 \
     dbus-run-session -- "$@" || status=$?
 ss_kill_keyrings
+# What the daemon said about itself (control.py DAEMON_LOG, PS-1100): a client that races it makes it abort with
+# CRITICAL lines, and nothing else would name the cause. Test fixtures only; the file goes with the scratch.
+if [[ -r $scratch/home/keyring-daemon.log ]]; then
+    grep -E 'WARNING|CRITICAL|ERROR' "$scratch/home/keyring-daemon.log" | sed 's/^/secret-service daemon log: /' >&2 || true
+fi
 rm -rf "$scratch"
 exit "$status"

@@ -851,6 +851,8 @@ The tests are `#[ignore]` so that `cargo test` never touches a keyring, and they
 - Every test process runs in the session of `tools/dev/secret-service/session.sh`, the cargo target runner: its own home,
   runtime directory and session bus, so no test sees the keyring of another test or of a developer.
 - `tools/dev/secret-service/control.py` plants, locks and reads items past the adapter, so the oracle shares no code with it.
+  It writes the daemon's own output to a file in the session home, and `session.sh` prints its `WARNING`, `CRITICAL` and
+  `ERROR` lines to stderr when the test process ends: a client that races the daemon makes it abort, and that stderr capture of the `gnome-keyring` daemon names it.
 - `tools/dev/secret-service/count-check.sh` fails the stage unless nextest ran exactly the `ss_expected_tests` tests and each
   passed; a new daemon test raises that number in the same change. `tools/dev/secret-service/selftest.sh` plants the
   bugs of these checks, without Docker.

@@ -1219,29 +1219,60 @@ fn a_second_mark_after_a_race_keeps_both_valid() {
 }
 
 /// The calls `create` sends after the handshake, in order (ruling SL-ASK-PS966 C1):
-/// six with the handshake, under the one deadline.
+/// six with the handshake, under the one deadline. `OpenSession` is not the first
+/// (card PS-1100): `gnome-keyring` 42.1 aborts when it is the first message of a
+/// connection and races the record of its caller. The name search, the search of the
+/// mark and `CreateItem` stay adjacent (C1).
 const CALLS_OF_CREATE: [&str; 5] = [
-    "OpenSession",
     "ReadAlias",
+    "OpenSession",
     "SearchItems",
     "SearchItems",
     "CreateItem",
 ];
 
-/// Review SL-PS966 item 2, ruling SL-ASK-PS966 C1: `create` sends exactly the
-/// name search, the search of the mark of the name and one `CreateItem`, after
-/// the session and the alias.
+/// The calls of a read of a present item after the handshake: the search first, the
+/// session only right before `GetSecret` (card PS-1100).
+const CALLS_OF_A_PRESENT_READ: [&str; 3] = ["SearchItems", "OpenSession", "GetSecret"];
+
+/// Review SL-PS966 item 2, ruling SL-ASK-PS966 C1, card PS-1100: `create` sends exactly
+/// the alias, the session, the name search, the search of the mark of the name and one
+/// `CreateItem`; a read of a present item sends the search, the session and
+/// `GetSecret`; a read of a proven absence opens no session and asks nothing of the
+/// item. No connection starts with `OpenSession`.
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
-fn create_sends_exactly_five_calls_after_the_handshake() {
+fn create_and_read_send_their_calls_in_the_pinned_order() {
     require_the_session();
     SESSION.start_keyring();
     let attempt = a_prepared_attempt();
     call_seam::start_recording();
-
     assert_eq!(store_value(&attempt, MARKER_VALUE), Ok(()));
+    let create = call_seam::take_the_recorded_calls();
+    call_seam::start_recording();
+    assert_eq!(read_back(&attempt), MARKER_VALUE);
+    let present_read = call_seam::take_the_recorded_calls();
+    let absent = a_prepared_locator();
+    call_seam::start_recording();
+    assert_eq!(failed_read(&absent), KEY_MISSING);
+    let absent_read = call_seam::take_the_recorded_calls();
 
-    assert_eq!(call_seam::take_the_recorded_calls(), CALLS_OF_CREATE);
+    assert_eq!(create, CALLS_OF_CREATE);
+    assert_eq!(present_read, CALLS_OF_A_PRESENT_READ);
+    assert_eq!(absent_read.first().map(String::as_str), Some("SearchItems"));
+    assert!(
+        !absent_read
+            .iter()
+            .any(|call| call == "OpenSession" || call == "GetSecret"),
+        "an absence opens no session: {absent_read:?}"
+    );
+    for calls in [&create, &present_read, &absent_read] {
+        assert_ne!(
+            calls.first().map(String::as_str),
+            Some("OpenSession"),
+            "{calls:?}"
+        );
+    }
 }
 
 /// Review SL-PS966 item 2, holder SL-HOLD-PS966 H7: `prepare` sends at most four

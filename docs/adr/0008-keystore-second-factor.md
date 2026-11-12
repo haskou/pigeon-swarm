@@ -428,9 +428,13 @@ Rules:
   the name's store tag (ruling SL-ASK-PS966 C1): no mark of that tag is `Temporary(Unclassified)` and the mark only in
   the locked list is `Temporary(StoreLocked)`, with no `CreateItem` sent and the record kept. So no item lands in a
   store other than the one of its mark, and a proven absence in the store of the mark stays a proof after a swap
-  between `prepare` and `create`. The bounds are unchanged: `create` is six calls (handshake, `OpenSession`,
-  `ReadAlias`, `SearchItems` of the name, `SearchItems` of the mark of the name, `CreateItem`), every one after the
-  first pinned to the owner of the first reply, and nothing retries inside an operation.
+  between `prepare` and `create`. The bounds are unchanged: `create` is six calls (handshake, `ReadAlias`,
+  `OpenSession`, `SearchItems` of the name, `SearchItems` of the mark of the name, `CreateItem`), every one after the
+  first pinned to the owner of the first reply, and nothing retries inside an operation. `OpenSession` is never the
+  first call of a connection (card PS-1100): `gnome-keyring` 42.1 makes the record of a caller from an idle callback
+  after its first message, and an `OpenSession` that races it aborts the daemon (the call then answers `NoReply`).
+  A read searches first and opens its session only on the present path, right before `GetSecret`: four calls for a
+  present item, one fewer for a proven absence.
 - **Prepare and the store mark:** `prepare_locator` makes a new name, of the layout of 2.10, and stores no T1
   item. It returns the name as a `PreparedLocator` (there is no caller-supplied locator); a boot id that is not canonical is `Temporary(AdapterFault)` before any bus call. Each store holds a mark: one item with exactly the attributes
   `service=pigeon-swarm-store` and `store=<72 lowercase hex digits>`, the label `Pigeon Swarm store mark` and an empty

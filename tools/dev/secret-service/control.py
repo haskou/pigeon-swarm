@@ -9,7 +9,8 @@ adapter cannot hide itself. Every failure is an uncaught exception, which a test
 Commands (the bus comes from DBUS_SESSION_BUS_ADDRESS):
   start-keyring [--no-login] [--data-home <dir>]
                                       starts gnome-keyring-daemon; --no-login leaves no default collection,
-                                      --data-home keeps its storage under <dir>, a store of its own
+                                      --data-home keeps its storage under <dir>, a store of its own;
+                                      the daemon's own output goes to DAEMON_LOG in $HOME (PS-1100)
   stop-keyring                        stops every gnome-keyring-daemon and waits until each is gone
   lock                                locks the login collection
   plant <collection> <account> <hex>  a new item with replace=false; prints its object path
@@ -44,6 +45,7 @@ STORE_MARK = "pigeon-swarm-store"
 LOGIN_PASSWORD = b"pigeon-test-login"
 KEYRING_NAME_PREFIX = "gnome-keyring-d"  # /proc/<pid>/comm keeps 15 bytes
 WAIT_SECONDS = 10
+DAEMON_LOG = "keyring-daemon.log"  # in $HOME, the session home of session.sh, which prints its warnings at exit
 
 
 def wait_until(condition, what):
@@ -62,22 +64,39 @@ def default_alias_exists(bus):
     return str(service_of(bus).ReadAlias("default")) != "/"
 
 
+def daemon_output():
+    """Where the daemon's stderr goes (PS-1100): a file in the session home, at the default log level.
+
+    The daemon aborts with a few CRITICAL lines when a client races it, and nothing else names the cause.
+    The file holds test fixtures only: the login password travels on stdin and the daemon never echoes it.
+    Without a home there is nowhere safe to write, and the output is dropped as before.
+    """
+    home = os.environ.get("HOME")
+    if not home:
+        return subprocess.DEVNULL
+    return open(os.path.join(home, DAEMON_LOG), "ab")
+
+
 def start_keyring(arguments):
     login = "--no-login" not in arguments
     environment = dict(os.environ)
+    environment.pop("G_MESSAGES_DEBUG", None)  # debug output would hold more than the default log level (PS-1100)
     if "--data-home" in arguments:
         environment["XDG_DATA_HOME"] = arguments[arguments.index("--data-home") + 1]
     command = ["gnome-keyring-daemon", "--foreground", "--components=secrets"]
     if login:
         command.append("--unlock")
+    output = daemon_output()
     daemon = subprocess.Popen(
         command,
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=output,
         env=environment,
         start_new_session=True,
     )
+    if output is not subprocess.DEVNULL:
+        output.close()  # the daemon holds its own copy of the descriptor
     daemon.stdin.write(LOGIN_PASSWORD if login else b"")
     daemon.stdin.close()
     bus = dbus.SessionBus()

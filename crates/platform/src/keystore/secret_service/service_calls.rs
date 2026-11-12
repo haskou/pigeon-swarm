@@ -239,13 +239,18 @@ pub(super) async fn require_an_unlocked_default_collection(bus: Bus) -> Result<(
 /// item never lands under a name prepared in another store, so a proven absence in
 /// the store of the mark stays a proof. Six calls with the handshake, under the one
 /// deadline of the operation.
+///
+/// `OpenSession` is never the first call of a connection (PS-1100): `gnome-keyring`
+/// 42.1 makes the record of a caller from an idle callback after the first message,
+/// and a raced `OpenSession` aborts the daemon. `ReadAlias` goes first, and the search,
+/// the mark and the `CreateItem` stay adjacent after the session (ruling SL-ASK-PS966 C1).
 pub(super) async fn create_item(
     bus: Bus,
     name: &ItemName,
     value: &T1Value,
 ) -> Result<(), BusFailure> {
-    let session = open_plain_session(&bus).await?;
     let collection = default_collection(&bus).await?;
+    let session = open_plain_session(&bus).await?;
     let (unlocked, locked) = search(&bus, name).await?;
     if !unlocked.is_empty() || !locked.is_empty() {
         return Err(UNCLASSIFIED);
@@ -318,28 +323,34 @@ pub(super) async fn create_new_item(
 }
 
 /// [`create_item`] without its search, for the test that `replace = false` holds by
-/// itself when something creates the name after the search.
+/// itself when something creates the name after the search. The same order as
+/// [`create_item`]: `OpenSession` is never the first call.
 #[cfg(test)]
 pub(super) async fn create_item_past_the_search(
     bus: Bus,
     name: &ItemName,
     value: &T1Value,
 ) -> Result<(), BusFailure> {
-    let session = open_plain_session(&bus).await?;
     let collection = default_collection(&bus).await?;
+    let session = open_plain_session(&bus).await?;
     write_new_item(&bus, &session, &collection, name, value).await
 }
 
 /// Reads the value of the item named `name` into `out` and returns its length.
+///
+/// The search and, when it finds nothing, the proof of absence come first, so the
+/// first call of the connection is never `OpenSession` (PS-1100, see [`create_item`]).
+/// The plain session opens only on the present path, right before `GetSecret`, so an
+/// absence needs no session: four calls with the handshake for a present item.
 pub(super) async fn read_item(
     bus: Bus,
     name: &ItemName,
     out: &mut RawOutput,
 ) -> Result<usize, BusFailure> {
-    let session = open_plain_session(&bus).await?;
     let Some(item) = the_one_match(&bus, name).await? else {
         return Err(absence_on_read(&bus, name).await?);
     };
+    let session = open_plain_session(&bus).await?;
     let reply = bus
         .call(
             item.as_str(),

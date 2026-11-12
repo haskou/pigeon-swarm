@@ -28,16 +28,20 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7d
 
 # ---------------------------------------------------------------- builder ----
 # Same base digest as tools/dev/Dockerfile. Toolchain packages mirror that
-# file (protoc for pigeon-proto, clang/cmake/go/perl for libsignal's native
-# builds) so the node can gain those dependencies without touching this stage.
+# file, so both shipped builders have one package set: protoc for the prost
+# builds (pigeon-proto, libsignal-protocol, spqr). The C dependencies of the node
+# (aws-lc-sys, libsqlite3-sys, ring) build with the gcc of the base image through
+# the cc crate; cmake is only the fallback builder of aws-lc-sys. clang and lld
+# stay to equal tools/dev/Dockerfile (nothing selects them on linux-gnu), and perl
+# has no consumer in the node build. Nothing here is for Go or bindgen.
 FROM ${RUST_IMAGE} AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       protobuf-compiler \
-      clang libclang-dev lld cmake pkg-config \
-      golang-go perl \
+      clang lld cmake pkg-config \
+      perl \
  && rm -rf /var/lib/apt/lists/*
 
 # The Docker VM is small (~3.9 GiB): keep rustc parallelism low.

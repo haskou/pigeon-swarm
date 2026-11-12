@@ -17,8 +17,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 # aws-lc-sys is built through the `cc` builder with no Go step):
 #  - protobuf-compiler : protoc (Debian 12 ships 3.21.12), for the prost build scripts
 #    of pigeon-proto, libsignal-protocol and spqr
-#  - clang : the C compiler of the wasm32-unknown-unknown builds of ring, sqlite-wasm-rs
-#    and minicov (the host build uses the base image's gcc)
+#  - clang : the C compiler of the wasm32-unknown-unknown build of sqlite-wasm-rs (through
+#    rusqlite; ring and minicov are not in the wasm32 graph; the host build uses the
+#    base image's gcc)
 #  - cmake, pkg-config : the cmake fallback builder of aws-lc-sys, and the pkg-config
 #    lookups of native build scripts
 #  - lld : kept from the earlier image; no file of the tree selects it as the linker

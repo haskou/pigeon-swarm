@@ -15,11 +15,16 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7d
 FROM ${RUST_IMAGE} AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
+# Same packages as the node image builder: protoc for the prost builds. The C
+# dependencies (aws-lc-sys, libsqlite3-sys, openssl-src, ring) build with the gcc
+# of the base image through the cc crate; cmake is only the fallback builder of
+# aws-lc-sys. perl runs the Configure of openssl-src (vendored OpenSSL of SQLCipher,
+# through pigeon-store). clang and lld stay to equal tools/dev/Dockerfile.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       protobuf-compiler \
-      clang libclang-dev lld cmake pkg-config \
-      golang-go perl \
+      clang lld cmake pkg-config \
+      perl \
  && rm -rf /var/lib/apt/lists/*
 
 ARG CARGO_BUILD_JOBS=4

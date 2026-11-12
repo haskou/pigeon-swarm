@@ -941,9 +941,9 @@ Base `rust:1.99.1-bookworm` pinned by digest (see the header of
 library of four targets (the host triple of the image, `wasm32-unknown-unknown`,
 `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`; see "Per-target checks"),
 protoc (Debian 3.21.12, for the prost builds of `pigeon-proto`, `libsignal-protocol`
-and `spqr`), clang (the wasm32 C compiler of `ring`, `sqlite-wasm-rs` and `minicov`),
-cmake and pkg-config (the build scripts of `aws-lc-sys` and `libsqlite3-sys`), lld and
-python3-venv (the host for `reuse`), and:
+and `spqr`), clang (the wasm32 C compiler of `sqlite-wasm-rs`, the only C dependency in the
+wasm32 graph), cmake and pkg-config (the build scripts of `aws-lc-sys` and `libsqlite3-sys`),
+lld and python3-venv (the host for `reuse`), and:
 
 | Tool | Version |
 | --- | --- |

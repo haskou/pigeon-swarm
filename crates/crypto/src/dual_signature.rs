@@ -187,14 +187,8 @@ pub fn dual_verify(
     // already carries a valid classical signature, on every node in the same
     // order. Both are still required. Everything here is public (keys,
     // message, signatures), so the time can tell which one failed without
-    // telling anything secret. `s < L` is required on top of libsignal, which
-    // alone also accepts `s + L` (`keys::curve`).
-    let classical_ok = signature_scalar_is_canonical(&signature.classical) && {
-        #[cfg(test)]
-        verification_count::record_classical_check();
-        identity.verify_xeddsa(&message, &signature.classical)
-    };
-    if !classical_ok {
+    // telling anything secret.
+    if !classical_signature_holds(identity, &message, &signature.classical) {
         return Err(CryptoError::InvalidSignature);
     }
     #[cfg(test)]
@@ -210,6 +204,29 @@ pub fn dual_verify(
         Ok(())
     } else {
         Err(CryptoError::InvalidSignature)
+    }
+}
+
+/// Whether `signature` is a valid `XEdDSA` signature of `identity` over
+/// `message`, with a canonical scalar.
+///
+/// The one place where an identity signature has its `s < L` check and its
+/// test counter: [`dual_verify`] and the classical-only proof of an identity
+/// conflict
+/// ([`IdentityConflict::prove`](crate::identity_records::identity_conflict::IdentityConflict::prove))
+/// both verify through it, so neither can drop the check alone. `s < L` is
+/// required on top of libsignal, which alone also accepts `s + L` (ADR 0011
+/// section 2.6, "One encoding of the classical signature"); a non-canonical
+/// scalar is refused before the check and is not counted.
+pub(crate) fn classical_signature_holds(
+    identity: &IdentityPublicKey,
+    message: &[u8],
+    signature: &[u8; CLASSICAL_SIGNATURE_LEN],
+) -> bool {
+    signature_scalar_is_canonical(signature) && {
+        #[cfg(test)]
+        verification_count::record_classical_check();
+        identity.verify_xeddsa(message, signature)
     }
 }
 

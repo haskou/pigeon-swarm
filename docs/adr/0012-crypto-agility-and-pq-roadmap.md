@@ -464,6 +464,19 @@ rejected alternative (7, item 10).
     refuses any different PQ key for that account.** The key is a deterministic function of the seed under the label
     `pigeon.identity-pq.v1`, so a legitimate change does not exist under that label; a different key needs a new label
     (`pigeon.identity-pq.v2`) and a new `IdentityDoc` format (V1, V5), never an in-place replacement.
+  - **Proof of an identity conflict** (user decision U1 of 2026-11-07, option A, signed by the user on card PS-027).
+    A record of a pinned account that carries another PQ key stays refused by every verifier, before any signature
+    work. One separate function, `IdentityConflict::prove` (`crates/crypto/src/identity_records/identity_conflict.rs`),
+    reads such an `IdentityDoc` and proves the conflict from the classical signature alone: the canonical form, the
+    record's `account_id` and the hash of its identity key both equal to the pinned account, a PQ key other than the
+    pinned one, then the `XEdDSA` signature under the pinned identity key over the rebuilt bytes (ADR 0011 §2.6, "Which
+    keys verify"). The ML-DSA-65 signature of such a record is not checked, because its key is the one in question:
+    this is the user-signed exception to "a verifier accepts it only if both verify". The proof never accepts the
+    record, never yields a key to verify with or to pin, and never replaces the pin; it costs at most one `XEdDSA`
+    check, and none on a refusal before the signature. No version rule: under the label `pigeon.identity-pq.v1` no
+    record of the account, at any version, may carry another PQ key. A quantum forger of `XEdDSA` could raise a false
+    conflict, which blocks a conversation (availability) and never adopts a key (threat model §2.12, "False identity
+    conflict").
   - **A signer refuses a PQ key not paired with its identity key.** The ML-DSA-65 key carries the serialized identity
     public key (33 bytes) that its own derivation computes from the same seed bytes; `RecordSigner::new` compares it
     with its identity key before the PQ public key is expanded, and `dual_sign` before the domain check, and both refuse
@@ -473,8 +486,8 @@ rejected alternative (7, item 10).
     crate-private `dual_sign_unpaired`) exist only under `cfg(any(test, feature = "test-support"))`, with three locks:
     the feature comes only from dev-dependencies, so no product manifest enables it (`Rule::CryptoTestSupport`);
     `tools/dev/product-artifact-check.sh` scans the artifacts of the `pigeon-node` and `pigeon-cli` builds and refuses
-    one that carries a symbol of theirs (`PAC_MARKERS`); and a closed caller list on the clippy ban list (PS-1061, M1.3;
-    until it lands the first two locks keep the signers out of every product build).
+    one that carries a symbol of theirs (`PAC_MARKERS`); and a closed caller list on the clippy ban list (card PS-916,
+    criterion 24, milestone M5; until it lands the first two locks keep the signers out of every product build).
   - Verification must not panic on network input: lengths are checked before any decode, and the verifier is fuzzed with
     malformed keys and signatures (both candidates below have had a verification panic or a wrongly accepted signature
     fixed in 2026).
@@ -1042,7 +1055,9 @@ commits in a Track B community; object limits with PQ sizes). Those to PS-020, P
 **PQ-18 (PS-277) Verification string covering the PQ identity key.** In v1, milestone M4, gate PS-057 (moved from M6 and no longer optional, 2026-11-08, SL-RULE-SLOTS Q1: it ends the trust-on-first-use residual of threat model 2.12).
 1. A user-comparable check value that includes a hash of the pinned ML-DSA key, with a test vector.
 2. Test: two accounts with the same classical key but different PQ keys produce different strings.
-3. Test: a PQ key change for a pinned account is shown as an identity change.
+3. Test: a PQ key change for a pinned account is shown as an identity change. Shown from M1.3 on:
+   `IdentityConflict::prove` (2.8, "Proof of an identity conflict", card PS-971) proves the change and the contact
+   verification of card PS-027 marks the contact changed; PQ-18 keeps this test for its comparable string.
 
 ## 5. Open values and questions (not invented here)
 
@@ -1217,6 +1232,8 @@ depend only on the pinned crates.
 | 2026-11-11 | PS-951 (holder SL-HOLD-PS951, addendum 1 A3) | 2.2 row V22 added: the padding layout of the session plaintext is a version carrier, version 1 session-starting and version 2 plain ratchet with fresh bytes in the first block; each reader accepts exactly one version, no negotiation, no window before the first release (greenfield). V21 is reserved for the payload envelope of PS-1014 |
 | 2026-11-11 | PS-1014 (holder SL-PRE-PS1014, recheck SL-HOLD-M13-3) | 2.2 row V21 added: the payload envelope is a version carrier, version 1 with entries of a kind byte, a 4-byte length and a body, in ascending kind order; the reader accepts exactly one version, no negotiation, no window before the first release (greenfield). The V22 log row reserved V21 for it |
 | 2026-11-11 | PS-1004 (CE-PS1004; holder SL-HOLD-PS1004, ADR 0001 [A32]) | 2.2 rows V6 and V10: the device-auth-key domain `pigeon.intro-confirm.v1` and the mailbox-key domain `pigeon.mailbox-confirm.v1` (ADR 0021 §2.7, §2.8, §2.10); `ConfirmMailbox` and `ConfirmIntro` additive inside `/pigeon/mailbox/1` (ADR 0021 §2.12) |
+| 2026-11-11 | PS-971 (crypto-engineer CE-PS971; holder SL-HOLD-PS971 and addendum 1, pre-code note SL-PRE-PS971; user decision U1 of 2026-11-07, option A) | 2.8 Plan: new bullet "Proof of an identity conflict": `IdentityConflict::prove` proves a conflict from the classical signature alone (canonical form, account and identity-key hash equal to the pin, another PQ key, `XEdDSA` under the pinned identity key), never checks the ML-DSA-65 signature, never accepts the record or pins a key, costs at most one `XEdDSA` check, no version rule; a quantum forger of `XEdDSA` raises a false conflict, availability only (threat model §2.12). 4.2 PQ-18 criterion 3: shown as an identity change from M1.3 on by the proof and PS-027. No other rule changes |
+| 2026-11-11 | PS-971 (crypto-engineer CE-PS971; SL-CLASS-TRM13 of 2026-11-09, user delegated 2026-11-08: safest, security-lead pick) | 2.8 Plan: the closed caller list of the test-only conflicting signers is criterion 24 of card PS-916 (milestone M5), replacing "PS-1061, M1.3"; the first two locks keep the signers out of every product build until it lands. No other rule changes |
 
 ## Appendix A. Probe 1: sizes and times of four OpenMLS suites
 

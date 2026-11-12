@@ -41,6 +41,12 @@
 //! ones of `conflicting_signer`, compiled for tests and the `test-support`
 //! feature only (ADR 0012 section 2.8).
 //!
+//! A record of a pinned account that carries another PQ key is refused by
+//! every verifier above (step 5). [`identity_conflict::IdentityConflict::prove`]
+//! is the one reader of such an `IdentityDoc`: from its classical signature
+//! alone it proves the conflict, and it never yields a verified record or a key
+//! to pin (ADR 0012 section 2.8).
+//!
 //! [`IdentityPublicKey::from_serialized`]: crate::identity::IdentityPublicKey::from_serialized
 //! [`DeviceAuthPublicKey::from_serialized`]: crate::device_auth::DeviceAuthPublicKey::from_serialized
 
@@ -48,6 +54,7 @@
 pub mod conflicting_signer;
 pub mod device_join;
 pub mod device_list;
+pub mod identity_conflict;
 pub mod identity_doc;
 pub mod linking_bundle;
 pub mod profile;

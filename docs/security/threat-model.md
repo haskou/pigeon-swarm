@@ -920,7 +920,7 @@ one-to-one messages is protected against recorded traffic (PQXDH, then the Tripl
 [ADR 0012 §2.6](../adr/0012-crypto-agility-and-pq-roadmap.md#26-one-to-one-chats-stage-q0)); community content is not,
 yet (stage Q1, [ADR 0012 §2.5](../adr/0012-crypto-agility-and-pq-roadmap.md#25-stages-of-the-post-quantum-roadmap)).
 The `IdentityDoc`, the `DeviceList` and the `Profile` carry an `XEdDSA` and an ML-DSA-65 signature, and a verifier
-requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Four things
+requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Five things
 this does not close are recorded here, in the form of section 2.9: what the attacker can do, the bound today, and what
 closes it. The cards PQ-7, PQ-16 and PQ-18 are those of
 [ADR 0012 §4.2](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card). The page does not claim more than
@@ -1044,6 +1044,36 @@ the bound.
   ([ADR 0012 §2.8, "Size check against the spec"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)),
   so closing it needs a new decision on the record and its limit.
 
+**False identity conflict.**
+
+- *Attacker:* the same attacker, against the contacts that pinned an account. The proof of an identity conflict rests
+  on the classical signature alone: an `IdentityDoc` of the account, signed by its identity key, that carries a PQ key
+  other than the pinned one, with its ML-DSA-65 signature not checked, because its key is the one in question
+  ([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
+  [ADR 0011 §2.6, "Proof of an identity conflict"](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+  The attacker who derived that private key can sign such a record with an ML-DSA-65 key of its own, and every contact
+  that pinned the account and reads it marks the account changed. No client reads such a record yet: the contact
+  verification of milestone M1.3 is the first caller of the proof, and from then on this residual applies.
+- *Bound today:* the harm is availability. The record stays refused, the pinned PQ key is never replaced, and the proof
+  yields no key to verify with or to pin, so nothing the attacker signs with its own ML-DSA-65 key passes a contact's
+  checks ([ADR 0012 §2.8, "Plan"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Under the
+  user decision U1 of 2026-11-07, a contact so marked stays marked until its user reconfirms the safety number, and
+  sending to a verified contact so marked is blocked until then. The attacker needs a quantum computer; a holder of the
+  account's seed can make the same record, and then the conflict is true. Reading one such record costs a client at
+  most one `XEdDSA` check and no ML-DSA-65 check.
+- *Closes it:* the crypto-agility review of each gate (PQ-16, milestone M5; Gate M5 holds it) records here whether a
+  post-quantum identity root exists: a new label and `IdentityDoc` format whose `AccountId` covers a PQ key
+  ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account);
+  [ADR 0012 §4.2, PQ-16](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)). When it exists, the
+  review opens the adoption card in the next milestone that moves the proof of an identity conflict under that root,
+  which ends the false conflict. Until then nothing in ADR 0012 closes it: a proof that also checked the ML-DSA-65
+  signature would check it under the key in question. The residual is signed by the user 2026-11-07 (decision U1,
+  option A): a quantum forger of `XEdDSA` could raise a false conflict, which blocks a conversation and never adopts a
+  key. The PQ verification string card of M4 (PQ-18, Gate M4) lets the user check the pinned ML-DSA-65 key when
+  reconfirming the safety number
+  ([ADR 0012 §4.2, PQ-18, criteria 1 and 3](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)); that
+  bounds this residual, it does not close it.
+
 ## 3. Custom constructions that need external review
 
 The spec lists the constructions that are ours although built from standard primitives: identity derivation from the
@@ -1064,6 +1094,11 @@ and the reclaim code, a secret handled like the first-start code
 [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code).
 ADR 0023 is **Proposed** and nothing in it is implemented; the security lead reviewed it in two rounds, r1 and r2
 ([ADR 0023 §12, the rework rows of 2026-10-25](../adr/0023-node-reclaim-and-administrator-replacement.md#12-amendments)).
+The proof of an identity conflict is one more: a reader of a conflicting `IdentityDoc` that rests on the classical
+signature alone, the user-signed exception to the rule that a verifier requires both signatures
+([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
+its checks in [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020); its residual is
+"False identity conflict" in section 2.12).
 
 ## 4. Change log
 
@@ -1087,3 +1122,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-08 | [Spec §1](../architecture/v1-design.md#1-decisions) | Sections 2.1, 2.6 and 2.11: the adapted sealed sender is placed in milestone M4, before the v1 release gate (user decision delegated 2026-11-08), not in Phase 2; the grant-only link of section 2.6 and the closing paragraph of section 2.1 name its closer by title, slice and gate; the relay hop for mailbox reads is named for the reader's IP address. No value changes |
 | 2026-11-08 | [Spec §1](../architecture/v1-design.md#1-decisions) | Section 2.1: "Who sends to whom" is hidden from every storing node (the sealed sender does not hide it from a global observer). Section 2.12, "Transport metadata": the hybrid group is stated for QUIC, and for TCP only when TCP moves from Noise to TLS; if TCP keeps Noise, that half stays classical until its own closer is named. Section 2.9, "QUIC Initial flood": QUIC stays off by default until the distributed DoS run of M5, as the spec §1 row of 2026-11-08 now states. No value changes |
 | 2026-11-11 | [ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: a rolled-back profile still reuses message keys, but every plain ratchet message now has fresh bytes in its first cipher block (padding version 2, [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020); [ADR 0013](../adr/0013-randomness.md) row 31), and a session-starting one already had them (its signed binding), so an observer of the mailbox sees no more than a repeated ratchet header (a counter sent twice), not which leading blocks two payloads share; the refused repeated counters and the re-opened read blobs stay. |
+| 2026-11-11 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.12: a fifth residual, "False identity conflict" (a quantum forger of `XEdDSA` makes the contacts that pinned an account mark it changed; availability only; signed by the user with decision U1 of 2026-11-07; closed by the crypto-agility review of each gate, Gate M5, once a post-quantum identity root exists; bounded by the PQ verification string of M4), added at the end of the section, in the form of section 2.9; the introduction says five things instead of four. Section 3: the proof of an identity conflict listed as a custom construction. No other text changed |

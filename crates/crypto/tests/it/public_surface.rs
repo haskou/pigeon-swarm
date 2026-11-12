@@ -48,6 +48,8 @@ use pigeon_crypto::identity_records::device_list::reload::ReloadPairs;
 use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, RemoteDevice, StaleListOutcome, VerifiedDeviceList,
 };
+use pigeon_crypto::identity_records::identity_conflict::IdentityConflict;
+use pigeon_crypto::identity_records::identity_conflict::error::IdentityConflictError;
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_crypto::identity_records::linking_bundle::close_proof::LinkingCloseProof;
@@ -755,6 +757,18 @@ fn every_identity_record_function_has_the_documented_signature() {
     let _: fn(ImageFormat, u16, u16, &[u8]) -> Result<ImageReference, RecordError> =
         image_reference;
     let _: fn(&ImageReference, &[u8]) -> bool = original_matches;
+}
+
+/// The proof of an identity conflict (ADR 0012 section 2.8): no accessor
+/// yields a key to verify with or to pin.
+#[test]
+fn every_identity_conflict_function_has_the_documented_signature() {
+    let _: fn(&[u8], &AccountKeys) -> Result<IdentityConflict, IdentityConflictError> =
+        IdentityConflict::prove;
+    let _: for<'a> fn(&'a IdentityConflict) -> &'a AccountId = IdentityConflict::account_id;
+    let _: fn(&IdentityConflict) -> u64 = IdentityConflict::version;
+    let _: for<'a> fn(&'a IdentityConflict) -> &'a [u8; PQ_PUBLIC_KEY_LEN] =
+        IdentityConflict::conflicting_pq_key_bytes;
 }
 
 /// PS-310 (ADR 0014): the device bundle, the one-time prekey batch and the

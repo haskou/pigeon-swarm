@@ -63,6 +63,8 @@ const fn identity_records::device_list::observation::transition::ObservedTransit
 const fn identity_records::device_list::observation::transition::ObservedTransition::list_version(&self)->u64
 const fn identity_records::device_list::observation::transition::ObservedTransition::observed(&self)->&ObservedSet
 const fn identity_records::device_list::observation::transition::ObservedTransition::previous(&self)->&ObservedSet
+const fn identity_records::identity_conflict::IdentityConflict::account_id(&self)->&AccountId
+const fn identity_records::identity_conflict::IdentityConflict::version(&self)->u64
 const fn identity_records::identity_doc::VerifiedIdentityDoc::keys(&self)->&AccountKeys
 const fn identity_records::identity_doc::VerifiedIdentityDoc::version(&self)->u64
 const fn identity_records::linking_bundle::bundle::LinkingBundle::created_at_ms(&self)->u64
@@ -206,6 +208,7 @@ derive Clone for identity_records::device_list::observation::notice::OwnDeviceNo
 derive Clone for identity_records::device_list::observation::observed_set::ObservedKeyState
 derive Clone for identity_records::device_list::observation::observed_set::ObservedSet
 derive Clone for identity_records::device_list::reload::ReloadPairs
+derive Clone for identity_records::identity_conflict::error::IdentityConflictError
 derive Clone for identity_records::identity_doc::VerifiedIdentityDoc
 derive Clone for identity_records::linking_bundle::bundle::LinkingBundle
 derive Clone for identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -291,6 +294,7 @@ derive Copy for identity_records::device_list::observation::notice::NoticeAnswer
 derive Copy for identity_records::device_list::observation::notice::OwnDeviceNotice
 derive Copy for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 derive Copy for identity_records::device_list::observation::observed_set::ObservedKeyState
+derive Copy for identity_records::identity_conflict::error::IdentityConflictError
 derive Copy for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Copy for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 derive Copy for identity_records::linking_bundle::error::LinkingBundleError
@@ -369,6 +373,7 @@ derive Debug for identity_records::device_list::observation::observed_set::Obser
 derive Debug for identity_records::device_list::observation::observed_set::ObservedSet
 derive Debug for identity_records::device_list::observation::transition::ObservedTransition
 derive Debug for identity_records::device_list::reload::ReloadPairs
+derive Debug for identity_records::identity_conflict::error::IdentityConflictError
 derive Debug for identity_records::identity_doc::VerifiedIdentityDoc
 derive Debug for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Debug for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
@@ -451,6 +456,7 @@ derive Eq for identity_records::device_list::observation::observed_set::Observed
 derive Eq for identity_records::device_list::observation::observed_set::ObservedSet
 derive Eq for identity_records::device_list::observation::transition::ObservedTransition
 derive Eq for identity_records::device_list::reload::ReloadPairs
+derive Eq for identity_records::identity_conflict::error::IdentityConflictError
 derive Eq for identity_records::identity_doc::VerifiedIdentityDoc
 derive Eq for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Eq for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
@@ -510,6 +516,7 @@ derive Error for error::SeedError
 derive Error for factor::FactorError
 derive Error for history::error::HistoryError
 derive Error for identity_records::device_list::observation::error::ObservationError
+derive Error for identity_records::identity_conflict::error::IdentityConflictError
 derive Error for identity_records::linking_bundle::error::LinkingBundleError
 derive Error for kdf::HeaderError
 derive Error for kdf::KdfError
@@ -575,6 +582,7 @@ derive PartialEq for identity_records::device_list::observation::observed_set::O
 derive PartialEq for identity_records::device_list::observation::observed_set::ObservedSet
 derive PartialEq for identity_records::device_list::observation::transition::ObservedTransition
 derive PartialEq for identity_records::device_list::reload::ReloadPairs
+derive PartialEq for identity_records::identity_conflict::error::IdentityConflictError
 derive PartialEq for identity_records::identity_doc::VerifiedIdentityDoc
 derive PartialEq for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive PartialEq for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
@@ -643,6 +651,7 @@ enum identity_records::device_list::observation::notice::NoticeAnswer
 enum identity_records::device_list::observation::notice::NoticeAnswerState
 enum identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 enum identity_records::device_list::observation::observed_set::ObservedKeyState
+enum identity_records::identity_conflict::error::IdentityConflictError
 enum identity_records::linking_bundle::error::LinkingBundleError
 enum kdf::HeaderError
 enum kdf::KdfError
@@ -779,6 +788,8 @@ fn identity_records::device_list::reload::ReloadPairs::pinned(&self)->&[(DeviceI
 fn identity_records::device_list::reload::VerifiedDeviceList::admits_no_more_than(&self,joined:&Self)->bool
 fn identity_records::device_list::reload::VerifiedDeviceList::held_entry_count(&self)->usize
 fn identity_records::device_list::reload::VerifiedDeviceList::reload_pairs(&self,newest:&Self)->Result<ReloadPairs,RecordError>
+fn identity_records::identity_conflict::IdentityConflict::conflicting_pq_key_bytes(&self)->&[u8;PQ_PUBLIC_KEY_LEN]
+fn identity_records::identity_conflict::IdentityConflict::prove(bytes:&[u8],pinned:&AccountKeys)->Result<Self,IdentityConflictError>
 fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 fn identity_records::identity_doc::VerifiedIdentityDoc::network_ids(&self)->&[NetworkId]
 fn identity_records::identity_doc::VerifiedIdentityDoc::verify(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>)->Result<Self,RecordError>
@@ -1052,6 +1063,7 @@ impl ZeroizeOnDrop for write_grant::ReceivedWriteGrant
 impl ZeroizeOnDrop for write_grant::WriteGrant
 impl fmt::Debug for dual_signature::DualSignature
 impl fmt::Debug for identity_pq::IdentityPqPublicKey
+impl fmt::Debug for identity_records::identity_conflict::IdentityConflict
 impl fmt::Debug for identity_records::linking_bundle::bundle::LinkingBundle
 impl fmt::Debug for identity_records::linking_bundle::verified::CanonicalLinkingBundle
 impl fmt::Debug for identity_records::linking_bundle::verified::VerifiedLinkingBundle
@@ -1094,6 +1106,8 @@ mod identity_records::device_list::observation::notice
 mod identity_records::device_list::observation::observed_set
 mod identity_records::device_list::observation::transition
 mod identity_records::device_list::reload
+mod identity_records::identity_conflict
+mod identity_records::identity_conflict::error
 mod identity_records::identity_doc
 mod identity_records::linking_bundle
 mod identity_records::linking_bundle::bundle
@@ -1187,6 +1201,7 @@ struct identity_records::device_list::observation::notice::OwnDeviceNotice
 struct identity_records::device_list::observation::observed_set::ObservedSet
 struct identity_records::device_list::observation::transition::ObservedTransition
 struct identity_records::device_list::reload::ReloadPairs
+struct identity_records::identity_conflict::IdentityConflict
 struct identity_records::identity_doc::VerifiedIdentityDoc
 struct identity_records::linking_bundle::bundle::LinkingBundle
 struct identity_records::linking_bundle::close_proof::LinkingCloseProof
@@ -1400,6 +1415,11 @@ variant identity_records::device_list::observation::notice::OwnDeviceNoticeKind:
 variant identity_records::device_list::observation::notice::OwnDeviceNoticeKind::ThisDeviceRemoved
 variant identity_records::device_list::observation::observed_set::ObservedKeyState::Listed
 variant identity_records::device_list::observation::observed_set::ObservedKeyState::Revoked
+variant identity_records::identity_conflict::error::IdentityConflictError::Encoding(RecordEncodingError)
+variant identity_records::identity_conflict::error::IdentityConflictError::InvalidKey
+variant identity_records::identity_conflict::error::IdentityConflictError::InvalidSignature
+variant identity_records::identity_conflict::error::IdentityConflictError::SamePqKey
+variant identity_records::identity_conflict::error::IdentityConflictError::WrongAccount
 variant identity_records::linking_bundle::error::LinkingBundleError::AccountMismatch
 variant identity_records::linking_bundle::error::LinkingBundleError::ClockBeforeEpoch
 variant identity_records::linking_bundle::error::LinkingBundleError::FingerprintMismatch

@@ -67,6 +67,7 @@ mod fuzz_identity_records;
 mod fuzz_pq_verify;
 mod history_header;
 mod history_padded;
+mod identity_conflict;
 mod identity_records;
 mod identity_records_merge;
 mod identity_vectors;

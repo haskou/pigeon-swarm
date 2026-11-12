@@ -25,6 +25,7 @@ Pigeon Swarm is meant to give communities channels, direct messages and shared s
 - **Desktop, mobile and web, plus bots.** One client for all, and an SDK with a Node.js binding for bots.
 
 For the full design, see the [v1 design](docs/architecture/v1-design.md).
+For how the code built so far works, see [how Pigeon Swarm works today](docs/architecture/how-it-works.md).
 
 ## How it compares
 

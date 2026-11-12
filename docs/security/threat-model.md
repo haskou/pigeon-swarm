@@ -157,6 +157,21 @@ such page authentication, so it must bind the record name into the AEAD of each 
 store card named in [ADR 0021 §2.5](../adr/0021-mailbox-write-permission.md#25-the-write-permission-of-a-mailbox), and
 until it is done the web store does not meet this rationale. The store rules for received grants are in the same section.
 
+**Secret pages can reach swap or a hibernation image.** There is no `mlock` and no `MADV_DONTDUMP` yet, and secret
+buffers are plain zeroizing boxes ([ADR 0001 §2.7, rule 11](../adr/0001-seed-and-identity-derivation.md#27-rules-for-cratescrypto-on-libsignal-secret-types);
+[spec §3.4, invariant 4](../architecture/v1-design.md#34-invariants-on-secrets)).
+
+- *Attacker:* a thief with the disk. While the app is unlocked, the seed, the root key and the other secrets sit in
+  ordinary pages that the OS may write to swap, or to a hibernation image when the machine sleeps. Neither is encrypted
+  unless the user turned on OS disk encryption with encrypted swap, so the thief reads the secrets from the written
+  pages without the password. Severity: MEDIUM.
+- *Bound today:* only a machine whose swap or hibernation image is unencrypted, and only secrets that were in memory
+  while the app was unlocked. The user documentation is to recommend OS disk encryption with encrypted swap (above).
+  Core dumps are off, and secret buffers are wiped on drop, which shortens the time a secret sits in a page.
+- *Closes it:* the locked-memory port card of M2 (Gate M2) locks the pages of secret buffers and keeps them out of
+  dumps where the OS has a way. Until it ships, no card narrows it further, and the page does not claim more than the
+  bound.
+
 ### 2.3 Malware running as the same user
 
 This is the class where the tiers differ. The second factor is bound to the device, not to the application
@@ -219,6 +234,10 @@ What follows from it ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#21
 Out of scope. Whoever controls the kernel, the hypervisor or the process memory reads the seed, the root key and every
 session key directly ([ADR 0013 §2](../adr/0013-randomness.md#2-threat-model-decision-d1)). Process hardening (core dumps off, `mlock`
 where it exists) lowers the exposure but does not change this ([spec §3.4, invariant 4](../architecture/v1-design.md#34-invariants-on-secrets)).
+As built today, only the core-dump part exists: there is no `mlock` and no `MADV_DONTDUMP` yet, and secret buffers are
+plain zeroizing boxes ([ADR 0001 §2.7, rule 11](../adr/0001-seed-and-identity-derivation.md#27-rules-for-cratescrypto-on-libsignal-secret-types)).
+What that leaves open for a thief with the disk is recorded in section 2.2, "Secret pages can reach swap or a
+hibernation image".
 Residues of the password inside libraries that cannot be wiped, and a 256 MiB Argon2 matrix that cannot be locked in
 memory, are accepted risks ([ADR 0002 §2.10, R1 and R2](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
@@ -1123,3 +1142,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-08 | [Spec §1](../architecture/v1-design.md#1-decisions) | Section 2.1: "Who sends to whom" is hidden from every storing node (the sealed sender does not hide it from a global observer). Section 2.12, "Transport metadata": the hybrid group is stated for QUIC, and for TCP only when TCP moves from Noise to TLS; if TCP keeps Noise, that half stays classical until its own closer is named. Section 2.9, "QUIC Initial flood": QUIC stays off by default until the distributed DoS run of M5, as the spec §1 row of 2026-11-08 now states. No value changes |
 | 2026-11-11 | [ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: a rolled-back profile still reuses message keys, but every plain ratchet message now has fresh bytes in its first cipher block (padding version 2, [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020); [ADR 0013](../adr/0013-randomness.md) row 31), and a session-starting one already had them (its signed binding), so an observer of the mailbox sees no more than a repeated ratchet header (a counter sent twice), not which leading blocks two payloads share; the refused repeated counters and the re-opened read blobs stay. |
 | 2026-11-11 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.12: a fifth residual, "False identity conflict" (a quantum forger of `XEdDSA` makes the contacts that pinned an account mark it changed; availability only; signed by the user with decision U1 of 2026-11-07; closed by the crypto-agility review of each gate, Gate M5, once a post-quantum identity root exists; bounded by the PQ verification string of M4), added at the end of the section, in the form of section 2.9; the introduction says five things instead of four. Section 3: the proof of an identity conflict listed as a custom construction. No other text changed |
+| 2026-11-12 | [Spec §3.4](../architecture/v1-design.md#34-invariants-on-secrets) | Sections 2.2 and 2.4: section 2.4 states that `mlock` and `MADV_DONTDUMP` are not built yet and that secret buffers are plain zeroizing boxes; section 2.2 adds one residual, "Secret pages can reach swap or a hibernation image" (MEDIUM, closed by the locked-memory port card of M2, Gate M2). No other text changed |

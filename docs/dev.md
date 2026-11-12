@@ -1549,7 +1549,8 @@ stages and the rows that a stopped run proved, and nothing else. Logs and a repo
 manifest, of each patch and of the runner, its parts and its disk-guard copy, the free disk before each patch, each verdict with the
 names of the failing tests, for a generated mutant the listed tests, the reader set with the file that made each package a reader, and one
 `prebuild ran` or `prebuild skipped` line per row) go to the `outdir` of the manifest, one file per step; each verdict
-line is printed as soon as the mutant is done.
+line is printed as soon as the mutant is done and ends with `revert-ok build2=run` or `revert-ok build2=deferred-to-<next row id>`
+(subsection "One rebuild per block of rows", below).
 
 The manifest is strict text, one record per line; blank lines and `#` lines are skipped, and an
 unknown record or key, a repeated key, a double space, a tab or a character outside the allowed
@@ -1599,7 +1600,8 @@ and the same container check passes again (the time too: cargo decides what to r
 a container that kept an old time could leave the mutant's node binary in the prebuilt folder);
 `just node-prebuild` again, for a reader row (one decision gates both node builds of a row: no row builds the
 mutated node without building it again from the reverted tree); the same `cargo test --no-run` again with the same `Compiling`
-evidence (the next mutant starts from unmutated artifacts); and the tree hash must equal the first
+evidence (the next mutant starts from unmutated artifacts), unless the row defers it to the next row (subsection "One rebuild
+per block of rows", below); and the tree hash must equal the first
 one again, else the run stops red and the in-flight marker stays. Every mutant call runs with
 `DEV_SCCACHE=0` and `-e CARGO_INCREMENTAL=0` (nothing reaches the shared compiler cache and no
 incremental session directories fill the Docker disk); the tier, the lists, the baseline and the
@@ -1642,7 +1644,7 @@ Named exits, each with its own number; a refusal comes before any mutant build:
 | 90 | TREE-MISMATCH | the tree hash differs from the first one (the marker stays) |
 | 91 | PATCH-NO-OP | the patch leaves the tree unchanged |
 | 92 | INTERRUPTED | INT, TERM or HUP: the patch in flight was reverted and the tree re-hashed (the marker stays); or the container did not show the files of the patch with the host's content hash and modification time within the wait (30 reads, one second apart) after the apply or after the revert, or the check itself failed: the mutant is ERROR and no build ran on them; after the apply the patch is reverted; after the revert the volume may still hold the mutant's artifacts, so the marker stays (the next run empties the volume first) and no review runs |
-| 93 | REVERT-NOT-REBUILT | after a revert `just node-prebuild` (a reader row) or the rebuild failed or showed no `Compiling` line: the volume may hold the mutant; the run stops, the marker stays, no review |
+| 93 | REVERT-NOT-REBUILT | after a revert `just node-prebuild` (a reader row) or the rebuild failed or showed no `Compiling` line; or, after a deferred rebuild, the first build of the next row shows no `Compiling` line for a package of either row (the row is reported NOT-REBUILT, no killer runs for it), or a deferral is still unproven at a carried row or after the last row: the volume may hold the mutant; the run stops, the marker stays, no review |
 | 94 | RESUME-REFUSED | the run directory named by `--resume` fails a check of "Resume a stopped run" (before any stage and before any `./dev` call), or a file of it that is a link when the run reads it later |
 | 95 | WRITE-FAILED | a record line, a carried log or list, or the folder of a row could not be written into the run directory (a full scratch disk); the row gets no verdict line and no mutant runs after it, the marker stays when it was written, no review |
 
@@ -1654,6 +1656,41 @@ costs time, never a stale artifact) and removes it; a green review removes it at
 first tree hash, the run folder and the id of the mutant in flight. The marker is written where it was
 (after the tier, before the first patch); a run that stopped after its tier therefore leaves it, and the next
 run, a resume included, empties the volume first.
+
+#### One rebuild per block of rows
+
+After a revert the volume holds artifacts of the mutant until the patched packages are rebuilt from the reverted
+tree; a row proves that in its own build after the revert (`build2`: `cargo test --no-run` again with a `Compiling`
+line for each package of its patch). When the next row patches every file this row patched and builds exactly the
+same selection, the next row's first build compiles those packages again from touched files, so a row may hand its
+`build2` to that build. A row defers its `build2` only when every one of these holds (one function,
+`gm_may_defer_build2`, one test per term; any other case runs `build2` as above):
+
+- there is a next row, it is the adjacent one, and it is not carried over by a resume (the last row always runs
+  `build2` before `just ci-crate-review`);
+- neither row is of kind `just`;
+- the two selection strings (`pkg=` or `manifest=` as the manifest parser prints them) are equal byte for byte, not
+  merely the same packages;
+- every file of this row's patch is a whole line of the next row's file list (a different file of the same package is
+  not enough, and neither is a longer file name that starts like it);
+- this row's first build succeeded, its verdict is KILLED or SURVIVED (UNVIABLE, ERROR, TIMEOUT and NOT-REBUILT
+  rebuild at once), and neither row requires `*` (a `Cargo.lock` patch names no package);
+- neither row builds the prebuilt node (a reader row keeps both node builds and its `build2`, and no row defers
+  into one).
+
+The first build of the next row then must show a `Compiling` line for every package of both rows. A missing line
+stops the run with exit 93 (REVERT-NOT-REBUILT) before any killer runs: the next row is reported NOT-REBUILT, its patch
+is reverted, the marker stays and no review runs. If that build fails for another reason, the next row runs its own
+`build2` and checks the same packages. The report names the packages that were checked
+(`<id> build1 after deferral from <id> checked: <packages>`), and each mutant line says `build2=run` or
+`build2=deferred-to-<id>` (a row of kind `just` builds nothing and says `build2=run`).
+
+Nothing else changes. Every row, deferred or not, keeps the container check after the revert and the tree hash
+check after the revert (`revert-ok` on a deferred row means those two checks passed; the proof of the build is the
+`build2=` field and the next row's build line). No path clears the in-flight marker between rows: only the green
+review removes it, so a stop inside a block (exit 89, 90, 92 or 93) empties the whole volume at the next run. A
+deferred row goes into the resume record only after its revert is proven (by the next row's build, or by that row's
+own `build2`) and before that row's own line, so a resume of a stopped block reruns it.
 
 #### Which rows build the prebuilt node, and the lists
 
@@ -1838,7 +1875,20 @@ that a newer run of the same tree outdates, also when that run had invalid facts
 generated row reports its listed tests, also after the first directory is removed, and one whose old list is
 missing runs again; a resume of a resume reads one directory; the call order of a full
 skip is the start disk check, `flows`, `reuse`, the environment preflight and the review; and the real runner
-ignores `GM_RESUME_DIR` in its environment. It then runs the
+ignores `GM_RESUME_DIR` in its environment. The cases of the rebuild after the revert are in
+`tools/dev/group-mutants-selftest-defer.sh`, which the main file sources too: a row that defers to the next one (the
+call sequence has no build between the two rows and one build after the block), a block of three rows that rebuilds
+once, a different file of the same package, a store row followed by a node row (the false KILLED of a package-union
+rule), a different selection string, an UNVIABLE row, an ERROR row (killer side and build side), a TIMEOUT row, a row
+with a `*` requirement and a row before one, a row before a recipe row, a row before a carried row (a resume), reader
+rows (two reader rows, a row before a reader row and a reader row before a row without a reader), the last row rebuilding
+before the review, a build after a deferral without the `Compiling` line (exit 93, marker, no killer, no review, the
+deferred row not recorded), a failed build after a deferral whose `build2` then checks both rows (and stops with exit
+93 when its line is missing), the `build2=` field and the checked packages in the report, a stop inside a block (the next
+run empties the volume first), the record of a deferred row (after the proof, with its own verdict, rerun by a
+resume of a stopped block), the visibility and tree checks after the revert of a deferred row, the predicate of
+the deferral term by term, the state functions (a pending deferral at a carried row or the end, two at once, one proven
+by a row that builds nothing) and the build check with the packages of a pending deferral. It then runs the
 cases against one planted-bug copy of the library, its parts and its Python scripts per entry of the `PLANTS` list
 of the self-test (its length is printed at the end of the run and is not written here; the plants are the three
 untracked-file plants named above, and: the revert hash check dropped, any
@@ -1849,7 +1899,14 @@ mutants after a red tier, the review before the mutants, `DEV_MIN_FREE_GB=0` acc
 `--exclude-standard` in the hash, the INT, TERM and HUP traps dropped (one plant each), a non-Rust patched file with no `Compiling`
 requirement, a failed rebuild after a revert that does not stop the run, a recipe baseline keyed
 without `expect-line`, the baseline list of done keys matched as a substring, the volume not rechecked before a patch, the marker ignored, a timeout counted as a
-kill, the part check dropped, the tree hash length check dropped, the tree hash hex check dropped, the visibility check after the apply dropped, after the revert dropped, the container hash never compared, a missing patched file counted as unviable, the container time never compared, the absent branch of the container check dropped, the stale-volume clean that leaves entries unchecked, its exit status ignored, the clean that removes the mount point; for the prebuilt node and the lists, one plant for each of: the second node build skipped while the first stays, the first kept on a row without a reader, the export form kept in the baseline or in the killer run of a row without a reader, the gate that defaults to skip, the refusal counted as a kill, the refusal check placed after the kill paths, the refusal text of the classifier changed, killers checked against the list of another key, a list key without the filter, a key matched as a substring, a failed list that names one row, a carried row that lists, a `manifest=` row taken for a non-reader, a package that is no member taken for a non-reader, a listed binary of a reader package ignored, an empty reader set accepted, a derivation error read as an empty set, output cut short accepted, the derivation run on the start directory, a reader set that is always empty, the dependents closure dropped, a hit in `src/` ignored, the `mod` declarations of an included file not followed, a hit owner that is no member accepted, and the readers script left out of the parts; for the resume record, one plant for each comparison of the facts that is dropped (the tree, `main` and `base`, the crates, the extras, the volume, the runner, the image, the environment), one for each prefix of the environment digest, and one for the fact validation, the patch hash, the plan hash, a verdict other than KILLED accepted, the log re-classification, a red tier written green, the tier re-hash, the tier logs not compared, the whole-line match turned into a substring match, the checks of the source directory, the newer-run scan, the carried tier logs and row logs, the review skipped when every row is carried over, `flows` and `reuse` skipped with the tier, the start floor of 10 GiB instead of 15, the start disk check before the stale-volume clean, the per-patch disk check removed, the resume directory read from the environment, the carry failure of a row or of the tier ignored, the tier or row line of a run with invalid facts not written, the listed tests of a carried row not carried, and a generated row with no old list carried; the no-op copy comes first and must stay green) and requires each to be caught. The fake
+kill, the part check dropped, the tree hash length check dropped, the tree hash hex check dropped, the visibility check after the apply dropped, after the revert dropped, the container hash never compared, a missing patched file counted as unviable, the container time never compared, the absent branch of the container check dropped, the stale-volume clean that leaves entries unchecked, its exit status ignored, the clean that removes the mount point; for the prebuilt node and the lists, one plant for each of: the second node build skipped while the first stays, the first kept on a row without a reader, the export form kept in the baseline or in the killer run of a row without a reader, the gate that defaults to skip, the refusal counted as a kill, the refusal check placed after the kill paths, the refusal text of the classifier changed, killers checked against the list of another key, a list key without the filter, a key matched as a substring, a failed list that names one row, a carried row that lists, a `manifest=` row taken for a non-reader, a package that is no member taken for a non-reader, a listed binary of a reader package ignored, an empty reader set accepted, a derivation error read as an empty set, output cut short accepted, the derivation run on the start directory, a reader set that is always empty, the dependents closure dropped, a hit in `src/` ignored, the `mod` declarations of an included file not followed, a hit owner that is no member accepted, and the readers script left out of the parts; for the resume record, one plant for each comparison of the facts that is dropped (the tree, `main` and `base`, the crates, the extras, the volume, the runner, the image, the environment), one for each prefix of the environment digest, and one for the fact validation, the patch hash, the plan hash, a verdict other than KILLED accepted, the log re-classification, a red tier written green, the tier re-hash, the tier logs not compared, the whole-line match turned into a substring match, the checks of the source directory, the newer-run scan, the carried tier logs and row logs, the review skipped when every row is carried over, `flows` and `reuse` skipped with the tier, the start floor of 10 GiB instead of 15, the start disk check before the stale-volume clean, the per-patch disk check removed, the resume directory read from the environment, the carry failure of a row or of the tier ignored, the tier or row line of a run with invalid facts not written, the listed tests of a carried row not carried, and a generated row with no old list carried; for the rebuild after the revert, one plant for each term of the deferral
+predicate (the files compared as packages or as substrings, the selection compared as packages, any verdict accepted,
+a star in the row or in the next row, a row or a next row of kind `just`, a carried next row, the bound on the last
+row, the reader flag of the row or of the next row, a failed build accepted) and for its steps (a missing proof that
+falls to the row mark, the deferred packages left out of the build check, the marker removed after a deferred row, the
+deferred row recorded at once or with the verdict of the next row, a deferral settled after a failed rebuild, a pending
+deferral not checked at a carried row or the end, two deferrals at once, a row that builds nothing proving a deferral,
+the `build2=` field and the checked packages dropped from the report); the no-op copy comes first and must stay green) and requires each to be caught. The fake
 `touch` models the one fact that matters: cargo recompiles a package only when a file of it was
 touched since the last build.
 

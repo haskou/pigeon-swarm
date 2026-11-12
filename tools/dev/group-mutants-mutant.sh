@@ -49,6 +49,7 @@ gm_run_killer() {
     _gm_rc=$?
     GM_RK_OUT=$(gm_classify_just "$_gm_log" "$_gm_rc" "${GM_M_EXPECT_RC[$_gm_i]}" "${GM_M_EXPECT_LINE[$_gm_i]}")
   else
+    # shellcheck disable=SC2153 # GM_M_FILTER is filled by gm_load_plan in group-mutants-lib.sh; GM_M_FILES is its neighbour
     gm_nextest_argv run "${GM_M_SELECT[$_gm_i]}" "${GM_M_FILTER[$_gm_i]}" "$(gm_row_node_flag "$_gm_i")"
     gm_dev_mutant "${GM_ARGV[@]}" >"$_gm_log" 2>&1
     _gm_rc=$?
@@ -94,10 +95,142 @@ gm_require_visible() {
   gm_die "$GM_EX_INTERRUPTED" INTERRUPTED "${GM_M_ID[$1]}: the container does not show the files of the patch with the host content and time, or the check itself failed (docker or host hash error) ($2, visible-$2.log): no build ran on them; the run stops (marker stays)"
 }
 
+# --- the rebuild after the revert, once per block of rows ------------------------------------------------------
+#
+# After a row's revert the volume holds artifacts of the mutant until its packages are rebuilt from the reverted
+# tree. A row normally proves that in its own build2 (`cargo test --no-run` again, `Compiling` line per patched
+# package). A row may instead DEFER its build2 to the next row when the next row builds exactly the same selection
+# and patches every file this row patched (gm_may_defer_build2): the next row's build1 then compiles those packages
+# again from touched files, and it must show a `Compiling` line for every package of both rows, else the run stops
+# (exit 93). The in-flight marker stays dirty throughout; only the green review removes it (gm_main). A deferred
+# row goes into the resume record only after that proof (gm_defer_settle), so a stop inside a block reruns it.
+# The last row never defers (no next row), so build2 always runs before `just ci-crate-review`.
+GM_DEFER_FROM=''     # index of the row whose build2 is deferred and not yet proven, else empty
+GM_DEFER_REQ=''      # the packages (one per line) of that row, to be added to the next build check
+GM_DEFER_VERDICT=''  # the verdict of that row, for its record line
+# shellcheck disable=SC2034 # read by gm_run_rows in group-mutants-run.sh
+GM_BUILD2=run        # build2=run or build2=deferred-to-<id>, the field of the report line of the row
+
+# gm_may_defer_build2 <index> <node flag of the row> <build rc of the row>: 0 only when EVERY term below holds,
+# each its own test, else 1 (the row runs build2 as before). The terms read the plan arrays, which are fixed
+# before the first patch, and the flags and the verdict of this row; nothing is read from a log. A missing or
+# empty value fails closed. The next row is the adjacent index only, never one past a carried row.
+gm_may_defer_build2() {
+  _gm_dd_i=$1
+  _gm_dd_n=$((_gm_dd_i + 1))
+  # The row has a next row (the last row always rebuilds before the review).
+  [ "$_gm_dd_n" -lt "${#GM_M_ID[@]}" ] || return 1
+  # The next row runs: a row carried over by a resume builds nothing, so it could not prove this row's revert.
+  [ "${GM_M_SKIP[$_gm_dd_n]}" = 0 ] || return 1
+  # A recipe row builds nothing, so it can neither defer nor prove a deferral.
+  [ "${GM_M_KIND[$_gm_dd_i]}" != just ] || return 1
+  [ "${GM_M_KIND[$_gm_dd_n]}" != just ] || return 1
+  # The same selection, byte for byte (not a package comparison): the same cargo invocation.
+  [ -n "${GM_M_SELECT[$_gm_dd_i]}" ] || return 1
+  [ "${GM_M_SELECT[$_gm_dd_i]}" = "${GM_M_SELECT[$_gm_dd_n]}" ] || return 1
+  # Every file this row patched is a whole line of the next row's files (grep -F -x: no pattern, no substring).
+  [ -n "${GM_M_FILES[$_gm_dd_i]}" ] || return 1
+  while IFS= read -r _gm_dd_f; do
+    [ -n "$_gm_dd_f" ] || continue
+    grep -qxF -- "$_gm_dd_f" <<<"${GM_M_FILES[$_gm_dd_n]}" || return 1
+  done <<EOF
+${GM_M_FILES[$_gm_dd_i]}
+EOF
+  # The build and its Compiling proof held (a failed build or prebuild is no proof that the artifacts are sane).
+  [ "$3" = 0 ] || return 1
+  # Only a verdict of the tests: UNVIABLE, ERROR, TIMEOUT and NOT-REBUILT rebuild at once.
+  case "$GM_VERDICT" in
+    KILLED | SURVIVED) ;;
+    *) return 1 ;;
+  esac
+  # No `*` requirement (a Cargo.lock patch has no package line to name), in this row or in the next.
+  [ -n "${GM_M_REQUIRED[$_gm_dd_i]}" ] || return 1
+  [ -n "${GM_M_REQUIRED[$_gm_dd_n]}" ] || return 1
+  if grep -qxF '*' <<<"${GM_M_REQUIRED[$_gm_dd_i]}"; then return 1; fi
+  if grep -qxF '*' <<<"${GM_M_REQUIRED[$_gm_dd_n]}"; then return 1; fi
+  # A reader row keeps both node builds and build2, and no deferral goes into one: the flag of this row is the
+  # decision of the prebuild gate (read before the patch), the flag of the next row its entry of the same array.
+  [ "$2" = 0 ] || return 1
+  [ "$(gm_row_node_flag "$_gm_dd_n")" = 0 ] || return 1
+  return 0
+}
+
+# gm_required_with_deferred <index>: the packages a build of this row must show, one per line: its own and, while a
+# deferral is pending, those of the deferred row too (sorted, each once).
+gm_required_with_deferred() {
+  if [ -z "$GM_DEFER_REQ" ]; then printf '%s' "${GM_M_REQUIRED[$1]}"; return 0; fi
+  printf '%s\n%s\n' "${GM_M_REQUIRED[$1]}" "$GM_DEFER_REQ" | sort -u
+}
+
+# gm_defer_open <index>: the row defers its build2 to the next row; its revert is proven by that row's first
+# build. Two rows never defer at once.
+# shellcheck disable=SC2034 # GM_BUILD2 is read by gm_run_rows in group-mutants-run.sh
+gm_defer_open() {
+  if [ -n "$GM_DEFER_FROM" ]; then
+    gm_die "$GM_EX_REVERT_NOT_REBUILT" REVERT-NOT-REBUILT "${GM_M_ID[$1]}: a deferral from ${GM_M_ID[$GM_DEFER_FROM]} is still unproven: the volume may hold its mutant (marker stays, no review)"
+  fi
+  GM_DEFER_FROM=$1
+  GM_DEFER_VERDICT=$GM_VERDICT
+  GM_DEFER_REQ=${GM_M_REQUIRED[$1]}
+  GM_BUILD2=deferred-to-${GM_M_ID[$(($1 + 1))]}
+}
+
+# gm_defer_settle: the pending deferral is proven (a build that showed the Compiling line of every package of both
+# rows, and whose tree is the next row's); its row is recorded now, with its own verdict, never earlier. Does
+# nothing when none is pending.
+gm_defer_settle() {
+  [ -n "$GM_DEFER_FROM" ] || return 0
+  _gm_defer_now=$GM_VERDICT
+  GM_VERDICT=$GM_DEFER_VERDICT
+  gm_record_row "$GM_DEFER_FROM"
+  GM_VERDICT=$_gm_defer_now
+  GM_DEFER_FROM=''
+  GM_DEFER_REQ=''
+  GM_DEFER_VERDICT=''
+}
+
+# gm_defer_assert_none <where>: no deferral may be pending here (a carried row, the end of the rows): its revert would
+# never be proven. The run stops as for any rebuild that is missing (exit 93, marker stays, no review).
+gm_defer_assert_none() {
+  if [ -n "$GM_DEFER_FROM" ]; then
+    gm_die "$GM_EX_REVERT_NOT_REBUILT" REVERT-NOT-REBUILT "${GM_M_ID[$GM_DEFER_FROM]}: its rebuild after the revert was deferred and no build proved it ($1): the volume may hold the mutant (marker stays, no review)"
+  fi
+}
+
+# gm_defer_after_build1 <index> <build1 rc>: the first build of a row while a deferral is pending is the proof of
+# the deferred row. rc 0 (every package of both rows shows its Compiling line, gm_build_check): proven, the deferred
+# row is recorded. rc 2 (a Compiling line is missing): the volume may link an unrebuilt artifact, so this verdict
+# would be false; the run stops now (exit 93, the EXIT trap reverts this row's patch, the marker stays, no killer
+# runs, no review). rc 1 or 3 (the build failed): no proof here, the row's build2 runs (the row cannot defer) and
+# checks the same packages. A row that builds nothing (kind just) never proves anything. The report names the
+# packages that were checked.
+gm_defer_after_build1() {
+  [ -n "$GM_DEFER_FROM" ] || return 0
+  _gm_defer_id=${GM_M_ID[$1]}
+  _gm_defer_from_id=${GM_M_ID[$GM_DEFER_FROM]}
+  if [ "${GM_M_KIND[$1]}" = just ]; then
+    gm_report "mutant $_gm_defer_id card ${GM_M_CARD[$1]} kind ${GM_M_KIND[$1]} NOT-REBUILT free-kib-before $GM_LAST_FREE_KIB deferral-from-$_gm_defer_from_id-reached-a-row-that-builds-nothing"
+    gm_die "$GM_EX_REVERT_NOT_REBUILT" REVERT-NOT-REBUILT "$_gm_defer_id: a deferral from $_gm_defer_from_id reached a row that builds nothing (marker stays, no review)"
+  fi
+  case "$2" in
+    0)
+      gm_report "  $_gm_defer_id build1 after deferral from $_gm_defer_from_id checked: $(gm_required_with_deferred "$1" | tr '\n' ' ' | sed 's/ $//')"
+      gm_defer_settle
+      ;;
+    2)
+      gm_report "mutant $_gm_defer_id card ${GM_M_CARD[$1]} kind ${GM_M_KIND[$1]} NOT-REBUILT free-kib-before $GM_LAST_FREE_KIB build1-after-deferral-from-$_gm_defer_from_id-lacks-a-compiling-line"
+      gm_die "$GM_EX_REVERT_NOT_REBUILT" REVERT-NOT-REBUILT "$_gm_defer_id: build1 shows no Compiling line for every package of $_gm_defer_from_id and $_gm_defer_id ($(gm_required_with_deferred "$1" | tr '\n' ' ' | sed 's/ $//')): the artifacts of $_gm_defer_from_id were not rebuilt after its revert (marker stays, no review)"
+      ;;
+    *)
+      gm_report "  $_gm_defer_id build1 after deferral from $_gm_defer_from_id rc $2: proof moves to build2"
+      ;;
+  esac
+}
+
 # gm_build_check <index> <step name>: `cargo test --no-run` of the selection on the current tree
 # into its own log; 0 = built and every patched package shows its Compiling line, 1 = cargo could
 # not compile it (rc 101 and its own message), 2 = built without the Compiling evidence, 3 = any
-# other failure.
+# other failure. While a deferral is pending the packages of the deferred row are required too.
 gm_build_check() {
   _gm_i=$1
   _gm_dir=$GM_RUN_DIR/${GM_M_ID[$_gm_i]}
@@ -111,14 +244,16 @@ gm_build_check() {
     if [ "$_gm_brc" = 101 ] && gm_compile_error "$_gm_dir/$2.log"; then return 1; fi
     return 3
   fi
-  gm_check_compiling "$_gm_dir/$2.log" "${GM_M_REQUIRED[$_gm_i]}" || return 2
+  gm_check_compiling "$_gm_dir/$2.log" "$(gm_required_with_deferred "$_gm_i")" || return 2
   return 0
 }
 
 # gm_one_mutant <index>: the steps of the holder, section 3.3 item 5, with the two visibility checks. Sets GM_VERDICT
-# and GM_FAILS. A refusal inside exits the run with its named code. The prebuilt node is built twice, after the patch
-# and after the revert, or not at all: one value (gm_row_node_flag, read once before the patch) decides both, so no
-# path builds the mutated node without building it again from the reverted tree.
+# and GM_FAILS (and GM_BUILD2, the rebuild field of the report line). A refusal inside exits the run with its named
+# code. The prebuilt node is built twice, after the patch and after the revert, or not at all: one value
+# (gm_row_node_flag, read once before the patch) decides both, so no path builds the mutated node without building
+# it again from the reverted tree. The build after the revert (build2) runs unless gm_may_defer_build2 hands it to
+# the next row.
 # shellcheck disable=SC2034 # the verdict, the failing names and the applied patch are read by gm_main and gm_apply
 gm_one_mutant() {
   _gm_i=$1
@@ -127,6 +262,7 @@ gm_one_mutant() {
   GM_VERDICT=ERROR
   GM_FAILS=''
   GM_REVERT_BAD=0
+  GM_BUILD2=run
   _gm_node=$(gm_row_node_flag "$_gm_i")
   gm_disk_check
   gm_verify_tree "before $_gm_id"
@@ -149,6 +285,7 @@ gm_one_mutant() {
   gm_require_visible "$_gm_i" after-apply
   gm_build_check "$_gm_i" build1
   _gm_built=$?
+  gm_defer_after_build1 "$_gm_i" "$_gm_built"
   # The prebuilt node of the mutated tree, for a row that reads it: a compile error in it is UNVIABLE, any other
   # failure ERROR. A mutant that breaks only the node build is no test failure of a row that never runs the node.
   if [ "$_gm_built" = 0 ] && [ "${GM_M_KIND[$_gm_i]}" != just ] && [ "$_gm_node" = 1 ]; then
@@ -184,9 +321,12 @@ gm_one_mutant() {
   fi
   gm_revert || gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "$_gm_id: git apply -R failed"
   gm_require_visible "$_gm_i" after-revert
-  if [ "${GM_M_KIND[$_gm_i]}" != just ]; then
+  if [ "${GM_M_KIND[$_gm_i]}" != just ] && gm_may_defer_build2 "$_gm_i" "$_gm_node" "$_gm_built"; then
+    # The next row proves this revert in its first build (see the section above); the checks of this row stay.
+    gm_defer_open "$_gm_i"
+  elif [ "${GM_M_KIND[$_gm_i]}" != just ]; then
     # Without both rebuilds the volume may still hold the mutant's artifacts: the run stops. The node build is the
-    # one of the gate above; the build of the selection after the revert runs for every row.
+    # one of the gate above; the build of the selection after the revert runs for every row that does not defer.
     if [ "$_gm_node" = 1 ] && ! gm_dev_mutant just node-prebuild >"$GM_RUN_DIR/$_gm_id/prebuild2.log" 2>&1; then
       GM_VERDICT=NOT-REBUILT
       GM_REVERT_BAD=1
@@ -195,6 +335,8 @@ gm_one_mutant() {
       GM_VERDICT=NOT-REBUILT
       GM_REVERT_BAD=1
     fi
+    # A pending deferral of an earlier row is proven by this build too (it checked the packages of both rows).
+    if [ "$GM_REVERT_BAD" = 0 ]; then gm_defer_settle; fi
   fi
   gm_verify_tree "after the revert of $_gm_id"
 }

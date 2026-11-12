@@ -72,22 +72,25 @@ gm_report_fails() {
 }
 
 # gm_run_rows: every row of the plan, in order: carried over from the resumed run, or applied, run and
-# reverted (and then recorded).
+# reverted (and then recorded). A row whose rebuild after the revert is deferred to the next row is recorded by
+# that row, once its revert is proven (group-mutants-mutant.sh, gm_defer_settle); no deferral is pending at a
+# carried row or after the last row.
 gm_run_rows() {
   _gm_i=0
   while [ "$_gm_i" -lt "${#GM_M_ID[@]}" ]; do
     if [ "${GM_M_SKIP[$_gm_i]-0}" = 1 ]; then
+      gm_defer_assert_none "the next row is carried over from $GM_RESUME_NAME"
       gm_skip_row "$_gm_i" || gm_write_failed "${GM_M_ID[$_gm_i]}: the logs of the row could not be carried from $GM_RESUME_NAME into $GM_RUN_DIR (the row gets no verdict)"
       GM_ROWS_SKIPPED=$((GM_ROWS_SKIPPED + 1))
       gm_report_fails
     else
       gm_one_mutant "$_gm_i"
-      gm_report "mutant ${GM_M_ID[$_gm_i]} card ${GM_M_CARD[$_gm_i]} kind ${GM_M_KIND[$_gm_i]} $GM_VERDICT free-kib-before $GM_LAST_FREE_KIB revert-ok"
+      gm_report "mutant ${GM_M_ID[$_gm_i]} card ${GM_M_CARD[$_gm_i]} kind ${GM_M_KIND[$_gm_i]} $GM_VERDICT free-kib-before $GM_LAST_FREE_KIB revert-ok build2=$GM_BUILD2"
       gm_report_fails
       if [ "$GM_REVERT_BAD" = 1 ]; then
         gm_die "$GM_EX_REVERT_NOT_REBUILT" REVERT-NOT-REBUILT "${GM_M_ID[$_gm_i]}: after the revert the node or the build did not rebuild clean: the volume may hold the mutant (marker stays, no review)"
       fi
-      gm_record_row "$_gm_i"
+      if [ "$GM_DEFER_FROM" != "$_gm_i" ]; then gm_record_row "$_gm_i"; fi
     fi
     case "$GM_VERDICT:${GM_M_KIND[$_gm_i]}" in
       KILLED:*) ;;
@@ -96,6 +99,7 @@ gm_run_rows() {
     esac
     _gm_i=$((_gm_i + 1))
   done
+  gm_defer_assert_none "after the last row"
 }
 
 # --- main -------------------------------------------------------------------------------------

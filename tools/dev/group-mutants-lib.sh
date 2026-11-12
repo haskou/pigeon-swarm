@@ -17,7 +17,9 @@
 #     selection and filter, and every row checks its own copy;
 #   - a mutant is KILLED only by a FAIL line of every named killer test, never by a bare exit
 #     code (a timeout and a compile error share the code of a failure);
-#   - every patched package must show a `Compiling` line after the patch and after the revert;
+#   - every patched package must show a `Compiling` line after the patch and after the revert (in the same row: build2;
+#     or, when the next row builds the same selection and patches every file of this row, in the next row's build1,
+#     which then shows every package of both rows: group-mutants-mutant.sh, gm_may_defer_build2);
 #   - the prebuilt node is built (after the patch and after the revert, together) only for a row whose
 #     selection holds a package whose tests can reach it (group-mutants-readers.py); every other row
 #     runs its tests with PIGEON_NODE_BIN unset, and a log that says so is an ERROR, never a kill;

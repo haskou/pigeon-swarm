@@ -147,6 +147,32 @@ P = {
  "non-member owner accepted": ("group-mutants-readers.py", "                if owner not in names:", "                if False:"),
  "refusal text of the classifier changed": ("group-mutants-verdicts.sh", "'\''PIGEON_NODE_BIN is not set'\'' \"$_gm_log\"", "'\''PIGEON_NODE_BIN is unset'\'' \"$_gm_log\""),
  "readers.py dropped from GM_PARTS": ("group-mutants-lib.sh", "  group-mutants-env-digest.py group-mutants-readers.py\n)", "  group-mutants-env-digest.py\n)"),
+ # The rebuild after the revert once per block of rows (PS-1163): one plant per term of the deferral predicate and per
+ # place that proves, records or reports a deferral. The cases that guard them are in group-mutants-selftest-defer.sh.
+ "deferral: files compared as packages": ("group-mutants-mutant.sh", "    grep -qxF -- \"$_gm_dd_f\" <<<\"${GM_M_FILES[$_gm_dd_n]}\" || return 1", "    grep -qxF -- \"$(gm_py \"$GM_PY_PACKAGE_OF\" \"$GM_WORKTREE\" \"$_gm_dd_f\")\" <<<\"${GM_M_REQUIRED[$_gm_dd_n]}\" || return 1"),
+ "deferral: files matched as substrings": ("group-mutants-mutant.sh", "    grep -qxF -- \"$_gm_dd_f\" <<<", "    grep -qF -- \"$_gm_dd_f\" <<<"),
+ "deferral: selection compared as packages": ("group-mutants-mutant.sh", "  [ \"${GM_M_SELECT[$_gm_dd_i]}\" = \"${GM_M_SELECT[$_gm_dd_n]}\" ] || return 1", "  [ \"$(printf '\''%s\\n'\'' ${GM_M_SELECT[$_gm_dd_i]} | sort -u)\" = \"$(printf '\''%s\\n'\'' ${GM_M_SELECT[$_gm_dd_n]} | sort -u)\" ] || return 1"),
+ "deferral: any verdict accepted": ("group-mutants-mutant.sh", "    KILLED | SURVIVED) ;;\n    *) return 1 ;;", "    *) ;;"),
+ "deferral: star of the row not refused": ("group-mutants-mutant.sh", "  if grep -qxF '\''*'\'' <<<\"${GM_M_REQUIRED[$_gm_dd_i]}\"; then return 1; fi", "  :"),
+ "deferral: star of the next row not refused": ("group-mutants-mutant.sh", "  if grep -qxF '\''*'\'' <<<\"${GM_M_REQUIRED[$_gm_dd_n]}\"; then return 1; fi", "  :"),
+ "deferral: next row of kind just not refused": ("group-mutants-mutant.sh", "  [ \"${GM_M_KIND[$_gm_dd_n]}\" != just ] || return 1\n", "  :\n"),
+ "deferral: row of kind just not refused": ("group-mutants-mutant.sh", "  [ \"${GM_M_KIND[$_gm_dd_i]}\" != just ] || return 1\n", "  :\n"),
+ "deferral: carried next row not refused": ("group-mutants-mutant.sh", "  [ \"${GM_M_SKIP[$_gm_dd_n]}\" = 0 ] || return 1\n", "  :\n"),
+ "deferral: bound dropped": ("group-mutants-mutant.sh", "  [ \"$_gm_dd_n\" -lt \"${#GM_M_ID[@]}\" ] || return 1\n", "  :\n"),
+ "deferral: reader flag of the row ignored": ("group-mutants-mutant.sh", "  [ \"$2\" = 0 ] || return 1\n", "  :\n"),
+ "deferral: reader flag of the next row ignored": ("group-mutants-mutant.sh", "  [ \"$(gm_row_node_flag \"$_gm_dd_n\")\" = 0 ] || return 1\n", "  :\n"),
+ "deferral: failed build accepted": ("group-mutants-mutant.sh", "  [ \"$3\" = 0 ] || return 1\n", "  :\n"),
+ "deferral: missing proof falls to the row mark": ("group-mutants-mutant.sh", "    2)\n      gm_report \"mutant $_gm_defer_id card ${GM_M_CARD[$1]} kind ${GM_M_KIND[$1]} NOT-REBUILT free-kib-before $GM_LAST_FREE_KIB build1-after", "    99)\n      gm_report \"mutant $_gm_defer_id card ${GM_M_CARD[$1]} kind ${GM_M_KIND[$1]} NOT-REBUILT free-kib-before $GM_LAST_FREE_KIB build1-after"),
+ "deferral: deferred packages left out of the build check": ("group-mutants-mutant.sh", "  if [ -z \"$GM_DEFER_REQ\" ]; then printf '\''%s'\'' \"${GM_M_REQUIRED[$1]}\"; return 0; fi", "  if true; then printf '\''%s'\'' \"${GM_M_REQUIRED[$1]}\"; return 0; fi"),
+ "deferral: marker removed after a deferred row": ("group-mutants-mutant.sh", "  GM_DEFER_VERDICT=$GM_VERDICT\n  GM_DEFER_REQ=${GM_M_REQUIRED[$1]}\n", "  GM_DEFER_VERDICT=$GM_VERDICT\n  rm -f \"$GM_GITDIR/$GM_MARKER_NAME\"\n  GM_DEFER_REQ=${GM_M_REQUIRED[$1]}\n"),
+ "deferral: deferred row recorded at once": ("group-mutants-run.sh", "      if [ \"$GM_DEFER_FROM\" != \"$_gm_i\" ]; then gm_record_row \"$_gm_i\"; fi", "      gm_record_row \"$_gm_i\""),
+ "deferral: deferred row recorded with the verdict of the next row": ("group-mutants-mutant.sh", "  GM_VERDICT=$GM_DEFER_VERDICT\n  gm_record_row \"$GM_DEFER_FROM\"\n", "  gm_record_row \"$GM_DEFER_FROM\"\n"),
+ "deferral: settled after a failed rebuild": ("group-mutants-mutant.sh", "    if [ \"$GM_REVERT_BAD\" = 0 ]; then gm_defer_settle; fi", "    gm_defer_settle"),
+ "deferral: pending deferral not checked": ("group-mutants-mutant.sh", "  if [ -n \"$GM_DEFER_FROM\" ]; then\n    gm_die \"$GM_EX_REVERT_NOT_REBUILT\" REVERT-NOT-REBUILT \"${GM_M_ID[$GM_DEFER_FROM]}: its rebuild", "  if false; then\n    gm_die \"$GM_EX_REVERT_NOT_REBUILT\" REVERT-NOT-REBUILT \"${GM_M_ID[$GM_DEFER_FROM]}: its rebuild"),
+ "deferral: two deferrals at once": ("group-mutants-mutant.sh", "  if [ -n \"$GM_DEFER_FROM\" ]; then\n    gm_die \"$GM_EX_REVERT_NOT_REBUILT\" REVERT-NOT-REBUILT \"${GM_M_ID[$1]}: a deferral", "  if false; then\n    gm_die \"$GM_EX_REVERT_NOT_REBUILT\" REVERT-NOT-REBUILT \"${GM_M_ID[$1]}: a deferral"),
+ "deferral: a row that builds nothing proves a deferral": ("group-mutants-mutant.sh", "  if [ \"${GM_M_KIND[$1]}\" = just ]; then\n    gm_report \"mutant $_gm_defer_id", "  if false; then\n    gm_report \"mutant $_gm_defer_id"),
+ "rebuild field dropped from the report line": ("group-mutants-run.sh", "$GM_VERDICT free-kib-before $GM_LAST_FREE_KIB revert-ok build2=$GM_BUILD2\"", "$GM_VERDICT free-kib-before $GM_LAST_FREE_KIB revert-ok\""),
+ "deferral: checked packages not reported": ("group-mutants-mutant.sh", "checked: $(gm_required_with_deferred \"$1\" | tr '\''\\n'\'' '\'' '\'' | sed '\''s/ $//'\'')\"", "checked\""),
 }
 file, old, new = P[name]
 path = os.path.join(where, file)
@@ -281,7 +307,11 @@ plant_cases() {
     "reader set always empty") echo non_reader_rows_run_none readers_cover_the_whole_tree ;;
     "dependents closure dropped" | "src-only hit ignored" | "mod-following dropped") echo readers_cover_the_whole_tree ;;
     "readers.py dropped from GM_PARTS") echo part_check_refuses_an_empty_readers_part runner_end_to_end resume_runs_the_tier_when_the_readers_script_differs ;;
-    *) resume_plant_cases "$1" ;;
+    *)
+      # The plants of the rebuild after the revert (group-mutants-selftest-defer.sh), then those of the resume record.
+      _plant_cases=$(defer_plant_cases "$1")
+      if [ -n "$_plant_cases" ]; then echo "$_plant_cases"; else resume_plant_cases "$1"; fi
+      ;;
   esac
 }
 
@@ -656,7 +686,7 @@ flat=$(printf '%s ' "$@" | tr '\n' ' ')
 printf '%s vol=%s sccache=%s dargs=%s :: %s\n' "$n" "${DEV_VOL_TARGET-}" "${DEV_SCCACHE-}" "${DEV_DOCKER_ARGS-}" "${flat% }" >>"$FK/calls.log"
 rc_of() { cat "$FK/rc.$1" 2>/dev/null || echo 0; }
 bump() { c=$(cat "$FK/count.$1" 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" >"$FK/count.$1"; echo "$c"; }
-scenario() { grep -h 'scenario: ' crates/store/src/lib.rs deny.toml crates/store/data.txt | sed 's/.*scenario: //' | grep -v '^none$' | head -n1; }
+scenario() { grep -h 'scenario: ' crates/store/src/lib.rs deny.toml crates/store/data.txt crates/node/src/lib.rs crates/node/src/other.rs | sed 's/.*scenario: //' | grep -v '^none$' | head -n1; }
 stage() {
   echo "$1 ran"
   # A card-tier stage that writes into the tree (the tier is then not green for the tree it started on).
@@ -704,7 +734,7 @@ case "$*" in
           */crates/store/*) echo '   Compiling pigeon-store v0.0.0 (/w/crates/store)' ;;
           */crates/node/*) echo '   Compiling pigeon-node v0.0.0 (/w/crates/node)' ;;
         esac
-      done | sort -u
+      done | sort -u | { if [ -s "$FK/omit.$k" ]; then grep -vF -f "$FK/omit.$k"; else cat; fi; }
       : >"$FK/touched"
     fi
     if [ "$sc" = missingfile ]; then echo "error: couldn't find file \`crates/store/src/lib.rs\`"; echo 'error: could not compile `pigeon-store` (lib test) due to 1 previous error'; exit 101; fi
@@ -742,6 +772,7 @@ case "$*" in
       nodekill) cat "$FK/canned/nodekill"; exit 100 ;;
       needsnode) if [ "$seen" = node=unset ]; then cat "$FK/canned/noderefusal"; exit 100; fi; cat "$FK/canned/pass" ;;
       kill) cat "$FK/canned/kill"; exit 100 ;;
+      nodedirty) cat "$FK/canned/nodekill"; echo changed >>crates/store/new.rs; exit 100 ;;
       guards) cat "$FK/canned/guards"; exit 100 ;;
       guardshalf) cat "$FK/canned/guardshalf"; exit 100 ;;
       dirty) cat "$FK/canned/kill"; echo changed >>crates/store/new.rs; exit 100 ;;
@@ -965,6 +996,7 @@ pub fn g() -> u32 { 7 }
   printf '%s' "$body" >"$MAIN/crates/store/src/lib.rs"
   printf '%s' "$body" >"$MAIN/crates/store/src/other.rs"
   printf '%s' "$body" >"$MAIN/crates/node/src/lib.rs"
+  printf '%s' "$body" >"$MAIN/crates/node/src/other.rs"
   printf 'a\nb\nc\nd = 1\ne\nf\ng\nh\n' >"$MAIN/tools/dev/x.sh"
   printf 'one\ntwo\nthree\n# scenario: none\nfive\nsix\nseven\n' >"$MAIN/crates/store/data.txt"
   printf '# deny\n[licenses]\nallow = []\n# scenario: none\nconfirm = true\n[bans]\nmultiple = "deny"\n[sources]\nunknown = "deny"\n' >"$MAIN/deny.toml"
@@ -990,6 +1022,7 @@ pub fn g() -> u32 { 7 }
   mk_edit dev sh -c 'echo "# edit" >>dev'
   mk_edit justfile sh -c 'echo "# edit" >>justfile'
   mk_edit tooldev sh -c 'sed "s/^d = 1/d = 2/" tools/dev/x.sh >tools/dev/x.sh.new && mv tools/dev/x.sh.new tools/dev/x.sh'
+  case "$1" in defer-*) defer_mk_patches ;; esac
   sed 's/^ pub fn c() -> u32 { 3 }/ pub fn c() -> u32 { 33 }/; s/^ pub fn d() -> u32 { 4 }/ pub fn d() -> u32 { 44 }/' "$PD/kill.patch" >"$PD/stale.patch"
   # A hunk that replaces a line by itself: it applies and changes nothing.
   python3 -I -c 'import sys
@@ -2398,6 +2431,10 @@ case_part_check_refuses_an_empty_readers_part() {
 # entries to ALL_CASES and PLANTS and define resume_plant_cases.
 # shellcheck source=tools/dev/group-mutants-selftest-resume.sh
 . "$here/group-mutants-selftest-resume.sh" || exit 2
+# The cases and plants of the rebuild after the revert, once per block of rows (PS-1163): they add their own entries to
+# ALL_CASES and PLANTS and define defer_plant_cases and defer_mk_patches (called by fx_new for the defer-* fixtures).
+# shellcheck source=tools/dev/group-mutants-selftest-defer.sh
+. "$here/group-mutants-selftest-defer.sh" || exit 2
 
 # --- modes ------------------------------------------------------------------------------------
 

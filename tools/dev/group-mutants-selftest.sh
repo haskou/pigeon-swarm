@@ -41,7 +41,7 @@ P = {
  "killer list check dropped": ("group-mutants-preflight.sh", "          grep -qxF -- \"$_gm_binary $_gm_test\" \"$GM_RUN_DIR/list-$_gm_id.out\" ||", "          true ||"),
  "touch dropped": ("group-mutants-patches.sh", "    \"$GM_TOUCH\" \"$GM_WORKTREE/$_gm_path\" || return 1", "    : \"$GM_WORKTREE/$_gm_path\" || return 1"),
  "post-revert rebuild dropped": ("group-mutants-mutant.sh", "    if ! gm_build_check \"$_gm_i\" build2; then", "    if false; then"),
- "node-prebuild after revert dropped": ("group-mutants-mutant.sh", "    if ! gm_dev_mutant just node-prebuild >\"$GM_RUN_DIR/$_gm_id/prebuild2.log\" 2>&1; then", "    if false; then"),
+ "node-prebuild after revert dropped": ("group-mutants-mutant.sh", "    if [ \"$_gm_node\" = 1 ] && ! gm_dev_mutant just node-prebuild >\"$GM_RUN_DIR/$_gm_id/prebuild2.log\" 2>&1; then", "    if false; then"),
  "mutants run after a red tier": ("group-mutants-run.sh", "  if [ \"$GM_TIER_RED\" = 1 ]; then", "  if [ \"$GM_TIER_RED\" = 99 ]; then"),
  "review before mutants": ("group-mutants-run.sh", "  gm_check_patches\n  gm_decide_row_skips", "  gm_dev_plain just ci-crate-review $GM_CRATES >/dev/null 2>&1\n  gm_check_patches\n  gm_decide_row_skips"),
  "DEV_MIN_FREE_GB=0 accepted": ("group-mutants-preflight.sh", "if [ \"$GM_MIN_FREE_GB\" -lt \"$GM_DEFAULT_MIN_FREE_GB\" ]; then", "if [ \"$GM_MIN_FREE_GB\" -lt 0 ]; then"),
@@ -118,6 +118,35 @@ P = {
  "resume: generated row without an old list carried": ("group-mutants-skip.sh", "    gm_snapshot_file \"$GM_RESUME_DIR/list-$_gm_rs_id.out\" \"$GM_WORK/old-row-$1/list-$_gm_rs_id.out\" || return 1\n", "    gm_snapshot_file \"$GM_RESUME_DIR/list-$_gm_rs_id.out\" \"$GM_WORK/old-row-$1/list-$_gm_rs_id.out\" || : >\"$GM_WORK/old-row-$1/list-$_gm_rs_id.out\"\n"),
  "per-patch disk check removed": ("group-mutants-mutant.sh", "  gm_disk_check\n  gm_verify_tree \"before $_gm_id\"", "  :\n  gm_verify_tree \"before $_gm_id\""),
  "resume directory taken from the environment": ("group-mutants-lib.sh", "GM_RESUME_DIR='\'''\''\n", "GM_RESUME_DIR=${GM_RESUME_DIR-}\n"),
+ # The prebuilt node only for a row that reads it (PS-1162): the reader derivation, its fail-closed rules, the one
+ # gate of both prebuilds, the unset variable and its refusal, and the list once per selection and filter.
+ "skipped prebuild2 with prebuild1 kept": ("group-mutants-mutant.sh", "    if [ \"$_gm_node\" = 1 ] && ! gm_dev_mutant just node-prebuild >\"$GM_RUN_DIR/$_gm_id/prebuild2.log\" 2>&1; then", "    if [ \"$_gm_node\" = 2 ] && ! gm_dev_mutant just node-prebuild >\"$GM_RUN_DIR/$_gm_id/prebuild2.log\" 2>&1; then"),
+ "prebuild1 kept on a skipped row": ("group-mutants-mutant.sh", " && [ \"${GM_M_KIND[$_gm_i]}\" != just ] && [ \"$_gm_node\" = 1 ]; then", " && [ \"${GM_M_KIND[$_gm_i]}\" != just ]; then"),
+ "killer run of a skipped row keeps the export form": ("group-mutants-mutant.sh", "\"${GM_M_FILTER[$_gm_i]}\" \"$(gm_row_node_flag \"$_gm_i\")\"", "\"${GM_M_FILTER[$_gm_i]}\" 1"),
+ "PIGEON_NODE_BIN still exported in a skipped row": ("group-mutants-preflight.sh", "  elif [ \"${4-1}\" = 0 ]; then", "  elif false; then"),
+ "skipped baseline keeps the export form": ("group-mutants-preflight.sh", "gm_nextest_argv run \"${GM_M_SELECT[$_gm_i]}\" \"${GM_M_FILTER[$_gm_i]}\" \"$_gm_nodeflag\"", "gm_nextest_argv run \"${GM_M_SELECT[$_gm_i]}\" \"${GM_M_FILTER[$_gm_i]}\" 1"),
+ "prebuild gate defaults to skip": ("group-mutants-preflight.sh", "  if [ \"${GM_M_PREBUILD[$1]-1}\" = 0 ]; then echo 0; else echo 1; fi", "  if [ \"${GM_M_PREBUILD[$1]-0}\" = 0 ]; then echo 0; else echo 1; fi"),
+ "refusal counted as KILLED": ("group-mutants-verdicts.sh", "'\''PIGEON_NODE_BIN is not set'\'' \"$_gm_log\" 2>/dev/null; then echo ERROR; return 0; fi", "'\''PIGEON_NODE_BIN is not set'\'' \"$_gm_log\" 2>/dev/null; then echo KILLED; return 0; fi"),
+ "refusal checked after the KILLED path": ("group-mutants-verdicts.sh", "  if grep -qF '\''PIGEON_NODE_BIN is not set'\'' \"$_gm_log\" 2>/dev/null; then echo ERROR; return 0; fi\n  case \"$_gm_rc\" in\n    0) echo SURVIVED; return 0 ;;\n    100) ;;\n    *) echo ERROR; return 0 ;;\n  esac\n  _gm_fails=$(gm_summary_status_lines \"$_gm_log\" FAIL)\n  _gm_timeouts=$(gm_summary_status_lines \"$_gm_log\" TIMEOUT)\n  if [ \"$_gm_kind\" = generated ]; then\n    if [ -n \"$_gm_fails\" ]; then echo KILLED; printf '\''%s\\n'\'' \"$_gm_fails\"; return 0; fi", "  case \"$_gm_rc\" in\n    0) echo SURVIVED; return 0 ;;\n    100) ;;\n    *) echo ERROR; return 0 ;;\n  esac\n  _gm_fails=$(gm_summary_status_lines \"$_gm_log\" FAIL)\n  _gm_timeouts=$(gm_summary_status_lines \"$_gm_log\" TIMEOUT)\n  if [ \"$_gm_kind\" = generated ]; then\n    if [ -n \"$_gm_fails\" ]; then echo KILLED; printf '\''%s\\n'\'' \"$_gm_fails\"; return 0; fi\n  if grep -qF '\''PIGEON_NODE_BIN is not set'\'' \"$_gm_log\" 2>/dev/null; then echo ERROR; return 0; fi"),
+ "derivation error read as an empty set": ("group-mutants-preflight.sh", "\"all \"?*) if [ -z \"$GM_READERS_ALL\" ]; then GM_READERS_ALL=${_gm_dr_line#all }; fi ;;", "\"all \"?*) : ;;"),
+ "killers checked against another key'\''s list output": ("group-mutants-preflight.sh", "          grep -qxF -- \"$_gm_binary $_gm_test\" \"$GM_RUN_DIR/list-$_gm_id.out\" ||", "          grep -qxF -- \"$_gm_binary $_gm_test\" \"$GM_WORK/list-key-1.out\" ||"),
+ "list key without the filter": ("group-mutants-preflight.sh", "gm_list_key() { printf '\''%s\\037%s'\'' \"${GM_M_SELECT[$1]}\" \"${GM_M_FILTER[$1]}\"; }", "gm_list_key() { printf '\''%s\\037%s'\'' \"${GM_M_SELECT[$1]}\" '\'''\''; }"),
+ "list key matched as a substring": ("group-mutants-preflight.sh", "grep -nxF -- \"$_gm_lr_key\"", "grep -nF -- \"$_gm_lr_key\""),
+ "list failure names one row": ("group-mutants-preflight.sh", "rows that share this selection and filter:${_gm_lf_ids}\"", "rows that share this selection and filter: ${GM_M_ID[$1]}\""),
+ "carried row lists": ("group-mutants-preflight.sh", "(it is not applied or run again).\n    if [ \"${GM_M_SKIP[$_gm_i]-0}\" = 1 ]; then _gm_i=$((_gm_i + 1)); continue; fi\n    if [ \"${GM_M_KIND[$_gm_i]}\" != just ]; then\n      gm_list_row", "(it is not applied or run again).\n    if false; then _gm_i=$((_gm_i + 1)); continue; fi\n    if [ \"${GM_M_KIND[$_gm_i]}\" != just ]; then\n      gm_list_row"),
+ "manifest row treated as a non-reader": ("group-mutants-preflight.sh", "    --manifest-path*) GM_RW_WHY=", "    --no-such-selection*) GM_RW_WHY="),
+ "unknown package word is a non-reader": ("group-mutants-preflight.sh", "      if ! grep -qxF -- \"$_gm_rw_word\" <<<\"$GM_MEMBER_PKGS\"; then", "      if false; then"),
+ "list binary of a reader package ignored": ("group-mutants-preflight.sh", "    if grep -qxF -- \"$_gm_rw_package\" <<<\"$GM_READER_PKGS\"; then", "    if false; then"),
+ "empty reader set accepted": ("group-mutants-preflight.sh", "  if [ -z \"$GM_READERS_ALL\" ] && [ -z \"$GM_READER_PKGS\" ]; then", "  if false; then"),
+ "cut-short derivation output accepted": ("group-mutants-preflight.sh", "    if [ \"$_gm_dr_ended\" != 1 ] && [ -z \"$GM_READERS_ALL\" ]; then", "    if false; then"),
+ "derivation reads the start dir": ("group-mutants-preflight.sh", "gm_py \"$GM_PY_READERS\" \"$GM_WORKTREE\" >\"$GM_WORK/readers.out\"", "gm_py \"$GM_PY_READERS\" \"$PWD\" >\"$GM_WORK/readers.out\""),
+ "reader set always empty": ("group-mutants-readers.py", "    return any(needle in data for needle in NEEDLES)", "    return False"),
+ "dependents closure dropped": ("group-mutants-readers.py", "    while changed:", "    while False:"),
+ "mod-following dropped": ("group-mutants-readers.py", "        pulled = include_targets(data, path) + module_targets(data, path)", "        pulled = include_targets(data, path)"),
+ "src-only hit ignored": ("group-mutants-readers.py", "            folders[:] = [name for name in folders if name != \"target\"]", "            folders[:] = [name for name in folders if name not in (\"target\", \"src\")]"),
+ "non-member owner accepted": ("group-mutants-readers.py", "                if owner not in names:", "                if False:"),
+ "refusal text of the classifier changed": ("group-mutants-verdicts.sh", "'\''PIGEON_NODE_BIN is not set'\'' \"$_gm_log\"", "'\''PIGEON_NODE_BIN is unset'\'' \"$_gm_log\""),
+ "readers.py dropped from GM_PARTS": ("group-mutants-lib.sh", "  group-mutants-env-digest.py group-mutants-readers.py\n)", "  group-mutants-env-digest.py\n)"),
 }
 file, old, new = P[name]
 path = os.path.join(where, file)
@@ -168,6 +197,33 @@ PLANTS=(
   "part check dropped"
   "tree hash length check dropped"
   "tree hash hex check dropped"
+  "skipped prebuild2 with prebuild1 kept"
+  "prebuild1 kept on a skipped row"
+  "killer run of a skipped row keeps the export form"
+  "PIGEON_NODE_BIN still exported in a skipped row"
+  "skipped baseline keeps the export form"
+  "prebuild gate defaults to skip"
+  "refusal counted as KILLED"
+  "refusal checked after the KILLED path"
+  "derivation error read as an empty set"
+  "killers checked against another key's list output"
+  "list key without the filter"
+  "list key matched as a substring"
+  "list failure names one row"
+  "carried row lists"
+  "manifest row treated as a non-reader"
+  "unknown package word is a non-reader"
+  "list binary of a reader package ignored"
+  "empty reader set accepted"
+  "cut-short derivation output accepted"
+  "derivation reads the start dir"
+  "reader set always empty"
+  "dependents closure dropped"
+  "src-only hit ignored"
+  "mod-following dropped"
+  "non-member owner accepted"
+  "readers.py dropped from GM_PARTS"
+  "refusal text of the classifier changed"
 )
 plant_cases() {
   case "$1" in
@@ -178,7 +234,7 @@ plant_cases() {
     "killer list check dropped") echo killer_unlisted ;;
     "touch dropped") echo green_run_kills ;;
     "post-revert rebuild dropped") echo call_order ;;
-    "node-prebuild after revert dropped") echo call_order ;;
+    "node-prebuild after revert dropped") echo call_order reader_rows_run_both_prebuilds ;;
     "mutants run after a red tier") echo tier_red ;;
     "review before mutants") echo call_order ;;
     "DEV_MIN_FREE_GB=0 accepted") echo disk_refused ;;
@@ -205,6 +261,26 @@ plant_cases() {
     "part check dropped") echo part_check_refuses_an_empty_sh_part part_check_refuses_a_truncated_sh_part part_check_refuses_an_empty_py_part part_check_refuses_a_linked_part ;;
     "tree hash length check dropped" | "tree hash hex check dropped") echo tree_hash_must_be_64_lowercase_hex ;;
     "per-patch disk check removed") echo disk_stop ;;
+    "skipped prebuild2 with prebuild1 kept") echo reader_rows_run_both_prebuilds call_order ;;
+    "prebuild1 kept on a skipped row") echo non_reader_rows_run_none node_only_break_on_a_non_reader_row_is_no_unviable ;;
+    "killer run of a skipped row keeps the export form" | "PIGEON_NODE_BIN still exported in a skipped row") echo skipped_row_runs_with_the_node_variable_unset ;;
+    "skipped baseline keeps the export form") echo skipped_row_runs_with_the_node_variable_unset skipped_key_baseline_red_on_a_missed_reader ;;
+    "prebuild gate defaults to skip") echo reader_rows_run_both_prebuilds ;;
+    "refusal counted as KILLED" | "refusal checked after the KILLED path") echo not_set_refusal_is_an_error ;;
+    "derivation error read as an empty set") echo derivation_fails_closed ;;
+    "refusal text of the classifier changed") echo not_set_refusal_is_an_error refusal_text_is_the_text_the_node_tests_print ;;
+    "killers checked against another key's list output") echo a_row_is_checked_against_its_own_key ;;
+    "list key without the filter" | "list key matched as a substring") echo list_once_per_key ;;
+    "list failure names one row") echo list_failure_names_every_row ;;
+    "carried row lists") echo carried_row_does_not_seed_a_list_key ;;
+    "manifest row treated as a non-reader") echo manifest_row_is_a_reader ;;
+    "unknown package word is a non-reader") echo unknown_package_word_is_a_reader ;;
+    "list binary of a reader package ignored") echo list_binary_of_a_reader_package_makes_a_row_a_reader ;;
+    "empty reader set accepted" | "cut-short derivation output accepted" | "non-member owner accepted") echo derivation_fails_closed ;;
+    "derivation reads the start dir") echo readers_run_on_the_worktree_not_the_start_dir ;;
+    "reader set always empty") echo non_reader_rows_run_none readers_cover_the_whole_tree ;;
+    "dependents closure dropped" | "src-only hit ignored" | "mod-following dropped") echo readers_cover_the_whole_tree ;;
+    "readers.py dropped from GM_PARTS") echo part_check_refuses_an_empty_readers_part runner_end_to_end resume_runs_the_tier_when_the_readers_script_differs ;;
     *) resume_plant_cases "$1" ;;
   esac
 }
@@ -226,6 +302,14 @@ ALL_CASES=(
   container_never_sees_the_reverted_files a_compile_error_naming_a_missing_patched_file_is_an_error
   container_sees_the_host_mtime_late container_never_sees_the_host_mtime container_must_not_see_a_file_the_host_lacks
   stale_clean_that_leaves_an_entry_stops_the_run stale_clean_with_a_failing_listing_stops_the_run
+  readers_cover_the_whole_tree derivation_fails_closed manifest_row_is_a_reader unknown_package_word_is_a_reader
+  readers_run_on_the_worktree_not_the_start_dir reader_report_names_the_file
+  list_binary_of_a_reader_package_makes_a_row_a_reader reader_rows_run_both_prebuilds non_reader_rows_run_none
+  a_reader_row_and_a_non_reader_row_in_one_run skipped_row_runs_with_the_node_variable_unset
+  skipped_key_baseline_red_on_a_missed_reader not_set_refusal_is_an_error
+  node_only_break_on_a_non_reader_row_is_no_unviable
+  list_once_per_key a_row_is_checked_against_its_own_key list_failure_names_every_row
+  part_check_refuses_an_empty_readers_part refusal_text_is_the_text_the_node_tests_print
 )
 
 # --- the harness ------------------------------------------------------------------------------
@@ -308,6 +392,25 @@ run_case() {
     container_must_not_see_a_file_the_host_lacks) case_container_must_not_see_a_file_the_host_lacks ;;
     stale_clean_that_leaves_an_entry_stops_the_run) case_stale_clean_that_leaves_an_entry_stops_the_run ;;
     stale_clean_with_a_failing_listing_stops_the_run) case_stale_clean_with_a_failing_listing_stops_the_run ;;
+    readers_cover_the_whole_tree) case_readers_cover_the_whole_tree ;;
+    derivation_fails_closed) case_derivation_fails_closed ;;
+    manifest_row_is_a_reader) case_manifest_row_is_a_reader ;;
+    unknown_package_word_is_a_reader) case_unknown_package_word_is_a_reader ;;
+    readers_run_on_the_worktree_not_the_start_dir) case_readers_run_on_the_worktree_not_the_start_dir ;;
+    reader_report_names_the_file) case_reader_report_names_the_file ;;
+    list_binary_of_a_reader_package_makes_a_row_a_reader) case_list_binary_of_a_reader_package_makes_a_row_a_reader ;;
+    reader_rows_run_both_prebuilds) case_reader_rows_run_both_prebuilds ;;
+    non_reader_rows_run_none) case_non_reader_rows_run_none ;;
+    a_reader_row_and_a_non_reader_row_in_one_run) case_a_reader_row_and_a_non_reader_row_in_one_run ;;
+    skipped_row_runs_with_the_node_variable_unset) case_skipped_row_runs_with_the_node_variable_unset ;;
+    skipped_key_baseline_red_on_a_missed_reader) case_skipped_key_baseline_red_on_a_missed_reader ;;
+    not_set_refusal_is_an_error) case_not_set_refusal_is_an_error ;;
+    node_only_break_on_a_non_reader_row_is_no_unviable) case_node_only_break_on_a_non_reader_row_is_no_unviable ;;
+    refusal_text_is_the_text_the_node_tests_print) case_refusal_text_is_the_text_the_node_tests_print ;;
+    list_once_per_key) case_list_once_per_key ;;
+    a_row_is_checked_against_its_own_key) case_a_row_is_checked_against_its_own_key ;;
+    list_failure_names_every_row) case_list_failure_names_every_row ;;
+    part_check_refuses_an_empty_readers_part) case_part_check_refuses_an_empty_readers_part ;;
     *)
       # The cases of the resume record (group-mutants-selftest-resume.sh) are functions named case_<name>.
       if declare -F "case_$1" >/dev/null; then "case_$1"; else echo "unknown case: $1" >&2; exit 2; fi
@@ -459,6 +562,43 @@ canned_timeout() {
 error: test run failed
 CANNED
 }
+# Derived from the first block: the node tests of the fixture, one test of the node binary fails.
+canned_nodekill() {
+  cat <<'CANNED'
+────────────
+    Starting 1 test across 1 binary (1 test skipped)
+        FAIL [   0.010s] (1/1) pigeon-node::wire a_client_reaches_the_node
+────────────
+     Summary [   0.010s] 1 test run: 0 passed, 1 failed, 1 skipped
+        FAIL [   0.010s] (1/1) pigeon-node::wire a_client_reaches_the_node
+error: test run failed
+CANNED
+}
+# The same run when the tests find no node. The panic text is the Display text of `NodeBinaryError::Unset` in
+# crates/sdk/tests/support/node_process.rs and crates/cli/tests/notice_support/node_process.rs (panic!("{error}")),
+# with the variable name filled in; the case `refusal_text_is_the_text_the_node_tests_print` ties it to both.
+canned_noderefusal() {
+  cat <<'CANNED'
+────────────
+    Starting 1 test across 1 binary (1 test skipped)
+        FAIL [   0.010s] (1/1) pigeon-node::wire a_client_reaches_the_node
+  stdout ───
+
+    running 1 test
+    test a_client_reaches_the_node ... FAILED
+
+  stderr ───
+
+    thread 'a_client_reaches_the_node' (2054) panicked at crates/sdk/tests/support/node_process.rs:114:36:
+    PIGEON_NODE_BIN is not set: run the tests through `just test` or `just node-prebuild` first
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.010s] 1 test run: 0 passed, 1 failed, 1 skipped
+        FAIL [   0.010s] (1/1) pigeon-node::wire a_client_reaches_the_node
+error: test run failed
+CANNED
+}
 # Verbatim: the list line format (`<binary-id> <test>`).
 canned_list() {
   cat <<'CANNED'
@@ -548,7 +688,12 @@ case "$*" in
       noderefuse) echo 'dev: the Docker disk is nearly full: 3 GiB free, at least 10 GiB needed.'; exit 1 ;;
     esac
     exit "$(rc_of node-prebuild)" ;;
-  "cargo nextest list "*) cat "$FK/list.out"; exit "$(rc_of list)" ;;
+  "cargo nextest list "*)
+    # One output for every call (list.out), or one per call number (list.<n>.out); fail-list-call names the call that fails.
+    c=$(bump list)
+    if [ -f "$FK/list.$c.out" ]; then cat "$FK/list.$c.out"; else cat "$FK/list.out"; fi
+    if [ "$(cat "$FK/fail-list-call" 2>/dev/null)" = "$c" ]; then echo 'error: the list failed' >&2; exit 1; fi
+    exit "$(rc_of list)" ;;
   "cargo test --no-run "*)
     sc=$(scenario)
     k=$(bump buildcall)
@@ -585,9 +730,17 @@ case "$*" in
     exec env PATH="$FK/shim:$PATH" "$@" ;;
   "sh -c test "*)
     if [ -e "$FK/env-broken" ] || [ "${DEV_DOCKER_ARGS-}" != '-e CARGO_INCREMENTAL=0' ] || [ "${DEV_SCCACHE-}" != 0 ]; then echo 'CARGO_INCREMENTAL is not 0'; exit 1; fi ;;
-  "sh -c export PIGEON_NODE_BIN="*)
+  "sh -c export PIGEON_NODE_BIN="* | "sh -c unset PIGEON_NODE_BIN"*)
+    # What the tests of this call see: the runner's own sh text runs here, with a stale value of the variable in
+    # the environment (as a leftover of an earlier row would be) and a cargo shim that reports it. Only a text
+    # that unsets the variable shows `node=unset`; $FK/node-needed makes every run that sees no node refuse.
+    seen=$(env -u CARGO_TARGET_DIR PIGEON_NODE_BIN=/stale/prebuilt/pigeon-node PATH="$FK/shim:$PATH" "$@" 2>/dev/null | grep '^node=' | head -n 1)
+    echo "$seen" >>"$FK/node-seen.log"
+    if [ "$seen" = node=unset ] && [ -e "$FK/node-needed" ]; then cat "$FK/canned/noderefusal"; exit 100; fi
     sc=$(scenario); k=$(bump "run.$sc")
     case "$sc" in
+      nodekill) cat "$FK/canned/nodekill"; exit 100 ;;
+      needsnode) if [ "$seen" = node=unset ]; then cat "$FK/canned/noderefusal"; exit 100; fi; cat "$FK/canned/pass" ;;
       kill) cat "$FK/canned/kill"; exit 100 ;;
       guards) cat "$FK/canned/guards"; exit 100 ;;
       guardshalf) cat "$FK/canned/guardshalf"; exit 100 ;;
@@ -715,6 +868,17 @@ FAKE
   chmod +x "$1"
 }
 
+# The `cargo` of the fake container for a nextest run: it shows the node variable the run was given.
+emit_fake_cargo() {
+  {
+    printf '#!/usr/bin/env bash\n'
+    cat <<'FAKE'
+echo "node=${PIGEON_NODE_BIN-unset}"
+FAKE
+  } >"$1"
+  chmod +x "$1"
+}
+
 emit_fake_touch() {
   {
     printf '#!/usr/bin/env bash\nFK=%q\n' "$FK"
@@ -771,14 +935,17 @@ fx_new() {
   canned_timeout >"$FK/canned/timeout"
   canned_deny_fail >"$FK/canned/deny"
   canned_list >"$FK/list.out"
+  canned_nodekill >"$FK/canned/nodekill"
+  canned_noderefusal >"$FK/canned/noderefusal"
   emit_fake_docker "$FX/bin/docker"
   emit_fake_touch "$FX/bin/touch"
   emit_fake_sha256sum "$FK/shim/sha256sum"
   emit_fake_stat "$FK/shim/stat"
   emit_fake_rm "$FK/shim/rm"
   emit_fake_find "$FK/shim/find"
+  emit_fake_cargo "$FK/shim/cargo"
   git -C "$MAIN" init -q -b main || exit 2
-  mkdir -p "$MAIN/crates/store/src" "$MAIN/crates/node/src" "$MAIN/tools/dev"
+  mkdir -p "$MAIN/crates/store/src" "$MAIN/crates/store/tests" "$MAIN/crates/node/src" "$MAIN/tools/dev"
   printf '[workspace]\nmembers = ["crates/store", "crates/node"]\nresolver = "2"\n' >"$MAIN/Cargo.toml"
   printf '[package]\nname = "pigeon-store"\nversion = "0.0.0"\n' >"$MAIN/crates/store/Cargo.toml"
   printf '[package]\nname = "pigeon-node"\nversion = "0.0.0"\n' >"$MAIN/crates/node/Cargo.toml"
@@ -792,6 +959,9 @@ pub fn e() -> u32 { 5 }
 pub fn f() -> u32 { 6 }
 pub fn g() -> u32 { 7 }
 '
+  # The one reader of the fixture: a test file of pigeon-store that names the prebuilt node (the shape of
+  # crates/sdk/tests/support/node_process.rs). pigeon-node is no reader.
+  printf '//! The node tests of the fixture read PIGEON_NODE_BIN.\n' >"$MAIN/crates/store/tests/node_process.rs"
   printf '%s' "$body" >"$MAIN/crates/store/src/lib.rs"
   printf '%s' "$body" >"$MAIN/crates/store/src/other.rs"
   printf '%s' "$body" >"$MAIN/crates/node/src/lib.rs"
@@ -808,7 +978,7 @@ pub fn g() -> u32 { 7 }
   git -C "$MAIN" worktree add -q -b card/PS-1 "$WT" || exit 2
   WT=$(cd "$WT" && pwd -P)
   # The patches, cut from the clean tree.
-  for s in kill survive timeout otherfail compile unviable dirty term flaky killgen guards guardshalf refuse nodeunv noderefuse int hup missingfile; do mk_scn "$s" crates/store/src/lib.rs "$s"; done
+  for s in kill survive timeout otherfail compile unviable dirty term flaky killgen guards guardshalf refuse nodeunv noderefuse int hup missingfile nodekill needsnode; do mk_scn "$s" crates/store/src/lib.rs "$s"; done
   for s in denyfail denynoline denyok; do mk_scn "$s" deny.toml "$s"; done
   mk_scn datakill crates/store/data.txt kill
   mk_scn datasurvive crates/store/data.txt survive
@@ -870,6 +1040,20 @@ mf_raw() { # <id> <patch name> <selection words> <filter> <binary-id>/<test>...
 mf_generated() { printf 'mutant id=%s card=PS-1 patch=%s/%s.patch kind=generated pkg=pigeon-store filter=%s\n' "$1" "$PD" "$2" "$FILTER_STORE"; }
 # shellcheck disable=SC2329 # called by name through one()
 mf_deny() { printf 'mutant id=%s card=PS-1 patch=%s/%s.patch kind=just recipe=deny expect-rc=4 expect-line=licenses%%20FAILED\n' "$1" "$PD" "$2"; }
+
+# The node rows of the fixture: pigeon-node is no reader (no file of it holds the node path), its tests are
+# listed by the binary pigeon-node::wire, and the scenario `nodekill` (or `needsnode`) is a kill (a refusal).
+FILTER_NODE='binary(wire)'
+NODE_KILLER='pigeon-node::wire/a_client_reaches_the_node'
+node_list() { printf 'pigeon-node::wire a_client_reaches_the_node\npigeon-node::wire a_second_client_reaches_the_node\n' >"$FK/list.out"; }
+mf_node_nextest() { # <id> <patch name> [extra fields]
+  printf 'mutant id=%s card=PS-1 patch=%s/%s.patch kind=nextest pkg=pigeon-node filter=%s killer=%s' "$1" "$PD" "$2" "$FILTER_NODE" "$NODE_KILLER"
+  shift 2
+  for _f in "$@"; do printf ' %s' "$_f"; done
+  printf '\n'
+}
+# shellcheck disable=SC2329 # called by name through one()
+mf_node_generated() { printf 'mutant id=%s card=PS-1 patch=%s/%s.patch kind=generated pkg=pigeon-node filter=%s\n' "$1" "$PD" "$2" "$FILTER_NODE"; }
 
 # run_gm: gm_main in a subshell from the worktree root, with the fakes bound.
 run_gm() {
@@ -1064,6 +1248,17 @@ case_killer_unlisted() {
   one mf_generated g1 killgen
   expect_rc 86
   expect_no_call '--no-run'
+  # Two rows with one selection and filter share one list; each checks its own killers: the second row names
+  # a killer the list lacks, so it is the second row that stops the run.
+  fx_new unlistedsecond
+  canned_list | grep -v 'a_short_wal_frame_for_a_data_page' >"$FK/list.out"
+  { mf_head; mf_raw rowone kill '-p pigeon-store' "$FILTER_STORE" "$KILLER1"; mf_raw rowtwo kill '-p pigeon-store' "$FILTER_STORE" "$KILLER1" 'pigeon-store::database/a_short_wal_frame_for_a_data_page_is_refused_and_never_returns_a_row'; } >"$MF"
+  run_gm
+  expect_rc 86
+  expect_out 'rowtwo: killer'
+  expect_no_out 'rowone: killer'
+  expect_no_call '--no-run'
+  [ "$(grep -c 'cargo nextest list' "$FK/calls.log")" = 1 ] || fail "the two rows listed more than once"
 }
 
 case_baseline_red() {
@@ -1341,10 +1536,11 @@ for index, (tag, mutant_env, cache, dargs) in enumerate(tags):
     if not in_mutants and (cache != "1" or dargs != ""):
         print("a non-mutant call without the cache on: %d %s" % (index, tag)); sys.exit(1)
 ' "$FK/calls.log" >"$FX/order.out" 2>&1 || fail "call order: $(cat "$FX/order.out")"
-  # start disk check (D), tier (f u C), killer lists (L L), baseline (N R), preflight (E), per mutant
-  # D S B N R S N B (S: the container sees the patched files, after the apply and after the revert),
-  # review V.
-  [ "$(sed -n '1p' "$FX/order.out")" = DfuCLLNREDSBNRSNBDSBNRSNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
+  # start disk check (D), tier (f u C), the killer list (L: both rows have the same selection and filter, so one
+  # list), baseline (N R: the node, once, for the reader row; the baseline of the second row is the same key),
+  # preflight (E), per mutant D S B N R S N B (S: the container sees the patched files, after the apply and
+  # after the revert; the two N are the prebuilt node of a reader row), review V.
+  [ "$(sed -n '1p' "$FX/order.out")" = DfuCLNREDSBNRSNBDSBNRSNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
   _extra=$(grep -vE '^(volume inspect|ps -q|image inspect)' "$FK/docker.log")
   if [ -n "$_extra" ]; then fail "docker was called for more than volume inspect and ps: $(cat "$FK/docker.log")"; fi
 }
@@ -1518,6 +1714,7 @@ EOF
 # The real runner, its self-copy and its literal bindings: a fake ./dev committed in the worktree,
 # and a fake docker first on PATH. Bound-parameter variables in the environment are ignored.
 case_runner_end_to_end() {
+  local HEX64_E2E='[0-9a-f]\{64\}'
   fx_new e2e
   { mf_head; mf_nextest m1 kill; } >"$MF"
   ( cd "$WT" && TMPDIR=$FX/tmp PATH="$FX/bin:$PATH" GM_DEV=/bin/false GM_DOCKER=/bin/false GM_TOUCH=/bin/false \
@@ -1532,6 +1729,10 @@ case_runner_end_to_end() {
     grep -q "^runner-part-sha256 $part [0-9a-f]\{64\}$" "$FX"/out/group-mutants-*/report.txt || fail "the report has no 64-hex hash line for the part $part"
   done
   [ "$(grep -c '^runner-part-sha256 ' "$FX"/out/group-mutants-*/report.txt)" = "${#GM_PARTS[@]}" ] || fail "the report does not hash exactly the listed parts"
+  # The reader derivation is a part of the runner by name (not only by the list the library under test holds).
+  grep -q "^runner-part-sha256 group-mutants-readers.py $HEX64_E2E\$" "$FX"/out/group-mutants-*/report.txt || fail "the report has no hash line for the readers script"
+  grep -qx 'reader-set pigeon-store file crates/store/tests/node_process.rs' "$FX"/out/group-mutants-*/report.txt || fail "the report names no reader and its file"
+  grep -q '^row m1 prebuild ran' "$FX"/out/group-mutants-*/report.txt || fail "the report has no prebuild line for the row"
   expect_tree
 }
 
@@ -1741,6 +1942,458 @@ probe_container_sees() {
   return "$_probe_rc"
 }
 
+# --- the prebuilt node only for a row that reads it (PS-1162) -----------------------------------
+
+# rd_new <name>: a small workspace without git, in $RD: pigeon-store (a test file that names the node, so a
+# reader) and pigeon-node (no reader). $FX is the folder of the case, $FK its log folder, $FX/work the work folder.
+rd_new() {
+  FX=$T/$1
+  FK=$FX/fk
+  RD=$FX/ws
+  mkdir -p "$FK" "$FX/work" "$RD/crates/store/tests" "$RD/crates/store/src" "$RD/crates/node/src"
+  RD_MEMBERS='"crates/store", "crates/node"'
+  RD_ROOT_EXTRA=''
+  rd_root
+  printf '[package]\nname = "pigeon-store"\nversion = "0.0.0"\n' >"$RD/crates/store/Cargo.toml"
+  printf '[package]\nname = "pigeon-node"\nversion = "0.0.0"\n' >"$RD/crates/node/Cargo.toml"
+  printf 'pub fn a() {}\n' >"$RD/crates/store/src/lib.rs"
+  printf 'pub fn a() {}\n' >"$RD/crates/node/src/lib.rs"
+  printf '// reads PIGEON_NODE_BIN\n' >"$RD/crates/store/tests/node_process.rs"
+}
+# rd_root: the root manifest from the member list and the extra tables of the case.
+rd_root() { printf '[workspace]\nmembers = [%s]\nresolver = "2"\n%b' "$RD_MEMBERS" "$RD_ROOT_EXTRA" >"$RD/Cargo.toml"; }
+# rd_add_member <folder> <package> <manifest lines after [package]>: a member under crates/.
+rd_add_member() {
+  mkdir -p "$RD/crates/$1/src"
+  printf '[package]\nname = "%s"\nversion = "0.0.0"\n%b' "$2" "$3" >"$RD/crates/$1/Cargo.toml"
+  printf 'pub fn a() {}\n' >"$RD/crates/$1/src/lib.rs"
+  RD_MEMBERS="$RD_MEMBERS, \"crates/$1\""
+  rd_root
+}
+rd_run() { gm_py "$GM_PY_READERS" "$RD" >"$FX/readers.out" 2>"$FX/readers.err"; }
+rd_has() { grep -qxF -- "$1" "$FX/readers.out" || fail "the derivation lacks '$1': $(tr '\n' '|' <"$FX/readers.out")"; }
+rd_has_not() { if grep -qF -- "$1" "$FX/readers.out"; then fail "the derivation has '$1': $(tr '\n' '|' <"$FX/readers.out")"; fi; }
+# derive_run [<script>]: gm_derive_readers on $RD (or with another script) in a subshell, the state it sets in derive.out.
+derive_run() {
+  (
+    exec 3>&1 4>&2
+    GM_WORK=$FX/work
+    GM_WORKTREE=$RD
+    GM_REPORT=''
+    if [ -n "${1-}" ]; then GM_PY_READERS=$1; fi
+    gm_derive_readers
+    printf 'ALL=%s\n' "$GM_READERS_ALL"
+    printf 'READERS=%s\n' "$(printf '%s' "$GM_READER_PKGS" | tr '\n' ' ')"
+  ) >"$FX/derive.out" 2>&1
+}
+derive_has() { grep -qF -- "$1" "$FX/derive.out" || fail "the derivation state lacks '$1': $(tr '\n' '|' <"$FX/derive.out")"; }
+# stub_script <name> <python text>: a stand-in for the derivation script.
+stub_script() { printf '%s\n' "$2" >"$FX/$1.py"; }
+
+# The reader set covers every file of every member, not only tests/: a hit in src/, build.rs or examples/, a
+# literal #[path] or include! that pulls a hit in (also from outside every member), the dependents of a reader
+# through any dependency table, a rename, an inherited workspace entry and a path, and the dependents of those.
+case_readers_cover_the_whole_tree() {
+  rd_new rd-base
+  rd_run
+  rd_has 'member pigeon-node'
+  rd_has 'member pigeon-store'
+  rd_has 'reader pigeon-store file crates/store/tests/node_process.rs'
+  rd_has_not 'reader pigeon-node'
+  rd_has_not 'all '
+  rd_has end
+  rd_new rd-src
+  printf '// the path prebuilt/pigeon-node\n' >"$RD/crates/node/src/spawn.rs"
+  rd_run
+  rd_has 'reader pigeon-node file crates/node/src/spawn.rs'
+  rd_new rd-build
+  printf 'fn main() { let _ = "PIGEON_NODE_BIN"; }\n' >"$RD/crates/node/build.rs"
+  rd_run
+  rd_has 'reader pigeon-node file crates/node/build.rs'
+  rd_new rd-examples
+  mkdir -p "$RD/crates/node/examples" "$RD/crates/node/benches"
+  printf 'PIGEON_NODE_BIN\n' >"$RD/crates/node/benches/b.rs"
+  rd_run
+  rd_has 'reader pigeon-node file crates/node/benches/b.rs'
+  rd_new rd-path
+  printf '#[path = "../../store/tests/node_process.rs"]\nmod np;\n' >>"$RD/crates/node/src/lib.rs"
+  rd_run
+  rd_has 'reader pigeon-node includes crates/store/tests/node_process.rs'
+  # The needle sits two files behind the #[path] target of another member, which holds none: it is reached through
+  # the `mod name;` declarations of the pulled-in file (the shape of the cli notice support), a module root and a
+  # file that is not one, and the package that includes it does not depend on the package that owns it.
+  rd_new rd-mod-root
+  rm "$RD/crates/store/tests/node_process.rs"
+  mkdir -p "$RD/crates/store/tests/support"
+  printf 'pub mod np;\n' >"$RD/crates/store/tests/support/mod.rs"
+  printf '// PIGEON_NODE_BIN\n' >"$RD/crates/store/tests/support/np.rs"
+  printf '#[path = "../../store/tests/support/mod.rs"]\nmod support;\n' >>"$RD/crates/node/src/lib.rs"
+  rd_run
+  rd_has 'reader pigeon-node includes crates/store/tests/support/mod.rs'
+  rd_has 'reader pigeon-store file crates/store/tests/support/np.rs'
+  rd_has_not 'depends-on'
+  rd_new rd-mod-stem
+  rm "$RD/crates/store/tests/node_process.rs"
+  mkdir -p "$RD/crates/store/tests/helper"
+  printf 'pub(crate) mod np;\n' >"$RD/crates/store/tests/helper.rs"
+  printf '// PIGEON_NODE_BIN\n' >"$RD/crates/store/tests/helper/np.rs"
+  printf '#[path = "../../store/tests/helper.rs"]\nmod helper;\n' >>"$RD/crates/node/src/lib.rs"
+  rd_run
+  rd_has 'reader pigeon-node includes crates/store/tests/helper.rs'
+  # An inline module and a declaration with no file behind it pull nothing in.
+  rd_new rd-mod-none
+  rm "$RD/crates/store/tests/node_process.rs"
+  printf '#[path = "../../store/tests/plain.rs"]\nmod plain;\n' >>"$RD/crates/node/src/lib.rs"
+  printf 'mod absent;\nmod inline { pub fn f() {} }\n' >"$RD/crates/store/tests/plain.rs"
+  rd_run
+  rd_has_not 'reader '
+  rd_has_not 'all '
+  rd_new rd-include
+  mkdir -p "$RD/shared"
+  printf '// PIGEON_NODE_BIN\n' >"$RD/shared/support.rs"
+  printf 'include!("../../../shared/support.rs");\n' >>"$RD/crates/node/src/lib.rs"
+  rd_run
+  rd_has 'reader pigeon-node includes shared/support.rs'
+  # A target that does not exist cannot be compiled in: ignored.
+  rd_new rd-missing
+  printf '#[path = "no/such/file.rs"]\nmod z;\n' >>"$RD/crates/node/src/lib.rs"
+  rd_run
+  rd_has_not 'reader pigeon-node'
+  rd_has_not 'all '
+  rd_new rd-deps
+  RD_ROOT_EXTRA='[workspace.dependencies]\npigeon-store = { path = "crates/store" }\n'
+  rd_add_member app pigeon-app '[dependencies]\npigeon-store = { workspace = true }\n'
+  rd_add_member renamed pigeon-renamed '[dependencies]\nstorage = { package = "pigeon-store", path = "../store" }\n'
+  rd_add_member devonly pigeon-devonly '[dev-dependencies]\npigeon-store = { path = "../store" }\n'
+  rd_add_member targeted pigeon-targeted "[target.'cfg(unix)'.dependencies]\npigeon-store = { path = \"../store\" }\n"
+  rd_add_member top pigeon-top '[dependencies]\npigeon-app = { path = "../app" }\n'
+  rd_add_member lone pigeon-lone ''
+  rd_run
+  rd_has 'reader pigeon-app depends-on pigeon-store'
+  rd_has 'reader pigeon-renamed depends-on pigeon-store'
+  rd_has 'reader pigeon-devonly depends-on pigeon-store'
+  rd_has 'reader pigeon-targeted depends-on pigeon-store'
+  rd_has 'reader pigeon-top depends-on pigeon-app'
+  rd_has_not 'reader pigeon-lone'
+  rd_has_not 'reader pigeon-node'
+}
+
+# Every doubt makes every row a reader: an empty set, a hit that maps to no workspace member or to a manifest
+# that does not parse, a link under a member root, and any derivation script that fails, prints a line the
+# runner does not know, or stops before its last line.
+case_derivation_fails_closed() {
+  rd_new rd-empty
+  rm "$RD/crates/store/tests/node_process.rs"
+  derive_run
+  derive_has 'ALL=the reader set is empty'
+  derive_has 'readers: every row is a reader: the reader set is empty'
+  rd_new rd-badmanifest
+  mkdir -p "$RD/crates/node/tests/bad"
+  printf '[package\n' >"$RD/crates/node/tests/bad/Cargo.toml"
+  printf '// PIGEON_NODE_BIN\n' >"$RD/crates/node/tests/bad/x.rs"
+  derive_run
+  derive_has 'ALL=the package of crates/node/tests/bad/x.rs could not be read'
+  rd_new rd-nonmember
+  mkdir -p "$RD/crates/node/tests/odd"
+  printf '[package]\nname = "pigeon-odd"\nversion = "0.0.0"\n' >"$RD/crates/node/tests/odd/Cargo.toml"
+  printf '// PIGEON_NODE_BIN\n' >"$RD/crates/node/tests/odd/x.rs"
+  derive_run
+  derive_has 'which is not a workspace member'
+  rd_new rd-link
+  ln -s ../../store/src/lib.rs "$RD/crates/node/src/link.rs"
+  derive_run
+  derive_has 'ALL=a symlink under the member root'
+  rd_new rd-noworkspace
+  printf '[package]\nname = "x"\nversion = "0.0.0"\n' >"$RD/Cargo.toml"
+  derive_run
+  derive_has 'ALL=Cargo.toml has no [workspace] table'
+  rd_new rd-stubs
+  stub_script ok 'print("member pigeon-store"); print("reader pigeon-store file crates/a.rs"); print("end")'
+  derive_run "$FX/ok.py"
+  grep -qx 'ALL=' "$FX/derive.out" || fail "a good script is refused: $(cat "$FX/derive.out")"
+  derive_has 'READERS=pigeon-store '
+  stub_script fails 'import sys; sys.exit(1)'
+  derive_run "$FX/fails.py"
+  derive_has 'ALL=the derivation script failed'
+  stub_script garbage 'print("member pigeon-store"); print("reader pigeon-store file crates/a.rs"); print("bogus line"); print("end")'
+  derive_run "$FX/garbage.py"
+  derive_has 'ALL=the derivation printed a line the runner does not know'
+  stub_script cut 'print("member pigeon-store"); print("reader pigeon-store file crates/a.rs")'
+  derive_run "$FX/cut.py"
+  derive_has 'ALL=the output of the derivation is cut short'
+  stub_script nameless 'print("member pigeon-store"); print("reader pigeon-store"); print("end")'
+  derive_run "$FX/nameless.py"
+  derive_has 'ALL=the derivation printed a reader line that does not parse'
+  stub_script reason 'print("all the test says so"); print("end")'
+  derive_run "$FX/reason.py"
+  derive_has 'ALL=the test says so'
+  derive_has 'readers: every row is a reader: the test says so'
+}
+
+# A row selected by --manifest-path is a reader: its packages are not known to the derivation.
+case_manifest_row_is_a_reader() {
+  fx_new manifestrow
+  node_list
+  {
+    mf_head
+    mf_node_generated g1 nodekill
+    printf 'mutant id=g2 card=PS-1 patch=%s/nodekill.patch kind=generated manifest=crates/node/Cargo.toml filter=%s\n' "$PD" "$FILTER_NODE"
+  } >"$MF"
+  run_gm
+  expect_rc 0
+  expect_out 'row g1 prebuild skipped'
+  expect_out 'row g2 prebuild ran (selected by --manifest-path'
+  [ ! -e "$(last_rd)/g1/prebuild1.log" ] || fail "the non-reader row built the node"
+  [ -e "$(last_rd)/g2/prebuild1.log" ] || fail "the manifest row did not build the node after the patch"
+  [ -e "$(last_rd)/g2/prebuild2.log" ] || fail "the manifest row did not build the node after the revert"
+  expect_tree
+}
+
+# A package word that is not a workspace member is a reader.
+case_unknown_package_word_is_a_reader() {
+  fx_new unknownpkg
+  node_list
+  { mf_head; printf 'mutant id=g1 card=PS-1 patch=%s/nodekill.patch kind=generated pkg=pigeon-ghost filter=%s\n' "$PD" "$FILTER_NODE"; } >"$MF"
+  run_gm
+  expect_rc 0
+  expect_out 'row g1 prebuild ran (package pigeon-ghost is not a workspace member)'
+}
+
+# The derivation runs on the group worktree, not on the directory the runner started in (here the main tree,
+# which lacks the group tree's own file).
+case_readers_run_on_the_worktree_not_the_start_dir() {
+  fx_new onwt
+  printf '// PIGEON_NODE_BIN only in the group tree\n' >"$WT/crates/node/src/wt_only.rs"
+  mkdir -p "$FX/work"
+  (
+    cd "$MAIN" || exit 99
+    exec 3>&1 4>&2
+    # shellcheck disable=SC2030 # the subshell keeps the runner state out of the case
+    GM_WORK=$FX/work
+    GM_WORKTREE=$WT
+    GM_REPORT=''
+    gm_derive_readers
+  ) >"$FX/derive.out" 2>&1
+  grep -qxF 'reader-set pigeon-node file crates/node/src/wt_only.rs' "$FX/derive.out" || fail "the file of the group tree is not seen: $(cat "$FX/derive.out")"
+  grep -qxF 'reader-set pigeon-store file crates/store/tests/node_process.rs' "$FX/derive.out" || fail "the reader of the committed tree is not seen"
+}
+
+# The report names the reader set with the file that made each package a reader, and one line per row.
+case_reader_report_names_the_file() {
+  fx_new readerreport
+  { mf_head; mf_nextest m1 kill; mf_deny d1 denyfail; } >"$MF"
+  run_gm
+  expect_rc 0
+  expect_out 'reader-set pigeon-store file crates/store/tests/node_process.rs'
+  expect_out 'row m1 prebuild ran (package pigeon-store reads the prebuilt node)'
+  expect_out 'row d1 prebuild skipped (kind just builds nothing)'
+  grep -qxF 'reader-set pigeon-store file crates/store/tests/node_process.rs' "$(last_rd)/report.txt" || fail "the report file lacks the reader set"
+  [ "$(grep -c '^row .* prebuild ' "$(last_rd)/report.txt")" = 2 ] || fail "the report has not one prebuild line per row"
+}
+
+# The list of a row can show a binary of a reader package: then the row is a reader whatever its selection says.
+# A list line that does not parse is a reader too.
+case_list_binary_of_a_reader_package_makes_a_row_a_reader() {
+  fx_new listreader
+  printf 'pigeon-store::database a_test\n' >"$FK/list.out"
+  one mf_node_generated g1 nodekill
+  expect_rc 0
+  expect_out 'row g1 prebuild ran (the list holds a binary of the reader package pigeon-store)'
+  printf '(odd) line\n' >"$FK/list.out"
+  run_gm
+  expect_rc 0
+  expect_out 'row g1 prebuild ran (a list line does not parse: (odd) line)'
+}
+
+# A reader row builds the node twice, after the patch and after the revert, and exports the variable.
+case_reader_rows_run_both_prebuilds() {
+  fx_new bothpre
+  one mf_nextest m1 kill
+  expect_rc 0
+  [ "$(call_tags)" = DfuCLNREDSBNRSNBV ] || fail "call sequence: $(call_tags)"
+  [ "$(grep -c 'just node-prebuild' "$FK/calls.log")" = 3 ] || fail "the node was not built three times (baseline, patched tree, reverted tree)"
+  [ -e "$(last_rd)/m1/prebuild1.log" ] || fail "no node build after the patch"
+  [ -e "$(last_rd)/m1/prebuild2.log" ] || fail "no node build after the revert"
+  expect_out 'row m1 prebuild ran'
+  [ "$(grep -c '^node=target/prebuilt/pigeon-node$' "$FK/node-seen.log")" = 2 ] || fail "the tests of a reader row did not see the prebuilt node path"
+  expect_tree
+}
+
+# A row with no reader in its selection builds no node and runs its tests with the variable unset; the build of
+# the selection after the revert, both visibility checks and the tree hash stay.
+case_non_reader_rows_run_none() {
+  fx_new nonreader
+  node_list
+  one mf_node_generated g1 nodekill
+  expect_rc 0
+  [ "$(call_tags)" = DfuCLREDSBRSBV ] || fail "call sequence: $(call_tags)"
+  expect_no_call 'just node-prebuild'
+  expect_out 'row g1 prebuild skipped (no selected package reads the prebuilt node)'
+  [ ! -e "$(last_rd)/g1/prebuild1.log" ] || fail "a node build after the patch"
+  [ ! -e "$(last_rd)/g1/prebuild2.log" ] || fail "a node build after the revert"
+  [ -e "$(last_rd)/g1/build2.log" ] || fail "no build of the selection after the revert"
+  [ -e "$(last_rd)/g1/visible-after-revert.log" ] || fail "no visibility check after the revert"
+  expect_out 'mutant g1 card PS-1 kind generated KILLED'
+  expect_tree
+}
+
+# One run with a reader row and a non-reader row: the node is built for the first only.
+case_a_reader_row_and_a_non_reader_row_in_one_run() {
+  fx_new mixed
+  canned_list >"$FK/list.1.out"
+  printf 'pigeon-node::wire a_client_reaches_the_node\n' >"$FK/list.2.out"
+  { mf_head; mf_nextest m1 kill; mf_node_generated g1 nodekill; } >"$MF"
+  run_gm
+  expect_rc 0
+  [ "$(call_tags)" = DfuCLLNRREDSBNRSNBDSBRSBV ] || fail "call sequence: $(call_tags)"
+  expect_out 'row m1 prebuild ran'
+  expect_out 'row g1 prebuild skipped'
+  [ -e "$(last_rd)/m1/prebuild1.log" ] || fail "the reader row did not build the node after the patch"
+  [ -e "$(last_rd)/m1/prebuild2.log" ] || fail "the reader row did not build the node after the revert"
+  [ ! -e "$(last_rd)/g1/prebuild1.log" ] || fail "the non-reader row built the node after the patch"
+  [ ! -e "$(last_rd)/g1/prebuild2.log" ] || fail "the non-reader row built the node after the revert"
+  expect_tree
+}
+
+# The baseline, every killer run and every repeat of a row that builds no node run a fixed text that unsets the
+# variable: the fake container runs that very text with a stale value in the environment and a cargo that reports it.
+case_skipped_row_runs_with_the_node_variable_unset() {
+  fx_new unsetrow
+  canned_list >"$FK/list.1.out"
+  printf 'pigeon-node::wire a_client_reaches_the_node\n' >"$FK/list.2.out"
+  { mf_head; mf_nextest m1 kill; mf_node_nextest n1 nodekill repeat=3; } >"$MF"
+  run_gm
+  expect_rc 0
+  [ "$(grep -cF 'sh -c unset PIGEON_NODE_BIN' "$FK/calls.log")" = 4 ] || fail "the skipped row did not run its baseline and 3 repeats with the variable unset"
+  [ "$(grep -cF 'sh -c export PIGEON_NODE_BIN' "$FK/calls.log")" = 2 ] || fail "the reader row did not run its baseline and killer with the export form"
+  [ "$(grep -c '^node=unset$' "$FK/node-seen.log")" = 4 ] || fail "a skipped run saw a node: $(tr '\n' ' ' <"$FK/node-seen.log")"
+  [ "$(grep -c '^node=target/prebuilt/pigeon-node$' "$FK/node-seen.log")" = 2 ] || fail "a reader run did not see the node: $(tr '\n' ' ' <"$FK/node-seen.log")"
+  expect_out 'n1 run 3/3: KILLED'
+}
+
+# A reader the derivation missed (here: the node's tests need the node, but no file says so): the baseline of the
+# row, which runs with the variable unset, is red before any patch.
+case_skipped_key_baseline_red_on_a_missed_reader() {
+  fx_new missedreader
+  node_list
+  : >"$FK/node-needed"
+  one mf_node_nextest n1 nodekill
+  expect_rc 87
+  expect_out 'BASELINE-RED'
+  expect_out 'the reader derivation missed it'
+  expect_no_call '--no-run'
+  grep -qF 'PIGEON_NODE_BIN is not set' "$(last_rd)/baseline-n1.log" || fail "the baseline log does not hold the refusal"
+  expect_tree
+  # The control: the flag refuses only a run that sees no node, so a reader row is green.
+  fx_new missedcontrol
+  : >"$FK/node-needed"
+  one mf_nextest m1 kill
+  expect_rc 0
+}
+
+# The refusal of the node-spawning tests is an ERROR, never a kill, for a hand row and a generated row, though
+# every named killer is on a FAIL line and the exit code is 100.
+case_not_set_refusal_is_an_error() {
+  fx_new notset
+  node_list
+  one mf_node_nextest n1 needsnode
+  expect_rc 1
+  expect_out ' ERROR free-kib'
+  expect_no_out ' KILLED free-kib'
+  expect_tree
+  one mf_node_generated g1 needsnode
+  expect_rc 1
+  expect_out ' ERROR free-kib'
+  expect_no_out ' KILLED free-kib'
+  expect_tree
+}
+
+# A mutant that breaks only the build of the node, on a row that reads no node, gets a test verdict: the node is not
+# built for that row, so the break is never an unviable mutant and prebuild is never run.
+case_node_only_break_on_a_non_reader_row_is_no_unviable() {
+  fx_new nodeonly
+  node_list
+  one mf_node_generated g1 nodeunv
+  expect_rc 1
+  expect_out 'mutant g1 card PS-1 kind generated SURVIVED'
+  expect_no_out UNVIABLE
+  expect_no_call 'just node-prebuild'
+}
+
+# The text the classifier looks for is the text the two node-spawning test supports print.
+case_refusal_text_is_the_text_the_node_tests_print() {
+  local f
+  for f in crates/sdk/tests/support/node_process.rs crates/cli/tests/notice_support/node_process.rs; do
+    if [ ! -f "$here/../../$f" ]; then fail "$f is not where the self-test looks for it"; continue; fi
+    grep -qF 'const NODE_BINARY_VARIABLE: &str = "PIGEON_NODE_BIN";' "$here/../../$f" || fail "$f: the variable name changed"
+    # shellcheck disable=SC2016 # the text holds literal backticks
+    grep -qF '"{variable} is not set: run the tests through `just test` or `just node-prebuild` first"' "$here/../../$f" || fail "$f: the refusal text changed"
+    grep -qF 'panic!("{error}")' "$here/../../$f" || fail "$f: the refusal is no longer printed as its Display text"
+  done
+  grep -qF "'PIGEON_NODE_BIN is not set'" "$libdir/group-mutants-verdicts.sh" || fail "the classifier does not look for the refusal text"
+  # shellcheck disable=SC2016 # the text holds literal backticks
+  grep -qF 'PIGEON_NODE_BIN is not set: run the tests through `just test` or `just node-prebuild` first' <<<"$(canned_noderefusal)" || fail "the canned refusal differs from the text of the sources"
+}
+
+# The list runs once per selection and filter: rows with equal key share it, and a key that only starts with
+# another one is its own. Each row keeps its own copy of the output and error and its own report line.
+case_list_once_per_key() {
+  fx_new listonce
+  local long="$FILTER_STORE|binary(extra)"
+  { mf_head; mf_raw m1 kill '-p pigeon-store' "$long" "$KILLER1"; mf_raw m2 survive '-p pigeon-store' "$FILTER_STORE" "$KILLER1"; mf_raw m3 survive '-p pigeon-store' "$long" "$KILLER1"; } >"$MF"
+  run_gm
+  expect_rc 1
+  [ "$(grep -c 'cargo nextest list' "$FK/calls.log")" = 2 ] || fail "the lists did not run once per key: $(grep -c 'cargo nextest list' "$FK/calls.log")"
+  local id
+  for id in m1 m2 m3; do
+    [ -s "$(last_rd)/list-$id.out" ] || fail "no list-$id.out"
+    [ -e "$(last_rd)/list-$id.err" ] || fail "no list-$id.err"
+    expect_out "listed $id: every named killer"
+  done
+  cmp -s "$(last_rd)/list-m1.out" "$(last_rd)/list-m3.out" || fail "rows of one key do not hold the same list"
+  expect_tree
+}
+
+# Each row checks its killers against the list of its own key: the second key's list lacks the killer of the
+# second row, which the first key's list has.
+case_a_row_is_checked_against_its_own_key() {
+  fx_new ownkey
+  canned_list >"$FK/list.1.out"
+  canned_list | grep -v 'a_short_wal_frame_for_a_data_page' >"$FK/list.2.out"
+  { mf_head; mf_raw m1 kill '-p pigeon-store' "$FILTER_STORE" "$KILLER1"; mf_raw m2 kill '-p pigeon-store' "$FILTER_STORE|binary(extra)" "$KILLER2"; } >"$MF"
+  run_gm
+  expect_rc 86
+  expect_out 'm2: killer'
+  expect_no_out 'm1: killer'
+  expect_no_call '--no-run'
+  cmp -s "$FK/list.2.out" "$(last_rd)/list-m2.out" || fail "the second row did not keep the list of its own key"
+}
+
+# One list fails for rows that share its key: the run stops naming every one of them, and each keeps its copy.
+case_list_failure_names_every_row() {
+  fx_new listfail
+  echo 1 >"$FK/fail-list-call"
+  { mf_head; mf_raw rowone kill '-p pigeon-store' "$FILTER_STORE" "$KILLER1"; mf_raw rowtwo kill '-p pigeon-store' "$FILTER_STORE" "$KILLER1"; mf_raw rowthree kill '-p pigeon-store' "$FILTER_STORE" "$KILLER1"; } >"$MF"
+  run_gm
+  expect_rc 86
+  expect_out 'KILLER-UNLISTED'
+  expect_out 'filter: rowone rowtwo rowthree'
+  [ "$(grep -c 'cargo nextest list' "$FK/calls.log")" = 1 ] || fail "the failed list was run again for another row"
+  [ -e "$(last_rd)/list-rowtwo.err" ] || fail "the second row has no copy of the error"
+  [ -e "$(last_rd)/list-rowthree.out" ] || fail "the third row has no copy of the output"
+  expect_no_call '--no-run'
+}
+
+# The reader derivation is a part of the library: an emptied script is refused at load, with the part named.
+case_part_check_refuses_an_empty_readers_part() {
+  fx_new part-empty-readers
+  part_lib_copy
+  cp "$libdir/group-mutants-readers.py" "$FX/lib/"
+  : >"$FX/lib/group-mutants-readers.py"
+  part_lib_expect_refused group-mutants-readers.py
+  part_runner_expect_refused
+}
+
 # The cases and plants of the resume record and of the start disk check (PS-1161): they add their own
 # entries to ALL_CASES and PLANTS and define resume_plant_cases.
 # shellcheck source=tools/dev/group-mutants-selftest-resume.sh
@@ -1785,7 +2438,7 @@ full_mode() {
       "$here"/group-mutants-preflight.sh "$here"/group-mutants-mutant.sh "$here"/group-mutants-resume.sh \
       "$here"/group-mutants-skip.sh "$here"/group-mutants-run.sh "$here"/group-mutants-manifest.py "$here"/group-mutants-tree-hash.py \
       "$here"/group-mutants-patch-files.py "$here"/group-mutants-package-of.py "$here"/group-mutants-stray-paths.py \
-      "$here"/group-mutants-sha256.py "$here"/group-mutants-env-digest.py "$here/disk-guard.sh" "$dir/"
+      "$here"/group-mutants-sha256.py "$here"/group-mutants-env-digest.py "$here"/group-mutants-readers.py "$here/disk-guard.sh" "$dir/"
     python3 -I -c "$PLANT_PY" "$dir" "$name" || { echo "self-test broken: plant '$name' does not apply"; exit 2; }
     if [ "${name%% *}" = M0 ]; then
       if bash "$0" --cases "$dir" --quiet >"$dir/out" 2>&1; then

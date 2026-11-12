@@ -28,12 +28,18 @@ gm_line_names() {
 # KILLED: rc 100 and every named killer on a FAIL line (kind generated: at least one FAIL line).
 # SURVIVED: rc 0. TIMEOUT: a killer, or for generated any test, timed out and none failed.
 # Anything else is ERROR: a compile error (101), rc 100 with a named killer that did not fail,
-# a signal, a docker or disk refusal.
+# a signal, a docker or disk refusal. A log that holds the refusal of the node-spawning tests
+# (`PIGEON_NODE_BIN is not set`) is ERROR first, whatever the exit code and the FAIL lines say:
+# a row that runs its tests with the variable unset (no reader in its selection) must never get a
+# kill from tests that failed only because they found no node, so a reader the derivation missed
+# turns the run red instead of yielding a kill against the unmutated baseline node. The same
+# function classifies the old logs of a resume, so a carried row is checked again.
 gm_classify_nextest() {
   _gm_log=$1
   _gm_rc=$2
   _gm_kind=$3
   _gm_killers=$4
+  if grep -qF 'PIGEON_NODE_BIN is not set' "$_gm_log" 2>/dev/null; then echo ERROR; return 0; fi
   case "$_gm_rc" in
     0) echo SURVIVED; return 0 ;;
     100) ;;

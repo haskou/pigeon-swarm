@@ -170,6 +170,11 @@ gm_main() {
   gm_check_patches
   gm_decide_row_skips
   gm_check_killers
+  # The readers of the prebuilt node are read from the worktree after the card tier and before the first
+  # patch (H0 below equals the start hash, so the derivation saw the tree the mutants start from), and
+  # after the lists, which are one input of the decision of every row.
+  gm_derive_readers
+  gm_decide_prebuild
   gm_baseline
   gm_env_preflight
   GM_H0=$(gm_tree_hash "$GM_WORK/snap-h0") || gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "the tree could not be hashed"

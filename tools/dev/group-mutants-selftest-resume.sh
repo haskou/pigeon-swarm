@@ -40,6 +40,8 @@ ALL_CASES+=(
   resume_stops_when_the_carry_of_a_row_fails resume_stops_when_the_carry_of_the_tier_fails
   resume_carries_the_listed_tests_of_a_generated_row resume_runs_a_generated_row_when_the_old_list_is_missing
   resume_refuses_when_a_newer_run_with_invalid_facts_was_red
+  carried_row_does_not_seed_a_list_key resume_reclassifies_a_not_set_log_as_error
+  resume_runs_the_tier_when_the_readers_script_differs
 )
 
 PLANTS+=(
@@ -829,4 +831,56 @@ case_resume_refuses_when_a_newer_run_with_invalid_facts_was_red() {
   expect_refused "$RD1" "an older green record with a newer red run of invalid facts"
   expect_out 'newer run'
 }
+
+# --- the prebuilt node only for a row that reads it (PS-1162) ----------------------------------
+
+# A carried row runs no list and seeds no key: the resume lists once, for the row that runs, into its own run
+# directory, and the carried row has no list file there.
+case_carried_row_does_not_seed_a_list_key() {
+  disk_stopped_run carriedlist
+  resume_with_room "$RD1"
+  expect_rc 1
+  local rd2
+  rd2=$(last_rd)
+  [ "$(grep -c 'cargo nextest list' "$FK/calls.log")" = 1 ] || fail "the resume did not list exactly once: $(grep -c 'cargo nextest list' "$FK/calls.log")"
+  [ ! -e "$rd2/list-m1.out" ] || fail "a carried row got a list"
+  [ -s "$rd2/list-m2.out" ] || fail "the row that runs has no list of its own"
+}
+
+# The classifier of a resume reads the old log of a carried row again: a log that holds the refusal of the
+# node-spawning tests is ERROR whatever its record line says. The record line is rewritten with the digest of the
+# changed log (else the line would not match and the row would run again for another reason).
+case_resume_reclassifies_a_not_set_log_as_error() {
+  RESUME_LIB=''
+  RESUME_EXPORT=''
+  RESUME_SHIM=''
+  fx_new resumenotset
+  node_list
+  one mf_node_nextest n1 nodekill
+  expect_rc 0
+  RD1=$(last_rd)
+  local old new
+  old=$(sed -n 's/^row n1 KILLED .* logs=//p' "$RD1/resume-record.txt")
+  # shellcheck disable=SC2016 # the text holds literal backticks
+  printf 'PIGEON_NODE_BIN is not set: run the tests through `just test` or `just node-prebuild` first\n' >>"$RD1/n1/run1.log"
+  mkdir -p "$FX/work"
+  new=$(export GM_WORK=$FX/work; gm_row_runs "$RD1" n1 1 && printf '%s' "$GM_ROW_LOGS")
+  if [ -z "$old" ] || [ -z "$new" ] || [ "$old" = "$new" ]; then fail "the digest of the changed log was not computed ($old, $new)"; fi
+  rec_rewrite "$RD1" "[line.replace('logs=$old', 'logs=$new') if line.startswith('row ') else line for line in lines]"
+  wait_a_second
+  run_gm_resume "$RD1"
+  expect_row_runs
+  expect_out ' KILLED free-kib'
+}
+
+# The readers script is a part of the runner that the resume record binds: one more comment line in it changes the
+# runner digest, so the tier runs again.
+mut_readers_part() {
+  part_lib_copy
+  cp "$libdir/group-mutants-readers.py" "$FX/lib/"
+  { sed '$d' "$FX/lib/group-mutants-readers.py"; echo '# one more comment line'; echo '# end of group-mutants-readers.py'; } >"$FX/lib/cut"
+  mv "$FX/lib/cut" "$FX/lib/group-mutants-readers.py"
+  RESUME_LIB=$FX/lib
+}
+case_resume_runs_the_tier_when_the_readers_script_differs() { resume_tier_case tierreaders mut_readers_part; }
 # end of group-mutants-selftest-resume.sh

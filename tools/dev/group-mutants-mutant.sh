@@ -40,7 +40,7 @@ gm_start_disk_check() {
 
 # gm_run_killer <index> <attempt>: runs the killer command in a mutant container into its own
 # log (in this shell: a signal must reach the runner, not a subshell) and sets GM_RK_VERDICT and
-# GM_RK_FAILS.
+# GM_RK_FAILS. A row that builds no node runs it with PIGEON_NODE_BIN unset (gm_nextest_argv).
 gm_run_killer() {
   _gm_i=$1
   _gm_log=$GM_RUN_DIR/${GM_M_ID[$_gm_i]}/run$2.log
@@ -49,7 +49,7 @@ gm_run_killer() {
     _gm_rc=$?
     GM_RK_OUT=$(gm_classify_just "$_gm_log" "$_gm_rc" "${GM_M_EXPECT_RC[$_gm_i]}" "${GM_M_EXPECT_LINE[$_gm_i]}")
   else
-    gm_nextest_argv run "${GM_M_SELECT[$_gm_i]}" "${GM_M_FILTER[$_gm_i]}"
+    gm_nextest_argv run "${GM_M_SELECT[$_gm_i]}" "${GM_M_FILTER[$_gm_i]}" "$(gm_row_node_flag "$_gm_i")"
     gm_dev_mutant "${GM_ARGV[@]}" >"$_gm_log" 2>&1
     _gm_rc=$?
     GM_RK_OUT=$(gm_classify_nextest "$_gm_log" "$_gm_rc" "${GM_M_KIND[$_gm_i]}" "${GM_M_KILLERS[$_gm_i]}")
@@ -116,7 +116,9 @@ gm_build_check() {
 }
 
 # gm_one_mutant <index>: the steps of the holder, section 3.3 item 5, with the two visibility checks. Sets GM_VERDICT
-# and GM_FAILS. A refusal inside exits the run with its named code.
+# and GM_FAILS. A refusal inside exits the run with its named code. The prebuilt node is built twice, after the patch
+# and after the revert, or not at all: one value (gm_row_node_flag, read once before the patch) decides both, so no
+# path builds the mutated node without building it again from the reverted tree.
 # shellcheck disable=SC2034 # the verdict, the failing names and the applied patch are read by gm_main and gm_apply
 gm_one_mutant() {
   _gm_i=$1
@@ -125,6 +127,7 @@ gm_one_mutant() {
   GM_VERDICT=ERROR
   GM_FAILS=''
   GM_REVERT_BAD=0
+  _gm_node=$(gm_row_node_flag "$_gm_i")
   gm_disk_check
   gm_verify_tree "before $_gm_id"
   cp "$GM_WORK/snap-now" "$GM_WORK/snap-before"
@@ -146,8 +149,9 @@ gm_one_mutant() {
   gm_require_visible "$_gm_i" after-apply
   gm_build_check "$_gm_i" build1
   _gm_built=$?
-  # The prebuilt node of the mutated tree: a compile error in it is UNVIABLE, any other failure ERROR.
-  if [ "$_gm_built" = 0 ] && [ "${GM_M_KIND[$_gm_i]}" != just ]; then
+  # The prebuilt node of the mutated tree, for a row that reads it: a compile error in it is UNVIABLE, any other
+  # failure ERROR. A mutant that breaks only the node build is no test failure of a row that never runs the node.
+  if [ "$_gm_built" = 0 ] && [ "${GM_M_KIND[$_gm_i]}" != just ] && [ "$_gm_node" = 1 ]; then
     if ! gm_dev_mutant just node-prebuild >"$GM_RUN_DIR/$_gm_id/prebuild1.log" 2>&1; then
       if gm_compile_error "$GM_RUN_DIR/$_gm_id/prebuild1.log"; then _gm_built=1; else _gm_built=3; fi
     fi
@@ -181,8 +185,9 @@ gm_one_mutant() {
   gm_revert || gm_die "$GM_EX_TREE_MISMATCH" TREE-MISMATCH "$_gm_id: git apply -R failed"
   gm_require_visible "$_gm_i" after-revert
   if [ "${GM_M_KIND[$_gm_i]}" != just ]; then
-    # Without both rebuilds the volume may still hold the mutant's artifacts: the run stops.
-    if ! gm_dev_mutant just node-prebuild >"$GM_RUN_DIR/$_gm_id/prebuild2.log" 2>&1; then
+    # Without both rebuilds the volume may still hold the mutant's artifacts: the run stops. The node build is the
+    # one of the gate above; the build of the selection after the revert runs for every row.
+    if [ "$_gm_node" = 1 ] && ! gm_dev_mutant just node-prebuild >"$GM_RUN_DIR/$_gm_id/prebuild2.log" 2>&1; then
       GM_VERDICT=NOT-REBUILT
       GM_REVERT_BAD=1
     fi

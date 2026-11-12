@@ -6,8 +6,8 @@
 #
 # It applies each patch of the manifest to the group worktree itself, runs the patch's named
 # killer tests on the group's own target volume, reverts, and proves after every revert that the
-# tree is byte for byte what it was. Order: card tier, patch and killer checks, baseline, mutants,
-# `ci-crate-review` last. It never clones a volume, never builds into the shared `pigeon-target`
+# tree is byte for byte what it was. Order: card tier, patch and killer checks, the readers of the
+# prebuilt node, baseline, mutants, `ci-crate-review` last. It never clones a volume, never builds into the shared `pigeon-target`
 # and never lowers DEV_MIN_FREE_GB. Every check is in tools/dev/group-mutants-lib.sh and the parts it
 # sources (group-mutants-*.sh, with the Python in group-mutants-*.py); the self-test is
 # tools/dev/group-mutants-selftest.sh. `--resume <run dir>` names the run directory of a stopped run
@@ -37,7 +37,7 @@ if [ "${1-}" != --self-copy ]; then
     "$here/group-mutants-resume.sh" "$here/group-mutants-skip.sh" "$here/group-mutants-run.sh" "$here/group-mutants-manifest.py" \
     "$here/group-mutants-tree-hash.py" "$here/group-mutants-patch-files.py" "$here/group-mutants-package-of.py" \
     "$here/group-mutants-stray-paths.py" "$here/group-mutants-sha256.py" "$here/group-mutants-env-digest.py" \
-    "$here/disk-guard.sh" "$self_dir/" ||
+    "$here/group-mutants-readers.py" "$here/disk-guard.sh" "$self_dir/" ||
     ! echo "$$" >"$self_dir/owner"; then
     rm -rf "$self_dir"
     echo "group-mutants: could not copy the runner to $self_dir" >&2

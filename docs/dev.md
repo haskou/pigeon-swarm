@@ -712,7 +712,9 @@ one that builds the tests: the test build switches on the `test-support` feature
 which links the same package with those features, cannot replace it. `just test`,
 `ci-crate` (both modes; the review mode builds after its clean) and
 `tools/dev/mutate.sh` (before the baseline and before every patch, so a mutant of
-the node is tested against its own node) run it first. Other commands that run these
+the node is tested against its own node) run it first. The in-place group mutant runner
+(below, "Group-run mutants in place") builds it only for the rows whose tests can reach it, and runs the
+other rows with `PIGEON_NODE_BIN` unset. Other commands that run these
 tests, for example `./dev cargo nextest run -p pigeon-sdk -E 'binary(node_wire)'`,
 need `./dev just node-prebuild` once and `./dev env PIGEON_NODE_BIN=/target/prebuilt/pigeon-node cargo nextest run ...`.
 
@@ -1539,12 +1541,14 @@ the mutant stage, else DISK-REFUSED, exit 83, before any stage: a run that would
 longer spends a full card tier first, and the clean comes first because it frees space; the
 figure is the `free-kib-start` line of the report); the card tier (`just flows`,
 `just reuse`, `just ci-crate <crates>`, then each `extra` stage, compiler cache on); a check of
-every patch with git; the killer list; the baseline; the mutants; `just ci-crate-review` last,
+every patch with git; the killer lists (one `cargo nextest list` per distinct selection and filter, below); the
+reader derivation (which rows build the node, below); the baseline; the mutants; `just ci-crate-review` last,
 whose clean and sweep purge every mutant artifact from the volume. No mutant runs after a red
 tier. `--resume <run dir>` (section "Resume a stopped run", below) skips the `ci-crate` and `extra`
 stages and the rows that a stopped run proved, and nothing else. Logs and a report (worktree, HEAD, the full tree hash, the volume, the sha256 of the
 manifest, of each patch and of the runner, its parts and its disk-guard copy, the free disk before each patch, each verdict with the
-names of the failing tests, and for a generated mutant the listed tests) go to the `outdir` of the manifest, one file per step; each verdict
+names of the failing tests, for a generated mutant the listed tests, the reader set with the file that made each package a reader, and one
+`prebuild ran` or `prebuild skipped` line per row) go to the `outdir` of the manifest, one file per step; each verdict
 line is printed as soon as the mutant is done.
 
 The manifest is strict text, one record per line; blank lines and `#` lines are skipped, and an
@@ -1588,11 +1592,13 @@ build; `cargo test --no-run` for the
 selection must succeed (else UNVIABLE) and its own log must show `Compiling <package>` for the
 package of every patched file (any extension: a `.proto` or an `include_str!` input counts; the
 package is read from the nearest `[package].name`, any `Compiling` line when there is none), else
-NOT-REBUILT; `just node-prebuild` (the tests spawn the prebuilt node, which a package clean does
-not touch); the killer command, once or three times; the patch is reverted and the files touched,
+NOT-REBUILT; for a reader row only, `just node-prebuild` (its tests spawn the prebuilt node, which a package
+clean does not touch; the subsection "Which rows build the prebuilt node, and the lists" says which rows are readers); the killer command, once or three
+times; the patch is reverted and the files touched,
 and the same container check passes again (the time too: cargo decides what to rebuild from it, so
 a container that kept an old time could leave the mutant's node binary in the prebuilt folder);
-`just node-prebuild` again; the same `cargo test --no-run` again with the same `Compiling`
+`just node-prebuild` again, for a reader row (one decision gates both node builds of a row: no row builds the
+mutated node without building it again from the reverted tree); the same `cargo test --no-run` again with the same `Compiling`
 evidence (the next mutant starts from unmutated artifacts); and the tree hash must equal the first
 one again, else the run stops red and the in-flight marker stays. Every mutant call runs with
 `DEV_SCCACHE=0` and `-e CARGO_INCREMENTAL=0` (nothing reaches the shared compiler cache and no
@@ -1629,14 +1635,14 @@ Named exits, each with its own number; a refusal comes before any mutant build:
 | 83 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, zero or not a whole number; or, at the start (after the stale-volume clean, before the card tier), free disk below `DEV_MIN_FREE_GB` plus 5 GiB |
 | 84 | TIER-RED | a card-tier stage is red: no mutant, no review |
 | 85 | PATCH-REFUSED | git refuses the patch, or it is outside the rules above |
-| 86 | KILLER-UNLISTED | `cargo nextest list` fails, or does not list a named killer (kind `generated`: lists nothing) |
-| 87 | BASELINE-RED | the killer command is red on the unmutated tree |
+| 86 | KILLER-UNLISTED | `cargo nextest list` fails (the message names every row of its key), or does not list a named killer of the row (kind `generated`: lists nothing) |
+| 87 | BASELINE-RED | the killer command is red on the unmutated tree (also: a row without a reader that needs the node, `PIGEON_NODE_BIN is not set`) |
 | 88 | ENV-PREFLIGHT | a mutant container lacks `CARGO_INCREMENTAL=0` or shows a compiler wrapper variable |
 | 89 | DISK-STOP | free disk below `DEV_MIN_FREE_GB` plus 5 GiB before a patch |
 | 90 | TREE-MISMATCH | the tree hash differs from the first one (the marker stays) |
 | 91 | PATCH-NO-OP | the patch leaves the tree unchanged |
 | 92 | INTERRUPTED | INT, TERM or HUP: the patch in flight was reverted and the tree re-hashed (the marker stays); or the container did not show the files of the patch with the host's content hash and modification time within the wait (30 reads, one second apart) after the apply or after the revert, or the check itself failed: the mutant is ERROR and no build ran on them; after the apply the patch is reverted; after the revert the volume may still hold the mutant's artifacts, so the marker stays (the next run empties the volume first) and no review runs |
-| 93 | REVERT-NOT-REBUILT | after a revert `just node-prebuild` or the rebuild failed or showed no `Compiling` line: the volume may hold the mutant; the run stops, the marker stays, no review |
+| 93 | REVERT-NOT-REBUILT | after a revert `just node-prebuild` (a reader row) or the rebuild failed or showed no `Compiling` line: the volume may hold the mutant; the run stops, the marker stays, no review |
 | 94 | RESUME-REFUSED | the run directory named by `--resume` fails a check of "Resume a stopped run" (before any stage and before any `./dev` call), or a file of it that is a link when the run reads it later |
 | 95 | WRITE-FAILED | a record line, a carried log or list, or the folder of a row could not be written into the run directory (a full scratch disk); the row gets no verdict line and no mutant runs after it, the marker stays when it was written, no review |
 
@@ -1648,6 +1654,65 @@ costs time, never a stale artifact) and removes it; a green review removes it at
 first tree hash, the run folder and the id of the mutant in flight. The marker is written where it was
 (after the tier, before the first patch); a run that stopped after its tier therefore leaves it, and the next
 run, a resume included, empties the volume first.
+
+#### Which rows build the prebuilt node, and the lists
+
+Only the tests of a reader package can reach the prebuilt node (`crates/sdk/tests/support/node_process.rs`
+and `crates/cli/tests/notice_support/node_process.rs`, section "Prebuilt node and the two passes"). The runner
+therefore builds it for a row (`just node-prebuild` after the patch and again after the revert, as one decision)
+only when the row is a reader. Every other row builds no node, and its baseline, every killer run and every
+repeat run the fixed text `sh -c 'unset PIGEON_NODE_BIN; exec "$@"'` (selection and filter are arguments), which
+also clears a value the environment brought: the node is unreachable for that row, and a test that spawns it
+panics with `PIGEON_NODE_BIN is not set`. For every row, reader or not, the Compiling-line proof of the build
+after the revert, both visibility checks and the tree hash after the revert stay unchanged, and
+`ci-crate-review` still cleans and rebuilds last. A mutant that breaks only the build of the node is not
+detected by a non-reader row (it is not a test of that row): it ends KILLED or SURVIVED on its own tests.
+
+How the readers are derived. `tools/dev/group-mutants-readers.py <worktree>` runs once, on the group worktree
+(never on the main tree or the directory the runner started in), after the card tier and the killer lists and
+before the baseline; the tree hash of the start equals H0, so the derivation saw the tree the mutants start from.
+The script is a part of the runner: it is in the self-copy, in the list of parts the library refuses to load
+without, and in the runner digest that a resume binds.
+
+- The reader set is every workspace package that owns a file holding the text `PIGEON_NODE_BIN` or the path
+  text `prebuilt/pigeon-node`. Every regular file under the root of every workspace member is read (`src/`,
+  `tests/`, `benches/`, `examples/`, `build.rs` and anything else; only the `target/` folder at the member root is
+  skipped), and each hit is mapped to its package by `group-mutants-package-of.py`. A file pulled in through a
+  literal `#[path = "..."]` (also inside `cfg_attr`) or `include!`, `include_str!` or `include_bytes!` makes the
+  including package a reader when the target holds the text, wherever the target lies (another member, or outside
+  every member). The files reached through the `mod name;` declarations of an included file count too, at any
+  depth (`name.rs` and `name/mod.rs`, under the folder of the file and under the folder named after it, a
+  superset): the cli notice support reaches `node_process.rs` that way. A target that does not exist is ignored. A dynamic include (`env!`, `concat!`) has no literal:
+  it is closed by the baseline below.
+- Every workspace package that depends on a reader is a reader, through any dependency table (`dependencies`,
+  `dev-dependencies`, `build-dependencies`, `target.*` tables), a `package =` rename, an entry inherited with
+  `workspace = true` and a path, and transitively.
+- A row is a reader too when it is selected by `manifest=` (its packages are not known), when a `pkg=` word is not
+  a workspace member, when its list (the `list-<id>.out` of the row) shows a binary of a reader package, or when a
+  list line does not parse.
+- It fails closed: when the script fails, prints a line the runner does not know, stops before its last line,
+  finds a symlink or a file that is not regular under a member root, a manifest that does not parse, a member
+  without a manifest, a hit whose owner is not a workspace member (or that maps to no package), or when the
+  reader set is empty, every row is a reader and the report says why (`readers: every row is a reader: <reason>`).
+- The report prints `reader-set <package> <file or depends-on edge>` for every reader package and, for every
+  row, `row <id> prebuild ran (<reason>)` or `row <id> prebuild skipped (<reason>)` (a row of kind `just`, or one
+  that a resume carried, is skipped too).
+
+The unset-variable rule. A log that holds `PIGEON_NODE_BIN is not set` is ERROR for every nextest row, hand or
+generated, whatever its exit code and its FAIL lines say; the check comes first in the classifier, which a resume
+also uses on the old logs of a carried row. A reader that the derivation missed (for example through a dynamic
+include) therefore never yields a kill against the unmutated baseline node: the baseline of its row runs
+with the variable unset, goes red with exit 87 BASELINE-RED before any patch, and the message says that the
+derivation missed a reader. The self-test ties the text to the two `node_process.rs` sources.
+
+The lists. A row's killers are checked against `cargo nextest list` run on the unmutated tree, before any patch,
+once per key: the exact selection string plus the exact filter string (the unit separator joins them; the key
+file is matched as whole lines, so a key that starts with another one is its own). The first row of a key runs the
+list; every row of the key, that one included, gets a byte copy as `list-<id>.out` and `list-<id>.err` and checks
+its own killers against its own copy (kind `generated`: that the copy is not empty) and writes its own `listed
+<id>` line. A failed list stops the run with exit 86 KILLER-UNLISTED naming every row of the key, and each keeps
+its copy. A row that a resume carried never lists and never starts a key.
+
 
 #### Resume a stopped run
 
@@ -1750,7 +1815,7 @@ a path that does not exist refused; planted: the check that the path is listed d
 symlink check dropped, `--exclude-standard` in the list), an untracked file that changes between hashes, a file hidden
 only by `.git/info/exclude`, an assume-unchanged file, a passing killer next to another failure, a
 disk value planted under the threshold before the second patch, a red tier that runs no mutant,
-the whole call order (tier, lists, baseline, preflight, mutants, review last), no volume create or
+the whole call order (tier, lists, baseline, preflight, mutants, review last; one list for two rows with the same selection and filter), no volume create or
 clone call, the mutant environment on every mutant call and only on those, a signal in the middle
 of a mutant that leaves the tree equal to the first hash, a present marker, the real runner with
 its self-copy and its literal bindings (variables of the environment are ignored), the container
@@ -1758,7 +1823,7 @@ that shows the patched files late (a fake hasher answers a wrong hash for the fi
 container loop retries and the verdict is right; the same for the modification time), the container
 that never shows them after the apply, after the revert or with the host time (exit 92, mutant ERROR,
 no build, no review), a file the host lacks that the container shows, a compile error that names a
-missing patched file (ERROR, never UNVIABLE), a stale-volume clean that leaves an entry, and one whose listing fails (TIER-RED, the marker stays, an error never reads as an empty folder). The cases of the start disk check and of the
+missing patched file (ERROR, never UNVIABLE), a stale-volume clean that leaves an entry, and one whose listing fails (TIER-RED, the marker stays, an error never reads as an empty folder). The cases of the reader derivation and of the unset variable: the derivation on small workspaces (a hit in `src/`, `build.rs` or `benches/`; a literal `#[path]` and an `include!` of a file outside every member; a file reached only through the `mod` declarations of an included file (a module root and a file that is not one, the including package not depending on the owner), and an inline module or a missing module file that pulls nothing in; a missing target ignored; dependents by workspace entry, rename, dev table, target table and a second hop), every fail-closed rule (an empty set, a hit under a manifest that does not parse or under a nested package that is no member, a symlink, a script that fails, prints an unknown line, stops before `end` or prints a reader without a reason), a row selected by `manifest=` or naming a package that is no member, a list that shows a binary of a reader package or a line that does not parse, the derivation run on the worktree while the runner stands in the main tree, the report lines; a reader row that builds the node twice, a non-reader row that builds none (the call sequence has no `node-prebuild`; the build after the revert, the visibility check and the hash stay), a mutant that breaks only the build of the node, on a non-reader row, ending SURVIVED and never UNVIABLE, one run with both, the baseline, every killer run and every repeat of a non-reader row with the variable unset (the fake container runs the runner's own text with a stale value in the environment and a cargo that reports it), a missed reader that turns the baseline red before any patch, the refusal text as ERROR for a hand row and a generated row, the text tied to both `node_process.rs` sources; one list for rows with the same selection and filter and one for a key that only starts with another, each row checked against the list of its own key, a failed list that names every row of its key; and, in the resume file, a carried row that starts no list key, an old log with the refusal text that is not carried, and a changed readers script that makes the tier run again. The cases of the start disk check and of the
 resume record are in `tools/dev/group-mutants-selftest-resume.sh`, which the main file sources: the disk refused one
 KiB below 15 GiB and accepted at 15 GiB, the check that follows the stale-volume clean; a real first run, then one
 changed input, then a resume: one byte of the tree, an untracked file, `main`, the crates, the extras, the volume, a
@@ -1779,12 +1844,12 @@ of the self-test (its length is printed at the end of the run and is not written
 untracked-file plants named above, and: the revert hash check dropped, any
 nonzero exit counted as a kill, the build exit ignored, any build failure counted as unviable, the
 killer list check dropped, `touch`
-dropped, the rebuild after the revert dropped, `just node-prebuild` after the revert dropped,
+dropped, the rebuild after the revert dropped, `just node-prebuild` after the revert dropped (on a reader row),
 mutants after a red tier, the review before the mutants, `DEV_MIN_FREE_GB=0` accepted,
 `--exclude-standard` in the hash, the INT, TERM and HUP traps dropped (one plant each), a non-Rust patched file with no `Compiling`
 requirement, a failed rebuild after a revert that does not stop the run, a recipe baseline keyed
 without `expect-line`, the baseline list of done keys matched as a substring, the volume not rechecked before a patch, the marker ignored, a timeout counted as a
-kill, the part check dropped, the tree hash length check dropped, the tree hash hex check dropped, the visibility check after the apply dropped, after the revert dropped, the container hash never compared, a missing patched file counted as unviable, the container time never compared, the absent branch of the container check dropped, the stale-volume clean that leaves entries unchecked, its exit status ignored, the clean that removes the mount point; for the resume record, one plant for each comparison of the facts that is dropped (the tree, `main` and `base`, the crates, the extras, the volume, the runner, the image, the environment), one for each prefix of the environment digest, and one for the fact validation, the patch hash, the plan hash, a verdict other than KILLED accepted, the log re-classification, a red tier written green, the tier re-hash, the tier logs not compared, the whole-line match turned into a substring match, the checks of the source directory, the newer-run scan, the carried tier logs and row logs, the review skipped when every row is carried over, `flows` and `reuse` skipped with the tier, the start floor of 10 GiB instead of 15, the start disk check before the stale-volume clean, the per-patch disk check removed, the resume directory read from the environment, the carry failure of a row or of the tier ignored, the tier or row line of a run with invalid facts not written, the listed tests of a carried row not carried, and a generated row with no old list carried; the no-op copy comes first and must stay green) and requires each to be caught. The fake
+kill, the part check dropped, the tree hash length check dropped, the tree hash hex check dropped, the visibility check after the apply dropped, after the revert dropped, the container hash never compared, a missing patched file counted as unviable, the container time never compared, the absent branch of the container check dropped, the stale-volume clean that leaves entries unchecked, its exit status ignored, the clean that removes the mount point; for the prebuilt node and the lists, one plant for each of: the second node build skipped while the first stays, the first kept on a row without a reader, the export form kept in the baseline or in the killer run of a row without a reader, the gate that defaults to skip, the refusal counted as a kill, the refusal check placed after the kill paths, the refusal text of the classifier changed, killers checked against the list of another key, a list key without the filter, a key matched as a substring, a failed list that names one row, a carried row that lists, a `manifest=` row taken for a non-reader, a package that is no member taken for a non-reader, a listed binary of a reader package ignored, an empty reader set accepted, a derivation error read as an empty set, output cut short accepted, the derivation run on the start directory, a reader set that is always empty, the dependents closure dropped, a hit in `src/` ignored, the `mod` declarations of an included file not followed, a hit owner that is no member accepted, and the readers script left out of the parts; for the resume record, one plant for each comparison of the facts that is dropped (the tree, `main` and `base`, the crates, the extras, the volume, the runner, the image, the environment), one for each prefix of the environment digest, and one for the fact validation, the patch hash, the plan hash, a verdict other than KILLED accepted, the log re-classification, a red tier written green, the tier re-hash, the tier logs not compared, the whole-line match turned into a substring match, the checks of the source directory, the newer-run scan, the carried tier logs and row logs, the review skipped when every row is carried over, `flows` and `reuse` skipped with the tier, the start floor of 10 GiB instead of 15, the start disk check before the stale-volume clean, the per-patch disk check removed, the resume directory read from the environment, the carry failure of a row or of the tier ignored, the tier or row line of a run with invalid facts not written, the listed tests of a carried row not carried, and a generated row with no old list carried; the no-op copy comes first and must stay green) and requires each to be caught. The fake
 `touch` models the one fact that matters: cargo recompiles a package only when a file of it was
 touched since the last build.
 

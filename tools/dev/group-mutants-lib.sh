@@ -13,10 +13,14 @@
 #   - each patch is checked with git before it is applied and may only edit tracked files or
 #     untracked regular files that .gitignore leaves visible (a new file of the group tree);
 #   - every named killer test must be listed by `cargo nextest list` and the unmutated tree must
-#     pass the killer command (a filter that selects the wrong test proves nothing);
+#     pass the killer command (a filter that selects the wrong test proves nothing); a list runs once per
+#     selection and filter, and every row checks its own copy;
 #   - a mutant is KILLED only by a FAIL line of every named killer test, never by a bare exit
 #     code (a timeout and a compile error share the code of a failure);
 #   - every patched package must show a `Compiling` line after the patch and after the revert;
+#   - the prebuilt node is built (after the patch and after the revert, together) only for a row whose
+#     selection holds a package whose tests can reach it (group-mutants-readers.py); every other row
+#     runs its tests with PIGEON_NODE_BIN unset, and a log that says so is an ERROR, never a kill;
 #   - no build runs before the container shows every patched file with the host's content hash
 #     (after the apply and after the revert; a timeout stops the run, exit 92); the modification time
 #     is compared too, so a prebuilt node cannot keep a mutant's artifact as fresh;
@@ -37,7 +41,7 @@
 #   group-mutants-run.sh         the card-tier stages, the signal handlers and gm_main
 # The Python is in files next to this one, each run as `python3 -I <file>` (the pattern of
 # tools/dev/mutants-gen-*.py): group-mutants-manifest.py, -tree-hash.py, -patch-files.py,
-# -package-of.py, -stray-paths.py, -sha256.py and -env-digest.py. A copy of the runner holds every one of them.
+# -package-of.py, -readers.py, -stray-paths.py, -sha256.py and -env-digest.py. A copy of the runner holds every one of them.
 #
 # Parameters bound by the runner (literals in tools/dev/group-mutants.sh, never read from the
 # environment) and by the self-test (fakes): GM_DEV (the ./dev command, run from the worktree),
@@ -90,6 +94,11 @@ GM_M_PATCH_SHA=()
 GM_M_SKIP=()
 GM_M_SKIP_LINE=()
 GM_M_SKIP_FAILS=()
+# The reader derivation (group-mutants-preflight.sh): the workspace members, the packages whose tests
+# can reach the prebuilt node, and the reason when every row must be taken for a reader.
+GM_MEMBER_PKGS=''
+GM_READER_PKGS=''
+GM_READERS_ALL=''
 GM_APPLIED=0
 GM_REVERT_BAD=0
 GM_APPLIED_PATCH=''
@@ -103,6 +112,7 @@ GM_PY_MANIFEST=$GM_LIB_DIR/group-mutants-manifest.py
 GM_PY_TREE_HASH=$GM_LIB_DIR/group-mutants-tree-hash.py
 GM_PY_PATCH_FILES=$GM_LIB_DIR/group-mutants-patch-files.py
 GM_PY_PACKAGE_OF=$GM_LIB_DIR/group-mutants-package-of.py
+GM_PY_READERS=$GM_LIB_DIR/group-mutants-readers.py
 GM_PY_STRAY_PATHS=$GM_LIB_DIR/group-mutants-stray-paths.py
 GM_PY_SHA256=$GM_LIB_DIR/group-mutants-sha256.py
 GM_PY_ENV_DIGEST=$GM_LIB_DIR/group-mutants-env-digest.py
@@ -285,6 +295,9 @@ gm_load_plan() {
   GM_M_EXPECT_LINE=()
   GM_M_FILES=()
   GM_M_REQUIRED=()
+  # One value per row, 0 only for a row that runs no node build; an unset entry means the node is built
+  # (group-mutants-preflight.sh, gm_row_node_flag).
+  GM_M_PREBUILD=()
   GM_CRATES=''
   while IFS=$'\t' read -r _gm_a _gm_b _gm_c _gm_d _gm_e _gm_f _gm_g _gm_h _gm_i _gm_j _gm_k _gm_l; do
     case "$_gm_a" in
@@ -316,7 +329,7 @@ GM_PARTS=(
   group-mutants-mutant.sh group-mutants-resume.sh group-mutants-skip.sh group-mutants-run.sh
   group-mutants-manifest.py group-mutants-tree-hash.py group-mutants-patch-files.py
   group-mutants-package-of.py group-mutants-stray-paths.py group-mutants-sha256.py
-  group-mutants-env-digest.py
+  group-mutants-env-digest.py group-mutants-readers.py
 )
 
 # gm_check_parts: 0 when every part of GM_PARTS passes the checks above; names the first that fails.

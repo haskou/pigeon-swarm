@@ -235,6 +235,11 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(ProptestConfig {
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
         /// T4: a test-cost header has one encoding, for every salt: the read
         /// keeps the 30 bytes, and the writer gives the same 30 bytes.
         #[test]

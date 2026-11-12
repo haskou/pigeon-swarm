@@ -246,6 +246,11 @@ fn rendered(byte: u8, upper: bool, separators: Vec<char>) -> String {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
     /// Every accepted rendering (any case, any grouping with the pinned
     /// separators) yields exactly the canonical seed it was rendered from,
     /// and normalizing is idempotent: the result parses to itself again.

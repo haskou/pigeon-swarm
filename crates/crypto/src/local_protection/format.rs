@@ -416,7 +416,11 @@ mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(32))]
+        #![proptest_config(ProptestConfig {
+            cases: 32,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
 
         /// One value has one encoding (card PS-863, from PS-850): a record the
         /// reader accepts is exactly what the writer writes for the value read.

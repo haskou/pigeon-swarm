@@ -2,4 +2,4 @@
 # Reviewed SHA-256 digest of every file below crates/crypto/src/keys/ (PS-785,
 # plan D8 escape E6). tests/it/keys_digest.rs recomputes it; update the line below
 # only after a reviewer has read the change to the key adapter.
-19549b6800e6afb8fbe572581e3c17a23e9cd17f5f6f8e9d6b70be8ba9bdc7ef
+2cf46810d1ed81a95c2fb3e168e0a60b22c7f7137b43095e6ed2c0355348597d

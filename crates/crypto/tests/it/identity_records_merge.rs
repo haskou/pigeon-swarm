@@ -110,6 +110,11 @@ fn active_keys(set: &DeviceSet) -> BTreeSet<[u8; 33]> {
 }
 
 proptest! {
+    #![proptest_config(Config {
+        failure_persistence: None,
+        ..Config::default()
+    })]
+
     /// The criterion: whatever the order and grouping of merges, every key
     /// revoked in any input is revoked in the result and active under no id.
     #[test]
@@ -265,7 +270,11 @@ fn node_receives(
 }
 
 proptest! {
-    #![proptest_config(Config::with_cases(64))]
+    #![proptest_config(Config {
+        cases: 64,
+        failure_persistence: None,
+        ..Config::default()
+    })]
 
     /// ADR 0011 section 2.6, merge list, point 6, the client form of the order proptest of
     /// ADR 0014 section 5 F4: for any arrival order of genuinely signed lists

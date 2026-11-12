@@ -51,6 +51,11 @@ fn libsignal_accepts_noncanonical_keys_still_true() {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
     /// Every honest key (a base-point multiple) is accepted, and its bit-255
     /// alias is not, so the generator of the one-value-one-encoding property of
     /// `tests/it/identity_vectors.rs` is not vacuous.

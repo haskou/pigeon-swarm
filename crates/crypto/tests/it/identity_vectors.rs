@@ -276,6 +276,11 @@ fn coordinate_strategy() -> impl Strategy<Value = [u8; 32]> {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
     /// Whatever is accepted is in the canonical encoding and is the only
     /// accepted encoding of its point through the two known aliases.
     #[test]

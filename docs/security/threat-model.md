@@ -486,7 +486,7 @@ The approval screen shows the whole operation
 The user's own copy of A's key, in the old account's closing state, signs the replacement where A is the only
 administrator (settled); in every other network it counts only if the user confirms Q3(a) (and gets through dummy
 approvals by the seed holder only with Q3(c) as well, below), and until then the
-two-administrator deadlock of [ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration-criterion-4-ps-525-adr-0023)
+two-administrator deadlock of [ADR 0022 §2.8](../adr/0022-account-seal.md#28-owned-nodes-and-network-administration-spec-377)
 stands ([ADR 0023 §2.5, item 2](../adr/0023-node-reclaim-and-administrator-replacement.md#25-replacing-an-administrator-by-the-majority-rule)).
 A replacement is final only when the witnesses finalize it, under the witnessed finality of
 [ADR 0024](../adr/0024-witnessed-governance-finality.md), which is also **Proposed**; until then a conflicting operation

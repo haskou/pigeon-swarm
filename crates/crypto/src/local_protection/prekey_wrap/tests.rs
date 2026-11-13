@@ -12,6 +12,7 @@ use crate::clock::tests::{FixedClock, clock_at_millis};
 use crate::identity::IdentityPrivateKey;
 use crate::keys::test_support::{
     kyber_record_halves, real_curve_private_bytes, real_curve_public_bytes, real_kem_pair_bytes,
+    real_kyber1024_pair_bytes,
 };
 use crate::prekey_batch::generate_one_time_prekeys;
 use crate::prekeys::{
@@ -451,6 +452,30 @@ fn a_kyber_public_key_that_the_secret_key_does_not_embed_is_refused() {
             "{name}"
         );
     }
+}
+
+/// ADR 0012 section 4 card PQ-15, stale state: sealed prekeys whose Kyber prekey
+/// is a real round-3 `Kyber1024` pair (type byte `0x08` on both halves), sealed
+/// with the real key and AAD, do not open into usable prekeys; the same plaintext
+/// with its own ML-KEM-1024 pair opens.
+#[test]
+fn sealed_prekeys_with_a_kyber1024_pair_do_not_open() {
+    let root_key = RootKey::generate(None);
+    let (_, prekeys) = prekeys_holding(1);
+    let canonical = plaintext_of(&prekeys);
+    assert_eq!(canonical[KYBER_PUBLIC_AT], 0x0A);
+    assert!(
+        open_it(&root_key, &sealed_around(&root_key, &canonical)).is_ok(),
+        "control"
+    );
+    let (public, secret) = real_kyber1024_pair_bytes();
+    let mut stale = canonical.clone();
+    stale[KYBER_PUBLIC_AT..KYBER_PUBLIC_AT + 1569].copy_from_slice(&public);
+    stale[KYBER_SECRET_AT..KYBER_SECRET_AT + 3169].copy_from_slice(&secret);
+    assert!(malformed(open_it(
+        &root_key,
+        &sealed_around(&root_key, &stale)
+    )));
 }
 
 /// PS-426: a changed `dk_PKE` or `H(ek)` byte leaves the embedded public key

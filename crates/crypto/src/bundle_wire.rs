@@ -21,8 +21,8 @@
 //! ```
 //!
 //! Every curve key goes through the canonical-form check of ADR 0001 section
-//! 2.9 and the Kyber key must have the length, the type byte `0x08` of
-//! Kyber1024 and reduced coefficients (`KemPublicKey`, FIPS 203 section 7.2),
+//! 2.9 and the Kyber key must have the length, the type byte `0x0A` of
+//! ML-KEM-1024 and reduced coefficients (`KemPublicKey`, FIPS 203 section 7.2),
 //! before the bundle is built; the signatures are checked later, by libsignal, when a session is
 //! started from the bundle.
 
@@ -42,7 +42,7 @@ const WIRE_VERSION: u8 = 2;
 const ONE_TIME_ABSENT: u8 = 0;
 /// Presence byte of a bundle with a one-time prekey.
 const ONE_TIME_PRESENT: u8 = 1;
-/// Serialized Kyber1024 public key: one type byte plus 1568 key bytes.
+/// Serialized ML-KEM-1024 public key: one type byte plus 1568 key bytes.
 pub(crate) const KYBER_PUBLIC_KEY_LEN: usize = KEM_PUBLIC_KEY_LEN;
 /// `XEdDSA` signature length.
 const SIGNATURE_LEN: usize = 64;
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(WIRE_LEN_WITH_ONE_TIME, 1815);
     }
 
-    /// A real serialized Kyber1024 public key, from libsignal's own generator.
+    /// A real serialized ML-KEM-1024 public key, from libsignal's own generator.
     fn real_kyber_key() -> Vec<u8> {
         crate::keys::test_support::real_kem_public_key_bytes()
     }
@@ -200,7 +200,7 @@ mod tests {
         let bytes = real_kyber_key();
         for length in [0, 1, KYBER_PUBLIC_KEY_LEN - 1, KYBER_PUBLIC_KEY_LEN + 1] {
             let mut changed = bytes.clone();
-            changed.resize(length, 0x08);
+            changed.resize(length, 0x0A);
             assert_eq!(
                 KemPublicKey::from_serialized(&changed).err(),
                 Some(CryptoError::InvalidBundle),
@@ -209,12 +209,17 @@ mod tests {
         }
     }
 
-    /// ADR 0014 amendment of PS-310, item (j): a Kyber key whose first
-    /// coefficient is 3329 is a second encoding and the bundle is refused.
-    #[test]
-    fn a_bundle_with_an_unreduced_kyber_coefficient_is_refused() {
+    /// version, registration id, device, presence, signed prekey (id, key,
+    /// signature), Kyber prekey id, then the Kyber key with its type byte.
+    const KYBER_KEY_AT: usize = 1 + 4 + 1 + 1 + (4 + PUBLIC_KEY_LEN + SIGNATURE_LEN) + 4;
+    /// The identity's signature over the Kyber key follows the key.
+    const KYBER_SIGNATURE_AT: usize = KYBER_KEY_AT + KYBER_PUBLIC_KEY_LEN;
+
+    /// The identity of the canonical test seed and the wire bytes of a fresh
+    /// static bundle of its device 1 (no one-time prekey).
+    fn identity_and_bundle_bytes() -> (crate::identity::IdentityPrivateKey, Vec<u8>) {
         use crate::clock::tests::clock_at_millis;
-        use crate::prekeys::{PublicBundle, generate_static_prekeys_with_registration_id};
+        use crate::prekeys::generate_static_prekeys_with_registration_id;
         use crate::registration_id::RegistrationId;
         use crate::seed::Seed;
 
@@ -231,13 +236,56 @@ mod tests {
         .expect("prekeys");
         let bytes = public.to_bytes().expect("bytes");
         assert_eq!(bytes.len(), WIRE_LEN_WITHOUT_ONE_TIME);
-        // version, registration id, device, presence, signed prekey (id, key,
-        // signature), Kyber prekey id, then the Kyber key with its type byte.
-        let kyber_key_at = 1 + 4 + 1 + 1 + (4 + PUBLIC_KEY_LEN + SIGNATURE_LEN) + 4;
-        assert_eq!(bytes[kyber_key_at], 0x08);
+        (identity, bytes)
+    }
+
+    /// `bytes` with `kyber_key` in place of the Kyber key and the identity's own
+    /// signature over it, so only the key differs from an honest bundle.
+    fn with_signed_kyber_key(
+        identity: &crate::identity::IdentityPrivateKey,
+        bytes: &[u8],
+        kyber_key: &[u8],
+    ) -> Vec<u8> {
+        let signature = identity.curve_key().sign(kyber_key).expect("signs");
+        let mut changed = bytes.to_vec();
+        changed[KYBER_KEY_AT..KYBER_SIGNATURE_AT].copy_from_slice(kyber_key);
+        changed[KYBER_SIGNATURE_AT..KYBER_SIGNATURE_AT + SIGNATURE_LEN].copy_from_slice(&signature);
+        changed
+    }
+
+    /// ADR 0012 section 4 card PQ-15, the contact-card entry point: a real
+    /// round-3 `Kyber1024` prekey, signed by the bundle's own identity, is
+    /// refused; the same bundle re-signed over a fresh ML-KEM-1024 key is the
+    /// control.
+    #[test]
+    fn a_bundle_with_a_kyber1024_prekey_is_refused() {
+        use crate::keys::test_support::{real_kem_public_key_bytes, real_kyber1024_pair_bytes};
+        use crate::prekeys::PublicBundle;
+
+        let (identity, bytes) = identity_and_bundle_bytes();
+        assert_eq!(bytes[KYBER_KEY_AT], 0x0A);
+        let control = with_signed_kyber_key(&identity, &bytes, &real_kem_public_key_bytes());
+        assert!(PublicBundle::from_bytes(&control).is_ok(), "control");
+        let (kyber1024, _) = real_kyber1024_pair_bytes();
+        let stale = with_signed_kyber_key(&identity, &bytes, &kyber1024);
+        assert_eq!(stale[KYBER_KEY_AT], 0x08);
+        assert_eq!(
+            PublicBundle::from_bytes(&stale).err(),
+            Some(CryptoError::InvalidBundle)
+        );
+    }
+
+    /// ADR 0014 amendment of PS-310, item (j): a Kyber key whose first
+    /// coefficient is 3329 is a second encoding and the bundle is refused.
+    #[test]
+    fn a_bundle_with_an_unreduced_kyber_coefficient_is_refused() {
+        use crate::prekeys::PublicBundle;
+
+        let (_, bytes) = identity_and_bundle_bytes();
+        assert_eq!(bytes[KYBER_KEY_AT], 0x0A);
         let mut changed = bytes.clone();
-        changed[kyber_key_at + 1] = 0x01; // coefficient 0 = 0xD01 = 3329
-        changed[kyber_key_at + 2] = (changed[kyber_key_at + 2] & 0xF0) | 0x0D;
+        changed[KYBER_KEY_AT + 1] = 0x01; // coefficient 0 = 0xD01 = 3329
+        changed[KYBER_KEY_AT + 2] = (changed[KYBER_KEY_AT + 2] & 0xF0) | 0x0D;
         assert_eq!(
             PublicBundle::from_bytes(&changed).err(),
             Some(CryptoError::InvalidBundle)

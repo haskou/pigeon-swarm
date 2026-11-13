@@ -224,6 +224,7 @@ Tests: `every_registered_string_follows_the_label_form` (per kind), planted-bug 
 | `pigeon.profile.v1` | 17 | signing domain (identity key) | `XEdDSA` and ML-DSA-65 signatures by the account identity (spec §3.12.6) | `crates/proto/src/identity_records.rs`, `PROFILE_DOMAIN` | **[A13]** `Profile`: `"pigeon.profile.v1" \|\| account_id (32) \|\| u64 version (BE) \|\| u16 len(display_name) \|\| display_name \|\| thumbnail(avatar) \|\| thumbnail(banner) \|\| reference(avatar original) \|\| reference(banner original)`, each image with its declared size (spec §3.1; layout PS-020, PS-299; spec §3.9.2) |
 | `pigeon.governance-op.v1` | 23 | signing domain (identity key) | `XEdDSA` signature by an administrator's identity key | not yet in code (PS-042, `pigeon-proto`) | Governance-log operation: `"pigeon.governance-op.v1" \|\| u8 operation kind \|\| canonical operation bytes` (spec §4.6; spec §3.9.2) |
 | `pigeon.mls-binding.v1` | 21 | signing domain (identity key) | `XEdDSA` signature by the account identity key | not yet in code (the MLS binding card, phase 3, `pigeon-proto`) | MLS binding certificate: `"pigeon.mls-binding.v1" \|\| 0x00 \|\| the 88 certificate bytes before the signature` (ADR 0006 §2.4; spec §3.9.2) |
+| `pigeon.account-seal.v1` | 22 | signing domain (identity key) | `XEdDSA` and ML-DSA-65 signatures by the account identity, the domain also the FIPS 204 context (spec §3.7.1) | not yet in code (PS-529, `pigeon-proto`) | `AccountSeal`: `"pigeon.account-seal.v1" \|\| account_id (32)` (spec §3.7.1, §3.9.2) |
 | `pigeon.unlock.v1` | 16 | HKDF info | HKDF of `pw_key ‖ factor` | `crates/crypto/src/kdf/combine.rs`, `LABEL_UNLOCK` | Wrap key of the root key, password and factor (ADR 0002 §2.6) |
 | `pigeon.unlock.nopw.v1` | 21 | HKDF info | HKDF of the factor, per-wrap salt | `crates/crypto/src/kdf/combine.rs`, `LABEL_UNLOCK_NO_PASSWORD` | Wrap key without password, T0 and desktop only (ADR 0002 §2.6, ADR 0008 §2.9) |
 | `pigeon.unlock.pwonly.v1` | 23 | HKDF info | HKDF of `pw_key` | `crates/crypto/src/kdf/combine.rs`, `LABEL_UNLOCK_PASSWORD_ONLY` | Wrap key of the T2 tier, password only (ADR 0008 §2.9) |
@@ -326,15 +327,20 @@ Rules for signing domains of the device auth key:
   `pigeon-proto` next to the function that builds the signed message. The list is
   `IDENTITY_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs`.
 - **First byte.** The identity key also signs libsignal prekeys: the signed message is the serialized
-  public key, whose first byte is its type, `0x05` (`KeyType::Djb`, `rust/core/src/curve.rs`) or `0x08`
-  (`KeyType::Kyber1024`, `rust/protocol/src/kem.rs`) at libsignal `b2a5c30`. The first byte of an
-  identity-key domain is never `0x05` or `0x08`, so no signed record can be read as a signed prekey and
-  no prekey signature as a record. Every `pigeon.` domain starts with `p` (`0x70`). Test:
-  `no_identity_key_domain_starts_with_a_libsignal_key_type_byte`, with the planted-bug control
-  `a_domain_that_starts_with_a_key_type_byte_is_reported`. libsignal also has the types `0x07`
-  (`Kyber768`) and `0x0A` (`MLKEM1024`) behind its non-default cargo features `kyber768` and `mlkem1024`;
-  the spec excludes only `0x05` and `0x08`, and the `p` first byte avoids all four. A card that enables
-  either feature must add its byte to the rule.
+  public key, whose first byte is its type, `0x05` (`KeyType::Djb`, `rust/core/src/curve.rs`) or `0x0A`
+  (`KeyType::MLKEM1024`, `rust/protocol/src/kem.rs`, cargo feature `mlkem1024`, the Kyber prekey Pigeon
+  generates since ADR 0012 section 4 card PQ-15) at libsignal `b2a5c30`. libsignal also reads and can
+  sign `0x08` (`KeyType::Kyber1024`, round 3, always built) and `0x07` (`Kyber768`, cargo feature
+  `kyber768`, off). The first byte of an identity-key domain is never one of these four, so no signed
+  record can be read as a signed prekey and no prekey signature as a record: `LIBSIGNAL_KEY_TYPE_BYTES`
+  is the deny set `[0x05, 0x07, 0x08, 0x0A]`, separate from the accept set of the Kyber prekey
+  (`0x0A` only), and a byte stays in it while libsignal can parse a key that starts with it. Every
+  `pigeon.` domain starts with `p` (`0x70`). Test:
+  `no_identity_key_domain_starts_with_a_libsignal_key_type_byte`, with the planted-bug controls
+  `a_domain_that_starts_with_a_key_type_byte_is_reported`,
+  `a_domain_starting_with_the_mlkem1024_type_byte_is_refused` and
+  `a_domain_starting_with_the_kyber1024_type_byte_is_refused`. A card that enables another libsignal
+  KEM feature must add its byte to the rule.
 - **Same key or not.** The identity key and the device auth key are different keys (the device key is a
   per-device pair, separate from the account identity, `crates/crypto/src/device_auth.rs`), so a
   signature by one never verifies under the other and the two lists could in principle share prefixes.
@@ -819,7 +825,7 @@ spike's `tag` line resolves through `Cargo.lock`, but a `rev` makes the pin visi
 
 ```toml
 # libsignal v0.105.4 (annotated tag d1a47923..., commit below), pinned per ADR 0001
-libsignal-protocol     = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
+libsignal-protocol     = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d", features = ["mlkem1024"] }
 libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d" }
 ```
 
@@ -833,6 +839,14 @@ re-read the same way: `min_version` of the PQXDH and SPQR parameters in `rust/pr
 `SessionUsabilityRequirements` flags (`EstablishedWithPqxdh`, `Spqr`) with `has_usable_sender_chain` in
 `rust/protocol/src/state/session.rs` (the SPQR flag means something only while libsignal rejects downgrades, which
 `min_version` V1 does at this pin), and `tests/it/session_floor.rs` and `src/session/floor/tests.rs` pass unchanged.
+[A33] The Kyber prekey is ML-KEM-1024 of FIPS 203 (libsignal cargo feature `mlkem1024`, key type `0x0A`; ADR 0012
+§4 card PQ-15; at the pin `libcrux-ml-kem` 0.0.10, drawn through `rand` 0.9.5). A bump re-reads
+`rust/protocol/src/kem.rs` (the `KeyType` bytes, `Key::deserialize`, the type check of `Key::decapsulate`) and
+`rust/protocol/src/kem/mlkem1024.rs` (the draws of `d || z` and `m`), whether the feature still exists or became the
+default, and the advisories of `libcrux-ml-kem`; then the frozen ACVP vectors of
+`crates/crypto/tests/vectors/ml_kem_1024/` (key generation, encapsulation, decapsulation with implicit rejection,
+both key checks; `src/keys/canary_tests.rs`) and the canary `libsignal_refuses_a_cross_type_decapsulation` (the shadow
+of the secret-key type check) must pass unchanged.
 
 `ml-dsa` (=0.1.1) and `shake` (=0.1.0) are pinned in the workspace `Cargo.toml` (spec §3.12.7). Bumping
 either requires: re-reading the zeroizing `Drop` bodies of `SigningKey`, `ExpandedSigningKey` and the SHAKE sponge and
@@ -1016,7 +1030,7 @@ key and never raw bytes.
 
 **The typed key funnel** (guard replacement plan row D8). Section 2.9's rule "a hash, identifier or signature is computed only from a canonical key" is now held by the types, not by a call convention. The decision (producer, 2026-10-29, on SL-PS747 advice): clippy reports a trait-level `TryFrom` / `TryInto` hit without the target type, so a pinned row cannot tell a key parse from any other conversion; the door is closed with types instead.
 
-- **One newtype per key kind**, in `crates/crypto/src/keys/` (the key adapter), with private fields. `CurvePublicKey` is 33 bytes, type byte `0x05`, accepted only when libsignal reads it, reports it canonical and serializes it to the same bytes (no trailing byte, which libsignal's `PublicKey::deserialize` would accept). `KemPublicKey` is 1 569 bytes, type byte `0x08`, accepted only when libsignal reads it, it serializes to the same bytes and every one of the 1 024 packed 12-bit coefficients is below 3 329 (FIPS 203 section 7.2, the modulus check of `ByteDecode_12`; a decode check, not a primitive). `CurvePrivateKey` and `KemSecretKey` hold zeroizing heap storage and have no `Debug`, `Display`, `Clone` or `Serialize`. The only constructors of a public-key newtype are its canonical parser and the conversion of a key libsignal hands over, which runs the same parser on that key's serialization. The XEdDSA `s < L` rule of spec §3.10.1 lives in the same file.
+- **One newtype per key kind**, in `crates/crypto/src/keys/` (the key adapter), with private fields. `CurvePublicKey` is 33 bytes, type byte `0x05`, accepted only when libsignal reads it, reports it canonical and serializes it to the same bytes (no trailing byte, which libsignal's `PublicKey::deserialize` would accept). `KemPublicKey` is 1 569 bytes, type byte `0x0A` (ML-KEM-1024; the round-3 `0x08` that libsignal also reads is refused), accepted only when libsignal reads it, it serializes to the same bytes and every one of the 1 024 packed 12-bit coefficients is below 3 329 (FIPS 203 section 7.2, the modulus check of `ByteDecode_12`; a decode check, not a primitive). `CurvePrivateKey` and `KemSecretKey` hold zeroizing heap storage and have no `Debug`, `Display`, `Clone` or `Serialize`. The only constructors of a public-key newtype are its canonical parser and the conversion of a key libsignal hands over, which runs the same parser on that key's serialization. The XEdDSA `s < L` rule of spec §3.10.1 lives in the same file.
 - **The role newtypes** (`IdentityPublicKey`, `DeviceAuthPublicKey`, `MailboxPublicKey`, `MailboxWritePublicKey`, the secret role keys) keep `from_serialized` and `serialize` and wrap these types, so no call site outside `pigeon-crypto` changed and a role value cannot be built from raw bytes (`tests/ui/fail/*_literal.rs`; probes in `crates/crypto/src/key_probes.rs`: no `From<[u8; N]>`, `Default`, `Deref`, `AsRef`).
 - **libsignal's key types appear only in `keys/`**: `clippy.toml` bans `PublicKey`, `PrivateKey`, `KeyPair`, `IdentityKey`, `IdentityKeyPair`, `kem::Key` and `kem::KeyPair` (`disallowed-types`) and every public function of `libsignal-core` and `libsignal-protocol` that takes or returns one (`disallowed-methods`, generated from rustdoc JSON by `tools/guards/key-bans/generate.py`, pinned by the `libsignal-core` row of the reviewed pin table). `src/keys/mod.rs` is the only file that may suppress those two lints, and only through its one `cfg_attr(not(pigeon_keys_audit), allow(...))` (`GATED_SUPPRESSION_EXCEPTIONS`, `AUDIT_CFG`). An edit of any file in `keys/` fails `crates/crypto/tests/it/keys_digest.rs` until a reviewer updates the digest; the digest test also refuses a symbolic link below `keys/` and a path that is not valid UTF-8. What the bytes alone cannot show is held by the two passes below (PS-796, user decision 2026-10-30, options O1 and O3 of SL-PS785-rescope).
 - **Holders of the adapter rules (PS-796 amendment, replaces the Rust-source rules of `tests/keys_inputs/` and `tests/keys_clippy_rows.rs`, which are retired)**:
@@ -1431,6 +1445,8 @@ user decided or that were quoted verbatim are kept below the table.
 | 2026-11-08 | PS-970 (A31, CE-PS970; SL-HOLD-PS970) | Account safety number: 2.11 (libsignal `Fingerprint`, version 2 pass-through and 5200 iterations read from the pinned tree with file and line, no caller default exists in it; numeric form only), no registry row (no `pigeon.` string is added); known answers `crates/crypto/tests/vectors/safety_number_v1.txt` with a hashlib-only oracle; ADR 0013 section 3.5 states that `Fingerprint` draws no randomness |
 | 2026-11-09 | PS-260 (ADR 0012 PQ-2; SL-HOLD-PS260) | 2.8: the pin-bump checklist gains the session floor: re-read `min_version` and the usability flags. The floor itself is `crates/crypto/src/session/floor.rs` (import and store gate; spec §3.12.5, card PQ-2) |
 | 2026-11-11 | PS-1004 (A32, CE-PS1004; SL-HOLD-PS1004) | Two signing domains in 2.3 [A4]: `pigeon.mailbox-confirm.v1` (mailbox key, joins `MAILBOX_KEY_SIGNING_DOMAINS`) and `pigeon.intro-confirm.v1` (device auth key, joins `DEVICE_AUTH_SIGNING_DOMAINS`), spec §4.5.8, §4.5.9 and §4.5.10; prefix-free: the mailbox confirm differs from `pigeon.mailbox-keys.v1` and `pigeon.mailbox-read.v1` at byte 15, the intro confirm from `pigeon.intro-read.v1` at byte 13 and from `pigeon.linking-confirm.v1` at byte 7 (from 0); one encoding held by `MailboxBlobDigests` and `IntroBlobNames`, `crates/proto/src/mailbox_v1/confirm_statement.rs` (2.3 [A4]) |
+| 2026-11-13 | PS-274 (A33; ADR 0012 §4 PQ-15, SL-HOLD-PS274) | The Kyber prekey is ML-KEM-1024 (`0x0A`, libsignal feature `mlkem1024`) in place of the round-3 `Kyber1024` (`0x08`), no second accepted type and no wire version bump; [A5] "First byte": the deny set is `[0x05, 0x07, 0x08, 0x0A]`, separate from the accept set; 2.8 gains the [A33] entry, which extends the §2.8 [A6] pin-bump checklist (ACVP vectors, cross-type canary); 2.9 `KemPublicKey` type byte `0x0A` |
+| 2026-11-13 | PS-1198 (A34, CE-PS1198; SL-REV-PS274 ruling of 2026-11-13) | One identity-key signing domain in 2.3 [A4], registered as designed: `pigeon.account-seal.v1` (22 bytes; spec §3.7.1, §3.9.2), in `IDENTITY_KEY_SIGNING_DOMAINS` and `DESIGNED_NOT_YET_IN_CODE`, not yet in code; PS-529 defines it in `pigeon-proto` and takes it off the designed list. Prefix-free against every registered string (it differs from `pigeon.account-id.v1` at byte 15, from 0) |
 
 Texts kept verbatim from the amendment records:
 

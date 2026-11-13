@@ -146,7 +146,7 @@ pub(crate) struct KyberPrekeySecret {
     private_key: KemSecretKey,
 }
 
-/// Length of a serialized Kyber1024 secret key in libsignal.
+/// Length of a serialized ML-KEM-1024 secret key in libsignal.
 const KYBER_SERIALIZED_SECRET_KEY_LEN: usize = KEM_SECRET_KEY_LEN;
 
 impl KyberPrekeySecret {

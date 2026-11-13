@@ -22,6 +22,7 @@
 - Versions: libsignal **v0.105.4**, commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (crates `libsignal-protocol`
   and `libsignal-core` 0.1.0 at that commit, `Cargo.lock`); `prost` **0.14.4**
 - Amended 2026-11-13 by PS-1191
+- Amended 2026-11-13 by PS-274
 
 ## 1. Context
 
@@ -35,7 +36,7 @@ XEdDSA (`PrivateKey::calculate_signature`):
 
 If a message valid in one context could be read as a message valid in another, a signature made for one purpose
 would be accepted for the other. ADR 0001 [A5] already keeps Pigeon domains prefix-free and away from the libsignal
-key type bytes `0x05` and `0x08`. This ADR names the domain of every record the identity key signs, and proves the
+key type bytes `0x05`, `0x07`, `0x08` and `0x0A`. This ADR names the domain of every record the identity key signs, and proves the
 non-collision against **every** libsignal signing context and against Pigeon's own records, including the protobuf
 encoding that Pigeon uses on the wire (ADR 0006, B7: the first byte `p`, `0x70`, is also a valid protobuf key).
 
@@ -67,21 +68,9 @@ bytes. The single registry of strings stays the ADR 0001 §2.3 [A4] table with `
 
 ### 2.2 Records and their domains (spec §3.9.2)
 
-The test `the_adr_0011_table_lists_exactly_the_identity_key_domains` (`crates/proto/src/signing_domains/adr_0011.rs`)
-keeps this table equal to `IDENTITY_KEY_SIGNING_DOMAINS`, in both directions, so the two cannot drift. The signed
-bytes of each row are in the spec section of the last column.
-
-<!-- identity-signing-domains:start -->
-| Record | Domain | Signed message | Fixed by |
-|---|---|---|---|
-| `HandleEntry` | `pigeon.handle-entry.v1` | spec §3.6.4 | spec §3.6.4; ADR 0001 [A5] |
-| `IdentityDoc` | `pigeon.identity-doc.v1` | spec §3.9.2, §3.10.1 | spec §3.1; producer decision 2026-10-23 |
-| `DeviceList` | `pigeon.device-list.v1` | spec §3.9.2, §3.10.1 | spec §3.1, §3.2; producer decision 2026-10-23 |
-| `Profile` | `pigeon.profile.v1` | spec §3.9.2, §3.10.1 | spec §3.1; producer decision 2026-10-23 |
-| Governance-log operation | `pigeon.governance-op.v1` | spec §4.6.2 | spec §4.6; producer decision 2026-10-23 |
-| MLS binding certificate | `pigeon.mls-binding.v1` | ADR 0006 §2.4 | ADR 0006 §2.4 |
-| `LinkingBundle` | `pigeon.linking-bundle.v1` | spec §3.8.2 | spec §3.2; spec §4.5.8; spec §3.8.2 |
-<!-- identity-signing-domains:end -->
+The table of records and their domains is spec §3.9.2. The test
+`the_spec_table_lists_exactly_the_identity_key_domains` (`crates/proto/src/signing_domains/spec_identity_domains.rs`)
+keeps it equal to `IDENTITY_KEY_SIGNING_DOMAINS`, in both directions, so the two cannot drift.
 
 Three more identity-key domains wait for their design cards: the membership certificate (spec §4.2), the join request
 (spec §4.6, if it is signed) and the node administration actions (spec §4.6). Each card adds its domain to the spec
@@ -466,7 +455,7 @@ The spike measures the signing, verification and second-open times; no rule here
   checks before it stores the blob (spec §4.5.5; `crates/node/src/mailbox_v1/write.rs`, `WriteService::put`, step 6,
   at the same cost for an unknown mailbox), and a stranger's first message reaches the receiver only through the intro queue,
   one blob per single-use ticket, under the ticket and rate limits and the separate intro budget of spec §4.5 (spec §4.5.8). A mailbox id alone lets nobody store anything. Per admitted blob the receiver pays: the envelope decode; a
-  libsignal parse; a PQXDH decapsulation (Kyber1024 and X25519) only if the message names prekeys it holds; the unpad;
+  libsignal parse; a PQXDH decapsulation (ML-KEM-1024 and X25519) only if the message names prekeys it holds; the unpad;
   a frame and record decode bounded by the plaintext; then at most two `XEdDSA` and two ML-DSA-65 verifications, the
   classical one first. The attacker pays a PQXDH initiation with any identity key and the public bundle. Bounded by the
   write-key holders (contacts), the intro tickets and their limits, the intro budget and the quota (spec §4.5, ADR 0021). A held contact's identical records cost no signature. A would verify

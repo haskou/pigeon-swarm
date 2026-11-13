@@ -78,7 +78,7 @@ message DeviceBundle {
   bytes device_auth_public_key = 6;
   // Key 33 bytes, signature 64 bytes by the identity (libsignal).
   PublicPrekey signed_prekey = 7;
-  // Key 1 569 bytes (type byte 0x08), signature 64 bytes by the identity.
+  // Key 1 569 bytes (type byte 0x0A, ML-KEM-1024), signature 64 bytes by the identity.
   PublicPrekey kyber_prekey = 8;
   // 64 bytes, XEdDSA by device_auth_public_key, domain pigeon.device-bundle.v1.
   bytes signature = 9;

@@ -56,7 +56,7 @@ pub const BUCKET_BYTES: [usize; 4] = [4 * 1024, 16 * 1024, 64 * 1024, 256 * 1024
 
 /// The padded plaintext sizes, one per bucket of [`BUCKET_BYTES`]: 1, 13 and
 /// 61 KiB leave 3 KiB for the envelope header and the ciphertext of a
-/// session-starting message (about 2.4 KiB, mostly the Kyber1024 ciphertext);
+/// session-starting message (about 2.4 KiB, mostly the ML-KEM-1024 ciphertext);
 /// the last is the largest plaintext `pigeon-crypto` accepts.
 pub const PADDED_PLAINTEXT_BYTES: [usize; 4] = [1024, 13 * 1024, 61 * 1024, MAX_PLAINTEXT_BYTES];
 

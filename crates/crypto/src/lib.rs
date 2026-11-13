@@ -161,6 +161,8 @@ mod bundle_wire;
 mod derive;
 mod framing;
 #[cfg(test)]
+mod kem_acvp_vectors;
+#[cfg(test)]
 mod key_probes;
 mod keys;
 mod mailbox_scalar;

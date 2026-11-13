@@ -64,7 +64,7 @@ fn the_frozen_bundle_is_1881_bytes_with_the_fields_at_the_adr_offsets() {
     assert_eq!(&bytes[1..34], entry("identity_public_key").as_slice());
     assert_eq!(&bytes[34..67], entry("device_auth_public_key").as_slice());
     assert_eq!(bytes[75], 0x05);
-    assert_eq!(bytes[176], 0x08);
+    assert_eq!(bytes[176], 0x0A);
     assert_eq!(&bytes[1809..1817], &1_761_300_000_000_u64.to_be_bytes());
 }
 

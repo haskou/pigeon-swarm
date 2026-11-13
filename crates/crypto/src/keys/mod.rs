@@ -12,7 +12,7 @@
 //! a signature input cannot be built from a value that has several encodings.
 //!
 //! The submodules are the adapter files: [`curve`] (Curve25519 public and
-//! private keys), [`kem`] (Kyber1024 keys), [`bundle`] (libsignal's
+//! private keys), [`kem`] (ML-KEM-1024 keys), [`bundle`] (libsignal's
 //! `PreKeyBundle`), [`fingerprint`] (libsignal's `Fingerprint`, the safety
 //! number), [`message`] (keys inside a `PreKeySignalMessage`), [`records`]
 //! (prekey records), [`store`] (the identity store) and `test_support` (test

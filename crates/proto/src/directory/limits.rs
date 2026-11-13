@@ -24,12 +24,15 @@ pub const MAX_ONE_TIME_PREKEYS_PER_PUBLISH: usize = 100;
 /// A canonical libsignal Curve25519 public key: the `0x05` type byte and 32 key
 /// bytes (ADR 0001 §2.9). Identity, device, signed and one-time prekeys.
 pub const CURVE_PUBLIC_KEY_BYTES: usize = 33;
-/// A serialized libsignal Kyber1024 public key: the type byte and 1 568 key
-/// bytes (libsignal `rust/protocol/src/kem.rs` at `b2a5c30`; ADR 0014 §2.2).
+/// A serialized libsignal ML-KEM-1024 public key (FIPS 203): the type byte and
+/// 1 568 key bytes (libsignal `rust/protocol/src/kem.rs` at `b2a5c30`; ADR 0014
+/// §2.2). The libsignal role name stays "Kyber prekey".
 pub const KYBER_PREKEY_BYTES: usize = 1569;
-/// The only Kyber key type byte accepted: `KeyType::Kyber1024` (libsignal
-/// `kem.rs` at `b2a5c30`; ADR 0012 V8, ADR 0014 §2.4).
-pub const KYBER_1024_KEY_TYPE: u8 = 0x08;
+/// The only Kyber prekey type byte accepted: `KeyType::MLKEM1024`, ML-KEM-1024
+/// of FIPS 203 (libsignal `kem.rs` at `b2a5c30`, cargo feature `mlkem1024`;
+/// ADR 0012 section 4 card PQ-15, ADR 0014 §2.4). The round-3 `Kyber1024`
+/// type `0x08`, which libsignal still reads, is refused.
+pub const ML_KEM_1024_KEY_TYPE: u8 = 0x0A;
 /// An `XEdDSA` signature: by the identity on a prekey, by the device key on a
 /// bundle or a batch.
 pub const SIGNATURE_BYTES: usize = CLASSICAL_SIGNATURE_BYTES;

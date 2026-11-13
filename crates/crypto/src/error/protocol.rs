@@ -53,7 +53,8 @@ pub(crate) fn map_protocol_error(error: &SignalProtocolError) -> CryptoError {
         | SignalProtocolError::LegacyCiphertextVersion(_)
         | SignalProtocolError::UnrecognizedCiphertextVersion(_)
         | SignalProtocolError::UnrecognizedMessageVersion(_)
-        | SignalProtocolError::BadKEMCiphertextLength(_, _) => CryptoError::MalformedMessage,
+        | SignalProtocolError::BadKEMCiphertextLength(_, _)
+        | SignalProtocolError::WrongKEMKeyType(_, _) => CryptoError::MalformedMessage,
         SignalProtocolError::InvalidMessage(_, _)
         | SignalProtocolError::InvalidMacKeyLength(_)
         | SignalProtocolError::InvalidKeyAgreement
@@ -76,6 +77,14 @@ mod tests {
     fn replayed_messages_map_to_duplicate_message() {
         let error = SignalProtocolError::DuplicatedMessage(3, 2);
         assert_eq!(map_protocol_error(&error), CryptoError::DuplicateMessage);
+    }
+
+    #[test]
+    fn a_wrong_kem_key_type_maps_to_malformed_message() {
+        // A session-start ciphertext of the round-3 Kyber1024 type (0x08) against an
+        // ML-KEM-1024 prekey (0x0A) is peer input, not a local failure (PS-274 G1).
+        let error = SignalProtocolError::WrongKEMKeyType(0x08, 0x0A);
+        assert_eq!(map_protocol_error(&error), CryptoError::MalformedMessage);
     }
 
     #[test]

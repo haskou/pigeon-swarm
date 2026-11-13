@@ -16,14 +16,14 @@
 //! | 75 | 33 | `signed_prekey` |
 //! | 108 | 64 | `signed_prekey_signature` |
 //! | 172 | 4 | `kyber_prekey_id` |
-//! | 176 | 1 569 | `kyber_prekey` (type byte `0x08`) |
+//! | 176 | 1 569 | `kyber_prekey` (type byte `0x0A`, ML-KEM-1024) |
 //! | 1 745 | 64 | `kyber_prekey_signature` |
 //! | 1 809 | 8 | `created_at_ms` |
 //! | 1 817 | 64 | `bundle_signature` |
 
 use std::fmt;
 
-use pigeon_proto::directory::limits::KYBER_1024_KEY_TYPE as KYBER_KEY_TYPE;
+use pigeon_proto::directory::limits::ML_KEM_1024_KEY_TYPE as KYBER_KEY_TYPE;
 use pigeon_proto::mailbox_v1::limits::{
     CURVE25519_KEY_TYPE as CURVE_KEY_TYPE, LINKING_BUNDLE_BYTES,
 };
@@ -41,9 +41,11 @@ pub(super) const BUNDLE_VERSION: u8 = 0x01;
 // `pigeon-proto` already define (`keys`, `bundle_wire`, the directory and
 // mailbox limits), imported above under the names of ADR 0025 §2.2, so they
 // cannot diverge from them. The layout below is checked against the ADR's
-// literal offsets.
+// literal offsets. The Kyber type byte is not pinned here: the test
+// `the_mlkem_key_type_byte_equals_libsignal_mlkem1024` of `keys::kem` ties it to
+// libsignal's `KeyType::MLKEM1024`.
 const _: () = assert!(CURVE_KEY_LEN == 33 && KYBER_KEY_LEN == 1569 && SIGNATURE_LEN == 64);
-const _: () = assert!(CURVE_KEY_TYPE == 0x05 && KYBER_KEY_TYPE == 0x08);
+const _: () = assert!(CURVE_KEY_TYPE == 0x05);
 
 const VERSION_AT: usize = 0;
 const IDENTITY_AT: usize = VERSION_AT + 1;
@@ -117,7 +119,7 @@ impl LinkingBundle {
     /// [`LinkingBundleError::Length`] unless the input is exactly 1 881 bytes;
     /// [`LinkingBundleError::Version`] unless the version is `0x01`;
     /// [`LinkingBundleError::KeyType`] unless the three curve keys start with
-    /// `0x05` and the Kyber key with `0x08`;
+    /// `0x05` and the Kyber key with `0x0A` (ML-KEM-1024);
     /// [`LinkingBundleError::RegistrationId`] outside `1..=0x3FFC`.
     pub fn parse(bytes: &[u8]) -> Result<Self, LinkingBundleError> {
         let exact = <&[u8; LINKING_BUNDLE_BYTES]>::try_from(bytes)
@@ -244,8 +246,8 @@ impl Fields {
     }
 }
 
-/// The type bytes of step 3: `0x05` on the three curve keys, `0x08` on the Kyber
-/// key.
+/// The type bytes of step 3: `0x05` on the three curve keys, `0x0A`
+/// (ML-KEM-1024) on the Kyber key.
 fn check_type_bytes(
     curve_keys: [&[u8; CURVE_KEY_LEN]; 3],
     kyber_prekey: &[u8; KYBER_KEY_LEN],

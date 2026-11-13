@@ -105,8 +105,8 @@ def bundle_layout(encoded):
     signed = single(fields(bundle[7]))
     kyber = single(fields(bundle[8]))
     kyber_key = exact(kyber[2], 1569, "kyber key")
-    if kyber_key[0] != 0x08:
-        raise SystemExit("kyber type byte is not 0x08")
+    if kyber_key[0] != 0x0A:
+        raise SystemExit("kyber type byte is not 0x0A")
     exact(bundle[9], 64, "bundle signature")
     return b"".join([
         BUNDLE_DOMAIN,

@@ -456,3 +456,146 @@ fn a_one_time_prekey_starts_only_one_session() {
         Some(BindingError::Crypto(CryptoError::DuplicateMessage))
     );
 }
+
+// ML-KEM-1024 in the session (ADR 0012 section 4 card PQ-15): the Kyber prekey
+// and the KEM ciphertext of PQXDH carry the type byte `0x0A`, read from the
+// public bytes only.
+
+/// The Kyber key's type byte in `PublicBundle::to_bytes` without a one-time
+/// prekey: version, registration id, device, presence, signed prekey (id, key,
+/// signature), then the Kyber prekey id.
+const KYBER_KEY_IN_BUNDLE_AT: usize = 1 + 4 + 1 + 1 + (4 + 33 + 64) + 4;
+
+/// The `kyber_ciphertext` field of libsignal's `PreKeySignalMessage` protobuf
+/// (`rust/protocol/src/proto/wire.proto` at `b2a5c30`): field 8,
+/// length-delimited.
+const KYBER_CIPHERTEXT_FIELD: u64 = 8;
+/// Protobuf wire types of the fields a `PreKeySignalMessage` holds: varint
+/// (the ids) and length-delimited (keys, ciphertext, the inner message).
+const WIRE_TYPE_VARINT: u64 = 0;
+const WIRE_TYPE_LENGTH_DELIMITED: u64 = 2;
+/// The serialized KEM ciphertext: the type byte, then the 1568 bytes of an
+/// ML-KEM-1024 (or round-3 `Kyber1024`) ciphertext.
+const KEM_CIPHERTEXT_BYTES: usize = 1 + 1568;
+
+/// Reads the protobuf varint at `*at` and moves `*at` past it; `None` when the
+/// bytes end inside it or it is longer than ten bytes.
+fn read_varint(bytes: &[u8], at: &mut usize) -> Option<u64> {
+    let mut value = 0_u64;
+    for shift in (0..70).step_by(7) {
+        let byte = *bytes.get(*at)?;
+        *at += 1;
+        value |= u64::from(byte & 0x7F) << shift;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// Where the KEM ciphertext's type byte is in a framed session-starting
+/// message (framing tag, libsignal version byte, protobuf). prost writes the
+/// fields in the order of their numbers, so the ciphertext (field 8) comes
+/// after the inner `SignalMessage` (field 4), at an offset that depends on the
+/// message. The walk reads the top-level fields one by one, so bytes inside
+/// another field can never be taken for the ciphertext.
+fn kem_ciphertext_type_at(message: &[u8]) -> usize {
+    let mut at = 2;
+    while at < message.len() {
+        let key = read_varint(message, &mut at).expect("a field key");
+        let (field, wire_type) = (key >> 3, key & 0x7);
+        if wire_type == WIRE_TYPE_VARINT {
+            read_varint(message, &mut at).expect("a varint field");
+            continue;
+        }
+        assert_eq!(wire_type, WIRE_TYPE_LENGTH_DELIMITED, "field {field}");
+        let length = usize::try_from(read_varint(message, &mut at).expect("a length"))
+            .expect("a length that fits");
+        if field == KYBER_CIPHERTEXT_FIELD {
+            assert_eq!(length, KEM_CIPHERTEXT_BYTES, "the KEM ciphertext length");
+            return at;
+        }
+        at += length;
+    }
+    unreachable!("the message carries a KEM ciphertext")
+}
+
+#[test]
+fn a_full_mlkem1024_session_runs_pqxdh_and_first_messages() {
+    let alice = Peer::of(SEED_V1, 1);
+    let bob = Peer::of(SEED_V2, 2);
+    let published = bob.publish(true);
+    let bundle = published
+        .bundle
+        .public_bundle(None)
+        .expect("bundle")
+        .to_bytes()
+        .expect("bytes");
+    assert_eq!(bundle[KYBER_KEY_IN_BUNDLE_AT], 0x0A, "Bob's Kyber prekey");
+
+    let mut at_alice = alice.initiate_to(&bob, &published).expect("initiate");
+    let first = alice.seal_first(&mut at_alice, b"hello bob");
+    assert_eq!(first[0], TAG_SESSION_STARTING_MESSAGE);
+    assert_eq!(
+        first[kem_ciphertext_type_at(&first)],
+        0x0A,
+        "the KEM ciphertext"
+    );
+    let bound = bob
+        .open_first(&alice, &published.private, &Vec::new(), &first)
+        .expect("the first message binds");
+    assert_eq!(payload_of(&bound), b"hello bob");
+
+    let mut at_bob = bound.session;
+    let reply = at_bob.encrypt(b"hello alice").expect("bob replies");
+    assert_eq!(reply[0], TAG_RATCHET_MESSAGE);
+    assert_eq!(
+        &*at_alice.decrypt(&reply).expect("alice reads"),
+        b"hello alice"
+    );
+    let next = at_alice.encrypt(b"second").expect("alice sends again");
+    assert_eq!(&*at_bob.decrypt(&next).expect("bob reads"), b"second");
+
+    // The PQ-2 floor (PQXDH and SPQR): the import refuses a record below it.
+    for (owner, peer, session) in [(&bob, &alice, &at_bob), (&alice, &bob, &at_alice)] {
+        let record = session.export_record().expect("exports");
+        Session::import_record(
+            &owner.identity,
+            owner.device_id,
+            RegistrationId::generate(),
+            &peer.contact,
+            record,
+            clock(),
+        )
+        .expect("the record meets the session floor");
+    }
+}
+
+/// A session-starting message whose KEM ciphertext says round-3 `Kyber1024`
+/// (`0x08`) against Bob's ML-KEM-1024 prekey is refused (libsignal
+/// `WrongKEMKeyType`), and Bob's prekeys still open the honest message after
+/// it: the refusal consumed nothing.
+#[test]
+fn a_session_start_with_a_kyber1024_ciphertext_against_an_mlkem_prekey_is_refused_and_changes_no_store()
+ {
+    let alice = Peer::of(SEED_V1, 1);
+    let bob = Peer::of(SEED_V2, 2);
+    let published = bob.publish(true);
+    let mut at_alice = alice.initiate_to(&bob, &published).expect("initiate");
+    let first = alice.seal_first(&mut at_alice, b"hello bob");
+    let type_at = kem_ciphertext_type_at(&first);
+    assert_eq!(first[type_at], 0x0A);
+    let mut stale = first.clone();
+    stale[type_at] = 0x08;
+
+    assert_eq!(
+        bob.open_first(&alice, &published.private, &Vec::new(), &stale)
+            .err(),
+        Some(BindingError::Crypto(CryptoError::MalformedMessage)),
+        "a Kyber1024 ciphertext is refused as peer input"
+    );
+    let bound = bob
+        .open_first(&alice, &published.private, &Vec::new(), &first)
+        .expect("the honest message still binds");
+    assert_eq!(payload_of(&bound), b"hello bob");
+}

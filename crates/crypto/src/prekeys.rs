@@ -3,7 +3,7 @@
 //! it, and the private halves it keeps (spec §3.2, ADR 0001).
 //!
 //! [`generate_static_prekeys_with_registration_id`] makes the static part of a bundle: one signed
-//! prekey and one Kyber1024 prekey (PQXDH), both signed with the identity
+//! prekey and one Kyber prekey (ML-KEM-1024, PQXDH), both signed with the identity
 //! key; the device publishes it as a `DeviceBundle` signed by its device key
 //! (ADR 0014 section 2.6, `crate::device_bundle`). The one-time prekeys are
 //! made in batches by `crate::prekey_batch::generate_one_time_prekeys` and

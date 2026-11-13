@@ -21,7 +21,7 @@ const ACCOUNT: [u8; 32] = [0xa0; 32];
 
 fn bundle() -> DeviceBundle {
     let mut kyber = Box::new([0x22_u8; KYBER_PREKEY_BYTES]);
-    kyber[0] = 0x08;
+    kyber[0] = 0x0A;
     DeviceBundle {
         account_id: ACCOUNT,
         device_id: 3,

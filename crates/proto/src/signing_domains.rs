@@ -35,10 +35,11 @@
 //!
 //! Submodules (ADR 0011): `cross_protocol` proves that no registered domain
 //! collides with a libsignal signing context or decodes as protobuf, and
-//! `adr_0011` keeps the ADR 0011 record table equal to the identity-key list.
+//! `spec_identity_domains` keeps the record table of spec §3.9.2 equal to the
+//! identity-key list.
 
-mod adr_0011;
 mod cross_protocol;
+mod spec_identity_domains;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -104,7 +105,8 @@ const MAILBOX_WRITE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[MAILBOX_PUT_DOMAIN];
 /// One domain per record the identity key signs (ADR 0011 §2.2). Each one is
 /// written out here until the card that implements its record defines it in
 /// `pigeon-proto` (PS-157 for `HandleEntry`, PS-042 for the governance log,
-/// the MLS binding card for the binding certificate); then its line names that
+/// the MLS binding card for the binding certificate, PS-529 for the account
+/// seal); then its line names that
 /// constant. PS-020 defined `IdentityDoc`, `DeviceList` and `Profile` in
 /// `crate::identity_records`. PS-594 defined the linking bundle, signed by the
 /// temporary identity key of a device-linking invitation (ADR 0025 §2.3), in
@@ -117,6 +119,7 @@ const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
     b"pigeon.governance-op.v1",
     b"pigeon.mls-binding.v1",
     LINKING_BUNDLE_DOMAIN,
+    b"pigeon.account-seal.v1",
 ];
 
 /// [A19] Every domain prefix signed with a node's per-network libp2p identity
@@ -268,6 +271,7 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     "pigeon.handle-name-key.v1",
     "pigeon.governance-op.v1",
     "pigeon.mls-binding.v1",
+    "pigeon.account-seal.v1",
     // [A10] ADR 0013: PS-235 defined the first six, PS-238 the device auth
     // key and PS-211 the T1 value (`pigeon-crypto` `random.rs`). The three
     // below are not in code yet; their rows and closing cards are in the
@@ -297,12 +301,20 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     // `pigeon.random.mailbox-id.v1` above is withdrawn: it stays here for good.
 ];
 
-/// The first byte of every serialized libsignal public key the identity key
-/// signs: `0x05` (`KeyType::Djb`, `rust/core/src/curve.rs`, signed prekeys) and
-/// `0x08` (`KeyType::Kyber1024`, `rust/protocol/src/kem.rs`, Kyber prekeys),
-/// libsignal `b2a5c30` (spec §3.6.4). An identity-key domain never starts
-/// with one, so no signed record can be read as a signed key.
-const LIBSIGNAL_KEY_TYPE_BYTES: &[u8] = &[0x05, 0x08];
+/// The first byte of every serialized libsignal public key that the identity
+/// key can sign, at libsignal `b2a5c30` (spec §3.6.4): `0x05` (`KeyType::Djb`,
+/// `rust/core/src/curve.rs`, signed prekeys) and the three KEM types of
+/// `rust/protocol/src/kem.rs` for Kyber prekeys, `0x07` (`KeyType::Kyber768`,
+/// cargo feature `kyber768`, off), `0x08` (`KeyType::Kyber1024`, always built
+/// and read) and `0x0A` (`KeyType::MLKEM1024`, cargo feature `mlkem1024`, the
+/// one Pigeon generates; ADR 0012 section 4 card PQ-15).
+///
+/// This is a collision deny set, not the accept set of the Kyber prekey
+/// (`directory::limits::ML_KEM_1024_KEY_TYPE`): a byte stays here as long as
+/// libsignal can parse a key that starts with it, whatever Pigeon generates.
+/// An identity-key domain never starts with one, so no signed record can be
+/// read as a signed key.
+const LIBSIGNAL_KEY_TYPE_BYTES: &[u8] = &[0x05, 0x07, 0x08, 0x0A];
 
 /// The value of the ADR table's "Defined in" cell for a string in
 /// [`DESIGNED_NOT_YET_IN_CODE`] (followed by the card that will define it).
@@ -749,8 +761,9 @@ mod tests {
 
     #[test]
     fn the_identity_list_registers_one_domain_per_signed_record() {
-        // ADR 0011 §2.2: `HandleEntry`, `IdentityDoc`, `DeviceList`,
-        // `Profile`, the governance-log operation, the MLS binding certificate.
+        // Spec §3.9.2: `HandleEntry`, `IdentityDoc`, `DeviceList`, `Profile`,
+        // the governance-log operation, the MLS binding certificate, the
+        // linking bundle and the account seal.
         assert_eq!(
             IDENTITY_KEY_SIGNING_DOMAINS,
             [
@@ -761,6 +774,7 @@ mod tests {
                 b"pigeon.governance-op.v1",
                 b"pigeon.mls-binding.v1",
                 b"pigeon.linking-bundle.v1",
+                b"pigeon.account-seal.v1",
             ]
         );
     }
@@ -1085,8 +1099,8 @@ mod tests {
     fn a_domain_that_starts_with_a_key_type_byte_is_reported() {
         for bad in [
             b"\x05pigeon.handle-entry.v1".as_slice(),
-            b"\x08",
             b"\x05",
+            b"\x07",
             b"",
         ] {
             assert!(starts_with_a_key_type_byte(bad), "{bad:?}");
@@ -1094,10 +1108,31 @@ mod tests {
         for good in [
             b"pigeon.handle-entry.v1".as_slice(),
             b"\x06pigeon",
-            b"\x07",
+            b"\x09",
+            b"\x0B",
             b"p\x05",
+            b"p\x0A",
         ] {
             assert!(!starts_with_a_key_type_byte(good), "{good:?}");
+        }
+    }
+
+    /// Negative control of the deny set for the ML-KEM-1024 type byte, the one
+    /// Pigeon generates (ADR 0012 section 4 card PQ-15).
+    #[test]
+    fn a_domain_starting_with_the_mlkem1024_type_byte_is_refused() {
+        for bad in [b"\x0A".as_slice(), b"\x0Apigeon.handle-entry.v1"] {
+            assert!(starts_with_a_key_type_byte(bad), "{bad:?}");
+        }
+    }
+
+    /// Negative control of the deny set for the round-3 Kyber1024 type byte:
+    /// Pigeon no longer generates it, but libsignal still parses it, so it
+    /// stays denied.
+    #[test]
+    fn a_domain_starting_with_the_kyber1024_type_byte_is_refused() {
+        for bad in [b"\x08".as_slice(), b"\x08pigeon.handle-entry.v1"] {
+            assert!(starts_with_a_key_type_byte(bad), "{bad:?}");
         }
     }
 

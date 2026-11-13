@@ -65,7 +65,7 @@ fn identity_derivation_and_session_costs_are_reported() {
     println!("Seed::identity (HKDF)                         {derive:?}");
     println!("IdentityPrivateKey::public_key (scalar mult + canonical check) {public_key:?}");
     println!("IdentityPublicKey::from_serialized (canonical check)           {validate:?}");
-    println!("generate_prekeys_with_registration_id (Kyber1024 + 2 signatures) {bundle:?}");
+    println!("generate_prekeys_with_registration_id (ML-KEM-1024 + 2 signatures) {bundle:?}");
     println!("Session::initiate_to_device_with_registration_id (PQXDH)     {initiate:?}");
 }
 

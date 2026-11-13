@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Keeps the record-to-domain table of ADR 0011 §2.2 equal to
-//! `IDENTITY_KEY_SIGNING_DOMAINS`, in both directions, so the ADR cannot name a
-//! domain the code does not register, nor miss one it does.
+//! Keeps the record-to-domain table of spec §3.9.2 equal to
+//! `IDENTITY_KEY_SIGNING_DOMAINS`, in both directions, so the spec cannot name
+//! a domain the code does not register, nor miss one it does.
 //!
 //! Like `cross_protocol`, this file holds no string literal that starts with
 //! `pigeon.`: its fixtures build those strings from `PIGEON_PREFIX`.
@@ -9,9 +9,12 @@
 use super::{IDENTITY_KEY_SIGNING_DOMAINS, PIGEON_PREFIX};
 
 /// Where the table sits, relative to the workspace root.
-const ADR_0011_PATH: &str = "docs/adr/0011-identity-signing-domains.md";
+const SPEC_PATH: &str = "docs/architecture/v1-design.md";
 const TABLE_START: &str = "<!-- identity-signing-domains:start -->";
 const TABLE_END: &str = "<!-- identity-signing-domains:end -->";
+/// The header and separator lines of the spec §3.9.2 table, exactly.
+const TABLE_HEADER: &str = "| Record | Domain | Signed message | Defined in |";
+const TABLE_SEPARATOR: &str = "|---|---|---|---|";
 
 /// One data row: the record and its domain.
 #[derive(Debug, PartialEq, Eq)]
@@ -21,8 +24,10 @@ struct RecordDomain {
 }
 
 /// The rows between the table markers. Fails on missing or repeated markers,
-/// lines that are not table rows, a domain cell that is not one backticked
-/// `pigeon.` string, repeated domains or records, and an empty table.
+/// a header or separator line other than [`TABLE_HEADER`] and
+/// [`TABLE_SEPARATOR`], lines that are not table rows, a domain cell that is
+/// not one backticked `pigeon.` string, repeated domains or records, and an
+/// empty table.
 fn parse_record_domain_table(markdown: &str) -> Result<Vec<RecordDomain>, String> {
     if markdown.matches(TABLE_START).count() != 1 || markdown.matches(TABLE_END).count() != 1 {
         return Err("the table markers must appear exactly once each".to_owned());
@@ -35,12 +40,19 @@ fn parse_record_domain_table(markdown: &str) -> Result<Vec<RecordDomain>, String
         .lines()
         .filter(|line| !line.trim().is_empty())
         .collect();
-    if lines.len() < 3 {
+    let [header, separator, data @ ..] = lines.as_slice() else {
+        return Err("the table has no header and separator".to_owned());
+    };
+    if header.trim() != TABLE_HEADER || separator.trim() != TABLE_SEPARATOR {
+        return Err(format!(
+            "the table must start with `{TABLE_HEADER}` and `{TABLE_SEPARATOR}`"
+        ));
+    }
+    if data.is_empty() {
         return Err("the table has no data rows".to_owned());
     }
     let mut rows: Vec<RecordDomain> = Vec::new();
-    // The first two lines are the header and the `|---|` separator.
-    for line in &lines[2..] {
+    for line in data {
         let row = parse_row(line)?;
         if rows
             .iter()
@@ -62,7 +74,7 @@ fn parse_row(line: &str) -> Result<RecordDomain, String> {
         .split(" | ")
         .map(str::trim)
         .collect();
-    let [record, domain_cell, _signed_message, _fixed_by] = cells.as_slice() else {
+    let [record, domain_cell, _signed_message, _defined_in] = cells.as_slice() else {
         return Err(format!("not four cells: {line}"));
     };
     let domain = domain_cell
@@ -79,6 +91,37 @@ fn parse_row(line: &str) -> Result<RecordDomain, String> {
     })
 }
 
+/// Compares the domains of the table in `markdown` with `code`, in both
+/// directions: every table domain is in `code` and every `code` domain has a
+/// row. The error names the domains that only one side has.
+fn table_matches(markdown: &str, code: &[&[u8]]) -> Result<(), String> {
+    let mut in_table: Vec<String> = parse_record_domain_table(markdown)?
+        .into_iter()
+        .map(|row| row.domain)
+        .collect();
+    let mut in_code: Vec<String> = code
+        .iter()
+        .map(|domain| String::from_utf8_lossy(domain).into_owned())
+        .collect();
+    in_table.sort();
+    in_code.sort();
+    if in_table == in_code {
+        return Ok(());
+    }
+    let only_in_table: Vec<&String> = in_table
+        .iter()
+        .filter(|domain| !in_code.contains(domain))
+        .collect();
+    let only_in_code: Vec<&String> = in_code
+        .iter()
+        .filter(|domain| !in_table.contains(domain))
+        .collect();
+    Err(format!(
+        "spec §3.9.2 against IDENTITY_KEY_SIGNING_DOMAINS: only in the table {only_in_table:?}, \
+         only in the code {only_in_code:?}"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -86,29 +129,54 @@ mod tests {
     use super::super::workspace_root;
     use super::*;
 
+    fn spec() -> String {
+        fs::read_to_string(workspace_root().join(SPEC_PATH)).unwrap()
+    }
+
     #[test]
-    fn the_adr_0011_table_lists_exactly_the_identity_key_domains() {
-        let markdown = fs::read_to_string(workspace_root().join(ADR_0011_PATH)).unwrap();
-        let mut in_adr: Vec<String> = parse_record_domain_table(&markdown)
-            .unwrap()
-            .into_iter()
-            .map(|row| row.domain)
-            .collect();
-        let mut in_code: Vec<String> = IDENTITY_KEY_SIGNING_DOMAINS
-            .iter()
-            .map(|domain| String::from_utf8_lossy(domain).into_owned())
-            .collect();
-        in_adr.sort();
-        in_code.sort();
-        assert_eq!(in_adr, in_code, "ADR 0011 §2.2 against the code list");
+    fn the_spec_table_lists_exactly_the_identity_key_domains() {
+        assert_eq!(table_matches(&spec(), IDENTITY_KEY_SIGNING_DOMAINS), Ok(()));
+    }
+
+    // Planted-bug controls of the comparison, on the real spec text.
+
+    #[test]
+    fn a_planted_extra_row_in_the_spec_table_fails_the_comparison() {
+        let extra = format!("| Planted | `{PIGEON_PREFIX}planted.v1` | x | §3.9.2 |\n{TABLE_END}");
+        let planted = spec().replacen(TABLE_END, &extra, 1);
+        assert_ne!(planted, spec(), "the end marker was not found");
+        assert!(table_matches(&planted, IDENTITY_KEY_SIGNING_DOMAINS).is_err());
+    }
+
+    #[test]
+    fn a_dropped_row_of_the_spec_table_fails_the_comparison() {
+        let text = spec();
+        let first_row = text
+            .split_once(TABLE_START)
+            .and_then(|(_, after)| {
+                after
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .nth(2)
+            })
+            .expect("the spec table has a data row")
+            .to_owned();
+        let dropped = text.replacen(&format!("{first_row}\n"), "", 1);
+        assert_ne!(dropped, text, "the first data row was not found");
+        assert!(table_matches(&dropped, IDENTITY_KEY_SIGNING_DOMAINS).is_err());
+    }
+
+    #[test]
+    fn a_domain_missing_from_the_code_list_fails_the_comparison() {
+        let shorter = &IDENTITY_KEY_SIGNING_DOMAINS[1..];
+        assert!(table_matches(&spec(), shorter).is_err());
     }
 
     // Planted-bug controls for the parser.
 
     fn table(rows: &str) -> String {
-        format!(
-            "text\n{TABLE_START}\n| Record | Domain | Signed message | Fixed by |\n|---|---|---|---|\n{rows}{TABLE_END}\n"
-        )
+        format!("text\n{TABLE_START}\n{TABLE_HEADER}\n{TABLE_SEPARATOR}\n{rows}{TABLE_END}\n")
     }
 
     fn row(record: &str, purpose: &str) -> String {
@@ -144,10 +212,22 @@ mod tests {
                 "start marker twice",
                 format!("{TABLE_START}\n{}", table(&one)),
             ),
+            ("end marker twice", format!("{}{TABLE_END}\n", table(&one))),
             (
                 "markers swapped",
-                format!("{TABLE_END}\n{one}{TABLE_START}\n"),
+                format!("{TABLE_END}\n{TABLE_HEADER}\n{TABLE_SEPARATOR}\n{one}{TABLE_START}\n"),
             ),
+            (
+                "the old ADR 0011 header",
+                format!(
+                    "{TABLE_START}\n| Record | Domain | Signed message | Fixed by |\n{TABLE_SEPARATOR}\n{one}{TABLE_END}\n"
+                ),
+            ),
+            (
+                "no separator",
+                format!("{TABLE_START}\n{TABLE_HEADER}\n{one}{TABLE_END}\n"),
+            ),
+            ("no header", format!("{TABLE_START}\n{TABLE_END}\n")),
             ("empty table", table("")),
             ("open row", table("| `A` | open | x | spec |\n")),
             (

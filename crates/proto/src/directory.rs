@@ -14,7 +14,7 @@
 //!   so 257 can never wrap to 1.
 //! - **One value, one encoding.** A message is accepted only if it re-encodes
 //!   to exactly the received bytes (ADR 0011 §2.6).
-//! - **Exact lengths**, the Kyber type byte `0x08`, at most 100 one-time
+//! - **Exact lengths**, the Kyber type byte `0x0A`, at most 100 one-time
 //!   prekeys per batch.
 //! - **Signed bytes rebuilt, never received** (`signed_message`, ADR 0011
 //!   §2.1).

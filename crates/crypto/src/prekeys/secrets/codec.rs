@@ -15,11 +15,13 @@
 //! the encoder never writes: an id outside `1..=MAX_PREKEY_ID` (ADR 0014
 //! section 2.6 rule 4), a Curve25519 public key that is not canonical (bit 255
 //! set or a value of p or more; `CurvePublicKey::from_serialized`, ADR 0001
-//! section 2.9), a Kyber public key whose type byte is not the ADR 0012 V8
-//! allow-list (`KemPublicKey::from_serialized`), a Curve25519 private key that
+//! section 2.9), a Kyber public key whose type byte is not ML-KEM-1024 (`0x0A`,
+//! ADR 0012 section 4 card PQ-15; `KemPublicKey::from_serialized`), a Curve25519
+//! private key that
 //! is not clamped (libsignal serializes it clamped, so another bit pattern is
 //! a second encoding of the same key), and a Kyber secret key whose type byte
-//! is not Kyber1024. It also refuses a pair that does not belong together
+//! is not ML-KEM-1024. A stored round-3 `Kyber1024` prekey (`0x08`) is refused,
+//! never converted. It also refuses a pair that does not belong together
 //! (PS-425): libsignal's `KeyPair::from_public_and_private` checks nothing, so
 //! each Curve25519 private key must derive the public key stored beside it, and
 //! the Kyber public key stored beside the secret key must equal the one the
@@ -69,8 +71,8 @@ const ID_LEN: usize = 4;
 const CREATED_LEN: usize = 8;
 /// A canonical Curve25519 public key (type byte `0x05` and 32 bytes).
 const CURVE_PUBLIC_KEY_LEN: usize = PUBLIC_KEY_LEN;
-/// A serialized Kyber1024 public key (type byte `0x08` and 1568 bytes; ADR 0014
-/// section 2.2).
+/// A serialized ML-KEM-1024 public key (type byte `0x0A` and 1568 bytes; ADR
+/// 0014 section 2.2).
 const KYBER_PUBLIC_KEY_LEN: usize = KEM_PUBLIC_KEY_LEN;
 
 /// Length of one encoded one-time prekey.
@@ -135,8 +137,8 @@ impl<'bytes> Reader<'bytes> {
         CurvePublicKey::from_serialized(bytes).map_err(|_| NotCanonical)
     }
 
-    /// The type-byte allow-list is `KemPublicKey`'s (ADR 0012 V8), so it holds
-    /// whatever libsignal features are compiled in.
+    /// The type-byte rule is `KemPublicKey`'s (ADR 0012 section 4 card PQ-15),
+    /// so it holds whatever KEM types libsignal reads.
     fn kyber_public_key(&mut self) -> Result<KemPublicKey, NotCanonical> {
         let bytes = self.array::<KYBER_PUBLIC_KEY_LEN>()?;
         KemPublicKey::from_serialized(bytes).map_err(|_| NotCanonical)
@@ -229,5 +231,77 @@ impl KyberPrekeySecret {
             signature,
             private_key,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use libsignal_protocol::{KyberPreKeyId, Timestamp};
+    use zeroize::Zeroizing;
+
+    use super::{KYBER_ENCODED_LEN, KyberPrekeySecret, NotCanonical, Reader};
+    use crate::keys::test_support::real_kyber1024_pair_bytes;
+    use crate::keys::{KEM_PUBLIC_KEY_LEN, generate_kem_pair};
+
+    /// Where the public key and the secret key start in an encoded Kyber
+    /// prekey (module documentation).
+    const PUBLIC_AT: usize = 4 + 8;
+    const SECRET_AT: usize = PUBLIC_AT + KEM_PUBLIC_KEY_LEN + 64;
+
+    /// The encoding of a freshly generated ML-KEM-1024 prekey.
+    fn encoded_mlkem_prekey() -> Zeroizing<Vec<u8>> {
+        let (public, secret) = generate_kem_pair().expect("pair");
+        let prekey = KyberPrekeySecret::new(
+            KyberPreKeyId::from(7),
+            Timestamp::from_epoch_millis(1_700_000_000_000),
+            public,
+            secret,
+            [0x33; 64],
+        );
+        let mut out = Zeroizing::new(Vec::with_capacity(KYBER_ENCODED_LEN));
+        prekey.encode_into(&mut out);
+        assert_eq!(out.len(), KYBER_ENCODED_LEN);
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Result<KyberPrekeySecret, NotCanonical> {
+        let mut reader = Reader::new(bytes);
+        let decoded = KyberPrekeySecret::decode(&mut reader);
+        assert!(decoded.is_err() || reader.is_empty(), "every byte read");
+        decoded
+    }
+
+    /// A stored round-3 `Kyber1024` prekey (stale state): a real libsignal
+    /// `Kyber1024` pair in both halves of an otherwise valid encoding is
+    /// refused, never read or converted.
+    #[test]
+    fn a_stored_kyber1024_public_key_is_refused() {
+        let canonical = encoded_mlkem_prekey();
+        assert!(decode(&canonical).is_ok(), "control");
+        let (public, secret) = real_kyber1024_pair_bytes();
+        let mut stale = canonical.to_vec();
+        stale[PUBLIC_AT..PUBLIC_AT + KEM_PUBLIC_KEY_LEN].copy_from_slice(&public);
+        stale[SECRET_AT..].copy_from_slice(&secret);
+        assert_eq!(stale[PUBLIC_AT], 0x08);
+        assert_eq!(decode(&stale).err(), Some(NotCanonical));
+    }
+
+    /// The secret half alone: the type byte of the stored ML-KEM-1024 secret key
+    /// edited to `0x08`. Its embedded public key still matches the stored one
+    /// (the embed check compares the bytes after the type byte), so the type
+    /// check and the decapsulation round trip are the refusals.
+    #[test]
+    fn a_stored_kyber1024_secret_key_is_refused() {
+        let canonical = encoded_mlkem_prekey();
+        assert!(decode(&canonical).is_ok(), "control");
+        let mut stale = canonical.to_vec();
+        assert_eq!(stale[SECRET_AT], 0x0A);
+        stale[SECRET_AT] = 0x08;
+        assert_eq!(
+            stale[SECRET_AT + 1 + 1536..SECRET_AT + 1 + 1536 + 1568],
+            stale[PUBLIC_AT + 1..PUBLIC_AT + KEM_PUBLIC_KEY_LEN],
+            "the embedded public key is unchanged"
+        );
+        assert_eq!(decode(&stale).err(), Some(NotCanonical));
     }
 }

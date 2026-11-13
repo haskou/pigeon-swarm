@@ -17,8 +17,8 @@ use prost::Message as _;
 
 use super::error::{DirectoryEncodingError, DirectoryField};
 use super::limits::{
-    CURVE_PUBLIC_KEY_BYTES, DEVICE_BUNDLE_CONTENT_BYTES, KYBER_1024_KEY_TYPE, KYBER_PREKEY_BYTES,
-    MAX_DEVICE_BUNDLE_BYTES, SIGNATURE_BYTES,
+    CURVE_PUBLIC_KEY_BYTES, DEVICE_BUNDLE_CONTENT_BYTES, KYBER_PREKEY_BYTES,
+    MAX_DEVICE_BUNDLE_BYTES, ML_KEM_1024_KEY_TYPE, SIGNATURE_BYTES,
 };
 use super::{DEVICE_BUNDLE_DOMAIN, decode_canonical, device_id_from_wire, exact, wire};
 use crate::identity_records::ACCOUNT_ID_BYTES;
@@ -36,8 +36,9 @@ pub struct SignedPrekey {
     pub signature: [u8; SIGNATURE_BYTES],
 }
 
-/// A Kyber1024 prekey as the bundle carries it. The type byte is checked here
-/// (`0x08` only); the rest of the key form is `pigeon-crypto`'s.
+/// A Kyber prekey (ML-KEM-1024 of FIPS 203) as the bundle carries it. The type
+/// byte is checked here (`0x0A` only); the rest of the key form is
+/// `pigeon-crypto`'s.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KyberPrekey {
     /// libsignal's Kyber prekey id.
@@ -108,7 +109,7 @@ impl DeviceBundle {
     pub fn validate(&self) -> Result<(), DirectoryEncodingError> {
         device_id_from_wire(u32::from(self.device_id))?;
         let key_type = self.kyber_prekey.public_key[0];
-        if key_type != KYBER_1024_KEY_TYPE {
+        if key_type != ML_KEM_1024_KEY_TYPE {
             return Err(DirectoryEncodingError::InvalidKyberKeyType(key_type));
         }
         Ok(())

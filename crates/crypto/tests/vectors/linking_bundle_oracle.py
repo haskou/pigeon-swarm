@@ -68,7 +68,7 @@ fp=hashlib.sha256(b"pigeon.linking-fingerprint.v1"+b).digest()
 assert fp==vec['fingerprint'], "fingerprint"
 iq=hashlib.sha256(b"pigeon.intro-queue-key.v1"+acct+bytes([1])).digest()
 assert iq==vec['intro_queue_key'], "queue key"
-assert b[0]==1 and b[75]==5 and b[176]==8
+assert b[0]==1 and b[75]==5 and b[176]==0x0A
 signed_prekey=b[75:108]; sps=b[108:172]; kyber=b[176:176+1569]; ks=b[1745:1809]; created=int.from_bytes(b[1809:1817],'big'); bs=b[1817:]
 assert int.from_bytes(b[67:71],'big') in range(1,0x3FFD)
 msg=b"pigeon.linking-bundle.v1"+acct+b[:1817]; assert len(msg)==1873

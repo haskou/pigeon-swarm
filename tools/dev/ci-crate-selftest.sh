@@ -1234,6 +1234,7 @@ fi
 scan_exclusions=(
     'crates/crypto/src/dual_signature/tests.rs|include_str of the crate'\''s own tests/vectors files'
     'crates/crypto/src/identity_pq/tests.rs|include_str of the crate'\''s own tests/vectors files'
+    'crates/crypto/src/kem_acvp_vectors.rs|include_str of the crate'\''s own tests/vectors files'
     'crates/crypto/src/kdf/vectors.rs|include_str of the crate'\''s own tests/vectors files'
     'crates/crypto/src/local_protection/wrap_versioning_tests.rs|include_str of the crate'\''s own tests/vectors files'
     'crates/crypto/src/local_protection/mailbox_key_wrap/tests.rs|include_str of the crate'\''s own tests/vectors files'

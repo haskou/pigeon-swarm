@@ -16,7 +16,7 @@
 //! nothing hashed before the canonical-form check):
 //!
 //! 1. [`bundle::LinkingBundle::parse`]: exactly 1 881 bytes (before any field is read),
-//!    version `0x01`, the type bytes `0x05` of the three curve keys and `0x08`
+//!    version `0x01`, the type bytes `0x05` of the three curve keys and `0x0A`
 //!    of the Kyber key, the registration id in `1..=0x3FFC` (steps 2 and 3);
 //! 2. [`bundle::LinkingBundle::check_keys`]: the three curve keys in canonical form
 //!    (ADR 0001 §2.9), then the account id `SHA-256("pigeon.account-id.v1" ||

@@ -402,7 +402,7 @@ mod tests {
     fn stored_bundle() -> DeviceBundle {
         use pigeon_proto::directory::{KyberPrekey, SignedPrekey};
         let mut kyber_key = Box::new([0_u8; pigeon_proto::directory::limits::KYBER_PREKEY_BYTES]);
-        kyber_key[0] = 0x08;
+        kyber_key[0] = 0x0A;
         DeviceBundle {
             account_id: [3; 32],
             device_id: 2,

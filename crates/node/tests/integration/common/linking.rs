@@ -52,7 +52,7 @@ pub const REGISTRATION_ID_AT: usize = 67;
 pub const SIGNED_PREKEY_AT: usize = 75;
 /// `signed_prekey_signature`.
 pub const SIGNED_PREKEY_SIGNATURE_AT: usize = 108;
-/// `kyber_prekey`, type byte `0x08` and 1 568 bytes.
+/// `kyber_prekey`, type byte `0x0A` (ML-KEM-1024) and 1 568 bytes.
 pub const KYBER_PREKEY_AT: usize = 176;
 /// `kyber_prekey_signature`.
 pub const KYBER_PREKEY_SIGNATURE_AT: usize = 1_745;

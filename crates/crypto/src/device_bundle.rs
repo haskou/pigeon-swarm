@@ -15,7 +15,7 @@
 //! The verifier, in the order of ADR 0014 section 2.5:
 //!
 //! 1. the structure (`pigeon-proto`: exact lengths, device id in 1 to 127 as
-//!    received, Kyber type byte `0x08`);
+//!    received, Kyber type byte `0x0A` of ML-KEM-1024);
 //! 2. every key in canonical form: the identity, device, signed prekey
 //!    (ADR 0001 section 2.9); the Kyber key is checked for its length and
 //!    type byte only;

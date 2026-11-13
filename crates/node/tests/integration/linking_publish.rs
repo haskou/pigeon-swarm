@@ -495,8 +495,8 @@ fn a_real_bundle_at_either_end_of_the_registration_id_range_is_accepted() {
 #[test]
 fn a_version_or_a_key_type_byte_the_format_does_not_know_is_invalid() {
     // C6 (ADR 0025 §2.6.1 step 3): version 0x01 only, type byte 0x05 on each
-    // curve key, 0x08 on the Kyber key. The edits break the signature too, so
-    // INVALID proves the structure is checked first.
+    // curve key, 0x0A (ML-KEM-1024) on the Kyber key. The edits break the
+    // signature too, so INVALID proves the structure is checked first.
     let node = IntroNode::new(&[]);
     let invitation = Invitation::now(&node);
     let bytes = invitation.bytes();
@@ -514,6 +514,23 @@ fn a_version_or_a_key_type_byte_the_format_does_not_know_is_invalid() {
     for (name, forged) in edits {
         assert_eq!(publish(&node, &forged), invalid(), "{name}");
     }
+    assert_nothing_bound(&node, &invitation);
+}
+
+#[test]
+fn a_linking_bundle_with_a_kyber1024_prekey_is_refused() {
+    // ADR 0012 section 4 card PQ-15: the round-3 Kyber1024 type byte 0x08,
+    // which libsignal still reads, is not the ML-KEM-1024 type 0x0A. The edit
+    // breaks the signature too, so INVALID (not DENIED) proves the type byte is
+    // refused by the structure step, and nothing is bound.
+    let node = IntroNode::new(&[]);
+    let invitation = Invitation::now(&node);
+    let bytes = invitation.bytes();
+    assert_eq!(bytes[KYBER_PREKEY_AT], 0x0A);
+    assert_eq!(
+        publish(&node, &with_byte(bytes, KYBER_PREKEY_AT, 0x08)),
+        invalid()
+    );
     assert_nothing_bound(&node, &invitation);
 }
 

@@ -61,7 +61,7 @@ const LARGEST_MAILBOX_BLOB_BYTES: usize = 256 * 1024;
 
 /// Room reserved inside the largest mailbox blob for everything that is not
 /// plaintext: the one-byte type tag of `framing`, libsignal's message framing
-/// and, in a session-starting message, the PQXDH material (the Kyber1024
+/// and, in a session-starting message, the PQXDH material (the ML-KEM-1024
 /// ciphertext is 1568 bytes), plus the header of the padding scheme that fills
 /// the blob up to its bucket.
 ///

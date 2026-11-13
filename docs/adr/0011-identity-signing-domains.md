@@ -548,7 +548,7 @@ which is exactly how Exploits A and B undo quorum-signed operations.
   invalidate earlier quorum-signed operations (S5).
 - **Discounting an equivocator's approvals in validity** ("a key in two conflicting siblings counts in neither"): a
   malicious administrator would undo its own past votes, and every operation that needed them, by equivocating
-  afterwards; ADR 0023 §2.7 (rework r2) dropped the same rule for the shared-key case. Only the O2 weight is zero.
+  afterwards; ADR 0023 section 7 rejects the same rule for the shared-key case. Only the O2 weight is zero.
 - **Withdrawing a vote by a signed withdrawal**: a withdrawal by one administrator would invalidate an entry that
   already met its threshold, an entry below majority displacing a quorum-signed one. A move (R3) leaves the earlier
   approval valid instead.
@@ -614,7 +614,7 @@ split (D2), so witnesses vote in epochs under the rules of Casper FFG.
 accepted at the same time" is true only under the condition stated above (every two majorities share an administrator
 who never approves twice at one height); spec §4.6 now says so and points to spec §4.6.9.
 
-#### Answer to ADR 0023 §2.7 (requirements F4 on this card)
+#### Answer to the replacement requirements (spec §4.6.18, CF1 to CF4)
 
 The rules of spec §4.6.1 to §4.6.8 answer each requirement: no validity rule on shared keys (equivocation evidence only gives zero weight
 in O2); the order O1 to O5 stays; a replacement that met its threshold stands against every admission and every seal
@@ -625,12 +625,12 @@ an entry above its source or for anything above such an entry (spec §4.6.13 H4 
 lapse (spec §4.6.13 H10 a; spec §4.6.14), even when the provisional head already follows the replacement (ADR 0024
 test W6 c); a replacement whose threshold is met without that administrator's approval is not such an entry; so in a
 one-administrator network a seal of `A` that reaches the witnesses before the replacement is justified freezes the
-network, even when the user's replacement met its threshold first (ADR 0023 §2.7, first and third rows); O2, O4 and O5
+network, even when the user's replacement met its threshold first (spec §4.6.18 CF2, first and third rows); O2, O4 and O5
 are not a defence against a compromised key, and nor is O1, and PS-552 decides every conflicting quorum-signed pair;
 the closing-state vote rule is R4 and test 18 (Pending the user's decision on ADR 0023 Q3(c)); the S4 exemption is S4,
 last sentences (Pending the user's decision on ADR 0023 Q3(b)).
 
-**Aligned in ADR 0023.** ADR 0023 §2.5 item 2, §2.7 ("What §2.7 leaves open", "Corrected claim") and its move test
+**Aligned in the spec.** Spec §4.6.18 AR2, CF3 (the conflict cases and the corrected claim) and TS3 (the move test)
 state moves (R3). With moves, one compromised key can produce a conflicting quorum
 pair for any number of administrators. Example with two administrators: `B` moves from `Q1` to `Q2`; the thief completes
 `Q1` with `B`'s earlier approval and its copy of `A`; O2 is 1 to 1, O4 is equal, and O5 is chosen by the thief. The
@@ -658,7 +658,7 @@ D2, a witness never votes for two siblings once it knows one is justified), the 
    first valid sibling they see at a height, never two siblings at one height, and never choose by O4 or O5; a
    witnessed head wins against a later sibling completed by a moved or stale vote, in both arrival orders.
 7. **Same key, two operations.** A witnessed head wins against a conflicting operation signed by the same key, in
-   both arrival orders (ADR 0023 §2.7).
+   both arrival orders (spec §4.6.18 CF4).
 8. **Seals.** How a witnessed seal narrows S5 (the sealed key's approvals count for nothing in entries that are not
    yet final), and the S4 exemption's caveat (the exemption is pending the user's decision on ADR 0023 Q3(b)): a seal
    witnessed first beats a replacement that is not yet final.
@@ -792,11 +792,11 @@ set on every node.
     zero and O4 is equal, and O5 decides): every node picks the same one, in both
     orders, after every approval is re-signed with fresh randomness (the residual of G1 is asserted: the choice is the
     O5 byte order, which the seed holder can choose).
-18. **Closing state** (ADR 0023 §2.7; pending the user's decision on ADR 0023 Q3(a) and (c)): two administrators, `A`
+18. **Closing state** (spec §4.6.18 CF4 and TS4; pending the user's decision on ADR 0023 Q3(a) and (c)): two administrators, `A`
    (the user in the closing state, and a seed holder) and `B`; the seed holder approves a dummy proposal as `A` at
    every new height: the closing-state device still votes, and the replacement approved by the user's `A` and `B` is
    valid, in both orders of arrival. The same with three administrators and `C` offline.
-19. **The other tests of ADR 0023 §2.7 for this card**: one administrator, two conflicting replacements, both orders:
+19. **The other tests of spec §4.6.18 (TS2 to TS4) for this card**: one administrator, two conflicting replacements, both orders:
     without witnesses the seed holder's branch wins once it extends it (with the user's replacement witnessed first it
     stands: a PS-552 test); two administrators with the user's copy of `A` (pending the user's decision on ADR 0023
     Q3(a)): a lone seed-holder operation is ignored, with

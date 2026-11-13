@@ -72,6 +72,16 @@ GM_EX_WRITE_FAILED=95
 # docs/dev.md, "Disk guard": the floor a group run may not lower, and the extra room it keeps.
 GM_DEFAULT_MIN_FREE_GB=10
 GM_STOP_EXTRA_GB=5
+# GiB kept above that floor at the start, for the growth of the card tier. It is 0 until the producer gives a number measured
+# from the logged tier growth (disk-diag.log in the run directory). A literal here, never read from the environment; the
+# self-test sets it after it loads the library, like GM_VISIBLE_TRIES.
+GM_TIER_MARGIN_GB=0
+# A patch is not applied while the free disk is below the floor plus GM_STOP_EXTRA_GB: the run waits, one read of the disk
+# every GM_DISK_WAIT_POLL_SECONDS, for at most GM_DISK_WAIT_CAP_SECONDS (20 minutes), and stops with DISK-STOP when the
+# disk is still below the floor then (group-mutants-mutant.sh, gm_disk_check). Literals, never read from the environment;
+# the self-test replaces only the pause (gm_wait_pause, after it loads the library) and its cases assert these values.
+GM_DISK_WAIT_POLL_SECONDS=60
+GM_DISK_WAIT_CAP_SECONDS=1200
 
 # State of the run (globals: the traps need them).
 GM_WORKTREE=''
@@ -202,7 +212,10 @@ gm_mtime_seconds() {
 # from the mtime of a source, so a container that shows the new content under an old time can keep
 # a mutant's artifact, `just node-prebuild` included, as fresh. The container text is fixed; the
 # numbers and the `<hash>:<mtime>:<path>` specs are arguments. The log is
-# <run dir>/<mutant id>/visible-<step name>.log.
+# <run dir>/<mutant id>/visible-<step name>.log: on a failure the unmatched paths with the hash and time wanted and the
+# ones the container shows (one line each, then the reads used), on a success the reads it took. These lines are
+# diagnostics for a stop under load (content lag and time drift look the same without them); they are written after the
+# decision, from source hashes and times only, and change neither the decision nor an exit code.
 gm_container_sees() {
   _gm_vspecs=()
   while IFS= read -r _gm_vpath; do
@@ -245,11 +258,26 @@ while [ "$n" -lt "$tries" ]; do
       fi
     fi
   done
-  if [ -z "$bad" ]; then exit 0; fi
+  if [ -z "$bad" ]; then echo "seen after $((n + 1)) of $tries reads"; exit 0; fi
   n=$((n + 1))
   if [ "$n" -lt "$tries" ]; then sleep "$pause"; fi
 done
 echo "the container does not see these files with the host content and time:$bad"
+# The loop has decided: what follows only describes the failure, and no command here can change the exit code.
+for spec in "$@"; do
+  rest=${spec#*:}
+  path=${rest#*:}
+  case " $bad " in *" $path "*) ;; *) continue ;; esac
+  if [ -e "$path" ]; then
+    now=$(sha256sum -- "$path" 2>/dev/null | cut -d" " -f1)
+    nowtime=$(stat -c %Y -- "$path" 2>/dev/null)
+  else
+    now=absent
+    nowtime=none
+  fi
+  echo "$path want ${spec%%:*}:${rest%%:*} have ${now:-unreadable}:${nowtime:-unreadable}"
+done
+echo "reads $n of $tries"
 exit 1' sh "$GM_VISIBLE_TRIES" "$GM_VISIBLE_PAUSE" "${_gm_vspecs[@]}" \
     >"$GM_RUN_DIR/${GM_M_ID[$1]}/visible-$2.log" 2>&1
 }

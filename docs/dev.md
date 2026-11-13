@@ -525,7 +525,17 @@ Owner mode checks the packages you name and everything that depends on them:
 
 4. **`wasm` needs the wasm image.** `./dev` picks it only for `just ci` and `just
    wasm`; for the card tier write `DEV_WASM=1 ./dev just ci-crate pigeon-crypto`.
-   Without the image the stage fails with that hint, it never skips.
+   Without the image the stage fails with that hint, it never skips. The same holds for the
+   `secret-service` stage, which needs `dbus-run-session` from the same image. A real owner
+   run checks both tools for the stages it selected before its first stage (and before the
+   self-test): when `node` is missing for a selected `wasm`, or `dbus-run-session` for a
+   selected `secret-service`, it prints the hint of each such stage, runs and marks no stage
+   and exits 2, so a card tier that would fail at its last stage does not spend the minutes of
+   the stages before it. The check reads the stage list of the plan, never a second copy; it
+   does not run for `--plan`, `--review` or `--clean-only`; the check inside each stage stays.
+   `./dev` does not pick the image for the card tier: the caller does. A producer group
+   script sets `DEV_WASM=1` when `./dev just ci-crate-plan <crates>` lists `wasm` or
+   `secret-service`.
 5. **Dry run.** `./dev just ci-crate-plan <package>...` prints the set, the stages
    and the exact commands, and runs nothing.
 6. **When the card tier is enough (closed list).** Only when every file the card
@@ -661,7 +671,11 @@ and 2, and the review mode with a fake cargo: the golden plan, the clean of ever
 path dependency outside the closure, the sweep over every kind of `.fingerprint` folder, a surviving
 fingerprint, a failed clean, the unsafe metadata refusals and the exit codes, and the clean-only entry
 (every package cleaned, every kind of folder swept, the prebuilt node removed only on request and checked, the
-refusals with exit 3 before anything is removed, the failures with exit 1, the usage errors with exit 2); part of
+refusals with exit 3 before anything is removed, the failures with exit 1, the usage errors with exit 2), and the
+stage preconditions (a plan that lists `wasm` stops before its first stage without `node`, one that lists `secret-service` without
+`dbus-run-session`, each with the stage hint and exit 2, and both go on to their first stage when the tool is there; a plan without
+those stages needs neither; `--plan`, `--review` and `--clean-only` never check; the "without" runs use a PATH of their own that is
+proven to hold neither tool); part of
 `just ci-selftest`), `bash tools/dev/ci-crate-mutants.sh` (docker-free;
 mutates a copy of `ci-crate.sh` in 59 ways and a copy of the self-test in 10 (69 mutants in all; a
 dropped guard marker or anchor control), for example a masked clippy
@@ -1557,9 +1571,12 @@ truncated (its last line must be `# end of <file name>`). The runner copies the 
 so it refuses an empty or truncated part and exits 2. It binds `./dev`, `docker` and `touch` as literals: no
 variable or option replaces them. The fixed order is: preflight; the in-flight marker check; the workspace sweep (both below, on every run); the start
 disk check (the free disk must be at least `DEV_MIN_FREE_GB` plus 5 GiB, the floor of
-the mutant stage, else DISK-REFUSED, exit 83, before any stage: a run that would stop at its first patch no
+the mutant stage, plus `GM_TIER_MARGIN_GB` for the growth of the tier, else DISK-REFUSED, exit 83, at once and before any stage:
+a run that would stop at its first patch no
 longer spends a full card tier first; only the full empty of a marker out of scope frees space, a kept volume frees
-none; the figure is the `free-kib-start` line of the report); the card tier (`just flows`,
+none; the figure is the `free-kib-start` line of the report; the free space is the `df -Pk /target` figure of the group volume, a
+`df` that cannot be read refuses at once; `GM_TIER_MARGIN_GB` is a literal in `group-mutants-lib.sh`, 0 until the producer gives a
+number measured from the logged tier growth, and it is never read from the environment); the card tier (`just flows`,
 `just reuse`, `just ci-crate <crates>`, then each `extra` stage, compiler cache on); a check of
 every patch with git; the killer lists (one `cargo nextest list` per distinct selection and filter, below); the
 reader derivation (which rows build the node, below); the baseline; the mutants; `just ci-crate-review` last,
@@ -1571,6 +1588,26 @@ names of the failing tests, for a generated mutant the listed tests, the reader 
 `prebuild ran` or `prebuild skipped` line per row) go to the `outdir` of the manifest, one file per step; each verdict
 line is printed as soon as the mutant is done and ends with `revert-ok build2=run` or `revert-ok build2=deferred-to-<next row id>`
 (subsection "One rebuild per block of rows", below).
+
+Disk wait and disk logs. Before every patch the volume must be idle and the free disk at least `DEV_MIN_FREE_GB` plus 5 GiB. When
+the free disk is below that floor, and only then, the run waits instead of stopping: nothing is applied and the in-flight marker is not
+written, rewritten or removed (whatever it holds, the CLEAN form of the last verified row or the INFLIGHT form of a row whose
+rebuild is deferred, stays byte for byte the same through the wait and the stop), the disk is read again every 60 seconds
+(`GM_DISK_WAIT_POLL_SECONDS`) for at most 20 minutes (`GM_DISK_WAIT_CAP_SECONDS`, both literals in `group-mutants-lib.sh`, never read
+from the environment), and each read is one `disk-wait free-kib <KiB> need-gib <GiB> waited-seconds <s>` line of the report (the wait
+itself starts with a `disk-wait-start` line). When the disk has risen, or at the cap, the volume is checked idle again and the disk is
+read and evaluated again right before the tree check and the apply: still below the floor is DISK-STOP, exit 89, with its usual
+text; a `df`, `./dev` or docker call that fails or prints no `df` text is DISK-STOP at once, without a wait. The start check (exit
+83) never waits. `DEV_MIN_FREE_GB` below 10 is still refused and is never lowered. The run directory also holds `disk-diag.log`: the `df -Pk /target` text of the check and `docker system df -v`, written
+at the start of the tier (`tier-start`), at the first disk check before a patch (`tier-end`: the first reading after the tier
+and the baselines; the reading taken before a disk wait, never the one after it) and every 25th row (`row-<n>`), so the growth of
+the tier and of the rows can be measured. After a diagnostic the volume is checked idle once more, so no `docker system df -v`
+call sits between the last idle check and the apply. The logs are
+diagnostics: they are written between rows, never while a mutant container runs, a failing or empty `docker system df -v` is written
+into the file and changes no disk decision, and nothing is sent off the machine. When the container does not show the patched
+files, `visible-<step>.log` of the row names each unmatched path with the hash and time the host has and the ones the container
+shows (`<path> want <sha>:<mtime> have <sha or absent>:<mtime or none>`) and the reads it used (`reads <n> of 30`); when it shows
+them, the log says `seen after <n> of 30 reads`. These lines are written after the decision and change neither it nor an exit code.
 
 The manifest is strict text, one record per line; blank lines and `#` lines are skipped, and an
 unknown record or key, a repeated key, a double space, a tab or a character outside the allowed
@@ -1654,13 +1691,13 @@ Named exits, each with its own number; a refusal comes before any mutant build:
 | 80 | WORKTREE-REFUSED | not the worktree root, the main tree, or not a `card/PS-<number>` branch |
 | 81 | VOLUME-REFUSED | `pigeon-target`, a missing volume, one that a running container mounts (checked again before every patch and before the marker goes back to its CLEAN form after a row), or a marker that names another volume (the tree check passed; run on the volume of the marker; a volume lost and created again under the same name is the marker's volume) |
 | 82 | INDEX-REFUSED | an index entry that hides an edit from the tree hash |
-| 83 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, zero or not a whole number; or, at the start (after the marker check and the workspace sweep, before the card tier), free disk below `DEV_MIN_FREE_GB` plus 5 GiB |
+| 83 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, zero or not a whole number; or, at the start (after the marker check and the workspace sweep, before the card tier), free disk below `DEV_MIN_FREE_GB` plus 5 GiB plus `GM_TIER_MARGIN_GB` (0 until measured), or a `df` that cannot be read; never waits |
 | 84 | TIER-RED | a card-tier stage is red: no mutant, no review; or the workspace sweep failed, was refused (a plain sweep, or the one after a full empty) or printed no sweep line, or the full empty of an out-of-scope marker failed or left an entry: before any build, the marker stays |
 | 85 | PATCH-REFUSED | git refuses the patch, or it is outside the rules above; or the marker could not be written (a patched file name outside its charset, such as a hidden file, or the marker or its temp file is a link or a folder): before the patch is applied |
 | 86 | KILLER-UNLISTED | `cargo nextest list` fails (the message names every row of its key), or does not list a named killer of the row (kind `generated`: lists nothing) |
 | 87 | BASELINE-RED | the killer command is red on the unmutated tree (also: a row without a reader that needs the node, `PIGEON_NODE_BIN is not set`) |
 | 88 | ENV-PREFLIGHT | a mutant container lacks `CARGO_INCREMENTAL=0` or shows a compiler wrapper variable |
-| 89 | DISK-STOP | free disk below `DEV_MIN_FREE_GB` plus 5 GiB before a patch (the marker is then the CLEAN form of the last verified row, or the INFLIGHT form when that row's rebuild is deferred) |
+| 89 | DISK-STOP | free disk still below `DEV_MIN_FREE_GB` plus 5 GiB before a patch after a wait of up to 20 minutes (polled every 60 seconds), or a `df`, `./dev` or docker call that fails or prints no `df` text, at once, without a wait (the marker is then the CLEAN form of the last verified row, or the INFLIGHT form when that row's rebuild is deferred) |
 | 90 | TREE-MISMATCH | the tree hash differs from the first one (the marker stays); or, at the start and before any `./dev` call, a marker that is a link, not a regular file, longer than 64 KiB or not exactly one marker (a marker of the earlier form included), or an in-flight marker whose tree is not proven free of the patch (below) |
 | 91 | PATCH-NO-OP | the patch leaves the tree unchanged |
 | 92 | INTERRUPTED | INT, TERM or HUP: the patch in flight was reverted and the tree re-hashed (the marker stays); or the container did not show the files of the patch with the host's content hash and modification time within the wait (30 reads, one second apart) after the apply or after the revert, or the check itself failed: the mutant is ERROR and no build ran on them; after the apply the patch is reverted; after the revert the volume may still hold the mutant's artifacts, so the marker stays INFLIGHT (the next run cleans the workspace packages, or empties the volume for a file outside `crates/` and `apps/`) and no review runs |
@@ -1950,7 +1987,7 @@ that shows the patched files late (a fake hasher answers a wrong hash for the fi
 container loop retries and the verdict is right; the same for the modification time), the container
 that never shows them after the apply, after the revert or with the host time (exit 92, mutant ERROR,
 no build, no review), a file the host lacks that the container shows, a compile error that names a
-missing patched file (ERROR, never UNVIABLE), a stale-volume clean that leaves an entry, and one whose listing fails (TIER-RED, the marker stays, an error never reads as an empty folder). The cases of the reader derivation and of the unset variable: the derivation on small workspaces (a hit in `src/`, `build.rs` or `benches/`; a literal `#[path]` and an `include!` of a file outside every member; a file reached only through the `mod` declarations of an included file (a module root and a file that is not one, the including package not depending on the owner), and an inline module or a missing module file that pulls nothing in; a missing target ignored; dependents by workspace entry, rename, dev table, target table and a second hop), every fail-closed rule (an empty set, a hit under a manifest that does not parse or under a nested package that is no member, a symlink, a script that fails, prints an unknown line, stops before `end` or prints a reader without a reason), a row selected by `manifest=` or naming a package that is no member, a list that shows a binary of a reader package or a line that does not parse, the derivation run on the worktree while the runner stands in the main tree, the report lines; a reader row that builds the node twice, a non-reader row that builds none (the call sequence has no `node-prebuild`; the build after the revert, the visibility check and the hash stay), a mutant that breaks only the build of the node, on a non-reader row, ending SURVIVED and never UNVIABLE, one run with both, the baseline, every killer run and every repeat of a non-reader row with the variable unset (the fake container runs the runner's own text with a stale value in the environment and a cargo that reports it), a missed reader that turns the baseline red before any patch, the refusal text as ERROR for a hand row and a generated row, the text tied to both `node_process.rs` sources; one list for rows with the same selection and filter and one for a key that only starts with another, each row checked against the list of its own key, a failed list that names every row of its key; and, in the resume file, a carried row that starts no list key, an old log with the refusal text that is not carried, and a changed readers script that makes the tier run again. The cases of the start disk check and of the
+missing patched file (ERROR, never UNVIABLE), a stale-volume clean that leaves an entry, and one whose listing fails (TIER-RED, the marker stays, an error never reads as an empty folder). The cases of the disk wait (a fake pause counts the seconds and keeps the marker at every pause): a disk that never rises waits 20 times 60 seconds with one report line per poll and stops with DISK-STOP, and the marker (the CLEAN form after a row that rebuilt, the INFLIGHT form after a deferred row) is the same bytes at every pause and after the stop, the next run keeping the volume or taking the dirty path; a disk that rises lets the run go on, a volume that gets busy during the wait stops it (81), a disk that is low again at the read after the wait stops it (89); a signal during the wait leaves through the trap (92, the marker unchanged); a `df` that prints no `df` text, or a call that fails, stops at once (89) before the wait and inside it; the start check refuses at 15 GiB and 1 KiB with a margin of 1 GiB, never waits, and takes neither the margin nor a wait literal from the environment; the diagnostic logs (`disk-diag.log` in the run directory and not in the worktree, a failing or empty `docker system df -v` changing no exit code, the labels `tier-start`, `tier-end` and every 25th row, the volume checked idle again after each diagnostic so that a container that starts while `docker system df -v` runs stops the run (81) before the patch, and the `tier-end` entry of a run that waited holding the reading taken before the wait); the container log lines (`want` and `have` for an unmatched path with a hash or a time that never arrives, `reads <n> of <tries>`, `seen after <n> of <tries> reads`). The cases of the reader derivation and of the unset variable: the derivation on small workspaces (a hit in `src/`, `build.rs` or `benches/`; a literal `#[path]` and an `include!` of a file outside every member; a file reached only through the `mod` declarations of an included file (a module root and a file that is not one, the including package not depending on the owner), and an inline module or a missing module file that pulls nothing in; a missing target ignored; dependents by workspace entry, rename, dev table, target table and a second hop), every fail-closed rule (an empty set, a hit under a manifest that does not parse or under a nested package that is no member, a symlink, a script that fails, prints an unknown line, stops before `end` or prints a reader without a reason), a row selected by `manifest=` or naming a package that is no member, a list that shows a binary of a reader package or a line that does not parse, the derivation run on the worktree while the runner stands in the main tree, the report lines; a reader row that builds the node twice, a non-reader row that builds none (the call sequence has no `node-prebuild`; the build after the revert, the visibility check and the hash stay), a mutant that breaks only the build of the node, on a non-reader row, ending SURVIVED and never UNVIABLE, one run with both, the baseline, every killer run and every repeat of a non-reader row with the variable unset (the fake container runs the runner's own text with a stale value in the environment and a cargo that reports it), a missed reader that turns the baseline red before any patch, the refusal text as ERROR for a hand row and a generated row, the text tied to both `node_process.rs` sources; one list for rows with the same selection and filter and one for a key that only starts with another, each row checked against the list of its own key, a failed list that names every row of its key; and, in the resume file, a carried row that starts no list key, an old log with the refusal text that is not carried, and a changed readers script that makes the tier run again. The cases of the start disk check and of the
 resume record are in `tools/dev/group-mutants-selftest-resume.sh`, which the main file sources: the disk refused one
 KiB below 15 GiB and accepted at 15 GiB, the check that follows the marker check and the sweep; a real first run, then one
 changed input, then a resume: one byte of the tree, an untracked file, `main`, the crates, the extras, the volume, a

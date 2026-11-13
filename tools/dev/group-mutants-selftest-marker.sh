@@ -387,10 +387,11 @@ case_disk_stop_after_a_verified_revert_leaves_the_clean_marker() {
 }
 
 # The volume is checked once more before the CLEAN form replaces the INFLIGHT form: a container on the volume (docker ps
-# call 3, the check after row 1) stops the run with 81 and the marker stays the INFLIGHT form of row 1.
+# call 4, the check after row 1; call 3 is the one after the diagnostic of the first reading) stops the run with 81 and the
+# marker stays the INFLIGHT form of row 1.
 case_a_busy_volume_after_a_row_keeps_the_in_flight_marker() {
   fx_new marker-busy
-  echo 3 >"$FK/ps-busy-from"
+  echo 4 >"$FK/ps-busy-from"
   { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
   run_gm
   expect_rc 81

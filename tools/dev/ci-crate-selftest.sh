@@ -2216,6 +2216,107 @@ rv_source_out=$(bash -c 'source "$1"; declare -F cc_clean_only_main cc_remove_pr
 [[ $(grep -c -E '^(cc_clean_only_main|cc_remove_prebuilt|cc_clean_only_inputs)$' <<<"$rv_source_out") -eq 3 ]] \
     || fail "clean_only_is_functions_only_when_sourced: the entry functions are missing or sourcing printed something: $rv_source_out"
 
+# Preconditions of the stages (card tier, owner mode): a real owner run that selected the wasm stage needs `node`, one that
+# selected the secret-service stage needs `dbus-run-session`, and cc_main stops BEFORE the first stage when one is
+# missing. The host that runs this self-test may have node (and the wasm image always has both), so the "without" runs
+# take a PATH of their own: symlinks to the few tools the child needs, and none of the two. The check below proves the
+# two are absent from it, so a case cannot pass because the host has no node, or fail because it has one.
+pre_bin=$work/pre-bin
+mkdir -p "$pre_bin" "$work/pre-only-node" "$work/pre-only-dbus"
+for pre_tool in bash python3 env cat rm mktemp tr sed grep sort dirname basename head tail wc date uname find ls mkdir cp mv sh; do
+    pre_path=$(type -P "$pre_tool") || fail "preconditions: the host has no $pre_tool, the child cannot run without it"
+    ln -sf "$pre_path" "$pre_bin/$pre_tool"
+done
+printf '#!/bin/sh\nexit 0\n' >"$work/pre-only-node/node"
+printf '#!/bin/sh\nexit 0\n' >"$work/pre-only-dbus/dbus-run-session"
+chmod +x "$work/pre-only-node/node" "$work/pre-only-dbus/dbus-run-session"
+pre_bin_checked=$(PATH=$pre_bin "$BASH" -c 'command -v node; command -v dbus-run-session; command -v python3' || true)
+[[ $pre_bin_checked == "$pre_bin/python3" ]] \
+    || fail "preconditions: the curated PATH must hold python3 and neither node nor dbus-run-session, it shows: $pre_bin_checked"
+
+# pre_run <extra PATH directories, colon-joined, or ''> <ci-crate arguments>...: a real run of cc_main in the child shell of
+# driver.sh (fake cc_exec, so no stage command runs) with the curated PATH plus the directories. Sets pre_code and pre_out;
+# the log of the commands the stages tried to run is main-exec.log.
+pre_code=0
+pre_out=""
+pre_run() {
+    local extra=$1
+    shift
+    pre_code=0
+    : >"$work/main-exec.log"
+    pre_out=$(CC_SCRIPT="$here/ci-crate.sh" EXEC_LOG="$work/main-exec.log" FAIL_PREFIX="" \
+        CI_CRATE_METADATA="$fixture" CI_CRATE_JUST=just PATH="${extra:+$extra:}$pre_bin" \
+        "$BASH" "$work/driver.sh" "$@" 2>&1) || pre_code=$?
+}
+# pre_expect_stop <label> <stage>: the run stopped before the first stage, with the hint of <stage> and no stage result.
+pre_expect_stop() {
+    [[ $pre_code -eq 2 ]] || fail "$1: exit $pre_code, want 2: $pre_out"
+    [[ ! -s $work/main-exec.log ]] || fail "$1: a stage started: $(<"$work/main-exec.log")"
+    grep -qF "$2 stage needs " <<<"$pre_out" || fail "$1: no hint of the $2 stage: $pre_out"
+    grep -qF 'run DEV_WASM=1 ./dev just ci-crate <packages>' <<<"$pre_out" || fail "$1: not the existing hint text: $pre_out"
+    if grep -qE '^(PASS|FAIL|SKIP)|all stages passed|ci-crate: stages:' <<<"$pre_out"; then
+        fail "$1: the run reported a stage or a verdict: $pre_out"
+    fi
+}
+# pre_expect_goes_on <label>: the run went past the check into its first stage (the fake cc_exec logged `cargo fmt`) and is green.
+pre_expect_goes_on() {
+    [[ $pre_code -eq 0 ]] || fail "$1: exit $pre_code, want 0: $pre_out"
+    [[ $(head -n 1 "$work/main-exec.log") == 'cargo fmt '* ]] || fail "$1: the first stage did not run: $(<"$work/main-exec.log")"
+    if grep -qF ' stage needs ' <<<"$pre_out"; then fail "$1: a hint was printed although the tools are there: $pre_out"; fi
+}
+
+# The plans the cases are about (read from the run itself: the same cc_select_stages result the check reads).
+pre_run '' --plan pigeon-platform
+grep -q '^stages: .* wasm secret-service$' <<<"$pre_out" || fail "preconditions: pigeon-platform no longer selects wasm and secret-service: $pre_out"
+pre_run '' --plan pigeon-node
+if ! grep -q '^stages: .* secret-service$' <<<"$pre_out" || grep -q '^stages: .* wasm' <<<"$pre_out"; then
+    fail "preconditions: pigeon-node must select secret-service and not wasm: $pre_out"
+fi
+pre_run '' --plan pigeon-image
+if grep -qE '^stages: .*(wasm|secret-service)' <<<"$pre_out"; then fail "preconditions: pigeon-image selects a stage with a precondition: $pre_out"; fi
+
+# wasm_stage_needs_node_before_the_first_stage: without node a plan that lists wasm stops at once; with node it goes on.
+pre_run "$work/pre-only-dbus" pigeon-platform
+pre_expect_stop 'wasm_stage_needs_node_before_the_first_stage (no node)' wasm
+if grep -qF 'secret-service stage needs' <<<"$pre_out"; then fail "wasm_stage_needs_node_before_the_first_stage: the hint names a tool that is there: $pre_out"; fi
+pre_run "$work/pre-only-node:$work/pre-only-dbus" pigeon-platform
+pre_expect_goes_on 'wasm_stage_needs_node_before_the_first_stage (node)'
+
+# secret_service_stage_needs_dbus_before_the_first_stage: the pair for the daemon launcher, on a plan without the wasm stage.
+pre_run "$work/pre-only-node" pigeon-node
+pre_expect_stop 'secret_service_stage_needs_dbus_before_the_first_stage (no dbus-run-session)' secret-service
+pre_run "$work/pre-only-dbus" pigeon-node
+pre_expect_goes_on 'secret_service_stage_needs_dbus_before_the_first_stage (dbus-run-session, no node)'
+
+# Both missing: both hints, still no stage.
+pre_run '' pigeon-platform
+pre_expect_stop 'preconditions_both_missing' wasm
+grep -qF 'secret-service stage needs the test daemons' <<<"$pre_out" || fail "preconditions_both_missing: no hint of the secret-service stage: $pre_out"
+
+# a_plan_without_those_stages_needs_neither_tool
+pre_run '' pigeon-image
+pre_expect_goes_on 'a_plan_without_those_stages_needs_neither_tool'
+
+# The check runs only in a real owner run: not --plan, not --review, not --clean-only (which also runs before the name check).
+pre_run '' --plan pigeon-platform
+[[ $pre_code -eq 0 ]] || fail "precondition_check_never_runs_in_plan_mode: exit $pre_code, want 0: $pre_out"
+if grep -qF ' stage needs ' <<<"$pre_out"; then fail "precondition_check_never_runs_in_plan_mode: a hint in plan mode: $pre_out"; fi
+rv_prepare
+rv_code=0
+rv_out=$(CC_SCRIPT="$here/ci-crate.sh" RV_CWD="$work/rv-cwd" RV_CARGO_LOG="$work/rv-cargo.log" RV_FIXTURE="$work/rv-fixture.json" \
+    CI_CRATE_METADATA="$work/rv-fixture.json" CI_CRATE_SELFTEST_RUNNING=1 PATH="$work/rv-bin:$pre_bin" \
+    "$BASH" "$work/rv-driver.sh" --clean-only "$rv_target" 2>&1) || rv_code=$?
+[[ $rv_code -eq 0 ]] || fail "precondition_check_never_runs_in_clean_only_mode: no node: exit $rv_code, want 0: $rv_out"
+if grep -qF ' stage needs ' <<<"$rv_out"; then fail "precondition_check_never_runs_in_clean_only_mode: a hint: $rv_out"; fi
+[[ $(grep -c '^clean ' "$work/rv-cargo.log" || true) -eq 13 ]] || fail "precondition_check_never_runs_in_clean_only_mode: the clean did not run (13 calls): $(<"$work/rv-cargo.log")"
+rv_prepare
+rv_code=0
+rv_out=$(CC_SCRIPT="$here/ci-crate.sh" RV_CWD="$work/rv-cwd" RV_CARGO_LOG="$work/rv-cargo.log" RV_FIXTURE="$work/rv-fixture.json" \
+    CI_CRATE_METADATA="$work/rv-fixture.json" CI_CRATE_SELFTEST_RUNNING=1 PATH="$work/rv-bin:$pre_bin" \
+    "$BASH" "$work/rv-driver.sh" --review pigeon-platform 2>&1) || rv_code=$?
+if grep -qF ' stage needs ' <<<"$rv_out"; then fail "precondition_check_never_runs_in_review_mode: a hint although review runs no wasm stage: $rv_out"; fi
+grep -qx 'ci: all stages passed' <<<"$rv_out" || fail "precondition_check_never_runs_in_review_mode: exit $rv_code, no green review without node: $rv_out"
+
 # Case 27: the recipes that build the guard tool depend on a private recipe that runs tools/dev/guards-clean.sh
 # (one variable-free line, so the dry-run pin of case 40 in guards-select-selftest.sh holds), and the script tags
 # the target root and then cleans the guard tool package. The texts are the contract (the guard tool is one

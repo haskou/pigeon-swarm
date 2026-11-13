@@ -94,7 +94,17 @@
 #        (./dev does not forward them); a real run that sets one prints a loud
 #        line, because its result is not a card-tier result.
 # Run from the repo root. Exit codes: 0 all stages passed, 1 a stage failed,
-# 2 usage error.
+# 2 usage error or a stage precondition that is missing (see below).
+#
+# Preconditions (card tier, owner mode): the wasm stage needs `node` and the secret-service stage
+# needs `dbus-run-session`, both only in the wasm image (`DEV_WASM=1 ./dev just ci-crate ...`).
+# A real owner run checks them for the stages it selected BEFORE the first stage, so a card tier
+# that would fail at its wasm stage does not spend the minutes of the stages before it. The check
+# reads the stage list of cc_select_stages, never a second copy, prints the same hint as the
+# stage and exits 2 without running or skipping any stage. It does not run in `--plan`, `--review`
+# or `--clean-only`. The check inside each stage stays: it is the one the stage itself relies on.
+# The caller picks the image: ./dev does not choose it, so a caller that runs a card tier for the
+# crates of these stages sets DEV_WASM=1 (`just ci-crate-plan <crates>` lists the stages).
 #
 # Self-test, docker-free: `bash tools/dev/ci-crate-selftest.sh`. A real run (not
 # `--plan`) executes it FIRST and stops with exit 1 when it fails (PS-790): the
@@ -489,6 +499,33 @@ cc_stage_secret-service() {
         return 1
     fi
     cc_exec "${CI_CRATE_JUST:-just}" secret-service
+}
+
+# cc_stage_precondition <stage>: prints `<tool>|<what the stage needs>` for a stage that can only run
+# in the wasm image, and fails for every other stage. One table for the early check of cc_main; the
+# words of the hint are the ones the stages print.
+cc_stage_precondition() {
+    case $1 in
+        wasm) printf '%s|%s\n' node 'the wasm image' ;;
+        secret-service) printf '%s|%s\n' dbus-run-session 'the test daemons' ;;
+        *) return 1 ;;
+    esac
+}
+
+# cc_check_preconditions: every stage of CC_STAGES that has a precondition finds its tool on PATH.
+# Prints the hint of each stage that does not and fails; it runs, skips and marks no stage.
+cc_check_preconditions() {
+    local stage entry tool what missing=0
+    for stage in "${CC_STAGES[@]}"; do
+        entry=$(cc_stage_precondition "$stage") || continue
+        tool=${entry%%|*}
+        what=${entry#*|}
+        if ! command -v "$tool" >/dev/null; then
+            echo "$stage stage needs $what: run DEV_WASM=1 ./dev just ci-crate <packages>" >&2
+            missing=1
+        fi
+    done
+    [[ $missing -eq 0 ]]
 }
 
 # Fixed cheap stages plus the conditional ones, in dependency order: a
@@ -928,6 +965,8 @@ cc_main() {
         return 0
     fi
 
+    # Before the first stage and before the self-test: a missing tool is a stop, not a late red stage.
+    cc_check_preconditions || return 2
     cc_warn_overrides
     printf 'ci-crate: crates: %s\n' "${CC_CLOSURE[*]}"
     printf 'ci-crate: stages: %s\n' "${CC_STAGES[*]}"

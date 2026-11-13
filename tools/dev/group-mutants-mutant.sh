@@ -6,36 +6,112 @@
 # (docs/dev.md, "Group-run mutants in place"). Bash 3.2 safe: the runner starts on the macOS host.
 
 
+# The last disk reading, set by gm_free_disk_read: the free KiB, the `df -Pk` text it came from (the diagnostic
+# log writes it again, so that log costs no extra read) and the floor in GiB it was compared with.
+GM_LAST_FREE_KIB=''
+GM_LAST_DF=''
+GM_DISK_NEED=''
+# The rows whose disk check has run (gm_disk_diag logs the first one and every 25th).
+GM_DISK_ROWS=0
+
+# gm_free_disk_read <exit code> <NAME> <extra GiB>: reads the free space on the disk of the group volume once and
+# compares it with the guard floor (DEV_MIN_FREE_GB) plus the extra room. Returns 0 when there is enough and 1 when the
+# free space is below it; sets GM_LAST_FREE_KIB, GM_LAST_DF and GM_DISK_NEED. Anything else (docker or ./dev fails, the
+# df text cannot be read, the evaluation fails) is the named refusal at once: only "below the floor" can be waited out.
+gm_free_disk_read() {
+  _gm_dk_df=$(gm_dev_plain df -Pk /target 2>"$GM_WORK/df.err") ||
+    gm_die "$1" "$2" "could not read the free disk space of $GM_VOLUME"
+  GM_DISK_NEED=$((GM_MIN_FREE_GB + $3))
+  _gm_dk_free=$(printf '%s\n' "$_gm_dk_df" | disk_guard_free_kib 2>>"$GM_WORK/df.err") ||
+    gm_die "$1" "$2" "unreadable df output"
+  GM_LAST_FREE_KIB=$_gm_dk_free
+  GM_LAST_DF=$_gm_dk_df
+  printf '%s\n' "$_gm_dk_df" | disk_guard_evaluate "$GM_DISK_NEED" "$GM_VOLUME" 2>"$GM_WORK/df.err"
+  _gm_dk_rc=$?
+  case "$_gm_dk_rc" in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) gm_die "$1" "$2" "unreadable df output" ;;
+  esac
+}
+
 # gm_free_disk_check <exit code> <NAME> <extra GiB> <what follows>: the free space on the disk of the
 # group volume is at least the guard floor (DEV_MIN_FREE_GB) plus the extra room, else the named
 # refusal. Sets GM_LAST_FREE_KIB. The caller decides whether the volume must be idle too.
 gm_free_disk_check() {
-  _gm_df=$(gm_dev_plain df -Pk /target 2>"$GM_WORK/df.err") ||
-    gm_die "$1" "$2" "could not read the free disk space of $GM_VOLUME"
-  _gm_need=$((GM_MIN_FREE_GB + $3))
-  _gm_free=$(printf '%s\n' "$_gm_df" | disk_guard_free_kib 2>>"$GM_WORK/df.err") ||
-    gm_die "$1" "$2" "unreadable df output"
-  # shellcheck disable=SC2034 # read by gm_main in group-mutants-run.sh
-  GM_LAST_FREE_KIB=$_gm_free
-  printf '%s\n' "$_gm_df" | disk_guard_evaluate "$_gm_need" "$GM_VOLUME" 2>"$GM_WORK/df.err" ||
-    gm_die "$1" "$2" "free disk ${_gm_free} KiB is below $_gm_need GiB (DEV_MIN_FREE_GB $GM_MIN_FREE_GB + $3); $4"
+  gm_free_disk_read "$1" "$2" "$3" ||
+    gm_die "$1" "$2" "free disk ${GM_LAST_FREE_KIB} KiB is below $GM_DISK_NEED GiB (DEV_MIN_FREE_GB $GM_MIN_FREE_GB + $3); $4"
 }
 
-# gm_disk_check: the volume is still idle, and the free space on its disk stays at the guard floor
-# plus 5 GiB. Before every patch.
-gm_disk_check() {
+# gm_disk_diag <label> [<df text>]: appends the `df -Pk` text (the one given, else the last reading) and `docker system df -v` to disk-diag.log in the run directory
+# (under GM_OUTDIR, outside the worktree), so the growth of the tier and of the rows can be measured. Diagnostic only: it
+# runs between rows, never while a mutant container runs, and a failure (no run directory, docker failing, nothing
+# returned) is written into the file and changes no disk decision: the floor decision stays on df -Pk /target alone.
+# Nothing leaves the machine.
+gm_disk_diag() {
+  [ -n "$GM_RUN_DIR" ] || return 0
+  {
+    printf '== %s %s\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    printf '%s\n' "${2-$GM_LAST_DF}"
+    "$GM_DOCKER" system df -v 2>&1 || echo "docker system df -v failed"
+  } >>"$GM_RUN_DIR/disk-diag.log" 2>&1
+  return 0
+}
+
+# gm_wait_pause <seconds>: the pause of the disk wait. In the background and waited for, so that a signal reaches the
+# trap at once instead of after the sleep. The self-test replaces it.
+gm_wait_pause() {
+  sleep "$1" &
+  wait $!
+}
+
+# gm_disk_wait: the free disk is below the floor plus the stop room before a patch. Waits (nothing is applied, the marker
+# is not written, rewritten or removed) and reads the disk every GM_DISK_WAIT_POLL_SECONDS for at most
+# GM_DISK_WAIT_CAP_SECONDS, one report line per read. Then, whether the disk rose or the cap came, the volume is checked
+# idle again and the disk read and evaluated again: that one stops with DISK-STOP (exit 89) when the disk is still below
+# the floor, and its reading is the one the apply follows. A df or docker failure inside the wait is DISK-STOP at once.
+gm_disk_wait() {
+  _gm_dw_waited=0
+  gm_report "disk-wait-start free-kib $GM_LAST_FREE_KIB need-gib $GM_DISK_NEED"
+  while [ "$_gm_dw_waited" -lt "$GM_DISK_WAIT_CAP_SECONDS" ]; do
+    gm_wait_pause "$GM_DISK_WAIT_POLL_SECONDS"
+    _gm_dw_waited=$((_gm_dw_waited + GM_DISK_WAIT_POLL_SECONDS))
+    _gm_dw_ok=0
+    gm_free_disk_read "$GM_EX_DISK_STOP" DISK-STOP "$GM_STOP_EXTRA_GB" && _gm_dw_ok=1
+    gm_report "disk-wait free-kib $GM_LAST_FREE_KIB need-gib $GM_DISK_NEED waited-seconds $_gm_dw_waited"
+    if [ "$_gm_dw_ok" = 1 ]; then break; fi
+  done
   gm_volume_idle
   gm_free_disk_check "$GM_EX_DISK_STOP" DISK-STOP "$GM_STOP_EXTRA_GB" "the run stops before the next patch"
 }
 
-# gm_start_disk_check: the same floor before the card tier, so a run that would stop at its first
-# patch is refused before 15 to 25 minutes of tier (the G-M13-3 r3 run passed its tier and stopped
-# at 13 GiB). It runs after the workspace sweep, which frees space when it removes workspace output (a
+# gm_disk_check: the volume is still idle, and the free space on its disk stays at the guard floor
+# plus 5 GiB; below it the run waits (gm_disk_wait) before it stops. Before every patch. The diagnostic (docker system
+# df -v walks every volume and has no time limit) logs the reading taken before any wait, so the growth of the tier is not
+# read too small, and the volume is checked idle once more after it: no docker call that can take long sits between the
+# last idle check and the apply.
+gm_disk_check() {
+  gm_volume_idle
+  _gm_dc_df=''
+  gm_free_disk_read "$GM_EX_DISK_STOP" DISK-STOP "$GM_STOP_EXTRA_GB" || { _gm_dc_df=$GM_LAST_DF; gm_disk_wait; }
+  [ -n "$_gm_dc_df" ] || _gm_dc_df=$GM_LAST_DF
+  GM_DISK_ROWS=$((GM_DISK_ROWS + 1))
+  _gm_dc_diag=0
+  # The first reading after the card tier (the tier and the baselines come before it) and every 25th row.
+  if [ "$GM_DISK_ROWS" = 1 ]; then gm_disk_diag tier-end "$_gm_dc_df"; _gm_dc_diag=1; fi
+  if [ $((GM_DISK_ROWS % 25)) = 0 ]; then gm_disk_diag "row-$GM_DISK_ROWS" "$_gm_dc_df"; _gm_dc_diag=1; fi
+  if [ "$_gm_dc_diag" = 1 ]; then gm_volume_idle; fi
+}
+
+# gm_start_disk_check: the same floor, plus GM_TIER_MARGIN_GB for the growth of the tier, before the card tier, so a run
+# that would stop at its first patch is refused before 15 to 25 minutes of tier (the G-M13-3 r3 run passed its tier and
+# stopped at 13 GiB). It never waits. It runs after the workspace sweep, which frees space when it removes workspace output (a
 # kept volume frees nothing), and does not repeat the volume check of the preflight. The manifest always holds a mutant row (the parser refuses an empty run), so
-# the check needs no condition. It also gives the first free-disk figure of the report.
+# the check needs no condition. It also gives the first free-disk figure of the report and the first diagnostic reading.
 gm_start_disk_check() {
-  gm_free_disk_check "$GM_EX_DISK_REFUSED" DISK-REFUSED "$GM_STOP_EXTRA_GB" "refused before the card tier, which would end at the first patch"
+  gm_free_disk_check "$GM_EX_DISK_REFUSED" DISK-REFUSED "$((GM_STOP_EXTRA_GB + GM_TIER_MARGIN_GB))" "refused before the card tier, which would end at the first patch"
   gm_report "free-kib-start $GM_LAST_FREE_KIB"
+  gm_disk_diag tier-start
 }
 
 # gm_run_killer <index> <attempt>: runs the killer command in a mutant container into its own

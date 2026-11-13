@@ -109,7 +109,7 @@ P = {
  "resume: review skipped when every row is carried": ("group-mutants-run.sh", "  gm_dev_plain just ci-crate-review $GM_CRATES >\"$GM_RUN_DIR/tier-ci-crate-review.log\" 2>&1\n", "  if [ \"$GM_ROWS_SKIPPED\" -lt \"${#GM_M_ID[@]}\" ]; then gm_dev_plain just ci-crate-review $GM_CRATES >\"$GM_RUN_DIR/tier-ci-crate-review.log\" 2>&1; fi\n"),
  "resume: flows skipped with the tier": ("group-mutants-run.sh", "  gm_stage flows just flows\n", "  if [ \"$GM_SKIP_TIER\" = 0 ]; then gm_stage flows just flows; fi\n"),
  "resume: reuse skipped with the tier": ("group-mutants-run.sh", "  gm_stage reuse just reuse\n", "  if [ \"$GM_SKIP_TIER\" = 0 ]; then gm_stage reuse just reuse; fi\n"),
- "start floor 10 instead of 15": ("group-mutants-mutant.sh", "DISK-REFUSED \"$GM_STOP_EXTRA_GB\"", "DISK-REFUSED 0"),
+ "start floor 10 instead of 15": ("group-mutants-mutant.sh", "DISK-REFUSED \"$((GM_STOP_EXTRA_GB + GM_TIER_MARGIN_GB))\"", "DISK-REFUSED 0"),
  "start disk check before the stale clean": ("group-mutants-run.sh", "  gm_marker_check\n  gm_workspace_sweep\n  gm_start_disk_check\n", "  gm_start_disk_check\n  gm_marker_check\n  gm_workspace_sweep\n"),
  "resume: row carry failure ignored": ("group-mutants-run.sh", " || gm_write_failed \"${GM_M_ID[$_gm_i]}: the logs of the row could not be carried from $GM_RESUME_NAME into $GM_RUN_DIR (the row gets no verdict)\"", " || true"),
  "resume: tier carry failure ignored": ("group-mutants-skip.sh", " || gm_write_failed \"the old tier logs could not be carried into $GM_RUN_DIR\"", " || true"),
@@ -206,6 +206,31 @@ P = {
  "workspace sweep summary not required": ("group-mutants-preflight.sh", "  if [ -z \"$_gm_ws_summary\" ]; then\n", "  if false; then\n"),
  "marker removed before the workspace sweep": ("group-mutants-preflight.sh", "  gm_dev_plain \"${_gm_ws_argv[@]}\" >\"$_gm_ws_log\" 2>&1\n", "  rm -f \"$GM_GITDIR/$GM_MARKER_NAME\"\n  gm_dev_plain \"${_gm_ws_argv[@]}\" >\"$_gm_ws_log\" 2>&1\n"),
  "marker.py dropped from GM_PARTS": ("group-mutants-lib.sh", "  group-mutants-marker.py\n)\n", ")\n"),
+ # The wait before a patch, the margin of the start check, the diagnostic logs and the lines of the container check (the cases are
+ # at the end of the cases of the main file, case_a_disk_below_the_floor_waits_and_then_stops and the ones that follow it).
+ "margin left out of the start need": ("group-mutants-mutant.sh", "DISK-REFUSED \"$((GM_STOP_EXTRA_GB + GM_TIER_MARGIN_GB))\"", "DISK-REFUSED \"$GM_STOP_EXTRA_GB\""),
+ "no wait before the disk stop": ("group-mutants-mutant.sh", "DISK-STOP \"$GM_STOP_EXTRA_GB\" || { _gm_dc_df=$GM_LAST_DF; gm_disk_wait; }\n", "DISK-STOP \"$GM_STOP_EXTRA_GB\" || gm_free_disk_check \"$GM_EX_DISK_STOP\" DISK-STOP \"$GM_STOP_EXTRA_GB\" \"the run stops before the next patch\"\n"),
+ "wait longer than the cap": ("group-mutants-mutant.sh", "  while [ \"$_gm_dw_waited\" -lt \"$GM_DISK_WAIT_CAP_SECONDS\" ]; do\n", "  while [ \"$_gm_dw_waited\" -lt $((GM_DISK_WAIT_CAP_SECONDS * 2)) ]; do\n"),
+ "pause is not the poll interval": ("group-mutants-mutant.sh", "    gm_wait_pause \"$GM_DISK_WAIT_POLL_SECONDS\"\n", "    gm_wait_pause 1\n"),
+ "volume not rechecked after the wait": ("group-mutants-mutant.sh", "  done\n  gm_volume_idle\n  gm_free_disk_check", "  done\n  gm_free_disk_check"),
+ "disk not read again after a rise": ("group-mutants-mutant.sh", "  gm_volume_idle\n  gm_free_disk_check \"$GM_EX_DISK_STOP\" DISK-STOP \"$GM_STOP_EXTRA_GB\" \"the run stops before the next patch\"\n}\n", "  gm_volume_idle\n  [ \"${_gm_dw_ok-0}\" = 1 ] || gm_free_disk_check \"$GM_EX_DISK_STOP\" DISK-STOP \"$GM_STOP_EXTRA_GB\" \"the run stops before the next patch\"\n}\n"),
+ "the wait rewrites the marker to clean": ("group-mutants-mutant.sh", "    gm_wait_pause \"$GM_DISK_WAIT_POLL_SECONDS\"\n", "    gm_marker_write clean\n    gm_wait_pause \"$GM_DISK_WAIT_POLL_SECONDS\"\n"),
+ "unreadable df read as below the floor": ("group-mutants-mutant.sh", "||\n    gm_die \"$1\" \"$2\" \"unreadable df output\"\n  GM_LAST_FREE_KIB", "||\n    return 1\n  GM_LAST_FREE_KIB"),
+ "docker error read as below the floor": ("group-mutants-mutant.sh", "    gm_die \"$1\" \"$2\" \"could not read the free disk space of $GM_VOLUME\"\n", "    return 1\n"),
+ "wait poll not reported": ("group-mutants-mutant.sh", "    gm_report \"disk-wait free-kib $GM_LAST_FREE_KIB", "    : \"disk-wait free-kib $GM_LAST_FREE_KIB"),
+ "diagnostic decides the disk check": ("group-mutants-mutant.sh", "|| echo \"docker system df -v failed\"\n", "|| gm_die \"$GM_EX_DISK_STOP\" DISK-STOP \"docker system df -v failed\"\n"),
+ "diagnostic written into the worktree": ("group-mutants-mutant.sh", "  } >>\"$GM_RUN_DIR/disk-diag.log\" 2>&1\n", "  } >>\"$GM_WORKTREE/disk-diag.log\" 2>&1\n"),
+ "diagnostic of the start dropped": ("group-mutants-mutant.sh", "  gm_disk_diag tier-start\n", "  :\n"),
+ "diagnostic of the first reading dropped": ("group-mutants-mutant.sh", "  if [ \"$GM_DISK_ROWS\" = 1 ]; then gm_disk_diag tier-end \"$_gm_dc_df\"; _gm_dc_diag=1; fi\n", "  :\n"),
+ "diagnostic of every 25th row dropped": ("group-mutants-mutant.sh", "  if [ $((GM_DISK_ROWS % 25)) = 0 ]; then gm_disk_diag \"row-$GM_DISK_ROWS\" \"$_gm_dc_df\"; _gm_dc_diag=1; fi\n", "  :\n"),
+ "volume not rechecked after the diagnostic": ("group-mutants-mutant.sh", "  if [ \"$_gm_dc_diag\" = 1 ]; then gm_volume_idle; fi\n", "  :\n"),
+ "volume not rechecked after the row diagnostic": ("group-mutants-mutant.sh", "gm_disk_diag \"row-$GM_DISK_ROWS\" \"$_gm_dc_df\"; _gm_dc_diag=1; fi\n", "gm_disk_diag \"row-$GM_DISK_ROWS\" \"$_gm_dc_df\"; fi\n"),
+ "diagnostic logs the reading after the wait": ("group-mutants-mutant.sh", "gm_disk_diag tier-end \"$_gm_dc_df\"; _gm_dc_diag=1; fi\n", "gm_disk_diag tier-end \"$GM_LAST_DF\"; _gm_dc_diag=1; fi\n"),
+ "container mismatch lines dropped": ("group-mutants-lib.sh", "  echo \"$path want ${spec%%:*}:${rest%%:*}", "  : \"$path want ${spec%%:*}:${rest%%:*}"),
+ "container reads line dropped": ("group-mutants-lib.sh", "echo \"reads $n of $tries\"\n", ":\n"),
+ "container success line dropped": ("group-mutants-lib.sh", "then echo \"seen after $((n + 1)) of $tries reads\"; exit 0; fi", "then exit 0; fi"),
+ "margin read from the environment": ("group-mutants-lib.sh", "GM_TIER_MARGIN_GB=0\n", "GM_TIER_MARGIN_GB=${GM_TIER_MARGIN_GB-0}\n"),
+ "wait literals read from the environment": ("group-mutants-lib.sh", "GM_DISK_WAIT_CAP_SECONDS=1200\n", "GM_DISK_WAIT_CAP_SECONDS=${GM_DISK_WAIT_CAP_SECONDS-1200}\n"),
 }
 file, old, new = P[name]
 path = os.path.join(where, file)
@@ -299,7 +324,7 @@ plant_cases() {
     "DEV_MIN_FREE_GB=0 accepted") echo disk_refused ;;
     "--exclude-standard in the hash") echo tree_hash_covers_untracked ;;
     "ignored untracked file accepted" | "untracked symlink accepted" | "--exclude-standard in the untracked set of the patch check") echo untracked_patch_rules ;;
-    "trap dropped") echo interrupted ;;
+    "trap dropped") echo interrupted a_signal_during_the_wait_goes_out_through_the_trap ;;
     "non-Rust file adds no requirement") echo non_rust_file_needs_the_compiling_line ;;
     "post-revert failure does not stop the run") echo revert_not_rebuilt_stops_the_run ;;
     "INT trap dropped" | "HUP trap dropped") echo interrupted ;;
@@ -342,7 +367,8 @@ plant_cases() {
     "readers.py dropped from GM_PARTS") echo part_check_refuses_an_empty_readers_part runner_end_to_end resume_runs_the_tier_when_the_readers_script_differs ;;
     *)
       # The plants of the rebuild after the revert (group-mutants-selftest-defer.sh), then those of the resume record.
-      _plant_cases=$(defer_plant_cases "$1")
+      _plant_cases=$(wait_plant_cases "$1")
+      if [ -z "$_plant_cases" ]; then _plant_cases=$(defer_plant_cases "$1"); fi
       if [ -z "$_plant_cases" ]; then _plant_cases=$(marker_plant_cases "$1"); fi
       if [ -n "$_plant_cases" ]; then echo "$_plant_cases"; else resume_plant_cases "$1"; fi
       ;;
@@ -376,6 +402,47 @@ ALL_CASES=(
   part_check_refuses_an_empty_readers_part refusal_text_is_the_text_the_node_tests_print
 )
 
+# The wait before a patch, the margin of the start check, the diagnostic logs and the lines of the container check: their
+# cases (case_a_disk_below_the_floor_waits_and_then_stops and the ones after it), their plants (PLANT_PY) and the plant ->
+# cases map.
+ALL_CASES+=(
+  a_disk_below_the_floor_waits_and_then_stops a_disk_that_rises_during_the_wait_lets_the_run_go_on
+  a_wait_after_a_deferred_row_keeps_the_in_flight_marker a_signal_during_the_wait_goes_out_through_the_trap
+  a_df_that_cannot_be_read_stops_at_once_even_in_the_wait
+  the_start_disk_check_adds_the_tier_margin the_diagnostic_logs_are_written_between_rows_and_never_decide
+  the_diagnostic_logs_the_tier_the_first_patch_and_every_25th_row
+  a_volume_that_turns_busy_after_the_diagnostic_stops_the_run the_diagnostic_after_a_wait_logs_the_reading_taken_before_it
+  the_container_log_names_the_unmatched_file_with_want_and_have the_container_log_says_after_how_many_reads_it_saw_the_files
+)
+PLANTS+=(
+  "margin left out of the start need" "no wait before the disk stop" "wait longer than the cap" "pause is not the poll interval"
+  "volume not rechecked after the wait" "disk not read again after a rise" "the wait rewrites the marker to clean"
+  "unreadable df read as below the floor" "docker error read as below the floor" "wait poll not reported"
+  "diagnostic decides the disk check" "diagnostic written into the worktree" "diagnostic of the start dropped"
+  "diagnostic of the first reading dropped" "diagnostic of every 25th row dropped" "container mismatch lines dropped"
+  "container reads line dropped" "container success line dropped" "margin read from the environment"
+  "wait literals read from the environment" "volume not rechecked after the diagnostic" "volume not rechecked after the row diagnostic"
+  "diagnostic logs the reading after the wait"
+)
+wait_plant_cases() {
+  case "$1" in
+    "margin left out of the start need" | "margin read from the environment" | "wait literals read from the environment") echo the_start_disk_check_adds_the_tier_margin ;;
+    "no wait before the disk stop") echo a_disk_that_rises_during_the_wait_lets_the_run_go_on ;;
+    "wait longer than the cap" | "pause is not the poll interval" | "wait poll not reported") echo a_disk_below_the_floor_waits_and_then_stops ;;
+    "volume not rechecked after the wait" | "disk not read again after a rise") echo a_disk_that_rises_during_the_wait_lets_the_run_go_on ;;
+    "the wait rewrites the marker to clean") echo a_wait_after_a_deferred_row_keeps_the_in_flight_marker a_disk_below_the_floor_waits_and_then_stops ;;
+    "unreadable df read as below the floor" | "docker error read as below the floor") echo a_df_that_cannot_be_read_stops_at_once_even_in_the_wait ;;
+    "diagnostic decides the disk check" | "diagnostic written into the worktree") echo the_diagnostic_logs_are_written_between_rows_and_never_decide ;;
+    "diagnostic of the start dropped" | "diagnostic of the first reading dropped" | "diagnostic of every 25th row dropped") echo the_diagnostic_logs_the_tier_the_first_patch_and_every_25th_row ;;
+    "volume not rechecked after the diagnostic") echo a_volume_that_turns_busy_after_the_diagnostic_stops_the_run the_diagnostic_logs_the_tier_the_first_patch_and_every_25th_row ;;
+    "volume not rechecked after the row diagnostic") echo the_diagnostic_logs_the_tier_the_first_patch_and_every_25th_row ;;
+    "diagnostic logs the reading after the wait") echo the_diagnostic_after_a_wait_logs_the_reading_taken_before_it ;;
+    "container mismatch lines dropped" | "container reads line dropped") echo the_container_log_names_the_unmatched_file_with_want_and_have ;;
+    "container success line dropped") echo the_container_log_says_after_how_many_reads_it_saw_the_files ;;
+    *) echo '' ;;
+  esac
+}
+
 # --- the harness ------------------------------------------------------------------------------
 
 QUIET=0
@@ -404,6 +471,18 @@ run_case() {
   CASE_BAD=0
   case "$1" in
     green_run_kills) case_green_run_kills ;;
+    a_disk_below_the_floor_waits_and_then_stops) case_a_disk_below_the_floor_waits_and_then_stops ;;
+    a_disk_that_rises_during_the_wait_lets_the_run_go_on) case_a_disk_that_rises_during_the_wait_lets_the_run_go_on ;;
+    a_wait_after_a_deferred_row_keeps_the_in_flight_marker) case_a_wait_after_a_deferred_row_keeps_the_in_flight_marker ;;
+    a_signal_during_the_wait_goes_out_through_the_trap) case_a_signal_during_the_wait_goes_out_through_the_trap ;;
+    a_df_that_cannot_be_read_stops_at_once_even_in_the_wait) case_a_df_that_cannot_be_read_stops_at_once_even_in_the_wait ;;
+    the_start_disk_check_adds_the_tier_margin) case_the_start_disk_check_adds_the_tier_margin ;;
+    the_diagnostic_logs_are_written_between_rows_and_never_decide) case_the_diagnostic_logs_are_written_between_rows_and_never_decide ;;
+    the_diagnostic_logs_the_tier_the_first_patch_and_every_25th_row) case_the_diagnostic_logs_the_tier_the_first_patch_and_every_25th_row ;;
+    a_volume_that_turns_busy_after_the_diagnostic_stops_the_run) case_a_volume_that_turns_busy_after_the_diagnostic_stops_the_run ;;
+    the_diagnostic_after_a_wait_logs_the_reading_taken_before_it) case_the_diagnostic_after_a_wait_logs_the_reading_taken_before_it ;;
+    the_container_log_names_the_unmatched_file_with_want_and_have) case_the_container_log_names_the_unmatched_file_with_want_and_have ;;
+    the_container_log_says_after_how_many_reads_it_saw_the_files) case_the_container_log_says_after_how_many_reads_it_saw_the_files ;;
     survive_is_red) case_survive_is_red ;;
     unviable_hand_patch_is_reported_apart) case_unviable_hand_patch_is_reported_apart ;;
     unviable_generated_is_allowed) case_unviable_generated_is_allowed ;;
@@ -729,7 +808,11 @@ stage() {
 }
 case "$*" in
   "df -Pk /target")
-    c=$(bump df); avail=$(sed -n "${c}p" "$FK/disk" 2>/dev/null); [ -n "$avail" ] || avail=$(tail -n1 "$FK/disk" 2>/dev/null)
+    c=$(bump df)
+    # From the call number in df-fail-from the read fails (docker or ./dev), from the one in df-garbage-from it prints text that is no df output.
+    if [ "$c" -ge "$(cat "$FK/df-fail-from" 2>/dev/null || echo 999999)" ]; then echo 'fake dev: the df call failed' >&2; exit 1; fi
+    if [ "$c" -ge "$(cat "$FK/df-garbage-from" 2>/dev/null || echo 999999)" ]; then echo 'this is not df output'; exit 0; fi
+    avail=$(sed -n "${c}p" "$FK/disk" 2>/dev/null); [ -n "$avail" ] || avail=$(tail -n1 "$FK/disk" 2>/dev/null)
     [ -n "$avail" ] || avail=104857600
     # The disk is full while the stale volume still holds entries and has room once it is emptied.
     if [ -e "$FK/df-low-until-clean" ] && [ -n "$(ls -A "$FK/target-dir")" ]; then avail=1048576; fi
@@ -867,6 +950,15 @@ case "${1-} ${2-}" in
     if [ -e "$FK/no-image" ]; then exit 1; fi
     repo=${5%%:*}
     if [ -s "$FK/image-id.$repo" ]; then cat "$FK/image-id.$repo"; else printf 'sha256:%s\n' "$(printf '%s' "$5" | shasum -a 256 | cut -d' ' -f1)"; fi ;;
+  "system df")
+    # The diagnostic log of the disk (docker system df -v); $FK/docker-df-fails makes it fail, $FK/docker-df-empty makes it print nothing.
+    if [ -e "$FK/docker-df-fails" ]; then echo 'fake docker: system df failed' >&2; exit 1; fi
+    if [ -e "$FK/docker-df-empty" ]; then exit 0; fi
+    # $FK/busy-after-diag holds the number of the call after which a container is on the volume (it starts while this slow
+    # call runs), so the next docker ps sees it. Call 1 is the diagnostic of the tier start, call 2 the one of the first patch.
+    dfc=$(cat "$FK/system-df-count" 2>/dev/null || echo 0); dfc=$((dfc + 1)); echo "$dfc" >"$FK/system-df-count"
+    if [ "$dfc" = "$(cat "$FK/busy-after-diag" 2>/dev/null || echo 0)" ]; then echo $(($(cat "$FK/ps-count" 2>/dev/null || echo 0) + 1)) >"$FK/ps-busy-from"; fi
+    printf 'Local Volumes space usage:\n\nVOLUME NAME   LINKS   SIZE\npigeon-target-ps-1   0   1.2GB\n' ;;
   "ps -q")
     c=$(cat "$FK/ps-count" 2>/dev/null || echo 0); c=$((c + 1)); echo "$c" >"$FK/ps-count"
     cat "$FK/ps-out" 2>/dev/null
@@ -1515,9 +1607,9 @@ case_just_baseline_keys_are_whole_lines() {
 # The volume is checked again before every patch.
 case_volume_busy_before_a_patch() {
   fx_new busy
-  # docker ps call 1 is the preflight, 2 the check before patch 1, 3 the check before the marker rewrite after row 1,
-  # 4 the check before patch 2.
-  echo 4 >"$FK/ps-busy-from"
+  # docker ps call 1 is the preflight, 2 the check before patch 1, 3 the check after the diagnostic of the first reading,
+  # 4 the check before the marker rewrite after row 1, 5 the check before patch 2.
+  echo 5 >"$FK/ps-busy-from"
   { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
   run_gm
   expect_rc 81
@@ -1634,8 +1726,8 @@ for index, (tag, mutant_env, cache, dargs) in enumerate(tags):
   # preflight (E), per mutant D S B N R S N B (S: the container sees the patched files, after the apply and
   # after the revert; the two N are the prebuilt node of a reader row), review V.
   [ "$(sed -n '1p' "$FX/order.out")" = WDfuCLNREDSBNRSNBDSBNRSNBV ] || fail "call sequence: $(sed -n '1p' "$FX/order.out")"
-  _extra=$(grep -vE '^(volume inspect|ps -q|image inspect)' "$FK/docker.log")
-  if [ -n "$_extra" ]; then fail "docker was called for more than volume inspect and ps: $(cat "$FK/docker.log")"; fi
+  _extra=$(grep -vE '^(volume inspect|ps -q|image inspect|system df -v$)' "$FK/docker.log")
+  if [ -n "$_extra" ]; then fail "docker was called for more than volume inspect, ps and the diagnostic system df: $(cat "$FK/docker.log")"; fi
 }
 
 # The runner accepts a patch of an untracked, not ignored, regular file (a new file of the group
@@ -2502,6 +2594,316 @@ case_part_check_refuses_an_empty_readers_part() {
 # shellcheck source=tools/dev/group-mutants-selftest-marker.sh
 . "$here/group-mutants-selftest-marker.sh" || exit 2
 
+# --- the wait before a patch, the margin of the start check and the diagnostic logs -------------------------------------
+#
+# The fake pause (cases_mode) writes one line per pause into $FK/pauses and keeps the marker as it is at that moment in
+# $FK/marker-at-pause.<n>. The disk the fake reports is $FK/disk, one value per read in order (the last one repeats).
+
+# wait_report: the report file of the newest run directory of the case.
+wait_report() { find "$OUTD" -maxdepth 2 -name report.txt | LC_ALL=C sort | tail -n 1; }
+# wait_pauses: the number of pauses so far.
+wait_pauses() { if [ -f "$FK/pauses" ]; then grep -c '' "$FK/pauses"; else echo 0; fi; }
+# wait_marker_kept <number of pauses>: the run paused that many times and the marker at each pause is, byte for byte, the
+# marker the run left after the wait (a wait never writes, rewrites or removes it).
+wait_marker_kept() {
+  local want=$1 i=1
+  [ "$(wait_pauses)" = "$want" ] || fail "the wait paused $(wait_pauses) times, wanted $want"
+  while [ "$i" -le "$want" ]; do
+    [ -s "$FK/marker-at-pause.$i" ] || fail "no marker was kept at pause $i"
+    cmp -s "$FK/marker-at-pause.$i" "$(marker_path)" || fail "the marker at pause $i is not the marker after the wait"
+    i=$((i + 1))
+  done
+}
+
+# A disk that never rises: 20 pauses of 60 seconds (the cap of 20 minutes), one report line with the free KiB per poll, then
+# DISK-STOP (exit 89) with the text it always had. No patch is applied during the wait, and the marker (the CLEAN form of the
+# verified first row) is the same bytes at every pause and after the stop; the next run reports that the volume was clean.
+case_a_disk_below_the_floor_waits_and_then_stops() {
+  fx_new diskwait
+  printf '104857600\n104857600\n10485760\n' >"$FK/disk"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+  run_gm
+  expect_rc 89
+  expect_out 'DISK-STOP'
+  expect_out 'is below 15 GiB (DEV_MIN_FREE_GB 10 + 5); the run stops before the next patch'
+  expect_out 'mutant m1 card PS-1 kind nextest KILLED'
+  [ "$(wait_pauses)" = 20 ] || fail "the wait did not pause 20 times: $(wait_pauses)"
+  [ "$(sort -u "$FK/pauses")" = 60 ] || fail "a pause is not the 60 second poll interval: $(sort -u "$FK/pauses" | tr '\n' ' ')"
+  local report
+  report=$(wait_report)
+  [ "$(grep -c '^disk-wait free-kib 10485760 need-gib 15 waited-seconds ' "$report")" = 20 ] || fail "not one report line per poll with the free KiB"
+  grep -qx 'disk-wait free-kib 10485760 need-gib 15 waited-seconds 1200' "$report" || fail "the last poll is not at 1200 seconds"
+  grep -qx 'disk-wait-start free-kib 10485760 need-gib 15' "$report" || fail "the wait start is not reported"
+  [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 2 ] || fail "mutant 2 was built after the wait"
+  expect_tree
+  expect_marker_form clean
+  wait_marker_kept 20
+  printf '104857600\n' >"$FK/disk"
+  rm -f "$FK/count.df"
+  one mf_nextest m1 kill
+  expect_rc 0
+  expect_out 'volume was clean at the stop, kept'
+}
+
+# A disk that rises during the wait lets the run go on. After the wait the volume is checked idle again and the disk is
+# read and evaluated again, right before the patch: a busy volume stops the run (81), a disk that is low again stops it (89).
+case_a_disk_that_rises_during_the_wait_lets_the_run_go_on() {
+  fx_new diskrise
+  # Reads: 1 start, 2 before patch 1, 3 before patch 2 (10 GiB, the wait starts), 4 first poll (10 GiB), 5 second poll
+  # (100 GiB), 6 the read after the wait (100 GiB).
+  printf '104857600\n104857600\n10485760\n10485760\n104857600\n' >"$FK/disk"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 kill; } >"$MF"
+  run_gm
+  expect_rc 0
+  expect_out 'GREEN'
+  [ "$(wait_pauses)" = 2 ] || fail "the wait did not pause twice: $(wait_pauses)"
+  grep -qx 'disk-wait free-kib 104857600 need-gib 15 waited-seconds 120' "$(wait_report)" || fail "the poll that saw room is not reported"
+  [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 4 ] || fail "mutant 2 did not build after the wait"
+  expect_tree
+  fx_new diskrise-busy
+  printf '104857600\n104857600\n10485760\n10485760\n104857600\n' >"$FK/disk"
+  # docker ps: 1 preflight, 2 before patch 1, 3 after the diagnostic of the first reading, 4 before the marker rewrite after
+  # row 1, 5 before patch 2, 6 after the wait.
+  echo 6 >"$FK/ps-busy-from"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 kill; } >"$MF"
+  run_gm
+  expect_rc 81
+  [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 2 ] || fail "mutant 2 was built on a volume that got busy during the wait"
+  fx_new diskrise-reread
+  # The poll sees room, the read after the wait sees 10 GiB again: the run stops, it does not take the poll for the decision.
+  printf '104857600\n104857600\n10485760\n104857600\n10485760\n' >"$FK/disk"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 kill; } >"$MF"
+  run_gm
+  expect_rc 89
+  expect_out 'DISK-STOP'
+  [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 2 ] || fail "mutant 2 was built on a disk that was low again after the wait"
+  expect_tree
+}
+
+# A wait after a deferred row (the volume still holds that row's mutant output: docs/dev.md, "Group-run mutants in place", the
+# deferred rebuild) leaves the INFLIGHT marker of the
+# row as it was, at every pause and after the stop at the cap; the next run takes the dirty path.
+case_a_wait_after_a_deferred_row_keeps_the_in_flight_marker() {
+  fx_new defer-wait
+  node_list
+  set_disk 104857600 104857600 10485760
+  defer_rows n1 d_nodekill n2 d_nodekill_other
+  expect_rc 89
+  expect_out 'build2=deferred-to-n2'
+  expect_out 'DISK-STOP'
+  expect_marker_form inflight n1
+  wait_marker_kept 20
+  mkdir -p "$FK/target-dir/debug"
+  : >"$FK/target-dir/debug/third-party-dep"
+  wait_a_second
+  set_disk 104857600
+  run_gm
+  expect_rc 0
+  expect_first_calls K
+  expect_out 'stale-state: in-flight marker of n1'
+  [ -e "$FK/target-dir/debug/third-party-dep" ] || fail "the third-party output of the kept volume was removed"
+}
+
+# A signal during the wait leaves through the existing trap: INTERRUPTED (92), the report says so, nothing was applied, the tree is
+# the first hash and the marker is the same bytes it was at the first pause.
+case_a_signal_during_the_wait_goes_out_through_the_trap() {
+  fx_new diskwait-term
+  printf '104857600\n104857600\n10485760\n' >"$FK/disk"
+  echo 2 >"$FK/term-at-pause"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+  run_gm
+  expect_rc 92
+  expect_out 'interrupted by TERM'
+  [ "$(wait_pauses)" = 2 ] || fail "the wait went on after the signal: $(wait_pauses) pauses"
+  [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 2 ] || fail "mutant 2 was built after the signal"
+  expect_marker_form clean
+  wait_marker_kept 2
+  expect_tree
+}
+
+# Only "below the floor" waits. A df that prints no df text, or a docker or ./dev call that fails, is DISK-STOP at once: before
+# the wait (the first read) and inside it (the first poll).
+case_a_df_that_cannot_be_read_stops_at_once_even_in_the_wait() {
+  local mode call
+  for mode in garbage fail; do
+    for call in 3 4; do
+      fx_new "dfbad-$mode-$call"
+      printf '104857600\n104857600\n10485760\n' >"$FK/disk"
+      echo "$call" >"$FK/df-$mode-from"
+      { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+      run_gm
+      expect_rc 89
+      expect_out 'DISK-STOP'
+      # Call 3 is the first read before patch 2, call 4 the first poll of its wait.
+      [ "$(wait_pauses)" = "$((call - 3))" ] || fail "$mode from call $call: $(wait_pauses) pauses, wanted $((call - 3))"
+      [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 2 ] || fail "$mode from call $call: mutant 2 was built"
+      expect_marker_form clean
+      expect_tree
+    done
+  done
+}
+
+# The start check needs the floor plus 5 GiB plus GM_TIER_MARGIN_GB, and never waits. The margin and the wait literals are
+# set by the library, never taken from the environment.
+case_the_start_disk_check_adds_the_tier_margin() {
+  fx_new margin
+  { mf_head; mf_nextest m1 kill; } >"$MF"
+  # 15 GiB and 1 KiB: enough without a margin, not with one of 1 GiB.
+  printf '15728641\n' >"$FK/disk"
+  GM_TIER_MARGIN_GB=1
+  run_gm
+  GM_TIER_MARGIN_GB=0
+  expect_rc 83
+  expect_out 'DISK-REFUSED'
+  expect_out 'is below 16 GiB (DEV_MIN_FREE_GB 10 + 6)'
+  expect_no_call flows
+  [ "$(wait_pauses)" = 0 ] || fail "the start check waited"
+  printf '16777216\n' >"$FK/disk"
+  rm -f "$FK/count.df"
+  GM_TIER_MARGIN_GB=1
+  run_gm
+  GM_TIER_MARGIN_GB=0
+  expect_rc 0
+  printf '15728641\n' >"$FK/disk"
+  rm -f "$FK/count.df"
+  run_gm
+  expect_rc 0
+  [ "$(GM_TIER_MARGIN_GB=9 GM_DISK_WAIT_POLL_SECONDS=1 GM_DISK_WAIT_CAP_SECONDS=1 bash -c '. "$1" && echo "$GM_TIER_MARGIN_GB $GM_DISK_WAIT_POLL_SECONDS $GM_DISK_WAIT_CAP_SECONDS"' _ "$libdir/group-mutants-lib.sh")" = '0 60 1200' ] ||
+    fail "the margin or a wait literal was taken from the environment"
+}
+
+# The diagnostic logs (df text and `docker system df -v`) go to disk-diag.log in the run directory, outside the worktree.
+# They neither pass nor fail a disk check: a failing or empty `docker system df -v` changes no exit code.
+case_the_diagnostic_logs_are_written_between_rows_and_never_decide() {
+  local log mode
+  fx_new diag
+  one mf_nextest m1 kill
+  expect_rc 0
+  log=$(find "$OUTD" -name disk-diag.log)
+  [ "$(printf '%s\n' "$log" | grep -c .)" = 1 ] || fail "not exactly one disk-diag.log in the run directory: $log"
+  grep -q '^== tier-start ' "$log" || fail "the start of the tier is not logged"
+  grep -q '^== tier-end ' "$log" || fail "the first reading after the tier is not logged"
+  grep -q '^/dev/vda1 ' "$log" || fail "the df text is not in the log"
+  grep -q 'Local Volumes space usage' "$log" || fail "docker system df -v is not in the log"
+  [ ! -e "$WT/disk-diag.log" ] || fail "the log is in the worktree"
+  expect_tree
+  for mode in fails empty; do
+    fx_new "diag-$mode"
+    : >"$FK/docker-df-$mode"
+    one mf_nextest m1 kill
+    expect_rc 0
+    log=$(find "$OUTD" -name disk-diag.log)
+    if [ "$mode" = fails ]; then grep -q 'docker system df -v failed' "$log" || fail "the failure of docker system df is not in the log"; fi
+    # Nor does it turn a refusal or a stop into a pass: the floor decision stays on df -Pk /target.
+    fx_new "diag-$mode-low"
+    : >"$FK/docker-df-$mode"
+    printf '104857600\n104857600\n10485760\n' >"$FK/disk"
+    { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+    run_gm
+    expect_rc 89
+  done
+}
+
+# The labels: the start of the tier, the first reading after it (the first patch), then every 25th row. Run on the two
+# functions with the disk reading replaced, so 50 rows cost nothing.
+case_the_diagnostic_logs_the_tier_the_first_patch_and_every_25th_row() {
+  fx_new diaglabel
+  (
+    GM_RUN_DIR=$FX/run
+    mkdir -p "$GM_RUN_DIR"
+    # shellcheck disable=SC2030 # the subshell keeps these values and the stubs below away from the other cases
+    GM_DOCKER=$FX/bin/docker
+    GM_REPORT=''
+    exec 3>/dev/null
+    # Each idle check writes how many diagnostic entries the log held at that moment (the check after a diagnostic sees it).
+    gm_volume_idle() { grep -c '^== ' "$GM_RUN_DIR/disk-diag.log" >>"$FX/idle-seen"; }
+    gm_free_disk_read() { GM_LAST_DF='df text'; GM_LAST_FREE_KIB=1; GM_DISK_NEED=15; return 0; }
+    GM_MIN_FREE_GB=10
+    gm_start_disk_check
+    GM_DISK_ROWS=0
+    gm_disk_check
+    gm_disk_check
+    GM_DISK_ROWS=24
+    gm_disk_check
+    gm_disk_check
+    GM_DISK_ROWS=49
+    gm_disk_check
+  )
+  [ "$(grep '^== ' "$FX/run/disk-diag.log" | sed 's/^== \([^ ]*\) .*/\1/' | tr '\n' ' ')" = 'tier-start tier-end row-25 row-50 ' ] ||
+    fail "the labels of the diagnostic log: $(grep '^== ' "$FX/run/disk-diag.log" | tr '\n' ' ')"
+  # The idle checks of the six disk checks: one before each read and one more after each diagnostic (tier-end, row-25, row-50).
+  [ "$(tr '\n' ' ' <"$FX/idle-seen")" = '1 2 2 2 3 3 3 4 ' ] ||
+    fail "the idle checks around the diagnostics: $(tr '\n' ' ' <"$FX/idle-seen")"
+}
+
+# docker system df -v walks every volume and has no time limit: a container that starts on the volume while it runs must stop
+# the run (81) before the patch is applied. The volume is checked idle once more after the diagnostic of the first reading.
+case_a_volume_that_turns_busy_after_the_diagnostic_stops_the_run() {
+  fx_new diag-busy
+  # System df call 1 is the diagnostic of the tier start, call 2 the one of the first patch (tier-end).
+  echo 2 >"$FK/busy-after-diag"
+  { mf_head; mf_nextest m1 kill; mf_nextest m2 survive; } >"$MF"
+  run_gm
+  expect_rc 81
+  expect_out 'VOLUME-REFUSED'
+  expect_out 'a running container mounts'
+  grep -q '^== tier-end ' "$(find "$OUTD" -name disk-diag.log)" || fail "the diagnostic of the first reading did not run"
+  [ "$(grep -c -- '--no-run' "$FK/calls.log")" = 0 ] || fail "mutant 1 was built on a volume that got busy during the diagnostic"
+  expect_tree
+}
+
+# The diagnostic of the first reading logs the df text read before the wait (10 GiB free), not the one after it (100 GiB free):
+# after a wait the growth of the tier would else read too small.
+case_the_diagnostic_after_a_wait_logs_the_reading_taken_before_it() {
+  local log
+  fx_new diag-wait
+  # Reads: 1 start, 2 before patch 1 (10 GiB, the wait starts), 3 first poll (100 GiB), 4 the read after the wait (100 GiB).
+  printf '104857600\n10485760\n104857600\n' >"$FK/disk"
+  { mf_head; mf_nextest m1 kill; } >"$MF"
+  run_gm
+  expect_rc 0
+  [ "$(wait_pauses)" = 1 ] || fail "the wait did not pause once: $(wait_pauses)"
+  log=$(find "$OUTD" -name disk-diag.log)
+  [ "$(sed -n '/^== tier-end /,/^== /p' "$log" | grep -c ' 104857600 10485760 50% /target$')" = 1 ] || fail "the tier-end entry has not the reading taken before the wait"
+  [ "$(sed -n '/^== tier-end /,/^== /p' "$log" | grep -c ' 104857600 104857600 50% /target$')" = 0 ] || fail "the tier-end entry has the reading taken after the wait"
+  expect_tree
+}
+
+# The container check says why it stopped: for each unmatched path the hash and time wanted and the ones the container shows,
+# then the reads it used. Content that never arrives shows a wrong hash, a time that never arrives shows the old time.
+case_the_container_log_names_the_unmatched_file_with_want_and_have() {
+  local log
+  fx_new visible-hash
+  echo 1000 >"$FK/stale-per-call"
+  one mf_nextest m1 kill
+  expect_rc 92
+  log=$(find "$OUTD" -name visible-after-apply.log)
+  grep -q '^the container does not see these files with the host content and time: crates/store/src/lib.rs$' "$log" || fail "the first line changed: $(cat "$log")"
+  grep -Eq '^crates/store/src/lib.rs want [0-9a-f]{64}:[0-9]+ have 0{64}:[0-9]+$' "$log" || fail "no want and have line for the file: $(cat "$log")"
+  grep -qx 'reads 3 of 3' "$log" || fail "the reads are not reported: $(cat "$log")"
+  fx_new visible-time
+  echo 1000 >"$FK/stale-mtime-per-call"
+  one mf_nextest m1 kill
+  expect_rc 92
+  log=$(find "$OUTD" -name visible-after-apply.log)
+  grep -Eq '^crates/store/src/lib.rs want ([0-9a-f]{64}):[0-9]+ have [0-9a-f]{64}:0$' "$log" || fail "the old time is not shown: $(cat "$log")"
+  grep -qx 'reads 3 of 3' "$log" || fail "the reads are not reported: $(cat "$log")"
+}
+
+# On a success the log says after how many reads the container showed the files.
+case_the_container_log_says_after_how_many_reads_it_saw_the_files() {
+  fx_new visible-seen
+  one mf_nextest m1 kill
+  expect_rc 0
+  grep -qx 'seen after 1 of 3 reads' "$(find "$OUTD" -name visible-after-apply.log)" || fail "an immediate match is not reported"
+  fx_new visible-late
+  echo 2 >"$FK/stale-per-call"
+  one mf_nextest m1 kill
+  expect_rc 0
+  grep -qx 'seen after 3 of 3 reads' "$(find "$OUTD" -name visible-after-apply.log)" || fail "a late match is not reported: $(cat "$(find "$OUTD" -name visible-after-apply.log)")"
+  grep -qx 'seen after 3 of 3 reads' "$(find "$OUTD" -name visible-after-revert.log)" || fail "the check after the revert is not reported"
+}
+
 # --- modes ------------------------------------------------------------------------------------
 
 cases_mode() {
@@ -2516,6 +2918,21 @@ cases_mode() {
   GM_VISIBLE_TRIES=3
   # shellcheck disable=SC2034 # read by gm_container_sees in the library
   GM_VISIBLE_PAUSE=0
+  # No real pause in the disk wait: each pause is one line (the seconds) in $FK/pauses, and the marker as it is at that moment is
+  # kept in $FK/marker-at-pause.<n>, so a case can show that the wait never touched it.
+  # $FK/term-at-pause holds the number of the pause at which the fake sends TERM to the runner (the process that runs this function).
+  gm_wait_pause() {
+    local number
+    echo "$1" >>"$FK/pauses"
+    number=$(grep -c '' "$FK/pauses")
+    cp "$GM_GITDIR/$GM_MARKER_NAME" "$FK/marker-at-pause.$number" 2>/dev/null || true
+    if [ "$(cat "$FK/term-at-pause" 2>/dev/null)" = "$number" ]; then
+      # A child shell tells the pid of its parent, the runner: `$$` is the pid of the self-test in a subshell, and a command
+      # substitution would make the child's parent a subshell of its own.
+      sh -c 'echo $PPID' >"$FK/runner-pid"
+      kill -TERM "$(cat "$FK/runner-pid")"
+    fi
+  }
   export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid
   T=$(mktemp -d "${TMPDIR:-/tmp}/group-mutants-selftest.XXXXXX") || exit 2
   T=$(cd "$T" && pwd -P)

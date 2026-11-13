@@ -65,8 +65,8 @@ Facts this design starts from:
    into it.
 2. **A device re-signs changes it did not make.** The reconcile operation (`DeviceIdentity::reconcile_device_list`,
    card PS-593; ADR 0014 §5 F6) joins every received list with the served one and the kept one and publishes the
-   join as v+1. The linking step A9 and the recovery sign the join of the fetched list and their own entry (ADR 0025
-   §2.8.4). So "this device signed the list" does not mean "this device made the change".
+   join as v+1. The linking step A9 and the recovery sign the join of the fetched list and their own entry (spec
+   §3.8.9). So "this device signed the list" does not mean "this device made the change".
 3. **A list keeps every key it ever listed.** Each entry is a key with its device id and the flag listed or revoked,
    and a revoked key stays in the list for good, up to 1 024 entries over the account's life (ADR 0011 §2.6, "Caps"
    and the merge list, point 5). A device that was offline across many versions therefore sees, in the newest list, every key that
@@ -161,7 +161,7 @@ There is no second writer of the observed set except the keep of section 2.3. Th
 
 Paths that must call the step: the fetch at every connect of spec §4.7 step 1 and at every unlock; every answer of a
 fetch that asks several nodes (each answer separately, ADR 0011 §2.6, merge list, point 6.1); the `current` of a `STALE`; every
-list passed to or fetched by reconcile, **before** reconcile signs; the linking fetches (R3 of ADR 0025 §2.8.1, the
+list passed to or fetched by reconcile, **before** reconcile signs; the linking fetches (R3 of spec §3.8.7, the
 wait of §2.8.5) and the recovery fetches; and any later path that receives an own-account list (a relay, a bridge, a
 contact who hands one back).
 
@@ -201,12 +201,12 @@ only when, it is the intended change of an operation the user performed on this 
 | Operation (where it is fixed) | Intended change |
 |---|---|
 | Account creation, first `DeviceList` (spec §3.5, F01) | this device's own key, listed |
-| Linking step A9 on the existing device (ADR 0025 §2.8.4) | the permanent key of the reply, listed |
-| Activation of the new device (ADR 0025 §2.8.5; it keeps no list, so this is the exempt change of its observation of the activation list, section 2.6) | the new device's own permanent key, listed |
-| The failure rule after an A9 that did not settle (ADR 0025 §2.8.4, amendment PS-714) | the offered key K, revoked |
+| Linking step A9 on the existing device (spec §3.8.9) | the permanent key of the reply, listed |
+| Activation of the new device (spec §3.8.10; it keeps no list, so this is the exempt change of its observation of the activation list, section 2.6) | the new device's own permanent key, listed |
+| The failure rule after an A9 that did not settle (spec §3.8.9, card PS-714) | the offered key K, revoked |
 | Revoking a device (spec §3.2) | each key the user chose, revoked |
 | A standby device revoking its own key (ADR 0011 §2.6, merge list, point 4) | this device's own key, revoked |
-| Recovery from the seed, its listing and its finish or give-up (ADR 0025 §2.8.4, amendment PS-727) | the profile's own key K′, listed or revoked as that operation decides |
+| Recovery from the seed, its listing and its finish or give-up (spec §3.8.9, card PS-727) | the profile's own key K′, listed or revoked as that operation decides |
 | Reconcile (card PS-593) | **nothing** |
 
 The intended changes of one operation combine: a list that one gated action signs carries the union of every row that
@@ -256,7 +256,7 @@ always raised.
 
 **Why the baseline tombstone set (user decision 2026-10-30, option C).** Rule (a) alone raises a false notice on the
 ordinary relink. Linking step A9 takes the lowest free device id, and an id whose holders are all revoked is free
-(ADR 0025 §2.8.4 A9; ADR 0011 §2.6, merge list, point 2), so a new device K often gets the id L of a revoked old key K_old. When
+(spec §3.8.9, A9; ADR 0011 §2.6, merge list, point 2), so a new device K often gets the id L of a revoked old key K_old. When
 K_old is larger than K, any list from before that revocation, served by a lagging node or replayed, lists K_old not
 revoked under L, and rule (a) would tell the user that another device took this device's place. Suppressing (a) when
 the observed set holds K_old as revoked is not sound and not order-independent: a seed holder who kept K_old's private
@@ -294,7 +294,7 @@ holds with T as for the first amendment.
 
 **One mark per id for rule (b).** No gated operation of 2.3 moves the own key to another id, but an honest path can
 still list it under two: after a `STALE` answer, A9 signs again over the merged join and may take another free id,
-and every list it sent may have reached a node ("A9 when the publication fails", point 2 of ADR 0025 §2.8.4: the
+and every list it sent may have reached a node ("A9 when the publication fails", point 2 of spec §3.8.9: the
 tombstone "also covers an earlier `STALE` round that listed K under another id"). A (b) notice can therefore be
 benign and answered `mine`, so it cannot be made unanswerable by `mine`; with one mark for the own key, a later list
 that moves the own key under a third id and puts a larger key there would then be silent. The mark is a set of ids
@@ -393,11 +393,11 @@ the security lead).
 
 - **Account creation.** The first list is kept with the own key as its intended change; the observed set starts as
   that list, with no notice.
-- **A newly linked device.** Its observed set starts as the `DeviceList` carried in the provisioning frame (ADR 0025
-  §2.8.2, verified at N2), which came over the session with the device whose check code the user confirmed. The
-  activation list of ADR 0025 §2.8.5 is then observed with the new device's own key as the exempt change, so a change
+- **A newly linked device.** Its observed set starts as the `DeviceList` carried in the provisioning frame (spec
+  §3.8.7, verified at N2), which came over the session with the device whose check code the user confirmed. The
+  activation list of spec §3.8.10 is then observed with the new device's own key as the exempt change, so a change
   made by anyone else between the provisioning and the activation raises a notice on the new device too. Nothing is
-  written before activation (ADR 0025 §2.8.5), so the observed set and its notices are written at activation.
+  written before activation (spec §3.8.10), so the observed set and its notices are written at activation.
 - **Recovery from the seed.** There is no earlier knowledge: the observed set starts as the first verified list the
   recovery fetches, joined with the recovery's own listing, and raises no notice (residual R3). The device list
   screen shows that set, as it shows the current set at any time.
@@ -407,13 +407,13 @@ the security lead).
   never from the current observed set:
   - *Account creation:* L is the own key's id in the first list; T is empty.
   - *A newly linked device:* L is the device id under which the activation list lists the new key as the active holder
-    (ADR 0025 §2.8.5, "the device id under that key becomes the device id of the new device"). T is the union of the
+    (spec §3.8.10, "the device id under that key becomes the device id of the new device"). T is the union of the
     keys larger than the own key that the provisioning list revokes (under any id) and the keys larger than the own
     key that the activation list revokes under L, kept only where the observed set holds the key after the activation
     observation. A key of the activation list that the set cannot hold (only near the cap, from an activation list
     that a seed holder forged to drop entries) is covered by `ObservationFull` like any key the set cannot hold, and is
     not in T, so the stored T always matches the stored set.
-  - *Recovery from the seed:* L is the id of the recovery's own listing (ADR 0025 §2.8.4, recovery amendment PS-727,
+  - *Recovery from the seed:* L is the id of the recovery's own listing (spec §3.8.9, recovery, card PS-727,
     the lowest free id): L is the id under which the last list the recovery kept lists K′; an earlier round with
     another id raises (b) like A9; T is the keys larger than the own key that the recovery's baseline (the fetched join with
     that listing, signed by the recovery itself) revokes.
@@ -421,7 +421,7 @@ the security lead).
     baseline is itself the first list that lists the own key. For a linked device, A9 signs over the existing
     device's join, which includes the list it provisioned (its held list only grows by joins, ADR 0011 §2.6, merge list, point 3),
     so a tombstone of the provisioning list is in the A9 join; and a key under L in the A9 join is revoked there,
-    because L was free (ADR 0025 §2.8.4 A9). The two windows of a linking: a key under L revoked between the
+    because L was free (spec §3.8.9, A9). The two windows of a linking: a key under L revoked between the
     provisioning and A9 (the user revokes the old device during the linking) is in T by the activation part; a key
     under another id revoked between A9 and the activation is not in T, so the A9 list, served late, raises nothing.
     The one remaining case is a key that the activation list revokes under L but the A9 join did not hold under L:
@@ -691,4 +691,4 @@ keep they already perform.
 ## 9. References
 
 Spec §3.1, §3.2, §3.5, §4.7, §8; ADR 0001 §2.9, §2.10; ADR 0011 §2.6; ADR 0014 §2.4, §2.9, §5; ADR 0021 §2.6, §2.13 (and card
-PS-797); ADR 0022 §2.4, §2.6; ADR 0025 §2.8.2 to §2.8.5; threat model §2.2, §2.3, §2.6, §2.10.
+PS-797); ADR 0022 §2.4, §2.6; spec §3.8.7 to §3.8.10; threat model §2.2, §2.3, §2.6, §2.10.

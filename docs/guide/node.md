@@ -139,7 +139,7 @@ meaning and what validation refuses.
 | `--intro-target-per-hour <n>` | `PIGEON_INTRO_TARGET_PER_HOUR` | 200 | Intro tickets issued per hour for one device, over all requesters. 1 to 1000, and not below `--intro-requester-per-hour`. |
 | `--intro-prefix-per-hour <n>` | `PIGEON_INTRO_PREFIX_PER_HOUR` | 100 | Intro tickets one source prefix may take per hour over all devices. 1 to 1000. |
 | `--intro-prefix-burst <n>` | `PIGEON_INTRO_PREFIX_BURST` | 20 | Intro tickets one source prefix may take over all devices at once after being idle. 1 to 100, and not above `--intro-prefix-per-hour`. |
-| `--linking-publish-per-hour <n>` | `PIGEON_LINKING_PUBLISH_PER_HOUR` | 10 | Temporary device-linking bundles one source prefix may publish per hour (ADR 0025 section 2.6.6). One token is spent for every publish that gets past the checks of its size, structure, time and source prefix, whatever the answer. 1 to 60. |
+| `--linking-publish-per-hour <n>` | `PIGEON_LINKING_PUBLISH_PER_HOUR` | 10 | Temporary device-linking bundles one source prefix may publish per hour (spec §3.8.5, limits). One token is spent for every publish that gets past the checks of its size, structure, time and source prefix, whatever the answer. 1 to 60. |
 | `--linking-publish-burst <n>` | `PIGEON_LINKING_PUBLISH_BURST` | 5 | Linking publishes one source prefix may make at once after being idle. 1 to 20, and not above `--linking-publish-per-hour`. |
 | `--max-concurrent-record-verifications <n>` | `PIGEON_MAX_CONCURRENT_RECORD_VERIFICATIONS` | half of the cores the machine reports, rounded up, at most 64; 1 when the node cannot tell | Most record signature checks that run at once for the directory (see [Limits on record verification](#limits-on-record-verification)). 1 to 256. |
 | `--max-queued-record-verifications <n>` | `PIGEON_MAX_QUEUED_RECORD_VERIFICATIONS` | 64 | Requests that wait, in arrival order, for a verification place when every one is taken; a request that finds the queue full is dropped without an answer. 1 to 1024; zero is refused. |
@@ -573,7 +573,7 @@ days) or are deleted with a key change.
 A new device that wants to join an account publishes a temporary *linking
 bundle* at a node of the public network and shows its code (ADR 0025). The node
 keeps the bundle in memory only, for two minutes plus a one-minute grace, and
-answers the requests of ADR 0025 section 2.5 on `/pigeon/mailbox/1`. A node of a
+answers the requests of spec §3.8.4 on `/pigeon/mailbox/1`. A node of a
 private network answers every one of them `DENIED`, keeps no state and issues no
 challenge. The node checks a publish in this order, cheap before expensive, and
 the first refusal is the answer (section 2.6.1):

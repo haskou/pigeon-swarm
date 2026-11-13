@@ -134,7 +134,7 @@ the account-wide grants the account received and must lose them).
   could deliver the seal only to the owner's devices, silence them and keep the account toward everyone. The stop then
   shows "if you did not close it, someone else holds the recovery seed": a thief's seal becomes a detection.
 - **Pending Q3(b): order of path 6 and the closing state's replacement.** Path 6 brings the seal to the witnesses,
-  and the witnesses have no exemption (ADR 0024 §2.9): a replacement of `A` not justified when the seal reaches them
+  and the witnesses have no exemption (spec §4.6.14): a replacement of `A` not justified when the seal reaches them
   gets no honest vote and dies. A seed holder that seals and delivers the seal only to the owner's devices would use
   that to stop the handover if the device ran path 6 first. So, if Q3(b) is confirmed: in a network where `A` is the
   only administrator and the handover is not final, a closing-state device that receives a seal it did not sign first
@@ -161,7 +161,7 @@ On path 6 the read-back counts a seal pending **or** held for the witnesses, bec
 node holds and both mean the network keeps it. "Frozen" is never shown before the read-back, or a network whose
 witnesses never got the seal would look frozen while the seed holder keeps its vote there. The client computes every
 state from the log, never from a gateway's word. The read-back request is also sent by other administrators' clients under
-the relief of ADR 0024 §2.11. The seal is public, so the answer gives the asker nothing secret and the request gives
+the relief of spec §4.6.15. The seal is public, so the answer gives the asker nothing secret and the request gives
 the node no authority; a lying "none" only delays. The one new fact is the link between a connection and an
 administrator account, which the gateway already holds and each fallback extends to one more member node, at most
 once per needed administrator and per change of the client's provisional head. The cost bound is in spec §3.7.6.
@@ -173,7 +173,7 @@ leaves the node without a remote owner until the host reclaims it: a denial of r
 
 **Governance.** Validity must be a function of the log alone. If each node applied the seal from its own knowledge,
 nodes that had and had not seen it would disagree on which operations are valid and the network would split. So a seal
-is a side entry with no position, wrapper or appender (spec §4.6.6 S1 to S5, ADR 0024 §2.9); it can never displace a
+is a side entry with no position, wrapper or appender (spec §4.6.6 S1 to S5, spec §4.6.14); it can never displace a
 spine entry nor invalidate one whose checkpoint does not list it. A positioned chain entry with an appender was
 withdrawn: an eligible appender could undo the last operation that needed the sealed vote, and its tie-break could be
 ground for free.
@@ -189,7 +189,7 @@ ground for free.
   witness keeps an entry it saw first) keeps the seed holder's entry too and widens the window a racing seed holder wins.
   A rule by content (a seal never cancels a pure expulsion) lets a seed holder expel the honest witnesses with `A`'s key
   and leave the counted set to its own nodes. The protection is the order of the closing checklist (hand over first,
-  expel with the new account, then seal) and at least four witnesses (ADR 0024 §2.12).
+  expel with the new account, then seal) and at least four witnesses (ADR 0024 §3.1).
 - **One and two administrators.** Sealing lowers the share of whoever holds the sealed seeds and raises everyone
   else's, so sealing an honest, exposed administrator raises a compromised co-administrator's share (the sealing screen
   shows the remaining administrators and shares). With two administrators `B` alone folds `A`'s seal in and then decides

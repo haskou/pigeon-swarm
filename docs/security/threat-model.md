@@ -525,7 +525,7 @@ each with its mitigation there):
 
 - **R1, one administrator, exposed seed.** Of two conflicting replacements by the user and the seed holder, the one
   that becomes final first wins
-  ([ADR 0024 §2.14](../adr/0024-witnessed-governance-finality.md#214-one-administrator-the-same-key-behind-two-operations-requirements-4-and-7));
+  ([ADR 0024 §3.2](../adr/0024-witnessed-governance-finality.md#32-one-administrator-and-the-same-key-behind-two-operations));
   while no witness is online the seed holder wins provisionally; without the key the network is lost. A seal of A
   made first by the seed holder freezes the network unless the exemption of pending Q3(b) applies, which helps only if
   the witnesses justify the replacement before the seal reaches them, and dummy approvals as A stop the closing-state

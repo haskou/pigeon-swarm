@@ -7,8 +7,8 @@
     `pigeon.mls-binding.v1` comes from ADR 0006 §2.4. The CB1 block of 2.6 (the bound reply session): **Accepted**
     (2026-10-24; independent security review and a spike).
   - 2.7, the governance log's spine, epochs and fork choice with finality: **Accepted as a design** (2026-10-29). The
-    **external review** that spec §4.6 asks for the governance log is **still pending**, and ADR 0024 (Proposed)
-    amends 2.7; where they differ ADR 0024 applies (spec §4.6.9). Its finding G1 is resolved by design (option B,
+    **external review** that spec §4.6 asks for the governance log is **still pending**, and the witnessed finality
+    of spec §4.6.9 to §4.6.17 (ADR 0024, Proposed) extends 2.7. Its finding G1 is resolved by design (option B,
     producer decision 2026-10-25; ADR 0024).
   - Custom constructions: CB1 (2.6, independently reviewed) and the governance log (2.7, external review pending).
 - Date: 2026-10-23
@@ -537,7 +537,7 @@ nothing. No security property changes: S5 gives the sealed key a vote only in an
 an administrator (V2), which is exactly where V5 makes the seal listable, so every checkpoint in which an omitted seal
 would leave the sealed key a vote is still refused. Above a removal of the account its approvals count in no entry, an
 honest approval there adds nothing to an omitting quorum, and if that branch loses the provisional head everything
-above it loses too; an operation that adds the account again makes a kept seal of it pending again (ADR 0024 §2.9), so
+above it loses too; an operation that adds the account again makes a kept seal of it pending again (spec §4.6.14), so
 S4 refuses again from there. Without the narrowing an honest administrator's client could approve nothing above an
 unfinalised replacement of the sealed account: a liveness failure. S5 itself stays because a seal that a node merely
 holds must not count against spine entries: a spine entry's validity would depend on what each node happens to hold,
@@ -548,7 +548,7 @@ which is exactly how Exploits A and B undo quorum-signed operations.
 | Item | Result |
 |---|---|
 | DoS cost before rejection | The verification order of spec §4.6.8 ("Verification order"): cheap checks first, duplicates and lower-round approvals dropped, one dual verification per approver and entry. Seals: S1. Only members and the network's clients reach the governance protocol (ADR 0003 §3.3), and every connection is under the request rate of spec §4.5, so a sender of invalid approvals pays one dual verification per request at that rate |
-| Bypass paths | Governance entries travel only on the network's own gated control plane; bridges never carry them to another network (`network_id` is in every signed message); relays carry signalling only (spec §4.3). A seal that reaches a node by another path (directory protocol, bridge, the owner channel of ADR 0022 §2.7) enters the governance side set only through S1, under the log's pinned keys. **Governance intake of seals stored by other paths** (ADR 0022 §2.7 path 6 step 2; card S6, built by PS-042): a member node offers to its own S1 intake every seal it stores by another path (its directory store, path 1; a bridge copy, path 5; its ownership store, path 2) whose account is one whose seal a node keeps (ADR 0024 §2.9, "Seal keeping"), when it stores it and again when the log adds that account as an administrator; the intake is the same S1 check, cheapest first, adds one lookup per stored seal and no authority, and a seal whose signatures failed S1 is not offered again. Outbound side: a node's or an administrator client's own entries go through the same validator before they are stored or sent, with no local fast path; the CLI and SDK administration calls use the same core function |
+| Bypass paths | Governance entries travel only on the network's own gated control plane; bridges never carry them to another network (`network_id` is in every signed message); relays carry signalling only (spec §4.3). A seal that reaches a node by another path (directory protocol, bridge, the owner channel of ADR 0022 §2.7) enters the governance side set only through S1, under the log's pinned keys. **Governance intake of seals stored by other paths** (ADR 0022 §2.7 path 6 step 2; card S6, built by PS-042): a member node offers to its own S1 intake every seal it stores by another path (its directory store, path 1; a bridge copy, path 5; its ownership store, path 2) whose account is one whose seal a node keeps (spec §4.6.14, "Seal keeping"), when it stores it and again when the log adds that account as an administrator; the intake is the same S1 check, cheapest first, adds one lookup per stored seal and no authority, and a seal whose signatures failed S1 is not offered again. Outbound side: a node's or an administrator client's own entries go through the same validator before they are stored or sent, with no local fast path; the CLI and SDK administration calls use the same core function |
 | Revocation and expiry timing | An expulsion acts when its spine entry is accepted and no side entry can undo it; the gate closes the expelled node's connections at once (ADR 0003 §3.3 rule 8), then the key rotation of spec §4.6 follows. A voided provisional admission closes that node's connections at the re-check. A seal acts on the open epoch's admissions on receipt (S2) and on spine approvals from its checkpoint (S3). Nothing depends on time: entries carry none and no rule reads a clock |
 | Bootstrap and stale-state recovery | A new member receives the canonical spine, the listed side entries of every closed epoch, the open epoch's side entries, the kept competitors and the height vote records (spec §4.6, joining step 3) and validates from genesis. A node that is behind refuses side entries with unknown anchors and catches up by range sync first; a node that held a losing sibling switches when it learns the greater one and recomputes its provisional state. A node that missed a key rotation follows ADR 0003 §3.4 unchanged. After a restart the node recomputes the canonical spine from what it persisted (spine, listed side sets, open side set, kept competitors, height vote records); an administrator's client keeps its votes per height and round in its account state |
 | Secrets in env, disk or logs | Governance entries hold public data only: operations, public keys, account ids, signatures, seals. The `pnet` key never enters an entry; it travels E2EE (spec §4.6). Logs name entry ids and heights, never key material |
@@ -603,10 +603,10 @@ signed with a stolen key that was decisive, and no rule computed from administra
 
 - **B, decided: finality witnessed by member nodes.** Member nodes with witness status vote with their per-network
   node keys, which no seed derives (node-key domains in ADR 0001 [A4]), so finality rests on key material separate from
-  the administrator seeds. The rules are ADR 0024's: a spine entry is final under ADR 0024 §2.5 (quorum
+  the administrator seeds. The rules are spec §4.6.9 to §4.6.17 (reasons: ADR 0024): a spine entry is final under spec §4.6.12 (quorum
   `floor(2n / 3) + 1`, Q-W1; more than half is unsafe against one thief-hosted witness, D1); no sibling of a final
-  entry is ever canonical; the voters of each height are fixed by the last final entry (ADR 0024 WS5), so a branch's
-  own admissions cannot vote; witnesses that hold a seal refuse to vote, with no seal attestation (ADR 0024 §2.9). G1-a
+  entry is ever canonical; the voters of each height are fixed by the last final entry (spec §4.6.10 WS5), so a branch's
+  own admissions cannot vote; witnesses that hold a seal refuse to vote, with no seal attestation (spec §4.6.14). G1-a
   and G1-b are closed while the dishonest witnesses of each counted set stay within the margin of the quorum
   (assumption A-W), so the zero-administrator freeze binds the seed holder too. Cost: a second custom construction,
   with its own design card, spike and independent review.
@@ -618,7 +618,7 @@ signed with a stolen key that was decisive, and no rule computed from administra
 **Decision (producer, 2026-10-25): option B**, designed before PS-042 is built (security first; no shortcut that a
 later version must redo). **Design: ADR 0024** (Proposed): it adds the attestations, the finality certificates and the
 seal witnessing on top of this section, and narrows S5 through the witnesses: the sealed key's approvals count for
-nothing in every entry that is not yet justified when the seal reaches the witnesses (ADR 0024 §2.9). Test 1 f below
+nothing in every entry that is not yet justified when the seal reaches the witnesses (spec §4.6.14). Test 1 f below
 is a refusal test. ADR 0024 found that a witness quorum of "more than half" is
 not safe against one thief-hosted witness when the number of witnesses is odd (ADR 0024 D1), so the quorum was asked
 (Q-W1) and decided as more than two thirds, and that "never attest two siblings at one height", read literally, freezes finality after any
@@ -632,11 +632,11 @@ who never approves twice at one height); spec §4.6 now says so and points to sp
 
 The rules of spec §4.6.1 to §4.6.8 answer each requirement: no validity rule on shared keys (equivocation evidence only gives zero weight
 in O2); the order O1 to O5 stays; a replacement that met its threshold stands against every admission and every seal
-as side entries ("Finality": side entries take no height), and it is final only under ADR 0024 §2.5; a seal of the
+as side entries ("Finality": side entries take no height), and it is final only under spec §4.6.12; a seal of the
 replaced administrator that reaches the witnesses before the replacement is justified beats a replacement that needs
 that administrator's approval and omits its seal, because an honest witness that keeps the seal does not vote for such
-an entry above its source or for anything above such an entry (ADR 0024 §2.6 H4 c) and lets an unsigned intent for it
-lapse (ADR 0024 §2.6 H10 a; ADR 0024 §2.9), even when the provisional head already follows the replacement (ADR 0024
+an entry above its source or for anything above such an entry (spec §4.6.13 H4 c) and lets an unsigned intent for it
+lapse (spec §4.6.13 H10 a; spec §4.6.14), even when the provisional head already follows the replacement (ADR 0024
 test W6 c); a replacement whose threshold is met without that administrator's approval is not such an entry; so in a
 one-administrator network a seal of `A` that reaches the witnesses before the replacement is justified freezes the
 network, even when the user's replacement met its threshold first (ADR 0023 §2.7, first and third rows); O2, O4 and O5
@@ -652,8 +652,8 @@ even-n property holds only without moves (test 19 here says "no move").
 
 #### Requirements on PS-552
 
-ADR 0024 (the design of G1 option B) answers each item in its section 11; where ADR 0024 refines an item (item 6:
-D2, a witness never votes for two siblings once it knows one is justified), ADR 0024 applies.
+ADR 0024 (the design of G1 option B) answers each item in its section 7; where spec §4.6.13 refines an item (item 6:
+D2, a witness never votes for two siblings once it knows one is justified), the spec applies.
 
 1. **Spine provisional state.** V7's spine part is provisional before finality and after an equivocation, a move or a
    stolen key: state what the membership gate does when the canonical head moves to another branch (re-check against
@@ -701,7 +701,7 @@ Applied in ADR 0022 §2.8; ADR 0022 applies.
 6. The one-administrator row "seal without handover", R4 and the share analysis: the freeze binds everyone except a seed
    holder of the sole administrator, who keeps the power to sign spine entries and to rewrite history at heights where
    its key alone met the threshold, until the finality witnessed by member nodes of PS-552 (G1 option B, decided) voids
-   its approvals in entries that are not yet justified when the seal reaches the witnesses (ADR 0024 §2.9); hand over
+   its approvals in entries that are not yet justified when the seal reaches the witnesses (spec §4.6.14); hand over
    first remains the protection.
 7. R13, R16 and the timing note for R13 (S12b): replaced by S2, S3 and S5. The fork `T -> Q1` against `T -> E -> Q2`
    cannot arise as such: `E` takes no height. Two complete siblings at one height need an equivocation, a move (R3) or
@@ -724,7 +724,7 @@ set on every node.
    - a. Any of the seals, before or after `X` arrives: `X` stays canonical, `N` is not a member, the provisional
      administrator set is empty, one seal of `A` is held and at most one seal verification succeeds. **This holds as
      written only without witnesses** (no witness information, as tests 14, 16 and 17). With witnesses, a seal that
-     reaches the witnesses before `X` is justified kills `X` (`X` needs `A` and omits the seal, ADR 0024 §2.6 H4 c and
+     reaches the witnesses before `X` is justified kills `X` (`X` needs `A` and omits the seal, spec §4.6.13 H4 c and
      §2.9) and `N` is back in the gate set; after `X` is justified the seal changes nothing and `X` becomes final (ADR
      0022 §2.8, Exploit A; R19). ADR 0024 test W6 e asserts both; no exemption is added to make this test pass with
      witnesses.
@@ -736,7 +736,7 @@ set on every node.
    - e. Re-signing every approval and re-minting every seal with fresh randomness changes no entry id, no head and no
      state.
    - f. G1 (option B, PS-552): a sibling of `X` signed with `A`'s key and extended by it is refused once `X` is final
-     (witnessed final under ADR 0024 §2.5: votes from a quorum of `floor(2n / 3) + 1` of the counted witness set in two
+     (witnessed final under spec §4.6.12: votes from a quorum of `floor(2n / 3) + 1` of the counted witness set in two
      consecutive epochs); the exact finality test is ADR 0024 test W1.
 2. **Exploit B** (`A`, `B`, `C`; `A` and `C` expel `N` at `X`; `A` sealed afterwards):
    - a. `B` hands the seal to every node, before and after `X`: `X` stays canonical, `N` stays expelled, the

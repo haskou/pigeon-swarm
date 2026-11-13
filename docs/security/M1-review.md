@@ -319,7 +319,7 @@ row 7, lives there and not in `just ci`.
 
 | Construction | Touched how | Matches the spec |
 |---|---|---|
-| CB1 session record and provenance byte ([ADR 0011 section 2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020), R1, R2) | What may write a row or build a record: refused writers, clippy entries, a test-only planting function. The layout and the import did not change | Yes. Finding S1 is about the residual that covers it, not the rules |
+| CB1 session record and provenance byte ([spec §3.11.4](../architecture/v1-design.md#3114-the-bound-reply-session-cb1), R1, R2) | What may write a row or build a record: refused writers, clippy entries, a test-only planting function. The layout and the import did not change | Yes. Finding S1 is about the residual that covers it, not the rules |
 | Key parse rules ([ADR 0001 section 2.9](../adr/0001-seed-and-identity-derivation.md#29-a1-accountid-a2-computed-only-from-a-canonical-key)) | The holder of inferred conversions and macro literals moved from a syntax scan to the key-type lint. `keys/curve.rs` did not change | Yes |
 | Restored profile ([ADR 0002 section 2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)) | A residual row and three tests. No new construction | The row is true for what it lists and incomplete: finding S1 |
 | Guards: the flag scan and its compiler oracle, the key-type lint, the clippy entries and their reviewed sites | Guards, not cryptography | Yes, with findings S2 and S3 |

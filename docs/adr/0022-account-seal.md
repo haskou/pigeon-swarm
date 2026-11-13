@@ -5,7 +5,7 @@
   run; that review may change the values in spec §3.7. The user decided that the seal ships in v1, whole.
 - Spec: [`v1-design.md`](../architecture/v1-design.md) §3.7 holds every value and rule below (also §1 rows "Seed
   exposure", "Account seal in v1", "Seal notices through the intro fallback"; §3.1, §3.6.4, §4.4 to §4.8, §7.3)
-- Related: ADR 0011 §2.6 and §2.7 (record rules, governance side entries S1 to S5), ADR 0014 (directory protocol),
+- Related: spec §3.10 and §4.6.6 (record rules, governance side entries S1 to S5; ADR 0011 §2.6 and §2.7 are the reasons), ADR 0014 (directory protocol),
   ADR 0021 (intro queue), ADR 0023 (reclaim, administrator replacement), ADR 0024 (witnessed finality, "Seal keeping")
 - Custom construction: **yes** (a new identity-signed record with a verifier rule at every node and client, and a
   governance side entry); it needs the independent review before Accepted.
@@ -122,7 +122,7 @@ the account-wide grants the account received and must lose them).
 - A seal for an account without local state is dropped before any signature, so stored seals are bounded by what the
   client already holds, never by what a remote party sends.
 - **A valid seal found in any decrypted frame is applied, whatever happens to the rest of the frame** (missing or bad
-  binding, revoked sender): the seal-only exception to ADR 0011 §2.6 (merge list 6.5; CB1 I1, I2, I4). It is safe
+  binding, revoked sender): the seal-only exception to spec §3.10.4 (point 6.5) and §3.11.4 (CB1 I1, I2, I4). It is safe
   because a seal is self-authenticating and absorbing, checked under keys the client already holds, its only effect is
   to end an account the key holder ended, no other payload is admitted in either direction, a revoked device signs
   nothing with its device key, and denial of service is bounded by lookup-first and by the write proofs and intro
@@ -173,7 +173,7 @@ leaves the node without a remote owner until the host reclaims it: a denial of r
 
 **Governance.** Validity must be a function of the log alone. If each node applied the seal from its own knowledge,
 nodes that had and had not seen it would disagree on which operations are valid and the network would split. So a seal
-is a side entry with no position, wrapper or appender (ADR 0011 §2.7 S1 to S5, ADR 0024 §2.9); it can never displace a
+is a side entry with no position, wrapper or appender (spec §4.6.6 S1 to S5, ADR 0024 §2.9); it can never displace a
 spine entry nor invalidate one whose checkpoint does not list it. A positioned chain entry with an appender was
 withdrawn: an eligible appender could undo the last operation that needed the sealed vote, and its tie-break could be
 ground for free.

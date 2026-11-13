@@ -23,7 +23,7 @@
   ADR); the probe of section 7 (run on 2026-10-24 for this card).
 - Non-goals: any code; adding a dependency to a `Cargo.toml` or the lockfile (the implementation cards do it,
   section 4); the sticker image format and its decoder policy (card PS-314, section 2.9 says how this ADR leaves
-  room); the preview fetch (ADR 0016); the `Profile` record (ADR 0011 §2.6); scheduling of the sender's work on the
+  room); the preview fetch (ADR 0016); the `Profile` record (spec §3.10.3); scheduling of the sender's work on the
   web (worker or thread, client card); editing the spec (section 4, "Spec", says where the spec carries the
   crate, and section 6 says where the decision-log row is).
 
@@ -181,7 +181,7 @@ its second line.
 pictures, and each valid 12 KiB thumbnail costs a decode; a hostile sender can make all of them valid.
 
 - *Cache by content hash.* The decoded `DisplayPng` is cached by the SHA-256 of the received image bytes (for an
-  original this is the hash already in its reference, ADR 0011 §2.6; for an inline thumbnail `core` computes it with
+  original this is the hash already in its reference, spec §3.10.3; for an inline thumbnail `core` computes it with
   `crypto`: the leaf codec crate has no hash and no cache). Least recently used, bounded in total bytes (proposed
   32 MiB, validated down-only like the other limits). A picture that was refused is cached as refused, so a hostile
   file is not decoded again at every redraw; a refused entry costs a **nominal 1 KiB** against the byte bound and the

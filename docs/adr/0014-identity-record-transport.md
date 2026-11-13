@@ -10,14 +10,14 @@
 - Spec: `docs/architecture/v1-design.md` §3.1 (identity records), §3.2 (devices, bundles), §4.3 (64 KiB control-plane
   cap), §4.4 (swarms), §4.5 (mailboxes, quotas, request limits), §4.7 (propagation between networks), §4.8 (what each
   actor can learn), §7.3 (attacks that must fail)
-- Inputs: ADR 0011 §2.1, §2.6; ADR 0012 §2.1 AG3 and AG6, §2.8; ADR 0001 §2.3 [A4], §2.9; the code and sources of
+- Inputs: spec §3.9.1, §3.10 (reasons: spec §3.9.1, §2.6); ADR 0012 §2.1 AG3 and AG6, §2.8; ADR 0001 §2.3 [A4], §2.9; the code and sources of
   section 6
 - Versions: libsignal **v0.105.4**, commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d`; `prost` **0.14.4**
 
 ## 1. Context
 
 The three public records (`IdentityDoc`, `DeviceList`, `Profile`) exist, and the per-device bundle (signed prekey,
-Kyber prekey, one-time prekey) is not signed by the identity (ADR 0011 §2.6).
+Kyber prekey, one-time prekey) is not signed by the identity (spec §3.10.7).
 Nothing says how any of it gets to a node, how another client gets it back, where it is stored, who may write it, or
 what stops a stranger from draining the one-time prekeys of a victim. The mailbox protocol (`/pigeon/mailbox/1`;
 `/pigeon/mailbox/0` is retired) carries `Put`, `Get`, `Challenge` and `Register` of opaque blobs, keyed by 256-bit
@@ -26,14 +26,13 @@ mailbox ids that are not tied to an identity (spec §4.5); no identity can be pu
 Facts this ADR builds on, each checked in the sources:
 
 - A record is self-certifying. Its dual signature (`XEdDSA` and ML-DSA-65) is made by the identity, `AccountId` is the
-  hash of the identity key, and the version rule refuses an equal or lower version (ADR 0011 §2.6). Who submits a
+  hash of the identity key, and the version rule refuses an equal or lower version (spec §3.10.2). Who submits a
   record therefore adds nothing to its authenticity.
 - The bundle is not identity-signed. Only the signed prekey and the Kyber prekey are signed (by libsignal's own
-  messages, ADR 0011 §2.3 b). The registration id and the one-time prekeys are unsigned (ADR 0011 §2.6, bundle list,
-  point 3).
+  messages, spec §3.9.3 (b)). The registration id and the one-time prekeys are unsigned (ADR 0011 §2.6, bundle list, point 3).
 - A revoked device that holds the seed has the same identity key. A signed prekey and a Kyber prekey of a revoked
   holder of a device id still carry a valid identity signature. A bundle slot that is addressed only by (account,
-  device id) is reused when the id is reused (ADR 0011 §2.6, "Devices keyed by key, ids reused").
+  device id) is reused when the id is reused (spec §3.10.4).
 - libsignal accepts a bundle without a one-time prekey: `process_prekey_bundle` sets the one-time key only
   `if let Some(key) = bundle.pre_key_public()?` (`rust/protocol/src/session.rs` at `b2a5c30`, lines 241 to 260). The
   receiving side is not as forgiving: a first message that names a one-time prekey id the receiver no longer holds
@@ -63,7 +62,7 @@ spends one token of its connection, and a request over the rate is dropped unans
 keep the exemption of the user decision of 2026-10-23, **except from the one-time prekey limit of 2.7**, which has no
 exemption.
 
-Every message of the protocol obeys the canonical-form rule of ADR 0011 §2.6: it is accepted only if it re-encodes to
+Every message of the protocol obeys the canonical-form rule of spec §3.10.1: it is accepted only if it re-encodes to
 exactly the received bytes (no unknown field, no field out of order, no explicit default, no padded varint).
 
 ### 2.2 Messages
@@ -72,7 +71,7 @@ exactly the received bytes (no unknown field, no field out of order, no explicit
 syntax = "proto3";
 package pigeon.directory.v0;
 
-// Closed list. A new kind is a new value (never reused), as in ADR 0011 §2.1.
+// Closed list. A new kind is a new value (never reused), as in spec §3.9.1.
 enum RecordKind {
   RECORD_KIND_UNSPECIFIED = 0;
   RECORD_KIND_IDENTITY_DOC = 1;
@@ -182,7 +181,7 @@ and **fixed-length** inputs, so there is no length prefix and one input has one 
 | `Profile` | `SHA-256("pigeon.profile-key.v1" \|\| account_id (32))` |
 | Device bundle (static part and one-time prekey pool) | `SHA-256("pigeon.device-bundle-key.v1" \|\| account_id (32) \|\| u8 device_id)` |
 
-The bundle is located from the `AccountId` and the device id, as ADR 0011 §2.6 and spec §3.1 say (no pointer field).
+The bundle is located from the `AccountId` and the device id, as spec §3.10.3 and §3.1 say (no pointer field).
 The device id is **not** the device key, because a client that wants to message a device id does not know its key
 before it has read the `DeviceList`; the binding of the slot to the right key is done by the signature of 2.6, not by
 the address.
@@ -205,15 +204,14 @@ on it, ADR 0004), never by a hand-written check in the node.
 | Record | Who may write | What the node checks |
 |---|---|---|
 | `IdentityDoc` | **Anyone who holds a valid record** (the identity made it; clients, other devices and bridge nodes relay it, spec §4.7). The signature is the authorization, not the submitter. | Canonical form and caps; `identity_public_key` canonical and `SHA-256("pigeon.account-id.v1" \|\| key)` equals `account_id` (ADR 0001 §2.9); both signatures under the record's own keys; the ML-DSA key equals the one in the stored document, if any (ADR 0012 §2.8, pinned); version rule (2.9). **A first document of an unknown account that a client submits on this protocol** is also subject to the node's admission policy: the owner allows new identities (`REGISTRATION_CLOSED` otherwise), the identity count is below `max_identities` (`QUOTA_EXCEEDED`), and the document lists the network this node serves (spec §4.2, §4.5; `NETWORK_NOT_LISTED` otherwise). The three refusals are answered in the order of the two stages of the node: the two that depend only on the document and the policy first (`REGISTRATION_CLOSED`, then `NETWORK_NOT_LISTED`), the count against `max_identities` last, because it is read under the write lock (2.5, path 1 item 2). A document with several faults gets the first, so every node gives the same answer (the rule of 2.5). **That switch gates only identities that enter a network through this node** (spec §4.5). A record that was admitted at another node and reaches this one by replication (spec §4.4) or by a bridge (spec §4.7) is not refused by the switch or counted by `max_identities`; its intake is bounded by the per-network quota of §4.4, which the swarm card specifies (open point O6). An update of a known account is accepted whatever networks it lists, so that a leave is learned. |
-| `DeviceList` | Anyone who holds a valid record (same reason). | The account has a stored `IdentityDoc` (`UNKNOWN_ACCOUNT` otherwise: publish the document first); both signatures verified with **that document's** keys, never with a key from an unsigned field (ADR 0011 §2.6, "Which keys verify"); version rule, except that a stale list still teaches its tombstones (below); **no revival** (below). |
+| `DeviceList` | Anyone who holds a valid record (same reason). | The account has a stored `IdentityDoc` (`UNKNOWN_ACCOUNT` otherwise: publish the document first); both signatures verified with **that document's** keys, never with a key from an unsigned field (spec §3.10.2); version rule, except that a stale list still teaches its tombstones (below); **no revival** (below). |
 | `Profile` | Anyone who holds a valid record. | As for `DeviceList`, without the revival rule. Image bytes are not parsed by the node; only the declared fields are checked. |
 | Device bundle (static part) | **The device authentication key that is the active holder of `device_id` in the node's view of the account's `DeviceList`** (`DEVICE_NOT_ACTIVE` otherwise). | `DeviceBundle.device_auth_public_key` is that key; its `XEdDSA` signature verifies over the rebuilt bytes (2.6); the bundle's identity key equals the stored `IdentityDoc`'s; both prekey signatures verify under that identity key, each with a canonical scalar (`s < L`, one encoding); key forms and lengths; the Kyber prekey, checked by `pigeon-crypto` itself before libsignal reads it: exactly 1 569 bytes, Kyber type byte `0x08` only (ADR 0012 V8; `0x0A` is refused whatever libsignal features are compiled in), and every packed 12-bit coefficient below 3 329 (FIPS 203 section 7.2, `KemPublicKey::from_serialized` in `crates/crypto/src/keys/kem.rs`), so a second encoding is refused before the signature is checked; version rule. |
 | One-time prekey batch | The same key. | In this order (2.5, "Order for a prekey batch"): signature over the rebuilt, node-bound message (2.6); sequence rule against the floor; then, only for a batch that will be stored, the key forms; then the pool cap. |
 
 **The node's view of the `DeviceList` is the join, not the latest list.** An owner device may publish a higher version
-that did not see a revocation yet (ADR 0011 §2.6, merge list, point 4). The node would then authorize writes by a revoked key. So
-the node keeps, per account, the join of every `DeviceList` it accepted (the entry-wise join of ADR 0011 §2.6, merge list, point
-3, computed with the same `pigeon-crypto` code as the contacts' `VerifiedDeviceList::verify(…, Some(&known))`), and
+that did not see a revocation yet (spec §3.10.4 point 4). The node would then authorize writes by a revoked key. So
+the node keeps, per account, the join of every `DeviceList` it accepted (the entry-wise join of spec §3.10.4 point 3, computed with the same `pigeon-crypto` code as the contacts' `VerifiedDeviceList::verify(…, Some(&known))`), and
 **refuses a new list that lists as not revoked a key the join holds as revoked** (`CONFLICT`: the publisher fetches,
 merges and publishes v+1). It serves the signed bytes of the highest accepted version, unchanged; the client joins on
 its own side. A revoked key is therefore never an active writer on this node once the node holds any signed list
@@ -251,7 +249,7 @@ that may be never. So the node **learns the tombstones of a stale list, and noth
    refused as a record (spec §3.1), and the answer is `STALE` with `current` whether or not a tombstone was learned, so
    the publisher fetches, merges and publishes the next version, as for `CONFLICT`.
 6. **At the cap.** A tombstone for a key the join does not hold and has no room for is dropped and is not new. Nothing
-   is lost: a join at the cap never adds a key (ADR 0011 §2.6, merge list, point 5), so that key can never become active here.
+   is lost: a join at the cap never adds a key (spec §3.10.4 point 5), so that key can never become active here.
 
 Both orders of arrival of v4 (revokes K) and v6 (lists K, never saw v4):
 
@@ -281,8 +279,7 @@ never given; the rule guarantees that after it, no list of any version makes K a
   session with K starts through this node from then on; until then K is still an active writer here and a bundle that
   K signed may be served. A contact's existing session with K lasts until the contact holds a list that revokes K. The merged v7 closes it: the revoker's device gets `STALE` and merges, and
   revocations propagate with priority (spec §4.7 step 3). Two follow-ups close what remains: the same learning rule on
-  the client side (the client version rule of ADR 0011 §2.6 also refuses v4 after v6), **closed by ADR 0011 §2.6, merge list,
-  point 6 (code `VerifiedDeviceList::learn_from_stale`)**, and reconciliation that offers a lower
+  the client side (the client version rule of spec §3.10.2 also refuses v4 after v6), **closed by spec §3.10.4 point 6 (code `VerifiedDeviceList::learn_from_stale`)**, and reconciliation that offers a lower
   `DeviceList` to a peer that holds a higher one (O7).
 
 **Revocations carried by a list refused as `CONFLICT`.** A list above the floor can revive one key
@@ -335,7 +332,7 @@ device downloads that bundle is decided by ADR 0025 (open point O3, closed).
 **After a linking publication that may have reached a node.** A `DeviceList` v+1 that the existing
 device sent for a linking, and whose storage it did not learn (no answer, a transport error, a refusal, a fetch that
 does not list the new key), may still be held and served by a node: it is signed by the account, so anyone who holds
-its bytes can publish it, and a join never drops an addition (ADR 0011 §2.6, merge list, point 3). The device's next own
+its bytes can publish it, and a join never drops an addition (spec §3.10.4 point 3). The device's next own
 `DeviceList` is therefore signed above the highest of three versions, the list it kept before sending, the list it
 holds and the verified list it fetches, and revokes the key that list offered. It never signs another list at the kept
 version (a fork, 2.9) and never publishes the kept bytes again unchanged. The rule, where it applies, and its residuals
@@ -364,7 +361,7 @@ answers do not depend on the implementation:
    with no signature work; otherwise steps 5 and 6 run for those tombstones only, and the answer is still `STALE`.
    A list **above** the floor that the revival rule refuses is a second case, found only after step 5 verified it (see
    step 5 and 2.4, "Revocations carried by a list refused as `CONFLICT`").
-5. Signatures, over bytes rebuilt from the decoded fields, never over received bytes (ADR 0011 §2.1). **A dual-signed
+5. Signatures, over bytes rebuilt from the decoded fields, never over received bytes (spec §3.9.1). **A dual-signed
    record is verified with the `XEdDSA` signature first and the ML-DSA-65 signature only if that one passed**, so the
    expensive check is spent only on a record that already has a valid classical signature (both are still required,
    ADR 0012 §2.8); the order is in `dual_verify` itself, so every verifier of a dual-signed record, node and client,
@@ -493,8 +490,7 @@ ever depends on a parsed key, that parse is part of step 1 again and this order 
 The bundle is split in two, because its two halves have opposite properties.
 
 **Static part** (`DeviceBundle`): registration id, identity key, the signed prekey, the Kyber prekey. It changes when
-the prekeys rotate, it is public, and it can be replicated like a record. ADR 0011 §2.6 keeps the identity from
-signing it, and that stays. This ADR adds a signature by the **device authentication key** (not the identity), with
+the prekeys rotate, it is public, and it can be replicated like a record. spec §3.10.7 keeps the identity from signing it, and that stays. This ADR adds a signature by the **device authentication key** (not the identity), with
 the domain `pigeon.device-bundle.v1`, a device-auth-key domain of the ADR 0001 [A4] list:
 
 ```text
@@ -509,7 +505,7 @@ holder of the same device id also has. Without a signature by the device key, a 
 the bundle of a revoked holder under a reused device id, and a client that opens a session with the **new** holder's
 address (S2) would encrypt to the old holder's keys. With it, the client rebuilds the bytes and verifies the signature
 under the key that the verified `DeviceList` makes active for that id, and refuses anything else. The context
-binding of ADR 0011 §2.1 is in the bytes: `account_id`, `device_id`, `version`, and the key itself. A device-bound
+binding of spec §3.9.1 is in the bytes: `account_id`, `device_id`, `version`, and the key itself. A device-bound
 session (decision S2) starts only from the verified bundle: `initiate_to_device_with_registration_id`
 (`crates/crypto/src/session/start.rs`) takes the `VerifiedDeviceBundle` and the optional one-time prekey, and refuses a
 bundle verified for another device than the `RemoteDevice` it is given, so a bundle with no device key (generated, or
@@ -520,7 +516,7 @@ The node also deletes the bundle and the pool of a key as soon as an accepted `D
 
 **The purge deletes the bytes and the keys, never the floors.** A key can stop being the active
 holder and become it again without a revocation: it is standby while a concurrent key with a larger byte order holds
-the id, and active again when that key is revoked (ADR 0011 §2.6, merge list, point 4). If the purge also deleted the floors, an
+the id, and active again when that key is revoked (spec §3.10.4 point 4). If the purge also deleted the floors, an
 older bundle or batch of that key, signed by it and still valid, could be replayed after the purge and accepted:
 the node would serve prekeys the device rotated out (an undeliverable first message, or less forward secrecy than the
 current bundle, at a time the replayer picks) or a one-time prekey already served (2.6 rule 1). It is not a
@@ -675,7 +671,7 @@ The caps of the whole message, the bundle and the batch live with their compile-
 
 ### 2.9 Replay and rollback: version floors
 
-The ADR 0011 §2.6 version rule and ADR 0012 AG3 and AG6, made concrete for a node. **A floor is a stored number per
+The version rule of spec §3.10.2 and ADR 0012 AG3 and AG6, made concrete for a node. **A floor is a stored number per
 subject that only goes up.**
 
 | Subject | Floor | A new write is accepted when |
@@ -684,7 +680,7 @@ subject that only goes up.**
 | Device bundle | the highest accepted `DeviceBundle.version` of that (account, device id, device authentication key) | as above |
 | One-time prekey batches | the highest accepted `sequence` of that (account, device id, device authentication key) **on this node** | strictly above, or equal with a byte-identical body (2.6 rule 3) |
 
-**A key carries one device id in the join** (ADR 0011 §2.6, merge list, point 3: the entries of one key join to one device id), so a floor
+**A key carries one device id in the join** (spec §3.10.4 point 3: the entries of one key join to one device id), so a floor
 for (account, device id, key) and a floor for (account, key) are the same row; 2.6 and 2.10 write it (account, key).
 
 **The floors of a key survive its purge (2.6).** After the bundle and the pool of a key were deleted,
@@ -720,7 +716,7 @@ the floor row is all that is left: a bundle version or a batch sequence at or be
 - **What a floor does and does not protect.** It keeps an honest node from being rolled back by a replayed old record,
   by a bridge, or by an attacker who recorded traffic. It does not protect against a node that lies or that lost its
   database (a node with no floor accepts the first record it sees: the trust-on-first-use gap of AG6, written down).
-  The client floors are the ones that count for a reader: the version rule of ADR 0011 §2.6 and the format ratchet of
+  The client floors are the ones that count for a reader: the version rule of spec §3.10.2 and the format ratchet of
   AG6, applied to what it fetched; a client that reaches only a stale node sees a stale list until it reaches a
   current one (spec §4.7 step 1 compares versions on every connect).
 - **Replay of a signed request.** The records need no nonce: replaying a valid record that is at or below the floor
@@ -818,8 +814,7 @@ has their rows with "not yet in code (PS-309)". No code computes a swarm key yet
 
 The two signing domains are prefix-free against the other eight domains of both lists (the existing test
 `no_identity_key_domain_is_prefix_related_to_a_device_auth_domain` runs over all of them), and the device auth key
-signs nothing but registered domains (ADR 0001 [A4]). No new identity-key domain is registered: the identity key signs
-no new message (ADR 0011 §2.1, §2.6).
+signs nothing but registered domains (ADR 0001 [A4]). No new identity-key domain is registered: the identity key signs no new message (spec §3.9.1, §3.10.7).
 
 ### 2.13 Tests PS-309 must ship
 
@@ -949,7 +944,7 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   owner's.
 - **Replicating one-time prekeys.** Two nodes would hand out the same key and the second first-message fails (Context).
   A consume protocol between replicas is a distributed counter for a key that is worth little.
-- **Identity-signing the bundle.** Rejected by ADR 0011 §2.6 (a 3.3 KB dual signature on every refill); this ADR signs
+- **Identity-signing the bundle.** Rejected by ADR 0011 §2.6, bundle list (a 3.3 KB dual signature on every refill); this ADR signs
   only the static part, with the device key, 64 bytes.
 - **Rate limit by `PeerId`.** Free to mint. By `PeerId` and prefix together would add a second table for no stronger
   bound than the prefix gives.
@@ -994,7 +989,7 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   verify, whatever the node answers: accepted, `STALE` or `CONFLICT`** (a list refused as `CONFLICT` teaches its
   tombstones, 2.4); a list whose signature fails is not counted, and teaches nothing. Done (PS-322, PS-342). F5,
   security-lead with crypto-engineer: the same rule for contacts (the client version rule also refuses v4 after v6).
-  **Closed by ADR 0011 §2.6, merge list, point 6** (code and tests: `VerifiedDeviceList::learn_from_stale`, the cap fallback,
+  **Closed by spec §3.10.4 point 6** (code and tests: `VerifiedDeviceList::learn_from_stale`, the cap fallback,
   `crates/crypto/tests/it/contact_stale_lists.rs`). F6,
   sdk-engineer, inside PS-024: an owner device that gets `STALE` or `CONFLICT` for a `DeviceList`, or whose join holds
   a tombstone the latest list lacks, publishes the merge v+1.
@@ -1017,7 +1012,7 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 ## 6. Sources
 
 - Spec `docs/architecture/v1-design.md` §3.1, §3.2, §4.3, §4.4, §4.5, §4.7, §4.8, §7.3.
-- ADR 0011 §2.1, §2.3, §2.6; ADR 0012 AG2, AG3, AG6, §2.2 rows V5 to V10, §2.8; ADR 0001 §2.3 [A4], [A5], §2.9.
+- spec §3.9.1, §3.9.3, §3.10 (reasons: ADR 0011); ADR 0012 AG2, AG3, AG6, §2.2 rows V5 to V10, §2.8; ADR 0001 §2.3 [A4], [A5], §2.9.
 - libsignal `b2a5c30f3245c1bcad04b27b1e752a38321c793d`, read in the cargo volume `pigeon-cargo-git`:
   `rust/protocol/src/session.rs` lines 158 to 165 (receiver: `get_pre_key` for a named id; no id is allowed) and 241 to
   260 (sender: the one-time key is optional), `rust/protocol/src/storage/inmem.rs` lines 127 to 133 (`InvalidPreKeyId`),

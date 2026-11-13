@@ -80,7 +80,7 @@ These are the 14 rows of [spec §4.8](../architecture/v1-design.md#48-what-each-
 The sender's signed records travel inside the encrypted first message, not in a fetch (user decision 2026-10-24).
 Nothing a mailbox node or an observer learns changes, and the receive-time record fetch disappears. The per-actor
 before and after view is in [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn)
-(second table) and [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md).
+(second table) and [ADR 0011 §2.6.2](../adr/0011-identity-signing-domains.md#262-the-senders-records-in-the-first-message-spec-3111-to-3113).
 
 The mailbox key is not the device authentication key (user decision 2026-10-24): each mailbox has its own random key,
 in no record, and its own write key. Only holders of the write key, which the owner gives inside an end-to-end
@@ -148,7 +148,7 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   file, which a rolled-back file rolls back too, so that later sends reuse message keys, which shows an observer of the
   mailbox no more than a repeated ratchet header (a counter sent twice), because every plain ratchet and session-starting
   message has fresh bytes in its first cipher block
-  ([ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)) (the peer refuses the repeated
+  ([spec §3.11.2](../architecture/v1-design.md#3112-plain-ratchet-padding-padding-version-2)) (the peer refuses the repeated
   counters, and a blob already read opens again if a node serves it again; no one can forge a new message; a residual of R7, with its cost, in
   [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
 
@@ -254,7 +254,7 @@ The other accepted risks of the password derivation, all from
   back the persisted session ratchets, which the version floor of the node does not bound: later sends reuse message keys,
   which shows an observer of the mailbox no more than a repeated ratchet header (a counter sent twice), because every
   plain ratchet and session-starting message has fresh bytes in its first cipher block
-  ([ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), and an old blob can open
+  ([spec §3.11.2](../architecture/v1-design.md#3112-plain-ratchet-padding-padding-version-2)), and an old blob can open
   again, with no forgery (the cost is in the R7 row of ADR 0002 §2.10).
 - R8: a header raised on one reading of the machine can meet a smaller machine later; the last resort is the seed,
   never a silently weaker derivation.
@@ -281,22 +281,22 @@ the holder from the owner ([ADR 0014 §2.4](../adr/0014-identity-record-transpor
 device that still holds the seed can:
 
 - **Sign a `DeviceList` v+1** and so re-authorize itself ([ADR 0014 §2.4, "What authorization does not give"](../adr/0014-identity-record-transport.md#24-who-may-write)).
-  A revoked key never comes back, under any id ([ADR 0011 §2.6, merge list, point 1](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)),
+  A revoked key never comes back, under any id ([spec §3.10.4 point 1](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)),
   so it does this with a new device authentication key, which the seed does not derive: each device makes its own
   ([spec §3.2](../architecture/v1-design.md#32-devices)). The node accepts the list, because it is signed by the
   identity and does not list a revoked key as active ([ADR 0014 §2.4, table, `DeviceList` row](../adr/0014-identity-record-transport.md#24-who-may-write)).
 - **Publish bundles for any device id.** A node accepts a bundle or a prekey batch from the key that the list makes the
   active holder of that `device_id`, and nothing else ([ADR 0014 §2.4, table, bundle rows](../adr/0014-identity-record-transport.md#24-who-may-write)).
   Whoever signs the list chooses who holds each id from 1 to 127, and an id is reused once its holder is revoked
-  ([ADR 0011 §2.6, merge list, point 2](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a seed holder
+  ([spec §3.10.4 point 2](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)), so a seed holder
   can list its own key under any id and publish a bundle there. This is an inference from the two rules, not a
   separate rule of the ADR.
 - **Do it without any visible change of identity.** The identity key and the `AccountId` are the same, so the
   protection that fires when the identity of a verified contact changes ([spec §3.2, "Verification"](../architecture/v1-design.md#32-devices))
-  does not fire. A contact joins every newer signed `DeviceList` into the one it holds ([ADR 0011 §2.6, merge list, point 4](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+  does not fire. A contact joins every newer signed `DeviceList` into the one it holds ([spec §3.10.4 point 4](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)).
 
 - **Revoke the honest devices.** Revocation is also an operation of the identity key, and a revocation always wins in a
-  merge ([ADR 0011 §2.6, merge list, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a seed
+  merge ([spec §3.10.4 point 3](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)), so a seed
   holder can revoke the owner's devices and lock the owner out of the `DeviceList` (denial of service). The node accepts
   the list for the same reason as above ([ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write)).
 - **Read the whole history.** The history key derives only from the seed, so every device that holds the seed can
@@ -331,7 +331,7 @@ history writes against a revoked device. No history object is sent to a node bef
   limits). Revoking the device then ends its place in the `DeviceList`: contacts stop accepting it
   ([spec §3.2, "Revoking a device"](../architecture/v1-design.md#32-devices); the flow is F07, "Revoke a device; contacts stop accepting it, and the remaining devices rotate their mailbox write keys").
   Revocation always wins in a merge, and no merge brings a revoked key back
-  ([spec §3.1, merging](../architecture/v1-design.md#31-identity); [ADR 0011 §2.6, merge list, point 3](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+  ([spec §3.1, merging](../architecture/v1-design.md#31-identity); [spec §3.10.4 point 3](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)).
   If the device was unlocked when it was lost, or its password is known, this protection does not apply, because the
   device holds the seed.
 - **Mailbox access on honest nodes.** A mailbox is registered and read with its own random mailbox key, which only the
@@ -553,7 +553,7 @@ each with its mitigation there):
   `docker exec -it` in the guide, a refusal on a non-terminal; the user redeems from another network.
 - **R11, a split vote completed by the seed holder.** In a network with an odd number (3 or more) of administrators,
   or, for any number, when an honest administrator moves its vote
-  ([ADR 0011 §2.7](../adr/0011-identity-signing-domains.md#27-governance-log-spine-epochs-and-fork-choice-with-finality-ps-542),
+  ([spec §4.6.4 R3](../architecture/v1-design.md#464-fork-choice),
   R3), when two honest administrators approve different operations at one height, the seed holder, holding the third
   key, completes one or both and so **chooses which honest-approved operation stands first**, until an entry is final;
   that choice exists only where no witness has voted yet, or where the seed holder controls the witness plurality.
@@ -588,7 +588,7 @@ withhold a revocation but cannot forge a list.
 
 **What limits the damage.** The remedy is outside the node: a contact learns the tombstones of every verified list it
 receives, from any node, even one below the list it holds
-([ADR 0011 §2.6, merge list, point 6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)), so a node that
+([spec §3.10.4 point 6](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)), so a node that
 forgot a revocation does not make a contact accept the key again
 ([ADR 0014 §5, F5](../adr/0014-identity-record-transport.md#5-open-points-and-follow-ups)); and a node learns the
 tombstones again from any verified list it is sent, also one below its floor
@@ -952,8 +952,8 @@ the bound.
   classical identity key, and the prekey signatures and the safety number are classical too
   ([ADR 0012 §2.6, "Open and accepted"](../adr/0012-crypto-agility-and-pq-roadmap.md#26-one-to-one-chats-stage-q0));
   the session binding is an `XEdDSA` signature by the classical device authentication key
-  ([ADR 0011 §2.6, "The bound reply session CB1"](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020),
-  checked at [ADR 0011 §2.6, decrypt-then-bind list, step 5](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+  ([spec §3.11.4](../architecture/v1-design.md#3114-the-bound-reply-session-cb1),
+  checked at [spec §3.11.3, step 5](../architecture/v1-design.md#3113-decrypt-then-bind)).
   So the attacker can open a session as a listed device of the account whatever the peer pinned, and the safety number
   does not show it, because it covers the same classical keys
   ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
@@ -964,7 +964,7 @@ the bound.
   [ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
   Before the pin, the next residual applies. CB1 is not the weaker link: an adversary that can forge the device
   authentication key could also break the classical authentication of PQXDH itself
-  ([ADR 0011 §2.6, "The bound reply session CB1", "What it does not give"](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+  ([ADR 0011 §2.6.3, "What it does not give"](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1-spec-3114)).
 - *Closes it:* the crypto-agility review of each gate (Gate M5 holds it) checks libsignal upstream for PQ-authenticated
   sessions and opens the adoption card in the next milestone when it exists. Until then nothing in ADR 0012 closes it.
   PQ-18 would put the ML-DSA-65 key into a comparable string; it does not
@@ -1069,7 +1069,7 @@ the bound.
   on the classical signature alone: an `IdentityDoc` of the account, signed by its identity key, that carries a PQ key
   other than the pinned one, with its ML-DSA-65 signature not checked, because its key is the one in question
   ([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
-  [ADR 0011 §2.6, "Proof of an identity conflict"](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020)).
+  [spec §3.10.2](../architecture/v1-design.md#3102-which-keys-verify-the-identity-conflict-the-version-rule)).
   The attacker who derived that private key can sign such a record with an ML-DSA-65 key of its own, and every contact
   that pinned the account and reads it marks the account changed. No client reads such a record yet: the contact
   verification of milestone M1.3 is the first caller of the proof, and from then on this residual applies.
@@ -1116,7 +1116,7 @@ ADR 0023 is **Proposed** and nothing in it is implemented; the security lead rev
 The proof of an identity conflict is one more: a reader of a conflicting `IdentityDoc` that rests on the classical
 signature alone, the user-signed exception to the rule that a verifier requires both signatures
 ([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
-its checks in [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020); its residual is
+its checks in [spec §3.10.2](../architecture/v1-design.md#3102-which-keys-verify-the-identity-conflict-the-version-rule); its residual is
 "False identity conflict" in section 2.12).
 
 ## 4. Change log
@@ -1127,7 +1127,7 @@ Each row records a change to this page. The page still makes no decisions; the d
 |---|---|---|
 | 2026-11-07 | [ADR 0023 §7, row F8](../adr/0023-node-reclaim-and-administrator-replacement.md#7-proposed-cards-and-criteria) | Section 2.6: paragraphs on node reclaim and administrator replacement added at its end (what each does and does not do, and residuals R1, R5, R7, R10 and R11), restating ADR 0023 (Proposed). Section 4 (this change log) added. No other text changed |
 | 2026-11-07 | [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code) | Section 3: the three ADR 0023 custom constructions (node ownership attestation, administrator consent, reclaim code) listed with their ADR anchors and review state. Section 2.6: the Q1 clause names the ADR 0023 §2.5 item 5 exception for the user's own new local account; two lines rewrapped to the page width. No other text changed |
-| 2026-11-07 | [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020) | Sections 2.6 and 2.8: the link text of every citation of a numbered point of ADR 0011 §2.6 names its list (merge list). No other text changed |
+| 2026-11-07 | [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-and-the-first-message-spec-310-and-311) | Sections 2.6 and 2.8: the link text of every citation of a numbered point of ADR 0011 §2.6 names its list (merge list). No other text changed |
 | 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.12 added: three post-quantum residuals (active impersonation of a device session, trust on first use of identity records, transport metadata), in the form of section 2.9, restating ADR 0012 (§1.3, §2.4, §2.6, §2.8, §2.10, §4, §5 and §7) and the CB1 binding of ADR 0011 §2.6, with the roadmap cards PQ-7 and PQ-18. Section 2.6: the paragraph "The remedy is a new account" no longer names a planned guided move to a new account or says its steps are not yet in the spec; it states, as [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account) does, that v1 has no such flow and moves no account. No other text changed |
 | 2026-11-07 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.1: the squatter row states that what the attacker cannot do holds only against a classical attacker, and points to section 2.12 for an attacker with a quantum computer, as the row of [spec §4.8](../architecture/v1-design.md#48-what-each-actor-can-learn) now does. No other text changed |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "QUIC Initial flood", "Bound today": the public network no longer exposes a QUIC port by default; the bound for an owner who turns QUIC on is the residual of spec §4.5, with its numbers, user sign-off pending. No other text changed |
@@ -1140,6 +1140,6 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-08 | [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences) | Section 2.9 and section 2.12: the "Closes it" text of every residual that had no full fix names its end by title, slice and gate: "Handshake pool and established slots", "IPv6 grouping", "Intro queue flood" and "QUIC Initial flood" (the M2.1 grouping and slot cards, the M2.3 QUIC cards, the distributed DoS run of M5), "Transport metadata" (the hybrid key exchange card of M2.3), "Active impersonation of a device session" (the crypto-agility review of each gate, Gate M5) and "Trust on first use of identity records" (the PQ verification string card, moved from M6 to M4). The signed texts are unchanged |
 | 2026-11-08 | [Spec §1](../architecture/v1-design.md#1-decisions) | Sections 2.1, 2.6 and 2.11: the adapted sealed sender is placed in milestone M4, before the v1 release gate (user decision delegated 2026-11-08), not in Phase 2; the grant-only link of section 2.6 and the closing paragraph of section 2.1 name its closer by title, slice and gate; the relay hop for mailbox reads is named for the reader's IP address. No value changes |
 | 2026-11-08 | [Spec §1](../architecture/v1-design.md#1-decisions) | Section 2.1: "Who sends to whom" is hidden from every storing node (the sealed sender does not hide it from a global observer). Section 2.12, "Transport metadata": the hybrid group is stated for QUIC, and for TCP only when TCP moves from Noise to TLS; if TCP keeps Noise, that half stays classical until its own closer is named. Section 2.9, "QUIC Initial flood": QUIC stays off by default until the distributed DoS run of M5, as the spec §1 row of 2026-11-08 now states. No value changes |
-| 2026-11-11 | [ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: a rolled-back profile still reuses message keys, but every plain ratchet message now has fresh bytes in its first cipher block (padding version 2, [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#26-the-identity-records-ps-020); [ADR 0013](../adr/0013-randomness.md) row 31), and a session-starting one already had them (its signed binding), so an observer of the mailbox sees no more than a repeated ratchet header (a counter sent twice), not which leading blocks two payloads share; the refused repeated counters and the re-opened read blobs stay. |
+| 2026-11-11 | [ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: a rolled-back profile still reuses message keys, but every plain ratchet message now has fresh bytes in its first cipher block (padding version 2, [spec §3.11.2](../architecture/v1-design.md#3112-plain-ratchet-padding-padding-version-2); [ADR 0013](../adr/0013-randomness.md) row 31), and a session-starting one already had them (its signed binding), so an observer of the mailbox sees no more than a repeated ratchet header (a counter sent twice), not which leading blocks two payloads share; the refused repeated counters and the re-opened read blobs stay. |
 | 2026-11-11 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.12: a fifth residual, "False identity conflict" (a quantum forger of `XEdDSA` makes the contacts that pinned an account mark it changed; availability only; signed by the user with decision U1 of 2026-11-07; closed by the crypto-agility review of each gate, Gate M5, once a post-quantum identity root exists; bounded by the PQ verification string of M4), added at the end of the section, in the form of section 2.9; the introduction says five things instead of four. Section 3: the proof of an identity conflict listed as a custom construction. No other text changed |
 | 2026-11-12 | [Spec §3.4](../architecture/v1-design.md#34-invariants-on-secrets) | Sections 2.2 and 2.4: section 2.4 states that `mlock` and `MADV_DONTDUMP` are not built yet and that secret buffers are plain zeroizing boxes; section 2.2 adds one residual, "Secret pages can reach swap or a hibernation image" (MEDIUM, closed by the locked-memory port card of M2, Gate M2). No other text changed |

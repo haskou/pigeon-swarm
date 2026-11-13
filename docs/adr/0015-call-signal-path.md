@@ -47,7 +47,7 @@ Facts this note builds on:
 
 A libp2p request-response protocol, **`/pigeon/signal/0`** (proposed, needs decision), same codec shape as
 `/pigeon/mailbox/0` and `/pigeon/directory/0`: one request and one response per stream, protobuf package
-`pigeon.signal.v0`, canonical form required (ADR 0011 §2.6), behind the same gate. Three requests:
+`pigeon.signal.v0`, canonical form required (spec §3.10.1), behind the same gate. Three requests:
 
 | Request | From | Does | Answer |
 |---|---|---|---|

@@ -624,7 +624,7 @@ case_39_planted_environment_names_change_nothing() {
     : >"$FAKE_JUST_LOG"
     clean=$(cd "$REPO" && env -i PATH="$fakebin:$PATH" bash tools/dev/guards-select.sh 2>&1 | grep -v '^guards-card: seconds ') || fail "39: the clean run failed"
     local planted_names=(GUARDS_ONLY GUARDS_SKIP GUARDS_FAMILIES GUARDS_SELECT GUARDS_FORCE_ALL GUARDS_CARD GUARDS_CARD_FAMILIES
-        CI_CRATE_GUARDS CI_CRATE_JUST CI_STAGE_CMD KEYLINT_STAGES DEV_KEYLINT GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES
+        CI_CRATE_GUARDS CI_CRATE_JUST KEYLINT_STAGES DEV_KEYLINT GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES
         GIT_SHALLOW_FILE GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS GIT_EXTERNAL_DIFF
         GIT_ATTR_SOURCE GIT_NAMESPACE GIT_REPLACE_REF_BASE GIT_NO_REPLACE_OBJECTS GIT_OPTIONAL_LOCKS)
     for name in "${planted_names[@]}"; do
@@ -666,8 +666,8 @@ case_41_the_ci_stage_list_keeps_guards_and_ci_reaches_it() {
     local stages
     stages=$(just --justfile "$root/justfile" --evaluate ci_stages) || fail "41: cannot evaluate ci_stages"
     case " $stages " in *" guards "*) ;; *) fail "41: ci_stages has no word guards: $stages" ;; esac
-    just --justfile "$root/justfile" --show ci | grep 'ci_stages' >/dev/null || fail "41: the ci recipe does not pass ci_stages to the runner"
-    just --justfile "$root/justfile" --show ci | grep 'ci-stages.sh' >/dev/null || fail "41: the ci recipe does not use the stage runner"
+    just --justfile "$root/justfile" --show ci | grep 'ci_stages' >/dev/null || fail "41: the ci recipe does not pass ci_stages to the stage loop"
+    just --justfile "$root/justfile" --show ci | grep '/usr/bin/env -i' >/dev/null || fail "41: the ci recipe does not start its stages under /usr/bin/env -i"
 }
 case_42_a_docs_only_card_runs_only_scan_and_prints_the_skips() {
     new_repo

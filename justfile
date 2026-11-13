@@ -20,19 +20,27 @@ unexport CLIPPY_CONF_DIR
 # Stages `just ci` runs, in spec §7.4 order. Adding a stage is one word here.
 ci_stages := "fmt clippy deny reuse guards flows doc test product wasm secret-service shellcheck fuzz-check"
 
-# Unlike a dependency chain it keeps going after a red stage and streams every
-# stage's output (tools/dev/ci-stages.sh).
-# Everything CI checks; one PASS/FAIL line per stage, fails if any failed.
+# Unlike a dependency chain it keeps going after a red stage and streams every stage's output.
+# Each stage runs as a fresh `just` under `env -i` with only the names of the list below (values from
+# this process, an unset name stays unset), so no `JUST_` variable, `RUSTFLAGS` or `BASH_ENV` of the outer
+# process reaches a stage (ADR 0004 section 10, row 6). `/usr/bin/env` and `just` are absolute paths.
+# Everything CI checks; one FAIL line per red stage, fails if any failed.
 ci:
-    CI_STAGE_CMD={{ quote(just_executable()) }} bash tools/dev/ci-stages.sh {{ ci_stages }}
+    #!/usr/bin/env bash
+    set -u
+    kept=(); for name in PATH HOME CARGO_HOME RUSTUP_HOME CARGO_TARGET_DIR RUSTUP_AUTO_INSTALL CARGO_INCREMENTAL CARGO_TERM_COLOR CARGO_BUILD_JOBS CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 RUSTC_WRAPPER SCCACHE_DIR SCCACHE_CACHE_SIZE RUST_BACKTRACE RUST_LOG; do [[ -v $name ]] && kept+=("$name=${!name}"); done
+    red_stages=(); for stage in {{ ci_stages }}; do
+        printf '\n== stage: %s ==\n' "$stage"
+        /usr/bin/env -i "${kept[@]}" {{ quote(just_executable()) }} --justfile {{ quote(justfile()) }} "$stage" || { echo "FAIL  $stage" >&2; red_stages+=("$stage"); }
+    done
+    [[ ${#red_stages[@]} -eq 0 ]] && echo "ci: all stages passed" || { echo "ci: FAILED: ${red_stages[*]}" >&2; exit 1; }
 
-# Self-tests of the stage runner and of the tooling around it, with planted-bug controls. Every step
+# Self-tests of the tooling around the gate, with planted-bug controls. Every step
 # but the last two is docker-free: `lint-oracle-selftest.sh` runs the compiler oracle of the clippy stage
 # against every route of a flag file, and `clippy-conf-dir-selftest.sh` runs each clippy row of
 # `just clippy` against planted code (PS-912), both with the real cargo, so run the recipe through the
 # toolchain container.
 ci-selftest:
-    bash tools/dev/ci-stages-selftest.sh
     bash tools/dev/scratch-mount-selftest.sh
     bash tools/dev/disk-guard-selftest.sh
     bash tools/dev/wasm/selftest.sh

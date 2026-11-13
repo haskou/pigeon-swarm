@@ -265,7 +265,8 @@ target folder with a fake `cargo`):
 
 ## CI recipes
 
-`./dev just ci` runs every stage and prints one PASS/FAIL line each. Run a
+`./dev just ci` runs every stage, prints a FAIL line for each red stage, and exits 1 when any stage was red. Each stage
+starts under `env -i` with a literal list of names (see "The stage runner" below). Run a
 stage alone while iterating:
 
 | Recipe | Checks |
@@ -404,7 +405,7 @@ Owner mode checks the packages you name and everything that depends on them:
    (no endless recursion); a real run that sets it prints a loud warning, like the other
    test overrides, and `./dev` does not forward it.
 3. **Stages**, in this order, all of them run even after a red one and the run ends
-   with one PASS/FAIL line each (the runner of `just ci`, `tools/dev/ci-stages.sh`):
+   with one PASS/FAIL line each (the keep-going runner that `tools/dev/ci-crate.sh` sources):
 
    | Stage | Runs |
    | --- | --- |
@@ -1089,23 +1090,30 @@ and any other flag a wrapper adds is row 6 of ADR 0004 section 10 (a program on 
 closing card. Every run that is not a usage error ends with exactly one closing line: `lint oracle: all <n> passes ok`,
 or `lint oracle: FAILED, <n> check(s) did not hold` with <n> the number of named lines.
 
-The stage runner removes the `JUST_` namespace. `just` reads `JUST_NO_DEPS`, `JUST_DRY_RUN`, `JUST_JUSTFILE` and more
-from its environment, so a variable exported by the justfile (`export`, `set export`), prefixed to the `ci` recipe line
-or set outside would make the child `just clippy` skip the oracle (a dependency), run dry or read another justfile.
-`ci_stage_invoke` in `tools/dev/ci-stages.sh` therefore runs each stage in a subshell that does
-`unset "${!JUST_@}" || exit 1`: the rule is the namespace, never a list of names, and a variable that cannot be unset (a read-only one from a `BASH_ENV` file) stops the stage. Code that a shell of the gate runs from a file or a variable (a `BASH_ENV` or `ENV` file, an exported function, a `set shell` program) can replace any command of the runner, `unset` included: that is the "edit of a gate file" row of ADR 0004 section 10, not a case of this oracle. What sets the environment of the outer
-`just ci` process itself (the host shell, `DEV_DOCKER_ARGS`) is the host shell row of ADR 0004 section 10 (row 1).
+The stage runner is the `ci` recipe of the `justfile`: for each word of `ci_stages` it runs
+`/usr/bin/env -i <names> <just> --justfile <justfile> <stage>`, keeps going after a red stage and exits 1 when any
+stage was red. `just` reads `JUST_NO_DEPS`, `JUST_DRY_RUN`, `JUST_JUSTFILE` and more from its environment, so a variable
+exported by the justfile, prefixed to a recipe line or set outside would make the child `just clippy` skip the oracle
+(a dependency), run dry or read another justfile. `env -i` removes all of them, and `RUSTFLAGS`, `BASH_ENV` and the
+exported functions of the outer process with them: only the names of one literal list in the recipe (`PATH`, `HOME`,
+the cargo and rustup homes, `CARGO_TARGET_DIR`, the cargo build knobs, the git configuration that `./dev` injects,
+the compiler cache variables, `RUST_BACKTRACE`, `RUST_LOG`) are copied from the outer process, and a name that is unset
+stays unset. There is no glob or prefix expansion: a prefix such as `CARGO_` would carry `CARGO_ENCODED_RUSTFLAGS` and
+the target flag variables. A stage that needs another variable gets its name added to that list in a reviewed edit.
+`/usr/bin/env` and `just` are absolute paths, so a function of that name cannot replace them. Code that a shell of the
+gate runs from a file or a variable (a `BASH_ENV` or `ENV` file, an exported function, a `set shell` program) can still replace a builtin of the
+shell that runs the recipe: that is the "edit of a gate file" row of ADR 0004 section 10, not a case of this oracle. What
+sets the environment of the outer `just ci` process itself (the host shell, `DEV_DOCKER_ARGS`) is the host shell row of
+ADR 0004 section 10 (row 1).
 
 `tools/dev/lint-oracle-selftest.sh` runs the oracle against every route (cases C1 to C24), through the real `ci`
-and `clippy` recipes (J1 to J16: J10 to J15 the `JUST_` namespace, J16 a global `set working-directory`), against the
+and `clippy` recipes (J1, J1b and J5 to J16: J10 to J15 the `JUST_` namespace, J16 a global `set working-directory`; J9, J14 and J15 plant a variable that `env -i` drops and expect it absent from the stage), against the
 recipe shapes (R1 to R11) and against malformed input (K1 to K3: a cargo whose failing output is 300 KB); every case
 also checks the closing line. The planted flag text is assembled at run time. A route that is inert on the pinned cargo and rustc has a case that asserts the planted code is still
 refused and prints the route inert. `tools/dev/clippy-conf-dir-selftest.sh` holds what the oracle cannot judge
 about itself: that `clippy` depends on `lint-oracle` and that a red oracle stops the recipe before any row (a
 red stub, with a shebang, a script attribute and a second definition of the recipe as planted controls), and
-that a clippy configuration directory exported to the oracle is named. `tools/dev/ci-stages-selftest.sh` pins
-the text of the `ci` recipe, `ci_stage_invoke` and `ci_run_stages` (Q1 to Q3) and proves that a stage sees no `JUST_`
-variable and that a read-only one stops it (Q4). All three run in `just ci-selftest`, and a missing `just` is a failure of each, never a skip.
+that a clippy configuration directory exported to the oracle is named. Both run in `just ci-selftest`, and a missing `just` is a failure of each, never a skip.
 The oracle takes about 3 s through `./dev`, container start included, with the compiler cache and without it. Not behind the oracle:
 the card-tier clippy of `tools/dev/ci-crate.sh` (the gate rows still refuse) and the `guards-self-tests` row,
 which lints the guard tool only (ADR 0004 section 10, row 7).

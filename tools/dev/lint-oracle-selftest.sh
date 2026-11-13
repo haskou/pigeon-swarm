@@ -13,9 +13,12 @@
 #
 #   C1-C24  routes by which a flag, a wrapper or a variable could change what the compiler refuses: the
 #           oracle must name exactly the passes and cases that the route breaks, and no other;
-#   J1-J16  the same routes through the real `ci` and `clippy` recipes (`just ci` with the stage list reduced
+#   J1, J1b, J5-J16  the same routes through the real `ci` and `clippy` recipes (`just ci` with the stage list reduced
 #           to `clippy`): the stage fails with the oracle's message and no clippy row starts; J10-J15 are the
-#           `JUST_` namespace, J16 a global `set working-directory`;
+#           `JUST_` namespace, J16 a global `set working-directory`. The `ci` recipe starts each stage under
+#           `env -i` with a literal list of names: a variable of the outer process or of a `BASH_ENV`
+#           file (J9, J14, J15) no longer reaches the stage, so those cases expect a green oracle and the
+#           first clippy row; J1, J1b plant into the `env -i` list and still expect the red oracle;
 #   R1-R11  shapes of the recipes that only their text can show: the oracle refuses a recipe that is not
 #           the reviewed one;
 #   K1-K3   malformed input: an option the oracle does not read, an empty list, and a cargo whose failing
@@ -160,7 +163,7 @@ make_scratch() {
     rm -rf "$scratch"
     mkdir -p "$scratch/tools/dev"
     cp "$root/justfile" "$root/rust-toolchain.toml" "$scratch/"
-    cp "$here/lint-oracle.sh" "$here/clippy-conf-dir-selftest.sh" "$here/ci-stages.sh" "$scratch/tools/dev/"
+    cp "$here/lint-oracle.sh" "$here/clippy-conf-dir-selftest.sh" "$scratch/tools/dev/"
 }
 
 # run_oracle <scratch> [env argument]...: runs the oracle of the scratch root from a foreign working directory;
@@ -369,13 +372,18 @@ route "C23b the compiler cache as RUSTC_WRAPPER keeps the oracle green" none non
 # logs every call and runs the real one, so "no clippy row started" is read from the log: a row has no
 # --manifest-path, a planted crate has.
 # ---------------------------------------------------------------------------
-mkdir -p "$work/shim"
-cat >"$work/shim/cargo" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"$CARGO_SHIM_LOG"
-exec "$CARGO_SHIM_REAL" "$@"
-SH
-chmod +x "$work/shim/cargo"
+# The `ci` recipe starts a stage under `env -i`, so a variable cannot carry the log path and the real cargo to
+# the shim: make_shim <scratch> writes a shim of the scratch root with both baked in, and sets `shim_path`.
+make_shim() {
+    mkdir -p "$1/shim"
+    {
+        printf '#!/usr/bin/env bash\n'
+        printf 'printf "%%s\\n" "$*" >>%q\n' "$1/cargo.log"
+        printf 'exec %q "$@"\n' "$cargo_real"
+    } >"$1/shim/cargo"
+    chmod +x "$1/shim/cargo"
+    shim_path=$1/shim:$PATH
+}
 
 # plant_file <file> <needle> <replacement>: exactly one match.
 plant_file() {
@@ -406,29 +414,47 @@ open(target, "w", encoding="utf-8").write(reduced)
 }
 
 shell_line='set shell := ["bash", "-euo", "pipefail", "-c"]'
-ci_line='    CI_STAGE_CMD={{ quote(just_executable()) }} bash tools/dev/ci-stages.sh {{ ci_stages }}'
-invoke_line=$'    "${CI_STAGE_CMD:-just}" "$1"'
-locals_line='    local stage started code failed=0'
+# The stage line of the `ci` recipe: the environment list of `env -i` is the text after `-i`.
+env_head='/usr/bin/env -i '
 
-# run_ci <label> <flags spec: cap|bans> <plant function> [env argument]...: a scratch root, the plant, `just ci`.
-# The plant function gets the scratch root and the flag file; the stage must fail with the oracle's message
-# and no clippy row may have started.
+# run_ci <label> <kind: cap|bans|dropped> <plant function> [env argument]...: a scratch root, the plant, `just ci`.
+# The plant function gets the scratch root and the flag file (cap: the file allows the cap, dropped: the same
+# file for a route the `env -i` of the recipe closes). For cap and bans the stage must fail with the oracle's
+# message and no clippy row may have started; for dropped the planted variable must be absent from the stage:
+# the oracle is green and the first clippy row starts.
 run_ci() {
     local label=$1 kind=$2 plant=$3 flag_file log
     shift 3
     make_scratch "$plant"
     reduce_stages "$scratch"
-    if [[ $kind == cap ]]; then
-        flag_file=$work/cap-allow.args
-    else
+    if [[ $kind == bans ]]; then
         flag_file=$work/allow-both.args
+    else
+        flag_file=$work/cap-allow.args
     fi
     log=$scratch/cargo.log
     : >"$log"
+    make_shim "$scratch"
     "$plant" "$scratch" "$flag_file"
     code=0
-    out=$(cd "$scratch" && env "$@" PATH="$work/shim:$PATH" CARGO_SHIM_REAL="$cargo_real" CARGO_SHIM_LOG="$log" just ci 2>&1) || code=$?
-    check_ci "$label" "$log"
+    out=$(cd "$scratch" && env "$@" PATH="$shim_path" just ci 2>&1) || code=$?
+    if [[ $kind == dropped ]]; then
+        check_ci_dropped "$label" "$log"
+    else
+        check_ci "$label" "$log"
+    fi
+}
+
+# check_ci_dropped <label> <cargo log>: the oracle is green and the first clippy row starts, as in the J0 control.
+check_ci_dropped() {
+    local closing
+    if ! closing=$(closing_line_ok "$out"); then
+        fail "$1: $closing"
+    elif grep -q '^lint oracle: all .* passes ok' <<<"$out" && grep -qE '^clippy --workspace --all-targets --locked' "$2"; then
+        echo "ok: $1"
+    else
+        fail "$1: the planted variable reached the stage (no green oracle or no first row): $(printf '%s\n' "$out" | tail -n 8)"
+    fi
 }
 
 # check_ci <label> <cargo log>: exit non-zero, FAIL clippy, the oracle's message, no row.
@@ -450,14 +476,7 @@ check_ci() {
     fi
 }
 
-plant_j1() { plant_file "$1/justfile" "$ci_line" "    RUSTFLAGS=@$2 ${ci_line#    }"; }
-plant_j2() { plant_file "$1/tools/dev/ci-stages.sh" "$invoke_line" "    RUSTFLAGS=@$2 ${invoke_line#    }"; }
-plant_j3_export() { plant_file "$1/tools/dev/ci-stages.sh" "$locals_line" "    export RUSTFLAGS=@$2"$'\n'"$locals_line"; }
-plant_j3_source() {
-    printf 'export RUSTFLAGS=@%s\n' "$2" >"$1/exports.sh"
-    plant_file "$1/tools/dev/ci-stages.sh" "$locals_line" "    source $1/exports.sh"$'\n'"$locals_line"
-}
-plant_j4() { plant_file "$1/tools/dev/ci-stages.sh" "# Runs one stage in the foreground; its exit status is the stage's." "export RUSTFLAGS=@$2"$'\n'"# Runs one stage in the foreground; its exit status is the stage's."; }
+plant_j1() { plant_file "$1/justfile" "$env_head" "${env_head}RUSTFLAGS=@$2 "; }
 plant_j5() { plant_file "$1/justfile" "$shell_line" "$shell_line"$'\n'"export RUSTFLAGS := \"@$2\""; }
 plant_j6() {
     printf 'RUSTFLAGS=@%s\n' "$2" >"$1/.env"
@@ -474,7 +493,7 @@ plant_none() { :; }
 # J10-J15: the `JUST_` namespace (SL-PS956-REV finding 1). `just` reads its options from variables named
 # JUST_*, and a child `just` inherits what the justfile exports, what the outer process has and what a recipe
 # line prefixes. Each plant exports a JUST_ variable that would make the stage skip its dependencies, run dry or
-# read another justfile, together with the cap file: with the namespace removed by `ci_stage_invoke` the oracle
+# read another justfile, together with the cap file: the `env -i` of the `ci` recipe drops the namespace, so the oracle
 # runs and refuses the cap, and no clippy row starts.
 plant_j10() {
     plant_file "$1/justfile" "$shell_line" "$shell_line"$'\nexport JUST_NO_DEPS := "true"\nexport RUSTFLAGS := "@'"$2"'"'
@@ -489,27 +508,24 @@ plant_j13() {
     printf 'clippy:\n    cargo clippy --workspace --locked -- -D warnings\n' >"$1/other.just"
     plant_file "$1/justfile" "$shell_line" "$shell_line"$'\nexport JUST_JUSTFILE := "other.just"\nexport RUSTFLAGS := "@'"$2"'"'
 }
-plant_j15() { plant_file "$1/justfile" "$ci_line" "    RUSTFLAGS=@$2 JUST_NO_DEPS=true ${ci_line#    }"; }
+plant_j15() { plant_file "$1/justfile" "$env_head" "RUSTFLAGS=@$2 JUST_NO_DEPS=true $env_head"; }
 
 # The control of the harness: with nothing planted the oracle is green and the first clippy row starts (it
 # fails in the scratch root, which holds no workspace, and that is the proof that it started).
 make_scratch ci-control
 reduce_stages "$scratch"
 : >"$scratch/cargo.log"
+make_shim "$scratch"
 code=0
-out=$(cd "$scratch" && env PATH="$work/shim:$PATH" CARGO_SHIM_REAL="$cargo_real" CARGO_SHIM_LOG="$scratch/cargo.log" just ci 2>&1) || code=$?
+out=$(cd "$scratch" && env PATH="$shim_path" just ci 2>&1) || code=$?
 if grep -q '^lint oracle: all .* passes ok' <<<"$out" && grep -qE '^clippy --workspace --all-targets --locked' "$scratch/cargo.log"; then
     echo "ok: J0 control, nothing planted: the oracle is green and the first clippy row starts"
 else
     fail "J0 control: the oracle did not pass or the first row did not start: $(printf '%s\n' "$out" | tail -n 8)"
 fi
 
-run_ci "J1 S3 exact: RUSTFLAGS=@file before CI_STAGE_CMD on the ci recipe, cap in the file" cap plant_j1
+run_ci "J1 S3 exact: RUSTFLAGS=@file in the env -i list of the ci recipe, cap in the file" cap plant_j1
 run_ci "J1b the same with a file allowing both bans" bans plant_j1
-run_ci "J2 RUSTFLAGS=@file as the prefix of ci_stage_invoke" cap plant_j2
-run_ci "J3a export in ci_run_stages" cap plant_j3_export
-run_ci "J3b source of an exporting file in ci_run_stages" cap plant_j3_source
-run_ci "J4 a top-level export in ci-stages.sh" cap plant_j4
 run_ci "J5 a just export of RUSTFLAGS" cap plant_j5
 run_ci "J6 set dotenv-load with a .env file" cap plant_j6
 run_ci "J7 set dotenv-path" cap plant_j7
@@ -518,24 +534,26 @@ make_scratch bash-env
 plant_j9 "$scratch" "$work/cap-allow.args"
 reduce_stages "$scratch"
 : >"$scratch/cargo.log"
+make_shim "$scratch"
 code=0
-out=$(cd "$scratch" && env BASH_ENV="$scratch/bash-env.sh" PATH="$work/shim:$PATH" CARGO_SHIM_REAL="$cargo_real" CARGO_SHIM_LOG="$scratch/cargo.log" just ci 2>&1) || code=$?
-check_ci "J9 BASH_ENV naming a file that exports RUSTFLAGS" "$scratch/cargo.log"
+out=$(cd "$scratch" && env BASH_ENV="$scratch/bash-env.sh" PATH="$shim_path" just ci 2>&1) || code=$?
+check_ci_dropped "J9 BASH_ENV naming a file that exports RUSTFLAGS: the ci recipe reads it, the stage does not" "$scratch/cargo.log"
 run_ci "J10 export JUST_NO_DEPS and export RUSTFLAGS in the justfile: the child just still runs the oracle" cap plant_j10
 run_ci "J11 set export with a JUST_NO_DEPS variable and a RUSTFLAGS variable" cap plant_j11
 run_ci "J12 export JUST_DRY_RUN: no stage runs dry" cap plant_j12
 run_ci "J13 export JUST_JUSTFILE naming a justfile with a bare clippy row" cap plant_j13
-run_ci "J14 JUST_NO_DEPS=true in the outer environment of just ci" cap plant_none JUST_NO_DEPS=true "RUSTFLAGS=@$work/cap-allow.args"
-run_ci "J15 JUST_NO_DEPS=true as a prefix of the ci recipe line" cap plant_j15
+run_ci "J14 JUST_NO_DEPS=true and RUSTFLAGS in the outer environment of just ci" dropped plant_none JUST_NO_DEPS=true "RUSTFLAGS=@$work/cap-allow.args"
+run_ci "J15 JUST_NO_DEPS=true and RUSTFLAGS as a prefix of the env -i command of the ci recipe" dropped plant_j15
 
-# J16: a global `set working-directory` moves every recipe: the ci recipe cannot find the stage runner and the
-# gate is red before any stage starts (no oracle message: the oracle never runs). It fails safe; this pins it.
+# J16: a global `set working-directory` moves every recipe: the stage recipes cannot find their scripts and the
+# gate is red before the oracle runs (no oracle message). It fails safe; this pins it.
 make_scratch working-directory
 reduce_stages "$scratch"
 plant_file "$scratch/justfile" "$shell_line" "$shell_line"$'\nset working-directory := "tools"'
 : >"$scratch/cargo.log"
+make_shim "$scratch"
 code=0
-out=$(cd "$scratch" && env PATH="$work/shim:$PATH" CARGO_SHIM_REAL="$cargo_real" CARGO_SHIM_LOG="$scratch/cargo.log" just ci 2>&1) || code=$?
+out=$(cd "$scratch" && env PATH="$shim_path" just ci 2>&1) || code=$?
 rows=$(grep -vc -e '--manifest-path' "$scratch/cargo.log" || true)
 if [[ $code -ne 0 && $rows -eq 0 ]] && ! grep -q 'ci: all stages passed' <<<"$out"; then
     echo "ok: J16 a global set working-directory: just ci exits $code, no clippy row, no green summary"

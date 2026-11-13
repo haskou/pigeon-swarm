@@ -36,7 +36,7 @@ const ROOT_FLAG_FILES: &[&str] = &[
 ];
 
 /// Directories (relative to the workspace root) whose `*.sh` files run in CI
-/// (`tools/dev/ci-stages.sh` and its neighbours; the wasm and key-type lint
+/// (the stage scripts of `tools/dev`; the wasm and key-type lint
 /// harnesses, PS-918). Only the files directly inside are read, never the
 /// fixtures and sources below them.
 const SCRIPT_DIRECTORIES: &[&str] = &["tools/dev", "tools/dev/wasm", "tools/guards/keylint"];

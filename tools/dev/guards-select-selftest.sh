@@ -7,9 +7,10 @@
 # The selector runs against real git repositories built in a temporary folder (a copy of the selector
 # sits at tools/dev/guards-select.sh in each one, because the selector finds its root from its own
 # path) with a fake `just` that only logs the recipe it was asked to run. Case numbers are the ones
-# of the note CASES on the card; case 14 (option B) was dropped, case 45 lives in ci-crate-selftest.sh,
-# 46 in keylint-image-selftest.sh and 47 in dev-worktree-selftest.sh. A planted-bug control at the end
-# proves the cases can fail.
+# of the note CASES on the card; case 14 (option B) was dropped, case 45 went with the card-tier script it
+# controlled (PS-1188), 46 lives in keylint-image-selftest.sh and 47 in dev-worktree-selftest.sh. Case 55 is
+# the control of the clean-first guard recipes, moved here from the deleted card-tier self-test (PS-1188).
+# A planted-bug control at the end proves the cases can fail.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -624,7 +625,7 @@ case_39_planted_environment_names_change_nothing() {
     : >"$FAKE_JUST_LOG"
     clean=$(cd "$REPO" && env -i PATH="$fakebin:$PATH" bash tools/dev/guards-select.sh 2>&1 | grep -v '^guards-card: seconds ') || fail "39: the clean run failed"
     local planted_names=(GUARDS_ONLY GUARDS_SKIP GUARDS_FAMILIES GUARDS_SELECT GUARDS_FORCE_ALL GUARDS_CARD GUARDS_CARD_FAMILIES
-        CI_CRATE_GUARDS CI_CRATE_JUST KEYLINT_STAGES DEV_KEYLINT GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES
+        KEYLINT_STAGES DEV_KEYLINT GIT_CONFIG_PARAMETERS GIT_CEILING_DIRECTORIES
         GIT_SHALLOW_FILE GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS GIT_EXTERNAL_DIFF
         GIT_ATTR_SOURCE GIT_NAMESPACE GIT_REPLACE_REF_BASE GIT_NO_REPLACE_OBJECTS GIT_OPTIONAL_LOCKS)
     for name in "${planted_names[@]}"; do
@@ -804,6 +805,77 @@ case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason() {
     grep -q '^guards-card: REMIND cross-ns (changed set unknown, refs/heads/main does not exist): ' <<<"$OUT" || fail "54: the reminder does not carry the reason: $OUT"
 }
 
+# --- case 55: the guard recipes clean first (PS-953, SL-HOLD-PS953 A2; moved here by PS-1188) ----------------
+# The recipes that build the guard tool depend on a private recipe that runs tools/dev/guards-clean.sh
+# (one variable-free line, so the dry-run pin of case 40 holds), and the script tags the target root and
+# then cleans the guard tool package. The texts are the contract (the guard tool is one package, no nested build).
+guard_recipes_clean_first() { # guard_recipes_clean_first <justfile text> <script text>: prints each problem, returns 1 on any
+    python3 -I - "$1" "$2" <<'PY'
+import sys
+
+lines = sys.argv[1].splitlines()
+script = [line.strip() for line in sys.argv[2].splitlines() if line.strip() and not line.strip().startswith("#")]
+problems = []
+
+
+def recipe(name):
+    """The header line and the body lines of one recipe, comments dropped."""
+    start = [i for i, line in enumerate(lines) if line.startswith(name + ":")]
+    if len(start) != 1:
+        problems.append("recipe %s: %d definitions" % (name, len(start)))
+        return None, []
+    body = []
+    for line in lines[start[0] + 1:]:
+        if line and not line.startswith((" ", "\t")):
+            break
+        if line.strip() and not line.strip().startswith("#"):
+            body.append(line.strip())
+    return lines[start[0]], body
+
+
+for name in ("guards-self-tests", "guards-scan"):
+    header, _ = recipe(name)
+    if header is not None and header.split(":", 1)[1].split() != ["_guards-clean"]:
+        problems.append("recipe %s does not depend on _guards-clean alone: %s" % (name, header))
+_, body = recipe("_guards-clean")
+if body != ["bash tools/dev/guards-clean.sh"]:
+    problems.append("_guards-clean is not the one line bash tools/dev/guards-clean.sh: %s" % body)
+tag = [i for i, line in enumerate(script) if "CACHEDIR.TAG" in line and line.startswith("printf ")]
+clean = [i for i, line in enumerate(script) if line == "cargo clean --manifest-path tools/guards/Cargo.toml --locked --package pigeon-guards"]
+if len(tag) != 1 or len(clean) != 1 or tag[0] > clean[0]:
+    problems.append("guards-clean.sh does not tag the target root and then clean pigeon-guards")
+for problem in problems:
+    sys.stderr.write(problem + "\n")
+sys.exit(1 if problems else 0)
+PY
+}
+case_55_the_recipes_that_build_the_guard_tool_depend_on_the_clean_recipe() {
+    local justfile_text guard_clean_text guard_planted
+    justfile_text=$(<"$root/justfile")
+    guard_clean_text=$(<"$root/tools/dev/guards-clean.sh")
+    guard_recipes_clean_first "$justfile_text" "$guard_clean_text" 2>"$work/guard-recipes.err" \
+        || fail "55: the guard recipes do not clean the guard tool first: $(<"$work/guard-recipes.err")"
+    for guard_planted in \
+        "${justfile_text//guards-self-tests: _guards-clean/guards-self-tests:}" \
+        "${justfile_text//guards-scan: _guards-clean/guards-scan:}" \
+        "${justfile_text//bash tools\/dev\/guards-clean.sh/true}"; do
+        if [[ $guard_planted == "$justfile_text" ]]; then
+            fail "55: control: a planted justfile is the unchanged justfile"
+        elif guard_recipes_clean_first "$guard_planted" "$guard_clean_text" 2>/dev/null; then
+            fail "55: control: a justfile that does not clean first passed"
+        fi
+    done
+    for guard_planted in \
+        "${guard_clean_text//cargo clean --manifest-path tools\/guards\/Cargo.toml --locked --package pigeon-guards/true}" \
+        "${guard_clean_text//CACHEDIR.TAG/CACHEDIR.TXT}"; do
+        if [[ $guard_planted == "$guard_clean_text" ]]; then
+            fail "55: control: a planted script is the unchanged script"
+        elif guard_recipes_clean_first "$justfile_text" "$guard_planted" 2>/dev/null; then
+            fail "55: control: a script that does not clean first passed"
+        fi
+    done
+}
+
 run_case() {
     local name=$1 before=$failures
     "$name"
@@ -862,6 +934,7 @@ cases=(
     case_52_a_listed_path_prints_the_reminder_twice_and_changes_nothing_else
     case_53_an_unlisted_path_prints_no_reminder
     case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason
+    case_55_the_recipes_that_build_the_guard_tool_depend_on_the_clean_recipe
 )
 for name in "${cases[@]}"; do
     run_case "$name"

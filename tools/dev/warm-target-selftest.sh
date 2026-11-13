@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Docker-free self-test of tools/dev/warm-target.sh (card PS-1067).
-# Run: bash tools/dev/warm-target-selftest.sh   (also run by tools/dev/disk-guard-selftest.sh)
+# Self-test of tools/dev/warm-target.sh (card PS-1067), docker-free but run through ./dev.
+# Run: ./dev bash tools/dev/warm-target-selftest.sh   (also run by tools/dev/disk-guard-selftest.sh)
 # `docker` is a function that records its calls and answers from files; the long steps (the
 # build, the copy) are replaced by recorders. Each scenario asserts the refusals and the order of
 # the steps against the real script, then planted-bug controls require the same assertions
 # to fail against a script whose busy check, room check, build failure or completion-marker check
 # is gone, whose sweep failure is ignored before the marker (PS-1169, step 3b), or whose sweep
 # leaves a workspace fingerprint or an orphan behind, deletes a live executable or deletes a
-# proc-macro `.so`. The sweep itself runs for real (the review sweep of ci-crate.sh and the orphan
-# predicate) on a fixture target folder, with a fake `cargo`; `./dev` is never called: the fake
+# proc-macro `.so`. The sweep itself runs for real (the `ci-crate-clean-only` recipe of the justfile and the
+# orphan predicate) on a fixture target folder, with a fake `cargo` on PATH, so it needs `just` and `python3`
+# (run it through ./dev); `./dev` is never called: the fake
 # `warm_target_dev` below fails on anything but the sweep command.
 set -euo pipefail
 
@@ -46,22 +47,36 @@ warm_target_dev() {
     echo "SWEEPCMD $3" >>"$log"
     [ ! -f "$work/sweep_fails" ] || return 1
 }
-# A fake `cargo` for the sweep fixture: `metadata` prints the fixture, `clean -p <name>` removes
-# what cargo removes (the main debug folder only, as the real one does), a flag file breaks it.
-# shellcheck disable=SC2329 # called by the sweep under test
-cargo() {
-    echo "cargo $*" >>"$log"
-    case "$1" in
-        metadata) cat "$work/metadata.json" ;;
-        clean)
-            [ ! -f "$work/clean_fails" ] || return 1
-            if [ ! -f "$work/clean_noop" ]; then
-                rm -rf "$work"/target/debug/.fingerprint/"$4"-*
-                rm -f "$work"/target/debug/deps/"${4//-/_}"-*
-            fi ;;
-        *) echo "fake cargo: unexpected call: $*" >&2; return 99 ;;
-    esac
-}
+# A fake `cargo` for the sweep fixture, a script on PATH because the justfile recipe runs it in a child
+# process: `metadata` prints the fixture, `clean -p <name>...` removes what cargo removes (the main debug
+# folder only, as the real one does), a flag file breaks it.
+mkdir -p "$work/bin"
+cat >"$work/bin/cargo" <<'SH'
+#!/usr/bin/env bash
+echo "cargo $*" >>"$FAKE_CARGO_LOG"
+case "$1" in
+    metadata) cat "$FAKE_CARGO_WORK/metadata.json" ;;
+    clean)
+        [ ! -f "$FAKE_CARGO_WORK/clean_fails" ] || exit 1
+        if [ ! -f "$FAKE_CARGO_WORK/clean_noop" ] && [ -z "${FAKE_CARGO_NOOP:-}" ]; then
+            shift
+            while [ $# -gt 0 ]; do
+                if [ "$1" = -p ]; then
+                    rm -rf "$FAKE_CARGO_WORK"/target/debug/.fingerprint/"$2"-*
+                    rm -f "$FAKE_CARGO_WORK"/target/debug/deps/"${2//-/_}"-*
+                    shift
+                fi
+                shift
+            done
+        fi ;;
+    *) echo "fake cargo: unexpected call: $*" >&2; exit 99 ;;
+esac
+SH
+chmod +x "$work/bin/cargo"
+export PATH="$work/bin:$PATH" FAKE_CARGO_LOG="$log" FAKE_CARGO_WORK="$work" CARGO_TARGET_DIR="$work/target"
+for tool in just python3; do
+    command -v "$tool" >/dev/null || { echo "warm-target self-test: $tool is not installed (run it through ./dev)" >&2; exit 2; }
+done
 # shellcheck disable=SC2329 # called by the script under test
 warm_target_image() { echo pigeon-dev:selftest; }
 # shellcheck disable=SC2329 # called by the script under test
@@ -335,8 +350,8 @@ check_sweep() {
     (warm_target_sweep_inside) >"$work/sweep_out" 2>&1 || sweep_rc=$?
     [ "$sweep_rc" -eq 0 ] || fail "the sweep of the fixture must succeed (rc $sweep_rc: $(tail -3 "$work/sweep_out" | tr '\n' ' '))"
     grep -qF "cargo metadata --format-version 1 --locked" "$log" || fail "cargo metadata must run with --locked"
-    { [ "$(grep -c '^cargo clean --locked -p ' "$log")" -eq 2 ] && grep -qx 'cargo clean --locked -p pigeon-a' "$log" && grep -qx 'cargo clean --locked -p pigeon-b' "$log"; } \
-        || fail "cargo clean -p must run once for each workspace package and for no dependency"
+    { [ "$(grep -c '^cargo clean ' "$log")" -eq 1 ] && grep -qx 'cargo clean --locked -p pigeon-a -p pigeon-b' "$log"; } \
+        || fail "cargo clean -p must name each workspace package and no dependency, in one call"
     for where in debug release tests/trybuild/debug keylint-ws/debug; do
         for path in "$t/$where/.fingerprint"/pigeon-*; do
             if present "$path"; then fail "a workspace fingerprint was left under $where: $path"; fi
@@ -411,17 +426,25 @@ plant_orphans() {
         *) echo "unknown plant $1"; return 99 ;;
     esac
 }
-# plant_fingerprint_survivor <dir>: the sweep leaves a workspace fingerprint in <dir>, and its
-# post-check does not look.
+# plant_fingerprint_survivor <dir>: `cargo clean` removes nothing and exits 0, and the sweep and its post-check do not
+# look into the folder <dir>, so a workspace fingerprint stays there. The recipe runs from a planted copy of the
+# justfile: `just` is shadowed by a function that drops the `--justfile <path>` of the sweep and reads the copy instead.
 plant_fingerprint_survivor() {
-    local real
-    real=$(declare -f cc_walk_fingerprints)
-    eval "${real/cc_walk_fingerprints/cc_walk_fingerprints_real}"
-    PLANT_DIR=$1
-    # shellcheck disable=SC2329 # replaces the real function; the sweep under test calls it
-    cc_walk_fingerprints() {
-        if [ "$1" = sweep ]; then cc_walk_fingerprints_real "$@"; mkdir -p "$PLANT_DIR/pigeon-a-9999999999999999"; fi
-    }
+    export FAKE_CARGO_NOOP=1
+    PLANT_JUSTFILE=$work/planted-justfile
+    python3 -I - "$here/../../justfile" "$PLANT_JUSTFILE" "$1" <<'PY' || exit 1
+import sys
+
+source, target, folder = sys.argv[1:]
+needle = "mapfile -d '' folders <\"$work/folders\""
+text = open(source, encoding="utf-8").read()
+if text.count(needle) != 1:
+    sys.exit("planted bug: %d matches of %r" % (text.count(needle), needle))
+replacement = "mapfile -d '' folders < <(tr '\\0' '\\n' <\"$work/folders\" | grep -vxF -- '%s' | tr '\\n' '\\0')" % folder
+open(target, "w", encoding="utf-8").write(text.replace(needle, replacement))
+PY
+    # shellcheck disable=SC2329 # shadows the real `just` for the sweep under test
+    just() { shift 2; command just --justfile "$PLANT_JUSTFILE" "$@"; }
 }
 
 status=0

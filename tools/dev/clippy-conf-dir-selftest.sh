@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Self-test checks for the clippy configuration directory variable (PS-791, PS-789).
 #
-# Sourced by tools/dev/ci-crate-selftest.sh (its second half is also an entry point, see below). It is the only
+# Run by `just ci-selftest` (it is the last step, see below). It is the only
 # file under tools/ that may spell the variable: the guard (tools/guards,
 # `Rule::ClippyBans`) pins this file by the SHA-256 of its bytes, so an edit is a
 # reviewed change that updates the digest in member.rs. Rust sources and the guard
@@ -10,8 +10,8 @@
 #
 # Clippy reads the variable from the environment, so a value exported by a shell or a
 # setup script would lint every stage against another clippy.toml and drop the ban
-# list. The justfile removes it with its one `unexport` line, ci-crate.sh with its
-# one `unset` line; this file proves both take effect.
+# list. The justfile removes it with its one `unexport` line; this file proves it takes effect in every recipe
+# that runs clippy, the card-tier ones included.
 #
 # Named exception (PS-796 criterion 12): the audit clippy pass of `just guards` points clippy at a
 # generated configuration directory on purpose. It does that in one place, the Rust helper
@@ -21,61 +21,23 @@
 #
 # The clippy rows of `just clippy` (PS-912) live in the second half of this file: the reviewed list of
 # rows, its comparison with the justfile, and the probe workspace that runs every row against planted
-# code. That half is also an entry point (`bash tools/dev/clippy-conf-dir-selftest.sh`, the last step of
-# `just ci-selftest`, which needs cargo: run it through ./dev). Sourced, only the docker-free
-# checks of the first half run.
+# code. The entry point is `bash tools/dev/clippy-conf-dir-selftest.sh`, the last step of
+# `just ci-selftest`, which needs cargo and just: run it through ./dev. Sourced (by tools/dev/lint-oracle.sh
+# and its self-test), only the functions are defined.
 #
 # The compiler oracle (tools/dev/lint-oracle.sh, ADR 0004 section 10) is a dependency of the `clippy` recipe and
 # sources `CLIPPY_ROWS` from this file. It cannot judge its own recipe (a shebang line on `lint-oracle` swallows
 # its red), so what ties it to `clippy` is proved here: `oracle_checks` (docker-free, a stub oracle and planted
 # recipes) and `clippy_oracle_environment_checks` (real cargo, a variable exported to an empty directory).
 #
-# Uses from the caller: $here, $work, fail, live_* helpers, cc_* functions.
-
-# The stage with the variable exported to an empty clippy.toml (it must drop it).
-live_clippy_with_empty_conf() {
-    # shellcheck disable=SC2154
-    CLIPPY_CONF_DIR=$live_scratch/empty-conf cc_stage_clippy
-}
-
-# The same clippy command without the removal: the empty clippy.toml replaces the member's.
-live_clippy_keeping_empty_conf() {
-    cc_collect_packages
-    CLIPPY_CONF_DIR=$live_scratch/empty-conf cargo clippy --locked --all-targets "${CC_P_ARGS[@]}" -- -D warnings
-}
-
-# The live part, run inside the live scratch workspace of the live mode (real cargo
-# and clippy). A ban in a member's clippy.toml must hold when the environment points
-# clippy at another file. The variable is exported to an empty clippy.toml; the
-# stage drops it, so the planted call is still refused. The control runs the same
-# clippy command with the variable kept: it passes, which shows the ban is only
-# seen because the stage removed the variable.
-clippy_conf_dir_live_checks() {
-    mkdir -p "$live_scratch/empty-conf"
-    : >"$live_scratch/empty-conf/clippy.toml"
-    # shellcheck disable=SC2154
-    printf 'disallowed-methods = [{ path = "std::process::exit", reason = "planted ban" }]\n' >"$live_ws/c/clippy.toml"
-    cat >>"$live_ws/c/src/lib.rs" <<'RS'
-
-/// Calls the function the member's clippy.toml bans.
-pub fn quit() {
-    std::process::exit(0)
-}
-RS
-    live_stage "planted banned call, no variable" fail cc_stage_clippy
-    grep -qF 'planted ban' "$live_scratch/stage.log" || live_fail "planted banned call: clippy did not name the ban"
-    live_stage "planted banned call, variable exported to an empty clippy.toml" fail live_clippy_with_empty_conf
-    grep -qF 'planted ban' "$live_scratch/stage.log" || live_fail "planted banned call with the variable exported: the ban was not applied"
-    live_stage "control: the same clippy run keeping the variable misses the ban" pass live_clippy_keeping_empty_conf
-    rm -f "$live_ws/c/clippy.toml"
-    live_write_good
-}
+# Uses from the caller: $here, $work, fail.
 
 # ---------------------------------------------------------------------------
 # The docker-free part. A fake `cargo` records the variable of every `cargo clippy`
-# call; the stage (ci-crate.sh) and every justfile recipe that runs clippy are driven
-# with the variable exported to an empty clippy.toml, and must record none. The same
-# checks run against planted copies that keep the variable, and must fail.
+# call; every justfile recipe that runs clippy is driven with the variable exported to an
+# empty clippy.toml, and must record none. The same checks run against planted copies that
+# keep the variable, and must fail. The live proof of the card-tier clippy under an exported
+# variable (a planted banned call is still refused) is the one-time proof of PS-1188, not a test.
 # ---------------------------------------------------------------------------
 # clippy_calls_unset <log> <want calls> <label>: every recorded call saw no variable.
 clippy_calls_unset() {
@@ -93,37 +55,24 @@ clippy_calls_unset() {
     done <"$log"
 }
 
-# assert_clippy_stage <ci-crate.sh copy>: the card-tier clippy stage, host and wasm run.
-assert_clippy_stage() {
-    local script=$1 calls_log=$clippy_env_dir/stage.log
-    : >"$calls_log"
-    (
-        # shellcheck source=tools/dev/ci-crate.sh
-        source "$script"
-        # shellcheck disable=SC2034
-        CC_PLAN=0
-        # shellcheck disable=SC2034
-        CC_CLOSURE=(pigeon-platform pigeon-crypto)
-        PATH="$clippy_env_dir/bin:$PATH" CLIPPY_ENV_LOG="$calls_log" CLIPPY_CONF_DIR="$clippy_env_dir/conf" cc_stage_clippy
-    ) || { echo "the clippy stage failed with the fake cargo"; return 1; }
-    clippy_calls_unset "$calls_log" 2 "ci-crate clippy stage"
-}
-
 # assert_clippy_recipes <justfile copy>: every recipe that runs clippy (with `--no-deps`: the oracle that
 # `clippy` depends on is not the subject here, see `assert_oracle_stops_clippy`).
 assert_clippy_recipes() {
-    local justfile=$1 log=$clippy_env_dir/recipes.log recipe expected ran=0 found
+    local justfile=$1 log=$clippy_env_dir/recipes.log recipe expected ran=0 found arguments
     : >"$log"
-    # The count is the reviewed list plus the one `guards` row, not the number of lines the file has: a
-    # row deleted from the justfile would lower both sides of such a comparison and pass.
-    expected=$((${#CLIPPY_ROWS[@]} + 1))
+    # The count is the reviewed list plus the other rows (the `guards-self-tests` row and the two card-tier
+    # recipes `card-clippy` and `card-clippy-wasm`), not the number of lines the file has: a row deleted
+    # from the justfile would lower both sides of such a comparison and pass.
+    expected=$((${#CLIPPY_ROWS[@]} + 3))
     found=$(grep -cE '^    [^#]*cargo clippy ' "$justfile" || true)
     [[ $found -eq $expected ]] || { echo "the justfile runs clippy on $found lines, the reviewed rows make $expected"; return 1; }
     for recipe in $(just --justfile "$justfile" --summary); do
         if just --justfile "$justfile" --show "$recipe" | grep -E '^    [^#]*cargo clippy ' >/dev/null; then
             ran=$((ran + 1))
+            # `card-clippy` takes the crates it lints; any two names do for the fake cargo.
+            arguments=(); if [[ $recipe == card-clippy ]]; then arguments=(pigeon-a pigeon-b); fi
             env PATH="$clippy_env_dir/bin:$PATH" CLIPPY_ENV_LOG="$log" CLIPPY_CONF_DIR="$clippy_env_dir/conf" \
-                just --justfile "$justfile" --working-directory "$clippy_env_dir" --no-deps "$recipe" \
+                just --justfile "$justfile" --working-directory "$clippy_env_dir" --no-deps "$recipe" "${arguments[@]}" \
                 >"$clippy_env_dir/recipe.out" 2>&1 \
                 || { echo "recipe $recipe failed with the fake cargo: $(head -n 5 "$clippy_env_dir/recipe.out")"; return 1; }
         fi
@@ -222,14 +171,11 @@ assert_ci_stages_keep_clippy() {
     esac
 }
 
-# plant_clippy_env <name> <kind: stage|recipes|rows|redrows|oracle|stages> <file> <exact text> <replacement>: the
+# plant_clippy_env <name> <kind: recipes|rows|redrows|oracle|stages> <file> <exact text> <replacement>: the
 # checks must reject the copy. The text must exist exactly once.
 plant_clippy_env() {
     local name=$1 kind=$2 source_file=$3 needle=$4 replacement=$5 check copy
-    # ci-crate.sh sources ci-stages.sh from its own directory.
     mkdir -p "$clippy_env_dir/planted-$name"
-    # shellcheck disable=SC2154
-    cp "$here/ci-stages.sh" "$clippy_env_dir/planted-$name/"
     copy=$clippy_env_dir/planted-$name/$(basename "$source_file")
     python3 -I -c '
 import sys
@@ -241,7 +187,6 @@ if text.count(needle) != 1:
 open(target, "w", encoding="utf-8").write(text.replace(needle, replacement))
 ' "$source_file" "$copy" "$needle" "$replacement" || { fail "planted clippy-env bug '$name' did not change its file"; return 0; }
     case $kind in
-        stage) check=assert_clippy_stage ;;
         recipes) check=assert_clippy_recipes ;;
         rows) check=assert_clippy_rows_listed ;;
         redrows) check=assert_clippy_rows_fail_the_recipe ;;
@@ -278,7 +223,7 @@ plant_audit_exception() {
     local name=$1 file=$2 text=$3 copy
     copy=$clippy_env_dir/planted-audit-$name
     mkdir -p "$copy"
-    # The checks run from the repository root (see ci-crate-selftest.sh).
+    # The checks run from the repository root (see clippy_rows_selftest_main).
     (cd tools/guards/keylint && tar --exclude=target --exclude=fixtures -cf - .) | (cd "$copy" && tar -xf -)
     printf '%s\n' "$text" >>"$copy/$file"
     if assert_audit_pass_exception "$copy" >/dev/null 2>&1; then
@@ -356,17 +301,6 @@ clippy_conf_dir_fake_checks() {
     CLIPPY_ENV_LOG="$clippy_env_dir/recorder.log" CLIPPY_CONF_DIR=/x "$clippy_env_dir/bin/cargo" clippy
     [[ $(<"$clippy_env_dir/recorder.log") == "/x|clippy" ]] || fail "clippy env recorder does not record the variable"
 
-    if out=$(assert_clippy_stage "$here/ci-crate.sh" 2>&1); then
-        echo "ok: the card-tier clippy stage runs both clippy calls without the variable"
-    else
-        fail "$out"
-    fi
-    plant_clippy_env stage-keeps-the-variable stage "$here/ci-crate.sh" '        unset CLIPPY_CONF_DIR
-' ''
-    plant_clippy_env stage-skips-the-subshell stage "$here/ci-crate.sh" '    (
-        unset CLIPPY_CONF_DIR
-        cc_run_clippy
-    )' '    cc_run_clippy'
     audit_pass_exception_checks
     if command -v just >/dev/null; then
         if out=$(assert_clippy_recipes "$here/../../justfile" 2>&1); then
@@ -610,6 +544,7 @@ clippy_rows_selftest_main() {
     clippy_rows_probe_checks "$root"
     clippy_fake_cargo
     oracle_checks
+    clippy_conf_dir_fake_checks
     clippy_oracle_environment_checks
     [[ $failures -eq 0 ]] || { echo "clippy rows self-test: $failures failure(s)" >&2; exit 1; }
     echo "clippy rows self-test: ok"

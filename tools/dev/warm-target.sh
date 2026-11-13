@@ -17,10 +17,10 @@
 #      `pigeon-target-next` with `./dev` (the measured clean content: debug, tests/trybuild,
 #      keylint-ws, release; sccache makes the dependencies cheap, the run takes 20 to 30 min);
 #   3b. sweeps the new volume of the output of the workspace and of orphans (PS-1169), in one
-#      `./dev` container on `pigeon-target-next` that sources `tools/dev/ci-crate.sh`: the
-#      existing review sweep (`cargo clean -p` of every workspace package, the fingerprint
-#      sweep over debug, release, tests/trybuild and keylint-ws, its post-check; reused, not
-#      copied) and then the orphan predicate below, which is NEW code. A cloned volume never
+#      `./dev` container on `pigeon-target-next`: `just ci-crate-clean-only` (`cargo clean -p` of
+#      every package whose source is null, the fingerprint sweep over debug, release,
+#      tests/trybuild and keylint-ws, its post-check; the justfile recipe of the review mode,
+#      reused, not copied) and then the orphan predicate below, which is NEW code. A cloned volume never
 #      reuses workspace output (review deletes it first, a fresh worktree has new mtimes), so
 #      it is dead weight in every clone (docs/dev.md, "Warm volume");
 #   4. checks again that no container runs, then empties `pigeon-target` and copies the new
@@ -50,16 +50,12 @@
 # Env:   DEV_MIN_FREE_GB     the free-disk guard (default 10); this script never lowers it
 #        WARM_TARGET_BUILD_GB  size reserved for the new volume (default 16)
 # Exit codes: 0 done, 1 refused or failed, 2 usage error.
-# Self-test, docker-free: `bash tools/dev/warm-target-selftest.sh` (also run by
+# Self-test, through `./dev` (it needs `just` and `python3`): `./dev bash tools/dev/warm-target-selftest.sh` (also run by
 # `tools/dev/disk-guard-selftest.sh`, which `just ci-selftest` runs).
 
 warm_target_here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tools/dev/disk-guard.sh
 source "$warm_target_here/disk-guard.sh"
-# The review sweep that step 3b reuses (cc_review_inputs, cc_review_clean). Sourcing it only
-# defines functions; its main runs only when the file is executed.
-# shellcheck source=tools/dev/ci-crate.sh
-source "$warm_target_here/ci-crate.sh"
 
 # The volumes this script may touch, and nothing else.
 WARM_TARGET_VOLUME=pigeon-target
@@ -250,24 +246,13 @@ PY
 }
 
 # warm_target_sweep_inside: step 3b, run INSIDE the ./dev container (warm_target_sweep). The
-# review sweep of ci-crate.sh on the metadata of this tree (`cargo metadata --locked`), then the
-# orphan predicate and its post-check, on the target directory the metadata names. Stops at the
-# first failure: a volume that is half swept is never marked complete.
+# review sweep (`just ci-crate-clean-only`: it reads the metadata of this tree with
+# `cargo metadata --locked` and refuses unless the target directory is the one the metadata names),
+# then the orphan predicate and its post-check. Stops at the first failure: a volume that is half
+# swept is never marked complete.
 warm_target_sweep_inside() {
-    local metadata inputs target name
-    local -a names=()
-    metadata=$(mktemp) || return 1
-    if ! cargo metadata --format-version 1 --locked --all-features >"$metadata"; then
-        rm -f "$metadata"; warm_target_say "cargo metadata failed"; return 1
-    fi
-    inputs=$(cc_review_inputs "$metadata") || { rm -f "$metadata"; return 1; }
-    rm -f "$metadata"
-    target=${inputs%%$'\n'*}
-    while IFS= read -r name; do
-        if [[ -n $name ]]; then names+=("$name"); fi
-    done < <(printf '%s\n' "${inputs#*$'\n'}")
-    if [[ ${#names[@]} -eq 0 ]]; then warm_target_say "no package to clean"; return 1; fi
-    cc_review_clean "$target" "${names[@]}" || return 1
+    local target=${CARGO_TARGET_DIR:?CARGO_TARGET_DIR must name the target directory}
+    just --justfile "$warm_target_here/../../justfile" ci-crate-clean-only "$target" || return 1
     warm_target_orphans sweep "$target" || return 1
     warm_target_orphans check "$target"
 }
@@ -408,7 +393,7 @@ warm_target_plan() {
 1. refuse while a container named pigeon-* or mounting a pigeon-* volume runs
 2. refuse when the free Docker disk is below ${WARM_TARGET_BUILD_GB-$WARM_TARGET_DEFAULT_BUILD_GB} GB plus the DEV_MIN_FREE_GB guard
 3. docker volume create $WARM_TARGET_NEXT; DEV_VOL_TARGET=$WARM_TARGET_NEXT DEV_WASM=1 ./dev just ci-crate ${WARM_TARGET_PACKAGES[*]}
-3b. in the same volume, in a ./dev container: the review sweep of ci-crate.sh (cargo clean -p of every workspace package, fingerprint sweep and post-check), then the orphan sweep of debug/deps and its post-check; only then the completion marker is written
+3b. in the same volume, in a ./dev container: just ci-crate-clean-only (cargo clean -p of every package whose source is null, fingerprint sweep and post-check), then the orphan sweep of debug/deps and its post-check; only then the completion marker is written
 4. check again that nothing runs; require the completion marker in $WARM_TARGET_NEXT; empty $WARM_TARGET_VOLUME, copy $WARM_TARGET_NEXT into it, remove $WARM_TARGET_NEXT
 EOF
 }

@@ -10,7 +10,7 @@
 //! own process: the product keeps the raise-once Argon2id gate
 //! (`PROCESS_UPGRADE_GATE`, `profile/environment.rs`) per process, and a plain
 //! `cargo test` would run the tests of every module in one process and spend the
-//! gate in the first of them. `just test`, `tools/dev/ci-crate.sh` and
+//! gate in the first of them. `just test`, `just ci-crate` and
 //! `tools/dev/mutants-hand.sh` all run nextest.
 //!
 //! These stay binaries of their own, for the reason given: `clippy_disallowed`,
@@ -18,8 +18,8 @@
 //! nested build), `os_keychain_profile_daemon` (Secret Service stage, selected by
 //! `binary()`), `argon2id_raise_on_open` (the raise gate is its subject; it runs
 //! itself again with `--exact`), `no_session_bus` (the premise of the stage that
-//! has no session bus), and `node_wire` and `f06_link_device` (anchors of the
-//! workspace scans of `tools/dev/ci-crate.sh`).
+//! has no session bus), and `node_wire` and `f06_link_device` (named in the
+//! always-on union of the card-tier recipes, `card_always_on` in the `justfile`).
 
 // The helpers are shared with the binaries that stay separate (`node_wire`,
 // `f06_link_device`, `os_keychain_profile_daemon`), so they keep their place.

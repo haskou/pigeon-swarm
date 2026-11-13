@@ -15,8 +15,8 @@
 //! feature (`required-features`);
 //! `wasm_browser` and `wasm_node` run on `wasm32-unknown-unknown`;
 //! `os_keychain_daemon` is selected by name for the secret-service stage
-//! (`tools/dev/secret-service/run.sh`); `trusted_revocations` anchors the
-//! workspace-scan terms of `tools/dev/ci-crate.sh`; `held_entry_count` is named
+//! (`tools/dev/secret-service/run.sh`); `trusted_revocations` is named in the
+//! always-on union of the card-tier recipes (`card_always_on` in the `justfile`); `held_entry_count` is named
 //! by a holder mutant command.
 
 // `support` and the folders of the modules below stay in `tests/` because the
@@ -30,8 +30,7 @@ mod support;
 
 /// The frozen vector files, read at compile time. They are named here and only
 /// here so that the one `..` path of this binary (with the `support` path above)
-/// is in this file, which the scan guard of `tools/dev/ci-crate-selftest.sh`
-/// lists once; the modules use `crate::vector_files::<NAME>`. The folders stay in
+/// is in this file, so a scan of the sources for such includes finds it once; the modules use `crate::vector_files::<NAME>`. The folders stay in
 /// `tests/vectors` and `tests/fixtures` because the separate binaries, the
 /// oracle scripts and the unit tests of `src/` read them there.
 mod vector_files {

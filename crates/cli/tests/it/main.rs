@@ -7,8 +7,8 @@
 //! `.config/nextest.toml`. These stay binaries of their own, for the reason
 //! given: `create_identity_key_store` and `recover_key_store` (Secret Service
 //! stage, selected by `binary()`), `generator_check` (a planted generator under
-//! `LD_PRELOAD`) and `notices` (anchor of the workspace scans of
-//! `tools/dev/ci-crate.sh`).
+//! `LD_PRELOAD`) and `notices` (named in the always-on
+//! union of the card-tier recipes, `card_always_on` in the `justfile`).
 
 // `test_files` is shared with the binaries that stay separate, so it keeps its place.
 #[path = "../test_files/mod.rs"]

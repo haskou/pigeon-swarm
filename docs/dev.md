@@ -158,7 +158,7 @@ and cargo decides that a unit is fresh from file times alone, so output built fr
 the main tree can be newer than the sources of the card worktree, and a green card
 tier would then judge code of another tree. The review run deletes the workspace
 output first (`cargo clean -p` and a fingerprint sweep), and the producer does
-the same on every group run before its card tier (`bash tools/dev/ci-crate.sh --clean-only
+the same on every group run before its card tier (`just ci-crate-clean-only
 /target`, "Group-run mutants"). Measured on 2026-11-11 before the sweep:
 13.28 GB, of which about 4.1 GB were workspace units (3.06 GB in `debug/deps`,
 0.13 GB `build`, 0.02 GB `release`), orphan test executables (0.53 GB), and
@@ -220,9 +220,9 @@ start from. The script:
 3. builds `./dev just ci-crate pigeon-sdk pigeon-node` into the new, empty
    volume `pigeon-target-next` (sccache makes the dependencies cheap); a failed
    build removes `pigeon-target-next` and leaves `pigeon-target` as it was;
-3b. sweeps `pigeon-target-next` in one `./dev` container that sources
-   `tools/dev/ci-crate.sh` (`cargo metadata --locked`): the review sweep of that
-   script, reused and not copied (`cargo clean -p` of every workspace package,
+3b. sweeps `pigeon-target-next` in one `./dev` container: `just ci-crate-clean-only`
+   (`cargo metadata --locked`), the review sweep of the justfile, reused and not
+   copied (`cargo clean -p` of every package whose source is null,
    the fingerprint sweep over `debug`, `release`, `tests/trybuild` and
    `keylint-ws`, and its post-check), then the orphan predicate and its
    post-check. A failing sweep removes `pigeon-target-next` like a failed build
@@ -254,14 +254,14 @@ orphan).
 
 Only `pigeon-target`, `pigeon-target-next` and the container
 `pigeon-warm-target-swap` are created or removed. A card volume cloned before
-the rebuild keeps its own content; it is not touched. Self-test, docker-free,
+the rebuild keeps its own content; it is not touched. Self-test, run through `./dev` (it needs `just` and `python3`),
 with planted-bug controls (a busy check, a room check or a completion-marker
 check that never refuses, a build that does not fail the run, a sweep failure
 that does not stop the run before the marker, a workspace fingerprint left under
 `debug`, `tests/trybuild` or `keylint-ws`, an orphan left behind, a live
 executable or a proc-macro `.so` deleted; the sweep runs for real on a fixture
 target folder with a fake `cargo`):
-`bash tools/dev/warm-target-selftest.sh`.
+`./dev bash tools/dev/warm-target-selftest.sh`.
 
 ## CI recipes
 
@@ -377,78 +377,77 @@ Definition of Done, step 2):
   them, for example `pigeon-sdk`): fmt, clippy on the packages you name and everything
   that depends on them (`--all-targets`, which covers the `cargo check --all-targets` of
   the dependents, so an API break costs no round), and the tests of the packages you
-  name plus the workspace-scanning tests. It does **not** run the tests of the
+  name plus the always-on tests (item 3). It does **not** run the tests of the
   dependents: its output says so, and it is not review evidence.
 - **Review mode**, `./dev just ci-crate-review <package>...` (below): the dependents'
   tests, once, by the reviewer, on a forced rebuild.
 
 Owner mode checks the packages you name and everything that depends on them:
 
-1. **The set.** `tools/dev/ci-crate.sh` reads `cargo metadata` and takes the named
-   packages plus every workspace member that reaches one of them through a normal,
-   build or dev dependency (a reverse-dependency closure). The metadata is read with
-   `--all-features`, so the set is a superset of the crates nextest's `rdeps()`
-   selects (closure ⊇ rdeps): an optional internal dependency that is switched off,
-   or a `cfg(windows)` or `cfg(wasm32)` edge, still counts here, while nextest may
-   skip those crates. fmt, clippy and doc therefore always cover every crate whose
-   tests run. A name that is not a workspace member, no name, or metadata it cannot
-   parse stops with exit 2; `pigeon-guards` stops with "tools/guards is its own
-   workspace: use just guards".
-2. **Self-test first.** A real run starts with `bash tools/dev/ci-crate-selftest.sh`
-   (docker-free, about 15 s, printed as `ci-crate: selftest passed in N s`) and stops
-   with exit 1 and the self-test's own output when it fails; no stage runs after a red
-   self-test. The self-test reads the repository (the scan completeness guard and the
-   anchors of `cc_scan`), so a card that deletes a marker file, or adds one without its
-   row in `tools/dev/ci-crate.sh` or the self-test, fails its own card tier instead of
-   leaving the drift red on `main` for a later card. `ci-crate-plan` does not run it.
-   The self-test's own end-to-end runs set `CI_CRATE_SELFTEST_RUNNING` to skip this step
-   (no endless recursion); a real run that sets it prints a loud warning, like the other
-   test overrides, and `./dev` does not forward it.
-3. **Stages**, in this order, all of them run even after a red one and the run ends
-   with one PASS/FAIL line each (the keep-going runner that `tools/dev/ci-crate.sh` sources):
+1. **The set.** `just ci-crate` reads `cargo tree` (`--workspace -i <package> -e normal,build,dev
+   --target all --all-features`; `--workspace` so that a `default-members` entry in the root
+   `Cargo.toml` cannot drop a dependent) and takes the named packages plus every workspace member
+   that reaches one of them through a normal, build or dev dependency (a
+   reverse-dependency closure). The tree is read with `--all-features`, so the set is a
+   superset of the crates nextest's `rdeps()` selects (closure ⊇ rdeps): an optional
+   internal dependency that is switched off, or a `cfg(windows)` or `cfg(wasm32)` edge,
+   still counts here, while nextest may skip those crates. fmt, clippy and doc therefore
+   always cover every crate whose tests run. The stages are chosen from that set and
+   never from an argument (item 3), so a forgotten word cannot drop one. A name that is
+   not a workspace member, no name, or a `cargo tree` that fails stops with exit 2
+   before any stage starts, never with fewer stages; `pigeon-guards` stops with
+   "tools/guards is its own workspace: run just guards".
+2. **No self-test first.** The card tier has no completeness guard and no anchor checks
+   any more (ADR 0004 section 10, row 5): a stage is a standard command or one
+   justfile recipe. `ci-crate-plan` prints the set, the stages and the command of each
+   stage without running anything.
+3. **Stages**, in this order, all of them run even after a red one; each runs as a fresh
+   `just` under `env -i` with the same literal list of names as the `ci` recipe (no
+   `JUST_` variable, `RUSTFLAGS` or `BASH_ENV` of the outer process reaches it), and the
+   run ends with one PASS or FAIL line per stage with its seconds and exits 1 when any
+   was red:
 
    | Stage | Runs |
    | --- | --- |
-   | `fmt` | `cargo fmt -p <set> --check` |
-   | `clippy` | `cargo clippy --locked --all-targets -p <set> -- -D warnings`; with `pigeon-platform` in the set also its `wasm32-unknown-unknown` run, as in `just clippy` |
-   | `members` | `bash tools/dev/product-member-check.sh <set>`: each crate of the set checked ALONE, one `cargo check -p <crate> --locked --lib --bins` each (`--lib` or `--bins` only when the crate has that target), no dev targets and no feature switch, so a name gated behind a feature that only another crate enables cannot compile in a crate that never enables it. Always runs, after `clippy`, whatever the set |
-   | `test` | `nextest-groups-check.py`, `just node-prebuild`, then one `cargo nextest run --workspace -E 'package(<package>) \| ... \| <scan terms>'` with one term per package you named (not their dependents, which are the reviewer's run), plus the workspace-scanning tests (below) |
-   | `doc` | `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps -p <set>` |
+   | `fmt` | `just card-fmt <set>`: `cargo fmt -p <set> --check` |
+   | `clippy` | `just card-clippy <set>`: the compiler oracle `lint-oracle` first (ADR 0004 section 10, row 7), then `cargo clippy --locked --all-targets -p <set> -- -D warnings` |
+   | `clippy-wasm` | `just card-clippy-wasm`, only with `pigeon-platform` in the set: its `wasm32-unknown-unknown` run, as in `just clippy` |
+   | `members` | `just card-members <set>`: `bash tools/dev/product-member-check.sh <set>`: each crate of the set checked ALONE, one `cargo check -p <crate> --locked --lib --bins` each (`--lib` or `--bins` only when the crate has that target), no dev targets and no feature switch, so a name gated behind a feature that only another crate enables cannot compile in a crate that never enables it. Always runs, after `clippy`, whatever the set |
+   | `test` | `just card-test package <packages>`: `nextest-groups-check.py`, `just node-prebuild`, then one `cargo nextest run --locked --workspace -E 'package(<package>) \| ... \| <always-on tests>'` with one term per package you named (not their dependents, which are the reviewer's run) |
+   | `doc` | `just card-doc <set>`: `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p <set>` |
    | `guards` | `just guards-card`: the selector's self-test, then the guard families the changed files can turn red (below); `guards-scan` on every card |
    | `reuse`, `flows` | the recipes of the same name, whole repository (they are cheap) |
    | `product` | `just product` (the build check of the product binaries, then every workspace member checked alone, as in `members` but for all of them), only when `pigeon-crypto`, `pigeon-platform`, `pigeon-node` or `pigeon-cli` is in the set |
    | `wasm` | `just wasm`, only when `pigeon-crypto` or `pigeon-platform` is in the set |
+   | `secret-service` | `just secret-service`, only when `pigeon-crypto`, `pigeon-platform`, `pigeon-sdk` or `pigeon-cli` is in the set |
 
+   The three conditions are the `product`, `wasm` and `secret-service` lines of the
+   recipe `_card-tier` in the justfile: the policy is those literal lines.
    There is no `deny` and no `shellcheck` stage: a card that changes a crate's
    `Cargo.toml` runs `./dev just deny` too (and `./dev just shellcheck` if it touches a
-   shell script, which already puts it on the full tier, item 6). There is no timing
-   stage.
+   shell script, which already puts it on the full tier, item 6).
    **Tests that depend on files outside their crate always run.** The `test` stage
    adds them to every run, whatever the packages, because `rdeps()` alone skips them
-   when their crate is not a dependent of the one you named. They are the `cc_scan`
-   entries of `tools/dev/ci-crate.sh`, whose header says why:
+   when their crate is not a dependent of the one you named. They are the one
+   variable `card_always_on` of the justfile, spliced into the `-E` expression of
+   `card-test` (never into a profile `default-filter`: nextest intersects a
+   command-line `-E` with the profile filter, which would silently run only these tests
+   inside `rdeps(<package>)`), and its comment says why:
    - Walk the whole workspace: `pigeon-proto` `signing_domains::` (the registry of
      `pigeon.` literals scans every `.rs` file of `crates/` and `apps/`) and
      `pigeon-crypto` `trusted_revocations` (only the allowed product files may name
      the unsigned revocation function).
    - Run another crate's binary: `pigeon-sdk` `node_wire` starts the real
-     `pigeon-node` (the sdk cannot depend on node, ADR 0004).
-   - Read a guide: `pigeon-cli` and `pigeon-node` `guide_tests::` compare
-     `docs/guide/cli.md` and `docs/guide/node.md` with the program.
+     `pigeon-node` (the sdk cannot depend on node, ADR 0004), `f06_link_device` builds
+     and runs the real `pigeon-cli`, and `pigeon-cli` `notices` starts the node.
+   - Read a document: `pigeon-cli` and `pigeon-node` `guide_tests::` compare
+     `docs/guide/cli.md` and `docs/guide/node.md` with the program, and a
+     `pigeon-node` `request_limiter` test reads the spec.
 
-   Each entry names an anchor file that must exist, and the module entries
-   (`signing_domains`, the two `guide_tests`) also a `mod <name>;` declaration in it;
-   if either is gone the `test` stage fails with "scan anchor missing" or "no longer
-   contains" instead of selecting nothing. A new test of these kinds goes into
-   `cc_scan` in the same card: the completeness guard in `ci-crate-selftest.sh` fails
-   for any `.rs` file under `crates/` or `apps/` that carries a marker (a `"../..`
-   literal, `ancestors()`, two `parent()` calls in one statement,
-   `var("CARGO")`, `CARGO_MANIFEST_DIR`, `ParentDir`, `current_dir()`, `current_exe()`,
-   `file!()`, another crate's `CARGO_BIN_EXE_`, `cargo build -p`) and is neither
-   covered nor on its reviewed exclusion list (the guard is a closed allowlist: a
-   file that names where it lives is a marker file, whatever the shape of the walk;
-   a new file of that kind needs a reasoned row). Every marker is planted in a
-   scratch copy by the self-test.
+   No guard reads that union: a new test that reads files outside its crate goes into
+   `card_always_on` in the same card, and the reviewer of a card that adds one checks it
+   (a test missing from the union still runs in the milestone `just ci`, so the gap is
+   a delay and never a silent pass at a gate; ADR 0004 section 10, row 5).
    **Guard families on the card tier.** The key-type lint alone took 236 s of
    the 305 s that `just guards` cost on a warm card volume (the guard tool's own tests 38 s,
    the scan 6 s), and every card paid it. The card tier now runs the families that the
@@ -528,17 +527,17 @@ Owner mode checks the packages you name and everything that depends on them:
    wasm`; for the card tier write `DEV_WASM=1 ./dev just ci-crate pigeon-crypto`.
    Without the image the stage fails with that hint, it never skips. The same holds for the
    `secret-service` stage, which needs `dbus-run-session` from the same image. A real owner
-   run checks both tools for the stages it selected before its first stage (and before the
-   self-test): when `node` is missing for a selected `wasm`, or `dbus-run-session` for a
+   run checks both tools for the stages it selected before its first stage:
+   when `node` is missing for a selected `wasm`, or `dbus-run-session` for a
    selected `secret-service`, it prints the hint of each such stage, runs and marks no stage
    and exits 2, so a card tier that would fail at its last stage does not spend the minutes of
    the stages before it. The check reads the stage list of the plan, never a second copy; it
-   does not run for `--plan`, `--review` or `--clean-only`; the check inside each stage stays.
+   does not run for `ci-crate-plan` or `ci-crate-review`; the check inside each stage stays.
    `./dev` does not pick the image for the card tier: the caller does. A producer group
    script sets `DEV_WASM=1` when `./dev just ci-crate-plan <crates>` lists `wasm` or
    `secret-service`.
 5. **Dry run.** `./dev just ci-crate-plan <package>...` prints the set, the stages
-   and the exact commands, and runs nothing.
+   and the `just` command of each stage, and runs nothing.
 6. **When the card tier is enough (closed list).** Only when every file the card
    changes is under `crates/<x>/`, `apps/<x>/`, `docs/`, `internal/` or `design/`,
    plus group entries in `.config/nextest.toml`. A change to a crate's `Cargo.toml`
@@ -552,7 +551,7 @@ Owner mode checks the packages you name and everything that depends on them:
    volume the first run compiles everything.
 
    A card that changes a file under `docs/` or `internal/` still names the crate whose
-   tests read it (the `cc_scan` guide tests run in every call, but the `fmt`, `clippy`
+   tests read it (the always-on guide tests run in every call, but the `fmt`, `clippy`
    and `doc` stages cover only the crates you name):
 
    | File | Crate to name |
@@ -580,38 +579,23 @@ Owner mode checks the packages you name and everything that depends on them:
 ### Review mode: `just ci-crate-review`
 
 `./dev just ci-crate-review <package>...` (name every crate the diff changes; the reviewer
-reads no changed-file list and the script calls no git) is the reviewer's run of the
-dependents' tests (user decision 2026-11-01). `./dev just ci-crate-review-plan` prints
-its commands. In this order, stopping at the first failure of steps 1 to 3:
+reads no changed-file list and the recipe calls no git) is the reviewer's run of the
+dependents' tests (user decision 2026-11-01). The packages are checked like in owner mode
+(item 1). In this order, stopping at the first failure of step 1:
 
-1. The docker-free self-test (as in owner mode).
-2. The target root gets cargo's `CACHEDIR.TAG` if it has none (the root of a docker volume has
-   none, and `cargo clean -p` refuses it).
-3. `cargo clean -p` of every package of the metadata whose source is null: the workspace
-   members and any path dependency outside the workspace, not only the closure of the named
-   packages. Then a sweep that removes `<package>-*` from every `.fingerprint` folder below the
-   metadata `target_directory`: the debug and release folders, the wasm and other triple
-   folders, and the nested builds of trybuild (`tests/trybuild/debug` and
-   `tests/trybuild/<triple>/debug`, which `cargo clean -p` never reaches, and which include
-   the generated `<member>-tests` packages). Then a check that no such entry is left; if one is,
-   the run fails with exit 1 and names the path. The exit status of `cargo clean` proves
-   nothing (a clean of the wrong folder removes nothing and exits 0), so the check is the
-   post-condition. A new workspace member or path dependency needs no edit of the script; metadata
-   it must not sweep on (no members, no `source` key, a relative or empty target directory, the
-   filesystem root, a `..` part, a package name outside `[a-z0-9_-]`) stops with exit 2.
-4. `nextest-groups-check.py`, `just node-prebuild` (after the clean, so the node is built from
-   the cleaned tree), then `cargo nextest run --locked --workspace --no-fail-fast
-   --no-tests=fail -E 'rdeps(<package>) | ... | <scan terms>'`: the tests of the named packages
-   and of every dependent, and the workspace-scanning ones. A test that runs after a failed
-   clean is never started.
-5. `cargo clippy --locked --all-targets -p <packages> -- -D warnings`, through the same stage
-   as owner mode (so it runs with the clippy configuration directory variable removed); with
-   `pigeon-platform` named, also its wasm row.
+1. `just ci-crate-clean-only <target>` (stage `clean`; below): the forced rebuild.
+2. `just card-test rdeps <packages>`: `nextest-groups-check.py`, `just node-prebuild` (after the
+   clean, so the node is built from the cleaned tree), then `cargo nextest run --locked --workspace
+   --no-fail-fast --no-tests=fail -E 'rdeps(<package>) | ... | <always-on tests>'`: the tests of
+   the named packages and of every dependent, and the always-on ones. A test that runs after a
+   failed clean is never started.
+3. `just card-clippy <packages>` (with `card-clippy-wasm` when `pigeon-platform` is named), the
+   stage of owner mode over the named packages only, so it runs under the `lint-oracle` dependency
+   and with the clippy configuration directory variable removed.
 
-Steps 4 and 5 are stages with a PASS/FAIL line each (`review_test`, `review_clippy`), and
-the run exits 1 when one fails. A run with a test override (`CI_CRATE_METADATA`,
-`CI_CRATE_JUST`) prints "not a review result". The approve table of a reviewer names
-`ci-crate-review`. The result binds one tree: a source edit after the run means a rerun.
+Steps 2 and 3 are stages with a PASS or FAIL line each, and the run exits 1 when one fails. The
+approve table of a reviewer names `ci-crate-review`. The result binds one tree: a source edit
+after the run means a rerun.
 
 **Why a clean is needed.** Cargo decides that a unit is fresh from the mtime of its sources
 against the build time it recorded. A source edit with an old mtime (`rsync -a` copy-back,
@@ -619,11 +603,9 @@ against the build time it recorded. A source edit with an old mtime (`rsync -a` 
 SL-ASK-RERUN F1: `touch -d 2020` returned exit 0, a plain `touch` exit 101). A clean of the
 members alone is not enough: a `#[derive(Debug)]` added to a secret type with an old mtime
 stayed green in a trybuild compile-fail case, because trybuild keeps its own build output under
-`<target>/tests/trybuild` (finding S1 of SL-HOLD-PS953). The live self-test
-(`./dev just ci-crate-live-selftest`) plants an old-mtime edit in a crate under test, in a
-compile-fail case, in a pass case, in an included file and in the input of a build script, shows
-each green without the recipe or with the member clean alone, and red at the broken test, by name,
-with it.
+`<target>/tests/trybuild` (finding S1 of SL-HOLD-PS953). The one-time proof of
+the replacement (logs on its card) planted an old-mtime edit that breaks a test and showed the
+review run rebuilding it and red.
 
 **What stays owner-tier on a reused volume.** The doc, members, product and wasm stages are not
 in review mode: an old-mtime edit can leave them stale on a reused volume, and the gate from a new
@@ -652,47 +634,26 @@ reused target folders too, and each now cleans first:
 
 **R0**, the cost of the review run: measured once on one card (2026-11-04), `./dev just ci-crate-review pigeon-store pigeon-core`, on the card volume (a clone of the warm `pigeon-target`), sccache on, two other containers running on the host: 1103 s in all, of which `review_test` 1039 s (the rebuild of the 13 workspace packages after the clean, then 2123 tests: `pigeon-core` has dependents in sdk, node, cli and sdk-node) and `review_clippy` 43 s. The sweep found one `.fingerprint` folder (`target/debug`): the volume held no nested trybuild build, so any trybuild case built cold inside `review_test`. The earlier 62 s (SL-PS952) predates the sweep and the forced rebuild. The cost is the price of a result that an old-mtime edit cannot make stale; a leaf crate has fewer dependents and costs less. Run it once, on the final tree.
 
-**Clean only**: `bash tools/dev/ci-crate.sh --clean-only <target> [--prebuilt <package>...]` runs steps 2 and 3
-of the review mode on their own, for the producer's sweep before the card tier of a group run ("Group-run mutants"): the
-`cargo clean -p` of every package whose source is null (every workspace member and path dependency, whatever the
-`--prebuilt` names), the fingerprint sweep of every `.fingerprint` folder below the target and its post-check, and with
-`--prebuilt` the removal of `<target>/prebuilt` (the prebuilt node), checked afterwards. It runs no self-test and no
-stage, prints the loud override line when a test override is set, and removes nothing else: the third-party output of
-the volume stays. It refuses with exit 3, before removing anything, when `cargo metadata` fails or is unsafe, when
-`<target>` is not the target directory of the metadata, or when a `--prebuilt` name is not a package to clean. Exit 0
-swept and checked, 1 a step failed (a clean, a surviving fingerprint, a prebuilt node still there), 2 usage. Its sweep
-line is the one the runner reads: `ci-crate: sweep: <folders> .fingerprint folders under <target>, <n> entries removed`.
-`tools/dev/warm-target.sh` sources the script, which defines functions only.
+**The clean**: `just ci-crate-clean-only <target> [prebuilt]` is the forced rebuild of the review mode and the
+producer's sweep before the card tier of a group run ("Group-run mutants"). It is the one piece of own code of
+the card tier, because no standard tool forces a rebuild of the path packages only (cargo freshness is
+mtime-based; the justification is written beside the recipe). It tags the target root, runs `cargo clean -p` of
+every package of `cargo metadata --all-features` whose source is null (every workspace member and every path
+dependency; a new member needs no edit), removes `<package>-*` from every `.fingerprint` folder below the target
+(this also removes the generated `<member>-tests` packages of trybuild, which are not in the metadata) and checks
+that none is left, and with
+`prebuilt` removes `<target>/prebuilt` (the prebuilt node), checked afterwards. It removes nothing else: the
+third-party output of the volume stays. It refuses with exit 3, before removing anything, when `cargo metadata`
+fails or is unsafe or when `<target>` is not the target directory of the metadata. Exit 0 swept and checked, 1 a
+step failed (a clean, a surviving fingerprint, a prebuilt node still there), 2 a bad argument.
+`tools/dev/warm-target.sh` calls it for its sweep.
 
-Self-tests: `bash tools/dev/ci-crate-selftest.sh` (docker-free; fake metadata with
-dev, build and target-specific edges, planted bugs in the set computation, the golden
-plan of every command line, and `cc_main` run end to end with a fake command runner:
-each command prefix failing in turn must turn its own stage red, exit codes 0, 1
-and 2, and the review mode with a fake cargo: the golden plan, the clean of every member and of a
-path dependency outside the closure, the sweep over every kind of `.fingerprint` folder, a surviving
-fingerprint, a failed clean, the unsafe metadata refusals and the exit codes, and the clean-only entry
-(every package cleaned, every kind of folder swept, the prebuilt node removed only on request and checked, the
-refusals with exit 3 before anything is removed, the failures with exit 1, the usage errors with exit 2), and the
-stage preconditions (a plan that lists `wasm` stops before its first stage without `node`, one that lists `secret-service` without
-`dbus-run-session`, each with the stage hint and exit 2, and both go on to their first stage when the tool is there; a plan without
-those stages needs neither; `--plan`, `--review` and `--clean-only` never check; the "without" runs use a PATH of their own that is
-proven to hold neither tool); part of
-`just ci-selftest`), `bash tools/dev/ci-crate-mutants.sh` (docker-free;
-mutates a copy of `ci-crate.sh` in 59 ways and a copy of the self-test in 10 (69 mutants in all; a
-dropped guard marker or anchor control), for example a masked clippy
-status, `fmt` without `--check`, dropped build or target edges, dropped scan terms; the self-test must
-fail for every one, and the runner exits 1 listing any survivor; the copies sit in the layout
-`<scratch>/<id>/tools/dev` plus `<scratch>/<id>/justfile` (the self-test reads `../../justfile` when `just`
-is installed, as inside `./dev`), and a first no-op row M0 (old text = new text) must report `SURVIVED`,
-else the runner exits 2 before any mutant is judged; `just ci-crate-mutants`) and `./dev just ci-crate-live-selftest` (a scratch workspace
-with the real toolchain: a planted failing dependent test, a planted clippy warning,
-an unformatted file and a broken doc link in a dependent are caught; nextest's
-`rdeps()` set is inside the closure for the scratch workspace, with an optional
-dependent that only `--all-features` finds, and for `pigeon-crypto`, `pigeon-sdk` and
-`pigeon-node` of this repository; a planted unregistered `pigeon.` literal in a
-crate outside `rdeps(pigeon-proto)` turns the `test` stage red, while `rdeps()` alone
-stays green; the owner mode leaves the failing dependent test unseen; and the review cases on a
-reused target directory described above).
+Tests of the tooling: none are kept for the card-tier runner or its stage selection: the standard commands are
+not tested, and the rest is a few literal lines (the completeness guard, the anchors and the mutation
+control of the old script went with it, residual B3 of the task, ADR 0004 section 10, row 5).
+`tools/dev/clippy-conf-dir-selftest.sh` runs the card-tier clippy recipes with a fake cargo under an
+exported clippy configuration directory, and `tools/dev/warm-target-selftest.sh` runs the clean recipe on a
+fixture target folder with a planted survivor.
 
 ## Test memory: nextest threads and groups
 
@@ -743,7 +704,7 @@ one that builds the tests: the test build switches on the `test-support` feature
 `pigeon-crypto` and `pigeon-platform`, and a node built beside it would carry them
 (cargo unifies the features of one invocation). The copy sits outside cargo's output folders so that a later test build,
 which links the same package with those features, cannot replace it. `just test`,
-`ci-crate` (both modes; the review mode builds after its clean) run it first.
+`ci-crate` (both modes; the review mode builds after its clean) run it first (`card-test`).
 `tools/dev/mutants-hand.sh` (below, "Group-run mutants") builds it, in the copy, for the baseline of every
 list pair and for every row whose packages hold `pigeon-node`, so a mutant of the node is tested against its own
 node; cargo-mutants never builds it. Other commands that run these
@@ -1006,7 +967,7 @@ ships with the base image), `wasm32-unknown-unknown`, `x86_64-pc-windows-msvc` a
 `aarch64-apple-darwin`; the Dockerfile verifies the list while the image builds
 (`rustup target list --installed` prints exactly these four). They are the targets that
 the `just clippy` rows, `tools/dev/lint-oracle.sh`, `tools/guards/tests/unsafe_leaf_lints.rs`
-and `tools/dev/ci-crate.sh` pass to `--target`. The android and ios std of the mobile
+and the `card-clippy-wasm` recipe pass to `--target`. The android and ios std of the mobile
 compile gate (ADR 0020 section 6, F2) go into a derived image of their own when that
 gate exists. A platform-specific
 (`cfg(windows)`, `cfg(target_os = "macos")`) edge of `pigeon-platform` is type-checked
@@ -1115,8 +1076,8 @@ about itself: that `clippy` depends on `lint-oracle` and that a red oracle stops
 red stub, with a shebang, a script attribute and a second definition of the recipe as planted controls), and
 that a clippy configuration directory exported to the oracle is named. Both run in `just ci-selftest`, and a missing `just` is a failure of each, never a skip.
 The oracle takes about 3 s through `./dev`, container start included, with the compiler cache and without it. Not behind the oracle:
-the card-tier clippy of `tools/dev/ci-crate.sh` (the gate rows still refuse) and the `guards-self-tests` row,
-which lints the guard tool only (ADR 0004 section 10, row 7).
+the `guards-self-tests` row, which lints the guard tool only (ADR 0004 section 10, row 7); the card-tier clippy
+(`card-clippy`) depends on the oracle like `clippy`.
 
 ## Compiler cache (sccache)
 
@@ -1541,7 +1502,7 @@ These jobs belong to the same two entry points, on a throwaway volume `pigeon-<c
 ### Stage order and the group volume
 
 The group run order is (`.studio/guides/gates-and-milestones.md`, "Group run"): tree hash at the start;
-`./dev bash tools/dev/ci-crate.sh --clean-only /target` and `./dev just deny`; the card tier and the stages the paths add; the
+`./dev just ci-crate-clean-only /target` and `./dev just deny`; the card tier and the stages the paths add; the
 acceptance commands; `just mutants-diff` and `just mutants` for each scope; the script for the hand rows;
 `./dev just ci-crate-review <crates>` last; tree hash at the end. A mutant after a red tier is never run.
 
@@ -1550,8 +1511,8 @@ Crates built from `/tmp` share `/target` with the build of `/w`, and an uplifted
 sweep) runs on the group volume, and `pigeon-target` is never refreshed from a group volume between the start of the mutant
 stages and the end of `ci-crate-review`. The risk is wider than the uplift: cargo takes a `/w` source older than its artifact as
 fresh, so a build of `/w` on that volume reuses the artifact of the crate a mutant last built (probe T9). What makes the stage
-order safe is that the clean of `ci-crate-review` (and of `ci-crate.sh --clean-only`) runs `cargo clean -p` of every workspace
-member and then sweeps its fingerprints (`tools/dev/ci-crate.sh`, "Review mode").
+order safe is that the clean of `ci-crate-review` (and of `ci-crate-clean-only`) runs `cargo clean -p` of every workspace
+member and then sweeps its fingerprints (the justfile, "Review mode").
 
 Dropped with the old runner (a stopped stage is run again whole): the in-flight marker and the reverse-apply of a patch on the
 host tree, the visibility wait, per-row disk checks (`./dev` keeps its own `DEV_MIN_FREE_GB`), resume, defer and skip, the

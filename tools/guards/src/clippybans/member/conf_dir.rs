@@ -9,12 +9,11 @@
 //! to be recognised as an export:
 //! - Per file, a line that names the variable is allowed only when it equals the
 //!   file's allowed line, compared after trimming spaces, tabs and carriage
-//!   returns only: `unexport ...` in the `justfile` and `unset ...` in
-//!   `tools/dev/ci-crate.sh` ([`ALLOWED_LINES`]). The allowed line may repeat any
+//!   returns only: `unexport ...` in the `justfile` ([`ALLOWED_LINES`]). The allowed line may repeat any
 //!   number of times. Any other line that names it fails, a comment included, so trailing text, a
 //!   later `export`, a mention in a comment and an allowed line in the wrong file
 //!   all fail without the scan parsing comments, quotes or here-documents.
-//! - Both allowed lines must exist, so removing one fails.
+//! - The allowed line must exist, so removing it fails.
 //! - The self-test that proves the lines take effect has to spell the variable many
 //!   times. It is the one file at [`SELFTEST_PATH`], accepted only while the
 //!   SHA-256 of its bytes is [`SELFTEST_SHA256`]: an edit, or a copy at another path,
@@ -40,20 +39,17 @@ use std::path::{Path, PathBuf};
 const VARIABLE: &str = "CLIPPY_CONF_DIR";
 
 /// Files that may hold exactly one line naming the variable, and that line.
-const ALLOWED_LINES: &[(&str, &str)] = &[
-    ("justfile", "unexport CLIPPY_CONF_DIR"),
-    ("tools/dev/ci-crate.sh", "unset CLIPPY_CONF_DIR"),
-];
+const ALLOWED_LINES: &[(&str, &str)] = &[("justfile", "unexport CLIPPY_CONF_DIR")];
 
 /// The self-test that spells the variable, relative to the workspace root.
 const SELFTEST_PATH: &str = "tools/dev/clippy-conf-dir-selftest.sh";
 
 /// SHA-256 of the bytes of [`SELFTEST_PATH`] as reviewed (PS-789). Update it, in a
 /// reviewed change, with `sha256sum tools/dev/clippy-conf-dir-selftest.sh`.
-const SELFTEST_SHA256: &str = "5d5a1242cbf75c5afeea0852eab099400fa79b8a0f8a0ff42b32093d25c8ad43";
+const SELFTEST_SHA256: &str = "c76d0bc10581cd3e39eeecd00d421042bdf997fa01450e36cb8d4e793579407c";
 
 /// Build files at the workspace root that could set the variable. A file that does
-/// not exist is skipped; the two in [`ALLOWED_LINES`] must exist.
+/// not exist is skipped; the one in [`ALLOWED_LINES`] must exist.
 const NAMED_FILES: &[&str] = &[
     "justfile",
     "dev",
@@ -290,14 +286,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_justfile_and_the_ci_crate_script_hold_an_allowed_line() {
-        assert_eq!(
-            ALLOWED_LINES,
-            [
-                ("justfile", "unexport CLIPPY_CONF_DIR"),
-                ("tools/dev/ci-crate.sh", "unset CLIPPY_CONF_DIR"),
-            ]
-        );
+    fn only_the_justfile_holds_an_allowed_line() {
+        assert_eq!(ALLOWED_LINES, [("justfile", "unexport CLIPPY_CONF_DIR")]);
     }
 
     #[test]

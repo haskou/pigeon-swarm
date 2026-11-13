@@ -277,10 +277,8 @@ fn run(repository: &Repository) -> Vec<String> {
 
 const ROOT: &str = "allow-unwrap-in-tests = true\nallow-expect-in-tests = true\n";
 
-/// The `justfile` and the script of a clean repository: each holds its one allowed line.
+/// The `justfile` of a clean repository: it holds its one allowed line.
 const JUSTFILE: &str = "# build recipes\nunexport CLIPPY_CONF_DIR\n";
-const CI_CRATE_SCRIPT: &str = "#!/usr/bin/env bash\nunset CLIPPY_CONF_DIR\n";
-const CI_CRATE_PATH: &str = "tools/dev/ci-crate.sh";
 const SELFTEST_PATH: &str = "tools/dev/clippy-conf-dir-selftest.sh";
 
 fn ready(name: &str, list: &str) -> Repository {
@@ -290,7 +288,6 @@ fn ready(name: &str, list: &str) -> Repository {
     repository.write("Cargo.lock", LOCK);
     repository.write("clippy.toml", ROOT);
     repository.write("justfile", JUSTFILE);
-    repository.write(CI_CRATE_PATH, CI_CRATE_SCRIPT);
     repository
 }
 
@@ -419,9 +416,6 @@ fn text_after_the_allowed_line_is_named() {
         "# build recipes\nunexport CLIPPY_CONF_DIR # keep\n",
     );
     assert!(names_conf_dir(&repository));
-    repository.write("justfile", JUSTFILE);
-    repository.write(CI_CRATE_PATH, "unset CLIPPY_CONF_DIR || true\n");
-    assert!(names_conf_dir(&repository));
 }
 
 #[test]
@@ -437,19 +431,17 @@ fn a_comment_that_names_the_variable_is_named() {
 }
 
 #[test]
-fn the_allowed_line_of_one_file_is_named_in_the_other() {
+fn the_unset_form_in_the_justfile_and_the_allowed_line_in_a_script_are_named() {
     let repository = clean_repository("confdir-swapped");
     repository.write("justfile", "unset CLIPPY_CONF_DIR\n");
-    repository.write(CI_CRATE_PATH, "unexport CLIPPY_CONF_DIR\n");
+    repository.write("tools/dev/other.sh", "unexport CLIPPY_CONF_DIR\n");
     let found = conf_dir_problems(&repository);
     assert!(
         found.iter().any(|p| p.starts_with("justfile:1:")),
         "{found:?}"
     );
     assert!(
-        found
-            .iter()
-            .any(|p| p.starts_with("tools/dev/ci-crate.sh:1:")),
+        found.iter().any(|p| p.starts_with("tools/dev/other.sh:1:")),
         "{found:?}"
     );
 }
@@ -473,20 +465,10 @@ fn a_justfile_without_the_unexport_line_is_named() {
 }
 
 #[test]
-fn a_ci_crate_script_without_the_unset_line_is_named() {
-    let repository = clean_repository("confdir-no-unset");
-    repository.write(CI_CRATE_PATH, "#!/usr/bin/env bash\n");
-    let found = conf_dir_problems(&repository);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].contains("tools/dev/ci-crate.sh: lacks the line `unset CLIPPY_CONF_DIR`"));
-}
-
-#[test]
-fn a_missing_justfile_or_script_is_named_not_skipped() {
+fn a_missing_justfile_is_named_not_skipped() {
     let repository = clean_repository("confdir-missing-files");
     std::fs::remove_file(repository.0.join("justfile")).unwrap();
-    std::fs::remove_file(repository.0.join(CI_CRATE_PATH)).unwrap();
-    assert_eq!(conf_dir_problems(&repository).len(), 2);
+    assert_eq!(conf_dir_problems(&repository).len(), 1);
 }
 
 #[test]
@@ -568,15 +550,11 @@ fn a_symlink_under_tools_to_a_file_that_names_the_variable_is_named() {
 }
 
 #[test]
-fn carriage_returns_and_tabs_around_the_allowed_lines_are_accepted() {
+fn carriage_returns_and_tabs_around_the_allowed_line_are_accepted() {
     let repository = clean_repository("confdir-crlf");
     repository.write(
         "justfile",
         "# build recipes\r\n\tunexport CLIPPY_CONF_DIR\t\r\n",
-    );
-    repository.write(
-        CI_CRATE_PATH,
-        "#!/usr/bin/env bash\r\n\t\tunset CLIPPY_CONF_DIR \r\n",
     );
     assert_eq!(conf_dir_problems(&repository), Vec::<String>::new());
 }
@@ -584,7 +562,7 @@ fn carriage_returns_and_tabs_around_the_allowed_lines_are_accepted() {
 #[test]
 fn a_no_break_space_after_the_allowed_line_is_named() {
     let repository = clean_repository("confdir-nbsp");
-    repository.write(CI_CRATE_PATH, "unset CLIPPY_CONF_DIR\u{a0}\n");
+    repository.write("justfile", "unexport CLIPPY_CONF_DIR\u{a0}\n");
     assert!(names_conf_dir(&repository));
 }
 

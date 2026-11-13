@@ -18,8 +18,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 /// The frozen vector files, read at compile time. They are named here and only
-/// here, so this file holds the one relative include of the binary (the scan guard
-/// of `tools/dev/ci-crate-selftest.sh` lists it once); the modules use
+/// here, so this file holds the one relative include of the binary (a scan of the sources
+/// for such includes finds it once); the modules use
 /// `crate::vector_files::<NAME>`. The files stay in `tests/vectors` because the
 /// oracle scripts and the byte-identical copies in `pigeon-crypto` name them there.
 mod vector_files {

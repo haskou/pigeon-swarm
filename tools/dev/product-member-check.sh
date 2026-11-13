@@ -28,7 +28,7 @@
 #        workspace member is a usage error (exit 2): a typo must not skip a check.
 # Run through the toolchain container: `./dev bash tools/dev/product-member-check.sh`.
 # Wired into `just product` (the release tier) and into the card tier
-# (`tools/dev/ci-crate.sh`, stage `members`, for the closure of the changed crates).
+# (`just ci-crate`, stage `members`, for the closure of the changed crates).
 # Self-test with a stub cargo, docker-free:
 #   `bash tools/dev/product-member-check-selftest.sh`.
 #

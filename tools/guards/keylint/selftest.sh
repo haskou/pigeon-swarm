@@ -735,7 +735,7 @@ rm "$tree/tools/dev/b.sh" "$tree/tools/dev/readers.sh"
 check "a_folder_without_a_script is refused: an empty list scans nothing" "REFUSED (no shell script in tools/dev)" "$(reason_of 'no shell script in tools/dev' keylint_quiet_grep_scan "$tree")"
 repo_root=$(cd "$here/../../.." && pwd -P)
 scripts_listed=$(keylint_quiet_grep_scripts "$repo_root")
-for script in tools/guards/keylint/lib.sh tools/dev/ci-crate-selftest.sh tools/dev/wasm/image.sh; do
+for script in tools/guards/keylint/lib.sh tools/dev/clippy-conf-dir-selftest.sh tools/dev/wasm/image.sh; do
   check "the scan reads $script" 1 "$(grep -cxF -- "$repo_root/$script" <<<"$scripts_listed" || true)"
 done
 if [ -d "$repo_root/tools/studio" ]; then

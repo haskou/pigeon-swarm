@@ -13,7 +13,7 @@ default:
 # clippy.toml and drop the ban list every member carries (PS-791, ADR 0004 section 8).
 # The next line makes no recipe, and no command a recipe starts, see it. The guard
 # allows exactly this line and no other text that names the variable (PS-789);
-# tools/dev/ci-crate-selftest.sh runs the clippy recipes with a fake cargo that
+# tools/dev/clippy-conf-dir-selftest.sh runs the clippy recipes with a fake cargo that
 # records the variable and fails on a value.
 unexport CLIPPY_CONF_DIR
 
@@ -52,56 +52,321 @@ ci-selftest:
     bash tools/dev/product-artifact-check-selftest.sh
     bash tools/dev/product-member-check-selftest.sh
     bash tools/dev/nextest-groups-selftest.sh
-    bash tools/dev/ci-crate-selftest.sh
     bash tools/dev/lint-oracle-selftest.sh
     bash tools/dev/clippy-conf-dir-selftest.sh
 
-# Card tier, owner mode (PS-624, PS-953): fmt and clippy of the named packages and all their
-# reverse dependents (`cargo metadata --all-features`, a superset of the nextest
-# `rdeps()` set; clippy on that set covers the `cargo check` of the handbook), a standalone
-# `cargo check` of each of those crates (`members`, PS-782), the tests of the NAMED packages
-# plus the workspace-scanning ones, doc, then the cheap global stages (guards, reuse, flows);
-# `product`, `wasm` and `secret-service` only when a package they cover is in that set. Keeps going after a red
-# stage. The tests of the dependents are the reviewer's run, `ci-crate-review`. The full
-# `just ci` is unchanged and stays the release tier. Example: `./dev just ci-crate pigeon-sdk`.
-# With crypto or platform in the set run `DEV_WASM=1 ./dev just ci-crate ...` (wasm image).
-# It first runs the docker-free `ci-crate` self-test (about 15 s, PS-790) and stops when it
-# fails: marker-file drift fails on the card that causes it. `ci-crate-plan` does not.
-ci-crate +packages:
-    bash tools/dev/ci-crate.sh {{ packages }}
+# ---------------------------------------------------------------------------------------------
+# Card tier (PS-624, PS-953, PS-1188): what a card is checked with, in place of the full `ci`.
+# Standard commands only: `cargo fmt`, `cargo clippy`, `cargo doc` and `cargo nextest` on the set of
+# crates the card names plus every crate that depends on them, chosen from the cargo dependency tree.
+# A change in one crate is seen by its reverse dependencies, so that closure is what is checked; dev
+# and build edges count (test-support features travel through them) and so do optional and
+# target-specific ones (`--all-features`, `--target all`): the closure is a superset of nextest's
+# `rdeps()` set, on purpose.
+# ---------------------------------------------------------------------------------------------
 
-# Prints the crates and commands `ci-crate` would run, runs nothing.
-ci-crate-plan +packages:
-    bash tools/dev/ci-crate.sh --plan {{ packages }}
+# Tests that depend on files outside their own crate (PS-670, SL-PS652R1, SL-PS670R1): a change somewhere
+# else can turn them red whatever crates the card names, and `rdeps(<given>)` skips them when their
+# crate is not a dependent of the given one (`ci-crate pigeon-crypto` once skipped the pigeon-proto
+# registry test of the signing domains). The union goes into every card-tier nextest expression, in this
+# one place. It is part of the `-E` expression and never of a profile `default-filter`: nextest
+# intersects a command-line `-E` with the profile filter, which would silently run only these tests
+# inside `rdeps(<given>)` (SL-HOLD-PS1188 K3). Members (audited 2026-10-28):
+#   1. Tests that walk the sources of the whole workspace: pigeon-proto `signing_domains::` (the registry of
+#      `pigeon.` literals scans every .rs file of crates/ and apps/); pigeon-crypto `trusted_revocations`
+#      (only the allowed product files may name the unsigned revocation function).
+#   2. Tests that run ANOTHER crate's binary: pigeon-sdk `node_wire` starts the real `pigeon-node` (the sdk
+#      cannot depend on node, ADR 0004) and `f06_link_device` builds and runs the real `pigeon-cli`; pigeon-cli
+#      `notices` starts the real node. Always on, not "when the other crate is in the closure".
+#   3. Tests that read a document: pigeon-cli and pigeon-node `guide_tests::` compare docs/guide/{cli,node}.md
+#      with the program; pigeon-node `request_limiter::tests::the_stated_prefix_count_...` reads
+#      docs/architecture/v1-design.md. A docs-only card is checked.
+# A new test of these categories goes into this union in the same card, and the reviewer of a card that adds a
+# test reading outside its crate checks it (ADR 0004 section 10, row 5: no completeness guard reads it).
+card_always_on := "(package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::)) | (package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))"
 
-# Card tier, review mode (PS-953): the dependents' tests, once, by the reviewer, on a forced rebuild.
-# Runs the self-test, then `cargo clean -p` of every package of the metadata whose source is null
-# (the members, the generated `<member>-tests` packages and path dependencies) with a sweep of their
-# fingerprints in every `.fingerprint` folder under the target directory (trybuild keeps its own
-# build there) and a check that none is left, then nextest `rdeps(<package>)` plus the workspace-scanning
-# tests with --no-fail-fast, then clippy on the named packages. Name every crate the diff changes. The
-# result binds one tree: a source edit after the run means a rerun. Example:
+# Card tier, owner mode: fmt and clippy of the named packages and all their reverse dependents (clippy on that
+# set covers the `cargo check` of the handbook), a standalone `cargo check` of each of those crates (`members`,
+# PS-782), the tests of the NAMED packages plus the always-on ones, doc, then the cheap global stages (guards,
+# reuse, flows); `product`, `wasm` and `secret-service` when a package they cover is in that set (the table is
+# in `_card-tier`). Keeps going after a red stage and exits non-zero when any was red. The tests of the
+# dependents are the reviewer's run, `ci-crate-review`. The full `just ci` is the milestone gate. Example:
+# `./dev just ci-crate pigeon-sdk`. With crypto or platform in the set run it as `DEV_WASM=1 ./dev just ci-crate ...`
+# (the wasm image); without it the wasm stage stops the run before the first stage, it never skips.
+ci-crate +packages: (_card-tier "owner" packages)
+
+# Prints the crates, the stages and the command of each stage that `ci-crate` would run, runs nothing.
+ci-crate-plan +packages: (_card-tier "plan" packages)
+
+# Card tier, review mode (PS-953): the dependents' tests, once, by the reviewer, on a forced rebuild: the clean of
+# `ci-crate-clean-only` (every package whose source is null, with a post-check), then nextest `rdeps(<package>)`
+# plus the always-on tests with --no-fail-fast and --no-tests=fail, then clippy on the named packages. Name every
+# crate the diff changes. The result binds one tree: a source edit after the run means a rerun. Example:
 # `./dev just ci-crate-review pigeon-store pigeon-sdk`.
-ci-crate-review +packages:
-    bash tools/dev/ci-crate.sh --review {{ packages }}
+ci-crate-review +packages: (_card-tier "review" packages)
 
-# Prints the commands `ci-crate-review` would run, runs nothing.
-ci-crate-review-plan +packages:
-    bash tools/dev/ci-crate.sh --plan --review {{ packages }}
+# The runner behind the three recipes above (SL-HOLD-PS1188 K5, K6, K8). `mode` is owner, review or plan. The
+# packages are checked against the workspace members and their closure is read from `cargo tree` before any stage
+# starts: no package, an unknown name or a failing `cargo tree` exits 2 with no stage started, never with fewer
+# stages. The stages come from the closure and never from an argument: `product` when crypto, platform, node or cli
+# is in it, `wasm` for crypto or platform, `secret-service` for crypto, platform, sdk or cli (PS-959 H14, PS-994).
+# Each stage runs as a fresh `just` under `env -i` with only the names of the list below (values from this process,
+# an unset name stays unset), so no `JUST_` variable, `RUSTFLAGS` or `BASH_ENV` of the outer process reaches a stage
+# (ADR 0004 section 10, row 6; the same list as the `ci` recipe). Stages keep going after a red one and keep their
+# output; one PASS or FAIL line per stage at the end.
+_card-tier mode packages:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mode={{ quote(mode) }}
+    read -r -a given <<<{{ quote(packages) }}
+    just_bin={{ quote(just_executable()) }}
+    justfile={{ quote(justfile()) }}
+    fail() { echo "ci-crate: $*" >&2; exit 2; }
+    [[ ${#given[@]} -gt 0 ]] || fail "no package given: no stage started"
+    declare -A is_member=() in_closure=()
+    members=$(cargo tree --locked --workspace --depth 0 --prefix none --format '{p}') || fail "cargo tree failed: no stage started"
+    while read -r name _; do
+        if [[ -n $name ]]; then is_member[$name]=1; fi
+    done <<<"$members"
+    [[ ${#is_member[@]} -gt 0 ]] || fail "cargo tree lists no workspace member: no stage started"
+    roots=()
+    for name in "${given[@]}"; do
+        [[ $name =~ ^[a-z0-9][a-z0-9_-]*$ && -n ${is_member[$name]:-} ]] \
+            || fail "not a workspace member: $name (members: $(printf '%s\n' "${!is_member[@]}" | sort | tr '\n' ' ')); tools/guards is its own workspace: run just guards"
+        roots+=(-i "$name")
+    done
+    tree=$(cargo tree --locked --workspace "${roots[@]}" -e normal,build,dev --target all --all-features --prefix none --format '{p}') \
+        || fail "cargo tree failed: no stage started"
+    while read -r name _; do
+        if [[ -n $name && -n ${is_member[$name]:-} ]]; then in_closure[$name]=1; fi
+    done <<<"$tree"
+    for name in "${given[@]}"; do
+        [[ -n ${in_closure[$name]:-} ]] || fail "$name is not in its own dependency closure: no stage started"
+    done
+    mapfile -t closure < <(printf '%s\n' "${!in_closure[@]}" | sort)
+    has_any() { local name; for name in "$@"; do if [[ -n ${in_closure[$name]:-} ]]; then return 0; fi; done; return 1; }
+    listed() { local name=$1; shift; local item; for item in "$@"; do if [[ $item == "$name" ]]; then return 0; fi; done; return 1; }
+    if [[ $mode == review ]]; then
+        clippy_set=("${given[@]}")
+        stages=(clean test clippy)
+    else
+        clippy_set=("${closure[@]}")
+        stages=(fmt clippy)
+    fi
+    if listed pigeon-platform "${clippy_set[@]}"; then stages+=(clippy-wasm); fi
+    if [[ $mode != review ]]; then
+        stages+=(members test doc guards reuse flows)
+        if has_any pigeon-crypto pigeon-platform pigeon-node pigeon-cli; then stages+=(product); fi
+        if has_any pigeon-crypto pigeon-platform; then stages+=(wasm); fi
+        if has_any pigeon-crypto pigeon-platform pigeon-sdk pigeon-cli; then stages+=(secret-service); fi
+    fi
+    stage_command() {
+        case $1 in
+            clean) cmd=(ci-crate-clean-only "${CARGO_TARGET_DIR:?CARGO_TARGET_DIR must name the target directory}") ;;
+            fmt) cmd=(card-fmt "${closure[@]}") ;;
+            clippy) cmd=(card-clippy "${clippy_set[@]}") ;;
+            clippy-wasm) cmd=(card-clippy-wasm) ;;
+            members) cmd=(card-members "${closure[@]}") ;;
+            test) if [[ $mode == review ]]; then cmd=(card-test rdeps "${given[@]}"); else cmd=(card-test package "${given[@]}"); fi ;;
+            doc) cmd=(card-doc "${closure[@]}") ;;
+            guards) cmd=(guards-card) ;;
+            reuse | flows | product | wasm | secret-service) cmd=("$1") ;;
+            *) fail "unknown stage $1" ;;
+        esac
+    }
+    if [[ $mode == plan ]]; then
+        printf 'crates: %s\nstages: %s\n' "${closure[*]}" "${stages[*]}"
+        for stage in "${stages[@]}"; do stage_command "$stage"; printf '+ just %s\n' "${cmd[*]}"; done
+        exit 0
+    fi
+    # Before the first stage: a missing tool is a stop, not a late red stage, and no stage is skipped.
+    if [[ $mode == owner ]]; then
+        missing=0
+        for stage in "${stages[@]}"; do
+            case $stage in
+                wasm) tool=node what='the wasm image' ;;
+                secret-service) tool=dbus-run-session what='the test daemons' ;;
+                *) continue ;;
+            esac
+            if ! command -v "$tool" >/dev/null; then
+                echo "$stage stage needs $what: run DEV_WASM=1 ./dev just ci-crate <packages>" >&2
+                missing=1
+            fi
+        done
+        [[ $missing -eq 0 ]] || exit 2
+    fi
+    # An absolute path, the same one the `ci` recipe uses; spelled through a variable so the lint-oracle self-test
+    # plants its routes in the one `env -i` line of `ci` alone.
+    env_bin=/usr/bin/env
+    kept=(); for name in PATH HOME CARGO_HOME RUSTUP_HOME CARGO_TARGET_DIR RUSTUP_AUTO_INSTALL CARGO_INCREMENTAL CARGO_TERM_COLOR CARGO_BUILD_JOBS CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 RUSTC_WRAPPER SCCACHE_DIR SCCACHE_CACHE_SIZE RUST_BACKTRACE RUST_LOG; do
+        if [[ -v $name ]]; then kept+=("$name=${!name}"); fi
+    done
+    echo "ci-crate: crates: ${closure[*]}"
+    echo "ci-crate: stages: ${stages[*]}"
+    if [[ $mode == review ]]; then
+        echo "ci-crate-review: given: ${given[*]}; the clean removes the build output and fingerprints of every package first, then the dependents' tests and clippy on the given crates; the result binds this tree: a source edit after this run means a rerun"
+    else
+        echo "ci-crate: owner mode: the tests of the dependents are NOT run and this is not review evidence (the reviewer runs just ci-crate-review)"
+    fi
+    declare -A stage_code=() stage_secs=()
+    run_stage() {
+        local started=$SECONDS code=0
+        printf '\n== stage: %s ==\n' "$1"
+        stage_command "$1"
+        "$env_bin" -i "${kept[@]}" "$just_bin" --justfile "$justfile" "${cmd[@]}" || code=$?
+        stage_code[$1]=$code; stage_secs[$1]=$((SECONDS - started))
+        return "$code"
+    }
+    # A test that runs after a failed clean would be a stale green: the clean stops the run.
+    if [[ $mode == review ]]; then
+        run_stage clean || { echo "FAIL  clean ${stage_secs[clean]}s exit=${stage_code[clean]}"; echo "ci-crate-review: the clean or its post-check failed: no test ran" >&2; exit 1; }
+    fi
+    # The stages run one after the other, never beside each other: the key-type lint of `guards` runs
+    # `cargo clean -p pigeon-crypto` on this target directory, and cargo removes the files of a package by the names
+    # of its targets (`deps/it-*`, `deps/clippy_disallowed-*`), so it deletes the same-named test binaries of
+    # other packages that a test stage is about to run (seen on `ci-crate pigeon-sdk` with the guards beside the tests).
+    for stage in "${stages[@]}"; do
+        if [[ $stage != clean ]]; then run_stage "$stage" || true; fi
+    done
+    red=()
+    printf '\n== ci-crate summary ==\n'
+    for stage in "${stages[@]}"; do
+        if [[ ${stage_code[$stage]} -eq 0 ]]; then
+            printf 'PASS  %-12s %5ss\n' "$stage" "${stage_secs[$stage]}"
+        else
+            printf 'FAIL  %-12s %5ss  exit=%s\n' "$stage" "${stage_secs[$stage]}" "${stage_code[$stage]}"
+            red+=("$stage")
+        fi
+    done
+    if [[ ${#red[@]} -eq 0 ]]; then echo "ci-crate: all stages passed"; else echo "ci-crate: FAILED: ${red[*]}" >&2; exit 1; fi
 
-# The card tier against a scratch workspace with the real toolchain: a planted failing
-# dependent test and a planted clippy warning in a dependent must be caught, and the
-# nextest `rdeps()` set must be inside the crate set for the scratch workspace (with
-# an optional dependent) and for crypto, sdk and node.
-# Run it through the container: `./dev just ci-crate-live-selftest`.
-ci-crate-live-selftest:
-    bash tools/dev/ci-crate-selftest.sh --live
+# The stages of the card tier, one recipe each, called by `_card-tier` with the closure (or the given packages) as
+# arguments. The `-p` flags come from the argument words; `_card-tier` has checked them against the workspace members.
+card-fmt +crates:
+    cargo fmt {{ replace_regex(crates, '([^ ]+)', '-p $1') }} --check
 
-# Mutation control of the card tier (docker-free): plants one bug at a time in a copy
-# of `tools/dev/ci-crate.sh`; the docker-free self-test must fail for each. Exit 1
-# lists the mutants that survived.
-ci-crate-mutants:
-    bash tools/dev/ci-crate-mutants.sh
+# Clippy of the closure with the compiler oracle first (ADR 0004 section 10, row 7: the dependency closes the item
+# that the card-tier clippy was not covered by the oracle). the `unexport` line at the top of this file applies; the
+# rows of `clippy` are the gate, this is the card's own set.
+card-clippy +crates: lint-oracle
+    cargo clippy --locked --all-targets {{ replace_regex(crates, '([^ ]+)', '-p $1') }} -- -D warnings
+
+# The wasm row, only when pigeon-platform is in the clippy set: it compiles cfg(not(unix)) code that the host
+# target never sees. It has no `lint-oracle` dependency of its own: inside `ci-crate` it runs after `card-clippy`
+# in the same stage environment, so a red oracle already makes the run red; called directly it is not behind the
+# oracle.
+card-clippy-wasm:
+    cargo clippy -p pigeon-platform --target wasm32-unknown-unknown --locked --no-deps -- -D warnings
+
+# Every crate of the closure checked ALONE (`cargo check -p <crate> --lib --bins` each, PS-782), so a name gated
+# behind a feature that only another crate enables cannot compile in a crate that never enables it.
+# The path starts with `./` on purpose: the self-test of `product` pins that its own line is the only one that reads
+# `bash tools/dev/product-member-check.sh`.
+card-members +crates:
+    bash ./tools/dev/product-member-check.sh {{ crates }}
+
+# Rustdoc of the closure, warnings are errors.
+card-doc +crates:
+    RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked {{ replace_regex(crates, '([^ ]+)', '-p $1') }}
+
+# The heavy-test group check and the prebuilt node come first, like `just test`; then nextest on `kind(<package>)`
+# for each package plus the always-on union. `kind` is `package` (owner: the named crates only) or `rdeps` (review:
+# their dependents too, with --no-fail-fast and --no-tests=fail: one red test must not hide the rest and a filter
+# that selects nothing must not pass). The expression is one `-E`, see `card_always_on`.
+card-test kind +packages: _groups-check node-prebuild
+    cargo nextest run --locked --workspace {{ if kind == "rdeps" { "--no-fail-fast --no-tests=fail" } else { "--no-tests=pass" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', kind + "($1)"), " ", " | ") + " | " + card_always_on) }}
+
+_groups-check:
+    python3 -I tools/dev/nextest-groups-check.py
+
+# The forced rebuild of the review mode, and the sweep of the producer's group run (tools/dev/warm-target.sh).
+# Why this is code and not a standard command: cargo decides that a unit is fresh from the mtime of its sources
+# against the build time it recorded, so an edit with an old mtime (rsync -a, touch -d, a restored copy) leaves a
+# stale green on a reused target volume, and no standard tool forces a rebuild of the path packages only
+# (SL-HOLD-PS1188 K1; ADR 0004 section 10, row 5). It runs `cargo clean -p` of EVERY package of the metadata whose
+# source is null (the members and path dependencies outside the workspace; a new member needs no edit here), then
+# removes `<package>-*` from every `.fingerprint` folder under the target directory (`cargo clean -p` reaches only
+# the main folders; trybuild keeps its own build in `<target>/tests/trybuild`, where its generated `<member>-tests`
+# packages are not in the metadata and only this sweep removes them), then checks that none is left: the exit status of `cargo clean` proves nothing, it
+# can remove nothing and exit 0. With `prebuilt` the prebuilt node goes too, checked afterwards. The third-party
+# output of the volume stays. It refuses BEFORE removing anything, with exit 3, when `cargo metadata` fails or is
+# unsafe (not absolute, the root, a `..` part, an unsafe package name) or when `target` is not the target
+# directory of the metadata. Exit 0 swept and checked, 1 a step failed, 2 a bad argument.
+ci-crate-clean-only target prebuilt="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target={{ quote(target) }} prebuilt={{ quote(prebuilt) }}
+    refuse() { echo "ci-crate-clean-only: $*: nothing was removed" >&2; exit 3; }
+    [[ -z $prebuilt || $prebuilt == prebuilt ]] || { echo "ci-crate-clean-only: the second argument is empty or exactly 'prebuilt'" >&2; exit 2; }
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    cargo metadata --format-version 1 --locked --all-features >"$work/metadata.json" || refuse "cargo metadata failed"
+    python3 -I - "$work/metadata.json" >"$work/inputs" <<'PY' || refuse "the cargo metadata is not safe to sweep on"
+    import json
+    import re
+    import sys
+
+
+    def die(message):
+        sys.stderr.write("ci-crate-clean-only: %s\n" % message)
+        sys.exit(2)
+
+
+    try:
+        with open(sys.argv[1], encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError) as exc:
+        die("cannot read the cargo metadata: %s" % exc)
+    if not isinstance(data, dict):
+        die("the cargo metadata is not a JSON object")
+    members, packages, target = data.get("workspace_members"), data.get("packages"), data.get("target_directory")
+    if not isinstance(members, list) or not members or not isinstance(packages, list) or not packages:
+        die("the cargo metadata has no workspace_members or no packages")
+    if not isinstance(target, str) or not target.startswith("/") or target.rstrip("/") == "" or ".." in target.split("/") or "\n" in target:
+        die("unsafe target_directory %r (want an absolute path, not the root, no .. part)" % (target,))
+    safe_name = re.compile(r"^[a-z0-9_][a-z0-9_-]*$")
+    member_ids, found, names = set(members), set(), set()
+    for package in packages:
+        if not isinstance(package, dict) or not isinstance(package.get("name"), str) or "source" not in package:
+            die("a package entry without a name or a source key")
+        is_member = package.get("id") in member_ids
+        if is_member:
+            found.add(package["id"])
+        if package["source"] is None or is_member:
+            if not safe_name.match(package["name"]):
+                die("unsafe package name %r" % package["name"])
+            names.add(package["name"])
+    if found != member_ids:
+        die("workspace_members without a package entry")
+    print(target.rstrip("/"))
+    print("\n".join(sorted(names)))
+    PY
+    mapfile -t inputs <"$work/inputs"
+    metadata_target=${inputs[0]}
+    names=("${inputs[@]:1}")
+    [[ $metadata_target == "$target" ]] || refuse "$target is not the target directory of the metadata ($metadata_target)"
+    [[ ${#names[@]} -gt 0 ]] || refuse "the cargo metadata names no package to clean"
+    echo "ci-crate-clean-only: ${#names[@]} packages under $target"
+    # The root of a docker volume has no cache directory tag and `cargo clean` refuses it: write cargo's own.
+    mkdir -p "$target"
+    [[ -e $target/CACHEDIR.TAG ]] || printf 'Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n' >"$target/CACHEDIR.TAG"
+    clean=(); for name in "${names[@]}"; do clean+=(-p "$name"); done
+    cargo clean --locked "${clean[@]}"
+    find "$target" -type d -name .fingerprint -prune -print0 >"$work/folders"
+    mapfile -d '' folders <"$work/folders"
+    match=(); for name in "${names[@]}"; do match+=(-o -name "$name-*"); done
+    match=("${match[@]:1}")
+    if [[ ${#folders[@]} -gt 0 ]]; then
+        find "${folders[@]}" -mindepth 1 -maxdepth 1 \( "${match[@]}" \) -prune -exec rm -rf -- {} +
+        left=$(find "${folders[@]}" -mindepth 1 -maxdepth 1 \( "${match[@]}" \) -print)
+        [[ -z $left ]] || { printf 'ci-crate-clean-only: a package fingerprint survived the sweep: %s\n' "$left" >&2; exit 1; }
+    fi
+    echo "ci-crate-clean-only: ${#folders[@]} .fingerprint folders swept and checked"
+    if [[ -n $prebuilt ]]; then
+        rm -rf -- "$target/prebuilt"
+        if [[ -e $target/prebuilt || -L $target/prebuilt ]]; then echo "ci-crate-clean-only: $target/prebuilt is still there after its removal" >&2; exit 1; fi
+        echo "ci-crate-clean-only: $target/prebuilt removed"
+    fi
 
 # Group-run mutants, generated rows (docs/dev.md, "Group-run mutants"): cargo-mutants 27.1.0 is the tool; the
 # only own code is the diff it reads. Both recipes run through ./dev on the group volume, from the group worktree:

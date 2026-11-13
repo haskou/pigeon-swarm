@@ -91,7 +91,7 @@
 # Prebuilt node (PS-1126). The tests that run the real `pigeon-node` read its path
 # from `PIGEON_NODE_BIN` and never start a build, so they are plain tests: they
 # leave `nested-cargo` and keep only the Argon2 group their profile calls need.
-# `just node-prebuild` (also run by `just test`, `tools/dev/ci-crate.sh` and
+# `just node-prebuild` (also run by `just test`, the card-tier recipe `card-test` and
 # `tools/dev/mutants-hand.sh`) builds the node with its own `cargo build --locked
 # -p pigeon-node`, never in the invocation that builds the tests, so the
 # `test-support` features of the dev-dependencies are not unified into it.

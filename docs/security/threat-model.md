@@ -597,6 +597,20 @@ which the owner's devices and the reconciliation between nodes are meant to offe
 are not affected by one node's disk. A user who suspects a node's disk was tampered with should stop using that node.
 Detecting the edit on the node itself is not a goal of v1.
 
+**An uninitialised-memory read through a planted `-wal` file (RUSTSEC-2026-0459, CVE-2026-119375), closed by the upgrade to `rusqlite` 0.42.0.**
+`SQLite` before 3.54.0 returns uninitialised page-cache memory when a database is opened beside a `-wal` file whose page
+size differs from the database's. Precondition: write access to the data directory, which is this section's attacker.
+Severity by path: the node's `records.db` (a WAL database whose query results are served to peers, so stale process
+memory could leave the node) is MEDIUM; the store's SQLCipher profile database (rollback journal in `DELETE` mode, the
+header is encrypted) is LOW. `rustix` 1.1.5 (RUSTSEC-2026-0486, an unsound extended-attribute call) is LOW: no code of
+the workspace calls it. Closed by that upgrade: `rusqlite` 0.42.0 with `libsqlite3-sys` 0.40.0 bundles `SQLite` 3.54.1 in both
+build shapes (the plain bundled build of `pigeon-node` alone, and the SQLCipher build of `pigeon-store`, from
+`sqlcipher-src` 420.0.0, SQLCipher 4.20.0), and `rustix` is 1.1.6. Two tests pin the linked library by reading
+`sqlite_version()` from the connection: `database::tests::the_linked_sqlite_of_a_keyed_connection_is_3_54_0_or_later`
+(store) and `records::database_tests::the_writer_is_a_wal_connection_on_sqlite_3_54_0_or_later` (node). `rusqlite`
+0.41 was refused: its `sqlcipher-src` carries `SQLite` 3.53.4, still affected, while `cargo deny` would have turned
+green.
+
 ### 2.9 Denial of service against a node: open residuals
 
 Every node sits behind a connection gate with fixed defaults: 512 established incoming connections, 128 incoming
@@ -1143,3 +1157,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-11 | [ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: a rolled-back profile still reuses message keys, but every plain ratchet message now has fresh bytes in its first cipher block (padding version 2, [spec §3.11.2](../architecture/v1-design.md#3112-plain-ratchet-padding-padding-version-2); [ADR 0013](../adr/0013-randomness.md) row 31), and a session-starting one already had them (its signed binding), so an observer of the mailbox sees no more than a repeated ratchet header (a counter sent twice), not which leading blocks two payloads share; the refused repeated counters and the re-opened read blobs stay. |
 | 2026-11-11 | [ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2) | Section 2.12: a fifth residual, "False identity conflict" (a quantum forger of `XEdDSA` makes the contacts that pinned an account mark it changed; availability only; signed by the user with decision U1 of 2026-11-07; closed by the crypto-agility review of each gate, Gate M5, once a post-quantum identity root exists; bounded by the PQ verification string of M4), added at the end of the section, in the form of section 2.9; the introduction says five things instead of four. Section 3: the proof of an identity conflict listed as a custom construction. No other text changed |
 | 2026-11-12 | [Spec §3.4](../architecture/v1-design.md#34-invariants-on-secrets) | Sections 2.2 and 2.4: section 2.4 states that `mlock` and `MADV_DONTDUMP` are not built yet and that secret buffers are plain zeroizing boxes; section 2.2 adds one residual, "Secret pages can reach swap or a hibernation image" (MEDIUM, closed by the locked-memory port card of M2, Gate M2). No other text changed |
+| 2026-11-13 | [ADR 0006 §2.3](../adr/0006-openmls-for-communities.md#23-storage) | Section 2.8: the advisory RUSTSEC-2026-0459 (`SQLite` uninitialised memory through a planted `-wal` file) and RUSTSEC-2026-0486 (`rustix`), their severity per path and their closing by the upgrade to `rusqlite` 0.42.0 (`SQLite` 3.54.1 on both build shapes, `rustix` 1.1.6, two pinning tests). No other text changed |

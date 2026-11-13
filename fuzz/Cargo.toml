@@ -31,7 +31,7 @@ zbus = { version = "=6.2.1", default-features = false, features = ["default-rt"]
 pigeon-platform = { path = "../crates/platform" }
 # `net` sends descriptors with SCM_RIGHTS from the fake bus, `fs` checks that the profile folder of the
 # create chain is on tmpfs. Both are modules of the one `rustix` the product already resolves.
-rustix = { version = "1.1.5", default-features = false, features = ["std", "net", "fs"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "net", "fs"] }
 
 # The lints of the product workspace (root `Cargo.toml`), except `unsafe_code`: deny, not forbid, so the
 # two reviewed sites (`Message::from_bytes`, the one `set_var` before any thread) carry an `expect`.

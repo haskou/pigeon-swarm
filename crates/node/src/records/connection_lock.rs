@@ -101,7 +101,7 @@ fn token_of(connection: &Connection) -> Result<Option<i64>, RecordStoreError> {
 ///
 /// # Errors
 /// [`RecordStoreError::Database`] when SQLite refuses a step.
-pub(super) fn lock_writer(connection: &Connection) -> Result<(), RecordStoreError> {
+pub(super) fn lock_writer(connection: &mut Connection) -> Result<(), RecordStoreError> {
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
     connection.execute_batch(&format!(
         "CREATE TEMP TABLE {TOKEN_TABLE} (token INTEGER NOT NULL);
@@ -115,11 +115,11 @@ pub(super) fn lock_writer(connection: &Connection) -> Result<(), RecordStoreErro
 ///
 /// # Errors
 /// [`RecordStoreError::Database`] when SQLite refuses a step.
-pub(super) fn lock_reader(connection: &Connection) -> Result<(), RecordStoreError> {
+pub(super) fn lock_reader(connection: &mut Connection) -> Result<(), RecordStoreError> {
     install(connection, NEXT_TOKEN.fetch_add(1, Ordering::Relaxed))
 }
 
-fn install(connection: &Connection, token: i64) -> Result<(), RecordStoreError> {
+fn install(connection: &mut Connection, token: i64) -> Result<(), RecordStoreError> {
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     connection.authorizer(Some(move |context: AuthContext<'_>| {
         authorize(context, token)

@@ -61,13 +61,13 @@ prost-build = "0.14.4"
 rand = "0.10.3"
 # `nix` reads the peer credentials of the Secret Service socket in `pigeon-platform` (PS-982, ruling
 # SL-ASK-PS023): `UnixCredentials` holds a plain `pid_t`, so a peer in another pid namespace (pid 0) is a
-# valid value, where `rustix` 1.1.5 `socket_peercred` builds a non-zero `Pid` from it (rustix issue 1698).
+# valid value, where `rustix` 1.1.6 `socket_peercred` builds a non-zero `Pid` from it (rustix issue 1698).
 # 0.30.1 is the version already in the lockfile (through `rtnetlink`); `socket` is the only feature used.
 nix = { version = "=0.30.1", default-features = false, features = ["socket"] }
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.42.0", features = ["bundled"] }
 # `rustix` is the safe wrapper over `setrlimit` and `prctl` (platform crate,
 # process hardening); `process` is the only feature used.
-rustix = { version = "1.1.5", default-features = false, features = ["std", "process"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tempfile = "3.27.0"

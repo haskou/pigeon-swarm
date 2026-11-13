@@ -37,6 +37,53 @@ fn trigger_sql(connection: &Connection, name: &str) -> Option<String> {
         .ok()
 }
 
+/// `major.minor.patch` of a `SQLite` version text, as numbers: a text compare
+/// would put `3.9.0` above `3.54.0`.
+fn parse_version(text: &str) -> (u64, u64, u64) {
+    let mut parts = text.split('.').map(|part| part.parse::<u64>().unwrap());
+    let mut next = || parts.next().unwrap();
+    (next(), next(), next())
+}
+
+#[test]
+fn a_version_is_compared_by_number_and_not_by_text() {
+    assert!(parse_version("3.9.0") < parse_version("3.54.0"));
+    assert!(parse_version("3.53.4") < parse_version("3.54.0"));
+    assert!(parse_version("3.54.1") >= parse_version("3.54.0"));
+    assert!(parse_version("3.100.0") > parse_version("3.54.0"));
+}
+
+/// RUSTSEC-2026-0459 (PS-1196): `SQLite` before 3.54.0 returns uninitialised
+/// page-cache memory for a database opened beside a `-wal` file of another
+/// page size, and the records database of a node is a WAL database whose rows
+/// are served to peers. The writer, as `open` leaves it (locked), is in WAL
+/// mode with `synchronous = FULL` (2), and the library it runs on is 3.54.0 or
+/// later: read from the connection, so it is the linked library and not a
+/// header constant, the lockfile or the crate metadata. Run with `-p
+/// pigeon-node` alone it is the plain bundled `SQLite`; run with the
+/// workspace it is the `SQLCipher` build the store links.
+#[test]
+fn the_writer_is_a_wal_connection_on_sqlite_3_54_0_or_later() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = open(&directory.path().join("records.db"));
+    let writer = database.writer();
+
+    let journal_mode: String = writer
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    let synchronous = count(&writer, "PRAGMA synchronous");
+    let version: String = writer
+        .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+        .unwrap();
+
+    assert_eq!(journal_mode, "wal");
+    assert_eq!(synchronous, 2, "FULL");
+    assert!(
+        parse_version(&version) >= (3, 54, 0),
+        "the linked SQLite is {version}, RUSTSEC-2026-0459 is fixed in 3.54.0"
+    );
+}
+
 #[test]
 fn a_fresh_database_has_recursive_triggers_on_for_its_writer_and_reader() {
     let directory = tempfile::tempdir().unwrap();

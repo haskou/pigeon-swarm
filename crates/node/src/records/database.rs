@@ -81,10 +81,10 @@ impl RecordDatabase {
         let transaction = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
         create_schema(&transaction)?;
         transaction.commit()?;
-        connection_lock::lock_writer(&writer)?;
-        let reader = connect(path)?;
+        connection_lock::lock_writer(&mut writer)?;
+        let mut reader = connect(path)?;
         reader.execute_batch("PRAGMA query_only = ON;")?;
-        connection_lock::lock_reader(&reader)?;
+        connection_lock::lock_reader(&mut reader)?;
         Ok(Self {
             writer: Mutex::new(writer),
             reader: Mutex::new(reader),

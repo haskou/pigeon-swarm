@@ -338,7 +338,98 @@ fn read_pragma(connection: &Connection, pragma: &'static str) -> Result<String, 
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use pigeon_crypto::kdf::UnlockBudget;
+    use pigeon_crypto::local_protection::database_key::create_database_key;
+    use pigeon_crypto::local_protection::{
+        PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
+    };
+    use pigeon_crypto::password::Password;
+    use pigeon_platform::memory::{MemInfo, MemoryProbe};
+    use pigeon_platform::monotonic::ManualMonotonicClock;
+
     use super::*;
+
+    struct UnknownMemory;
+
+    impl MemoryProbe for UnknownMemory {
+        fn read(&self) -> Option<MemInfo> {
+            None
+        }
+    }
+
+    /// A database created with a real key of the chain (Argon2id at the test
+    /// cost, then `create_database_key`), as every profile is.
+    fn keyed_database(directory: &Path) -> Database {
+        let password = Password::for_set("database unit test password").expect("password");
+        let (memory, clock, gate) = (
+            UnknownMemory,
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
+            UpgradeGate::new(),
+        );
+        let environment = UnlockEnvironment {
+            password_rule: PasswordRule::Optional,
+            memory: &memory,
+            clock: &clock,
+            budget: UnlockBudget::DEFAULT,
+            upgrade_gate: &gate,
+            kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
+        };
+        let (root_key, _) = create_password_only(&password, &environment).expect("root key");
+        let (database_key, _) = create_database_key(&root_key).expect("database key");
+        Database::create(&directory.join("profile.db"), &database_key).expect("create database")
+    }
+
+    /// `major.minor.patch` of a `SQLite` version text, as numbers: a text
+    /// compare would put `3.9.0` above `3.54.0`.
+    fn parse_version(text: &str) -> (u64, u64, u64) {
+        let mut parts = text
+            .split('.')
+            .map(|part| part.parse::<u64>().expect("a number"));
+        let mut next = || parts.next().expect("three parts");
+        (next(), next(), next())
+    }
+
+    #[test]
+    fn a_version_is_compared_by_number_and_not_by_text() {
+        assert!(parse_version("3.9.0") < parse_version("3.54.0"));
+        assert!(parse_version("3.53.4") < parse_version("3.54.0"));
+        assert!(parse_version("3.54.1") >= parse_version("3.54.0"));
+        assert!(parse_version("3.100.0") > parse_version("3.54.0"));
+    }
+
+    /// RUSTSEC-2026-0459 (PS-1196): `SQLite` before 3.54.0 returns
+    /// uninitialised page-cache memory for a database opened beside a `-wal`
+    /// file of another page size. The version is read from the keyed
+    /// connection of a profile, so it is the library the store links, and not
+    /// a header constant, the lockfile or the crate metadata.
+    #[test]
+    fn the_linked_sqlite_of_a_keyed_connection_is_3_54_0_or_later() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let database = keyed_database(directory.path());
+        let version: String = database
+            .connection
+            .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+            .expect("sqlite_version");
+        assert!(
+            parse_version(&version) >= (3, 54, 0),
+            "the linked SQLite is {version}, RUSTSEC-2026-0459 is fixed in 3.54.0"
+        );
+    }
+
+    /// The `SQLCipher` build of the store takes its cryptography from the
+    /// vendored `OpenSSL` and not from the libtomcrypt sources that
+    /// `sqlcipher-src` also carries (ADR 0006 section 2.3).
+    #[test]
+    fn the_cipher_provider_of_a_keyed_connection_is_openssl() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let database = keyed_database(directory.path());
+        assert_eq!(
+            database.pragma("cipher_provider").expect("cipher_provider"),
+            "openssl"
+        );
+    }
 
     /// Review SL-R-PS021 finding 1: the process-wide setting is on before any
     /// key exists: a fresh connection that was never keyed already reads it

@@ -51,6 +51,14 @@ allow = [
 confidence-threshold = 0.93
 # The list is written ahead of the dependencies that will need it.
 unused-allowed-license = "allow"
+# `sqlcipher-src` (the SQLCipher and SQLite C sources of the store, ADR 0006 section 2.3, PS-1196) is
+# "MIT AND BSD-3-Clause AND blessing AND WTFPL": MIT and BSD-3-Clause are allowed above; `blessing` (the
+# SQLite public-domain dedication) and `WTFPL` (a libtomcrypt source file) need this exception. Both are
+# permissive. It names this one crate, never a global allow; a second crate that needs a licence outside
+# the list is a new technical-director review.
+exceptions = [
+    { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
+]
 
 [licenses.private]
 # Our own crates are checked like any other (they say AGPL-3.0-only).
@@ -428,10 +436,6 @@ crate = "foldhash@=0.1.5"
 # hashbrown 0.15.5: pulled by petgraph 0.8.3. (0.17.1 stays unskipped.)
 [[bans.skip]]
 crate = "hashbrown@=0.15.5"
-
-# hashbrown 0.16.1: pulled by rsqlite-vfs 0.1.1. (0.17.1 stays unskipped.)
-[[bans.skip]]
-crate = "hashbrown@=0.16.1"
 
 # windows-sys 0.52.0: pulled by ring 0.17.14 and rustix 0.38.44 (PS-114). (0.61.2 stays unskipped.)
 [[bans.skip]]

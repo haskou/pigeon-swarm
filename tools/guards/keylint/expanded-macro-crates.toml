@@ -144,12 +144,12 @@ evidence = """from_str: src/macros.rs:81 is a macro name (ast_enum_from_struct!)
 
 [[crate]]
 package = "rusqlite"
-version = "0.40.2"
+version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23f2a97da3e3873c73cb2a2e71b35c40ff95e0b1eefa8d72d8499a6928c3b5b3"
+checksum = "a4edff0039f148731aee2fd80f76dbfeb12d204ab3d1c544838d34e02151049b"
 class = "declarative"
-reason = """Library with 18 macro_rules macros (params!, named_params!, the cfg_select! polyfill and the error and type-conversion helpers). params! and named_params! expand to run-time parameter arrays. cfg_select! (src/error.rs) turns caller-written cfg predicates into cfg and cfg(not()) twins of the caller's own output, it joins nothing. No macro body names clippy, builds an identifier, or reads environment, argument, file, time or the compiler. No build script of rusqlite itself is part of its macros (the libsqlite3-sys build script is a separate package outside the expansion)."""
-evidence = """No hits for any pattern of the list in macro bodies. cfg in macro bodies: src/error.rs 13-26 the cfg_select! polyfill (cfg($cfg), cfg(not($cfg)) of the caller's meta)."""
+reason = """Library with 18 macro_rules macros (params!, named_params!, the cfg_select! polyfill and the error and type-conversion helpers; prepare_and_bind! and prepare_cached_and_bind! exist only under the rusqlite-macros feature, which no member enables). params! and named_params! expand to run-time parameter arrays. cfg_select! (src/error.rs) turns caller-written cfg predicates into cfg and cfg(not()) twins of the caller's own output, it joins nothing. No macro body names clippy, builds an identifier, or reads environment, argument, file, time or the compiler. No build script of rusqlite itself is part of its macros (the libsqlite3-sys build script is a separate package outside the expansion)."""
+evidence = """No hits for any pattern of the list in macro bodies. cfg in macro bodies: src/error.rs 11-26 the cfg_select! polyfill (cfg($cfg), cfg(not($cfg)) of the caller's meta). Read at 0.42.0 (checksum above): the pattern hits of the list are outside macro bodies (clippy `expect` attributes, std::fs and from_str in the vtab, chrono, hooks and sqlite_string modules); `err!` is crate-internal and has no `macro_export`."""
 
 [[crate]]
 package = "tokio"

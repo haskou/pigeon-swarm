@@ -70,6 +70,15 @@ S4 found it fit, with the conditions of 2.6. The alternatives named by S4 stay a
   `pigeon-crypto` as a `PRAGMA key` statement, and `just guards` walks the dependency closure of every other crate
   so that no second path to OpenSSL appears (`tools/guards/crypto-exceptions.txt`; the only other entries are the
   `libp2p` transport toolkits of `node` and `sdk`, ADR 0004 section 6).
+- **The source carrier of SQLCipher (PS-1196).** `libsqlite3-sys` takes the SQLCipher and `SQLite` C sources from the
+  crate `sqlcipher-src` (420.0.0: SQLCipher 4.20.0 on `SQLite` 3.54.1), and no new cryptographic toolkit is linked:
+  `sqlcipher-src` also carries the libtomcrypt sources, but the native build does not compile them (the
+  vendored-OpenSSL arm of the `libsqlite3-sys` build script is taken, `PRAGMA cipher_provider` reads `openssl`, and a
+  store test pins it). Its licence is `MIT AND BSD-3-Clause AND blessing AND WTFPL`; `deny.toml` carries one exception
+  for this crate for `blessing` and `WTFPL`. The `rusqlite` feature of the SQLCipher route for `wasm32` would compile
+  libtomcrypt: it is not built in v1 (no `wasm32` build of `pigeon-store`), and building the store for `wasm32` needs an
+  amendment of this ADR first. The linked `SQLite` is pinned by a test that reads `sqlite_version()` (3.54.0 or later,
+  RUSTSEC-2026-0459).
 - `crates/store` sets `PRAGMA cipher_memory_security = ON` explicitly and a CI test asserts a non-empty
   `cipher_version` (the SQLCipher feature wins by Cargo feature unification today, which is an accident to pin).
 - **Unit of work** is the only way to call a mutating OpenMLS function: `BEGIN IMMEDIATE`, the operation,

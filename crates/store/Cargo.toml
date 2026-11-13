@@ -22,8 +22,8 @@ pigeon-platform = { workspace = true }
 # edge `pigeon-store` -> `pigeon-proto`, PS-500, PS-920).
 pigeon-proto = { workspace = true }
 # SQLCipher, built from the bundled sources with a vendored OpenSSL, so the
-# `./dev` image needs no system library (PS-021; SQLCipher 4.14.0 community,
-# measured). The workspace entry adds `bundled`; the SQLCipher feature wins in
+# `./dev` image needs no system library (PS-021; SQLCipher 4.20.0 community
+# on SQLite 3.54.1 from `sqlcipher-src`, PS-1196). The workspace entry adds `bundled`; the SQLCipher feature wins in
 # `libsqlite3-sys` (ADR 0006 section 2.3), and the tests pin that with a
 # non-empty `cipher_version`.
 rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"] }

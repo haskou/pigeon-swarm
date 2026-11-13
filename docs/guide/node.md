@@ -340,7 +340,7 @@ of requests dropped for a full class.
 ## Mailbox registrations and upgrading
 
 A mailbox is registered with a record signed by the mailbox's own key
-(ADR 0021 section 2.3). The node keeps the record with its version; a new
+(spec §4.5.3). The node keeps the record with its version; a new
 version replaces the old one, an older or equal one with different bytes is
 refused, and when a registration is removed the node keeps the highest version
 it had, so an old record cannot bring the mailbox back.
@@ -421,7 +421,7 @@ The node does not serve `/pigeon/mailbox/0` at all: a dial to it fails as an
 unsupported protocol, so a `Put` there is neither stored nor forwarded. A `Put`
 on that protocol carried no write proof, and `/1` reads the same mailboxes:
 accepting it would let anyone who knows a mailbox id fill a mailbox its owner
-reads, past the write grant and its revocation (ADR 0021 sections 2.5, 2.6 and
+reads, past the write grant and its revocation (spec §4.5.5 and §4.5.7 and
 2.12). Blobs reach a mailbox only through the signed write of
 `/pigeon/mailbox/1`. The node has no setting to
 forward writes to its peers.
@@ -430,7 +430,7 @@ forward writes to its peers.
 
 A `Put` on `/pigeon/mailbox/1` carries a blob, a timestamp in milliseconds and a
 signature by the mailbox's current write key over the mailbox id, the timestamp
-and the SHA-256 of the blob (ADR 0021 section 2.5). The node checks, in this
+and the SHA-256 of the blob (spec §4.5.5). The node checks, in this
 order, and stores nothing until the signature verified:
 
 1. A request with the `replica` flag from a connection without replica treatment
@@ -524,7 +524,7 @@ defaults), without the overhead of the database file.
 
 A stranger who knows an account and a device can leave one first message for
 it, through a node that holds that device's one-time prekeys (the device's
-*custodian*; ADR 0021 section 2.7). The node serves this on `/pigeon/mailbox/1`:
+*custodian*; spec §4.5.8). The node serves this on `/pigeon/mailbox/1`:
 
 - `ReserveIntro` gives a single-use ticket when the intro limiter allows it
   (`--intro-requester-per-hour`, `--intro-target-per-hour`,

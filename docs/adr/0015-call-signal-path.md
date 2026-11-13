@@ -33,7 +33,7 @@ Facts this note builds on:
 - The mailbox protocol stores opaque padded blobs under random 256-bit ids and **nothing is deleted by time** (spec
   §4.5). That is wrong for a ringing call: a stored invitation would ring days later.
 - A mailbox is registered and read with a mailbox key: a fresh random key per mailbox that is not the device
-  authentication key and is in no public record (spec §4.5, ADR 0021 §2.1), so a node cannot match a mailbox id to a
+  authentication key and is in no public record (spec §4.5, spec §4.5.1), so a node cannot match a mailbox id to a
   device or an `AccountId` by any key. This note does not build on the mailbox key either: the listen key of 2.3 is
   just as unlinked, and it is kept apart from the mailbox so that a call signal never touches mailbox state.
 - A node already has a connection gate, a per-connection request bucket (10 per second, burst 20), a source prefix
@@ -136,8 +136,7 @@ What it can still do by network-level means: the listener's IP and `PeerId` are 
 mailbox on the same node, so a node that serves both can match the two by connection, not by any record. That is the
 IP-level linking every gateway already has (spec §4.8, gateway row), not a new link in the records. The mailbox key
 is random and in no record (ADR 0021), so the match cannot reach the account through a key; it reaches it only by IP
-and timing, which is also what links a mailbox to its owner. A client therefore keeps `Listen` (class U, ADR 0021
-§2.13) off the connections that carry named requests.
+and timing, which is also what links a mailbox to its owner. A client therefore keeps `Listen` (class U, spec §4.5.12) off the connections that carry named requests.
 
 ### 2.6 TTL, no storage, limits
 
@@ -565,4 +564,4 @@ If accepted, the implementation is a separate card after the call ADR: `pigeon-p
 | 2026-10-24 | PS-359 (rework) | 2.8.3: a lying gateway can observe as well as deny (new power, not only denial); client-side checks and the LAN residual; the two-gateway union defined; 2.8.5 holds for a lying gateway only as far as the gateway is honest; 2.8.2 step 2 and 2.8.4 point to the gateway and to the O6 follow-up (PS-361) |
 | 2026-10-24 | PS-361 | 2.8.4 corrected: the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1), so the gateway resolves signal nodes in the public network too (same request as 2.8.3), with a table against a client-side Kademlia query (not recommended) and the forwarding fallback; what the gateway learns, what a lying gateway can do, amplification bounds instead of the enumeration budget, private ranges refused in the public network; the A/B/C table now describes what the gateway reads; 2.3, 2.8.2, 2.8.5, 2.8.6, 2.8.7, section 3 and O6 follow; values proposed |
 | 2026-10-24 | PS-361 (rework) | 2.8.4: the derived key is stable per `signal_id`, so the gateway links asks over time (rotation is the only mitigation; a second gateway spreads the key); the client never uses its gateway as a signal node (also 2.8.3); address filter before every gateway dial (globally routable only, CGNAT, documentation, 6to4, Teredo added) with per-target bounds; amplification limits table (values to be set), per-connection counters are fairness only, cache cap with counted eviction, the gateway as a lookup proxy; S8 latency under Cost; 2.8.6 and section 3 follow |
-| 2026-10-24 | PS-507 | Aligned with ADR 0021: the mailbox key is a random key per mailbox, no longer the device authentication key (Context, 2.5 network-level note, alternative 2 of section 5); the `Listen` request is class U (ADR 0021 §2.13). The design of the listen key is unchanged |
+| 2026-10-24 | PS-507 | Aligned with ADR 0021: the mailbox key is a random key per mailbox, no longer the device authentication key (Context, 2.5 network-level note, alternative 2 of section 5); the `Listen` request is class U (spec §4.5.12). The design of the listen key is unchanged |

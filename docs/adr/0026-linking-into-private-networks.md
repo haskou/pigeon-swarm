@@ -23,9 +23,9 @@ the new device must still do two things in the **account's own networks** (spec 
 - **R3**: fetch the account's `DeviceList` before its one send, to check that the initiator key is still the active
   holder;
 - **the step-3 reply**: a `Put` into the existing device's own mailbox, with the grant whose sender is the existing
-  device (ADR 0021 §2.7 step 3).
+  device (spec §4.5.8 step 3).
 
-It must also register its own mailboxes, one per network of the account (ADR 0021 §2.3, class U), before it sends the
+It must also register its own mailboxes, one per network of the account (spec §4.5.3, class U), before it sends the
 reply, because the reply carries their grants. For an account whose networks are all private, every one of these
 requests goes to a private network. ADR 0025 §2.13 F-R2a records the gap as "the new device has no `pnet` key and no
 membership certificate".
@@ -50,7 +50,7 @@ credential:
   The account's `IdentityDoc` lists the network and the network's nodes hold it; a new device of that account is not a
   new identity there (ADR 0014 §2.4: an update of a known account is accepted).
 - The requests the new device needs are all ordinary client requests: a `DeviceList` fetch and a `Put` (class N), and
-  mailbox registrations (class U) (ADR 0021 §2.13). None of them asks for anything beyond the client endpoint.
+  mailbox registrations (class U) (spec §4.5.12). None of them asks for anything beyond the client endpoint.
 
 So the existing device of a private-only account reaches its networks with **no credential at all**, only with the
 **client-endpoint addresses** of some nodes of those networks. What the new device lacks is exactly that: an address.
@@ -71,8 +71,7 @@ private networks, for the same reason. The design below covers both.
 
 ### 1.3 Constraints
 
-- ADR 0018 §3.1: a fresh random client key per connection, one connection per node per class (as amended by ADR 0021
-  §2.13: class U and class N never mixed, and with two reachable nodes they go to different nodes, user decision Q3
+- ADR 0018 §3.1: a fresh random client key per connection, one connection per node per class (as amended by spec §4.5.12: class U and class N never mixed, and with two reachable nodes they go to different nodes, user decision Q3
   of 2026-10-24); no stable key that links the device's connections.
 - Spec §4.3.1: no hard-coded addresses of our own; a client finds nodes only through the layers above.
 - Spec §3.8.7: the provisioning is padded to exactly 258 048 bytes (LV8); the payload layout is strict, with one encoding; nothing in the provisioning is in clear outside the libsignal session.
@@ -152,7 +151,7 @@ Details in section 4; per-actor table in 4.6; revocation in 4.7; cost in section
 | New secret on the client | PSK | none | none | none | **none** |
 | What a private node learns beyond a normal device addition | a stable device `PeerId` | everything, in a permanent log | nothing | as H | **nothing (4.6)** |
 | Device removal | PSK rotation by majority | governance expel | — | — | **nothing to revoke (4.7)** |
-| Contradicts | spec §4.3, ADR 0003 §3.7, ADR 0018 §3.1 | ADR 0018 O8 (adds a gate where none exists) | — | — | **nothing, provided N9 sends class U and class N to different nodes when two are reachable (4.4, ADR 0021 §2.13, Q3); with one reachable node it uses it on separate connections, as that rule allows, and the linkage is residual H-R6** |
+| Contradicts | spec §4.3, ADR 0003 §3.7, ADR 0018 §3.1 | ADR 0018 O8 (adds a gate where none exists) | — | — | **nothing, provided N9 sends class U and class N to different nodes when two are reachable (4.4, spec §4.5.12, Q3); with one reachable node it uses it on separate connections, as that rule allows, and the linkage is residual H-R6** |
 
 ## 4. Option H in detail
 
@@ -162,7 +161,7 @@ For every network of the account's `IdentityDoc` **other than the public network
 **8** client-endpoint addresses of nodes that served that network to this device: first the nodes it connected to most
 recently with success, and **at least two distinct nodes per network** when it knows that many (a node is one `/p2p`
 peer id, so its QUIC and WebRTC-direct addresses count as one node): so the new device can send class U and class N to
-different nodes (4.4, ADR 0021 §2.13, Q3). The source is the device's known nodes: the addresses the user pasted or scanned (spec §4.3)
+different nodes (4.4, spec §4.5.12, Q3). The source is the device's known nodes: the addresses the user pasted or scanned (spec §4.3)
 and, once card PS-030 lands, its peer cache (spec §4.3.1 item 1). It includes an address only if it passes every rule
 of ADR 0010 §2.3.1 for a `client_addresses` entry (product shape: QUIC-v1, or WebRTC-direct with exactly one
 `certhash`; canonical bytes; refused address classes; Ed25519 identity `/p2p`), and it includes both shapes of a node
@@ -213,7 +212,7 @@ unchanged. Every integer is one byte; there are no varints.
 - **Room.** The trailer is built **before** the grants are chosen: the existing device writes the trailer first in its
   plan, then fills the remaining room with grant entries, and the entries that do not fit follow after step 4 as
   ordinary own-device messages through the new device's intro queue (`ReserveIntro`, `PutIntro`), never by `Put` into
-  a mailbox of the new device: ADR 0025 §2.8.6 (B3, C4) and ADR 0021 §2.5 item 1 and §2.11 (a mailbox write would tie
+  a mailbox of the new device: ADR 0025 §2.8.6 (B3, C4) and spec §4.5.5 item 1 and §2.11 (a mailbox write would tie
   the new device's mailbox to the account). Spec §3.8.7 sets the count rule (`total_grant_count > grant_count`).
   Without a reachable network the linking cannot finish, so hints take precedence over grants. At the worst case above
   about 172 000 bytes remain for grants (about 440 entries at the longest network id), at the typical case the room of
@@ -230,7 +229,7 @@ unchanged. Every integer is one byte; there are no varints.
 **E7a. The linking can finish.** Before E8 (the question and the password or presence gate), the existing device
 checks that at least one network of the account's `IdentityDoc` meets both:
 
-1. the device holds its **own** write grant for that network (its own mailbox there, ADR 0021 §2.5), which is where
+1. the device holds its **own** write grant for that network (its own mailbox there, spec §4.5.5), which is where
    the reply will be written; and
 2. the network is the public network, or the trailer it is about to write lists at least one address for it.
 
@@ -253,12 +252,12 @@ that cannot finish.
     (a mismatch is a failed dial, never a fallback to the unauthenticated node; the two shapes of one node are one
     node). It stops dialling that network at two. The public network, when the account lists it, is reached as any
     client reaches it.
-  - **One class per node when two are reachable** (ADR 0021 §2.13 Default, Q3). The first node kept for a network
+  - **One class per node when two are reachable** (spec §4.5.12 Default, Q3). The first node kept for a network
     takes class N (R3, the reply, the step-4 bundle naming account A); the second takes class U (mailbox
     registrations). When only one node of a network is reachable it takes both, on separate connections with separate
     fresh keys, one class per connection (residual H-R6).
   - **Mailboxes** (class U): it registers its mailbox in every network it reached, at that network's class U node
-    (ADR 0021 §2.3). A network it could not reach gets no mailbox now; the device registers it when it first reaches a node of that network, and the reply
+    (spec §4.5.3). A network it could not reach gets no mailbox now; the device registers it when it first reaches a node of that network, and the reply
     carries grants only for the mailboxes it registered (spec §3.8.9 already allows 0 to the number of networks).
   - **R3** (class N): the `DeviceList` fetch goes to the class N node of any reached network of the account.
   - **The reply** (class N, at that network's class N node): a `Put` into the existing device's mailbox of a reached network for which the payload
@@ -280,8 +279,8 @@ that cannot finish.
 | HV1 | addresses per network | at most 8: the `client_addresses` cap of ADR 0010 §2.3.1 (derived) |
 | HV2 | address bytes | 1 to 128, product shape: ADR 0010 §2.3.1 (derived) |
 | HV3 | networks in the trailer | at most the networks of the frame's `IdentityDoc` other than the public network: at most 63 when it lists the public network, 64 otherwise (`MAX_NETWORKS`, PS-020 Q1) (derived) |
-| HV4 | which addresses enter the set | most recent successful connection first, with at least two distinct nodes per network when known (derived from spec §4.3.1 item 1 and ADR 0021 §2.13, Q3); the encoding then orders them bytewise, which does not matter for security |
-| HV5 | nodes the new device keeps per network | at most 2, distinct `PeerId`s: one for class U, one for class N (ADR 0021 §2.13, Q3) (derived) |
+| HV4 | which addresses enter the set | most recent successful connection first, with at least two distinct nodes per network when known (derived from spec §4.3.1 item 1 and spec §4.5.12, Q3); the encoding then orders them bytewise, which does not matter for security |
+| HV5 | nodes the new device keeps per network | at most 2, distinct `PeerId`s: one for class U, one for class N (spec §4.5.12, Q3) (derived) |
 
 No new value is invented. The option itself is the user's decision D1 (section 8.1: H, 2026-10-25).
 
@@ -357,7 +356,7 @@ today (threat model §2.6).
 5. The trailer is used only after N4 to N6 and the safety-number confirmation; no dial happens before (4.4, H-T2).
 6. Each dial is authenticated by the address's `/p2p` peer id; a mismatch is a failure, never a fallback (4.4). The
    check proves the node's key, not its current membership of the network (H-T6, H-R5).
-6a. Class U and class N go to different hinted nodes when two are reachable (ADR 0021 §2.13, Q3); the existing device
+6a. Class U and class N go to different hinted nodes when two are reachable (spec §4.5.12, Q3); the existing device
    lists at least two distinct nodes per network when it knows them (4.1, 4.4).
 6b. The trailer never lists the public network id (4.2).
 7. **Tests PS-608 must ship** (real libsignal, no fake crypto; each refusal with a planted-bug control that skips the
@@ -397,7 +396,7 @@ today (threat model §2.6).
 | H-R2 | Stale hints (nodes left or moved) make linking fail; the seed was already sent | Fail closed (N9); E7a uses the most recent successful nodes; option M fallback; same seed residual as ADR 0025 R6 |
 | H-R3 | A browser new device needs a WebRTC-direct address; an existing native device may know only QUIC addresses of its gateways | The new device reports "no address for this browser" and falls back to M; linking from a device that knows both shapes avoids it |
 | H-R5 | R3 is answered by a node the existing device chose and the `/p2p` check cannot tell whether it is still a member: such a node can drop the reply, serve a stale but validly signed `DeviceList`, or take a `Register` that no member replicates | Not protected by this ADR; the same already holds for any client's peer cache (spec §4.3.1 item 1). Signed records stop forgery, not staleness or silence; the new device fails closed on silence (N9) and the next `DeviceList` fetch from a live node corrects staleness |
-| H-R6 | When only one node of a network is reachable it sees class U and class N from the new device, on separate connections with separate fresh keys, and can tie the registrations to account A by IP and time. **Across networks:** ADR 0021 §2.13 applies per network, and one node can serve several networks (spec §4.2, "Identity and networks"). A node that serves two of the account's networks can therefore be class N in one and class U in the other, and tie the new device's mailbox registrations to account A by IP and time | Accepted as ADR 0021 §2.13 allows one node when only one is reachable; avoided when the existing device lists two nodes (4.1). **Follow-up to ADR 0021 §2.13:** a general cross-network class rule for every client (one node never takes class N in one network and class U in another for the same device); this ADR does not add it |
+| H-R6 | When only one node of a network is reachable it sees class U and class N from the new device, on separate connections with separate fresh keys, and can tie the registrations to account A by IP and time. **Across networks:** spec §4.5.12 applies per network, and one node can serve several networks (spec §4.2, "Identity and networks"). A node that serves two of the account's networks can therefore be class N in one and class U in the other, and tie the new device's mailbox registrations to account A by IP and time | Accepted as spec §4.5.12 allows one node when only one is reachable; avoided when the existing device lists two nodes (4.1). **Follow-up to spec §4.5.12:** a general cross-network class rule for every client (one node never takes class N in one network and class U in another for the same device); this ADR does not add it |
 | H-R4 | The R7 metadata of ADR 0025 (the account adds a device) still goes to a public node for a private-only account | Unchanged by this ADR; it comes from LV11, not from F-R2a |
 
 ## 9. Changes in other documents (D1 = H)
@@ -422,7 +421,7 @@ D1 (8.1); the table that mapped each card requirement is in git 79d8b74.
 
 - Spec `docs/architecture/v1-design.md` §3.2, §4.2, §4.3, §4.3.1, §4.5, §4.6, §4.8.
 - ADR 0003 §3.1, §3.3, §3.7 (clients and the membership gate); ADR 0010 §2.3.1, §2.3.2 (`client_addresses`, O6);
-  ADR 0014 §2.4; ADR 0018 §1, §3.1, O8; ADR 0021 §2.3, §2.5, §2.13; spec §3.8.6 to §3.8.9, §3.8.12; spec §4.8; ADR 0025 §2.13, §2.14, R6, R7.
+  ADR 0014 §2.4; ADR 0018 §1, §3.1, O8; spec §4.5.3, §4.5.5 and §4.5.12; spec §3.8.6 to §3.8.9, §3.8.12; spec §4.8; ADR 0025 §2.13, §2.14, R6, R7.
 - `crates/proto/src/identity_records/limits.rs` (`MAX_NETWORKS` = 64, `MAX_NETWORK_ID_BYTES` = 255).
 
 ## 12. Amendments
@@ -431,8 +430,8 @@ D1 (8.1); the table that mapped each card requirement is in git 79d8b74.
 |---|---|---|
 | 2026-10-25 | PS-603 | ADR written: options P, G, U, M, H; H recommended with M as fallback; user decision D1 pending; status Proposed |
 | 2026-10-25 | PS-603 (user decision, relayed by the producer) | D1 = H with M as the fallback (8.1); section 9 keeps the H text only, the U variant withdrawn; status stays Proposed until the security-lead review |
-| 2026-10-25 | PS-603 (rework after security-lead review SL-R6, round 1 of 2) | N9 keeps up to two distinct hinted nodes per network, class N to one and class U to the other (ADR 0021 §2.13, Q3), and the existing device prefers two nodes (1.3, 3.6, 4.1, 4.4, 4.5 HV4 and HV5, 4.6, 7 item 6a, new residual H-R6); the trailer refuses the public network id and its count is capped at the non-public networks (4.2, HV3, 7 item 6b, H-T4, section 9 N3); H-T6 no longer claims the `/p2p` check proves membership, new residual H-R5, and 4.6 says a wrong-peer-id host learns the new device's IP; the dial order is bytewise and irrelevant to security (4.1); two tests added (7 item 7) |
-| 2026-10-25 | PS-603 (rework after security-lead review SL-R7, round 2 of 2) | Status set to Accepted (security-lead approval, round 2; D1 = H with M as fallback). The public network id is no longer cited as defined by spec §4.2: its byte value must be fixed in the spec before PS-024 is Ready (4.2, 4.4, section 9). H-R6 names the cross-network case and the follow-up to ADR 0021 §2.13. Four tests added (7 item 7). N9: "the first two" is by position in the list; step 4 goes to the class N node of each reached network (4.4) |
+| 2026-10-25 | PS-603 (rework after security-lead review SL-R6, round 1 of 2) | N9 keeps up to two distinct hinted nodes per network, class N to one and class U to the other (spec §4.5.12, Q3), and the existing device prefers two nodes (1.3, 3.6, 4.1, 4.4, 4.5 HV4 and HV5, 4.6, 7 item 6a, new residual H-R6); the trailer refuses the public network id and its count is capped at the non-public networks (4.2, HV3, 7 item 6b, H-T4, section 9 N3); H-T6 no longer claims the `/p2p` check proves membership, new residual H-R5, and 4.6 says a wrong-peer-id host learns the new device's IP; the dial order is bytewise and irrelevant to security (4.1); two tests added (7 item 7) |
+| 2026-10-25 | PS-603 (rework after security-lead review SL-R7, round 2 of 2) | Status set to Accepted (security-lead approval, round 2; D1 = H with M as fallback). The public network id is no longer cited as defined by spec §4.2: its byte value must be fixed in the spec before PS-024 is Ready (4.2, 4.4, section 9). H-R6 names the cross-network case and the follow-up to spec §4.5.12. Four tests added (7 item 7). N9: "the first two" is by position in the list; step 4 goes to the class N node of each reached network (4.4) |
 | 2026-10-30 | PS-606 (review SL-PS606, fix before Done) | Notes only, nothing decided. Section 9 quotes the spec §3.2 sentence "a node of a private network refuses the linking requests at its gate"; PS-606 rewrote it to the text of spec §3.8.5 "Private-network nodes" (PS-616: the handler answers `DENIED`, the client endpoint has no gate), so the quote in section 9 no longer matches the spec. **Open point:** 4.2 "Version" assumed that no code existed, but PS-024 already parses `provisioning_version` `0x01` without the trailer, so whether the trailer keeps `0x01` or comes as `0x02` is open for card PS-608 (criterion 6). The code cards of this ADR are now PS-608 (formerly PS-024, PS-683 duplicates it) |
 | 2026-11-07 | PS-1029 (technical-director TD-PS1029) | Body rewritten as the decision in force; no rule added, dropped or changed in meaning; headings and section numbers, sections 1 and 2, 3.4 "How", 3.5, the 3.6 rows P to H, 4.1 to 4.5 (but the 4.2 "Open point" card and the 4.2 "Version" bullet, K1), 4.7, section 5, section 7 (but the card of item 7), section 8 (the user decision D1 and residuals H-R1 to H-R6) and section 11 unchanged; contradictions K1 and K2 listed on the card with both texts, K1 ruled by the security lead, K2 by the producer (rows below) |
 | 2026-11-07 | PS-1029 (technical-director TD-PS1029, summary) | Header: "once decided" and the PS-603 review sentence cut, code card PS-608 and spec card PS-605 named, section 9 marked applied, History line added; section 3: options P and G (rejected) and U (not chosen) cut to their reasons, the Before column of the M table cut, M named the fallback of H by D1; 3.6: the rows "Changes PS-594" and "Changes PS-024" cut (section 6 states the effect on cards); history in git 79d8b74 |
@@ -440,5 +439,5 @@ D1 (8.1); the table that mapped each card requirement is in git 79d8b74.
 | 2026-11-07 | PS-1029 (technical-director TD-PS1029, summary) | 4.6: the Before column cut, the intro keeps the state before in one sentence (the four actors that learned nothing), the public node's cell says "unchanged from ADR 0025 §2.11 and R7"; section 9 (applied by PS-603 and PS-606) cut to where each text landed, the spec §4.8 "no change" sentence kept, which also retires the stale spec §3.2 quote that the 2026-10-30 row names; section 10 (compliance with design card PS-603, Done) cut to one paragraph; history in git 79d8b74 |
 | 2026-11-07 | PS-1029 (security-lead ruling SL-PS1029-RULE, K1) | 4.2 "Version" decided: the trailer comes as `0x02` and a reader refuses any other version, `0x01` included. `0x01` is the layout without the trailer that PS-024 built (Done 2026-10-28, `PROVISIONING_VERSION` = 1), and one version byte names one layout. Decided now, after PS-024 shipped, so the fallback clause of the 2026-10-25 text applies, as card PS-608 states (SL-PS736); this closes the open point of the 2026-10-30 row. `reply_version` and the overflow `batch_version` stay `0x01` (their layouts are unchanged). Code writes and reads `0x01` today; card PS-608 (criteria 6 and 8) moves it to `0x02` |
 | 2026-11-07 | PS-1029 (producer ruling, note 2026-11-07 15:42, K2) | 6 "Cost of H": "no spec value" now says that H adds no new spec value and needs the public network id that card PS-605 fixes in the spec (4.2) |
-| 2026-11-08 | PS-1093 (technical-director TD-PS1093; found by TD-PS1041, user rule 2026-11-08: the safest option, fixed where cohesive) | 4.2 "Room" and 7 item 7: the grants that do not fit the provisioning follow after step 4 through the new device's intro queue (`ReserveIntro`, `PutIntro`), as ADR 0025 §2.8.6 (B3, C4) and ADR 0021 §2.5 item 1 and §2.11 decide, never by `Put` into a mailbox of the new device (a mailbox write ties that mailbox to the account, ADR 0025 section 5, C3). The planned test is renamed `the_trailer_is_built_before_the_grants_and_overflow_grants_follow_through_the_intro_queue`. No rule changes; the text of 4.2 "Room" contradicted the decided ADR 0025 text. Card PS-608 criterion 1 states the intro-queue rule; its criteria 5 and 7 take the tests of 7 item 7 by reference |
+| 2026-11-08 | PS-1093 (technical-director TD-PS1093; found by TD-PS1041, user rule 2026-11-08: the safest option, fixed where cohesive) | 4.2 "Room" and 7 item 7: the grants that do not fit the provisioning follow after step 4 through the new device's intro queue (`ReserveIntro`, `PutIntro`), as ADR 0025 §2.8.6 (B3, C4) and spec §4.5.5 item 1 and §2.11 decide, never by `Put` into a mailbox of the new device (a mailbox write ties that mailbox to the account, ADR 0025 section 5, C3). The planned test is renamed `the_trailer_is_built_before_the_grants_and_overflow_grants_follow_through_the_intro_queue`. No rule changes; the text of 4.2 "Room" contradicted the decided ADR 0025 text. Card PS-608 criterion 1 states the intro-queue rule; its criteria 5 and 7 take the tests of 7 item 7 by reference |
 | 2026-11-08 | PS-1099 (technical-director TD-PS1099; SL-PS1092-REV FU1) | 8.2, H-R1: the adapted sealed sender that removes the clear headers is placed in milestone M4 (card PS-1081; spec §1, decision-log row of 2026-11-08), not Phase 2. The verdict (not protected in v1) is unchanged. No rule, value or wire change |

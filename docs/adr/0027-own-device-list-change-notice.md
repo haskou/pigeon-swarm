@@ -8,7 +8,7 @@
 - Closes: the open sentence of spec §3.2, "After a link": "How the notice reaches the other devices is not yet designed
   (own-device sync is Phase 2, §8); it needs a design before the linking cards that send it."
 - Reason (rule 1): user decision 2026-10-30 (SL-ASK-1030 Q4, option A).
-- Coordinates with: card PS-797 (in flight: ADR 0021 §2.6 amendment, every own-device revoke rotates the mailbox write
+- Coordinates with: card PS-797 (in flight: spec §4.5.7 amendment, every own-device revoke rotates the mailbox write
   keys of every remaining device). Cited by card only; this ADR does not depend on its final wording (section 2.8).
 - Date: 2026-10-30
 - Amendment PS-803 (user decision 2026-10-30, option A of review finding F1, SL-PS803): a lower device id for a held
@@ -320,7 +320,7 @@ code; answered notices stay as the history that Security and recovery may show.
 **Not silently dismissable.** A pending notice has no expiry, no timeout, no swipe-away and no "dismiss" or "dismiss
 all" operation. It leaves the pending state only through one explicit answer for one change id, `mine` ("I did this
 on another of my devices") or `not mine`. `not mine` opens the seed-exposure guidance SE-01 (new account, spec §3.5).
-The text of every notice says, as the seal notice does (ADR 0022 §2.6), that **if the user did not make this change,
+The text of every notice says, as the notice of a sealed own account does (spec §3.7.5; ADR 0022 §2.6), that **if the user did not make this change,
 someone else holds the recovery seed**, and it links to SE-01 whatever the answer. The answer is local: it is never
 sent, and it changes nothing in the account (no signature, no revocation, no network request).
 
@@ -330,7 +330,7 @@ and then runs the fetch of section 2.2, which may raise more.
 
 **The removed device.** From the commit of `ThisDeviceRemoved`, or of a revocation of its own key that was its own
 intended change, the device is in the **removed** state, whatever the answer: it signs nothing with its device key and
-sends nothing for the account, except what ADR 0022 §2.4 allows a revoked holder of the seed (the account seal). CB1
+sends nothing for the account, except the account seal and what spec §3.7.3 allows after it (ADR 0022 §2.4 gives the reason). CB1
 rule I2 already refuses a session start from a standby or revoked device and contacts refuse its other messages (spec §3.11.4 and the merge list, point 6.5); this ADR extends the refusal to every send, so nothing leaves for nobody. It does **not**
 wipe its data by itself: an automatic wipe would give every seed thief a remote wipe of the owner's history and
 evidence (alternative 5.5). It offers the guidance SE-01, deleting this device's profile, and linking again from a
@@ -474,9 +474,8 @@ notice is the time until the device next connects, unlocks, re-checks (O1, decid
 
 ### 2.8 Interaction with card PS-797 (write-key rotation on revoke)
 
-Card PS-797 (in flight, ADR 0021 §2.6 amendment) makes every remaining device rotate the write keys of its own
-mailboxes after an own-device revoke, after a random delay or at the next app open, on the separate connections of ADR
-0021 §2.13. The binding points for this ADR, whatever the final wording of PS-797:
+Card PS-797 (in flight, spec §4.5.7 amendment) makes every remaining device rotate the write keys of its own
+mailboxes after an own-device revoke, after a random delay or at the next app open, on the separate connections of spec §4.5.12. The binding points for this ADR, whatever the final wording of PS-797:
 
 1. **Two triggers, one rule.** The rotation starts in the transaction of every commit that newly revokes another key
    in the observed set, through either writer: (a) the observation step, for a revocation learned from a received
@@ -520,7 +519,7 @@ keep they already perform.
 ## 4. Residual risks
 
 - **R1. Detection, not prevention.** The seed holder acts first; the notice only tells the owner, whose remedy is a new
-  account (spec §3.5) and, if they choose, the account seal (ADR 0022).
+  account (spec §3.5) and, if they choose, the account seal (spec §3.7, ADR 0022).
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
   connect or unlock, or on another path. A device that stays unlocked and connected without reconnecting, or never
   comes online, notices late or never, and an attacker who controls every node the device reaches can withhold the
@@ -680,12 +679,12 @@ keep they already perform.
 
 - **O1. Decided (user, 2026-10-30; recommended by an independent security lead).** While the app is unlocked, the device
   re-checks the own `DeviceList` at a uniform random interval of 15 to 45 minutes, drawn per network. Each check uses its
-  own short-lived class N connection to a randomly picked node of the network (ADR 0021 §2.13), so no long-lived
+  own short-lived class N connection to a randomly picked node of the network (spec §4.5.12), so no long-lived
   connection and no fixed node ties the checks together. Any other fetch of the own list resets the timer. The interval is a validated
   client setting with a fixed protocol floor of 5 minutes. Nothing runs while the device is locked: the fetch at unlock
   covers that gap (R2). Spec §4.7 step 5 records it; a client card implements it and is proposed by the producer.
 
 ## 9. References
 
-Spec §3.1, §3.2, §3.5, §4.7, §8; ADR 0001 §2.9, §2.10; ADR 0011 §2.6; ADR 0014 §2.4, §2.9, §5; ADR 0021 §2.6, §2.13 (and card
-PS-797); ADR 0022 §2.4, §2.6; spec §3.8.7 to §3.8.10; threat model §2.2, §2.3, §2.6, §2.10.
+Spec §3.1, §3.2, §3.5, §4.7, §8; ADR 0001 §2.9, §2.10; ADR 0011 §2.6; ADR 0014 §2.4, §2.9, §5; spec §4.5.7 and §4.5.12 (and card
+PS-797); spec §3.7.3, §3.7.5 and ADR 0022 §2.4, §2.6; spec §3.8.7 to §3.8.10; threat model §2.2, §2.3, §2.6, §2.10.

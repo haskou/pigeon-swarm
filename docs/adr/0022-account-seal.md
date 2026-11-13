@@ -86,7 +86,7 @@ connections of its own, or a node could link those profiles to the exposed accou
 - The intro fallback is throttled by ADR 0021, with no exempt ticket class (a node cannot recognise a seal blob, so such
   a class would be a free write path for strangers; raising the prefix limits for everybody would give an attacker from
   one prefix that factor more tickets at every target; a "retry after" refusal would tell a prober which targets a node
-  serves, ADR 0021 §2.7). Own devices behind one prefix share a bucket and do not see each other's done records, so the
+  serves, spec §4.5.8). Own devices behind one prefix share a bucket and do not see each other's done records, so the
   contact devices told per hour can fall to `120 / D`: accepted, because it costs time, not safety (contacts also learn
   by paths 1, 2 and 6 and by the notice). By user decision of 2026-10-25, key deletion (2.9) waits for the
   queue by default and the user may delete now.
@@ -104,7 +104,7 @@ refused before any signature, so a sealed account costs a node less than an open
   `UNKNOWN_ACCOUNT` to others, anyone could learn which nodes an account owns and link the old account to the new one
   that later reclaims them. The node verifies after the answer, off the request path.
 - **A `SEALED` code is never proof**: a lying node could otherwise end any account for a client.
-- Intro requests for a sealed target get `DENIED`, not `SEALED`: the mailbox protocol has no such code and ADR 0021
+- Intro requests for a sealed target get `DENIED`, not `SEALED`: the mailbox protocol has no such code and spec §4.5.8
   requires one answer shape. The intro store is a separate file, so `PutIntro` re-reads the sealed state after its own
   commit, which covers every interleaving with the purge.
 - No node refuses a `Put` by the clear sender header: it is not authenticated to the node (a seed holder names another
@@ -252,7 +252,7 @@ new account belongs to the sealed one; IP and timing still link them (R8).
   it, with the handover first and an acknowledgement that names the freeze; Q7 no check at receive time. On 2026-10-25:
   deletion waits for the seal-only queue; the client pacing defaults are accepted (spec §1).
 - **Elsewhere.** The spec (§3.7 and its cross-references; card PS-545 also carries the F29 flow), the flow registry, ADR 0006 §2.4 (a seventh check for sealed accounts, the MLS seam), ADR 0011 §2.6 (the
-  seal-only exception), ADR 0012 V5 and V14, ADR 0014, ADR 0019 F4, ADR 0021 §2.7 and the threat model §2.6. The
+  seal-only exception), spec §3.12.2 V5 and V14, ADR 0014, ADR 0019 F4, spec §4.5.8 and the threat model §2.6. The
   implementing cards are on the board (PS-529 to PS-548, PS-574 to PS-577, PS-821, criteria on PS-040, PS-036, PS-042,
   PS-055, PS-187).
 - **Open, no value yet:** the reconciliation cadence of the pull (PS-904) and the retention of a closed request's seal

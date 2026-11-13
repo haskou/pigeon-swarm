@@ -288,7 +288,7 @@ entries only that crate may carry go below the marker. `Rule::ClippyBans` fails 
 reordered shared entry, on `allow-invalid`, on a missing root key or marker, on a member without its own file, on a
 `.clippy.toml`, on `CLIPPY_CONF_DIR` in a build file (see below), on a list entry that is a type alias (kind `type-alias`), starts
 with a Cargo rename key or names an unlocked package, and on a locked version of a pinned package that is not in
-`REVIEWED_PINS` (`tools/guards/src/lockfile/pins.rs`; ADR 0012 section 2.8 condition 10). What the text cannot show,
+`REVIEWED_PINS` (`tools/guards/src/lockfile/pins.rs`; spec §3.12.7 condition 10). What the text cannot show,
 that clippy resolves a path, is `tools/guards/tests/clippy_bans.rs`: clippy runs on
 `tools/guards/fixtures/clippy-bans/` (one planted use per entry, a build script and the never-spelled targets), each
 entry is reported exactly once, and on the repository, where every "does not refer to a reachable ..." warning must

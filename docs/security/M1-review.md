@@ -156,7 +156,7 @@ the host blocks and asks the user. Gate M2 means the "Gate M2" card, and "depend
   a burst of 5 and then 10 per hour per target. Probes are bounded by the request rate only.
 - *Why a residual:* the directory answers `NOT_FOUND` for a bundle the node does not hold
   (`crates/node/src/directory/service.rs`, `fetch_bundle`), so equalising `ReserveIntro` alone hides nothing. Whether
-  custody must stay secret at all is the question for the user on this row, which also reconciles ADR 0021 section 2.7
+  custody must stay secret at all is the question for the user on this row, which also reconciles spec §4.5.8
   with ADR 0014 section 2.11.
 - *Host:* "Node: verify the Register signature outside the store mutex and rate-limit Register", slice M1.3.
 - *Closing card:* the title card of L10, slice M2.6, Gate M2. Gate M2 depends on it: yes.
@@ -411,7 +411,7 @@ Cost before rejection and revocation timing do not apply: these run on the gate,
   already used.
 - *Bound.* The node does not bound it. The copy goes to the mailbox of the revoked device, which only that device can
   rotate, and a revoked device keeps reading its own mailboxes
-  ([ADR 0021 section 2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission), residual 1, the F07
+  ([spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation), residual 1, the F07
   window). The rotation after an own-device revoke protects the mailboxes of the remaining devices, not this one. The first
   verified list that reaches Alice ends it, and the `0x02` send path fetches none.
 - *Why medium.* The harm is the F07 window that ADR 0021 accepts for a contact that has not learned a revocation; the

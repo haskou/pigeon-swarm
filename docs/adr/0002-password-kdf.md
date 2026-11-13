@@ -604,7 +604,7 @@ Accepted risks (each is to be repeated in the threat model, spec §9):
   cost: it sees that two blobs repeat one ratchet header (a counter sent twice), not what they hold, because there is no outer layer until the adapted sealed sender (milestone M4, card PS-1081; spec §1, decision-log row of 2026-11-08). Attacker: whoever can put an old copy of the
   file back (the user restoring a backup, or a local writer of the profile directory who lacks the database key and
   can therefore only roll back, not edit). The version floor of the node does not bound it: the floor refuses a
-  superseded write key or grant (ADR 0021 section 2.6), and a ratchet state is neither (the same sentence is in
+  superseded write key or grant (spec §4.5.7), and a ratchet state is neither (the same sentence is in
   `docs/security/threat-model.md`, sections 2.2 and 2.4). Tests that pin the bound (`crates/sdk/src/profile/first_message/tests/sessions/rolled_back_profile.rs`, a real profile and real libsignal): `a_restored_profile_copy_shares_no_cipher_block_beyond_the_header_and_the_peer_refuses_the_repeat` (plain ratchet messages: one payload sent twice under the reused key shares no cipher block beyond the header, the repeated counter is refused, the next counter opens); `a_restored_session_starting_copy_shares_nothing_beyond_the_header`; `a_restored_copy_opens_a_blob_it_had_already_read`. The store has no monotonic counter (2.3) and a password-only profile has nowhere else to keep one, so the store alone cannot stop the key reuse and the replay; the row closes in PS-1157 (milestone M3), which detects a restored client profile copy and resets its session ratchets.
 
 ## 3. Consequences

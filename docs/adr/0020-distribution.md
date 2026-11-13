@@ -277,7 +277,7 @@ Options for the direct-download builds (store builds are updated by the store an
 | Option | How it works | Cost and risk |
 |---|---|---|
 | U0 (recommended for v1) | No updater and no version check. The user updates through the store or the package manager, or downloads the new release. | Users on old versions stay on old versions; a security release depends on the user hearing about it. No server of ours. |
-| U1 | The client shows "version X is available" from a **signed release record fetched through the Pigeon network** (a record under a well-known key, like the rendezvous records of ADR 0010), not from an HTTP server. The user installs by hand. | Needs a signature check in `crates/crypto` (a custom construction under review, spec §9), a record format versioned under ADR 0012, and a release key held by the user. No new server. Reveals nothing beyond an ordinary network read. |
+| U1 | The client shows "version X is available" from a **signed release record fetched through the Pigeon network** (a record under a well-known key, like the rendezvous records of ADR 0010), not from an HTTP server. The user installs by hand. | Needs a signature check in `crates/crypto` (a custom construction under review, spec §9), a record format versioned under spec §3.12.1, and a release key held by the user. No new server. Reveals nothing beyond an ordinary network read. |
 | U2 | A self-updating installer (Sparkle, AppImageUpdate, an `.appinstaller` feed). | Third-party update code in a security product, a signing key online or on a host of ours, a download host of ours, and an IP-revealing request to it. Not recommended. |
 
 If U1 is chosen, its ADR (F8) must specify: the **canonical form** of the signed release record (exact length,

@@ -573,7 +573,7 @@ stores it in that contact's mailbox.
 | `--card-out <path>` | no | none | Where to write this device's own contact card, so the recipient can write back. |
 
 Writing into the contact's mailbox needs the contact's write key, which only a
-grant from the contact gives (ADR 0021 section 2.5). This version receives no
+grant from the contact gives (spec §4.5.5). This version receives no
 grants yet, so `send` registers your inbox, writes `--card-out`, and then stops
 with exit code 1 and the reason `no write grant`.
 

@@ -80,7 +80,7 @@ bytes of each row are in the spec section of the last column.
 | `Profile` | `pigeon.profile.v1` | spec §3.9.2, §3.10.1 | spec §3.1; producer decision 2026-10-23 |
 | Governance-log operation | `pigeon.governance-op.v1` | spec §4.6.2 | spec §4.6; producer decision 2026-10-23 |
 | MLS binding certificate | `pigeon.mls-binding.v1` | ADR 0006 §2.4 | ADR 0006 §2.4 |
-| `LinkingBundle` | `pigeon.linking-bundle.v1` | spec §3.8.2 | spec §3.2; ADR 0021 §2.7; spec §3.8.2 |
+| `LinkingBundle` | `pigeon.linking-bundle.v1` | spec §3.8.2 | spec §3.2; spec §4.5.8; spec §3.8.2 |
 <!-- identity-signing-domains:end -->
 
 Three more identity-key domains wait for their design cards: the membership certificate (spec §4.2), the join request
@@ -117,7 +117,7 @@ first-byte rule, the registry scan, the table check of 2.2, the libsignal contex
 
 ### 2.6 The identity records and the first message (spec §3.10 and §3.11)
 
-Spec §3.1; dual signatures from ADR 0012 §2.8. The three numbered lists that other documents cite by point (merge
+Spec §3.1; dual signatures from spec §3.12.6. The three numbered lists that other documents cite by point (merge
 list, record check list, decrypt-then-bind list) are in the spec; the *bundle list* is the numbered list of "The device
 bundle record is not signed by the identity key" below (points 1 to 3). A label names an existing list and changes no
 rule.
@@ -135,8 +135,8 @@ rule.
   another PQ key is read only by `IdentityConflict::prove`, with the keys the reader pinned. Step 6, the version rule,
   is skipped on purpose: under `pigeon.identity-pq.v1` no record of the account, at any version, may carry another PQ
   key. A pin mismatch is required, so a record with the pinned PQ key goes to the verifier; the ML-DSA-65 signature is
-  required at its exact length and never checked; the result is never a verified record or a key to pin (ADR 0012
-  §2.8).
+  required at its exact length and never checked; the result is never a verified record or a key to pin (spec
+  §3.12.6).
 - **`IdentityDoc` carries no pointer** (user decision 2026-10-23): the `DeviceList` and the per-device bundles are found
   from the `AccountId` and the device id under the swarm keys. **`Profile`** (user decision 2026-10-23) has inline
   thumbnails of the exact slot size and descriptors (SHA-256, length, format, declared size) of the originals stored
@@ -241,8 +241,7 @@ byte, the sender's 33-byte identity key, the sender's device id). So the node th
 the `Put` reaches, already learns the sender's `AccountId` and device id for every blob, together with the mailbox id,
 the time and the padded size: "who sends to whom" is not protected until the adapted sealed sender of milestone M4
 (card PS-1081; spec §1, decision-log row of 2026-11-08, and §4.8). A mailbox is registered and read with its own
-mailbox key, a random key pair that is not the device authentication key and is in no record (spec §4.5; ADR 0021
-§2.1, user decision 2026-10-24), so the node that holds the registration learns neither the recipient device nor its
+mailbox key, a random key pair that is not the device authentication key and is in no record (spec §4.5, §4.5.1; user decision 2026-10-24), so the node that holds the registration learns neither the recipient device nor its
 account from a key. Registrations are local to the node today (`crates/node/src/registration.rs`,
 `RegistrationService`); spec §4.5 ("any node of the swarm can verify the signature") means replicas will hold the
 mailbox record too.
@@ -256,7 +255,7 @@ records, rejected (a custom construction that gives nothing B does not).
 1. B changes nothing that any node or observer learns (table below). A gives every node that stores or replicates the
    blob the sender's records without a fetch, also where it holds no copy: the ML-DSA key, the `network_ids` and every
    device authentication key the account ever listed, revoked ones included.
-2. **Stable-key linkage: withdrawn as a reason.** The mailbox key is a separate random key (ADR 0021 §2.1, §3.1), so
+2. **Stable-key linkage: withdrawn as a reason.** The mailbox key is a separate random key (spec §4.5.1, §3.1), so
    neither A nor B maps mailbox keys to accounts.
 3. The adapted sealed sender, a v1 card of milestone M4 (card PS-1081; spec §1, decision-log row of 2026-11-08), hides
    the sender from the node. Records in clear would name the sender, so A would have to be undone then; B already puts
@@ -278,7 +277,7 @@ records, rejected (a custom construction that gives nothing B does not).
 connection is linked. If the sender fetches the recipient's bundle and puts the first message on one connection to the
 same node, that node learns which mailbox belongs to which device without the mailbox key; the recipient's `Get`
 (signed by its random mailbox key) and its reply fetches are linked the same way if they share a connection. B does
-not change this. ADR 0021 §2.13 amends ADR 0018 §3.1 item 2: a client never sends its own-mailbox requests (class U)
+not change this. spec §4.5.12 amends ADR 0018 §3.1 item 2: a client never sends its own-mailbox requests (class U)
 and account-named requests (class N: directory fetches, the first-message `Put`, intro requests) on one connection,
 and by default sends them to different nodes (ADR 0018 §6). A mailbox key does not link a device's reads to an
 account across IP changes (ADR 0021 §3.1); what still links them is IP and timing.
@@ -464,17 +463,15 @@ The spike measures the signing, verification and second-open times; no rule here
 *Review checklist (security-lead rules), for B and decrypt-then-bind.*
 
 - **DoS cost before rejection.** A `Put` into a contact mailbox carries a signature by the write key that every node
-  checks before it stores the blob (ADR 0021 §2.5; `crates/node/src/mailbox_v1/write.rs`, `WriteService::put`, step 6,
+  checks before it stores the blob (spec §4.5.5; `crates/node/src/mailbox_v1/write.rs`, `WriteService::put`, step 6,
   at the same cost for an unknown mailbox), and a stranger's first message reaches the receiver only through the intro queue,
-  one blob per single-use ticket, under the ticket and rate limits and the separate intro budget of spec §4.5 (ADR 0021
-  §2.7). A mailbox id alone lets nobody store anything. Per admitted blob the receiver pays: the envelope decode; a
+  one blob per single-use ticket, under the ticket and rate limits and the separate intro budget of spec §4.5 (spec §4.5.8). A mailbox id alone lets nobody store anything. Per admitted blob the receiver pays: the envelope decode; a
   libsignal parse; a PQXDH decapsulation (Kyber1024 and X25519) only if the message names prekeys it holds; the unpad;
   a frame and record decode bounded by the plaintext; then at most two `XEdDSA` and two ML-DSA-65 verifications, the
   classical one first. The attacker pays a PQXDH initiation with any identity key and the public bundle. Bounded by the
   write-key holders (contacts), the intro tickets and their limits, the intro budget and the quota (spec §4.5, ADR 0021). A held contact's identical records cost no signature. A would verify
   first and then decrypt, for the same total. LOW, accepted.
-- **Bypass paths.** Two paths deliver a first message to a device: the `Put` into a contact mailbox (write proof, ADR
-  0021 §2.5) and the intro queue read by `ReadIntro` (ADR 0021 §2.7); both end in the same decrypt-then-bind step, as
+- **Bypass paths.** Two paths deliver a first message to a device: the `Put` into a contact mailbox (write proof, spec §4.5.6) and the intro queue read by `ReadIntro` (spec §4.5.8); both end in the same decrypt-then-bind step, as
   does the linking provisioning to a temporary identity (spec §3.11.5). The call-signal path (ADR 0015 §2.4) accepts a
   signal only under an existing session, so it never creates a session or carries records; that must stay so. Bridges
   never copy mailboxes (spec §4.7). On the outbound side a sender can attach only records its account signed: the

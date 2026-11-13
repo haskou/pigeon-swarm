@@ -23,10 +23,10 @@ These are the 14 rows of [spec §4.8](../architecture/v1-design.md#48-what-each-
 
 - **Gateway node.** Can learn or do: Your IP, which mailboxes you request, when, padded sizes. For a mailbox whose
   registration it holds: its mailbox key and write key, which are random and appear in no record, so not the device
-  or the account behind it ([ADR 0021 §2.1](../adr/0021-mailbox-write-permission.md#21-keys-and-identifiers)). It
+  or the account behind it ([spec §4.5.1](../architecture/v1-design.md#451-keys-and-identifiers)). It
   can still tie a mailbox to your account by the IP and timing of your account-named requests from the same address
   (the IP is not hidden in v1); the client never sends its own-mailbox requests and account-named requests on one
-  connection ([ADR 0021 §2.13](../adr/0021-mailbox-write-permission.md#213-connections-the-two-connection-rule-amends-adr-0018-31-item-2)).
+  connection ([spec §4.5.12](../architecture/v1-design.md#4512-connections-the-two-connection-rule)).
   For every blob: the sender's account and device id, from the envelope header in clear. Cannot: Content, keys,
   password; the device or account behind a mailbox from any key or record.
 - **Swarm node.** Can learn or do: That a mailbox exists and its padded volume; its two random public keys; for every
@@ -143,7 +143,7 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
 - An attacker **without the database key** cannot move a row: the `SQLCipher` pages authenticate the record name and the
   value together. This attacker can only roll the whole file back to an older valid copy, which is the accepted risk R7
   above. The roll back is bounded by the version floor of the node: a rolled-back device holds a superseded write key
-  or grant, and the node refuses it ([ADR 0021 §2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission)).
+  or grant, and the node refuses it ([spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation)).
   That bound covers the registration and the write permission only, not the persisted session ratchets in the same
   file, which a rolled-back file rolls back too, so that later sends reuse message keys, which shows an observer of the
   mailbox no more than a repeated ratchet header (a counter sent twice), because every plain ratchet and session-starting
@@ -154,7 +154,7 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
 
 The argument holds only for a backend that authenticates the record name together with the value. The web store has no
 such page authentication, so it must bind the record name into the AEAD of each record. That is the work of the web
-store card named in [ADR 0021 §2.5](../adr/0021-mailbox-write-permission.md#25-the-write-permission-of-a-mailbox), and
+store card named in [spec §4.5.5](../architecture/v1-design.md#455-the-write-permission-holders-grants-accepting-a-grant-the-store-rules), and
 until it is done the web store does not meet this rationale. The store rules for received grants are in the same section.
 
 **Secret pages can reach swap or a hibernation image.** There is no `mlock` and no `MADV_DONTDUMP` yet, and secret
@@ -336,7 +336,7 @@ history writes against a revoked device. No history object is sent to a node bef
   device holds the seed.
 - **Mailbox access on honest nodes.** A mailbox is registered and read with its own random mailbox key, which only the
   device that made it holds, never with the device authentication key
-  ([ADR 0021 §2.1](../adr/0021-mailbox-write-permission.md#21-keys-and-identifiers);
+  ([spec §4.5.1](../architecture/v1-design.md#451-keys-and-identifiers);
   [spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)). A node therefore does not know which device a
   mailbox belongs to and does **not** refuse a revoked device's reads of its own mailboxes, and the remaining devices
   cannot remove them either. The wording of the user decision of 2026-10-24, that a revoked device loses mailbox reads
@@ -346,8 +346,8 @@ history writes against a revoked device. No history object is sent to a node bef
   own-device revocation does now:** every remaining device of the account always replaces the write key of each of its own
   mailboxes (one registration per mailbox and one grant-only message per grantee, as when a contact is blocked), after a random
   delay (uniform over 1 h to 48 h per mailbox) or at its next app open and never before the delay, with the registration on a class U connection and, when two nodes are reachable, on another node than the account-named
-  `DeviceList` traffic, so that the publish time of the `DeviceList` does not link the mailboxes to the account ([ADR 0021 §2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission),
-  [§2.13](../adr/0021-mailbox-write-permission.md#213-connections-the-two-connection-rule-amends-adr-0018-31-item-2)).
+  `DeviceList` traffic, so that the publish time of the `DeviceList` does not link the mailboxes to the account ([spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation),
+  [§4.5.12](../architecture/v1-design.md#4512-connections-the-two-connection-rule)).
   From the moment a node holds the new version, the write keys that the revoked device holds for those mailboxes are
   refused there. The rotation is not tied to a "stolen" mark. The bounds of the delay are decided (ADR 0021 Q12), and no
   code implements the rotation yet, so until it exists this page claims no protection
@@ -392,18 +392,18 @@ history writes against a revoked device. No history object is sent to a node bef
   included (received write keys are account-wide and travel only to active devices, at linking and, from Phase 2, by
   own-device sync); and the node purges the revoked key's intro queue and refuses its intro reads from the moment it
   holds a list that revokes the key (the window below)
-  ([ADR 0021 §2.6](../adr/0021-mailbox-write-permission.md#26-revocation-of-the-permission)).
+  ([spec §4.5.7](../architecture/v1-design.md#457-revocation-of-the-permission-blocking-own-device-revoke-the-rotation)).
 
 **The remedy is a new account.** When the seed may be in the wrong hands, the only thing that stops the holder is a
 new identity ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery), "rotating the identity amounts to creating a new account").
 The new account is not a move. The new account under the same seed that ADR 0012 §2.4 describes answers an algorithm
 change, and v1 has no such flow and moves no account; when the seed may be exposed, v1 shows "a guidance screen, not a migration"
-([ADR 0012 §2.4, "Same seed, new account"](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account);
+([spec §3.12.4, "Same seed, new account"](../architecture/v1-design.md#3124-what-forces-a-new-account);
 [spec §1, row "Seed exposure"](../architecture/v1-design.md#1-decisions)). A same-seed account would **not** stop a
 seed thief in any case, who can derive the new identity as well
 ([ADR 0001 §2.3](../adr/0001-seed-and-identity-derivation.md#23-derivation)): after the seed is exposed, the new
 account must use a **new seed**. And there is no successor statement in v1
-([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-open-values-and-questions-not-invented-here)): contacts do not follow the old account by
+([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q7)): contacts do not follow the old account by
 themselves, they must be told and must verify the new safety number.
 
 There is also a window. A node may hold a newer `DeviceList` that still lists a revoked key, until the list that revokes
@@ -691,10 +691,10 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   expire), or fill the node's intro storage budget, for example through queues of devices of
   its own that never read, so that real strangers, and contacts that lost their write key and fall back to this path,
   cannot reach any device through that node. That fill lasts at most 30 days per blob, the intro expiry, and needs at
-  least 60 source prefixes at the default quota without a restart (each holds at most 1/64 of the budget over all queues and a quarter of one queue; the linking reserve is excluded and takes 4), and `ceil(60 MiB / (1 MiB + R x 256 KiB))` after `R` restarts within 30 days; a node restart empties the in-memory prefix tables: the blobs it restores count as one unknown-source share that scales every allowance down, never below 256 KiB, so a prefix gains at most 256 KiB per restart, node-wide and in one queue (ADR 0021 §2.7 and section 4);
+  least 60 source prefixes at the default quota without a restart (each holds at most 1/64 of the budget over all queues and a quarter of one queue; the linking reserve is excluded and takes 4), and `ceil(60 MiB / (1 MiB + R x 256 KiB))` after `R` restarts within 30 days; a node restart empties the in-memory prefix tables: the blobs it restores count as one unknown-source share that scales every allowance down, never below 256 KiB, so a prefix gains at most 256 KiB per restart, node-wide and in one queue (spec §4.5.8 and section 4);
   keeping it full needs steady writing within the limits below. The node
   cannot refuse a blocked sender on this path without learning who the sender is, which sealed sender will hide
-  ([ADR 0021 §2.7](../adr/0021-mailbox-write-permission.md#27-a-strangers-first-message-the-intro-queue), section 4).
+  ([spec §4.5.8](../architecture/v1-design.md#458-a-strangers-first-message-the-intro-queue), section 4).
 - *Bound today:* one blob per single-use ticket, and only `ReserveIntro` makes tickets; tickets only within 10 per hour
   with a burst of 5 per requester prefix and per target device, 200 per hour per target device (user decision
   2026-10-24), and 100 per hour with a burst of 20 per requester prefix over all targets (user decision 2026-10-24); a
@@ -921,7 +921,7 @@ inside the encrypted provisioning. The rows below hold under that design.
 | **A malformed or hostile address list** (oversized, out of order, a network outside the account, the public network, a non-canonical or relayed address) | Every count and length is capped before parsing; the list is parsed strictly with the same parser as rendezvous client addresses; any failure refuses the whole provisioning | A genuine list may name LAN addresses (allowed for LAN-only networks): at most 8 authenticated dials per network |
 | **A listed node that has moved or has another key** | Each dial is authenticated by the peer id in the address; a mismatch is a failure, never a fallback | Linking fails closed and the new device wipes what it received; the seed was already sent (ADR 0025 R6). A host that now sits at a listed address with another peer id still completes the transport handshake, so it learns the new device's IP before the new device closes the connection |
 | **A listed node that was expelled from the network** and still answers | None: the peer id proves the node's key, not its current membership (an expelled node keeps its key and a client cannot verify membership) | That node can drop the reply, serve a stale but validly signed `DeviceList`, or take a mailbox registration that no member replicates; the same already holds for any client's peer cache (ADR 0026 H-R5) |
-| **One private node sees both the mailbox registrations and the account's requests** of the new device | With two reachable nodes the new device sends the mailbox registrations to one and the account's `DeviceList` fetch, the reply and the bundle to the other (ADR 0021 section 2.13, user decision of 2026-10-24); the existing device lists at least two nodes per network when it knows them | With only one reachable node that node sees both on separate connections with separate keys and can tie them by address and time. The rule of ADR 0021 section 2.13 applies per network and a node can serve several networks, so a node that serves two of the account's networks can be class N in one and class U in the other and tie the new device's mailbox registrations to the account the same way (ADR 0026 H-R6); a general cross-network class rule for every client is a follow-up to ADR 0021 section 2.13 |
+| **One private node sees both the mailbox registrations and the account's requests** of the new device | With two reachable nodes the new device sends the mailbox registrations to one and the account's `DeviceList` fetch, the reply and the bundle to the other (spec §4.5.12, user decision of 2026-10-24); the existing device lists at least two nodes per network when it knows them | With only one reachable node that node sees both on separate connections with separate keys and can tie them by address and time. The rule of spec §4.5.12 applies per network and a node can serve several networks, so a node that serves two of the account's networks can be class N in one and class U in the other and tie the new device's mailbox registrations to the account the same way (ADR 0026 H-R6); a general cross-network class rule for every client is a follow-up to spec §4.5.12 |
 | **A private node ties the existing device's mailbox to the account**, together with the node of the code | — | Not protected in v1: the reply's clear header names the temporary account, which the node of the code maps to the real account (ADR 0026 H-R1; the sealed sender card is placed in M4) |
 | **A removed device keeps the addresses** | Nothing to revoke: the addresses are not credentials and a client endpoint admits anyone; the device's authority ends with the next `DeviceList` | It can do what any stranger who knows those addresses can do |
 
@@ -942,7 +942,7 @@ The `IdentityDoc`, the `DeviceList` and the `Profile` carry an `XEdDSA` and an M
 requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Five things
 this does not close are recorded here, in the form of section 2.9: what the attacker can do, the bound today, and what
 closes it. The cards PQ-7, PQ-16 and PQ-18 are those of
-[ADR 0012 §4.2](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card). The page does not claim more than
+[ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work). The page does not claim more than
 the bound.
 
 **Active impersonation of a device session.**
@@ -974,7 +974,7 @@ the bound.
   ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)). PQ-7 makes the README,
   the security documentation and the About screen say that authentication is classical
   ([ADR 0012 §2.10](../adr/0012-crypto-agility-and-pq-roadmap.md#210-what-the-project-says);
-  [ADR 0012 §4.2, PQ-7, criterion 1](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)); that is
+  [ADR 0012 §4, card PQ-7, criterion 1 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)); that is
   wording, not a fix.
 
 **Trust on first use of identity records.**
@@ -983,7 +983,7 @@ the bound.
   identity key ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)), so the
   attacker who derived that private key can sign, with both signatures, a valid `IdentityDoc` that carries an ML-DSA-65
   key of its own, and a contact that sees it first pins that key: "Contacts that saw the PQ key under a classical
-  signature pin it" ([ADR 0012 §2.8, "Plan"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
+  signature pin it" ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2)).
   The records the attacker signs with that key then pass that contact's checks, and the safety number does not show
   the substitution, because it covers only the classical keys
   ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
@@ -992,16 +992,16 @@ the bound.
 - *Bound today:* by the same inference, the attacker must reach the contact before the account's own `IdentityDoc`
   does. A verifier that has pinned a PQ key for an account refuses any different PQ key for that account, and a
   legitimate change does not exist under the label `pigeon.identity-pq.v1`
-  ([ADR 0012 §2.8, "Plan"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)); ADR 0012 names the
+  ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2)); ADR 0012 names the
   first-sight pin trust on first use
   ([ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory)). The pin covers
   the dual-signed records only: `HandleEntry` and the mailbox proofs stay classical
   ([ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory);
-  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-open-values-and-questions-not-invented-here)).
+  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q7)).
 - *Closes it:* the PQ verification string card of M4 (Gate M4). It is PQ-18: a user-comparable check value that includes
   a hash of the pinned ML-DSA key, and a PQ key change for a pinned account shown as an identity change
-  ([ADR 0012 §4.1](../adr/0012-crypto-agility-and-pq-roadmap.md#41-table);
-  [ADR 0012 §4.2, PQ-18, criteria 1 and 3](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)). Until
+  ([ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work);
+  [ADR 0012 §4, card PQ-18, criteria 1 and 3 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). Until
   then the "compare safety numbers" of the PQ-7 wording does not cover the ML-DSA-65 key
   ([ADR 0012 §2.10](../adr/0012-crypto-agility-and-pq-roadmap.md#210-what-the-project-says)).
 
@@ -1026,7 +1026,7 @@ the bound.
   ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). PQ-7 makes the README, the
   security documentation and the About screen say that the transport protecting metadata uses X25519
   ([ADR 0012 §2.10](../adr/0012-crypto-agility-and-pq-roadmap.md#210-what-the-project-says);
-  [ADR 0012 §4.2, PQ-7, criterion 1](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)); that is
+  [ADR 0012 §4, card PQ-7, criterion 1 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)); that is
   wording, not a fix.
 
 **Forgery or withdrawal of handle entries.**
@@ -1036,7 +1036,7 @@ the bound.
   ([spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)), and it stays
   classical: its forgery column reads "Open"
   ([ADR 0012 §1.3, row "Handle entries, mailbox proofs"](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory);
-  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-open-values-and-questions-not-invented-here)).
+  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q7)).
   The attacker who derived that private key can therefore sign valid entries and withdrawals for the account in every
   network the account belongs to: withdraw its entries, so that a lookup finds the handle withdrawn and a search by
   name no longer lists it; publish names the user did not choose, also in a network where the user chose not to
@@ -1057,8 +1057,8 @@ the bound.
   attacker can do with the account beyond its name is the first two residuals of this section.
 - *Closes it:* nothing in ADR 0012. `HandleEntry` stays classical by the user decision of question Q6, and no card of
   the roadmap covers it
-  ([ADR 0012 §2.8, "Plan"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
-  [ADR 0012 §4.1](../adr/0012-crypto-agility-and-pq-roadmap.md#41-table)). An ML-DSA-65 signature (3 309 bytes) does
+  ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2);
+  [ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). An ML-DSA-65 signature (3 309 bytes) does
   not fit in the 256-byte limit of a `HandleEntry`
   ([ADR 0012 §2.8, "Size check against the spec"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)),
   so closing it needs a new decision on the record and its limit.
@@ -1075,7 +1075,7 @@ the bound.
   verification of milestone M1.3 is the first caller of the proof, and from then on this residual applies.
 - *Bound today:* the harm is availability. The record stays refused, the pinned PQ key is never replaced, and the proof
   yields no key to verify with or to pin, so nothing the attacker signs with its own ML-DSA-65 key passes a contact's
-  checks ([ADR 0012 §2.8, "Plan"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Under the
+  checks ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2)). Under the
   user decision U1 of 2026-11-07, a contact so marked stays marked until its user reconfirms the safety number, and
   sending to a verified contact so marked is blocked until then. The attacker needs a quantum computer; a holder of the
   account's seed can make the same record, and then the conflict is true. Reading one such record costs a client at
@@ -1083,14 +1083,14 @@ the bound.
 - *Closes it:* the crypto-agility review of each gate (PQ-16, milestone M5; Gate M5 holds it) records here whether a
   post-quantum identity root exists: a new label and `IdentityDoc` format whose `AccountId` covers a PQ key
   ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account);
-  [ADR 0012 §4.2, PQ-16](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)). When it exists, the
+  [ADR 0012 §4, card PQ-16 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). When it exists, the
   review opens the adoption card in the next milestone that moves the proof of an identity conflict under that root,
   which ends the false conflict. Until then nothing in ADR 0012 closes it: a proof that also checked the ML-DSA-65
   signature would check it under the key in question. The residual is signed by the user 2026-11-07 (decision U1,
   option A): a quantum forger of `XEdDSA` could raise a false conflict, which blocks a conversation and never adopts a
   key. The PQ verification string card of M4 (PQ-18, Gate M4) lets the user check the pinned ML-DSA-65 key when
   reconfirming the safety number
-  ([ADR 0012 §4.2, PQ-18, criteria 1 and 3](../adr/0012-crypto-agility-and-pq-roadmap.md#42-criteria-per-card)); that
+  ([ADR 0012 §4, card PQ-18, criteria 1 and 3 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)); that
   bounds this residual, it does not close it.
 
 ## 3. Custom constructions that need external review

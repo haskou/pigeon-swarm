@@ -138,8 +138,8 @@ MUTANTS = [
     ("M37", "node guide_tests entry anchors only the file again (SL-PS670R1 R2 F2)",
      "crates/node/src/lib.rs 'mod guide_tests;'", "crates/node/src/guide_tests.rs ''"),
     # Review mode (PS-953, SL-HOLD-PS953). The holder's mutants M1 to M9 are numbered M38 to M46 here,
-    # because the ids M1 to M37 are taken; its tenth, the audit clean of tools/guards/keylint, is a patch
-    # for tools/dev/mutate.sh. Cases 1 to 17 of the self-test kill them.
+    # because the ids M1 to M37 are taken; its tenth, the audit clean of tools/guards/keylint, was a patch
+    # for a helper that no longer exists. Cases 1 to 17 of the self-test kill them.
     ("M38", "review plan: the clean stage dropped (holder M1; case 1)",
      '        cc_review_clean "$CC_REVIEW_TARGET" "${CC_REVIEW_NAMES[@]}" || return 1\n', ''),
     ("M39", "review run: clean over the closure, not every package (holder M2; case 2)",

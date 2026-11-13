@@ -157,9 +157,9 @@ hold workspace output that cargo takes for fresh: every worktree is mounted at `
 and cargo decides that a unit is fresh from file times alone, so output built from
 the main tree can be newer than the sources of the card worktree, and a green card
 tier would then judge code of another tree. The review run deletes the workspace
-output first (`cargo clean -p` and a fingerprint sweep), and the group runner does
-the same on every run before its card tier (`bash tools/dev/ci-crate.sh --clean-only
-/target`, "Group-run mutants in place"). Measured on 2026-11-11 before the sweep:
+output first (`cargo clean -p` and a fingerprint sweep), and the producer does
+the same on every group run before its card tier (`bash tools/dev/ci-crate.sh --clean-only
+/target`, "Group-run mutants"). Measured on 2026-11-11 before the sweep:
 13.28 GB, of which about 4.1 GB were workspace units (3.06 GB in `debug/deps`,
 0.13 GB `build`, 0.02 GB `release`), orphan test executables (0.53 GB), and
 workspace output of `tests/trybuild` (0.22 GB) and `keylint-ws` (0.14 GB). Size
@@ -194,7 +194,7 @@ GiB). `WARM_TARGET_BUILD_GB` (16) stays as well: it reserves the peak of the
 build before step 3b, about 13.3 GB.
 
 Options measured and not applied in the same measurement: `debug = "line-tables-only"` in
-`[profile.dev]` (`./dev` and `mutate.sh` already pass it, 0 bytes), a clone
+`[profile.dev]` (`./dev` already passes it, 0 bytes), a clone
 without `tests/`, `keylint*` and `release` (the first tier run rebuilds them:
 same size, sdk +33 percent), `CARGO_INCREMENTAL=0` (already set with sccache,
 every `incremental` folder is 4 KB) and `debug = false` (loses file and line in
@@ -652,7 +652,7 @@ reused target folders too, and each now cleans first:
 **R0**, the cost of the review run: measured once on one card (2026-11-04), `./dev just ci-crate-review pigeon-store pigeon-core`, on the card volume (a clone of the warm `pigeon-target`), sccache on, two other containers running on the host: 1103 s in all, of which `review_test` 1039 s (the rebuild of the 13 workspace packages after the clean, then 2123 tests: `pigeon-core` has dependents in sdk, node, cli and sdk-node) and `review_clippy` 43 s. The sweep found one `.fingerprint` folder (`target/debug`): the volume held no nested trybuild build, so any trybuild case built cold inside `review_test`. The earlier 62 s (SL-PS952) predates the sweep and the forced rebuild. The cost is the price of a result that an old-mtime edit cannot make stale; a leaf crate has fewer dependents and costs less. Run it once, on the final tree.
 
 **Clean only**: `bash tools/dev/ci-crate.sh --clean-only <target> [--prebuilt <package>...]` runs steps 2 and 3
-of the review mode on their own, for the group runner (`gm_workspace_sweep`, "Group-run mutants in place"): the
+of the review mode on their own, for the producer's sweep before the card tier of a group run ("Group-run mutants"): the
 `cargo clean -p` of every package whose source is null (every workspace member and path dependency, whatever the
 `--prebuilt` names), the fingerprint sweep of every `.fingerprint` folder below the target and its post-check, and with
 `--prebuilt` the removal of `<target>/prebuilt` (the prebuilt node), checked afterwards. It runs no self-test and no
@@ -742,11 +742,10 @@ one that builds the tests: the test build switches on the `test-support` feature
 `pigeon-crypto` and `pigeon-platform`, and a node built beside it would carry them
 (cargo unifies the features of one invocation). The copy sits outside cargo's output folders so that a later test build,
 which links the same package with those features, cannot replace it. `just test`,
-`ci-crate` (both modes; the review mode builds after its clean) and
-`tools/dev/mutate.sh` (before the baseline and before every patch, so a mutant of
-the node is tested against its own node) run it first. The in-place group mutant runner
-(below, "Group-run mutants in place") builds it only for the rows whose tests can reach it, and runs the
-other rows with `PIGEON_NODE_BIN` unset. Other commands that run these
+`ci-crate` (both modes; the review mode builds after its clean) run it first.
+`tools/dev/mutants-hand.sh` (below, "Group-run mutants") builds it, in the copy, for the baseline of every
+list pair and for every row whose packages hold `pigeon-node`, so a mutant of the node is tested against its own
+node; cargo-mutants never builds it. Other commands that run these
 tests, for example `./dev cargo nextest run -p pigeon-sdk -E 'binary(node_wire)'`,
 need `./dev just node-prebuild` once and `./dev env PIGEON_NODE_BIN=/target/prebuilt/pigeon-node cargo nextest run ...`.
 
@@ -990,7 +989,7 @@ lld and python3-venv (the host for `reuse`), and:
 | reuse | 6.2.0 (Python venv at `/opt/reuse`, packages pinned by hash, see "Python modules") |
 | shellcheck | 0.11.0 (upstream release binary, sha256 checked while the image builds) |
 | sccache | 0.18.0 (upstream release binary, sha256 checked while the image builds; wired by `./dev`, see "Compiler cache") |
-| cargo-mutants | 27.1.0, MIT (`cargo install --locked --root /opt/cargo-mutants`; the `.crate` sha256 is `07072e7bcdeb425d5e5fdbfd9f15a2c749e23cb2edf5ef40aee5876760ae1cf9`, and the same `RUN` fails the build when the downloaded file differs; not on the `PATH`, so it is not a cargo subcommand and `./dev cargo mutants` fails; a patch generator only, see "Generated mutants") |
+| cargo-mutants | 27.1.0, MIT (`cargo install --locked --root /opt/cargo-mutants`; the `.crate` sha256 is `07072e7bcdeb425d5e5fdbfd9f15a2c749e23cb2edf5ef40aee5876760ae1cf9`, and the same `RUN` fails the build when the downloaded file differs; not on the `PATH`, so it is not a cargo subcommand and `./dev cargo mutants` fails; the generated mutant rows run it through `just mutants`, see "Group-run mutants") |
 
 The toolchain in the image is the only one installed, and
 `RUSTUP_AUTO_INSTALL=0` is set. If a `rust-toolchain.toml` names a different
@@ -1127,8 +1126,7 @@ no remote or cloud backend is configured and nothing is sent anywhere.
   `pigeon-sccache` at `/sccache`. Cargo, clippy, nextest, llvm-cov, trybuild
   (it starts cargo with the same environment) and the `wasm32-unknown-unknown`
   builds all inherit them. A container that does not come from `./dev`, such as
-  `tools/dev/mutate.sh` or an image derived from this one, has no wrapper and
-  no cache.
+  an image derived from this one, has no wrapper and no cache.
 - **Incremental builds are off while the cache is on.** `sccache` never caches
   an incremental compilation, and the image default (`CARGO_INCREMENTAL=1`)
   would make it skip every workspace crate. The price is that an edit to one
@@ -1182,11 +1180,11 @@ no remote or cloud backend is configured and nothing is sent anywhere.
   `docker volume rm pigeon-sccache`. The next `./dev` creates it again. A
   smaller cap, `SCCACHE_CACHE_SIZE=3G ./dev ...`, applies from the next run; the
   surplus is evicted on the next write.
-- **Mutation and negative controls never use the cache.** `tools/dev/mutate.sh`
-  builds without it (its container has no wrapper and no `/sccache` mount;
-  `tools/dev/sccache-selftest.sh` fails when it gains either). A control that
-  runs through `./dev` with a throwaway `DEV_VOL_TARGET` sets `DEV_SCCACHE=0`:
-  `DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-<card>-mut ./dev cargo test ...`.
+- **Mutation and negative controls never use the cache.** They run through `./dev`
+  with `DEV_SCCACHE=0` (and a throwaway `DEV_VOL_TARGET` when they are not the
+  group run): `DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-<card>-mut ./dev cargo test ...`.
+  `just mutants` and `tools/dev/mutants-hand.sh` refuse a non-empty `RUSTC_WRAPPER`
+  or `CARGO_BUILD_RUSTC_WRAPPER` ("Group-run mutants").
 - **Measured (Docker VM with 6 CPUs, `cargo test --locked -p
   pigeon-crypto` into an empty target volume each time).** Empty cache, other
   builds running: 531 s. Empty cache, quiet: 187 s and 242 s; without the cache
@@ -1200,11 +1198,10 @@ no remote or cloud backend is configured and nothing is sent anywhere.
 - **Self-test.** `bash tools/dev/sccache-selftest.sh` (docker-free, a stub
   `docker` records the calls) checks the flags of a default run, a custom
   volume and cap, `DEV_SCCACHE=0`, the refused values, that no `@clean` option
-  removes the volume and that `mutate.sh --dry-run` has no cache, then runs
-  the same assertions on six planted-bug copies (flags dropped, `@clean`
+  removes the volume, then runs
+  the same assertions on five planted-bug copies (flags dropped, `@clean`
   removing the volume, `DEV_SCCACHE=0` ignored, incremental left on, an
-  unchecked cap, a mutation helper with the wrapper) and requires each to be
-  caught.
+  unchecked cap) and requires each to be caught.
 - **Bump.** Change `SCCACHE_VERSION` and both checksums in the Dockerfile
   together (checksums: the release's `.sha256` files, recomputed from the
   downloaded archives), run `./dev @build`, and update the table above. A
@@ -1341,1029 +1338,257 @@ Any `./dev` call, even `cargo --version`, creates the named volumes again, so
 the final `@clean --volumes` is part of the recipe. If a step fails midway, remove
 leftovers with `docker volume rm qa-tmp-target qa-tmp-reg qa-tmp-git`.
 
-## Mutation copy (negative controls on a copy, one command)
+## Group-run mutants
 
-A negative control that mutates source must never touch the shared tree or a
-warm shared target volume (a mutant left there makes the next person test the
-mutant). `tools/dev/mutate.sh` runs on the host, next to `./dev`, and does the
-whole dance with the image `./dev` already built (nothing is pulled):
+A group run proves the tests of a security-scope card with mutants: a changed copy of the code must make a named test fail.
+Two entry points exist, and no other is evidence. Both run through `./dev` on the group's own target volume, from the root of
+the group worktree, with the compiler cache off and the network off:
 
-```sh
-tools/dev/mutate.sh --prefix ps123 --volume pigeon-target-ps123 \
-    --patch /path/to/mutant.diff -- cargo nextest run -p pigeon-platform --locked
-```
+- generated rows (operators such as a replaced return value, a swapped comparison, a deleted `!`) run by cargo-mutants 27.1.0,
+  through the recipes `just mutants-diff` and `just mutants`;
+- hand rows (a deleted guard `if`, a reordering, a constant, endianness, a domain or label swap) run by one small script,
+  `tools/dev/mutants-hand.sh`. cargo-mutants cannot apply an external patch and these shapes are not its operators, which is the
+  only reason the script exists.
 
-1. Checks the disk first. It measures the source volume (`du -sk` in the dev
-   image, volume mounted read-only) and the free space of the Docker VM disk
-   (`df -Pk`, the parser `./dev` uses, `tools/dev/disk-guard.sh`). If the free
-   space minus the size of the clone would fall below `DEV_MIN_FREE_GB`
-   (default 10, the same knob as the `./dev` guard; 0 switches the check off),
-   it refuses with exit 71 and a message with both sizes, before it creates
-   anything. A `df` or `du` reading it cannot parse also stops the run. The
-   workspace copy (a few hundred MB) is not added to the clone size: the
-   `DEV_MIN_FREE_GB` margin covers it. Never lower the threshold to get past
-   the refusal: free space (only your own finished cards' volumes) or clone a
-   smaller `--volume`.
-2. Creates the throwaway volumes `pigeon-ps123-src` and `pigeon-ps123-target`.
-   It refuses to start if either exists, so it never adopts, and later
-   deletes, a volume that is not its own.
-3. Copies the whole workspace into the first (the repo is mounted read-only,
-   so `node_modules`, `apps/`, `spikes/`, `e2e/`, `site/` and `.git` all come
-   along) and clones `--volume` into the second (mounted read-only; default
-   `$DEV_VOL_TARGET`, else `pigeon-target`). Do not clone a volume while its
-   owner is building into it. The src volume costs the repo size (`node_modules`
-   and `.git` included); `docker system df -v` shows the disk.
-4. Applies one `--patch` to the copy: a `*.py` file runs with `python3 -I` in
-   the copy (current directory = workspace root); any other file is a unified
-   diff applied with `patch -p1 --fuzz=0`. A patch that does not apply, or
-   leaves the copy equal to the original tree, stops the run with exit 70 before
-   the command starts; otherwise `mutate: mutated <path>` is printed for every
-   changed entry. "Changed" is decided by `tools/dev/mutate-compare.sh`: the
-   patch container records a snapshot of the copy itself just before the patch
-   (every entry except `.git`: path, kind, symlink target, and `cksum` of each
-   file) and compares the copy with it afterwards. The copy is the original
-   tree, so this is the comparison with the original, and it does not depend on
-   the live repo, which moves while the clone is made and during the patch (the
-   board files change every few seconds). It does not look at modification
-   times, so a patch that only renames or deletes files, or swaps a file for a
-   symlink to an identical one, is accepted, and one that only touches mtimes is
-   refused. The checksum is a CRC32 with the size, enough to see an edit, not a
-   defence against a crafted collision.
-5. Runs the command in the dev image with the copy at `/w` and the clone at
-   `/target` (`CARGO_TARGET_DIR=/target`), with the same cargo environment as
-   `./dev`. The cargo registry and git volumes are the shared ones, as in
-   `./dev` (`DEV_VOL_REGISTRY`, `DEV_VOL_GIT`) and mounted read-write, like
-   `./dev`; the run is not offline, so a mutant should change workspace code
-   only and keep `--locked`.
-6. Prints `mutate: command exit=N` on stderr. With zero or one patch it exits
-   with `N`, so the red proof is `exit` non-zero plus the failing test name in
-   the output.
-7. On exit, including a failed patch, a failed command, Ctrl-C and `kill`, a
-   trap removes its containers and its volumes (both, or the three with
-   `--snapshot`). If something cannot be
-   removed it says which and exits 72 (remove that name by hand).
+Neither entry point ever writes the host tree: cargo-mutants runs in copy mode (`--in-place` is forbidden), and the script
+works on a copy in the container `/tmp` and only reads `/w`. The host tree is therefore never "in flight", and a killed run
+leaves nothing to revert. A `cargo mutants` or a script started by hand, with other flags, is not evidence. The producer proves
+the host tree stayed intact with the tree hash: `python3 -I tools/dev/tree-hash.py <worktree> <snapshot file>` at the start
+and at the end of the group run prints the full sha256 of `HEAD`, the diff against `HEAD` and every untracked file; the two
+values must be equal, and the same call after a `docker kill` in the middle of a row must also print the start value.
 
-### Editing the helper during a run
-
-`mutate.sh` copies itself, `mutate-reset.sh`, `mutate-compare.sh` and
-`disk-guard.sh` into a private directory (`$TMPDIR/mutate-self.XXXXXX`) at the
-start and runs that copy, so rewriting the scripts in `tools/dev` while a run
-takes its minutes (another agent's card, a rebase) cannot make bash run half of
-the old file and half of the new. The container mounts come from the copy too.
-The directory is removed on every exit, `--help` and usage errors included, and
-when the copy cannot be started. The copy deletes that directory, so it first
-checks that this very run made it (a directory of ours, not a link, owned by the
-caller, with an `owner` file holding the process id, which `exec` keeps); a stale
-or foreign `MUTATE_SELF_DIR` exits 2 and is never removed.
-
-### Another agent's edit in the copy: `--snapshot` and `--baseline`
-
-The workspace copy is taken from the shared tree, where another agent may be
-half way through an edit that does not compile. A mutant "killed" by that
-compile error proves nothing. Two options narrow the gap:
-
-- `--snapshot` copies the workspace once into a third throwaway volume,
-  `pigeon-<prefix>-snap`, makes the working copy from it and restores from it
-  between mutants (never from the live repo), so every mutant sees the same
-  tree. It does not make the tree good: an edit that is half done at the moment
-  of that one copy is frozen into the snapshot and reaches every mutant.
-- `--baseline` implies `--snapshot` and needs at least one `--patch`. It first
-  runs the command on the unmutated copy and stops with exit 74 when that run
-  fails, before any patch is applied. With a green baseline on a frozen tree, a
-  later failure comes from the patch. The copy is restored from the snapshot
-  before every patch, the first one included, so files the baseline run wrote
-  do not reach mutant 1. Only `--baseline` catches the half-done edit above.
-
-The snapshot volume is created and removed like the other two (a taken name
-exits 71 and is never removed).
-
-### Patch pre-check and run slots
-
-Right after the workspace copy, before the clone, the baseline and any command,
-every diff `--patch` is dry-run in the container with `patch -p1 --dry-run -F0
---forward --batch` against the copy it will be applied to. A patch that predates
-the last edit of the tree fails there, not after a baseline of several minutes.
-Every failing patch is named, nothing else runs, and the exit code is 71. A `*.py`
-patch has no dry run: it is checked when it runs.
-
-At most two runs exist at the same time on the host, because each clones a target
-volume of up to 16 GB. A run takes a slot, a symlink `mutate-run-1` or
-`mutate-run-2` in `MUTATE_LOCK_DIR` (default `/tmp/pigeon-mutate-locks`, the same
-for every agent and worktree) that holds the owner's pid and process start time. The
-slot is released on every exit, a signal included; a slot whose owner no longer runs
-(killed with `-9`, pid recycled) is reclaimed. A third run waits for a slot, polling
-every `MUTATE_LOCK_POLL_SECS` (default 5); with `--no-wait` it exits 75 and names the
-holders. `--dry-run` takes no slot. The disk check and the clone are one step under a
-clone lock (a symlink `mutate-clone-1` in the same directory), so the second run
-measures the free disk after the first clone.
-
-### Several mutants, one clone
-
-Repeat `--patch` to test several mutants of one card against one clone (the
-clone is the 5 to 17 GB part; the copy is a few hundred MB):
+### Generated rows: `just mutants-diff` and `just mutants`
 
 ```sh
-tools/dev/mutate.sh --prefix ps123 --volume pigeon-target-ps123 \
-    --patch m1.diff --patch m2.diff --patch m3.py -- cargo nextest run -p pigeon-platform --locked
+DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN \
+  ./dev just mutants-diff PS-NNN crates/crypto crates/proto
+DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN \
+  ./dev just mutants PS-NNN pigeon-crypto pigeon-crypto 'test(/^verify::/)'
 ```
 
-Steps 4 and 5 run once per patch, in the order given, each patch alone on a
-fresh copy: between two mutants the helper restores the workspace from the
-read-only repo mount (a copy, cheap) and keeps the clone, so cargo rebuilds
-only what the next mutant touches. The restore also touches every file the
-previous mutant or command changed, so cargo does not mistake the reverted
-files for older than the artifacts built from the mutant. The restore is
-`tools/dev/mutate-reset.sh`: it first deletes every file or symlink of the copy
-that the original tree does not have (a renamed or moved file keeps its old
-modification time, so no time test is used), then copies the tree again. It
-copies the live repo, so another agent's edit in the shared tree between two
-patches changes the base of the next patch (with `--snapshot` it copies the
-snapshot instead). The patches are not
-combined; to test two changes together, put them in one patch. A patch that
-does not apply stops the whole run with 70.
+`mutants-diff <card> <path>...` writes `/target/mut/<card>.diff`, the diff that cargo-mutants reads (`--in-diff`), and prints the
+base and the sha256 of the file.
 
-Exit code with two or more patches: the run passes only if every mutant made
-the command fail (every mutant is killed).
+- The card is `PS-<number>`. Each path is checked (`[A-Za-z0-9._/-]`, not absolute, no `..`) and used only inside an array. A
+  narrower scope is a narrower path list (a file path is a valid path), never a cargo-mutants `--file` or `--re`.
+- The base is never an argument. The recipe reads `branch.<branch>.pigeonBase` (written once at the cut by
+  `tools/studio/worktree.sh create`) and refuses a value that is absent, is not 40 or 64 lowercase hex digits or is not an
+  ancestor of `HEAD`. A base that only the caller supplies would let a later ancestor shrink the diff without a word.
+- The diff is `git diff <base> -- <paths>` with the pinned flags `--no-color --no-ext-diff --no-textconv --no-renames --text
+  --src-prefix=a/ --dst-prefix=b/ --no-relative --diff-algorithm=myers --no-indent-heuristic -U3 --ignore-submodules=none`
+  (the hunk boundaries decide which lines are in the diff), plus, for every untracked file inside the paths listed with
+  `git ls-files --others --exclude-per-directory=.gitignore` (never `--exclude-standard`: a new file named in
+  `.git/info/exclude` would vanish and its mutants would never run), `git diff --no-index -- /dev/null <file>` with the same
+  flags (exit 1 is a diff; any other non-zero exit fails the recipe).
+- An empty diff is exit 65 `NO-MUTANTS`, never a pass. The recipe is only called for cards in the mutant scope
+  (`mutation-controls.md`). 65 is no cargo-mutants outcome code.
 
-| Result | Exit |
+`mutants <card> <pkgs> <testpkgs> <filter>` runs cargo-mutants on that diff:
+
+```sh
+CARGO_INCREMENTAL=0 /opt/cargo-mutants/bin/cargo-mutants mutants --no-config \
+  --in-diff /target/mut/<card>.diff --package <each of pkgs> --test-package <each of testpkgs> \
+  --test-tool nextest -j 1 --copy-target=false --output /target/mut/<card> \
+  -- -E <filter> --no-fail-fast
+```
+
+- `pkgs` are the mutated packages and `testpkgs` the packages whose tests may kill, both `pigeon-<dir>` lists separated by
+  commas; the recipe passes one `--package` or `--test-package` flag per item, because cargo-mutants reads a comma list as
+  one name and finds 0 mutants (probe T6). A `pigeon-store` mutant killed by a `pigeon-sdk` test needs both. `filter` is one
+  nextest filterset for every mutant. `--in-diff` keeps every mutant inside the diff.
+- The baseline is the recipe's own. cargo-mutants' baseline builds the mutated packages only and ignores `--test-package` (observed:
+  with `pkgs` only selected it ran the mutated package alone, a filter of test-package tests selected no test, exit 4; an extra
+  `--package` for the test package is ignored there too). A killer in another package would never run unmutated, and a killer that
+  fails would "catch" every mutant. So, after removing the prebuilt node, the recipe runs `cargo nextest run --locked` over every
+  package of both lists (one `-p` each, deduplicated) with the filter, `--no-fail-fast`, `--no-tests=fail` and, when set,
+  `--run-ignored only`, and prints `mutants: baseline over -p <pkg> ... with filter <filter>`. A failing test, a missing killer
+  (no test selected) or a missing prebuilt node ends the recipe with exit 4 `BASELINE-FAILED`, before cargo-mutants starts.
+  cargo-mutants' own baseline still covers only the mutated packages, so the filter must also select at least one test of the
+  mutated package, or it exits 4; its automatic timeout comes from that narrower baseline, so a row over it is TIMEOUT, never a
+  kill, and goes to the security-lead, never to a `--timeout` flag.
+  Every argument is checked and enters the script once, through `quote()`.
+- Copy mode, `--copy-target=false` (the target is `/target` on the group volume, not a copy), `--no-config` (a
+  `.cargo/mutants.toml` of the card cannot shrink the scope), `--no-fail-fast` (each log names every killer). The timeout is the
+  automatic one from the baseline: the recipe sets none, and it never passes `--in-place`, `--timeout`, `--build-timeout`,
+  `--exclude`, `--exclude-re`, `--file`, `--re`, `--skip-calls` or `--baseline=skip`.
+- The recipe refuses a non-empty `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` (run with `DEV_SCCACHE=0`). After the baseline it counts the
+  mutants of the scope, with the same flags and `--list`, and keeps that list in `/target/mut/<card>.list`; a count of 0
+  is exit 65 `NO-MUTANTS`. The holder's scope note names the count per card, 0 included. cargo-mutants never builds the
+  prebuilt node, and the recipe removes `/target/prebuilt` (`rm -rfv`) before its baseline: a scope whose killer drives the node
+  binary fails that baseline (exit 4 `BASELINE-FAILED`, a red stage; the nextest output shows `no pigeon-node at
+  /target/prebuilt/pigeon-node`) and runs no mutant, so such a row is a hand row, with `pigeon-node` in its packages. The killers of a generated scope must not start the node.
+- The exit code of cargo-mutants passes through: 0 every mutant caught, 2 a mutant missed, 3 a timeout, 4 the baseline failed
+  (a red stage). The verdicts are the files of `/target/mut/<card>/mutants.out`: `caught.txt`, `missed.txt`, `timeout.txt`,
+  `unviable.txt`, `outcomes.json` and `log/*`. An unviable mutant is never a kill. The producer copies them out with
+  `./dev tar -C /target/mut -cf - <card> <card>.list > <scratch>/<card>-mutants.tar` (the mutant list goes with them), and they go with the group volume at Done. Every
+  KILLED or SURVIVED log must hold a `Compiling` line: `grep -L Compiling mutants.out/log/*` prints nothing for them.
+- A row whose log holds `No space left on device`, `os error 28` or `ENOSPC` is ERROR: it reruns after a cleanup and is
+  never a kill or an unviable mutant, because a full disk makes a test fail and a build break for a reason that is not the
+  mutant. `grep -lE 'No space left on device|os error 28|ENOSPC' mutants.out/log/*` (and the hand-row logs) prints nothing,
+  and the approve cites it next to the `Compiling` and `FAIL` greps. `./dev` checks the free disk only before the container
+  starts, so this grep is the check for a disk that fills during the run.
+- A caught row counts as a kill only when its log file holds at least one `FAIL` line and no `TIMEOUT` line (the same rule as
+  the hand-row script). cargo-mutants counts any non-zero test exit as caught, and its automatic timeout (about 5 times the
+  baseline, at least 20 s) can be later than the 120 s that the `slow-timeout` of `.config/nextest.toml` ends a hang with (exit
+  100, no `FAIL` line), and an out-of-memory kill or a signal death also exits 100 without a `FAIL` line. Such a row is TIMEOUT
+  or ERROR, never a kill. The approve cites, next to the `Compiling` grep, a grep that lists every file of `caught.txt` whose
+  log has no `FAIL` line, and one that lists every log with a `TIMEOUT` line; both print nothing for a kill.
+- The output folder is one per card: `mutants` for a second scope of the same card renames `mutants.out` to `mutants.out.old`
+  and a third deletes it. Copy `mutants.out` out after each scope, before the next call for the same card. `mutants` prints the
+  sha256 of the diff it reads, which ties its log to the line of `mutants-diff` (a rerun of `mutants` without `mutants-diff` reads
+  the old diff).
+
+### Hand rows: `tools/dev/mutants-hand.sh`
+
+```sh
+DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN DEV_SCRATCH=<dir> \
+  ./dev bash tools/dev/mutants-hand.sh /scratch/PS-NNN-hand.list
+```
+
+The list is a file in `<dir>` (mounted read-only at `/scratch`), one row per line with single spaces, and `#` lines and empty
+lines are ignored: `<id> <sha256> <patch> <pkgs> <filter> <repeat>`.
+
+| Field | Rule |
 | --- | --- |
-| every command exited non-zero (all mutants killed) | 0 |
-| at least one command exited 0 (a mutant survived) | 73 |
-| `--baseline`: the unmutated copy failed the command (no patch applied) | 74 |
+| `id` | `[A-Za-z0-9._-]{1,64}`, unique in the list |
+| `sha256` | 64 lowercase hex digits, the digest of the patch bytes the security-lead reviewed |
+| `patch` | a path relative to `/scratch` of `[A-Za-z0-9._/-]`, no `..` segment, not absolute |
+| `pkgs` | `pigeon-<dir>` list separated by commas; the first is the package of the patched files. It holds `pigeon-node` whenever a named killer drives the node binary, also for a store, proto or crypto mutant killed by a node-driven sdk or cli test |
+| `filter` | one nextest filterset without whitespace (write unions as `test(a)\|test(b)`) |
+| `repeat` | `1`, or `3` for a hang-guard or concurrency killer (`mutation-controls.md`) |
 
-The helper prints one line per patch (`name`, `exit=N`, `killed` or
-`SURVIVED`) and the count of survivors. A single patch keeps the rule above:
-the exit code is the command's own.
+What it does, in this order. Every refusal before the first build exits 2 (ERROR), and a list with no row is an ERROR:
 
-Exit codes besides the above: 2 usage, 70 patch, 71 setup (the source volume
-is missing, a name is taken, not enough free Docker disk, the copy failed, a diff
-patch that fails the pre-check), 72 cleanup left something, 73 a mutant survived
-(two or more patches), 74 the baseline run failed (`--baseline`, below), 75 both
-run slots are taken (`--no-wait`).
-`--dry-run` prints the docker commands and runs nothing (no disk check
-either). `MUTATE_IMAGE` and `MUTATE_DOCKER` replace the image tag and the
-docker binary (the self-test uses them). The helper never uses the compiler cache (see
-"Compiler cache"). The helper always uses the plain
-`./dev` image; the derived wasm image of `just ci` and `just wasm` is not
-selected. Runs with different `--prefix` values are independent of each other,
-but each clone takes real disk: check `docker volume ls` for other
-`pigeon-*-target` clones before you start one.
+1. It refuses a non-empty `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER`.
+2. It copies the list to the container `/tmp` and checks its grammar; only then does it copy the named patches, check each
+   against its `sha256` and check every `---` and `+++` path of each patch (`/dev/null`, `a/<rel>` or `b/<rel>`, no `..`
+   segment, no whitespace; a `rename`, `copy`, `***` (context diff) or `Index:` line is refused). It never reads `/scratch`
+   again, because the host can change that folder while the run goes.
+3. It copies `/w` to `/tmp/hw`, gives every file there a new mtime (cargo takes a source older than its artifact as fresh, and
+   an earlier mutant build on the same volume left a mutated artifact: probe T9), and dry-runs every patch with `patch -u -p1 -F0` (unified format only) against the copy; every
+   patch that fails is named.
+4. It removes `/target/prebuilt` with `rm -rfv`, so the log names what it removed (a `docker kill` skips the exit trap and could
+   leave a mutant node there), and sets a trap that removes it on exit.
+5. The baseline: once per distinct (`pkgs`, `filter`) pair, on the unpatched copy, with `just node-prebuild` first when the
+   packages hold `pigeon-node`. Any exit other than 0 is an ERROR and no row runs, so a filter that fails on the unmutated code
+   can never give a false kill. The copy is compared with `/w` after it.
+6. Per row and per repeat: `patch -u -p1 -F0`, `touch` of every file the patch names, `just node-prebuild` in the copy when the
+   packages hold `pigeon-node` (a failed node build is UNVIABLE and nextest does not run; its output goes to `<log>.prebuild`,
+   never into the nextest log, so the `Compiling` line of step 7 comes from the test build), then
+   `cargo nextest run --locked -p <each pkg> -E <filter> --no-fail-fast --no-tests=fail --run-ignored <default|only>` in the
+   copy (`only` when `MUTANTS_RUN_IGNORED=only`, below). A hang is bounded by the
+   `slow-timeout` and `terminate-after` of `.config/nextest.toml`; the script has no timeout of its own.
+7. The verdict, in this order: no `Compiling <first package> v<version> (/tmp/hw/` line in the log is ERROR (the path proves that
+   the copy was built, never `/w`); exit 101 (the build failed) is UNVIABLE; a `TIMEOUT` line is TIMEOUT; exit 100 with at
+   least one `FAIL` line is KILLED; exit 0 is SURVIVED; anything else (exit 4 for no test, exit 100 with no `FAIL` line) is
+   ERROR. UNVIABLE and TIMEOUT are never a kill. The killers are the `FAIL` lines.
+8. It reverts the patch, touches the files again, removes `/target/prebuilt` and requires `diff -rq --no-dereference /w
+   /tmp/hw` to print nothing; otherwise it is an ERROR and the run stops.
 
-Self-test, docker-free (a fake docker that keeps volumes and containers as
-files, with a fake `df` and `du`): `bash tools/dev/mutate-selftest.sh`, also
-part of `just ci-selftest`. It checks success, a failing command, a failed
-patch (the command must not run), a leaked container, a taken volume or
-container name (must survive), usage errors, `--dry-run`, the free-disk check
-(refusal, the exact boundary, `DEV_MIN_FREE_GB`, check off, unparseable
-readings), measuring containers left behind (the trap must remove them), the
-private copy of the helper (the original and its siblings are rewritten while
-the command runs; the run is unaffected; the copy directory is removed), the
-reset script on temporary directories (edit, delete, create, rename of a file
-and of a directory, symlinks) and several patches (container order, one clone, restore between
-mutants, survivors, a second patch that fails), the patch check
-(`mutate-compare.sh`: rename-only, directory-rename-only, delete-only, symlink
-kind and target changes, an edit or creation with an old mtime, a created or
-deleted directory are accepted; a no-op, an mtime-only touch and a `.git`-only
-change give exit 1 with "the patch changed no file"; a live repo that moves
-before the snapshot or between the snapshot and the report does not make a no-op
-look like a change, nor hide a rename-only patch), a foreign `MUTATE_SELF_DIR`
-(refused and kept), a failing `exec` in the first stage (the copy directory is
-removed), then runs the same assertions on twenty-three planted-bug copies of the
-helper (the patch container without the comparison script, a helper that runs
-the original instead of its private copy, a foreign copy directory trusted, a
-failed `exec` that leaks the directory, among them), nine
-of the compare script (falls back to `find -newer`, compares against the live
-repo again, content not compared, directories not recorded, link target not
-compared, `.git` compared, a variable of the caller clobbered, an unreadable
-file ignored, a no-op accepted) and four of the reset script:
-reverse scan dropped, reverse scan that tests the mtime, restored files not
-touched, stray directories kept) (cleanup trap skipped, volume
-removal skipped, container removal skipped, a foreign volume adopted, a failed
-patch ignored, the repo mounted read-write, the cloned volume mounted
-read-write, disk check skipped, a disk check that never refuses, one that
-ignores the clone size, a broken `df` guessed, the copy not restored between
-patches, surviving mutants reported as a pass, the measuring containers not
-registered for the trap, and for `--snapshot` and `--baseline`: a restore that
-reads the live repo, a red baseline ignored, the baseline skipped, `--baseline`
-without the snapshot, the copy not restored after the baseline run) and requires
-each to be caught. The cases also cover `--snapshot` (one read of the live repo,
-restores from the snapshot), `--baseline` (order: copy, baseline run, restore,
-patch), a red baseline (exit 74, no patch container), `--baseline` without a
-patch (exit 2) and a taken snapshot volume name (exit 71).
+Output: the log of every row on stdout (the producer tees it into the scratch folder) and one line per row and repeat,
+`row <id> <try> KILLED|SURVIVED|UNVIABLE|TIMEOUT|ERROR rc=<n> killers=<a,b>`. Exit 2 when any row is an ERROR, else 1 when any
+row is not KILLED, else 0. The script has no resume, no retry and no marker file: a stopped list is run again whole. It has no
+self-test and no guard, by decision.
 
-### Group-run mutants in place
+A hand patch is a unified diff against the group tree with `a/` and `b/` prefixes, equal numbers of leading and trailing context
+lines in every hunk (with `-F0` GNU `patch` reads a hunk with fewer trailing lines as anchored at the end of the file), and a
+final newline. The filter must select at least one test (`cargo nextest list -E <filter>`).
 
-A group run proves a security card's tests with mutants applied to the group worktree itself,
-on the group's own target volume (no clone of a warm volume, no throwaway volume). One runner
-does all of it; `tools/dev/mutate.sh` stays for a reviewer who reruns a single patch on a
-throwaway volume. Run it from the root of the card worktree, after the owner wrote one patch per
-mutant against the current tree:
+**Daemon killers** (the Secret Service rows: ignored tests, one test thread, the session of
+`tools/dev/secret-service/session.sh` as the cargo target runner). Three settings, all in the container environment of one call
+(they apply to every row of that call, so a daemon list has rows of its own):
+
+- `MUTANTS_RUN_IGNORED=only`: the one opt-in of this tooling. It must be empty or exactly `only`, else both entry points
+  refuse (exit 2). The hand-row script passes `--run-ignored only` to every nextest run (the baseline and each row); `just
+  mutants` appends `--run-ignored only` after the `--`. nextest has no environment variable for this flag.
+- `NEXTEST_TEST_THREADS=1`, a documented nextest variable.
+- `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`, the documented cargo variable that
+  `tools/dev/secret-service/run.sh` also sets.
+
+Use the wasm image (`DEV_WASM=1`, which carries the daemons) and set them with `./dev sh -c`:
 
 ```sh
-cd ../new-pigeon-swarm-wt/ps-NNN
-DEV_WASM=1 bash tools/dev/group-mutants.sh /path/to/scratch/group-manifest.txt
+DEV_WASM=1 DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN DEV_SCRATCH=<dir> ./dev sh -c \
+  'export MUTANTS_RUN_IGNORED=only NEXTEST_TEST_THREADS=1 "CARGO_TARGET_$(rustc -vV | sed -n "s/^host: //p" | tr a-z- A-Z_)_RUNNER=/w/tools/dev/secret-service/session.sh"
+   exec bash tools/dev/mutants-hand.sh /scratch/PS-NNN-daemon.list'
 ```
 
-The runner copies itself, its library with the parts and the Python scripts next to it
-(`group-mutants-*.sh`, `group-mutants-*.py`) and the disk guard into a private directory and runs the copy (an edit of
-the files during a run changes nothing). The library refuses to load when a part is missing, a link, empty or
-truncated (its last line must be `# end of <file name>`). The runner copies the target file of a link and checks that copy,
-so it refuses an empty or truncated part and exits 2. It binds `./dev`, `docker` and `touch` as literals: no
-variable or option replaces them. The fixed order is: preflight; the in-flight marker check; the workspace sweep (both below, on every run); the start
-disk check (the free disk must be at least `DEV_MIN_FREE_GB` plus 5 GiB, the floor of
-the mutant stage, plus `GM_TIER_MARGIN_GB` for the growth of the tier, else DISK-REFUSED, exit 83, at once and before any stage:
-a run that would stop at its first patch no
-longer spends a full card tier first; only the full empty of a marker out of scope frees space, a kept volume frees
-none; the figure is the `free-kib-start` line of the report; the free space is the `df -Pk /target` figure of the group volume, a
-`df` that cannot be read refuses at once; `GM_TIER_MARGIN_GB` is a literal in `group-mutants-lib.sh`, 0 until the producer gives a
-number measured from the logged tier growth, and it is never read from the environment); the card tier (`just flows`,
-`just reuse`, `just ci-crate <crates>`, then each `extra` stage, compiler cache on); a check of
-every patch with git; the killer lists (one `cargo nextest list` per distinct selection and filter, below); the
-reader derivation (which rows build the node, below); the baseline; the mutants; `just ci-crate-review` last,
-whose clean and sweep purge every mutant artifact from the volume. No mutant runs after a red
-tier. `--resume <run dir>` (section "Resume a stopped run", below) skips the `ci-crate` and `extra`
-stages and the rows that a stopped run proved, and nothing else. Logs and a report (worktree, HEAD, the full tree hash, the volume, the sha256 of the
-manifest, of each patch and of the runner, its parts and its disk-guard copy, the free disk before each patch, each verdict with the
-names of the failing tests, for a generated mutant the listed tests, the reader set with the file that made each package a reader, and one
-`prebuild ran` or `prebuild skipped` line per row) go to the `outdir` of the manifest, one file per step; each verdict
-line is printed as soon as the mutant is done and ends with `revert-ok build2=run` or `revert-ok build2=deferred-to-<next row id>`
-(subsection "One rebuild per block of rows", below).
-
-Disk wait and disk logs. Before every patch the volume must be idle and the free disk at least `DEV_MIN_FREE_GB` plus 5 GiB. When
-the free disk is below that floor, and only then, the run waits instead of stopping: nothing is applied and the in-flight marker is not
-written, rewritten or removed (whatever it holds, the CLEAN form of the last verified row or the INFLIGHT form of a row whose
-rebuild is deferred, stays byte for byte the same through the wait and the stop), the disk is read again every 60 seconds
-(`GM_DISK_WAIT_POLL_SECONDS`) for at most 20 minutes (`GM_DISK_WAIT_CAP_SECONDS`, both literals in `group-mutants-lib.sh`, never read
-from the environment), and each read is one `disk-wait free-kib <KiB> need-gib <GiB> waited-seconds <s>` line of the report (the wait
-itself starts with a `disk-wait-start` line). When the disk has risen, or at the cap, the volume is checked idle again and the disk is
-read and evaluated again right before the tree check and the apply: still below the floor is DISK-STOP, exit 89, with its usual
-text; a `df`, `./dev` or docker call that fails or prints no `df` text is DISK-STOP at once, without a wait. The start check (exit
-83) never waits. `DEV_MIN_FREE_GB` below 10 is still refused and is never lowered. The run directory also holds `disk-diag.log`: the `df -Pk /target` text of the check and `docker system df -v`, written
-at the start of the tier (`tier-start`), at the first disk check before a patch (`tier-end`: the first reading after the tier
-and the baselines; the reading taken before a disk wait, never the one after it) and every 25th row (`row-<n>`), so the growth of
-the tier and of the rows can be measured. After a diagnostic the volume is checked idle once more, so no `docker system df -v`
-call sits between the last idle check and the apply. The logs are
-diagnostics: they are written between rows, never while a mutant container runs, a failing or empty `docker system df -v` is written
-into the file and changes no disk decision, and nothing is sent off the machine. When the container does not show the patched
-files, `visible-<step>.log` of the row names each unmatched path with the hash and time the host has and the ones the container
-shows (`<path> want <sha>:<mtime> have <sha or absent>:<mtime or none>`) and the reads it used (`reads <n> of 30`); when it shows
-them, the log says `seen after <n> of 30 reads`. These lines are written after the decision and change neither it nor an exit code.
-
-The manifest is strict text, one record per line; blank lines and `#` lines are skipped, and an
-unknown record or key, a repeated key, a double space, a tab or a character outside the allowed
-set is refused with exit 2. A word has no space; a filter is one word, written without spaces
-(`binary(database)&test(/a_test|another/)`), and `%20` stands for a space in `expect-line`.
-
-| Record | Meaning |
-| --- | --- |
-| `worktree <abs path>` | the card worktree; must be the current directory and a `card/PS-<number>` branch, never the main tree |
-| `volume <name>` | the group's target volume; must exist, must not be `pigeon-target`, and no running container may mount it |
-| `outdir <abs path>` | existing directory outside the tree for the logs and the report |
-| `crates <pkg>...` | the crates of the group (`just ci-crate` and `just ci-crate-review` run on them) |
-| `extra <name> <dev words...>` | a stage the card's paths add, run as `./dev <words>`; never a shell text |
-| `mutant id=... card=... patch=<abs path> kind=... ...` | one mutant |
-
-Fields of a `mutant` record: `id`, `card`, `patch` (an absolute path outside the tree), `kind`
-(`nextest`, `generated` or `just`), `repeat` (`1`, or `3` for a kill that depends on ordering). For
-`nextest` and `generated`: `pkg=<name>` (one or more) or `manifest=<in-tree Cargo.toml>`, and
-`filter=<one word>`; kind `nextest` also names `killer=<binary-id>/<test>` (one or more), kind
-`generated` names none. For `just`: `recipe=deny`, `expect-rc=<1-255>` and `expect-line=<fixed
-text>`; kind `just` builds nothing (the recipe reads files), so it has no build and no `Compiling`
-check. A patch may only edit a tracked file or an untracked, not ignored, regular file (a new file
-of the group tree, which the generator lists too): the path must be one that `git ls-files --others
---exclude-per-directory=.gitignore` lists, the same list the tree hash reads, so a file hidden
-only by `.git/info/exclude` is accepted and an ignored file is refused, and a symlink is refused. A
-patch must not create, delete, rename, change the mode of or binary-patch a file, and it must not
-touch `dev`, `justfile`, `tools/dev/`, `.config/` or a `.git*` path (those are mutated through
-their own self-test copies). The tree hash covers an untracked file's path, mode and content, so
-the revert of a patch of a new file is checked byte for byte like any other.
-
-For each mutant, in this order: the volume must still be idle (no running container mounts it)
-and the free disk is checked (the run stops at `DEV_MIN_FREE_GB` plus
-5 GiB, and `DEV_MIN_FREE_GB` below its default 10 is refused, never lowered); the tree hash must
-equal the one recorded before the first patch; the patch is applied and every patched file
-touched; the tree must differ and only in the patch's files; the container (a mutant container,
-the same `./dev` path and volume as the builds) must show every patched file with the host's sha256
-and modification time in whole seconds (`absent` where the host lacks the file), read again within
-30 reads one second apart, else the mutant is ERROR and the run stops with exit 92 before any
-build; `cargo test --no-run` for the
-selection must succeed (else UNVIABLE) and its own log must show `Compiling <package>` for the
-package of every patched file (any extension: a `.proto` or an `include_str!` input counts; the
-package is read from the nearest `[package].name`, any `Compiling` line when there is none), else
-NOT-REBUILT; for a reader row only, `just node-prebuild` (its tests spawn the prebuilt node, which a package
-clean does not touch; the subsection "Which rows build the prebuilt node, and the lists" says which rows are readers); the killer command, once or three
-times; the patch is reverted and the files touched,
-and the same container check passes again (the time too: cargo decides what to rebuild from it, so
-a container that kept an old time could leave the mutant's node binary in the prebuilt folder);
-`just node-prebuild` again, for a reader row (one decision gates both node builds of a row: no row builds the
-mutated node without building it again from the reverted tree); the same `cargo test --no-run` again with the same `Compiling`
-evidence (the next mutant starts from unmutated artifacts), unless the row defers it to the next row (subsection "One rebuild
-per block of rows", below); and the tree hash must equal the first
-one again, else the run stops red and the in-flight marker stays. Every mutant call runs with
-`DEV_SCCACHE=0` and `-e CARGO_INCREMENTAL=0` (nothing reaches the shared compiler cache and no
-incremental session directories fill the Docker disk); the tier, the lists, the baseline and the
-review run with the cache on. Every check reads only the log of its own step.
-
-The tree hash is a sha256 over the HEAD commit, `git diff --binary HEAD` (pinned flags,
-`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `LC_ALL=C`) and, for every untracked file
-read with `--exclude-per-directory=.gitignore` (not `--exclude-standard`: `.git/info/exclude`
-would hide a file), its path, mode and content hash, in byte order. The full 64 digits are
-recorded. A tree with an assume-unchanged, skip-worktree or unmerged index entry is refused,
-because such an entry hides an edit from the hash.
-
-Verdicts: KILLED needs the nextest exit code 100 and every named killer on a `FAIL [` line below
-the `Summary [` line, in every repeat (kind `generated`: at least one FAIL line; kind `just`: the
-recipe exits with `expect-rc` and prints `expect-line`). SURVIVED is exit 0. TIMEOUT (a named
-killer on a `TIMEOUT [` line, which shares the exit code 100), UNVIABLE (reported apart),
-NOT-REBUILT (no evidence) and ERROR (any other exit code or status word: a named killer that
-passed while another test failed, a compile error in the test step, a signal, the right exit code
-without its line) are never a kill. UNVIABLE is cargo's own compile failure only (exit 101 and
-`error: could not compile` in the log of that step, for the build and for the prebuilt node); any
-other failure of a build step, such as a disk refusal of `./dev` or a docker error, is an ERROR; so is a compile error whose log shows a missing-file message (`couldn't find`, `couldn't read`, `No such file`,
-`file not found`) and names a patched file: the container read a tree the host had already changed, which says nothing about the mutant. The run exits 0 only when every mutant is KILLED (a generated UNVIABLE is allowed and
-listed) and `ci-crate-review` is green; otherwise 1.
-
-Named exits, each with its own number; a refusal comes before any mutant build:
-
-| Exit | Name | Cause |
-| --- | --- | --- |
-| 2 | usage | bad arguments, bad manifest, no `python3` with `tomllib` |
-| 80 | WORKTREE-REFUSED | not the worktree root, the main tree, or not a `card/PS-<number>` branch |
-| 81 | VOLUME-REFUSED | `pigeon-target`, a missing volume, one that a running container mounts (checked again before every patch and before the marker goes back to its CLEAN form after a row), or a marker that names another volume (the tree check passed; run on the volume of the marker; a volume lost and created again under the same name is the marker's volume) |
-| 82 | INDEX-REFUSED | an index entry that hides an edit from the tree hash |
-| 83 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, zero or not a whole number; or, at the start (after the marker check and the workspace sweep, before the card tier), free disk below `DEV_MIN_FREE_GB` plus 5 GiB plus `GM_TIER_MARGIN_GB` (0 until measured), or a `df` that cannot be read; never waits |
-| 84 | TIER-RED | a card-tier stage is red: no mutant, no review; or the workspace sweep failed, was refused (a plain sweep, or the one after a full empty) or printed no sweep line, or the full empty of an out-of-scope marker failed or left an entry: before any build, the marker stays |
-| 85 | PATCH-REFUSED | git refuses the patch, or it is outside the rules above; or the marker could not be written (a patched file name outside its charset, such as a hidden file, or the marker or its temp file is a link or a folder): before the patch is applied |
-| 86 | KILLER-UNLISTED | `cargo nextest list` fails (the message names every row of its key), or does not list a named killer of the row (kind `generated`: lists nothing) |
-| 87 | BASELINE-RED | the killer command is red on the unmutated tree (also: a row without a reader that needs the node, `PIGEON_NODE_BIN is not set`) |
-| 88 | ENV-PREFLIGHT | a mutant container lacks `CARGO_INCREMENTAL=0` or shows a compiler wrapper variable |
-| 89 | DISK-STOP | free disk still below `DEV_MIN_FREE_GB` plus 5 GiB before a patch after a wait of up to 20 minutes (polled every 60 seconds), or a `df`, `./dev` or docker call that fails or prints no `df` text, at once, without a wait (the marker is then the CLEAN form of the last verified row, or the INFLIGHT form when that row's rebuild is deferred) |
-| 90 | TREE-MISMATCH | the tree hash differs from the first one (the marker stays); or, at the start and before any `./dev` call, a marker that is a link, not a regular file, longer than 64 KiB or not exactly one marker (a marker of the earlier form included), or an in-flight marker whose tree is not proven free of the patch (below) |
-| 91 | PATCH-NO-OP | the patch leaves the tree unchanged |
-| 92 | INTERRUPTED | INT, TERM or HUP: the patch in flight was reverted and the tree re-hashed (the marker stays); or the container did not show the files of the patch with the host's content hash and modification time within the wait (30 reads, one second apart) after the apply or after the revert, or the check itself failed: the mutant is ERROR and no build ran on them; after the apply the patch is reverted; after the revert the volume may still hold the mutant's artifacts, so the marker stays INFLIGHT (the next run cleans the workspace packages, or empties the volume for a file outside `crates/` and `apps/`) and no review runs |
-| 93 | REVERT-NOT-REBUILT | after a revert `just node-prebuild` (a reader row) or the rebuild failed or showed no `Compiling` line; or, after a deferred rebuild, the first build of the next row shows no `Compiling` line for a package of either row (the row is reported NOT-REBUILT, no killer runs for it), or a deferral is still unproven at a carried row or after the last row: the volume may hold the mutant; the run stops, the marker stays, no review |
-| 94 | RESUME-REFUSED | the run directory named by `--resume` fails a check of "Resume a stopped run" (before any stage and before any `./dev` call), or a file of it that is a link when the run reads it later |
-| 95 | WRITE-FAILED | a record line, a carried log or list, or the folder of a row could not be written into the run directory (a full scratch disk); the row gets no verdict line and no mutant runs after it, the marker stays when it was written, no review |
-
-The in-flight marker is `group-mutants-in-flight` in the worktree's git directory, outside the tree. It says what the
-group volume and the tree may hold, in one of two forms. One script, `tools/dev/group-mutants-marker.py` (a part of
-the library), renders both and parses both: it splits the text, renders it again from the fields and compares the
-bytes, so a marker has exactly one text and an extra space, a CR, a blank line, a third unknown line or another order
-is no marker.
-
-```text
-CLEAN (3 lines)           INFLIGHT (7 lines, the mutant first)
-volume <volume>           mutant <id>
-h0 <64 hex>               patch <64 hex sha256> <absolute path of the patch file>
-run <run directory>       files <path>(TAB<path>)*
-                          packages <name>(TAB<name>)*
-                          volume <volume>
-                          h0 <64 hex>
-                          run <run directory>
-```
-
-Lines 5 to 7 of INFLIGHT are the CLEAN form of the same run, so no prefix of an INFLIGHT text reads as CLEAN, and no
-proper byte prefix of either form is a marker. The marker holds hashes, paths, ids and names, nothing secret, and is at
-most 64 KiB. Every write is a temp file next to the marker, a readback compare and one rename, so a stop in between
-leaves the old marker whole; a write that fails (or a patched file name outside the marker's charset, such as a hidden
-file) stops the run with exit 85 before the patch is applied. The marker is written CLEAN after the baseline (before
-the first patch), INFLIGHT before every `git apply`, and CLEAN again after a row whose revert was verified (the tree
-hash), whose rebuild ran (`build2=run`, no deferral open) and whose volume is idle (checked again, exit 81 when it is
-not). After a deferred row it stays INFLIGHT: the volume still holds that row's output until the next row's build
-proves the revert. A rewrite that fails is a report line (`marker-rewrite-failed`) and leaves the INFLIGHT form. A green
-review removes the marker at the end.
-
-At the start, on the host and before any `./dev` call, a marker is decided in this order:
-
-| Marker | Result |
-| --- | --- |
-| absent | no marker state; the sweep below runs |
-| a link, not a regular file, longer than 64 KiB, or not exactly one marker (a marker of the earlier form too) | exit 90, the marker stays |
-| INFLIGHT, tree not proven free of the patch (below) | exit 90, naming the mutant, its files, the run and the failed check; the marker stays |
-| the volume line is not the volume of this run | exit 81, the marker stays |
-| CLEAN | the volume was verified clean at the stop: it is kept (report `stale-state: marker without a mutant: volume was clean at the stop, kept`) |
-| INFLIGHT, every patched file a regular file under `crates/` or `apps/` of the tree (the folder resolves there too, no link, no `*` package) and the packages of the files now are the packages the marker recorded | the dirty path: the workspace sweep also cleans the prebuilt node, the third-party output is kept |
-| any other INFLIGHT (a file of `tools/guards`, keylint, `fuzz`, `spikes`, `e2e`, a root file such as `Cargo.lock`, a removed or renamed crate, a link) | the full empty of the volume (every entry under `/target` inside a container; the folder stays because it is the mount point and `cargo clean` fails on it with Permission denied; TIER-RED with the marker in place when an entry is left), then the plain sweep |
-
-The tree check of an INFLIGHT marker: when the tree hash at the start is the `h0` of the marker the tree holds no
-patch. Otherwise the patch file named by the marker must be a regular file, not a link, outside the worktree and with the
-marked sha256, `git apply --check` must pass (the whole patch applies, so no part of it is in the tree) and
-`git apply -R --check` must fail (it is not in the tree either): a kill in the middle of a killer, a power loss or a
-Docker restart leaves the tree patched, and the run would take that tree for its first tree. Whether the mutant is still
-in the manifest plays no part. Exit 81: run on the volume the marker names; when that volume is gone, create a volume
-of the same name (the marker then applies to the new, empty volume).
-
-Recovery for exit 90 and exit 84. Never remove the marker alone: without a marker the run takes whatever tree it finds
-as its first tree and a patched tree would pass as reviewed code. Every path below first brings the tree back to its
-pre-patch state and proves it, and only then touches the marker or the volume. The proof is the tree hash,
-`python3 -I tools/dev/group-mutants-tree-hash.py <worktree> <scratch file outside the worktree>`, which must print the
-`h0` line of the marker (or, when the marker cannot be read, the `tree-hash-start` line of the report of the last green
-run); a different hash means the tree is not restored yet.
-- INFLIGHT refused: apply `git apply -R` with the patch file the message names, or restore the named files from the
-  last reviewed snapshot, until the hash matches; then rerun (the rerun passes the tree check by the first rule).
-- The patch file is missing or changed: restore the named files from the last reviewed snapshot until the hash
-  matches, remove the group volume and recreate it under the same name (a clone of the warm volume), then remove the
-  marker file by hand.
-- The marker cannot be read (the earlier forms included): read its bytes by hand. When it names a mutant, check that
-  mutant's patch by hand (`git apply -R --check` must fail on a restored tree) and restore the files first as above;
-  when it names none, compare the tree hash with the last green run. Then remove the group volume, recreate it under
-  the same name and remove the marker file by hand.
-- Exit 84: the marker stays; fix the cause and rerun, or remove the group volume, recreate it under the same name and
-  rerun (the marker then takes its path again). Do not remove the marker to get past it: a sweep that failed may have
-  left output that the plain sweep of the root packages does not reach (`tools/guards`, keylint).
-
-The workspace sweep (`gm_workspace_sweep`) runs on every run, a resume and a skipped card tier included, after the
-marker check and before the start disk check: every worktree is mounted at `/w` and cargo decides freshness from file
-times alone, so a clone of the warm volume can carry workspace output newer than the sources of this worktree, and a
-green card tier would judge main-tree code. It is `bash tools/dev/ci-crate.sh --clean-only /target` ("Card tier",
-"Clean only"), with `--prebuilt <the packages of the marker>` on the dirty path. When that entry refuses before removing
-anything (exit 3) on the dirty path, the volume is emptied and the plain sweep runs. Any other failure, a refused plain
-sweep, or a run that printed no sweep line is TIER-RED (exit 84) before any build, with the marker kept: the marker is
-removed only after a green sweep. The report line is `workspace-sweep <folders> <entries removed>`; the seconds of the
-stage and the third-party units that stay are read from the group-run log (the sweep makes the next card tier rebuild
-every workspace unit, so a saving against a full empty is not promised here).
-
-#### One rebuild per block of rows
-
-After a revert the volume holds artifacts of the mutant until the patched packages are rebuilt from the reverted
-tree; a row proves that in its own build after the revert (`build2`: `cargo test --no-run` again with a `Compiling`
-line for each package of its patch). When the next row patches every file this row patched and builds exactly the
-same selection, the next row's first build compiles those packages again from touched files, so a row may hand its
-`build2` to that build. A row defers its `build2` only when every one of these holds (one function,
-`gm_may_defer_build2`, one test per term; any other case runs `build2` as above):
-
-- there is a next row, it is the adjacent one, and it is not carried over by a resume (the last row always runs
-  `build2` before `just ci-crate-review`);
-- neither row is of kind `just`;
-- the two selection strings (`pkg=` or `manifest=` as the manifest parser prints them) are equal byte for byte, not
-  merely the same packages;
-- every file of this row's patch is a whole line of the next row's file list (a different file of the same package is
-  not enough, and neither is a longer file name that starts like it);
-- this row's first build succeeded, its verdict is KILLED or SURVIVED (UNVIABLE, ERROR, TIMEOUT and NOT-REBUILT
-  rebuild at once), and neither row requires `*` (a `Cargo.lock` patch names no package);
-- neither row builds the prebuilt node (a reader row keeps both node builds and its `build2`, and no row defers
-  into one).
-
-The first build of the next row then must show a `Compiling` line for every package of both rows. A missing line
-stops the run with exit 93 (REVERT-NOT-REBUILT) before any killer runs: the next row is reported NOT-REBUILT, its patch
-is reverted, the marker stays and no review runs. If that build fails for another reason, the next row runs its own
-`build2` and checks the same packages. The report names the packages that were checked
-(`<id> build1 after deferral from <id> checked: <packages>`), and each mutant line says `build2=run` or
-`build2=deferred-to-<id>` (a row of kind `just` builds nothing and says `build2=run`).
-
-Nothing else changes. Every row, deferred or not, keeps the container check after the revert and the tree hash
-check after the revert (`revert-ok` on a deferred row means those two checks passed; the proof of the build is the
-`build2=` field and the next row's build line). The marker goes back to its CLEAN form only after a row whose `build2` ran, never after a deferred row
-(it stays the INFLIGHT form of that row), so a stop inside a block (exit 89, 90, 92 or 93) takes the dirty path at the next run: the workspace packages and the
-prebuilt node are cleaned, the third-party output stays, and a file outside `crates/` and `apps/` empties the volume. A
-deferred row goes into the resume record only after its revert is proven (by the next row's build, or by that row's
-own `build2`) and before that row's own line, so a resume of a stopped block reruns it.
-
-#### Which rows build the prebuilt node, and the lists
-
-Only the tests of a reader package can reach the prebuilt node (`crates/sdk/tests/support/node_process.rs`
-and `crates/cli/tests/notice_support/node_process.rs`, section "Prebuilt node and the two passes"). The runner
-therefore builds it for a row (`just node-prebuild` after the patch and again after the revert, as one decision)
-only when the row is a reader. Every other row builds no node, and its baseline, every killer run and every
-repeat run the fixed text `sh -c 'unset PIGEON_NODE_BIN; exec "$@"'` (selection and filter are arguments), which
-also clears a value the environment brought: the node is unreachable for that row, and a test that spawns it
-panics with `PIGEON_NODE_BIN is not set`. For every row, reader or not, the Compiling-line proof of the build
-after the revert, both visibility checks and the tree hash after the revert stay unchanged, and
-`ci-crate-review` still cleans and rebuilds last. A mutant that breaks only the build of the node is not
-detected by a non-reader row (it is not a test of that row): it ends KILLED or SURVIVED on its own tests.
-
-How the readers are derived. `tools/dev/group-mutants-readers.py <worktree>` runs once, on the group worktree
-(never on the main tree or the directory the runner started in), after the card tier and the killer lists and
-before the baseline; the tree hash of the start equals H0, so the derivation saw the tree the mutants start from.
-The script is a part of the runner: it is in the self-copy, in the list of parts the library refuses to load
-without, and in the runner digest that a resume binds.
-
-- The reader set is every workspace package that owns a file holding the text `PIGEON_NODE_BIN` or the path
-  text `prebuilt/pigeon-node`. Every regular file under the root of every workspace member is read (`src/`,
-  `tests/`, `benches/`, `examples/`, `build.rs` and anything else; only the `target/` folder at the member root is
-  skipped), and each hit is mapped to its package by `group-mutants-package-of.py`. A file pulled in through a
-  literal `#[path = "..."]` (also inside `cfg_attr`) or `include!`, `include_str!` or `include_bytes!` makes the
-  including package a reader when the target holds the text, wherever the target lies (another member, or outside
-  every member). The files reached through the `mod name;` declarations of an included file count too, at any
-  depth (`name.rs` and `name/mod.rs`, under the folder of the file and under the folder named after it, a
-  superset): the cli notice support reaches `node_process.rs` that way. A target that does not exist is ignored. A dynamic include (`env!`, `concat!`) has no literal:
-  it is closed by the baseline below.
-- Every workspace package that depends on a reader is a reader, through any dependency table (`dependencies`,
-  `dev-dependencies`, `build-dependencies`, `target.*` tables), a `package =` rename, an entry inherited with
-  `workspace = true` and a path, and transitively.
-- A row is a reader too when it is selected by `manifest=` (its packages are not known), when a `pkg=` word is not
-  a workspace member, when its list (the `list-<id>.out` of the row) shows a binary of a reader package, or when a
-  list line does not parse.
-- It fails closed: when the script fails, prints a line the runner does not know, stops before its last line,
-  finds a symlink or a file that is not regular under a member root, a manifest that does not parse, a member
-  without a manifest, a hit whose owner is not a workspace member (or that maps to no package), or when the
-  reader set is empty, every row is a reader and the report says why (`readers: every row is a reader: <reason>`).
-- The report prints `reader-set <package> <file or depends-on edge>` for every reader package and, for every
-  row, `row <id> prebuild ran (<reason>)` or `row <id> prebuild skipped (<reason>)` (a row of kind `just`, or one
-  that a resume carried, is skipped too).
-
-The unset-variable rule. A log that holds `PIGEON_NODE_BIN is not set` is ERROR for every nextest row, hand or
-generated, whatever its exit code and its FAIL lines say; the check comes first in the classifier, which a resume
-also uses on the old logs of a carried row. A reader that the derivation missed (for example through a dynamic
-include) therefore never yields a kill against the unmutated baseline node: the baseline of its row runs
-with the variable unset, goes red with exit 87 BASELINE-RED before any patch, and the message says that the
-derivation missed a reader. The self-test ties the text to the two `node_process.rs` sources.
-
-The lists. A row's killers are checked against `cargo nextest list` run on the unmutated tree, before any patch,
-once per key: the exact selection string plus the exact filter string (the unit separator joins them; the key
-file is matched as whole lines, so a key that starts with another one is its own). The first row of a key runs the
-list; every row of the key, that one included, gets a byte copy as `list-<id>.out` and `list-<id>.err` and checks
-its own killers against its own copy (kind `generated`: that the copy is not empty) and writes its own `listed
-<id>` line. A failed list stops the run with exit 86 KILLER-UNLISTED naming every row of the key, and each keeps
-its copy. A row that a resume carried never lists and never starts a key.
-
-
-#### Resume a stopped run
-
-```sh
-bash tools/dev/group-mutants.sh --resume <outdir>/group-mutants-<yyyymmdd>T<hhmmss>Z-<pid> /path/to/group-manifest.txt
-```
-
-A run that stopped after a green card tier (a disk stop, a signal) made the next run repeat its full card tier
-and every row it had already killed. `--resume` carries over the `ci-crate` and `extra` stages and the
-KILLED rows that the named run proved, and nothing else. No variable of the environment and no other option
-turns a skip on (the library resets the resume state when it loads). Every run, resumed or not, writes
-`resume-record.txt` in its run directory: whole lines of a fixed format and only digests, never a value of the
-environment:
-
-```text
-resume-record 1
-worktree <abs path>
-tree <64 hex: the tree hash at the start>
-facts tree=<64 hex> main=<40 hex> base=<40 hex> crates=<64 hex> extras=<64 hex> volume=<name> runner=<64 hex> image=<64 hex> env=<64 hex>
-tier green|red <facts or the word facts-invalid> log=<64 hex, or none> extra-logs=<64 hex, or none>
-row <id> <VERDICT> <facts or the word facts-invalid> patch=<64 hex> plan=<64 hex> logs=<64 hex, or none when the row left no killer log>
-from tier <run directory name>
-from row <id> <run directory name>
-```
-
-The facts, computed once per run (a fact that is missing, of the wrong length or not lowercase hex makes the
-run skip nothing and write no `facts` line, the report says `facts-invalid <fact>`, and its `tier` and `row` lines
-carry the word `facts-invalid` instead of the facts: no lookup ever builds that word, so such a line never
-allows a skip, but the newer-run scan below sees the run and its result): `tree` is the full tree
-hash, which includes HEAD; `main` is `refs/heads/main` and `base` is the merge base of HEAD and `main` (which
-`tools/dev/guards-select.sh` reads to pick the guard families; it follows from the other two and is recorded
-as evidence); `crates` and `extras` are the sha256 of the manifest parser's own output lines, never of raw
-words; `volume`; `runner` is the sha256 of the sorted `name sha256` lines of every file of the runner copy
-(`group-mutants.sh`, the library, every part and Python script, and the disk guard); `image` is the sha256 of the
-image ids of the dev image and of the key-type lint image of the tag that `./dev @image` prints (the lint image
-keeps its tag when its base is rebuilt, so the id is bound, not the tag); `env` is derived by
-`group-mutants-env-digest.py`: the sha256 of the sorted, NUL-terminated `NAME=VALUE` pairs of the variables whose
-name starts with `DEV_`, `KEYLINT_`, `CARGO`, `RUST`, `SCCACHE_`, `NEXTEST_`, `PIGEON_`, `CI_`, `TRYBUILD`,
-`PROPTEST` or `GM_`. That is the set `./dev` and the files it sources read; the container environment is closed by
-the forward list of `./dev`, so no other variable reaches a stage.
-
-What binds a skip. The resumed run builds the complete line it would trust from its own facts and from the
-hashes of the files in the named directory, and asks whether that exact line is in the old record
-(`grep -qxF`: the whole line, no parsing; a truncated line, a line with extra text or one changed byte never
-matches):
-
-- The tier is skipped only when the old record holds `tier green <facts> log=<sha256 of tier-ci-crate.log>
-  extra-logs=<sha256 of the extra logs>` for this run's facts. The line is written only when `flows`, `reuse`,
-  `ci-crate` and every extra ended rc 0 AND the tree hashes to the start hash again right after the tier (a
-  stage that wrote into the tree proves nothing about the tree it started on); otherwise the run writes `tier
-  red ...`, which never matches (the report says `resume: tier record red, not used`). Only `ci-crate` and the
-  extras are skipped: `flows` and `reuse` read the ignored studio links that the tree hash does not cover, so
-  they always run.
-- A row is skipped only when the old record holds `row <id> KILLED <facts> patch=<sha256 of the patch file>
-  plan=<sha256 of the row's plan record: id, card, patch path, kind, repeat, selection, filter, killers,
-  recipe, expected code and line> logs=<sha256 of the lines "n sha256-of-run<n>.log exit-code">` AND the old
-  logs, with the exit codes saved next to them (`<id>/run<n>.rc`), give KILLED for every repeat when they go
-  through the current classifier with the current killers: the word of the old line is never trusted alone.
-  The line is written after the post-revert tree hash passed and both rebuilds were green. UNVIABLE, SURVIVED,
-  ERROR, TIMEOUT and NOT-REBUILT rows always run again. A skipped row is never applied; the patch checks still
-  run for every row, the killer lists and baselines only for the rows that run, and the marker is written before
-  every apply as before.
-- Never skipped, whatever the record says: the preflight, the marker check and the workspace sweep, the start disk check, `just
-  flows`, `just reuse`, the patch checks, the environment preflight, the per-patch disk check, and
-  `just ci-crate-review`, which runs last also when every row was carried over (it is no substitute for the
-  tier: it has no `fmt`, closure clippy, `doc`, guards or wasm).
-
-The run directory named by `--resume` is checked before any stage and before any `./dev` call, else exit 94 (a file of it that is a link when the run reads it later stops the run with the same exit): a
-real directory (not a link) owned by the caller, named like a run directory, directly in the `outdir` of the
-manifest, not the current run and outside the worktree, holding no link, with a regular `resume-record.txt` of
-this format and this worktree (a directory of an older runner has no record). Newer-run rule: it is refused too
-when another run directory of the same `outdir` that started at or after it (the same second counts) has the same
-worktree and the same tree hash and holds a tier or row line, because that run is the newer evidence for this
-tree (the flake of the ps-992 group: a later run was red on the hash the earlier one had green). Only names in
-the `outdir` are read and no link is followed.
-
-Evidence. The report names the run it resumed (`resume-from <dir> record-sha256 <hash>`), for the tier the hash of
-the matched line and of the old `ci-crate` log (`skip tier ci-crate+extras line-sha256 ...`), for every row its tree,
-patch hash and matched line (`skip row <id> tree=... patch=... line-sha256 ...`), the verdict line of a carried
-row ends `KILLED skipped-from <dir> line-sha256 <hash>`, and the last lines count them (`resume-summary
-tier-skipped <0|1> rows-skipped <n> of <m>`). The record of a resumed run holds the matched lines unchanged and a
-`from` line for each, and the old logs are copied into the new run directory, so a resume of a resume reads only the
-newest directory. What a carry copies, exactly: for the tier, `tier-ci-crate.log` and every
-`tier-extra-<name>.log`; for a row, `<id>/run<n>.log` and `<id>/run<n>.rc` of every repeat and, for a generated
-row, `list-<id>.out` (the listed tests, reported again as `listed <id>: <n> tests (carried from <dir>)` and the
-lines; the list is evidence only, what binds the skip is the line and the logs, and an old run of a generated
-row without its list does not carry the row). The build, prebuild, visibility, baseline and `list-*.err` logs of
-a row stay in the old directory. A carry that fails stops the run with exit 95 WRITE-FAILED: the row gets no
-verdict line, and no line says GREEN, so a verdict never appears without its logs and its record line in the run
-directory; the same exit stops a run whose record line or row folder cannot be written. The record has no signature: it is a plain file in the scratch folder like `report.txt`; the binds
-above, the checks of the directory and the newer-run rule are what a hand edit would have to get past.
-
-Self-test, docker-free: `bash tools/dev/group-mutants-selftest.sh`, also part of `just
-ci-selftest`. It builds a git fixture (a card worktree with an uncommitted edit and an untracked
-file) and a fake `./dev`, `docker` and `touch` that replay the nextest output of a real group run
-(list lines, a FAIL line below the Summary line, exit 100, `just deny` exit 4). One case per
-verdict and per named exit, plus: a patch of an untracked file (accepted, applied and reverted with
-the same tree hash; one hidden only by `.git/info/exclude` accepted; an ignored file, a symlink and
-a path that does not exist refused; planted: the check that the path is listed dropped, the
-symlink check dropped, `--exclude-standard` in the list), an untracked file that changes between hashes, a file hidden
-only by `.git/info/exclude`, an assume-unchanged file, a passing killer next to another failure, a
-disk value planted under the threshold before the second patch, a red tier that runs no mutant,
-the whole call order (tier, lists, baseline, preflight, mutants, review last; one list for two rows with the same selection and filter), no volume create or
-clone call, the mutant environment on every mutant call and only on those, a signal in the middle
-of a mutant that leaves the tree equal to the first hash, a present marker, the real runner with
-its self-copy and its literal bindings (variables of the environment are ignored), the container
-that shows the patched files late (a fake hasher answers a wrong hash for the first reads: the real
-container loop retries and the verdict is right; the same for the modification time), the container
-that never shows them after the apply, after the revert or with the host time (exit 92, mutant ERROR,
-no build, no review), a file the host lacks that the container shows, a compile error that names a
-missing patched file (ERROR, never UNVIABLE), a stale-volume clean that leaves an entry, and one whose listing fails (TIER-RED, the marker stays, an error never reads as an empty folder). The cases of the disk wait (a fake pause counts the seconds and keeps the marker at every pause): a disk that never rises waits 20 times 60 seconds with one report line per poll and stops with DISK-STOP, and the marker (the CLEAN form after a row that rebuilt, the INFLIGHT form after a deferred row) is the same bytes at every pause and after the stop, the next run keeping the volume or taking the dirty path; a disk that rises lets the run go on, a volume that gets busy during the wait stops it (81), a disk that is low again at the read after the wait stops it (89); a signal during the wait leaves through the trap (92, the marker unchanged); a `df` that prints no `df` text, or a call that fails, stops at once (89) before the wait and inside it; the start check refuses at 15 GiB and 1 KiB with a margin of 1 GiB, never waits, and takes neither the margin nor a wait literal from the environment; the diagnostic logs (`disk-diag.log` in the run directory and not in the worktree, a failing or empty `docker system df -v` changing no exit code, the labels `tier-start`, `tier-end` and every 25th row, the volume checked idle again after each diagnostic so that a container that starts while `docker system df -v` runs stops the run (81) before the patch, and the `tier-end` entry of a run that waited holding the reading taken before the wait); the container log lines (`want` and `have` for an unmatched path with a hash or a time that never arrives, `reads <n> of <tries>`, `seen after <n> of <tries> reads`). The cases of the reader derivation and of the unset variable: the derivation on small workspaces (a hit in `src/`, `build.rs` or `benches/`; a literal `#[path]` and an `include!` of a file outside every member; a file reached only through the `mod` declarations of an included file (a module root and a file that is not one, the including package not depending on the owner), and an inline module or a missing module file that pulls nothing in; a missing target ignored; dependents by workspace entry, rename, dev table, target table and a second hop), every fail-closed rule (an empty set, a hit under a manifest that does not parse or under a nested package that is no member, a symlink, a script that fails, prints an unknown line, stops before `end` or prints a reader without a reason), a row selected by `manifest=` or naming a package that is no member, a list that shows a binary of a reader package or a line that does not parse, the derivation run on the worktree while the runner stands in the main tree, the report lines; a reader row that builds the node twice, a non-reader row that builds none (the call sequence has no `node-prebuild`; the build after the revert, the visibility check and the hash stay), a mutant that breaks only the build of the node, on a non-reader row, ending SURVIVED and never UNVIABLE, one run with both, the baseline, every killer run and every repeat of a non-reader row with the variable unset (the fake container runs the runner's own text with a stale value in the environment and a cargo that reports it), a missed reader that turns the baseline red before any patch, the refusal text as ERROR for a hand row and a generated row, the text tied to both `node_process.rs` sources; one list for rows with the same selection and filter and one for a key that only starts with another, each row checked against the list of its own key, a failed list that names every row of its key; and, in the resume file, a carried row that starts no list key, an old log with the refusal text that is not carried, and a changed readers script that makes the tier run again. The cases of the start disk check and of the
-resume record are in `tools/dev/group-mutants-selftest-resume.sh`, which the main file sources: the disk refused one
-KiB below 15 GiB and accepted at 15 GiB, the check that follows the marker check and the sweep; a real first run, then one
-changed input, then a resume: one byte of the tree, an untracked file, `main`, the crates, the extras, the volume, a
-part of the runner, an image id, the old tier log, and one variable per prefix of the environment digest each
-make the tier run again; an unreadable fact (its tier and row lines say `facts-invalid`), a red tier, a tier that wrote into the tree, a truncated line and a line
-with extra text skip nothing; a changed patch, filter, repeat or killer list, a row recorded as SURVIVED or
-UNVIABLE, a record that says SURVIVED over a kill log and one that says KILLED over a log that survived make the
-row run again; a link, a foreign name, a directory without a record, another worktree's record, a link inside the
-directory and a directory outside the `outdir` are refused with exit 94 before any `./dev` call, as is a record
-that a newer run of the same tree outdates, also when that run had invalid facts and a red tier; a carry that fails
-(a `cp` that fails into the row folder, or into the run directory) stops with exit 95 and no GREEN; a carried
-generated row reports its listed tests, also after the first directory is removed, and one whose old list is
-missing runs again; a resume of a resume reads one directory; the call order of a full
-skip is the start disk check, `flows`, `reuse`, the environment preflight and the review; and the real runner
-ignores `GM_RESUME_DIR` in its environment. The cases of the rebuild after the revert are in
-`tools/dev/group-mutants-selftest-defer.sh`, which the main file sources too: a row that defers to the next one (the
-call sequence has no build between the two rows and one build after the block), a block of three rows that rebuilds
-once, a different file of the same package, a store row followed by a node row (the false KILLED of a package-union
-rule), a different selection string, an UNVIABLE row, an ERROR row (killer side and build side), a TIMEOUT row, a row
-with a `*` requirement and a row before one, a row before a recipe row, a row before a carried row (a resume), reader
-rows (two reader rows, a row before a reader row and a reader row before a row without a reader), the last row rebuilding
-before the review, a build after a deferral without the `Compiling` line (exit 93, marker, no killer, no review, the
-deferred row not recorded), a failed build after a deferral whose `build2` then checks both rows (and stops with exit
-93 when its line is missing), the `build2=` field and the checked packages in the report, a stop inside a block (the marker stays the INFLIGHT form, the next
-run takes the dirty path), a block that ends with a rebuild (the CLEAN form), the record of a deferred row (after the proof, with its own verdict, rerun by a
-resume of a stopped block), the visibility and tree checks after the revert of a deferred row, the predicate of
-the deferral term by term, the state functions (a pending deferral at a carried row or the end, two at once, one proven
-by a row that builds nothing) and the build check with the packages of a pending deferral. It then runs the
-cases against one planted-bug copy of the library, its parts and its Python scripts per entry of the `PLANTS` list
-of the self-test (`bash tools/dev/group-mutants-selftest.sh --list` prints every case and every plant with its guard cases, and a plant that names no guard case stops the run with exit 2; the length of the list is printed at the end of the run and is not written here; the plants are the three
-untracked-file plants named above, and: the revert hash check dropped, any
-nonzero exit counted as a kill, the build exit ignored, any build failure counted as unviable, the
-killer list check dropped, `touch`
-dropped, the rebuild after the revert dropped, `just node-prebuild` after the revert dropped (on a reader row),
-mutants after a red tier, the review before the mutants, `DEV_MIN_FREE_GB=0` accepted,
-`--exclude-standard` in the hash, the INT, TERM and HUP traps dropped (one plant each), a non-Rust patched file with no `Compiling`
-requirement, a failed rebuild after a revert that does not stop the run, a recipe baseline keyed
-without `expect-line`, the baseline list of done keys matched as a substring, the volume not rechecked before a patch, the marker ignored, a timeout counted as a
-kill, the part check dropped, the tree hash length check dropped, the tree hash hex check dropped, the visibility check after the apply dropped, after the revert dropped, the container hash never compared, a missing patched file counted as unviable, the container time never compared, the absent branch of the container check dropped, the stale-volume clean that leaves entries unchecked, its exit status ignored, the clean that removes the mount point; for the prebuilt node and the lists, one plant for each of: the second node build skipped while the first stays, the first kept on a row without a reader, the export form kept in the baseline or in the killer run of a row without a reader, the gate that defaults to skip, the refusal counted as a kill, the refusal check placed after the kill paths, the refusal text of the classifier changed, killers checked against the list of another key, a list key without the filter, a key matched as a substring, a failed list that names one row, a carried row that lists, a `manifest=` row taken for a non-reader, a package that is no member taken for a non-reader, a listed binary of a reader package ignored, an empty reader set accepted, a derivation error read as an empty set, output cut short accepted, the derivation run on the start directory, a reader set that is always empty, the dependents closure dropped, a hit in `src/` ignored, the `mod` declarations of an included file not followed, a hit owner that is no member accepted, and the readers script left out of the parts; for the resume record, one plant for each comparison of the facts that is dropped (the tree, `main` and `base`, the crates, the extras, the volume, the runner, the image, the environment), one for each prefix of the environment digest, and one for the fact validation, the patch hash, the plan hash, a verdict other than KILLED accepted, the log re-classification, a red tier written green, the tier re-hash, the tier logs not compared, the whole-line match turned into a substring match, the checks of the source directory, the newer-run scan, the carried tier logs and row logs, the review skipped when every row is carried over, `flows` and `reuse` skipped with the tier, the start floor of 10 GiB instead of 15, the start disk check before the stale-volume clean, the per-patch disk check removed, the resume directory read from the environment, the carry failure of a row or of the tier ignored, the tier or row line of a run with invalid facts not written, the listed tests of a carried row not carried, and a generated row with no old list carried; for the rebuild after the revert, one plant for each term of the deferral
-predicate (the files compared as packages or as substrings, the selection compared as packages, any verdict accepted,
-a star in the row or in the next row, a row or a next row of kind `just`, a carried next row, the bound on the last
-row, the reader flag of the row or of the next row, a failed build accepted) and for its steps (a missing proof that
-falls to the row mark, the deferred packages left out of the build check, the marker removed after a deferred row, the
-deferred row recorded at once or with the verdict of the next row, a deferral settled after a failed rebuild, a pending
-deferral not checked at a carried row or the end, two deferrals at once, a row that builds nothing proving a deferral,
-the `build2=` field and the checked packages dropped from the report); for the marker and the sweep (the cases
-are in `tools/dev/group-mutants-selftest-marker.sh`, which the main file sources: the unusable markers of 22 shapes
-refused with exit 90 before any `./dev` call, no prefix of an INFLIGHT text read as CLEAN, the renderer against a
-hand-written text, a file name outside the charset and an unwritable marker stopping before the patch, every write a temp
-file and a rename, the marker each stop leaves, the scope of the dirty path file by file, the exit-3 fallback, the
-failures of the sweep, the order of the sweep, the tree check of a patched, partly patched, changed, moved or
-reverse-applying patch, a volume of another name, and the marker script among the parts), one plant for each of: the
-CLEAN rewrite dropped, placed before the check of a failed rebuild or before the tree check of the revert, kept after a
-deferred row, or made without the idle check; the status of either marker write ignored, the INFLIGHT form written
-after the apply, a write in place; the parse without the exact compare, an INFLIGHT order that starts with the CLEAN
-lines, the INFLIGHT form written as CLEAN; the volume, the tree check, the forward check, the backward check or the patch
-hash dropped; the scope that refuses nothing, as a denylist, with links accepted, with the folder not resolved, or with
-the packages not compared; the sweep not run, run after the card tier or before the marker check, without `--prebuilt`,
-with the exit-3 fallback dropped, its status or its sweep line not required, or the marker removed before it; the marker
-script left out of the parts. The equivalent mutants (dropping either `"$GM_BUILD2" = run` or `-z "$GM_DEFER_FROM"`
-alone from the CLEAN rewrite's guard: `gm_defer_open` sets both together, and after the 93 block `GM_BUILD2=run` implies
-no open deferral; the plant drops both) have no plant; the no-op copy comes first and must stay green) and requires each to be caught. The fake
-`touch` models the one fact that matters: cargo recompiles a package only when a file of it was
-touched since the last build.
-
-### Generated mutants
-
-The mutants of a security card's own diff come from cargo-mutants 27.1.0, used as a patch
-generator only: it lists the mutants of the diff (`--list --json --diff --in-diff`) and nothing
-else. It builds nothing, tests nothing, never uses `--in-place` and never touches the worktree.
-The generator turns that list into one patch per mutant and one manifest record of kind
-`generated` per patch; the in-place runner of the previous section applies, builds, tests and
-reverts each one with all its per-mutant checks. cargo-mutants lives at
-`/opt/cargo-mutants/bin/cargo-mutants` and is not on the `PATH`, so it is not a cargo subcommand in
-the image: `./dev cargo mutants` fails with "no such command". That keeps a stray `cargo mutants`
-from starting it with a card volume mounted and the compiler cache on; it is not a lock (an absolute
-path through `./dev` still starts it), so only the report of a run of this generator counts as
-evidence, never a cargo-mutants started by hand. The derived images (wasm, refactor, keylint, fuzz) are built `FROM` the image and carry
-the binary too. Why a generator and not `cargo mutants --in-place`: the per-mutant checks of the
-runner (the tree hash after every revert, the named killer, the `Compiling` line, the `touch`)
-cannot be checked from outside one cargo-mutants process, and a killed process would leave the
-tree mutated.
-
-```sh
-cd ../new-pigeon-swarm-wt/ps-NNN        # the card worktree (also: a group worktree)
-bash tools/dev/mutants-gen.sh --card PS-NNN --outdir /path/to/scratch \
-  --path crates/core --path docs/x.md \
-  --pkg pigeon-core --filter 'binary(my_tests)' \
-  [--base <sha>] [--scope-file <path>]... [--scope-fn <Type::function>]... [--hand-patched <path>]...
-```
-
-| Option | Meaning |
-| --- | --- |
-| `--card PS-NNN` | names the files and the ids of the mutants |
-| `--outdir <abs dir>` | existing directory outside the tree; the patches, the records and the report go here, and `./dev` mounts it read-only at `/scratch` |
-| `--path <path>` | one path of the card (its `nogit:` list), at least one; the diff is limited to these paths |
-| `--pkg <name>` (one or more) or `--manifest <Cargo.toml>` | the selection of the manifest records: `pkg=...` or `manifest=...` |
-| `--filter <word>` | the card's nextest filterset, one word, as in the manifest |
-| `--base <sha>` | optional; it may only repeat the configured base |
-| `--scope-file`, `--scope-fn` | the security-lead note's scope: a file path, or a function name exactly as cargo-mutants prints it (`Type::function`; a function of a trait impl, `<impl Trait for T>::f`, cannot be named this way and fails closed as EXPECT-MISSING, so scope its file with `--scope-file`) |
-| `--hand-patched <path>` | repeatable; names one changed `.rs` path outside the root workspace (below), exactly as the diff spells it: the generator gives it no mutants and the report says `hand-patched <path>`; the card keeps hand patches for it |
-
-What it does, in this order; each refusal has its own exit and comes before the next step:
-
-1. The arguments (a closed character set per option), the environment (no `GIT_*` variable at all
-   except the three entries that `./dev` sets itself in its containers, `GIT_CONFIG_COUNT=1`,
-   `GIT_CONFIG_KEY_0=safe.directory` and `GIT_CONFIG_VALUE_0=/w`: the class is refused, not a list of
-   names, because `GIT_CONFIG` would name the file that answers `git config --get` for the card base
-   and `GIT_DIFF_OPTS` or `GIT_EXTERNAL_DIFF` would change the bytes of the diff; `GIT_EDITOR` and the like are refused too, so run the
-   generator with every `GIT_*` variable unset, for example `env -u GIT_EDITOR bash tools/dev/mutants-gen.sh ...`), and the worktree:
-   the root of a `card/PS-<number>` worktree, never the main tree, with the outdir outside it. Every
-   git call of the generator then runs with a built environment, never the caller's: `PATH`, `LC_ALL=C`,
-   `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_OPTIONAL_LOCKS=0`,
-   `GIT_NO_REPLACE_OBJECTS=1`, a `HOME` inside the work directory, and the `./dev` entries when set.
-2. The card base: the generator reads `branch.<branch>.pigeonBase` itself (written once at the cut
-   by `tools/studio/worktree.sh create`) and refuses a value that is absent, is not 40 or 64
-   lowercase hex digits, is not an ancestor of `HEAD`, or differs from `--base`, and a shallow
-   repository. A base that only the caller supplies would let a run be judged against a smaller
-   diff. A worktree cut without the base keeps hand patches.
-3. The disk: the free Docker disk must be at the floor `DEV_MIN_FREE_GB` (default 10, below it or `0`
-   is refused, never lowered). The container copies the tree into its `/tmp`.
-4. The card diff, built read-only with git: `git diff <base> -- <paths>` with pinned flags
-   (`--no-color --no-ext-diff --no-textconv --no-renames --text --src-prefix=a/ --dst-prefix=b/
-   --no-relative --diff-algorithm=myers --no-indent-heuristic -U3 --ignore-submodules=none`, in the
-   built environment of step 1), plus every untracked file
-   inside the paths, listed with `git ls-files --others --exclude-per-directory=.gitignore` (not
-   `--exclude-standard`: a new file named in `.git/info/exclude` would vanish from the diff and its
-   mutants would never be generated) and diffed with `git diff --no-index -- /dev/null <file>`
-   (exit 1 is a diff; any other exit is a refusal, never ignored). Refused, each with exit 113 or
-   114: an index entry that is assume-unchanged, skip-worktree or unmerged; a path git must quote
-   (non-ASCII, a quote, a backslash, a control character); a binary marker; a changed gitlink; an
-   untracked symlink or nested repository; a changed `.rs` file whose diff has no section or no
-   hunk. An empty diff is NO-MUTANTS, never a pass.
-5. One container run: `DEV_SCCACHE=0`, `DEV_DOCKER_ARGS='--network none'`, `DEV_SCRATCH=<outdir>`.
-   Inside, `git archive HEAD` plus the working-tree changes against `HEAD` and every untracked file
-   are copied into the container `/tmp`, so cargo-mutants never reads `/w`. The copy is then checked
-   against the tree: `git archive` obeys `export-ignore`, `export-subst` and the end-of-line
-   attributes of `.gitattributes` and of `$GIT_COMMON_DIR/info/attributes`, so a dropped or rewritten
-   file would make a changed module unreachable for cargo-mutants, which skips it without a word.
-   The file set of the copy must equal the tracked files of `HEAD`, minus the deleted, plus the put
-   paths, and every file must be byte-equal to the tree (a symlink: the same target); else the
-   container exits 97 and the run is GEN-ERROR. Then the container reads the member packages of the
-   root workspace (`cargo metadata --no-deps --offline`) and every `Cargo.toml` of the copy, each as
-   its own frame; then
-   `env -i` with the image's own `PATH` and only `HOME`, `CARGO_HOME`, `RUSTUP_HOME`,
-   `RUSTUP_AUTO_INSTALL=0`, `TMPDIR`, `LC_ALL=C`, `CARGO_TERM_COLOR=never`, `CARGO_NET_OFFLINE=true`,
-   `CARGO_INCREMENTAL=0` and a throwaway `CARGO_TARGET_DIR` runs
-   `cargo-mutants mutants --no-config --list --json --diff --in-diff <diff> --dir <copy>` (no
-   `CARGO_MUTANTS_*`, no `RUSTFLAGS`, no compiler wrapper and no caller `PATH` can reach it;
-   `--no-config` makes a `.cargo/mutants.toml` inside the diff inert), once for the whole diff and
-   once per scope item (`--file <path>` or `--re <name>`). The output returns on stdout in
-   byte-exact frames; nothing is written to the tree.
-6. The tree is snapshotted again: the diff and the copy list must be unchanged and there must be no
-   `mutants.out` (TREE-CHANGED otherwise; the result is discarded).
-7. The list is parsed strictly (`python3 -I tools/dev/mutants-gen-plan.py`, below), the workspace
-   rule and the scope rule are applied, each patch is built and must pass `git apply --check` on the
-   worktree, and only then are files written. The outputs of an earlier run of the same card in the
-   outdir (`<card>-gen-<64 hex>.patch`, `<card>-gen.manifest-lines`, `<card>-gen-report.txt`) are
-   removed right after the worktree check, before any step that can refuse, so a refused run leaves
-   no result that the runner or a reviewer could read as the current one (a run refused by the
-   worktree check itself clears nothing). The Python parts are files, not shell text:
-   `tools/dev/mutants-gen-snapshot.py` (the diff and the copy list) and
-   `tools/dev/mutants-gen-plan.py` (arguments, list, rules, patches).
-
-The workspace rule (OUTSIDE-WORKSPACE, 124). cargo-mutants runs on the root workspace of the copy and
-skips a diff file that no member package owns, without an error or a warning, so a card that also
-changes `tools/guards/src/x.rs` would get the mutants of its crates only and exit 0. Every changed,
-not deleted `.rs` file of the diff must therefore have, as its nearest enclosing `Cargo.toml`, the
-manifest of a member package of the root workspace (`cargo metadata --no-deps`; an excluded folder
-such as `tools/`, `fuzz/` or `spikes/*`, and a crate with its own `[workspace]` inside a member
-folder, are outside). A file outside is refused unless `--hand-patched <exact changed path>` names
-it; the report then says `hand-patched <path>`. Never shrink `--path` instead: the reviewer
-compares the pathspecs with the card's paths. The generator covers root-workspace members only:
-cards that change `tools/`, `fuzz/` or `spikes/` code (the key-type lint driver included) keep hand
-patches for those files.
-
-A generation before a later source edit is no evidence: the patches were cut from a tree that no
-longer exists, and the runner checks that each one applies, not that the list is still complete.
-Generate after the final edit of the group tree, right before the runner; the report names the diff
-sha256, and the reviewer recomputes it.
-
-The list. cargo-mutants must exit 0 with a JSON list on stdout. An entry has exactly the keys
-`diff`, `file`, `function`, `genre`, `name`, `package`, `replacement` and `span` (a missing, an
-extra or a repeated key, a non-string where a string was seen, `function` neither null nor an
-object with a non-empty string `function_name`, a `NaN`, text after the list: GEN-ERROR). Empty
-output is the zero-mutant answer (NO-MUTANTS, never a pass) only when stderr is exactly one of
-`INFO Diff changes no Rust source files`, `INFO Diff file is empty` or `INFO No mutants to filter`;
-exit 5 is DIFF-MISMATCH (the diff does not match the tree); anything else is GEN-ERROR.
-
-The scope rule (SL-M13B Q11). With N mutants listed: up to 60 all of them run, and a scope item
-only has to select a mutant (a scope function with none is EXPECT-MISSING: a skipped or
-cfg-gated function, or one that is not in the diff; a scope file with none is SCOPE-ITEM-EMPTY).
-Above 60 without a scope the generator refuses (SCOPE-REQUIRED) and prints the count per file so
-the security-lead note can name the scope; with a scope every item must select a mutant, and only
-the mutants selected by an item run. The scoped lists of cargo-mutants (`--file`, `--re`) must be
-equal to the exact match on the file path or the `function_name` (the flags may only agree with it:
-a flag that drops a mutant is GEN-ERROR). A mutant outside any function (cargo-mutants 27.1.0 lists
-it with `function` null) is selected by a scope file only, never by a scope function, and the report
-names it `<no-function>`.
-
-The patch. The `diff` field of an entry is accepted only when its first line is exactly
-`--- <file>`, its second line starts with `+++ ` (cargo-mutants 27.1.0 writes a label there, not a
-path, so as emitted `git apply` refuses it), and the rest are hunks whose line counts add up, with
-nothing after the last hunk (one file header). The header is rewritten to `--- a/<file>` and
-`+++ b/<file>`, the form `git apply` reads at the tree root; anything else is GEN-PATCH-REFUSED.
-The file is `<card>-gen-<sha256 of its bytes>.patch`, and `git apply --check` on the worktree must
-accept it (GEN-PATCH-REFUSED), because a stale or wrong hunk is refused before anything is
-published. A mutant carries cargo-mutants' marker comment `/* ~ changed by cargo-mutants ~ */`.
-
-Output, in the outdir: the patches; `<card>-gen.manifest-lines`, one record per patch, which the
-producer puts under the `worktree`, `volume`, `outdir` and `crates` records of the group manifest
-
-```
-mutant id=PS-NNN-gen-<16 hex> card=PS-NNN patch=<outdir>/PS-NNN-gen-<64 hex>.patch kind=generated pkg=<name>... filter=<word> repeat=1
-```
-
-and `<card>-gen-report.txt` (the base, the worktree and `HEAD`, the pathspecs, the sha256 and byte
-count of the diff, the sha256 of the copy list, every changed path, the counts listed and
-selected, one line per mutant). The reviewer recomputes the diff from the base and the card paths
-and compares the changed paths with the card paths: a mismatch means the run is stale and is no
-evidence. `<card>-gen-input.diff` and `.overlay` are the inputs the container read.
-
-A mutant of an untracked new file is listed too (a new file is in the diff). The runner accepts a
-patch of an untracked, not ignored, regular file (the previous section), so those records run in
-place like any other; the generator flags each in the report (` untracked-file`) and says so on
-stderr, so the reviewer sees which mutants belong to a file that is not committed yet.
-
-| Exit | Name | Cause |
-| --- | --- | --- |
-| 2 | usage | bad arguments |
-| 110 | BASE-REFUSED | no, malformed or non-ancestor `pigeonBase`, `--base` differs, shallow repository |
-| 111 | WORKTREE-REFUSED | not the root of a `card/PS-<number>` worktree, the main tree, or an outdir inside the tree |
-| 112 | ENV-REFUSED | a git location or config variable in the environment |
-| 113 | INDEX-REFUSED | an index entry that hides an edit |
-| 114 | DIFF-REFUSED | a refusal of step 4, or a failing `git diff --no-index` |
-| 115 | TREE-CHANGED | the diff or file set changed during the generation, or `mutants.out` is in the tree |
-| 116 | DIFF-MISMATCH | cargo-mutants exit 5 |
-| 117 | NO-MUTANTS | an empty diff, or no mutant listed (never a pass) |
-| 118 | SCOPE-REQUIRED | more than 60 mutants and no scope |
-| 119 | SCOPE-ITEM-EMPTY | a scope item selects no mutant |
-| 120 | EXPECT-MISSING | a scope function has no listed mutant |
-| 121 | GEN-PATCH-REFUSED | the header rule, the hunk structure or `git apply --check` |
-| 122 | GEN-ERROR | cargo-mutants failed, or an output or JSON shape that was not probed |
-| 123 | DISK-REFUSED | `DEV_MIN_FREE_GB` below 10, or free disk below it |
-| 124 | OUTSIDE-WORKSPACE | a changed `.rs` file outside the root workspace members and not named by `--hand-patched`, or a `--hand-patched` path that is not such a file |
-
-They sit outside 0-6 (cargo-mutants), 70-75 (`mutate.sh`) and 80-93 (the runner). 124 is also the code of GNU `timeout` when a command times out; nothing in the repository wraps the generator in `timeout`, so a 124 from it is OUTSIDE-WORKSPACE (its first line on stderr names it).
-
-What was probed (SL-PROBE-998-992, cargo-mutants 27.1.0 installed into a container `/tmp`): the
-flags `--in-diff`, `--no-config`, `--dir`, `--file`, `--re`, `--list`, `--json` and `--diff` exist
-(there is no `--examine-re`; `--re` is its flag); `--list` builds nothing and writes nothing
-outside its `--dir`; 21 mutants without `--in-diff` and 14 with it on the two-package fixture,
-the untracked file included; `.cargo/mutants.toml` with `exclude_globs = ["**"]` gives 0 mutants
-when the config is read and 14 with `--no-config`; a diff with no Rust file or an empty diff gives
-exit 0, empty stdout and one `INFO` line; a diff whose content does not match the tree gives exit
-5. The raw JSON was not kept, so the self-test uses the probed key set and one verbatim diff and
-derives the rest.
-
-Keylint (a security-lead question of the M1.3B review, acceptance criterion 2 of the generator card): whether cargo-mutants can list mutants of the nightly key-type
-lint driver workspace in the analysis image is **not answered yet**: the probe run left it to the
-card, and the owner lane has no Docker run, so the producer runs the command below in the group run.
-No answer changes which cards use the generator: it covers root-workspace members only (the
-workspace rule above; cargo-mutants matches diff paths relative to its `--dir`), so a card that
-changes keylint, `tools/`, `fuzz/` or `spikes/` code keeps hand patches whatever the answer. The
-command is read only (network off, the keylint workspace and the registry and git volumes mounted
-read-only, writes only to the container `/tmp`, run as the caller's uid and gid, never root on a
-shared volume); `image.sh` may build the keylint image, which the group run builds anyway:
-
-```sh
-tag=$(bash tools/guards/keylint/image.sh)
-nightly=$(sed -n 's/^NIGHTLY=//p' tools/guards/keylint/pin.env)
-docker run --rm --network none --user "$(id -u):$(id -g)" --entrypoint sh -e RUSTUP_TOOLCHAIN="$nightly" \
-  -v "$PWD/tools/guards/keylint:/src:ro" \
-  -v pigeon-cargo-registry:/usr/local/cargo/registry:ro -v pigeon-cargo-git:/usr/local/cargo/git:ro "$tag" -c \
-  'mkdir /tmp/g6 && cp -R /src/. /tmp/g6/ && rm -rf /tmp/g6/target && cd /tmp/g6 && env -i PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN" CARGO_NET_OFFLINE=true /opt/cargo-mutants/bin/cargo-mutants mutants --no-config --list --dir /tmp/g6'
-```
-
-The whole keylint workspace is mounted (its root `Cargo.toml` and `Cargo.lock` list the members
-`support` and `driver`). Three outcomes: yes is exit 0 with mutants listed; no is a cargo-mutants
-error about the workspace itself; no answer is any cargo resolve or lock error (a dependency the
-read-only registry volume does not hold, a read-only file system): fetch the dependencies with the
-normal keylint run and repeat. The answer goes on the board only, in a note of the card.
-
-Supply chain. cargo-mutants' build scripts and proc macros run inside the image build (network on),
-never on the host; the build-script and proc-macro allowlist of ADR 0004 and `cargo deny` cover
-the workspace, not the tools of the image, so this is a residual of ADR 0004 section 10 of the
-same class as nextest, deny and llvm-cov, and ADR 0004 section 10 row 4 names it with them. The
-Dockerfile compares the downloaded `cargo-mutants-27.1.0.crate` with its recorded sha256 in the same
-`RUN` (cargo checks the index checksum, which is another value), and the build fails on a
-mismatch. At run time it sees the copy in the container `/tmp`, the cargo registry and git volumes,
-the worktree at `/w` and the target volume at `/target` (`./dev` mounts both read-write; the
-container script reads `/w` and writes only its copy, and the second snapshot of step 6 proves the
-tree untouched), no network and no docker socket. The `cargo install` layer is the last tool layer,
-so every earlier layer stays in the build cache.
-
-Reviewer steps. Recompute the diff and compare the changed paths with the card paths. Grep the added
-lines of the card's `.rs` diff for `mutants` followed by `::` and for `cfg_attr(` holding `test`:
-any hit on a non-test item is a finding (`#[mutants::skip]` and its spellings hide a function from
-the list; the scope-function check above catches them for the functions the note names, and this
-step covers the rest of the diff).
-
-Self-test, docker-free: `bash tools/dev/mutants-gen-selftest.sh`, also part of `just ci-selftest`. It builds
-a git fixture (a card worktree whose base is in `branch.card/PS-<n>.pigeonBase`, a committed change
-since the base, an uncommitted edit, an untracked file named in `.git/info/exclude`, an ignored
-file, a deleted file), a fake `./dev` that runs the real container script text with a fake
-cargo-mutants and a fake cargo (they log their argv and their environment and print canned output;
-the real tools are not run), and a `git` shim for the cases where git must fail or say something it
-never says, and that logs the environment of every call of the generator. The cases: patches named
-by their sha256, applied and reverted byte for byte, accepted by the runner's own patch check
-(`GM_PY_PATCH_FILES`, the patch of the untracked new file included) and the records read by its
-manifest parser; the copy holds the uncommitted and untracked files and not the ignored ones; a file
-hidden by `.git/info/exclude` is still in the diff; the pinned argv and environment names of
-cargo-mutants and of cargo and a polluted caller environment; the networkless, cacheless `./dev`
-call; the scope flags; every base refusal; the worktree and environment refusals (every `GIT_*`
-variable named by a finding, and the `./dev` triple that passes); the environment of every git call
-is the built one, with a caller `HOME`, `XDG_CONFIG_HOME` and the like in the way; an `info/attributes`
-that drops a file or rewrites its line ends; a changed file under `tools/`, one in a nested crate of
-a member, the `--hand-patched` carve-out and its refusals, and a failing `cargo metadata`; the outputs of an earlier run cleared, also by a refused run; an assume-unchanged and a
-skip-worktree entry; a quoted path, a hunkless change, a missing section, a binary marker, an
-untracked symlink and a failing `git diff --no-index`; malformed JSON, an unknown, a missing and a
-repeated key, wrong types; every zero-mutant shape and the exit 5; the scope rule at 60 and 61
-mutants, narrowing, a flag that drops a mutant, the expect list; every header rule; a patch git
-refuses; a tree edited during the run and a `mutants.out`; the disk; every usage error; an empty
-diff that starts no container. It then runs the cases against twenty-six planted-bug copies of the
-library (a copy holds `mutants-gen-lib.sh`, `mutants-gen-snapshot.py` and `mutants-gen-plan.py`, and
-one exact text of one of them is replaced): `--exclude-standard`, the `git diff --no-index` exit
-ignored, the ancestry check dropped, the `--base` comparison dropped, the expect check dropped,
-narrowing at 60 mutants or fewer, `--no-config` dropped, an unknown JSON key accepted, NO-MUTANTS
-mapped to a pass, `env -i` dropped, the apply check dropped, the header rule dropped, the network
-not disabled, the post-run tree compare dropped, any stderr accepted for zero mutants, the index tag
-check dropped, the no-hunk check dropped, the git environment inherited (the Python side and the
-shell side), the `GIT_*` refusal narrowed to `GIT_CONFIG_*`, the copy file-set check dropped, the copy
-byte check dropped, the workspace membership check dropped, a `--hand-patched` path outside the
-carve-out accepted, the nearest-manifest rule dropped, and the clearing of the earlier outputs dropped; the no-op
-copy comes first and must stay green. Every plant must be caught.
-
-Acceptance run with the real tool (a recipe for the group run, not a `ci-selftest` line; it needs the
-rebuilt image). It generates mutants for a two-package fixture with the real container script and
-the real `./dev` of a fixture repository in the scratch directory, then checks, for every generated
-patch, that the runner's own patch check accepts it, that it applies, reverts and leaves the tree as
-it was, that the records parse in the runner, and that the fixture tree is unchanged:
-
-```sh
-S=/path/to/scratch/ps998-e2e; R=$(git rev-parse --show-toplevel)   # run from the repository
-export DEV_VOL_TARGET=pigeon-ps998-e2e-target   # ./dev would otherwise name the volume pigeon-target-ps1
-rm -rf "$S" && mkdir -p "$S/main/pa/src" "$S/main/pb/src" "$S/main/tools" "$S/out" && cd "$S/main"
-git init -q -b main && cp "$R/dev" . && cp -R "$R/tools/dev" tools/dev
-printf '[workspace]\nmembers = ["pa", "pb"]\nresolver = "2"\n' >Cargo.toml
-for p in pa pb; do printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$p" >"$p/Cargo.toml"; done
-printf 'pub fn old(x: u32) -> u32 {\n    x + 1\n}\n' >pa/src/lib.rs
-printf 'pub fn other(x: u32) -> bool {\n    x == 7\n}\n' >pb/src/lib.rs
-printf 'target/\n' >.gitignore
-git add -A && git -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m base
-n=1; card=PS-$n   # the generator wants a card id of this shape
-git worktree add -q -b "card/$card" "$S/ps-1" && git config "branch.card/$card.pigeonBase" "$(git rev-parse HEAD)"
-cd "$S/ps-1" && printf 'pub fn old(x: u32) -> u32 {\n    x + 1\n}\npub fn added(x: u32) -> bool {\n    x > 3 && x < 10\n}\n' >pa/src/lib.rs
-git status --porcelain >"$S/before.txt"
-bash tools/dev/mutants-gen.sh --card "$card" --outdir "$S/out" --path pa --pkg pa --filter 'binary(pa)'; echo "exit $?"
-git status --porcelain | cmp - "$S/before.txt" && echo "tree unchanged"
-for patch in "$S"/out/"$card"-gen-*.patch; do
-  (. "$R/tools/dev/group-mutants-lib.sh" && gm_py "$GM_PY_PATCH_FILES" "$PWD" "$patch") || echo "the runner refuses $patch"
-  git apply --check -- "$patch" && git apply -- "$patch" && git apply -R -- "$patch" || echo "git refuses $patch"
-  git status --porcelain | cmp - "$S/before.txt" || echo "the tree differs after $patch"
-done
-{ printf 'worktree %s\noutdir %s\nvolume pigeon-ps998-e2e-target\ncrates pigeon-core\n' "$S/ps-1" "$S/out"; cat "$S/out/$card-gen.manifest-lines"; } >"$S/manifest.txt"
-(. "$R/tools/dev/group-mutants-lib.sh" && gm_py "$GM_PY_MANIFEST" "$S/manifest.txt")
-```
-
-Expected: exit 0; mutants of `added` only (the unchanged `old` has none, which `--in-diff` proves);
-`tree unchanged`; no `the runner refuses`, `git refuses` or `the tree differs` line; the manifest
-parses. Remove `$S` and the volume afterwards (`docker volume rm pigeon-ps998-e2e-target`; the
-fixture worktree entries go with `$S`).
-
-The recipe does not run the full runner with a fake `./dev` (SL-REV-PS998, Q3): the first live run of
-generated records in the next security group run is the integration proof of the runner and the
-generator together.
+The same `export` line before `just mutants ...` (`./dev sh -c 'export ...; exec just mutants ...'`) runs generated daemon rows.
+
+### Reruns, shared-tree controls and the cold path
+
+These jobs belong to the same two entry points, on a throwaway volume `pigeon-<card>-mut-<n>` and never on the card volume:
+
+- A security-lead rerun of one mutant outside a group run: a one-row list for the script, with `DEV_VOL_TARGET` a clone of the
+  card volume (`docker-resources.md`) or an empty volume, removed afterwards.
+- A negative control on the shared tree: the script copies `/w` to the container `/tmp` and only reads `/w`, so nothing is
+  patched on the shared tree. The volume rule stays: a throwaway volume, never a shared warm one.
+- The cold path when the disk has no room to clone a warm volume: the script on an empty throwaway volume with `DEV_SCCACHE=0`,
+  `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0` (a one-crate cold build fits in about 11 GB free).
+- Two heavy runs at once are refused by the producer hook (heavy cap of 1), which counts every `./dev` call, so no run slot is
+  kept. A decision that only matters on a case-folding file system has no writable folding path in the container (`/tmp` is ext4,
+  `/scratch` is read-only, `/w` is the host tree): it is proven by a permanent negative fixture that runs on `/w`, never by a
+  mutant row.
+
+### Stage order and the group volume
+
+The group run order is (`.studio/guides/gates-and-milestones.md`, "Group run"): tree hash at the start;
+`./dev bash tools/dev/ci-crate.sh --clean-only /target` and `./dev just deny`; the card tier and the stages the paths add; the
+acceptance commands; `just mutants-diff` and `just mutants` for each scope; the script for the hand rows;
+`./dev just ci-crate-review <crates>` last; tree hash at the end. A mutant after a red tier is never run.
+
+Crates built from `/tmp` share `/target` with the build of `/w`, and an uplifted binary (for example
+`/target/debug/pigeon-node`) may hold the last mutant's build. So after the mutant stages only `ci-crate-review` (its clean and
+sweep) runs on the group volume, and `pigeon-target` is never refreshed from a group volume between the start of the mutant
+stages and the end of `ci-crate-review`. The risk is wider than the uplift: cargo takes a `/w` source older than its artifact as
+fresh, so a build of `/w` on that volume reuses the artifact of the crate a mutant last built (probe T9). What makes the stage
+order safe is that the clean of `ci-crate-review` (and of `ci-crate.sh --clean-only`) runs `cargo clean -p` of every workspace
+member and then sweeps its fingerprints (`tools/dev/ci-crate.sh`, "Review mode").
+
+Dropped with the old runner (a stopped stage is run again whole): the in-flight marker and the reverse-apply of a patch on the
+host tree, the visibility wait, per-row disk checks (`./dev` keeps its own `DEV_MIN_FREE_GB`), resume, defer and skip, the
+manifest and its readers, and rows of kind `just`.
+
+### Probe facts (cargo-mutants 27.1.0, nextest 0.9.149)
+
+Run on a warm clone of `pigeon-target` (a throwaway volume), `DEV_SCCACHE=0`,
+`DEV_DOCKER_ARGS='--network none'`, the exact production call. Tools: cargo-mutants 27.1.0 (`/opt/cargo-mutants/bin`, off `PATH`),
+cargo-nextest 0.9.149, GNU bash 5.2.15, mawk 1.3.4, GNU patch 2.7.6, just 1.59.0, shellcheck 0.11.0 (the script passes
+`shellcheck -x -s bash`). The probe logs are kept outside the repository.
+
+- T1, copy mode. cargo-mutants builds in `/tmp/cargo-mutants-<name>.tmp` and writes the artifacts to `/target`
+  (`--copy-target=false`). Every mutant log has a `Compiling <pkg> v<version> (/tmp/cargo-mutants-...tmp/<dir>)` line and the
+  baseline log has its own (3 lines for `pigeon-proto`; `grep -L Compiling` over the mutant logs prints nothing). `/w` gets no
+  `mutants.out` (0). `--output <dir>` fails when `<dir>`'s parent is missing, so `mutants-diff` creates `/target/mut`.
+- T2, cost, real crates. `/w` is 55 MB; `cp -a /w` takes 1 s and `diff -rq --no-dereference /w <copy>` 0-1 s, so the compare after
+  every row is cheap. `pigeon-proto`, filter `payload_envelope`: 4 mutants in 8 s (3 caught, 1 unviable), volume +29 MB.
+  `pigeon-node`, filter `nonce_source`: 1 mutant in 26 s (baseline 16 s build), volume +347 MB. Growth for both: 376 MB, well under
+  1 GiB.
+- T3, trailing arguments. `-- -E <filter> --no-fail-fast` reaches nextest for the baseline and every mutant. A `--in-diff` whose
+  `+` lines differ from the source (even by a trailing space) is refused by cargo-mutants with exit 5, "Diff content doesn't match
+  source file", and no mutant runs.
+- T4, flags. `--in-diff`, `--package`, `--test-package`, `--test-tool nextest`, `-j`, `--copy-target`, `--no-config`,
+  `--output`, `--list` exist as written above.
+- T5, nextest. Exit codes: 0 pass, 4 no test run, 100 a test failed, 101 the build failed. Line formats: `FAIL [` for a failed
+  test, `SIGABRT [` for an abort (a log with only an abort has no `FAIL [` line, so an abort-only kill is ERROR, not KILLED, in
+  the hand script), `TIMEOUT [` for a timeout. A mutant whose log holds both a `TIMEOUT` line and a `FAIL` or `SIGABRT` line is
+  listed by cargo-mutants as caught, never as a timeout, so a generated row is checked in its log (`mutation-controls.md`).
+  `--run-ignored` has no environment variable.
+- T6, packages. `--package a,b` is read as one package name: 0 mutants and exit 0. The recipe passes one flag per package
+  (`--package a --package b`), which finds the mutants of both. A diff that adds a comment only finds 0 mutants (exit 0), which
+  the recipe turns into exit 65.
+- T7, the uplift. `sha256(/target/debug/pigeon-node)` was `e0ea9483...96ca` before one copy build of a `pigeon-node` mutant
+  and `e7d8289d...0963` after (size 47980056 to 48245912 bytes): the uplift is overwritten. The rule of "Stage order" stays.
+- T9, smoke. `just mutants-diff` on a diff with changes: base and sha256 printed, exit 0; with none: exit 65. `just mutants`
+  with a missing or empty diff: exit 2; with a scope of 0 mutants: exit 65; with a bad list argument: exit 2. Hand rows (one
+  patch each against `payload_envelope.rs`): KILLED rc=100, SURVIVED rc=0, UNVIABLE rc=101, script exit 1, 7 s for the three. A bad
+  sha256, a `..` patch path, a malformed row: exit 2 before any build. A filter that matches no test: the baseline exits 4 and
+  the script exits 2 with no row run. Found and fixed by the probe: after `just mutants` a baseline on a fresh copy built
+  nothing ("Finished in 0.05s") and failed with the last mutant's `UnknownKind`, because the copy kept the old mtimes; the copy
+  now gets new mtimes (step 3).
+- Open check for the parity run (not measured): a later `just mutants` scope on the same volume must show `Compiling` in its
+  baseline log for every crate an earlier scope mutated; otherwise it could link against a still-mutated crate.
+- T10. `shellcheck -x -s bash tools/dev/mutants-hand.sh` and `bash tools/dev/shellcheck.sh` (97 scripts): exit 0.
 
 ## Card worktrees
 

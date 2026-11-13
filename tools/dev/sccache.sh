@@ -5,8 +5,8 @@
 #
 # Turns the compiler cache on for one `./dev` run. The image only carries the
 # `sccache` binary; the wiring lives here, so a container that does not come from
-# `./dev` (the mutation helper tools/dev/mutate.sh, derived images) compiles
-# without a cache and can never read or write the shared one.
+# `./dev` (derived images) compiles without a cache and can never read or
+# write the shared one; the group-run mutant recipes refuse a compiler wrapper.
 #
 # What a run gets:
 #   RUSTC_WRAPPER=sccache        cargo asks sccache to wrap every rustc call

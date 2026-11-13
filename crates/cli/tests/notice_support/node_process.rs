@@ -25,7 +25,7 @@ use std::{
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Variable that names the prebuilt `pigeon-node` the tests run. The recipes
-/// (`just node-prebuild`, `tools/dev/ci-crate.sh`, `tools/dev/mutate.sh`) build the
+/// (`just node-prebuild`, `tools/dev/ci-crate.sh`, `tools/dev/mutants-hand.sh`) build the
 /// binary first and export its path; a test never builds it.
 const NODE_BINARY_VARIABLE: &str = "PIGEON_NODE_BIN";
 

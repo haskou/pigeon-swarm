@@ -35,9 +35,6 @@ ci-selftest:
     bash tools/dev/ci-stages-selftest.sh
     bash tools/dev/scratch-mount-selftest.sh
     bash tools/dev/disk-guard-selftest.sh
-    bash tools/dev/mutate-selftest.sh
-    bash tools/dev/group-mutants-selftest.sh
-    bash tools/dev/mutants-gen-selftest.sh
     bash tools/dev/wasm/selftest.sh
     bash tools/dev/secret-service/selftest.sh
     bash tools/dev/fuzz/selftest.sh
@@ -97,6 +94,96 @@ ci-crate-live-selftest:
 # lists the mutants that survived.
 ci-crate-mutants:
     bash tools/dev/ci-crate-mutants.sh
+
+# Group-run mutants, generated rows (docs/dev.md, "Group-run mutants"): cargo-mutants 27.1.0 is the tool; the
+# only own code is the diff it reads. Both recipes run through ./dev on the group volume, from the group worktree:
+#   DEV_SCCACHE=0 DEV_DOCKER_ARGS='--network none' DEV_VOL_TARGET=pigeon-target-psNNN \
+#     ./dev just mutants-diff PS-NNN crates/crypto crates/proto
+# The base is `branch.<branch>.pigeonBase` and never an argument: a later base would shrink the diff in silence.
+# The diff flags are the pinned set of the old generator (hunk boundaries decide which lines are in the diff).
+# Each argument enters the script once, through quote(); a path is checked and then used only inside an array.
+# An empty diff is exit 65 NO-MUTANTS, never a pass (65 is no cargo-mutants outcome code).
+mutants-diff card +paths:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    card={{ quote(card) }}
+    read -r -a paths <<<{{ quote(paths) }}
+    export GIT_OPTIONAL_LOCKS=0
+    fail() { echo "mutants-diff: $*" >&2; exit 2; }
+    [[ $card =~ ^PS-[0-9]+$ ]] || fail "the card must be PS-<number>"
+    for path in "${paths[@]}"; do
+        [[ $path =~ ^[A-Za-z0-9._/-]+$ && $path != /* && /$path/ != */../* ]] || fail "unsafe path: $path"
+    done
+    branch=$(git symbolic-ref --short HEAD)
+    base=$(git config --get "branch.$branch.pigeonBase") || fail "branch.$branch.pigeonBase is not set"
+    [[ $base =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || fail "branch.$branch.pigeonBase is not 40 or 64 lowercase hex digits"
+    git merge-base --is-ancestor "$base" HEAD || fail "the card base $base is not an ancestor of HEAD"
+    flags=(--no-color --no-ext-diff --no-textconv --no-renames --text --src-prefix=a/ --dst-prefix=b/
+        --no-relative --diff-algorithm=myers --no-indent-heuristic -U3 --ignore-submodules=none)
+    specs=(); for path in "${paths[@]}"; do specs+=(":(top,literal)$path"); done
+    out=/target/mut/$card.diff
+    mkdir -p /target/mut; rm -f "$out" "$out.tmp" "$out.untracked"
+    # A plain command, not a process substitution: a failing `git ls-files` must stop the recipe, never drop files from the diff.
+    git ls-files -z --others --exclude-per-directory=.gitignore -- "${specs[@]}" >"$out.untracked"
+    {
+        git diff "${flags[@]}" "$base" -- "${specs[@]}"
+        while IFS= read -r -d '' file; do
+            status=0; git diff --no-index "${flags[@]}" -- /dev/null "$file" || status=$?
+            [[ $status -le 1 ]] || fail "git diff --no-index of $file exited $status"
+        done <"$out.untracked"
+    } >"$out.tmp"
+    rm -f "$out.untracked"
+    [[ -s $out.tmp ]] || { rm -f "$out.tmp"; echo "mutants-diff: NO-MUTANTS: the diff of $card against $base is empty" >&2; exit 65; }
+    mv "$out.tmp" "$out"
+    echo "mutants-diff: base $base"
+    echo "mutants-diff: $out sha256 $(sha256sum <"$out" | cut -d' ' -f1)"
+
+# Runs cargo-mutants on that diff, in copy mode (the host tree is only read; `--in-place` is forbidden), with the
+# target directory of the volume (`--copy-target=false`), `--no-config` (a .cargo/mutants.toml of the card cannot
+# shrink the scope), nextest and one job. `pkgs` are the mutated packages, `testpkgs` the packages whose tests
+# may kill (a store mutant killed by an sdk test), `filter` one nextest filterset for the baseline and every mutant,
+# with `--no-fail-fast` so each log names every killer. No `--timeout`, `--exclude`, `--file` or `--re`: the timeout comes
+# from the baseline, and a narrower scope is a narrower path list for `mutants-diff`. Verdicts are the files of
+# /target/mut/<card>/mutants.out (caught.txt, missed.txt, timeout.txt, unviable.txt, outcomes.json, log/*); the exit
+# code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed). It refuses a compiler
+# wrapper and a scope with 0 mutants (exit 65). The binary is off PATH: this absolute path is its only caller.
+# Daemon killers: `MUTANTS_RUN_IGNORED=only` (empty or exactly `only`, nothing else) appends `--run-ignored only` after `--`;
+# the thread count and the target runner are environment (docs/dev.md, "Group-run mutants"). The output folder is one per
+# card: copy `mutants.out` out after each scope, before the next call for the same card (a second scope renames it).
+mutants card pkgs testpkgs filter:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    card={{ quote(card) }} pkgs={{ quote(pkgs) }} testpkgs={{ quote(testpkgs) }} filter={{ quote(filter) }}
+    fail() { echo "mutants: $*" >&2; exit 2; }
+    package_list='^pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*$'
+    [[ $card =~ ^PS-[0-9]+$ ]] || fail "the card must be PS-<number>"
+    [[ $pkgs =~ $package_list && $testpkgs =~ $package_list ]] || fail "pkgs and testpkgs are comma lists of pigeon-<dir>"
+    [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || fail "a compiler wrapper is set: run with DEV_SCCACHE=0"
+    [[ -s /target/mut/$card.diff ]] || fail "/target/mut/$card.diff is missing or empty: run mutants-diff first"
+    [[ -z ${MUTANTS_RUN_IGNORED:-} || $MUTANTS_RUN_IGNORED == only ]] || fail "MUTANTS_RUN_IGNORED is empty or exactly 'only'"
+    extra=(); [[ -z ${MUTANTS_RUN_IGNORED:-} ]] || extra=(--run-ignored only)
+    export CARGO_INCREMENTAL=0
+    cargo_mutants=/opt/cargo-mutants/bin/cargo-mutants
+    # cargo-mutants 27.1.0 takes one package per flag: `--package a,b` is read as one name, finds no package and lists
+    # 0 mutants (probe T6), so each comma list becomes a repeated flag.
+    packages=(); IFS=, read -r -a mutated <<<"$pkgs"; IFS=, read -r -a testers <<<"$testpkgs"
+    for item in "${mutated[@]}"; do packages+=(--package "$item"); done
+    for item in "${testers[@]}"; do packages+=(--test-package "$item"); done
+    scope=(--no-config --in-diff "/target/mut/$card.diff" "${packages[@]}" --test-tool nextest -j 1 --copy-target=false)
+    # No prebuilt node: a killer that starts the node fails the baseline below, never a false kill against a node of /w.
+    rm -rfv "${CARGO_TARGET_DIR:?}/prebuilt"
+    # cargo-mutants 27.1.0 builds its own baseline from the mutated packages only and ignores `--test-package` there: a killer
+    # in another package would never run unmutated, and a failing one would then "catch" every mutant. So the baseline is
+    # run here, unmutated, over every mutated and test package with the filter of the mutant runs; no test selected
+    # (`--no-tests=fail`) or any failure (a missing prebuilt node included) stops the recipe before cargo-mutants starts.
+    baseline=(); for item in $(printf '%s\n' "${mutated[@]}" "${testers[@]}" | sort -u); do baseline+=(-p "$item"); done
+    echo "mutants: baseline over ${baseline[*]} with filter $filter"
+    cargo nextest run --locked "${baseline[@]}" -E "$filter" --no-fail-fast --no-tests=fail "${extra[@]}" \
+        || { echo "mutants: BASELINE-FAILED: the unmutated tree fails the filter (no test, or a failing test) for $card" >&2; exit 4; }
+    count=$("$cargo_mutants" mutants "${scope[@]}" --list --output "/target/mut/$card-list" | tee "/target/mut/$card.list" | wc -l)
+    [[ $count -gt 0 ]] || { echo "mutants: NO-MUTANTS: the scope of $card lists 0 mutants" >&2; exit 65; }
+    echo "mutants: $count mutants in scope; the diff read has sha256 $(sha256sum <"/target/mut/$card.diff" | cut -d' ' -f1)"
+    exec "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$card" -- -E "$filter" --no-fail-fast "${extra[@]}"
 
 # Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).
 doc:

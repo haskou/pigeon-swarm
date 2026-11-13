@@ -108,7 +108,7 @@ RUN set -eu; \
 # both checksums together. The image only carries the binary: `./dev` turns it
 # on per run (RUSTC_WRAPPER, the pigeon-sccache volume at /sccache, incremental
 # builds off; tools/dev/sccache.sh), so every other user of this image (the
-# mutation helper, derived images) compiles without a cache.
+# mutants recipes, derived images) compiles without a cache.
 ARG SCCACHE_VERSION=0.18.0
 ARG SCCACHE_SHA256_X86_64=45f1447fbe231e3037bde351ef70677dd212216c8d62ae7ca409fecc4d6acc89
 ARG SCCACHE_SHA256_AARCH64=2b3284d5da3b46a47dc4229e75bb7b88ac4aa99c8d754fb7d2f84997e5a4354a
@@ -152,11 +152,11 @@ RUN rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin \
  && count="$(rustup target list --installed | wc -l | tr -d ' ')" \
  && { test "${count}" = 4 || { echo "expected exactly four rust-std triples, found ${count}" >&2; exit 1; }; }
 
-# cargo-mutants 27.1.0 (MIT licence, read from the crate's own Cargo.toml), a patch generator
-# only: tools/dev/mutants-gen.sh lists the mutants of a card's diff with it and never builds or tests
-# (docs/dev.md, "Generated mutants"). `--root /opt/cargo-mutants` puts the binary at
-# /opt/cargo-mutants/bin/cargo-mutants, which is NOT on PATH: `./dev cargo mutants` fails, so no
-# other script can start it with a card volume mounted and the compiler cache on. `--locked` uses the
+# cargo-mutants 27.1.0 (MIT licence, read from the crate's own Cargo.toml): the `mutants-diff` and
+# `mutants` recipes of the justfile run it in copy mode on the group volume
+# (docs/dev.md, "Group-run mutants"). `--root /opt/cargo-mutants` puts the binary at
+# /opt/cargo-mutants/bin/cargo-mutants, which is NOT on PATH: `./dev cargo mutants` fails, and the
+# recipes refuse a compiler cache (RUSTC_WRAPPER) before they start it. `--locked` uses the
 # crate's published Cargo.lock; cargo checks a .crate against the checksum of the index, which is not
 # the value recorded here, so the same RUN compares the downloaded file
 # cargo-mutants-27.1.0.crate with sha256

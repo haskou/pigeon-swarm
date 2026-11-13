@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The tree identity H (D6) of the in-place group mutant runner (tools/dev/group-mutants-lib.sh).
+"""The tree identity H of a group worktree (docs/dev.md, "Group-run mutants").
 
-    python3 -I group-mutants-tree-hash.py <worktree> <snapshot file>
+    python3 -I tree-hash.py <worktree> <snapshot file>
 
+The producer runs it at the start and at the end of a group run: the two values must be equal, which proves
+that the copy mode of the group-run mutants never wrote the host tree.
 Prints H (full sha256) and writes a snapshot of every changed or untracked path to <snapshot>.
 H covers the HEAD sha, `git diff --binary HEAD` (pinned flags) and, per untracked file read with
 --exclude-per-directory=.gitignore (not --exclude-standard: .git/info/exclude would hide a
@@ -48,4 +50,4 @@ lines = sorted(set(entry(rel) for rel in others + changed))
 with open(snapshot, "wb") as out:
     out.write(b"\n".join(lines) + b"\n")
 sys.stdout.write(digest.hexdigest() + "\n")
-# end of group-mutants-tree-hash.py
+# end of tree-hash.py

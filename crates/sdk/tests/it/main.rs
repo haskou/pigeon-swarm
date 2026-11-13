@@ -11,7 +11,7 @@
 //! (`PROCESS_UPGRADE_GATE`, `profile/environment.rs`) per process, and a plain
 //! `cargo test` would run the tests of every module in one process and spend the
 //! gate in the first of them. `just test`, `tools/dev/ci-crate.sh` and
-//! `tools/dev/mutate.sh` all run nextest.
+//! `tools/dev/mutants-hand.sh` all run nextest.
 //!
 //! These stay binaries of their own, for the reason given: `clippy_disallowed`,
 //! `key_protection_bans` and `linking_state_ui` (compile-fail or lint runs in a

@@ -150,7 +150,7 @@ fi
 
 # --- compiler cache: sccache on a shared volume (PS-513) -------------------------
 # The flags are empty when DEV_SCCACHE=0. Only this script adds them: containers
-# that do not come from ./dev (tools/dev/mutate.sh) never see the cache.
+# that do not come from ./dev (derived images) never see the cache.
 # shellcheck source=tools/dev/sccache.sh
 . "$CTX/sccache.sh"
 SCCACHE_FLAGS=$(sccache_run_flags "$VOL_SCCACHE") || exit 1

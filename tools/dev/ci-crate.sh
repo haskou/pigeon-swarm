@@ -77,13 +77,13 @@
 # the exit status of `cargo clean` proves nothing (it can remove nothing and exit 0).
 #
 # Clean only (PS-1170): `bash tools/dev/ci-crate.sh --clean-only <target> [--prebuilt <package>...]` runs steps 2 and
-# 3 of the review mode alone, for the in-place group mutant runner (tools/dev/group-mutants-preflight.sh,
-# gm_workspace_sweep): the same `cargo clean -p` of EVERY package whose source is null, the same fingerprint sweep and
+# 3 of the review mode alone, for the producer's sweep before the card tier of a group run (docs/dev.md,
+# "Group-run mutants"): the same `cargo clean -p` of EVERY package whose source is null, the same fingerprint sweep and
 # post-check, and with `--prebuilt` the removal of <target>/prebuilt (the prebuilt node) too, checked afterwards. It runs
 # no self-test and no stage, and it removes nothing else: the third-party output of the volume stays. It refuses
 # BEFORE removing anything, with exit 3, when cargo metadata fails or is unsafe, when <target> is not the target
 # directory of the metadata, or when a `--prebuilt` name is not a package to clean. Exit 0 swept and checked, 1 a
-# step failed, 2 usage. The package that a mutant patch touched is cleaned with all the others: a clean of a
+# step failed, 2 usage. The package that a mutant touched is cleaned with all the others: a clean of a
 # package never reaches the packages that depend on it.
 #
 # Use:   bash tools/dev/ci-crate.sh [--plan] [--review] <package>...

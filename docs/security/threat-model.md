@@ -1139,6 +1139,77 @@ the bound.
   ([ADR 0012 §4, card PQ-18, criteria 1 and 3 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)); that
   bounds this residual, it does not close it.
 
+### 2.13 The seed on the device, and a root-key compromise
+
+**Where the seed is.** Every profile keeps the seed, sealed under the device's root key with AES-256-GCM. The
+associated data names the account the profile is bound to, and after the tag the seed must derive that account. The
+sealed record is stored inside `SQLCipher`, whose key the same root key wraps
+([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-public-api-of-cratescrypto-takes-only-a-validated-seed);
+[spec §3.3](../architecture/v1-design.md#33-local-key-protection);
+[spec §3.4, invariant 2](../architecture/v1-design.md#34-invariants-on-secrets)). The nonce of the seal is hedged with
+the client hedge key `HK`, which is derived from the root key
+([ADR 0013 §3.2](../adr/0013-randomness.md#32-the-hedged-derivation-decision-d3) and row 29 of its §3.3). So the seed
+has two layers, and both rest on one secret: whoever holds the root key and the profile files opens both. The root key
+is per profile, so the record of another profile does not open. On disk the root key exists only wrapped under the
+password (Argon2id) and, at tiers T0 and T1, the second factor
+([ADR 0002 §2.1](../adr/0002-password-kdf.md#21-algorithm-parameters-crates);
+[ADR 0008 §2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)); in memory it
+exists while the profile is unlocked.
+
+**What a root-key compromise exposes.** With the root key and the profile files, an attacker opens the database and the
+sealed seed, so it holds:
+
+- The seed, and everything derived from it: the identity key and the ML-DSA-65 key, so the full authority over the
+  account's records, with every power of a seed holder in section 2.6 (sign a `DeviceList`, publish bundles, revoke
+  the honest devices, seal the account); the history key, so the account state and history in the swarms; and every
+  key that a later version derives from the same seed, such as a new history label
+  ([spec §3.1](../architecture/v1-design.md#31-identity);
+  [spec §1, "Crypto agility" row](../architecture/v1-design.md#1-decisions);
+  [spec §4.4](../architecture/v1-design.md#44-swarms);
+  [spec §3.12.2, row V1](../architecture/v1-design.md#3122-registry-of-versioned-constructions)).
+- Everything else in the database: the libsignal sessions, the MLS state, the device authentication key, the private
+  prekeys, the mailbox keys, the write keys, the grants received and the local history
+  ([spec §3.3, "Local data" row](../architecture/v1-design.md#33-local-key-protection)).
+- `HK`, so the hedged values that this profile makes later rest on the OS generator alone; values already made from
+  fresh OS bytes stay unpredictable ([ADR 0013 §3.2](../adr/0013-randomness.md#32-the-hedged-derivation-decision-d3)).
+
+It gives neither the password nor the factor, and it opens no other profile, because each has its own root key. The
+exposure does not end: a password change re-wraps the same root key (section 2.2), and the seed and the identity
+cannot be rotated in v1 ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+
+**Why this is accepted.**
+
+1. Keeping the seed out of the profile would not narrow the exposure. The profile would then have to hold the identity
+   key, the post-quantum key and the history key under the same root key, as the closing state does after it deletes
+   the seed ([spec §3.7.8](../architecture/v1-design.md#378-the-old-account-on-the-device-closing-state)), and the
+   identity key alone is the full authority over the account's records (section 2.6). What the seed adds is the keys
+   that a later version derives from it; against an attacker that already holds the identity key the account is lost
+   either way, and the answer is the same (point 4). This point is an inference from the cited rules, not a sentence
+   of the spec.
+2. The design needs the seed on the device. A profile reopens with the password and the factor alone, without the user
+   typing the seed again
+   ([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-public-api-of-cratescrypto-takes-only-a-validated-seed)),
+   and linking sends the seed from an existing device to the new one, because the identity and the history key are
+   derived from it ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices)).
+3. The seed is no weaker than any other local secret. The spec gives the local data one unlock, the root key
+   ([spec §3.3](../architecture/v1-design.md#33-local-key-protection)): on a copied disk it needs the password under
+   Argon2id and, at T0 and T1, the factor (section 2.2;
+   [ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#212-ps-189-same-user-malware-and-the-chip-threat-note));
+   same-user malware needs what its tier leaves (section 2.3); an attacker who reads the memory of the unlocked
+   process is out of scope (section 2.4).
+4. A suspected exposure has a defined answer: the seed-exposure guidance (a new account with a new seed, every contact
+   verified again, owned nodes and network administration reclaimed;
+   [spec §1, "Seed exposure" row](../architecture/v1-design.md#1-decisions)) and the seal, which ends the account for
+   every client and node that receives it ([spec §3.7](../architecture/v1-design.md#37-account-seal)).
+
+**Residual: none open.** That a root-key compromise is a compromise of the whole account, with a new account as the
+only remedy, is by design ([spec §3.5](../architecture/v1-design.md#35-recovery);
+[spec §1, "Seed exposure" row](../architecture/v1-design.md#1-decisions), user decision 2026-10-24). No card closes it
+in v1: the successor statement that would keep an identity across an exposure is kept out of v1 by user decision
+([spec §3.12.4](../architecture/v1-design.md#3124-what-forces-a-new-account)). The ways to reach the root key keep
+their own entries: secret pages in swap or a hibernation image (section 2.2, closed by the locked-memory port card of
+M2, Gate M2), an old key-file copy with the old password (section 2.2), and the limits of each tier (section 2.3).
+
 ## 3. Custom constructions that need external review
 
 The spec lists the constructions that are ours although built from standard primitives: identity derivation from the
@@ -1191,3 +1262,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-12 | [Spec §3.4](../architecture/v1-design.md#34-invariants-on-secrets) | Sections 2.2 and 2.4: section 2.4 states that `mlock` and `MADV_DONTDUMP` are not built yet and that secret buffers are plain zeroizing boxes; section 2.2 adds one residual, "Secret pages can reach swap or a hibernation image" (MEDIUM, closed by the locked-memory port card of M2, Gate M2). No other text changed |
 | 2026-11-13 | [ADR 0006 §2.3](../adr/0006-openmls-for-communities.md#23-storage) | Section 2.8: the advisory RUSTSEC-2026-0459 (`SQLite` uninitialised memory through a planted `-wal` file) and RUSTSEC-2026-0486 (`rustix`), their severity per path and their closing by the upgrade to `rusqlite` 0.42.0 (`SQLite` 3.54.1 on both build shapes, `rustix` 1.1.6, two pinning tests). No other text changed |
 | 2026-11-13 | [Spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator) | Sections 2.5 and 2.6: the citations of ADR 0023 point to the rules of spec §4.6.18, which now holds the values ADR 0023 used to carry. No other text changed |
+| 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-public-api-of-cratescrypto-takes-only-a-validated-seed) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |

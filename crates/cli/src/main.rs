@@ -109,6 +109,17 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
                 Ok(())
             })
         }
+        Command::AddContact(args) => {
+            let mut input = read_input(&args.profile)?;
+            let (profile, mut notices) = profile::open_profile(&args.profile, &mut input)?;
+            // At unlock, before any network request (ADR 0027 section 2.4).
+            notices.report();
+            notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
+                let mut output = std::io::stdout().lock();
+                runtime()?.block_on(commands::add_contact(args, profile, &mut output))?;
+                Ok(())
+            })
+        }
         Command::AnswerChange(args) => {
             let mut input = read_input(&args.profile)?;
             let profile = profile::unlock_profile(&args.profile, &mut input)?;

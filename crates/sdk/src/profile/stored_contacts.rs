@@ -12,6 +12,7 @@
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{
     contacts::{self, ContactRecord},
+    correspondents,
     database::Transaction,
     error::StoreError,
 };
@@ -27,6 +28,9 @@ use crate::{
 /// record that won, so an older record loses at the second round at the
 /// latest; three rounds are far more than two writers of one profile need.
 const WRITE_ATTEMPTS: usize = 3;
+
+/// The writes of a caller that go in the transaction of the contact they belong to.
+type TransactionWrites<'a> = &'a dyn Fn(&Transaction<'_>) -> Result<(), StoreError>;
 
 /// A contact as the store holds it and as the SDK reads it back.
 pub(super) struct ReadContact {
@@ -263,19 +267,85 @@ impl Profile {
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
     ) -> Result<ReadContact, SdkError> {
+        self.settle_answers(source, account_id, answers, None)
+    }
+
+    /// Adds the contact the answers of a card's nodes prove: as
+    /// [`Profile::accept_contact_answers`] for served records, and `account_id`
+    /// joins the accepted correspondents (ADR 0021 section 2.5) in the **same**
+    /// transaction as the contact, so the two are stored together or not at all.
+    ///
+    /// The correspondent is added only when the fold reports no refusal (an
+    /// equivocation, or a refused `IdentityDoc` beside a list that taught): a fold
+    /// that stored what a refused record still taught (the revocation of point
+    /// 6.1) returns its refusal and leaves the account no correspondent. An answer
+    /// refused outright beside an accepted one is one refused answer (rule C1) and
+    /// does not stop the add. A contact the
+    /// profile already holds (a stranger's first message stored it) and that the
+    /// answers leave unchanged is committed unchanged, with the correspondent,
+    /// so its pin and records stay as they were. Adding the same account again
+    /// changes nothing.
+    ///
+    /// Inside this crate only: the caller is the user action of
+    /// `Messenger::add_contact`, which also settles the safety number.
+    ///
+    /// # Errors
+    /// As [`Profile::accept_contact_answers`]; [`SdkError::Store`] with
+    /// `CorrespondentMalformed` for a stored correspondent record that is not the
+    /// one the store writes (nothing is written, the new contact included).
+    pub(crate) fn add_contact_from_answers(
+        &self,
+        account_id: &AccountId,
+        answers: &[(&[u8], &[u8])],
+    ) -> Result<StoredContact, SdkError> {
+        let add_correspondent =
+            |writes: &Transaction<'_>| correspondents::add_in(writes, account_id);
+        self.settle_answers(
+            Source::Served,
+            account_id,
+            answers,
+            Some(&add_correspondent),
+        )
+        .map(|stored| stored.contact)
+    }
+
+    /// The decision and the store behind both: folds `answers`, stores what they
+    /// taught in one compare-and-swap and, when `when_accepted` is given and no
+    /// answer was refused, makes its writes in that transaction. A lost swap
+    /// decides again from the contact that won (`WRITE_ATTEMPTS` rounds).
+    fn settle_answers(
+        &self,
+        source: Source,
+        account_id: &AccountId,
+        answers: &[(&[u8], &[u8])],
+        when_accepted: Option<TransactionWrites<'_>>,
+    ) -> Result<ReadContact, SdkError> {
         for _ in 0..WRITE_ATTEMPTS {
             let read = self.read_contact(account_id)?;
             let held = read.as_ref().map(|read| &read.contact);
             let (contact, refusal) = match fold_answers(source, held, account_id, answers)? {
                 Folded::Changed { contact, refusal } => (contact, refusal),
                 Folded::Unchanged => {
-                    return read.ok_or_else(|| StoreError::ContactMalformed.into());
+                    let basis = read.ok_or(StoreError::ContactMalformed)?;
+                    let Some(writes) = when_accepted else {
+                        return Ok(basis);
+                    };
+                    match self.commit_on_unchanged_contact(&basis, writes) {
+                        Ok(()) => return Ok(basis),
+                        Err(SdkError::Store(StoreError::ContactChanged)) => continue,
+                        Err(other) => return Err(other),
+                    }
                 }
             };
             before_fold_store();
             // What the answers taught is stored first, then the refusal is
-            // reported (ADR 0011 section 2.6, merge list, point 6.1).
-            return match self.store_contact_with(account_id, read.as_ref(), &contact, |_| Ok(())) {
+            // reported (ADR 0011 section 2.6, merge list, point 6.1); a refusal
+            // also keeps the writes of `when_accepted` out of the transaction.
+            let writes = when_accepted.filter(|_| refusal.is_none());
+            let stored = self.store_contact_with(account_id, read.as_ref(), &contact, |tx| {
+                writes.map_or(Ok(()), |writes| writes(tx))
+            });
+            return match stored {
                 Ok(stored) => refusal.map_or(Ok(stored), Err),
                 Err(SdkError::Store(StoreError::ContactChanged)) => continue,
                 Err(other) => return Err(other),

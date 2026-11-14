@@ -43,6 +43,12 @@
 //!      then sent to serves, fetched just before the blob is. When no node takes
 //!      it, the device is [`DeviceUnreachable`]; the other devices are still sent.
 //!
+//! The list fetch of step 1 happens on every send, so it also is the fetch that
+//! the first send to a device after a profile open owes (spec section 3.11.4,
+//! R4): the profile is told which devices it covered, and the seal of each device
+//! asks no second time (`Profile::note_lists_fetched`). A send never makes fewer
+//! list fetches than the profile alone would.
+//!
 //! The routes of one device are in `routes`, the outcome types in `report`.
 //!
 //! A removed device sends nothing. No log line or error carries a message, a
@@ -59,7 +65,7 @@ use pigeon_proto::identity_records::{IdentityDoc, NetworkId, Signed};
 pub use self::report::{Delivery, DeviceUnreachable, SendReport};
 use super::{Messenger, Receiver};
 use crate::{
-    contact_card::ContactCard,
+    contact_card::{CardNodes, ContactCard},
     directory::{DirectoryClient, FetchKind},
     error::SdkError,
     mailbox_vault::MailboxVault as _,
@@ -75,26 +81,6 @@ enum Content<'a> {
     /// A grant-only message: the answer to a message request (ADR 0021 section
     /// 2.5).
     GrantOnly,
-}
-
-/// The nodes of a card by role (rule C1 of SL-DEC-G12).
-struct CardNodes<'a> {
-    /// The first node: the one that keeps the mailbox, where a `Put` goes.
-    mailbox: &'a str,
-    /// The nodes of the directory, the bundle and the intro queue: every node
-    /// after the first when the card has two or more, the one node otherwise.
-    intro: &'a [&'a str],
-}
-
-impl<'a> CardNodes<'a> {
-    fn of(addresses: &'a [&'a str]) -> Result<Self, SdkError> {
-        let mailbox = addresses.first().ok_or(SdkError::NoNodeAddress)?;
-        let intro = addresses.get(1..).filter(|rest| !rest.is_empty());
-        Ok(Self {
-            mailbox,
-            intro: intro.unwrap_or(addresses),
-        })
-    }
 }
 
 /// One device of the recipient and what is sent to it.
@@ -173,6 +159,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .await?
             .of_contact(self.profile.account_id())?;
         let contact = self.profile.accept_contact(&peer, &document, &list)?;
+        // This fetch is the list fetch of the first send after an open (spec
+        // section 3.11.4, R4): the seals below ask no second time. Only after
+        // the acceptance returned `Ok`.
+        self.profile.note_lists_fetched(&contact);
         self.profile.add_correspondent(&peer)?;
         let mut devices = Vec::new();
         for (device_id, _key) in contact.device_list().devices().active() {
@@ -237,7 +227,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 /// [`SdkError::PeerBundle`] with `DeviceNotActive` is never returned here;
 /// [`SdkError::PeerRecord`] for a document that does not decode, whose key is not
 /// canonical or that belongs to another account.
-async fn resolve_claimed_account<N: DirectoryNode>(
+pub(super) async fn resolve_claimed_account<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     card: &ContactCard,
 ) -> Result<(AccountId, Vec<u8>), SdkError> {

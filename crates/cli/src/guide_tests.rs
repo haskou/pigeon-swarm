@@ -163,7 +163,8 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "recover",
             "answer-change",
             "unlock",
-            "change-password"
+            "change-password",
+            "add-contact"
         ]
     );
     let receive = &sections[2].flags;

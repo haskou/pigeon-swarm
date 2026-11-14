@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The messaging use cases of a device: publish an inbox on a node, send a
-//! message to a contact card, read the own mailbox and the own intro queue.
+//! The messaging use cases of a device: publish an inbox on a node, add a
+//! contact from its card, send a message to a contact card, read the own mailbox
+//! and the own intro queue.
 //!
 //! **Every path is device-bound** (ADR 0011 section 2.6, CB1; card PS-438): a
 //! [`Messenger`] is made over the [`Profile`] of the device and nothing else, so
@@ -24,6 +25,7 @@
 //! the intro node is its class N node, where the device holds its bundle and
 //! one-time prekeys and reads its intro queue.
 
+mod contact_add;
 mod receiver;
 mod send;
 #[cfg(test)]
@@ -35,6 +37,7 @@ use pigeon_crypto::clock::Clock;
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_store::own_mailboxes::OwnMailbox;
 
+pub use self::contact_add::AddedContact;
 pub use self::receiver::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
 #[cfg(test)]
 pub(crate) use self::receiver::{Opens, ProfileOpens};

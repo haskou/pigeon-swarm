@@ -15,8 +15,8 @@ use pigeon_sdk::NoticeAnswer;
 use pigeon_sdk::profile::FirstRunChoice;
 
 use super::{
-    AnswerChangeArgs, ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ReceiveArgs,
-    RecoverArgs, RecoverMode, SendArgs, UnlockArgs,
+    AddContactArgs, AnswerChangeArgs, ChangePasswordArgs, Cli, Command, CreateIdentityArgs,
+    ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -40,6 +40,13 @@ fn receive(arguments: &[&str]) -> ReceiveArgs {
     match parse(arguments).expect("a valid `receive`").command {
         Command::Receive(args) => args,
         other => panic!("not a `receive`: {other:?}"),
+    }
+}
+
+fn add_contact(arguments: &[&str]) -> AddContactArgs {
+    match parse(arguments).unwrap().command {
+        Command::AddContact(args) => args,
+        other => panic!("not add-contact: {other:?}"),
     }
 }
 
@@ -92,7 +99,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_seven_commands() {
+fn the_program_has_exactly_the_eight_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -102,6 +109,7 @@ fn the_program_has_exactly_the_seven_commands() {
     assert_eq!(
         names,
         [
+            "add-contact",
             "answer-change",
             "change-password",
             "create-identity",
@@ -399,6 +407,46 @@ fn send_refuses_an_empty_path() {
         "c",
     ]);
     assert_eq!(error.kind(), ErrorKind::InvalidValue);
+}
+
+// ---- add-contact ------------------------------------------------------------
+
+#[test]
+fn add_contact_reads_the_profile_the_password_file_and_the_card() {
+    let args = add_contact(&[
+        "add-contact",
+        "--profile",
+        "p",
+        "--card",
+        "bob.card",
+        "--password-file",
+        "pass",
+    ]);
+    assert_eq!(args.profile.profile, path("p"));
+    assert_eq!(args.profile.password_file, Some(path("pass")));
+    assert_eq!(args.card, path("bob.card"));
+}
+
+#[test]
+fn add_contact_requires_a_profile_and_a_card() {
+    for arguments in [
+        vec!["add-contact", "--card", "c"],
+        vec!["add-contact", "--profile", "p"],
+    ] {
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::MissingRequiredArgument,
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn add_contact_takes_no_node_and_no_network() {
+    for flag in ["--node", "--network"] {
+        let error = refusal(&["add-contact", "--profile", "p", "--card", "c", flag, "x"]);
+        assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{flag}");
+    }
 }
 
 // ---- receive ----------------------------------------------------------------

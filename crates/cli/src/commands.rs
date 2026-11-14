@@ -15,7 +15,9 @@ use pigeon_sdk::{
     error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
 
+mod contacts;
 mod error;
+pub use contacts::add_contact;
 pub use error::CommandError;
 mod identity;
 use identity::find_account;
@@ -471,6 +473,128 @@ mod tests {
         .unwrap();
 
         assert_eq!(output.text(), "payload matches\n");
+    }
+
+    /// The card of the account `account` made, naming its node.
+    fn card_of(account: &crate::notice_support::OneDevice) -> ContactCard {
+        let account_id = pigeon_sdk::DeviceAccount::from_seed_bytes(
+            account.seed.as_bytes(),
+            pigeon_sdk::RegistrationId::generate(),
+        )
+        .unwrap()
+        .account_id()
+        .unwrap();
+        ContactCard::new(&account_id, std::slice::from_ref(&account.address)).unwrap()
+    }
+
+    fn identity_key_of(seed: &str) -> pigeon_crypto::identity::IdentityPublicKey {
+        pigeon_crypto::seed::Seed::from_provisioning(seed.as_bytes())
+            .unwrap()
+            .identity()
+            .unwrap()
+            .public_key()
+            .unwrap()
+    }
+
+    /// Runs `add-contact` for the profile of `adder` with `card`: the result, what
+    /// reached standard output, and the profile closed again.
+    fn add(
+        adder: &crate::notice_support::OneDevice,
+        card: &ContactCard,
+    ) -> (Result<(), CommandError>, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let card_file = directory.path().join("contact.card");
+        crate::test_files::write(&card_file, card.encode()).unwrap();
+        let args = crate::args::AddContactArgs {
+            profile: ProfileArgs {
+                profile: adder.first_profile.clone(),
+                password_file: None,
+            },
+            card: card_file,
+        };
+        let profile = Profile::open(
+            &adder.first_profile,
+            crate::notice_support::PASSWORD.as_bytes(),
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        let outcome = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(add_contact(&args, profile, &mut output));
+        (outcome, String::from_utf8(output).unwrap())
+    }
+
+    #[test]
+    fn add_contact_prints_the_safety_number_and_unverified_and_stores_the_contact() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let adder = crate::notice_support::account_with_one_device();
+        let contact = crate::notice_support::account_with_one_device();
+        let card = card_of(&contact);
+
+        let (outcome, output) = add(&adder, &card);
+
+        outcome.unwrap();
+        let number = pigeon_sdk::SafetyNumber::between(
+            &identity_key_of(&adder.seed),
+            &identity_key_of(&contact.seed),
+        )
+        .unwrap();
+        assert_eq!(
+            output,
+            format!("contact added: unverified\nsafety number: {number}\n")
+        );
+        let reopened = Profile::open(
+            &adder.first_profile,
+            crate::notice_support::PASSWORD.as_bytes(),
+        )
+        .unwrap();
+        let account = pigeon_sdk::DeviceAccount::from_seed_bytes(
+            contact.seed.as_bytes(),
+            pigeon_sdk::RegistrationId::generate(),
+        )
+        .unwrap()
+        .account_id()
+        .unwrap();
+        assert!(reopened.contact(&account).unwrap().is_some());
+        assert!(reopened.is_correspondent(&account).unwrap());
+    }
+
+    #[test]
+    fn a_refused_add_contact_prints_no_number_and_no_card_byte() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let adder = crate::notice_support::account_with_one_device();
+        let node = crate::notice_support::account_with_one_device();
+        // The card claims an account that the node of the card does not hold.
+        let claimed = pigeon_sdk::DeviceAccount::from_seed_bytes(
+            b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+            pigeon_sdk::RegistrationId::generate(),
+        )
+        .unwrap()
+        .account_id()
+        .unwrap();
+        let card = ContactCard::new(&claimed, std::slice::from_ref(&node.address)).unwrap();
+
+        let (outcome, output) = add(&adder, &card);
+
+        let error = outcome.unwrap_err().to_string();
+        assert_eq!(output, "", "nothing reaches standard output");
+        let claimed_hex = crate::hex::encode(claimed.as_bytes());
+        for card_text in [
+            claimed_hex,
+            node.address.clone(),
+            crate::hex::encode(&card.encode()),
+        ] {
+            assert!(!error.contains(&card_text), "{error}");
+        }
+        let reopened = Profile::open(
+            &adder.first_profile,
+            crate::notice_support::PASSWORD.as_bytes(),
+        )
+        .unwrap();
+        assert!(reopened.contact(&claimed).unwrap().is_none());
+        assert!(!reopened.is_correspondent(&claimed).unwrap());
     }
 
     mod real_node;

@@ -42,6 +42,16 @@ pub enum Command {
     /// Register an inbox on `--node`, write the contact card, wait for one
     /// message and print it (or check it with `--expect-stdin`).
     Receive(ReceiveArgs),
+    /// Add the contact a contact card names: check its records on the card's
+    /// nodes, store it unverified and print its safety number.
+    ///
+    /// The card is only a claim. The command asks the card's nodes for the
+    /// account's `IdentityDoc` and `DeviceList` and stores the contact only when
+    /// the account is the hash of the verified identity key; a card whose records
+    /// do not verify stores nothing and prints no number. The contact is added
+    /// unverified: compare the 60 digits it prints with the contact over a
+    /// channel you trust, such as a call. Nothing is sent to the contact.
+    AddContact(AddContactArgs),
     /// Create a new identity: make a seed, show it once, ask for one group of it
     /// back, create the profile, then publish the identity records and one-time
     /// prekeys on `--node`.
@@ -151,6 +161,15 @@ pub struct ReceiveArgs {
     /// `payload matches` and exit 0 on equality, fail otherwise, and never
     /// print the message itself.
     pub expect_stdin: bool,
+}
+
+/// Arguments of `add-contact`.
+#[derive(Debug)]
+pub struct AddContactArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// Contact card of the contact (written by their `--card-out`).
+    pub card: PathBuf,
 }
 
 /// Arguments of `create-identity`.

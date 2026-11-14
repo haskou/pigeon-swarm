@@ -26,7 +26,10 @@
 use libp2p::PeerId;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 
-use crate::linking_code::{MAX_ADDRESS_BYTES, MIN_ADDRESS_BYTES, canonical_address};
+use crate::{
+    error::SdkError,
+    linking_code::{MAX_ADDRESS_BYTES, MIN_ADDRESS_BYTES, canonical_address},
+};
 
 /// The version byte of this layout.
 const CARD_VERSION: u8 = 2;
@@ -215,6 +218,32 @@ impl ContactCard {
             return Err(ContactCardError::TrailingBytes);
         }
         Ok(card)
+    }
+}
+
+/// The nodes of a card by role (rule C1 of SL-DEC-G12): the one place that
+/// tells the node of the mailbox from the intro nodes, for the send and for
+/// adding a contact.
+pub(crate) struct CardNodes<'a> {
+    /// The first node: the one that keeps the mailbox, where a `Put` goes.
+    pub(crate) mailbox: &'a str,
+    /// The nodes of the directory, the bundle and the intro queue: every node
+    /// after the first when the card has two or more, the one node otherwise.
+    pub(crate) intro: &'a [&'a str],
+}
+
+impl<'a> CardNodes<'a> {
+    /// The roles of `addresses`, the node addresses of a card in card order.
+    ///
+    /// # Errors
+    /// [`SdkError::NoNodeAddress`] for no address (a card always names one).
+    pub(crate) fn of(addresses: &'a [&'a str]) -> Result<Self, SdkError> {
+        let mailbox = addresses.first().ok_or(SdkError::NoNodeAddress)?;
+        let intro = addresses.get(1..).filter(|rest| !rest.is_empty());
+        Ok(Self {
+            mailbox,
+            intro: intro.unwrap_or(addresses),
+        })
     }
 }
 

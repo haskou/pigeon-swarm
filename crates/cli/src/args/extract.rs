@@ -12,8 +12,8 @@ use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
 use pigeon_sdk::{NoticeAnswer, profile::FirstRunChoice};
 
 use super::{
-    AnswerChangeArgs, ChangePasswordArgs, Command, CreateIdentityArgs, NetworkIdBytes, ProfileArgs,
-    ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, UnlockArgs,
+    AddContactArgs, AnswerChangeArgs, ChangePasswordArgs, Command, CreateIdentityArgs,
+    NetworkIdBytes, ProfileArgs, ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, UnlockArgs,
     definition::{self, id},
 };
 
@@ -27,7 +27,7 @@ pub(super) enum ExtractError {
     /// An argument is not defined, or holds a value of another type.
     #[error("the argument cannot be read: {0}")]
     Matches(#[from] MatchesError),
-    /// The subcommand is none of the seven.
+    /// The subcommand is none of the eight.
     #[error("no such command")]
     UnknownCommand,
 }
@@ -81,6 +81,7 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
     match name.as_str() {
         "send" => send(&mut matches).map(Command::Send),
         "receive" => receive(&mut matches).map(Command::Receive),
+        "add-contact" => add_contact(&mut matches).map(Command::AddContact),
         "create-identity" => create_identity(&mut matches).map(Command::CreateIdentity),
         "recover" => recover(&mut matches).map(Command::Recover),
         "answer-change" => answer_change(&mut matches).map(Command::AnswerChange),
@@ -117,6 +118,13 @@ fn receive(matches: &mut ArgMatches) -> Result<ReceiveArgs, ExtractError> {
         card_out: required::<PathBuf>(matches, id::CARD_OUT)?,
         timeout_secs: required::<u64>(matches, id::TIMEOUT_SECS)?,
         expect_stdin: switch(matches, id::EXPECT_STDIN)?,
+    })
+}
+
+fn add_contact(matches: &mut ArgMatches) -> Result<AddContactArgs, ExtractError> {
+    Ok(AddContactArgs {
+        profile: profile(matches)?,
+        card: required::<PathBuf>(matches, id::CARD)?,
     })
 }
 

@@ -125,6 +125,7 @@ pub use pigeon_crypto::identity_records::device_list::observation::notice::{
 };
 pub use pigeon_crypto::kdf::UnlockBudget;
 pub use pigeon_crypto::random::check_generator;
+pub use pigeon_crypto::safety_number::SafetyNumber;
 pub use pigeon_crypto::{
     device::DeviceId, device_fingerprint::DeviceFingerprint, registration_id::RegistrationId,
 };

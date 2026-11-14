@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has seven
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has eight
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed, and
 with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half way.
@@ -11,6 +11,8 @@ with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half 
 store) and says how its key is protected; `change-password` changes the local
 password of a profile (see [`unlock`](#unlock) and
 [`change-password`](#change-password)).
+`add-contact` adds the contact a contact card names and prints the safety
+number to compare with it (see [`add-contact`](#add-contact)).
 `send` and `receive` prove one thing end to end: a message encrypted on one
 machine reaches another machine through a node's mailbox and is decrypted
 there. They keep a profile on disk, protected by a password (see
@@ -594,6 +596,12 @@ Without `--expect-stdin` the decrypted message is written to standard output
 exactly as received, with no added newline. Standard input still has to carry
 the password line (unless `--password-file` is given); it carries no seed.
 
+A message whose sender no list fetch of this run confirmed is still written to
+standard output as above, after the line `sender not confirmed: no device list of
+the sender was fetched in this run` on standard error. After a restore the
+sending device can be one the contact revoked, so treat such a message as coming
+from an unknown sender.
+
 The inbox is a mailbox with a mailbox key and a write key of its own, made on
 the first run for the network you name and kept sealed in the profile. It is not
 registered with the device authentication key, so the node cannot link the
@@ -646,12 +654,58 @@ route it took: `route="put"`, `route="intro"`, `route="unreachable"` or
 printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --profile alice.db --node "$NODE" --network 7075626c6963 --to bob.card --card-out alice.card
 ```
 
+## `add-contact`
+
+Adds the contact that a contact card names, stores it as **unverified**, and
+prints the safety number to compare with that person.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--card <path>` | yes | none | The contact card of the contact, as `receive` of the contact writes it. At most one card's worth of the file is read. |
+
+The card is only a claim: its account id is not trusted because the card says
+so. `add-contact` asks every intro node of the card that answers (at most four;
+the first node of a card with two or more nodes keeps the mailbox and is not
+asked) for the `IdentityDoc` and the `DeviceList` of the claimed account. It
+stores the contact only when the account is the hash of the identity key of the
+verified `IdentityDoc` and both records verify, signatures included, on at least
+one node (a node whose records do not verify is skipped); a revocation
+that only one of the nodes serves is kept. A card whose records do not verify, a
+card of your own account and a card none of whose nodes answers store nothing and
+print no number. The contact and its entry in the accepted correspondents (the
+accounts you may send a write grant to, ADR 0021 section 2.5) are written in one
+step, so a failure leaves neither. Adding a contact you already hold (for
+example one whose first message arrived) keeps its records and its pinned
+post-quantum key; adding it again changes nothing.
+
+On success standard output has two lines:
+
+```text
+contact added: unverified
+safety number: 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890
+```
+
+The number is 60 digits in 12 groups of 5, the same on both sides. Compare it
+with the contact over a channel you trust, such as a call; the contact stays
+unverified until you verify it (the verify command is not in the CLI yet). The
+number is computed once, after the contact is stored; it costs about a million
+SHA-512 bytes, so no other command computes one. `add-contact` sends nothing to
+the contact: it fetches no prekey bundle and uses no one-time prekey, writes to
+no mailbox and sends no grant (the grant goes with your next `send`). The log
+says only `contact added, unverified`: no address, account id or card byte.
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- add-contact --profile alice.db --card bob.card
+```
+
 ## Exit codes
 
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 | abort | The operating-system random generator failed its start-up check (the generator health check of the program, run before the command line is read). The process aborts: on Unix with `SIGABRT`, shell status 134. The only output is the line `the operating-system random generator failed` on standard error, with no `pigeon-cli:` prefix. |
 

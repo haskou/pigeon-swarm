@@ -3,6 +3,7 @@
 //! directory, Argon2id at its production cost, accounts and records really
 //! signed. A restart is the profile dropped and opened again from its file.
 
+mod contact_add;
 mod fixture;
 mod revoked_keys;
 

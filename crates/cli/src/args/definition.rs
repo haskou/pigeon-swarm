@@ -38,6 +38,7 @@ pub(super) mod id {
     pub(in super::super) const NETWORK: &str = "network";
     pub(in super::super) const NETWORKS: &str = "networks";
     pub(in super::super) const TO: &str = "to";
+    pub(in super::super) const CARD: &str = "card";
     pub(in super::super) const CARD_OUT: &str = "card_out";
     pub(in super::super) const TIMEOUT_SECS: &str = "timeout_secs";
     pub(in super::super) const EXPECT_STDIN: &str = "expect_stdin";
@@ -59,7 +60,7 @@ pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 
-/// The whole program: `pigeon-cli` and its seven commands.
+/// The whole program: `pigeon-cli` and its eight commands.
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
@@ -84,6 +85,33 @@ pub(super) fn cli() -> Command {
         .subcommand(answer_change())
         .subcommand(unlock())
         .subcommand(change_password())
+        .subcommand(add_contact())
+}
+
+/// `add-contact`: the contact a card names, stored unverified, and its safety
+/// number (spec section 3.2, "Verification"). It reaches the nodes the card names
+/// and takes no `--node`.
+fn add_contact() -> Command {
+    with_profile(Command::new("add-contact"))
+        .about(
+            "Add the contact a contact card names: check its records on the card's nodes, store \
+             it unverified and print its safety number",
+        )
+        .long_about(
+            "Add the contact a contact card names: check its records on the card's nodes, store \
+             it unverified and print its safety number.\n\n\
+             The card is only a claim. The command asks the card's nodes for the account's \
+             `IdentityDoc` and `DeviceList` and stores the contact only when the account is the \
+             hash of the verified identity key; a card whose records do not verify stores \
+             nothing and prints no number. The contact is added unverified: compare the 60 \
+             digits it prints with the contact over a channel you trust, such as a call. \
+             Nothing is sent to the contact.",
+        )
+        .arg(
+            path_arg(id::CARD, "card", "CARD")
+                .help("Contact card of the contact (written by their `--card-out`)")
+                .required(true),
+        )
 }
 
 /// Adds the two arguments of [`super::ProfileArgs`], first in the command.

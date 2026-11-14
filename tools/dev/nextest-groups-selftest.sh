@@ -83,7 +83,7 @@ printf '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' >"$work/good/Carg
 cat >"$work/good/.config/nextest.toml" <<'EOF'
 [test-groups]
 nested-cargo = { max-threads = 1 }
-argon2-heavy = { max-threads = 2 }
+argon2-heavy = { max-threads = 6 }
 
 [profile.default]
 test-threads = 8
@@ -390,8 +390,8 @@ replace_in "$tree/.config/nextest.toml" 'test-threads = 8' 'test-threads = 16'
 expect_fail "test-threads 16" "test-threads must be 8, is 16" "$tree"
 
 tree=$(make_tree wide-argon-group)
-replace_in "$tree/.config/nextest.toml" 'argon2-heavy = { max-threads = 2 }' 'argon2-heavy = { max-threads = 3 }'
-expect_fail "argon2-heavy widened to 3" "argon2-heavy\` max-threads must be 2, is 3" "$tree"
+replace_in "$tree/.config/nextest.toml" 'argon2-heavy = { max-threads = 6 }' 'argon2-heavy = { max-threads = 7 }'
+expect_fail "argon2-heavy widened to 7" "argon2-heavy\` max-threads must be 6, is 7" "$tree"
 
 tree=$(make_tree wide-nested-group)
 replace_in "$tree/.config/nextest.toml" 'nested-cargo = { max-threads = 1 }' 'nested-cargo = { max-threads = 2 }'

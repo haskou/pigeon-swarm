@@ -249,6 +249,7 @@ exec docker run --rm --security-opt no-new-privileges $TTY_FLAGS $PLAT_FLAGS $EN
   -v "$VOL_REGISTRY":/usr/local/cargo/registry \
   -v "$VOL_GIT":/usr/local/cargo/git \
   -v "$VOL_TARGET":/target \
+  --tmpfs /tmp-tests:rw,exec,nosuid,size=6g,mode=1777 \
   ${SCRATCH_MOUNT:+-v "$SCRATCH_MOUNT"} \
   -w "$WORKDIR" \
   ${DEV_DOCKER_ARGS:-} \

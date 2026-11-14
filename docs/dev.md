@@ -45,6 +45,10 @@ What `./dev <cmd...>` does:
   `*`. Git in the container trusts the mounted repo and nothing else.
 - Allocates a TTY only when stdin and stdout are terminals; pipes and CI work.
   The exit code of the command is the exit code of `./dev`.
+- Mounts a 6 GiB tmpfs at `/tmp-tests` (mode 1777). The card-tier recipes `card-test` and `card-always-on` run nextest
+  with `TMPDIR=/tmp-tests`, because fsync on the disk was most of the test time (730 tests: 83.6 s on disk, 22.1 s on
+  tmpfs). Mutant copies, target dirs, `just test` (the milestone gate) and the `#[ignore]` measurements stay on disk.
+  An owner run can use it too: `./dev env TMPDIR=/tmp-tests cargo nextest run -p <crate>`.
 - Sets `CARGO_BUILD_JOBS=8` by default (16-thread, 32 GiB host). A session that
   runs several builds at once sets a lower value in its environment; override per
   call: `CARGO_BUILD_JOBS=2 ./dev cargo build` on a host with little memory.
@@ -1325,7 +1329,7 @@ mkdir -p "$SCRATCH/advisory-db" "$SCRATCH/group-runs" "$SCRATCH/mutants"
 # run is the one this line just fetched, the stamp is the time of that fetch, and the recipe refuses a stamp older than 1 h.
 DEV_VOL_TARGET=pigeon-target-psNNN DEV_DOCKER_ARGS="-v $SCRATCH/advisory-db:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
 && date -u +%s > "$SCRATCH/advisory-db/fetched-at" \
-&& MUTANTS_JOBS=1 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-psNNN DEV_SCRATCH="$SCRATCH/mutants" \
+&& MUTANTS_JOBS=6 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-psNNN DEV_SCRATCH="$SCRATCH/mutants" \
 DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db:/advisory-db:ro" \
   ./dev just group-run PS-NNN
 ```
@@ -1336,8 +1340,8 @@ before (chained in the same line, so a run never reuses an old database; the fol
 copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
 same three checks, `--offline`). `DEV_SCCACHE=0`: no compiler wrapper in any stage (the recipe
 refuses one). `DEV_WASM=1` and `DEV_KEYLINT=1`: the `wasm`, `secret-service` and `guards` stages need the derived images.
-`MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: the jobs of cargo-mutants ("Group-run mutants", "Jobs"). The default is 1; the producer writes 6 only for a scope
-estimated at over about 5 minutes at `-j 1` and only when no other heavy `./dev` job runs. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage,
+`MUTANTS_JOBS=6` with `-e MUTANTS_JOBS`: the jobs of cargo-mutants ("Group-run mutants", "Jobs"). The recipe default is 1; the group run call line uses 6
+(16-thread host); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage,
 keeps the name in every stage environment and, when jobs > 1, adds 2 GB per job to the disk floor of the mutants. A daemon scope (`MUTANTS_RUN_IGNORED=only`) always runs one job: `group-run` puts `MUTANTS_JOBS=1` in the daemon settings, and `just mutants` refuses more than 1 job with `MUTANTS_RUN_IGNORED=only` (exit 2). `-e DEV_MIN_FREE_GB`: the floor the recipe checks before the mutants (`./dev` checks the disk only before the container
 starts). `/runs`: the run directory has a home that outlives the volume. `DEV_SCRATCH`: the per-card input, read-only at `/scratch`.
 Everything else is the environment of the session (`CARGO_BUILD_JOBS`). The recipe refuses before any stage, exit 2, a
@@ -1515,10 +1519,9 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   kill, and goes to the security-lead, never to a `--timeout` flag.
   Every argument is checked and enters the script once, through `quote()`.
 - Jobs: `MUTANTS_JOBS` is the `-j` of cargo-mutants, an integer from 1 to 6; empty or unset means 1, anything else is refused
-  (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The default of the fixed call line is 1. The producer sets `MUTANTS_JOBS=6`
-  only for a scope estimated at over about 5 minutes at `-j 1` (the break-even is estimated, not measured), and only when no other heavy `./dev`
-  job runs (the machine has 16 threads, `CARGO_BUILD_JOBS=5` per job, and the test timeout of cargo-mutants comes from the baseline,
-  so a loaded machine can turn a kill into a TIMEOUT); with any other heavy job it sets 1 (or leaves it empty). `just group-run`
+  (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The fixed call line sets 6 (user decision 2026-11-14). The test timeout
+  of cargo-mutants comes from the baseline, so a loaded machine can turn a kill into a TIMEOUT: a TIMEOUT at `-j 6` is no kill until
+  a rerun of that scope at `-j 1` confirms it (see "TIMEOUT" below). `just group-run`
   keeps `MUTANTS_JOBS` in the stage environment and the fixed call line passes it with `-e MUTANTS_JOBS` ("Group run").
 - Shared target and jobs (cargo-mutants 27.1.0, measured; probe `pigeon-net` `directory/` files, 52 mutants, 2 builds
   of the same tree). With `--copy-target=false` and `CARGO_TARGET_DIR=/target`, every job builds its own copy of the tree into the
@@ -1675,7 +1678,7 @@ These jobs belong to the same two entry points, on a throwaway volume `pigeon-<c
 - The cold path when the disk has no room to clone a warm volume: the script on an empty throwaway volume with `DEV_SCCACHE=0`,
   `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0` (a one-crate cold build fits in about 11 GB free).
 - The producer hook refuses a heavy run while 5 heavy runs are open (heavy cap of 5; the spawn cap is 8 agents, the code-reviewer is exempt), which counts every `./dev` call, so no run slot is
-  kept. A decision that only matters on a case-folding file system has no writable folding path in the container (`/tmp` is ext4,
+  kept. A decision that only matters on a case-folding file system has no writable folding path in the container (`/tmp` is overlayfs on the btrfs disk,
   `/scratch` is read-only, `/w` is the host tree): it is proven by a permanent negative fixture that runs on `/w`, never by a
   mutant row.
 

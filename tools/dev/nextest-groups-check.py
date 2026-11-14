@@ -172,7 +172,7 @@ TIME_AND_RETRY_KEYS = ("slow-timeout", "retries", "global-timeout", "leak-timeou
 # Group name -> required max-threads. The order is the order of the overrides:
 # the first matching override wins, so a test that is both nested-cargo and
 # argon2-heavy must land in the stricter nested-cargo group.
-REQUIRED_GROUPS = {"nested-cargo": 1, "argon2-heavy": 2}
+REQUIRED_GROUPS = {"nested-cargo": 1, "argon2-heavy": 6}
 
 MARKERS = {
     "nested-cargo": re.compile(

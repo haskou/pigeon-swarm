@@ -21,7 +21,9 @@
 # container peak seen in 7 workspace runs was 2.4 GiB (sampled `docker stats`),
 # with no OOM kill. Raising the value to 3 or 4 was measured and gave no wall-time
 # gain (the run is CPU bound at load ~8 and capped by `test-threads = 4`; noise of
-# 50 s between identical runs hid any gain), so it stays 2. A host with other RAM
+# 50 s between identical runs hid any gain), so it stayed 2 on the VM. On the 16-thread, 32 GiB host it is 6
+# (2026-11-14: the group was a serial lane of about 1290 s of a 1559 s run, PS-1226): 6 x 2 x 256 MiB + 2.5 GiB
+# = 5.5 GiB per run. A host with other RAM
 # sets the value so that max-threads x 2 x 256 MiB + 2.5 GiB fits in its memory
 # (PS-641); `tools/dev/nextest-groups-check.py` pins the value.
 # The production set (PS-1128). `argon2-heavy` keeps its name; its filter is the
@@ -108,7 +110,7 @@
 # test, and that neither is empty.
 [test-groups]
 nested-cargo = { max-threads = 1 }
-argon2-heavy = { max-threads = 2 }
+argon2-heavy = { max-threads = 6 }
 
 [profile.default]
 test-threads = 8

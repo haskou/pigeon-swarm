@@ -269,17 +269,20 @@ card-members +crates:
 card-doc +crates:
     RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked {{ replace_regex(crates, '([^ ]+)', '-p $1') }}
 
+# Test temp dirs (user 2026-11-14, SL-HOLD-PS1227 L0): `./dev` mounts a tmpfs at /tmp-tests and the card-tier
+# nextest runs with TMPDIR there (fsync on the disk was most of the test time: 83.6 s -> 22.1 s for 730 tests).
+# Only these two recipes use it: mutant copies, target dirs and the milestone gate (`just test`) stay on disk.
 # The heavy-test group check and the prebuilt node come first, like `just test`; then nextest on `kind(<package>)`
 # for each package plus the always-on union. `kind` is `package` (owner: the named crates only) or `rdeps` (review:
 # their dependents too, with --no-fail-fast and --no-tests=fail: one red test must not hide the rest and a filter
 # that selects nothing must not pass). The expression is one `-E`, see `card_always_on`.
 card-test kind +packages: _groups-check node-prebuild
-    cargo nextest run --locked --workspace {{ if kind == "rdeps" { "--no-fail-fast --no-tests=fail" } else { "--no-tests=pass" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', kind + "($1)"), " ", " | ") + " | " + card_always_on) }}
+    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --locked --workspace {{ if kind == "rdeps" { "--no-fail-fast --no-tests=fail" } else { "--no-tests=pass" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', kind + "($1)"), " ", " | ") + " | " + card_always_on) }}
 
 # The always-on union alone (`card_always_on`), for a group whose diff touches no crate: a spec or docs card must still run the tests
 # that read a document outside their crate (SL-REV-PS1204 finding 3). Used by `just group-run`; same flags as the review mode.
 card-always-on: _groups-check node-prebuild
-    cargo nextest run --locked --workspace --no-fail-fast --no-tests=fail -E {{ quote(card_always_on) }}
+    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --locked --workspace --no-fail-fast --no-tests=fail -E {{ quote(card_always_on) }}
 
 _groups-check:
     python3 -I tools/dev/nextest-groups-check.py

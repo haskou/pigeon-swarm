@@ -933,7 +933,7 @@ account number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-dev
   device sends. The seed is not typed in linking: the flow of
   [spec §3.2, step 2](../architecture/v1-design.md#32-devices) sends it as a libsignal message, so this follows from
   the flow and is not an explicit spec sentence. The user types the seed only in recovery and in "Check my paper copy"
-  (all 64 characters; [spec §3.5](../architecture/v1-design.md#35-recovery)).
+  (64 characters, or 80 with the check letters; [spec §3.5](../architecture/v1-design.md#35-recovery), [spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22)).
 - *Residual risk (high for the seed-typing variant, otherwise as attack 1):* nothing the new device shows can be
   trusted, and the spec places no weight on it. The check code the attacker's screen shows is correct by
   construction, so it is not evidence of anything. A user who types the seed into a look-alike receives no protection
@@ -1274,6 +1274,53 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "QUIC Initial flood", "Bound today": the public network no longer exposes a QUIC port by default; the bound for an owner who turns QUIC on is the residual of spec §4.5, with its numbers, user sign-off pending. No other text changed |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "QUIC Initial flood": the user signed the residual of spec §4.5 ("Residual, QUIC listener turned on by its owner"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Stream count": the node's inbound stream cap (16 per protocol, validated 1 to 99), the codec bound that a request is read before the rate check (by constant name, not 64 KiB), that the cap bounds streams and not memory, and the log summary; the page cites the spec |
+### 2.14 A mistyped or mis-copied seed, and the check letters
+
+**Attacker.** None who attacks the protocol: a user who wrote the seed down wrongly, or who types it wrongly, and cannot find
+the error among 64 characters. The harm is indirect and real. A recovery that finds no account and a paper-copy check that
+says "does not match" leave 64 x 35 = 2240 single-character candidates and no tool. The user then concludes that the
+account is lost, or looks for a "seed repair" or "seed checker" tool, and a phishing site that offers one collects the seed.
+Whoever holds the seed controls the account (section 2.6), so this is a path to the seed thief, and it opens in the most
+stressed moment of the account's life.
+
+**What the design does about it.** Each display group of 4 characters carries one check letter, and a typed seed may include
+the letters ([spec §1, "Seed check letters"](../architecture/v1-design.md#1-decisions);
+[spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22)):
+
+- With letters, every group is checked on the device, from the typed text alone, before anything is derived and before any
+  network call. The user is told which groups to retype, by number, and gives the seed to nobody. The error names no character
+  and no expected letter.
+- Every single wrong character in a group or in its letter is found, and so is a group written in another slot (the group
+  number is part of the check). A swap of two adjacent characters of a group passes about 1 time in 600, and two wrong
+  characters in one group about 1 time in 35. A random wrong text passes all 16 checks with probability 2^-82.7.
+- What the letters miss, the recovery still catches: it needs the `IdentityDoc` of the derived account
+  ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+- At creation, the confirmation accepts the asked group with or without its letter
+  ([spec §3.13.3](../architecture/v1-design.md#3133-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed-adr-0001-25)),
+  so a user who copies the group as shown does not lose the paper copy just written.
+
+**What the letters do not change.**
+
+- **No oracle on the stored seed.** The check reads the typed text only. It never compares a typed group with the stored
+  seed, which would let an attacker with a few tries test the 16 groups one by one. The paper-copy check still compares the
+  full `AccountId` and answers only "matches" or "does not match" ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+- **The letters are seed material, and they help an attacker very little.** Each letter is a function of its group, so the
+  16 letters leak at most 82.7 of the 330.9 bits of the seed. The public `AccountId` is already a perfect offline verifier of
+  any complete guess. An attacker with a copy that lacks k groups searches 2^(20.68 k) candidates against the `AccountId`;
+  if it also held the letters of the missing groups that would be 2^(15.51 k), but each letter is written next to its group,
+  so a copy that lacks a group normally lacks its letter too. This is why the letter sits next to its group and is not
+  collected in a 17th group, which a photo of the last line would hand over for every missing group. The letters leave the
+  crypto crate only in the one-time display text, and are never stored, logged, hashed or signed.
+- **The 64-character form stays valid.** The letters are optional, because they are a public function of the seed and a
+  mandatory form could only lock out a user who did not write them down. A user without letters gets no hint where the
+  error is.
+- **Phishing is not closed.** The letters remove the reason to look for a repair tool; they do not stop a user from typing
+  the seed into a look-alike screen, which stays attack 5 of section 2.10.
+
+**Residual: none open.** The detection is not complete (the probabilities above); the `IdentityDoc` check and the paper-copy
+check catch the rest. The check letters are built in M1.3: the crypto parser and display, then the CLI; every client that
+shows the seed gets the same checked text, because the display is the one exit.
+
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the residual in numbers, user sign-off pending, the established-slot and IPv6 /48 and 6to4 cases, one closer set (the two cards of slice M2.1) |
 | 2026-11-08 | [Spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) | Section 2.9, "Handshake pool and established slots": the user signed the residual of spec §4.5 ("Residual, half-open and established connections"); the marker now reads "signed by the user 2026-11-08". The signed text is unchanged |
 | 2026-11-08 | [ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory) | Section 2.12: a fourth residual, forgery or withdrawal of handle entries by an attacker who derives the classical identity key, added at the end of the section, in the form of section 2.9; the introduction says four things instead of three. No other text changed |
@@ -1288,4 +1335,8 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-13 | [Spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator) | Sections 2.5 and 2.6: the citations of ADR 0023 point to the rules of spec §4.6.18, which now holds the values ADR 0023 used to carry. No other text changed |
 | 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
 | 2026-11-14 | [Spec §3.3](../architecture/v1-design.md#33-local-key-protection) | Section 2.2: the residual of an old key-file copy together with the old password names its closer, the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4, user decision 2026-10-23), and what stays open after it (a copy of the database made before the change); section 2.13 names the same closer. No value is new. No other text changed |
+<<<<<<< /tmp/claude-1000/-home-hasko-Projects-new-pigeon-swarm/00c0414a-0a39-42da-b808-483a5d302bb3/scratchpad/resolved1183/docs/security/threat-model.md
 | 2026-11-14 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: the R7 text no longer says that no one can forge a message after a restore. It states what a restored contact list does: the send side is closed at a current node by the first send per device after each profile open, and the receive side is bounded (user decision of 2026-11-14): a message names its sender only when a list a node served in this open confirmed the device, every other message is shown with no sender, so at a node that serves the revoking list no message of a removed device is shown as the contact's. What stays on both sides is the residual of a node that withholds the list (ADR 0014 §2.9, row 1). No value is new |
+=======
+| 2026-11-14 | [Spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22) | Section 2.14 added: a mistyped or mis-copied seed and the check letters (what they catch, what they leak, why there is no oracle on the stored seed, and that phishing stays attack 5 of section 2.10). Section 2.10, attack 5: the seed is typed as 64 characters or as 80 with the check letters. |
+>>>>>>> /tmp/claude-1000/-home-hasko-Projects-new-pigeon-swarm/00c0414a-0a39-42da-b808-483a5d302bb3/scratchpad/b1183/docs/security/threat-model.md

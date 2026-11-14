@@ -5,7 +5,7 @@
   2026-10-24 bind it (1.1). "Design" means the rules of the spec are decided and built where a card built them; the node
   side of both confirms is built; the replication and the open points O1 to O3 (section 8) are requirements on other cards (2.11).
   The whole access-control scheme is a **custom construction (CW1)** built only from `XEdDSA` (libsignal) and SHA-256
-  (RustCrypto `sha2`, ADR 0001 rule 9): changing a rule of it needs the security lead's review again. This ADR invents
+  (RustCrypto `sha2`, spec §3.13.5 rule 9): changing a rule of it needs the security lead's review again. This ADR invents
   none of the values of section 7: Q1 to Q3 and Q6 to Q14 are user decisions, Q4 and Q5 the producer's; every other value is
   a decision of the technical director, reviewed by the security lead.
 - Date: 2026-10-24. Amended 2026-11-13 by PS-1193 (standard form; every rule and value moved to the spec). Amended 2026-11-13 by PS-162 (the node side of both confirms is built) and PS-502 (two sentences, no value).
@@ -18,7 +18,7 @@
   can learn), §7.3 (attacks that must fail), §8 (seams for sealed sender, placed in v1 milestone M4), §9 (storage abuse)
 - Inputs: ADR 0014 §2.4 to §2.11 (linking order, custody of one-time prekeys, their rate limit, what a node learns), ADR 0015
   §2.3 (the listen key: the same self-certifying pattern), ADR 0018 §3.1, §4.1 and §5 (client `PeerId`, one connection per
-  node, linkage table, redemption binding), ADR 0013 §3.2 and §3.3 (hedged randomness), ADR 0001 §2.3 [A4] (registry of
+  node, linkage table, redemption binding), ADR 0013 §3.2 and §3.3 (hedged randomness), spec §3.13.10 (registry of
   `pigeon.` strings), spec §3.12.1 (AG rules) and §3.12.2 V10 (versions, protocol ids), `docs/security/threat-model.md` §2.1, §2.6, §2.9
 - Non-goals: sealed sender (its own card, PS-1081, placed in v1 milestone M4, spec §1 decision log); hiding the client's IP
   address (spec §4.8, not protected in v1); the replication of mailbox state between
@@ -474,7 +474,7 @@ is never a `MailboxKey` or a `MailboxWriteKey`). The mailbox id is derived, not 
 
 ### 2.10 Strings for the registry
 
-The strings, their lengths and the prefix-free check are spec §4.5.10. The two confirm domains are registered (ADR 0001 [A32]); the grant
+The strings, their lengths and the prefix-free check are spec §4.5.10. The two confirm domains are registered (spec §3.13.10 [A32]); the grant
 record and the challenge purposes are not signed strings and need no registry row. Spec §3.12.2 still needs rows for the new domains, the
 two hash prefixes and the protocol id of spec §4.5.11.
 
@@ -498,7 +498,7 @@ Status of what other cards build; the rules themselves are in the spec.
 - **PS-024 (linking) and ADR 0014 O3.** The publication of the temporary bundle opens the temporary intro queue (spec §3.8.5); the
   provisioning carries every grant (spec §4.5.5).
 - **The rotation after an own-device revoke (sdk and core, user decision 2026-10-30).** Implements spec §4.5.7; code cards PS-808 (the rotation) and PS-810 (the grants to siblings), not built yet. The delay draw is a new
-  use of randomness: the card registers it in ADR 0013 (and its info string in ADR 0001 [A4] if it derives one) in the same change.
+  use of randomness: the card registers it in ADR 0013 (and its info string in spec §3.13.10 if it derives one) in the same change.
   **Tests that must fail:** a rotation before the deadline; a second
   delay draw; a grant to the revoked device; the registration and the `DeviceList` fetch on one connection; a lost mark
   after a restart; a device whose own key is revoked drawing a mark; a replayed stale list drawing a mark again (set
@@ -1030,7 +1030,7 @@ O1 to O3 are owned by other cards.
 ## 9. Sources
 
 - Spec `docs/architecture/v1-design.md` §0, §1, §3.1, §3.2, §3.4, §3.8, §3.11, §4.2, §4.4, §4.5, §4.7, §4.8, §7.3, §8, §9.
-- ADR 0001 §2.3 [A4], [A19]; ADR 0004; spec §3.12.1, §3.12.2 V10; ADR 0013 §3.2, §3.3; ADR 0014 §2.4 to §2.11, O3; ADR 0015 §2.3;
+- spec §3.13.10, [A19]; ADR 0004; spec §3.12.1, §3.12.2 V10; ADR 0013 §3.2, §3.3; ADR 0014 §2.4 to §2.11, O3; ADR 0015 §2.3;
   ADR 0018 §3.1, §4, §5, O8; `docs/security/threat-model.md` §2.1, §2.6, §2.9.
 - libsignal `MAX_UNACKNOWLEDGED_SESSION_AGE` (30 days), for the intro expiry (Q9).
 - Signal's sealed sender and unidentified-access key, for the bearer-token alternative: https://signal.org/blog/sealed-sender/

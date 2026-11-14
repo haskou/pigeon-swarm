@@ -21,8 +21,8 @@
   skips keys of T, and a new rule (c) raises `ThisDeviceDisplaced` for a list that lists the own key and does not
   revoke a key of T. Rule (b) is marked per device id, so the notices bound is 3 × 1 024 + 125 + 1 (2.4). The
   soundness argument now holds whatever T contains; T only decides which honest lists raise no notice (2.4).
-- Editorial PS-811 (2026-10-31, review SL-PS811): the short fingerprint of 2.4 cites its definition, ADR 0001 §2.10
-  (80 bits, all 16 symbols shown); its canonical input stays ADR 0001 §2.9. No rule of this ADR changes.
+- Editorial PS-811 (2026-10-31, review SL-PS811): the short fingerprint of 2.4 cites its definition, spec §3.13.8
+  (80 bits, all 16 symbols shown); its canonical input stays spec §3.13.7. No rule of this ADR changes.
 - Amendment PS-804 (review SL-PS804 I2, on SL-PS803-r4 C2-A): section 2.2 step 3 no longer promises that nothing is
   verified twice. A received list goes through the observation step from its bytes, before the path verifies it, so
   that the additions `verify` would drop at the cap raise `ObservationFull`; a list with evidence is then verified by
@@ -300,8 +300,8 @@ instead: each id other than L raises once, at most 126.
 
 `ThisDeviceDisplaced` of case (a) is raised together with the `DeviceAdded` of the same key when that key is new to
 the observed set, and alone when the set already holds it. Every kind except `ObservationFull`
-names the key: its device id and its short device fingerprint (ADR 0001 §2.10: all 16 symbols, never a prefix),
-computed only from the validated canonical device key (canonical input: ADR 0001 §2.9). A record holds: a local notice id, a **change id** shared by every notice of one commit, the kind, the key and
+names the key: its device id and its short device fingerprint (spec §3.13.8: all 16 symbols, never a prefix),
+computed only from the validated canonical device key (canonical input: spec §3.13.7). A record holds: a local notice id, a **change id** shared by every notice of one commit, the kind, the key and
 its device id, the version of the list that carried it, the local time it was raised (display only, never used for a
 decision) and an answer state (`pending`, `mine`, `not mine`). There is at most **one** `ObservationFull` record: it
 stores the highest list version that raised it, and a list with a higher version and a key the set cannot hold sets it
@@ -429,7 +429,7 @@ the security lead).
     revocation reaches the holder. If
     the premise on A9 ever failed, the effect is a notice too many: the soundness argument of 2.4 uses no property
     of T.
-  - *Stored form.* L is one byte, 1 to 127. T is a count and the keys in canonical form (ADR 0001 §2.9), strictly
+  - *Stored form.* L is one byte, 1 to 127. T is a count and the keys in canonical form (spec §3.13.7), strictly
     ascending, each larger than the own key and each held by the observed set as revoked, at most 1 024. Every field
     is decoded strictly on read; a record that fails, or a T that does not match the observed set, is local
     corruption (`SdkError::OwnRecordInvalid`), never skipped or rebuilt. A new pair (key, L) with its T comes only
@@ -686,5 +686,5 @@ keep they already perform.
 
 ## 9. References
 
-Spec §3.1, §3.2, §3.5, §4.7, §8; ADR 0001 §2.9, §2.10; ADR 0011 §2.6; ADR 0014 §2.4, §2.9, §5; spec §4.5.7 and §4.5.12 (and card
+Spec §3.1, §3.2, §3.5, §4.7, §8; spec §3.13.7, §3.13.8; ADR 0011 §2.6; ADR 0014 §2.4, §2.9, §5; spec §4.5.7 and §4.5.12 (and card
 PS-797); spec §3.7.3, §3.7.5 and ADR 0022 §2.4, §2.6; spec §3.8.7 to §3.8.10; threat model §2.2, §2.3, §2.6, §2.10.

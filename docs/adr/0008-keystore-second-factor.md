@@ -13,7 +13,7 @@
 - Author: TD-PS018 (technical-director), from the S6 report of CE-PS006; amendment PS-093 by CE-PS093
   (crypto-engineer) · Reviewer: code-reviewer (card PS-018); security-lead (card PS-093 and the constructions)
 - Spec: `docs/architecture/v1-design.md` §2.1 (`platform`), §3.3, §3.4, §3.5, §8 (S6), §9
-- Inputs: spike S6 report (studio-internal), ADR 0002 §2.5, §2.6 (the factor port and the unlock labels), ADR 0001 §2.3
+- Inputs: spike S6 report (studio-internal), ADR 0002 §2.5, §2.6 (the factor port and the unlock labels), spec §3.13.2
   (label style and the registry of `pigeon.` strings), ADR 0004 (`platform` is a leaf), the PS-018 security re-review
 - Evidence: Swift probes `spikes/s6/se_probe.swift` and `se_persist_probe.swift` (studio-internal, throwaway),
   captured output `run.out` and `run-persist.out`, run on an Apple M5 host on 2026-10-22. **The Rust bindings of the T0
@@ -263,7 +263,7 @@ stable release. The `GroupDigest` implementation for `NistP256` (`HASH_TO_CURVE_
 (`src/arithmetic/hash2curve.rs`: `#[cfg(feature = "group-digest")]`); a build with only `hash2curve` has no
 `hash_from_bytes` (found by compiling). `group-digest` pulls `hash2curve` 0.14.0 and `sha2` 0.11; resolved together with `elliptic-curve` 0.14.3, `primeorder` 0.14.0, `primefield` 0.14.0, `digest` 0.11.3, `sha2` 0.11.1,
 the same `sha2`/`digest` series as the workspace lock, so no second `sha2` appears among our direct
-dependencies (ADR 0001 rule 9 [A3]). `crypto` needs no `ecdh` feature (the hardware does the ECDH); the oracle of
+dependencies (spec §3.13.5 rule 9). `crypto` needs no `ecdh` feature (the hardware does the ECDH); the oracle of
 2.11 enables it only to compute the chain vectors. `crates/crypto/Cargo.toml` and `Cargo.lock` carry `p256` for the factor module of 2.7 (2.11).
 
 ### 2.7 The factor port
@@ -307,7 +307,7 @@ pub trait FactorSource: Send + Sync {
 
 ```rust
 // crates/crypto, module `factor` (no Debug, Display, Clone, Serialize; zeroize on drop)
-pub struct Factor(/* Zeroizing<[u8; 32]> in the locked-allocation handle of ADR 0001 rule 11 once PS-080 is Done */);
+pub struct Factor(/* Zeroizing<[u8; 32]> in the locked-allocation handle of spec §3.13.5 rule 11 once PS-080 is Done */);
 pub fn derive_factor(source: &dyn FactorSource, locator: &KeyLocator) -> Result<Factor, FactorError>;
 ```
 
@@ -323,7 +323,7 @@ itself (`pigeon_crypto::local_protection::factor_modes`: `FactorAccess`, `create
 the kind check of rule 4, the presence report, `check_mode`, the input/mode check and only then the factor call.
 
 Rules:
-1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (through the locked-allocation port of ADR 0001
+1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (through the locked-allocation port of spec §3.13.5
    rule 11 once PS-080 is Done, `Box<Zeroizing<[u8; 256]>>` until then), sets its length to the kind's raw length
    (2.8) and lends it to the adapter as `&mut`. The adapter writes exactly that many bytes and returns the count;
    `crypto` refuses any other count. Across a C ABI (the Swift shim of D1 route A) the call is
@@ -344,7 +344,7 @@ Rules:
    unlock fails as a temporary failure (wrong build or wrong platform), never by trying another kind.
 5. **The secret-carrying types are sealed.** `RawOutput`, `Factor` and the type that carries the T1 value
    have no `Debug`, `Display`, `Serialize` or `Clone` (a bare `Zeroizing<T>` is `Clone`, and `Serialize` under
-   `zeroize`'s `serde` feature, so neither is used as the public type). Compile-fail tests (`trybuild`) bound to the real types prove it, the ADR 0001 §2.5 pattern.
+   `zeroize`'s `serde` feature, so neither is used as the public type). Compile-fail tests (`trybuild`) bound to the real types prove it, the spec §3.13.3 pattern.
 6. **The hardware keys are non-exportable** (2.2 K2, 2.4): the Secure Enclave key never leaves the chip,
    the CNG keys have no export flag, the TPM HMAC key is `fixedTPM | fixedParent` without a duplication policy.
 
@@ -517,8 +517,8 @@ Rules:
    vectors cross-platform.
 4. **One construction per kind.** Two constructions never share an id or a label (the RSA fallback is its own
    kind, not a mode of `windows-tpm`). Changing a construction means a new id and a new label (`.v2`), never a new
-   meaning for an old one (ADR 0001 §2.3 label rule).
-5. **Registry.** Every string of this table is registered in ADR 0001 §2.3 [A4] (amendment [A7]): the labels as
+   meaning for an old one (spec §3.13.2 label rule).
+5. **Registry.** Every string of this table is registered in spec §3.13.10 (amendment [A7]): the labels as
    "HKDF info", the two DSTs as "hash-to-curve DST", the two fixed messages as "hardware input".
 
 ### 2.9 Unlock modes, header and AAD, no silent downgrade
@@ -544,7 +544,7 @@ Rules:
    no-password mode in v1 (platform capability, as on the web).
 2. `pigeon.unlock.pwonly.v1` is a new label with its own IKM length, so no pair can share a wrap key with
    another (vectors `pwonly.*` and the zero-factor test of 2.11). ADR 0002 §2.6 carries the row for the label registry, and
-   ADR 0001 §2.3 [A7] registers the label.
+   spec §3.13.10 [A7] registers the label.
 3. **No silent downgrade.** A changed kind or mode in the header fails the GCM check. A missing or failing adapter
    is an error of 2.3 rule 1, never a fallback. The kind changes only by an explicit user action that re-wraps
    (T1 to T0, T2 to T1 or T0 when the hardware appears; a move down to T1 or T2, for example before moving the
@@ -980,7 +980,7 @@ their rows (2.3 rule 7 (b), 2.7, section 3).
 ## 6. References
 
 - S6 report (studio-internal): sections 1 to 5, and its output files `run.out` and `run-persist.out`.
-- ADR 0002 §2.5, §2.6, §2.9 (header, AAD, unlock labels, vectors); ADR 0001 §2.3 (label style, registry [A4],
+- ADR 0002 §2.5, §2.6, §2.9 (header, AAD, unlock labels, vectors); spec §3.13.2 (label style) and §3.13.10 (registry,
   [A7]); ADR 0004 (`platform` is a leaf).
 - RFC 9380 (hash to curve), Appendix J.1.1: https://www.rfc-editor.org/rfc/rfc9380 ·
   RFC 5869 (HKDF): https://www.rfc-editor.org/rfc/rfc5869
@@ -1039,7 +1039,7 @@ the node image (one-time pull).
 |---|---|---|
 | 2026-10-23 | PS-018 | ADR written; status Accepted, decisions D1 and D2 open |
 | 2026-10-23 | PS-018 (rework) | `platform` returns only the raw hardware output, HKDF and `hash_to_curve` run in `crypto` (2.1, 2.2, 2.6; ADR 0004 rule 2); T2 label `pigeon.unlock.pwonly.v1` (2.3 rule 6); temporary failure vs key loss (rule 1); blob mode 0600 (2.1); T1 recorded as an exception (rule 7) |
-| 2026-10-23 | PS-093 | Chosen: amend this ADR rather than add a companion, because it already holds the contract and the tier policy and named PS-093 as its completion, so one document stays the source. New 2.7 (port, Rust buffer across FFI, error classes), 2.8 (kind ids, one construction per kind, all-zero refusal, inputs recomputed), 2.9 (mode and kind pairs, `pigeon.unlock.pwonly.v1`), 2.10 (locator file, 0600, never wiped), 2.11 (vectors and oracles); `peer_pub` no longer stored (2.1, 2.2); RSA fallback is its own kind and Windows ECDH is big-endian (2.4); T2 rationale reworded after the PS-018 security re-review (2.3 rule 6); restore from seed stays reachable and nothing is wiped (rule 1); no mock keyring store in release builds (rule 5); D3 user presence open (2.5); `p256` pinned (2.6); ADR 0001 [A7] registers the strings |
+| 2026-10-23 | PS-093 | Chosen: amend this ADR rather than add a companion, because it already holds the contract and the tier policy and named PS-093 as its completion, so one document stays the source. New 2.7 (port, Rust buffer across FFI, error classes), 2.8 (kind ids, one construction per kind, all-zero refusal, inputs recomputed), 2.9 (mode and kind pairs, `pigeon.unlock.pwonly.v1`), 2.10 (locator file, 0600, never wiped), 2.11 (vectors and oracles); `peer_pub` no longer stored (2.1, 2.2); RSA fallback is its own kind and Windows ECDH is big-endian (2.4); T2 rationale reworded after the PS-018 security re-review (2.3 rule 6); restore from seed stays reachable and nothing is wiped (rule 1); no mock keyring store in release builds (rule 5); D3 user presence open (2.5); `p256` pinned (2.6); ADR 0001 [A7] (now spec §3.13.10) registers the strings |
 | 2026-10-23 | PS-093 (rework, security review SL-PS093) | T1 exception conditions, threat-model sentence and deletion of the superseded item (2.3 rule 7, M1); T1 item stays on the device, Windows local persistence and macOS `ThisDeviceOnly` (rule 5 (e), M2); one locator file per kind, reader picks the header's kind, re-wrap write order, 4096-byte cap (2.10, M3, INFO c); only `Absent` selects a lower tier (2.3 rule 3, 2.7 `Availability`, L1); "per-install" wording narrowed explicitly (2.1, L3); double derivation at creation (2.8 rule 2, L4); non-exportable keys and sealed secret types (2.4, 2.7 rules 5-6, L5); pair check before Argon2 (2.9 rule 1, INFO a); `AdapterFault` reason, creation writes nothing (2.8 rule 2, INFO b); OpenSSL self-test writes only into the output directory (section 8, INFO d) |
 | 2026-10-23 | PS-226 | D3 decided by the user: the T0 no-password mode requires user presence and is not offered where presence is unavailable (Linux, the web); the password is mandatory on mobile in v1 (header, 2.3 rule 2, 2.5 D3, section 3). Spec §3.3 and the decision log carry the same text; no change to the constructions of 2.8; the pairs of 2.9 change: the no-password row loses `0x04`, `0x03` needs the Windows Hello presence policy, and the adapter reports "presence enforced" (2.9 rule 1). The code gate is a separate crypto card |
 | 2026-10-24 | PS-189 | New 2.12: the no-password presence rule as shipped by PS-307 (`check_mode`), a table of what same-user malware can do per tier, the statement that with a password the T0 factor has no presence requirement and presence protects only the no-password mode, and the threat-model sentence proposed for spec §9 |

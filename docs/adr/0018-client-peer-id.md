@@ -15,8 +15,8 @@
 - Inputs: ADR 0015 §2.5, §3 and open point O4 (the question this card answers), ADR 0009 §2.2 (client to node over
   QUIC, WebRTC-direct from a browser) and §1.2 (set-up cost), ADR 0003 §3.7 (the client endpoint; "which identity the
   client endpoint shows" was left open), ADR 0010 (rendezvous: the client reads, it does not publish a `PeerId`),
-  ADR 0014 §2.11 (what a serving node learns from fetches), ADR 0013 row 18 (libp2p draws its own keys), ADR 0001
-  §2.3 [A4] (registry of `pigeon.` strings)
+  ADR 0014 §2.11 (what a serving node learns from fetches), ADR 0013 row 18 (libp2p draws its own keys), spec
+  §3.13.10 (registry of `pigeon.` strings)
 - Non-goals: any code; hiding the client's IP address (onion routing and OHTTP are "not protected in v1", spec §4.8);
   the node's own `PeerId` (stable by design, spec §4.2); a spec edit (the sentence proposed in section 7 is for the
   producer).
@@ -195,7 +195,7 @@ what happens between connections.
 
 C is the only option that keeps a node's view of a client stable at that node without giving colluding nodes a
 join. It needs: a new random secret held by the device (a new item for the keystore of spec §3.3); an HKDF label `pigeon.client-peer-key.v1` plus the node's `PeerId`, which would have to
-be registered in the ADR 0001 §2.3 [A4] table before it is written in code; and a deterministic Ed25519 key from
+be registered in the spec §3.13.10 table before it is written in code; and a deterministic Ed25519 key from
 HKDF output, which is a custom construction. Security-lead reviews it before any code (the agility rules of spec §3.12.1 apply to the
 versioned label). Its benefit is a node-side continuity that nothing in the spec asks for
 (4.3), and it leaves two doors open: the node learns that a returning client is the same one at every visit, and a
@@ -288,7 +288,7 @@ Proposed sentence for spec §4.3, under "Node address and authentication", and a
 
 ## 10. Sources
 
-- Spec §3.2, §4.2, §4.3, §4.4, §4.5, §4.8. ADR 0001 §2.3 [A4]; ADR 0003 §3.7; ADR 0009 §1.2 and §2.2; ADR 0010; ADR 0013
+- Spec §3.2, §4.2, §4.3, §4.4, §4.5, §4.8. Spec §3.13.10; ADR 0003 §3.7; ADR 0009 §1.2 and §2.2; ADR 0010; ADR 0013
   row 18; ADR 0014 §2.11; ADR 0015 §2.5, §3, O4.
 - Code read: `crates/sdk/src/libp2p_node.rs` (`build_swarm`, module doc), `crates/node/src/connection_gate/ledger.rs`
   (`max_established_per_peer`), `crates/node/src/challenge.rs` (`max_per_peer`), `crates/net/src/lib.rs` (skeleton).

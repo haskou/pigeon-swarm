@@ -83,9 +83,9 @@ to 3 of spec §4.3.1 (peer cache, invitation addresses, mDNS) stay the primary p
   goes through `crates/crypto` (derivations, seal and open, envelope signature) and `pigeon-proto` (encodings and the
   envelope domain); the spike's encoders are hand-rolled and spike-only and are not reused.
 - **Labels.** The spike's labels `pigeon.rendezvous.v1/name/` followed by the slot (name key) and
-  `pigeon.rendezvous.v1.enc` (AEAD key) do not fit the label form of ADR 0001 §2.3 [A4] (a `/` inside the purpose,
+  `pigeon.rendezvous.v1.enc` (AEAD key) do not fit the label form of spec §3.13.10 (a `/` inside the purpose,
   the version not last), and R3, R5 and R6 change their inputs. They are replaced by four registered HKDF infos and
-  one signing domain (ADR 0001 [A19]): `pigeon.rendezvous.name-key.v1`, `pigeon.rendezvous.seal-key.v1`,
+  one signing domain (spec §3.13.10 [A19]): `pigeon.rendezvous.name-key.v1`, `pigeon.rendezvous.seal-key.v1`,
   `pigeon.rendezvous.nonce-key.v1`, `pigeon.random.rendezvous-nonce.v1` and `pigeon.rendezvous-envelope.v1`. The
   bare label `pigeon.rendezvous.v1` was the info string of the DHT key of the rejected design (S8-2, alternative 1)
   and has no role. The spike's known-answer values (`c6d8367b…3bd07808`, `72086a88…dd0e9609`) are spike values,
@@ -283,11 +283,11 @@ start(e) = e x E, end(e) = (e + 1) x E;   s in [0, K), K <= 65 536 (O1)
   label is a prefix of an `info` of another. The spike's 2-byte slot width is kept; 65 536 slots is far more than a
   reader can afford to read (2.3.10).
 - **R6, the salt.** The salt is "not provided" in RFC 5869 terms, written out as 32 zero bytes
-  (`Hkdf::<Sha256>::new(None, psk)`), the same choice and reason as ADR 0001 §2.3: the IKM is a uniform 256-bit key, for
+  (`Hkdf::<Sha256>::new(None, psk)`), the same choice and reason as spec §3.13.2: the IKM is a uniform 256-bit key, for
   which RFC 5869 §3.1 makes the salt optional; a constant salt adds nothing that `info` does not already separate; a
   random salt would have to travel with the key and would break "every member derives the same names from the key
   alone". It is one fixed value of one fixed width, in the vectors (2.3.11). There is one Extract per network key;
-  every key of the record is an Expand of that PRK under its own registered label (ADR 0001 [A19]).
+  every key of the record is an Expand of that PRK under its own registered label (spec §3.13.10 [A19]).
 - **R3, linkage.** A name lives for one epoch and one key generation. Without `psk`, names of two epochs, two slots or
   two networks are independent pseudorandom Ed25519 keys (HKDF-Expand is a PRF of `PRK`), so a DHT server cannot tie a
   name to its network or to the names of another epoch. What still links them is the IP that publishes and reads
@@ -354,7 +354,7 @@ signed message = "pigeon.rendezvous-envelope.v1" || u8 0x01 (blob version) || N(
 envelope       = body || Ed25519 signature (64) over the signed message
 ```
 
-The domain is registered in ADR 0001 [A19] (kind "signing domain (node network key)"): prefix-free against every
+The domain is registered in spec §3.13.10 [A19] (kind "signing domain (node network key)"): prefix-free against every
 other Pigeon signing domain and against the messages libp2p signs with the same key (the Noise static-key payload, the
 TLS certificate extension and the signed envelopes). `N(e,s)` is a PRF output of the network key, the epoch and the
 slot, so it binds the **network** (its current key), the **name** and the epoch; `seq` binds the position in the
@@ -752,7 +752,7 @@ Negative / accepted:
 |---|---|---|
 | S8b (PS-108): public publication test on Amino and the Mainline/pkarr equivalent (publish and read 20 times, p50 and p95); approved by the user with conditions on 2026-10-30 (O5) | network-engineer | 3 |
 | PS-042 (inside it): the network key is 32 bytes from the aborting OS draw path, with a row in the ADR 0013 inventory; the rotation event drives 2.3.8 | node-engineer | inside PS-042 |
-| PS-898 (inside it): register `pigeon.rendezvous.public.v1` (2.2) in ADR 0001 [A4] when it is written, with a kind for a whole hashed string or a renamed string and the matching spec edit | network-engineer | inside PS-898 |
+| PS-898 (inside it): register `pigeon.rendezvous.public.v1` (2.2) in spec §3.13.10 when it is written, with a kind for a whole hashed string or a renamed string and the matching spec edit | network-engineer | inside PS-898 |
 | PS-899 (inside it): take the five [A19] strings off `DESIGNED_NOT_YET_IN_CODE` | crypto-engineer | inside PS-899 |
 | PS-900 (inside it): an interop test against pinned Kubo (the reviewer-observed setup of 2.3.6) covering `seq` order (higher replaces, lower refused), an identical re-put, a 4 290-byte record and the `u64::MAX` freeze (every later honest put fails, the reader reports the slot frozen) | network-engineer | inside PS-900 |
 | Fuzz targets for the read path of 2.3.7 (IPNS parse, plaintext and envelope parse, multiaddr canonical check), after PS-899 and PS-900 | security-lead | 2 |
@@ -828,7 +828,7 @@ of the generator output makes it fail on exactly that value, and a generator bui
 | 2026-10-24 | PS-356 (rework) | 2.3.1: `client_addresses` entries are canonical (two product shapes, one `certhash`, Ed25519 identity `/p2p`, decode and re-encode to identical bytes, `ClientAddressNotCanonical`), address-class refusals (`ClientAddressNotRoutable`), `Disjoint` defined on the canonical form with `/p2p` stripped, the 128-byte cap justified against the 101-byte profile, the relay rule cited to spec §4.3, the reader-for-a-client wording tied to O6 (card PS-359); O6 notes that the gateway candidate exposes members' client endpoints to non-members |
 | 2026-10-24 | PS-359 | New 2.3.2: four ways a client without the PSK can learn `client_addresses` and the serving nodes compared (what a non-member learns, what a lying gateway can do, cost, fit with the 3-closest rule); recommended: the member gateway answers a bounded query with `client_addresses` only; exposure of members' client endpoints to clients needs user decision; O6 answered and the reader paragraph of 2.3.1 names the gateway; proposed |
 | 2026-10-24 | PS-359 (rework) | 2.3.2: a lying gateway can observe, not only deny; before/after table per actor; client-side checks on the answer and the LAN-address residual; enumeration cost stated (simulated) and a mitigation set (a) to (c), with the admitted-account binding in the user decision; item 3 exposure qualified; gateway order depends on O1 and O3 |
-| 2026-10-24 | PS-188 | Status Accepted except 2.3.2. 2.3 rewritten for the accepted construction, R1 to R7 resolved; new 2.3.3 to 2.3.12: key schedule with one Extract (salt 32 zero bytes), epoch u64 and slot u16, per-epoch names, seal and nonce keys; fixed 4 096-byte padded plaintext and 4 125-byte sealed value with a hedged nonce (ADR 0013 row 25); envelope signed by the per-network node key under `pigeon.rendezvous-envelope.v1`, bound to name and sequence number; rules and caps for `node_key`, `issued_at`, `ttl`, `addresses` (8 x 32) and the total (2 447 bytes of fields, 4 094 cap); publishing, sequence bound `H`, read order with 13 steps and every `EnvelopeError` variant; rotation (R7); O2 and O3 decided, O1 values, O4 and O5 escalated; before/after table and costs; one negative test per variant; vectors with an independent oracle. 2.3.1: values decided (O7, technical-director confirmation pending), check table moved to 2.3.7, `SealedValueTooLarge` becomes `SealedValueWrongSize`. Labels registered in ADR 0001 [A19] |
+| 2026-10-24 | PS-188 | Status Accepted except 2.3.2. 2.3 rewritten for the accepted construction, R1 to R7 resolved; new 2.3.3 to 2.3.12: key schedule with one Extract (salt 32 zero bytes), epoch u64 and slot u16, per-epoch names, seal and nonce keys; fixed 4 096-byte padded plaintext and 4 125-byte sealed value with a hedged nonce (ADR 0013 row 25); envelope signed by the per-network node key under `pigeon.rendezvous-envelope.v1`, bound to name and sequence number; rules and caps for `node_key`, `issued_at`, `ttl`, `addresses` (8 x 32) and the total (2 447 bytes of fields, 4 094 cap); publishing, sequence bound `H`, read order with 13 steps and every `EnvelopeError` variant; rotation (R7); O2 and O3 decided, O1 values, O4 and O5 escalated; before/after table and costs; one negative test per variant; vectors with an independent oracle. 2.3.1: values decided (O7, technical-director confirmation pending), check table moved to 2.3.7, `SealedValueTooLarge` becomes `SealedValueWrongSize`. Labels registered in spec §3.13.10 [A19] |
 | 2026-10-24 | PS-188 (review fixes, network-engineer) | 2.3.11: explicit negative tests for every `Capabilities*` and `ClientAddress*` variant and for `EmptyListEntry`; 2.3.7 steps 7 and 8: length prefix 0 is `EnvelopeTruncated`, a zero-length list entry is the new variant `EmptyListEntry`; 2.3.6: a blocked slot on read-back, and the reviewer-observed Kubo behaviour (seq order, re-put, 4 290 bytes, the `u64::MAX` freeze, `2^63` on an occupied name); 2.3.9: session scope and ADR 0018 cited as an analogy; §3: no gain for all-NAT or DNS-only networks; §5: the two spec §9 bullets and the Kubo interop test for PS-030; 2.5: explicit kad packet size; 2.3.1 table headings read decided |
 | 2026-11-01 | PS-480 (technical-director) | O7 closed: the technical director confirms the values of 2.3.1 (2.3.1 and 2.4 now say so); the confirmation is recorded in ADR 0012 (amendment of 2026-11-01) and the blob version is registered as row V19 in spec §3.12.2. No value changed |
 | 2026-11-07 | PS-1019 (technical-director TD-PS1019) | Body rewritten as the decision in force, still Accepted except 2.3.2 (Proposed); no rule added, dropped or changed in meaning; headings (except the host card of 2.3.11), section numbers, the ids S8-1 to S8-7, R1 to R7 and O1 to O7, the items of 2.3.6 and 2.3.8, the 13 steps of 2.3.7, every `EnvelopeError` variant, the code blocks of 2.3.3 to 2.3.5, the tables of 2.3.2, 2.3.5, 2.3.7 and 2.3.11, the 2.3.1 rule tables (except the end of the `client_addresses` Shape cell, O7 wording), the vectors, the 2.5 Kademlia line and the section 5 spec text unchanged; contradictions K1 and K2 listed on the card with both texts, ruled by the producer (rows below) |

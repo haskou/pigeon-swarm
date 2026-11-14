@@ -13,7 +13,7 @@
   key), §3.2 step 2 (the seed reaches a new device), §3.4 invariants 3 and 5, §3.5 (recovery from the seed),
   §4.4 (swarms: "account state and history, encrypted with a key derived from the seed"; every stored object has a
   key in the DHT key space), §4.5 (padding buckets), §4.8 (what each actor can learn)
-- Inputs: ADR 0001 §2.3 (the `HistoryKey` root and the registry of `pigeon.` strings) and §2.4 (vector 1); ADR 0004
+- Inputs: spec §3.13.2 (the `HistoryKey` root and vector 1) and §3.13.10 (the registry of `pigeon.` strings); ADR 0004
   (only `crates/crypto` holds cryptographic libraries); ADR 0002 implementation record PS-021 (AES-256-GCM through
   libsignal's `signal_crypto`); spec §3.12.1 (AG1 to AG9), §3.12.2 (rows V1 and V13), §3.12.3 (Q1); ADR 0012 §2.9, PQ-6; ADR 0013 §3.2, §3.3,
   §3.8; the version-floor pattern of `crates/crypto/src/local_protection/database_key.rs` and `format.rs`
@@ -24,7 +24,7 @@
 
 ## 1. Context
 
-ADR 0001 §2.3 derives `HistoryKey = HKDF-SHA256(salt = none, IKM = the 64 ASCII seed bytes, info = "pigeon.history.v1",
+spec §3.13.2 derives `HistoryKey = HKDF-SHA256(salt = none, IKM = the 64 ASCII seed bytes, info = "pigeon.history.v1",
 L = 32)` and calls it a **root**: "the cipher, the object format and any sub-keys are fixed by the later history-format
 ADR (derive sub-keys from `HistoryKey` with HKDF-Expand and new infos). Until then it must not be used directly as an
 AEAD key". Spec §4.4 stores "account state and history, encrypted with a key derived from the seed" in the swarms, and
@@ -54,7 +54,7 @@ Properties the format must have:
 
 ```
 HistoryKey_k   = HKDF-SHA256(salt = none, IKM = seed (64 ASCII bytes), info = root label of key version k, 32)
-                 key version 1: root label "pigeon.history.v1"  (ADR 0001 §2.3, unchanged)
+                 key version 1: root label "pigeon.history.v1"  (spec §3.13.2, unchanged)
 object_id      = 32 bytes, fresh per encryption, hedged (ADR 0013 §3.2; section 2.4)
 header         = format_version (1) ‖ cipher_id (1) ‖ key_version (1) ‖ object_id (32)          35 bytes
 object_key     = HKDF-Expand(PRK = HistoryKey_k, info = "pigeon.history.object-key.v1" ‖ 0x00 ‖ header, 32)
@@ -70,7 +70,7 @@ also inside the HKDF `info` of the object key.
 
 **Cipher id 1 = AES-256-GCM** (NIST SP 800-38D; 96-bit nonce, 128-bit tag), through libsignal's own implementation
 `signal_crypto::Aes256GcmEncryption` / `Aes256GcmDecryption` at the pinned commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d`
-(tag `v0.105.4`, ADR 0001 §2.8), the same implementation `crates/crypto/src/local_protection/seal.rs` already uses for
+(tag `v0.105.4`, spec §3.13.6), the same implementation `crates/crypto/src/local_protection/seal.rs` already uses for
 the root-key and database-key wraps (ADR 0002 record PS-021). Cipher id 1 names the whole suite, not only the block
 cipher: AES-256-GCM, the object key of section 2.3, the nonce of section 2.4 and the 65 536-byte chunk of section 2.6.
 A change to any of them is a new cipher id (spec §3.12.1 AG2).
@@ -97,7 +97,7 @@ label, and the content purpose derives one key per object from the header:
 
 | Level | Value | Derivation | Label (HKDF `info` prefix) | Bytes |
 |---|---|---|---|---|
-| Root | `HistoryKey_k` | HKDF-SHA256 over the seed, no salt (ADR 0001 §2.3) | `pigeon.history.v1` for key version 1 | 17 |
+| Root | `HistoryKey_k` | HKDF-SHA256 over the seed, no salt (spec §3.13.2) | `pigeon.history.v1` for key version 1 | 17 |
 | Purpose "object content" | `object_key` (one per object) | `HKDF-Expand(PRK = HistoryKey_k, info = label ‖ 0x00 ‖ header, L = 32)` | `pigeon.history.object-key.v1` | 28 |
 
 Rules:
@@ -110,7 +110,7 @@ Rules:
    Putting the header in the `info` binds the key to the cipher id and the key version as well as to the object id:
    the same object key is never used under two ciphers or two key versions.
 3. **A new purpose under `HistoryKey_k` gets a new label** `pigeon.history.<purpose>.v<N>` with the same shape
-   (`HKDF-Expand(HistoryKey_k, label ‖ 0x00 ‖ fixed-length context)`), registered in ADR 0001 §2.3 [A4] and in this
+   (`HKDF-Expand(HistoryKey_k, label ‖ 0x00 ‖ fixed-length context)`), registered in spec §3.13.10 and in this
    table by addendum. The expected next one is the locator of objects in the DHT key space, which belongs to the
    history synchronisation card (F4); this ADR does not fix it.
 4. **Key versions.** A key version is a `u8` mapped to a root label by this table, never computed from the number:
@@ -284,9 +284,9 @@ bytes.
 
 The whole padded plaintext is needed before step 2 (section 2.4), so the writer is not streaming.
 
-Secret types (spec §3.4 invariant 3, ADR 0001 §2.7): `HistoryKey` already is one. `object_key` is a new crate-private
+Secret types (spec §3.4 invariant 3, spec §3.13.5): `HistoryKey` already is one. `object_key` is a new crate-private
 secret type, zeroized on drop, with no `Debug`, `Display`, `Clone`, `Serialize` or bytes getter, held in the
-locked-allocation port where `HistoryKey` is (ADR 0001 §2.7 rule 11). Plaintext buffers inside the crate are
+locked-allocation port where `HistoryKey` is (spec §3.13.5 rule 11). Plaintext buffers inside the crate are
 `Zeroizing`.
 
 ### 2.9 Floors, coexistence window and downgrade (spec §3.12.1, AG1 to AG9)
@@ -395,14 +395,14 @@ on the padding decision. A sender that cannot pad must not send.
 ## 3. Test vectors (normative; frozen, spec §3.12.1 AG9)
 
 The full vectors, the per-chunk nonces and tags, and the negative cases are in
-`docs/adr/vectors/0019-history-v1.json`. Test values only: the seed is ADR 0001 vector 1, `HK` and `R` are fixed
+`docs/adr/vectors/0019-history-v1.json`. Test values only: the seed is vector 1 of spec §3.13.2, `HK` and `R` are fixed
 byte sequences; none of them is an account.
 
 Common values:
 
 ```
-seed          abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01      (ADR 0001 vector 1)
-HistoryKey_1  aa22ce32687fc7846426caa362686885b3d85254d696a7e674522069b2b1c637      (= ADR 0001 vector 1 "history OKM")
+seed          abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01      (spec §3.13.2 vector 1)
+HistoryKey_1  aa22ce32687fc7846426caa362686885b3d85254d696a7e674522069b2b1c637      (= spec §3.13.2 vector 1 "history OKM")
 ```
 
 Object id of vector A, by the hedged derivation of section 2.4:
@@ -491,9 +491,9 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 
 ## 4. Consequences
 
-- `HistoryKey` gets its first and only direct use, as the PRK of the object-key derivation; ADR 0001's "vector tests
-  only until the history card" for `HISTORY_LABEL` ends with F1.
-- Two new `pigeon.` strings must be registered (ADR 0001 §2.3 [A4], kind "HKDF info"):
+- `HistoryKey` gets its first and only direct use, as the PRK of the object-key derivation; the "vector test only" status of `HISTORY_LABEL`
+  (spec §3.13.10, row `pigeon.history.v1`) ends with F1.
+- Two new `pigeon.` strings must be registered (spec §3.13.10, kind "HKDF info"):
   `pigeon.history.object-key.v1` (28 bytes, HKDF-Expand of `HistoryKey`) and `pigeon.random.history-object-id.v1`
   (34 bytes, hedged derivation). Registering them is outside this card's paths (F2).
 - One new random value joins ADR 0013's inventory (proposed row 22, section 8).
@@ -560,14 +560,14 @@ Follow-up cards (proposed):
 | # | Title | Owner | Reviewer | Points |
 |---|---|---|---|---|
 | F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the object-key secret type and for the padded-plaintext-only writer entry (section 2.11); no upload | crypto-engineer | security-lead | 5 |
-| F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in ADR 0001 §2.3 [A4] and in `DESIGNED_NOT_YET_IN_CODE` (`crates/proto/src/signing_domains.rs`) until F1 defines them; add ADR 0013 row 22 and point spec §3.12.2 row V13 at this ADR (may be folded into F1 if its paths include those files) | crypto-engineer | security-lead | 1 |
+| F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in spec §3.13.10 and in `DESIGNED_NOT_YET_IN_CODE` (`crates/proto/src/signing_domains.rs`) until F1 defines them; add ADR 0013 row 22 and point spec §3.12.2 row V13 at this ADR (may be folded into F1 if its paths include those files) | crypto-engineer | security-lead | 1 |
 | F4 | History synchronisation ADR: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, **padding scheme and buckets (O2, blocks sending)**, root rollback ratchet (O3), the product cap (O1), write authorisation at nodes, deletion | sdk-engineer with crypto-engineer | security-lead | 3 |
 
 ## 8. Proposed text for other documents (for the producer; not edited here)
 
-**Status:** card PS-382 applied the ADR 0001 [A4] rows (as amendment A16), ADR 0013 row 22 and spec §3.12.2 row V13. The spec §4.8 row below is still pending (PS-383).
+**Status:** card PS-382 applied the ADR 0001 [A4] rows (as amendment A16; now spec §3.13.10), ADR 0013 row 22 and spec §3.12.2 row V13. The spec §4.8 row below is still pending (PS-383).
 
-**ADR 0001 §2.3 [A4] registry**, two rows:
+**spec §3.13.10 registry**, two rows:
 
 | String | Bytes | Kind | Input it separates | Defined in | Use |
 |---|---|---|---|---|---|
@@ -632,4 +632,4 @@ run, so every run is cold): about 6 to 10 seconds for the whole script on the st
 
 ## 12. Amendments
 
-None yet to this ADR. Card PS-382 (CE-PS382, 2026-10-24) applied the proposed text of section 8 to the other documents: the two ADR 0001 [A4] rows (amendment A16), ADR 0013 row 22 and spec §3.12.2 row V13. The spec §4.8 row stays pending (PS-383).
+None yet to this ADR. Card PS-382 (CE-PS382, 2026-10-24) applied the proposed text of section 8 to the other documents: the two ADR 0001 [A4] rows (amendment A16; now spec §3.13.10), ADR 0013 row 22 and spec §3.12.2 row V13. The spec §4.8 row stays pending (PS-383).

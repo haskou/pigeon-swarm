@@ -17,8 +17,8 @@
   decrypt-then-bind, the bound reply session CB1), §4.6.1 to §4.6.9 (governance log). Also §3.1, §3.6.4
   (`HandleEntry`) and §4.5. This ADR holds the context, the decisions with their reasons, the rejected alternatives,
   the consequences and the residuals.
-- Inputs: ADR 0001 §2.3 [A4] (the registry of `pigeon.` strings) and [A5] (rules for identity-key domains), ADR 0001
-  §2.8 (libsignal pin), ADR 0006 §2.4 (MLS binding certificate) and its blocker B7
+- Inputs: spec §3.13.10 (the registry of `pigeon.` strings) and [A5] (rules for identity-key domains), spec
+  §3.13.6 (libsignal pin), ADR 0006 §2.4 (MLS binding certificate) and its blocker B7
 - Versions: libsignal **v0.105.4**, commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (crates `libsignal-protocol`
   and `libsignal-core` 0.1.0 at that commit, `Cargo.lock`); `prost` **0.14.4**
 - Amended 2026-11-13 by PS-1191
@@ -26,7 +26,7 @@
 
 ## 1. Context
 
-The account identity key (a libsignal `IdentityKeyPair`, ADR 0001 §2.3) signs two families of messages with
+The account identity key (a libsignal `IdentityKeyPair`, spec §3.13.2) signs two families of messages with
 XEdDSA (`PrivateKey::calculate_signature`):
 
 1. **libsignal's own messages**: the serialized signed prekey and Kyber prekey of every device (spec §3.2).
@@ -35,7 +35,7 @@ XEdDSA (`PrivateKey::calculate_signature`):
    identities, the governance operations of a private network and the node administration actions (spec §4.6).
 
 If a message valid in one context could be read as a message valid in another, a signature made for one purpose
-would be accepted for the other. ADR 0001 [A5] already keeps Pigeon domains prefix-free and away from the libsignal
+would be accepted for the other. Spec §3.13.10 [A5] already keeps Pigeon domains prefix-free and away from the libsignal
 key type bytes `0x05`, `0x07`, `0x08` and `0x0A`. This ADR names the domain of every record the identity key signs, and proves the
 non-collision against **every** libsignal signing context and against Pigeon's own records, including the protobuf
 encoding that Pigeon uses on the wire (ADR 0006, B7: the first byte `p`, `0x70`, is also a valid protobuf key).
@@ -52,7 +52,7 @@ administrator key is sealed, equivocates or is stolen (2.7).
 
 Every record the identity key signs has its own domain `pigeon.<purpose>.v<N>`, the signed message is
 `domain || fields`, and the identity key signs nothing else for Pigeon: no bare protobuf, no bare hash, no unprefixed
-bytes. The single registry of strings stays the ADR 0001 §2.3 [A4] table with `IDENTITY_KEY_SIGNING_DOMAINS` in
+bytes. The single registry of strings stays the spec §3.13.10 table with `IDENTITY_KEY_SIGNING_DOMAINS` in
 `crates/proto/src/signing_domains.rs`; this ADR maps records to domains (2.2). Why:
 
 - One domain per record format keeps each format free: the separation does not sit in a field that every format must
@@ -74,9 +74,9 @@ keeps it equal to `IDENTITY_KEY_SIGNING_DOMAINS`, in both directions, so the two
 
 Three more identity-key domains wait for their design cards: the membership certificate (spec §4.2), the join request
 (spec §4.6, if it is signed) and the node administration actions (spec §4.6). Each card adds its domain to the spec
-table, to the ADR 0001 [A4] table and to the code list under the rules of spec §3.9.4. The device-authentication-key
+table, to the spec §3.13.10 table and to the code list under the rules of spec §3.9.4. The device-authentication-key
 domains (device bundle, prekey batch, intro-queue read, `pigeon.session-binding.v1`, `pigeon.linking-close.v1`) are
-registered in ADR 0001 [A4] and `DEVICE_AUTH_SIGNING_DOMAINS` and kept prefix-free against these by the registry tests.
+registered in spec §3.13.10 and `DEVICE_AUTH_SIGNING_DOMAINS` and kept prefix-free against these by the registry tests.
 
 ### 2.3 Why no domain collides (spec §3.9.3)
 
@@ -100,7 +100,7 @@ whatever follows. The decision rests on three checks, each with a test over both
 
 A new record or a new protocol that the identity key signs gets a new domain by addendum, and its prefix goes into the
 libsignal context list and the table of spec §3.9.3 (b) before the code ships; a libsignal bump re-reads every
-`calculate_signature` caller (ADR 0001 §2.8 [A6]). The tests are in `crates/proto/src/signing_domains.rs` and its
+`calculate_signature` caller (spec §3.13.6). The tests are in `crates/proto/src/signing_domains.rs` and its
 submodules (each with planted-bug controls): prefix-freeness within and across the two key lists, the label form, the
 first-byte rule, the registry scan, the table check of 2.2, the libsignal contexts and the protobuf tests.
 
@@ -588,7 +588,7 @@ signed with a stolen key that was decisive, and no rule computed from administra
 **Options** considered (producer decision 2026-10-25: **option B**):
 
 - **B, decided: finality witnessed by member nodes.** Member nodes with witness status vote with their per-network
-  node keys, which no seed derives (node-key domains in ADR 0001 [A4]), so finality rests on key material separate from
+  node keys, which no seed derives (node-key domains in spec §3.13.10), so finality rests on key material separate from
   the administrator seeds. The rules are spec §4.6.9 to §4.6.17 (reasons: ADR 0024): a spine entry is final under spec §4.6.12 (quorum
   `floor(2n / 3) + 1`, Q-W1; more than half is unsafe against one thief-hosted witness, D1); no sibling of a final
   entry is ever canonical; the voters of each height are fixed by the last final entry (spec §4.6.10 WS5), so a branch's
@@ -843,7 +843,7 @@ set on every node.
 ## 5. Open points
 
 - The governance card and the MLS binding card define their domains in `pigeon-proto` next to their message builders,
-  take each off `DESIGNED_NOT_YET_IN_CODE` and write its real "Defined in" cell in the ADR 0001 [A4] table.
+  take each off `DESIGNED_NOT_YET_IN_CODE` and write its real "Defined in" cell in the spec §3.13.10 table.
 - Membership certificate, join request, node administration actions: registered by their design cards (2.2).
 - Finding G1 of 2.7 (HIGH): finality against a stolen administrator key that was decisive at some height needs
   witnesses outside the administrator set. Resolved by design in ADR 0024 (option B, finality witnessed by member

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The registry of domain-separation prefixes signed with the device auth key
-//! or with the account identity key (ADR 0001 §2.3, addenda A4 and A5), and the
+//! or with the account identity key (spec §3.13.10, rules A4 and A5), and the
 //! tests that keep it complete.
 //!
 //! A signed message is `domain || fields`, and the domain carries no length.
@@ -9,7 +9,7 @@
 //! one purpose. The tests here fail when two registered domains are
 //! prefix-related or equal, across both keys. An identity-key domain must also
 //! not start with a libsignal key type byte, because the identity key also
-//! signs serialized prekeys (ADR 0001 §2.3 [A5]).
+//! signs serialized prekeys (spec §3.13.10 [A5]).
 //!
 //! [`DEVICE_AUTH_SIGNING_DOMAINS`], [`IDENTITY_KEY_SIGNING_DOMAINS`],
 //! [`NODE_KEY_SIGNING_DOMAINS`], [`MAILBOX_KEY_SIGNING_DOMAINS`] and
@@ -17,15 +17,15 @@
 //! registered. A new domain cannot bypass them:
 //! `every_pigeon_literal_in_the_workspace_is_registered` scans every `.rs` file
 //! under `crates/` and `apps/` for string literals that start with `pigeon.`
-//! and fails on any that is in no list, and `the_adr_registry_matches_the_code`
-//! fails when the ADR 0001 table and the lists differ. This file is left out of
+//! and fails on any that is in no list, and `the_spec_registry_matches_the_code`
+//! fails when the table of spec §3.13.10 and the lists differ. This file is left out of
 //! the scan, so its fixtures cannot register anything.
 //!
-//! A string that is designed (in the spec and the ADR) but not yet written in
+//! A string that is designed (in the spec) but not yet written in
 //! the code is listed in [`DESIGNED_NOT_YET_IN_CODE`] as well as in its kind's
 //! list. The stale check skips it, and `no_designed_string_is_in_the_code_yet`
 //! fails as soon as the code defines it, so the card that implements it must
-//! take it off that list and change the ADR row's "Defined in" cell.
+//! take it off that list and change the spec row's "Defined in" cell.
 //!
 //! Known escapes (follow-up fixtures, per the handbook rule for guards): a
 //! literal built with `concat!` or from separate tokens, and a domain written
@@ -56,7 +56,7 @@ use crate::session_binding::SESSION_BINDING_DOMAIN;
 
 /// Every domain prefix signed with the device auth key. Adding a signing
 /// domain is one line here, naming the `pigeon-proto` constant that the
-/// message builder uses, plus one row in the ADR 0001 §2.3 [A4] table.
+/// message builder uses, plus one row in the spec §3.13.10 table.
 /// [A14] The third and fourth are the static part of a device bundle and a
 /// batch of one-time prekeys (ADR 0014 §2.6), defined in `crate::directory`
 /// (PS-310). [A20] The fifth is the CB1 session binding (ADR 0011 §2.6,
@@ -97,7 +97,7 @@ const MAILBOX_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
 /// (PS-494).
 const MAILBOX_WRITE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[MAILBOX_PUT_DOMAIN];
 
-/// Every domain prefix signed with the account identity key (ADR 0001 §2.3
+/// Every domain prefix signed with the account identity key (spec §3.13.10
 /// [A5]). The identity key is a different key from every device auth key
 /// (`crates/crypto/src/device_auth.rs`), so a signature by one never verifies
 /// under the other; the domains are still kept prefix-free against the device
@@ -148,8 +148,8 @@ const LIBP2P_SIGNING_CONTEXTS: &[&[u8]] = &[
     b"\x11libp2p-relay-rsvp",
 ];
 
-/// The `pigeon.` strings that are not signing domains: HKDF infos (ADR 0001
-/// §2.3), the `AccountId` hash prefix (§2.9) and the username index-key hash
+/// The `pigeon.` strings that are not signing domains: HKDF infos (spec
+/// §3.13.2), the `AccountId` hash prefix (§3.13.7) and the username index-key hash
 /// prefixes (spec §3.6.4, [A5]). The first three are defined in `pigeon-crypto`,
 /// which this crate cannot depend on, so they are written out here; the scan
 /// proves each one still exists in the code. [A7] The local-protection labels
@@ -168,7 +168,7 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // [A13] ADR 0011 section 2.6, decision S2 (PS-020): the device part of a
     // libsignal address name.
     (b"pigeon.device-address.v1", Kind::HashPrefix),
-    // [A28] ADR 0001 section 2.10 (PS-811): the short fingerprint of a device
+    // [A28] spec §3.13.8 (PS-811): the short fingerprint of a device
     // key, shown on the Devices rows and in the own-device notices.
     (b"pigeon.device-fingerprint.v1", Kind::HashPrefix),
     (b"pigeon.handle-index-key.v1", Kind::HashPrefix),
@@ -260,7 +260,7 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.rendezvous-nonce.v1", Kind::HkdfInfo),
 ];
 
-/// Registered strings that the design fixes (spec §3.6.4, ADR 0001 §2.3 [A5],
+/// Registered strings that the design fixes (spec §3.6.4 and §3.13.10 [A5],
 /// ADR 0011 §2.2, ADR 0006 §2.4) but no code defines yet. Each one is also in
 /// its kind's list above. The card that writes one in the code (named in the
 /// doc of [`IDENTITY_KEY_SIGNING_DOMAINS`]; PS-157 for the three handle
@@ -316,17 +316,18 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
 /// read as a signed key.
 const LIBSIGNAL_KEY_TYPE_BYTES: &[u8] = &[0x05, 0x07, 0x08, 0x0A];
 
-/// The value of the ADR table's "Defined in" cell for a string in
+/// The value of the registry table's "Defined in" cell for a string in
 /// [`DESIGNED_NOT_YET_IN_CODE`] (followed by the card that will define it).
-const ADR_NOT_YET_IN_CODE: &str = "not yet in code";
+const NOT_YET_IN_CODE: &str = "not yet in code";
 
 /// The common start of every registered string.
 const PIGEON_PREFIX: &str = "pigeon.";
 
-/// Where the ADR table sits, relative to the workspace root.
-const ADR_PATH: &str = "docs/adr/0001-seed-and-identity-derivation.md";
-const ADR_TABLE_START: &str = "<!-- pigeon-string-registry:start -->";
-const ADR_TABLE_END: &str = "<!-- pigeon-string-registry:end -->";
+/// The spec, relative to the workspace root; its §3.13.10 holds the registry
+/// table between the two markers below.
+const SPEC_PATH: &str = "docs/architecture/v1-design.md";
+const REGISTRY_TABLE_START: &str = "<!-- pigeon-string-registry:start -->";
+const REGISTRY_TABLE_END: &str = "<!-- pigeon-string-registry:end -->";
 
 /// The workspace directories whose `.rs` files are scanned (every workspace member lives in one).
 const SCANNED_DIRS: &[&str] = &["crates", "apps"];
@@ -337,7 +338,7 @@ const SKIPPED_DIR_NAMES: &[&str] = &["target", "node_modules"];
 /// This file, relative to the workspace root.
 const THIS_FILE: &str = "crates/proto/src/signing_domains.rs";
 
-/// What a `pigeon.` string separates, as written in the ADR table's Kind column.
+/// What a `pigeon.` string separates, as written in the registry table's Kind column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     HkdfInfo,
@@ -360,7 +361,7 @@ enum Kind {
 }
 
 impl Kind {
-    fn from_adr_cell(cell: &str) -> Option<Self> {
+    fn from_table_cell(cell: &str) -> Option<Self> {
         match cell {
             "HKDF info" => Some(Self::HkdfInfo),
             "hash prefix" => Some(Self::HashPrefix),
@@ -617,9 +618,9 @@ fn workspace_literals() -> Vec<(String, String)> {
     found
 }
 
-/// One data row of the ADR table.
+/// One data row of the registry table.
 #[derive(Debug, PartialEq, Eq)]
-struct AdrRow {
+struct RegistryRow {
     string: String,
     bytes: usize,
     kind: Kind,
@@ -627,17 +628,19 @@ struct AdrRow {
     defined_in: String,
 }
 
-/// The rows between the ADR table markers. Fails on missing or repeated
+/// The rows between the registry table markers. Fails on missing or repeated
 /// markers, lines that are not table rows, malformed cells, unknown kinds,
 /// repeated strings, and an empty table.
-fn parse_adr_table(markdown: &str) -> Result<Vec<AdrRow>, String> {
-    if markdown.matches(ADR_TABLE_START).count() != 1
-        || markdown.matches(ADR_TABLE_END).count() != 1
+fn parse_registry_table(markdown: &str) -> Result<Vec<RegistryRow>, String> {
+    if markdown.matches(REGISTRY_TABLE_START).count() != 1
+        || markdown.matches(REGISTRY_TABLE_END).count() != 1
     {
         return Err("the table markers must appear exactly once each".to_owned());
     }
-    let (_, after_start) = markdown.split_once(ADR_TABLE_START).unwrap_or_default();
-    let Some((table, _)) = after_start.split_once(ADR_TABLE_END) else {
+    let (_, after_start) = markdown
+        .split_once(REGISTRY_TABLE_START)
+        .unwrap_or_default();
+    let Some((table, _)) = after_start.split_once(REGISTRY_TABLE_END) else {
         return Err("the end marker comes before the start marker".to_owned());
     };
     let lines: Vec<&str> = table
@@ -650,8 +653,11 @@ fn parse_adr_table(markdown: &str) -> Result<Vec<AdrRow>, String> {
     let mut rows = Vec::new();
     // The first two lines are the header and the `|---|` separator.
     for line in &lines[2..] {
-        let row = parse_adr_row(line)?;
-        if rows.iter().any(|seen: &AdrRow| seen.string == row.string) {
+        let row = parse_registry_row(line)?;
+        if rows
+            .iter()
+            .any(|seen: &RegistryRow| seen.string == row.string)
+        {
             return Err(format!("`{}` is listed twice", row.string));
         }
         rows.push(row);
@@ -659,7 +665,7 @@ fn parse_adr_table(markdown: &str) -> Result<Vec<AdrRow>, String> {
     Ok(rows)
 }
 
-fn parse_adr_row(line: &str) -> Result<AdrRow, String> {
+fn parse_registry_row(line: &str) -> Result<RegistryRow, String> {
     let cells: Vec<&str> = line
         .trim()
         .strip_prefix('|')
@@ -687,8 +693,8 @@ fn parse_adr_row(line: &str) -> Result<AdrRow, String> {
     let bytes = bytes_cell
         .parse()
         .map_err(|_| format!("byte count is not a number: {line}"))?;
-    let kind = Kind::from_adr_cell(kind_cell).ok_or_else(|| format!("unknown kind: {line}"))?;
-    Ok(AdrRow {
+    let kind = Kind::from_table_cell(kind_cell).ok_or_else(|| format!("unknown kind: {line}"))?;
+    Ok(RegistryRow {
         string: string.to_owned(),
         bytes,
         kind,
@@ -700,7 +706,7 @@ fn parse_adr_row(line: &str) -> Result<AdrRow, String> {
 mod tests {
     use super::*;
 
-    // The rule itself (ADR 0001 §2.3 [A4]).
+    // The rule itself (spec §3.13.10 [A4]).
 
     #[test]
     fn no_two_signing_domains_are_prefix_related() {
@@ -935,7 +941,7 @@ mod tests {
             [b"pigeon.mailbox-put.v1".as_slice()]
         );
         // PS-493 defined the registration domain; PS-494 the read and put
-        // domains; ADR 0001 [A32] the confirm.
+        // domains; spec §3.13.10 [A32] the confirm.
         for domain in [
             "pigeon.mailbox-keys.v1",
             "pigeon.mailbox-read.v1",
@@ -1032,7 +1038,7 @@ mod tests {
 
     #[test]
     fn no_code_path_uses_the_retired_get_and_register_proof_domains() {
-        // ADR 0001 [A21]: the two device-key mailbox domains stay registered as
+        // Spec §3.13.10 [A21]: the two device-key mailbox domains stay registered as
         // retired; only the files in RETIRED_PROOF_ALLOWED may name them.
         let root = workspace_root();
         let mut found = Vec::new();
@@ -1198,7 +1204,7 @@ mod tests {
         assert!(follows_the_label_form(b"pigeon.mailbox-get.v12"));
     }
 
-    // Enforcement: the code and the ADR cannot drift from the lists.
+    // Enforcement: the code and the spec cannot drift from the lists.
 
     #[test]
     fn every_pigeon_literal_in_the_workspace_is_registered() {
@@ -1209,7 +1215,7 @@ mod tests {
             .collect();
         assert!(
             unregistered.is_empty(),
-            "register these in signing_domains.rs and ADR 0001 §2.3 [A4]: {unregistered:?}"
+            "register these in signing_domains.rs and the spec §3.13.10 table: {unregistered:?}"
         );
     }
 
@@ -1246,7 +1252,7 @@ mod tests {
             .collect();
         assert!(
             found.is_empty(),
-            "now in the code: take these off DESIGNED_NOT_YET_IN_CODE and fix the ADR \"Defined in\" cell: {found:?}"
+            "now in the code: take these off DESIGNED_NOT_YET_IN_CODE and fix the spec \"Defined in\" cell: {found:?}"
         );
     }
 
@@ -1288,40 +1294,40 @@ mod tests {
     }
 
     #[test]
-    fn the_adr_registry_matches_the_code() {
-        let markdown = fs::read_to_string(workspace_root().join(ADR_PATH)).unwrap();
-        let rows = parse_adr_table(&markdown).unwrap();
+    fn the_spec_registry_matches_the_code() {
+        let markdown = fs::read_to_string(workspace_root().join(SPEC_PATH)).unwrap();
+        let rows = parse_registry_table(&markdown).unwrap();
         let registered = registered_strings();
         for row in &rows {
             assert_eq!(
                 row.bytes,
                 row.string.len(),
-                "byte count of `{}` in the ADR",
+                "byte count of `{}` in the spec",
                 row.string
             );
             assert!(
                 registered.contains(&(row.string.clone(), row.kind)),
-                "ADR row {row:?} is not in the lists (or has another kind)"
+                "spec row {row:?} is not in the lists (or has another kind)"
             );
         }
         for (string, kind) in &registered {
             assert!(
                 rows.iter()
                     .any(|row| row.string == *string && row.kind == *kind),
-                "`{string}` ({kind:?}) is registered but has no ADR row"
+                "`{string}` ({kind:?}) is registered but has no spec row"
             );
         }
     }
 
     #[test]
-    fn the_adr_marks_exactly_the_designed_strings_as_not_yet_in_code() {
-        let markdown = fs::read_to_string(workspace_root().join(ADR_PATH)).unwrap();
-        for row in parse_adr_table(&markdown).unwrap() {
+    fn the_spec_marks_exactly_the_designed_strings_as_not_yet_in_code() {
+        let markdown = fs::read_to_string(workspace_root().join(SPEC_PATH)).unwrap();
+        for row in parse_registry_table(&markdown).unwrap() {
             let designed = DESIGNED_NOT_YET_IN_CODE.contains(&row.string.as_str());
             assert_eq!(
-                row.defined_in.starts_with(ADR_NOT_YET_IN_CODE),
+                row.defined_in.starts_with(NOT_YET_IN_CODE),
                 designed,
-                "ADR \"Defined in\" cell of `{}`: {}",
+                "spec \"Defined in\" cell of `{}`: {}",
                 row.string,
                 row.defined_in
             );
@@ -1403,30 +1409,30 @@ mod tests {
         assert_eq!(literals, ["pigeon.x.v1"]);
     }
 
-    // Planted-bug controls for the ADR parser.
+    // Planted-bug controls for the registry parser.
 
-    fn adr(rows: &str) -> String {
+    fn registry_table(rows: &str) -> String {
         format!(
-            "text\n{ADR_TABLE_START}\n| String | Bytes | Kind | Input | Defined in | Use |\n|---|---|---|---|---|---|\n{rows}{ADR_TABLE_END}\n"
+            "text\n{REGISTRY_TABLE_START}\n| String | Bytes | Kind | Input | Defined in | Use |\n|---|---|---|---|---|---|\n{rows}{REGISTRY_TABLE_END}\n"
         )
     }
 
     #[test]
-    fn the_adr_parser_reads_rows() {
-        let rows = parse_adr_table(&adr(
+    fn the_registry_parser_reads_rows() {
+        let rows = parse_registry_table(&registry_table(
             "| `pigeon.a.v1` | 11 | HKDF info | i | d | x |\n| `pigeon.b.v1` | 11 | signing domain (device auth key) | i | not yet in code (PS-1) | y \\|\\| z |\n",
         ))
         .unwrap();
         assert_eq!(
             rows,
             [
-                AdrRow {
+                RegistryRow {
                     string: "pigeon.a.v1".to_owned(),
                     bytes: 11,
                     kind: Kind::HkdfInfo,
                     defined_in: "d".to_owned(),
                 },
-                AdrRow {
+                RegistryRow {
                     string: "pigeon.b.v1".to_owned(),
                     bytes: 11,
                     kind: Kind::SigningDomain,
@@ -1437,45 +1443,55 @@ mod tests {
     }
 
     #[test]
-    fn the_adr_parser_fails_loudly_on_malformed_input() {
+    fn the_registry_parser_fails_loudly_on_malformed_input() {
         let one_row = "| `pigeon.a.v1` | 11 | HKDF info | i | d | x |\n";
         let cases = [
             ("no markers", "no table here".to_owned()),
             (
                 "start marker twice",
-                format!("{ADR_TABLE_START}\n{}", adr(one_row)),
+                format!("{REGISTRY_TABLE_START}\n{}", registry_table(one_row)),
+            ),
+            (
+                "end marker twice",
+                format!("{}{REGISTRY_TABLE_END}\n", registry_table(one_row)),
             ),
             (
                 "markers swapped",
-                format!("{ADR_TABLE_END}\n{one_row}{ADR_TABLE_START}\n"),
+                format!("{REGISTRY_TABLE_END}\n{one_row}{REGISTRY_TABLE_START}\n"),
             ),
-            ("empty table", adr("")),
+            ("empty table", registry_table("")),
             (
                 "unknown kind",
-                adr("| `pigeon.a.v1` | 11 | signing key | i | d | x |\n"),
+                registry_table("| `pigeon.a.v1` | 11 | signing key | i | d | x |\n"),
             ),
             (
                 "no backticks",
-                adr("| pigeon.a.v1 | 11 | HKDF info | i | d | x |\n"),
+                registry_table("| pigeon.a.v1 | 11 | HKDF info | i | d | x |\n"),
             ),
             (
                 "not a pigeon string",
-                adr("| `other.a.v1` | 11 | HKDF info | i | d | x |\n"),
+                registry_table("| `other.a.v1` | 11 | HKDF info | i | d | x |\n"),
             ),
             (
                 "byte count not a number",
-                adr("| `pigeon.a.v1` | eleven | HKDF info | i | d | x |\n"),
+                registry_table("| `pigeon.a.v1` | eleven | HKDF info | i | d | x |\n"),
             ),
-            ("too few cells", adr("| `pigeon.a.v1` | 11 |\n")),
+            ("too few cells", registry_table("| `pigeon.a.v1` | 11 |\n")),
             (
                 "no \"Defined in\" cell",
-                adr("| `pigeon.a.v1` | 11 | HKDF info | i |\n"),
+                registry_table("| `pigeon.a.v1` | 11 | HKDF info | i |\n"),
             ),
-            ("prose inside the table", adr("a sentence\n")),
-            ("duplicate row", adr(&format!("{one_row}{one_row}"))),
+            ("prose inside the table", registry_table("a sentence\n")),
+            (
+                "duplicate row",
+                registry_table(&format!("{one_row}{one_row}")),
+            ),
         ];
         for (name, markdown) in cases {
-            assert!(parse_adr_table(&markdown).is_err(), "{name} was accepted");
+            assert!(
+                parse_registry_table(&markdown).is_err(),
+                "{name} was accepted"
+            );
         }
     }
 }

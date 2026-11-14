@@ -8,7 +8,7 @@
 - Author: TD-PS106 (technical-director) · Reviewer: code-reviewer
 - Spec: `docs/architecture/v1-design.md` §2.1 (crates), §2.2 (dependency rules),
   §3.4.4 (memory hardening)
-- Inputs: ADR 0001 §2.7 rule 11 (locked-allocation port in `crates/platform`, card PS-080);
+- Inputs: spec §3.13.5 rule 11 (locked-allocation port in `crates/platform`, card PS-080);
   `crates/platform/src/hardening.rs` (`harden_process`, card PS-017); card PS-115 (`SystemClock`).
 - Enforced by: `tools/guards/src/rules.rs` (`ALLOWED_EDGES`), checked by `just guards` in `just ci`.
   `tools/guards/tests/adr_graph.rs` fails when the table in section 3 and `ALLOWED_EDGES` differ.
@@ -31,7 +31,7 @@ Spec §2.2 fixes two chains, `crypto` ← `core` ← `sdk` ← {`client`, `cli`,
 `net` and `platform` sit; this ADR fixes the whole graph (section 3). Two edges go beyond the spec's
 chains:
 
-1. **`crypto -> platform`.** ADR 0001 rule 11: the heap buffers of `Seed`, `IdentityPrivateKey` and
+1. **`crypto -> platform`.** spec §3.13.5 rule 11: the heap buffers of `Seed`, `IdentityPrivateKey` and
    `HistoryKey` come from a locked-allocation port in `crates/platform` (PS-080), because only
    `platform` may hold platform `cfg` (`mlock`/`VirtualLock`, a no-op on wasm). `crypto` must call it
    and keeps no `unsafe` or platform call of its own.
@@ -50,7 +50,7 @@ dev-dependency, so the guard has to forbid it explicitly.
    services the other layers consume: process hardening, the locked-allocation port, the clock, and
    later keychain, disk and transport adapters (§2.1). Being a leaf is what makes `crypto ->
    platform` safe: nothing below `crypto` can reach back up.
-2. **`crypto -> platform` is allowed** (locked-allocation port, ADR 0001 rule 11). Only `crypto` may
+2. **`crypto -> platform` is allowed** (locked-allocation port, spec §3.13.5 rule 11). Only `crypto` may
    use cryptographic libraries (§2.2, `Rule::Crypto`), and that rule applies to `platform` too:
    `platform` allocates, locks and wipes bytes, it never derives, encrypts or signs.
 3. **`node -> platform` is allowed** (process hardening, PS-017). `node` already reaches `platform`
@@ -90,7 +90,7 @@ keep the format (backticked package names, three cells).
 | `pigeon-win32` | — | Leaf: the one crate with `unsafe_code = "deny"`, every Win32 call behind a safe typed function; depends on no internal crate (section 11). |
 | `pigeon-image` | — | Leaf: pure-Rust image codec (WebP, PNG, JPEG decode; WebP and PNG encode); limits come in as parameters, so it needs no wire type, no crypto and no platform call (ADR 0017 section 2.8). |
 | `pigeon-crypto` | `pigeon-proto` | Encodes and verifies the signed records whose wire form `proto` defines. |
-| `pigeon-crypto` | `pigeon-platform` | Locked-allocation port for secret buffers (ADR 0001 rule 11, PS-080) and the `Clock` trait it re-exports (decision 4). |
+| `pigeon-crypto` | `pigeon-platform` | Locked-allocation port for secret buffers (spec §3.13.5 rule 11, PS-080) and the `Clock` trait it re-exports (decision 4). |
 | `pigeon-store` | `pigeon-crypto` | Database key handling and record encryption go through the facade, never a crypto library (§2.2). |
 | `pigeon-store` | `pigeon-proto` | Persists wire types as received (mailbox blobs, records). |
 | `pigeon-store` | `pigeon-platform` | Disk location and per-platform backend (`SQLCipher` native, encrypted `IndexedDB` web, §2.1). |

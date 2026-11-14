@@ -5,7 +5,7 @@
 - Date: 2026-10-23
 - Author: TD-PS227 (technical-director) · Reviewer: security-lead
 - Where the values are: spec `docs/architecture/v1-design.md` §3.12 (the rules AG1 to AG9, the registry V1 to V22, windows, what forces a new account, the stages, the dual signatures, the ML-DSA implementation, the community layer). Other spec sections: §1, §3.1, §3.2, §3.5, §3.9, §3.10, §4.4, §9.
-- Inputs: ADR 0001 (labels, `AccountId`, registry [A4]), ADR 0002 (wrap header), ADR 0006 (OpenMLS, ciphersuite `0x0001`, binding certificate), ADR 0008 (factor kinds), ADR 0011 (signing domains), the spike S4 report, the libsignal pin, and the user decision of 2026-10-23: even if OpenMLS has no officially supported post-quantum ciphersuite, the project wants a post-quantum alternative for communities.
+- Inputs: spec §3.13 (labels, `AccountId`, registry), ADR 0002 (wrap header), ADR 0006 (OpenMLS, ciphersuite `0x0001`, binding certificate), ADR 0008 (factor kinds), ADR 0011 (signing domains), the spike S4 report, the libsignal pin, and the user decision of 2026-10-23: even if OpenMLS has no officially supported post-quantum ciphersuite, the project wants a post-quantum alternative for communities.
 - Evidence: primary sources read on 2026-10-23 (section 9); the pinned libsignal and the SPQR crate; the crates `openmls` 0.9.2, `openmls_traits` 0.6.0, `openmls_rust_crypto` 0.6.0, `openmls_libcrux_crypto` 0.4.0, `ml-dsa` 0.1.1, `slh-dsa` 0.2.0-rc.5, `ml-kem` 0.3.3 and `x-wing` 0.1.1, downloaded and read; two throwaway measurement programs run inside `./dev` (output in section 3). The programs were never part of the product; their source is in git `498983b` (appendices A and B of the text before PS-1199).
 
 ## 1. Context
@@ -33,7 +33,7 @@ The v1 formats are being frozen now (identity records, wrap formats, signing dom
 | F10 | IETF `draft-ietf-mls-pq-ciphersuites-06` (2026-07-21, "Submitted to IESG for Publication") (R. Mahy, R. L. Barnes; expires 2027-01-22) defines 11 suites with placeholder values `TBD1` to `TBD11`; no code point is registered. The hybrid KEM is ML-KEM-768 + X25519 (KEM code point `0x647a`, which `hpke-rs` 0.7.0 names `XWingDraft06`). Eight use a traditional signature and "provide authenticity against classical attacks only"; three use ML-DSA. The predecessor `draft-mahy-mls-xwing` expired. | the draft text |
 | F11 | RFC 9420 §8.4 allows injecting an external PSK into the key schedule "if the external group key establishment mechanism provides stronger security against classical or quantum adversaries"; an epoch secret depends on the PSK and on the previous `init_secret`. §11.2 defines **ReInit**: a group moves to a new ciphersuite by a new group linked by a resumption PSK. | RFC 9420 §8, §8.4, §11.2 |
 | F12 | libp2p negotiates the secure-channel protocol first, over an unauthenticated multistream-select, and the muxer and stream protocols afterwards over the encrypted channel. | libp2p connections spec |
-| F13 | The identity key and the history key are derived by HKDF-SHA256 from a seed with 330.9 bits of entropy (ADR 0001 §2.3). Local protection is Argon2id, HKDF-SHA256 and AES-256-GCM (ADR 0002, spec §3.3). | ADR 0001, ADR 0002 |
+| F13 | The identity key and the history key are derived by HKDF-SHA256 from a seed with 330.9 bits of entropy (spec §3.13.2). Local protection is Argon2id, HKDF-SHA256 and AES-256-GCM (ADR 0002, spec §3.3). | spec §3.13, ADR 0002 |
 | F14 | Measured sizes and times of the OpenMLS suites and of the signature and KEM primitives: section 3. | section 3 |
 
 ### 1.3 Where v1 is exposed (inventory)
@@ -56,7 +56,7 @@ Consequence for the roadmap: the only content-confidentiality gap in v1 is **com
 
 ### 2.1 Rules of crypto agility (AG1 to AG9)
 
-Spec §3.12.1 holds the nine rules. They apply to every versioned construction and extend ADR 0001 [A4] and [A5] and spec §3.9.1. The reasoning behind them:
+Spec §3.12.1 holds the nine rules. They apply to every versioned construction and extend spec §3.13.10 and [A5] and spec §3.9.1. The reasoning behind them:
 
 - A version an attacker can change is no version, so it sits inside bytes the construction's own authenticator covers (AG1), and a definition never changes (AG2).
 - Every verifier has a floor that only goes up (AG3); writers write the newest and readers read from the floor, so a window has a defined start and end (AG4).
@@ -152,7 +152,7 @@ Spec §3.12.8 holds the construction: the objects and derivations, the sidecar l
 - T5. An Add commit without the PSK proposal, or with a different PSK id, is refused by every receiver; an external commit is refused; a GroupContextExtensions proposal that touches the Track B extension is refused; a last-resort KeyPackage and a KeyPackage without the extension, or with two, are refused.
 - T6. Domain separation: each label is registered and distinct; the wrap context binds purpose, group, epoch, `h_pub` and the KEM ciphertext hash; a `group_id` that is a prefix of another does not collide (length prefix).
 - T7. Size caps: the sidecar has exactly one length and is parsed before any KEM operation; an `h_pub` with no matching key is refused without a KEM operation (counted by a test double of the KEM port).
-- T8. No `Debug`/`Display`/`Clone`/`Serialize` on the secret types (compile-fail tests, as ADR 0001 §2.5); after a merge the PSK is absent from the OpenMLS storage (a query of the test store).
+- T8. No `Debug`/`Display`/`Clone`/`Serialize` on the secret types (compile-fail tests, as spec §3.13.3); after a merge the PSK is absent from the OpenMLS storage (a query of the test store).
 
 #### 2.7.4 Decision
 

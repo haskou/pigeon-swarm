@@ -13,7 +13,7 @@
   linking target, 2.8.1; and the scope of its linking bullet, A1) and, by sentence, spec §4.5.4, §4.5.5, §4.5.8 and
   §4.5.12 and ADR 0021 §2.11, ADR 0013 row 16 and ADR 0014 §2.4 and §2.9 (section 8). **Closes ADR 0014 O3** (how the existing device
   downloads the temporary bundle).
-- Related: ADR 0001 §2.3 [A4] [A5], §2.5, §2.9; ADR 0011 §2.1 to §2.6; spec §3.12.2, §3.12.6; ADR 0013 rows 9, 13, 14, 16;
+- Related: spec §3.13.10 [A5], §3.13.3, §3.13.7; ADR 0011 §2.1 to §2.6; spec §3.12.2, §3.12.6; ADR 0013 rows 9, 13, 14, 16;
   ADR 0014 §2.4 to §2.7; spec §4.5.3 to §2.7, §2.13; ADR 0022 and spec §3.7.5 (a sealed account is never
   activated); ADR 0026 (private networks); ADR 0027 (own-device notice)
 - Primitives: only `XEdDSA` (libsignal `calculate_signature` and `verify_signature`), SHA-256, a libsignal PQXDH
@@ -49,8 +49,8 @@ device lists the new key in `DeviceList` v+1. What the steps leave open is the c
 - what the node and everyone else learns (2.11), and which network the code names (2.14).
 
 Fixed elsewhere: the temporary intro queue, its limiter and the linking reserve (spec §4.5.8); the order "the
-existing device publishes `DeviceList` v+1 first" (ADR 0014 §2.4); the encrypting exit of the seed (ADR 0001 §2.5); the
-rule that every signed or hashed byte string has one canonical encoding (ADR 0001 §2.9). The provisioning was once an
+existing device publishes `DeviceList` v+1 first" (ADR 0014 §2.4); the encrypting exit of the seed (spec §3.13.3); the
+rule that every signed or hashed byte string has one canonical encoding (spec §3.13.7). The provisioning was once an
 exemption from the first-message binding CB1 (spec §3.11.4): it needed no channel back. The step-3 reply needs one,
 because the key that enters `DeviceList` v+1 gets full device authority (2.8.1, 2.8.4).
 
@@ -78,7 +78,7 @@ Kyber prekey and a 16-byte nonce for one invitation. They live in memory only an
   marker on the outer type, so a new secret field cannot be forgotten. The temporary session record is memory only on
   both devices, so a restart of the app ends the invitation.
 - **Residual (R9).** libsignal's own prekey and session records, and its copies of decrypted plaintext around
-  `message_decrypt`, are not wiped by libsignal (ADR 0001 §3, [A1], [A15]). Process hardening (spec §3.4 invariant 4) is
+  `message_decrypt`, are not wiped by libsignal (ADR 0001 §3). Process hardening (spec §3.4 invariant 4) is
   the backstop, as for every session.
 
 ### 2.2 `LinkingBundle` version 1 (spec §3.8.2)
@@ -525,7 +525,7 @@ The private-network handler refuses a linking request (spec §3.8.5, §3.8.12) b
 | R6 | A code observer can race a provisioning of its own account; if the real one is not yet in the queue when the new device decides, the new device shows the observer's account number at step 3 (T12). Honest node: the user's own send then fails (the invitation is closed) and the user's device shows no number. Late put or a colluding node of the code: the user's device shows its own account number, the new device the observer's, and they differ | N6 catches it whenever both were read; step 3 catches it otherwise, before activation, when the user compares the two account numbers (spec §3.8.9); nothing of the user's account leaks |
 | R7 | **The node of the code learns that account X adds a device**, when, and the addresses of both devices: the provisioning's clear envelope header and `PreKeySignalMessage` name the account (2.11); so does a relaying wrong node (T8) | Not protected in v1 (spec §4.8, until the adapted sealed sender of milestone M4, card PS-1081); under 2.14 option (a) this node is a public node; the spec §4.8 row states it |
 | R8 | Four prefixes that fill everything of the linking reserve that is not earmarked make the node refuse the next invitation at publish (`QUOTA_EXCEEDED`, 2.10, T20). Closed part: an invitation the node admitted can no longer fail at `PutIntro` for the reserve after the password, because every live invitation holds 256 KiB of it (PS-601). The count of four assumes a node whose strangers' queues hold nothing from before its last start: with `U` of 768 KiB or more restored (spec §4.5.8, "After a restart") a prefix's share is 256 KiB for up to 30 days, so filling a default 4 MiB reserve takes 16 prefixes instead of 4 | The user starts again at another node, before any password; the per-prefix share, the publish rate and the 2-bundle prefix cap bound the attackers |
-| R9 | libsignal's prekey and session records and its copies of decrypted plaintext are not wiped (ADR 0001 §3, [A1], [A15]) for the temporary identity and the temporary session | Memory only, short-lived; process hardening (spec §3.4 invariant 4) |
+| R9 | libsignal's prekey and session records and its copies of decrypted plaintext are not wiped (ADR 0001 §3) for the temporary identity and the temporary session | Memory only, short-lived; process hardening (spec §3.4 invariant 4) |
 | R10 | Orphan class U mailbox registrations after a wipe (no expiry for contact mailboxes; garbage collection is ADR 0021 O3) | Unlinkable and unused (2.8.5); ADR 0021 O3 |
 | R11 | A key listed without a holder after a new-device restart or crash in the wait | The user revokes it from the device list (2.8.5) |
 | R12 | After an A9 publication that ended without K listed, the list v+1 that lists the offered key K may still be held and served by a node: an answer lost after the node stored it, a fetch from a node that does not have it yet, a node that lies about its answer, or bytes that a refusing node keeps and passes on (every sent list is validly signed). Then (a) **K is listed while the existing device dropped the reply's grants**: a new device that sees the list before LV12 activates (2.8.5) with no grant for its mailboxes on the existing device and no overflow (D0 never starts); (b) **K is without a holder after LV12** when the new device did not see the list in time and wiped. K stays listed at every node that took v+1 until a list that revokes it is published | The A9 failure rule (2.8.4, spec §3.8.9): the next own list is signed above `max(kept, held, fetched)` and revokes K, so every contact and node that joined v+1 learns the tombstone; a new device that activated under K is revoked by it and the user links again, and one still waiting wipes at once (2.8.5). Until that list, which comes with the user's next change of the device list, case (b) is the case of R11, and a lingering K can shadow, as standby, another device key under the same id (spec §3.10.4 point 4), for instance one that another device of the account lists without knowing K. K is in the profile's record of offered keys from the keep before the first request until the A8 grants are stored, so a restart does not lose it; a crash between the answer "applied" and the storing of the grants leaves K recorded, and the next own list revokes a device that was linked (fail closed: the user links it again). A publication of its own that revokes K as soon as A9 fails is not part of v1 (2.8.4, decision of card PS-727: it would need a signature without a gate or a new prompt, a persistent retry job and a kept version, for availability only); instead the client offers the gated action "remove the unfinished device" and marks K in the device list as a linking that did not finish (card PS-729) |

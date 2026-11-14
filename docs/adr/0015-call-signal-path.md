@@ -11,7 +11,7 @@
   §4.3 (64 KiB control-plane cap, "the circuit relay only carries signalling"), §4.4 (swarms), §4.5 (mailboxes,
   request limits), §4.8 (what each actor can learn), §8 (Phase 4 "Encrypted 1:1 calls"; seam 4 "Call signalling path")
 - Inputs: ADR 0009 §2.1 and §2.2 (the transports and the gate), ADR 0014 §2.1, §2.3, §2.7, §2.11 (a second protocol
-  next to the mailbox one, swarm keys, rate limits, what a serving node learns), ADR 0001 §2.3 [A4] (registry of
+  next to the mailbox one, swarm keys, rate limits, what a serving node learns), spec §3.13.10 (registry of
   `pigeon.` strings), `crates/proto/proto/mailbox.proto`, `crates/proto/src/limits.rs`
 - Non-goals: the WebRTC stack, SFrame, the key exchange of the call and the media relay (the calls spike of spec §8
   and the call ADR); any code; any value taken as decided.
@@ -80,14 +80,14 @@ connection) can see that a signal arrived; whoever also sees the sender's connec
 - **The listen key.** For signalling, a recipient device makes a **fresh key pair that is not any key of its identity**
   (not the identity key, not the device authentication key, nothing in a public record). `signal_id` is
   `SHA-256("pigeon.signal-id.v1" || listen_public_key)`, 32 bytes (proposed prefix; the same self-certifying pattern as
-  `AccountId`, ADR 0001 §2.9). `signal_id` and the key are random to everyone who does not hold them, so **no node can
+  `AccountId`, spec §3.13.7). `signal_id` and the key are random to everyone who does not hold them, so **no node can
   link a `signal_id` to a mailbox id, a `DeviceList` or an `AccountId`** by looking at records.
 - **No registration.** The node stores nothing for a listen key. `Listen` carries the public key; the node checks that
   its hash is the `signal_id` of the challenge it issued and that the proof verifies. So the placement of 2.3 below
   does not depend on where any mailbox is registered.
 - **Who may listen.** `Listen` carries an `XEdDSA` proof by the listen key over the challenge nonce, the node's
   `PeerId` and the `signal_id`, under a **new signing domain `pigeon.signal-listen.v1`** (proposed; to be added to the
-  registry of ADR 0001 §2.3 [A4]). It is a custom construction, so the security lead reviews it (O3). Without the proof
+  registry of spec §3.13.10). It is a custom construction, so the security lead reviews it (O3). Without the proof
   a stranger who learned a `signal_id` could take another device's signals.
 - **How a sender learns `signal_id`:** the recipient gives it to a contact inside the E2EE session, with the
   device it belongs to. It can be rotated, because it is only a hash of a key the device chose. The spec has no
@@ -251,7 +251,7 @@ until nodes ship). So the public option below needs the service, and a client en
   §2.3.1, `client_addresses`. **Proposed there, needs decision:** `capabilities` is a list of **libp2p protocol id
   strings the node serves** (at most 16 entries of at most 64 bytes, strictly ascending), checked by the inner-envelope
   checks of blocker R4 before any use. A node with the service on lists `"/pigeon/signal/0"`. The protocol id and not a
-  second token means one registry (ADR 0001 §2.3 [A4] style) and the same string in the record and in Identify.
+  second token means one registry (spec §3.13.10 style) and the same string in the record and in Identify.
 - The envelope is signed by the node's key and sealed with the network key, so a non-member can neither read nor forge
   it. A member cannot forge another member's capabilities; an insider can overwrite a slot (ADR 0010 O3), which can
   hide or inject a claim for a whole record but is the same failure as a liar (2.8.5).
@@ -542,7 +542,7 @@ If accepted, the implementation is a separate card after the call ADR: `pigeon-p
 ## 6. Sources
 
 - Spec §1 (2026-10-24 rows), §3.1, §3.2, §4.3, §4.4, §4.5, §4.8, §8 (seam 4).
-- ADR 0001 §2.3 [A4], §2.9; ADR 0009 §2.1, §2.2; ADR 0003 §3.1, F8; ADR 0010 §2.2, §2.3; ADR 0011 §2.6; ADR 0014 §2.1, §2.3, §2.7, §2.11.
+- spec §3.13.10, §3.13.7; ADR 0009 §2.1, §2.2; ADR 0003 §3.1, F8; ADR 0010 §2.2, §2.3; ADR 0011 §2.6; ADR 0014 §2.1, §2.3, §2.7, §2.11.
 - `crates/proto/proto/mailbox.proto`, `crates/proto/src/limits.rs`, `crates/proto/src/mailbox.rs` (`PROTOCOL_NAME`).
 
 ## 7. Compliance with the card

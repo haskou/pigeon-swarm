@@ -11,7 +11,7 @@
   (request rate), §4.8 (what each actor learns), §7.3 (attacks that must fail).
 - Related: ADR 0011 §2.7 (finding G1, Exploits A and B, "Requirements on PS-552", tests); ADR 0022 and spec §3.7 (seals);
   ADR 0023 and spec §4.6.18 (reclaim, replacement, addition proofs); ADR 0003 §3.1 to §3.4 (per-network key, membership gate); ADR 0010 §2.3.5 (node key signs the
-  rendezvous envelope, `verify_strict`); ADR 0001 [A4] and [A19] (`NODE_KEY_SIGNING_DOMAINS`); ADR 0013 row 18;
+  rendezvous envelope, `verify_strict`); spec §3.13.10 and [A19] (`NODE_KEY_SIGNING_DOMAINS`); ADR 0013 row 18;
   threat model `docs/security/threat-model.md` §2.6 and §2.8.
 - Custom construction: **yes**. New: the witness vote and the head message (signed objects of the node key), the
   justification and finality rules, the counted witness set, witness status (a checkpoint item kind and a spine

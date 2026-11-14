@@ -158,7 +158,7 @@ store card named in [spec §4.5.5](../architecture/v1-design.md#455-the-write-pe
 until it is done the web store does not meet this rationale. The store rules for received grants are in the same section.
 
 **Secret pages can reach swap or a hibernation image.** There is no `mlock` and no `MADV_DONTDUMP` yet, and secret
-buffers are plain zeroizing boxes ([ADR 0001 §2.7, rule 11](../adr/0001-seed-and-identity-derivation.md#27-rules-for-cratescrypto-on-libsignal-secret-types);
+buffers are plain zeroizing boxes ([spec §3.13.5, rule 11](../architecture/v1-design.md#3135-rules-on-secret-types-and-libsignal-types-adr-0001-27);
 [spec §3.4, invariant 4](../architecture/v1-design.md#34-invariants-on-secrets)).
 
 - *Attacker:* a thief with the disk. While the app is unlocked, the seed, the root key and the other secrets sit in
@@ -235,7 +235,7 @@ Out of scope. Whoever controls the kernel, the hypervisor or the process memory 
 session key directly ([ADR 0013 §2](../adr/0013-randomness.md#2-threat-model-decision-d1)). Process hardening (core dumps off, `mlock`
 where it exists) lowers the exposure but does not change this ([spec §3.4, invariant 4](../architecture/v1-design.md#34-invariants-on-secrets)).
 As built today, only the core-dump part exists: there is no `mlock` and no `MADV_DONTDUMP` yet, and secret buffers are
-plain zeroizing boxes ([ADR 0001 §2.7, rule 11](../adr/0001-seed-and-identity-derivation.md#27-rules-for-cratescrypto-on-libsignal-secret-types)).
+plain zeroizing boxes ([spec §3.13.5, rule 11](../architecture/v1-design.md#3135-rules-on-secret-types-and-libsignal-types-adr-0001-27)).
 What that leaves open for a thief with the disk is recorded in section 2.2, "Secret pages can reach swap or a
 hibernation image".
 Residues of the password inside libraries that cannot be wiped, and a 256 MiB Argon2 matrix that cannot be locked in
@@ -401,7 +401,7 @@ change, and v1 has no such flow and moves no account; when the seed may be expos
 ([spec §3.12.4, "Same seed, new account"](../architecture/v1-design.md#3124-what-forces-a-new-account);
 [spec §1, row "Seed exposure"](../architecture/v1-design.md#1-decisions)). A same-seed account would **not** stop a
 seed thief in any case, who can derive the new identity as well
-([ADR 0001 §2.3](../adr/0001-seed-and-identity-derivation.md#23-derivation)): after the seed is exposed, the new
+([spec §3.13.2](../architecture/v1-design.md#3132-derivation-and-known-answers-adr-0001-23-24)): after the seed is exposed, the new
 account must use a **new seed**. And there is no successor statement in v1
 ([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q7)): contacts do not follow the old account by
 themselves, they must be told and must verify the new safety number.
@@ -798,7 +798,7 @@ These are the mitigations that the rows below cite by name.
 - **M-fingerprint:** it downloads the bundle and checks it against the bundle fingerprint in the QR or text code. A
   node that serves a different bundle fails the check.
 - **M-hash:** it refuses to continue if the `AccountId` in the code is not the hash of the identity key of the fetched
-  bundle ([ADR 0001 §2.9](../adr/0001-seed-and-identity-derivation.md#29-a1-accountid-a2-computed-only-from-a-canonical-key)).
+  bundle ([spec §3.13.7](../architecture/v1-design.md#3137-accountid-a1-and-canonical-identity-keys-a2-adr-0001-29)).
   There is no continue-anyway action.
 - **M-check-code:** it computes the 16-character check code (80 bits) from that fetched key, never from the pasted text,
   and shows it. The user confirms that the new device shows the same code. The confirmation is **required on the paste

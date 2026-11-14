@@ -866,9 +866,6 @@ Each item is one line; the guides list the details of what the binaries cannot d
 
 Each line names the document and its section, what it says, and what the code does.
 
-- `docs/adr/0001-seed-and-identity-derivation.md` §2.6, row "Storage / type", first clause —
-  says the seed's heap block comes from the locked-allocation port; it is a plain
-  `Box<Zeroizing<…>>` and no such port exists (§2.7 rule 11 states this interim and matches).
 - `docs/adr/0004-crate-graph.md` §1, point 1, and §2, decision 1 — say the secret buffers come
   from a locked-allocation port in `pigeon-platform`; `pigeon-platform` has no such port.
 - `docs/architecture/v1-design.md` §3.1, first bullet and "Identity records" — the identity is

@@ -12,7 +12,7 @@
   security-lead for 2.4
 - Spec: `docs/architecture/v1-design.md` §1 (crypto for communities), §2.1 (`store`), §3.1, §3.2, §7.4 step 3,
   §8 (S4), §9 (custom constructions, audited crypto)
-- Inputs: spike S4 report (primary), S2 §5 (libsignal secret types), ADR 0001 (`AccountId`, rules for secret
+- Inputs: spike S4 report (primary), S2 §5 (libsignal secret types), spec §3.13 (`AccountId`, rules for secret
   types), ADR 0005 (web), ADR 0004 (crate graph)
 - Evidence: spike code `spikes/s4/` (studio-internal, throwaway; 4 tests plus 3 ignored scale tests; reproduce
   command and cold time in section 8)
@@ -104,7 +104,7 @@ Frozen as designed and tested in S4; the byte layout is the one the security-lea
   signed message = "pigeon.mls-binding.v1" || 0x00 || (all bytes before the signature)
   ```
 - The MLS credential is a `BasicCredential` whose identity field is that blob. `AccountId` is the one fixed by
-  ADR 0001 §2.9.
+  spec §3.13.7.
 - **Every member runs the same check on every credential** that enters a group, in this order:
   1. length at most 256 and exactly 152, version 1, before any other parsing;
   2. `SK_dev_pub` in the certificate equals the signature key of the MLS leaf that carries it;
@@ -133,7 +133,7 @@ order of the acceptance criterion of PS-187; the security-lead may renumber when
 
 | # | Blocker |
 |---|---|
-| B1 | Parsing of `IK_pub`: the identity key enters only through the canonical `IdentityPublicKey` type of ADR 0001 §2.9 (exact length, type byte, canonical encoding), never as raw bytes |
+| B1 | Parsing of `IK_pub`: the identity key enters only through the canonical `IdentityPublicKey` type of spec §3.13.7 (exact length, type byte, canonical encoding), never as raw bytes |
 | B2 | The check "active in the latest valid `DeviceList`" uses an allow-list and fails closed, with a freshness bound on the list; today step 6 is a revocation deny-list |
 | B3 | Lifetime and clock skew: the encoding of `not_before` and `not_after`, the skew tolerance, and a maximum validity enforced by the verifier, not only by the issuer |
 | B4 | Behaviour for expired and revoked leaves already in a group |
@@ -159,7 +159,7 @@ the storage and Pigeon's credential binding are not audited." Spec §9 carries t
 | C3 | Unit of work plus reload is the only way to mutate groups (2.3) | the phase-3 `crates/store` card |
 | C4 | Size limits on every network-fed MLS object (KeyPackage, commit, proposal, Welcome, GroupInfo) are checked **before** OpenMLS parses it, with values in the validated config file. The values are not in the spec: they are an open decision for phase 3 (**needs-decision**). Our credential has a hard cap of 256 bytes | phase-3 node and `core` cards |
 | C5 | A commit ordering and resync design exists before phase 3 coding (M8): for example a per-community sequencer held by the owner node or by an administrator quorum (spec §4.6), plus an external-commit resync. Spec §4.5 object limits must allow the Welcome and tree sizes of M7, or the tree is stored in a swarm and referenced by hash | phase-3 design card |
-| C6 | Duplicate-crate policy: exact `cargo-deny` `skip` entries for the libsignal and OpenMLS pairs of M9, all confined to `crates/crypto` (ADR 0001 §2.7 rule 9 style) | PS-083 |
+| C6 | Duplicate-crate policy: exact `cargo-deny` `skip` entries for the libsignal and OpenMLS pairs of M9, all confined to `crates/crypto` (spec §3.13.5 rule 9 style) | PS-083 |
 
 ## 3. Consequences
 
@@ -206,7 +206,7 @@ Existing: PS-083 (versions, provider, duplicate-crate policy); PS-090 already li
 - SRLabs, "OpenMLS Security Assurance Assessment" v1.2, 2026-03-11: https://blog.openmls.tech/SRL-OpenMLS_security_assurance_assessment.pdf
 - OpenMLS advisories: https://github.com/openmls/openmls/security/advisories
 - RFC 9420 (§5.3.1, §5.3.2, §7.2, §7.3): https://www.rfc-editor.org/rfc/rfc9420.html · RFC 9750: https://www.rfc-editor.org/rfc/rfc9750.html
-- ADR 0001 §2.9 (`AccountId`), §2.7 rule 9 (duplicate crates); ADR 0004 (graph); ADR 0005 (web).
+- spec §3.13.7 (`AccountId`), §3.13.5 rule 9 (duplicate crates); ADR 0004 (graph); ADR 0005 (web).
 
 ## 7. Compliance with the card
 

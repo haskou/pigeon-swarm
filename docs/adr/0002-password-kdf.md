@@ -77,7 +77,7 @@ Facts established by S2 and re-checked here against the sources in the cargo reg
 | Normalization crate | `unicode-normalization` **=0.1.25** (`UNICODE_VERSION` = 17.0.0, measured), `default-features = false, features = ["std"]` |
 
 Crate rules (ADR 0001 style): exact pins (`=`) in `crates/crypto/Cargo.toml`; only `crates/crypto` depends
-on them; `hkdf` 0.13.0, `sha2` 0.11.x, `zeroize` 1.x as in ADR 0001 §2.7 rule 9. Do **not** enable
+on them; `hkdf` 0.13.0, `sha2` 0.11.x, `zeroize` 1.x as in spec §3.13.5 rule 9. Do **not** enable
 `argon2`'s `alloc` (removes the one-shot API from our own build; but note that `libsignal-account-keys`
 requests default features, so Cargo's feature unification puts `alloc` back in the product graph, hence the
 lint in 2.4), `std`, `rand`, `simple` or `password-hash`. Moving to 0.6.x is allowed later together with
@@ -88,7 +88,7 @@ libsignal; the known-answer vectors of 2.9 must pass unchanged.
 `Password` is the only way a password enters `crates/crypto`. Two constructors with one shared normalizer:
 `Password::for_set(&str)` (creating or changing a password) and `Password::for_unlock(&str)` (typing an
 existing one), both `-> Result<Password, PasswordError>`; no `Debug`, `Display`, `Clone`, `Serialize`, `PartialEq`; compile-fail
-tests (`trybuild`, spec §3.4.3). Storage is a `Secret<[u8; 1024]>` (the heap block of ADR 0001 §2.6, zeroed
+tests (`trybuild`, spec §3.4.3). Storage is a `Secret<[u8; 1024]>` (the heap block of spec §3.13.4, zeroed
 first and wiped on drop) plus `len: usize`, filled in place through a **bounded writer** that refuses a write
 that would pass 1024 bytes and never grows the block (no `String`, no `Vec`, so nothing is ever reallocated:
 a realloc leaves an unwiped copy; test `password::tests` asserts the array type is exactly `[u8; 1024]`, that
@@ -391,8 +391,8 @@ Rules:
   `HKDF-SHA256(raw output, pigeon.factor.<kind>.v1)` computed in `crypto` (ADR 0008 §2.8 rule 1).
   With both inputs fixed-length, plain concatenation is unambiguous; any other length needs a new label
   with length prefixes (a keystore-ADR requirement).
-- Labels follow ADR 0001's registry style: `pigeon.<purpose>[.<mode>].v<N>`, a label's definition never
-  changes, a new derivation adds a row by addendum. They are independent from ADR 0001's labels.
+- Labels follow the registry style of spec §3.13.10: `pigeon.<purpose>[.<mode>].v<N>`, a label's definition never
+  changes, a new derivation adds a row. They are independent from the labels of spec §3.13.2.
 - **`pigeon.unlock.v1` has no HKDF salt**: both IKM parts are uniform 32-byte secrets with at least as much
   entropy as the output (RFC 5869 §3.1); domain separation is `info`'s job, and `pw_key` already differs per
   wrap because the Argon2 salt is new for every wrap (2.7).
@@ -431,7 +431,7 @@ Rules:
   keys, so switching the mode in a stored blob only makes GCM fail. The wrap format still puts the mode in
   the AAD, and the capability check above runs on the mode read from the blob before any derivation.
 - `pw_key`, the 64-byte IKM buffer and `wrap_key` are `Zeroizing`. State wiping inside `hkdf`/`hmac` is
-  best effort exactly as in ADR 0001 §2.7 rule 10 (not re-verified here).
+  best effort exactly as in spec §3.13.5 rule 10 (not re-verified here).
 - A weak-but-present factor does not weaken `pw_key`, and a leaked `pw_key` does not give the factor; both are
   needed. This is an own construction (spec §9) and is flagged for security-lead review.
 
@@ -695,7 +695,7 @@ Negative / costs:
    `examples/forbidden_defaults.rs`) (1 pt).
 2. crypto-engineer (in PS-021): implement 2.2-2.7 in `crates/crypto` with the vectors of 2.9 (A-D2),
    `trybuild` tests for `Password`, `Zeroizing<Vec<Block>>` wipe test, verify `hkdf`/`hmac`/`sha2` wiping
-   (ADR 0001 rule 10), **and these reader/writer tests**: a web reader fed a `nopw` blob returns
+   (spec §3.13.5 rule 10), **and these reader/writer tests**: a web reader fed a `nopw` blob returns
    `ModeNotAllowed` before any HKDF or factor call; a web writer cannot produce one; the wrap format stores
    the per-wrap `nopw` salt and the `pinned` flag inside the AAD; two `nopw` wraps never share a key.
 3. platform owner: `MemoryProbe` per OS (2.5) returning `available` and `total`, conservative, with a Linux
@@ -713,7 +713,7 @@ Negative / costs:
 ## 6. References
 
 - S2 spike report (studio-internal): libsignal APIs §4 (libsignal's Argon2 use, recommendation, constraints), §5.
-- ADR 0001: `docs/adr/0001-seed-and-identity-derivation.md` (§2.7 rules 9-10, label registry style).
+- ADR 0001: `docs/adr/0001-seed-and-identity-derivation.md` (why); spec §3.13.5 rules 9-10 and §3.13.10 (label registry style).
 - Spec: `docs/architecture/v1-design.md` §2.2, §3.3, §3.4, §3.5, §9.
 - RFC 9106 Argon2 (§4 parameters, §5.3 test vector, §7.3-7.4): https://www.rfc-editor.org/rfc/rfc9106.html
 - RFC 5869 HKDF (§2.2, §3.1, §3.2, appendix A.1): https://www.rfc-editor.org/rfc/rfc5869
@@ -795,10 +795,10 @@ sh spikes/s2-argon/openssl_check.sh
 | 2026-10-22 | PS-017 (r2) | **Amendment (security-lead reviewed, SL-PS017-r2):** 2.2 Password storage changes from `Zeroizing<String>` (capacity 1024) to `Secret<[u8; 1024]>` plus `len` with a bounded writer that refuses to exceed 1024 bytes (producer decision M2, review SL-PS017). No normative value, label, vector or header window changes |
 | 2026-10-22 | PS-089 | Editorial: spec path `docs/architecture/v1-design.md` (English), spike reports in the studio-internal folder, spec quotes in English. Spec §3.3 now states that the web has no password-free mode (2.6, 2.8) |
 | 2026-10-23 | PS-018 | Editorial: card PS-018 maps **spike S2 (Argon2 question) to this ADR** and to ADR 0001. Spec §3.3 now quotes the values fixed here (p=4, 16-byte salt per wrap, header window 256 MiB to 1 GiB in 64 MiB steps with t=3), the §8 S2 row records the result and the §1 decision log has a row for them. The web floor of 2.8 is gate G3 of ADR 0005; the factor kinds and tiers behind 2.6 are ADR 0008. No normative value, label, vector or header window changes |
-| 2026-10-23 | PS-021 | Implementation record, no normative change: the wrap format that section 2.3 leaves to PS-021 is `crates/crypto/src/local_protection/format.rs` (preamble format version 1, mode `0x01` password and factor / `0x02` no password / `0x03` password only, the ADR 0008 kind byte, flags bit 0 = `pinned`; then the 30-byte header or the 16-byte `nopw` salt, a 12-byte nonce and the 48-byte sealed root key). AAD = header (or salt) ‖ preamble, so the header is its first part as 2.3 says. AES-256-GCM is libsignal's `signal_crypto` at the pinned commit. Every re-wrap (password change, "Reduce memory use", "Strengthen now") opens the current wrap first in the same call, so `pinned`, `m` and the root key come from a verified tag. Producer decisions on PS-021: (D1) `SQLCipher` 4.14.0 (bundled, vendored OpenSSL) with raw key, `cipher_memory_security=ON`, `cipher_log_level=NONE`, `secure_delete=ON`, `journal_mode=DELETE`, `temp_store=MEMORY`, all read back on open, `cipher_memory_security` switched on process-wide before any key statement (rework after review SL-R-PS021) (`crates/store/src/database.rs`); a new wrap (creation, password change) accepts only a `Password::for_set` password (`PasswordNotForSet`); the "deleted secret cannot be recovered" oracle decrypts every page with the `openssl` command (AES-256-CBC per page, `SQLCipher` 4 layout) independently of `SQLCipher`, with a `secure_delete=OFF` negative control (`crates/store/tests/it/database.rs`). (D2) the database key is 32 random bytes wrapped with AES-256-GCM under the root key, AAD = `pigeon.store.sqlcipher.v1` ‖ version (`crates/crypto/src/local_protection/database_key.rs`, ADR 0001 [A9]). (D3) files `<db>.rootkey` and `<db>.locator-<kind hex>`, 0600, `fsync`, atomic rename, directory `fsync` (`crates/platform/src/key_files.rs`, `crates/store/src/key_files.rs`, crash-order tests in `crates/store/tests/it/key_files.rs`). Flagged for security-lead review with the card |
+| 2026-10-23 | PS-021 | Implementation record, no normative change: the wrap format that section 2.3 leaves to PS-021 is `crates/crypto/src/local_protection/format.rs` (preamble format version 1, mode `0x01` password and factor / `0x02` no password / `0x03` password only, the ADR 0008 kind byte, flags bit 0 = `pinned`; then the 30-byte header or the 16-byte `nopw` salt, a 12-byte nonce and the 48-byte sealed root key). AAD = header (or salt) ‖ preamble, so the header is its first part as 2.3 says. AES-256-GCM is libsignal's `signal_crypto` at the pinned commit. Every re-wrap (password change, "Reduce memory use", "Strengthen now") opens the current wrap first in the same call, so `pinned`, `m` and the root key come from a verified tag. Producer decisions on PS-021: (D1) `SQLCipher` 4.14.0 (bundled, vendored OpenSSL) with raw key, `cipher_memory_security=ON`, `cipher_log_level=NONE`, `secure_delete=ON`, `journal_mode=DELETE`, `temp_store=MEMORY`, all read back on open, `cipher_memory_security` switched on process-wide before any key statement (rework after review SL-R-PS021) (`crates/store/src/database.rs`); a new wrap (creation, password change) accepts only a `Password::for_set` password (`PasswordNotForSet`); the "deleted secret cannot be recovered" oracle decrypts every page with the `openssl` command (AES-256-CBC per page, `SQLCipher` 4 layout) independently of `SQLCipher`, with a `secure_delete=OFF` negative control (`crates/store/tests/it/database.rs`). (D2) the database key is 32 random bytes wrapped with AES-256-GCM under the root key, AAD = `pigeon.store.sqlcipher.v1` ‖ version (`crates/crypto/src/local_protection/database_key.rs`, ADR 0001 [A9], now spec §3.13.10). (D3) files `<db>.rootkey` and `<db>.locator-<kind hex>`, 0600, `fsync`, atomic rename, directory `fsync` (`crates/platform/src/key_files.rs`, `crates/store/src/key_files.rs`, crash-order tests in `crates/store/tests/it/key_files.rs`). Flagged for security-lead review with the card |
 | 2026-10-23 | PS-235 | Text amendment, no normative value changes: the wrap salts (2.6, 2.7) and nonces come from ADR 0013's hedged derivation (rows 5 and 6) through its aborting draw path; marked `[PS-235]` |
 | 2026-10-23 | PS-226 | Pointer only, no normative value changes: the "desktop-only" no-password mode of 2.6 and 2.8 is narrowed by ADR 0008 §2.5 D3 (user presence required; not offered on Linux, mobile or the web). Marked `[PS-226]` |
-| 2026-10-31 | PS-210 | Addendum announced by ADR 0008 (section 5), no change to a value, label definition, vector or header window: 2.6 gains the `pigeon.unlock.pwonly.v1` row (defined by ADR 0008 §2.9, registered in ADR 0001 [A7]; vectors `pwonly.*` of ADR 0008 §2.11), the "per-install input" wording is narrowed as in ADR 0008 §2.1, and `check_mode` is stated with the factor kind and the adapter's presence report. Marked `[PS-210]` |
+| 2026-10-31 | PS-210 | Addendum announced by ADR 0008 (section 5), no change to a value, label definition, vector or header window: 2.6 gains the `pigeon.unlock.pwonly.v1` row (defined by ADR 0008 §2.9, registered in ADR 0001 [A7], now spec §3.13.10; vectors `pwonly.*` of ADR 0008 §2.11), the "per-install input" wording is narrowed as in ADR 0008 §2.1, and `check_mode` is stated with the factor kind and the adapter's presence report. Marked `[PS-210]` |
 | 2026-11-08 | PS-1099 (technical-director TD-PS1099; SL-PS1092-REV FU1) | 2.10 restore residual (the observer paragraph): "until sealed sender (Phase 2)" reads "until the adapted sealed sender (milestone M4, card PS-1081)", the placement of spec §1 (decision-log row of 2026-11-08, card PS-1092). Placement only; no value, rule or wire change |
 | 2026-11-10 | PS-1127 (security-lead SL-CIDEC ruling P6, holder SL-HOLD-S02S07; user delegated 2026-11-10: SL pick) | **Amendment of 2.3:** a test-only tuple `m = 65536` KiB, `t = 1`, `p = 4` (same `alg`, `version` and 30-byte layout), written and read only by the test-cost policy of `pigeon-crypto` (`kdf::cost::test_cost`, compiled only under `test-support`, no runtime selector). The product reader window, writer, raise policy and the 2.9 vectors are unchanged; a product build refuses a test-cost header with `MemoryBelowFloor` before any allocation (test `the_product_reader_refuses_a_test_cost_wrap`). Spec decision row "Seed and password KDF values" carries the matching sentence |
 | 2026-11-11 | PS-951 (holder SL-HOLD-PS951 and its addendum 1) | **2.10 R7 narrows, the user signature stands:** every plain ratchet padded plaintext carries 11 fresh bytes in its first AES block (padding version 2, spec §3.11.2; ADR 0013 row 31), so the leak sentences leave the row (a reused key and IV now show an observer nothing beyond the header); key reuse, refused repeated counters (lost messages), re-opened read blobs (replay), the attacker, the observer and the version-floor sentence stay, and the row now closes in PS-1157 (milestone M3: detect a restored client profile copy and reset its session ratchets); the first pin test is renamed `a_restored_profile_copy_shares_no_cipher_block_beyond_the_header_and_the_peer_refuses_the_repeat` and flips to "no shared block". The citations of ADR 0013 rows 5 and 6 in 2.6 now name section 3.3, where those rows are. |

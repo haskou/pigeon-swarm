@@ -399,8 +399,15 @@ fn the_cost_of_a_register_is_reported_for_an_accepted_record_and_two_refusals() 
 /// `Register` job slots at the default of `--max-mailbox-register-jobs`: the
 /// threads that commit at once in the saturation measurement.
 const REGISTER_SLOTS: usize = 16;
-/// Accepted `Put`s and `Get`s one measurement of the saturated store times.
+/// Accepted `Put`s and `Get`s one measurement of the saturated store times in the
+/// on-demand report (the figures ADR 0021 records).
 const CONTACT_RUNS: usize = 100;
+/// The same count in the test that runs on every gate. Each saturated `Put` and
+/// `Get` waits for the store behind the `REGISTER_SLOTS` committing threads (about
+/// half a second each in a debug build), so the hundred of the report took more
+/// than the 120 s timeout of nextest. The smoke test needs the outcomes, not a
+/// stable median: every one of these runs asserts the response it names.
+const SMOKE_CONTACT_RUNS: usize = 5;
 
 /// A node's own `SQLite` store on a fresh file, roomy enough that no quota binds.
 fn roomy_store(directory: &tempfile::TempDir) -> Arc<SqliteMailboxStore> {
@@ -479,11 +486,24 @@ struct ContactCosts {
     get_idle: Duration,
     put_saturated: Duration,
     get_saturated: Duration,
+    /// How many accepted `Put`s and `Get`s each of the four medians timed.
+    put_idle_runs: usize,
+    get_idle_runs: usize,
+    put_saturated_runs: usize,
+    get_saturated_runs: usize,
     inserts_committed: usize,
     replaces_committed: usize,
 }
 
-fn measure_contact_costs_under_register_saturation() -> ContactCosts {
+/// The median of `timings` and how many timings it is of.
+fn median_and_count(timings: Vec<Duration>) -> (Duration, usize) {
+    let count = timings.len();
+    (median_of(timings), count)
+}
+
+/// Times `runs` accepted `Put`s and `Get`s on the idle store and again on the
+/// saturated one.
+fn measure_contact_costs_under_register_saturation(runs: usize) -> ContactCosts {
     const BLOB_BYTES: usize = 4_096;
     let directory = tempfile::tempdir().unwrap();
     let store = roomy_store(&directory);
@@ -492,8 +512,8 @@ fn measure_contact_costs_under_register_saturation() -> ContactCosts {
     store.register(&reader.record(1), admission).unwrap();
     let service = write_service_over(&store);
     // Idle: the same number of puts and gets the saturated run does.
-    let idle_puts = distinct_puts(&reader, CONTACT_RUNS, BLOB_BYTES);
-    let put_idle = median_of(
+    let idle_puts = distinct_puts(&reader, runs, BLOB_BYTES);
+    let (put_idle, put_idle_runs) = median_and_count(
         idle_puts
             .iter()
             .map(|put| {
@@ -512,7 +532,7 @@ fn measure_contact_costs_under_register_saturation() -> ContactCosts {
         assert!(read > 0, "the Get reads the blobs that were stored");
         start.elapsed()
     };
-    let get_idle = median_of((0..CONTACT_RUNS).map(|_| get()).collect());
+    let (get_idle, get_idle_runs) = median_and_count((0..runs).map(|_| get()).collect());
 
     let stop = Arc::new(AtomicBool::new(false));
     let inserted = Arc::new(AtomicUsize::new(0));
@@ -546,14 +566,14 @@ fn measure_contact_costs_under_register_saturation() -> ContactCosts {
         .collect();
     // The saturated puts are other blobs of the same mailbox, so they are as
     // accepted as the idle ones.
-    let saturated_puts: Vec<Put> = (0..CONTACT_RUNS)
+    let saturated_puts: Vec<Put> = (0..runs)
         .map(|index| {
             let mut blob = vec![0xA5; BLOB_BYTES];
-            blob[..8].copy_from_slice(&((CONTACT_RUNS + index) as u64).to_be_bytes());
+            blob[..8].copy_from_slice(&((runs + index) as u64).to_be_bytes());
             reader.put(&blob, NOW_MS)
         })
         .collect();
-    let put_saturated = median_of(
+    let (put_saturated, put_saturated_runs) = median_and_count(
         saturated_puts
             .iter()
             .map(|put| {
@@ -563,7 +583,7 @@ fn measure_contact_costs_under_register_saturation() -> ContactCosts {
             })
             .collect(),
     );
-    let get_saturated = median_of((0..CONTACT_RUNS).map(|_| get()).collect());
+    let (get_saturated, get_saturated_runs) = median_and_count((0..runs).map(|_| get()).collect());
     stop.store(true, Ordering::Relaxed);
     for worker in workers {
         worker.join().unwrap();
@@ -573,6 +593,10 @@ fn measure_contact_costs_under_register_saturation() -> ContactCosts {
         get_idle,
         put_saturated,
         get_saturated,
+        put_idle_runs,
+        get_idle_runs,
+        put_saturated_runs,
+        get_saturated_runs,
         inserts_committed: inserted.load(Ordering::Relaxed),
         replaces_committed: committed.load(Ordering::Relaxed),
     }
@@ -645,7 +669,15 @@ fn the_cost_of_an_intro_confirm_refusal_is_reported() {
 fn each_measured_contact_operation_runs_with_the_outcome_it_names() {
     // The asserts inside the measurements are the test.
     let _ = measure_contact_put(4_096);
-    let costs = measure_contact_costs_under_register_saturation();
+    let costs = measure_contact_costs_under_register_saturation(SMOKE_CONTACT_RUNS);
+    for runs in [
+        costs.put_idle_runs,
+        costs.get_idle_runs,
+        costs.put_saturated_runs,
+        costs.get_saturated_runs,
+    ] {
+        assert_eq!(runs, SMOKE_CONTACT_RUNS);
+    }
     assert!(costs.inserts_committed > 0);
     assert!(costs.replaces_committed > 0);
     let _ = measure_reserve_refusal();
@@ -666,7 +698,7 @@ fn the_cost_of_a_contact_put_and_get_is_reported_idle_and_under_register_saturat
         "256 KiB blob                             {:?}",
         measure_contact_put(LARGEST_BLOB_BYTES)
     );
-    let costs = measure_contact_costs_under_register_saturation();
+    let costs = measure_contact_costs_under_register_saturation(CONTACT_RUNS);
     println!(
         "{REGISTER_SLOTS} Register slots committing accepted writes, one insert and {} replaces per fresh mailbox",
         COMMITS_PER_OWNER - 1

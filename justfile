@@ -418,7 +418,7 @@ mutants-diff card +paths:
 
 # Runs cargo-mutants on that diff, in copy mode (the host tree is only read; `--in-place` is forbidden), with the
 # target directory of the volume (`--copy-target=false`), `--no-config` (a .cargo/mutants.toml of the card cannot
-# shrink the scope), nextest and one job. `pkgs` are the mutated packages, `testpkgs` the packages whose tests
+# shrink the scope), nextest and `MUTANTS_JOBS` jobs (1 to 6, default 1). `pkgs` are the mutated packages, `testpkgs` the packages whose tests
 # may kill (a store mutant killed by an sdk test), `filter` one nextest filterset for the baseline and every mutant,
 # with `--no-fail-fast` so each log names every killer. No `--timeout`, `--exclude`, `--file` or `--re`: the timeout comes
 # from the baseline, and a narrower scope is a narrower path list for `mutants-diff`. Verdicts are the files of
@@ -426,8 +426,9 @@ mutants-diff card +paths:
 # code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed). It refuses a compiler
 # wrapper and a scope with 0 mutants (exit 65). The binary is off PATH: this absolute path is its only caller.
 # Daemon killers: `MUTANTS_RUN_IGNORED=only` (empty or exactly `only`, nothing else) appends `--run-ignored only` after `--`;
-# the thread count and the target runner are environment (docs/dev.md, "Group-run mutants"). The output folder is one per
-# card: copy `mutants.out` out after each scope, before the next call for the same card (a second scope renames it).
+# `MUTANTS_JOBS` (empty or an integer 1-6, else exit 2) is the cargo-mutants `-j`; the test threads and the target runner
+# are environment (docs/dev.md, "Group-run mutants"). The output folder is one per card:
+# copy `mutants.out` out after each scope, before the next call for the same card (a second scope renames it).
 mutants card pkgs testpkgs filter:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -439,6 +440,8 @@ mutants card pkgs testpkgs filter:
     [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || fail "a compiler wrapper is set: run with DEV_SCCACHE=0"
     [[ -s /target/mut/$card.diff ]] || fail "/target/mut/$card.diff is missing or empty: run mutants-diff first"
     [[ -z ${MUTANTS_RUN_IGNORED:-} || $MUTANTS_RUN_IGNORED == only ]] || fail "MUTANTS_RUN_IGNORED is empty or exactly 'only'"
+    [[ -z ${MUTANTS_JOBS:-} || $MUTANTS_JOBS =~ ^[1-6]$ ]] || fail "MUTANTS_JOBS is empty or an integer from 1 to 6"
+    [[ ${MUTANTS_JOBS:-1} -eq 1 || -z ${MUTANTS_RUN_IGNORED:-} ]] || fail "MUTANTS_JOBS above 1 is refused with MUTANTS_RUN_IGNORED=only: daemon tests run one at a time per container"
     extra=(); [[ -z ${MUTANTS_RUN_IGNORED:-} ]] || extra=(--run-ignored only)
     export CARGO_INCREMENTAL=0
     cargo_mutants=/opt/cargo-mutants/bin/cargo-mutants
@@ -447,7 +450,7 @@ mutants card pkgs testpkgs filter:
     packages=(); IFS=, read -r -a mutated <<<"$pkgs"; IFS=, read -r -a testers <<<"$testpkgs"
     for item in "${mutated[@]}"; do packages+=(--package "$item"); done
     for item in "${testers[@]}"; do packages+=(--test-package "$item"); done
-    scope=(--no-config --in-diff "/target/mut/$card.diff" "${packages[@]}" --test-tool nextest -j 1 --copy-target=false)
+    scope=(--no-config --in-diff "/target/mut/$card.diff" "${packages[@]}" --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false)
     # No prebuilt node: a killer that starts the node fails the baseline below, never a false kill against a node of /w.
     rm -rfv "${CARGO_TARGET_DIR:?}/prebuilt"
     # cargo-mutants 27.1.0 builds its own baseline from the mutated packages only and ignores `--test-package` there: a killer
@@ -461,7 +464,10 @@ mutants card pkgs testpkgs filter:
     count=$("$cargo_mutants" mutants "${scope[@]}" --list --output "/target/mut/$card-list" | tee "/target/mut/$card.list" | wc -l)
     [[ $count -gt 0 ]] || { echo "mutants: NO-MUTANTS: the scope of $card lists 0 mutants" >&2; exit 65; }
     echo "mutants: $count mutants in scope; the diff read has sha256 $(sha256sum <"/target/mut/$card.diff" | cut -d' ' -f1)"
-    exec "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$card" -- -E "$filter" --no-fail-fast "${extra[@]}"
+    # One job builds in the shared /target; with more jobs each copy builds in its own `target` folder (docs/dev.md,
+    # "Group-run mutants": jobs that share /target overwrite each other's mutant binaries and the verdicts are wrong).
+    isolate=(); [[ ${MUTANTS_JOBS:-1} == 1 ]] || isolate=(env -u CARGO_TARGET_DIR)
+    exec "${isolate[@]}" "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$card" -- -E "$filter" --no-fail-fast "${extra[@]}"
 
 # ---------------------------------------------------------------------------------------------
 # Group run (PS-1204, docs/dev.md "Group run"): the producer's one test run of a group, as ONE recipe in place of a
@@ -517,11 +523,12 @@ group-run +cards:
     [[ $target == /target ]] || refuse "CARGO_TARGET_DIR must be /target (the group volume)"
     [[ ${DEV_MIN_FREE_GB:-} =~ ^[0-9]+$ ]] || refuse "DEV_MIN_FREE_GB must be a whole number: pass -e DEV_MIN_FREE_GB in DEV_DOCKER_ARGS"
     [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || refuse "a compiler wrapper is set: run with DEV_SCCACHE=0"
+    [[ -z ${MUTANTS_JOBS:-} || $MUTANTS_JOBS =~ ^[1-6]$ ]] || refuse "MUTANTS_JOBS is empty or an integer from 1 to 6"
     mapfile -t interfaces < <(ls /sys/class/net)
     [[ ${#interfaces[@]} -eq 1 && ${interfaces[0]} == lo ]] || refuse "the container has a network (${interfaces[*]}): run with DEV_DOCKER_ARGS containing --network none"
     [[ -d $runs && -w $runs ]] || refuse "$runs is not a writable folder: mount the run folder with -v <scratch>/group-runs:/runs"
     [[ -n $(command -v node) && -n $(command -v dbus-run-session) ]] || refuse "the wasm image is missing: run with DEV_WASM=1"
-    kept=(); for name in PATH HOME CARGO_HOME RUSTUP_HOME CARGO_TARGET_DIR RUSTUP_AUTO_INSTALL CARGO_INCREMENTAL CARGO_TERM_COLOR CARGO_BUILD_JOBS CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 RUST_BACKTRACE RUST_LOG; do
+    kept=(); for name in PATH HOME CARGO_HOME RUSTUP_HOME CARGO_TARGET_DIR RUSTUP_AUTO_INSTALL CARGO_INCREMENTAL CARGO_TERM_COLOR CARGO_BUILD_JOBS CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 RUST_BACKTRACE RUST_LOG MUTANTS_JOBS; do
         if [[ -v $name ]]; then kept+=("$name=${!name}"); fi
     done
     clean() { "$env_bin" -i "${kept[@]}" "$@"; }
@@ -746,16 +753,19 @@ group-run +cards:
     # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---
     scopes_total=$((${#plan_scopes[@]} + ${#plan_hands[@]}))
     free_gb=$(df -P -BG "$target" | awk 'NR == 2 { gsub(/G/, "", $4); print $4 }')
-    need_gb=$((DEV_MIN_FREE_GB + 2 * scopes_total))
+    # With 2 to 6 jobs each copy builds its own target in /tmp, one scope at a time: 2 GB per job when jobs > 1 (measured 0.6 GB for pigeon-net
+    # and 1.6 GB for pigeon-node, the largest dependency set of a scope; docs/dev.md "Group-run mutants").
+    need_gb=$((DEV_MIN_FREE_GB + 2 * scopes_total)); [[ ${MUTANTS_JOBS:-1} -eq 1 ]] || need_gb=$((need_gb + 2 * MUTANTS_JOBS))
     if [[ -z $halted ]] && gate_red; then mutants_blocked="a gate is red"
     elif [[ -n $halted ]]; then mutants_blocked="$halted"
     elif [[ $scopes_total -gt 0 && ${free_gb:-0} -lt $need_gb ]]; then
-        mutants_blocked="disk: ${free_gb:-?} GB free, floor $DEV_MIN_FREE_GB + 2 per scope = $need_gb"; record gate disk-floor 1 0
+        mutants_blocked="disk: ${free_gb:-?} GB free, floor $DEV_MIN_FREE_GB + 2 per scope + 2 per job when jobs > 1 = $need_gb"; record gate disk-floor 1 0
     fi
     if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi
-    # The three settings of a daemon killer (docs/dev.md "Group-run mutants"): a fixed literal, never from a card.
+    # The four settings of a daemon killer (docs/dev.md "Group-run mutants"): a fixed literal, never from a card. MUTANTS_JOBS=1 comes after
+    # the kept names in `clean`, so it wins: the daemon tests (session.sh, /tmp/pigeon-foreign-uid) run one at a time per container.
     host_triple=$(clean rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
-    daemon_env=(MUTANTS_RUN_IGNORED=only NEXTEST_TEST_THREADS=1 "CARGO_TARGET_${host_triple}_RUNNER=/w/tools/dev/secret-service/session.sh")
+    daemon_env=(MUTANTS_RUN_IGNORED=only NEXTEST_TEST_THREADS=1 MUTANTS_JOBS=1 "CARGO_TARGET_${host_triple}_RUNNER=/w/tools/dev/secret-service/session.sh")
     # The stage itself proves what the mutants need: no wrapper in its environment and no network. Printed, then run.
     prove_mutant_environment() { # <label> [NAME=value ...]
         local label=$1 wrapper; shift

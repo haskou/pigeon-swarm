@@ -1326,8 +1326,8 @@ mkdir -p "$SCRATCH/advisory-db" "$SCRATCH/group-runs" "$SCRATCH/mutants"
 # run is the one this line just fetched, the stamp is the time of that fetch, and the recipe refuses a stamp older than 1 h.
 DEV_VOL_TARGET=pigeon-target-psNNN DEV_DOCKER_ARGS="-v $SCRATCH/advisory-db:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
 && date -u +%s > "$SCRATCH/advisory-db/fetched-at" \
-&& DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-psNNN DEV_SCRATCH="$SCRATCH/mutants" \
-DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db:/advisory-db:ro" \
+&& MUTANTS_JOBS=1 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-psNNN DEV_SCRATCH="$SCRATCH/mutants" \
+DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db:/advisory-db:ro" \
   ./dev just group-run PS-NNN
 ```
 
@@ -1337,7 +1337,9 @@ before (chained in the same line, so a run never reuses an old database; the fol
 copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
 same three checks, `--offline`). `DEV_SCCACHE=0`: no compiler wrapper in any stage (the recipe
 refuses one). `DEV_WASM=1` and `DEV_KEYLINT=1`: the `wasm`, `secret-service` and `guards` stages need the derived images.
-`-e DEV_MIN_FREE_GB`: the floor the recipe checks before the mutants (`./dev` checks the disk only before the container
+`MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: the jobs of cargo-mutants ("Group-run mutants", "Jobs"). The default is 1; the producer writes 6 only for a scope
+estimated at over about 5 minutes at `-j 1` and only when no other heavy `./dev` job runs. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage,
+keeps the name in every stage environment and, when jobs > 1, adds 2 GB per job to the disk floor of the mutants. A daemon scope (`MUTANTS_RUN_IGNORED=only`) always runs one job: `group-run` puts `MUTANTS_JOBS=1` in the daemon settings, and `just mutants` refuses more than 1 job with `MUTANTS_RUN_IGNORED=only` (exit 2). `-e DEV_MIN_FREE_GB`: the floor the recipe checks before the mutants (`./dev` checks the disk only before the container
 starts). `/runs`: the run directory has a home that outlives the volume. `DEV_SCRATCH`: the per-card input, read-only at `/scratch`.
 Everything else is the environment of the session (`CARGO_BUILD_JOBS`). The recipe refuses before any stage, exit 2, a
 container with a network, a compiler wrapper, no whole-number `DEV_MIN_FREE_GB`, no `/runs`, no advisory database, no wasm image, a
@@ -1371,7 +1373,7 @@ carries the sha256; the reviewer matches that sha256 and the `mutants listed:` c
 Grammar (closed, the regexes of the recipes; no row text reaches `eval` or `sh -c`): `id` is `[A-Za-z0-9._-]{1,64}`; `paths` a
 comma list of `[A-Za-z0-9._/-]+`, not absolute, no `..`; `pkgs` and `testpkgs` comma lists of `pigeon-<dir>`; `filter` one nextest
 filterset without whitespace. The daemon settings are a literal in the recipe, never per card: `MUTANTS_RUN_IGNORED=only`,
-`NEXTEST_TEST_THREADS=1` and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`.
+`NEXTEST_TEST_THREADS=1`, `MUTANTS_JOBS=1` and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`.
 
 ### What the diff selects
 
@@ -1492,9 +1494,9 @@ base and the sha256 of the file.
 `mutants <card> <pkgs> <testpkgs> <filter>` runs cargo-mutants on that diff:
 
 ```sh
-CARGO_INCREMENTAL=0 /opt/cargo-mutants/bin/cargo-mutants mutants --no-config \
+CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] /opt/cargo-mutants/bin/cargo-mutants mutants --no-config \
   --in-diff /target/mut/<card>.diff --package <each of pkgs> --test-package <each of testpkgs> \
-  --test-tool nextest -j 1 --copy-target=false --output /target/mut/<card> \
+  --test-tool nextest -j "${MUTANTS_JOBS:-1}" --copy-target=false --output /target/mut/<card> \
   -- -E <filter> --no-fail-fast
 ```
 
@@ -1513,7 +1515,49 @@ CARGO_INCREMENTAL=0 /opt/cargo-mutants/bin/cargo-mutants mutants --no-config \
   mutated package, or it exits 4; its automatic timeout comes from that narrower baseline, so a row over it is TIMEOUT, never a
   kill, and goes to the security-lead, never to a `--timeout` flag.
   Every argument is checked and enters the script once, through `quote()`.
-- Copy mode, `--copy-target=false` (the target is `/target` on the group volume, not a copy), `--no-config` (a
+- Jobs: `MUTANTS_JOBS` is the `-j` of cargo-mutants, an integer from 1 to 6; empty or unset means 1, anything else is refused
+  (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The default of the fixed call line is 1. The producer sets `MUTANTS_JOBS=6`
+  only for a scope estimated at over about 5 minutes at `-j 1` (the break-even is estimated, not measured), and only when no other heavy `./dev`
+  job runs (the machine has 16 threads, `CARGO_BUILD_JOBS=5` per job, and the test timeout of cargo-mutants comes from the baseline,
+  so a loaded machine can turn a kill into a TIMEOUT); with any other heavy job it sets 1 (or leaves it empty). `just group-run`
+  keeps `MUTANTS_JOBS` in the stage environment and the fixed call line passes it with `-e MUTANTS_JOBS` ("Group run").
+- Shared target and jobs (cargo-mutants 27.1.0, measured; probe `pigeon-net` `directory/` files, 52 mutants, 2 builds
+  of the same tree). With `--copy-target=false` and `CARGO_TARGET_DIR=/target`, every job builds its own copy of the tree into the
+  same `/target`. cargo hashes a workspace member by its path inside the workspace, so the copies produce the same artifact names:
+  the jobs overwrite each other's test binaries and the verdicts are wrong, with no error and no lock message. At `-j 6` on the
+  shared `/target` the run took 23 s and reported 48 caught, 2 missed, 2 unviable, against 40 caught, 3 missed, 9 unviable at `-j
+  1`: seven `Ok(Default::default())` mutants that do not compile (`DirectoryRequest` has no `Default`) were "caught" or "missed"
+  by the binary of another job. So the recipe runs one job on the shared `/target` (the warm volume), and with 2 to 6 jobs it
+  starts cargo-mutants without `CARGO_TARGET_DIR` (`env -u CARGO_TARGET_DIR`), so each copy builds into its own `target` folder in
+  the container `/tmp` (the `--copy-target=false` flag stays: there is no `/w/target` to copy). The baseline, the `--list` and
+  the sweeps still use `/target`; nothing of a mutant build is left in `/target`, and the copies die with cargo-mutants.
+  Cost of that setup: each job builds the dependency graph once, cold (about 55 s for `pigeon-net` with 6 jobs at once; more
+  for crates with more dependencies), and holds one `target` of its own in `/tmp` (up to 6 at once). Size of one such target, measured
+  with a cold `cargo nextest run --no-run` on an empty volume: 0.6 GB for `pigeon-net`, 1.6 GB for `pigeon-node` (the largest dependency
+  set of a scope); `group-run` adds 2 GB per job when jobs > 1 to the disk floor of the mutants (the scopes run one after the other,
+  so the copies of one scope only). Measured, same tree, same counts at every job count (the sets of caught,
+  missed and unviable mutants are identical, 0 timeouts), on a machine that other agents loaded (load average 30 to 47 during the
+  `-j 6` runs):
+
+  | Scope (mutants) | `-j 1`, shared `/target` | `-j 6`, shared `/target` | `-j 6`, own target per job |
+  | --- | --- | --- | --- |
+  | `request.rs`, `caps.rs` (52) | 104 s recipe, 82 s mutants: 40 caught, 3 missed, 0 timeout, 9 unviable | 46 s: 48/2/0/2, wrong | 277 s: 40/3/0/9 |
+  | plus `codec.rs`, `response.rs` (82) | 132 s: 51 caught, 10 missed, 0 timeout, 21 unviable | not run | 292 s: 51/10/0/21 |
+
+  Reason for the default of 1: on the two scopes above (52 and 82 mutants) `-j 6` with an own target per job was slower than `-j 1`
+  (277 s against 104 s, and 292 s against 132 s). So `-j 6` pays only when the scope is long: a mutant here costs 1 to 2 s, the cold build per job costs a minute or more, and the
+  break-even is a scope of about 5 minutes at `-j 1` (estimated, not measured). A scope of a few dozen cheap mutants runs faster at 1.
+  The rule for 6: only for a crate on which a measured `-j 1` against `-j 6` probe showed identical sets of caught, missed, timeout
+  and unviable mutants; every other crate stays at 1. One probe on `pigeon-net` proves nothing for the others: parallel jobs share the
+  container, so a test that depends on its neighbours (the `argon2-heavy` `max-threads` and the `RamPolicy` memory budget, timing
+  bounds, memory-budget waits, the hang guard) can change its verdict when six mutants run at once.
+- Daemon scopes: `MUTANTS_RUN_IGNORED=only` always runs one job. The daemon tests assume one test at a time per container
+  (`session.sh` `ss_kill_keyrings` kills every `gnome-keyring-d*`, and `/tmp/pigeon-foreign-uid/bytes` is one global counter), so
+  parallel jobs would give false kills. `just group-run` puts `MUTANTS_JOBS=1` in the daemon settings (it wins over the kept
+  name) and `just mutants` refuses `MUTANTS_JOBS` above 1 with `MUTANTS_RUN_IGNORED=only`, exit 2.
+  Any new TIMEOUT at `-j 6` that `-j 1` does not show is not a kill and not accepted: rerun that scope with `MUTANTS_JOBS=1`
+  and give the security-lead both results.
+- Copy mode, `--copy-target=false` (the target is `/target` on the group volume at one job, not a copy), `--no-config` (a
   `.cargo/mutants.toml` of the card cannot shrink the scope), `--no-fail-fast` (each log names every killer). The timeout is the
   automatic one from the baseline: the recipe sets none, and it never passes `--in-place`, `--timeout`, `--build-timeout`,
   `--exclude`, `--exclude-re`, `--file`, `--re`, `--skip-calls` or `--baseline=skip`.
@@ -1601,7 +1645,7 @@ lines in every hunk (with `-F0` GNU `patch` reads a hunk with fewer trailing lin
 final newline. The filter must select at least one test (`cargo nextest list -E <filter>`).
 
 **Daemon killers** (the Secret Service rows: ignored tests, one test thread, the session of
-`tools/dev/secret-service/session.sh` as the cargo target runner). Three settings, all in the container environment of one call
+`tools/dev/secret-service/session.sh` as the cargo target runner). Three settings (and `MUTANTS_JOBS=1`, which `just group-run` adds and `just mutants` demands: more than one job with `MUTANTS_RUN_IGNORED=only` is refused), all in the container environment of one call
 (they apply to every row of that call, so a daemon list has rows of its own):
 
 - `MUTANTS_RUN_IGNORED=only`: the one opt-in of this tooling. It must be empty or exactly `only`, else both entry points
@@ -1631,7 +1675,7 @@ These jobs belong to the same two entry points, on a throwaway volume `pigeon-<c
   patched on the shared tree. The volume rule stays: a throwaway volume, never a shared warm one.
 - The cold path when the disk has no room to clone a warm volume: the script on an empty throwaway volume with `DEV_SCCACHE=0`,
   `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0` (a one-crate cold build fits in about 11 GB free).
-- Two heavy runs at once are refused by the producer hook (heavy cap of 1), which counts every `./dev` call, so no run slot is
+- The producer hook refuses a heavy run while 5 heavy runs are open (heavy cap of 5; the spawn cap is 8 agents, the code-reviewer is exempt), which counts every `./dev` call, so no run slot is
   kept. A decision that only matters on a case-folding file system has no writable folding path in the container (`/tmp` is ext4,
   `/scratch` is read-only, `/w` is the host tree): it is proven by a permanent negative fixture that runs on `/w`, never by a
   mutant row.

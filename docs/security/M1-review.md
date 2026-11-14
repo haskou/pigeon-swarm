@@ -86,11 +86,66 @@ decides what is served. The dropped-request line can also be flooded into the lo
 decided, 16 streams per protocol, the same attacker still holds 512 x 16 x 256 KiB = 2 GiB of `Put` bytes in flight.
 Nothing acquires a byte budget before the read, so a node with less memory than that is killed.
 
-**L03, Register outside the lock, MEDIUM, slice M1.3.** `service.handle` runs inline on the swarm loop
-(`crates/node/src/node/mailbox_v1_events.rs`) and Register has no rate limit of its own. A flood of bad-signature
-Register requests at 5 120 per second costs 5 120 x 89 us (`t_xv`, measured in ADR 0021 section 2.14) = 0.46 seconds of
-every second on the one loop and under the store lock, so every `Put` and `Get` of the node waits behind it. This is
-also why the card moves the handlers off the loop.
+**L03, Register outside the lock, MEDIUM, slice M1.3; shipped.** *The finding.* `service.handle` ran inline on the
+swarm loop (`crates/node/src/node/mailbox_v1_events.rs`), the `Register` signature was checked under the store lock, and
+`Register` had no rate limit of its own. A flood of bad-signature `Register` requests at 5 120 per second cost
+5 120 x 89 us (`t_xv`, measured in ADR 0021 section 2.14) = 0.46 seconds of every second on the one loop and under the
+store lock, so every `Put` and `Get` of the node waited behind it.
+
+*What shipped* ([spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), decision row "Mailbox request
+jobs and the `Register` rate"; [spec section 4.5.3](../architecture/v1-design.md#453-registration)):
+
+- **The signature comes before the store lock.** After the size, the protobuf form and both keys, the node checks the
+  signature on a blocking thread, before it takes the store mutex and before it reads the version floor
+  (`verify_before_lock`, `crates/node/src/registry.rs`). A bad signature takes no lock, reads no floor and opens no
+  transaction. A refusal at the floor, a tombstone, a repeat, closed admission or the quota adds one primary-key read
+  under the mutex (the quota also reads the kept count, no scan) and opens no write transaction; only an accepted
+  insert or replace writes.
+- **A limiter per source prefix, before the job slot.** On the swarm loop, before anything else is spent, each
+  `Register` is checked against a token bucket of its source prefix: a burst of 64 (one linking device registers one
+  mailbox in each of at most 64 networks) and then 60 an hour, validated ranges 1 to 1 024 and 1 to 3 600
+  (`--register-burst-per-prefix`, `--registers-per-hour-per-prefix`; `crates/node/src/registration/rate.rs`). Every
+  admitted `Register` is charged, a forged one included, because the node cannot know the signature is bad without
+  paying for it. The key is the source prefix, never the peer id; no configured peer is exempt, and the connections the
+  node dialed share one key. A `Register` over the rate is dropped unanswered: it costs its decode and one in-memory
+  lookup on the loop, and takes no slot, no thread and no signature check. The per-peer bound is the existing request
+  bucket of each connection, 10 a second after a burst of 20.
+- **Job classes off the loop.** The mailbox handlers run as jobs in three classes with bounds of their own:
+  `Register` 16, writes 32 and reads 32 by default (ranges 1 to 256, 1 to 512 and 1 to 512), 593 blocking threads at
+  the defaults with the directory jobs. A slot is taken on the loop before the task starts; a request that finds its
+  class full is dropped unanswered and counted in one log line a minute (`crates/node/src/node/mailbox_jobs.rs`). A
+  `Register` that finds its class full is still charged to its prefix.
+- **The commits of one mailbox are bounded too:** at most 16 accepted `Register` commits at once and then 60 an hour
+  per mailbox, whatever the prefixes they come from (`crates/node/src/registration/rate/mailbox_commits.rs`).
+
+*Measured* (ADR 0021 section 2.14, "Register, contact `Put` and `Get` under load", rows and not gates: release build,
+the `./dev` build container with 5 CPUs, `SQLite` rollback journal with `synchronous=FULL`, medians of 300 runs, three
+runs). A bad signature costs 29.9 to 33.3 us, all of it outside the store mutex; a refusal at the floor 77.9 to 85.6 us;
+an accepted `Register` 0.94 to 1.01 ms for a new mailbox and 0.90 to 1.00 ms for a replace, of which about 25 us is the
+signature check outside the mutex and the rest the commit under it. The 89 us of the finding was measured on another
+machine (6 CPUs), so the two figures are not comparable.
+
+*What the flood costs now* (computed from the defaults and the measured rows, not measured on a node). The 5 120
+requests a second of the finding, all bad-signature `Register`s, would cost about 5 120 x 33 us = 0.17 CPU-seconds a
+second on the 16 `Register` threads, none of it on the loop or under the store mutex, so `Put` and `Get` do not wait
+behind it. They cannot all be checked: one source prefix gets 64 signature checks and then one a minute, so the 32
+prefixes that hold the 512 connections get 2 048 checks and then 32 a minute, and keeping 5 120 checks a second would
+take about 80 new source prefixes every second (5 120 / 64), which is the prefix-scarcity class of
+[threat model section 2.9](threat-model.md#29-denial-of-service-against-a-node-open-residuals).
+`a_get_and_a_put_are_answered_while_every_register_slot_is_parked_on_a_real_thread`
+(`crates/node/src/node/mailbox_jobs/tests.rs`), `a_bad_signature_is_refused_while_the_store_mutex_is_held` and
+`a_refused_registration_opens_no_write_transaction` (`crates/node/src/store/sqlite/registry/tests.rs`) pin the order.
+
+*What is left.* Accepted commits still share the one store mutex. A `Put` of 4 KiB that arrives while all 16
+`Register` slots commit accepted replaces waits about 17 ms against about 1 ms on an idle store, and a `Get` 16 to 17
+ms against 0.2 ms: contention is a count of commits ahead, not a wait bound. Only a valid record of a mailbox the node
+holds, or of a new one on a node whose owner opened admission, commits; on a node with closed admission, the default,
+an outsider holds no mailbox and forces no commit. With open admission the commits of the mailboxes an attacker holds
+are a stated residual of spec section 4.5 ("Open admission, the commits of one mailbox"): at the defaults at most 17
+commits a second sustained, about 3 percent of what the class serves, and a burst window of about 29 s, refilled in 16
+minutes. The table of the limiter is bounded by `--max-parked-request-buckets` (65 536 by default); an attacker who
+holds it at its cap makes every prefix without an entry wait up to a minute for its first `Register`, a residual the
+user signed on 2026-11-11 (spec section 4.5, "Residual, `Register` prefix table at its cap").
 
 **L04, read-and-confirm, HIGH and user-reachable, slice M1.3.** `NoConfirms` is wired in
 `crates/node/src/mailbox_v1/wiring.rs`, so the node cannot delete a blob a client has received. Plain use is enough: a
@@ -150,15 +205,29 @@ the host blocks and asks the user. Gate M2 means the "Gate M2" card, and "depend
 
 - *Exploit:* the answer to `ReserveIntro` tells a custodian from any other node: a ticket or `DENIED`. A `DENIED` for a
   device the node does not hold is never charged to the limiter (`crates/node/src/intro/service/reserve.rs`), so an
-  attacker with a list of accounts and device ids learns which ones this node does not hold at the request rate alone,
-  160 per second per prefix, and pays only on a hit. The store lookup runs under the intro state lock for each probe.
-- *Current bound:* a hit is charged, so one prefix gets a burst of 20 and then 100 tickets per hour over all targets, and
-  a burst of 5 and then 10 per hour per target. Probes are bounded by the request rate only.
+  attacker with a list of accounts and device ids learns which ones this node does not hold at the request rate alone
+  and pays only on a hit. Time no longer tells the answers apart: every refusal makes the same custodian lookup under
+  the intro state lock as an accepted request, before the limiter is read (ADR 0021 section 2.14, "`ReserveIntro` equal
+  work"), so the answer shape is the only signal.
+- *Current bound* (signed by the user on 2026-11-11;
+  [ADR 0021 section 4](../adr/0021-mailbox-write-permission.md#4-consequences), "Key custody"): a refusal is not charged
+  to any bucket, so a prober learns custody at the request rate of the defaults: 10 a second after a burst of 20 per
+  connection, 160 a second per source prefix and 5 120 a second per node. Each probe costs one custodian lookup,
+  measured at 29.5 to 33.2 us in release (ADR 0021 section 2.14), so probes cost the node at most 5 120 x 33 us, about
+  0.17 CPU-seconds a second, and nothing is stored for a refused one. A hit is charged: one prefix gets a burst of 20 and
+  then 100 tickets an hour over all targets, and a burst of 5 and then 10 an hour per target. The `Register` limiter of
+  L03 does not apply here: `ReserveIntro` runs in the read class and has its own limiter. Pinned by
+  `a_prober_from_one_prefix_learns_custody_at_the_request_rate_and_nothing_else_is_charged`
+  (`crates/node/tests/integration/intro_node.rs`): more than 20 refused `ReserveIntro` from one prefix are all
+  `DENIED`, a custodian `ReserveIntro` from the same prefix still gets a ticket, and `FetchBundle` for the unserved
+  device answers `NOT_FOUND`.
 - *Why a residual:* the directory answers `NOT_FOUND` for a bundle the node does not hold
-  (`crates/node/src/directory/service.rs`, `fetch_bundle`), so equalising `ReserveIntro` alone hides nothing. Whether
-  custody must stay secret at all is the question for the user on this row, which also reconciles spec §4.5.8
-  with ADR 0014 section 2.11.
-- *Host:* "Node: verify the Register signature outside the store mutex and rate-limit Register", slice M1.3.
+  (`crates/node/src/directory/service.rs`, `fetch_bundle`), so equalising `ReserveIntro` alone hides nothing: custody of
+  a bundle is public anyway. Spec section 4.5.8 and ADR 0014 section 2.11 now say the same thing: the pool state an
+  answer does not reveal is the one-time prekey count and the requester's rate state, and whether the node holds a
+  device's bundle is public through `FetchBundle`.
+- *Host:* "Node: verify the Register signature outside the store mutex and rate-limit Register", slice M1.3, which
+  carries the row, the user's sign-off and the pinning test.
 - *Closing card:* the title card of L10, slice M2.6, Gate M2. Gate M2 depends on it: yes.
 
 **L11, recovery from a stale node, MEDIUM.**
@@ -197,13 +266,21 @@ the host blocks and asks the user. Gate M2 means the "Gate M2" card, and "depend
 
 **L14, mailbox slots, MEDIUM.**
 
-- *Exploit:* on a node that opted in, a registration takes one slot of `--max-mailboxes`, costs one fresh key and is never
-  released: `MailboxRegistry::remove` has no caller outside tests (`crates/node/src/registry.rs`). One connection fills
-  the 1 024 slots a 1 GiB node holds at the floor of the byte share in about 100 s, at 10 per second after a burst of 20;
-  a prefix does it in under 5 s, at 160 per second after a burst of 320. Every new mailbox is then refused
+- *Exploit:* on a node that opted in, a registration takes one slot of `--max-mailboxes`, costs one fresh key, one
+  signature check and one accepted commit, and is never released: `MailboxRegistry::remove` has no caller outside tests
+  (`crates/node/src/registry.rs`). A 1 GiB node holds 1 024 slots at the floor of the byte share. The `Register` limiter
+  of L03 lets one source prefix fill them in about 16 hours (a burst of 64, then 60 an hour); several prefixes fill
+  them in proportion, and 16 prefixes fill them with their bursts alone (16 x 64 = 1 024), which costs the node about
+  1 024 accepted commits of about 1 ms each under the store mutex (ADR 0021 section 2.14). A connection is no longer a
+  figure of its own, because the limiter counts per prefix. Every new mailbox is then refused
   (`RegisterRefusal::QuotaExceeded`, `admit_new`, same file) until the owner acts. Mailboxes that exist keep working.
-- *Current bound:* the slots are the owner's `--max-mailboxes`; a node that did not opt in takes none. Register has no
-  rate limit of its own until the card of L03 sets one.
+- *Current bound* ([ADR 0021 section 4](../adr/0021-mailbox-write-permission.md#4-consequences), "Mailbox slots"): the
+  slots are the owner's `--max-mailboxes`, and a node with closed admission, the default, never adds a mailbox; the rate
+  at which an open node gives them away is the `Register` limiter of each source prefix, above. Pinned by
+  `a_new_mailbox_over_the_quota_is_refused_and_nothing_is_removed` (`crates/node/src/registration/tests.rs`) and
+  `a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below`
+  (`crates/node/tests/integration/registration.rs`). The row still says that the user's sign-off is pending, so this
+  outcome is not complete until it is signed.
 - *Why a residual:* removing a registration is open point O3 of ADR 0021. A node cannot tell an abandoned mailbox from a
   quiet one, because a mailbox names no account and delivery mailboxes have no time-based expiry
   ([spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)), so this needs a decision, not a limit.

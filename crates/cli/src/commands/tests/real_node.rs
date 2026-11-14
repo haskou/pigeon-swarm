@@ -36,6 +36,7 @@ fn args(account: &OneDevice, profile: std::path::PathBuf, mode: RecoverMode) -> 
         node: account.address.clone(),
         one_time_prekeys: 2,
         mode,
+        accept_data_loss: false,
         first_run: pigeon_sdk::profile::FirstRunChoice::FollowSelection,
     }
 }

@@ -37,6 +37,9 @@ use crate::{
 };
 
 mod rounds;
+mod stuck;
+
+pub use self::stuck::StuckExit;
 
 // The recovery that meets `CONFLICT` settles with the same rounds (card PS-400).
 pub(super) use self::rounds::{Intent, Settled, settle};
@@ -219,22 +222,55 @@ impl RecoveryCandidate {
         password: &[u8],
     ) -> Result<Option<Opened<C::Node>>, RecoveryError> {
         let profile = Profile::open_unconfirmed_with_seed(database_path, password, &self.seed)?;
+        self.settle_opened(profile, connector, Settling::Unconfirmed)
+            .await
+    }
+
+    /// The rest of [`open_for_settling`](Self::open_for_settling), for the
+    /// profile it opened, or that the exit of a stuck publication opened
+    /// (`stuck`): the refusals of `mode`, the candidate made ready to settle,
+    /// the connection and, for an unconfirmed profile that kept no list, its
+    /// removal.
+    async fn settle_opened<C: DirectoryConnector>(
+        self,
+        profile: Profile,
+        connector: &C,
+        mode: Settling,
+    ) -> Result<Option<Opened<C::Node>>, RecoveryError> {
         let kept_a_list = profile.has_kept_records()?;
-        if !kept_a_list && !profile.made_by_recovery()? {
-            return Err(RecoveryError::NotARecoveryLeftover);
-        }
-        if kept_a_list && !profile.listing_unconfirmed()? {
-            return Err(RecoveryError::ListingAlreadyConfirmed);
+        if mode == Settling::Unconfirmed {
+            if !kept_a_list && !profile.made_by_recovery()? {
+                return Err(RecoveryError::NotARecoveryLeftover);
+            }
+            if kept_a_list && !profile.listing_unconfirmed()? {
+                return Err(RecoveryError::ListingAlreadyConfirmed);
+            }
         }
         let unfinished = Unfinished::of(self, &profile);
         let mut directory = unfinished.connect(connector).await?;
-        if kept_a_list {
+        // A stuck profile keeps no list when it is a linked device's, and its
+        // key is listed: it is never the leftover of a recovery that sent
+        // nothing, whatever it kept.
+        if kept_a_list || mode == Settling::Stuck {
             return Ok(Some((profile, unfinished, directory)));
         }
         ensure_leftover_unlisted(&mut directory, &unfinished.context(&profile)).await?;
         discard_new_profile(profile);
         Ok(None)
     }
+}
+
+/// What a profile is opened for when it is settled.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Settling {
+    /// The finishing or the giving up of an unconfirmed recovery (ADR 0025
+    /// 2.8.4): the profile must be a recovery's leftover, and unconfirmed when
+    /// it kept a list.
+    Unconfirmed,
+    /// The exit of a publication stuck beyond the window (`stuck`): the profile
+    /// is a recovery's or a linked device's, its listing is confirmed or its
+    /// key is listed, and it is never removed as one that sent nothing.
+    Stuck,
 }
 
 /// An unfinished recovery ready to be settled: its profile, what the rounds

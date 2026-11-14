@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     new_device_draft::publish::PublishKeysError,
-    profile::{ProfileError, pending_publication::PublicationState},
+    profile::{NodeFaultCause, ProfileError, pending_publication::PublicationState},
 };
 
 /// The bytes of `publication.signed.v1` for these numbers: the format byte 1 and
@@ -106,12 +106,15 @@ async fn a_floor_beyond_the_window_is_a_node_fault_that_names_the_node_and_signs
 
     let outcome = scene.publish(2).await;
 
-    let Err(PublishKeysError::Profile(ProfileError::PublicationNodeFault { node_address })) =
-        outcome
+    let Err(PublishKeysError::Profile(ProfileError::PublicationNodeFault {
+        node_address,
+        cause,
+    })) = outcome
     else {
         panic!("a floor beyond the window is a node fault");
     };
     assert_eq!(node_address, NODE_ADDRESS);
+    assert_eq!(cause, NodeFaultCause::BeyondWindow);
     assert_eq!(
         scene.node.requests(Kind::Bundle).len(),
         1,

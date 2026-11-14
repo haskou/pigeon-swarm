@@ -795,6 +795,29 @@ fn recover_refuses_finish_and_give_up_together() {
 }
 
 #[test]
+fn accept_data_loss_is_taken_with_give_up_only() {
+    let base = ["recover", "--profile", "p", "--node", NODE];
+    let plain = recover(&[&base[..], &["--give-up"]].concat());
+    let accepted = recover(&[&base[..], &["--give-up", "--accept-data-loss"]].concat());
+    assert!(!plain.accept_data_loss, "never accepted by default");
+    assert!(accepted.accept_data_loss);
+    for refused in [
+        vec!["--accept-data-loss"],
+        vec!["--finish", "--accept-data-loss"],
+        vec!["--resume", "--accept-data-loss"],
+    ] {
+        let error = refusal(&[&base[..], &refused[..]].concat());
+        assert!(
+            matches!(
+                error.kind(),
+                ErrorKind::MissingRequiredArgument | ErrorKind::ArgumentConflict
+            ),
+            "{refused:?}: {error}"
+        );
+    }
+}
+
+#[test]
 fn only_the_password_only_flag_gives_the_password_only_choice() {
     assert_eq!(
         create_identity(&create_base()).first_run,

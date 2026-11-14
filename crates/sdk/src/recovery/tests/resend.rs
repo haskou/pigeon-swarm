@@ -14,7 +14,10 @@ use super::TestClock;
 use crate::{
     directory::DirectoryClient,
     error::SdkError,
-    profile::{ProfileError, own_observation::tests::Scene, pending_publication::RECORD_NAME},
+    profile::{
+        NodeFaultCause, ProfileError, own_observation::tests::Scene,
+        pending_publication::RECORD_NAME,
+    },
     recovery::{
         RecoveryError,
         publication::{KeysRequest, ToPublish, publish_device_keys, sign_publication, to_publish},
@@ -393,11 +396,15 @@ async fn a_floor_beyond_the_window_is_a_node_fault_and_signs_and_writes_nothing(
 
     let outcome = kept.resume(&mut directory).await;
 
-    let Err(RecoveryError::Profile(ProfileError::PublicationNodeFault { node_address })) = outcome
+    let Err(RecoveryError::Profile(ProfileError::PublicationNodeFault {
+        node_address,
+        cause,
+    })) = outcome
     else {
         panic!("a floor beyond the window is a node fault");
     };
     assert_eq!(node_address, ADDRESS);
+    assert_eq!(cause, NodeFaultCause::BeyondWindow);
     let sent = directory.into_node().requests;
     assert_eq!(
         sent.len(),
@@ -545,4 +552,50 @@ async fn a_stale_batch_is_signed_again_with_new_keys_and_the_bundle_is_kept() {
         Some(counter_record(1, 2)),
         "only the batch rose"
     );
+}
+
+#[tokio::test]
+async fn a_profile_made_again_on_the_path_holds_no_signed_floor_record() {
+    // The signed floor is per profile, not per key (ADR 0014 section 2.6 rule
+    // (a)): the exit of a stuck publication removes the whole profile, and the
+    // profile a recovery makes on the same path starts with no record, so the
+    // fresh key signs its first bundle at version 1.
+    let scene = Scene::new();
+    let account = scene.profile.stored_account().unwrap();
+    let keys = scene.keys();
+    publish_device_keys(
+        &mut DirectoryClient::new(taking_both()),
+        &scene.profile,
+        ToPublish::Fresh,
+        &request(&account, &keys),
+    )
+    .await
+    .unwrap();
+    // A publication that went through deletes its record; the floor is the one
+    // that stays and carries the signed numbers.
+    assert!(
+        scene
+            .profile
+            .stored_signed_floor_record()
+            .unwrap()
+            .is_some(),
+        "the profile holds the floor it signed"
+    );
+    let Scene {
+        directory,
+        path,
+        profile,
+        ..
+    } = scene;
+
+    crate::recovery::discard::discard_new_profile(profile);
+    let again = crate::profile::Profile::open_or_create(
+        &path,
+        b"a password for the profile made again",
+        b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+    )
+    .unwrap();
+
+    assert_eq!(again.stored_signed_floor_record().unwrap(), None);
+    drop(directory);
 }

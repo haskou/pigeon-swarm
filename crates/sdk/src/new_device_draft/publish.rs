@@ -43,8 +43,11 @@
 //! per message and only inside the window of
 //! `profile::pending_publication::exits` (ADR 0014 section 2.6 rule (b)); a
 //! floor beyond the window is [`PublishKeysError::Profile`] with
-//! `ProfileError::PublicationNodeFault`, and the caller tries another node. A
-//! record without private prekeys was never sent and is replaced. A profile that holds private prekeys and no
+//! `ProfileError::PublicationNodeFault` and the cause `BeyondWindow`, which the
+//! exit of a stuck publication
+//! (`recovery::RecoveryCandidate::give_up_stuck_publication`) proves again before
+//! it gives the key up. A record without private prekeys was never sent and is
+//! replaced. A profile that holds private prekeys and no
 //! record has published ([`PublishKeysError::AlreadyPublished`]). A record
 //! made for another node than the one asked is refused
 //! ([`PublishKeysError::PendingForAnotherNode`]): its batch is signed for the

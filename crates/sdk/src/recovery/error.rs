@@ -16,6 +16,7 @@ use pigeon_store::error::StoreError;
 use crate::{
     error::{SdkError, TransportError},
     identity::ReconcileError,
+    new_device_draft::PublishKeysError,
     profile::{ProfileError, pending_publication::DeviceNotListed},
 };
 
@@ -145,6 +146,44 @@ pub enum RecoveryError {
         /// The peer id of that node.
         node_peer_id: Vec<u8>,
     },
+    /// The exit of a stuck publication
+    /// ([`give_up_stuck_publication`](super::RecoveryCandidate::give_up_stuck_publication))
+    /// found a profile that has no publication in progress, or whose listing is
+    /// unconfirmed: it is not stuck beyond the window, so nothing was signed or
+    /// sent and the profile is kept. A published profile is a working device (use
+    /// the revocation of its own key), a profile with nothing sent resumes, and
+    /// an unconfirmed one is settled by [`give_up`](super::RecoveryCandidate::give_up).
+    #[error("this profile has no publication stuck beyond the re-sign window; nothing was changed")]
+    PublicationNotStuck,
+    /// The [`RemovalPreview`](super::RemovalPreview) given to the exit was read
+    /// from another profile (another account, device key or device id). Nothing
+    /// was signed or sent.
+    #[error("the preview was made for another profile; nothing was signed")]
+    PreviewForAnotherProfile,
+    /// The profile holds more data, in some family, than the preview the user
+    /// confirmed showed: it arrived after the preview. Nothing was signed or
+    /// sent; read a new preview and confirm it again.
+    #[error("the profile holds more data than the preview showed; nothing was signed")]
+    PreviewOlderThanTheData,
+    /// A profile whose own key is revoked in what it kept (an earlier exit
+    /// signed the revocation and lost the answer) is removed only after a
+    /// verified list that a node serves shows the key revoked, and the node
+    /// serves none that does. The profile is kept and nothing more is signed:
+    /// the device is removed already, so the engine signs no list for it. The way
+    /// out is another device of the account: it revokes this key (or the user
+    /// recovers on another path and revokes it there), and the same call then
+    /// removes the profile.
+    #[error(
+        "the node does not serve a list that revokes this device's key, and the revocation \
+         this profile kept never reached a node; the profile is kept: revoke this device's \
+         key from another device of the account (or recover on another path and revoke it \
+         there), then run the same command again"
+    )]
+    RevocationNotServed,
+    /// The linked profile's own publication could not be resent: a refusal that
+    /// is not one of the profile's or the transport's.
+    #[error(transparent)]
+    LinkedPublication(PublishKeysError),
     /// The node connection failed or a record could not be built or kept; the
     /// node did not serve back a list it took (`SdkError::NotServedBack`).
     ///
@@ -183,6 +222,18 @@ impl From<ReconcileError> for RecoveryError {
                 Self::Sdk(SdkError::Store(StoreError::OwnRecordsMalformed))
             }
             ReconcileError::Sdk(error) => Self::Sdk(error),
+        }
+    }
+}
+
+impl From<PublishKeysError> for RecoveryError {
+    /// The publication of a linked profile, read as the recovery's own errors
+    /// where they have one, so a node fault is one value on both paths.
+    fn from(error: PublishKeysError) -> Self {
+        match error {
+            PublishKeysError::Profile(profile) => Self::Profile(profile),
+            PublishKeysError::Sdk(sdk) => Self::Sdk(sdk),
+            other => Self::LinkedPublication(other),
         }
     }
 }

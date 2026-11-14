@@ -25,9 +25,10 @@
 //! that is signed again: the bundle and a new batch above the floor the node
 //! reports, once per message and only inside the window of
 //! `profile::pending_publication::exits` (ADR 0014 section 2.6 rule (b)); beyond
-//! it the answer is `ProfileError::PublicationNodeFault` and the next node is
-//! tried. A publication kept for a node that never returns still has no way out
-//! in this version (ADR 0014 section 2.9).
+//! it the answer is `ProfileError::PublicationNodeFault`, with its cause. A
+//! floor beyond the window is the case of the exit of a stuck publication
+//! (`finish::stuck`, ADR 0014 section 2.9): the user confirms what it removes,
+//! and the key is given up under the recovery gate.
 
 use pigeon_core::{
     account::Account,

@@ -111,11 +111,26 @@ pub(super) fn recover() -> Command {
             Arg::new(id::GIVE_UP)
                 .long("give-up")
                 .help(
-                    "Give up the unconfirmed profile that an earlier recovery left at \
-                     `--profile`: revoke this device's key and remove the profile",
+                    "Give up the profile that an earlier recovery left at `--profile`: revoke \
+                     this device's key and remove the profile. A profile whose publication is \
+                     stuck beyond the re-sign window is shown first and given up only with \
+                     `--accept-data-loss`",
                 )
                 .action(ArgAction::SetTrue)
+                // `requires` on the accept flag is satisfied by the default `false`
+                // of a switch, so the dependency is declared from this side: a
+                // switch that was given has the value "true".
+                .required_if_eq(id::ACCEPT_DATA_LOSS, "true")
                 .conflicts_with_all([id::FINISH, id::RESUME]),
+        )
+        .arg(
+            Arg::new(id::ACCEPT_DATA_LOSS)
+                .long("accept-data-loss")
+                .help(
+                    "With `--give-up`: accept that the profile shown is removed with what it \
+                     holds, and give it up",
+                )
+                .action(ArgAction::SetTrue),
         )
         .arg(
             Arg::new(id::RESUME)

@@ -189,7 +189,9 @@ pub enum RecoverMode {
     /// kept, so that the device is listed and its keys are published.
     Finish,
     /// `--give-up`: revoke the device of an unconfirmed profile and remove the
-    /// profile.
+    /// profile; also the exit of a confirmed or linked profile whose
+    /// publication is stuck beyond the re-sign window, behind
+    /// [`RecoverArgs::accept_data_loss`].
     GiveUp,
     /// `--resume`: publish the bundle and the one-time prekeys of a profile
     /// whose listing the node already shows, sending the same signed bytes
@@ -216,6 +218,11 @@ pub struct RecoverArgs {
     pub one_time_prekeys: usize,
     /// What to do with the profile.
     pub mode: RecoverMode,
+    /// `--accept-data-loss`, which only `--give-up` takes: the user accepts that
+    /// a profile whose publication is stuck beyond the re-sign window is removed
+    /// with the data it holds, which `--give-up` shows first and otherwise
+    /// stops without signing anything (card PS-1098).
+    pub accept_data_loss: bool,
     /// The first-run choice of the profile a plain recovery makes:
     /// `--password-only` gives [`FirstRunChoice::PasswordOnlyIfStoreCannotAnswer`],
     /// its absence [`FirstRunChoice::FollowSelection`] (ADR 0008 section 2.3

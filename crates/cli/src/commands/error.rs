@@ -123,6 +123,16 @@ pub enum CommandError {
          with `recover --resume`, with the same --profile and --node, the password and the seed"
     )]
     ListingConfirmed,
+    /// `recover --give-up` found a profile whose publication is stuck beyond the
+    /// re-sign window and was not given `--accept-data-loss`: the profile is
+    /// kept and nothing was signed or sent. What would be removed was printed
+    /// (card PS-1098).
+    #[error(
+        "this profile's publication is stuck beyond the re-sign window; what giving it up \
+         removes is listed above and nothing was changed: if you accept that loss, run the \
+         same command again with `--accept-data-loss`, then run `recover` again"
+    )]
+    StuckNeedsAcceptance,
     /// `recover --finish` ended with the profile removed: the node's list
     /// revokes this device's key, or the profile never sent anything. The
     /// device is not recovered; a plain `recover` on the same path makes a new

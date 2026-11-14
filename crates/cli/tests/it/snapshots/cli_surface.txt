@@ -539,7 +539,10 @@ Options:
           Settle the unconfirmed profile that an earlier recovery left at `--profile`: list this device and publish its keys
 
       --give-up
-          Give up the unconfirmed profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile
+          Give up the profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile. A profile whose publication is stuck beyond the re-sign window is shown first and given up only with `--accept-data-loss`
+
+      --accept-data-loss
+          With `--give-up`: accept that the profile shown is removed with what it holds, and give it up
 
       --resume
           Publish the bundle and the one-time prekeys of the profile an earlier recovery left at `--profile`, once the node lists this device: the same signed bytes again when an earlier attempt had started; it signs no device list
@@ -572,7 +575,9 @@ Options:
       --finish
           Settle the unconfirmed profile that an earlier recovery left at `--profile`: list this device and publish its keys
       --give-up
-          Give up the unconfirmed profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile
+          Give up the profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile. A profile whose publication is stuck beyond the re-sign window is shown first and given up only with `--accept-data-loss`
+      --accept-data-loss
+          With `--give-up`: accept that the profile shown is removed with what it holds, and give it up
       --resume
           Publish the bundle and the one-time prekeys of the profile an earlier recovery left at `--profile`, once the node lists this device: the same signed bytes again when an earlier attempt had started; it signs no device list
       --password-only
@@ -615,7 +620,10 @@ Options:
           Settle the unconfirmed profile that an earlier recovery left at `--profile`: list this device and publish its keys
 
       --give-up
-          Give up the unconfirmed profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile
+          Give up the profile that an earlier recovery left at `--profile`: revoke this device's key and remove the profile. A profile whose publication is stuck beyond the re-sign window is shown first and given up only with `--accept-data-loss`
+
+      --accept-data-loss
+          With `--give-up`: accept that the profile shown is removed with what it holds, and give it up
 
       --resume
           Publish the bundle and the one-time prekeys of the profile an earlier recovery left at `--profile`, once the node lists this device: the same signed bytes again when an earlier attempt had started; it signs no device list

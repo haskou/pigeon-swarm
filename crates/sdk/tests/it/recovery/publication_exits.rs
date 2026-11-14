@@ -8,6 +8,8 @@
 //! keeps is the one it accepted. The signed counter and the one transaction of
 //! a re-sign are proven in-crate (`profile::pending_publication`).
 
+use pigeon_sdk::profile::NodeFaultCause;
+
 use super::{
     resume_publication::{
         batch_sequence, bundle_and_batch, bundle_version, purged_after_a_stop, resume_over,
@@ -49,10 +51,15 @@ async fn a_floor_at_the_end_of_the_window_is_signed_above_and_a_second_stale_ans
     .err()
     .unwrap();
 
-    let RecoveryError::Profile(ProfileError::PublicationNodeFault { node_address }) = error else {
+    let RecoveryError::Profile(ProfileError::PublicationNodeFault {
+        node_address,
+        cause,
+    }) = error
+    else {
         panic!("the second stale answer is a node fault: {error}");
     };
     assert_eq!(node_address, address);
+    assert_eq!(cause, NodeFaultCause::StaleAfterResign);
     let bundles = connector.bundles_sent();
     assert_eq!(bundles.len(), 2, "the kept bundle, then one signed again");
     assert_eq!(bundles[0], bundle);
@@ -78,10 +85,15 @@ async fn a_floor_one_above_the_window_is_a_node_fault_that_signs_nothing_and_the
         .err()
         .unwrap();
 
-    let RecoveryError::Profile(ProfileError::PublicationNodeFault { node_address }) = error else {
+    let RecoveryError::Profile(ProfileError::PublicationNodeFault {
+        node_address,
+        cause,
+    }) = error
+    else {
         panic!("a floor beyond the window is a node fault: {error}");
     };
     assert_eq!(node_address, address);
+    assert_eq!(cause, NodeFaultCause::BeyondWindow);
     assert_eq!(
         beyond.bundles_sent(),
         vec![bundle.clone()],
@@ -119,7 +131,10 @@ async fn a_stale_answer_with_no_floor_is_a_node_fault_that_signs_nothing() {
     assert!(
         matches!(
             error,
-            RecoveryError::Profile(ProfileError::PublicationNodeFault { .. })
+            RecoveryError::Profile(ProfileError::PublicationNodeFault {
+                cause: NodeFaultCause::NoCurrentReported,
+                ..
+            })
         ),
         "{error}"
     );

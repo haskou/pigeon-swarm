@@ -307,7 +307,8 @@ itself, so every later `send` and `receive` needs the password alone.
 | `--node <multiaddr>` | yes | none | A node that holds the account's records: an address ending in `/p2p/<peer-id>`. The new device list and the bundle are published there. |
 | `--one-time-prekeys <n>` | no | `100` | How many one-time prekeys to publish. One batch holds at most 100. `--give-up` publishes none, and `--resume` ignores it when it sends again a batch an earlier attempt signed. |
 | `--finish` | no | off | Settle the unconfirmed profile that an earlier recovery left at `--profile`: the device is listed and its keys are published (see below). Cannot be combined with `--give-up` or `--resume`. |
-| `--give-up` | no | off | Give up the unconfirmed profile that an earlier recovery left at `--profile`: the device's key is revoked and the profile is removed (see below). Cannot be combined with `--finish` or `--resume`. |
+| `--give-up` | no | off | Give up the profile that an earlier recovery left at `--profile`: the device's key is revoked and the profile is removed (see below). A profile whose publication is stuck beyond the re-sign window is shown first and given up only with `--accept-data-loss`. Cannot be combined with `--finish` or `--resume`. |
+| `--accept-data-loss` | no | off | Only with `--give-up`: accept that a profile whose publication is stuck beyond the re-sign window is removed with the data it holds, and give it up. Without it the command prints what would be removed and stops with nothing signed or sent. |
 | `--resume` | no | off | Publish the bundle and the one-time prekeys of the profile that an earlier recovery left at `--profile`, once the node lists this device; signs no device list (see below). Cannot be combined with `--finish` or `--give-up`. |
 | `--password-only` | no | off | As for `create-identity`: when the system key store is there but cannot answer now, make the profile with the password alone (tier T2) instead of stopping. Cannot be combined with `--finish`, `--give-up` or `--resume`, which make no profile. |
 
@@ -381,14 +382,49 @@ password is wrong:
   active holder of its id, when the profile published its keys already, when the
   publication in progress was signed for another node (the batch is signed for one
   node only: run `--resume` against that node), and when the node answers the
-  repeat with a refusal. A bundle that a node answers as `STALE` after the device's
-  key was displaced and purged, and a publication pending for a node that never
-  comes back, have no way out in this version (ADR 0014 section 8, the amendment of
-  2026-11-05 on the residual of the resend of a signed bundle and batch).
+  repeat with a refusal. A bundle that a node answers as `STALE` with a floor
+  beyond the re-sign window is ended by `--give-up` (see below). A publication
+  pending for a node that never comes back has no way out in this version (ADR
+  0014 section 8, the amendment of 2026-11-11).
 
-A profile whose listing is confirmed already is refused by `--finish` and
-`--give-up` (`the listing of this profile is confirmed already`, which points to
-`--resume`) and kept. When a recovery stops because the
+### A publication stuck beyond the re-sign window
+
+A profile restored from a backup, or one whose key went on in another copy, can
+keep a bundle that a node answers as `STALE` with a floor more than 1 024 above
+the highest number this profile signed. No signature of this profile can answer
+that, so `--resume` (and `--finish`) refuse it with `the node ... refused the
+publication`, naming `recover --give-up`. Nothing is signed or removed by that
+refusal: the number a node reports is not signed, so one wrong node could
+otherwise make you lose a profile. Run `--give-up` on the profile, with the same
+`--profile` and `--node`:
+
+1. Without `--accept-data-loss` it prints, on standard error, what giving the
+   profile up removes: the device and its fingerprint, and the number of stored
+   contacts, accepted correspondents, write grants, contacts with a stored
+   session and registered mailboxes. A recovery from the seed rebuilds the
+   account, not these. It also says that a key that published after the backup
+   is revoked too, in every copy. The command then exits 1 and signs and sends
+   nothing.
+2. With `--accept-data-loss` it reads the profile again and refuses (exit 1,
+   nothing signed) when it holds more than was shown. Then it sends the kept
+   publication again at the node it was signed for. If that node takes it, or the
+   floor is inside the window, nothing is revoked, the profile is kept and the
+   command prints `publication-resumed`. Only the same beyond-window answer goes
+   on: the device's key is revoked, and the profile is removed only after a list
+   that a node serves shows the key revoked. Standard output gets
+   `account-id <hex>` and `profile-removed key-revoked`.
+3. Run a plain `recover` on the same path: it makes a new profile with a fresh
+   key. The old key stays revoked, in every copy.
+
+If the answer to the revocation was lost, run the same command again: it keeps the
+revocation it signed and removes the profile once a node serves it. If the revocation
+never reached a node, the command says the node serves no list that revokes the key
+and keeps the profile: revoke this device's key from another device of the account (or
+recover on another path and revoke it there), then run the same command again.
+
+A profile whose listing is confirmed already, and whose publication is not stuck,
+is refused by `--finish` and `--give-up` (`the listing of this profile is
+confirmed already`, which points to `--resume`) and kept. When a recovery stops because the
 list the node serves revokes this device's key, or another device took the device
 id this device chose, the message says exactly that and points to `--finish`
 (which removes the profile in that case) and `--give-up`; run a plain `recover`

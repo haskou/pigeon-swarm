@@ -1186,5 +1186,6 @@ mod conflict_merge;
 mod device_list_reconcile;
 mod finish;
 mod publication_exits;
+mod restored_beyond_window;
 mod resume;
 mod resume_publication;

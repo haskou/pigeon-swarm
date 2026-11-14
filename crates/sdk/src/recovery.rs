@@ -40,6 +40,17 @@
 //!    [`RecoveryCandidate::give_up`] settle it behind the [`GateResult`] of
 //!    the password or presence check, on the list a node serves.
 //!
+//! 5. A profile whose listing is confirmed, or a linked device's, can keep a
+//!    publication that a node answers `STALE` with a floor beyond the re-sign
+//!    window (a profile restored from a backup, whose key went on in another
+//!    copy): nothing of it can be signed again and no gate reaches it.
+//!    [`RecoveryCandidate::preview_stuck_publication`] shows the user what the
+//!    exit would remove ([`RemovalPreview`]), and
+//!    [`RecoveryCandidate::give_up_stuck_publication`] gives the key up under the
+//!    same gate and removes the profile, after it proved the refusal again at the
+//!    node of the kept publication (ADR 0014 section 2.9; spec section 3.8.9).
+//!    The user then recovers again on the same path, with a fresh key.
+//!
 //! The account state and the history are recovered from the swarms by a later
 //! card (PS-684). Module graph: `error`, `fetch`, `gate` ← `candidate` ←
 //! `listing` ← `discard` ← `publication` ← `activate` ← `resume` ← `finish`.
@@ -85,9 +96,10 @@ impl TypedSeedProof {
     }
 }
 
+pub use crate::profile::RemovalPreview;
 pub use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
 pub use activate::Recovered;
 pub use candidate::{RecoveryCandidate, begin_recovery};
 pub use error::RecoveryError;
-pub use finish::{Finish, Removal};
+pub use finish::{Finish, Removal, StuckExit};
 pub use gate::GateResult;

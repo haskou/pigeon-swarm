@@ -13,7 +13,7 @@
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     Libp2pConnector, RecoveryError,
-    recovery::{Finish, GateResult, Removal},
+    recovery::{Finish, GateResult, Removal, StuckExit},
 };
 use zeroize::Zeroizing;
 
@@ -99,13 +99,22 @@ pub async fn finish(
 }
 
 /// `recover --give-up`: finds the account of `typed_seed`, shows it, and gives up
-/// the unconfirmed profile at `args.profile`: a list that revokes its key is
+/// the profile at `args.profile`.
+///
+/// An unconfirmed profile is given up as before: a list that revokes its key is
 /// signed and published, and the profile is removed only after a list the node
-/// serves shows the key revoked. Standard output gets the account id and the
-/// word that says why the profile went.
+/// serves shows the key revoked. A confirmed or linked profile whose
+/// publication is in progress is the exit of a publication stuck beyond the
+/// re-sign window (card PS-1098): what the exit would remove is printed first,
+/// and without `--accept-data-loss` the command stops there with nothing signed
+/// or sent. With the flag the SDK proves the refusal again at the node of the
+/// kept publication and goes on only when it is the beyond-window one. Standard
+/// output gets the account id and the word that says what happened.
 ///
 /// # Errors
-/// As [`finish`], without the bundle; the profile is kept on every error.
+/// As [`finish`], without the bundle; [`CommandError::StuckNeedsAcceptance`]
+/// for a stuck profile and no `--accept-data-loss`; the profile is kept on every
+/// error.
 pub async fn give_up(
     args: &RecoverArgs,
     password: &[u8],
@@ -113,15 +122,63 @@ pub async fn give_up(
     notes: &mut impl std::io::Write,
 ) -> Result<(), CommandError> {
     let (candidate, account_id) = find_account(args, typed_seed, notes).await?;
-    let removal = candidate
-        .give_up(
+    let stuck = match candidate.preview_stuck_publication(&args.profile.profile, password) {
+        Ok(preview) => Some(preview),
+        // Any other state is the giving up of an unconfirmed recovery, which
+        // keeps every refusal of its own.
+        Err(RecoveryError::PublicationNotStuck) => None,
+        Err(other) => return Err(settle_refused(other)),
+    };
+    let Some(preview) = stuck else {
+        let removal = candidate
+            .give_up(
+                &Libp2pConnector,
+                &args.profile.profile,
+                password,
+                GateResult::PasswordVerified,
+            )
+            .await
+            .map_err(settle_refused)?;
+        return report_removal(notes, &account_id, removal);
+    };
+    writeln!(notes, "{preview}")?;
+    if !args.accept_data_loss {
+        return Err(CommandError::StuckNeedsAcceptance);
+    }
+    let exit = candidate
+        .give_up_stuck_publication(
             &Libp2pConnector,
             &args.profile.profile,
             password,
             GateResult::PasswordVerified,
+            preview,
+            &SystemClock,
         )
         .await
         .map_err(settle_refused)?;
+    match exit {
+        StuckExit::Removed(removal) => report_removal(notes, &account_id, removal),
+        StuckExit::Resumed => {
+            tracing::info!("stuck publication went through: nothing was revoked");
+            notes.write_all(PUBLICATION_RESUMED_NOTE.as_bytes())?;
+            write_publication_resumed(&mut std::io::stdout().lock(), &account_id)
+                .map_err(CommandError::Output)
+        }
+    }
+}
+
+/// What the exit says when the resend it makes first was taken by the node: the
+/// profile is not stuck, so nothing was revoked and nothing was removed.
+const PUBLICATION_RESUMED_NOTE: &str = "The node took the publication again, so this device is \
+    not stuck: nothing was revoked and the profile was kept.\n";
+
+/// Tells the user, on standard output and in the notes, that the profile was
+/// removed and why.
+fn report_removal(
+    notes: &mut impl std::io::Write,
+    account_id: &str,
+    removal: Removal,
+) -> Result<(), CommandError> {
     tracing::info!(
         reason = removal_word(removal),
         "recovery given up: profile removed"
@@ -133,8 +190,17 @@ pub async fn give_up(
         )
         .as_bytes(),
     )?;
-    write_given_up(&mut std::io::stdout().lock(), &account_id, removal)
-        .map_err(CommandError::Output)
+    write_given_up(&mut std::io::stdout().lock(), account_id, removal).map_err(CommandError::Output)
+}
+
+/// What `recover --give-up` prints when the resend of a stuck profile was taken:
+/// the account id and the word, one line each.
+fn write_publication_resumed(
+    out: &mut impl std::io::Write,
+    account_id: &str,
+) -> std::io::Result<()> {
+    writeln!(out, "account-id {account_id}")?;
+    writeln!(out, "publication-resumed")
 }
 
 /// What `recover --finish` and `recover --resume` print once the device is
@@ -214,6 +280,27 @@ mod tests {
             "account-id ab\nprofile-removed key-revoked\n\
              account-id cd\nprofile-removed nothing-was-sent\n"
         );
+    }
+
+    #[test]
+    fn a_stuck_profile_that_the_node_took_again_prints_the_account_and_the_word_for_scripts() {
+        let mut out = Vec::new();
+
+        write_publication_resumed(&mut out, "ab").unwrap();
+
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "account-id ab\npublication-resumed\n"
+        );
+    }
+
+    #[test]
+    fn the_refusal_without_the_flag_names_the_flag_and_says_nothing_was_changed() {
+        let text = CommandError::StuckNeedsAcceptance.to_string();
+
+        assert!(text.contains("`--accept-data-loss`"), "{text}");
+        assert!(text.contains("nothing was changed"), "{text}");
+        assert!(text.contains("run `recover` again"), "{text}");
     }
 
     #[test]

@@ -71,18 +71,17 @@ pub enum ProfileError {
     SignedFloorMalformed,
     /// A node answered `STALE` to a resent bundle or batch and no signature of
     /// this device can answer it (ADR 0014 section 2.6 rule (b), spec section 1,
-    /// decision row "Re-sign window and publication exits"): the floor it
-    /// reported is more than 1 024 above the highest number this device signed,
-    /// it reported none, there is no number above it, or it answered `STALE` to
-    /// the bytes signed again. Nothing was signed or written for that answer;
-    /// the node at `node_address` (the address the publication was kept for) is
-    /// at fault, and the publication goes on at another node.
-    #[error(
-        "the node at {node_address} refused the publication with a floor this device cannot answer"
-    )]
+    /// decision row "Re-sign window and publication exits"). `cause` says why;
+    /// nothing was signed or written for that answer. The node at
+    /// `node_address` (the address the publication was kept for) is at fault, or
+    /// this profile is a restored copy whose key went on after the backup; the
+    /// message of the cause says what to do. Public data only.
+    #[error("the node at {node_address} refused the publication: {cause}")]
     PublicationNodeFault {
         /// The address of the node the publication is signed for.
         node_address: String,
+        /// Why no signature of this device answers the node.
+        cause: NodeFaultCause,
     },
     /// The publication record, the signed counter or the sealed private
     /// prekeys changed between the read and the write of a publication: another
@@ -121,6 +120,48 @@ pub enum ProfileError {
     /// seals it), then the password alone opens it. Nothing was written.
     #[error("the profile keeps no seed yet; open it once with the seed")]
     SeedNotStored,
+}
+
+/// Why a `STALE` answer to a resent publication could not be answered by a
+/// signature of this device (the four cases of the module `exits` of
+/// `pending_publication`). Public data only: no number of a floor is in it.
+///
+/// Only [`NodeFaultCause::BeyondWindow`] opens the exit of
+/// [`RecoveryCandidate::give_up_stuck_publication`](crate::recovery::RecoveryCandidate::give_up_stuck_publication):
+/// the other three are a node that answers badly, not a key that went on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NodeFaultCause {
+    /// The floor the node reported is more than the window (1 024) above the
+    /// highest number this device signed, and the numbers above both exist. A
+    /// restored profile whose key published after the backup ends here, and so
+    /// does a node that reports a floor it does not hold (the number is not
+    /// signed, ADR 0014 section 2.9).
+    BeyondWindow,
+    /// The answer reported no floor, which only a faulty node does.
+    NoCurrentReported,
+    /// There is no number above the floor to sign: the largest `u64` is never
+    /// signed, or the window itself does not exist for the highest number.
+    NoSuccessor,
+    /// The node answered `STALE` to the bytes this device had just signed again.
+    StaleAfterResign,
+}
+
+impl std::fmt::Display for NodeFaultCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::BeyondWindow => {
+                "the floor it holds is further above what this device signed than a signature \
+                 can answer, so this profile may be a restored copy of a key that went on, or \
+                 the node is wrong; try the node again later, and if every answer is the same, \
+                 run `recover --give-up` on this profile (it shows what would be lost and asks \
+                 you to accept it) and then run `recover` again"
+            }
+            Self::NoCurrentReported => "it answered stale and named no floor",
+            Self::NoSuccessor => "there is no number above its floor that this device can sign",
+            Self::StaleAfterResign => "it answered stale to the publication signed again",
+        })
+    }
 }
 
 /// Maps the lock refusal to the typed profile error: a held lock is

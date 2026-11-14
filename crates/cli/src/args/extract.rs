@@ -137,6 +137,7 @@ fn recover(matches: &mut ArgMatches) -> Result<RecoverArgs, ExtractError> {
         node: required::<String>(matches, id::NODE)?,
         one_time_prekeys: required::<usize>(matches, id::ONE_TIME_PREKEYS)?,
         mode: recover_mode(matches)?,
+        accept_data_loss: switch(matches, id::ACCEPT_DATA_LOSS)?,
         first_run: first_run_choice(matches)?,
     })
 }

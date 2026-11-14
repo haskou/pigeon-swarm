@@ -118,6 +118,7 @@ mod tests {
             node: "not an address".to_owned(),
             one_time_prekeys: 1,
             mode: RecoverMode::Recover,
+            accept_data_loss: false,
             first_run: pigeon_sdk::profile::FirstRunChoice::FollowSelection,
         };
         let runtime = tokio::runtime::Builder::new_current_thread()

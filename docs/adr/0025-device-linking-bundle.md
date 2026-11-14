@@ -23,6 +23,7 @@
   own-device sync (Phase 2); how a gateway forwards a request to another node (ADR 0014 O1); a linking path through a
   private network's gate (2.14).
 - Amended 2026-11-13 by PS-1190: standard form; values moved to the spec; history left to git.
+- Amended 2026-11-14 by PS-1098: 2.8.4, "Recovery from the seed": the give-up also serves a confirmed or linked profile stuck beyond the re-sign window.
 
 Layout: sections 1 to 8 are Nygard's context (1), decision (2 and 7), rejected alternatives (5) and consequences (3, 4,
 6, 8). The numbers 2.1 to 2.14, the labels E1 to E9 and E7a, N0 to N9, A1 to A9, D0 to D8, B1 to B4, C1 to C5, T1 to
@@ -348,7 +349,12 @@ revokes itself and links again. **So the profile is kept until a verified served
 kept tombstone alone would lose both K′ and the kept version while a node may still serve an earlier kept list that
 lists K′. Keeping a profile costs nothing in security (it is a SQLCipher profile like any recovered one); a key listed
 without a holder is what the rule avoids. The unconfirmed mark is a change of the own-records store layout, reviewed by
-the security lead. R17 covers a profile lost outside the app before its listing was confirmed.
+the security lead. R17 covers a profile lost outside the app before its listing was confirmed. A confirmed or linked profile whose publication is stuck beyond the re-sign window (a
+restored backup of a key that went on) is the same case from the other side: it has its holder, and no signature of it
+can answer the node, so keeping it is a dead end. The give-up therefore also serves it, under the same gate, after the
+kept publication was sent again at its node and met the beyond-window answer again, and removes it only through the
+same revoking list and a verified served list that shows the key revoked (spec §3.8.9, recovery, point 5; ADR 0014
+§2.9).
 
 #### 2.8.5 The new device after the reply
 

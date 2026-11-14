@@ -63,12 +63,13 @@ pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
 pub use self::device_send::FetchedDeviceList;
-pub use self::error::ProfileError;
+pub use self::error::{NodeFaultCause, ProfileError};
 pub use self::first_message::{ProfileInbox, ReceiveError};
 pub(crate) use self::grant_receive::Received;
 pub use self::key_protection::{FirstRunChoice, KeyProtection, KeyStoreClass, SetUpRefusal};
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
+pub use self::removal_preview::RemovalPreview;
 use self::{
     claims::PrekeyIdClaims, environment::Environment, held_lock::HeldLock,
     own_observation::EventHub,
@@ -210,6 +211,7 @@ pub(crate) mod pending_publication;
 mod received_grants;
 mod recovery_mark;
 mod removal;
+mod removal_preview;
 mod revoked_sessions;
 mod sessions;
 #[cfg(test)]

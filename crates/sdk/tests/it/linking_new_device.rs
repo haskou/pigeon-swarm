@@ -24,6 +24,7 @@ mod activation_tail;
 mod memory_draft;
 mod observer;
 mod refused;
+mod restored_beyond_window;
 use crate::support;
 
 use std::{

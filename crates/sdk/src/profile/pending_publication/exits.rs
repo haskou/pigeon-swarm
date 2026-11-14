@@ -22,8 +22,9 @@
 //!   ([`RESIGN_WINDOW`]), where `own` is the highest number it signed
 //!   ([`SignedFloor`]). Above the window, with no number reported, or when the
 //!   successor does not exist, the answer is a node fault
-//!   ([`ProfileError::PublicationNodeFault`]): nothing is signed or written and
-//!   the caller tries the next node.
+//!   ([`ProfileError::PublicationNodeFault`], with its [`NodeFaultCause`]):
+//!   nothing is signed or written. Only the floor beyond the window opens the
+//!   exit of a stuck publication (`recovery::finish::stuck`).
 //! - **One round per message.** A `STALE` answer to the bytes this module signed
 //!   is the same node fault; the counter stays at the value it was raised to
 //!   before the send.
@@ -66,7 +67,7 @@ use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
     port::DirectoryNode,
-    profile::{Profile, ProfileError},
+    profile::{NodeFaultCause, Profile, ProfileError},
 };
 
 /// How far above the highest number the device signed a node may report and
@@ -117,12 +118,17 @@ pub(super) const fn successor(highest: u64) -> Option<u64> {
 
 /// The number to sign after a node reported `reported` with `own` the highest
 /// signed: `max(own, reported) + 1`, only when `reported <= own + 1 024`.
-pub(super) fn after_stale(own: u64, reported: Option<u64>) -> Option<u64> {
-    let reported = reported?;
-    if reported > own.checked_add(RESIGN_WINDOW)? {
-        return None;
+///
+/// The cause of a refusal is set here, where it arises, never rebuilt later.
+pub(super) fn after_stale(own: u64, reported: Option<u64>) -> Result<u64, NodeFaultCause> {
+    let reported = reported.ok_or(NodeFaultCause::NoCurrentReported)?;
+    let window_end = own
+        .checked_add(RESIGN_WINDOW)
+        .ok_or(NodeFaultCause::NoSuccessor)?;
+    if reported > window_end {
+        return Err(NodeFaultCause::BeyondWindow);
     }
-    successor(own.max(reported))
+    successor(own.max(reported)).ok_or(NodeFaultCause::NoSuccessor)
 }
 
 /// Reads a failed second send: a `STALE` answer to bytes this module signed is
@@ -132,15 +138,16 @@ where
     E: From<SdkError> + From<ProfileError>,
 {
     if stale_floor(&error).is_some() {
-        node_fault(kept).into()
+        node_fault(kept, NodeFaultCause::StaleAfterResign).into()
     } else {
         SdkError::from(error).into()
     }
 }
 
-fn node_fault(kept: &PendingPublication) -> ProfileError {
+fn node_fault(kept: &PendingPublication, cause: NodeFaultCause) -> ProfileError {
     ProfileError::PublicationNodeFault {
         node_address: kept.node_address().to_owned(),
+        cause,
     }
 }
 
@@ -167,19 +174,14 @@ struct Numbers {
 }
 
 /// Decides the numbers of a re-sign from the floor of the device and the
-/// answer, or the node fault when there is none to sign.
+/// answer, or the node fault, with its cause, when there is none to sign.
 fn decide(
     own: SignedFloor,
     stale: Stale,
     kept: &PendingPublication,
 ) -> Result<Numbers, ProfileError> {
     let numbers = match stale {
-        Stale::Bundle(reported) => after_stale(own.bundle_version, reported)
-            .zip(successor(own.batch_sequence))
-            .map(|(version, sequence)| Numbers {
-                bundle_version: Some(version),
-                batch_sequence: sequence,
-            }),
+        Stale::Bundle(reported) => bundle_numbers(own, reported),
         Stale::Batch(reported) => {
             after_stale(own.batch_sequence, reported).map(|sequence| Numbers {
                 bundle_version: None,
@@ -187,7 +189,25 @@ fn decide(
             })
         }
     };
-    numbers.ok_or_else(|| node_fault(kept))
+    numbers.map_err(|cause| node_fault(kept, cause))
+}
+
+/// The numbers after a `STALE` answer to the bundle: the bundle above the floor
+/// the node reported, and the batch one above the highest sequence signed. A
+/// batch with no successor is [`NodeFaultCause::NoSuccessor`], whatever the floor.
+fn bundle_numbers(own: SignedFloor, reported: Option<u64>) -> Result<Numbers, NodeFaultCause> {
+    match (
+        after_stale(own.bundle_version, reported),
+        successor(own.batch_sequence),
+    ) {
+        (Ok(version), Some(sequence)) => Ok(Numbers {
+            bundle_version: Some(version),
+            batch_sequence: sequence,
+        }),
+        (Err(NodeFaultCause::NoCurrentReported), _) => Err(NodeFaultCause::NoCurrentReported),
+        (Err(NodeFaultCause::BeyondWindow), Some(_)) => Err(NodeFaultCause::BeyondWindow),
+        _ => Err(NodeFaultCause::NoSuccessor),
+    }
 }
 
 /// Signs `kept` again for the node that answered `stale`, writes the result and
@@ -198,8 +218,8 @@ fn decide(
 /// # Errors
 /// [`SdkError::OwnDeviceRemoved`] for a removed device; `DeviceNotListed` when
 /// the verified list does not list the key as the active holder of its id;
-/// [`ProfileError::PublicationNodeFault`] when there is no number to sign
-/// (above the window, none reported, no successor);
+/// [`ProfileError::PublicationNodeFault`] with its cause when there is no number
+/// to sign (above the window, none reported, no successor);
 /// [`ProfileError::PublicationChanged`] when the profile no longer holds the
 /// publication that was sent or another write won; [`ProfileError::SignedFloorMalformed`];
 /// the errors of the request that fetches the list and of signing.

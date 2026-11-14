@@ -59,11 +59,14 @@ impl RecoveryCandidate {
     ///   (`publication.signed.v1`). Beyond that window, or when the node
     ///   answers `STALE` to the bytes signed again, the call fails with
     ///   `ProfileError::PublicationNodeFault` (as [`RecoveryError::Profile`]),
-    ///   which names the node, and the next node is tried; nothing is signed or
-    ///   written for that answer. Any other refusal (a key no longer active)
-    ///   signs nothing and keeps the publication and the profile. A publication
-    ///   kept for a node that never returns still has no way out in this
-    ///   version (ADR 0014 section 2.9).
+    ///   which names the node and the cause; nothing is signed or written for
+    ///   that answer, and the exit is never taken by it. Any other refusal (a
+    ///   key no longer active) signs nothing and keeps the publication and the
+    ///   profile. A floor beyond the window means a restored copy of a key that
+    ///   went on, or a node that reports a floor it does not hold: the user
+    ///   decides with [`preview_stuck_publication`](Self::preview_stuck_publication)
+    ///   and [`give_up_stuck_publication`](Self::give_up_stuck_publication)
+    ///   (ADR 0014 section 2.9).
     ///
     /// The profile must be one a recovery made; the profile of a linked new
     /// device, or of a first device, is refused with

@@ -15,15 +15,15 @@ use zeroize::Zeroizing;
 
 use super::super::tests::{disk, publication, publication_at};
 use super::{
-    HeldSet, RESIGN_WINDOW, Reported, Stale, after_stale, decide, require_unchanged, resign,
-    stale_floor, successor, write,
+    HeldSet, RESIGN_WINDOW, Reported, Stale, after_resign, after_stale, decide, require_unchanged,
+    resign, stale_floor, successor, write,
 };
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
     new_device_draft::PublishKeysError,
     profile::{
-        ProfileError,
+        NodeFaultCause, ProfileError,
         own_observation::tests::{Scene, device, new_key},
         pending_publication::{
             PendingPublication, PublicationState, RECORD_NAME,
@@ -47,40 +47,49 @@ fn the_window_is_one_thousand_and_twenty_four_above_the_highest_number_signed() 
 
 #[test]
 fn a_floor_above_what_was_signed_is_answered_one_above_the_floor() {
-    assert_eq!(after_stale(10, Some(15)), Some(16));
+    assert_eq!(after_stale(10, Some(15)), Ok(16));
 }
 
 #[test]
 fn a_floor_at_the_end_of_the_window_is_answered() {
     assert_eq!(
         after_stale(10, Some(10 + RESIGN_WINDOW)),
-        Some(10 + RESIGN_WINDOW + 1)
+        Ok(10 + RESIGN_WINDOW + 1)
     );
 }
 
 #[test]
 fn a_floor_one_above_the_window_is_not_answered() {
-    assert_eq!(after_stale(10, Some(10 + RESIGN_WINDOW + 1)), None);
+    assert_eq!(
+        after_stale(10, Some(10 + RESIGN_WINDOW + 1)),
+        Err(NodeFaultCause::BeyondWindow)
+    );
 }
 
 #[test]
 fn a_floor_below_what_was_signed_is_answered_one_above_what_was_signed() {
-    assert_eq!(after_stale(10, Some(3)), Some(11));
+    assert_eq!(after_stale(10, Some(3)), Ok(11));
 }
 
 #[test]
 fn a_floor_equal_to_what_was_signed_is_answered_one_above_it() {
-    assert_eq!(after_stale(10, Some(10)), Some(11));
+    assert_eq!(after_stale(10, Some(10)), Ok(11));
 }
 
 #[test]
 fn an_answer_that_reports_no_floor_is_not_answered() {
-    assert_eq!(after_stale(10, None), None);
+    assert_eq!(
+        after_stale(10, None),
+        Err(NodeFaultCause::NoCurrentReported)
+    );
 }
 
 #[test]
 fn a_window_that_overflows_is_not_answered() {
-    assert_eq!(after_stale(u64::MAX - 5, Some(u64::MAX)), None);
+    assert_eq!(
+        after_stale(u64::MAX - 5, Some(u64::MAX)),
+        Err(NodeFaultCause::NoSuccessor)
+    );
 }
 
 #[test]
@@ -88,7 +97,10 @@ fn the_largest_number_is_never_signed() {
     assert_eq!(successor(u64::MAX - 2), Some(u64::MAX - 1));
     assert_eq!(successor(u64::MAX - 1), None);
     assert_eq!(successor(u64::MAX), None);
-    assert_eq!(after_stale(u64::MAX - 1, Some(u64::MAX - 1)), None);
+    assert_eq!(
+        after_stale(u64::MAX - 1, Some(u64::MAX - 1)),
+        Err(NodeFaultCause::NoSuccessor)
+    );
 }
 
 #[test]
@@ -140,7 +152,11 @@ fn a_floor_beyond_the_window_is_a_node_fault_that_names_the_node() {
         &kept,
     );
 
-    let Err(ProfileError::PublicationNodeFault { node_address }) = outcome else {
+    let Err(ProfileError::PublicationNodeFault {
+        node_address,
+        cause: NodeFaultCause::BeyondWindow,
+    }) = outcome
+    else {
         panic!("a floor beyond the window is a node fault");
     };
     assert_eq!(node_address, kept.node_address());
@@ -166,6 +182,80 @@ fn a_bundle_whose_batch_counter_has_no_successor_is_a_node_fault() {
         decide(floor(5, u64::MAX - 1), Stale::Bundle(Some(5)), &kept),
         Err(ProfileError::PublicationNodeFault { .. })
     ));
+}
+
+/// The cause of the node fault `decide` returns for `stale` (a floor of the
+/// device of `floor`).
+fn cause_of(floor: SignedFloor, stale: Stale) -> NodeFaultCause {
+    let disk = disk();
+    let (kept, _private) = publication(&disk.profile);
+    let Err(ProfileError::PublicationNodeFault { cause, .. }) = decide(floor, stale, &kept) else {
+        panic!("no number is signed for this answer");
+    };
+    cause
+}
+
+#[test]
+fn each_node_fault_cause_comes_from_its_own_input() {
+    let beyond = Stale::Bundle(Some(5 + RESIGN_WINDOW + 1));
+    assert_eq!(
+        cause_of(floor(5, 5), beyond),
+        NodeFaultCause::BeyondWindow,
+        "a floor beyond the window"
+    );
+    assert_eq!(
+        cause_of(floor(5, 5), Stale::Bundle(None)),
+        NodeFaultCause::NoCurrentReported,
+        "no floor reported"
+    );
+    assert_eq!(
+        cause_of(floor(5, u64::MAX - 1), Stale::Bundle(Some(5))),
+        NodeFaultCause::NoSuccessor,
+        "a batch counter with no successor"
+    );
+    let disk = disk();
+    let (kept, _private) = publication(&disk.profile);
+    let stale = TransportError::DirectoryRefused {
+        code: ErrorCode::Stale,
+        current: Some(7),
+    };
+    let PublishKeysError::Profile(ProfileError::PublicationNodeFault { cause, .. }) =
+        after_resign::<PublishKeysError>(stale, &kept)
+    else {
+        panic!("a stale answer to the bytes signed again is a node fault");
+    };
+    assert_eq!(cause, NodeFaultCause::StaleAfterResign);
+}
+
+#[test]
+fn a_window_that_overflows_is_no_successor_and_never_beyond_the_window() {
+    let edge = u64::MAX - 5;
+
+    assert_eq!(
+        cause_of(floor(edge, 1), Stale::Bundle(Some(u64::MAX))),
+        NodeFaultCause::NoSuccessor
+    );
+    assert_eq!(
+        cause_of(floor(1, edge), Stale::Batch(Some(u64::MAX))),
+        NodeFaultCause::NoSuccessor
+    );
+    assert_eq!(
+        cause_of(floor(1, 5), Stale::Batch(Some(5 + RESIGN_WINDOW + 1))),
+        NodeFaultCause::BeyondWindow,
+        "a batch floor beyond the window has no other number to wait for"
+    );
+}
+
+#[test]
+fn a_floor_beyond_the_window_with_a_batch_counter_that_has_no_successor_is_no_successor() {
+    assert_eq!(
+        cause_of(
+            floor(5, u64::MAX - 1),
+            Stale::Bundle(Some(5 + RESIGN_WINDOW + 1))
+        ),
+        NodeFaultCause::NoSuccessor,
+        "the window is not what refused: the other number has no successor"
+    );
 }
 
 /// A publication kept in the profile (record, private keys and counter), and a

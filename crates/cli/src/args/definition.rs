@@ -48,6 +48,7 @@ pub(super) mod id {
     pub(in super::super) const ANSWER: &str = "answer";
     pub(in super::super) const FINISH: &str = "finish";
     pub(in super::super) const GIVE_UP: &str = "give_up";
+    pub(in super::super) const ACCEPT_DATA_LOSS: &str = "accept_data_loss";
     pub(in super::super) const RESUME: &str = "resume";
     pub(in super::super) const PASSWORD_ONLY: &str = "password_only";
     pub(in super::super) const NEW_PASSWORD_FILE: &str = "new_password_file";

@@ -19,7 +19,8 @@ use crate::linking::{
     payload::{PayloadError, ReceivedCarriedGrant},
     test_support::{
         Existing, NewDevice, bare_payload, grant, manual_clock, millis_now, provision,
-        provision_unchecked, seal_payload_bytes, seal_payload_with_binding,
+        provision_unchecked, provision_with_correspondents, seal_payload_bytes,
+        seal_payload_with_binding,
     },
 };
 
@@ -195,14 +196,78 @@ fn n3_a_payload_that_breaks_the_strict_reader_is_refused() {
     let mut wrong_version = bare_payload(seed, &scene.nonce, 0);
     wrong_version[0] = 2;
     let mut count_above_total = bare_payload(seed, &scene.nonce, 0);
+    // The last byte of the grant count: the empty correspondent count follows it.
     let length = count_above_total.len();
-    count_above_total[length - 1] = 1;
+    count_above_total[length - 1 - 2] = 1;
     let truncated = bare_payload(seed, &scene.nonce, 0)[..80].to_vec();
     for (payload, expected) in [
         (trailing, PayloadError::TrailingBytes),
         (wrong_version, PayloadError::UnknownVersion),
         (count_above_total, PayloadError::CountAboveTotal),
         (truncated, PayloadError::Truncated),
+    ] {
+        let blob = scene.payload_blob(&payload);
+        assert_eq!(scene.refusal(&blob), BlobRefusal::Payload(expected));
+    }
+}
+
+#[test]
+fn an_accepted_provisioning_carries_the_accepted_correspondents_of_its_payload() {
+    let scene = scene();
+    let set = vec![[0x70; 32], [0x20; 32]];
+    let (sealed, _) = provision_with_correspondents(
+        &scene.existing,
+        &scene.new,
+        &scene.nonce,
+        (vec![grant(1, b"public")], set),
+        &scene.clock,
+    );
+    let accepted = scene.judge(&sealed.blob).expect("accepted");
+    // Written in ascending order by the plan, read in the same order.
+    assert_eq!(
+        accepted.correspondents(),
+        [[0x20; 32], [0x70; 32]].as_slice()
+    );
+}
+
+#[test]
+fn n3_a_correspondent_set_that_breaks_the_strict_reader_is_refused_before_the_seed_is_read() {
+    let scene = scene();
+    let own = *scene
+        .existing
+        .account
+        .account_id()
+        .expect("account id")
+        .as_bytes();
+    let with_section = |section: &[u8]| {
+        let mut payload = bare_payload(crate::linking::test_support::SEED, &scene.nonce, 0);
+        payload.truncate(payload.len() - 2);
+        payload.extend_from_slice(section);
+        payload
+    };
+    let section = |accounts: &[[u8; 32]]| {
+        let mut bytes = u16::try_from(accounts.len())
+            .expect("a count")
+            .to_be_bytes()
+            .to_vec();
+        for account in accounts {
+            bytes.extend_from_slice(account);
+        }
+        bytes
+    };
+    for (payload, expected) in [
+        (
+            with_section(&section(&[[2; 32], [1; 32]])),
+            PayloadError::CorrespondentsNotAscending,
+        ),
+        (
+            with_section(&section(&[own])),
+            PayloadError::CorrespondentIsSender,
+        ),
+        (
+            with_section(&u16::MAX.to_be_bytes()),
+            PayloadError::TooManyCorrespondents,
+        ),
     ] {
         let blob = scene.payload_blob(&payload);
         assert_eq!(scene.refusal(&blob), BlobRefusal::Payload(expected));
@@ -421,6 +486,8 @@ fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
     const _: fn(AcceptedProvisioning) -> Seed = |accepted| accepted.seed;
     const _: fn(AcceptedProvisioning) -> Vec<ReceivedCarriedGrant> = |accepted| accepted.grants;
     const _: fn(AcceptedProvisioning) -> Option<BoundProvisioning> = |accepted| accepted.bound;
+    const _: fn(AcceptedProvisioning) -> zeroize::Zeroizing<Vec<[u8; 32]>> =
+        |accepted| accepted.correspondents;
     const _: fn(AcceptedProvisioning) = |accepted| {
         let AcceptedProvisioning {
             bound: _,
@@ -428,6 +495,7 @@ fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
             account_id: _,
             seed: _,
             grants: _,
+            correspondents: _,
             total_grants: _,
             identity_doc_bytes: _,
             device_list_bytes: _,
@@ -437,4 +505,5 @@ fn the_secret_fields_of_an_accepted_provisioning_are_wiped_holders() {
     };
     assert_zeroize_on_drop::<Seed>();
     assert_zeroize_on_drop::<pigeon_crypto::write_grant::ReceivedWriteGrant>();
+    assert_zeroize_on_drop::<zeroize::Zeroizing<Vec<[u8; 32]>>>();
 }

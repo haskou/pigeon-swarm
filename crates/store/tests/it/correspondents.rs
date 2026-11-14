@@ -11,7 +11,7 @@ use crate::mailbox_common;
 use mailbox_common::{hex, new_database, real_keys, reopen};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::seed::Seed;
-use pigeon_store::correspondents::{add, add_in, contains};
+use pigeon_store::correspondents::{add, add_carried_in, add_in, contains};
 use pigeon_store::error::StoreError;
 
 const SEED_ONE: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -146,4 +146,91 @@ fn add_in_rolls_back_with_its_transaction() {
         .transaction(|transaction| add_in(transaction, &accepted))
         .unwrap();
     assert!(contains(&database, &accepted).unwrap());
+}
+
+#[test]
+fn a_carried_account_is_the_record_of_its_account() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let carried = account_of(SEED_ONE);
+
+    database
+        .transaction(|transaction| add_carried_in(transaction, carried.as_bytes()))
+        .unwrap();
+
+    assert!(
+        contains(&database, &carried).unwrap(),
+        "the account verified from a key finds the record written from its bytes"
+    );
+    assert_eq!(
+        database
+            .get(&record_name(&carried))
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        [1_u8].as_slice(),
+        "the same name and the same value as `add_in`"
+    );
+    assert!(!contains(&database, &account_of(SEED_TWO)).unwrap());
+}
+
+#[test]
+fn a_carried_account_that_is_already_a_correspondent_changes_nothing() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let accepted = account_of(SEED_ONE);
+    add(&database, &accepted).unwrap();
+
+    database
+        .transaction(|transaction| add_carried_in(transaction, accepted.as_bytes()))
+        .unwrap();
+
+    assert_eq!(
+        database
+            .names_with_prefix("correspondent.v1.")
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn add_carried_in_rolls_back_with_its_transaction() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let carried = account_of(SEED_ONE);
+
+    let rolled_back = database.transaction(|transaction| {
+        add_carried_in(transaction, carried.as_bytes())?;
+        Err::<(), _>(StoreError::ContactChanged)
+    });
+
+    assert_eq!(rolled_back, Err(StoreError::ContactChanged));
+    assert!(!contains(&database, &carried).unwrap());
+}
+
+#[test]
+fn add_carried_in_refuses_a_malformed_stored_record_and_keeps_it() {
+    let (_, database_key, _) = real_keys(PASSWORD);
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let damaged = account_of(SEED_ONE);
+    database.put(&record_name(&damaged), &[1, 0]).unwrap();
+
+    let refused =
+        database.transaction(|transaction| add_carried_in(transaction, damaged.as_bytes()));
+
+    assert_eq!(refused, Err(StoreError::CorrespondentMalformed));
+    assert_eq!(
+        database
+            .get(&record_name(&damaged))
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        [1_u8, 0].as_slice(),
+        "nothing is written over a damaged record"
+    );
 }

@@ -19,10 +19,9 @@ use crate::error::TransportError;
 use crate::linking::{
     PENDING_LINKING_TIMEOUT,
     grants::GrantError,
-    payload::parse_payload,
     test_support::{
         Existing, ManualMonotonic, NewDevice, SEED, ScriptedConnector, code_text, early_grants,
-        full_account_networks, grant, manual_clock, millis_now, node_address, payload_of,
+        full_account_networks, grant, manual_clock, millis_now, node_address, parse_bound,
     },
 };
 use crate::profile::{Profile, UserAuthorization};
@@ -30,6 +29,7 @@ use crate::profile::{Profile, UserAuthorization};
 mod account_number;
 mod authorization;
 mod clock;
+mod correspondents;
 mod put_retry;
 mod removed;
 pub(in crate::linking) mod scene;
@@ -130,7 +130,9 @@ async fn a_confirmed_offer_puts_one_provisioning_the_new_device_opens() {
         ProvisioningReceipt {
             grants_sent: 2,
             grants_pending: 0,
-            grants_total: 2
+            grants_total: 2,
+            correspondents_sent: 0,
+            correspondents_not_carried: 0
         }
     );
     assert_eq!(scene.connector.reserved(), 1);
@@ -143,7 +145,7 @@ async fn a_confirmed_offer_puts_one_provisioning_the_new_device_opens() {
         blob,
         Arc::clone(&scene.clock) as Arc<dyn Clock>,
     );
-    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    let parsed = parse_bound(&bound).expect("strict reader");
     // N4: the nonce is the one of the code the user scanned.
     assert_eq!(parsed.nonce(), &NONCE);
     assert_eq!(parsed.grants().len(), 2);

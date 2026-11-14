@@ -25,14 +25,23 @@
 //! The check of the original sender's `IdentityDoc` is deferred to the first
 //! write with the grant (ADR 0025 section 2.8.3, table row 4).
 //!
+//! The accepted correspondents of the provisioning (ADR 0025 section 2.8.2) are
+//! written in the same transaction, beside the grants, by
+//! [`pigeon_store::correspondents::add_carried_in`]: this module is the one
+//! caller of that function. The set passed N3 (canonical, never the sender's
+//! own account) and the seed binds it to the account, so no further rule is
+//! asked here. Nothing answers an intro fallback before the activation commits,
+//! because no profile exists before it.
+//!
 //! The two records of the activation (the listing version and, when the
 //! provisioning announced more grants than it carried, the overflow count of
 //! ADR 0025 section 2.8.6) are written in the same transaction, before the
 //! grants: a refusal of either leaves neither.
 
-use pigeon_crypto::local_protection::RootKey;
+use pigeon_crypto::{account::ACCOUNT_ID_LEN, local_protection::RootKey};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
+    correspondents,
     database::Database,
     error::StoreError,
     received_grants::{self, SenderDeviceAddress},
@@ -56,13 +65,14 @@ pub(super) fn check_networks(
     }
 }
 
-/// Stores `records` and `grants` in the staging database, the grants under the
-/// store rules, in one transaction: a refusal of the store leaves none of
-/// them.
+/// Stores `records`, `grants` and `correspondents` in the staging database, the
+/// grants under the store rules, in one transaction: a refusal of the store
+/// leaves none of them.
 pub(super) fn store(
     database: &Database,
     root_key: &RootKey,
     grants: &[ReceivedCarriedGrant],
+    correspondents: &[[u8; ACCOUNT_ID_LEN]],
     records: &ActivationRecords,
 ) -> Result<(), StoreError> {
     database.transaction(|transaction| {
@@ -70,6 +80,9 @@ pub(super) fn store(
         for carried in grants {
             let sender = SenderDeviceAddress::parse(&carried.sender().to_address())?;
             received_grants::store_in(transaction, root_key, &sender, carried.grant())?;
+        }
+        for account in correspondents {
+            correspondents::add_carried_in(transaction, account)?;
         }
         Ok(())
     })

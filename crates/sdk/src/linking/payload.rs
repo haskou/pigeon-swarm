@@ -5,13 +5,17 @@
 //! ```text
 //! u8 provisioning_version (1) || seed (64) || linking_nonce (16)
 //!   || u32 total_grant_count || u16 grant_count || grant_count entries
+//!   || u16 correspondent_count || correspondent_count x account_id (32)
 //! entry: sender_account_id (32) || sender_device_key_hash (32) || write-grant record
 //! ```
 //!
 //! Every integer is big-endian. There is one encoding: the payload is exactly
-//! `87 + sum of entry lengths` bytes, and the entries are in strictly ascending
-//! byte order of `sender_account_id || sender_device_key_hash || network_id`,
-//! which also forbids two grants for one (sender, network).
+//! `87 + sum of entry lengths + 2 + 32 x correspondent_count` bytes, and the
+//! entries are in strictly ascending byte order of
+//! `sender_account_id || sender_device_key_hash || network_id`, which also
+//! forbids two grants for one (sender, network). The accepted correspondents
+//! section is in the `correspondents` module: it follows the grants and has its own
+//! canonical form.
 //!
 //! The writer puts the seed and the private write keys straight into the
 //! [`ProvisioningPlaintext`] (one `SecretPayload`, PS-680), through the
@@ -32,7 +36,12 @@ use pigeon_crypto::{
     write_grant::{WriteGrant, WriteGrantError},
 };
 
+pub use self::correspondents::{
+    CORRESPONDENT_COUNT_BYTES, CarriedAccounts, MAX_CARRIED_CORRESPONDENTS,
+};
 pub use super::grants::{CarriedGrant, ReceivedCarriedGrant};
+
+mod correspondents;
 
 /// The version byte of the payload (ADR 0025 section 2.8.2).
 pub const PROVISIONING_VERSION: u8 = 1;
@@ -170,6 +179,9 @@ fn hex_digit(nibble: u8) -> char {
 ///
 /// `total_grant_count` is every grant the device holds, `entries` the ones in
 /// this message, already in the strictly ascending order of the payload.
+/// `correspondents` are the accepted correspondents the message carries, in
+/// strictly ascending order, without the account of this device and at most
+/// [`MAX_CARRIED_CORRESPONDENTS`] of them (`plan_grants` makes that list).
 ///
 /// # Errors
 ///
@@ -181,6 +193,7 @@ pub fn write_payload(
     nonce: &[u8; LINKING_NONCE_BYTES],
     total_grant_count: u32,
     entries: &[CarriedGrant],
+    correspondents: &[[u8; ACCOUNT_ID_LEN]],
 ) -> Result<(), PayloadWriteError> {
     let entry_count =
         u16::try_from(entries.len()).map_err(|_| PayloadWriteError::TooManyEntries)?;
@@ -194,7 +207,7 @@ pub fn write_payload(
         plaintext.extend_from_slice(entry.sender.device_key_hash())?;
         entry.append_to(plaintext)?;
     }
-    Ok(())
+    correspondents::write(plaintext, correspondents)
 }
 
 /// Why the payload could not be written.
@@ -203,6 +216,9 @@ pub enum PayloadWriteError {
     /// More entries than the two-byte count holds.
     #[error("the provisioning payload has more entries than its count holds")]
     TooManyEntries,
+    /// More correspondents than the two-byte count holds.
+    #[error("the provisioning payload has more correspondents than its count holds")]
+    TooManyCorrespondents,
     /// The plaintext refused a write.
     #[error(transparent)]
     Plaintext(#[from] ProvisioningError),
@@ -217,8 +233,8 @@ pub enum PayloadError {
     /// The payload ends before a field or an entry does.
     #[error("the provisioning payload is truncated")]
     Truncated,
-    /// Bytes remain after the last entry.
-    #[error("the provisioning payload has bytes after its last entry")]
+    /// Bytes remain after the last correspondent.
+    #[error("the provisioning payload has bytes after its last field")]
     TrailingBytes,
     /// This message claims more entries than the account holds in all.
     #[error("the provisioning payload carries more grants than its total")]
@@ -226,6 +242,16 @@ pub enum PayloadError {
     /// Two entries are in the wrong order or repeat a (sender, network).
     #[error("the provisioning grants are not in strictly ascending order")]
     NotAscending,
+    /// The correspondent count is above what the 256 KiB bucket can hold
+    /// ([`MAX_CARRIED_CORRESPONDENTS`]); no entry was read.
+    #[error("the provisioning payload counts more correspondents than it can hold")]
+    TooManyCorrespondents,
+    /// Two correspondents are in the wrong order or repeat.
+    #[error("the provisioning correspondents are not in strictly ascending order")]
+    CorrespondentsNotAscending,
+    /// A correspondent is the account that sent the provisioning.
+    #[error("the provisioning names its own account as a correspondent")]
+    CorrespondentIsSender,
     /// A grant record is not canonical.
     #[error(transparent)]
     Grant(#[from] WriteGrantError),
@@ -238,6 +264,7 @@ pub struct ProvisioningPayload<'plaintext> {
     nonce: [u8; LINKING_NONCE_BYTES],
     total_grant_count: u32,
     grants: Vec<ReceivedCarriedGrant>,
+    correspondents: CarriedAccounts,
 }
 
 impl ProvisioningPayload<'_> {
@@ -275,15 +302,36 @@ impl ProvisioningPayload<'_> {
     pub fn into_grants(self) -> Vec<ReceivedCarriedGrant> {
         self.grants
     }
+
+    /// The accounts the existing device accepted as correspondents, in the
+    /// payload's strictly ascending order, none of them the sender's own.
+    #[must_use]
+    pub fn correspondents(&self) -> &[[u8; ACCOUNT_ID_LEN]] {
+        &self.correspondents
+    }
+
+    /// Takes the correspondents out, leaving none behind. The copy is wiped on
+    /// drop: the plaintext it was read from is wiped when the session ends,
+    /// which is earlier than the activation that stores it.
+    #[must_use]
+    pub fn take_correspondents(&mut self) -> CarriedAccounts {
+        std::mem::take(&mut self.correspondents)
+    }
 }
 
 /// Reads `payload` strictly (ADR 0025 section 2.8.3, N3): version, exact
-/// length, counts, entry order and every grant record.
+/// length, counts, entry order, every grant record and the accepted
+/// correspondents section. `sender` is the account that sent the frame (the
+/// hash of the message's identity key): it is never one of its own
+/// correspondents.
 ///
 /// # Errors
 ///
 /// A [`PayloadError`] naming the first rule the payload breaks.
-pub fn parse_payload(payload: &[u8]) -> Result<ProvisioningPayload<'_>, PayloadError> {
+pub fn parse_payload<'plaintext>(
+    payload: &'plaintext [u8],
+    sender: &AccountId,
+) -> Result<ProvisioningPayload<'plaintext>, PayloadError> {
     let (&version, rest) = payload.split_first().ok_or(PayloadError::Truncated)?;
     if version != PROVISIONING_VERSION {
         return Err(PayloadError::UnknownVersion);
@@ -314,14 +362,13 @@ pub fn parse_payload(payload: &[u8]) -> Result<ProvisioningPayload<'_>, PayloadE
         }
         grants.push(entry);
     }
-    if !rest.is_empty() {
-        return Err(PayloadError::TrailingBytes);
-    }
+    let correspondents = correspondents::read(rest, sender)?;
     Ok(ProvisioningPayload {
         seed,
         nonce,
         total_grant_count,
         grants,
+        correspondents,
     })
 }
 

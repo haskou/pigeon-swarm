@@ -7,6 +7,7 @@ mod activation;
 mod activation_lock;
 mod baseline;
 mod binding;
+mod carried_correspondents;
 mod carried_grants;
 mod erase;
 mod holders;

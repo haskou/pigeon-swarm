@@ -5,7 +5,7 @@
 //! must flag a planted use of each pattern.
 
 /// The sources of the module, each with its file name.
-const SOURCES: [(&str, &str); 32] = [
+const SOURCES: [(&str, &str); 33] = [
     ("../linking.rs", include_str!("../linking.rs")),
     ("connect.rs", include_str!("connect.rs")),
     ("error.rs", include_str!("error.rs")),
@@ -57,6 +57,10 @@ const SOURCES: [(&str, &str); 32] = [
     ("offer.rs", include_str!("offer.rs")),
     ("own.rs", include_str!("own.rs")),
     ("payload.rs", include_str!("payload.rs")),
+    (
+        "payload/correspondents.rs",
+        include_str!("payload/correspondents.rs"),
+    ),
     ("pending.rs", include_str!("pending.rs")),
     ("provisioning.rs", include_str!("provisioning.rs")),
     ("publish.rs", include_str!("publish.rs")),

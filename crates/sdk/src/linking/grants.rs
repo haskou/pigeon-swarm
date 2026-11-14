@@ -2,23 +2,32 @@
 //! Which grants go in the provisioning and which follow it (ADR 0025 section
 //! 2.8.2, "Room"; ADR 0021 section 2.7, writer side).
 //!
-//! The provisioning carries the existing device's own grants and then every
-//! other grant that fits, in the strictly ascending order of the payload. The
-//! rest, the **overflow**, does not fit the one 256 KiB message: it follows
-//! after linking step 4 in overflow batches through the new device's intro
-//! queue, as own-device messages (ADR 0025 section 2.8.6), and
-//! `total_grant_count` in the payload tells the new device to expect it.
+//! The provisioning carries the existing device's own grants, then the accepted
+//! correspondents that fit, then every other grant that fits, in the strictly
+//! ascending order of the payload. The rest of the grants, the **overflow**,
+//! does not fit the one 256 KiB message: it follows after linking step 4 in
+//! overflow batches through the new device's intro queue, as own-device
+//! messages (ADR 0025 section 2.8.6), and `total_grant_count` in the payload
+//! tells the new device to expect it. A grant that does not arrive heals by
+//! itself (the correspondent's first message is answered with a grant, spec
+//! section 3.8.11), a correspondent that does not arrive heals only when the
+//! user accepts it again, so the correspondents come before the received
+//! grants (ADR 0025 section 2.8.2, "Room").
 //!
 //! The entries of that list live here too: a grant on its way out and one a
 //! reader got ([`CarriedGrant`], [`ReceivedCarriedGrant`], card PS-864).
 
 use pigeon_crypto::{
+    account::ACCOUNT_ID_LEN,
     session::linking::{error::ProvisioningError, plaintext::ProvisioningPlaintext},
     write_grant::{ReceivedWriteGrant, WriteGrant},
 };
 use pigeon_proto::identity_records::{MAX_NETWORKS, NetworkId};
 
-use super::payload::{GRANT_SENDER_BYTES, GrantSender, PAYLOAD_HEADER_BYTES};
+use super::payload::{
+    CORRESPONDENT_COUNT_BYTES, GRANT_SENDER_BYTES, GrantSender, MAX_CARRIED_CORRESPONDENTS,
+    PAYLOAD_HEADER_BYTES,
+};
 
 /// The record of an entry on its way out: a key this device made or one the
 /// account received. The store of the existing device holds the second kind,
@@ -162,7 +171,8 @@ pub enum GrantError {
     OwnGrantsDoNotFit,
 }
 
-/// The grants split by what fits.
+/// The grants and the accepted correspondents split by what fits. It holds
+/// the user's contact graph, so it has no `Debug`, `Clone` or `Display`.
 pub struct GrantPlan {
     /// In the provisioning, ascending.
     pub in_message: Vec<CarriedGrant>,
@@ -171,10 +181,18 @@ pub struct GrantPlan {
     pub overflow: Vec<CarriedGrant>,
     /// Every grant, the two lists together.
     pub total: u32,
+    /// The accepted correspondents in the provisioning: the longest prefix of
+    /// the candidates, in their strictly ascending order, that fits after the
+    /// own grants, without the account of the sender.
+    pub correspondents: Vec<[u8; ACCOUNT_ID_LEN]>,
+    /// The candidates the provisioning does not carry: the ones that did not
+    /// fit, and the account of the sender if it was among them.
+    pub correspondents_not_carried: usize,
 }
 
 /// Splits `grants` into the part that fits in `room` bytes of payload (after
-/// the payload header) and the overflow.
+/// the payload header and the correspondent count) and the overflow, and takes
+/// from the same room the correspondents that fit.
 ///
 /// Only grants for a network in `listed`, the networks of the `IdentityDoc`
 /// that goes in the same frame, are planned (ADR 0025 section 2.8.2, "Only the
@@ -192,6 +210,13 @@ pub struct GrantPlan {
 /// message is written in that order whichever grants it holds, so the overflow
 /// is a plain remainder of the other grants.
 ///
+/// The room is shared in this order (ADR 0025 section 2.8.2, "Room"): the own
+/// grants, then the longest ascending prefix of `correspondents` (the set,
+/// sorted and without a repeat or the account of `own` here, whatever order the
+/// caller gave), then the other grants. A missing grant heals when the
+/// correspondent writes (spec section 3.8.11); a missing correspondent heals
+/// only when the user accepts it again.
+///
 /// # Errors
 ///
 /// [`GrantError::Duplicate`] for a repeated (sender, network) among the grants
@@ -202,6 +227,7 @@ pub struct GrantPlan {
 /// pass `room`. An own grant is never dropped to make a plan.
 pub fn plan_grants(
     mut grants: Vec<CarriedGrant>,
+    correspondents: Vec<[u8; ACCOUNT_ID_LEN]>,
     own: &GrantSender,
     room: usize,
     listed: &[NetworkId],
@@ -227,6 +253,10 @@ pub fn plan_grants(
     let others_room = room
         .checked_sub(own_bytes)
         .ok_or(GrantError::OwnGrantsDoNotFit)?;
+    let (correspondents, correspondents_not_carried) =
+        plan_correspondents(correspondents, own, others_room);
+    // At most `MAX_CARRIED_CORRESPONDENTS` entries of 32 bytes, so no underflow.
+    let others_room = others_room.saturating_sub(correspondents.len() * ACCOUNT_ID_LEN);
     let others_count_cap = usize::from(u16::MAX) - in_message.len();
     let (taken, overflow) = split_longest_prefix(others, others_room, others_count_cap);
     in_message.extend(taken);
@@ -235,7 +265,27 @@ pub fn plan_grants(
         in_message,
         overflow,
         total,
+        correspondents,
+        correspondents_not_carried,
     })
+}
+
+/// The longest prefix of `candidates`, sorted and without a repeat, that takes
+/// at most `room` bytes and at most [`MAX_CARRIED_CORRESPONDENTS`] entries, and
+/// how many candidates it leaves out. The account of `own` is never carried (the
+/// reader refuses a payload that names it), so it is among the ones left out.
+fn plan_correspondents(
+    mut candidates: Vec<[u8; ACCOUNT_ID_LEN]>,
+    own: &GrantSender,
+    room: usize,
+) -> (Vec<[u8; ACCOUNT_ID_LEN]>, usize) {
+    candidates.sort_unstable();
+    candidates.dedup();
+    let candidate_count = candidates.len();
+    candidates.retain(|account| account != own.account_id());
+    candidates.truncate((room / ACCOUNT_ID_LEN).min(MAX_CARRIED_CORRESPONDENTS));
+    let not_carried = candidate_count - candidates.len();
+    (candidates, not_carried)
 }
 
 /// Splits ordered `grants` after the longest prefix of at most `count_cap`
@@ -259,13 +309,15 @@ fn split_longest_prefix(
     (grants, overflow)
 }
 
-/// The room for entries in a frame of at most `frame_capacity` bytes whose
-/// fixed part (version, binding, the two records) takes `fixed_frame_bytes`.
+/// The room for grant entries and correspondents in a frame of at most
+/// `frame_capacity` bytes whose fixed part (version, binding, the two records)
+/// takes `fixed_frame_bytes`: what is left after the payload header and the
+/// correspondent count.
 #[must_use]
 pub const fn entry_room(frame_capacity: usize, fixed_frame_bytes: usize) -> usize {
     frame_capacity
         .saturating_sub(fixed_frame_bytes)
-        .saturating_sub(PAYLOAD_HEADER_BYTES)
+        .saturating_sub(PAYLOAD_HEADER_BYTES + CORRESPONDENT_COUNT_BYTES)
 }
 
 #[cfg(test)]
@@ -288,7 +340,7 @@ mod tests {
         room: usize,
     ) -> Result<GrantPlan, GrantError> {
         let listed = networks_of(&grants);
-        plan_grants(grants, own, room, &listed)
+        plan_grants(grants, Vec::new(), own, room, &listed)
     }
 
     /// A device that sent none of the test grants (they use bytes 1 to 5 and
@@ -424,8 +476,14 @@ mod tests {
             grant(200, b"public"),
             grant(200, b"left"),
         ];
-        let plan =
-            plan_grants(grants, &sender_of(200), 10 * ENTRY, &[network(b"public")]).expect("plan");
+        let plan = plan_grants(
+            grants,
+            Vec::new(),
+            &sender_of(200),
+            10 * ENTRY,
+            &[network(b"public")],
+        )
+        .expect("plan");
         assert_eq!(senders(&plan.in_message), vec![1, 200]);
         assert!(plan.overflow.is_empty());
         assert_eq!(plan.total, 2);
@@ -436,7 +494,8 @@ mod tests {
         let name = |index: u8| [b'n', index];
         let grants: Vec<CarriedGrant> = (0..65).map(|index| grant(200, &name(index))).collect();
         let listed: Vec<NetworkId> = (0..64).map(|index| network(&name(index))).collect();
-        let plan = plan_grants(grants, &sender_of(200), 1_000_000, &listed).expect("plan");
+        let plan =
+            plan_grants(grants, Vec::new(), &sender_of(200), 1_000_000, &listed).expect("plan");
         assert_eq!(plan.in_message.len(), 64);
         assert_eq!(plan.total, 64);
     }
@@ -444,14 +503,113 @@ mod tests {
     #[test]
     fn a_plan_with_no_listed_network_carries_nothing() {
         let grants = vec![grant(1, b"public")];
-        let plan = plan_grants(grants, &nobody(), 10 * ENTRY, &[]).expect("plan");
+        let plan = plan_grants(grants, Vec::new(), &nobody(), 10 * ENTRY, &[]).expect("plan");
         assert!(plan.in_message.is_empty() && plan.overflow.is_empty());
         assert_eq!(plan.total, 0);
     }
 
+    /// Account bytes for the correspondents of the plan tests.
+    fn account(byte: u8) -> [u8; ACCOUNT_ID_LEN] {
+        [byte; ACCOUNT_ID_LEN]
+    }
+
+    fn plan_with_set(
+        grants: Vec<CarriedGrant>,
+        set: Vec<[u8; ACCOUNT_ID_LEN]>,
+        own: &GrantSender,
+        room: usize,
+    ) -> GrantPlan {
+        let listed = networks_of(&grants);
+        plan_grants(grants, set, own, room, &listed).expect("plan")
+    }
+
     #[test]
-    fn the_room_is_the_frame_less_its_fixed_part_and_the_payload_header() {
-        assert_eq!(entry_room(1000, 100), 1000 - 100 - PAYLOAD_HEADER_BYTES);
+    fn the_correspondents_are_sorted_and_a_repeat_is_carried_once() {
+        let plan = plan_with_set(
+            Vec::new(),
+            vec![account(9), account(2), account(9), account(5)],
+            &nobody(),
+            10 * ENTRY,
+        );
+        assert_eq!(
+            plan.correspondents,
+            vec![account(2), account(5), account(9)]
+        );
+        assert_eq!(plan.correspondents_not_carried, 0);
+    }
+
+    #[test]
+    fn the_account_of_the_sender_is_never_carried_and_is_counted_as_left_out() {
+        let own = sender_of(200);
+        let plan = plan_with_set(
+            Vec::new(),
+            vec![account(1), *own.account_id(), account(3)],
+            &own,
+            10 * ENTRY,
+        );
+        assert_eq!(plan.correspondents, vec![account(1), account(3)]);
+        assert_eq!(plan.correspondents_not_carried, 1);
+    }
+
+    #[test]
+    fn the_correspondents_take_the_longest_ascending_prefix_that_fits_the_room() {
+        let set = (1..=5).map(account).collect();
+        let plan = plan_with_set(Vec::new(), set, &nobody(), 3 * ACCOUNT_ID_LEN + 31);
+        assert_eq!(
+            plan.correspondents,
+            vec![account(1), account(2), account(3)]
+        );
+        assert_eq!(plan.correspondents_not_carried, 2);
+    }
+
+    #[test]
+    fn the_correspondents_are_planned_after_the_own_grants_and_before_the_other_grants() {
+        // Room for the own grant, one account and one other grant, not two
+        // accounts and one other grant: the account is kept and the other
+        // grant goes to the overflow.
+        let grants = vec![grant(1, b"public"), grant(200, b"public")];
+        let room = ENTRY + ACCOUNT_ID_LEN + ENTRY - 1;
+        let plan = plan_with_set(grants, vec![account(7)], &sender_of(200), room);
+        assert_eq!(senders(&plan.in_message), vec![200]);
+        assert_eq!(senders(&plan.overflow), vec![1]);
+        assert_eq!(plan.correspondents, vec![account(7)]);
+        assert_eq!(plan.correspondents_not_carried, 0);
+    }
+
+    #[test]
+    fn the_own_grants_come_before_the_correspondents_and_are_never_dropped_for_them() {
+        let grants = vec![grant(200, b"public")];
+        let plan = plan_with_set(
+            grants,
+            vec![account(7), account(8)],
+            &sender_of(200),
+            ENTRY + ACCOUNT_ID_LEN - 1,
+        );
+        assert_eq!(senders(&plan.in_message), vec![200]);
+        assert_eq!(plan.correspondents, Vec::<[u8; ACCOUNT_ID_LEN]>::new());
+        assert_eq!(plan.correspondents_not_carried, 2);
+    }
+
+    #[test]
+    fn the_correspondents_never_pass_the_bound_whatever_the_room() {
+        let set = (0..=u16::try_from(MAX_CARRIED_CORRESPONDENTS).unwrap())
+            .map(|index| {
+                let mut bytes = [0_u8; ACCOUNT_ID_LEN];
+                bytes[..2].copy_from_slice(&index.to_be_bytes());
+                bytes
+            })
+            .collect();
+        let plan = plan_with_set(Vec::new(), set, &nobody(), usize::MAX / 2);
+        assert_eq!(plan.correspondents.len(), MAX_CARRIED_CORRESPONDENTS);
+        assert_eq!(plan.correspondents_not_carried, 1);
+    }
+
+    #[test]
+    fn the_room_is_the_frame_less_its_fixed_part_the_payload_header_and_the_count() {
+        assert_eq!(
+            entry_room(1000, 100),
+            1000 - 100 - PAYLOAD_HEADER_BYTES - CORRESPONDENT_COUNT_BYTES
+        );
         assert_eq!(entry_room(100, 1000), 0);
     }
 }

@@ -1,7 +1,7 @@
 error[E0624]: method `seed` is private
- --> tests/ui/fail/provisioning_payload_lends_no_seed.rs:7:25
+ --> tests/ui/fail/provisioning_payload_lends_no_seed.rs:8:25
   |
-7 |         let _ = payload.seed();
+8 |         let _ = payload.seed();
   |                         ^^^^ private method
   |
  ::: src/linking/payload.rs

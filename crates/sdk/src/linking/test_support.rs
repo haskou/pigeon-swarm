@@ -24,6 +24,7 @@ use pigeon_core::{
     registration::network_ids,
 };
 use pigeon_crypto::{
+    account::AccountId,
     clock::Clock,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
@@ -717,16 +718,40 @@ pub(super) fn provision(
     grants: Vec<CarriedGrant>,
     clock: &Arc<ManualClock>,
 ) -> (super::provisioning::Sealed, BoundProvisioning) {
+    provision_with_correspondents(existing, new, nonce, (grants, Vec::new()), clock)
+}
+
+/// As [`provision`], with the accepted `correspondents` the plan carries as far
+/// as they fit.
+pub(super) fn provision_with_correspondents(
+    existing: &Existing,
+    new: &NewDevice,
+    nonce: &[u8; LINKING_NONCE_BYTES],
+    (grants, correspondents): (Vec<CarriedGrant>, Vec<[u8; 32]>),
+    clock: &Arc<ManualClock>,
+) -> (super::provisioning::Sealed, BoundProvisioning) {
     let sealed = super::provisioning::seal_provisioning(
         &existing.own(),
         &new.target(),
         nonce,
         grants,
+        correspondents,
         Arc::clone(clock) as Arc<dyn Clock>,
     )
     .expect("sealed");
     let bound = new.receive(existing, &sealed.blob, Arc::clone(clock) as Arc<dyn Clock>);
     (sealed, bound)
+}
+
+/// The strict reader on the payload of `bound`, for the account that sent it
+/// (the hash of the message's identity key, as N2 knows it).
+pub(super) fn parse_bound(
+    bound: &BoundProvisioning,
+) -> Result<super::payload::ProvisioningPayload<'_>, super::payload::PayloadError> {
+    super::payload::parse_payload(
+        payload_of(bound.frame()),
+        &AccountId::of(bound.sender_identity_key()),
+    )
 }
 
 /// 255-byte network ids make the longest entries (393 bytes); `index` keeps
@@ -790,6 +815,7 @@ pub(super) fn provision_unchecked(
         &new.target(),
         nonce,
         grants,
+        Vec::new(),
         Arc::clone(clock) as Arc<dyn Clock>,
         listed,
     )
@@ -857,7 +883,7 @@ pub(super) fn seal_payload_with_binding(
 }
 
 /// A payload as the writer of PS-682 would write it for `seed`, `nonce`, a
-/// total of `total` grants and no entry in the message.
+/// total of `total` grants, no entry in the message and no correspondent.
 pub(super) fn bare_payload(
     seed: &[u8; 64],
     nonce: &[u8; LINKING_NONCE_BYTES],
@@ -867,6 +893,8 @@ pub(super) fn bare_payload(
     bytes.extend_from_slice(seed);
     bytes.extend_from_slice(nonce);
     bytes.extend_from_slice(&total.to_be_bytes());
+    bytes.extend_from_slice(&0_u16.to_be_bytes());
+    // The empty accepted correspondents section.
     bytes.extend_from_slice(&0_u16.to_be_bytes());
     bytes
 }

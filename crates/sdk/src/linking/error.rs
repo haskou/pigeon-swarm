@@ -113,6 +113,12 @@ pub enum LinkingError {
     /// is put.
     #[error("the standing of this device cannot be read: {0}")]
     OwnStandingUnreadable(Box<SdkError>),
+    /// The accepted correspondents of this device could not be read from its
+    /// profile (a store failure): nothing is put, because a provisioning that
+    /// silently left the set out would give the new device a set that is not
+    /// the account's.
+    #[error("the accepted correspondents of this device cannot be read: {0}")]
+    OwnCorrespondentsUnreadable(Box<SdkError>),
     /// The grants cannot be put in a provisioning.
     #[error(transparent)]
     Grants(#[from] GrantError),

@@ -79,12 +79,7 @@ async fn the_blob_that_a_retry_stores_is_the_provisioning_the_new_device_opens()
         Arc::clone(&scene.clock) as Arc<dyn Clock>,
     );
 
-    assert_eq!(
-        parse_payload(payload_of(bound.frame()))
-            .expect("payload")
-            .nonce(),
-        &NONCE
-    );
+    assert_eq!(parse_bound(&bound).expect("payload").nonce(), &NONCE);
 }
 
 #[tokio::test]

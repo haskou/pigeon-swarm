@@ -4,8 +4,10 @@
 //! back, the always-full bucket, the grant room and the overflow.
 
 use pigeon_core::{envelope::Envelope, frame::FrameLayout};
+use pigeon_crypto::session::linking::responder::BoundProvisioning;
 use pigeon_crypto::{
-    mailbox_write_key::MailboxWriteKey, session::linking::plaintext::PROVISIONING_PLAINTEXT_BYTES,
+    mailbox_write_key::MailboxWriteKey,
+    session::linking::plaintext::{MAX_PROVISIONING_FRAME_BYTES, PROVISIONING_PLAINTEXT_BYTES},
     write_grant::WriteGrant,
 };
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
@@ -13,10 +15,10 @@ use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use super::*;
 use crate::linking::{
     grants::GrantError,
-    payload::parse_payload,
+    payload::MAX_CARRIED_CORRESPONDENTS,
     test_support::{
         Existing, NewDevice, SEED, early_grants, full_account_networks, grant, long_network,
-        manual_clock, payload_of, provision,
+        manual_clock, parse_bound, provision, provision_with_correspondents,
     },
 };
 
@@ -77,8 +79,7 @@ fn the_new_device_reads_the_frame_the_existing_device_sealed() {
 fn the_seed_and_the_nonce_arrive_and_the_seed_is_the_senders_account() {
     let (clock, existing, new) = devices();
     let (_sealed, bound) = provision(&existing, &new, &NONCE, Vec::new(), &clock);
-    let payload = payload_of(bound.frame());
-    let parsed = parse_payload(payload).expect("strict reader");
+    let parsed = parse_bound(&bound).expect("strict reader");
     assert_eq!(parsed.nonce(), &NONCE);
     let seed = parsed.seed().expect("canonical seed");
     // N5: the public key of the seed is the identity key libsignal authenticated.
@@ -106,7 +107,7 @@ fn the_seed_sent_is_the_seed_of_the_account_the_own_device_borrows() {
     for existing in [&first, &second] {
         let new = NewDevice::new(clock.as_ref(), 0);
         let (_sealed, bound) = provision(existing, &new, &NONCE, Vec::new(), &clock);
-        let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+        let parsed = parse_bound(&bound).expect("strict reader");
         let seed = parsed.seed().expect("canonical seed");
         let received = seed
             .identity()
@@ -187,7 +188,7 @@ fn an_own_grant_arrives_under_the_derived_own_sender() {
         ),
     );
     let (_sealed, bound) = provision(&existing, &new, &NONCE, vec![own_grant], &clock);
-    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    let parsed = parse_bound(&bound).expect("strict reader");
     let senders: Vec<GrantSender> = parsed
         .grants()
         .iter()
@@ -229,8 +230,7 @@ fn the_grants_arrive_in_order_whatever_the_order_they_were_given_in() {
         (sealed.in_message, sealed.total, sealed.overflow.len()),
         (3, 3, 0)
     );
-    let payload = payload_of(bound.frame());
-    let parsed = parse_payload(payload).expect("strict reader");
+    let parsed = parse_bound(&bound).expect("strict reader");
     let received: Vec<(u8, Vec<u8>)> = parsed
         .grants()
         .iter()
@@ -262,7 +262,7 @@ fn the_grant_the_new_device_reads_holds_the_write_key_the_sender_held() {
         .public_key()
         .expect("public key");
     let (_sealed, bound) = provision(&existing, &new, &NONCE, vec![sent], &clock);
-    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    let parsed = parse_bound(&bound).expect("strict reader");
     let [received] = parsed.grants() else {
         panic!("one grant expected");
     };
@@ -316,7 +316,7 @@ fn grants_that_do_not_fit_go_to_the_overflow_and_the_total_counts_them_all() {
         sealed.in_message
     );
 
-    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    let parsed = parse_bound(&bound).expect("strict reader");
     assert_eq!(parsed.total_grant_count(), 700);
     assert_eq!(parsed.grants().len(), sealed.in_message);
 
@@ -370,7 +370,7 @@ fn the_provisioning_always_carries_the_existing_device_own_grants() {
             .iter()
             .all(|left| *left.sender() != own_sender)
     );
-    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    let parsed = parse_bound(&bound).expect("strict reader");
     // The test the new device runs to find the grant it replies with
     // (`put_reply`): the initiator's own address.
     let initiator = existing
@@ -402,7 +402,7 @@ fn sixty_four_own_grants_all_arrive_beside_a_full_account() {
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
 
     let own_sender = existing.own().grant_sender().expect("derived");
-    let parsed = parse_payload(payload_of(bound.frame())).expect("strict reader");
+    let parsed = parse_bound(&bound).expect("strict reader");
     let own_in_message = parsed
         .grants()
         .iter()
@@ -429,6 +429,7 @@ fn more_than_sixty_four_own_grants_of_listed_networks_are_refused_not_truncated(
         &new.target(),
         &NONCE,
         grants,
+        Vec::new(),
         clock as std::sync::Arc<dyn pigeon_crypto::clock::Clock>,
         &listed,
     );
@@ -457,6 +458,7 @@ fn two_grants_for_one_sender_and_network_are_refused() {
         &new.target(),
         &NONCE,
         grants,
+        Vec::new(),
         clock as std::sync::Arc<dyn pigeon_crypto::clock::Clock>,
     );
     assert!(matches!(
@@ -470,12 +472,19 @@ fn an_empty_or_oversized_own_record_is_refused_before_anything_is_sealed() {
     let (clock, existing, new) = devices();
     let mut own = existing.own();
     own.identity_doc = &[];
-    let empty = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), clock.clone());
+    let empty = seal_provisioning(
+        &own,
+        &new.target(),
+        &NONCE,
+        Vec::new(),
+        Vec::new(),
+        clock.clone(),
+    );
     assert!(matches!(empty.err(), Some(LinkingError::OwnRecordUnusable)));
     let huge = vec![1_u8; MAX_RECORD_BYTES + 1];
     own.identity_doc = &existing.identity_doc;
     own.device_list = &huge;
-    let oversized = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), clock);
+    let oversized = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), Vec::new(), clock);
     assert!(matches!(
         oversized.err(),
         Some(LinkingError::OwnRecordUnusable)
@@ -494,8 +503,8 @@ fn the_provisioning_session_accepts_no_second_seal() {
 }
 
 /// The network names of the grants a provisioning carries, in payload order.
-fn carried_networks(frame: &[u8]) -> Vec<Vec<u8>> {
-    parse_payload(payload_of(frame))
+fn carried_networks(bound: &BoundProvisioning) -> Vec<Vec<u8>> {
+    parse_bound(bound)
         .expect("strict reader")
         .grants()
         .iter()
@@ -521,7 +530,7 @@ fn the_plan_carries_only_grants_for_networks_of_the_identity_doc() {
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
 
     assert_eq!(
-        carried_networks(bound.frame()),
+        carried_networks(&bound),
         vec![b"public".to_vec(), b"public".to_vec()]
     );
     assert_eq!(sealed.total, 2);
@@ -548,7 +557,7 @@ fn stale_own_grants_of_left_networks_do_not_count_against_the_sixty_four_own_gra
     let (sealed, bound) = provision(&existing, &new, &NONCE, grants, &clock);
 
     assert_eq!(sealed.total, 64);
-    assert_eq!(carried_networks(bound.frame()), listed);
+    assert_eq!(carried_networks(&bound), listed);
 }
 
 /// The product seals only a record that is its own account's: a foreign
@@ -562,9 +571,103 @@ fn an_identity_doc_of_another_account_is_refused_before_anything_is_sealed() {
     );
     let mut own = existing.own();
     own.identity_doc = &stranger.identity_doc;
-    let refused = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), clock);
+    let refused = seal_provisioning(&own, &new.target(), &NONCE, Vec::new(), Vec::new(), clock);
     assert!(matches!(
         refused.err(),
         Some(LinkingError::OwnRecordUnusable)
     ));
+}
+
+/// `count` distinct accounts in ascending byte order.
+fn ascending_accounts(count: usize) -> Vec<[u8; 32]> {
+    (0..count)
+        .map(|index| {
+            let mut account = [0x11_u8; 32];
+            account[..4].copy_from_slice(&u32::try_from(index).expect("an index").to_be_bytes());
+            account
+        })
+        .collect()
+}
+
+/// ADR 0025 section 2.8.2, "Room": the own grants first, then the accepted
+/// correspondents, then the received grants. A correspondent that does not
+/// arrive heals only by a new acceptance, a grant that does not arrive heals
+/// when the correspondent writes, so the set takes the room before the grants
+/// that are not the device's own.
+#[test]
+fn the_carried_set_is_planned_after_the_own_grants_and_before_the_received_grants() {
+    let listed = full_account_networks();
+    let (clock, existing, new) = devices_listing(&listed);
+    let grants_of = |existing: &Existing| -> Vec<CarriedGrant> {
+        let mut grants = early_grants(700, &listed);
+        grants.push(own_grant(existing, listed[0].clone()));
+        grants.push(own_grant(existing, listed[1].clone()));
+        grants
+    };
+    let set = ascending_accounts(2_000);
+
+    let (without, _) = provision(&existing, &new, &NONCE, grants_of(&existing), &clock);
+    let (with, bound) = provision_with_correspondents(
+        &existing,
+        &new,
+        &NONCE,
+        (grants_of(&existing), set.clone()),
+        &clock,
+    );
+
+    // The whole set is in, so it took its room before the received grants,
+    // which therefore overflow more than without it.
+    assert_eq!(with.correspondents_in_message, 2_000);
+    assert_eq!(with.correspondents_left_out, 0);
+    assert!(with.in_message < without.in_message);
+    let parsed = parse_bound(&bound).expect("strict reader");
+    assert_eq!(parsed.correspondents(), set.as_slice());
+    // The own grants are in whatever the set takes.
+    let own_sender = existing.own().grant_sender().expect("derived");
+    let own_in_message = parsed
+        .grants()
+        .iter()
+        .filter(|carried| carried.sender() == &own_sender)
+        .count();
+    assert_eq!(own_in_message, 2);
+    assert_eq!(parsed.total_grant_count(), 702);
+}
+
+#[test]
+fn a_set_larger_than_the_room_carries_its_longest_ascending_prefix_and_reports_the_rest() {
+    let (clock, existing, new) = devices();
+    let candidates = MAX_CARRIED_CORRESPONDENTS + 5;
+    let set = ascending_accounts(candidates);
+
+    let (sealed, bound) =
+        provision_with_correspondents(&existing, &new, &NONCE, (Vec::new(), set.clone()), &clock);
+
+    let carried = sealed.correspondents_in_message;
+    assert!(
+        carried < MAX_CARRIED_CORRESPONDENTS,
+        "the two records take room"
+    );
+    assert_eq!(sealed.correspondents_left_out, candidates - carried);
+    let parsed = parse_bound(&bound).expect("strict reader");
+    assert_eq!(parsed.correspondents(), &set[..carried]);
+    // Longest prefix: the frame is full to within one more account.
+    let frame_bytes = bound.frame().len();
+    assert!(frame_bytes <= MAX_PROVISIONING_FRAME_BYTES);
+    assert!(frame_bytes + ACCOUNT_ID_LEN > MAX_PROVISIONING_FRAME_BYTES);
+}
+
+#[test]
+fn the_account_of_the_existing_device_is_not_sealed_into_its_own_set() {
+    let (clock, existing, new) = devices();
+    let own = *existing.own().grant_sender().expect("derived").account_id();
+
+    let (sealed, bound) =
+        provision_with_correspondents(&existing, &new, &NONCE, (Vec::new(), vec![own]), &clock);
+
+    assert_eq!(sealed.correspondents_in_message, 0);
+    assert_eq!(sealed.correspondents_left_out, 1);
+    assert_eq!(
+        parse_bound(&bound).expect("strict reader").correspondents(),
+        &[] as &[[u8; 32]]
+    );
 }

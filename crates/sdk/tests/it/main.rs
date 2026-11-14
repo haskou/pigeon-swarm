@@ -27,6 +27,7 @@
 mod support;
 
 mod grants;
+mod linked_correspondents;
 mod linking_existing_device;
 mod linking_invitation;
 mod linking_new_device;

@@ -249,6 +249,21 @@ records at their caps, the largest trailer) shows they always fit, and holds onl
 grants of networks the `IdentityDoc` lists (the new device refuses any other, and the store has no delete in v1). The
 rest of the grants is the overflow (2.8.6).
 
+**The accepted correspondents.** After the grant entries the payload carries the accounts the existing device accepted (ADR
+0021 section 2.5): `u16 correspondent_count || correspondent_count x AccountId (32)`, strictly ascending by the 32 bytes,
+none of them the sender's own account, and then the trailer of ADR 0026 §4.2. The version byte does not change (the layout
+is replaced in place, and a reader of another layout fails on the exact length). The new device stores the set in the
+activation transaction with the grants (2.8.5), so a device that was linked answers the same accounts as the device that
+linked it. The reader checks the count against the bound `MAX_CARRIED_CORRESPONDENTS = (258 048 − 5 − 73 − 87 − 2) / 32 =
+8 058` and then against the bytes left before it slices or allocates, so a junk blob costs a few comparisons and no hash or
+curve work; entries are account ids, not keys, so no entry needs a curve check, and a set that breaks a rule refuses the
+whole provisioning (N3). The existing device reads the set from its own profile inside the send: the accounts it holds a
+contact of that are accepted correspondents, without its own account; a stranger who is only a contact is never carried,
+and a damaged record is left out and counted, not copied. The room is shared in this order: the own grants, the trailer,
+the set (the longest ascending prefix that fits), then the other grants. A missing grant heals by itself (the correspondent's
+first message is answered with a grant, spec §3.8.11); a missing correspondent heals only by a new acceptance on the new
+device, so the set goes first. The set is a snapshot at E9 like the grants (R16), and the overflow batches do not carry it.
+
 **The fit, derived.** The room is 258 048 − 5 (padding header) − 73 (frame) − the two records − 87. With an
 `IdentityDoc` of about 2.1 KB and a few devices about 255 000 bytes remain before the trailer: about 650 entries at the
 longest network id (a 393-byte entry) and about 1 500 at a 32-byte network id (170 bytes), in line with spec §4.5.5
@@ -256,8 +271,11 @@ longest network id (a 393-byte entry) and about 1 500 at a 32-byte network id (1
 network id). The own grants always fit: an `IdentityDoc` lists at most 64 networks (spec §3.10.3), so they
 take at most 64 x 393 = 25 152 bytes; with both records at their caps (the frame without its payload is then about
 65.7 KiB, spec §3.11.1) about 190 000 bytes remain for entries and trailer together, and the largest trailer
-(82 497 bytes, ADR 0026 §4.2, "Size") leaves room for them. A batch has 84 bytes more room than the provisioning (its
-header is 3 bytes, not 87).
+(82 497 bytes, ADR 0026 §4.2, "Size") leaves room for them. The set takes 2 bytes of count and 32 bytes per account from the same room: in the worst case
+above, about 190 679 − 82 497 − 25 152 = 83 030 bytes remain, so about 2 590 accounts fit; with an `IdentityDoc` of about
+2.1 KB, a few devices and no trailer, about 7 900 do. An account above that count is not carried and its next message is a
+message request on the new device (residual, availability only, fails closed; counted in the receipt of the existing device; closing card PS-1210, M4).
+A batch has 84 bytes more room than the provisioning (its header is 3 bytes, not 87).
 
 #### 2.8.3 The new device, from publication to acceptance
 

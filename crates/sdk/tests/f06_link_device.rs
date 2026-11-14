@@ -256,6 +256,26 @@ async fn replicate_records(profile: &Profile, account_id: &AccountId, from: &str
     }
 }
 
+/// The existing device accepts `contact`: it holds the contact's records and
+/// has accepted it as a correspondent, so the provisioning carries it to the
+/// new device (ADR 0025 section 2.8.2).
+fn accept_as_correspondent(existing: &Device, contact: &Device) {
+    let records = contact
+        .profile
+        .published_records(&contact.account_id)
+        .unwrap()
+        .unwrap();
+    let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
+    existing
+        .profile
+        .accept_contact(&contact.account_id, identity_doc, device_list)
+        .unwrap();
+    existing
+        .profile
+        .add_correspondent(&contact.account_id)
+        .unwrap();
+}
+
 /// A mailbox of the device in `network`, from its profile, registered at the
 /// node `address` and recorded as registered there.
 async fn registered_mailbox(profile: &Profile, address: &str) -> OwnMailbox {
@@ -434,6 +454,7 @@ impl Flow {
             )
             .await;
         }
+        accept_as_correspondent(&existing, &contact);
         Self {
             _nodes: nodes,
             addresses,
@@ -513,7 +534,7 @@ impl Flow {
             .unwrap()
             .unwrap();
         let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
-        existing_linking
+        let receipt = existing_linking
             .lock()
             .await
             .send(
@@ -534,6 +555,14 @@ impl Flow {
             )
             .await
             .expect("E9");
+        assert_eq!(
+            (
+                receipt.correspondents_sent,
+                receipt.correspondents_not_carried
+            ),
+            (1, 0),
+            "the provisioning carries the one correspondent the existing device accepted"
+        );
         assert_eq!(linking.poll().await, Ok(Watch::Accepted));
         assert_eq!(linking.carried_grant_count(), 1);
         let new_device_screen = linking.account_number().expect("shown once accepted");
@@ -872,6 +901,16 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
     );
     assert_eq!(new_device.profile.device_id(), id(2));
     assert_eq!(new_device.account_id, flow.existing.account_id);
+    // The correspondent the existing device accepted arrived with the
+    // provisioning (ADR 0025 section 2.8.2); the contact's first message below
+    // adds none (ADR 0021 section 2.5).
+    assert!(
+        new_device
+            .profile
+            .is_correspondent(&flow.contact.account_id)
+            .unwrap(),
+        "the new device holds the correspondent the existing device accepted"
+    );
     let new_mailbox = new_device
         .profile
         .load(&network())

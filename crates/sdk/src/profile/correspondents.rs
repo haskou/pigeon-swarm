@@ -9,13 +9,25 @@
 //! send and no receive path writes it (decision D4 of the holder note of
 //! PS-502): a received first message makes its sender a contact, never a
 //! correspondent. The set is kept by `pigeon_store::correspondents`.
+//!
+//! The one other reader of the whole set is the linking provisioning
+//! ([`Profile::carried_correspondents`]): the existing device hands the set to
+//! a device of its own account (ADR 0025 section 2.8.2), and the new device
+//! writes it only at activation. The store keeps no listing of the set (a
+//! record is named by the hash of its account and never read back as an
+//! account), so the carrier asks the question per contact: it is the
+//! contacts, filtered by [`pigeon_store::correspondents::contains`].
 
 use std::sync::Arc;
 
 use pigeon_core::payload::SizeClass;
-use pigeon_crypto::{account::AccountId, clock::Clock, device::DeviceId};
+use pigeon_crypto::{
+    account::{ACCOUNT_ID_LEN, AccountId},
+    clock::Clock,
+    device::DeviceId,
+};
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::correspondents;
+use pigeon_store::{contacts, correspondents, error::StoreError};
 
 use super::Profile;
 use crate::{
@@ -91,4 +103,58 @@ impl Profile {
         }
         Ok(sealed)
     }
+
+    /// The accepted correspondents the linking provisioning carries (ADR 0025
+    /// section 2.8.2, spec section 3.8.7): the accounts this
+    /// profile holds a contact of that are accepted correspondents, never this
+    /// profile's own account, in ascending order. A contact that is not a
+    /// correspondent (a stranger whose first message made it a contact) is
+    /// never in the set, and neither is a correspondent without a contact
+    /// (this device holds no `DeviceList` to grant it).
+    ///
+    /// A contact record or a correspondent record that is damaged is not
+    /// carried and is counted in [`CarriedCorrespondents::skipped`]: carrying
+    /// damage would copy it, and refusing the linking would make the account
+    /// impossible to link. Only a failure of the database stops the read.
+    ///
+    /// Inside this crate only: the caller of the provisioning cannot name an
+    /// account to carry.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] for a failure of the database.
+    pub(crate) fn carried_correspondents(&self) -> Result<CarriedCorrespondents, SdkError> {
+        let mut accounts = Vec::new();
+        let mut skipped = 0;
+        for listed in contacts::stored_account_ids(&self.database)? {
+            let Ok(account) = listed else {
+                skipped += 1;
+                continue;
+            };
+            if &account == self.account_id() {
+                continue;
+            }
+            match correspondents::contains(&self.database, &account) {
+                Ok(true) => accounts.push(*account.as_bytes()),
+                Ok(false) => {}
+                Err(StoreError::CorrespondentMalformed) => skipped += 1,
+                Err(other) => return Err(other.into()),
+            }
+        }
+        accounts.sort_unstable();
+        Ok(CarriedCorrespondents { accounts, skipped })
+    }
 }
+
+/// The accepted correspondents for the linking provisioning, and how many
+/// contacts could not be read. It holds the user's contact graph, so it has no
+/// `Debug`, `Clone`, `Display` or `Serialize`.
+pub(crate) struct CarriedCorrespondents {
+    /// The accounts, strictly ascending.
+    pub(crate) accounts: Vec<[u8; ACCOUNT_ID_LEN]>,
+    /// The contacts whose record or correspondent record is damaged: not
+    /// carried.
+    pub(crate) skipped: usize,
+}
+
+#[cfg(test)]
+mod tests;

@@ -266,7 +266,7 @@ fn the_listed_grants_are_what_the_provisioning_planner_takes_and_it_orders_them(
         .iter()
         .map(|carried| carried.network_id().clone())
         .collect();
-    let plan = plan_grants(listed, &nobody, ROOM_FOR_TWO_GRANTS, &networks).unwrap();
+    let plan = plan_grants(listed, Vec::new(), &nobody, ROOM_FOR_TWO_GRANTS, &networks).unwrap();
 
     assert_eq!(
         (plan.in_message.len(), plan.overflow.len(), plan.total),

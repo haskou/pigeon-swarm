@@ -49,6 +49,14 @@ pub struct ProvisioningReceipt {
     /// Every grant the provisioning is to hand over, the two together: the
     /// grants of the networks the `IdentityDoc` lists (ADR 0025 section 2.8.2).
     pub grants_total: u32,
+    /// The accepted correspondents in the provisioning (ADR 0025 section
+    /// 2.8.2): the new device stores them at activation.
+    pub correspondents_sent: usize,
+    /// The accepted correspondents the provisioning does not carry: the ones
+    /// that did not fit, and the ones whose stored record could not be read.
+    /// Never silent: each of them reaches the new device only when the user
+    /// accepts it there (ADR 0025 R16).
+    pub correspondents_not_carried: usize,
 }
 
 /// The state of an existing device that links others: what it provisioned
@@ -160,6 +168,11 @@ impl ExistingDevice {
     /// section 2.4): right after the authorization is spent, the profile's one
     /// removed-state refusal runs, before any ticket is reserved or blob put.
     ///
+    /// The accepted correspondents of the account travel in the same
+    /// provisioning. This call reads them from `profile` itself (ADR 0025
+    /// section 2.8.2): no caller can add an account to the set the new device
+    /// stores. A contact that is not a correspondent is never carried.
+    ///
     /// `grants` are every grant the account holds (its own and the received
     /// ones). Those for a network the `IdentityDoc` of `own` does not list are
     /// dropped (the new device refuses them, N2). The others go in the
@@ -217,9 +230,19 @@ impl ExistingDevice {
             return Err(LinkingError::AlreadyProvisioned);
         }
         check_bundle_age(bundle.created_at_ms(), now_ms(self.clock.as_ref())?)?;
+        let carried = profile
+            .carried_correspondents()
+            .map_err(|error| LinkingError::OwnCorrespondentsUnreadable(Box::new(error)))?;
         // The session is built and the payload sealed before a ticket is
         // reserved, as E9 orders it: a seal error then spends no node ticket.
-        let sealed = seal_provisioning(own, &target, &nonce, grants, Arc::clone(&self.clock))?;
+        let sealed = seal_provisioning(
+            own,
+            &target,
+            &nonce,
+            grants,
+            carried.accounts,
+            Arc::clone(&self.clock),
+        )?;
         let ticket = node.reserve_linking_intro(&bundle, permit).await?;
         self.sent.record(bundle.account_id(), now);
         put_until_stored(
@@ -236,6 +259,8 @@ impl ExistingDevice {
             grants_sent: sealed.in_message,
             grants_pending: sealed.overflow.len(),
             grants_total: sealed.total,
+            correspondents_sent: sealed.correspondents_in_message,
+            correspondents_not_carried: carried.skipped + sealed.correspondents_left_out,
         };
         self.pending = Some(PendingLinking::new(PendingParts {
             own_account,

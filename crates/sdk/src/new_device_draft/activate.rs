@@ -49,8 +49,9 @@
 //!    store, `OwnMailboxNotStored`); last, in one transaction, the two records
 //!    of the linking (the version of the listing that listed the device, and,
 //!    when the provisioning announced more grants than it carried, the count
-//!    of the overflow, ADR 0025 section 2.8.6) and the grants the
-//!    provisioning carried under the store rules of ADR 0021 section 2.5 (the
+//!    of the overflow, ADR 0025 section 2.8.6), the grants the
+//!    provisioning carried under the store rules of ADR 0021 section 2.5 and
+//!    the accepted correspondents it carried (ADR 0025 section 2.8.2; the
 //!    `carried` module and `profile::activation_records`). `store_new` and
 //!    `create` have no transaction form, so the staging database is the unit
 //!    of atomicity: a failure in any of these steps leaves a staging file and
@@ -90,7 +91,7 @@
 use std::{fs, io, path::Path};
 
 use pigeon_crypto::{
-    account::AccountId,
+    account::{ACCOUNT_ID_LEN, AccountId},
     device::DeviceId,
     device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
     identity_records::device_list::VerifiedDeviceList,
@@ -180,6 +181,9 @@ pub(crate) struct LinkedFacts<'a> {
     pub(crate) listed_key: Option<DeviceAuthPublicKey>,
     /// The grants the provisioning carried.
     pub(crate) grants: &'a [ReceivedCarriedGrant],
+    /// The accepted correspondents the provisioning carried (ADR 0025 section
+    /// 2.8.2): stored with the grants, in the activation transaction.
+    pub(crate) correspondents: &'a [[u8; ACCOUNT_ID_LEN]],
     /// The networks of the account's `IdentityDoc` of the provisioning.
     pub(crate) networks: &'a [NetworkId],
     /// The version of the `DeviceList` that listed the device.
@@ -210,6 +214,7 @@ impl<'a> LinkedFacts<'a> {
                 .active_device(device_id)
                 .map(|device| *device.key()),
             grants: linked.provisioning().grants(),
+            correspondents: linked.provisioning().correspondents(),
             networks: linked.provisioning().identity_doc().network_ids(),
             listed_version: linked.device_list().version(),
             provisioning_list: linked.provisioning().device_list(),
@@ -322,6 +327,7 @@ impl MemoryDrafter {
                 device_id: facts.device_id,
                 seed: facts.seed,
                 grants: facts.grants,
+                correspondents: facts.correspondents,
                 records: &facts.records(),
                 lists: (facts.provisioning_list, facts.activation_list),
             };

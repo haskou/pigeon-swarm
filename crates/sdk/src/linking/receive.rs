@@ -40,7 +40,7 @@ use pigeon_core::{
     frame::{self, FrameError, FrameLayout},
 };
 use pigeon_crypto::{
-    account::AccountId,
+    account::{ACCOUNT_ID_LEN, AccountId},
     clock::Clock,
     error::{CryptoError, RecordError},
     identity::IdentityPublicKey,
@@ -59,7 +59,7 @@ use pigeon_crypto::{
 pub use self::seal::SealReplyError;
 use super::{
     LinkingError,
-    payload::{PayloadError, ReceivedCarriedGrant, parse_payload},
+    payload::{CarriedAccounts, PayloadError, ReceivedCarriedGrant, parse_payload},
 };
 
 /// The rule of N1 to N5 that refused a blob. No variant carries a key, a seed
@@ -129,6 +129,7 @@ pub struct AcceptedProvisioning {
     account_id: AccountId,
     seed: Seed,
     grants: Vec<ReceivedCarriedGrant>,
+    correspondents: CarriedAccounts,
     total_grants: u32,
     identity_doc_bytes: Vec<u8>,
     device_list_bytes: Vec<u8>,
@@ -188,6 +189,15 @@ impl AcceptedProvisioning {
     #[must_use]
     pub fn grants(&self) -> &[ReceivedCarriedGrant] {
         &self.grants
+    }
+
+    /// The accounts the existing device had accepted as correspondents, in
+    /// the payload's strictly ascending order (N3: canonical, never this
+    /// account's own). The activation stores them with the grants; they are
+    /// the user's contact graph, so they are neither shown nor logged.
+    #[must_use]
+    pub fn correspondents(&self) -> &[[u8; ACCOUNT_ID_LEN]] {
+        &self.correspondents
     }
 
     /// Every grant the account held when the provisioning was sent. The ones
@@ -284,6 +294,7 @@ pub fn judge_blob(
         account_id,
         seed: read.seed,
         grants: read.grants,
+        correspondents: read.correspondents,
         total_grants: read.total_grants,
         identity_doc,
         device_list,
@@ -294,6 +305,7 @@ pub fn judge_blob(
 struct PayloadRead {
     seed: Seed,
     grants: Vec<ReceivedCarriedGrant>,
+    correspondents: CarriedAccounts,
     total_grants: u32,
 }
 
@@ -305,7 +317,7 @@ fn read_payload(
     account_id: &AccountId,
     identity_doc: &VerifiedIdentityDoc,
 ) -> Result<PayloadRead, BlobRefusal> {
-    let payload = parse_payload(layout.payload(bound.frame()))?;
+    let mut payload = parse_payload(layout.payload(bound.frame()), account_id)?;
     let networks = identity_doc.network_ids();
     if payload
         .grants()
@@ -326,9 +338,11 @@ fn read_payload(
         return Err(BlobRefusal::SeedNotTheSenders);
     }
     let total_grants = payload.total_grant_count();
+    let correspondents = payload.take_correspondents();
     Ok(PayloadRead {
         seed,
         total_grants,
+        correspondents,
         grants: payload.into_grants(),
     })
 }

@@ -145,7 +145,7 @@ filter = """
     | (binary(it) & (
         test(/^linking_existing_device::/) | test(/^linking_new_device::/)
         | test(/^linking_provisioning::/) | test(/^recovery::/)
-        | test(/^grants::/)
+        | test(/^grants::/) | test(/^linked_correspondents::/)
       ))
     | test(/^profile::environment::tests::/) | test(/^profile::tests::raise::/)
     | test(/^profile::tests::key_protection::raise::/)

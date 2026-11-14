@@ -28,17 +28,17 @@ use crate::{
     },
 };
 
-fn sender(byte: u8) -> GrantSender {
+pub(super) fn sender(byte: u8) -> GrantSender {
     GrantSender::from_parts([byte; 32], [byte ^ 0xFF; 32])
 }
 
-fn write_key() -> [u8; 32] {
+pub(super) fn write_key() -> [u8; 32] {
     fresh_scalar()
 }
 
 /// A grant of `sender_byte`'s device for the mailbox `[mailbox_byte; 32]` of
 /// `network_name`, at `version`, with `key`.
-fn carried(
+pub(super) fn carried(
     sender_byte: u8,
     network_name: &[u8],
     mailbox_byte: u8,
@@ -56,13 +56,13 @@ fn carried(
     )
 }
 
-fn networks(names: &[&[u8]]) -> Vec<NetworkId> {
+pub(super) fn networks(names: &[&[u8]]) -> Vec<NetworkId> {
     names.iter().map(|name| network(name)).collect()
 }
 
 /// Activates a fresh draft with `grants` over an account that lists
 /// `account_networks`; the directory keeps the files of the outcome.
-fn activate_carrying(
+pub(super) fn activate_carrying(
     grants: &[ReceivedCarriedGrant],
     account_networks: &[NetworkId],
 ) -> (tempfile::TempDir, Result<Profile, ActivationError>) {
@@ -343,7 +343,7 @@ fn the_activation_stores_the_version_of_the_listing_that_listed_the_device() {
 }
 
 /// A staging database with the keys of a draft, and the draft kept alive.
-fn staging_database(directory: &tempfile::TempDir) -> (Database, super::Drafted) {
+pub(super) fn staging_database(directory: &tempfile::TempDir) -> (Database, super::Drafted) {
     let draft = drafted();
     let database = {
         let secrets = locked(&draft.items);
@@ -356,7 +356,7 @@ fn staging_database(directory: &tempfile::TempDir) -> (Database, super::Drafted)
     (database, draft)
 }
 
-fn grant_records(database: &Database) -> Vec<String> {
+pub(super) fn grant_records(database: &Database) -> Vec<String> {
     database.names_with_prefix("grant.v1.").unwrap()
 }
 
@@ -373,7 +373,13 @@ fn a_grant_the_store_refuses_rolls_the_overflow_and_listing_records_back() {
     let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 9, grants.len());
     let secrets = locked(&draft.items);
 
-    let outcome = carried::store(&database, secrets.root_key().unwrap(), &grants, &records);
+    let outcome = carried::store(
+        &database,
+        secrets.root_key().unwrap(),
+        &grants,
+        &[],
+        &records,
+    );
 
     assert_eq!(outcome, Err(StoreError::ReceivedGrantMailboxChanged));
     assert!(database.get(OVERFLOW_RECORD).unwrap().is_none());
@@ -392,7 +398,13 @@ fn a_record_that_cannot_be_written_rolls_the_grants_back() {
     let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 9, grants.len());
     let secrets = locked(&draft.items);
 
-    let outcome = carried::store(&database, secrets.root_key().unwrap(), &grants, &records);
+    let outcome = carried::store(
+        &database,
+        secrets.root_key().unwrap(),
+        &grants,
+        &[],
+        &records,
+    );
 
     assert_eq!(outcome, Err(StoreError::DatabaseFile));
     assert_eq!(
@@ -419,7 +431,14 @@ fn the_records_and_the_grants_are_stored_together_when_nothing_fails() {
     let records = ActivationRecords::of(LISTED_VERSION, INITIATOR, 9, grants.len());
     let secrets = locked(&draft.items);
 
-    carried::store(&database, secrets.root_key().unwrap(), &grants, &records).unwrap();
+    carried::store(
+        &database,
+        secrets.root_key().unwrap(),
+        &grants,
+        &[],
+        &records,
+    )
+    .unwrap();
 
     assert_eq!(grant_records(&database).len(), 2);
     assert!(database.get(LISTED_RECORD).unwrap().is_some());

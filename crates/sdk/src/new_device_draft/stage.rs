@@ -17,6 +17,7 @@
 use std::{fs, io, path::Path};
 
 use pigeon_crypto::{
+    account::ACCOUNT_ID_LEN,
     device::DeviceId,
     identity_records::device_list::VerifiedDeviceList,
     local_protection::{WrappedRootKey, database_key::WrappedDatabaseKey},
@@ -61,6 +62,8 @@ pub(super) struct ProfileContent<'a> {
     pub(super) seed: &'a Seed,
     /// The grants the provisioning carried.
     pub(super) grants: &'a [ReceivedCarriedGrant],
+    /// The accepted correspondents the provisioning carried.
+    pub(super) correspondents: &'a [[u8; ACCOUNT_ID_LEN]],
     /// The records of the linking.
     pub(super) records: &'a ActivationRecords,
     /// The `DeviceList` of the provisioning and the one that lists the device.
@@ -199,7 +202,11 @@ fn build_on_its_tier(
 pub(super) fn build(
     secrets: &Secrets,
     (device_id, seed): (DeviceId, &Seed),
-    (grants, records): (&[ReceivedCarriedGrant], &ActivationRecords),
+    (grants, correspondents, records): (
+        &[ReceivedCarriedGrant],
+        &[[u8; ACCOUNT_ID_LEN]],
+        &ActivationRecords,
+    ),
     lists: (&VerifiedDeviceList, &VerifiedDeviceList),
     (key_files, lock): (&KeyFiles<'_>, &mut ProfileLock),
 ) -> Result<(), StoreError> {
@@ -208,6 +215,7 @@ pub(super) fn build(
         device_id,
         seed,
         grants,
+        correspondents,
         records,
         lists,
     };
@@ -263,7 +271,13 @@ fn fill_staging(database: &Database, content: &ProfileContent<'_>) -> Result<(),
         let loaded = store_mailbox(database, secrets, network, sealed)?;
         record_registrations(database, secrets, &loaded)?;
     }
-    carried::store(database, root_key, content.grants, content.records)?;
+    carried::store(
+        database,
+        root_key,
+        content.grants,
+        content.correspondents,
+        content.records,
+    )?;
     // The first observed set of the profile, with L and T, written with the
     // rest of the profile so the staging database stays the unit of atomicity
     // (ADR 0027 section 2.6, "A newly linked device").

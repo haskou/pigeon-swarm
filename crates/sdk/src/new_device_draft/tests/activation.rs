@@ -138,6 +138,7 @@ pub(super) fn listed<'a>(
         offered_key: key,
         listed_key: Some(key),
         grants: &[],
+        correspondents: &[],
         networks: &[],
         listed_version: LISTED_VERSION,
         provisioning_list,
@@ -374,7 +375,7 @@ fn a_crash_after_the_rename_leaves_a_profile_that_opens_with_the_password_alone(
         crate::new_device_draft::stage::build(
             &secrets,
             (facts.device_id, facts.seed),
-            (facts.grants, &records),
+            (facts.grants, facts.correspondents, &records),
             (facts.provisioning_list, facts.activation_list),
             (&key_files, &mut lock),
         )
@@ -523,6 +524,7 @@ fn a_drafter_with_no_draft_has_nothing_to_activate() {
         offered_key: key,
         listed_key: Some(key),
         grants: &[],
+        correspondents: &[],
         networks: &[],
         listed_version: LISTED_VERSION,
         provisioning_list,

@@ -5,7 +5,8 @@
 //! The padded plaintext is one `SecretPayload` (the `ProvisioningPlaintext` of
 //! PS-680): the padding header, the first-message frame of ADR 0011 section 2.6
 //! (version, the CB1 binding, the sender's `IdentityDoc` and `DeviceList`) and
-//! the payload of [`super::payload`]. The seed and the private write keys enter
+//! the payload of [`super::payload`], which carries the grants and the accepted
+//! correspondents of the existing device. The seed and the private write keys enter
 //! it through the `pigeon-crypto` exits and leave it only encrypted by the
 //! libsignal session of a `VerifiedLinkingTarget`. The frame is written here
 //! field by field because `pigeon_core::frame::encode` returns a plain `Vec`,
@@ -19,6 +20,7 @@ use pigeon_core::{
     frame::{FRAME_OVERHEAD_BYTES, FRAME_VERSION},
 };
 use pigeon_crypto::{
+    account::ACCOUNT_ID_LEN,
     clock::Clock,
     device_auth::DeviceAuthKey,
     identity_records::{
@@ -38,7 +40,9 @@ use crate::device_account::DeviceAccount;
 use super::{
     LinkingError,
     grants::{GrantPlan, entry_room, plan_grants},
-    payload::{CarriedGrant, GrantSender, PAYLOAD_HEADER_BYTES, write_payload},
+    payload::{
+        CORRESPONDENT_COUNT_BYTES, CarriedGrant, GrantSender, PAYLOAD_HEADER_BYTES, write_payload,
+    },
 };
 
 /// What the existing device sends from: its account and the records it
@@ -95,9 +99,17 @@ pub(super) struct Sealed {
     /// How many grants the provisioning hands over, all together (those of
     /// the networks the `IdentityDoc` lists).
     pub(super) total: u32,
+    /// How many accepted correspondents the message carries.
+    pub(super) correspondents_in_message: usize,
+    /// How many of the candidates the plan left out for want of room.
+    pub(super) correspondents_left_out: usize,
 }
 
 /// Builds the plaintext and seals it to `target`.
+///
+/// `correspondents` are the accounts the device accepted (the caller reads them
+/// from the profile); the plan carries the longest ascending prefix that fits
+/// after the own grants (ADR 0025 section 2.8.2, "Room").
 ///
 /// Only the grants for a network the own `IdentityDoc` lists are carried
 /// (ADR 0025 section 2.8.2): the new device refuses a grant for any other
@@ -107,6 +119,7 @@ pub(super) fn seal_provisioning(
     target: &VerifiedLinkingTarget,
     nonce: &[u8; LINKING_NONCE_BYTES],
     grants: Vec<CarriedGrant>,
+    correspondents: Vec<[u8; ACCOUNT_ID_LEN]>,
     clock: Arc<dyn Clock>,
 ) -> Result<Sealed, LinkingError> {
     check_own_record_sizes(own)?;
@@ -117,7 +130,15 @@ pub(super) fn seal_provisioning(
         None,
     )
     .map_err(|_| LinkingError::OwnRecordUnusable)?;
-    seal_for_networks(own, target, nonce, grants, clock, listing.network_ids())
+    seal_for_networks(
+        own,
+        target,
+        nonce,
+        grants,
+        correspondents,
+        clock,
+        listing.network_ids(),
+    )
 }
 
 /// An own record that is empty or larger than a record may be cannot be in a
@@ -138,6 +159,7 @@ fn seal_for_networks(
     target: &VerifiedLinkingTarget,
     nonce: &[u8; LINKING_NONCE_BYTES],
     grants: Vec<CarriedGrant>,
+    correspondents: Vec<[u8; ACCOUNT_ID_LEN]>,
     clock: Arc<dyn Clock>,
     listed: &[NetworkId],
 ) -> Result<Sealed, LinkingError> {
@@ -153,6 +175,7 @@ fn seal_for_networks(
     let fixed = FRAME_OVERHEAD_BYTES + own.identity_doc.len() + own.device_list.len();
     let plan = plan_grants(
         grants,
+        correspondents,
         &own.grant_sender()?,
         entry_room(MAX_PROVISIONING_FRAME_BYTES, fixed),
         listed,
@@ -174,6 +197,7 @@ fn seal_for_networks(
         nonce,
         plan.total,
         &plan.in_message,
+        &plan.correspondents,
     )?;
     let ciphertext = pending.seal(plaintext)?;
     let envelope = Envelope {
@@ -187,6 +211,8 @@ fn seal_for_networks(
         in_message: plan.in_message.len(),
         total: plan.total,
         overflow: plan.overflow,
+        correspondents_in_message: plan.correspondents.len(),
+        correspondents_left_out: plan.correspondents_not_carried,
     })
 }
 
@@ -200,13 +226,15 @@ pub(super) fn seal_for_networks_unchecked(
     target: &VerifiedLinkingTarget,
     nonce: &[u8; LINKING_NONCE_BYTES],
     grants: Vec<CarriedGrant>,
+    correspondents: Vec<[u8; ACCOUNT_ID_LEN]>,
     clock: Arc<dyn Clock>,
     listed: &[NetworkId],
 ) -> Result<Sealed, LinkingError> {
-    seal_for_networks(own, target, nonce, grants, clock, listed)
+    seal_for_networks(own, target, nonce, grants, correspondents, clock, listed)
 }
 
-/// The bytes of the payload of `plan`.
+/// The bytes of the payload of `plan`: the header, the grant entries, the
+/// correspondent count and the correspondents.
 fn payload_length(plan: &GrantPlan) -> usize {
     PAYLOAD_HEADER_BYTES
         + plan
@@ -214,6 +242,8 @@ fn payload_length(plan: &GrantPlan) -> usize {
             .iter()
             .map(CarriedGrant::entry_len)
             .sum::<usize>()
+        + CORRESPONDENT_COUNT_BYTES
+        + plan.correspondents.len() * ACCOUNT_ID_LEN
 }
 
 #[cfg(test)]

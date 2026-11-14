@@ -30,8 +30,20 @@
 //! sent) and stays visible.
 //!
 //! The record names an account, so it is not logged; it holds no secret.
+//!
+//! # The carried set
+//!
+//! The device that was linked to an account starts with no set; the linking
+//! provisioning hands it the accounts the existing device accepted (ADR 0025
+//! section 2.8.2). Those arrive as account bytes, and an [`AccountId`] has no
+//! constructor from bytes (it exists only as the hash of a canonical identity
+//! key, ADR 0001 section 2.9), so [`add_carried_in`] is the transaction twin of
+//! [`add_in`] for them. It writes the same record under the same name. A set
+//! of bytes that are no real account matches nothing: [`contains`] is asked
+//! only with the id of a key a message proved, and the name is the hex of the
+//! account id, so no other account can read such a record.
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 
 use crate::database::{Database, RecordWriter, Transaction};
 use crate::error::StoreError;
@@ -57,7 +69,7 @@ const ACCEPTED_RECORD: [u8; 1] = [FORMAT_ACCEPTED];
 /// is not the one this module writes (it is not overwritten);
 /// [`StoreError::Sqlite`].
 pub fn add(database: &Database, account_id: &AccountId) -> Result<(), StoreError> {
-    add_with(database, account_id)
+    add_named(database, &record_name(account_id))
 }
 
 /// As [`add`], inside a [`Transaction`]: the account is added with the other
@@ -68,7 +80,28 @@ pub fn add(database: &Database, account_id: &AccountId) -> Result<(), StoreError
 ///
 /// As [`add`].
 pub fn add_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
-    add_with(transaction, account_id)
+    add_named(transaction, &record_name(account_id))
+}
+
+/// As [`add_in`], for an account that came as bytes: the accepted correspondents
+/// of the existing device that the linking provisioning carried (ADR 0025
+/// section 2.8.2). It is for the one caller that writes that set, the
+/// activation of a linked device in its transaction; no receive path of a peer
+/// and no user action calls it, because a set of bytes that no verified key
+/// produced is only safe from the own device that the provisioning proved
+/// (checks N1 to N6, the seed binding it to the account).
+///
+/// The record is the one [`add_in`] writes: the same name, the same value, and
+/// an account that already is in the set changes nothing.
+///
+/// # Errors
+///
+/// As [`add`].
+pub fn add_carried_in(
+    transaction: &Transaction<'_>,
+    account_id: &[u8; ACCOUNT_ID_LEN],
+) -> Result<(), StoreError> {
+    add_named(transaction, &record_name_of(account_id))
 }
 
 /// Whether `account_id` is an accepted correspondent.
@@ -87,20 +120,19 @@ pub fn contains(database: &Database, account_id: &AccountId) -> Result<bool, Sto
         .map(|accepted| accepted.is_some())
 }
 
-/// Writes the record of `account_id` unless one is stored; a stored one must be
-/// the record of an accepted correspondent.
-fn add_with(writer: &impl RecordWriter, account_id: &AccountId) -> Result<(), StoreError> {
-    let name = record_name(account_id);
-    if let Some(stored) = writer.get(&name)? {
+/// Writes the record `name` unless one is stored; a stored one must be the
+/// record of an accepted correspondent.
+fn add_named(writer: &impl RecordWriter, name: &str) -> Result<(), StoreError> {
+    if let Some(stored) = writer.get(name)? {
         return check_record(&stored);
     }
-    if writer.put_if_absent(&name, &ACCEPTED_RECORD)? {
+    if writer.put_if_absent(name, &ACCEPTED_RECORD)? {
         return Ok(());
     }
     // Another handle added it between the read and the write: what it wrote
     // must be the same record.
     let stored = writer
-        .get(&name)?
+        .get(name)?
         .ok_or(StoreError::CorrespondentMalformed)?;
     check_record(&stored)
 }
@@ -116,5 +148,11 @@ fn check_record(stored: &[u8]) -> Result<(), StoreError> {
 
 /// The name of the record of `account_id`.
 fn record_name(account_id: &AccountId) -> String {
-    format!("{NAME_PREFIX}{}", hex(account_id.as_bytes()))
+    record_name_of(account_id.as_bytes())
+}
+
+/// The name of the record of the account whose id is `bytes`: one name per
+/// account, the lower-case hex of exactly its 32 bytes.
+fn record_name_of(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
+    format!("{NAME_PREFIX}{}", hex(bytes))
 }

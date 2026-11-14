@@ -111,7 +111,7 @@ use pigeon_crypto::prekeys::{
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::secret_payload::SecretPayload;
-use pigeon_crypto::seed::Seed;
+use pigeon_crypto::seed::{Seed, SeedGroups};
 use pigeon_crypto::session::binding::{BindingError, PendingBinding, SessionBinding};
 use pigeon_crypto::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
@@ -145,6 +145,7 @@ fn every_public_function_has_the_documented_signature() {
     // seed.rs
     let _: fn(&[u8]) -> Result<Seed, SeedError> = Seed::from_provisioning;
     let _: fn(&str) -> Result<Seed, SeedError> = Seed::parse_typed;
+    let _: fn(SeedGroups) -> Vec<usize> = |groups| groups.indexes().collect();
     // creation.rs
     let _: fn(&mut PendingSeed, fn(&str) -> u8) -> Result<u8, AlreadyDisplayed> =
         PendingSeed::expose_for_display;

@@ -257,6 +257,7 @@ derive Clone for prekeys::PublicBundle
 derive Clone for registration_id::RegistrationId
 derive Clone for safety_number::SafetyNumber
 derive Clone for secret_payload::SecretPayloadError
+derive Clone for seed::SeedGroups
 derive Clone for session::binding::BindingError
 derive Clone for session::binding::SessionBinding
 derive Clone for session::first_message::ProvisionalSender
@@ -325,6 +326,7 @@ derive Copy for mailbox_write_proof::BlobDigest
 derive Copy for mailbox_write_proof::MailboxWriteProof
 derive Copy for registration_id::RegistrationId
 derive Copy for secret_payload::SecretPayloadError
+derive Copy for seed::SeedGroups
 derive Copy for session::binding::BindingError
 derive Copy for session::first_message::ProvisionalSender
 derive Copy for session::first_message::ReceiverDevice
@@ -405,6 +407,7 @@ derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for registration_id::RegistrationId
 derive Debug for safety_number::SafetyNumber
 derive Debug for secret_payload::SecretPayloadError
+derive Debug for seed::SeedGroups
 derive Debug for session::binding::BindingError
 derive Debug for session::linking::error::ProvisioningError
 derive Debug for session::provenance::SessionProvenance
@@ -497,6 +500,7 @@ derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for registration_id::RegistrationId
 derive Eq for secret_payload::SecretPayloadError
+derive Eq for seed::SeedGroups
 derive Eq for session::binding::BindingError
 derive Eq for session::linking::error::ProvisioningError
 derive Eq for session::provenance::SessionProvenance
@@ -623,6 +627,7 @@ derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for registration_id::RegistrationId
 derive PartialEq for secret_payload::SecretPayloadError
+derive PartialEq for seed::SeedGroups
 derive PartialEq for session::binding::BindingError
 derive PartialEq for session::linking::error::ProvisioningError
 derive PartialEq for session::provenance::SessionProvenance
@@ -977,6 +982,7 @@ fn seed::Seed::identity(&self)->Result<IdentityPrivateKey,CryptoError>
 fn seed::Seed::identity_pq(&self)->Result<IdentityPqKey,CryptoError>
 fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
 fn seed::Seed::provision_into(&self,plaintext:&mut ProvisioningPlaintext)->Result<(),ProvisioningError>
+fn seed::SeedGroups::indexes(self)->impl Iterator<Item=usize>
 fn session::Session::accept_from_device(own:&IdentityPrivateKey,prekeys:&PrivatePrekeys,remote:&RemoteDevice,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
@@ -1065,6 +1071,7 @@ impl ZeroizeOnDrop for session::linking::plaintext::ProvisioningPlaintext
 impl ZeroizeOnDrop for session::record::ExportedSessionRecord
 impl ZeroizeOnDrop for write_grant::ReceivedWriteGrant
 impl ZeroizeOnDrop for write_grant::WriteGrant
+impl core::fmt::Display for seed::SeedGroups
 impl fmt::Debug for dual_signature::DualSignature
 impl fmt::Debug for identity_pq::IdentityPqPublicKey
 impl fmt::Debug for identity_records::identity_conflict::IdentityConflict
@@ -1265,6 +1272,7 @@ struct registration_id::RegistrationId
 struct safety_number::SafetyNumber
 struct secret_payload::SecretPayload
 struct seed::Seed
+struct seed::SeedGroups
 struct session::Session
 struct session::binding::PendingBinding
 struct session::binding::SessionBinding
@@ -1367,6 +1375,8 @@ variant error::RecordError::UnknownDevice
 variant error::RecordError::UnpairedIdentityKeys
 variant error::RecordError::VersionExhausted
 variant error::RecordError::WrongAccount
+variant error::SeedError::BetweenForms
+variant error::SeedError::CheckMismatch{groups:SeedGroups}
 variant error::SeedError::InvalidCharacter{index:usize}
 variant error::SeedError::TooLong
 variant error::SeedError::TooShort

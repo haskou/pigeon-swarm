@@ -1,12 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The normalizer of typed or pasted seed characters (ADR 0001 section 2.2).
+//! The normalizer of typed or pasted seed characters (spec §3.13.1, ADR 0001
+//! section 2.2).
 //!
 //! The only parser of human-entered seed text: [`crate::seed::Seed::parse_typed`]
-//! uses it for a whole seed (64 characters) and the creation flow for the
-//! confirmation answer (one display group, spec §1 "Seed confirmation").
+//! uses it for a whole seed (64 characters, or 80 with the check letters) and
+//! the creation flow for the confirmation answer (one display group of 4, or 5
+//! with its letter, spec §1 "Seed confirmation").
 
-use super::is_seed_byte;
+use super::check_letters::{self, CHECKED_SEED_LEN};
+use super::{SEED_LEN, is_seed_byte};
 use crate::error::SeedError;
+use crate::secret::Secret;
+
+/// The fewest kept characters between the two typed forms (spec §3.13.1).
+const FIRST_BETWEEN_FORMS: usize = 65;
+
+/// The most kept characters between the two typed forms (spec §3.13.1).
+const LAST_BETWEEN_FORMS: usize = 79;
+
+// The between-forms counts are exactly those after the 64 form and before the
+// 80 form; a change of either form fails the build.
+const _: () = assert!(FIRST_BETWEEN_FORMS == SEED_LEN + 1);
+const _: () = assert!(LAST_BETWEEN_FORMS == CHECKED_SEED_LEN - 1);
 
 /// The separators that typed input may contain and that do not count (ADR 0001
 /// section 2.2 table, pinned list of amendment A1): space, tab, LF, CR, no-break space,
@@ -44,22 +59,23 @@ fn classify_typed(character: char) -> TypedClass {
     }
 }
 
-/// Normalizes `input` into exactly `N` canonical bytes written in place into
-/// `out`, by the rules of section 2.2: read left to right one scalar at a
-/// time, keep `[0-9a-z]`, ASCII-lowercase `A-Z`, skip `SEPARATORS`, refuse
-/// anything else. `out` is the caller's zeroizing block: on an error it may
-/// hold a prefix of the kept characters, which the caller's drop wipes.
+/// Normalizes `input` into at most `N` canonical bytes written in place into
+/// `out`, by the rules of section 2.2, and returns how many were kept: read
+/// left to right one scalar at a time, keep `[0-9a-z]`, ASCII-lowercase
+/// `A-Z`, skip `SEPARATORS`, refuse anything else. `out` is the caller's
+/// zeroizing block: it holds the kept characters, also on an error, and the
+/// caller's drop wipes it. The caller decides what each count means.
 ///
 /// # Errors
 ///
 /// [`SeedError::InvalidCharacter`] with the 0-based character index of the
 /// first refused scalar; [`SeedError::TooLong`] at the `N + 1`-th kept
-/// character; [`SeedError::TooShort`] if fewer than `N` were kept. No error
-/// carries a character of the input (point 4).
+/// character, where reading stops (nothing is truncated). No error carries a
+/// character of the input (point 4).
 pub(crate) fn normalize_typed<const N: usize>(
     input: &str,
     out: &mut [u8; N],
-) -> Result<(), SeedError> {
+) -> Result<usize, SeedError> {
     let mut kept = 0_usize;
     for (index, character) in input.chars().enumerate() {
         match classify_typed(character) {
@@ -74,8 +90,32 @@ pub(crate) fn normalize_typed<const N: usize>(
             }
         }
     }
-    if kept < N {
-        return Err(SeedError::TooShort);
+    Ok(kept)
+}
+
+/// Reads a typed seed into the 64 canonical bytes of `seed` (spec §3.13.1):
+/// exactly 64 kept characters are the seed itself; exactly 80 are the seed
+/// with its check letters (`check_letters`), verified here. The kept
+/// characters pass through an 80-byte zeroizing buffer, wiped on every path.
+///
+/// # Errors
+///
+/// Those of [`normalize_typed`]; [`SeedError::TooShort`] below 64 kept
+/// characters, [`SeedError::BetweenForms`] from 65 to 79, and
+/// [`SeedError::CheckMismatch`] for 80 with a failing letter.
+pub(crate) fn read_typed_seed(input: &str, seed: &mut [u8; SEED_LEN]) -> Result<(), SeedError> {
+    let mut typed = Secret::<[u8; CHECKED_SEED_LEN]>::zeroed();
+    let kept = normalize_typed(input, typed.fill_in_place())?;
+    match kept {
+        0..SEED_LEN => Err(SeedError::TooShort),
+        SEED_LEN => {
+            seed.copy_from_slice(&typed.expose()[..SEED_LEN]);
+            Ok(())
+        }
+        FIRST_BETWEEN_FORMS..=LAST_BETWEEN_FORMS => Err(SeedError::BetweenForms),
+        CHECKED_SEED_LEN => check_letters::read_checked(typed.expose(), seed),
+        // `normalize_typed` stops at the 81st kept character, so no count is
+        // left here; answer as that stop does, never panic.
+        _ => Err(SeedError::TooLong),
     }
-    Ok(())
 }

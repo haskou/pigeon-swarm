@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use crate::factor::FactorError;
 use crate::kdf::KdfError;
+use crate::seed::SeedGroups;
 
 mod protocol;
 
@@ -58,9 +59,20 @@ pub enum SeedError {
     /// A typed seed has fewer than 64 seed characters once the separators are skipped.
     #[error("the typed seed has fewer than 64 seed characters")]
     TooShort,
-    /// A typed seed has a 65th seed character; nothing is truncated.
-    #[error("the typed seed has more than 64 seed characters")]
+    /// A typed seed has an 81st seed character; nothing is truncated.
+    #[error("the typed seed has more than 80 seed characters")]
     TooLong,
+    /// A typed seed has 65 to 79 seed characters: more than the plain form
+    /// (64), fewer than the form with check letters (80); nothing is truncated.
+    #[error("the typed seed has more than 64 and fewer than 80 seed characters")]
+    BetweenForms,
+    /// A typed seed of 80 characters whose check letter fails in `groups`
+    /// (spec §3.13.1). Every group is checked; a wrong letter is not corrected.
+    #[error("the check letter does not match in the seed groups {groups} (counted from 1)")]
+    CheckMismatch {
+        /// The failing groups, by index only: never a character or a letter.
+        groups: SeedGroups,
+    },
 }
 
 /// A [`crate::creation::PendingSeed`] was already shown once (ADR 0001 section
@@ -384,6 +396,35 @@ pub enum MailboxRegistrationError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T6: every variant of `SeedError` carries a position, a set of group
+    /// indexes or nothing; a new field of another type fails this match.
+    #[test]
+    fn no_seed_error_carries_a_character() {
+        fn fields(error: SeedError) -> (Option<usize>, Option<SeedGroups>) {
+            match error {
+                SeedError::InvalidCharacter { index } => (Some(index), None),
+                SeedError::CheckMismatch { groups } => (None, Some(groups)),
+                SeedError::WrongLength
+                | SeedError::TooShort
+                | SeedError::TooLong
+                | SeedError::BetweenForms => (None, None),
+            }
+        }
+        assert_eq!(fields(SeedError::TooLong), (None, None));
+        assert_eq!(
+            SeedError::BetweenForms.to_string(),
+            "the typed seed has more than 64 and fewer than 80 seed characters"
+        );
+        let mut groups = SeedGroups::EMPTY;
+        groups.insert(2);
+        let error = SeedError::CheckMismatch { groups };
+        assert_eq!(fields(error), (None, Some(groups)));
+        assert_eq!(
+            error.to_string(),
+            "the check letter does not match in the seed groups 3 (counted from 1)"
+        );
+    }
 
     #[test]
     fn error_messages_carry_no_input_data() {

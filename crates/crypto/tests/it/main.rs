@@ -45,6 +45,8 @@ mod vector_files {
         include_str!("../vectors/ml_dsa_65/openssl_frozen.txt");
     /// `tests/vectors/safety_number_v1.txt`.
     pub const SAFETY_NUMBER_V1: &str = include_str!("../vectors/safety_number_v1.txt");
+    /// `tests/vectors/seed_check_letters.txt`.
+    pub const SEED_CHECK_LETTERS: &str = include_str!("../vectors/seed_check_letters.txt");
     /// `tests/fixtures/session_floor/records.txt`.
     pub const SESSION_FLOOR_RECORDS: &str = include_str!("../fixtures/session_floor/records.txt");
     /// `tests/vectors/wrap_v1.txt`.

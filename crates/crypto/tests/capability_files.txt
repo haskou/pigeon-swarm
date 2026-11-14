@@ -36,8 +36,8 @@
 # the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
 # fails on any difference. To update after a security-lead review of the change:
 #   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs
-f0f358335a6a59db9238170a0e24dbf651263eea152150088befef85135aba47  src/creation.rs
-786e13d0b86bd8c1a25a97f9301fe71dd0d1a8106d19a3ec06b33e682edf2c99  src/seed.rs
+e1f490eac559bf4c6b2ab7325cef7dbec20393bcaebec97a0e13b1c4de0ea8bb  src/creation.rs
+77d187a1a46e5b33284572e4c2aa9cf36fc2d459570d3b97a58b154d48d414c7  src/seed.rs
 170270fadc4065320608e14bc00f7d21bb1fa5248b63c2329bb9ea79eb2e1b14  src/seed/block.rs
 c3601707291fa25bdbae4a7ee39ee3d2b0b8cf368d93f2cb600df081256cd0cc  src/seed/generation.rs
 f2f52f98c270fe895af3a245fcd54b9d3924d681c839255b897d87b6f5fe8ba9  src/local_protection/seed_wrap.rs

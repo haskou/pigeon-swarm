@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Frozen vectors of the seed check letters (spec section 3.13.1, ADR 0001 section 2.2): one
+# ISO/IEC 7064 MOD 37,36 hybrid check character per display group of 4, over the 5-symbol string
+# alphabet[group index] + the 4 characters. Read by `tests/it/seed_typed_input.rs`. Every value was
+# computed and is checked by `seed_check_letters_oracle.py` (Python standard library, none of the
+# Rust code), which first reproduces the published GRid example.
+# Run: python3 -I seed_check_letters_oracle.py seed_check_letters.txt
+# Cases: grid is the IFPI GRid Standard v2.1 example `A1-2425G-ABC1234002-M` (the check character
+# of `A12425GABC1234002` is `M`, lower case here); v1 to v3 are the seeds of ADR 0001 section 2.4.
+# Format: `grid.data=...`, `grid.check=...`; `<case>.seed=64 characters`, `<case>.checked=80
+# characters` (per group the 4 characters, then the check letter), one per line.
+grid.data=A12425GABC1234002
+grid.check=m
+v1.seed=abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01
+v1.checked=abcdpefghwijkl1mnopqqrstmuvwxzyz01v2345n6789labcdhefgh5ijklsmnopgqrstcuvwxayz012
+v2.seed=zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98
+v2.checked=zyxwavutsarqpoonmlk3jihglfedc4ba98i7654w32109zyxwnvuts2rqpognmlkujihgdfedcvba98a
+v3.seed=0000000000000000000000000000000000000000000000000000000000000000
+v3.checked=0000w000050000a0000f0000k0000p0000u0000z00003000080000d0000i0000n0000s0000x00001

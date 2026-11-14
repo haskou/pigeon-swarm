@@ -13,9 +13,10 @@ use crate::lockfile;
 use crate::metadata::{
     Member, array_field, dependency_kind, optional_string_field, string_array_field, string_field,
 };
-use crate::report::{Report, Rule};
+use crate::report::{Options, Report, Rule};
 use crate::rules;
 use crate::scope::resolve;
+use crate::vendored;
 use serde_json::Value;
 use std::path::Path;
 
@@ -282,12 +283,16 @@ pub(crate) fn read_lock(workspace_root: &Path) -> Result<Vec<lockfile::LockedPac
 }
 
 /// Every source-less package of `<workspace root>/Cargo.lock` must be a
-/// workspace member, and every member must be in the lock.
+/// workspace member or a row of [`rules::VENDORED_PACKAGES`] that [`vendored::problems`] admits,
+/// and every member must be in the lock. A row whose directory exists but has no source-less
+/// package is an [`Error::StaleVendoredRow`] when `options.require_all_members` is set (fixtures
+/// have no such directory).
 ///
 /// Returns the number of locked packages checked.
 pub(crate) fn check_local_packages(
     workspace_root: &Path,
     members: &[Member<'_>],
+    options: &Options,
     report: &mut Report,
 ) -> Result<usize, Error> {
     let packages = read_lock(workspace_root)?;
@@ -305,17 +310,41 @@ pub(crate) fn check_local_packages(
             version: missing.version.to_owned(),
         });
     }
+    if options.require_all_members
+        && let Some(stale) = rules::VENDORED_PACKAGES.iter().find(|row| {
+            !local(row.name, row.version) && workspace_root.join(row.directory).is_dir()
+        })
+    {
+        return Err(Error::StaleVendoredRow(stale.name));
+    }
     for package in packages.iter().filter(|package| package.source.is_none()) {
-        let is_member = members
+        if members
             .iter()
-            .any(|member| member.name == package.name && member.version == package.version);
-        if !is_member {
+            .any(|member| member.name == package.name && member.version == package.version)
+        {
+            continue;
+        }
+        let row = rules::VENDORED_PACKAGES
+            .iter()
+            .find(|row| row.name == package.name && row.version == package.version);
+        let Some(row) = row else {
             report.push(
                 Rule::LocalPackage,
                 &package.name,
                 format!(
                     "Cargo.lock:{}: local package {} {} (no source) is not a workspace member: a path dependency, [patch] or [replace] entry points at local code that no guard scans",
                     package.line, package.name, package.version
+                ),
+            );
+            continue;
+        };
+        for problem in vendored::problems(row, workspace_root, &options.dependency_metadata)? {
+            report.push(
+                Rule::LocalPackage,
+                &package.name,
+                format!(
+                    "Cargo.lock:{}: vendored package {} {} at {}: {problem}",
+                    package.line, package.name, package.version, row.directory
                 ),
             );
         }

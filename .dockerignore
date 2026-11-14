@@ -9,6 +9,8 @@
 !Cargo.lock
 !crates/
 !apps/
+# The vendored `yamux` that `[patch.crates-io]` points at (SL-HOLD-PS1216).
+!vendor/
 # The build check of the Dockerfiles (PS-614).
 !tools/dev/product-artifact-check.sh
 # Build output and editor/OS noise inside the allowed dirs.

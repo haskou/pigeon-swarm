@@ -40,6 +40,14 @@ pub enum DependencyMetadata {
 }
 
 impl DependencyMetadata {
+    /// The full `cargo metadata` output: given, or run on `workspace_manifest`.
+    pub(crate) fn load(&self, workspace_manifest: &Path) -> Result<Value, Error> {
+        match self {
+            DependencyMetadata::Given(value) => Ok(value.clone()),
+            DependencyMetadata::Cargo => cargo_full_metadata(workspace_manifest),
+        }
+    }
+
     /// Reads `cargo metadata` output (with dependencies) from `path`.
     ///
     /// # Errors
@@ -69,12 +77,7 @@ impl PackageKinds {
         source: &DependencyMetadata,
         workspace_manifest: &Path,
     ) -> Result<Self, Error> {
-        match source {
-            DependencyMetadata::Given(value) => Self::from_metadata(value),
-            DependencyMetadata::Cargo => {
-                Self::from_metadata(&cargo_full_metadata(workspace_manifest)?)
-            }
-        }
+        Self::from_metadata(&source.load(workspace_manifest)?)
     }
 
     /// Reads `packages[].{name, version, targets[].kind}` strictly: a missing

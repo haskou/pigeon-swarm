@@ -40,6 +40,17 @@ path = [
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Pigeon Swarm contributors"
 
+# Vendored third-party crate (SL-HOLD-PS1216): `vendor/yamux` is yamux 0.14.1, licensed
+# Apache-2.0 OR MIT by its authors; its files carry prose licence notices, not SPDX
+# tags, so this covers them. "closest" lets a file with its own SPDX header (our
+# `PIGEON-PATCH.md`) keep it. The patched files keep the crate's own licence, which
+# AGPL-3.0 accepts (deny.toml allows both).
+[[annotations]]
+path = ["vendor/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["Parity Technologies (UK) Ltd.", "Protocol Labs"]
+SPDX-License-Identifier = "Apache-2.0 OR MIT"
+
 # Project documentation (prose written before headers were required, and the
 # dev image's ignore file): copyright and licence.
 [[annotations]]

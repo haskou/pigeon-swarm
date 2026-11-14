@@ -56,6 +56,9 @@ WORKDIR /build
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY apps ./apps
+# The vendored `yamux` of the `[patch.crates-io]` entry (SL-HOLD-PS1216): cargo refuses the
+# manifest without it.
+COPY vendor ./vendor
 # The build check of the next step (PS-614).
 COPY tools/dev/product-artifact-check.sh ./tools/dev/product-artifact-check.sh
 

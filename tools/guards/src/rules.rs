@@ -369,6 +369,47 @@ pub const TRANSITIVE_CRYPTO_PATTERNS: &[&str] = &[
 /// not the gateway (PS-237).
 pub const CRATES_IO_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
+/// A reviewed copy of a registry crate kept in the repository (SL-RULE-PS1216 R1b): the one local
+/// code besides workspace members that the local-package rule admits. No lock checksum pins it, so
+/// `files` pins every file (`sha256sum` lines, path relative to `directory`). The row lives with
+/// that rule (`deps.rs`): if a later cut of the guards moves or shrinks it, the row moves with it
+/// (user decision 2026-11-14). Any edit under `directory` must update the row in a reviewed change.
+#[derive(Clone, Copy)]
+pub(crate) struct VendoredPackage {
+    pub(crate) name: &'static str,
+    pub(crate) version: &'static str,
+    pub(crate) directory: &'static str,
+    pub(crate) files: &'static str,
+}
+
+/// The reviewed vendored packages.
+pub(crate) const VENDORED_PACKAGES: &[VendoredPackage] = &[VendoredPackage {
+    // yamux 0.14.1 plus Y-C and Y-W (SL-HOLD-PS1216, vendor/yamux/PIGEON-PATCH.md); the pristine
+    // `.crate` has sha256 4f4e661d6ba6f09a768e31c6f3d88f9fac596ad5d376515d598a37b62d220b34.
+    name: "yamux",
+    version: "0.14.1",
+    directory: "vendor/yamux",
+    files: "\
+ebfd4e8bbb57a0418243279fd0d941b1e630c67c7dc7f11ec9ed4f7f66e89c93  .cargo_vcs_info.json
+9101426ac614c0a0db63377608944bab0be6256ad5804c85860b24efb7e8c0e5  Cargo.lock
+47a0c4c58c40a901bf6a23b63c5ab984cded75a55adea2447d3c3af803934e4c  Cargo.toml
+84d8992bd55a71452c30baf7186758d0cc4df2435e74282d2096e9ebe7f7d486  Cargo.toml.orig
+ee07322771e61de02e0e55fcaef3fe695e12587bed4df4c085615d13175c0d46  PIGEON-PATCH.md
+a66684ddefa45ecc9b009386f3dc81122fcbccaec5dd4e210f479f4a6ccb70c6  src/chunks.rs
+ff2b7ce85b0b79e47f4f946397ed3bcb09f4a2e2b94e3516dfbc92e3d90b4eae  src/connection.rs
+7f1fdd37e7cb51a8220f8faeadeabdb1a01cc4656b5d88523bbb8442e75e347c  src/connection/cleanup.rs
+659d7433d423c4b6ccc97071587f9c63d57db51fa9bd14c0a1e9d04132da3003  src/connection/closing.rs
+793603ab729251e808ab064fe035c1e230016bd4eee7df7c140bb48a875571ea  src/connection/rtt.rs
+ac207765b313c2943064b02a9b4794817eebe1fca15ae4243e2b1b5ba58ecca7  src/connection/stream.rs
+5b064b9f1fe334098f3d9db54cb8821088a247cebac0c798e0c3f0fba1231711  src/connection/stream/flow_control.rs
+9ebcd796001dabcab181f48ab6d8b725be6df16265168ece5fd6517bf51c7255  src/error.rs
+b01b0080e2e9ff68e5ca965d47a7e9ad624b8fe538d1baaa76128c9988d45dde  src/frame.rs
+29cde8cc50a78dfc7dc6e55a5f46ff3f0218df97d9bca61089a2938361e35480  src/frame/header.rs
+695651d7154a3e5dfb57b12ad2bb834485c3d61b0710a735715cd8a3dd92cecd  src/frame/io.rs
+2a7ea06a1e716c21c90f3220618dd9762baa6799f2cf8131ffecbf92260b7572  src/lib.rs
+d9a1a6907eecca411f91f5d29bc061aab9a68a76f8f0207051c2e53c8e275f46  src/tagged_stream.rs",
+}];
+
 /// Where the allow-list of [`TRANSITIVE_CRYPTO_PATTERNS`] exceptions lives,
 /// relative to the workspace root (PS-237). An absent file is an empty
 /// list; see [`crate::exceptions`] for the format.

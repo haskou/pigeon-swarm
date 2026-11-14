@@ -21,8 +21,19 @@ members = [
     "apps/client",
 ]
 # Spikes are throwaway and never part of the product; the dev self-test crate
-# is the toolchain's own cache check.
-exclude = ["spikes", "tools"]
+# is the toolchain's own cache check. `vendor` holds third-party crates patched
+# through `[patch.crates-io]` below: without the exclude cargo would make the
+# path dependency a workspace member and run clippy pedantic, fmt, the
+# `pigeon-<dir>` naming rule and the guards on upstream code (SL-HOLD-PS1216).
+exclude = ["spikes", "tools", "vendor"]
+
+# `yamux` 0.14.1 is vendored with two changes (chunk coalescing and a connection
+# receive window tied to the stream limit): see `vendor/yamux/PIGEON-PATCH.md`
+# for the reasons, the bound and the condition under which this patch goes away
+# (SL-HOLD-PS1216, F1 and F2 of SL-HOLD-PS1215). `libp2p-yamux` reaches the
+# crate through this entry, so every transport shares the one patched copy.
+[patch.crates-io]
+yamux = { path = "vendor/yamux" }
 
 [workspace.package]
 version = "0.0.0"

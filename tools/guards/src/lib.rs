@@ -162,6 +162,7 @@ mod scope;
 mod testsupport;
 mod transitive;
 mod unsafeleaf;
+mod vendored;
 
 pub use error::{Error, FileAction};
 pub use packagekinds::DependencyMetadata;
@@ -203,7 +204,7 @@ pub fn check_metadata(metadata: &Value, options: &Options) -> Result<Report, Err
     }
     let workspace_root = lintcheck::workspace_root(metadata)?;
     report.locked_packages_checked =
-        deps::check_local_packages(workspace_root, &members, &mut report)?;
+        deps::check_local_packages(workspace_root, &members, options, &mut report)?;
     for member in &members {
         check_member(member, &members, workspace_root, &mut report)?;
     }

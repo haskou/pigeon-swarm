@@ -51,6 +51,11 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # `test-support` exposes the platform clock doubles (`ManualClock`) to the tests.
 pigeon-platform = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
+# `tests/yamux_buffer.rs` drives the vendored `yamux` 0.14.1 (`vendor/yamux`,
+# SL-HOLD-PS1216) directly with raw frames: the coalescing and the connection
+# window cap are properties of that crate, not of `libp2p-yamux`. The version
+# is the one the `[patch.crates-io]` entry of the root manifest replaces.
+yamux = "0.14.1"
 # The compile-fail tests of the linking gate (PS-615, SL-T610 E2 and E4).
 trybuild = { workspace = true }
 # `syn`, `quote` and `proc-macro2` read the crate's own source in

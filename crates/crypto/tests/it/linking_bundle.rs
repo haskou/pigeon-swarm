@@ -10,9 +10,8 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
-use pigeon_crypto::clock::Clock;
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_crypto::identity_records::linking_bundle::error::LinkingBundleError;
 use pigeon_crypto::identity_records::linking_bundle::temporary::{
@@ -22,6 +21,7 @@ use pigeon_crypto::identity_records::linking_bundle::verified::{
     LINKING_DEVICE_ID, VerifiedLinkingBundle,
 };
 use pigeon_crypto::intro_queue_key::intro_queue_key;
+use pigeon_platform::clock::FixedClock;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::{
     ChallengeRequest, CloseLinking, FetchLinkingBundle, LinkingBundleBytes, Request, Response,
@@ -30,16 +30,13 @@ use pigeon_proto::mailbox_v1::{
 const CREATED_AT_MS: u64 = 1_761_300_000_000;
 const NODE: &[u8] = &[0x12, 0x20, 0xAA, 0xBB, 0xCC, 0xDD];
 
-struct FixedClock;
-
-impl Clock for FixedClock {
-    fn now(&self) -> SystemTime {
-        UNIX_EPOCH + Duration::from_millis(CREATED_AT_MS)
-    }
+/// The platform test double at the creation time of every bundle here (PS-1227).
+fn clock() -> FixedClock {
+    FixedClock::at(UNIX_EPOCH + Duration::from_millis(CREATED_AT_MS))
 }
 
 fn temporary() -> TemporaryIdentity {
-    TemporaryIdentity::generate(&FixedClock).expect("a temporary identity")
+    TemporaryIdentity::generate(&clock()).expect("a temporary identity")
 }
 
 fn signed(identity: &TemporaryIdentity) -> VerifiedLinkingBundle {

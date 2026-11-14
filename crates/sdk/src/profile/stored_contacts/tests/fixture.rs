@@ -2,18 +2,19 @@
 //! Real accounts, device keys and signed records for the contact tests. Only
 //! the transport of `resolve_peer` is a double.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     account::AccountId,
-    clock::Clock,
     device::DeviceId,
     device_auth::DeviceAuthKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
+    mothers,
     registration_id::RegistrationId,
 };
 use pigeon_net::directory::DirectoryResponse;
+use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::DeviceBundle;
 
 use crate::{
@@ -23,22 +24,18 @@ use crate::{
     scripted::ScriptedNode,
 };
 
-pub(super) const ALICE_SEED: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-pub(super) const BOB_SEED: &[u8; 64] =
-    b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+/// Test accounts A and B of the shared mothers of `pigeon-crypto` (PS-1227).
+pub(super) const ALICE_SEED: &[u8; 64] = mothers::provisioning_a();
+pub(super) const BOB_SEED: &[u8; 64] = mothers::provisioning_b();
 /// The seed of the account that resolves the peers of these tests.
 const READER_SEED: &[u8; 64] = b"readerreaderreaderreaderreaderreaderreaderreaderreaderreader0123";
 
 pub(super) const PUBLIC: &[u8] = b"public";
 pub(super) const OTHER: &[u8] = b"other";
 
-struct TestClock;
-
-impl Clock for TestClock {
-    fn now(&self) -> SystemTime {
-        UNIX_EPOCH + Duration::from_hours(500_000)
-    }
+/// The platform test double at the instant every record here is signed.
+fn test_clock() -> FixedClock {
+    FixedClock::at(UNIX_EPOCH + Duration::from_hours(500_000))
 }
 
 /// An account with its first device (id 1) and that device's key.
@@ -54,7 +51,7 @@ impl Person {
         let device_key = DeviceAuthKey::generate_for_tests().unwrap();
         let networks = network_ids(&[PUBLIC.to_vec()]).unwrap();
         let first_bundle =
-            crate::test_signing::first_records(&account, &device_key, networks, &TestClock)
+            crate::test_signing::first_records(&account, &device_key, networks, &test_clock())
                 .unwrap()
                 .device_bundle;
         Self {

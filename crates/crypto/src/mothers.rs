@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Test mothers: the fixed test seeds that the tests of every crate share, with
+//! real derivations (card PS-1227, holder SL-HOLD-PS1227).
+//!
+//! Why: the tests of `pigeon-crypto`, `pigeon-node`, `pigeon-sdk` and the other
+//! crates each spelled their own copy of the ADR 0001 section 2.4 vector seeds.
+//! One source keeps the accounts of a test the same across crates and keeps the
+//! seeds out of the product code.
+//!
+//! Compiled only with the `test-support` feature, which a product build never
+//! enables: `tools/dev/product-artifact-check.sh` lists this module in
+//! `PAC_MARKERS` and fails a product build whose artifacts carry its symbols.
+//! Every public item is a non-generic `#[inline(never)]` function, so its
+//! mangled path (`7mothers`) survives in every artifact that contains it; the
+//! seed bytes are private constants, which emit no symbol of their own. The
+//! payload functions are `const`, so a test crate can name a seed in a `const`
+//! of its own; the function is still compiled into the library, so the marker
+//! still finds it.
+//!
+//! # Invariants
+//!
+//! - No fake cryptography: every [`Seed`] comes through the product parser
+//!   [`Seed::from_provisioning`] (exact length, canonical alphabet), and its
+//!   keys come from the product derivations [`Seed::identity`] and
+//!   [`Seed::identity_pq`].
+//! - No new constructor: nothing here takes key bytes, a random generator or a
+//!   cost parameter, and nothing here reads the environment.
+//! - No ban is bypassed: no function here calls a path that the `clippy.toml`
+//!   of any member disallows (methods or types), so a test of another crate
+//!   cannot reach a banned signer, verifier or session step through a mother.
+//! - The three seeds give three different accounts (the unit tests below).
+
+use crate::error::SeedError;
+use crate::seed::Seed;
+
+/// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
+const SEED_A: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+/// ADR 0001 section 2.4 vector 2 seed.
+const SEED_B: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+/// ADR 0001 section 2.4 vector 3 seed (all `0`).
+const SEED_C: &[u8; 64] = b"0000000000000000000000000000000000000000000000000000000000000000";
+
+/// The provisioning payload of test account A, for the product entries that
+/// take seed bytes (a profile open, a recovery).
+#[must_use]
+#[inline(never)]
+pub const fn provisioning_a() -> &'static [u8; 64] {
+    SEED_A
+}
+
+/// The provisioning payload of test account B.
+#[must_use]
+#[inline(never)]
+pub const fn provisioning_b() -> &'static [u8; 64] {
+    SEED_B
+}
+
+/// The provisioning payload of test account C.
+#[must_use]
+#[inline(never)]
+pub const fn provisioning_c() -> &'static [u8; 64] {
+    SEED_C
+}
+
+/// The seed of test account A, parsed by the product parser.
+///
+/// # Errors
+/// None for this constant; the result is the parser's.
+#[inline(never)]
+pub fn seed_a() -> Result<Seed, SeedError> {
+    Seed::from_provisioning(SEED_A)
+}
+
+/// The seed of test account B, parsed by the product parser.
+///
+/// # Errors
+/// None for this constant; the result is the parser's.
+#[inline(never)]
+pub fn seed_b() -> Result<Seed, SeedError> {
+    Seed::from_provisioning(SEED_B)
+}
+
+/// The seed of test account C, parsed by the product parser.
+///
+/// # Errors
+/// None for this constant; the result is the parser's.
+#[inline(never)]
+pub fn seed_c() -> Result<Seed, SeedError> {
+    Seed::from_provisioning(SEED_C)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The classic identity public keys of the three seeds, from the known-answer
+    /// table of ADR 0001 section 2.4 (also pinned in `tests/it/identity_vectors.rs`).
+    const KAT_A: &str = "051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662";
+    const KAT_B: &str = "05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d";
+    const KAT_C: &str = "0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a";
+
+    fn hex(bytes: &[u8]) -> String {
+        use std::fmt::Write as _;
+        bytes.iter().fold(String::new(), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
+    }
+
+    fn seeds() -> [(Seed, &'static [u8; 64], &'static str); 3] {
+        [
+            (seed_a().unwrap(), provisioning_a(), KAT_A),
+            (seed_b().unwrap(), provisioning_b(), KAT_B),
+            (seed_c().unwrap(), provisioning_c(), KAT_C),
+        ]
+    }
+
+    #[test]
+    fn each_seed_derives_its_adr_identity_key() {
+        for (seed, provisioning, kat) in seeds() {
+            let classic = seed.identity().unwrap().public_key().unwrap();
+            assert_eq!(hex(&classic.serialize()), kat);
+            let again = Seed::from_provisioning(provisioning).unwrap();
+            assert_eq!(
+                again.identity().unwrap().public_key().unwrap().serialize(),
+                classic.serialize(),
+                "the payload and the seed name one account"
+            );
+        }
+    }
+
+    #[test]
+    fn the_three_accounts_differ_in_both_identity_keys() {
+        let keys: Vec<_> = seeds()
+            .iter()
+            .map(|(seed, provisioning, _)| {
+                let classic = seed.identity().unwrap().public_key().unwrap().serialize();
+                let pq = seed.identity_pq().unwrap().public_key().unwrap();
+                (
+                    provisioning.to_vec(),
+                    classic.to_vec(),
+                    pq.as_bytes().to_vec(),
+                )
+            })
+            .collect();
+        for (first, a) in keys.iter().enumerate() {
+            for b in &keys[first + 1..] {
+                assert_ne!(a.0, b.0, "payloads");
+                assert_ne!(a.1, b.1, "classic keys");
+                assert_ne!(a.2, b.2, "PQ keys");
+            }
+        }
+    }
+}

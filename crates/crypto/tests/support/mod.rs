@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::Clock;
@@ -16,6 +16,7 @@ use pigeon_crypto::error::{CryptoError, DirectoryError};
 use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::mothers;
 use pigeon_crypto::prekey_batch::generate_one_time_prekeys;
 use pigeon_crypto::prekeys::{
     PrivatePrekeys, PublicBundle, generate_static_prekeys_with_registration_id,
@@ -27,27 +28,23 @@ use pigeon_crypto::session::binding::{BindingError, SessionBinding};
 use pigeon_crypto::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
+use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 
-/// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
-pub const SEED_V1: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-/// ADR 0001 section 2.4 vector 2 seed.
-pub const SEED_V2: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
-/// ADR 0001 section 2.4 vector 3 seed (all `0`).
-pub const SEED_V3: &[u8; 64] = b"0000000000000000000000000000000000000000000000000000000000000000";
+/// ADR 0001 section 2.4 vector 1 seed, the test mother of account A
+/// (PS-1227). A test string, not an account.
+pub const SEED_V1: &[u8; 64] = mothers::provisioning_a();
+/// ADR 0001 section 2.4 vector 2 seed, the test mother of account B.
+pub const SEED_V2: &[u8; 64] = mothers::provisioning_b();
+/// ADR 0001 section 2.4 vector 3 seed (all `0`), the test mother of account C.
+pub const SEED_V3: &[u8; 64] = mothers::provisioning_c();
 
-/// A clock that always reports the same instant.
-pub struct FixedClock(pub SystemTime);
-
-impl Clock for FixedClock {
-    fn now(&self) -> SystemTime {
-        self.0
-    }
-}
-
-/// A shared clock at a fixed, arbitrary instant in 2023.
+/// A shared clock at a fixed, arbitrary instant in 2023: the platform test
+/// double, the one fixed clock of every crate (PS-1227).
 pub fn clock() -> Arc<dyn Clock> {
-    Arc::new(FixedClock(UNIX_EPOCH + Duration::from_secs(1_700_000_000)))
+    Arc::new(FixedClock::at(
+        UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+    ))
 }
 
 /// The identity private key of a canonical test seed.

@@ -211,8 +211,17 @@ fn the_cost_of_a_write_refused_at_its_most_expensive_point_is_reported() {
     );
 }
 
-/// How many accepted records one measurement registers: one fresh mailbox each.
+/// How many accepted records the on-demand measurement registers: one fresh
+/// mailbox each.
 const REGISTER_RUNS: usize = 300;
+/// The same count in the test that runs on every gate (PS-1227, SL-HOLD-PS1227
+/// L1). Each run is a real-key `Register` with a commit of the node's `SQLite`
+/// file per phase; the 300 of the report took a minute on a disk-backed
+/// temporary directory. The smoke test needs the outcomes, not a stable median:
+/// every run asserts the outcome it names, and the test asserts that every
+/// phase ran this many times. A large real registry is walked by
+/// `registry_lookup_work`.
+const SMOKE_REGISTER_RUNS: usize = 5;
 
 /// A mailbox quota no measurement reaches.
 fn roomy_admission() -> AdmissionPolicy {
@@ -250,9 +259,15 @@ struct RegisterCosts {
     replaced: Duration,
     bad_signature: Duration,
     floor_refusal: Duration,
+    /// How many registers each of the four medians timed.
+    accepted_runs: usize,
+    replaced_runs: usize,
+    bad_signature_runs: usize,
+    floor_refusal_runs: usize,
 }
 
-fn measure_register_costs() -> RegisterCosts {
+/// Times `runs` registers of each kind, one fresh mailbox per run.
+fn measure_register_costs(runs: usize) -> RegisterCosts {
     let directory = tempfile::tempdir().unwrap();
     let store = SqliteMailboxStore::open(
         &directory.path().join("mailboxes.db"),
@@ -264,8 +279,8 @@ fn measure_register_costs() -> RegisterCosts {
     )
     .unwrap();
     let admission = roomy_admission();
-    let mut owners: Vec<Owner> = (0..REGISTER_RUNS).map(|_| Owner::new()).collect();
-    let accepted = median_of(
+    let mut owners: Vec<Owner> = (0..runs).map(|_| Owner::new()).collect();
+    let (accepted, accepted_runs) = median_and_count(
         owners
             .iter()
             .map(|owner| {
@@ -280,7 +295,7 @@ fn measure_register_costs() -> RegisterCosts {
     );
     // The mailboxes above hold version 1. A forged signature on version 2 is
     // refused at the signature whatever the order of the checks.
-    let bad_signature = median_of(
+    let (bad_signature, bad_signature_runs) = median_and_count(
         owners
             .iter()
             .map(|owner| {
@@ -300,7 +315,7 @@ fn measure_register_costs() -> RegisterCosts {
     );
     // A rotated write key signs version 1 again: a valid signature on the held
     // version with other bytes, refused at the floor whatever the order.
-    let floor_refusal = median_of(
+    let (floor_refusal, floor_refusal_runs) = median_and_count(
         owners
             .iter_mut()
             .map(|owner| {
@@ -320,7 +335,7 @@ fn measure_register_costs() -> RegisterCosts {
             .collect(),
     );
     // A higher version of a held record is the other accepted write: a replace.
-    let replaced = median_of(
+    let (replaced, replaced_runs) = median_and_count(
         owners
             .iter()
             .map(|owner| {
@@ -338,6 +353,10 @@ fn measure_register_costs() -> RegisterCosts {
         replaced,
         bad_signature,
         floor_refusal,
+        accepted_runs,
+        replaced_runs,
+        bad_signature_runs,
+        floor_refusal_runs,
     }
 }
 
@@ -365,14 +384,22 @@ fn measure_accepted_in_memory() -> Duration {
 #[test]
 fn each_measured_register_runs_with_the_outcome_it_names() {
     // The asserts inside the measurement are the test: an accepted record is
-    // registered, the two refusals are refused.
-    let _ = measure_register_costs();
+    // registered, the two refusals are refused, a higher version replaces.
+    let costs = measure_register_costs(SMOKE_REGISTER_RUNS);
+    for runs in [
+        costs.accepted_runs,
+        costs.bad_signature_runs,
+        costs.floor_refusal_runs,
+        costs.replaced_runs,
+    ] {
+        assert_eq!(runs, SMOKE_REGISTER_RUNS);
+    }
 }
 
 #[test]
 #[ignore = "prints timings; run on demand, in release mode"]
 fn the_cost_of_a_register_is_reported_for_an_accepted_record_and_two_refusals() {
-    let costs = measure_register_costs();
+    let costs = measure_register_costs(REGISTER_RUNS);
     println!("Register on the SQLite registry, median of {REGISTER_RUNS} runs, release build");
     println!(
         "accepted (new mailbox)                  {:?}",

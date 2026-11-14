@@ -21,6 +21,7 @@ use pigeon_crypto::{
             observation::intended::{IntendedDeviceList, ListIntent},
         },
     },
+    mothers,
     seed::Seed,
 };
 use pigeon_store::own_device_notices::StoredNotice;
@@ -36,7 +37,8 @@ mod rotation;
 mod source;
 mod stored_state;
 
-const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+/// Test account A of the shared mothers of `pigeon-crypto` (PS-1227).
+const SEED: &[u8; 64] = mothers::provisioning_a();
 
 /// The seed of every scene's account.
 pub(crate) fn seed() -> Seed {

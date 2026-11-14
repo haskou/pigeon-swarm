@@ -638,6 +638,22 @@ fn every_hybrid_signature_function_has_the_documented_signature() {
     assert_eq!(CLASSICAL_SIGNATURE_LEN, 64);
 }
 
+/// PS-1227 (SL-HOLD-PS1227 A2, A3, A6): the test mothers, which exist only with
+/// `test-support` (`tools/dev/product-artifact-check.sh`). They hand out the
+/// fixed test seeds as bytes and as product-parsed `Seed` values, nothing else:
+/// no key bytes in, no new type out.
+#[test]
+fn every_mother_has_the_documented_signature() {
+    use pigeon_crypto::mothers;
+
+    let _: fn() -> &'static [u8; 64] = mothers::provisioning_a;
+    let _: fn() -> &'static [u8; 64] = mothers::provisioning_b;
+    let _: fn() -> &'static [u8; 64] = mothers::provisioning_c;
+    let _: fn() -> Result<Seed, SeedError> = mothers::seed_a;
+    let _: fn() -> Result<Seed, SeedError> = mothers::seed_b;
+    let _: fn() -> Result<Seed, SeedError> = mothers::seed_c;
+}
+
 /// PS-020: the dual-signed identity records. The record values are
 /// `pigeon-proto` types; no `ml_dsa` or libsignal type appears.
 #[test]

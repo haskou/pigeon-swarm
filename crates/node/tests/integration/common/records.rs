@@ -14,6 +14,7 @@ use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::profile::ProfileContent;
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::intro_read_proof::IntroReadProof;
+use pigeon_crypto::mothers;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch,
 };
@@ -25,10 +26,11 @@ use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_proto::identity_records::NetworkId;
 
-/// Two canonical test seeds (the vectors of ADR 0001 section 2.4); strings,
-/// not accounts anybody uses.
-const SEED_ALICE: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const SEED_BOB: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+/// Two canonical test seeds (the vectors of ADR 0001 section 2.4), from the
+/// shared test mothers of `pigeon-crypto` (PS-1227); strings, not accounts
+/// anybody uses.
+const SEED_ALICE: &[u8; 64] = mothers::provisioning_a();
+const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 
 /// The network the open nodes of the tests serve, as text and as the
 /// hexadecimal that `--served-network` takes.

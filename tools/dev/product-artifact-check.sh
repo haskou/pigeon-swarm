@@ -92,6 +92,10 @@ PAC_MARKERS=(
     # The module of the unlock timing hook (SL-HOLD-PS1073); its hook is
     # `#[inline(never)]`, so its symbol carries `10kdf_timing` in its path.
     kdf_timing
+    # The module of the test mothers (PS-1227, SL-HOLD-PS1227 A5): every public
+    # item is a non-generic `#[inline(never)]` function, so its symbol carries
+    # `7mothers` in its path; the seed bytes are private constants.
+    mothers
     # The runtime holder of the `argon2-heavy` nextest group (PS-832); its hook is
     # `#[inline(never)]`, so its symbol carries `12argon2_group` in its path.
     argon2_group

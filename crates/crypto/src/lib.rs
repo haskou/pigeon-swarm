@@ -55,6 +55,9 @@
 //!   unlock of the calling thread handed to the raise policy of ADR 0002
 //!   section 2.5, so a test can tell a host too slow for the unlock time budget
 //!   from a raise that is broken (SL-HOLD-PS1073).
+//! - `mothers` (feature `test-support` only) holds the fixed test seeds that
+//!   the tests of every crate share, parsed and derived by the product code
+//!   (PS-1227).
 //!
 //! No libsignal type appears in any public signature (ADR 0001 section 2.7
 //! rule 1). The test `tests/it/public_inventory.rs` fails on any new public item
@@ -146,6 +149,11 @@ pub mod write_grant;
 // (`tools/dev/product-artifact-check.sh`).
 #[cfg(feature = "test-support")]
 pub mod kdf_timing;
+// The fixed test seeds shared by the tests of every crate (PS-1227,
+// SL-HOLD-PS1227); absent from a product build
+// (`tools/dev/product-artifact-check.sh`).
+#[cfg(feature = "test-support")]
+pub mod mothers;
 // Exact operation counts for the constant-work tests of other crates (PS-652);
 // absent from a product build (`tools/dev/product-artifact-check.sh`).
 #[cfg(feature = "test-support")]

@@ -102,6 +102,9 @@ const fn local_protection::mailbox_key_wrap::WrappedMailboxKey::to_bytes(&self)-
 const fn local_protection::mailbox_key_wrap::WrappedMailboxWriteKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::mailbox_key_wrap::received::WrappedReceivedWriteKey::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::seed_wrap::SealedSeed::to_bytes(&self)->[u8;Self::LEN]
+const fn mothers::provisioning_a()->&'static[u8;64]
+const fn mothers::provisioning_b()->&'static[u8;64]
+const fn mothers::provisioning_c()->&'static[u8;64]
 const fn prekey_batch::SignedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::SignedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::SignedPrekeyBatch::sequence(&self)->u64
@@ -932,6 +935,9 @@ fn mailbox_write_proof::MailboxWriteProof::signed_bytes(mailbox_id:&MailboxId,ti
 fn mailbox_write_proof::MailboxWriteProof::timestamp_ms(&self)->u64
 fn mailbox_write_proof::MailboxWriteProof::to_stored_bytes(&self)->[u8;WRITE_PROOF_STORED_LEN]
 fn mailbox_write_proof::MailboxWriteProof::verify(&self,write_public_key:&MailboxWritePublicKey,mailbox_id:&MailboxId,digest:&BlobDigest)->Result<(),MailboxProofError>
+fn mothers::seed_a()->Result<Seed,SeedError>
+fn mothers::seed_b()->Result<Seed,SeedError>
+fn mothers::seed_c()->Result<Seed,SeedError>
 fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
 fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
 fn prekey_batch::SignedPrekeyBatch::check_key_forms(self)->Result<VerifiedPrekeyBatch,DirectoryError>
@@ -1143,6 +1149,7 @@ mod mailbox_registration
 mod mailbox_stand_in
 mod mailbox_write_key
 mod mailbox_write_proof
+mod mothers
 mod password
 mod prekey_batch
 mod prekeys

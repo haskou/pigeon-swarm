@@ -206,7 +206,6 @@ fn the_binary_reads_the_metadata_file_and_exits_with_the_rule_result() {
             .arg(fixture_directory(fixture).join("Cargo.toml"))
             .arg("--dependency-metadata")
             .arg(fixture_directory(fixture).join("dependency-metadata.json"))
-            .arg("--no-file-size")
             .output()
             .expect("run pigeon-guards");
         assert_eq!(
@@ -226,7 +225,6 @@ fn the_binary_exits_with_two_when_the_metadata_cannot_be_had() {
         .arg(fixture_directory("bad-macro-rng").join("Cargo.toml"))
         .arg("--dependency-metadata")
         .arg(fixture_directory("bad-macro-rng").join("no-such-file.json"))
-        .arg("--no-file-size")
         .output()
         .expect("run pigeon-guards");
     assert_eq!(missing.status.code(), Some(2));
@@ -235,7 +233,6 @@ fn the_binary_exits_with_two_when_the_metadata_cannot_be_had() {
     let cargo = Command::new(bin)
         .arg("--manifest-path")
         .arg(fixture_directory("bad-macro-rng").join("Cargo.toml"))
-        .arg("--no-file-size")
         .output()
         .expect("run pigeon-guards");
     assert_eq!(cargo.status.code(), Some(2));

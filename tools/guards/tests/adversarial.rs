@@ -871,7 +871,6 @@ fn binary_fails_on_every_reported_bypass() {
         let output = command
             .arg("--manifest-path")
             .arg(manifest(fixture))
-            .arg("--no-file-size")
             .output()
             .expect("run pigeon-guards");
         assert_eq!(
@@ -890,7 +889,6 @@ fn binary_passes_on_every_clean_control() {
         let output = Command::new(binary)
             .arg("--manifest-path")
             .arg(manifest(fixture))
-            .arg("--no-file-size")
             .output()
             .expect("run pigeon-guards");
         assert_eq!(

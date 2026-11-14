@@ -1073,9 +1073,11 @@ guards-self-tests: _guards-clean
     cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings
     cargo nextest run --manifest-path tools/guards/Cargo.toml --locked
 
-# The guard tool over the real workspace (spec §2.2, ADR 0004).
+# The guard tool over the real workspace (spec §2.2, ADR 0004), then the file-size limit: loc.py counts non-test lines
+# (no standard tool does) and fails over 400; its negative controls are tools/refactor/test_loc.py, run by `just flows`.
 guards-scan: _guards-clean
     cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members
+    python3 -B tools/refactor/loc.py --strict --limit 400 crates apps
 
 # The key-type lint (PS-796): a rustc driver on the pinned analysis nightly that refuses libsignal key
 # types outside crates/crypto/src/keys over every unit of every member. It runs only in the derived

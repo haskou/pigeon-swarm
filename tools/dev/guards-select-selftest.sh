@@ -641,7 +641,7 @@ $planted"
 }
 
 # --- cases 40-44: wiring ----------------------------------------------------------------------------------
-case_40_the_guards_recipe_is_the_clean_line_then_the_five_command_lines_in_order_without_a_selector() {
+case_40_the_guards_recipe_is_the_clean_line_then_the_six_command_lines_in_order_without_a_selector() {
     local dry
     dry=$(just --justfile "$root/justfile" --working-directory "$root" --dry-run guards 2>&1) || fail "40: just --dry-run guards failed: $dry"
     local want=(
@@ -650,6 +650,7 @@ case_40_the_guards_recipe_is_the_clean_line_then_the_five_command_lines_in_order
         'cargo clippy --manifest-path tools/guards/Cargo.toml --all-targets --locked -- -D warnings'
         'cargo nextest run --manifest-path tools/guards/Cargo.toml --locked'
         'cargo run --quiet --locked --manifest-path tools/guards/Cargo.toml -- --manifest-path Cargo.toml --require-all-members'
+        'python3 -B tools/refactor/loc.py --strict --limit 400 crates apps'
         'bash tools/guards/keylint/run.sh'
     )
     local lines=() line
@@ -924,7 +925,7 @@ cases=(
     case_37_each_git_location_variable_selects_every_family
     case_38_any_argument_is_a_usage_error
     case_39_planted_environment_names_change_nothing
-    case_40_the_guards_recipe_is_the_clean_line_then_the_five_command_lines_in_order_without_a_selector
+    case_40_the_guards_recipe_is_the_clean_line_then_the_six_command_lines_in_order_without_a_selector
     case_41_the_ci_stage_list_keeps_guards_and_ci_reaches_it
     case_50_the_studio_links_are_not_listed_and_look_alikes_select_every_family
     case_42_a_docs_only_card_runs_only_scan_and_prints_the_skips

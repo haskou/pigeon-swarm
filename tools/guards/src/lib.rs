@@ -114,9 +114,6 @@
 //!   `windows-sys` feature outside the closed list; PS-879, ADR 0004 section 11; see
 //!   [`unsafeleaf`]). The graph side, that only `pigeon-platform` depends on the leaf, is
 //!   [`Rule::Direction`] over [`rules::ALLOWED_EDGES`];
-//! - [`Rule::FileSize`]: a non-test Rust file over 400 lines, counted by
-//!   `tools/refactor/loc.py` itself so the two tools cannot disagree (see
-//!   [`filesize`]; PS-111);
 //! - [`Rule::Membership`]: a workspace member the rules do not know, or (with
 //!   `require_all_members`) a known crate missing from the workspace.
 //!
@@ -140,7 +137,6 @@ pub mod clippycfg;
 pub mod drawsite;
 pub mod error;
 pub mod exceptions;
-pub mod filesize;
 pub mod lexer;
 pub mod lintconfig;
 pub mod lintflags;

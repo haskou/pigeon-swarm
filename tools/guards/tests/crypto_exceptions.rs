@@ -97,7 +97,6 @@ fn the_binary_exits_with_two_on_every_broken_allow_list() {
         let output = Command::new(binary)
             .arg("--manifest-path")
             .arg(manifest(case))
-            .arg("--no-file-size")
             .output()
             .expect("run pigeon-guards");
         assert_eq!(

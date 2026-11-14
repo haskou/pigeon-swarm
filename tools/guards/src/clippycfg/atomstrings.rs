@@ -289,7 +289,7 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
         crate_name: "pigeon-guards",
         path: "tools/guards/src/main.rs",
         count: 1,
-        sha256: "72d9e8311af22860b5a0fde1fa3cbe81290c1cf305f6ab385e53fc2097110e5f",
+        sha256: "b079cea764de0eebb2a5656bca483a151f47dec4ce36fa3d3752894b8afe3a5f",
         reason: "the OK line of the guard command line",
     },
     ReviewedStrings {

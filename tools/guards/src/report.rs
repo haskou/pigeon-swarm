@@ -86,9 +86,6 @@ pub enum Rule {
     /// one, in Rust source, a `[lints]` table or a compiler flag (ADR 0002
     /// section 2.4, PS-098); see [`crate::lintscan`].
     LintSuppression,
-    /// A non-test Rust file over the line limit of the handbook ("Readability
-    /// and maintainability"); see [`crate::filesize`].
-    FileSize,
     /// A member's `clippy.toml` differs from the shared ban list
     /// `tools/guards/clippy-bans.toml` (a missing, changed or extra shared
     /// entry, `allow-invalid`, a missing root key or crate marker), the list
@@ -133,7 +130,6 @@ impl fmt::Display for Rule {
             Rule::GeneratedCode => "generated-code",
             Rule::Membership => "membership",
             Rule::LintSuppression => "lint-suppression",
-            Rule::FileSize => "file-size",
             Rule::ClippyBans => "clippy-bans",
             Rule::ClippyCfg => "clippy-cfg",
             Rule::UnsafeLeaf => "unsafe-leaf",
@@ -193,9 +189,6 @@ pub struct Report {
     /// Packages visited by the transitive-crypto walk, over all non-crypto
     /// members (each member counts its own closure).
     pub closure_packages_checked: usize,
-    /// Files whose non-test lines were counted by the file-size rule (0 when
-    /// the rule did not run).
-    pub files_sized: usize,
     /// `clippy.toml` files compared with the ban list (the root file and one
     /// per member; 0 when the workspace holds no guard tool, so the rule did
     /// not run).

@@ -16,15 +16,24 @@
 # of its row, and a path that matches no row selects every family. A row names what a file can
 # change; it never names a shape to exclude, so a new kind of file costs time, never coverage.
 #
-# Changed set (`gs_changed_paths`): `git diff` against the merge base of HEAD and refs/heads/main
-# plus the untracked files that `.gitignore` files do not hide (`--exclude-per-directory`, not
-# `--exclude-standard`: `.git/info/exclude` and `core.excludesFile` are the contributor's own files
-# and must not hide a change). Every family runs when the set cannot be trusted: no git, a git call
-# that fails, not a repository, another repository around this tree, no refs/heads/main, no merge
-# base, a shallow clone, an unborn HEAD, an empty set, an assume-unchanged or skip-worktree entry, a
-# gitlink or a path ending in `/`, one of the GIT_* location variables, an ignored file in source.
-# Nothing is cached between runs. No variable, argument or just variable changes the selection;
-# an argument is exit 2.
+# Changed set (`gs_changed_paths <base>`): `git diff` against the card base plus the untracked files
+# that `.gitignore` files do not hide (`--exclude-per-directory`, not `--exclude-standard`:
+# `.git/info/exclude` and `core.excludesFile` are the contributor's own files and must not hide a
+# change). The card base (`gs_card_base`) is `branch.<branch>.pigeonBase` of the branch HEAD is on: the
+# main commit whose content the card tree carries, written by the producer at the cut and at each
+# refresh (SL-HOLD-PS1228 D1). There is no refs/heads/main fallback: the milestone branch runs far
+# ahead of main, and a merge base with main counts every commit since as the card's. Every family runs
+# when the set cannot be trusted: no git, a git call that fails, not a repository, another repository
+# around this tree, a detached HEAD, a pigeonBase that is unset, not a full commit id, not a commit or
+# not an ancestor of HEAD, a shallow clone, an unborn HEAD, an empty set, an assume-unchanged or
+# skip-worktree entry, a gitlink or a path ending in `/`, one of the GIT_* location variables, an
+# ignored file in source. Nothing is cached between runs. No variable, argument or just variable
+# changes the selection; an argument is exit 2.
+#
+# The group run (`just group-run`, docs/dev.md "What the diff selects") sources this file for the same
+# changed set and refuses the tree instead of widening the run (`gs_group_changed_set`): every doubt
+# about the set, a refused paths.list and a changed path outside the card paths. Its path table is
+# `gs_group_path_class` below, so the recipe and the self-test read one table.
 #
 # Output: base sha, changed count, one RAN or SKIP line per family (paths only, never git
 # configuration, remote URLs or git's own messages), then the seconds per family.
@@ -55,33 +64,46 @@ GS_MEMBER_DIRS="crates/proto crates/crypto crates/store crates/net crates/core c
 # The git location variables that could point the selector at another repository or index.
 GS_LOCATION_VARIABLES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR"
 
+# Status 0 for a path of a shape that no table can read (empty, absolute, a `.` or `..` component, a
+# trailing slash, a double slash). Pure.
+gs_path_is_unreadable() {
+    case $1 in
+        '' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*) return 0 ;;
+    esac
+    return 1
+}
+
+# Status 0 for a build shape, wherever it sits: a manifest, a build script, an ignore file, a toolchain
+# file, a clippy configuration, or any path through a `.cargo` folder. Such a file changes what every
+# guard family and every build reads (the clippycfg guard scans the whole tree for them), so both
+# tables check it before their rows: one list (SL-HOLD-PS1228 D2, finding F3). Pure.
+gs_is_build_shape() {
+    case ${1##*/} in
+        Cargo.toml | build.rs | .gitignore | rust-toolchain* | clippy.toml | .clippy.toml) return 0 ;;
+    esac
+    case /$1/ in
+        */.cargo/*) return 0 ;;
+    esac
+    return 1
+}
+
 # Sets GS_ROW to `every` or to the families of the first row that matches the path. First match wins;
 # no match is `every`. Pure: no file is read.
 gs_families_for_path() {
-    local path=$1 base first rest member top owner dir
+    local path=$1 first rest member top owner dir
     GS_ROW=every
-    case $path in
-        '' | / | /* | ./* | ../* | */ | */./* | */../* | */. | */.. | . | .. | *//*) return 0 ;;
-    esac
-    # Checked before the rows (outside the guard tool): a manifest, a build script, an ignore file, a
-    # toolchain file or a cargo configuration changes what every family reads.
+    if gs_path_is_unreadable "$path"; then return 0; fi
+    # Checked before the rows, outside the guard tool (whose own manifest and clippy file are rows of
+    # its own below).
     case $path in
         tools/guards/*) ;;
-        *)
-            base=${path##*/}
-            case $base in
-                Cargo.toml | build.rs | .gitignore | rust-toolchain*) return 0 ;;
-            esac
-            case /$path/ in
-                */.cargo/*) return 0 ;;
-            esac
-            ;;
+        *) if gs_is_build_shape "$path"; then return 0; fi ;;
     esac
     case $path in
         tools/guards/keylint/*) GS_ROW="self-tests scan keylint"; return 0 ;;
         tools/guards/*) GS_ROW="self-tests scan"; return 0 ;;
         docs/adr/0004-crate-graph.md | deny.toml) GS_ROW="self-tests scan"; return 0 ;;
-        Cargo.lock | clippy.toml | .clippy.toml | */clippy.toml | */.clippy.toml) GS_ROW="self-tests scan keylint"; return 0 ;;
+        Cargo.lock) GS_ROW="self-tests scan keylint"; return 0 ;;
         docs/* | design/* | site/* | .config/nextest.toml) GS_ROW=scan; return 0 ;;
     esac
     case $path in
@@ -200,57 +222,99 @@ gs_read_nul() {
     done <"$1"
 }
 
-# Fills GS_PATHS with the changed paths and GS_BASE with the base commit, or sets GS_FAIL_REASON.
-# Every git call writes to a file, never to a pipe or `$(...)`: a NUL in a path would be dropped,
-# and a call that fails after it printed part of a list must not leave a partial list in use.
-gs_changed_paths() {
-    local variable top head_text tag mode_old mode_new record i
-    GS_PATHS=()
-    GS_BASE=
+# Status 0 when the text is a full commit id: 40 (SHA-1) or 64 (SHA-256) lowercase hex digits. Pure.
+gs_is_commit_id() {
+    case $1 in
+        *[!0123456789abcdef]* | '') return 1 ;;
+    esac
+    [[ ${#1} -eq 40 || ${#1} -eq 64 ]]
+}
+
+# The checks every read of the changed set starts with: no location variable, git present, this tree
+# the top of its own repository, not shallow, HEAD a commit. Sets GS_FAIL_REASON and returns 1 when one
+# fails.
+gs_repository_checks() {
+    local variable top
     for variable in $GS_LOCATION_VARIABLES; do
         if [[ -n ${!variable+set} ]]; then
             gs_fail_closed "$variable is set"
-            return 0
+            return 1
         fi
     done
     if ! command -v git >/dev/null 2>&1; then
         gs_fail_closed "git is not installed"
-        return 0
+        return 1
     fi
     if ! gs_git rev-parse --show-toplevel >"$GS_WORK/toplevel"; then
         gs_fail_closed "not a git repository, or git refused it"
-        return 0
+        return 1
     fi
     top=$(<"$GS_WORK/toplevel")
     if [[ ! $top -ef $GS_ROOT ]]; then
         gs_fail_closed "this tree is not the top of its repository"
-        return 0
+        return 1
     fi
     if ! gs_git rev-parse --is-shallow-repository >"$GS_WORK/shallow" || [[ $(<"$GS_WORK/shallow") != false ]]; then
         gs_fail_closed "shallow clone, or its state cannot be read"
-        return 0
+        return 1
     fi
     if ! gs_git rev-parse --verify --quiet 'HEAD^{commit}' >"$GS_WORK/head"; then
         gs_fail_closed "HEAD has no commit"
+        return 1
+    fi
+}
+
+# Sets GS_CARD_BASE to `branch.<branch>.pigeonBase` of the branch HEAD is on, or sets GS_FAIL_REASON
+# and returns 1: HEAD detached, the key unset, set twice, or not a full commit id. The reasons are fixed
+# texts: neither the branch name nor the value is printed. Never refs/heads/main (SL-HOLD-PS1228 D1).
+gs_card_base() {
+    local ref value
+    GS_CARD_BASE=
+    gs_repository_checks || return 1
+    if ! gs_git symbolic-ref --quiet HEAD >"$GS_WORK/head-ref"; then
+        gs_fail_closed "HEAD is detached: no branch, no pigeonBase"
+        return 1
+    fi
+    ref=$(<"$GS_WORK/head-ref")
+    if [[ $ref != refs/heads/?* ]]; then
+        gs_fail_closed "HEAD is not on a branch: no pigeonBase"
+        return 1
+    fi
+    # --get-all: a key set twice prints two lines, which is no commit id.
+    if ! gs_git config --get-all "branch.${ref#refs/heads/}.pigeonBase" >"$GS_WORK/card-base"; then
+        gs_fail_closed "the pigeonBase of the current branch is unset"
+        return 1
+    fi
+    value=$(<"$GS_WORK/card-base")
+    if ! gs_is_commit_id "$value"; then
+        gs_fail_closed "the pigeonBase of the current branch is not one full commit id"
+        return 1
+    fi
+    GS_CARD_BASE=$value
+}
+
+# gs_changed_paths <base>: fills GS_PATHS with the paths that differ from the base commit and GS_BASE
+# with it, or sets GS_FAIL_REASON. The base must be a full commit id of this repository and an ancestor
+# of HEAD. Every git call writes to a file, never to a pipe or `$(...)`: a NUL in a path would be
+# dropped, and a call that fails after it printed part of a list must not leave a partial list in use.
+gs_changed_paths() {
+    local base=$1 tag mode_old mode_new record i
+    GS_PATHS=()
+    GS_BASE=
+    gs_repository_checks || return 0
+    if ! gs_is_commit_id "$base"; then
+        gs_fail_closed "the base is not a full commit id"
         return 0
     fi
-    if ! gs_git rev-parse --verify --quiet 'refs/heads/main^{commit}' >"$GS_WORK/main"; then
-        gs_fail_closed "refs/heads/main does not exist"
+    if ! gs_git rev-parse --verify --quiet "$base^{commit}" >"$GS_WORK/base"; then
+        gs_fail_closed "the base is not a commit of this repository"
         return 0
     fi
-    if ! gs_git merge-base HEAD refs/heads/main >"$GS_WORK/base"; then
-        gs_fail_closed "HEAD and refs/heads/main have no merge base"
+    if ! gs_git merge-base --is-ancestor "$base" HEAD; then
+        gs_fail_closed "the base is not an ancestor of HEAD"
         return 0
     fi
-    head_text=$(<"$GS_WORK/base")
-    case $head_text in
-        *[!0-9a-f]* | '') gs_fail_closed "the merge base is not a commit id"; return 0 ;;
-    esac
-    if [[ ${#head_text} -ne 40 && ${#head_text} -ne 64 ]]; then
-        gs_fail_closed "the merge base is not a commit id"
-        return 0
-    fi
-    GS_BASE=$head_text
+    GS_BASE=$base
     # Index flags: assume-unchanged and skip-worktree entries hide edits from git.
     if ! gs_git ls-files -v -z >"$GS_WORK/flags"; then
         gs_fail_closed "git ls-files -v failed"
@@ -261,6 +325,19 @@ gs_changed_paths() {
         tag=${record%% *}
         if [[ $tag != H ]]; then
             gs_fail_closed "an index entry is assume-unchanged, skip-worktree or unmerged"
+            return 0
+        fi
+    done
+    # A gitlink in the index: `git diff <base>` does not list a committed gitlink whose folder is not
+    # checked out, so the diff below cannot be trusted to show one (SL-HOLD-PS1228 N4). The tree has none.
+    if ! gs_git ls-files --stage -z >"$GS_WORK/stage"; then
+        gs_fail_closed "git ls-files --stage failed"
+        return 0
+    fi
+    gs_read_nul "$GS_WORK/stage"
+    for record in "${GS_RECORDS[@]+"${GS_RECORDS[@]}"}"; do
+        if [[ $record == 160000\ * ]]; then
+            gs_fail_closed "a gitlink sits in the index"
             return 0
         fi
     done
@@ -450,6 +527,200 @@ gs_check_member_list() {
     [[ $bad -eq 0 ]]
 }
 
+# --- the group run (SL-HOLD-PS1228 D1 and D2; docs/dev.md "Per-card input", "What the diff selects") -------------
+# `just group-run` sources this file. It refuses the tree (a red select stage that halts the run) when the changed
+# set cannot be trusted or holds a path outside the card paths, because a run that widened or narrowed itself
+# would test another tree than the base plus the cards' own diff. Its path table is `gs_group_path_class`.
+
+# The characters of a paths.list entry, spelled out so that no locale widens a range.
+GS_PATH_LIST_CHARS='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-'
+
+# gs_paths_list_entry_problem <line>: sets GS_ENTRY_PROBLEM to the reason one line of a paths.list is refused,
+# or to the empty text for an entry: an exact file, or a folder that ends in `/`. Pure.
+gs_paths_list_entry_problem() {
+    local entry=$1
+    GS_ENTRY_PROBLEM=
+    case $entry in
+        '') GS_ENTRY_PROBLEM="an empty line" ;;
+        *$'\r'*) GS_ENTRY_PROBLEM="a carriage return" ;;
+        *[[:space:]]*) GS_ENTRY_PROBLEM="whitespace" ;;
+        *[\*\?\[]*) GS_ENTRY_PROBLEM="a glob character" ;;
+        /*) GS_ENTRY_PROBLEM="an absolute path" ;;
+        *//*) GS_ENTRY_PROBLEM="a double slash" ;;
+        *[!$GS_PATH_LIST_CHARS]*) GS_ENTRY_PROBLEM="a character outside [A-Za-z0-9._/-]" ;;
+    esac
+    [[ -z $GS_ENTRY_PROBLEM ]] || return 0
+    case /$entry/ in
+        */./* | */../*) GS_ENTRY_PROBLEM="a . or .. component" ;;
+    esac
+}
+
+# gs_paths_list_read <file>: appends the entries of one card's paths.list to GS_ADMITTED (the caller empties it),
+# or sets GS_LIST_REASON and returns 1. Refused: a missing file, a NUL byte, a refused line
+# (gs_paths_list_entry_problem), a duplicate, no entry at all.
+gs_paths_list_read() {
+    local file=$1 line quoted number=0
+    local -A seen=()
+    GS_LIST_REASON=
+    printf -v quoted '%q' "$file"
+    if [[ ! -f $file ]]; then
+        GS_LIST_REASON="$quoted is missing"
+        return 1
+    fi
+    # `read` drops a NUL byte without a word, so the byte count is compared with the count without them.
+    if [[ $(tr -d '\000' <"$file" | wc -c) -ne $(wc -c <"$file") ]]; then
+        GS_LIST_REASON="$quoted holds a NUL byte"
+        return 1
+    fi
+    while IFS= read -r line || [[ -n $line ]]; do
+        number=$((number + 1))
+        gs_paths_list_entry_problem "$line"
+        if [[ -z $GS_ENTRY_PROBLEM && -n ${seen[$line]:-} ]]; then GS_ENTRY_PROBLEM="a duplicate"; fi
+        if [[ -n $GS_ENTRY_PROBLEM ]]; then
+            GS_LIST_REASON=$(printf '%s line %d: %s: %q' "$quoted" "$number" "$GS_ENTRY_PROBLEM" "$line")
+            return 1
+        fi
+        seen[$line]=1
+        GS_ADMITTED+=("$line")
+    done <"$file"
+    if [[ $number -eq 0 ]]; then
+        GS_LIST_REASON="$quoted holds no entry"
+        return 1
+    fi
+}
+
+# Sets GS_FOREIGN to the paths of GS_PATHS that no entry of GS_ADMITTED admits. An exact entry admits that path
+# only; a folder entry (ending in `/`) admits the paths below it, so `crates/sdk/` never admits
+# `crates/sdk-node/x`. The comparison is byte for byte and case-sensitive: `crates/Sdk/x` is foreign.
+gs_foreign_paths() {
+    local path entry admitted
+    GS_FOREIGN=()
+    for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}"; do
+        admitted=0
+        for entry in "${GS_ADMITTED[@]+"${GS_ADMITTED[@]}"}"; do
+            case $entry in
+                */) [[ $path != "$entry"* ]] || admitted=1 ;;
+                *) [[ $path != "$entry" ]] || admitted=1 ;;
+            esac
+        done
+        if [[ $admitted -eq 0 ]]; then GS_FOREIGN+=("$path"); fi
+    done
+}
+
+# gs_group_changed_set <paths.list>...: the changed set of a group run against the card base (GS_PATHS, GS_BASE),
+# the union of the card paths (GS_ADMITTED), the changed paths outside it (GS_FOREIGN), and GS_REFUSAL: why the
+# tree is refused, or the empty text. Every reason of gs_card_base and gs_changed_paths refuses (an empty set too).
+# Needs GS_ROOT and GS_WORK.
+# shellcheck disable=SC2034 # GS_REFUSAL is read by the recipe and the self-test
+gs_group_changed_set() {
+    local list
+    GS_REFUSAL='' GS_FAIL_REASON=''
+    GS_ADMITTED=() GS_FOREIGN=() GS_PATHS=()
+    if [[ $# -eq 0 ]]; then
+        GS_REFUSAL="no paths.list named"
+        return 0
+    fi
+    for list in "$@"; do
+        if ! gs_paths_list_read "$list"; then
+            GS_REFUSAL="a paths.list is refused: $GS_LIST_REASON"
+            return 0
+        fi
+    done
+    if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi
+    if [[ -n $GS_FAIL_REASON ]]; then
+        GS_REFUSAL="the changed set cannot be trusted: $GS_FAIL_REASON"
+        return 0
+    fi
+    gs_foreign_paths
+    if [[ ${#GS_FOREIGN[@]} -gt 0 ]]; then
+        GS_REFUSAL="${#GS_FOREIGN[@]} changed paths lie outside the card paths: a worktree takes main only by git merge --ff-only and a new pigeonBase, never by a copy"
+    fi
+}
+
+# The document row of the group-run table: a path under a doc folder, or a *.md at the repository root. A build
+# shape selects everything (finding F3), a frozen vector of docs/adr/vectors selects pigeon-crypto, whose tests read
+# it at run time (finding F1), a path that the guard-family table sends to self-tests or keylint is a guard input
+# (today docs/adr/0004-crate-graph.md, read by tools/guards/tests/adr_graph.rs; SL-BR-PS1228 finding 1) and no
+# document, so the group takes the no-crate branch with guards-card; anything else is a document. The family table is
+# read, not copied: a later guard-input row there needs no second edit here. Its no-match answer `every` does not
+# count, since it names no family. Pure.
+gs_group_document_row() {
+    if gs_is_build_shape "$1"; then
+        GS_CLASS_EVERY=1
+        return 0
+    fi
+    if [[ $1 == docs/adr/vectors/* ]]; then
+        GS_CLASS_PACKAGE=pigeon-crypto
+        return 0
+    fi
+    gs_families_for_path "$1"
+    case " $GS_ROW " in
+        *" self-tests "* | *" keylint "*) return 0 ;;
+    esac
+    GS_CLASS_DOC=1
+}
+
+# gs_group_path_class <path>: the group-run table for one changed path (docs/dev.md "What the diff selects"). Sets
+# GS_CLASS_PACKAGE (`pigeon-<dir>` or empty) and, each 0 or 1, GS_CLASS_EVERY (every member and every extra stage),
+# GS_CLASS_GUARDS (`just guards` and `just ci-selftest`), GS_CLASS_DOC (a document), GS_CLASS_SHELL, GS_CLASS_FUZZ,
+# GS_CLASS_CROSS_NS (the host step) and GS_CLASS_DOCKERFILE. First row wins; no row is everything. Pure.
+gs_group_path_class() {
+    local path=$1 member
+    GS_CLASS_PACKAGE='' GS_CLASS_EVERY=0 GS_CLASS_GUARDS=0 GS_CLASS_DOC=0
+    GS_CLASS_SHELL=0 GS_CLASS_FUZZ=0 GS_CLASS_CROSS_NS=0 GS_CLASS_DOCKERFILE=0
+    if gs_path_is_unreadable "$path"; then
+        GS_CLASS_EVERY=1
+    else
+        case $path in
+            crates/*/* | apps/*/*) member=${path#*/}; GS_CLASS_PACKAGE=pigeon-${member%%/*} ;;
+            # Read at run time by pigeon-crypto tests (`source_rules`, `clippy_disallowed`; finding F2).
+            tools/guards/keylint/suppression-sites.txt | tools/guards/fixtures/clippy-bans/planted.txt) GS_CLASS_PACKAGE=pigeon-crypto GS_CLASS_GUARDS=1 ;;
+            # The scripts of tools/dev are read by the wasm, secret-service, product and fuzz stages.
+            tools/dev/*) GS_CLASS_EVERY=1 ;;
+            tools/*) GS_CLASS_GUARDS=1 ;;
+            fuzz/*) ;; # its own workspace: the fuzz stage below
+            docs/* | internal/* | design/* | site/* | planning/* | LICENSES/*) gs_group_document_row "$path" ;;
+            */*) GS_CLASS_EVERY=1 ;; # a *.md elsewhere (a guard or flows fixture) is no document (finding F5)
+            *.md) gs_group_document_row "$path" ;;
+            *) GS_CLASS_EVERY=1 ;;
+        esac
+    fi
+    case $path in *.sh | dev | tools/* | e2e/* | justfile) GS_CLASS_SHELL=1 ;; esac
+    case $path in fuzz/* | crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/*) GS_CLASS_FUZZ=1 ;; esac
+    # The signed list of the reminder, plus the whole adapter folder and the daemon scripts (wider, never narrower).
+    if gs_cross_ns_for_path "$path"; then GS_CLASS_CROSS_NS=1; fi
+    case $path in crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/* | tools/dev/secret-service/*) GS_CLASS_CROSS_NS=1 ;; esac
+    case $path in tools/dev/Dockerfile) GS_CLASS_DOCKERFILE=1 ;; esac
+    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_GUARDS=1 GS_CLASS_SHELL=1 GS_CLASS_FUZZ=1 GS_CLASS_CROSS_NS=1; fi
+}
+
+# The union of gs_group_path_class over GS_PATHS: GS_GROUP_PACKAGES (sorted, each once) and, each 0 or 1,
+# GS_GROUP_EVERY, GS_GROUP_GUARDS, GS_GROUP_SHELL, GS_GROUP_FUZZ, GS_GROUP_CROSS_NS, GS_GROUP_DOCKERFILE and
+# GS_GROUP_DOCS_ONLY: every path is a document, so the run is the document stages and `just card-doc-readers`
+# (SL-HOLD-PS1228 D2). An empty set is never documents only.
+# shellcheck disable=SC2034 # the GS_GROUP_* results are read by the recipe and the self-test
+gs_group_select() {
+    local path
+    local -A packages=()
+    GS_GROUP_PACKAGES=() GS_GROUP_EVERY=0 GS_GROUP_GUARDS=0 GS_GROUP_SHELL=0 GS_GROUP_FUZZ=0
+    GS_GROUP_CROSS_NS=0 GS_GROUP_DOCKERFILE=0 GS_GROUP_DOCS_ONLY=0
+    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi
+    for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}"; do
+        gs_group_path_class "$path"
+        if [[ -n $GS_CLASS_PACKAGE ]]; then packages[$GS_CLASS_PACKAGE]=1; fi
+        if [[ $GS_CLASS_DOC -eq 0 ]]; then GS_GROUP_DOCS_ONLY=0; fi
+        GS_GROUP_EVERY=$((GS_GROUP_EVERY | GS_CLASS_EVERY))
+        GS_GROUP_GUARDS=$((GS_GROUP_GUARDS | GS_CLASS_GUARDS))
+        GS_GROUP_SHELL=$((GS_GROUP_SHELL | GS_CLASS_SHELL))
+        GS_GROUP_FUZZ=$((GS_GROUP_FUZZ | GS_CLASS_FUZZ))
+        GS_GROUP_CROSS_NS=$((GS_GROUP_CROSS_NS | GS_CLASS_CROSS_NS))
+        GS_GROUP_DOCKERFILE=$((GS_GROUP_DOCKERFILE | GS_CLASS_DOCKERFILE))
+    done
+    if [[ ${#packages[@]} -gt 0 ]]; then
+        mapfile -t GS_GROUP_PACKAGES < <(printf '%s\n' "${!packages[@]}" | LC_ALL=C sort)
+    fi
+}
+
 gs_main() {
     if [[ $# -ne 0 ]]; then
         echo "usage: bash tools/dev/guards-select.sh   (no arguments: no argument, variable or recipe parameter changes the selection)" >&2
@@ -458,9 +729,9 @@ gs_main() {
     GS_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P) || return 1
     GS_WORK=$(mktemp -d) || return 1
     trap 'rm -rf "$GS_WORK"' EXIT
-    GS_FAIL_REASON=
+    GS_FAIL_REASON='' GS_BASE='' GS_PATHS=()
     cd "$GS_ROOT" || return 1
-    gs_changed_paths
+    if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi
     gs_select
     gs_cross_ns_select
     gs_report

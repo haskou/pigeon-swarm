@@ -78,12 +78,27 @@ ci-selftest:
 #   2. Tests that run ANOTHER crate's binary: pigeon-sdk `node_wire` starts the real `pigeon-node` (the sdk
 #      cannot depend on node, ADR 0004) and `f06_link_device` builds and runs the real `pigeon-cli`; pigeon-cli
 #      `notices` starts the real node. Always on, not "when the other crate is in the closure".
-#   3. Tests that read a document: pigeon-cli and pigeon-node `guide_tests::` compare docs/guide/{cli,node}.md
-#      with the program; pigeon-node `request_limiter::tests::the_stated_prefix_count_...` reads
-#      docs/architecture/v1-design.md. A docs-only card is checked.
+#   3. Tests that read a document: the rows of `card_doc_readers` below. A docs-only group runs only those.
 # A new test of these categories goes into this union in the same card, and the reviewer of a card that adds a
-# test reading outside its crate checks it (ADR 0004 section 10, row 5: no completeness guard reads it).
-card_always_on := "(package(pigeon-proto) & test(signing_domains::)) | (package(pigeon-crypto) & binary(trusted_revocations)) | (package(pigeon-sdk) & binary(node_wire)) | (package(pigeon-sdk) & binary(f06_link_device)) | (package(pigeon-cli) & binary(notices)) | (package(pigeon-cli) & test(guide_tests::)) | (package(pigeon-node) & test(guide_tests::)) | (package(pigeon-node) & test(request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits))"
+# test reading outside its crate checks it (ADR 0004 section 10, row 5: no completeness guard reads it). The rows
+# are one filterset each, joined by `;` (no row holds one); `_filter-rows-check` lists every row before a run and
+# fails when one lists no test, so a renamed test cannot leave the union silently smaller (SL-HOLD-PS1228 D2).
+#
+# The tests that read a document (SL-HOLD-PS1228 D2, rows R1 to R6; probe P1 listed 59, 12, 1, 42, 1 and 1 tests):
+#   R1 pigeon-proto `signing_domains::`: the registry and `spec_identity_domains` read docs/architecture/v1-design.md.
+#   R2 pigeon-cli `guide_tests::`: docs/guide/cli.md.
+#   R3 pigeon-cli `profile::tests::the_t1_notice_is_the_adr_text`: docs/adr/0008-keystore-second-factor.md.
+#   R4 pigeon-node `guide_tests::`: docs/guide/node.md, v1-design.md, security/threat-model.md, security/M1-review.md, ADR 0021.
+#   R5 pigeon-node `request_limiter::tests::the_stated_prefix_count_...`: v1-design.md.
+#   R6 pigeon-crypto `it` `factor_vectors::adr_0008_prints_the_same_vectors_as_the_file`: ADR 0008.
+# The frozen vectors of docs/adr/vectors are read by pigeon-crypto tests too; a group that changes them runs the
+# pigeon-crypto card tier (tools/dev/guards-select.sh, `gs_group_document_row`), not these rows.
+card_doc_readers := "(package(pigeon-proto) & test(signing_domains::));(package(pigeon-cli) & test(guide_tests::));(package(pigeon-cli) & test(=profile::tests::the_t1_notice_is_the_adr_text));(package(pigeon-node) & test(guide_tests::));(package(pigeon-node) & test(=request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits));(package(pigeon-crypto) & binary(it) & test(=factor_vectors::adr_0008_prints_the_same_vectors_as_the_file))"
+# The packages of those rows: `card-doc-readers` builds only these (never `--workspace`); a row of another package
+# lists no test under these flags and turns the stage red.
+card_doc_reader_packages := "pigeon-proto pigeon-cli pigeon-node pigeon-crypto"
+card_always_on_rows := card_doc_readers + ";(package(pigeon-crypto) & binary(trusted_revocations));(package(pigeon-sdk) & binary(node_wire));(package(pigeon-sdk) & binary(f06_link_device));(package(pigeon-cli) & binary(notices))"
+card_always_on := replace(card_always_on_rows, ";", " | ")
 
 # Card tier, owner mode: fmt and clippy of the named packages and all their reverse dependents (clippy on that
 # set covers the `cargo check` of the handbook), a standalone `cargo check` of each of those crates (`members`,
@@ -275,14 +290,40 @@ card-doc +crates:
 # The heavy-test group check and the prebuilt node come first, like `just test`; then nextest on `kind(<package>)`
 # for each package plus the always-on union. `kind` is `package` (owner: the named crates only) or `rdeps` (review:
 # their dependents too, with --no-fail-fast and --no-tests=fail: one red test must not hide the rest and a filter
-# that selects nothing must not pass). The expression is one `-E`, see `card_always_on`.
-card-test kind +packages: _groups-check node-prebuild
+# that selects nothing must not pass). The expression is one `-E`, see `card_always_on`; each of its rows is listed first.
+card-test kind +packages: _groups-check node-prebuild (_filter-rows-check card_always_on_rows "--workspace")
     if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --locked --workspace {{ if kind == "rdeps" { "--no-fail-fast --no-tests=fail" } else { "--no-tests=pass" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', kind + "($1)"), " ", " | ") + " | " + card_always_on) }}
 
-# The always-on union alone (`card_always_on`), for a group whose diff touches no crate: a spec or docs card must still run the tests
-# that read a document outside their crate (SL-REV-PS1204 finding 3). Used by `just group-run`; same flags as the review mode.
-card-always-on: _groups-check node-prebuild
+# The always-on union alone (`card_always_on`), for a group whose diff touches no crate and is not documents only (a `tools/` or
+# `fuzz/` group, SL-REV-PS1204 finding 3). Used by `just group-run`; same flags as the review mode, every row listed first.
+card-always-on: _groups-check node-prebuild (_filter-rows-check card_always_on_rows "--workspace")
     if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --locked --workspace --no-fail-fast --no-tests=fail -E {{ quote(card_always_on) }}
+
+# The tests that read a document (`card_doc_readers`), for a group whose every changed path is a document (SL-HOLD-PS1228 D2;
+# docs/dev.md "What the diff selects"): the packages of `card_doc_reader_packages` only, never `--workspace`, and no node build
+# (no row starts the node). Every row is listed first under the same flags; the log of this stage is the evidence.
+card-doc-readers: _groups-check (_filter-rows-check card_doc_readers replace_regex(card_doc_reader_packages, '([^ ]+)', '-p $1'))
+    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --locked {{ replace_regex(card_doc_reader_packages, '([^ ]+)', '-p $1') }} --no-fail-fast --no-tests=fail -E {{ quote(replace(card_doc_readers, ";", " | ")) }}
+
+# _filter-rows-check <rows> <flags>: `cargo nextest list` of each `;`-separated row under the cargo flags of the run that follows
+# (`--workspace`, or `-p` words), one line per row with its count; red when a row lists no test or a list fails, after every row
+# was listed (SL-HOLD-PS1228 D2: the per-row check of `card_doc_readers` and `card_always_on_rows`).
+_filter-rows-check rows flags:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    IFS=';' read -r -a rows <<<{{ quote(rows) }}
+    read -r -a flags <<<{{ quote(flags) }}
+    [[ ${#rows[@]} -gt 0 && ${#flags[@]} -gt 0 ]] || { echo "filter-rows-check: no row or no cargo flag" >&2; exit 2; }
+    red=0
+    for row in "${rows[@]}"; do
+        if ! listed=$(cargo nextest list --locked "${flags[@]}" --message-format oneline -E "$row"); then
+            echo "filter-rows-check: FAIL the list of the row failed: $row" >&2; red=1; continue
+        fi
+        count=$(grep -c . <<<"$listed")
+        printf 'filter-rows-check: %5d tests  %s\n' "$count" "$row"
+        if [[ $count -eq 0 ]]; then echo "filter-rows-check: FAIL the row lists no test (renamed or moved?): $row" >&2; red=1; fi
+    done
+    exit "$red"
 
 _groups-check:
     python3 -I tools/dev/nextest-groups-check.py
@@ -500,9 +541,11 @@ _group-accept pkgs filter mode: node-prebuild
 # One group run of PS-<number> cards, keep-going, exit non-zero on any red, skipped or pending stage. Call it only through
 # the fixed `./dev` line of docs/dev.md: the recipe refuses a container with a network, a compiler wrapper, a missing
 # `DEV_MIN_FREE_GB`, no `/runs` or an existing run directory, before any stage. Order (docs/dev.md "Stage order and
-# the group volume"): tree hash; preflight of the per-card input; the sweep; the scope check; the gates (card tier
-# of the crates the diff against `pigeonBase` touches, the extras its paths select, the acceptance rows, `ci-crate-review`,
-# with `deny` and `shellcheck` beside them); then, only when every gate is green and the disk holds the floor, the
+# the group volume"): tree hash; preflight of the per-card input; the selection, which refuses a tree whose diff against
+# `pigeonBase` is untrusted or leaves the cards' `paths.list`; the sweep; the scope check; the gates (card tier
+# of the crates the diff touches, the extras its paths select, the acceptance rows, `ci-crate-review`,
+# with `deny` and `shellcheck` beside them; for a diff of documents only, `reuse`, `flows` and `card-doc-readers`); then,
+# only when every gate is green and the disk holds the floor, the
 # generated scopes and the hand lists, a sweep before each; the closing sweep; tree hash. A diff that selects every member
 # also runs `just clippy` (the nine rows). Every stage runs as a fresh
 # process under `env -i` with only the names of the list below (the same list as `ci`, without the compiler-cache names), so
@@ -650,53 +693,40 @@ group-run +cards:
     say "input: sha256 of every per-card file read"; (cd "$run/input" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) | tee -a "$run/summary.txt"
     say "input: ${#plan_scopes[@]} generated scopes, ${#plan_hands[@]} hand lists, ${#plan_accepts[@]} acceptance rows"
     if [[ $preflight_bad -ne 0 ]]; then record gate preflight 1 0; halted="preflight refused"; else record gate preflight 0 0; fi
-    # --- what the diff selects (closed path table, docs/dev.md "What the diff selects"); any doubt selects everything ---
-    # The host-step list is the signed one of the guards selector (SL-PS982 F-B), read from that file: one list, no drift.
+    # --- what the diff selects (docs/dev.md "What the diff selects"; SL-HOLD-PS1228 D1, D2) ---
+    # The changed set, the card base, the card paths and the path table are those of tools/dev/guards-select.sh, sourced here
+    # (`gs_group_changed_set`, `gs_group_select`; the host-step list is its signed `gs_cross_ns_for_path`): one list, no drift.
+    # The tree is refused, never widened: any doubt about the changed set against pigeonBase (an empty set included), a refused
+    # paths.list or a changed path outside the card paths is a red select stage that halts the run before the sweep, so the
+    # tree tested is always the base plus the cards' own diff.
     # shellcheck source=tools/dev/guards-select.sh
     source tools/dev/guards-select.sh || die "cannot read tools/dev/guards-select.sh"
-    declare -F gs_cross_ns_for_path >/dev/null || die "tools/dev/guards-select.sh does not define gs_cross_ns_for_path"
-    packages=() changed=() select_all=0 guards_full=0 shell_check=0 fuzz_check=0 cross_ns=0 dockerfile_card=0 select_failed=""
-    declare -A package_seen=()
-    changed_ok=0 branch="" base=""
-    if branch=$(clean git symbolic-ref --short HEAD) && base=$(clean git config --get "branch.$branch.pigeonBase") && [[ $base =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
-        && clean git merge-base --is-ancestor "$base" HEAD \
-        && clean GIT_OPTIONAL_LOCKS=0 git diff --name-only -z --no-renames "$base" >"$run/changed.z" \
-        && clean GIT_OPTIONAL_LOCKS=0 git ls-files -z --others --exclude-per-directory=.gitignore >>"$run/changed.z"; then
-        mapfile -d '' -t changed <"$run/changed.z"
-        # An empty set cannot be the diff of a group (the guards selector reads it as untrusted too): it selects everything.
-        if [[ ${#changed[@]} -gt 0 ]]; then changed_ok=1; fi
-    fi
-    if [[ $changed_ok -eq 0 ]]; then
-        select_all=1 guards_full=1 shell_check=1 fuzz_check=1 cross_ns=1
-        say "select: the diff against the card base is unreadable or empty: everything is selected, the host step cross-ns included"
+    for function in gs_group_changed_set gs_group_select; do
+        declare -F "$function" >/dev/null || die "tools/dev/guards-select.sh does not define $function"
+    done
+    packages=() select_all=0 guards_full=0 shell_check=0 fuzz_check=0 cross_ns=0 dockerfile_card=0 docs_only=0 select_failed=""
+    path_lists=(); for card in "${cards[@]}"; do path_lists+=("$run/input/$card/paths.list"); done
+    GS_ROOT=$(pwd -P) GS_WORK=$(mktemp -d) || die "cannot create the folder of the changed set"
+    gs_group_changed_set "${path_lists[@]}"
+    rm -rf "$GS_WORK"
+    if [[ -n $GS_REFUSAL ]]; then
+        for path in "${GS_FOREIGN[@]+"${GS_FOREIGN[@]}"}"; do say "$(printf 'select: foreign path %q' "$path")"; done
+        select_failed="REFUSED: $GS_REFUSAL"
     else
-        say "select: ${#changed[@]} paths differ from the base ${base:0:12}"
-        for path in "${changed[@]}"; do
-            case $path in
-                crates/*/* | apps/*/*) dir=${path#*/}; package_seen[pigeon-${dir%%/*}]=1 ;;
-                docs/* | internal/* | design/* | site/* | planning/* | LICENSES/* | fuzz/* | *.md) ;;
-                tools/dev/*) select_all=1 guards_full=1 shell_check=1 fuzz_check=1 ;;
-                tools/*) guards_full=1 ;;
-                *) select_all=1 guards_full=1 shell_check=1 fuzz_check=1 ;;
-            esac
-            case $path in *.sh | dev | tools/* | e2e/* | justfile) shell_check=1 ;; esac
-            case $path in fuzz/* | crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/*) fuzz_check=1 ;; esac
-            # The signed list, plus the whole adapter folder and the daemon scripts (wider than the list, never narrower).
-            if gs_cross_ns_for_path "$path"; then cross_ns=1; fi
-            case $path in crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/* | tools/dev/secret-service/*) cross_ns=1 ;; esac
-            case $path in tools/dev/Dockerfile) dockerfile_card=1 ;; esac
-        done
+        printf '%s\0' "${GS_PATHS[@]}" >"$run/changed.z"
+        say "select: ${#GS_PATHS[@]} paths differ from the base $GS_BASE, all inside the card paths (${#GS_ADMITTED[@]} entries)"
+        gs_group_select
+        select_all=$GS_GROUP_EVERY guards_full=$GS_GROUP_GUARDS shell_check=$GS_GROUP_SHELL fuzz_check=$GS_GROUP_FUZZ
+        cross_ns=$GS_GROUP_CROSS_NS dockerfile_card=$GS_GROUP_DOCKERFILE docs_only=$GS_GROUP_DOCS_ONLY
+        if [[ $select_all -eq 1 ]]; then
+            # A failing `cargo tree` is red here: with no package the card tier would be silently replaced by reuse and flows.
+            if tree_out=$(clean cargo tree --locked --workspace --depth 0 --prefix none --format '{p}'); then mapfile -t packages < <(awk 'NF { print $1 }' <<<"$tree_out"); fi
+            [[ ${#packages[@]} -gt 0 ]] || select_failed="cargo tree failed or lists no workspace member"
+        else
+            packages=("${GS_GROUP_PACKAGES[@]+"${GS_GROUP_PACKAGES[@]}"}")
+        fi
     fi
-    # Every member selected means a path the table cannot read, or a shared file: it can move the closure of the bus adapter (item A).
-    if [[ $select_all -eq 1 ]]; then cross_ns=1; fi
-    if [[ $select_all -eq 1 ]]; then
-        # A failing `cargo tree` is red here: with no package the card tier would be silently replaced by reuse and flows.
-        if tree_out=$(clean cargo tree --locked --workspace --depth 0 --prefix none --format '{p}'); then mapfile -t packages < <(awk 'NF { print $1 }' <<<"$tree_out"); fi
-        [[ ${#packages[@]} -gt 0 ]] || select_failed="cargo tree failed or lists no workspace member"
-    else
-        packages=("${!package_seen[@]}")
-    fi
-    say "select: packages: ${packages[*]:-none}; guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card"
+    say "select: packages: ${packages[*]:-none}; docs-only=$docs_only guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card"
     if [[ -n $select_failed ]]; then say "select: $select_failed"; record gate select 1 0; halted="the selection failed"; else record gate select 0 0; fi
     # --- the sweep: a forced rebuild before any test evidence. A red sweep or preflight stops every stage after it. ---
     run_stage gate sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target"
@@ -729,8 +759,15 @@ group-run +cards:
     fi
     if [[ ${#packages[@]} -gt 0 ]]; then
         run_stage gate card-tier -- "${just_cmd[@]}" ci-crate "${packages[@]}"
+    elif [[ $docs_only -eq 1 ]]; then
+        # Every changed path is a document (SL-HOLD-PS1228 D2): the document checks and the tests that read a document. No crate
+        # changed and no guard reads a document (a doc path that the guard-family table sends to self-tests or keylint, today
+        # ADR 0004, is no document and takes the branch below), so no guards-card, no crate tier, no node build.
+        run_stage gate reuse -- "${just_cmd[@]}" reuse
+        run_stage gate flows -- "${just_cmd[@]}" flows
+        run_stage gate doc-readers -- "${just_cmd[@]}" card-doc-readers
     else
-        # No crate in the diff: the always-on tests (they read the spec and the guides) and the guards still run.
+        # No crate in the diff (a tools/ or fuzz/ path): the always-on tests (they read the spec and the guides) and the guards still run.
         run_stage gate reuse -- "${just_cmd[@]}" reuse
         run_stage gate flows -- "${just_cmd[@]}" flows
         run_stage gate always-on -- "${just_cmd[@]}" card-always-on

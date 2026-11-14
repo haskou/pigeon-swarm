@@ -45,7 +45,7 @@ What `./dev <cmd...>` does:
   `*`. Git in the container trusts the mounted repo and nothing else.
 - Allocates a TTY only when stdin and stdout are terminals; pipes and CI work.
   The exit code of the command is the exit code of `./dev`.
-- Mounts a 6 GiB tmpfs at `/tmp-tests` (mode 1777). The card-tier recipes `card-test` and `card-always-on` run nextest
+- Mounts a 6 GiB tmpfs at `/tmp-tests` (mode 1777). The card-tier recipes `card-test`, `card-always-on` and `card-doc-readers` run nextest
   with `TMPDIR=/tmp-tests`, because fsync on the disk was most of the test time (730 tests: 83.6 s on disk, 22.1 s on
   tmpfs). Mutant copies, target dirs, `just test` (the milestone gate) and the `#[ignore]` measurements stay on disk.
   An owner run can use it too: `./dev env TMPDIR=/tmp-tests cargo nextest run -p <crate>`.
@@ -445,14 +445,40 @@ Owner mode checks the packages you name and everything that depends on them:
    - Run another crate's binary: `pigeon-sdk` `node_wire` starts the real
      `pigeon-node` (the sdk cannot depend on node, ADR 0004), `f06_link_device` builds
      and runs the real `pigeon-cli`, and `pigeon-cli` `notices` starts the node.
-   - Read a document: `pigeon-cli` and `pigeon-node` `guide_tests::` compare
-     `docs/guide/cli.md` and `docs/guide/node.md` with the program, and a
-     `pigeon-node` `request_limiter` test reads the spec.
+   - Read a document: the rows of `card_doc_readers` (below), which open the list
+     `card_always_on_rows`.
 
-   No guard reads that union: a new test that reads files outside its crate goes into
-   `card_always_on` in the same card, and the reviewer of a card that adds one checks it
-   (a test missing from the union still runs in the milestone `just ci`, so the gap is
-   a delay and never a silent pass at a gate; ADR 0004 section 10, row 5).
+   The rows are one nextest filterset each, joined by `;`; `card_always_on` is their
+   union, joined by ` | `. Before its run, each recipe that uses them (`card-test`,
+   `card-always-on`, `card-doc-readers`) lists every row with `cargo nextest list` under
+   the cargo flags of the run (`_filter-rows-check`, about 1 s per row on a warm volume)
+   and fails, before any test runs, when a row lists no test: a renamed or moved test
+   cannot leave the union silently smaller. That check is not a completeness guard: a
+   new test that reads files outside its crate goes into the rows in the same card, and
+   the reviewer of a card that adds one checks it (a test missing from the rows still
+   runs in the milestone `just ci`, so the gap is a delay and never a silent pass at a
+   gate; ADR 0004 section 10, row 5).
+
+   **The tests that read a document** (`card_doc_readers`, SL-HOLD-PS1228 D2; probe P1
+   listed 59, 12, 1, 42, 1 and 1 tests). A group run whose every changed path is a
+   document runs these and no crate tier (`just card-doc-readers`, "What the diff
+   selects"); they also join every card-tier run through `card_always_on`:
+
+   | Row | Tests | Document |
+   | --- | --- | --- |
+   | R1 | `pigeon-proto` `signing_domains::` | `docs/architecture/v1-design.md` (the registry and the identity-key domains) |
+   | R2 | `pigeon-cli` `guide_tests::` | `docs/guide/cli.md` |
+   | R3 | `pigeon-cli` `profile::tests::the_t1_notice_is_the_adr_text` | `docs/adr/0008-keystore-second-factor.md` |
+   | R4 | `pigeon-node` `guide_tests::` | `docs/guide/node.md`, `v1-design.md`, `docs/security/threat-model.md`, `docs/security/M1-review.md`, ADR 0021 |
+   | R5 | `pigeon-node` `request_limiter::tests::the_stated_prefix_count_is_the_first_that_evicts_at_the_default_limits` | `v1-design.md` |
+   | R6 | `pigeon-crypto` `it` `factor_vectors::adr_0008_prints_the_same_vectors_as_the_file` | ADR 0008 |
+
+   `card-doc-readers` builds only the packages of `card_doc_reader_packages`
+   (`pigeon-proto`, `pigeon-cli`, `pigeon-node`, `pigeon-crypto`), never `--workspace`,
+   and no node (no row starts one): a row of another package lists no test under those
+   flags and turns the stage red. The frozen vectors in `docs/adr/vectors/` are test
+   inputs of `pigeon-crypto` too (the session binding, history, mailbox and intro-queue
+   vectors); a change there selects the `pigeon-crypto` card tier, not these rows.
    **Guard families on the card tier.** The key-type lint alone took 236 s of
    the 305 s that `just guards` cost on a warm card volume (the guard tool's own tests 38 s,
    the scan 6 s), and every card paid it. The card tier now runs the families that the
@@ -470,11 +496,11 @@ Owner mode checks the packages you name and everything that depends on them:
 
    | Changed path | Families that run |
    | --- | --- |
-   | anywhere outside `tools/guards`: a file called `Cargo.toml`, `build.rs`, `.gitignore` or `rust-toolchain*`, or any path through a `.cargo` folder (checked before the rows) | all three |
+   | anywhere outside `tools/guards`: a file called `Cargo.toml`, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml` or `.clippy.toml`, or any path through a `.cargo` folder (checked before the rows; the list is `gs_is_build_shape`, which the group run checks too) | all three |
    | `tools/guards/keylint/**` | scan, self-tests, keylint |
    | `tools/guards/**` | scan, self-tests |
    | `docs/adr/0004-crate-graph.md`, `deny.toml` | scan, self-tests |
-   | `Cargo.lock`, any `clippy.toml` or `.clippy.toml` outside `tools/guards` | all three |
+   | `Cargo.lock` | all three |
    | `docs/**`, `design/**`, `site/**`, `.config/nextest.toml` | scan |
    | `crates/core`, `crates/crypto`, `crates/platform`, `crates/store` under `src`, `tests`, `benches`, `examples` | all three |
    | any other member (`crates/<x>`, `apps/<x>`, a closed list compared with the root `Cargo.toml`) under `src`, `tests`, `benches`, `examples` | scan, keylint |
@@ -487,12 +513,19 @@ Owner mode checks the packages you name and everything that depends on them:
    list with the `clippy.toml` files in both directions, and the member list with the root
    `Cargo.toml`.
 
-   The changed set is `git diff` against the merge base of `HEAD` and `refs/heads/main`
-   plus the untracked files that `.gitignore` files do not hide (`.git/info/exclude` and
+   The changed set is `git diff` against the card base, `branch.<branch>.pigeonBase` of
+   the branch `HEAD` is on (the main commit whose content the card tree carries, written
+   by `tools/studio/worktree.sh create` at the cut and moved by the producer at each
+   refresh; "Per-card input" of the group run), plus the
+   untracked files that `.gitignore` files do not hide (`.git/info/exclude` and
    `core.excludesFile` are not read, so they cannot hide a change), listed by git in a
-   closed environment with the configuration it depends on switched off. Every family runs
-   when that set cannot be trusted: no git, any git call that fails, not a repository, another
-   repository around the tree, no `refs/heads/main`, no merge base, a shallow clone, an
+   closed environment with the configuration it depends on switched off. There is no
+   `refs/heads/main` fallback: the milestone branch runs far ahead of `main`, and a merge
+   base with `main` counted every commit since as the card's (a docs-only card once listed 1189
+   paths and ran every family). Every family runs when that set cannot be trusted: no git, any git call that
+   fails, not a repository, another repository around the tree, a detached `HEAD`, a
+   `pigeonBase` that is unset, set twice, not a full commit id, not a commit or not an
+   ancestor of `HEAD` (a main tree has none, so every family runs there), a shallow clone, an
    unborn `HEAD`, an empty set, an assume-unchanged or skip-worktree entry, a gitlink, a path
    ending in `/`, one of `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
    `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` or `GIT_COMMON_DIR` set, or an
@@ -1358,16 +1391,20 @@ the card is Done.
 
 ### Per-card input
 
-A card supplies its hand rows and its generated scope and nothing else: no script and no stage list. The place is fixed:
+A card supplies its paths, its hand rows and its generated scope and nothing else: no script and no stage list. The place is fixed:
 `<worktree root>/scratch/mutants/PS-NNN/` (mounted read-only at `/scratch/PS-NNN/`). The recipe copies the folder into
 `<run>/input/PS-NNN/` before anything runs, reads only the copy (one exception: `tools/dev/mutants-hand.sh` copies each patch from the
 live `/scratch/PS-NNN/patches/`, and refuses it unless its bytes match the sha256 of the row; the preflight of the recipe checked the
 copy against the same sha256), refuses a link or a special file and prints the sha256 of every file. A named card with no folder, or a
 folder with no `card.list`, is refused at the preflight, never run as "no mutants". The security-lead writes `card.list`, or the producer copies it verbatim from the scope note on the card, and the note
 carries the sha256; the reviewer matches that sha256 and the `mutants listed:` count that the run prints per scope against the note.
+The producer writes `paths.list` verbatim from the card's `./kw branch` record (a plain comma list, one entry per line here, no
+commentary); the card note carries its sha256, and the reviewer matches it against the sha256 that the run prints. The card paths are
+never read from the board: the container cannot reach it, and a free-form record is no grammar.
 
 | File | Content |
 | --- | --- |
+| `paths.list` | Required. The card's own paths, one entry per line: an exact file, or a folder ending in `/`, of the characters `[A-Za-z0-9._/-]`. Refused (a red `select` stage that halts the run): a missing file, no entry, an empty line, an absolute path, a `.` or `..` component, `//`, a glob character `*?[`, whitespace, a carriage return, a NUL byte, any other character, a duplicate. The admitted set is the union over the cards of the group; a changed path outside it refuses the tree ("What the diff selects") |
 | `card.list` | Required, at least one scope row or the one row `none`. `none`: the card has no generated scope (a card without mutants carries only this row; hand lists may still follow); it cannot stand beside a scope row. `scope <id> <paths> <pkgs> <testpkgs> <filter> <default\|daemon>`: one generated scope (`mutants-diff` over the comma-separated `paths`, then `mutants <card> <pkgs> <testpkgs> <filter>`; `daemon` sets the three daemon-killer settings below). `accept <id> <pkgs> <filter> <default\|ignored\|release-ignored>`: one acceptance row, nextest only (`--run-ignored only` and `--release` for the other two modes), a gate stage. `#` lines and empty lines are ignored |
 | `hand.list` | Hand rows for `tools/dev/mutants-hand.sh` (the grammar of "Hand rows" below) |
 | `hand-daemon.list` | The same, run with the daemon settings |
@@ -1380,22 +1417,41 @@ filterset without whitespace. The daemon settings are a literal in the recipe, n
 
 ### What the diff selects
 
-The crates and the extra stages come from the diff of the group worktree against `branch.<branch>.pigeonBase` (tracked changes
-plus untracked files, `.gitignore` honoured) by this closed table. A path that no row names, a diff that cannot be read and an
-empty diff select everything (and ask for the host step cross-ns); a `cargo tree` that fails when everything is selected is a red
-`select` stage and halts the run, never a run with fewer stages:
+The crates and the extra stages come from the cards' own diff: the diff of the group worktree against `branch.<branch>.pigeonBase`
+(tracked changes, deletions and mode-only changes included, plus untracked files, `.gitignore` honoured), read by the functions of
+`tools/dev/guards-select.sh` that the recipe sources (`gs_group_changed_set` for the set and the refusals, `gs_group_path_class` for
+the table below; the docker-free self-test runs the same functions, cases n1 to n8). The base is `pigeonBase` only, never
+`refs/heads/main`.
+
+**Refused, never widened** (SL-HOLD-PS1228 D1). The `select` stage is red and halts the run before the sweep, so no build stage
+runs, when: `pigeonBase` is unset, set twice, not 40 or 64 lowercase hex digits, not a commit or not an ancestor of `HEAD`; `HEAD` is
+detached; the diff cannot be read or is empty; any other reason of the guards selector to distrust the set (a `GIT_*` location
+variable, an assume-unchanged, skip-worktree or unmerged index entry, a gitlink, an ignored file under `crates`, `apps` or
+`tools/guards`, a shallow clone); a `paths.list` is missing or refused ("Per-card input"); or a changed path lies outside the card
+paths. Each foreign path is printed (`%q`) into `summary.txt`. Widening would be the old cost (a 5-point `sdk` card ran every crate
+because the producer had copied tooling files into its tree), and dropping the foreign paths would test a tree other than the one
+selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <milestone branch>` followed by a new `pigeonBase`
+(the new `HEAD`), never by copying files. A `cargo tree` that fails when everything is selected is a red `select` stage too.
+
+**The table** (first row wins; a path that no row names selects everything and asks for the host step cross-ns):
 
 | Path | Selects |
 | --- | --- |
 | `crates/<x>/...`, `apps/<x>/...` | the package `pigeon-<x>` for the card tier and `ci-crate-review` (their closure comes from `cargo tree`) |
-| `docs/`, `internal/`, `design/`, `site/`, `planning/`, `LICENSES/`, `fuzz/` (its own workspace), `*.md` | no crate; with no crate at all the gates are `reuse`, `flows`, the always-on tests (`just card-always-on`: the spec and guide readers of `card_always_on`) and `guards-card` |
-| `tools/guards/`, `tools/flows/`, `tools/refactor/`, `tools/studio/`, `tools/kanban/` | `just guards` and `just ci-selftest` |
+| `tools/guards/keylint/suppression-sites.txt`, `tools/guards/fixtures/clippy-bans/planted.txt` | the package `pigeon-crypto` (its tests `source_rules` and `clippy_disallowed` read them) and the row of `tools/guards/` |
+| `tools/...` other than `tools/dev/` (`tools/guards/`, `tools/flows/`, `tools/refactor/`, `tools/studio/`, `tools/kanban/`) | `just guards` and `just ci-selftest`; with no crate at all the gates are `reuse`, `flows`, `just card-always-on` (the tests of `card_always_on`) and, unless `just guards` runs, `guards-card` |
+| `fuzz/` (its own workspace) | no crate and no document: `just fuzz-check full offline` (row below), and as for `tools/guards/` with no crate |
+| `docs/`, `internal/`, `design/`, `site/`, `planning/`, `LICENSES/`, and a `*.md` at the repository root | a build shape first (a file called `Cargo.toml`, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml` or `.clippy.toml`, or any path through a `.cargo` folder; the list `gs_is_build_shape` of the guards selector): everything. Then `docs/adr/vectors/...`: the package `pigeon-crypto` (its tests read the frozen vectors at run time). Then a path that the guard-family table of the card tier sends to `self-tests` or `keylint` (today `docs/adr/0004-crate-graph.md`, which the guard tool's test `adr_graph` reads; the table is read, never copied): no document, so a group without a crate takes the no-crate gates of the `tools/` row (`reuse`, `flows`, `just card-always-on`, `guards-card`, which runs the self-tests for it). Anything else is a document: no crate. When every changed path is a document, the gates are `reuse`, `flows` (the registry, generated output, links, language, card ids, studio paths, the site) and `just card-doc-readers` (the rows R1 to R6 of "The tests that read a document"), beside `deny offline` and, when a `*.sh` changed, `just shellcheck`; no `guards-card`, no crate tier, no `ci-crate-review`, no node build, no host step |
+| a `*.md` anywhere else (`crates/<x>/README.md` is the crate row; a guard or flows fixture under `tools/` is the `tools/` row; `e2e/README.md`) | no document: its own row, or everything |
 | `tools/dev/...` | every workspace member and every extra stage below (the scripts of `tools/dev` are read by the wasm, secret-service, product and fuzz stages), `just clippy` |
 | `*.sh`, `dev`, `justfile`, `tools/...`, `e2e/...` | `just shellcheck` |
 | `fuzz/...`, `crates/platform/src/keystore/secret_service.rs`, `crates/platform/src/keystore/secret_service/...` | `just fuzz-check full offline` |
 | the paths of `gs_cross_ns_for_path` in `tools/dev/guards-select.sh` (`Cargo.lock`, `Cargo.toml`, `crates/*/Cargo.toml`, `apps/*/Cargo.toml`, `crates/platform/*/bus.rs`, `crates/platform/*/cross_namespace.rs`, the three runner scripts), `crates/platform/src/keystore/secret_service.rs`, `crates/platform/src/keystore/secret_service/...`, `tools/dev/secret-service/...` | the host step cross-ns: the run ends `HOST-STEP-PENDING` and exits non-zero until it has run. The recipe sources the signed list from `guards-select.sh`; it adds the folders on the right, never narrows it |
 | `tools/dev/Dockerfile` | the row of `tools/dev/...`, and `DOCKERFILE-CARD`: the run exits non-zero until the producer ran the full `just ci` and `just ci-selftest` on a volume created empty for that run |
 | any other path (`Cargo.lock`, `justfile`, `.config/`, a Dockerfile, `.github/`, ...) | every workspace member, `just clippy`, `just guards`, `just ci-selftest`, `just shellcheck`, `just fuzz-check full offline`, and the host step cross-ns (every run that selects every member ends `HOST-STEP-PENDING`) |
+
+A diff of documents and a crate runs the card tier of the crate, whose tests include R1 to R6 through `card_always_on`. The table
+and this text agree by review (no checker reads this page).
 
 `just deny offline` runs in every group run. When every member is selected the run adds `just clippy` (its nine rows: the windows and
 darwin `pigeon-platform` and `pigeon-win32` rows and the `pigeon-node` and `pigeon-cli` rows alone, in dev and release). The full `just ci`
@@ -1408,7 +1464,7 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
 1. The tree hash at start (`tools/dev/tree-hash.py` over `/w`, the host tree), the advisory database (stamp at most 1 h old, newest commit at most 7 days old), the copy of the
    per-card input (a missing folder or `card.list` is refused), and the preflight of every hand list: grammar, sha256 of each patch,
    `patch -u -p1 -F0 --dry-run` on a copy of the tree. A refusal stops the run before the sweep. Then the selection of "What the diff
-   selects", a `select` line in the ledger (red and halting when `cargo tree` fails).
+   selects", a `select` line in the ledger (red and halting when the tree is refused or `cargo tree` fails).
 2. The sweep `just ci-crate-clean-only /target`. A red sweep stops every stage after it (a test after a failed clean is a stale green).
 3. The scope check, one stage per generated scope: `cargo nextest list` of its filter in its own mode (with `--run-ignored only`
    for a daemon scope) must list at least one test and no `cross_namespace` (the host-only test; the filter of G-M13-9 6d selected it
@@ -1416,7 +1472,8 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
 4. The gates, in this order: `just deny offline` and `just shellcheck` (when selected) beside the rest, because they read no build
    output; the card tier `just ci-crate <packages>` (fmt, clippy, members, the named packages' tests, doc, `guards-card`, `reuse`, `flows`,
    and `product`, `wasm`, `secret-service` when the closure selects them); `just guards` and `just ci-selftest`; `just fuzz-check full offline`;
-   `just clippy` when every member is selected; with no crate in the diff `reuse`, `flows`, `just card-always-on` and `guards-card` stand in for the card tier;
+   `just clippy` when every member is selected; with no crate in the diff `reuse`, `flows`, `just card-always-on` and `guards-card` stand in for the card tier,
+   and for a diff of documents only `reuse`, `flows` and `just card-doc-readers`;
    the acceptance rows (`accept-<card>-<id>`); `just ci-crate-review <packages>` (the dependents' tests on a forced rebuild, the one test pass
    of the run, the lever of SL-HOLD-PS1204). They are stages of one volume and run one after the other: the key-type lint of `guards` runs
    `cargo clean -p pigeon-crypto` on `/target` and would delete the test binaries of a stage beside it. `deny` and `shellcheck` run in

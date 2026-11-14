@@ -10,6 +10,8 @@
 # of the note CASES on the card; case 14 (option B) was dropped, case 45 went with the card-tier script it
 # controlled (PS-1188), 46 lives in keylint-image-selftest.sh and 47 in dev-worktree-selftest.sh. Case 55 is
 # the control of the clean-first guard recipes, moved here from the deleted card-tier self-test (PS-1188).
+# Cases n1 to n8 are the negative controls of the group-run selection and of the card base (card PS-1228,
+# SL-HOLD-PS1228 D3); cases 15, 24, 30, 31 and 54 were moved off refs/heads/main onto pigeonBase there.
 # A planted-bug control at the end proves the cases can fail.
 set -euo pipefail
 
@@ -58,16 +60,20 @@ repo_count=0
 REPO=
 g() { git -C "$REPO" -c user.name=selftest -c user.email=selftest@example.invalid -c commit.gpgsign=false "$@"; }
 
-# new_repo [real]: a repository on branch `card`, cut from `main`, with the selector installed. With
-# `real` its .gitignore is the root .gitignore of this repository (case 50).
+# new_repo [real]: a repository on branch `card`, cut from `main`, with the selector installed and
+# `branch.card.pigeonBase` set to the cut, as the producer sets it. With `real` its .gitignore is the
+# root .gitignore of this repository (case 50).
 new_repo() {
     repo_count=$((repo_count + 1))
     REPO=$work/repos/$repo_count
-    mkdir -p "$REPO/tools/dev" "$REPO/tools/guards/src" "$REPO/crates/net/src" "$REPO/crates/crypto/src" "$REPO/docs"
+    mkdir -p "$REPO/tools/dev" "$REPO/tools/guards/src" "$REPO/crates/net/src" "$REPO/crates/crypto/src" "$REPO/docs" \
+        "$REPO/crates/sdk/src" "$REPO/crates/sdk-node/src"
     printf 'fn guards() {}\n' >"$REPO/tools/guards/src/lib.rs"
     cp "$SELECTOR" "$REPO/tools/dev/guards-select.sh"
     printf 'fn net() {}\n' >"$REPO/crates/net/src/a.rs"
     printf 'fn crypto() {}\n' >"$REPO/crates/crypto/src/a.rs"
+    printf 'fn sdk() {}\n' >"$REPO/crates/sdk/src/a.rs"
+    printf 'fn sdk_node() {}\n' >"$REPO/crates/sdk-node/src/a.rs"
     printf 'text\n' >"$REPO/docs/a.md"
     if [[ ${1:-} == real ]]; then
         cp "$root/.gitignore" "$REPO/.gitignore"
@@ -78,7 +84,11 @@ new_repo() {
     g add -A
     g commit -q -m base
     g checkout -q -b card
+    g config branch.card.pigeonBase "$(g rev-parse HEAD)"
 }
+
+# card_base: the pigeonBase of the branch `card` of $REPO.
+card_base() { g config --get branch.card.pigeonBase; }
 
 # run_selector [arguments]: runs the selector in $REPO with the fake just. Sets OUT, RC.
 run_selector() {
@@ -141,10 +151,14 @@ case_06_a_keylint_path_selects_every_family() { expect_row tools/guards/keylint/
 case_07_a_crypto_source_selects_keylint() { expect_row crates/crypto/src/a.rs "self-tests scan keylint"; }
 case_08_the_lock_selects_every_family() { expect_row Cargo.lock "self-tests scan keylint"; }
 case_09_a_clippy_configuration_selects_every_family() {
-    expect_row clippy.toml "self-tests scan keylint"
-    expect_row crates/net/clippy.toml "self-tests scan keylint"
-    expect_row apps/client/clippy.toml "self-tests scan keylint"
-    expect_row .clippy.toml "self-tests scan keylint"
+    # A build shape of the shared pre-check (gs_is_build_shape, SL-HOLD-PS1228 D2), wherever it sits.
+    expect_row clippy.toml every
+    expect_row crates/net/clippy.toml every
+    expect_row apps/client/clippy.toml every
+    expect_row .clippy.toml every
+    expect_row docs/x/.clippy.toml every
+    # The guard tool's own clippy file is a row of the guard tool.
+    expect_row tools/guards/clippy.toml "self-tests scan"
 }
 case_10_a_manifest_script_or_toolchain_file_selects_every_family() {
     local path
@@ -251,7 +265,7 @@ case_15_unstaged_staged_and_committed_edits_are_each_listed() {
     g commit -q -am "crypto on the branch"
     run_selector
     expect_families "15 committed" "self-tests scan keylint"
-    grep -q "^guards-card: base $(g merge-base HEAD main), changed 1$" <<<"$OUT" || fail "15: the report does not carry the base sha and the count: $OUT"
+    grep -q "^guards-card: base $(card_base), changed 1$" <<<"$OUT" || fail "15: the report does not carry the pigeonBase sha and the count: $OUT"
 }
 case_16_an_untracked_file_is_listed() {
     new_repo
@@ -355,22 +369,25 @@ case_23_repository_configuration_does_not_change_the_changed_set() {
     run_selector
     expect_families "23 configured crypto edit" "self-tests scan keylint"
 }
-case_24_a_tag_named_main_does_not_replace_the_branch() {
-    # With the tag as the base the set would be empty (every family); with refs/heads/main it is the docs edit.
-    # The base also holds a file named main, so a revision argument without refs/heads/ would be ambiguous
-    # between the branch, the tag and the path.
+case_24_neither_the_main_branch_nor_a_tag_named_main_replaces_the_card_base() {
+    # Moved onto pigeonBase (SL-HOLD-PS1228 N8). The base is the commit that pigeonBase names, never a name: main
+    # advances with a crypto edit after the cut (as base it would select keylint), a tag main points at HEAD (as base
+    # the set would be empty, every family) and a file is called main. Only the docs edit is the card's.
     new_repo
-    g checkout -q main
     printf 'a file called main\n' >"$REPO/main"
     g add main
-    g commit -q -m "a file named main"
-    g checkout -q -B card
+    g commit -q -m "a file named main, in the base"
+    g config branch.card.pigeonBase "$(g rev-parse HEAD)"
+    g switch -q main
+    printf 'more\n' >>"$REPO/crates/crypto/src/a.rs"
+    g commit -q -am "crypto on main after the cut"
+    g switch -q card
     printf 'more\n' >>"$REPO/docs/a.md"
     g commit -q -am "docs on the branch"
     g tag main
-    [[ $(g rev-parse main 2>/dev/null) == "$(g rev-parse HEAD)" ]] || fail "24: control: the tag should win the short name main"
     run_selector
-    expect_families "24 tag named main" "scan"
+    expect_families "24 main advanced, tag main at HEAD" "scan"
+    grep -q "^guards-card: base $(card_base), changed 1$" <<<"$OUT" || fail "24: the base is not pigeonBase, or the set is not the docs edit alone: $OUT"
 }
 case_25_a_nested_repository_or_a_gitlink_selects_every_family() {
     new_repo
@@ -519,22 +536,28 @@ case_29_a_git_call_that_prints_a_list_and_then_fails_selects_every_family() {
         [[ $(ran_recipes) == "guards-self-tests guards-scan guards-keylint" ]] || fail "29: call $call printed its list and failed, recipes '$(ran_recipes)'"
     done
 }
-case_30_a_missing_main_branch_selects_every_family() {
+case_30_the_card_base_needs_no_main_branch() {
+    # Moved onto pigeonBase (SL-HOLD-PS1228 N8): without refs/heads/main the card base still holds.
     new_repo
     printf 'more\n' >>"$REPO/docs/a.md"
     g branch -q -D main
     run_selector
-    expect_every "30 no refs/heads/main"
+    expect_families "30 no refs/heads/main" "scan"
 }
-case_31_unrelated_histories_select_every_family() {
+case_31_a_card_base_of_an_unrelated_history_selects_every_family() {
+    # Moved onto pigeonBase (SL-HOLD-PS1228 N8): the base of the orphan branch is the main commit, no ancestor of HEAD.
     new_repo
+    local main_commit
+    main_commit=$(g rev-parse main)
     g checkout -q --orphan other
     g rm -rq --cached .
     printf 'other\n' >"$REPO/docs/other.md"
     g add docs/other.md
     g commit -q -m "unrelated root"
+    g config branch.other.pigeonBase "$main_commit"
     run_selector
-    expect_every "31 no merge base"
+    expect_every "31 pigeonBase not an ancestor of HEAD"
+    grep -q 'the base is not an ancestor of HEAD' <<<"$OUT" || fail "31: the reason is not the missing ancestry: $OUT"
 }
 case_32_a_shallow_clone_selects_every_family() {
     new_repo
@@ -797,13 +820,14 @@ case_53_an_unlisted_path_prints_no_reminder() {
     [[ $RC -eq 0 ]] || fail "53: exit $RC, want 0: $OUT"
 }
 case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason() {
+    # Moved onto pigeonBase (SL-HOLD-PS1228 N8): the unknown set is an unset card base.
     new_repo
     printf 'more\n' >>"$REPO/docs/a.md"
-    g branch -q -D main
+    g config --unset branch.card.pigeonBase
     run_selector
-    expect_every "54 no refs/heads/main"
+    expect_every "54 pigeonBase unset"
     [[ $(remind_lines) -eq 2 ]] || fail "54: want the reminder twice, got $(remind_lines): $OUT"
-    grep -q '^guards-card: REMIND cross-ns (changed set unknown, refs/heads/main does not exist): ' <<<"$OUT" || fail "54: the reminder does not carry the reason: $OUT"
+    grep -q '^guards-card: REMIND cross-ns (changed set unknown, the pigeonBase of the current branch is unset): ' <<<"$OUT" || fail "54: the reminder does not carry the reason: $OUT"
 }
 
 # --- case 55: the guard recipes clean first (PS-953, SL-HOLD-PS953 A2; moved here by PS-1188) ----------------
@@ -877,6 +901,482 @@ case_55_the_recipes_that_build_the_guard_tool_depend_on_the_clean_recipe() {
     done
 }
 
+# --- cases n1-n8: the group-run selection and the card base (card PS-1228, SL-HOLD-PS1228 D3) ----------------------
+# The group run (`just group-run`) cannot run here: it needs the container, a volume and the advisory database. Its
+# selection is the functions of the selector that the recipe sources, so these cases call them, composed as the recipe
+# composes them, in planted repositories. Each case names its row of docs/dev.md "What the diff selects" or "Per-card
+# input".
+
+# write_list <name> <line>...: a paths.list in the work folder, never inside a planted repository (where it would be a
+# changed path). Sets LIST to its path.
+write_list() {
+    local name=$1
+    shift
+    mkdir -p "$work/lists"
+    LIST=$work/lists/$name
+    printf '%s\n' "$@" >"$LIST"
+}
+
+# The selection of `just group-run`, run in a planted repository: gs_group_changed_set over the named paths.list files,
+# then gs_group_select on an accepted tree. One line per fact, so a case compares whole lines.
+cat >"$work/group-select.sh" <<'SH'
+set -uo pipefail
+# shellcheck source=tools/dev/guards-select.sh
+source tools/dev/guards-select.sh
+GS_ROOT=$(pwd -P)
+GS_WORK=$(mktemp -d)
+trap 'rm -rf "$GS_WORK"' EXIT
+gs_group_changed_set "$@"
+printf 'refusal=%s\n' "$GS_REFUSAL"
+for path in "${GS_FOREIGN[@]+"${GS_FOREIGN[@]}"}"; do printf 'foreign=%q\n' "$path"; done
+if [[ -z $GS_REFUSAL ]]; then
+    gs_group_select
+    printf 'packages=%s\n' "${GS_GROUP_PACKAGES[*]+${GS_GROUP_PACKAGES[*]}}"
+    printf 'docs-only=%s every=%s guards=%s\n' "$GS_GROUP_DOCS_ONLY" "$GS_GROUP_EVERY" "$GS_GROUP_GUARDS"
+fi
+SH
+
+# group_select <paths.list>...: runs that selection in $REPO with the selector copy of the repository. Sets GOUT.
+group_select() {
+    GOUT=$(cd "$REPO" && bash "$work/group-select.sh" "$@" 2>&1)
+}
+expect_accepted() { # <label> <packages> <docs-only>
+    grep -qx 'refusal=' <<<"$GOUT" || fail "$1: the tree was refused: $GOUT"
+    grep -qx "packages=$2" <<<"$GOUT" || fail "$1: packages, want '$2': $GOUT"
+    grep -qx "docs-only=$3 .*" <<<"$GOUT" || fail "$1: docs-only, want $3: $GOUT"
+}
+expect_refused() { # <label> <regular expression of the refusal text>
+    grep -q "^refusal=.*$2" <<<"$GOUT" || fail "$1: not refused with '$2': $GOUT"
+    grep -q '^packages=' <<<"$GOUT" && fail "$1: a refused tree still selected: $GOUT"
+    return 0
+}
+expect_foreign() { # <label> <path as %q prints it>
+    expect_refused "$1" "outside the card paths"
+    grep -qxF "foreign=$2" <<<"$GOUT" || fail "$1: the foreign path $2 is not named: $GOUT"
+}
+# other_commit: a commit on main's tree whose parent is main, on no branch: never an ancestor of the card's HEAD.
+other_commit() { g commit-tree -p main -m "another line of history" "$(g rev-parse 'main^{tree}')"; }
+
+case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree() {
+    local sdk_list
+    write_list sdk crates/sdk/
+    sdk_list=$LIST
+    # Control: the card's own paths only, an edit and an untracked file.
+    new_repo
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    printf 'fn b() {}\n' >"$REPO/crates/sdk/src/b.rs"
+    group_select "$sdk_list"
+    expect_accepted "n1 control: card paths only" pigeon-sdk 0
+    # A foreign edit, deletion, untracked file, mode-only change and committed change, each named.
+    new_repo
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    printf 'more\n' >>"$REPO/docs/a.md"
+    group_select "$sdk_list"
+    expect_foreign "n1 foreign edit" docs/a.md
+    new_repo
+    rm "$REPO/crates/net/src/a.rs"
+    group_select "$sdk_list"
+    expect_foreign "n1 foreign deletion" crates/net/src/a.rs
+    new_repo
+    printf 'x\n' >"$REPO/tools/x.sh"
+    group_select "$sdk_list"
+    expect_foreign "n1 foreign untracked file" tools/x.sh
+    new_repo
+    chmod +x "$REPO/crates/net/src/a.rs"
+    group_select "$sdk_list"
+    expect_foreign "n1 foreign mode-only change" crates/net/src/a.rs
+    new_repo
+    printf 'more\n' >>"$REPO/crates/crypto/src/a.rs"
+    g commit -q -am "crypto on the card branch"
+    group_select "$sdk_list"
+    expect_foreign "n1 foreign committed change" crates/crypto/src/a.rs
+    new_repo
+    printf 'more\n' >>"$REPO/docs/a b.md"
+    group_select "$sdk_list"
+    expect_foreign "n1 foreign path with a space, printed with %q" 'docs/a\ b.md'
+    # Shared files taken from main after the cut (PS-1097): foreign until pigeonBase names the new main commit.
+    new_repo
+    g switch -q main
+    printf 'tooling\n' >"$REPO/dev"
+    g add dev
+    g commit -q -m "tooling on main after the cut"
+    g switch -q card
+    g merge -q --ff-only main
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    group_select "$sdk_list"
+    expect_foreign "n1 main merged, pigeonBase not moved" dev
+    g config branch.card.pigeonBase "$(g rev-parse HEAD)"
+    group_select "$sdk_list"
+    expect_accepted "n1 control: main merged and pigeonBase moved" pigeon-sdk 0
+    # A folder entry admits the paths below it only, per component and byte for byte.
+    new_repo
+    printf 'more\n' >>"$REPO/crates/sdk-node/src/a.rs"
+    group_select "$sdk_list"
+    expect_foreign "n1 crates/sdk-node under crates/sdk/" crates/sdk-node/src/a.rs
+    new_repo
+    mkdir -p "$REPO/crates/Sdk/src"
+    printf 'x\n' >"$REPO/crates/Sdk/src/a.rs"
+    group_select "$sdk_list"
+    expect_foreign "n1 crates/Sdk under crates/sdk/" crates/Sdk/src/a.rs
+    # An exact entry admits that file only.
+    write_list exact docs/a.md
+    new_repo
+    printf 'more\n' >>"$REPO/docs/a.md"
+    group_select "$LIST"
+    expect_accepted "n1 control: exact entry" "" 1
+    printf 'x\n' >"$REPO/docs/a.md.orig"
+    group_select "$LIST"
+    expect_foreign "n1 a file that extends an exact entry" docs/a.md.orig
+    # The admitted set is the union over the named cards.
+    write_list docs docs/
+    new_repo
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    printf 'more\n' >>"$REPO/docs/a.md"
+    group_select "$sdk_list" "$LIST"
+    expect_accepted "n1 control: union of two cards" pigeon-sdk 0
+}
+
+# expect_list_refused <label> <text of the reason> <file>: gs_paths_list_read refuses the file for that reason.
+expect_list_refused() {
+    GS_ADMITTED=()
+    if gs_paths_list_read "$3"; then
+        fail "n2 $1: accepted"
+    elif [[ $GS_LIST_REASON != *"$2"* ]]; then
+        fail "n2 $1: refused for '$GS_LIST_REASON', want '$2'"
+    fi
+}
+case_n2_a_paths_list_outside_its_grammar_is_refused() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local entry
+    GS_ADMITTED=()
+    write_list valid crates/sdk/ docs/dev.md justfile tools/dev/a-b_c.1.sh
+    gs_paths_list_read "$LIST" || fail "n2 control: a valid list was refused: $GS_LIST_REASON"
+    [[ ${#GS_ADMITTED[@]} -eq 4 ]] || fail "n2 control: want 4 entries, got ${#GS_ADMITTED[@]}"
+    printf 'crates/sdk/' >"$work/lists/no-newline"
+    GS_ADMITTED=()
+    gs_paths_list_read "$work/lists/no-newline" || fail "n2 control: a last line without a newline was refused: $GS_LIST_REASON"
+    [[ ${GS_ADMITTED[*]-} == crates/sdk/ ]] || fail "n2 control: the last line without a newline was not read"
+    expect_list_refused "missing file" "is missing" "$work/lists/none-such"
+    : >"$work/lists/empty"
+    expect_list_refused "no entry" "holds no entry" "$work/lists/empty"
+    write_list empty-line crates/sdk/ ''
+    expect_list_refused "empty line" "an empty line" "$LIST"
+    for entry in /abs/x /crates/sdk/ /; do
+        write_list absolute "$entry"
+        expect_list_refused "absolute $entry" "an absolute path" "$LIST"
+    done
+    for entry in . .. ./x x/./y x/.. ../x x/../y/ x/./ ./; do
+        write_list dot "$entry"
+        expect_list_refused "dot component $entry" "a . or .. component" "$LIST"
+    done
+    for entry in a//b crates//; do
+        write_list double "$entry"
+        expect_list_refused "double slash $entry" "a double slash" "$LIST"
+    done
+    for entry in 'crates/*' 'a?' 'a[b' 'crates/sdk/**'; do
+        write_list glob "$entry"
+        expect_list_refused "glob $entry" "a glob character" "$LIST"
+    done
+    for entry in 'a b' $'a\tb' ' a' 'a '; do
+        write_list space "$entry"
+        expect_list_refused "whitespace $(printf '%q' "$entry")" "whitespace" "$LIST"
+    done
+    write_list cr $'crates/sdk/\r'
+    expect_list_refused "carriage return" "a carriage return" "$LIST"
+    for entry in 'a,b' 'a{b,c}' 'a(b)' $'caf\xc3\xa9' 'a:b' 'a~b' 'a#b'; do
+        write_list char "$entry"
+        expect_list_refused "character $(printf '%q' "$entry")" "a character outside" "$LIST"
+    done
+    printf 'crates/sdk/\0docs/\n' >"$work/lists/nul"
+    expect_list_refused "NUL byte" "a NUL byte" "$work/lists/nul"
+    write_list duplicate crates/sdk/ docs/ crates/sdk/
+    expect_list_refused "duplicate" "a duplicate" "$LIST"
+    # Through the group-run selection: a refused or missing list refuses the tree; every card needs its own list.
+    write_list sdk crates/sdk/
+    new_repo
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    group_select "$LIST" "$work/lists/none-such"
+    expect_refused "n2 one card without a paths.list" "a paths.list is refused: .*none-such is missing"
+    group_select "$work/lists/duplicate"
+    expect_refused "n2 a refused paths.list" "a paths.list is refused: .*a duplicate"
+    group_select
+    expect_refused "n2 no paths.list named" "no paths.list named"
+}
+
+case_n3_a_card_base_that_is_unset_malformed_or_not_an_ancestor_refuses_the_tree() {
+    local value good other
+    write_list sdk crates/sdk/
+    new_repo
+    other=$(other_commit)
+    good=$(card_base)
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    group_select "$LIST"
+    expect_accepted "n3 control: pigeonBase at the cut" pigeon-sdk 0
+    g config --unset branch.card.pigeonBase
+    group_select "$LIST"
+    expect_refused "n3 unset" "the pigeonBase of the current branch is unset"
+    for value in main refs/heads/main HEAD "${good:0:12}" "${good:0:39}" "${good}0" "$(tr a-f A-F <<<"$good")" ''; do
+        g config branch.card.pigeonBase "$value"
+        group_select "$LIST"
+        expect_refused "n3 malformed $(printf '%q' "$value")" "not one full commit id"
+    done
+    g config branch.card.pigeonBase "$good"
+    g config --add branch.card.pigeonBase "$good"
+    group_select "$LIST"
+    expect_refused "n3 set twice" "not one full commit id"
+    g config --unset-all branch.card.pigeonBase
+    g config branch.card.pigeonBase 0000000000000000000000000000000000000000
+    group_select "$LIST"
+    expect_refused "n3 no such commit" "the base is not a commit of this repository"
+    # A commit of another line of history is no ancestor of HEAD: its diff would count that line as the card's.
+    g config branch.card.pigeonBase "$other"
+    group_select "$LIST"
+    expect_refused "n3 not an ancestor" "the base is not an ancestor of HEAD"
+    g config branch.card.pigeonBase "$good"
+    g checkout -q --detach
+    group_select "$LIST"
+    expect_refused "n3 detached HEAD" "HEAD is detached"
+}
+
+case_n4_an_index_flag_a_gitlink_or_an_ignored_source_file_refuses_the_tree() {
+    write_list sdk crates/sdk/
+    new_repo
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    g update-index --assume-unchanged crates/net/src/a.rs
+    group_select "$LIST"
+    expect_refused "n4 assume-unchanged" "assume-unchanged, skip-worktree or unmerged"
+    new_repo
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    g update-index --skip-worktree crates/net/src/a.rs
+    group_select "$LIST"
+    expect_refused "n4 skip-worktree" "assume-unchanged, skip-worktree or unmerged"
+    new_repo
+    g update-index --add --cacheinfo "160000,$(g rev-parse HEAD),crates/sdk/vendor"
+    g commit -q -m "a gitlink inside the card paths"
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    group_select "$LIST"
+    expect_refused "n4 gitlink beside an edit (git diff does not list an unpopulated gitlink)" "a gitlink sits in the index"
+    new_repo
+    mkdir -p "$REPO/crates/sdk/src/internal"
+    printf 'fn hidden() {}\n' >"$REPO/crates/sdk/src/internal/a.rs"
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    group_select "$LIST"
+    expect_refused "n4 ignored source file" "an ignored file or folder sits in crates, apps or tools/guards"
+}
+
+case_n5_an_empty_diff_refuses_the_tree() {
+    write_list sdk crates/sdk/
+    new_repo
+    group_select "$LIST"
+    expect_refused "n5 empty diff" "the changed set is empty"
+    printf 'more\n' >>"$REPO/crates/sdk/src/a.rs"
+    g checkout -q -- crates/sdk/src/a.rs
+    group_select "$LIST"
+    expect_refused "n5 empty diff after a revert" "the changed set is empty"
+}
+
+# group_classes <path>...: the group-run table over the paths. Sets GCLASS to one line of the union.
+group_classes() {
+    GS_PATHS=("$@")
+    gs_group_select
+    GCLASS="packages=${GS_GROUP_PACKAGES[*]+${GS_GROUP_PACKAGES[*]}} docs-only=$GS_GROUP_DOCS_ONLY every=$GS_GROUP_EVERY guards=$GS_GROUP_GUARDS shell=$GS_GROUP_SHELL fuzz=$GS_GROUP_FUZZ cross-ns=$GS_GROUP_CROSS_NS"
+}
+expect_classes() { # <expected line> <path>...
+    local expected=$1
+    shift
+    group_classes "$@"
+    [[ $GCLASS == "$expected" ]] || fail "n6 $(printf '%q ' "$@"): got '$GCLASS', want '$expected'"
+}
+case_n6_the_group_run_table_classes_each_path() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local path document="packages= docs-only=1 every=0 guards=0 shell=0 fuzz=0 cross-ns=0"
+    local everything="packages= docs-only=0 every=1 guards=1 shell=1 fuzz=1 cross-ns=1"
+    for path in docs/a.md README.md internal/a.md design/a.html site/index.html planning/a.yaml LICENSES/MIT.txt \
+        docs/adr/0008-keystore-second-factor.md docs/architecture/v1-design.md; do
+        expect_classes "$document" "$path"
+    done
+    expect_classes "$document" docs/a.md docs/guide/cli.md README.md
+    expect_classes "packages= docs-only=1 every=0 guards=0 shell=1 fuzz=0 cross-ns=0" docs/a.sh
+    # A build shape in a doc folder selects everything (finding F3).
+    for path in docs/x/Cargo.toml docs/x/build.rs docs/x/.gitignore docs/x/clippy.toml docs/x/.clippy.toml \
+        docs/.cargo/config.toml docs/rust-toolchain.toml internal/x/Cargo.toml site/.cargo/a; do
+        expect_classes "$everything" "$path"
+    done
+    # The frozen vectors are test inputs of pigeon-crypto (finding F1).
+    expect_classes "packages=pigeon-crypto docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=0" docs/adr/vectors/x.json
+    expect_classes "packages=pigeon-crypto docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=0" docs/adr/vectors/x.json docs/a.md
+    # The guard files that pigeon-crypto tests read (finding F2), and the rest of tools/guards.
+    for path in tools/guards/keylint/suppression-sites.txt tools/guards/fixtures/clippy-bans/planted.txt; do
+        expect_classes "packages=pigeon-crypto docs-only=0 every=0 guards=1 shell=1 fuzz=0 cross-ns=0" "$path"
+    done
+    expect_classes "packages= docs-only=0 every=0 guards=1 shell=1 fuzz=0 cross-ns=0" tools/guards/src/lib.rs
+    # A *.md is a document only at the root and in the doc folders (finding F5).
+    expect_classes "packages=pigeon-sdk docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=0" crates/sdk/README.md
+    expect_classes "packages= docs-only=0 every=0 guards=1 shell=1 fuzz=0 cross-ns=0" tools/guards/keylint/fixtures/a/README.md
+    expect_classes "packages= docs-only=0 every=0 guards=1 shell=1 fuzz=0 cross-ns=0" tools/flows/fixtures/a.md
+    expect_classes "$everything" e2e/README.md
+    expect_classes "$everything" .github/a.md
+    # A guard input in a doc folder is no document (SL-BR-PS1228 finding 1): ADR 0004 is read by the guard tool's own
+    # tests (adr_graph), so its group takes the no-crate branch, whose guards-card runs the self-tests.
+    expect_classes "packages= docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=0" docs/adr/0004-crate-graph.md
+    expect_classes "packages= docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=0" docs/a.md docs/adr/0004-crate-graph.md
+    expect_classes "$document" docs/guide/cli.md
+    # fuzz keeps its own row: no document.
+    expect_classes "packages= docs-only=0 every=0 guards=0 shell=0 fuzz=1 cross-ns=0" fuzz/x
+    expect_classes "packages= docs-only=0 every=0 guards=0 shell=0 fuzz=1 cross-ns=0" fuzz/x docs/a.md
+    # A document beside a crate is no documents-only diff; an empty set never is one.
+    expect_classes "packages=pigeon-sdk docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=0" docs/a.md crates/sdk/src/a.rs
+    expect_classes "packages= docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=0"
+    # Rows kept from the table the recipe held before.
+    expect_classes "$everything" tools/dev/a.sh
+    expect_classes "$everything" justfile
+    expect_classes "$everything" Cargo.lock
+    expect_classes "$everything" docs/
+    expect_classes "packages=pigeon-platform docs-only=0 every=0 guards=0 shell=0 fuzz=1 cross-ns=1" crates/platform/src/keystore/secret_service.rs
+    expect_classes "packages=pigeon-sdk docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=1" crates/sdk/Cargo.toml
+    group_classes tools/dev/Dockerfile
+    [[ $GS_GROUP_DOCKERFILE -eq 1 ]] || fail "n6 tools/dev/Dockerfile: no DOCKERFILE-CARD"
+    group_classes docs/a.md
+    [[ $GS_GROUP_DOCKERFILE -eq 0 ]] || fail "n6 docs/a.md: DOCKERFILE-CARD"
+}
+
+# fake_cargo_tree <tree>: a copy of the justfile with a planted groups check and a fake cargo that logs each call (its
+# arguments joined by the unit separator, one call per line) and lists one test per row, none for the row equal to
+# FAKE_CARGO_EMPTY_ROW.
+fake_cargo_tree() {
+    local tree=$1
+    rm -rf "$tree"
+    mkdir -p "$tree/tools/dev" "$tree/bin" "$tree/target"
+    cp "$root/justfile" "$tree/justfile"
+    printf 'pass\n' >"$tree/tools/dev/nextest-groups-check.py"
+    cat >"$tree/bin/cargo" <<'SH'
+#!/usr/bin/env bash
+(IFS=$'\x1f'; printf '%s\n' "$*") >>"$FAKE_CARGO_LOG"
+expression=
+previous=
+for argument in "$@"; do
+    if [[ $previous == -E ]]; then expression=$argument; fi
+    previous=$argument
+done
+case "$1 ${2:-}" in
+    'nextest list') if [[ $expression != "${FAKE_CARGO_EMPTY_ROW:-}" ]]; then echo "pigeon-x x::a_test"; fi ;;
+    'build -'*) mkdir -p "$CARGO_TARGET_DIR/debug" && : >"$CARGO_TARGET_DIR/debug/pigeon-node" ;;
+esac
+exit 0
+SH
+    chmod +x "$tree/bin/cargo"
+}
+# run_fake_recipe <tree> <recipe and arguments...>: runs the recipe of the copied justfile with the fake cargo. Sets OUT
+# and RC; the calls are in <tree>/cargo.log.
+run_fake_recipe() {
+    local tree=$1
+    shift
+    : >"$tree/cargo.log"
+    RC=0
+    OUT=$(PATH="$tree/bin:$PATH" FAKE_CARGO_LOG=$tree/cargo.log CARGO_TARGET_DIR=$tree/target \
+        just --justfile "$tree/justfile" --working-directory "$tree" "$@" 2>&1) || RC=$?
+}
+# cargo_calls <tree> <first argument>: the logged calls that start with that argument, one per line.
+cargo_calls() { grep "^$2"$'\x1f' "$1/cargo.log" || true; }
+# expect_rows_listed_then_run <label> <tree> <rows> <flags> <run expression>: one list per row under the flags, in the
+# order of the rows, then exactly one run under the same flags whose expression is the given one, and exit 0.
+expect_rows_listed_then_run() {
+    local label=$1 tree=$2 rows=$3 flags=$4 expression=$5 row lists runs separated
+    local -a list want=()
+    separated=${flags// /$'\x1f'}
+    IFS=';' read -r -a list <<<"$rows"
+    for row in "${list[@]}"; do
+        want+=("nextest"$'\x1f'"list"$'\x1f'"--locked"$'\x1f'"$separated"$'\x1f'"--message-format"$'\x1f'"oneline"$'\x1f'"-E"$'\x1f'"$row")
+    done
+    lists=$(grep "^nextest"$'\x1f'"list"$'\x1f' "$tree/cargo.log" || true)
+    [[ $lists == "$(printf '%s\n' "${want[@]}")" ]] || fail "$label: the lists are not one per row under '$flags':
+${lists//$'\x1f'/ }"
+    runs=$(grep "^nextest"$'\x1f'"run"$'\x1f' "$tree/cargo.log" || true)
+    [[ $(grep -c . <<<"$runs") -eq 1 ]] || fail "$label: want one nextest run, got: ${runs//$'\x1f'/ }"
+    [[ $runs == "nextest"$'\x1f'"run"$'\x1f'"--locked"$'\x1f'"$separated"$'\x1f'* ]] || fail "$label: the run flags are not '$flags': ${runs//$'\x1f'/ }"
+    [[ $runs == *$'\x1f'"-E"$'\x1f'"$expression" ]] || fail "$label: the run expression is not '$expression': ${runs//$'\x1f'/ }"
+    [[ $RC -eq 0 ]] || fail "$label: exit $RC: $OUT"
+}
+# expect_red_before_the_run <label> <tree>: the recipe failed and ran no test.
+expect_red_before_the_run() {
+    [[ $RC -ne 0 ]] || fail "$1: passed"
+    grep -q "^nextest"$'\x1f'"run"$'\x1f' "$2/cargo.log" && fail "$1: ran the tests"
+    return 0
+}
+case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red() {
+    local tree=$work/fake-cargo doc_rows always_rows always_on packages row flags
+    local -a list
+    fake_cargo_tree "$tree"
+    doc_rows=$(just --justfile "$tree/justfile" --evaluate card_doc_readers)
+    always_rows=$(just --justfile "$tree/justfile" --evaluate card_always_on_rows)
+    always_on=$(just --justfile "$tree/justfile" --evaluate card_always_on)
+    packages=$(just --justfile "$tree/justfile" --evaluate card_doc_reader_packages)
+    [[ $packages == "pigeon-proto pigeon-cli pigeon-node pigeon-crypto" ]] || fail "n7: the doc-reader packages are '$packages'"
+    flags=$(sed -E 's/([^ ]+)/-p \1/g' <<<"$packages")
+    IFS=';' read -r -a list <<<"$doc_rows"
+    [[ ${#list[@]} -eq 6 ]] || fail "n7: want the six rows R1 to R6, got ${#list[@]}"
+    # R3 and R6 join the always-on union with the other readers; the union is the rows joined by |.
+    for row in "${list[@]}"; do
+        [[ ";$always_rows;" == *";$row;"* ]] || fail "n7: the doc-reader row $row is not an always-on row"
+    done
+    [[ $always_on == "${always_rows//;/ | }" ]] || fail "n7: card_always_on is not the union of card_always_on_rows"
+    # card-doc-readers: each row listed under the -p flags, then the union; never --workspace, never the node build.
+    run_fake_recipe "$tree" card-doc-readers
+    expect_rows_listed_then_run "n7 control: card-doc-readers" "$tree" "$doc_rows" "$flags" "${doc_rows//;/ | }"
+    grep -q -- '--workspace' "$tree/cargo.log" && fail "n7: card-doc-readers called cargo with --workspace"
+    [[ -z $(cargo_calls "$tree" build) ]] || fail "n7: card-doc-readers built the node"
+    for row in "${list[@]}"; do
+        FAKE_CARGO_EMPTY_ROW=$row run_fake_recipe "$tree" card-doc-readers
+        expect_red_before_the_run "n7: card-doc-readers with the row $row empty" "$tree"
+        grep -qF "the row lists no test (renamed or moved?): $row" <<<"$OUT" || fail "n7: the empty row $row is not named: $OUT"
+    done
+    # card-always-on and card-test: the same per-row check over the always-on rows, under --workspace.
+    run_fake_recipe "$tree" card-always-on
+    expect_rows_listed_then_run "n7 control: card-always-on" "$tree" "$always_rows" "--workspace" "$always_on"
+    run_fake_recipe "$tree" card-test package pigeon-sdk
+    expect_rows_listed_then_run "n7 control: card-test" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | $always_on"
+    IFS=';' read -r -a list <<<"$always_rows"
+    for row in "${list[@]}"; do
+        FAKE_CARGO_EMPTY_ROW=$row run_fake_recipe "$tree" card-always-on
+        expect_red_before_the_run "n7: card-always-on with the row $row empty" "$tree"
+    done
+    FAKE_CARGO_EMPTY_ROW=${list[0]} run_fake_recipe "$tree" card-test package pigeon-sdk
+    expect_red_before_the_run "n7: card-test with the row ${list[0]} empty" "$tree"
+}
+
+case_n8_guards_card_reads_the_card_base_never_main() {
+    # main far behind: the card branch carries commits that main lacks, and pigeonBase is HEAD (a refreshed tree). A
+    # merge base with main would count the crypto commit (every family); the card base counts only the docs edit.
+    new_repo
+    local other
+    other=$(other_commit)
+    printf 'more\n' >>"$REPO/crates/crypto/src/a.rs"
+    g commit -q -am "crypto, on the milestone branch only"
+    printf 'more\n' >>"$REPO/crates/net/src/a.rs"
+    g commit -q -am "net, on the milestone branch only"
+    g config branch.card.pigeonBase "$(g rev-parse HEAD)"
+    printf 'more\n' >>"$REPO/docs/a.md"
+    run_selector
+    expect_families "n8 main far behind, pigeonBase at HEAD" "scan"
+    grep -q "^guards-card: base $(g rev-parse HEAD), changed 1$" <<<"$OUT" || fail "n8: the base is not pigeonBase: $OUT"
+    # Unset, malformed, not an ancestor, detached HEAD: every family.
+    g config --unset branch.card.pigeonBase
+    run_selector
+    expect_every "n8 pigeonBase unset"
+    g config branch.card.pigeonBase main
+    run_selector
+    expect_every "n8 pigeonBase malformed"
+    g config branch.card.pigeonBase "$other"
+    run_selector
+    expect_every "n8 pigeonBase not an ancestor"
+    g config branch.card.pigeonBase "$(g rev-parse HEAD)"
+    g checkout -q --detach
+    run_selector
+    expect_every "n8 detached HEAD"
+}
+
 run_case() {
     local name=$1 before=$failures
     "$name"
@@ -908,15 +1408,15 @@ cases=(
     case_21_a_change_on_main_after_the_cut_does_not_select_families
     case_22_an_assume_unchanged_or_skip_worktree_entry_selects_every_family
     case_23_repository_configuration_does_not_change_the_changed_set
-    case_24_a_tag_named_main_does_not_replace_the_branch
+    case_24_neither_the_main_branch_nor_a_tag_named_main_replaces_the_card_base
     case_25_a_nested_repository_or_a_gitlink_selects_every_family
     case_extra_a_file_named_with_a_leading_colon_is_a_path_not_a_record_header
     case_26_a_tree_without_git_metadata_selects_every_family
     case_27_a_machine_without_git_selects_every_family
     case_28_a_failing_git_call_selects_every_family_at_each_call
     case_29_a_git_call_that_prints_a_list_and_then_fails_selects_every_family
-    case_30_a_missing_main_branch_selects_every_family
-    case_31_unrelated_histories_select_every_family
+    case_30_the_card_base_needs_no_main_branch
+    case_31_a_card_base_of_an_unrelated_history_selects_every_family
     case_32_a_shallow_clone_selects_every_family
     case_33_an_unborn_head_selects_every_family
     case_34_an_empty_changed_set_selects_every_family
@@ -936,6 +1436,14 @@ cases=(
     case_53_an_unlisted_path_prints_no_reminder
     case_54_an_unknown_changed_set_prints_the_reminder_with_its_reason
     case_55_the_recipes_that_build_the_guard_tool_depend_on_the_clean_recipe
+    case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree
+    case_n2_a_paths_list_outside_its_grammar_is_refused
+    case_n3_a_card_base_that_is_unset_malformed_or_not_an_ancestor_refuses_the_tree
+    case_n4_an_index_flag_a_gitlink_or_an_ignored_source_file_refuses_the_tree
+    case_n5_an_empty_diff_refuses_the_tree
+    case_n6_the_group_run_table_classes_each_path
+    case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red
+    case_n8_guards_card_reads_the_card_base_never_main
 )
 for name in "${cases[@]}"; do
     run_case "$name"
@@ -1003,6 +1511,66 @@ planted reminder-unknown-set-dropped case_54_an_unknown_changed_set_prints_the_r
     "GS_CROSS_NS_REASON=\"changed set unknown, \$GS_FAIL_REASON\"" 'GS_CROSS_NS_REASON='
 planted reminder-always-on case_53_an_unlisted_path_prints_no_reminder \
     "gs_cross_ns_for_path() {" $'gs_cross_ns_for_path() {\n    return 0'
+
+# The mutation controls of the group-run selection and the card base (card PS-1228, SL-HOLD-PS1228 D3): each rule is
+# dropped or loosened in turn; its case (which runs the planted copy) must fail.
+# The planted texts are the selector's own source, so their `$` must not expand.
+# shellcheck disable=SC2016
+planted_group_run_controls() {
+    planted foreign-path-admitted case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree \
+        '        if [[ $admitted -eq 0 ]]; then GS_FOREIGN+=("$path"); fi' '        :'
+    planted folder-entry-without-a-component-boundary case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree \
+        '*/) [[ $path != "$entry"* ]] || admitted=1 ;;' '*/) [[ $path != "${entry%/}"* ]] || admitted=1 ;;'
+    planted exact-entry-read-as-a-prefix case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree \
+        '*) [[ $path != "$entry" ]] || admitted=1 ;;' '*) [[ $path != "$entry"* ]] || admitted=1 ;;'
+    planted paths-list-duplicate-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
+        'if [[ -z $GS_ENTRY_PROBLEM && -n ${seen[$line]:-} ]]; then GS_ENTRY_PROBLEM="a duplicate"; fi' ':'
+    planted paths-list-dot-component-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
+        '*/./* | */../*) GS_ENTRY_PROBLEM="a . or .. component" ;;' '*/./* | */../*) ;;'
+    planted paths-list-nul-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
+        'if [[ $(tr -d '"'"'\000'"'"' <"$file" | wc -c) -ne $(wc -c <"$file") ]]; then' 'if false; then'
+    planted paths-list-glob-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
+        '*[\*\?\[]*) GS_ENTRY_PROBLEM="a glob character" ;;' '*[\*\?\[]*) ;;'
+    planted paths-list-absolute-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
+        '/*) GS_ENTRY_PROBLEM="an absolute path" ;;' '/*) ;;'
+    planted paths-list-charset-open case_n2_a_paths_list_outside_its_grammar_is_refused \
+        '*[!$GS_PATH_LIST_CHARS]*) GS_ENTRY_PROBLEM="a character outside [A-Za-z0-9._/-]" ;;' '*[!$GS_PATH_LIST_CHARS]*) ;;'
+    planted paths-list-without-entry-accepted case_n2_a_paths_list_outside_its_grammar_is_refused \
+        'if [[ $number -eq 0 ]]; then' 'if false; then'
+    planted gitlink-in-the-index-accepted case_n4_an_index_flag_a_gitlink_or_an_ignored_source_file_refuses_the_tree \
+        '        if [[ $record == 160000\ * ]]; then' '        if false; then'
+    planted card-base-falls-back-to-main case_n3_a_card_base_that_is_unset_malformed_or_not_an_ancestor_refuses_the_tree \
+        $'        gs_fail_closed "the pigeonBase of the current branch is unset"\n        return 1' \
+        '        gs_git rev-parse refs/heads/main >"$GS_WORK/card-base" || return 1'
+    planted card-base-not-checked-as-a-commit case_n3_a_card_base_that_is_unset_malformed_or_not_an_ancestor_refuses_the_tree \
+        '    if ! gs_git rev-parse --verify --quiet "$base^{commit}" >"$GS_WORK/base"; then' '    if false; then'
+    planted card-base-ancestry-unchecked case_n3_a_card_base_that_is_unset_malformed_or_not_an_ancestor_refuses_the_tree \
+        '    if ! gs_git merge-base --is-ancestor "$base" HEAD; then' '    if false; then'
+    planted untrusted-set-not-refused case_n5_an_empty_diff_refuses_the_tree \
+        '        GS_REFUSAL="the changed set cannot be trusted: $GS_FAIL_REASON"' '        :'
+    planted untrusted-index-not-refused case_n4_an_index_flag_a_gitlink_or_an_ignored_source_file_refuses_the_tree \
+        '        GS_REFUSAL="the changed set cannot be trusted: $GS_FAIL_REASON"' '        :'
+    planted shape-list-without-clippy case_n6_the_group_run_table_classes_each_path \
+        'Cargo.toml | build.rs | .gitignore | rust-toolchain* | clippy.toml | .clippy.toml) return 0 ;;' 'Cargo.toml | build.rs | .gitignore | rust-toolchain*) return 0 ;;'
+    planted document-shape-unchecked case_n6_the_group_run_table_classes_each_path \
+        $'    if gs_is_build_shape "$1"; then\n        GS_CLASS_EVERY=1\n        return 0' $'    if false; then\n        GS_CLASS_EVERY=1\n        return 0'
+    planted guard-input-read-as-a-document case_n6_the_group_run_table_classes_each_path \
+        $'    gs_families_for_path "$1"\n    case " $GS_ROW " in' $'    GS_ROW=every\n    case " $GS_ROW " in'
+    planted vectors-read-as-documents case_n6_the_group_run_table_classes_each_path \
+        '    if [[ $1 == docs/adr/vectors/* ]]; then' '    if false; then'
+    planted guard-test-inputs-select-no-crate case_n6_the_group_run_table_classes_each_path \
+        'GS_CLASS_PACKAGE=pigeon-crypto GS_CLASS_GUARDS=1 ;;' 'GS_CLASS_GUARDS=1 ;;'
+    planted markdown-anywhere-is-a-document case_n6_the_group_run_table_classes_each_path \
+        '            */*) GS_CLASS_EVERY=1 ;; # a *.md elsewhere' '            */*.md) gs_group_document_row "$path" ;; # a *.md elsewhere'
+    planted empty-set-read-as-documents-only case_n6_the_group_run_table_classes_each_path \
+        '    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi' '    GS_GROUP_DOCS_ONLY=1'
+    planted a-crate-beside-documents-read-as-documents-only case_n6_the_group_run_table_classes_each_path \
+        '        if [[ $GS_CLASS_DOC -eq 0 ]]; then GS_GROUP_DOCS_ONLY=0; fi' '        :'
+    planted guards-card-base-from-main case_n8_guards_card_reads_the_card_base_never_main \
+        $'    if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi\n    gs_select' \
+        $'    gs_card_base; gs_git merge-base HEAD refs/heads/main >"$GS_WORK/merge-base"; gs_changed_paths "$(<"$GS_WORK/merge-base")"\n    gs_select'
+}
+planted_group_run_controls
 
 if [[ $failures -ne 0 ]]; then
     echo "guards-select selftest: $failures FAILED" >&2

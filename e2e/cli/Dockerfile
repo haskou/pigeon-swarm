@@ -74,8 +74,9 @@ LABEL org.opencontainers.image.title="pigeon-cli-e2e" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY --from=builder /out/pigeon-cli /usr/local/bin/pigeon-cli
-COPY --from=builder --chown=65532:65532 /out/share /share
-COPY --from=builder --chown=65532:65532 /out/profile /profile
+# --chmod: Docker 29 BuildKit drops the builder's 0700 on a COPY --chown.
+COPY --from=builder --chown=65532:65532 --chmod=0700 /out/share /share
+COPY --from=builder --chown=65532:65532 --chmod=0700 /out/profile /profile
 
 USER 65532:65532
 WORKDIR /share

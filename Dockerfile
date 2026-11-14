@@ -93,7 +93,8 @@ LABEL org.opencontainers.image.title="pigeon-node" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY --from=builder /out/pigeon-node /usr/local/bin/pigeon-node
-COPY --from=builder --chown=65532:65532 /out/data /data
+# --chmod: Docker 29 BuildKit drops the builder's 0700 on a COPY --chown.
+COPY --from=builder --chown=65532:65532 --chmod=0700 /out/data /data
 
 # Unprivileged user of the distroless `nonroot` variant (uid:gid 65532:65532).
 # Numeric on purpose: orchestrators can verify "not root" without /etc/passwd.

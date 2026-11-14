@@ -85,7 +85,7 @@ usage: ./dev <command...>      run a command in the toolchain container (/w = re
                                ($VOL_REGISTRY, $VOL_GIT) and touches no image;
                                --all is --volumes plus old $IMAGE_REPO images
                                (never the active $IMAGE)
-env:   CARGO_BUILD_JOBS=4         parallel rustc jobs (default 4; Docker VM RAM is small)
+env:   CARGO_BUILD_JOBS=8         parallel rustc jobs (default 8; 16-thread host)
        CARGO_PROFILE_DEV_DEBUG / CARGO_PROFILE_TEST_DEBUG
                                   debuginfo level (default line-tables-only; saves RAM)
        DEV_PLATFORM=linux/amd64   force a platform (default: host native)
@@ -240,7 +240,7 @@ fi
 
 # shellcheck disable=SC2086
 exec docker run --rm --security-opt no-new-privileges $TTY_FLAGS $PLAT_FLAGS $ENV_FLAGS $SCCACHE_FLAGS \
-  -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
+  -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" \
   -e CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}" \
   -e CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-line-tables-only}" \
   -e DEV_UID="$(id -u)" -e DEV_GID="$(id -g)" \

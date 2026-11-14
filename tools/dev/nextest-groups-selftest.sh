@@ -86,7 +86,7 @@ nested-cargo = { max-threads = 1 }
 argon2-heavy = { max-threads = 2 }
 
 [profile.default]
-test-threads = 4
+test-threads = 8
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 [[profile.default.overrides]]
@@ -382,12 +382,12 @@ expect_fail "a term without package()" "a term without package()" "$tree"
 
 # --- the config loosened --------------------------------------------------------
 tree=$(make_tree no-thread-cap)
-replace_in "$tree/.config/nextest.toml" 'test-threads = 4' '# test-threads = 4'
-expect_fail "no test-threads" "test-threads must be 4" "$tree"
+replace_in "$tree/.config/nextest.toml" 'test-threads = 8' '# test-threads = 8'
+expect_fail "no test-threads" "test-threads must be 8" "$tree"
 
 tree=$(make_tree wide-thread-cap)
-replace_in "$tree/.config/nextest.toml" 'test-threads = 4' 'test-threads = 8'
-expect_fail "test-threads 8" "test-threads must be 4, is 8" "$tree"
+replace_in "$tree/.config/nextest.toml" 'test-threads = 8' 'test-threads = 16'
+expect_fail "test-threads 16" "test-threads must be 8, is 16" "$tree"
 
 tree=$(make_tree wide-argon-group)
 replace_in "$tree/.config/nextest.toml" 'argon2-heavy = { max-threads = 2 }' 'argon2-heavy = { max-threads = 3 }'
@@ -407,7 +407,7 @@ replace_in "$tree/.config/nextest.toml" '[profile.default]' 'other = { max-threa
 expect_fail "an unknown group" "test group \`other\` is not one of" "$tree"
 
 tree=$(make_tree hidden-skip)
-replace_in "$tree/.config/nextest.toml" 'test-threads = 4' 'test-threads = 4
+replace_in "$tree/.config/nextest.toml" 'test-threads = 8' 'test-threads = 8
 default-filter = "not binary(argon_it)"'
 expect_fail "a default-filter that hides tests" "default-filter hides tests" "$tree"
 
@@ -488,7 +488,7 @@ slow-timeout = { period = "1h" }'
 expect_fail "an override of another profile that sets slow-timeout" "[profile.mutation] has an override that sets \`slow-timeout\`" "$tree"
 
 tree=$(make_tree default-profile-retries)
-replace_in "$tree/.config/nextest.toml" 'test-threads = 4' 'test-threads = 4
+replace_in "$tree/.config/nextest.toml" 'test-threads = 8' 'test-threads = 8
 retries = 3'
 expect_fail "the default profile that adds retries" "[profile.default] sets \`retries\`" "$tree"
 

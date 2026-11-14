@@ -13,7 +13,7 @@ is outside its group.
 
 What it checks (exit 1 with one line per finding, 0 when clean). Time bounds
 and retries are a closed allowlist: nothing but the keys named here may set one.
-  - `[profile.default] test-threads` is 4, the groups `argon2-heavy` (max-threads
+  - `[profile.default] test-threads` is 8, the groups `argon2-heavy` (max-threads
     2) and `nested-cargo` (max-threads 1) exist, nothing else is in
     `[test-groups]`, and no profile has a `default-filter` (a hidden skip);
   - `[profile.default] slow-timeout` is `{ period = "30s", terminate-after = 4 }`
@@ -151,7 +151,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-REQUIRED_TEST_THREADS = 4
+REQUIRED_TEST_THREADS = 8
 # PS-713: the longest honest test of a workspace run took 114 s (a nested-cargo
 # trybuild test under load) and 16 s outside that group; `.config/nextest.toml`
 # explains the choice. A missing terminate-after means a hung test never ends.

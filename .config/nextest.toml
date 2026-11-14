@@ -2,11 +2,12 @@
 # `cargo nextest` configuration. `just test` (and so `just ci`) picks up the
 # default profile of this file.
 
-# Memory (PS-633). The development VM has 7.5 GiB, and nextest runs every test in
-# its own process, as many at once as it has threads (the default is the number
-# of CPUs, 8). Tests that run the production Argon2id (256 MiB or more) or start
-# a nested `cargo` (clippy, trybuild, `cargo build`) are heavy, so:
-# - `test-threads = 4` caps the parallel tests;
+# Memory (PS-633). The development host has 16 threads and 32 GiB (it was a 7.5 GiB,
+# 8-CPU VM when the cap was 4; raised to 8 on 2026-11-14, user decision), and
+# nextest runs every test in its own process. Tests that run the production
+# Argon2id (256 MiB or more) or start a nested `cargo` (clippy, trybuild,
+# `cargo build`) are heavy, so:
+# - `test-threads = 8` caps the parallel tests (several group runs share the host);
 # - the group `argon2-heavy` lets at most 2 real-Argon2id tests run at once (they
 #   also hold the cross-process `exclusive_memory_lock` around the matrix itself);
 # - the group `nested-cargo` lets one nested-cargo test run at a time (two nested
@@ -110,7 +111,7 @@ nested-cargo = { max-threads = 1 }
 argon2-heavy = { max-threads = 2 }
 
 [profile.default]
-test-threads = 4
+test-threads = 8
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 [[profile.default.overrides]]

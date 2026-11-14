@@ -45,10 +45,9 @@ What `./dev <cmd...>` does:
   `*`. Git in the container trusts the mounted repo and nothing else.
 - Allocates a TTY only when stdin and stdout are terminals; pipes and CI work.
   The exit code of the command is the exit code of `./dev`.
-- Sets `CARGO_BUILD_JOBS=4` by default: the Docker VM has only about 3.9 GiB of
-  RAM and more parallel rustc jobs (libsignal, cargo-deny) get OOM-killed.
-  Override per call: `CARGO_BUILD_JOBS=2 ./dev cargo build`, or raise it if you
-  gave Docker Desktop more memory.
+- Sets `CARGO_BUILD_JOBS=8` by default (16-thread, 32 GiB host). A session that
+  runs several builds at once sets a lower value in its environment; override per
+  call: `CARGO_BUILD_JOBS=2 ./dev cargo build` on a host with little memory.
 - Sets `CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` to
   `line-tables-only` by default (full debuginfo made libp2p builds get
   OOM-killed in the small Docker VM; backtraces still show file and line).

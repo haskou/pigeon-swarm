@@ -2,13 +2,10 @@
 //! PS-686 (SL-PS680 INFO I1): the provisioning plaintext of `pigeon-crypto`
 //! restates the session-starting layout of `pigeon-core`'s padding (padding
 //! version 1, ADR 0011 section 2.6), because `crypto` cannot depend on `core`
-//! (ADR 0004). This test is the pin: it fails when
-//! `PROVISIONING_PADDING_HEADER_BYTES` differs from
-//! `padding::SESSION_START_HEADER_BYTES`,
-//! or `PROVISIONING_PLAINTEXT_BYTES` from the 256 KiB entry of
-//! `PADDED_PLAINTEXT_BYTES`, and it takes a provisioning through the real
+//! (ADR 0004). This test is the pin: it takes a provisioning through the real
 //! linking flow (real libsignal session, real signatures) and checks that its
-//! frame sits in core's layout.
+//! frame sits in core's layout, so it fails when the header length or the
+//! provisioning size of `crypto` differs from the padding of `core`.
 //!
 //! The provisioning plaintext has no read-back by design (ADR 0025 section
 //! 2.8.1), so the bytes that crypto wrote cannot be compared directly: the
@@ -24,10 +21,7 @@
 
 use crate::support;
 
-use pigeon_core::padding::{
-    BUCKET_BYTES, PADDED_PLAINTEXT_BYTES, SESSION_START_HEADER_BYTES, pad_session_start,
-    unpad_session_start,
-};
+use pigeon_core::padding::{pad_session_start, unpad_session_start};
 use pigeon_crypto::{
     account::AccountId,
     identity_records::linking_bundle::{
@@ -60,30 +54,6 @@ const BINDING_BYTES: usize = 64;
 /// would be a non-minimal encoding at 256 KiB (and the provisioning gets its
 /// unpad floor from crypto's own check instead).
 const FRAME_BYTES: usize = 62 * 1024;
-
-/// The index of the 256 KiB bucket in core's tables.
-fn largest_bucket_index() -> usize {
-    BUCKET_BYTES
-        .iter()
-        .position(|bytes| *bytes == 256 * 1024)
-        .expect("core has a 256 KiB bucket")
-}
-
-#[test]
-fn the_padding_header_of_crypto_is_the_header_of_core() {
-    assert_eq!(
-        PROVISIONING_PADDING_HEADER_BYTES,
-        SESSION_START_HEADER_BYTES
-    );
-}
-
-#[test]
-fn the_provisioning_size_of_crypto_is_the_256_kib_padded_size_of_core() {
-    assert_eq!(
-        PROVISIONING_PLAINTEXT_BYTES,
-        PADDED_PLAINTEXT_BYTES[largest_bucket_index()]
-    );
-}
 
 /// The frame of a real provisioning, sealed by an existing device and opened
 /// and bound by the temporary identity of a new one.

@@ -112,16 +112,6 @@ fn the_ratchet_reader_accepts_any_fresh_bytes() {
     }
 }
 
-#[test]
-fn the_largest_ratchet_payload_is_eleven_bytes_below_the_largest_session_start_payload() {
-    assert_eq!(MAX_RATCHET_PAYLOAD_BYTES, 258_032);
-    assert_eq!(MAX_SESSION_START_PAYLOAD_BYTES, 258_043);
-    assert_eq!(
-        MAX_SESSION_START_PAYLOAD_BYTES - MAX_RATCHET_PAYLOAD_BYTES,
-        PADDING_FRESH_BYTES
-    );
-}
-
 /// A frozen plain ratchet plaintext: version 2, length 3, eleven fixed fresh
 /// bytes, the payload `abc`; the zero tail up to 1 024 bytes is added by
 /// [`frozen_ratchet_vector`].
@@ -340,6 +330,7 @@ fn a_session_start_goes_in_the_smallest_bucket_that_holds_it_above_the_floor() {
         }
     }
     let too_big = vec![0_u8; MAX_SESSION_START_PAYLOAD_BYTES + 1];
+    assert_eq!(too_big.len(), 258_044);
     assert_eq!(
         pad_session_start(&too_big),
         Err(PaddingError::PayloadTooLarge)

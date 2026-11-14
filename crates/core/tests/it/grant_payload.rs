@@ -13,9 +13,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pigeon_core::{
+    envelope::ENVELOPE_HEADER_BYTES,
+    error::CoreError,
     outbound::OutboundConversation,
-    padding::{PADDED_PLAINTEXT_BYTES, RATCHET_HEADER_BYTES},
-    payload::{OutgoingPayload, SizeClass},
+    padding::{
+        BUCKET_BYTES, PADDED_PLAINTEXT_BYTES, RATCHET_HEADER_BYTES, SESSION_START_PADDED_BYTES,
+    },
+    payload::{BlobSource, OutgoingPayload, SizeClass},
 };
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
@@ -128,10 +132,7 @@ fn a_grant_in_a_first_message_is_held_apart_with_the_provenance_0x01() {
     assert_eq!(opened.plaintext.as_slice(), b"hello");
     assert!(!opened.is_control());
     // An empty record binds to `0x01`: the SDK drops this grant (R2).
-    assert_eq!(
-        opened.provenance(),
-        Some(SessionProvenance::BoundNotConfirmed)
-    );
+    assert_eq!(opened.provenance(), SessionProvenance::BoundNotConfirmed);
     let received = opened.take_write_grant().expect("the grant was read");
     assert_eq!(received.mailbox_id(), &MailboxId::new([1; 32]));
     assert!(opened.take_write_grant().is_none(), "taken once");
@@ -154,7 +155,7 @@ fn a_grant_beside_a_text_on_a_send_ready_session_leaves_the_plaintext_the_text_a
         .unwrap();
 
     assert_eq!(opened.plaintext.as_slice(), b"with a grant");
-    assert_eq!(opened.provenance(), Some(SessionProvenance::SendReady));
+    assert_eq!(opened.provenance(), SessionProvenance::SendReady);
     let received = opened.take_write_grant().expect("the grant was read");
     assert_eq!(received.registration_version(), 1);
     assert_eq!(received.mailbox_id(), &MailboxId::new([2; 32]));
@@ -204,4 +205,129 @@ fn a_grant_only_payload_pads_to_the_1024_byte_size() {
     assert_eq!(grant_only.len(), short_text.len());
     assert_eq!(grant_only.len(), at_the_edge.len());
     assert!(one_more.len() > grant_only.len());
+}
+
+// Padding of intro blobs (spec section 4.5.8; ADR 0021 section 2.7): a plain
+// ratchet message through an intro queue is padded to at least the 16 KiB
+// bucket, and each source reads exactly its own form.
+
+/// Alice's next two messages, sealed for the intro queue and for the mailbox,
+/// and Bob's inbox to open them.
+fn one_intro_and_one_mailbox_message() -> (Peer, support::TestInbox, Peer, Vec<u8>, Vec<u8>) {
+    let (alice, bob, _at_alice, at_bob, mut conversation) = send_ready_both_ways();
+    let sending = alice.sending();
+    let intro = conversation
+        .seal_from_device(
+            &OutgoingPayload::text(b"fallback"),
+            SizeClass::IntroQueue,
+            &sending,
+        )
+        .unwrap();
+    let mailbox = conversation
+        .seal_from_device(
+            &OutgoingPayload::text(b"plain"),
+            SizeClass::MailboxPut,
+            &sending,
+        )
+        .unwrap();
+    (alice, at_bob, bob, intro, mailbox)
+}
+
+#[test]
+fn a_fallback_ratchet_intro_plaintext_is_at_least_the_16_kib_bucket() {
+    let (alice, mut at_bob, bob, intro, mailbox) = one_intro_and_one_mailbox_message();
+
+    let opened = at_bob
+        .open_established_from(&bob, &intro, &alice.remote, BlobSource::IntroQueue)
+        .unwrap();
+
+    assert_eq!(opened.plaintext.as_slice(), b"fallback");
+    // The padded plaintext of the intro class is the 13 KiB size of the 16 KiB
+    // bucket; the same kind of message for the mailbox is the 1 KiB size.
+    assert!(intro.len() > 13 * 1024, "{}", intro.len());
+    assert!(mailbox.len() < 2 * 1024, "{}", mailbox.len());
+}
+
+#[test]
+fn an_intro_floored_ratchet_plaintext_from_the_mailbox_is_refused() {
+    let (alice, mut at_bob, bob, intro, _mailbox) = one_intro_and_one_mailbox_message();
+
+    let refused = at_bob.open_established_from(&bob, &intro, &alice.remote, BlobSource::Mailbox);
+
+    assert!(matches!(refused, Err(CoreError::Padding(_))));
+    // Nothing was stored: the same blob opens from the source it belongs to.
+    assert!(
+        at_bob
+            .open_established_from(&bob, &intro, &alice.remote, BlobSource::IntroQueue)
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_plain_ratchet_plaintext_from_the_intro_queue_is_refused() {
+    let (alice, mut at_bob, bob, intro, mailbox) = one_intro_and_one_mailbox_message();
+    at_bob
+        .open_established_from(&bob, &intro, &alice.remote, BlobSource::IntroQueue)
+        .unwrap();
+
+    let refused =
+        at_bob.open_established_from(&bob, &mailbox, &alice.remote, BlobSource::IntroQueue);
+
+    assert!(matches!(refused, Err(CoreError::Padding(_))));
+    assert!(
+        at_bob
+            .open_established_from(&bob, &mailbox, &alice.remote, BlobSource::Mailbox)
+            .is_ok()
+    );
+}
+
+// The size gap between a first message and a fallback ratchet message in the
+// intro queue (ADR 0021 section 4, residual "The type of an intro blob"). The
+// custodian node sees the type tag of the ciphertext in clear, so the size gap
+// between the two types tells it nothing it cannot read.
+
+/// The type tag of the ciphertext of `blob`, the byte right after the envelope
+/// header (`pigeon-crypto` framing: 2 for a ratchet message, 3 for a first one).
+fn type_tag(blob: &[u8]) -> u8 {
+    blob[ENVELOPE_HEADER_BYTES]
+}
+
+#[test]
+fn the_intro_custodian_reads_the_message_type_in_clear_so_the_fallback_size_gap_adds_nothing() {
+    let (_alice, _at_bob, _bob, fallback, _mailbox) = one_intro_and_one_mailbox_message();
+    assert_eq!(type_tag(&fallback), 2, "a ratchet message");
+    assert!(
+        fallback.len() > BUCKET_BYTES[0] && fallback.len() <= BUCKET_BYTES[1],
+        "the fallback is in the 16 KiB bucket: {}",
+        fallback.len()
+    );
+    // A first message with and without a one-time prekey (real libsignal in
+    // both): the two lengths a sender's first intro blob can have.
+    for with_one_time_prekey in [true, false] {
+        let alice = peer(ALICE_SEED, false);
+        let bob = peer(BOB_SEED, with_one_time_prekey);
+        let first = alice.first_message_to(&bob, b"hello");
+        assert_eq!(type_tag(&first), 3, "a first message");
+        assert!(
+            first.len() > BUCKET_BYTES[0] && first.len() <= BUCKET_BYTES[1],
+            "the first message is in the 16 KiB bucket: {}",
+            first.len()
+        );
+
+        let gap = first.len().abs_diff(fallback.len());
+
+        println!(
+            "one-time prekey {with_one_time_prekey}: first message {} bytes, fallback {} bytes, gap {gap} bytes",
+            first.len(),
+            fallback.len()
+        );
+        assert!(gap > 0, "the two types do differ in length");
+        // The gap is smaller than the room the 16 KiB bucket leaves above the
+        // padded plaintext of a first message: no more than the headroom, which
+        // both types share, so it identifies no more than the tag already does.
+        assert!(
+            gap < BUCKET_BYTES[1] - SESSION_START_PADDED_BYTES,
+            "gap {gap}"
+        );
+    }
 }

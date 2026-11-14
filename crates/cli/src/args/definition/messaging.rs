@@ -16,9 +16,10 @@ pub(super) fn send() -> Command {
             "Encrypt the message from standard input for the contact card and store it in the \
              contact's mailbox.\n\n\
              Also registers an inbox of its own on `--node`, so the contact can write back to \
-             the card written by `--card-out`. Writing needs the contact's write key, which \
-             only a grant gives (ADR 0021 section 2.5); a device that holds none stops with an \
-             error after the inbox is registered.",
+             the card written by `--card-out`. The message goes to every active device of the \
+             contact: into the mailbox it granted to this device (ADR 0021 section 2.5), or \
+             else into its intro queue (section 2.7). The command fails when a device could not \
+             be reached.",
         )
         .arg(node_list())
         .arg(

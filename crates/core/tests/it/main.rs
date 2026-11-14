@@ -13,5 +13,4 @@ mod grant_payload;
 mod payload_envelope_limit;
 mod provisioning_padding;
 mod registration_id;
-mod roundtrip;
 mod support;

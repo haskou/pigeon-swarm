@@ -63,10 +63,10 @@ const PREFIX: &str = "PSW1";
 
 /// The shortest node address the code can carry (one length byte, ADR 0025
 /// section 2.4, value LV6).
-const MIN_ADDRESS_BYTES: usize = 1;
+pub(crate) const MIN_ADDRESS_BYTES: usize = 1;
 
 /// The longest node address the code can carry (a `u8` length, value LV6).
-const MAX_ADDRESS_BYTES: usize = 255;
+pub(crate) const MAX_ADDRESS_BYTES: usize = 255;
 
 /// The symbols per group of the display form.
 const DISPLAY_GROUP_SYMBOLS: usize = 4;
@@ -310,10 +310,12 @@ fn payload_after_prefix(symbols: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     crockford::decode(body)
 }
 
-/// The multiaddr of `bytes` and its final peer id, if `bytes` is 1 to 255
+/// The one canonical-form check of a node address in binary form, shared by the
+/// linking code and the contact card (`contact_card`): there is no second copy
+/// to drift apart. The multiaddr of `bytes` and its final peer id, if `bytes` is 1 to 255
 /// bytes, parses, re-encodes to exactly the same bytes and ends in `/p2p/<peer
 /// id>` (ADR 0025 section 2.4, LV6).
-fn canonical_address(bytes: &[u8]) -> Option<(Multiaddr, PeerId)> {
+pub(crate) fn canonical_address(bytes: &[u8]) -> Option<(Multiaddr, PeerId)> {
     if !(MIN_ADDRESS_BYTES..=MAX_ADDRESS_BYTES).contains(&bytes.len()) {
         return None;
     }

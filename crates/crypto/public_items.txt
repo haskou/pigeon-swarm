@@ -971,11 +971,9 @@ fn seed::Seed::identity(&self)->Result<IdentityPrivateKey,CryptoError>
 fn seed::Seed::identity_pq(&self)->Result<IdentityPqKey,CryptoError>
 fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
 fn seed::Seed::provision_into(&self,plaintext:&mut ProvisioningPlaintext)->Result<(),ProvisioningError>
-fn session::Session::accept(own:&IdentityPrivateKey,prekeys:&PrivatePrekeys,remote_account:&AccountId,remote_device:DeviceId,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::accept_from_device(own:&IdentityPrivateKey,prekeys:&PrivatePrekeys,remote:&RemoteDevice,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
-fn session::Session::initiate_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote_account:&AccountId,remote:&PublicBundle,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::binding::PendingBinding<'_>::seal(self,plaintext:&[u8])->Result<Vec<u8>,BindingError>
 fn session::binding::Session::session_binding(&mut self,device_key:&DeviceAuthKey,own_devices:&VerifiedDeviceList)->Result<PendingBinding<'_>,BindingError>
 fn session::binding::SessionBinding::from_bytes(bytes:&[u8])->Result<Self,BindingError>

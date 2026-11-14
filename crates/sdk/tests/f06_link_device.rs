@@ -4,8 +4,8 @@
 //! with two real devices and real nodes (spec section 7.2; ADR 0025 sections
 //! 2.8.3 to 2.8.5).
 //!
-//! The devices, the linking, the profiles and the nodes are the product's own
-//! code, with three shortcuts that the last paragraph lists:
+//! The devices, the linking, the profiles, the messages and the nodes are the
+//! product's own code, with the shortcuts that the last paragraphs list:
 //!
 //! - three real `pigeon-node` binaries over TCP on the loopback address, all
 //!   serving the network `public` (the test copies the account's records to
@@ -23,23 +23,33 @@
 //! The steps, in order: the invitation, the QR text scanned by A1, the account
 //! number (spec section 3.2 step 3) shown alike on both screens, and different
 //! from the step-2 check code, and confirmed on both devices, the
-//! provisioning, the reply, `DeviceList` v2, the bundle, and the first message
-//! both ways, each sealed from the bundle the other side fetched from a node. Then the new device restarts: the
-//! test drops every handle and runs the real `pigeon-cli receive` as a separate
-//! process that opens the profile with the password alone (criterion 3).
+//! provisioning, the reply, `DeviceList` v2, the bundle, and then the messages
+//! between the contact and the account, **all through the product's
+//! `Messenger`** (the sequence of SL-HOLD-PS502-r2 D1): the contact's first
+//! message reaches both devices through their intro queues (no grant exists,
+//! and the first message carries none that the receiver may store); the existing
+//! device accepts the contact and its grant reaches the contact; the contact's
+//! second message goes by `Put` to the device that granted its mailbox and by
+//! the intro queue to the new device; the existing device answers by `Put` into
+//! the mailbox the contact granted. The route of each message is asserted. Then
+//! the new device restarts: the test drops every handle and runs the real
+//! `pigeon-cli receive` as a separate process that opens the profile with the
+//! password alone (criterion 3).
+//!
+//! No write key is handed from one device to another and no message is composed
+//! from `pigeon-core` primitives: the grants travel inside the messages.
 //!
 //! The shortcuts of this test, each until a later card gives the product the
 //! path (none of them fakes crypto):
 //!
 //! - (a) the account's records are copied from one node to the others, where
 //!   the nodes will replicate them (PS-032);
-//! - (b) the write key of a mailbox is handed from one device to the other,
-//!   where a contact will put with the write grant it received (PS-503, joint
-//!   with PS-438; the grants travel in the messages since PS-502, and the
-//!   carried grants of the linking itself are the product's);
-//! - (c) the first message to a device is composed in the test from the
-//!   `pigeon-core` primitives (`resolve_peer`, `OutboundConversation`,
-//!   `seal_from_device`), where the SDK will have its own call for it (PS-438).
+//! - (c) the new device **sends nothing**: a linked device keeps no records of
+//!   its own yet, so `Messenger::send` for it stops with `OwnRecordsNotPublished`
+//!   (PS-1214, M1.4). The step where a device answers the contact is the
+//!   existing device's; the new device reads the contact's messages (its intro
+//!   queue, its mailbox after the restart) and verifies the sender's records
+//!   that the first message carries.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -56,20 +66,14 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, OnceLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
-use pigeon_core::{
-    account::Account,
-    outbound::{OutboundConversation, SendingDevice},
-    payload::{OutgoingPayload, SizeClass},
-};
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
     identity_records::device_list::{DeviceStatus, VerifiedDeviceList},
     mailbox_registration::MailboxRegistration,
-    seed::Seed,
     write_grant::WriteGrant,
 };
 use pigeon_net::directory::RecordKind;
@@ -80,7 +84,7 @@ use pigeon_platform::{
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     Confirmation, ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode,
-    MailboxVault as _, Messenger, PeerPins, Profile, PublishRequest, SEED_GROUP_LEN, SharedVault,
+    MailboxVault as _, Messenger, NodeRoles, Profile, PublishRequest, Receiver, SEED_GROUP_LEN,
     begin_identity,
     directory::{DirectoryClient, FetchKind},
     libp2p_node::{ClassU, Libp2pNode},
@@ -89,9 +93,9 @@ use pigeon_sdk::{
         OwnDevice, ReplyEvent, ReplyOutcome, StepFour, WaitEnd, Watch,
     },
     linking_code::CheckCode,
+    messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL},
     new_device_draft::{DraftEnvironment, MemoryDrafter, publish_new_device_keys},
-    port::{DirectoryConnector, NodeConnector as _, OutboundNode as _, OwnMailboxNode as _},
-    resolve_peer,
+    port::{DirectoryConnector, IntroNode, OwnMailboxNode},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 use support::node_process::NodeProcess;
@@ -102,11 +106,13 @@ const NETWORK_HEX: &str = "7075626c6963";
 const EXISTING_PASSWORD: &str = "f06 existing device password";
 const NEW_DEVICE_PASSWORD: &str = "f06 new device password";
 const CONTACT_PASSWORD: &str = "f06 contact password";
-/// One-time prekeys each device publishes: enough for a first message each way.
+/// One-time prekeys each device publishes: a first message takes one.
 const PREKEYS: usize = 3;
-/// What the contact writes to the new device and what it answers.
-const TO_NEW_DEVICE: &[u8] = b"F06 first message, contact to new device";
-const TO_CONTACT: &[u8] = b"F06 first message, new device to contact";
+/// What the contact writes to the account, first through the intro queues and
+/// then by `Put` where a grant is held, and what the existing device answers.
+const TO_ACCOUNT: &[u8] = b"F06 first message, contact to the account";
+const TO_ACCOUNT_AGAIN: &[u8] = b"F06 second message, contact to the account";
+const TO_CONTACT: &[u8] = b"F06 answer, existing device to contact";
 /// What the contact writes to the restarted new device.
 const AFTER_RESTART: &[u8] = b"F06 message after the restart of the new device";
 /// How long the restarted `pigeon-cli receive` may take to write its card and
@@ -119,16 +125,6 @@ fn network() -> NetworkId {
 
 fn id(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
-}
-
-fn now_ms() -> u64 {
-    u64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
 }
 
 /// A node that takes mailboxes and the records of new identities of the
@@ -155,13 +151,10 @@ async fn directory_of(
 }
 
 /// A device of the test: its profile, opened with the password alone, and the
-/// account it keeps, as the handle the SDK takes and as the core account the
-/// test needs to play a contact (the first message of a device is sealed with
-/// the keys of the account, which only `pigeon-core` can do).
+/// account it keeps, as the handle the SDK takes.
 struct Device {
     profile: Profile,
     handle: DeviceAccount,
-    account: Account,
     account_id: AccountId,
     /// The seed text the account was made from, for the devices linked to it.
     seed_text: String,
@@ -173,17 +166,10 @@ impl Device {
     fn reopened(path: &Path, password: &str, seed_text: &str) -> Self {
         let profile = Profile::open(path, password.as_bytes()).expect("opens with the password");
         let handle = profile.device_account().expect("the stored seed opens");
-        let account = Account::for_device(
-            Seed::parse_typed(seed_text).expect("the seed text of the account"),
-            profile.device_id(),
-            profile.device().registration_id(),
-        );
         let account_id = handle.account_id().unwrap();
-        assert_eq!(account.account_id().unwrap(), account_id);
         Self {
             profile,
             handle,
-            account,
             account_id,
             seed_text: seed_text.to_owned(),
         }
@@ -304,79 +290,6 @@ async fn blobs_of(address: &str, mailbox: &OwnMailbox) -> Vec<Vec<u8>> {
         .fetch(mailbox.mailbox_key())
         .await
         .unwrap()
-}
-
-/// Writes `blob` into `mailbox` at `address` with its write key, over a class
-/// N connection, as a contact that holds the key does; `sender` is the
-/// profile of that contact.
-async fn put_into(address: &str, mailbox: &OwnMailbox, blob: Vec<u8>, sender: &Profile) {
-    Libp2pConnector
-        .connect_outbound(address)
-        .await
-        .unwrap()
-        .put(
-            &mailbox.mailbox_id(),
-            blob,
-            mailbox.write_key(),
-            now_ms(),
-            sender.refuse_when_removed().unwrap().into(),
-        )
-        .await
-        .unwrap();
-}
-
-/// The first message of `sender` to the device `to_device` of `to_account`,
-/// sealed from the bundle and the one-time prekey the node at `directory_node`
-/// hands out, with the sender's own signed records attached (ADR 0011 section
-/// 2.6). `own_records` are the sender's `IdentityDoc` and `DeviceList` bytes
-/// and its verified list.
-async fn first_message(
-    directory_node: &str,
-    sender: (&Account, &pigeon_crypto::device_auth::DeviceAuthKey),
-    own_records: (&VerifiedDeviceList, &[u8], &[u8]),
-    to_account: &AccountId,
-    to_device: DeviceId,
-    text: &[u8],
-) -> Vec<u8> {
-    let mut directory = directory_of(directory_node).await;
-    let own = sender.0.account_id().unwrap();
-    let peer = resolve_peer(
-        &mut directory,
-        to_account,
-        to_device,
-        &PeerPins::default(),
-        &own,
-    )
-    .await
-    .expect("the contact resolves the device from the node");
-    let mut conversation = OutboundConversation::start_to_device(
-        sender.0,
-        peer.device(),
-        peer.bundle(),
-        peer.one_time_prekey(),
-        Arc::new(SystemClock),
-    )
-    .unwrap();
-    let (list, identity_doc, device_list) = own_records;
-    let sending = SendingDevice::new(sender.1, list, identity_doc, device_list).unwrap();
-    conversation
-        .seal_from_device(
-            &OutgoingPayload::text(text),
-            SizeClass::MailboxPut,
-            &sending,
-        )
-        .unwrap()
-}
-
-/// What `device` reads from `blob` through its profile inbox, the linking
-/// handler first (rule A1).
-async fn opened_message(device: &Device, blob: &[u8]) -> Vec<u8> {
-    let mut inbox = device.profile.inbox(Arc::new(SystemClock));
-    match inbox.open_or_link(&device.handle, blob).await.unwrap() {
-        InboxOutcome::Message(plaintext) => plaintext.to_vec(),
-        InboxOutcome::Control => panic!("a message was expected, a control message arrived"),
-        InboxOutcome::Linking(_) => panic!("a message was expected, the linking took the blob"),
-    }
 }
 
 /// Path of `pigeon-cli` next to the test binaries, built first if needed (the
@@ -716,46 +629,83 @@ impl Flow {
         .await
         .expect("the bundle and the one-time prekeys are published");
         assert_eq!(published.device_list_version, 2);
-        assert_eq!(published.one_time_prekeys_stored, 3);
+        assert_eq!(
+            usize::try_from(published.one_time_prekeys_stored).unwrap(),
+            PREKEYS
+        );
         path
     }
 
-    /// Step 6, the first message both ways, each from the bundle the other side
-    /// fetched from a node. The contact writes to the new device (the test
-    /// hands it the write key of the new device's mailbox) and the new device
-    /// answers into the contact's mailbox.
-    async fn first_messages_both_ways(&self, new_device: &Device, new_mailbox: &OwnMailbox) {
-        let contact = &self.contact;
-        let contact_mailbox = registered_mailbox(&contact.profile, self.node(CONTACT_NODE)).await;
-        let contact_records = contact
-            .profile
-            .published_records(&contact.account_id)
-            .unwrap()
+    /// Step 6, the messages between the contact and the account, all through
+    /// the product's `Messenger` (no key is handed over, no message is composed
+    /// from core primitives): the sequence of SL-HOLD-PS502-r2 D1, with the
+    /// existing device as the account's sender (see the header, shortcut (c)).
+    ///
+    /// 1. the contact sends to the account's card: no grant exists, so both
+    ///    devices of the account get the first message through their intro
+    ///    queues, and the new device reads it, verifies the sender's records and
+    ///    stores the sender as a contact;
+    /// 2. the existing device accepts the contact: a grant-only message of its
+    ///    mailbox goes to the contact's intro queue and the contact stores the
+    ///    grant;
+    /// 3. the contact sends again: the existing device is written to by `Put`
+    ///    into the mailbox it granted, the new device, which granted nothing, by
+    ///    its intro queue;
+    /// 4. the existing device answers by `Put` into the mailbox the contact
+    ///    granted with its second message, and the contact reads it there.
+    async fn messages_through_the_product(&self, new_device: &Device) {
+        let (contact, existing) = (&self.contact, &self.existing);
+        let clock = || Arc::new(SystemClock);
+        // The contact's mailbox is at its own node, and it holds its bundle at
+        // the first node: the card names the mailbox node first.
+        let contact_roles = NodeRoles::choose(&[
+            self.node(CONTACT_NODE).to_owned(),
+            self.node(NEW_DEVICE_NODE).to_owned(),
+        ])
+        .unwrap();
+        let existing_roles = NodeRoles::choose(&[
+            self.node(EXISTING_DEVICE_NODE).to_owned(),
+            self.node(NEW_DEVICE_NODE).to_owned(),
+        ])
+        .unwrap();
+        let new_roles = NodeRoles::choose(&[self.node(NEW_DEVICE_NODE).to_owned()]).unwrap();
+        let contact_messenger = Messenger::new(Libp2pConnector, &contact.profile, clock()).unwrap();
+        let existing_messenger =
+            Messenger::new(Libp2pConnector, &existing.profile, clock()).unwrap();
+        let new_messenger = Messenger::new(Libp2pConnector, &new_device.profile, clock()).unwrap();
+        let mut contact_inbox = contact_messenger
+            .publish_inbox(&network(), &contact_roles)
+            .await
             .unwrap();
-        let (contact_doc, contact_list) = contact_records.records_to_hand_out().unwrap();
-        // The bundle and the one-time prekeys live on the node each device
-        // published them to, not on every node.
-        let to_new_device = first_message(
-            self.node(NEW_DEVICE_NODE),
-            (&contact.account, contact.profile.device().auth_key()),
-            (contact_records.device_list(), contact_doc, contact_list),
-            &new_device.account_id,
-            id(2),
-            TO_NEW_DEVICE,
-        )
-        .await;
-        put_into(
-            self.node(NEW_DEVICE_NODE),
-            new_mailbox,
-            to_new_device,
-            &contact.profile,
-        )
-        .await;
-        let blobs = blobs_of(self.node(NEW_DEVICE_NODE), new_mailbox).await;
-        let [first] = blobs.as_slice() else {
-            panic!("one first message expected, got {}", blobs.len());
-        };
-        assert_eq!(opened_message(new_device, first).await, TO_NEW_DEVICE);
+        let mut existing_inbox = existing_messenger
+            .publish_inbox(&network(), &existing_roles)
+            .await
+            .unwrap();
+        let mut new_inbox = new_messenger
+            .publish_inbox(&network(), &new_roles)
+            .await
+            .unwrap();
+        let contact_card = contact_messenger
+            .contact_card(&contact_roles)
+            .await
+            .unwrap();
+        let account_card = existing_messenger
+            .contact_card(&existing_roles)
+            .await
+            .unwrap();
+        assert_eq!(account_card.account_bytes(), existing.account_id.as_bytes());
+
+        // 1. The first message, by the intro queue, to both devices.
+        let first = contact_messenger
+            .send(&mut contact_inbox, &account_card, &network(), TO_ACCOUNT)
+            .await
+            .unwrap();
+        assert_eq!(
+            first.devices(),
+            &[(id(1), Delivery::Intro), (id(2), Delivery::Intro)],
+            "no grant exists yet: both devices get the first message through their intro queues"
+        );
+        assert_eq!(text_of(&mut new_inbox).await, TO_ACCOUNT);
         assert!(
             new_device
                 .profile
@@ -764,56 +714,43 @@ impl Flow {
                 .is_some(),
             "the sender is stored as a contact of the new device"
         );
+        assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT);
 
-        // The new device's own records for the message: the account's
-        // `IdentityDoc` and the v2 `DeviceList` its node serves (it lists the
-        // new device as device 2). A new device keeps only its observation
-        // baseline at activation, no own records, so the list is read through
-        // the observation exit with the new device's profile, under the account
-        // keys the owner device holds; an own list never leaves through the
-        // contact exit (ADR 0027 section 2.2).
-        let owner_records = self
-            .existing
-            .profile
-            .published_records(&self.existing.account_id)
-            .unwrap()
-            .unwrap();
-        let account_keys = owner_records.identity_doc().keys();
-        let mut new_device_node = directory_of(self.node(NEW_DEVICE_NODE)).await;
-        let own_doc = new_device_node
-            .fetch_record(FetchKind::IdentityDoc, *new_device.account_id.as_bytes())
+        // 2. The existing device accepts the contact: the grant goes to it.
+        let accepted = existing_messenger
+            .accept(&mut existing_inbox, &contact_card, &network())
             .await
             .unwrap();
-        let own_list = new_device_node
-            .fetch_device_list(*new_device.account_id.as_bytes())
+        assert_eq!(accepted.devices(), &[(id(1), Delivery::Intro)]);
+        control_of(&mut contact_inbox).await;
+        assert_eq!(contact.profile.received_grants().unwrap().len(), 1);
+
+        // 3. The second message: `Put` where a grant is held, the intro queue
+        // elsewhere.
+        let second = contact_messenger
+            .send(
+                &mut contact_inbox,
+                &account_card,
+                &network(),
+                TO_ACCOUNT_AGAIN,
+            )
             .await
-            .unwrap()
-            .observe(&new_device.profile, &new_device.account_id, account_keys)
-            .unwrap()
-            .into_bytes();
-        let own_verified = VerifiedDeviceList::verify(&own_list, account_keys, None).unwrap();
-        assert_eq!(own_verified.version(), 2);
-        let to_contact = first_message(
-            self.node(NEW_DEVICE_NODE),
-            (&new_device.account, new_device.profile.device().auth_key()),
-            (&own_verified, &own_doc, &own_list),
-            &contact.account_id,
-            id(1),
-            TO_CONTACT,
-        )
-        .await;
-        put_into(
-            self.node(CONTACT_NODE),
-            &contact_mailbox,
-            to_contact,
-            &new_device.profile,
-        )
-        .await;
-        let blobs = blobs_of(self.node(CONTACT_NODE), &contact_mailbox).await;
-        let [reply] = blobs.as_slice() else {
-            panic!("one first message expected, got {}", blobs.len());
-        };
-        assert_eq!(opened_message(contact, reply).await, TO_CONTACT);
+            .unwrap();
+        assert_eq!(
+            second.devices(),
+            &[(id(1), Delivery::Put), (id(2), Delivery::Intro)],
+            "the device that granted its mailbox is written to by Put, the other by its intro queue"
+        );
+        assert_eq!(text_of(&mut new_inbox).await, TO_ACCOUNT_AGAIN);
+        assert_eq!(text_of(&mut existing_inbox).await, TO_ACCOUNT_AGAIN);
+
+        // 4. The answer, by `Put` into the mailbox the contact granted.
+        let answer = existing_messenger
+            .send(&mut existing_inbox, &contact_card, &network(), TO_CONTACT)
+            .await
+            .unwrap();
+        assert_eq!(answer.devices(), &[(id(1), Delivery::Put)]);
+        assert_eq!(text_of(&mut contact_inbox).await, TO_CONTACT);
     }
 
     /// Step 7, the restart: the caller has dropped every handle on the new
@@ -822,7 +759,7 @@ impl Flow {
     /// password and nothing else (no seed) and must open the same profile: the
     /// card it writes names the same account and the same mailbox, and a
     /// message of the contact arrives.
-    async fn restarted_cli_receives(self, new_device_path: &Path, new_mailbox: &OwnMailbox) {
+    async fn restarted_cli_receives(self, new_device_path: &Path) {
         let card_path = self.directory.path().join("new-device.card");
         let mut child = Command::new(cli_binary())
             .args(["receive", "--profile"])
@@ -851,23 +788,32 @@ impl Flow {
         let finished = tokio::task::spawn_blocking(move || child.wait_with_output());
 
         let card = card_written(&card_path).await;
-        assert_eq!(card.account_id(), self.existing.account_id);
-        assert_eq!(*card.mailbox_id(), new_mailbox.mailbox_id());
-        // The contact writes to the restarted device from the card, with the
-        // same write key as before.
-        let Device {
-            profile, handle, ..
-        } = self.contact;
-        let messenger = Messenger::new(
-            Libp2pConnector,
-            handle,
-            SharedVault::new(profile),
-            Arc::new(SystemClock),
-        );
-        messenger
-            .send(&card, AFTER_RESTART, new_mailbox.write_key())
+        assert_eq!(card.account_bytes(), self.existing.account_id.as_bytes());
+        // The contact writes to the restarted device from the card: the account
+        // the card claims is proven through the node's directory, and a device
+        // the contact holds no grant of gets the message in its intro queue
+        // (ADR 0021 section 2.7). The existing device granted its mailbox, which
+        // is not at the node this card names: the node answers the `Put`
+        // `DENIED`, and the message goes to its intro queue.
+        let contact_roles = NodeRoles::choose(&[
+            self.node(CONTACT_NODE).to_owned(),
+            self.node(NEW_DEVICE_NODE).to_owned(),
+        ])
+        .unwrap();
+        let profile = &self.contact.profile;
+        let messenger = Messenger::new(Libp2pConnector, profile, Arc::new(SystemClock)).unwrap();
+        let mut inbox = messenger
+            .publish_inbox(&network(), &contact_roles)
             .await
             .unwrap();
+        let report = messenger
+            .send(&mut inbox, &card, &network(), AFTER_RESTART)
+            .await
+            .unwrap();
+        assert!(
+            report.devices().contains(&(id(2), Delivery::Intro)),
+            "the restarted device got the message in its intro queue"
+        );
 
         let output = tokio::time::timeout(CLI_WAIT, finished)
             .await
@@ -911,17 +857,41 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
             .unwrap(),
         "the new device holds the correspondent the existing device accepted"
     );
-    let new_mailbox = new_device
-        .profile
-        .load(&network())
-        .unwrap()
-        .expect("a mailbox");
-    flow.first_messages_both_ways(&new_device, &new_mailbox)
-        .await;
+    flow.messages_through_the_product(&new_device).await;
 
     drop(new_device);
-    flow.restarted_cli_receives(&new_device_path, &new_mailbox)
-        .await;
+    flow.restarted_cli_receives(&new_device_path).await;
+}
+
+/// How long a device may wait for a message that was already sent.
+const MESSAGE_WAIT: Duration = Duration::from_secs(60);
+
+/// The next message `inbox` yields, skipping control messages.
+async fn text_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) -> Vec<u8> {
+    loop {
+        match inbox
+            .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
+            .await
+            .unwrap()
+        {
+            InboxOutcome::Message(plaintext) => return plaintext.to_vec(),
+            InboxOutcome::Control => {}
+            InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
+        }
+    }
+}
+
+/// Waits until `inbox` yields a control message (a grant-only message).
+async fn control_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) {
+    match inbox
+        .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
+        .await
+        .unwrap()
+    {
+        InboxOutcome::Control => {}
+        InboxOutcome::Message(_) => panic!("a grant-only message was expected, a text arrived"),
+        InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
+    }
 }
 
 /// The contact card that `pigeon-cli receive` writes once its inbox is ready;

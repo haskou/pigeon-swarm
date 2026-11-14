@@ -637,16 +637,15 @@ fn a_message_to_a_temporary_linking_identity_is_never_opened_by_the_inbox_path()
         clock().as_ref(),
     )
     .unwrap();
-    let mut provisioning = Session::initiate_with_registration_id(
+    let mut provisioning = Session::initiate_unbound_for_test(
         &primary.identity,
         primary.device_id,
         RegistrationId::generate(),
         &temporary_account,
         &temporary_bundle,
         clock(),
-    )
-    .unwrap();
-    let message = provisioning.encrypt(b"provisioning").unwrap();
+    );
+    let message = provisioning.encrypt_unguarded_for_test(b"provisioning");
 
     // The device's inbox (here, the linked device's own identity and prekeys):
     // the message is not for it and does not open, so no session can come of it.
@@ -666,15 +665,17 @@ fn a_message_to_a_temporary_linking_identity_is_never_opened_by_the_inbox_path()
         );
     }
     // Control: the temporary identity's own flow opens it (only that flow does).
-    let mut linking = Session::accept(
+    let mut linking = Session::accept_unbound_for_test(
         &temporary,
         &temporary_private,
         primary.contact.account_id(),
         primary.device_id,
         clock(),
-    )
-    .unwrap();
-    assert_eq!(&**linking.decrypt(&message).unwrap(), b"provisioning");
+    );
+    assert_eq!(
+        linking.decrypt_unguarded_for_test(&message),
+        b"provisioning"
+    );
 }
 
 #[test]

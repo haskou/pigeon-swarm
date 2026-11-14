@@ -8,7 +8,8 @@
 # The pure parts (canary scan, address and result parsers) are in
 # e2e/harness/canary.sh and covered by the docker-free selftest.
 #
-# What happens:
+# What happens (a first message by the intro queue, then a reply and a second
+# message by `Put`, so both routes of PS-503 are asserted on the CLI log):
 #   1. The harness picks a random payload and two random profile passwords.
 #      A node of its own that takes new identities (the mailbox nodes of the
 #      harness do not) is started on the same network, and each CLI makes its
@@ -23,19 +24,30 @@
 #      Each CLI has its profile on its own named volume at /profile (PS-415),
 #      owned by the image's uid 65532; the harness removes the volumes at the
 #      end.
-#   2. CLI "b" (on node2) registers a mailbox, writes its public contact card to
-#      a shared volume and waits for a message.
-#   NOTE (PS-501): until PS-502 lands write grants, step 3 ends at `no write
-#   grant` (exit 1) and step 4 never happens: b times out with exit 1. The flow
-#   asserts that outcome; PS-170 restores the roundtrip assertions.
-#   3. CLI "a" (registered on node1) reads the card, starts a libsignal session
-#      from the card's prekey bundle and stores the encrypted message in b's
-#      mailbox. The card is the out-of-band channel of the skeleton: the CLI has
-#      no directory lookup yet (the DHT discovery is a later card). Because the
-#      card names node2, "a" writes to node2 directly; replication between nodes
-#      is not part of the skeleton.
-#   4. b decrypts, compares with the payload it was given and prints
-#      `payload matches`.
+#   2. CLI "b" (on the identity node, which also holds its mailbox and its intro
+#      queue) registers a mailbox, writes its public contact card to a shared
+#      volume and waits for a message.
+#   3. CLI "a" reads the card, proves the account it names through the
+#      directory of the node the card names, fetches b's device list and bundle
+#      there, starts a device-bound libsignal session (PS-438) and leaves the
+#      encrypted first message in the intro queue of b's device (PS-503: a has
+#      no write grant of b yet, so there is no `Put`; the CLI log of a says
+#      `route="intro"`). a also writes its own card. The card is the out-of-band
+#      channel of the skeleton: the CLI has no directory lookup of its own yet
+#      (the DHT discovery is a later card). Replication between nodes is not part
+#      of the skeleton, which is why the card names the node that holds the
+#      records, the mailbox and the intro queue of b.
+#   4. b reads its intro queue, decrypts (decrypt-then-bind), compares with the
+#      payload it was given and prints `payload matches`.
+#   4a. b answers with `send` to the card of a. b holds no grant of a (a grant in
+#      a first message is dropped, rule R2), so the reply goes by the intro queue
+#      (`route="intro"`) and carries the grant of b's mailbox. a reads it with
+#      `receive` and prints `payload matches`; the reply confirms the session and
+#      a stores the grant of b.
+#   4b. a sends a second message to b. a now holds the grant of b's mailbox, so
+#      the message is written with `Put` into it: the CLI log of a says
+#      `route="put"`. b reads it from its mailbox with `receive` and prints
+#      `payload matches`. Both new payloads are canaries of the scan below.
 #   5. After the capture is stopped, the canary scan looks for the payload, the
 #      seeds and the profile passwords (raw, hex, base64) on every node's disk,
 #      in every container log, in the profile volumes (the database and the
@@ -53,6 +65,11 @@ SK_PREFIX=pigeon-ps016
 SK_VOLUME="$SK_PREFIX-share"
 SK_CLI_A="$SK_PREFIX-cli-a"
 SK_CLI_B="$SK_PREFIX-cli-b"
+# The later runs of the two CLIs (steps 4a and 4b): a container name serves one run.
+SK_CLI_B_REPLY="$SK_PREFIX-cli-b-reply"
+SK_CLI_A_READ="$SK_PREFIX-cli-a-read"
+SK_CLI_A_PUT="$SK_PREFIX-cli-a-put"
+SK_CLI_B_READ="$SK_PREFIX-cli-b-read"
 SK_PROFILE_A="$SK_PREFIX-profile-a"
 SK_PROFILE_B="$SK_PREFIX-profile-b"
 SK_PROFILE_CONTROL="$SK_PREFIX-profile-control"
@@ -81,6 +98,18 @@ sk_random() {
 # sk_listed <names text> <name>: the exact name is one line of the listing.
 sk_listed() {
   printf '%s\n' "$1" | grep -x -q -F -- "$2"
+}
+
+# sk_routed <cli log> <route>: the log of a `send` says that the message went to
+# a device by this route (`intro` or `put`, from `route_of` of the CLI) and to no
+# device by another one, so a route that silently changed fails the flow.
+sk_routed() {
+  grep -q -F "route=\"$2\"" "$1" || return 1
+  for sr_other in intro put unreachable failed; do
+    [ "$sr_other" = "$2" ] && continue
+    if grep -q -F "route=\"$sr_other\"" "$1"; then return 1; fi
+  done
+  return 0
 }
 
 skeleton_enabled() {
@@ -182,6 +211,7 @@ sk_start_idnode() {
     --pids-limit 256 --memory 256m --tmpfs /data:uid=65532,gid=65532,mode=700 \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$SK_PORT" \
     -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 \
+    -e PIGEON_ALLOW_NEW_MAILBOXES=true -e PIGEON_MAX_MAILBOXES=16 \
     -e PIGEON_SERVED_NETWORKS="$SK_NETWORK" \
     "$SK_NODE_IMAGE" >"$SK_DIR/idnode-run.log" 2>&1 \
     || { cat "$SK_DIR/idnode-run.log" >&2; return 1; }
@@ -241,6 +271,8 @@ skeleton_run() {
   # The canaries. Shell variables only (not exported): the CLI containers get
   # them on standard input. The seeds come after the identities are made.
   SK_PAYLOAD="PS016-CANARY-$(sk_random 'A-Za-z0-9' 32)"
+  SK_REPLY="PS503-REPLY-$(sk_random 'A-Za-z0-9' 32)"
+  SK_SECOND="PS503-SECOND-$(sk_random 'A-Za-z0-9' 32)"
   SK_PASSWORD_A="PS392-PW-$(sk_random 'A-Za-z0-9' 24)"
   SK_PASSWORD_B="PS392-PW-$(sk_random 'A-Za-z0-9' 24)"
 
@@ -252,7 +284,7 @@ skeleton_run() {
   addr1=$(node_listen_addr "$(cat "$SK_DIR/logs/node1-stdout.txt")" "$SK_PORT") || { fail "skeleton: node1 printed no dialable LISTEN line"; return 0; }
   addr2=$(node_listen_addr "$(cat "$SK_DIR/logs/node2-stdout.txt")" "$SK_PORT") || { fail "skeleton: node2 printed no dialable LISTEN line"; return 0; }
   if [ "$addr1" = "$addr2" ]; then fail "skeleton: node1 and node2 report the same address $addr1"; return 0; fi
-  log "skeleton: cli a on $addr1, cli b on $addr2"
+  log "skeleton: harness nodes $addr1 and $addr2, the clis on the identity node"
 
   for v in "$SK_VOLUME" "$SK_PROFILE_A" "$SK_PROFILE_B"; do
     docker volume create "$v" >"$SK_DIR/volume-create-$v.log" 2>&1 \
@@ -274,14 +306,14 @@ skeleton_run() {
   done
   # The pattern file is the one place the canaries are written, outside the
   # artifacts directory, and it is removed by skeleton_cleanup.
-  canary_patterns_file "$SK_TMP/patterns" "$SK_PAYLOAD" "$SK_SEED_A" "$SK_SEED_B" \
+  canary_patterns_file "$SK_TMP/patterns" "$SK_PAYLOAD" "$SK_REPLY" "$SK_SECOND" "$SK_SEED_A" "$SK_SEED_B" \
     "$(f01_spaced_seed "$SK_SEED_A")" "$(f01_spaced_seed "$SK_SEED_B")" "$SK_PASSWORD_A" "$SK_PASSWORD_B" \
     || die "skeleton: cannot build the canary patterns (reason above)"
 
-  # b: registers a mailbox on node2, writes its card, waits for the payload.
+  # b: registers a mailbox on the identity node, writes its card, waits for the payload.
   # `--expect-stdin` makes b compare in memory and print only `payload matches`.
   printf '%s\n%s' "$SK_PASSWORD_B" "$SK_PAYLOAD" \
-    | sk_cli "$SK_CLI_B" "$SK_PROFILE_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$addr2" --network "$SK_NETWORK" --card-out /share/b.card --expect-stdin --timeout-secs 20 \
+    | sk_cli "$SK_CLI_B" "$SK_PROFILE_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$SK_ID_ADDR" --network "$SK_NETWORK" --card-out /share/b.card --expect-stdin --timeout-secs 60 \
       >"$SK_DIR/logs/cli-b.stdout" 2>"$SK_DIR/logs/cli-b.stderr" &
   b_pid=$!
   n=0
@@ -296,33 +328,64 @@ skeleton_run() {
     fail "skeleton: cli b never wrote its contact card (its log is above)"
     return 0
   fi
-  pass "skeleton: cli b registered a mailbox on node2 and published its contact card"
+  pass "skeleton: cli b registered a mailbox on the identity node and published its contact card"
 
-  # a: registers on node1, reads b's card (read-only mount) and sends.
+  # a: registers on the identity node, reads b's card, writes its own card next to
+  # it and sends: no grant of b is held, so the message goes by the intro queue.
   a_rc=0
   printf '%s\n%s' "$SK_PASSWORD_A" "$SK_PAYLOAD" \
-    | sk_cli "$SK_CLI_A" "$SK_PROFILE_A" "$SK_VOLUME:/share:ro" send --profile /profile/a.db --node "$addr1" --network "$SK_NETWORK" --to /share/b.card \
+    | sk_cli "$SK_CLI_A" "$SK_PROFILE_A" "$SK_VOLUME:/share" send --profile /profile/a.db --node "$SK_ID_ADDR" --network "$SK_NETWORK" --to /share/b.card --card-out /share/a.card \
       >"$SK_DIR/logs/cli-a.stdout" 2>"$SK_DIR/logs/cli-a.stderr" || a_rc=$?
   b_rc=0
   wait "$b_pid" || b_rc=$?
-  # Until PS-502 lands grants (PS-170 for the full roundtrip) `send` cannot write
-  # into b's mailbox: it must stop with exit 1 and `no write grant`, and b must
-  # poll its own mailbox without a node error until its timeout.
-  if [ "$a_rc" -eq 1 ] && grep -q 'no write grant' "$SK_DIR/logs/cli-a.stderr"; then
-    pass "skeleton: cli a stopped with exit 1 and \`no write grant\` (no grants before PS-502)"
-  else cat "$SK_DIR/logs/cli-a.stderr" >&2; fail "skeleton: cli a exited $a_rc, expected 1 with \`no write grant\` (its log is above)"; fi
-  if [ "$b_rc" -eq 1 ] && grep -q 'no message arrived in time' "$SK_DIR/logs/cli-b.stderr" \
-    && ! ck_payload_match_ok "$(cat "$SK_DIR/logs/cli-b.stdout")"; then
-    pass "skeleton: cli b registered and polled its own mailbox on the other node, and only timed out (no message before PS-502)"
+  if [ "$a_rc" -eq 0 ] && sk_routed "$SK_DIR/logs/cli-a.stderr" intro; then
+    pass "skeleton: cli a sent the payload to b's intro queue (exit 0, route intro: it held no grant of b)"
+  else cat "$SK_DIR/logs/cli-a.stderr" >&2; fail "skeleton: cli a exited $a_rc, expected 0 and route intro (its log is above)"; fi
+  if [ "$b_rc" -eq 0 ] && ck_payload_match_ok "$(cat "$SK_DIR/logs/cli-b.stdout")"; then
+    pass "skeleton: cli b read its intro queue, decrypted the first message and printed \`payload matches\`"
   else
     cat "$SK_DIR/logs/cli-b.stderr" >&2
-    fail "skeleton: cli b exited $b_rc, expected 1 with \`no message arrived in time\` and no match (its log is above)"
+    fail "skeleton: cli b exited $b_rc, expected 0 and \`payload matches\` (its log is above)"
   fi
+
+  # Step 4a: b answers to the card of a. b holds no grant of a, so the reply
+  # goes by the intro queue and carries the grant of b's mailbox; a reads it.
+  b2_rc=0
+  printf '%s\n%s' "$SK_PASSWORD_B" "$SK_REPLY" \
+    | sk_cli "$SK_CLI_B_REPLY" "$SK_PROFILE_B" "$SK_VOLUME:/share:ro" send --profile /profile/b.db --node "$SK_ID_ADDR" --network "$SK_NETWORK" --to /share/a.card \
+      >"$SK_DIR/logs/cli-b-reply.stdout" 2>"$SK_DIR/logs/cli-b-reply.stderr" || b2_rc=$?
+  if [ "$b2_rc" -eq 0 ] && sk_routed "$SK_DIR/logs/cli-b-reply.stderr" intro; then
+    pass "skeleton: cli b answered a through a's intro queue (exit 0, route intro: it held no grant of a)"
+  else cat "$SK_DIR/logs/cli-b-reply.stderr" >&2; fail "skeleton: cli b exited $b2_rc, expected 0 and route intro (its log is above)"; return 0; fi
+  a2_rc=0
+  printf '%s\n%s' "$SK_PASSWORD_A" "$SK_REPLY" \
+    | sk_cli "$SK_CLI_A_READ" "$SK_PROFILE_A" "$SK_VOLUME:/share" receive --profile /profile/a.db --node "$SK_ID_ADDR" --network "$SK_NETWORK" --card-out /share/a-receive.card --expect-stdin --timeout-secs 60 \
+      >"$SK_DIR/logs/cli-a-read.stdout" 2>"$SK_DIR/logs/cli-a-read.stderr" || a2_rc=$?
+  if [ "$a2_rc" -eq 0 ] && ck_payload_match_ok "$(cat "$SK_DIR/logs/cli-a-read.stdout")"; then
+    pass "skeleton: cli a read the reply of b and printed \`payload matches\` (it now holds the grant of b's mailbox)"
+  else cat "$SK_DIR/logs/cli-a-read.stderr" >&2; fail "skeleton: cli a exited $a2_rc, expected 0 and \`payload matches\` (its log is above)"; return 0; fi
+
+  # Step 4b: a holds the grant of b's mailbox, so its next message is a `Put`
+  # into that mailbox; b reads it there.
+  a3_rc=0
+  printf '%s\n%s' "$SK_PASSWORD_A" "$SK_SECOND" \
+    | sk_cli "$SK_CLI_A_PUT" "$SK_PROFILE_A" "$SK_VOLUME:/share:ro" send --profile /profile/a.db --node "$SK_ID_ADDR" --network "$SK_NETWORK" --to /share/b.card \
+      >"$SK_DIR/logs/cli-a-put.stdout" 2>"$SK_DIR/logs/cli-a-put.stderr" || a3_rc=$?
+  if [ "$a3_rc" -eq 0 ] && sk_routed "$SK_DIR/logs/cli-a-put.stderr" put; then
+    pass "skeleton: cli a wrote its second message with Put into the mailbox b granted (exit 0, route put)"
+  else cat "$SK_DIR/logs/cli-a-put.stderr" >&2; fail "skeleton: cli a exited $a3_rc, expected 0 and route put (its log is above)"; return 0; fi
+  b3_rc=0
+  printf '%s\n%s' "$SK_PASSWORD_B" "$SK_SECOND" \
+    | sk_cli "$SK_CLI_B_READ" "$SK_PROFILE_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$SK_ID_ADDR" --network "$SK_NETWORK" --card-out /share/b-receive.card --expect-stdin --timeout-secs 60 \
+      >"$SK_DIR/logs/cli-b-read.stdout" 2>"$SK_DIR/logs/cli-b-read.stderr" || b3_rc=$?
+  if [ "$b3_rc" -eq 0 ] && ck_payload_match_ok "$(cat "$SK_DIR/logs/cli-b-read.stdout")"; then
+    pass "skeleton: cli b read the Put message from its mailbox and printed \`payload matches\`"
+  else cat "$SK_DIR/logs/cli-b-read.stderr" >&2; fail "skeleton: cli b exited $b3_rc, expected 0 and \`payload matches\` (its log is above)"; fi
 
   # Collect what the scan will read: container logs, every node's disk, the
   # shared volume and the two profile volumes. Each docker call stands alone,
   # its stderr goes to a file.
-  for c in "$SK_CLI_A" "$SK_CLI_B"; do
+  for c in "$SK_CLI_A" "$SK_CLI_B" "$SK_CLI_B_REPLY" "$SK_CLI_A_READ" "$SK_CLI_A_PUT" "$SK_CLI_B_READ"; do
     docker logs "$c" >"$SK_DIR/logs/$c-docker.stdout" 2>"$SK_DIR/logs/$c-docker.stderr" \
       || { cat "$SK_DIR/logs/$c-docker.stderr" >&2; fail "skeleton: docker logs $c failed"; }
   done
@@ -347,8 +410,8 @@ skeleton_run() {
       fail "skeleton: the profile volume $sk_volume lacks $who.db or $who.db.rootkey (a canary scan of it would prove nothing)"
     fi
   done
-  if [ -s "$SK_DIR/disk/share/b.card" ]; then pass "skeleton: the shared volume holds the public contact card only ($(for shared_file in "$SK_DIR/disk/share"/*; do printf '%s ' "${shared_file##*/}"; done))"
-  else fail "skeleton: no contact card in the shared volume"; fi
+  if [ -s "$SK_DIR/disk/share/b.card" ] && [ -s "$SK_DIR/disk/share/a.card" ]; then pass "skeleton: the shared volume holds the public contact cards only ($(for shared_file in "$SK_DIR/disk/share"/*; do printf '%s ' "${shared_file##*/}"; done))"
+  else fail "skeleton: a contact card is missing in the shared volume"; fi
 }
 
 # skeleton_scan: the canary. Run after the pcap is copied into $ART.
@@ -398,7 +461,7 @@ skeleton_scan() {
 # before skeleton_run (called from the teardown trap of run.sh).
 skeleton_cleanup() {
   names=$(docker ps -a --format '{{.Names}}') || { log "skeleton cleanup: cannot list containers (reason above)"; return 0; }
-  for c in "$SK_CLI_A" "$SK_CLI_B" "$SK_CLI_ID" "$SK_IDNODE" "$SK_COLLECT" "$SK_PLANT"; do
+  for c in "$SK_CLI_A" "$SK_CLI_B" "$SK_CLI_B_REPLY" "$SK_CLI_A_READ" "$SK_CLI_A_PUT" "$SK_CLI_B_READ" "$SK_CLI_ID" "$SK_IDNODE" "$SK_COLLECT" "$SK_PLANT"; do
     if sk_listed "$names" "$c"; then docker rm -f "$c" >/dev/null || log "skeleton cleanup: could not remove $c"; fi
   done
   volumes=$(docker volume ls -q) || { log "skeleton cleanup: cannot list volumes (reason above)"; return 0; }

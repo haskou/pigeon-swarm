@@ -126,7 +126,7 @@ fn a_record_below_the_floor_never_enters_the_session_store() {
     let (alice, bob) = parties();
     let (_, remote) = addresses(&alice, &bob);
     for name in ["pre_pqxdh", "no_spqr"] {
-        let mut sessions = GuardedSessions::device_bound();
+        let mut sessions = GuardedSessions::new();
 
         let refused = run_ready(sessions.store_session(&remote, &old_record(name))).expect("ready");
 
@@ -157,7 +157,7 @@ fn a_record_the_pinned_libsignal_started_is_stored() {
     let (_, remote) = addresses(&alice, &bob);
     let started = alice.initiate(&bob, &bob.publish(), clock());
     let record = SessionRecord::deserialize(&record_bytes(&started)).expect("reads");
-    let mut sessions = GuardedSessions::device_bound();
+    let mut sessions = GuardedSessions::new();
 
     run_ready(sessions.store_session(&remote, &record))
         .expect("ready")

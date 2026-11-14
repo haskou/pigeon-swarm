@@ -205,8 +205,7 @@ impl VerifiedDeviceBundle {
     /// ([`PublicBundle::device_key`]), for the caller's information. The
     /// device-bound session does not take this bundle: it takes the
     /// [`VerifiedDeviceBundle`] itself (`Session::initiate_to_device_with_registration_id`), whose
-    /// type is the proof of the writer check; this form is for the
-    /// account-only `Session::initiate_with_registration_id` and for inspection.
+    /// type is the proof of the writer check; this form is for inspection.
     ///
     /// # Errors
     ///

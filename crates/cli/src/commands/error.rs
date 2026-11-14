@@ -26,13 +26,11 @@ pub enum CommandError {
     /// The network id is empty or longer than 255 bytes.
     #[error("the network id must be 1 to 255 bytes")]
     InvalidNetwork,
-    /// The device holds no write key for the contact's mailbox, so it cannot
-    /// write there (ADR 0021 section 2.5).
-    #[error(
-        "cannot send: this device holds no write grant for the contact's mailbox \
-         (a grant arrives from the contact; ADR 0021 section 2.5)"
-    )]
-    NoWriteGrant,
+    /// The message reached no device of the recipient, or only some of them: a
+    /// node refused it, or no node of the card took it. Nothing says why (a node
+    /// answers one way for every refusal).
+    #[error("the message was not delivered to every device of the recipient")]
+    NotDelivered,
     /// The received message differs from the expected one.
     #[error("payload mismatch")]
     PayloadMismatch,

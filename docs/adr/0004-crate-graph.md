@@ -60,8 +60,8 @@ dev-dependency, so the guard has to forbid it explicitly.
    generic time source (`fn now(&self) -> SystemTime`, `Send + Sync`), not cryptography.
    `pigeon_platform::clock` defines the trait and the `SystemClock` adapter; `pigeon_crypto::clock`
    re-exports the trait (`pub use pigeon_platform::clock::Clock;`), so `pigeon_crypto::clock::Clock`
-   and every existing signature (`generate_prekeys_with_registration_id`, `Session::initiate_with_registration_id`, `Session::accept`) stay
-   valid and `crypto`'s private `epoch_millis` stays in `crypto`. `platform` never depends on
+   and every existing signature (`generate_prekeys_with_registration_id`) stay
+   valid (`Session::initiate_with_registration_id` and `Session::accept` went with PS-438: every session is device-bound) and `crypto`'s private `epoch_millis` stays in `crypto`. `platform` never depends on
    `crypto`. Section 4 states where each part lives.
 5. **`core` stays free of direct I/O** (§2.1): its direct edges are `crypto`, `proto` and the
    pure codec leaf `image` (section 7; no I/O, no platform call). With decision 2 it reaches `platform` transitively through `crypto`, which is harmless: Rust code can

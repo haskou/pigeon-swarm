@@ -12,10 +12,12 @@
 //!   device_auth_public_key))`. A device id reused by a new device key is a new
 //!   address, so a session opened with the revoked holder of the id can never
 //!   be found for the new one: id reuse is safe by construction.
-//! - [`protocol_address`]: the name is `hex(AccountId)` only. Kept for the
-//!   sessions opened without a `DeviceList` (the walking-skeleton constructors
-//!   `Session::initiate_with_registration_id` and `Session::accept`); it must not be used where
-//!   device ids are reused.
+//! - [`protocol_address`]: the name is `hex(AccountId)` only. No session
+//!   constructor of the product names a remote device this way any more (the
+//!   account-only constructors went with PS-438); it stays for the linking
+//!   provisioning, whose temporary identity has no `DeviceList`, and for the
+//!   negative control of the session tests. It must not be used where device
+//!   ids are reused.
 //!
 //! The names are not libsignal service ids, so libsignal leaves the addresses
 //! out of the message MAC (`SignalMessage::serialize_addresses`,

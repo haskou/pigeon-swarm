@@ -12,6 +12,7 @@
 pub mod fake_network;
 pub mod node_process;
 pub mod raw_mailbox_responder;
+pub mod recording_connector;
 
 use std::{
     fs::{File, OpenOptions},
@@ -38,9 +39,8 @@ use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    DatabaseVault, DeviceAccount, DeviceState, InboxOutcome, Libp2pConnector, MailboxVault as _,
-    Messenger, Profile, RegistrationId, SharedVault, UserAuthorization, linking::LinkingGuard,
-    port::SendPermit,
+    DatabaseVault, DeviceState, InboxOutcome, MailboxVault as _, Profile, UserAuthorization,
+    linking::LinkingGuard, port::SendPermit,
 };
 use pigeon_store::database::Database;
 
@@ -67,6 +67,9 @@ fn exclusive_memory_lock() -> File {
     file
 }
 
+/// The password of the profiles of [`confirmed_profile_for_seed`].
+pub const CONFIRMATION_PASSWORD: &[u8] = b"sdk test confirmation password";
+
 /// A real profile of the account of `seed_text` and its password
 /// confirmation, made the way the product makes them: the password typed again
 /// (`Profile::authorize`, Argon2id at its production cost, twice). The account
@@ -76,7 +79,7 @@ fn exclusive_memory_lock() -> File {
 pub fn confirmed_profile_for_seed(
     seed_text: &[u8],
 ) -> (tempfile::TempDir, Profile, UserAuthorization) {
-    const PASSWORD: &[u8] = b"sdk test confirmation password";
+    const PASSWORD: &[u8] = CONFIRMATION_PASSWORD;
     let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
     let profile = Profile::open_or_create(
@@ -201,42 +204,45 @@ impl TestSender {
     }
 }
 
-/// The seed of the account behind a [`LinkingHolder`]. The linking state does
-/// not read the messenger's account, so any valid seed will do.
+/// The seed of the account behind a [`LinkingHolder`].
 const HOLDER_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
 /// A device that holds a linking state timed by the clocks of the test: the
-/// one a [`Messenger`] over a vault that is not a profile makes for itself
-/// (card PS-730). The tests of the existing device's side use it where they
-/// need a linking state with a clock they move by hand; there is no other way
-/// to make a state, so each holder has exactly one.
+/// one its profile makes (card PS-730, PS-438). The tests of the existing
+/// device's side use it where they need a linking state with a clock they move
+/// by hand; the state is the profile's, so there is no other way to make one
+/// and each holder has exactly one.
 pub struct LinkingHolder {
-    messenger: Messenger<Libp2pConnector>,
-    _profile: TestProfile,
+    linking: pigeon_sdk::linking::OwnLinking,
+    /// Kept open (and its file locked) for as long as the holder lives. A
+    /// profile is `Send` and not `Sync`; the mutex makes the holder both.
+    _profile: std::sync::Mutex<Profile>,
+    _directory: tempfile::TempDir,
 }
 
 impl LinkingHolder {
     /// A holder whose state reads `clock` and times the wait on `monotonic`.
     pub fn new(clock: Arc<dyn Clock>, monotonic: Arc<dyn MonotonicClock>) -> Self {
-        let profile = TestProfile::new();
-        let account =
-            DeviceAccount::from_seed_bytes(HOLDER_SEED, RegistrationId::generate()).unwrap();
-        let messenger = Messenger::with_monotonic_clock(
-            Libp2pConnector,
-            account,
-            SharedVault::new(profile.vault()),
+        let _lock = exclusive_memory_lock();
+        let directory = tempfile::tempdir().unwrap();
+        let profile = Profile::open_or_create_on_clocks(
+            &directory.path().join("holder.db"),
+            b"sdk test holder password",
+            HOLDER_SEED,
             clock,
             monotonic,
-        );
+        )
+        .unwrap();
         Self {
-            messenger,
-            _profile: profile,
+            linking: profile.linking().clone(),
+            _profile: std::sync::Mutex::new(profile),
+            _directory: directory,
         }
     }
 
     /// The state, for the duration of the guard.
     pub async fn lock(&self) -> LinkingGuard<'_> {
-        self.messenger.linking().lock().await
+        self.linking.lock().await
     }
 }
 

@@ -58,15 +58,14 @@ fn libsignal_starts_a_session_from_the_targets_bundle() {
     .expect("seed")
     .identity()
     .expect("identity");
-    let mut session = Session::initiate_with_registration_id(
+    let mut session = Session::initiate_unbound_for_test(
         &own,
         DeviceId::new(1).expect("device"),
         RegistrationId::generate(),
         target.account_id(),
         target.public_bundle(),
         Arc::new(clock_at_millis(CREATED_AT_MS)),
-    )
-    .expect("a session");
-    let first = session.encrypt(b"provisioning").expect("first message");
+    );
+    let first = session.encrypt_unguarded_for_test(b"provisioning");
     assert!(crate::session::starts_session(&first).expect("readable"));
 }

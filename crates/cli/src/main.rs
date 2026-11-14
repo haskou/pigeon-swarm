@@ -96,7 +96,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             // At unlock, before any network request (ADR 0027 section 2.4).
             notices.report();
             notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
-                runtime()?.block_on(commands::send(args, profile))?;
+                runtime()?.block_on(commands::send(args, &input, profile))?;
                 Ok(())
             })
         }

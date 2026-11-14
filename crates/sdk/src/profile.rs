@@ -65,6 +65,7 @@ pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAutho
 pub use self::device_send::FetchedDeviceList;
 pub use self::error::ProfileError;
 pub use self::first_message::{ProfileInbox, ReceiveError};
+pub(crate) use self::grant_receive::Received;
 pub use self::key_protection::{FirstRunChoice, KeyProtection, KeyStoreClass, SetUpRefusal};
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
@@ -191,6 +192,7 @@ mod error;
 mod first_message;
 pub(crate) mod grant_receive;
 mod grant_send;
+mod grant_use;
 mod held_lock;
 mod held_prekeys;
 pub(crate) mod key_protection;

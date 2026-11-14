@@ -25,7 +25,7 @@
 //! grant body is not one exact record, is refused whole with a typed error that
 //! carries no byte of it. There is no fallback to a raw payload: a device-bound
 //! conversation reads only envelopes (decision R3 of the holder note of this
-//! card; the account-only conversation stays raw until it is removed).
+//! card; the account-only conversation that read a raw payload is gone).
 //!
 //! Whether a grant that was read may be stored (the session is `0x02`, the
 //! sender is active in the held `DeviceList`, the networks match) is the SDK's
@@ -63,6 +63,20 @@ pub enum SizeClass {
     /// A blob written to a mailbox with `Put`: the smallest padded size that
     /// holds the envelope, with no floor (a grant-only message is 1 KiB).
     MailboxPut,
+    /// A blob left in the intro queue of a device: a plain ratchet message is
+    /// padded to at least the 16 KiB bucket, like a first message (spec section
+    /// 4.5.8, "Padding of intro blobs").
+    IntroQueue,
+}
+
+/// Where a blob was read, which decides the padded size its plaintext must have
+/// (see [`SizeClass`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlobSource {
+    /// The own mailbox: a plain ratchet message has the smallest padded size.
+    Mailbox,
+    /// The own intro queue: a plain ratchet message has at least the 16 KiB one.
+    IntroQueue,
 }
 
 impl SizeClass {
@@ -71,6 +85,7 @@ impl SizeClass {
     fn ratchet_padded_size(self, envelope_length: usize) -> Result<usize, CoreError> {
         match self {
             Self::MailboxPut => Ok(padding::ratchet_padded_size(envelope_length)?),
+            Self::IntroQueue => Ok(padding::ratchet_intro_padded_size(envelope_length)?),
         }
     }
 }

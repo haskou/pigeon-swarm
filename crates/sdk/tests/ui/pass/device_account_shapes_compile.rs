@@ -12,17 +12,15 @@ use pigeon_crypto::{
     account::AccountId, clock::Clock, device_auth::DeviceAuthKey,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
 };
-use pigeon_platform::monotonic::MonotonicClock;
 use pigeon_sdk::{
-    DeviceAccount, DeviceId, Messenger, NetworkId, Profile, RegistrationId, SharedVault,
-    SizeClass, VerifiedOwnList,
+    DeviceAccount, DeviceId, NetworkId, Profile, RegistrationId, SizeClass, VerifiedOwnList,
     directory::DirectoryClient,
     linking::{
         AcceptedProvisioning, DeviceDraft, DeviceDrafter, DraftError, OwnDevice, ProvisionedSeed,
         StepFour,
     },
     new_device_draft::MemoryDrafter,
-    port::{DirectoryNode, NodeConnector},
+    port::DirectoryNode,
     profile::ProfileInbox,
 };
 
@@ -39,19 +37,6 @@ fn from_a_profile(profile: &Profile) -> Option<(AccountId, DeviceId, Registratio
 /// The handle of the first device of an account, over a vault that is no profile.
 fn from_seed_bytes(seed_bytes: &[u8]) -> Option<DeviceAccount> {
     DeviceAccount::from_seed_bytes(seed_bytes, RegistrationId::generate()).ok()
-}
-
-fn messengers<C: NodeConnector>(
-    (first, second): (C, C),
-    (account, other): (DeviceAccount, DeviceAccount),
-    vault: SharedVault,
-    clock: Arc<dyn Clock>,
-    monotonic: Arc<dyn MonotonicClock>,
-) -> (Messenger<C>, Messenger<C>) {
-    (
-        Messenger::new(first, account, vault.clone(), Arc::clone(&clock)),
-        Messenger::with_monotonic_clock(second, other, vault, clock, monotonic),
-    )
 }
 
 async fn opens(inbox: &mut ProfileInbox<'_>, handle: &DeviceAccount, blob: &[u8]) {

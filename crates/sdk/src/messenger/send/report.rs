@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! What a send reports: the outcome for each device of the recipient.
+
+use pigeon_crypto::device::DeviceId;
+
+use crate::error::SdkError;
+
+/// No card node of the card took the message for this device: its intro queue
+/// could not be written at any of them. It carries no cause: a node answers one
+/// way for a full queue, a device it does not serve and a spent ticket limiter
+/// (ADR 0021 section 2.7; ADR 0022 section 2.4, item 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("no card node took the message for the device")]
+pub struct DeviceUnreachable {
+    /// The device that could not be reached.
+    pub device: DeviceId,
+}
+
+/// What happened to the message for one device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delivery {
+    /// Written to the mailbox the device granted, with `Put`.
+    Put,
+    /// Left in the intro queue of the device.
+    Intro,
+    /// No card node took the intro blob.
+    Unreachable(DeviceUnreachable),
+    /// The message for this device could not be sealed, or its `Put` failed on
+    /// the wire. Nothing was recorded as sent; a later send may try again.
+    Failed(SdkError),
+}
+
+/// What a send did, for each active device of the recipient, in device-id order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendReport {
+    devices: Vec<(DeviceId, Delivery)>,
+}
+
+impl SendReport {
+    /// The report of a send that handled `devices`, in device-id order.
+    pub(super) const fn new(devices: Vec<(DeviceId, Delivery)>) -> Self {
+        Self { devices }
+    }
+
+    /// The outcome per device.
+    #[must_use]
+    pub fn devices(&self) -> &[(DeviceId, Delivery)] {
+        &self.devices
+    }
+
+    /// Whether every device got the message.
+    #[must_use]
+    pub fn delivered_to_all(&self) -> bool {
+        self.devices
+            .iter()
+            .all(|(_, delivery)| matches!(delivery, Delivery::Put | Delivery::Intro))
+    }
+}

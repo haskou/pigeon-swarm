@@ -534,7 +534,7 @@ and prints it.
 | --- | --- | --- | --- |
 | `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
 | `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
-| `--node <multiaddr>` | yes | none | A reachable node: an address ending in `/p2p/<peer-id>`, as the node prints it on its `LISTEN` lines. Repeat the flag for several. The first keeps your mailbox; if you give a second, different one, it takes the other kind of connection, so that no single node sees both (see below). |
+| `--node <multiaddr>` | yes | none | A reachable node: an address ending in `/p2p/<peer-id>`, as the node prints it on its `LISTEN` lines. Repeat the flag for several. The first keeps your mailbox (class U); the next different one holds your bundle and one-time prekeys and your intro queue (class N), so that no single node sees both (see below). |
 | `--network <hex>` | yes | none | The network of your mailbox, as the hexadecimal of its id (1 to 255 bytes). The profile keeps one mailbox, with keys of its own, per network. |
 | `--card-out <path>` | yes | none | Where to write your contact card once the inbox is ready. The card is public data: give it to the sender. |
 | `--timeout-secs <n>` | no | `60` | Seconds to wait for a message before failing. |
@@ -552,8 +552,12 @@ profile and network finds the mailbox and registers nothing again. If the node
 refuses the registration, for example because it kept a record of a removed
 mailbox, the command registers the next version with a new write key.
 
-Today `receive` registers and reads on one class U connection to the first
-`--node`. A second `--node` is accepted and not dialed yet.
+`receive` registers the mailbox and reads it on a class U connection to the first
+`--node`, and reads the intro queue on a class N connection to the next
+different `--node`; with one node it does both. The card it writes names the
+mailbox node first and the intro node after it. `receive` writes the card only
+when the intro node serves the intro queue of this device (it answers the read of
+it; nothing is removed and no one-time prekey is used).
 
 ```sh
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- receive --profile bob.db --node "$NODE" --network 7075626c6963 --card-out bob.card --timeout-secs 90
@@ -571,15 +575,22 @@ stores it in that contact's mailbox.
 | --- | --- | --- | --- |
 | `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
 | `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
-| `--node <multiaddr>` | yes | none | A reachable node: an address ending in `/p2p/<peer-id>`. Repeat the flag for several. The first keeps this device's own mailbox: `send` registers an inbox there so the contact can answer. |
+| `--node <multiaddr>` | yes | none | A reachable node: an address ending in `/p2p/<peer-id>`. Repeat the flag for several. The first keeps this device's own mailbox (class U): `send` registers an inbox there so the contact can answer; the next different one takes the class N requests. `send` takes the own mailbox node from outside the card of the recipient when another node is reachable, so that no node sees this device's mailbox and the recipient's account together (spec §4.5.12). |
 | `--network <hex>` | yes | none | The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes). |
-| `--to <path>` | yes | none | The contact card of the recipient, written by the recipient's `--card-out`. The message is written to the node that the card names. |
+| `--to <path>` | yes | none | The contact card of the recipient, written by the recipient's `--card-out`. The card names the account and the nodes where it is reached; the message goes to those nodes. |
 | `--card-out <path>` | no | none | Where to write this device's own contact card, so the recipient can write back. |
 
-Writing into the contact's mailbox needs the contact's write key, which only a
-grant from the contact gives (spec §4.5.5). This version receives no
-grants yet, so `send` registers your inbox, writes `--card-out`, and then stops
-with exit code 1 and the reason `no write grant`.
+`send` writes your own card (`--card-out`), registers your inbox, and then sends
+the message to every active device of the account on the card. A device whose
+grant this device holds gets the message in the mailbox it granted (spec
+§4.5.5); every other device gets it in its intro queue (spec §4.5.8). When a
+device could not be reached, `send` exits with code 1 and the reason `the
+message was not delivered to every device of the recipient`. The card of the
+recipient names its mailbox node first (the only node `send` writes a `Put` to)
+and its intro nodes after it (where `send` asks for the directory, the bundle and
+the intro queue). The log of `send` (standard error) says, for each device, the
+route it took: `route="put"`, `route="intro"`, `route="unreachable"` or
+`route="failed"`.
 
 ```sh
 printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --profile alice.db --node "$NODE" --network 7075626c6963 --to bob.card --card-out alice.card
@@ -590,7 +601,7 @@ printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send -
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a contact whose write key this device does not hold, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 | abort | The operating-system random generator failed its start-up check (the generator health check of the program, run before the command line is read). The process aborts: on Unix with `SIGABRT`, shell status 134. The only output is the line `the operating-system random generator failed` on standard error, with no `pigeon-cli:` prefix. |
 
@@ -614,11 +625,9 @@ The generator check runs before the command line is parsed, so the abort holds f
   (display name and pictures) is not in the CLI yet.
 - There is no directory lookup: the contact card is the only way to find
   someone, and you pass it by hand (a file you copy yourself).
-- `send` cannot write yet: the write key of a contact's mailbox arrives in a
-  grant, and this version does not receive grants.
-- `send` writes to the node named in the card, and the client has no way to ask
+- `send` writes to the nodes named in the card, and the client has no way to ask
   a node to copy the message elsewhere, and it does not look for the message on
-  any node other than the one in the card.
+  any node other than the ones in the card.
 - One message per run: `receive` waits for a single message and exits. There is
   no history, no conversation, no group and no delivery receipt.
 - Only `create-identity`, `recover` and `change-password` have a prompt. `send`,

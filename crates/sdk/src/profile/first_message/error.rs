@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Why a blob could not be opened by the receiving side of a profile (see the
+//! module documentation of [`super`]).
+
+use pigeon_core::error::CoreError;
+use pigeon_store::error::StoreError;
+
+use crate::error::SdkError;
+
+/// Why a blob could not be opened with the profile's held prekeys. No variant
+/// carries a key, a plaintext or a blob.
+#[derive(Debug, thiserror::Error)]
+pub enum ReceiveError {
+    /// The profile holds no private prekeys: nothing was published, so no
+    /// first message can be accepted.
+    #[error("the profile holds no private prekeys")]
+    NoHeldPrekeys,
+    /// The one-time prekey the first message spent was already spent (another
+    /// handle or process accepted a first message with it). The plaintext is
+    /// not handed out and the prekey record is unchanged. When the stale step
+    /// learned a revocation, that revocation is stored and the session rows of
+    /// the keys it newly revoked are deleted, unless the swap of that write was
+    /// lost on every attempt; nothing else of the message is stored.
+    #[error("the one-time prekey of this first message was already spent")]
+    PrekeyAlreadySpent,
+    /// Another handle or process kept replacing the held record or the
+    /// contact; the blob was not accepted. It is safe to read it again.
+    #[error("the held prekeys or the contact kept changing while the message was accepted")]
+    Contended,
+    /// The records the sender attached, or the contact stored for it, were
+    /// refused by the contact rules: a signature, the account, a pinned key, a
+    /// fork of the held `DeviceList`. No prekey was spent and no session was
+    /// stored; when the stale step learned a revocation, that revocation is
+    /// stored and the session rows of the keys it newly revoked are deleted.
+    #[error(transparent)]
+    Records(#[from] SdkError),
+    /// The device list in effect, the held one joined with the attached one,
+    /// names no active holder of the device id the message claims, so there is
+    /// no device key to bind it to. No prekey was spent and no session was
+    /// stored; when the stale step learned a revocation, that revocation is
+    /// stored and the session rows of the keys it newly revoked are deleted.
+    #[error("no active device of the sender holds the claimed device id")]
+    NoActiveHolder,
+    /// The held record could not be read or replaced. For a bound message
+    /// whose commit failed, no prekey was spent and no session was stored; when
+    /// the stale step learned a revocation, that revocation is stored unless
+    /// this error came from storing it.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The blob did not open.
+    #[error(transparent)]
+    Core(#[from] CoreError),
+}

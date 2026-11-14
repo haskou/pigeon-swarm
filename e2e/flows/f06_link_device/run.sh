@@ -4,12 +4,13 @@
 # code with confirmation of the safety number, on the public network, with two
 # real devices, against three real `pigeon-node` binaries on the loopback
 # address. Real seeds, records, signatures, profiles (SQLCipher, Argon2id at its
-# production cost) and libsignal sessions, with three shortcuts the test lists
+# production cost) and libsignal sessions, with two shortcuts the test lists
 # at its head: (a) the account's records are copied between nodes until they
-# replicate (PS-032); (b) a mailbox write key is handed between devices until
-# a contact puts with the grant it received (PS-503, with PS-438); (c) the
-# first message to a device is composed from the core primitives until the SDK
-# has a call for it (PS-438).
+# replicate (PS-032); (c) the new device sends nothing, because a linked device
+# keeps no records of its own yet (PS-1214, M1.4): the device that answers the
+# contact is the existing one. No write key is handed between devices and no
+# message is composed from the core primitives: every message goes through the
+# product's `Messenger`.
 # The test is crates/sdk/tests/f06_link_device.rs; in order it checks:
 #
 #   - the invitation of the new device on a node and its text code (the QR);
@@ -20,13 +21,18 @@
 #     handler first), lists the new key in DeviceList v2 and stores the grants;
 #   - the new device sees the listing, activates a profile with the real
 #     in-memory drafter and publishes its bundle and one-time prekeys;
-#   - a contact and the new device exchange a first message each, sealed from
-#     the bundle the other side fetched from a node and opened through the
-#     profile inbox (the new device from its stored account);
+#   - a contact sends the account's card a first message through the intro
+#     queues of both devices (no grant exists), the existing device accepts the
+#     contact and its grant reaches the contact, the contact's second message
+#     goes by Put to the device that granted its mailbox and by the intro queue
+#     to the new device, and the existing device answers by Put into the mailbox
+#     the contact granted; the new device reads what the contact wrote to it and
+#     stores the sender as a contact;
 #   - the new device restarts: every handle on the profile is dropped and the
 #     real pigeon-cli `receive` runs as another process with the password
 #     alone (no seed on its standard input); the card it writes names the same
-#     account and mailbox, and a message from the contact arrives.
+#     account and mailbox, and a message from the contact arrives through the
+#     product's `Messenger::send` and the intro queue of the device.
 #
 # The web run of F06 stays with F24 (PS-056).
 #

@@ -73,6 +73,7 @@ use pigeon_core::{
     account::Account,
     error::CoreError,
     inbox::{ClaimedSender, Inbox},
+    payload::BlobSource,
 };
 use pigeon_crypto::{
     clock::Clock,
@@ -85,59 +86,16 @@ use pigeon_store::{
 };
 
 mod commit;
+mod error;
 
 use commit::AttachedRecords;
+pub use error::ReceiveError;
 
 /// How many times a blob is opened again after another handle or process
 /// replaced the held record between the read and the write. Each round starts
 /// from the record that won, so a second round loses only to yet another
 /// writer; three rounds are far more than two handles of one profile need.
 const OPEN_ATTEMPTS: usize = 3;
-
-/// Why a blob could not be opened with the profile's held prekeys. No variant
-/// carries a key, a plaintext or a blob.
-#[derive(Debug, thiserror::Error)]
-pub enum ReceiveError {
-    /// The profile holds no private prekeys: nothing was published, so no
-    /// first message can be accepted.
-    #[error("the profile holds no private prekeys")]
-    NoHeldPrekeys,
-    /// The one-time prekey the first message spent was already spent (another
-    /// handle or process accepted a first message with it). The plaintext is
-    /// not handed out and the prekey record is unchanged. When the stale step
-    /// learned a revocation, that revocation is stored and the session rows of
-    /// the keys it newly revoked are deleted, unless the swap of that write was
-    /// lost on every attempt; nothing else of the message is stored.
-    #[error("the one-time prekey of this first message was already spent")]
-    PrekeyAlreadySpent,
-    /// Another handle or process kept replacing the held record or the
-    /// contact; the blob was not accepted. It is safe to read it again.
-    #[error("the held prekeys or the contact kept changing while the message was accepted")]
-    Contended,
-    /// The records the sender attached, or the contact stored for it, were
-    /// refused by the contact rules: a signature, the account, a pinned key, a
-    /// fork of the held `DeviceList`. No prekey was spent and no session was
-    /// stored; when the stale step learned a revocation, that revocation is
-    /// stored and the session rows of the keys it newly revoked are deleted.
-    #[error(transparent)]
-    Records(#[from] SdkError),
-    /// The device list in effect, the held one joined with the attached one,
-    /// names no active holder of the device id the message claims, so there is
-    /// no device key to bind it to. No prekey was spent and no session was
-    /// stored; when the stale step learned a revocation, that revocation is
-    /// stored and the session rows of the keys it newly revoked are deleted.
-    #[error("no active device of the sender holds the claimed device id")]
-    NoActiveHolder,
-    /// The held record could not be read or replaced. For a bound message
-    /// whose commit failed, no prekey was spent and no session was stored; when
-    /// the stale step learned a revocation, that revocation is stored unless
-    /// this error came from storing it.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    /// The blob did not open.
-    #[error(transparent)]
-    Core(#[from] CoreError),
-}
 
 /// The receiving side of a profile: the sessions of the senders that wrote to
 /// this device, and the profile's held prekeys behind them.
@@ -234,8 +192,20 @@ impl ProfileInbox<'_> {
         account: &Account,
         blob: &[u8],
     ) -> Result<Received, ReceiveError> {
+        self.open_from(account, blob, BlobSource::Mailbox)
+    }
+
+    /// [`ProfileInbox::open`] for a blob read from `source`: the size a plain
+    /// ratchet message must have depends on it (spec section 4.5.8, "Padding of
+    /// intro blobs"). A first message is read the same from either.
+    pub(crate) fn open_from(
+        &mut self,
+        account: &Account,
+        blob: &[u8],
+        source: BlobSource,
+    ) -> Result<Received, ReceiveError> {
         for _ in 0..OPEN_ATTEMPTS {
-            match self.open_once(account, blob) {
+            match self.open_once(account, blob, source) {
                 Err(ReceiveError::Contended) => {}
                 result => return result,
             }
@@ -246,7 +216,12 @@ impl ProfileInbox<'_> {
     /// One round of [`ProfileInbox::open`]. A round that fails after the
     /// held set was changed has taken the inbox out of `self`, so it is
     /// dropped.
-    fn open_once(&mut self, account: &Account, blob: &[u8]) -> Result<Received, ReceiveError> {
+    fn open_once(
+        &mut self,
+        account: &Account,
+        blob: &[u8],
+        source: BlobSource,
+    ) -> Result<Received, ReceiveError> {
         let claimed = Inbox::peek_sender(blob)?;
         let starts_session = Inbox::starts_session(blob)?;
         let mut inbox = match self.inbox.take() {
@@ -256,7 +231,7 @@ impl ProfileInbox<'_> {
         let opened = if starts_session {
             self.open_first_message(&mut inbox, account, blob, &claimed)
         } else {
-            self.open_established(&inbox, account, blob, &claimed)
+            self.open_established(&inbox, account, blob, (&claimed, source))
         };
         match opened {
             Ok(received) => {
@@ -282,7 +257,7 @@ impl ProfileInbox<'_> {
         inbox: &Inbox,
         account: &Account,
         blob: &[u8],
-        claimed: &ClaimedSender,
+        (claimed, source): (&ClaimedSender, BlobSource),
     ) -> Result<Received, Failure> {
         let read = self
             .profile
@@ -301,6 +276,7 @@ impl ProfileInbox<'_> {
                     blob,
                     &holder,
                     &mut SessionRows::new(transaction),
+                    source,
                 )?)
             })
             .map_err(|error| Failure::InboxIntact(contention(error)))?;

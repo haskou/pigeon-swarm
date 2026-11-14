@@ -146,6 +146,16 @@ const RATCHET: Layout = Layout {
     floor: 0,
 };
 
+/// Version 2, plain ratchet, read from or written to an intro queue: the same
+/// layout, never below the 16 KiB bucket, so the custodian cannot tell a
+/// fallback message from a stranger's first message by its size (spec section
+/// 4.5.8, "Padding of intro blobs").
+const RATCHET_INTRO: Layout = Layout {
+    version: PADDING_VERSION_RATCHET,
+    header_bytes: RATCHET_HEADER_BYTES,
+    floor: SESSION_START_PADDED_BYTES,
+};
+
 /// Version 1, session-starting: no fresh bytes, never below 16 KiB.
 const SESSION_START: Layout = Layout {
     version: PADDING_VERSION_SESSION_START,
@@ -178,6 +188,16 @@ pub fn ratchet_header(payload_length: usize) -> Result<[u8; RATCHET_HEADER_BYTES
 /// [`PaddingError::PayloadTooLarge`] past [`MAX_RATCHET_PAYLOAD_BYTES`].
 pub fn ratchet_padded_size(payload_length: usize) -> Result<usize, PaddingError> {
     padded_size(&RATCHET, payload_length)
+}
+
+/// The padded size of a plain ratchet plaintext of `payload_length` payload
+/// bytes for an intro queue: [`ratchet_padded_size`], and at least
+/// [`SESSION_START_PADDED_BYTES`].
+///
+/// # Errors
+/// [`PaddingError::PayloadTooLarge`] past [`MAX_RATCHET_PAYLOAD_BYTES`].
+pub fn ratchet_intro_padded_size(payload_length: usize) -> Result<usize, PaddingError> {
+    padded_size(&RATCHET_INTRO, payload_length)
 }
 
 /// Pads the payload of a plain ratchet message (padding version 2) to the
@@ -258,6 +278,17 @@ fn padded_size(layout: &Layout, payload_length: usize) -> Result<usize, PaddingE
 /// for a session-starting plaintext (version 1).
 pub fn unpad_ratchet(padded: &[u8]) -> Result<&[u8], PaddingError> {
     unpad_layout(padded, &RATCHET)
+}
+
+/// Returns the payload of a plain ratchet padded plaintext that came through an
+/// intro queue: the form of [`unpad_ratchet`] with the 16 KiB floor of
+/// [`ratchet_intro_padded_size`].
+///
+/// # Errors
+/// As [`unpad_ratchet`]; [`PaddingError::NonMinimalSize`] for a smaller size
+/// than the floor.
+pub fn unpad_ratchet_intro(padded: &[u8]) -> Result<&[u8], PaddingError> {
+    unpad_layout(padded, &RATCHET_INTRO)
 }
 
 /// Returns the frame of a session-starting padded plaintext (padding version

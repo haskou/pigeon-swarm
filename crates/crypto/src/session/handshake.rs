@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The handshake steps of a [`Session`] once the remote address is fixed:
 //! the initiator (PQXDH, `initiate_at`) and the responder (`accept_at`),
-//! shared by the account-addressed and the device-bound constructors.
+//! shared by the device-bound constructors.
 
 use std::sync::Arc;
 
@@ -120,8 +120,7 @@ impl Session {
             remote,
             clock,
             identity: LocalIdentityStore::new(own.duplicate(), registration_id),
-            // Fail closed: only the account-only constructors opt out.
-            sessions: GuardedSessions::device_bound(),
+            sessions: GuardedSessions::new(),
             pre_keys: InMemPreKeyStore::new(),
             signed_pre_keys: InMemSignedPreKeyStore::new(),
             kyber_pre_keys: InMemKyberPreKeyStore::new(),

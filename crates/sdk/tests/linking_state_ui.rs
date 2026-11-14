@@ -10,6 +10,10 @@
 //!   from the caller, and a caller that makes a state of its own
 //!   (`ExistingDevice`, `OwnLinking`), so a fresh state with nothing pending
 //!   cannot be put in front of the reader (rule A1);
+//! - a `Messenger` is made over a `Profile` and nothing else: one made from the
+//!   handle `DeviceAccount` or from a core account does not compile, so no
+//!   messenger can send without the sessions table, the provenance byte and the
+//!   linking state of the profile (card PS-438, `messenger_without_a_profile_cannot_send`);
 //! - the reply of kind "confirmed" sealed without the `FreshDeviceList` token
 //!   that only the R3 fetch makes, on a plain `VerifiedDeviceList`, with a
 //!   token made by hand, and the reply of kind "refused" given a list;

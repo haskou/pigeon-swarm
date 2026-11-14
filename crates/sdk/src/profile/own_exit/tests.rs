@@ -15,7 +15,7 @@ use std::{
     },
 };
 
-use pigeon_core::{account::Account, contact::ContactCard, inbox::Inbox};
+use pigeon_core::account::Account;
 use pigeon_crypto::{
     identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
     mailbox_key::MailboxKey,
@@ -41,11 +41,12 @@ use pigeon_store::key_files::{FileSystem, PlatformFiles, SupersededName};
 
 use super::OwnExitError;
 use crate::{
+    ContactCard,
     directory::DirectoryClient,
     error::{SdkError, TransportError},
     linking::ListNode,
-    mailbox_vault::{MailboxVault, SharedVault},
-    messenger::Messenger,
+    mailbox_vault::MailboxVault,
+    messenger::{Messenger, ProfileOpens, Receiver},
     port::{NodeConnector, OutboundNode, OwnMailboxNode},
     profile::{
         AuthorizationError, UserAuthorization,
@@ -323,6 +324,8 @@ impl OutboundNode for NoOutbound {
     }
 }
 
+crate::port::impl_no_intro_queue!(NoOutbound);
+
 impl NodeConnector for NoConnections {
     type Own = NoOwn;
     type Outbound = NoOutbound;
@@ -342,37 +345,42 @@ impl NodeConnector for NoConnections {
     }
 }
 
+crate::port::impl_no_directory!(NoConnections);
+
 #[tokio::test]
 async fn a_messenger_over_the_profile_of_a_removed_device_sends_nothing() {
     let scene = Scene::new();
     scene.baseline();
+    let clock = Arc::new(SystemClock);
+    let network = NetworkId::new(b"public".to_vec()).unwrap();
+    // The receiver exists before the removal: a removed device cannot publish an
+    // inbox, but one that was running when its key was revoked still holds one.
+    let mailbox = scene.profile.create(&network, clock.as_ref()).unwrap();
+    let mut inbox = Receiver::from_parts(
+        &scene.profile,
+        Arc::new(scene.profile.device_account().unwrap()),
+        (NoOwn, NoOutbound),
+        Box::new(ProfileOpens::new(scene.profile.inbox(clock.clone()))),
+        (mailbox, scene.profile.linking().clone()),
+    );
     let mut devices = scene.first_devices();
     devices.add(device(2), new_key()).unwrap();
     devices.revoke(&scene.own_key()).unwrap();
     scene.receive(&scene.list(2, &devices)).unwrap();
-    let clock = Arc::new(SystemClock);
-    let account = scene.profile.device_account().unwrap();
     let other = Account::from_seed_bytes(OTHER_SEED, RegistrationId::generate()).unwrap();
-    let (_inbox, bundle) = Inbox::publish(
-        &other,
-        Arc::clone(&clock) as Arc<dyn pigeon_crypto::clock::Clock>,
+    let card = ContactCard::new(
+        &other.account_id().unwrap(),
+        &[format!(
+            "/ip4/10.0.0.1/tcp/4001/p2p/{}",
+            libp2p::PeerId::random()
+        )],
     )
     .unwrap();
-    let mailbox = scene
-        .profile
-        .create(&NetworkId::new(b"public".to_vec()).unwrap(), clock.as_ref())
-        .unwrap();
-    let card = ContactCard::new("/node".to_owned(), mailbox.mailbox_id(), bundle).unwrap();
-    let messenger = Messenger::new(
-        NoConnections,
-        account,
-        SharedVault::new(scene.profile),
-        clock,
-    );
+    let messenger = Messenger::new(NoConnections, &scene.profile, clock).unwrap();
 
-    let sent = messenger.send(&card, b"hello", mailbox.write_key()).await;
+    let sent = messenger.send(&mut inbox, &card, &network, b"hello").await;
 
-    assert_eq!(sent, Err(SdkError::OwnDeviceRemoved));
+    assert_eq!(sent.err(), Some(SdkError::OwnDeviceRemoved));
 }
 
 #[tokio::test]
@@ -380,13 +388,7 @@ async fn a_messenger_over_the_profile_of_a_removed_device_registers_no_inbox() {
     let scene = Scene::new();
     scene.remove_this_device();
     let clock = Arc::new(SystemClock);
-    let account = scene.profile.device_account().unwrap();
-    let messenger = Messenger::new(
-        NoConnections,
-        account,
-        SharedVault::new(scene.profile),
-        clock,
-    );
+    let messenger = Messenger::new(NoConnections, &scene.profile, clock).unwrap();
     let roles = crate::node_roles::NodeRoles::choose(&["/node".to_owned()]).unwrap();
 
     let published = messenger
@@ -764,4 +766,31 @@ fn deleting_with_the_confirmation_of_another_account_asks_the_source_nothing() {
     assert_eq!(store.calls(), 0);
     assert!(path.exists(), "the profile stays");
     drop(directory);
+}
+
+#[tokio::test]
+async fn a_removed_device_stops_the_poll_at_once() {
+    let scene = Scene::new();
+    scene.baseline();
+    let clock = Arc::new(SystemClock);
+    let network = NetworkId::new(b"public".to_vec()).unwrap();
+    let mailbox = scene.profile.create(&network, clock.as_ref()).unwrap();
+    // The mailbox read fails and is kept; the intro read then refuses the
+    // removed device, which ends the poll with that error and not with the
+    // transport error of the other source.
+    let mut inbox = Receiver::from_parts(
+        &scene.profile,
+        Arc::new(scene.profile.device_account().unwrap()),
+        (NoOwn, NoOutbound),
+        Box::new(ProfileOpens::new(scene.profile.inbox(clock))),
+        (mailbox, scene.profile.linking().clone()),
+    );
+    let mut devices = scene.first_devices();
+    devices.add(device(2), new_key()).unwrap();
+    devices.revoke(&scene.own_key()).unwrap();
+    scene.receive(&scene.list(2, &devices)).unwrap();
+
+    let polled = inbox.poll().await;
+
+    assert_eq!(polled.err(), Some(SdkError::OwnDeviceRemoved));
 }

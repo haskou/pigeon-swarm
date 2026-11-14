@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands, over the `sdk`.
 
-use std::{fs, path::Path, sync::Arc, time::Duration};
+use std::{
+    fs,
+    io::{self, Read as _},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use pigeon_platform::{clock::SystemClock, key_files::write_user_file};
 use pigeon_sdk::{
-    ContactCard, Libp2pConnector, Messenger, NetworkId, error::SdkError,
-    messenger::MIN_RECEIVE_POLL_INTERVAL,
+    ContactCard, Libp2pConnector, Messenger, NetworkId, Profile, contact_card::MAX_CARD_BYTES,
+    error::SdkError, messenger::MIN_RECEIVE_POLL_INTERVAL,
 };
-
-use crate::profile::OpenedProfile;
 
 mod error;
 pub use error::CommandError;
@@ -27,19 +31,19 @@ pub use settle::{finish, give_up};
 /// accepts (spec section 4.5, "Reading the own mailbox").
 const POLL_INTERVAL: Duration = MIN_RECEIVE_POLL_INTERVAL;
 
-/// The messenger of this run, on the device of the profile.
+/// The messenger of this run, over the profile of the device.
 ///
 /// The registration id of every bundle and session comes from the profile's
 /// `DeviceState` (spec §3.2); the mailbox key and write key of every mailbox
 /// come from the profile's sealed store, one pair per network (ADR 0021 section
-/// 2.1). The same device on the next run uses the same ones.
-fn messenger(profile: OpenedProfile) -> Messenger<Libp2pConnector> {
-    Messenger::new(
+/// 2.1), and every session from its sessions table (ADR 0011 section 2.6). The
+/// same device on the next run uses the same ones.
+fn messenger(profile: &Profile) -> Result<Messenger<'_, Libp2pConnector>, CommandError> {
+    Ok(Messenger::new(
         Libp2pConnector,
-        profile.account,
-        profile.vault,
+        profile,
         Arc::new(SystemClock),
-    )
+    )?)
 }
 
 /// The network of `bytes`.
@@ -48,7 +52,7 @@ fn network(bytes: &[u8]) -> Result<NetworkId, CommandError> {
 }
 
 fn write_card(path: &Path, card: &ContactCard) -> Result<(), CommandError> {
-    let bytes = card.encode().map_err(SdkError::from)?;
+    let bytes = card.encode();
     write_card_bytes(path, &bytes)
 }
 
@@ -63,12 +67,27 @@ fn write_card_bytes(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
     })
 }
 
+/// The card at `path`. The file is read for at most one byte more than the
+/// largest card, so a path that names a huge file or a device that never ends
+/// costs a bounded read, and the codec refuses the extra byte as too large
+/// before it reads a version (ADR 0021 section 2.7).
 fn read_card(path: &Path) -> Result<ContactCard, CommandError> {
-    let bytes = fs::read(path).map_err(|source| CommandError::File {
+    let at_path = |source: io::Error| CommandError::File {
         path: path.display().to_string(),
         source,
-    })?;
+    };
+    let file = fs::File::open(path).map_err(at_path)?;
+    let bytes = read_at_most_a_card(file).map_err(at_path)?;
     Ok(ContactCard::decode(&bytes).map_err(SdkError::from)?)
+}
+
+/// What `reader` gives, up to [`MAX_CARD_BYTES`] and one byte more.
+fn read_at_most_a_card(reader: impl io::Read) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader
+        .take(u64::try_from(MAX_CARD_BYTES + 1).unwrap_or(u64::MAX))
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -139,6 +158,35 @@ mod tests {
 
         assert!(matches!(error, CommandError::File { .. }), "{error}");
         assert_eq!(fs::read(&key_file).unwrap(), b"the wrapped keys");
+    }
+
+    #[test]
+    fn cli_card_read_stops_at_the_card_cap() {
+        // A reader that never ends: an unbounded read would not return.
+        let bytes = read_at_most_a_card(io::repeat(7)).unwrap();
+
+        assert_eq!(bytes.len(), MAX_CARD_BYTES + 1);
+        assert_eq!(
+            ContactCard::decode(&bytes),
+            Err(pigeon_sdk::ContactCardError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn a_card_file_over_the_cap_is_refused_as_too_large() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("big.card");
+        crate::test_files::write(&path, vec![2u8; MAX_CARD_BYTES + 100]).unwrap();
+
+        let error = read_card(&path).unwrap_err();
+
+        assert!(
+            matches!(
+                error,
+                CommandError::Sdk(SdkError::Contact(pigeon_sdk::ContactCardError::TooLarge))
+            ),
+            "{error}"
+        );
     }
 
     #[test]

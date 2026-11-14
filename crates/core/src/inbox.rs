@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The receiving side: publish prekeys, then open the blobs that arrive in the
-//! mailbox.
+//! The receiving side: open the blobs that arrive in the mailbox with the
+//! prekeys the device published.
 //!
 //! One inbox serves one device. The first message from a sender completes the
 //! key agreement with the held private prekeys. The inbox only borrows them: a
@@ -15,11 +15,12 @@
 //! whose first message names the same one-time id also opens. The inbox does
 //! not enforce single use; the caller's remove-then-reseal step does.
 //!
-//! Two ways to open, side by side until the removal slice of PS-438:
-//! [`Inbox::open`] names the sender by account and device id only (envelope v1,
-//! no binding, sessions in memory); the device-bound path binds the session to
-//! the device key of the sender's `DeviceList` (decision S2) and is split by the
-//! kind of message (ADR 0011 section 2.6, V5):
+//! There is one way to open: the device-bound path binds the session to the
+//! device key of the sender's `DeviceList` (decision S2) and is split by the
+//! kind of message (ADR 0011 section 2.6, V5). The account-only reader that
+//! named the sender by account and device id alone, with its sessions in memory,
+//! went with PS-438, so no reader of the own mailbox can be account-only by
+//! construction:
 //!
 //! - [`Inbox::starts_session`] tells a `PreKeySignalMessage` from any other
 //!   message without decrypting. **Every** `PreKeySignalMessage`, also from a
@@ -29,28 +30,27 @@
 //! - Any other message goes through [`Inbox::open_established`], on the stored
 //!   record a bound first message made.
 //!
-//! The device-bound path reads every unpadded payload as one payload envelope
+//! The path reads every unpadded payload as one payload envelope
 //! ([`crate::payload`]), with no fallback to a raw payload: the text goes to
 //! [`OpenOutcome::plaintext`] and a write grant is held apart, with the
 //! provenance of the session it came on, for the caller that decides whether it
-//! may be stored ([`OpenOutcome::take_write_grant`]). The account-only path
-//! reads the raw payload as before.
+//! may be stored ([`OpenOutcome::take_write_grant`]).
 //!
 //! **The inbox keeps no device-bound session in memory** (PS-484): the sessions
 //! table behind a [`SessionRecordStore`] is the only copy, so a restart loses
 //! nothing and no second copy can disagree with the record or its provenance
 //! byte (ADR 0011 section 2.6, R1, R2).
 
-use std::{collections::HashMap, fmt, sync::Arc};
+use std::{fmt, sync::Arc};
 
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
     device::DeviceId,
     identity_records::device_list::RemoteDevice,
-    prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys_with_registration_id},
+    prekeys::PrivatePrekeys,
     session::{
-        self, Session, first_message_one_time_prekey_id,
+        self, Session,
         provenance::SessionProvenance,
         record::{SessionRecordAddress, SessionRecordError, SessionRecordStore},
     },
@@ -59,7 +59,11 @@ use pigeon_crypto::{
 use zeroize::Zeroizing;
 
 use crate::{
-    account::Account, envelope::Envelope, error::CoreError, padding, payload::OpenedPayload,
+    account::Account,
+    envelope::Envelope,
+    error::CoreError,
+    padding,
+    payload::{BlobSource, OpenedPayload},
 };
 
 mod first_message;
@@ -94,21 +98,20 @@ pub struct ClaimedSender {
 /// prove that libsignal consumed no prekey inside an established session; it
 /// only says that this open was not a fresh accept.
 ///
-/// A device-bound open also reads the payload envelope: `plaintext` is its
-/// text entry (empty for a control message, [`OpenOutcome::is_control`]), and a
-/// write grant it carried is held apart until [`OpenOutcome::take_write_grant`].
+/// The open reads the payload envelope: `plaintext` is its text entry (empty
+/// for a control message, [`OpenOutcome::is_control`]), and a write grant it
+/// carried is held apart until [`OpenOutcome::take_write_grant`].
 ///
 /// No `Clone` or `Serialize`; `Debug` is written by hand and leaves the
 /// plaintext and the grant out, because they are message content and a key.
 pub struct OpenOutcome {
-    /// The decrypted payload with its padding removed (device-bound: the text
-    /// entry of its envelope), wiped on drop.
+    /// The decrypted payload with its padding removed (the text entry of its
+    /// envelope), wiped on drop.
     pub plaintext: Zeroizing<Vec<u8>>,
     /// The id of the one-time prekey a fresh accept spent, if any.
     pub spent_one_time_prekey: Option<u32>,
-    /// What a device-bound open read beside the text; `None` on the
-    /// account-only path.
-    bound: Option<BoundPayload>,
+    /// What the open read beside the text.
+    bound: BoundPayload,
 }
 
 /// What a device-bound open read beside the text.
@@ -123,17 +126,7 @@ struct BoundPayload {
 }
 
 impl OpenOutcome {
-    /// The outcome of an account-only open: the raw payload.
-    const fn raw(plaintext: Zeroizing<Vec<u8>>, spent_one_time_prekey: Option<u32>) -> Self {
-        Self {
-            plaintext,
-            spent_one_time_prekey,
-            bound: None,
-        }
-    }
-
-    /// The outcome of a device-bound open of `payload` on a session of
-    /// `provenance`.
+    /// The outcome of an open of `payload` on a session of `provenance`.
     fn bound(
         payload: OpenedPayload,
         spent_one_time_prekey: Option<u32>,
@@ -144,33 +137,33 @@ impl OpenOutcome {
         Self {
             plaintext: text.unwrap_or_else(|| Zeroizing::new(Vec::new())),
             spent_one_time_prekey,
-            bound: Some(BoundPayload {
+            bound: BoundPayload {
                 control,
                 grant,
                 provenance,
-            }),
+            },
         }
     }
 
     /// Whether the message was a control message: a device-bound envelope with
     /// no text entry, which no history, user interface or event may show.
     #[must_use]
-    pub fn is_control(&self) -> bool {
-        self.bound.as_ref().is_some_and(|bound| bound.control)
+    pub const fn is_control(&self) -> bool {
+        self.bound.control
     }
 
-    /// The provenance of the session record a device-bound message was opened
-    /// on, as the open committed it; `None` on the account-only path.
+    /// The provenance of the session record the message was opened on, as the
+    /// open committed it.
     #[must_use]
-    pub fn provenance(&self) -> Option<SessionProvenance> {
-        self.bound.as_ref().map(|bound| bound.provenance)
+    pub const fn provenance(&self) -> SessionProvenance {
+        self.bound.provenance
     }
 
     /// Takes the write grant the message carried, once. Whether it may be
     /// stored is the caller's decision (ADR 0021 section 2.5); a grant that is
     /// not taken is wiped with the outcome.
     pub fn take_write_grant(&mut self) -> Option<ReceivedWriteGrant> {
-        self.bound.as_mut().and_then(|bound| bound.grant.take())
+        self.bound.grant.take()
     }
 }
 
@@ -184,55 +177,23 @@ impl fmt::Debug for OpenOutcome {
     }
 }
 
-/// Sessions with the senders that wrote to this device, plus the prekeys still
-/// waiting for a first message.
+/// The prekeys still waiting for a first message, and the clock the sessions
+/// opened on them read.
 ///
-/// No `Debug`, `Clone` or `Serialize`: it holds libsignal session state.
+/// No `Debug`, `Clone` or `Serialize`: it holds the private prekeys.
 pub struct Inbox {
     /// The held set. Never moved out by an open: see the module documentation.
     prekeys: PrivatePrekeys,
-    /// The account-only sessions (envelope v1), in memory until the removal
-    /// slice of PS-438. Device-bound sessions are not kept here.
-    sessions: HashMap<(AccountId, DeviceId), Session>,
     clock: Arc<dyn Clock>,
 }
 
 impl Inbox {
-    /// Generates the prekeys of `account`'s device.
-    ///
-    /// Returns the inbox, which keeps the private halves, and the public bundle
-    /// to put on a contact card.
-    ///
-    /// # Errors
-    /// [`CoreError::Crypto`] if the keys cannot be generated.
-    pub fn publish(
-        account: &Account,
-        clock: Arc<dyn Clock>,
-    ) -> Result<(Self, PublicBundle), CoreError> {
-        let (bundle, prekeys) = generate_prekeys_with_registration_id(
-            &account.identity()?,
-            account.device_id(),
-            account.registration_id(),
-            clock.as_ref(),
-        )?;
-        let inbox = Self {
-            prekeys,
-            sessions: HashMap::new(),
-            clock,
-        };
-        Ok((inbox, bundle))
-    }
-
     /// An inbox that accepts first messages with `prekeys`, the private halves
     /// of the bundle the device published in the directory (the profile keeps
     /// them sealed). It is meant for [`Inbox::begin_first_message`].
     #[must_use]
     pub fn with_prekeys(prekeys: PrivatePrekeys, clock: Arc<dyn Clock>) -> Self {
-        Self {
-            prekeys,
-            sessions: HashMap::new(),
-            clock,
-        }
+        Self { prekeys, clock }
     }
 
     /// The prekeys the inbox still holds, for the caller to reseal after a
@@ -299,7 +260,8 @@ impl Inbox {
     /// record of `sender`, or one the import refuses (such a row counts as no
     /// record, ADR 0011 section 2.6, R2); [`CoreError::Crypto`] for a message
     /// that does not authenticate, a replay or a `PreKeySignalMessage`;
-    /// [`CoreError::Padding`] for a plaintext that is not padded;
+    /// [`CoreError::Padding`] for a plaintext that is not padded in the size
+    /// `source` requires;
     /// [`CoreError::PayloadEnvelope`] and [`CoreError::WriteGrant`] for a
     /// payload that is not one canonical envelope or whose grant body is not
     /// exactly one record (the record is not advanced);
@@ -310,6 +272,7 @@ impl Inbox {
         blob: &[u8],
         sender: &RemoteDevice,
         store: &mut dyn SessionRecordStore,
+        source: BlobSource,
     ) -> Result<OpenOutcome, CoreError> {
         let envelope = Envelope::decode(blob)?;
         if AccountId::of(&envelope.sender_identity) != *sender.account_id()
@@ -334,53 +297,15 @@ impl Inbox {
             Err(other) => return Err(other.into()),
         };
         let padded = session.decrypt(&envelope.ciphertext)?;
-        let payload = OpenedPayload::read(padding::unpad_ratchet(&padded)?)?;
+        let unpadded = match source {
+            BlobSource::Mailbox => padding::unpad_ratchet(&padded)?,
+            BlobSource::IntroQueue => padding::unpad_ratchet_intro(&padded)?,
+        };
+        let payload = OpenedPayload::read(unpadded)?;
         let provenance = session.provenance();
         session.commit_record(store)?;
         Ok(OpenOutcome::bound(payload, None, provenance))
     }
-
-    /// Opens one mailbox blob: reads the envelope, decrypts with the session
-    /// of its sender (starting one for a first message) and removes the
-    /// padding that was applied to the plaintext.
-    ///
-    /// The held prekeys are borrowed for a first message and never moved: a
-    /// garbled, replayed or forged first blob, or one with bad padding, costs
-    /// the inbox nothing (card PS-163). A successful open leaves the spent
-    /// one-time prekey in the set until the caller removes it; the outcome
-    /// names it only when this open was a fresh accept (see [`OpenOutcome`]).
-    ///
-    /// # Errors
-    /// A [`CoreError`] for malformed padding or envelope, a ciphertext that
-    /// does not authenticate, or a replay (the session of its sender, or a
-    /// one-time prekey no longer held, refuse it).
-    pub fn open(&mut self, account: &Account, blob: &[u8]) -> Result<OpenOutcome, CoreError> {
-        let envelope = Envelope::decode(blob)?;
-        let sender = AccountId::of(&envelope.sender_identity);
-        let key = (sender, envelope.sender_device);
-        if let Some(session) = self.sessions.get_mut(&key) {
-            let padded = session.decrypt(&envelope.ciphertext)?;
-            return Ok(OpenOutcome::raw(remove_padding(&padded)?, None));
-        }
-        let mut session = Session::accept(
-            &account.identity()?,
-            &self.prekeys,
-            &sender,
-            envelope.sender_device,
-            Arc::clone(&self.clock),
-        )?;
-        let padded = session.decrypt(&envelope.ciphertext)?;
-        let plaintext = remove_padding(&padded)?;
-        let spent_one_time_prekey = first_message_one_time_prekey_id(&envelope.ciphertext)?;
-        self.sessions.insert(key, session);
-        Ok(OpenOutcome::raw(plaintext, spent_one_time_prekey))
-    }
-}
-
-/// The payload of a decrypted plain ratchet padded plaintext (padding version
-/// 2, ADR 0011 section 2.6), in a wiped-on-drop buffer.
-fn remove_padding(padded: &[u8]) -> Result<Zeroizing<Vec<u8>>, CoreError> {
-    Ok(Zeroizing::new(padding::unpad_ratchet(padded)?.to_vec()))
 }
 
 #[cfg(test)]

@@ -193,9 +193,10 @@ fn a_session_with_the_revoked_holder_of_an_id_is_never_used_for_the_new_holder()
     ));
 }
 
-/// Negative control: with the account-only address (what libsignal alone
-/// gives), the new holder of id 2 has the old holder's address, and the old
-/// session is found and used.
+/// Negative control, kept under its name (ADR 0011 section 2.6 cites it): with
+/// the account-only address (what libsignal alone gives, reached here through
+/// the crate-private `initiate_at`), the new holder of id 2 has the old
+/// holder's address, and the old session is found and used.
 #[test]
 fn with_account_only_addresses_the_new_holder_would_get_the_old_session() {
     let alice = account(b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc");
@@ -208,16 +209,19 @@ fn with_account_only_addresses_the_new_holder_would_get_the_old_session() {
         clock().as_ref(),
     )
     .expect("bundle");
-    let mut session = Session::initiate_with_registration_id(
+    let new_holder_address = protocol_address(&bob_account, device(2)).expect("address");
+    // The only way left to name a device by account and device id alone: the
+    // crate-private handshake step, which no public constructor reaches.
+    let mut session = Session::initiate_at(
         &alice.identity,
         device(1),
         RegistrationId::generate(),
         &bob_account,
+        new_holder_address.clone(),
         &bundle,
         clock(),
     )
     .expect("initiate");
-    let new_holder_address = protocol_address(&bob_account, device(2)).expect("address");
     assert_eq!(new_holder_address, session.remote);
     let found = run_ready(session.sessions.load_session(&new_holder_address))
         .expect("ready")

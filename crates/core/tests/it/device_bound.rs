@@ -603,6 +603,22 @@ fn a_resumed_session_that_only_a_first_message_bound_seals_nothing() {
     let refused = Some(CoreError::Crypto(CryptoError::SessionNotSendReady));
     assert_eq!(plain.err(), refused);
     assert_eq!(framed.err(), refused);
+
+    // The refusal is the first statement of each seal call: an empty text, which
+    // the payload envelope would refuse with its own error, is refused for the
+    // session first. A refusal deleted from either call shows here as another
+    // error.
+    assert_eq!(conversation.seal(b"").err(), refused);
+    assert_eq!(
+        conversation
+            .seal_from_device(
+                &OutgoingPayload::text(b""),
+                SizeClass::MailboxPut,
+                &bob.sending(),
+            )
+            .err(),
+        refused
+    );
 }
 
 #[test]

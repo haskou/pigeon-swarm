@@ -10,28 +10,21 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::sync::Arc;
 
 use pigeon_crypto::{clock::Clock, mailbox_registration::MailboxRegistration};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    DeviceAccount, Libp2pConnector, MailboxVault, Messenger, NodeRoles, SharedVault,
+    Libp2pConnector, MailboxVault as _, Messenger, NodeRoles, Profile,
     error::{SdkError, TransportError},
     libp2p_node::{ClassN, ClassU, Libp2pNode},
-    messenger::MIN_RECEIVE_POLL_INTERVAL,
     port::{OutboundNode as _, OwnMailboxNode as _},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 mod support;
-use support::{TestProfile, message, node_process::NodeProcess};
+use support::{TestProfile, node_process::NodeProcess};
 
 // The intro queue of a device (PS-996). Separate files in this binary, so the
 // node and the helpers above are shared and no new test binary is made.
@@ -40,7 +33,6 @@ mod intro;
 #[path = "node_wire/intro_misbehaving_peer.rs"]
 mod intro_misbehaving_peer;
 
-const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
 const MARKER: &[u8] = b"PS501-WIRE-MARKER-3b7e90a2";
 
@@ -74,46 +66,12 @@ fn record_of(mailbox: &OwnMailbox) -> MailboxRegistration {
     .unwrap()
 }
 
-/// A device on the real connector: its messenger and the vault of its keys.
-struct Device {
-    messenger: Messenger<Libp2pConnector>,
-    vault: SharedVault,
-    /// Whether the vault records the registrations a node accepted.
-    record_registrations: Arc<AtomicBool>,
-    profile: TestProfile,
-}
-
-impl Device {
-    fn new(seed: &[u8; 64]) -> Self {
-        Self::on(seed, TestProfile::new())
-    }
-
-    fn on(seed: &[u8; 64], profile: TestProfile) -> Self {
-        let device = profile.device_state();
-        let test_vault = profile.vault();
-        let record_registrations = test_vault.registration_record_switch();
-        let vault = SharedVault::new(test_vault);
-        let messenger = Messenger::new(
-            Libp2pConnector,
-            DeviceAccount::from_seed_bytes(seed, device.registration_id()).unwrap(),
-            vault.clone(),
-            Arc::new(SystemClock),
-        );
-        Self {
-            messenger,
-            vault,
-            record_registrations,
-            profile,
-        }
-    }
-
-    fn restarted(self, seed: &[u8; 64]) -> Self {
-        Self::on(seed, self.profile)
-    }
-
-    fn mailbox(&self) -> OwnMailbox {
-        self.vault.load(&public()).unwrap().expect("a mailbox")
-    }
+/// The profile of `seed` in a folder of its own, made the way the product makes
+/// one (Argon2id at its production cost), and the clock a messenger over it
+/// reads.
+fn profile_of(seed: &[u8; 64]) -> (tempfile::TempDir, Profile) {
+    let (directory, profile, _authorization) = support::confirmed_profile_for_seed(seed);
+    (directory, profile)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -141,44 +99,6 @@ async fn a_mailbox_is_registered_written_and_read_with_its_own_keys_on_a_real_no
     let blobs = own.fetch(mailbox.mailbox_key()).await.unwrap();
 
     assert_eq!(blobs, vec![MARKER.to_vec()]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_message_crosses_two_real_nodes_and_the_second_never_holds_the_mailbox() {
-    let (first, second) = (NodeProcess::spawn(), NodeProcess::spawn());
-    let (first_address, second_address) = (first.address(), second.address());
-    let alice = Device::new(ALICE_SEED);
-    let bob = Device::new(BOB_SEED);
-    let bob_roles = roles(&[&first_address, &second_address]);
-    let (mut bob_inbox, bob_card) = bob
-        .messenger
-        .publish_inbox(&public(), &bob_roles)
-        .await
-        .unwrap();
-
-    alice
-        .messenger
-        .send(&bob_card, MARKER, bob.mailbox().write_key())
-        .await
-        .unwrap();
-    let received = bob_inbox
-        .receive(Duration::from_secs(20), MIN_RECEIVE_POLL_INTERVAL)
-        .await
-        .map(message)
-        .unwrap();
-
-    assert!(bob_roles.is_split());
-    assert_eq!(bob_card.node_address(), first_address);
-    assert_eq!(received.as_slice(), MARKER);
-    // The class N node never saw the mailbox.
-    let mut other = Libp2pNode::<ClassU>::connect(&second_address)
-        .await
-        .unwrap();
-    let on_other = other.fetch(bob.mailbox().mailbox_key()).await;
-    assert_eq!(
-        on_other.err(),
-        Some(TransportError::Rejected(ErrorCode::Denied))
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -298,10 +218,10 @@ async fn a_write_with_a_timestamp_outside_the_replay_window_reports_the_node_tim
 async fn a_node_closed_to_new_mailboxes_is_reported_as_closed_and_the_owner_does_not_rotate() {
     let node = NodeProcess::spawn_with(&[]);
     let address = node.address();
-    let bob = Device::new(BOB_SEED);
+    let (_directory, bob) = profile_of(BOB_SEED);
+    let messenger = Messenger::new(Libp2pConnector, &bob, Arc::new(SystemClock)).unwrap();
 
-    let result = bob
-        .messenger
+    let result = messenger
         .publish_inbox(&public(), &roles(&[&address]))
         .await;
 
@@ -311,76 +231,53 @@ async fn a_node_closed_to_new_mailboxes_is_reported_as_closed_and_the_owner_does
             ErrorCode::RegistrationClosed
         )))
     );
-    assert_eq!(bob.mailbox().registration_version(), 1);
+    let stored = bob.load(&public()).unwrap().expect("a mailbox");
+    assert_eq!(stored.registration_version(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_finds_the_mailbox_registered_and_the_node_still_serves_it_with_the_same_keys() {
     let node = NodeProcess::spawn();
     let address = node.address();
-    let bob = Device::new(BOB_SEED);
-    let (_inbox, first_card) = bob
-        .messenger
+    let (directory, bob) = profile_of(BOB_SEED);
+    let first_id = {
+        let messenger = Messenger::new(Libp2pConnector, &bob, Arc::new(SystemClock)).unwrap();
+        let _inbox = messenger
+            .publish_inbox(&public(), &roles(&[&address]))
+            .await
+            .unwrap();
+        bob.load(&public())
+            .unwrap()
+            .expect("a mailbox")
+            .mailbox_id()
+    };
+    drop(bob);
+
+    // The restart: the same file, opened again.
+    let bob = Profile::open(
+        &directory.path().join("confirmation.db"),
+        support::CONFIRMATION_PASSWORD,
+    )
+    .unwrap();
+    let messenger = Messenger::new(Libp2pConnector, &bob, Arc::new(SystemClock)).unwrap();
+    let mut inbox = messenger
         .publish_inbox(&public(), &roles(&[&address]))
         .await
         .unwrap();
 
-    let bob = bob.restarted(BOB_SEED);
-    let (mut inbox, second_card) = bob
-        .messenger
-        .publish_inbox(&public(), &roles(&[&address]))
-        .await
-        .unwrap();
-
-    assert_eq!(first_card.mailbox_id(), second_card.mailbox_id());
-    assert_eq!(bob.mailbox().registration_version(), 1);
+    let stored = bob.load(&public()).unwrap().expect("a mailbox");
+    assert_eq!(stored.mailbox_id(), first_id);
+    assert_eq!(stored.registration_version(), 1);
+    // The node serves the mailbox to its own key: the read of the mailbox is
+    // answered, empty. `Receiver::poll` also reads the intro queue, which this
+    // node serves only for a device that published its records, and this
+    // profile never did, so the node answers that read `DENIED`: one source
+    // refused, the other answered, the poll is `Ok(None)` and the refusal is
+    // reported by the receiver, not lost.
     assert!(inbox.poll().await.unwrap().is_none());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_version_the_node_holds_with_other_bytes_makes_the_owner_rotate_and_the_old_write_key_stops_working()
- {
-    let node = NodeProcess::spawn();
-    let address = node.address();
-    let alice = Device::new(ALICE_SEED);
-    let bob = Device::new(BOB_SEED);
-    // The crash between the node's answer and the device's record of it.
-    bob.record_registrations.store(false, Ordering::SeqCst);
-    let (_inbox, _card) = bob
-        .messenger
-        .publish_inbox(&public(), &roles(&[&address]))
-        .await
-        .unwrap();
-    let first_version = bob.mailbox();
-    let bob = bob.restarted(BOB_SEED);
-
-    let (mut inbox, card) = bob
-        .messenger
-        .publish_inbox(&public(), &roles(&[&address]))
-        .await
-        .unwrap();
-
-    let rotated = bob.mailbox();
-    assert_eq!(rotated.registration_version(), 2);
-    alice
-        .messenger
-        .send(&card, MARKER, rotated.write_key())
-        .await
-        .unwrap();
-    let stale = alice
-        .messenger
-        .send(&card, MARKER, first_version.write_key())
-        .await;
+    assert_eq!(inbox.last_mailbox_error(), None);
     assert_eq!(
-        stale.err(),
-        Some(SdkError::Transport(TransportError::Rejected(
-            ErrorCode::Denied
-        )))
+        inbox.last_intro_error(),
+        Some(&TransportError::Rejected(ErrorCode::Denied))
     );
-    let received = inbox
-        .receive(Duration::from_secs(20), MIN_RECEIVE_POLL_INTERVAL)
-        .await
-        .map(message)
-        .unwrap();
-    assert_eq!(received.as_slice(), MARKER);
 }

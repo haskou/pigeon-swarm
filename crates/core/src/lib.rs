@@ -8,7 +8,6 @@
 //!
 //! - [`account`]: the identity of a device, derived from the recovery seed;
 //! - [`device_id`]: the id a new device of an account takes;
-//! - [`contact`]: the public card a device hands out so others can write to it;
 //! - [`envelope`]: what travels inside a mailbox blob next to the ciphertext;
 //! - [`frame`]: what a session-starting message carries inside its padded
 //!   plaintext: the session binding and the sender's signed records;
@@ -23,13 +22,12 @@
 //!   grant, or both), written into a `SecretPayload` and read back;
 //! - [`outbound`] and [`inbox`]: the sending and the receiving state machines.
 //!
-//! Module graph, without cycles: [`padding`], [`envelope`], [`frame`], [`contact`] ←
+//! Module graph, without cycles: [`padding`], [`envelope`], [`frame`] ←
 //! [`error`] ← [`payload`], [`account`] ← [`outbound`], [`inbox`].
 
 #![deny(missing_docs)]
 
 pub mod account;
-pub mod contact;
 pub mod device_id;
 pub mod envelope;
 pub mod error;

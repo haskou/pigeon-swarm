@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The private prekey keys while they wait for `Session::accept`: one-time,
+//! The private prekey keys while they wait for `Session::accept_from_device`: one-time,
 //! signed and Kyber, each in a wiped heap block (ADR 0001 section 3 `[A15]`).
 //!
 //! libsignal's prekey records keep the private key in a plain `Vec<u8>`, so
@@ -25,7 +25,7 @@ pub(super) mod codec;
 /// libsignal's `PreKeyRecord` keeps the private key in a plain `Vec<u8>` that
 /// is not wiped on drop and is `Clone` and `Debug`, and its `KeyPair` and
 /// `PrivateKey` are `Copy`. So this crate builds the record only at the moment
-/// of [`crate::session::Session::accept`] (`to_record`); until then the
+/// of [`crate::session::Session::accept_from_device`] (`to_record`); until then the
 /// secret exists only here. What libsignal holds from that point on is a
 /// residual risk (ADR 0001 section 3).
 pub(crate) struct OneTimePrekeySecret {

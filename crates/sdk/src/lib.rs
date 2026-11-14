@@ -72,6 +72,7 @@
 
 #![deny(missing_docs)]
 
+pub mod contact_card;
 pub mod contacts;
 mod device_account;
 pub mod directory;
@@ -103,6 +104,7 @@ mod test_files;
 mod test_signing;
 pub(crate) mod transport;
 
+pub use contact_card::{ContactCard, ContactCardError};
 pub use contacts::StoredContact;
 pub use device_account::DeviceAccount;
 pub use identity::{
@@ -116,7 +118,7 @@ pub use mailbox_vault::{DatabaseVault, MailboxVault, SharedVault};
 pub use messenger::{Messenger, Receiver};
 pub use node_roles::NodeRoles;
 pub use peer::{PeerPins, ResolvedPeer, resolve_peer};
-pub use pigeon_core::{contact::ContactCard, own_list::VerifiedOwnList, payload::SizeClass};
+pub use pigeon_core::{own_list::VerifiedOwnList, payload::SizeClass};
 pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
 pub use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNoticeKind,

@@ -21,7 +21,7 @@ use pigeon_core::{
     error::CoreError,
     inbox::{Inbox, OpenOutcome},
     outbound::{OutboundConversation, SendingDevice},
-    payload::{OutgoingPayload, SizeClass},
+    payload::{BlobSource, OutgoingPayload, SizeClass},
     registration::{FIRST_VERSION, first_records, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
@@ -235,8 +235,19 @@ impl TestInbox {
         blob: &[u8],
         sender: &RemoteDevice,
     ) -> Result<OpenOutcome, CoreError> {
+        self.open_established_from(receiver, blob, sender, BlobSource::Mailbox)
+    }
+
+    /// [`TestInbox::open_established`] for a blob read from `source`.
+    pub fn open_established_from(
+        &mut self,
+        receiver: &Peer,
+        blob: &[u8],
+        sender: &RemoteDevice,
+        source: BlobSource,
+    ) -> Result<OpenOutcome, CoreError> {
         self.inbox
-            .open_established(&receiver.account, blob, sender, &mut self.sessions)
+            .open_established(&receiver.account, blob, sender, &mut self.sessions, source)
     }
 }
 

@@ -14,6 +14,10 @@
 //! device that holds its own records, and a newly linked device keeps none yet
 //! (the first send of a linked device is a later card), so the gate is the
 //! observable point here; the seal that follows it is not.
+//!
+//! The same linked device is the second recipient of a send to the account's
+//! card, which shows what a send does when no card node takes the ticket of one
+//! device of the account (ADR 0021 section 2.7).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -36,8 +40,8 @@ use pigeon_crypto::{
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    Confirmation, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Profile,
-    PublishRequest, SEED_GROUP_LEN, SizeClass, begin_identity,
+    Confirmation, ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _,
+    Messenger, NodeRoles, Profile, PublishRequest, SEED_GROUP_LEN, SizeClass, begin_identity,
     directory::DirectoryClient,
     error::{GrantRefusal, SdkError},
     libp2p_node::{ClassU, Libp2pNode},
@@ -45,18 +49,24 @@ use pigeon_sdk::{
         CarriedGrant, CodeOrigin, GrantSender, NewDeviceLinking, NodeAddresses, OwnDevice,
         ReplyOutcome, StepFour, WaitEnd, Watch,
     },
-    new_device_draft::{DraftEnvironment, MemoryDrafter},
+    messenger::{Delivery, DeviceUnreachable, MIN_RECEIVE_POLL_INTERVAL},
+    new_device_draft::{DraftEnvironment, MemoryDrafter, publish_new_device_keys},
     port::{DirectoryConnector, OwnMailboxNode as _},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
-use crate::support::node_process::NodeProcess;
+use crate::support::{message, node_process::NodeProcess, recording_connector::Recording};
 
 const NETWORK: &[u8] = b"public";
 /// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
 const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "linked correspondents test password";
 const NEW_DEVICE_PASSWORD: &str = "linked correspondents new device password";
+/// The one-time prekeys the linked device publishes: one per first message it
+/// is sent in these tests.
+const NEW_DEVICE_PREKEYS: usize = 3;
+/// How long a device waits for a message in its mailbox or intro queue.
+const MESSAGE_WAIT: Duration = Duration::from_secs(30);
 
 fn network() -> NetworkId {
     NetworkId::new(NETWORK.to_vec()).unwrap()
@@ -318,8 +328,8 @@ async fn list_the_new_device(existing: &Party, mailbox: &OwnMailbox, address: &s
 }
 
 /// Links a new device to `existing` through the node at `address`, the way F06
-/// does with one node for everything, and returns the path of the profile the
-/// activation wrote.
+/// does with one node for everything, publishes its bundle and one-time prekeys
+/// there, and returns the path of the profile the activation wrote.
 async fn link_new_device(
     existing: &Party,
     address: &str,
@@ -353,7 +363,19 @@ async fn link_new_device(
         panic!("the verified listing lists the device");
     };
     let path = folder.join("new-device.db");
-    drop(tokio::task::block_in_place(|| drafter.activate(&linked, &path)).expect("activation"));
+    let profile =
+        tokio::task::block_in_place(|| drafter.activate(&linked, &path)).expect("activation");
+    publish_new_device_keys(
+        &linked,
+        &profile,
+        &Libp2pConnector,
+        address,
+        NEW_DEVICE_PREKEYS,
+        &SystemClock,
+    )
+    .await
+    .expect("the bundle and the one-time prekeys of the new device are published");
+    drop(profile);
     path
 }
 
@@ -442,4 +464,113 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
         !matches!(admitted, Err(SdkError::GrantNotSent(_))),
         "the gate let the correspondent of the existing device through"
     );
+}
+
+/// ADR 0021 section 2.7: a send to an account walks the card nodes for each
+/// device of the account. A device that no card node takes the ticket of is
+/// reported as unreachable, with no cause, and the other devices are sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are_sent() {
+    let (_node, address) = node();
+    let existing = Party::published_at(&address).await;
+    let sender = Party::published_at(&address).await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = link_new_device(&existing, &address, folder.path(), 0).await;
+    let linked = Profile::open(&path, NEW_DEVICE_PASSWORD.as_bytes()).unwrap();
+    let (first, second) = (existing.device, linked.device_id());
+    assert_eq!(
+        (first, second),
+        (DeviceId::new(1).unwrap(), DeviceId::new(2).unwrap())
+    );
+    let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
+    let card = ContactCard::new(&existing.account_id, std::slice::from_ref(&address)).unwrap();
+    let recording = Recording::new();
+    let sending =
+        Messenger::new(recording.clone(), &sender.profile, Arc::new(SystemClock)).unwrap();
+    let mut outbox = sending.publish_inbox(&network(), &roles).await.unwrap();
+    // The node takes no ticket for the first device of the account.
+    recording.refuse_intro_for(first);
+
+    let report = sending
+        .send(&mut outbox, &card, &network(), b"to both devices")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        report.devices(),
+        &[
+            (
+                first,
+                Delivery::Unreachable(DeviceUnreachable { device: first })
+            ),
+            (second, Delivery::Intro),
+        ]
+    );
+    assert!(!report.delivered_to_all());
+    // The other device got the message in its intro queue.
+    let receiving = Messenger::new(Libp2pConnector, &linked, Arc::new(SystemClock)).unwrap();
+    let mut inbox = receiving.publish_inbox(&network(), &roles).await.unwrap();
+    assert_eq!(
+        message(
+            inbox
+                .receive(MESSAGE_WAIT, MIN_RECEIVE_POLL_INTERVAL)
+                .await
+                .unwrap()
+        )
+        .as_slice(),
+        b"to both devices"
+    );
+}
+
+/// A newly linked device keeps no records of its own yet (its first send is a
+/// later card), so a send from it fails closed: for every device of the
+/// recipient a typed failure that a later send may retry, and nothing reaches
+/// a node that would spend a prekey or a ticket or write a blob.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_linked_device_without_its_own_records_sends_nothing_and_spends_no_prekey_or_ticket() {
+    let (_node, address) = node();
+    let existing = Party::published_at(&address).await;
+    let friend = Party::published_at(&address).await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = link_new_device(&existing, &address, folder.path(), 0).await;
+    let linked = Profile::open(&path, NEW_DEVICE_PASSWORD.as_bytes()).unwrap();
+    let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
+    let card = ContactCard::new(&friend.account_id, std::slice::from_ref(&address)).unwrap();
+    let recording = Recording::new();
+    let sending = Messenger::new(recording.clone(), &linked, Arc::new(SystemClock)).unwrap();
+    let mut outbox = sending.publish_inbox(&network(), &roles).await.unwrap();
+    recording.clear();
+
+    let sent = sending
+        .send(
+            &mut outbox,
+            &card,
+            &network(),
+            b"from a device with no records",
+        )
+        .await
+        .unwrap();
+    // The same device accepts the friend: the grant-only message is sealed by
+    // the same path and fails closed the same way.
+    let accepted = sending
+        .accept(&mut outbox, &card, &network())
+        .await
+        .unwrap();
+
+    for report in [&sent, &accepted] {
+        assert_eq!(
+            report.devices(),
+            &[(
+                friend.device,
+                Delivery::Failed(SdkError::OwnRecordsNotPublished)
+            )]
+        );
+        assert!(!report.delivered_to_all());
+    }
+    let costly: Vec<_> = recording
+        .events()
+        .into_iter()
+        .filter(|event| ["fetch_bundle", "send_intro", "put"].contains(&event.what))
+        .collect();
+    assert_eq!(costly, [], "no bundle fetch, no ticket, no Put");
 }

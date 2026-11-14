@@ -23,6 +23,7 @@ use std::{
 };
 
 use pigeon_crypto::{
+    identity_records::device_list::RemoteDevice,
     mailbox_key::MailboxKey,
     mailbox_read_proof::MailboxReadProof,
     mailbox_registration::{MailboxRegistration, VersionFloor},
@@ -30,8 +31,11 @@ use pigeon_crypto::{
 };
 use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    error::TransportError,
-    port::{NodeConnector, OutboundNode, OwnMailboxNode},
+    error::{IntroSendError, TransportError},
+    port::{
+        DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OutboundNode, OwnIntroQueue,
+        OwnMailboxNode, ViaClient,
+    },
 };
 
 /// The connection class a request travelled on.
@@ -62,10 +66,14 @@ struct Node {
     /// The highest version of a removed registration (ADR 0021 section 2.3).
     tombstones: HashMap<MailboxId, u64>,
     blobs: HashMap<MailboxId, Vec<Vec<u8>>>,
+    /// The intro queues, by account and device id.
+    intro: HashMap<([u8; 32], u8), Vec<Vec<u8>>>,
     /// The timestamp each stored blob arrived with.
     timestamps: Vec<u64>,
     /// `Some(code)`: refuse every `register` with this code.
     refuse_registrations_with: Option<ErrorCode>,
+    /// Refuse every intro ticket.
+    refuses_intro: bool,
 }
 
 #[derive(Default)]
@@ -131,6 +139,28 @@ impl FakeNetwork {
             .get(address)
             .map(|node| node.timestamps.clone())
             .unwrap_or_default()
+    }
+
+    /// The blobs the intro queue of device `device` of `account` holds at
+    /// `address`.
+    pub fn intro_queue(&self, address: &str, account: [u8; 32], device: u8) -> Vec<Vec<u8>> {
+        let state = self.0.lock().unwrap();
+        state
+            .nodes
+            .get(address)
+            .and_then(|node| node.intro.get(&(account, device)).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Makes the node at `address` refuse every intro ticket, as a node that
+    /// does not serve the device does.
+    pub fn refuse_intro(&self, address: &str) {
+        let mut state = self.0.lock().unwrap();
+        state
+            .nodes
+            .entry(address.to_owned())
+            .or_default()
+            .refuses_intro = true;
     }
 
     /// Puts a blob into a mailbox without a proof, as a replica or a bug would.
@@ -262,6 +292,69 @@ impl OutboundNode for Link {
             node.timestamps.push(timestamp_ms);
             Ok(())
         })
+    }
+}
+
+impl IntroNode for Link {
+    async fn send_intro(
+        &mut self,
+        device: &RemoteDevice,
+        blob: Vec<u8>,
+        _permit: pigeon_sdk::port::SendPermit<'_>,
+    ) -> Result<(), IntroSendError> {
+        assert_eq!(self.class, Class::Outbound, "intro on a class U connection");
+        self.with_node("send_intro", |node| {
+            if node.refuses_intro {
+                return Err(IntroSendError::TicketRefused);
+            }
+            node.intro
+                .entry((*device.account_id().as_bytes(), device.device_id().get()))
+                .or_default()
+                .push(blob);
+            Ok(())
+        })
+    }
+
+    async fn read_own_intro(
+        &mut self,
+        own: &OwnIntroQueue<'_>,
+        _permit: pigeon_sdk::port::SendPermit<'_>,
+    ) -> Result<Vec<Vec<u8>>, TransportError> {
+        assert_eq!(
+            self.class,
+            Class::Outbound,
+            "intro read on a class U connection"
+        );
+        let key = (*own.account_id().as_bytes(), own.device_id().get());
+        Ok(self.with_node("read_intro", |node| {
+            node.intro.get(&key).cloned().unwrap_or_default()
+        }))
+    }
+}
+
+/// The directory of the stand-in nodes: none. The tests that need one use the
+/// real node (`tests/it/send.rs`).
+pub struct NoDirectory;
+
+impl DirectoryNode for NoDirectory {
+    fn node_peer_id(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    async fn request(
+        &mut self,
+        _request: pigeon_net::directory::DirectoryRequest,
+        _via: &ViaClient,
+    ) -> Result<pigeon_net::directory::DirectoryResponse, TransportError> {
+        Err(TransportError::TimedOut)
+    }
+}
+
+impl DirectoryConnector for FakeNetwork {
+    type Node = NoDirectory;
+
+    async fn connect_directory(&self, _address: &str) -> Result<NoDirectory, TransportError> {
+        Ok(NoDirectory)
     }
 }
 

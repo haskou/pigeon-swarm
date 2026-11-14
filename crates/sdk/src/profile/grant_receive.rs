@@ -123,7 +123,7 @@ impl Profile {
     /// otherwise.
     pub(super) fn keep_received_grant(
         &self,
-        provenance: Option<SessionProvenance>,
+        provenance: SessionProvenance,
         source: &GrantSource<'_>,
         grant: &ReceivedWriteGrant,
     ) {
@@ -141,12 +141,12 @@ impl Profile {
     /// Steps 1 to 5 of the receive gate, in that order.
     fn admits(
         &self,
-        provenance: Option<SessionProvenance>,
+        provenance: SessionProvenance,
         source: &GrantSource<'_>,
         grant: &ReceivedWriteGrant,
     ) -> bool {
         let network = grant.network_id();
-        provenance == Some(SessionProvenance::SendReady)
+        provenance == SessionProvenance::SendReady
             && source.held_holder == Some(source.sender)
             && source.sender_networks.contains(network)
             && own_mailboxes::networks(&self.database).is_ok_and(|own| own.contains(network))

@@ -40,8 +40,8 @@ impl Session {
     ///
     /// `one_time_prekey` is the one the node handed out, or `None` when its
     /// pool was empty (ADR 0014 section 2.7). `registration_id` is the
-    /// device's own (spec §3.2), as in
-    /// [`Session::initiate_with_registration_id`].
+    /// device's own (spec §3.2): created once, kept with the device state and
+    /// announced in every session the device starts.
     ///
     /// # Errors
     ///

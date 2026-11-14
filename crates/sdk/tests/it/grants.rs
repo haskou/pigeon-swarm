@@ -35,12 +35,12 @@ const NETWORK: &[u8] = b"public";
 const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "grants test password";
 
-fn network() -> NetworkId {
+pub(crate) fn network() -> NetworkId {
     NetworkId::new(NETWORK.to_vec()).unwrap()
 }
 
 /// A node that takes the records of new identities of the network `public`.
-fn node() -> (NodeProcess, String) {
+pub(crate) fn node() -> (NodeProcess, String) {
     let node = NodeProcess::spawn_with(&[
         "--allow-new-mailboxes",
         "--max-mailboxes",
@@ -63,18 +63,18 @@ async fn directory_of(
 
 /// One account's first device, a contact of the other: its profile and the
 /// handle the SDK takes.
-struct Contact {
-    profile: Profile,
+pub(crate) struct Contact {
+    pub(crate) profile: Profile,
     handle: DeviceAccount,
-    account_id: AccountId,
-    device: DeviceId,
+    pub(crate) account_id: AccountId,
+    pub(crate) device: DeviceId,
     _directory: tempfile::TempDir,
 }
 
 impl Contact {
     /// A new account created and published at `address` the way F01 does,
     /// then reopened with its password alone, with a mailbox in `public`.
-    async fn published_at(address: &str) -> Self {
+    pub(crate) async fn published_at(address: &str) -> Self {
         let mut pending = begin_identity().unwrap();
         let group = pending.confirmation_group();
         let answer = pending

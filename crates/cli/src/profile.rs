@@ -15,7 +15,7 @@ use pigeon_platform::{
     terminal::{Echo, SecretLines},
 };
 use pigeon_sdk::{
-    DeviceAccount, Profile, ProfileError, RecoveryError, SharedVault,
+    Profile, ProfileError, RecoveryError,
     profile::{FirstRunChoice, KeyProtection, KeyStoreClass},
 };
 use zeroize::Zeroizing;
@@ -57,19 +57,10 @@ use crate::{
 pub fn open_profile(
     args: &ProfileArgs,
     input: &mut Input,
-) -> Result<(OpenedProfile, NoticeReporter), CommandError> {
+) -> Result<(Profile, NoticeReporter), CommandError> {
     let profile = unlock_profile(args, input)?;
     let notices = notice_reporter(&profile)?;
-    // The device id comes from the profile, so a device that is not the first
-    // of its account sends and receives as the device it is.
-    let account = profile.device_account()?;
-    Ok((
-        OpenedProfile {
-            account,
-            vault: SharedVault::new(profile),
-        },
-        notices,
-    ))
+    Ok((profile, notices))
 }
 
 /// Opens the profile of `args` with the password alone, as [`open_profile`]
@@ -208,15 +199,6 @@ pub fn notice_reporter(profile: &Profile) -> Result<NoticeReporter, CommandError
         .own_device_events()
         .map(NoticeReporter::new)
         .ok_or(CommandError::NoticeStreamTaken)
-}
-
-/// What a command takes from the profile it opened.
-pub struct OpenedProfile {
-    /// The account of the seed as this device: the device id and the registration
-    /// id of the profile (spec §3.2, ADR 0025 A9).
-    pub account: DeviceAccount,
-    /// The sealed mailbox keys of this device.
-    pub vault: SharedVault,
 }
 
 /// The password of the profile that `create-identity` makes: the first line of
@@ -432,7 +414,10 @@ mod tests {
             &mut from_stdin(&format!("{PASSWORD}\nm"), true),
         )
         .unwrap();
-        let typed_ids = (typed.account.registration_id(), typed.account.device_id());
+        let typed_ids = (
+            typed.device_account().unwrap().registration_id(),
+            typed.device_account().unwrap().device_id(),
+        );
         // One handle per profile file: the first is closed before the second.
         drop(typed);
         let (from_file, _file_notices) = open_profile(
@@ -444,8 +429,8 @@ mod tests {
         assert_eq!(
             typed_ids,
             (
-                from_file.account.registration_id(),
-                from_file.account.device_id()
+                from_file.device_account().unwrap().registration_id(),
+                from_file.device_account().unwrap().device_id()
             )
         );
     }
@@ -462,12 +447,17 @@ mod tests {
         )
         .unwrap();
 
-        let expected =
-            DeviceAccount::from_seed_bytes(SEED.as_bytes(), opened.account.registration_id())
-                .unwrap()
-                .account_id()
-                .unwrap();
-        assert_eq!(opened.account.account_id().unwrap(), expected);
+        let expected = pigeon_sdk::DeviceAccount::from_seed_bytes(
+            SEED.as_bytes(),
+            opened.device_account().unwrap().registration_id(),
+        )
+        .unwrap()
+        .account_id()
+        .unwrap();
+        assert_eq!(
+            opened.device_account().unwrap().account_id().unwrap(),
+            expected
+        );
     }
 
     #[test]

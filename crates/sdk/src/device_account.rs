@@ -13,8 +13,8 @@
 //! The handle has no `Debug`, `Clone`, `Display` or `Serialize`, and no
 //! conversion to or from the core account: the ways to a core account, to the
 //! seed and to the identity key are the `pub(crate)` accessors `account`,
-//! `into_account`, `seed` and `identity`, so only code in this crate can
-//! reach the keys. The seed inside wipes on drop; the handle needs no marker
+//! `seed` and `identity`, which lend and never hand the account over by value,
+//! so only code in this crate can reach the keys. The seed inside wipes on drop; the handle needs no marker
 //! of its own for that.
 
 use pigeon_core::account::Account;
@@ -45,11 +45,6 @@ impl DeviceAccount {
     /// The core account, for the SDK operations that sign or derive with it.
     pub(crate) const fn account(&self) -> &Account {
         &self.account
-    }
-
-    /// The core account, moved out: the messenger keeps the one it is given.
-    pub(crate) fn into_account(self) -> Account {
-        self.account
     }
 
     /// The seed, borrowed, for the writer of the provisioning of a new device

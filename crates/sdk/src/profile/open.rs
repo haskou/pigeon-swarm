@@ -62,6 +62,31 @@ impl Profile {
         Self::open_or_create_with_budget(database_path, password, seed_bytes, UnlockBudget::DEFAULT)
     }
 
+    /// As [`Profile::open_or_create`], with a linking state that reads `clock`
+    /// and times the wait for a reply (value LV10 of ADR 0025) on `monotonic`
+    /// instead of the platform clocks: for a test that moves time by hand. The
+    /// clocks are chosen here, before the profile exists, so no handle of the
+    /// linking state can come from an earlier state: the profile has no call
+    /// that replaces its one state afterwards (rule A1 of ADR 0025 section
+    /// 2.8.4). `MonotonicClock` is sealed (PS-765), so a product build accepts
+    /// only the clocks of `pigeon-platform`.
+    ///
+    /// # Errors
+    /// As [`Profile::open_or_create`].
+    pub fn open_or_create_on_clocks(
+        database_path: &Path,
+        password: &[u8],
+        seed_bytes: &[u8],
+        clock: Arc<dyn pigeon_crypto::clock::Clock>,
+        monotonic: Arc<dyn pigeon_crypto::local_protection::MonotonicClock>,
+    ) -> Result<Self, ProfileError> {
+        let mut profile = Self::open_or_create(database_path, password, seed_bytes)?;
+        // The profile is a local of this call: nothing has borrowed or cloned
+        // its state yet, so none survives this assignment.
+        profile.linking = OwnLinking::new(clock, monotonic);
+        Ok(profile)
+    }
+
     /// As [`Profile::open_or_create`], with `budget` as the unlock time budget of
     /// the raise of the stored Argon2id memory cost (ADR 0002 section 2.5 step
     /// 3): a raised cost must keep the measured derivation time, scaled to it,

@@ -284,14 +284,7 @@ pub(crate) struct Scene {
 /// What keeps the profile of a [`Scene`] usable after it left the scene: the
 /// folder that holds its files.
 pub(crate) struct ProfileHold {
-    profile_dir: tempfile::TempDir,
-}
-
-impl ProfileHold {
-    /// The database path of the profile that was handed out of the scene.
-    pub(crate) fn database_path(&self) -> std::path::PathBuf {
-        self.profile_dir.path().join(PROFILE_FILE)
-    }
+    _profile_dir: tempfile::TempDir,
 }
 
 /// One linking from the offer to the provisioning the new device opened.
@@ -416,7 +409,12 @@ impl Scene {
             profile_dir,
             ..
         } = self;
-        (profile, ProfileHold { profile_dir })
+        (
+            profile,
+            ProfileHold {
+                _profile_dir: profile_dir,
+            },
+        )
     }
 
     /// A second linking of the same account: a new existing-device state and a

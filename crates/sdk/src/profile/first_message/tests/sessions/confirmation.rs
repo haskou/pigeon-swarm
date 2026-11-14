@@ -309,7 +309,7 @@ async fn no_reply_goes_to_a_device_the_fetched_list_revokes() {
 }
 
 #[tokio::test]
-async fn an_id_that_the_fetched_list_gives_to_another_key_gets_no_reply() {
+async fn a_reply_never_uses_a_session_created_by_a_stale_first_message_for_the_current_holder() {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
     let id_reuse = alices_revoking_list(&alice, FIRST_VERSION + 1, true);
     serve_list(&mut alice, id_reuse).await;

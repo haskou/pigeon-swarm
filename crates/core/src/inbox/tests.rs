@@ -41,7 +41,7 @@ fn clock() -> Arc<dyn Clock> {
 
 /// The sessions table in memory, behind the port of the real one.
 #[derive(Default)]
-struct MemorySessions(HashMap<String, Vec<u8>>);
+struct MemorySessions(std::collections::HashMap<String, Vec<u8>>);
 
 impl SessionRecordStore for MemorySessions {
     fn read_record(
@@ -219,16 +219,19 @@ fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
     let sealed = envelope_of(&alice, ciphertext);
 
     let opened = inbox
-        .open_established(&bob.account, &sealed, &alice.remote, &mut sessions)
+        .open_established(
+            &bob.account,
+            &sealed,
+            &alice.remote,
+            &mut sessions,
+            BlobSource::Mailbox,
+        )
         .unwrap();
 
     assert_eq!(opened.plaintext.as_slice(), b"after the reply");
     assert_eq!(opened.spent_one_time_prekey, None);
     assert!(!opened.is_control());
-    assert_eq!(
-        opened.provenance(),
-        Some(SessionProvenance::BoundNotConfirmed)
-    );
+    assert_eq!(opened.provenance(), SessionProvenance::BoundNotConfirmed);
 }
 
 #[test]
@@ -241,7 +244,13 @@ fn a_raw_payload_on_the_established_path_is_refused_and_the_record_is_kept() {
         .unwrap();
     let sealed = envelope_of(&alice, ciphertext);
 
-    let refused = inbox.open_established(&bob.account, &sealed, &alice.remote, &mut sessions);
+    let refused = inbox.open_established(
+        &bob.account,
+        &sealed,
+        &alice.remote,
+        &mut sessions,
+        BlobSource::Mailbox,
+    );
 
     assert!(matches!(refused, Err(CoreError::PayloadEnvelope(_))));
     assert!(before.is_some());
@@ -256,7 +265,13 @@ fn the_established_path_refuses_a_sender_the_envelope_does_not_name() {
         .unwrap();
     let sealed = envelope_of(&alice, ciphertext);
 
-    let refused = inbox.open_established(&bob.account, &sealed, &bob.remote, &mut sessions);
+    let refused = inbox.open_established(
+        &bob.account,
+        &sealed,
+        &bob.remote,
+        &mut sessions,
+        BlobSource::Mailbox,
+    );
 
     assert_eq!(refused.err(), Some(CoreError::SenderMismatch));
 }
@@ -267,7 +282,13 @@ fn an_unpadded_plaintext_on_the_established_path_is_refused() {
     let ciphertext = at_alice.encrypt(b"not padded").unwrap();
     let sealed = envelope_of(&alice, ciphertext);
 
-    let refused = inbox.open_established(&bob.account, &sealed, &alice.remote, &mut sessions);
+    let refused = inbox.open_established(
+        &bob.account,
+        &sealed,
+        &alice.remote,
+        &mut sessions,
+        BlobSource::Mailbox,
+    );
 
     assert!(matches!(refused, Err(CoreError::Padding(_))));
 }

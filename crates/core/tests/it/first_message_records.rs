@@ -17,7 +17,7 @@ use pigeon_core::{
     error::CoreError,
     frame::{self, FRAME_OVERHEAD_BYTES, FRAME_VERSION, FrameError},
     inbox::Inbox,
-    outbound::{OutboundConversation, SendingDevice},
+    outbound::SendingDevice,
     own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
     padding::{
         self, BUCKET_BYTES, MAX_SESSION_START_PAYLOAD_BYTES, PADDED_PLAINTEXT_BYTES, PaddingError,
@@ -27,12 +27,9 @@ use pigeon_core::{
     registration::{first_records, network_ids},
 };
 use pigeon_crypto::{
-    device::DeviceId,
     device_auth::DeviceAuthKey,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
-    prekeys::generate_prekeys_with_registration_id,
     registration_id::RegistrationId,
-    seed::Seed,
     session::{Session, binding::SessionBinding},
 };
 use support::{
@@ -299,30 +296,7 @@ fn the_plain_seal_of_a_session_starting_conversation_is_refused() {
 }
 
 #[test]
-fn the_device_bound_seal_of_an_account_only_conversation_is_refused() {
-    use pigeon_core::contact::ContactCard;
-    use pigeon_proto::mailbox::MailboxId;
-    let alice = peer(ALICE_SEED, false);
-    let bob = peer(BOB_SEED, false);
-    let card = ContactCard::new(
-        "/ip4/10.0.0.2/tcp/4001/p2p/12D3KooWExample".to_owned(),
-        MailboxId::new([7; 32]),
-        bob.bundle.public_bundle(None).unwrap(),
-    )
-    .unwrap();
-    let mut conversation = OutboundConversation::start(&alice.account, &card, clock()).unwrap();
-
-    let refused = conversation.seal_from_device(
-        &OutgoingPayload::text(b"hello"),
-        SizeClass::MailboxPut,
-        &alice.sending(),
-    );
-
-    assert_eq!(refused.err(), Some(CoreError::NotDeviceBound));
-}
-
-#[test]
-fn a_device_that_is_not_active_in_its_own_list_seals_nothing() {
+fn a_device_not_active_in_its_own_list_seals_nothing_and_returns_the_binding_error() {
     // The key and the list must agree (ADR 0011 section 2.6, I2): a standby or
     // revoked device sends nothing. Here the list is another account's.
     let alice = peer(ALICE_SEED, false);
@@ -603,65 +577,6 @@ fn an_initiator_device_id_of_zero_or_128_is_refused_before_anything_is_opened() 
         bytes[ENVELOPE_HEADER_BYTES - 1] = id;
         assert!(Inbox::peek_sender(&bytes).is_ok(), "peek {id}");
     }
-}
-
-#[test]
-fn a_message_to_a_temporary_linking_identity_is_never_opened_by_the_inbox_path() {
-    // The linking provisioning is a `PreKeySignalMessage` to the new device's
-    // temporary identity (spec section 3.2, ADR 0021 section 2.7). The inbox
-    // path opens only messages addressed to this device's own identity and
-    // prekeys: no session, no spent prekey, no way around `bind`.
-    let alice = peer(ALICE_SEED, false);
-    let mut bob = peer(BOB_SEED, true);
-    let temporary = Seed::from_provisioning(MALLORY_SEED)
-        .unwrap()
-        .identity()
-        .unwrap();
-    let temporary_account = pigeon_crypto::account::AccountId::of(&temporary.public_key().unwrap());
-    let (temporary_bundle, temporary_private) = generate_prekeys_with_registration_id(
-        &temporary,
-        DeviceId::new(1).unwrap(),
-        RegistrationId::generate(),
-        &TestClock,
-    )
-    .unwrap();
-    let mut provisioning = Session::initiate_with_registration_id(
-        &alice.account.identity().unwrap(),
-        alice.account.device_id(),
-        alice.account.registration_id(),
-        &temporary_account,
-        &temporary_bundle,
-        clock(),
-    )
-    .unwrap();
-    let sealed = Envelope {
-        sender_identity: alice.account.identity().unwrap().public_key().unwrap(),
-        sender_device: alice.account.device_id(),
-        ciphertext: provisioning.encrypt(b"provisioning").unwrap(),
-    }
-    .encode();
-    let mut inbox = bob.inbox();
-    let held_before = inbox.held_prekeys().one_time_prekey_ids();
-
-    for provisional in [None, Some(&alice.remote)] {
-        let result = open_first(&bob, &mut inbox, &sealed, provisional);
-        assert!(
-            matches!(result, Err(Refused::Core(CoreError::Crypto(_)))),
-            "the inbox path must not open it"
-        );
-    }
-    assert_eq!(inbox.held_prekeys().one_time_prekey_ids(), held_before);
-    // The control: the temporary identity's own flow opens it, and only that.
-    let mut linking = Session::accept(
-        &temporary,
-        &temporary_private,
-        alice.remote.account_id(),
-        alice.account.device_id(),
-        clock(),
-    )
-    .unwrap();
-    let ciphertext = Envelope::decode(&sealed).unwrap().ciphertext;
-    assert_eq!(&**linking.decrypt(&ciphertext).unwrap(), b"provisioning");
 }
 
 #[test]

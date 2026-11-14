@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Barrier;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pigeon_crypto::account::AccountId;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_bundle::sign_device_bundle;
@@ -29,7 +28,6 @@ use pigeon_crypto::local_protection::{
 use pigeon_crypto::password::Password;
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::seed::Seed;
-use pigeon_crypto::session::Session;
 use pigeon_platform::memory::{MemInfo, MemoryProbe};
 use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_store::database::Database;
@@ -166,28 +164,9 @@ fn the_registration_id_is_in_every_bundle_and_session_of_the_device() {
     let third_bundle = published(&reloaded);
     assert_eq!([first_bundle, second_bundle, third_bundle], [expected; 3]);
 
-    // The session the device starts announces the same value; the first
-    // message is read back from the bytes libsignal built (see the unit tests
-    // of `pigeon-crypto` for the announced id), so here the session must at
-    // least start with the stored id.
-    let (peer_bundle, _) = generate_static_prekeys_with_registration_id(
-        &identity,
-        device(3),
-        reloaded.registration_id(),
-        &FixedClock,
-    )
-    .unwrap();
-    let mut session = Session::initiate_with_registration_id(
-        &identity,
-        device(2),
-        reloaded.registration_id(),
-        &AccountId::of(peer_bundle.identity_key()),
-        &peer_bundle,
-        std::sync::Arc::new(FixedClock),
-    )
-    .unwrap();
-    let first_message = session.encrypt(b"hello").unwrap();
-    assert_eq!(first_message[0], 3, "a session-starting message (tag 3)");
+    // The session the device starts announces the same value: the unit tests
+    // of `pigeon-crypto` read it back from the bytes libsignal built
+    // (`session::registration_id_tests`).
 }
 
 #[test]

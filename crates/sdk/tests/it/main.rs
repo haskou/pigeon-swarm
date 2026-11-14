@@ -35,3 +35,4 @@ mod linking_provisioning;
 mod mailbox_vault;
 mod messenger;
 mod recovery;
+mod send;

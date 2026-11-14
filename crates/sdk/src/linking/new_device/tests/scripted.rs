@@ -79,6 +79,8 @@ impl OutboundNode for NoOutbound {
     }
 }
 
+crate::port::impl_no_intro_queue!(NoOutbound);
+
 /// A directory connection that never exists.
 pub(super) struct NoDirectory;
 

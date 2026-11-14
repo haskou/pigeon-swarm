@@ -301,35 +301,6 @@ fn a_session_with_no_state_cannot_be_confirmed() {
 }
 
 #[test]
-fn an_account_only_session_never_sends_a_grant_and_cannot_be_confirmed_or_exported() {
-    let alice = Peer::of(SEED_V1, 1);
-    let bob = Peer::of(SEED_V2, 2);
-    let (public, _private) = bob.static_prekeys();
-    let mut session = Session::initiate_with_registration_id(
-        &alice.identity,
-        alice.device_id,
-        RegistrationId::generate(),
-        &bob.account_id(),
-        &public,
-        clock(),
-    )
-    .expect("account-only start");
-
-    assert_eq!(
-        grant_payload().encrypt(&mut session).err(),
-        Some(CryptoError::SessionNotSendReady)
-    );
-    assert_eq!(
-        session.confirm_send_ready(&bob.contact),
-        Err(SessionRecordError::DeviceMismatch)
-    );
-    assert_eq!(
-        session.export_record().err(),
-        Some(SessionRecordError::NotExportable)
-    );
-}
-
-#[test]
 fn a_new_holder_of_the_id_does_not_inherit_the_send_ready_byte_of_the_old_holder() {
     let bob = Peer::of(SEED_V2, 2);
     let old_holder = Peer::of(SEED_V1, 1);

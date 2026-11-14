@@ -10,9 +10,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 
-use crate::{
-    contact::ContactError, envelope::EnvelopeError, frame::FrameError, padding::PaddingError,
-};
+use crate::{envelope::EnvelopeError, frame::FrameError, padding::PaddingError};
 
 /// Everything the domain logic can fail with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -29,9 +27,6 @@ pub enum CoreError {
     /// The envelope inside the blob is not valid.
     #[error(transparent)]
     Envelope(#[from] EnvelopeError),
-    /// The contact card is not valid.
-    #[error(transparent)]
-    Contact(#[from] ContactError),
     /// An identity record (`IdentityDoc`, `DeviceList`) could not be built.
     #[error(transparent)]
     Record(#[from] RecordError),
@@ -57,10 +52,6 @@ pub enum CoreError {
     /// or committed (ADR 0011 section 2.6, R1 and R2; PS-484).
     #[error(transparent)]
     SessionRecord(#[from] SessionRecordError),
-    /// A call that needs a device-bound conversation was made on an
-    /// account-only one, which has no device key to bind with.
-    #[error("the conversation is not bound to a device")]
-    NotDeviceBound,
     /// The account already has an active device under every id from 1 to
     /// 127, so a new device cannot take one (ADR 0011 section 2.6).
     #[error("the account has no free device id")]

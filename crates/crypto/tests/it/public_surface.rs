@@ -179,13 +179,6 @@ fn every_public_function_has_the_documented_signature() {
     // PS-444: a spent one-time prekey is dropped from the held set.
     let _: fn(&mut PrivatePrekeys, u32) -> bool = PrivatePrekeys::remove_one_time_prekey;
     // session.rs
-    let _: fn(
-        &IdentityPrivateKey,
-        &PrivatePrekeys,
-        &AccountId,
-        DeviceId,
-        Arc<dyn Clock>,
-    ) -> Result<Session, CryptoError> = Session::accept;
     // Decision S2 (ADR 0011 section 2.6): the device-bound constructors.
     let _: fn(
         &IdentityPrivateKey,
@@ -310,14 +303,6 @@ fn every_registration_id_function_has_the_documented_signature() {
         &dyn Clock,
     ) -> Result<(PublicBundle, PrivatePrekeys), CryptoError> =
         generate_prekeys_with_registration_id;
-    let _: fn(
-        &IdentityPrivateKey,
-        DeviceId,
-        RegistrationId,
-        &AccountId,
-        &PublicBundle,
-        Arc<dyn Clock>,
-    ) -> Result<Session, CryptoError> = Session::initiate_with_registration_id;
     let _: fn(
         &IdentityPrivateKey,
         DeviceId,

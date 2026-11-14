@@ -1,16 +1,16 @@
 error[E0061]: this method takes 0 arguments but 1 argument was supplied
- --> tests/ui/fail/receiver_poll_takes_no_linking_state.rs:7:22
-  |
-7 |     let _ = receiver.poll(device).await;
-  |                      ^^^^ ------ unexpected argument of type `&mut ExistingDevice`
-  |
+  --> tests/ui/fail/receiver_poll_takes_no_linking_state.rs:14:22
+   |
+14 |     let _ = receiver.poll(device).await;
+   |                      ^^^^ ------ unexpected argument of type `&mut ExistingDevice`
+   |
 note: method defined here
- --> src/messenger.rs
-  |
-  |     pub async fn poll(&mut self) -> Result<Option<InboxOutcome>, SdkError> {
-  |                  ^^^^
+  --> src/messenger/receiver.rs
+   |
+   |     pub async fn poll(&mut self) -> Result<Option<InboxOutcome>, SdkError> {
+   |                  ^^^^
 help: remove the extra argument
-  |
-7 -     let _ = receiver.poll(device).await;
-7 +     let _ = receiver.poll().await;
-  |
+   |
+14 -     let _ = receiver.poll(device).await;
+14 +     let _ = receiver.poll().await;
+   |

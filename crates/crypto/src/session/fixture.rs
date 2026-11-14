@@ -16,13 +16,16 @@ use super::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
 use super::*;
+use crate::account::AccountId;
 use crate::clock::tests::clock_at_millis;
+use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthKey;
 use crate::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use crate::identity_records::device_list::{DeviceSet, VerifiedDeviceList};
 use crate::identity_records::{AccountKeys, RecordSigner};
 use crate::prekey_batch::generate_one_time_prekeys;
-use crate::prekeys::generate_static_prekeys_with_registration_id;
+use crate::prekeys::{PublicBundle, generate_static_prekeys_with_registration_id};
+use crate::registration_id::RegistrationId;
 use crate::seed::Seed;
 
 /// A clock the test moves (the injected `now` of the stale-start boundary).
@@ -227,4 +230,79 @@ pub(super) fn from_hex(text: &str) -> Vec<u8> {
             u8::from_str_radix(digits, 16).expect("hex digit")
         })
         .collect()
+}
+
+/// Sessions of the unit tests that name the remote device by account and
+/// device id alone, as libsignal does and no product constructor does since
+/// the account-only forms went (card PS-438). They are the controls that show
+/// what a refusal protects: a session-starting message that left with no
+/// binding.
+impl Session {
+    /// The initiator steps with the account-only address of `remote`. Not a
+    /// product constructor: the session it returns is bound to no device key.
+    pub(crate) fn initiate_unbound_for_test(
+        own: &IdentityPrivateKey,
+        own_device_id: DeviceId,
+        registration_id: RegistrationId,
+        remote_account: &AccountId,
+        remote: &PublicBundle,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        let remote_address = protocol_address(remote_account, remote.device_id()).expect("address");
+        Self::initiate_at(
+            own,
+            own_device_id,
+            registration_id,
+            remote_account,
+            remote_address,
+            remote,
+            clock,
+        )
+        .expect("initiate")
+    }
+
+    /// The responder steps with the account-only address of the sender.
+    pub(crate) fn accept_unbound_for_test(
+        own: &IdentityPrivateKey,
+        prekeys: &PrivatePrekeys,
+        remote_account: &AccountId,
+        remote_device: DeviceId,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        let remote = protocol_address(remote_account, remote_device).expect("address");
+        Self::accept_at(own, prekeys, remote, clock).expect("accept")
+    }
+
+    /// Opens `ciphertext` on the current state without the refusal of
+    /// [`Session::decrypt`] for a session-starting message: what the account-only
+    /// responder of the removed exemption did, for the control of a test that a
+    /// message is opened by the one flow it was sealed for.
+    pub(crate) fn decrypt_unguarded_for_test(&mut self, ciphertext: &[u8]) -> Vec<u8> {
+        let message = framing::unframe(ciphertext).expect("unframes");
+        let mut rng = AbortingRng;
+        let plaintext = run_ready(decrypt_wrapped(&message, self, &mut rng))
+            .expect("ready")
+            .expect("decrypts");
+        plaintext.to_vec()
+    }
+
+    /// Seals `plaintext` on the current state without the refusal of
+    /// [`Session::encrypt`]: the first message of an unbound start, as the
+    /// removed exemption sealed it.
+    pub(crate) fn encrypt_unguarded_for_test(&mut self, plaintext: &[u8]) -> Vec<u8> {
+        let mut rng = AbortingRng;
+        let now = self.clock.now();
+        let message = run_ready(message_encrypt(
+            plaintext,
+            &self.remote,
+            &self.local,
+            &mut self.sessions,
+            &mut self.identity,
+            now,
+            &mut rng,
+        ))
+        .expect("ready")
+        .expect("encrypts");
+        framing::frame(&message).expect("frames")
+    }
 }

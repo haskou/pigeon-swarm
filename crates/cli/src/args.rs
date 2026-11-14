@@ -34,9 +34,10 @@ pub enum Command {
     /// it in the contact's mailbox.
     ///
     /// Also registers an inbox of its own on `--node`, so the contact can write
-    /// back to the card written by `--card-out`. Writing needs the contact's
-    /// write key, which only a grant gives (ADR 0021 section 2.5); a device that
-    /// holds none stops with an error after the inbox is registered.
+    /// back to the card written by `--card-out`. The message goes to every
+    /// active device of the contact: into the mailbox it granted to this device
+    /// (ADR 0021 section 2.5), or else into its intro queue (section 2.7). The
+    /// command fails when a device could not be reached.
     Send(SendArgs),
     /// Register an inbox on `--node`, write the contact card, wait for one
     /// message and print it (or check it with `--expect-stdin`).
@@ -112,8 +113,11 @@ pub struct SendArgs {
     /// The profile of this device.
     pub profile: ProfileArgs,
     /// A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag
-    /// for several. The first one is used; a second is accepted and not dialed
-    /// yet (PS-502).
+    /// for several. The first one keeps this device's own mailbox (class U) and
+    /// the next different one takes the directory, bundle and intro requests
+    /// (class N); `send` takes the own mailbox node from outside the recipient's
+    /// card, and `receive` writes a card only when its intro node serves the
+    /// intro queue of this device. With one node it does both.
     pub node: Vec<String>,
     /// The network of this device's own mailbox, as the hexadecimal of its id
     /// (1 to 255 bytes).
@@ -130,8 +134,11 @@ pub struct ReceiveArgs {
     /// The profile of this device.
     pub profile: ProfileArgs,
     /// A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag
-    /// for several. The first one is used; a second is accepted and not dialed
-    /// yet (PS-502).
+    /// for several. The first one keeps this device's own mailbox (class U) and
+    /// the next different one takes the directory, bundle and intro requests
+    /// (class N); `send` takes the own mailbox node from outside the recipient's
+    /// card, and `receive` writes a card only when its intro node serves the
+    /// intro queue of this device. With one node it does both.
     pub node: Vec<String>,
     /// The network of the mailbox, as the hexadecimal of its id (1 to 255
     /// bytes). The device keeps one mailbox, with keys of its own, per network.

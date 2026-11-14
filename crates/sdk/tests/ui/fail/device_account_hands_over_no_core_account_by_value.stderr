@@ -1,10 +1,5 @@
-error[E0624]: method `into_account` is private
+error[E0599]: no method named `into_account` found for struct `DeviceAccount` in the current scope
  --> tests/ui/fail/device_account_hands_over_no_core_account_by_value.rs:7:20
   |
 7 |     let _ = handle.into_account();
-  |                    ^^^^^^^^^^^^ private method
-  |
- ::: src/device_account.rs
-  |
-  |     pub(crate) fn into_account(self) -> Account {
-  |     ------------------------------------------- private method defined here
+  |                    ^^^^^^^^^^^^ method not found in `DeviceAccount`

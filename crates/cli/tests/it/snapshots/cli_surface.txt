@@ -178,7 +178,7 @@ exit: 0
 --- stdout ---
 Encrypt the message from standard input for the contact card and store it in the contact's mailbox.
 
-Also registers an inbox of its own on `--node`, so the contact can write back to the card written by `--card-out`. Writing needs the contact's write key, which only a grant gives (ADR 0021 section 2.5); a device that holds none stops with an error after the inbox is registered.
+Also registers an inbox of its own on `--node`, so the contact can write back to the card written by `--card-out`. The message goes to every active device of the contact: into the mailbox it granted to this device (ADR 0021 section 2.5), or else into its intro queue (section 2.7). The command fails when a device could not be reached.
 
 Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
 
@@ -190,7 +190,7 @@ Options:
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
 
       --node <NODE>
-          A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+          A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
 
       --network <NETWORK>
           The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes)
@@ -217,7 +217,7 @@ Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NE
 Options:
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
-      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
       --network <NETWORK>              The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes)
       --to <TO>                        Contact card of the recipient (written by the recipient's `--card-out`)
       --card-out <CARD_OUT>            Where to write this device's own contact card (public data)
@@ -231,7 +231,7 @@ exit: 0
 --- stdout ---
 Encrypt the message from standard input for the contact card and store it in the contact's mailbox.
 
-Also registers an inbox of its own on `--node`, so the contact can write back to the card written by `--card-out`. Writing needs the contact's write key, which only a grant gives (ADR 0021 section 2.5); a device that holds none stops with an error after the inbox is registered.
+Also registers an inbox of its own on `--node`, so the contact can write back to the card written by `--card-out`. The message goes to every active device of the contact: into the mailbox it granted to this device (ADR 0021 section 2.5), or else into its intro queue (section 2.7). The command fails when a device could not be reached.
 
 Usage: pigeon-cli send [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --to <TO>
 
@@ -243,7 +243,7 @@ Options:
           Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
 
       --node <NODE>
-          A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+          A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
 
       --network <NETWORK>
           The network of this device's own mailbox, as the hexadecimal of its id (1 to 255 bytes)
@@ -298,7 +298,7 @@ Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network 
 Options:
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
-      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
       --network <NETWORK>              The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). The device keeps one mailbox, with keys of its own, per network
       --card-out <CARD_OUT>            Where to write the contact card (public data) once the inbox is ready
       --timeout-secs <TIMEOUT_SECS>    Seconds to wait for a message [default: 60]
@@ -318,7 +318,7 @@ Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network 
 Options:
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
-      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
       --network <NETWORK>              The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). The device keeps one mailbox, with keys of its own, per network
       --card-out <CARD_OUT>            Where to write the contact card (public data) once the inbox is ready
       --timeout-secs <TIMEOUT_SECS>    Seconds to wait for a message [default: 60]
@@ -338,7 +338,7 @@ Usage: pigeon-cli receive [OPTIONS] --profile <PROFILE> --node <NODE> --network 
 Options:
       --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
       --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. A path such as `/dev/fd/3` reads a descriptor the caller opened. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
-      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one is used; a second is accepted and not dialed yet (PS-502)
+      --node <NODE>                    A reachable node: a multiaddr ending in `/p2p/<peer-id>`. Repeat the flag for several. The first one keeps this device's own mailbox (class U) and the next different one takes the directory, bundle and intro requests (class N); `send` takes the own mailbox node from outside the recipient's card, and `receive` writes a card only when its intro node serves the intro queue of this device. With one node it does both
       --network <NETWORK>              The network of the mailbox, as the hexadecimal of its id (1 to 255 bytes). The device keeps one mailbox, with keys of its own, per network
       --card-out <CARD_OUT>            Where to write the contact card (public data) once the inbox is ready
       --timeout-secs <TIMEOUT_SECS>    Seconds to wait for a message [default: 60]

@@ -333,8 +333,8 @@ a `PreKeySignalMessage` carrying the records in the 16 KiB bucket or larger, and
 spends a one-time prekey. CB1 lets the responder reply only on a session state that the holder of the claimed device's
 key started; the DH ratchet and SPQR run, so 1:1 gets its post-compromise security back (spec §1); the records and the
 Kyber material stop after the first reply; one bundle fetch and one one-time prekey fewer per pair and direction; and
-a stale first message is refused instead of attributed. Device-bound senders get CB1; the account-only skeleton path
-has no device key, so it keeps the in-memory provenance rule until the removal slice (PS-438).
+a stale first message is refused instead of attributed. Every sender is device-bound and gets CB1: the account-only skeleton path was removed by PS-438, so no session
+exists without a device key.
 
 *What it does not give (residuals).*
 
@@ -430,9 +430,8 @@ The spike measures the signing, verification and second-open times; no rule here
   0025): it is a session-starting message of this section with the first-message frame and a CB1 binding, sent to a
   verified linking target that `pigeon-crypto` builds only from a `VerifiedLinkingBundle`; no other target without a
   `DeviceList` exists or may be added, and the new device runs R3 only before its confirmed reply (spec §3.11.5,
-  §3.8.7). The account-only exemption is private to its two constructors (spec §3.11.5): the addressing form is a
-  private field of the session's libsignal store, so no other module can build, read or change it, and the guard
-  behaviour tests judge the result.
+  §3.8.7). There is no account-only exemption any more (PS-438): the two account-only constructors are gone, the guard of the
+  session's libsignal store is unconditional, and the guard behaviour tests judge the result.
 - **Revocation and expiry timing.** No expiry: the key a binding names is judged by the held list at every bind and
   every send; merge list point 8 and R3 bound the window.
 - **Bootstrap and stale-state recovery.** A responder that has never seen the account binds from the attached records

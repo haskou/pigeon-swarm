@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `MailboxVault` is sealed: a caller vault that delegates to a `Profile`
-//! cannot be written, so a `Messenger::new` cannot be given a vault that hides
+//! cannot be written, so a messenger cannot be made over a vault that hides
 //! the profile's linking state and make a second one (card PS-730, review
 //! SL-PS730; rule A1 of ADR 0025 section 2.8.4).
 use pigeon_crypto::clock::Clock;

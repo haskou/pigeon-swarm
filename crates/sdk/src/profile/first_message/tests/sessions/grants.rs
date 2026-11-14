@@ -21,7 +21,7 @@ use pigeon_store::received_grants::{self, SenderDeviceAddress};
 
 use super::{
     confirmation::{alices_devices, alices_list, held_list_bytes, serve_list},
-    revoked_support::{key_of, learn},
+    revoked_support::{id_reuse_list, key_of, learn},
     *,
 };
 use crate::{
@@ -204,7 +204,7 @@ async fn a_grant_from_a_device_the_held_list_does_not_list_active_is_not_stored(
             sender_networks: &networks,
         };
         bob.profile
-            .keep_received_grant(Some(SessionProvenance::SendReady), &source, &grant);
+            .keep_received_grant(SessionProvenance::SendReady, &source, &grant);
         assert_eq!(held_grant(&bob, &sender, b"public"), None);
     }
     // The control: the held holder is the sender, and the grant is stored.
@@ -214,8 +214,57 @@ async fn a_grant_from_a_device_the_held_list_does_not_list_active_is_not_stored(
         sender_networks: &networks,
     };
     bob.profile
-        .keep_received_grant(Some(SessionProvenance::SendReady), &source, &grant);
+        .keep_received_grant(SessionProvenance::SendReady, &source, &grant);
     assert_eq!(held_grant(&bob, &sender, b"public"), Some(1));
+}
+
+#[tokio::test]
+async fn a_grant_of_a_revoked_holder_of_the_same_device_id_is_not_used() {
+    let (alice, bob) = gate_scene().await;
+    let old_holder = alice.remote();
+    let networks = [public()];
+    let source = GrantSource {
+        held_holder: Some(&old_holder),
+        sender: &old_holder,
+        sender_networks: &networks,
+    };
+    bob.profile.keep_received_grant(
+        SessionProvenance::SendReady,
+        &source,
+        &received_grant(b"public"),
+    );
+    // The control: the holder the grant came from is used.
+    assert_eq!(held_grant(&bob, &old_holder, b"public"), Some(1));
+    assert!(
+        bob.profile
+            .held_grant(&old_holder, &network(b"public"))
+            .unwrap()
+            .is_some()
+    );
+
+    // The device id is taken by a newer device and the old key is revoked.
+    let (reused, newcomer) = id_reuse_list(&alice, FIRST_VERSION + 1);
+    let stored = learn(&bob, &alice, &reused).unwrap();
+    let new_holder = stored
+        .device_list()
+        .active_device(alice.account.device_id())
+        .unwrap();
+    assert_eq!(*new_holder.key(), newcomer);
+
+    // The grant is bound to the key of its holder, not to the device id: the
+    // new holder of the id has none, so a send to it goes by the intro queue.
+    assert_eq!(held_grant(&bob, &new_holder, b"public"), None);
+    assert!(
+        bob.profile
+            .held_grant(&new_holder, &network(b"public"))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        held_grant(&bob, &old_holder, b"public"),
+        Some(1),
+        "the grant stays under the key it came from"
+    );
 }
 
 #[tokio::test]
@@ -231,7 +280,7 @@ async fn a_grant_for_a_network_the_sender_does_not_list_is_not_stored() {
             sender_networks: &networks,
         };
         bob.profile
-            .keep_received_grant(Some(SessionProvenance::SendReady), &source, &grant);
+            .keep_received_grant(SessionProvenance::SendReady, &source, &grant);
         assert_eq!(held_grant(&bob, &sender, b"public"), None);
     }
     // The control: the sender lists the network.
@@ -242,7 +291,7 @@ async fn a_grant_for_a_network_the_sender_does_not_list_is_not_stored() {
         sender_networks: &networks,
     };
     bob.profile
-        .keep_received_grant(Some(SessionProvenance::SendReady), &source, &grant);
+        .keep_received_grant(SessionProvenance::SendReady, &source, &grant);
     assert_eq!(held_grant(&bob, &sender, b"public"), Some(1));
 }
 
@@ -259,13 +308,13 @@ async fn a_grant_for_a_network_this_device_is_not_in_is_not_stored() {
     let grant = received_grant(b"private");
 
     bob.profile
-        .keep_received_grant(Some(SessionProvenance::SendReady), &source, &grant);
+        .keep_received_grant(SessionProvenance::SendReady, &source, &grant);
     assert_eq!(held_grant(&bob, &sender, b"private"), None);
 
     // The control: once Bob has a mailbox there, the same grant is stored.
     with_mailbox(&bob, b"private");
     bob.profile
-        .keep_received_grant(Some(SessionProvenance::SendReady), &source, &grant);
+        .keep_received_grant(SessionProvenance::SendReady, &source, &grant);
     assert_eq!(held_grant(&bob, &sender, b"private"), Some(1));
 }
 
@@ -281,7 +330,7 @@ async fn a_grant_on_an_own_device_session_is_not_stored() {
     };
 
     bob.profile.keep_received_grant(
-        Some(SessionProvenance::SendReady),
+        SessionProvenance::SendReady,
         &source,
         &received_grant(b"public"),
     );
@@ -290,7 +339,7 @@ async fn a_grant_on_an_own_device_session_is_not_stored() {
 }
 
 #[tokio::test]
-async fn a_grant_on_a_record_that_is_not_send_ready_is_not_stored() {
+async fn a_grant_on_a_bound_record_that_is_not_confirmed_is_not_stored() {
     let (alice, bob) = gate_scene().await;
     let sender = alice.remote();
     let networks = [public()];
@@ -301,10 +350,9 @@ async fn a_grant_on_a_record_that_is_not_send_ready_is_not_stored() {
     };
     let grant = received_grant(b"public");
 
-    for provenance in [None, Some(SessionProvenance::BoundNotConfirmed)] {
-        bob.profile.keep_received_grant(provenance, &source, &grant);
-        assert_eq!(held_grant(&bob, &sender, b"public"), None);
-    }
+    bob.profile
+        .keep_received_grant(SessionProvenance::BoundNotConfirmed, &source, &grant);
+    assert_eq!(held_grant(&bob, &sender, b"public"), None);
 }
 
 // H3, H4, the send gate and the accepted correspondents.

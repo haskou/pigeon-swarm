@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use pigeon_core::{contact::ContactError, error::CoreError};
+use pigeon_core::error::CoreError;
 use pigeon_crypto::{
     error::{
         AlreadyDisplayed, ConfirmError, CryptoError, DirectoryError, MailboxRegistrationError,
@@ -16,7 +16,7 @@ use pigeon_net::directory::{ErrorCode as DirectoryErrorCode, RecordKind};
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_store::error::StoreError;
 
-use crate::linking::LinkingError;
+use crate::{contact_card::ContactCardError, linking::LinkingError};
 
 /// Why a node connection or request failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -110,7 +110,7 @@ pub enum SdkError {
     Core(#[from] CoreError),
     /// The contact card is not valid.
     #[error(transparent)]
-    Contact(#[from] ContactError),
+    Contact(#[from] ContactCardError),
     /// A cryptographic operation of the mailbox key failed.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
@@ -125,6 +125,26 @@ pub enum SdkError {
     /// No node address was given for the mailbox of a network.
     #[error("no node address was given")]
     NoNodeAddress,
+    /// At least two distinct nodes are reachable and every one is a node of the
+    /// card the device sends to, so no class U node is left that its class N
+    /// traffic does not reach (spec section 4.5.12; ADR 0021 section 2.13). One
+    /// reachable node would take both classes; this is the refusal of the
+    /// several-node case.
+    #[error("every reachable node is a node of the card; give a node outside the card")]
+    EveryReachableNodeIsACardNode,
+    /// A node a contact card would name for the intro queue of this device does
+    /// not serve that queue (it answered `DENIED` to the read of the own intro
+    /// queue), so it holds no published keys of this device and a sender that
+    /// was sent there could not start a session (decision C1 of SL-DEC-G12; ADR
+    /// 0021 section 2.7). The card is not written. The probe takes nothing from
+    /// the pool of one-time prekeys.
+    #[error("the intro node does not serve the intro queue of this device")]
+    IntroNodeLacksKeys,
+    /// The receiver given to a send belongs to another profile than the
+    /// messenger's: a device has one profile, one linking state and one reader
+    /// of its own mailbox (rule A1 of ADR 0025 section 2.8.4).
+    #[error("the receiver belongs to another profile than the messenger")]
+    ReceiverOfAnotherProfile,
     /// The clock reads a time before 1970 or one that does not fit 64 bits of
     /// milliseconds, so no write timestamp can be made.
     #[error("the clock cannot give a write timestamp")]

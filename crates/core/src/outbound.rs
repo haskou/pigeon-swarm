@@ -1,25 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sending side: start a session from a contact card, then turn plaintexts
+//! The sending side: start a session with a verified device, then turn payloads
 //! into padded mailbox blobs.
 //!
-//! Two kinds of conversation, side by side until the removal slice of PS-438:
-//!
-//! - **Account-only** ([`OutboundConversation::start`]): envelope v1, no device
-//!   key, no binding, no records. [`OutboundConversation::seal`].
-//! - **Device-bound** ([`OutboundConversation::start_to_device`]): every message
-//!   carries a payload envelope ([`crate::payload`]: a text, a write grant, or
-//!   both) built inside a `SecretPayload`, and every message the session seals
-//!   while it is still session-starting also carries the CB1 binding and the
-//!   sender's signed records inside the padded plaintext ([`crate::frame`], ADR
-//!   0011 section 2.6). [`OutboundConversation::seal_from_device`] does it; the
-//!   plain [`OutboundConversation::seal`] seals a text envelope and is refused by
-//!   the session for a session-starting state. A device-bound conversation seals
-//!   **only while its session is `0x02` send-ready** (rule R4): the check sits in
-//!   both seal calls and in both exits of the `SecretPayload`, so no message
-//!   kind, grant-only and control messages included, has a way around it. Which
-//!   way a conversation writes is decided by its kind, never by its bytes.
-//!   [`OutboundConversation::resume`] continues a session imported from its
-//!   stored record, and [`OutboundConversation::commit`] writes it back.
+//! Every conversation is **device-bound**: it is started from a verified
+//! `RemoteDevice` and bundle ([`OutboundConversation::start_to_device`]) or
+//! resumed from a stored record ([`OutboundConversation::resume`]). Every
+//! message carries a payload envelope ([`crate::payload`]: a text, a write
+//! grant, or both) built inside a `SecretPayload`, and every message the
+//! session seals while it is still session-starting also carries the CB1 binding
+//! and the sender's signed records inside the padded plaintext
+//! ([`crate::frame`], ADR 0011 section 2.6).
+//! [`OutboundConversation::seal_from_device`] does it; the plain
+//! [`OutboundConversation::seal`] seals a text envelope on a session that
+//! already answered. A conversation seals **only while its session is `0x02`
+//! send-ready** (rule R4): the check is the first statement of both seal calls,
+//! before the binding is made, the frame built, the plaintext padded or
+//! anything encrypted, and the two exits of the `SecretPayload` check it again,
+//! so no message kind, grant-only and control messages included, has a way
+//! around it. There is no account-only conversation: the constructor that
+//! named a device by account and device id alone, and the exemption it needed,
+//! went with PS-438 (ADR 0011 section 2.6, CB1).
+//! [`OutboundConversation::resume`] continues a session imported from its
+//! stored record, and [`OutboundConversation::commit`] writes it back.
 
 use std::sync::Arc;
 
@@ -36,15 +38,12 @@ use pigeon_crypto::{
     },
 };
 use pigeon_proto::directory::OneTimePrekey;
-use zeroize::Zeroizing;
 
 use crate::{
     account::Account,
-    contact::ContactCard,
     envelope::Envelope,
     error::CoreError,
     frame::{self, FrameError},
-    padding,
     payload::{OutgoingPayload, SizeClass},
 };
 
@@ -87,15 +86,6 @@ impl<'a> SendingDevice<'a> {
     }
 }
 
-/// Whether the conversation names the remote device by key.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    /// Account and device id only: envelope v1, nothing to bind.
-    AccountOnly,
-    /// Started from a verified `RemoteDevice` and bundle (decision S2).
-    DeviceBound,
-}
-
 /// A session with one remote device, ready to seal messages for its mailbox.
 ///
 /// No `Debug`, `Clone` or `Serialize`: it holds libsignal session state.
@@ -103,39 +93,9 @@ pub struct OutboundConversation {
     session: Session,
     sender_identity: IdentityPublicKey,
     sender_device: DeviceId,
-    mode: Mode,
 }
 
 impl OutboundConversation {
-    /// Starts a session with the device on `card`.
-    ///
-    /// The account to talk to is the one the card names; the session refuses a
-    /// bundle whose identity key does not hash to it.
-    ///
-    /// # Errors
-    /// [`CoreError::Crypto`] when the bundle is invalid or the key derivation fails.
-    pub fn start(
-        account: &Account,
-        card: &ContactCard,
-        clock: Arc<dyn Clock>,
-    ) -> Result<Self, CoreError> {
-        let identity = account.identity()?;
-        let session = Session::initiate_with_registration_id(
-            &identity,
-            account.device_id(),
-            account.registration_id(),
-            &card.account_id(),
-            card.bundle(),
-            clock,
-        )?;
-        Ok(Self {
-            session,
-            sender_identity: identity.public_key()?,
-            sender_device: account.device_id(),
-            mode: Mode::AccountOnly,
-        })
-    }
-
     /// Starts a session with the device `remote` names, bound to that device's
     /// key (decision S2, ADR 0011 section 2.6, ADR 0014 section 2.6).
     ///
@@ -173,12 +133,12 @@ impl OutboundConversation {
             session,
             sender_identity: identity.public_key()?,
             sender_device: account.device_id(),
-            mode: Mode::DeviceBound,
         })
     }
 
-    /// Pads `plaintext` to its padded size, encrypts it and wraps the
-    /// ciphertext in an envelope: the stored blob.
+    /// Seals `plaintext` as the text entry of a payload envelope, pads it,
+    /// encrypts it and wraps the ciphertext in an envelope: the stored blob of
+    /// the [`SizeClass::MailboxPut`] class.
     ///
     /// The padding is inside the encryption, so the node sees a blob whose
     /// length depends only on the padded size and on whether this message
@@ -187,32 +147,19 @@ impl OutboundConversation {
     /// cipher block, so a ratchet put back to an older copy never repeats a
     /// ciphertext block (ADR 0002 section 2.10, risk R7).
     ///
-    /// The conversation's kind decides the plaintext: an account-only
-    /// conversation pads `plaintext` as it is (until the removal slice of
-    /// PS-438); a device-bound one seals it as the text entry of a payload
-    /// envelope in the [`SizeClass::MailboxPut`] class, as
-    /// [`OutboundConversation::seal_from_device`] does. A device-bound
-    /// conversation that is still session-starting does not seal here: the
-    /// session refuses it ([`pigeon_crypto::error::CryptoError::BindingRequired`]),
-    /// because such a message must carry the binding.
+    /// A conversation that is still session-starting does not seal here: rule
+    /// R4 refuses it first, and such a message must carry the binding
+    /// ([`OutboundConversation::seal_from_device`]).
     ///
     /// # Errors
+    /// [`CoreError::Crypto`] with [`CryptoError::SessionNotSendReady`] when the
+    /// session is not `0x02` (rule R4: nothing is encrypted);
     /// [`CoreError::Padding`] past `MAX_RATCHET_PAYLOAD_BYTES`;
-    /// [`CoreError::PayloadEnvelope`] for an empty text on a device-bound
-    /// conversation; [`CoreError::Crypto`] if the session fails or refuses, with
-    /// [`CryptoError::SessionNotSendReady`] for a device-bound conversation
-    /// whose session is not `0x02` (rule R4: nothing is encrypted).
+    /// [`CoreError::PayloadEnvelope`] for an empty text; [`CoreError::Crypto`]
+    /// if the session fails.
     pub fn seal(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, CoreError> {
-        match self.mode {
-            Mode::AccountOnly => {
-                let padded = Zeroizing::new(padding::pad_ratchet(plaintext)?);
-                let ciphertext = self.session.encrypt(&padded)?;
-                Ok(self.envelope(ciphertext).encode())
-            }
-            Mode::DeviceBound => {
-                self.seal_ratchet(&OutgoingPayload::text(plaintext), SizeClass::MailboxPut)
-            }
-        }
+        self.refuse_unless_send_ready()?;
+        self.seal_ratchet(&OutgoingPayload::text(plaintext), SizeClass::MailboxPut)
     }
 
     /// Seals `payload` on a device-bound conversation, for a blob of `class`.
@@ -229,12 +176,12 @@ impl OutboundConversation {
     /// message is a plain padded ratchet message in the size `class` gives it.
     ///
     /// # Errors
-    /// [`CoreError::NotDeviceBound`] on an account-only conversation;
     /// [`CoreError::Crypto`] with [`CryptoError::SessionNotSendReady`] when the
     /// session is not `0x02` (rule R4: nothing is signed or encrypted);
     /// [`CoreError::Binding`] when no binding can be made (the start is stale,
     /// this device is not active in its own list, the sealed message names
-    /// another base key); [`CoreError::PayloadEnvelope`] for an empty text;
+    /// another base key); only the refusal that the state is not
+    /// session-starting falls through to a plain ratchet message; [`CoreError::PayloadEnvelope`] for an empty text;
     /// [`CoreError::Frame`] and [`CoreError::Padding`] when the frame does not
     /// fit the largest bucket (nothing is sent); [`CoreError::Crypto`] if the
     /// session fails.
@@ -244,9 +191,6 @@ impl OutboundConversation {
         class: SizeClass,
         sender: &SendingDevice<'_>,
     ) -> Result<Vec<u8>, CoreError> {
-        if self.mode != Mode::DeviceBound {
-            return Err(CoreError::NotDeviceBound);
-        }
         self.refuse_unless_send_ready()?;
         let pending = match self
             .session
@@ -283,7 +227,6 @@ impl OutboundConversation {
             session,
             sender_identity: account.identity()?.public_key()?,
             sender_device: account.device_id(),
-            mode: Mode::DeviceBound,
         })
     }
 
@@ -363,26 +306,22 @@ impl OutboundConversation {
         Ok(())
     }
 
-    /// Rule R4: no message goes out on a device-bound session that is not
-    /// `0x02`. An account-only conversation has no byte and is exempt until the
-    /// removal slice of PS-438.
+    /// Rule R4: no message goes out on a session that is not `0x02`. The first
+    /// statement of both seal calls, for every conversation.
     fn refuse_unless_send_ready(&self) -> Result<(), CoreError> {
-        if self.mode == Mode::DeviceBound
-            && self.session.provenance() != SessionProvenance::SendReady
-        {
+        if self.session.provenance() != SessionProvenance::SendReady {
             return Err(CryptoError::SessionNotSendReady.into());
         }
         Ok(())
     }
 
-    /// Seals `payload` as a plain ratchet message of `class` on a device-bound
-    /// conversation, through the first exit of its `SecretPayload`.
+    /// Seals `payload` as a plain ratchet message of `class`, through the first
+    /// exit of its `SecretPayload`. Its callers have checked rule R4.
     fn seal_ratchet(
         &mut self,
         payload: &OutgoingPayload<'_>,
         class: SizeClass,
     ) -> Result<Vec<u8>, CoreError> {
-        self.refuse_unless_send_ready()?;
         let ciphertext = payload
             .ratchet_plaintext(class)?
             .encrypt(&mut self.session)?;

@@ -6,8 +6,9 @@
 //! list, the send and the revocation given the confirmation of
 //! `Profile::authorize`, and the join of verified lists the one signer of the
 //! own `DeviceList` takes) are accepted, so the failures cannot be the harness. The clocks of
-//! a deadline compile as trait objects from the platform clock and from the test double. A caller with a database and root key of
-//! its own builds its messenger over `DatabaseVault`.
+//! a deadline compile as trait objects from the platform clock and from the test double. A
+//! caller builds its messenger over its `Profile` and sends with the `Receiver` of the same
+//! device.
 use std::{sync::Arc, time::Duration};
 
 // `sign_own_list` takes the core account on purpose: the join below is the
@@ -19,18 +20,18 @@ use pigeon_core::{
 };
 use pigeon_crypto::{
     account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey,
-    local_protection::RootKey, write_grant::WriteGrant,
+    write_grant::WriteGrant,
 };
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock, SuspendCountingClock};
 use pigeon_sdk::{
-    DatabaseVault, DeviceAccount, DeviceIdentity, Messenger, Profile, Receiver, SharedVault,
-    UserAuthorization,
+    ContactCard, DeviceAccount, DeviceIdentity, Messenger, NetworkId, NodeRoles, Profile,
+    Receiver, UserAuthorization,
     directory::DirectoryClient,
     linking::{
         AcceptedProvisioning, ExistingDevice, FreshDeviceList, InboxOutcome, LinkingGuard,
         OwnLinking,
     },
-    port::{DirectoryNode, NodeConnector, OwnMailboxNode},
+    port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OwnMailboxNode},
     profile::{FetchedDeviceList, ProfileInbox},
 };
 
@@ -39,7 +40,7 @@ fn reads_the_fetched_list(fetched: &FetchedDeviceList) -> &[u8] {
     fetched.bytes()
 }
 
-async fn reads<N: OwnMailboxNode>(receiver: &mut Receiver<N>) {
+async fn reads<N: OwnMailboxNode, I: IntroNode>(receiver: &mut Receiver<'_, N, I>) {
     let _: Option<InboxOutcome> = receiver.poll().await.unwrap_or(None);
     let _ = receiver
         .receive(Duration::from_secs(1), Duration::from_secs(1))
@@ -50,7 +51,10 @@ async fn opens(inbox: &mut ProfileInbox<'_>, account: &DeviceAccount, blob: &[u8
     let _ = inbox.open_or_link(account, blob).await;
 }
 
-async fn state<C: NodeConnector>(profile: &Profile, messenger: &Messenger<C>) {
+async fn state<C: NodeConnector + DirectoryConnector>(
+    profile: &Profile,
+    messenger: &Messenger<'_, C>,
+) {
     let from_profile: &OwnLinking = profile.linking();
     let from_messenger: &OwnLinking = messenger.linking();
     // The state is used through its guard, which derefs to `ExistingDevice`.
@@ -103,15 +107,25 @@ fn seals(
     let _ = provisioning.seal_refused_reply();
 }
 
-fn own_storage<C: NodeConnector>(
+/// A messenger is made over the profile of the device; a send takes the receiver of the same
+/// device, the card of the contact, the network and the text.
+async fn messages<C: NodeConnector + DirectoryConnector>(
     connector: C,
-    account: DeviceAccount,
-    database: pigeon_store::database::Database,
-    root_key: RootKey,
+    profile: &Profile,
     clock: Arc<dyn Clock>,
-) -> Messenger<C> {
-    let vault = SharedVault::new(DatabaseVault::new(database, root_key));
-    Messenger::new(connector, account, vault, clock)
+    (network, card): (&NetworkId, &ContactCard),
+) {
+    let Ok(messenger) = Messenger::new(connector, profile, clock) else {
+        return;
+    };
+    let Ok(roles) = NodeRoles::choose(&["/ip4/127.0.0.1/tcp/1".to_owned()]) else {
+        return;
+    };
+    if let Ok(mut inbox) = messenger.publish_inbox(network, &roles).await {
+        let _ = messenger.contact_card(&roles).await;
+        let _ = messenger.send(&mut inbox, card, network, b"hello").await;
+        let _ = messenger.accept(&mut inbox, card, network).await;
+    }
 }
 
 /// The clock of a deadline is held and passed as a trait object (PS-765, case 4 of

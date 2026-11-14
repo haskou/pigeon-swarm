@@ -368,3 +368,35 @@ fn a_session_start_in_a_bucket_above_the_smallest_one_above_the_floor_is_refused
     let at_floor = session_start_padded_to(b"short", SESSION_START_PADDED_BYTES);
     assert_eq!(unpad_session_start(&at_floor).unwrap(), b"short");
 }
+
+// Version 2 through an intro queue: the 16 KiB floor (spec section 4.5.8).
+
+#[test]
+fn an_intro_ratchet_message_is_never_below_the_16_kib_bucket() {
+    for length in [0, 1, 54, 1000, 13 * 1024 - RATCHET_HEADER_BYTES] {
+        assert_eq!(
+            ratchet_intro_padded_size(length).unwrap(),
+            SESSION_START_PADDED_BYTES,
+            "payload of {length} bytes"
+        );
+    }
+    // Above the floor the size is the ordinary one.
+    let above = 13 * 1024;
+    assert_eq!(
+        ratchet_intro_padded_size(above).unwrap(),
+        ratchet_padded_size(above).unwrap()
+    );
+}
+
+#[test]
+fn the_intro_reader_refuses_the_mailbox_size_and_the_mailbox_reader_refuses_the_intro_size() {
+    let small = ratchet_padded_to(b"short", PADDED_PLAINTEXT_BYTES[0], 7);
+    let intro = ratchet_padded_to(b"short", SESSION_START_PADDED_BYTES, 7);
+    assert_eq!(unpad_ratchet(&small).unwrap(), b"short");
+    assert_eq!(
+        unpad_ratchet_intro(&small),
+        Err(PaddingError::NonMinimalSize)
+    );
+    assert_eq!(unpad_ratchet_intro(&intro).unwrap(), b"short");
+    assert_eq!(unpad_ratchet(&intro), Err(PaddingError::NonMinimalSize));
+}

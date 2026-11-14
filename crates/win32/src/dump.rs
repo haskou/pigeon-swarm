@@ -103,9 +103,8 @@ pub use crate::sys::dump::disable_crash_dumps;
 #[cfg(test)]
 mod tests {
     use super::{
-        ALL_CONTROLS, DumpControl, DumpControlReport, REPORTING_FLAGS, SEM_FAILCRITICALERRORS,
-        SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, WER_FAULT_REPORTING_FLAG_NOHEAP,
-        WER_FAULT_REPORTING_NO_UI, merged_error_mode,
+        ALL_CONTROLS, DumpControl, DumpControlReport, REPORTING_FLAGS,
+        WER_FAULT_REPORTING_FLAG_NOHEAP, WER_FAULT_REPORTING_NO_UI, merged_error_mode,
     };
 
     #[test]
@@ -124,14 +123,13 @@ mod tests {
         assert_eq!(merged_error_mode(merged), merged, "idempotent");
     }
 
+    /// The named flags are compared with the Windows bindings in `windows_tests`;
+    /// this holds the composition (`|`, not `&`) on every target.
     #[test]
-    fn the_constants_are_the_values_of_the_windows_headers() {
-        assert_eq!(SEM_FAILCRITICALERRORS, 0x0001);
-        assert_eq!(SEM_NOGPFAULTERRORBOX, 0x0002);
-        assert_eq!(SEM_NOOPENFILEERRORBOX, 0x8000);
-        assert_eq!(WER_FAULT_REPORTING_FLAG_NOHEAP, 1);
-        assert_eq!(WER_FAULT_REPORTING_NO_UI, 32);
-        assert_eq!(REPORTING_FLAGS, 33);
+    fn the_reporting_flags_set_both_the_no_heap_and_the_no_ui_bit() {
+        for flag in [WER_FAULT_REPORTING_FLAG_NOHEAP, WER_FAULT_REPORTING_NO_UI] {
+            assert_eq!(REPORTING_FLAGS & flag, flag);
+        }
     }
 
     #[test]

@@ -56,12 +56,6 @@ mod tests {
     };
 
     #[test]
-    fn the_flag_values_are_the_ones_of_winbase_h() {
-        assert_eq!(MOVEFILE_REPLACE_EXISTING, 0x1);
-        assert_eq!(MOVEFILE_WRITE_THROUGH, 0x8);
-    }
-
-    #[test]
     fn a_replacing_rename_is_write_through_with_replace_existing() {
         assert_eq!(
             move_file_flags(DestinationPolicy::ReplaceExisting),

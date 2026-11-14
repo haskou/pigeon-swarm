@@ -276,6 +276,8 @@ stage alone while iterating:
 | `./dev just clippy` | `-D warnings`, nine plain rows, each reading code the others cannot reach (see "Clippy rows" under "Per-target checks"): the workspace with `--all-targets`; `pigeon-platform` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`, "The compiler oracle" under "Clippy rows"): five planted crates per (target, profile, all-targets) tuple of the rows, run with real cargo in the environment it inherited, and the exact text of the `clippy` and `lint-oracle` recipes. `just clippy` runs it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, duplicate versions, sources (`deny.toml`) |
+| `just deny offline` | The same three `cargo deny` runs with `--offline`, over the advisory database that the host fetched before (the form `just group-run` uses, which has no network; "Group run: `just group-run`"); any other argument is refused |
+| `./dev just group-run PS-NNN ...` | The producer's group run, one fixed call line with a network-less container ("Group run: `just group-run`"): tree hash, preflight, sweep, gates, then the generated and hand mutants of each card, one run directory with a log per stage and the seconds per stage |
 | `./dev just product` | The product binaries (`pigeon-node`, `pigeon-cli`) are built without tests, benches, examples or `--all-features`, so the `test-support` features of `pigeon-crypto` and `pigeon-platform` (switched on by dev-dependencies) cannot be unified into them. `tools/dev/product-artifact-check.sh` has five subcommands. `build` runs `cargo build --locked` with the JSON message format and fails when a workspace artifact was built with `test-support`, when `pigeon-crypto` or `pigeon-platform` was not built at all (an empty log never passes), when a `compiler-artifact` line lacks `package_id` or a parsable `features` array, or when a built library or binary contains the mangled name (`<length><name>`) of a `test-support` item (`PAC_MARKERS`). `scan` refuses a `cargo` line that builds (`b`, `build`, `install`, `rustc`, `r`, `run`, after any `+toolchain` or `-option`) with `--tests`, `--test`, `--all-targets`, `--all-features`, `--benches`, `--examples` or the feature. `wiring` checks that the `product` recipe body runs the checker `build`, `scan` and `sync`, each alone on its line with plain arguments (no `\|\|`, `;`, `&`, `$`) and with no other line in the body, and that each product Dockerfile is a closed list: only the instructions in `PAC_DOCKERFILE_INSTRUCTIONS`, no exec-form `RUN`, no `cargo` word in a `RUN`, and every `RUN` has a shape in `PAC_DOCKERFILE_RUN_PATTERNS` or `PAC_DOCKERFILE_RUN_EXACT` (the build `RUN` is `bash tools/dev/product-artifact-check.sh build --release -p <package> && install ...` and nothing else; a new `RUN` needs its shape added there in a reviewed change). Comments never count. `sync` lists the items gated by `feature = "test-support"` in `crates/crypto/src` and `crates/platform/src` and fails when one is neither in `PAC_MARKERS` nor in the reviewed exclusion list (`PAC_SYNC_EXCLUDED`, with a reason each): add the name of every new `test-support` item to one of them. Negative control: `bash tools/dev/product-artifact-check.sh build --all-targets -p pigeon-node` must exit 1 naming the feature. The checker's own tests with planted bugs (every marker, malformed logs, scan and wiring escapes, sync) run first (docker-free: `bash tools/dev/product-artifact-check-selftest.sh`) After that, every workspace member is checked ALONE with `bash tools/dev/product-member-check.sh`: one `cargo check -p <member> --locked --lib --bins` per member (`--lib` or `--bins` only when the member has that target; a member with neither is skipped with a reason), no dev targets and no feature switch. Cargo unifies features per invocation, so `cargo check -p a -p b` or a workspace clippy would compile a name gated behind a feature that only `b`, or a dev-dependency of `b`, enables into `a`; a product crate calling a test-support-only constructor would stay green. The member check reports every failing member and fails when no member was checked; its own tests (stub cargo, docker-free: `bash tools/dev/product-member-check-selftest.sh`) run before the build, and `wiring` requires both lines in the `product` recipe. Negative control: a call of `TemporaryIdentity::generate_with_registration_id` planted in `crates/node/src` fails this stage (E0599 for `pigeon-node`) while `cargo clippy --workspace --all-targets` passes. |
 | `./dev just test` | `just node-prebuild` (the node the node-spawn tests run, below), `just test-split-check`, then `cargo nextest run --workspace` twice: `-E 'not group(nested-cargo)'` (`ci`) and `-E 'group(nested-cargo)'` (`ui`), see "Prebuilt node and the two passes". Capped for the 7.5 GiB VM: 4 tests at a time, at most 2 real-Argon2id tests and 1 nested-cargo test among them (see "Test memory: nextest threads and groups"). `tools/dev/nextest-groups-check.py` runs first and fails when a nested-cargo test is not in its group; its own tests with planted heavy tests run in `just ci-selftest` (docker-free: `bash tools/dev/nextest-groups-selftest.sh`) |
 | `./dev just shellcheck` | Shell lint: the pinned `shellcheck` over `dev` and every shell script under `e2e/` and `tools/` (see "Shell lint" below); the stage's own tests, with planted bad scripts, run first |
@@ -1307,11 +1309,146 @@ Any `./dev` call, even `cargo --version`, creates the named volumes again, so
 the final `@clean --volumes` is part of the recipe. If a step fails midway, remove
 leftovers with `docker volume rm qa-tmp-target qa-tmp-reg qa-tmp-git`.
 
+## Group run: `just group-run`
+
+The producer tests each group once, with one fixed recipe and no script written for the run (user decision 2026-11-13).
+`just group-run PS-NNN [PS-MMM ...]` runs the stages of a group in the order below, keeps going after a red stage, writes
+every log into a new run directory and exits non-zero on any red, skipped or pending stage. It adds no check of its own: its
+stages are the recipes of this file, `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`. There is no `just`
+on the host, so the recipe runs through `./dev`, in one container with one set of Docker arguments (`SCRATCH` is
+`<worktree root>/scratch`, the folder next to every group worktree, outside the repository):
+
+```sh
+SCRATCH=$(cd ../scratch && pwd)
+mkdir -p "$SCRATCH/advisory-db" "$SCRATCH/group-runs" "$SCRATCH/mutants"
+# Host step 1: the advisory database (the only call with a network; it writes that folder and nothing else), then the stamp.
+# Host step 2: the group run, the one fixed call. The steps are ONE shell line (joined by &&) in every run: the database of the
+# run is the one this line just fetched, the stamp is the time of that fetch, and the recipe refuses a stamp older than 1 h.
+DEV_VOL_TARGET=pigeon-target-psNNN DEV_DOCKER_ARGS="-v $SCRATCH/advisory-db:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
+&& date -u +%s > "$SCRATCH/advisory-db/fetched-at" \
+&& DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-psNNN DEV_SCRATCH="$SCRATCH/mutants" \
+DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db:/advisory-db:ro" \
+  ./dev just group-run PS-NNN
+```
+
+Why each part. `--network none`: the mutant stages must have no network (SL-HOLD-PS1204 K2), and one container serves every
+stage, so the whole run has none; `cargo deny` cannot fetch the advisory database then, which is why host step 1 fetches it
+before (chained in the same line, so a run never reuses an old database; the folder is shared, so a fetch never overlaps another group run, which the one-group-at-a-time rule of the heavy stages already ensures) and the recipe copies it into `$CARGO_HOME/advisory-dbs`,
+copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
+same three checks, `--offline`). `DEV_SCCACHE=0`: no compiler wrapper in any stage (the recipe
+refuses one). `DEV_WASM=1` and `DEV_KEYLINT=1`: the `wasm`, `secret-service` and `guards` stages need the derived images.
+`-e DEV_MIN_FREE_GB`: the floor the recipe checks before the mutants (`./dev` checks the disk only before the container
+starts). `/runs`: the run directory has a home that outlives the volume. `DEV_SCRATCH`: the per-card input, read-only at `/scratch`.
+Everything else is the environment of the session (`CARGO_BUILD_JOBS`). The recipe refuses before any stage, exit 2, a
+container with a network, a compiler wrapper, no whole-number `DEV_MIN_FREE_GB`, no `/runs`, no advisory database, no wasm image, a
+`CARGO_TARGET_DIR` other than `/target`, a card that is not `PS-<number>`, a run directory that exists, and a stale database: no `fetched-at` stamp, a stamp that is not a number of seconds, a stamp older than 3600 s or more than 300 s in the future, a database whose newest commit is older than 604800 s (7 days), or no `advisory-db-*` folder. The stamp proves the fetch just ran; the commit age bounds a fetch that returned an old database.
+
+The host steps are exactly these (the container has no docker socket and `/runs` is the only folder it can write besides
+the volume): step 1 above; step 2 above; after a `docker kill` in the middle of a run, `python3 -I tools/dev/tree-hash.py <worktree>
+<snapshot>` on the host, which must print the start value of the run (the recipe cannot print the end value of a killed run); and
+`DEV_VOL_TARGET=pigeon-target-psNNN bash tools/dev/secret-service/cross-ns.sh --prefix pigeon-psNNN` when the summary prints
+`HOST-STEP-PENDING` (below), whose last line goes into the gate report. Run `tree-hash.py` on the host just before that step: it must
+print the `tree hash at start` value that `HOST-STEP-PENDING` names, or the step tested another tree. Remove `pigeon-target-psNNN` when
+the card is Done.
+
+### Per-card input
+
+A card supplies its hand rows and its generated scope and nothing else: no script and no stage list. The place is fixed:
+`<worktree root>/scratch/mutants/PS-NNN/` (mounted read-only at `/scratch/PS-NNN/`). The recipe copies the folder into
+`<run>/input/PS-NNN/` before anything runs, reads only the copy (one exception: `tools/dev/mutants-hand.sh` copies each patch from the
+live `/scratch/PS-NNN/patches/`, and refuses it unless its bytes match the sha256 of the row; the preflight of the recipe checked the
+copy against the same sha256), refuses a link or a special file and prints the sha256 of every file. A named card with no folder, or a
+folder with no `card.list`, is refused at the preflight, never run as "no mutants". The security-lead writes `card.list`, or the producer copies it verbatim from the scope note on the card, and the note
+carries the sha256; the reviewer matches that sha256 and the `mutants listed:` count that the run prints per scope against the note.
+
+| File | Content |
+| --- | --- |
+| `card.list` | Required, at least one scope row or the one row `none`. `none`: the card has no generated scope (a card without mutants carries only this row; hand lists may still follow); it cannot stand beside a scope row. `scope <id> <paths> <pkgs> <testpkgs> <filter> <default\|daemon>`: one generated scope (`mutants-diff` over the comma-separated `paths`, then `mutants <card> <pkgs> <testpkgs> <filter>`; `daemon` sets the three daemon-killer settings below). `accept <id> <pkgs> <filter> <default\|ignored\|release-ignored>`: one acceptance row, nextest only (`--run-ignored only` and `--release` for the other two modes), a gate stage. `#` lines and empty lines are ignored |
+| `hand.list` | Hand rows for `tools/dev/mutants-hand.sh` (the grammar of "Hand rows" below) |
+| `hand-daemon.list` | The same, run with the daemon settings |
+| `patches/` | The patches of the hand rows. Each row names its patch as `PS-NNN/patches/<file>`, a path under `/scratch` that starts with the card |
+
+Grammar (closed, the regexes of the recipes; no row text reaches `eval` or `sh -c`): `id` is `[A-Za-z0-9._-]{1,64}`; `paths` a
+comma list of `[A-Za-z0-9._/-]+`, not absolute, no `..`; `pkgs` and `testpkgs` comma lists of `pigeon-<dir>`; `filter` one nextest
+filterset without whitespace. The daemon settings are a literal in the recipe, never per card: `MUTANTS_RUN_IGNORED=only`,
+`NEXTEST_TEST_THREADS=1` and `CARGO_TARGET_<TRIPLE>_RUNNER=/w/tools/dev/secret-service/session.sh`.
+
+### What the diff selects
+
+The crates and the extra stages come from the diff of the group worktree against `branch.<branch>.pigeonBase` (tracked changes
+plus untracked files, `.gitignore` honoured) by this closed table. A path that no row names, a diff that cannot be read and an
+empty diff select everything (and ask for the host step cross-ns); a `cargo tree` that fails when everything is selected is a red
+`select` stage and halts the run, never a run with fewer stages:
+
+| Path | Selects |
+| --- | --- |
+| `crates/<x>/...`, `apps/<x>/...` | the package `pigeon-<x>` for the card tier and `ci-crate-review` (their closure comes from `cargo tree`) |
+| `docs/`, `internal/`, `design/`, `site/`, `planning/`, `LICENSES/`, `fuzz/` (its own workspace), `*.md` | no crate; with no crate at all the gates are `reuse`, `flows`, the always-on tests (`just card-always-on`: the spec and guide readers of `card_always_on`) and `guards-card` |
+| `tools/guards/`, `tools/flows/`, `tools/refactor/`, `tools/studio/`, `tools/kanban/` | `just guards` and `just ci-selftest` |
+| `tools/dev/...` | every workspace member and every extra stage below (the scripts of `tools/dev` are read by the wasm, secret-service, product and fuzz stages), `just clippy` |
+| `*.sh`, `dev`, `justfile`, `tools/...`, `e2e/...` | `just shellcheck` |
+| `fuzz/...`, `crates/platform/src/keystore/secret_service.rs`, `crates/platform/src/keystore/secret_service/...` | `just fuzz-check full offline` |
+| the paths of `gs_cross_ns_for_path` in `tools/dev/guards-select.sh` (`Cargo.lock`, `Cargo.toml`, `crates/*/Cargo.toml`, `apps/*/Cargo.toml`, `crates/platform/*/bus.rs`, `crates/platform/*/cross_namespace.rs`, the three runner scripts), `crates/platform/src/keystore/secret_service.rs`, `crates/platform/src/keystore/secret_service/...`, `tools/dev/secret-service/...` | the host step cross-ns: the run ends `HOST-STEP-PENDING` and exits non-zero until it has run. The recipe sources the signed list from `guards-select.sh`; it adds the folders on the right, never narrows it |
+| `tools/dev/Dockerfile` | the row of `tools/dev/...`, and `DOCKERFILE-CARD`: the run exits non-zero until the producer ran the full `just ci` and `just ci-selftest` on a volume created empty for that run |
+| any other path (`Cargo.lock`, `justfile`, `.config/`, a Dockerfile, `.github/`, ...) | every workspace member, `just clippy`, `just guards`, `just ci-selftest`, `just shellcheck`, `just fuzz-check full offline`, and the host step cross-ns (every run that selects every member ends `HOST-STEP-PENDING`) |
+
+`just deny offline` runs in every group run. When every member is selected the run adds `just clippy` (its nine rows: the windows and
+darwin `pigeon-platform` and `pigeon-win32` rows and the `pigeon-node` and `pigeon-cli` rows alone, in dev and release). The full `just ci`
+is not a group-run stage (producer ruling on SL-REV-PS1204, 2026-11-13): the release or milestone gate keeps it, and so does a group whose
+card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the new image on a volume created empty for that run
+(`.studio/producer.md`, "Tiers").
+
+### Order, gates and the mutants
+
+1. The tree hash at start (`tools/dev/tree-hash.py` over `/w`, the host tree), the advisory database (stamp at most 1 h old, newest commit at most 7 days old), the copy of the
+   per-card input (a missing folder or `card.list` is refused), and the preflight of every hand list: grammar, sha256 of each patch,
+   `patch -u -p1 -F0 --dry-run` on a copy of the tree. A refusal stops the run before the sweep. Then the selection of "What the diff
+   selects", a `select` line in the ledger (red and halting when `cargo tree` fails).
+2. The sweep `just ci-crate-clean-only /target`. A red sweep stops every stage after it (a test after a failed clean is a stale green).
+3. The scope check, one stage per generated scope: `cargo nextest list` of its filter in its own mode (with `--run-ignored only`
+   for a daemon scope) must list at least one test and no `cross_namespace` (the host-only test; the filter of G-M13-9 6d selected it
+   and failed its baseline after 1 h 45 min).
+4. The gates, in this order: `just deny offline` and `just shellcheck` (when selected) beside the rest, because they read no build
+   output; the card tier `just ci-crate <packages>` (fmt, clippy, members, the named packages' tests, doc, `guards-card`, `reuse`, `flows`,
+   and `product`, `wasm`, `secret-service` when the closure selects them); `just guards` and `just ci-selftest`; `just fuzz-check full offline`;
+   `just clippy` when every member is selected; with no crate in the diff `reuse`, `flows`, `just card-always-on` and `guards-card` stand in for the card tier;
+   the acceptance rows (`accept-<card>-<id>`); `just ci-crate-review <packages>` (the dependents' tests on a forced rebuild, the one test pass
+   of the run, the lever of SL-HOLD-PS1204). They are stages of one volume and run one after the other: the key-type lint of `guards` runs
+   `cargo clean -p pigeon-crypto` on `/target` and would delete the test binaries of a stage beside it. `deny` and `shellcheck` run in
+   the background; the recipe waits for each, and a stage with no ledger line or a failed process is red.
+5. The mutants, only when every gate is green and the free disk of `/target` holds `DEV_MIN_FREE_GB` plus 2 GB per scope (each generated
+   scope and each hand list counts); otherwise each mutant stage is `SKIP` (red) and the reason is printed. Generated scopes of every card
+   first, then the hand lists, each with a sweep before it (`sweep-<card>-<id>`; a red sweep skips what follows) and a proof that the
+   environment of the stage holds no `RUSTC_WRAPPER` and the container only `lo`. After each generated scope the recipe prints the
+   `mutants listed:` count, the sha256 of the diff, the logs without a `Compiling` line, the caught logs with no `FAIL` line, the logs with
+   a `TIMEOUT` line and the logs with a disk-full mark (print only, no verdict: the approve cites them, `mutation-controls.md`), and
+   tars `<card>`, `<card>.list` and `<card>.diff` of `/target/mut` into `<run>/<card>-<id>.tar` before the next scope of the same card
+   (a second `just mutants` renames `mutants.out`, a third deletes it), only when `cargo-mutants` finished (exit 0, 2 or 3; a baseline
+   failure, a refusal or a skip would read the leftovers of another scope); the `tar` stage is red when its exit code is not 0. The
+   outputs of the card in `/target/mut` are removed before and after each scope.
+6. The closing sweep `just ci-crate-clean-only /target prebuilt` (its post-check proves no workspace output or mutant artifact is left;
+   nothing builds `/w` after the mutants, so there is no second `ci-crate-review`), the tree hash at the end, and the summary.
+
+Every stage runs as a fresh process under `env -i` with the names of the `ci` recipe's list (without the compiler-cache names);
+no `TRYBUILD`, `GIT_*` (but the `safe.directory` pair that `./dev` sets), `JUST_*` or wrapper variable reaches a stage. A stage log
+holding `No space left on device`, `os error 28` or `ENOSPC` makes the run red, also when the stage itself passed.
+
+### Run directory and summary
+
+`/runs/<cards>-<UTC time>/` is new for every run (`mkdir` without `-p`; a name that exists is refused) and nothing in it is ever
+overwritten: `summary.txt` (the lines the recipe printed), `ledger.tsv` (kind, stage, exit code or `SKIPPED`, seconds), `logs/<stage>.log`,
+`input/<card>/`, `snapshot-start.txt` and `snapshot-end.txt`, `changed.z`, and the tars. The summary ends with one line per stage
+(PASS, FAIL with the exit code, or SKIPPED), the seconds per stage and in total (the 45-minute target of a normal card is read there),
+and `group-run: GREEN` or `group-run: RED: <stages>`. It is also red when the tree hash at the end differs from the start. Exit 0 only on GREEN
+(not while `HOST-STEP-PENDING` or `DOCKERFILE-CARD` stands). The run directory is made read-only (`chmod -R a-w`, an EXIT trap set right after the `mkdir`) on every exit, a refusal after the directory exists included; a
+process of the same uid that runs `chmod` on purpose can still rewrite it (a deliberate writer: the residual of the M5 list).
+
 ## Group-run mutants
 
 A group run proves the tests of a security-scope card with mutants: a changed copy of the code must make a named test fail.
-Two entry points exist, and no other is evidence. Both run through `./dev` on the group's own target volume, from the root of
-the group worktree, with the compiler cache off and the network off:
+Two entry points exist, and no other is evidence. In a group run `just group-run` calls them for every card ("Group run: `just
+group-run`" above); the call lines of this section are for a security-lead rerun, a probe and a control outside a group run. Both run
+through `./dev` on the group's own target volume, from the root of the group worktree, with the compiler cache off and the network off:
 
 - generated rows (operators such as a replaced return value, a swapped comparison, a deleted `!`) run by cargo-mutants 27.1.0,
   through the recipes `just mutants-diff` and `just mutants`;
@@ -1501,18 +1638,19 @@ These jobs belong to the same two entry points, on a throwaway volume `pigeon-<c
 
 ### Stage order and the group volume
 
-The group run order is (`.studio/guides/gates-and-milestones.md`, "Group run"): tree hash at the start;
-`./dev just ci-crate-clean-only /target` and `./dev just deny`; the card tier and the stages the paths add; the
-acceptance commands; `just mutants-diff` and `just mutants` for each scope; the script for the hand rows;
-`./dev just ci-crate-review <crates>` last; tree hash at the end. A mutant after a red tier is never run.
+The group run order is the one of "Group run: `just group-run`", "Order, gates and the mutants": tree hash at the start; the
+sweep; the gates (card tier, extras, acceptance rows, `ci-crate-review`, `deny`, `shellcheck`); only after a green gate and with the
+disk floor, the generated scopes and the hand lists with a sweep before each; the closing sweep `ci-crate-clean-only /target prebuilt`;
+tree hash at the end. A mutant after a red gate is never run, and no `ci-crate-review` runs after the mutants: the one test pass is the
+`ci-crate-review` before them (a forced rebuild), and the closing sweep and its post-check purge every mutant artifact.
 
 Crates built from `/tmp` share `/target` with the build of `/w`, and an uplifted binary (for example
-`/target/debug/pigeon-node`) may hold the last mutant's build. So after the mutant stages only `ci-crate-review` (its clean and
-sweep) runs on the group volume, and `pigeon-target` is never refreshed from a group volume between the start of the mutant
-stages and the end of `ci-crate-review`. The risk is wider than the uplift: cargo takes a `/w` source older than its artifact as
+`/target/debug/pigeon-node`) may hold the last mutant's build. So after the mutant stages only the sweep (the closing one) runs on
+the group volume, nothing builds `/w`, and `pigeon-target` is never refreshed from a group volume between the start of the mutant
+stages and the end of the closing sweep. The risk is wider than the uplift: cargo takes a `/w` source older than its artifact as
 fresh, so a build of `/w` on that volume reuses the artifact of the crate a mutant last built (probe T9). What makes the stage
-order safe is that the clean of `ci-crate-review` (and of `ci-crate-clean-only`) runs `cargo clean -p` of every workspace
-member and then sweeps its fingerprints (the justfile, "Review mode").
+order safe is that the clean of `ci-crate-clean-only` (the sweep before each scope and the closing one) runs `cargo clean -p` of every
+package whose source is null and then sweeps its fingerprints and checks that none is left (the justfile, "Review mode").
 
 Dropped with the old runner (a stopped stage is run again whole): the in-flight marker and the reverse-apply of a patch on the
 host tree, the visibility wait, per-row disk checks (`./dev` keeps its own `DEV_MIN_FREE_GB`), resume, defer and skip, the

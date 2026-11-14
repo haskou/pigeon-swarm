@@ -134,7 +134,8 @@ RUN set -eu; \
 # `pigeon-platform` (wasm32, `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`) and
 # `pigeon-win32` (`x86_64-pc-windows-msvc`), the compiler oracle `tools/dev/lint-oracle.sh`
 # that reruns those rows, `WINDOWS_TARGET` of `tools/guards/tests/unsafe_leaf_lints.rs` and
-# the wasm32 row of `tools/dev/ci-crate.sh` (docs/dev.md, "Per-target checks"). A late layer
+# the wasm32 row of the card tier (`card-clippy-wasm`, run by `just ci-crate` through
+# `_card-tier` in the justfile; docs/dev.md, "Per-target checks"). A late layer
 # on purpose: the layers above stay in the build cache. `rustup target add` installs the
 # component of the active toolchain; the image has exactly one (RUSTUP_AUTO_INSTALL=0). The
 # host triple is read from `rustc -vV`, so the amd64 and the arm64 build pass the same check.

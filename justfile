@@ -276,6 +276,11 @@ card-doc +crates:
 card-test kind +packages: _groups-check node-prebuild
     cargo nextest run --locked --workspace {{ if kind == "rdeps" { "--no-fail-fast --no-tests=fail" } else { "--no-tests=pass" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', kind + "($1)"), " ", " | ") + " | " + card_always_on) }}
 
+# The always-on union alone (`card_always_on`), for a group whose diff touches no crate: a spec or docs card must still run the tests
+# that read a document outside their crate (SL-REV-PS1204 finding 3). Used by `just group-run`; same flags as the review mode.
+card-always-on: _groups-check node-prebuild
+    cargo nextest run --locked --workspace --no-fail-fast --no-tests=fail -E {{ quote(card_always_on) }}
+
 _groups-check:
     python3 -I tools/dev/nextest-groups-check.py
 
@@ -458,6 +463,380 @@ mutants card pkgs testpkgs filter:
     echo "mutants: $count mutants in scope; the diff read has sha256 $(sha256sum <"/target/mut/$card.diff" | cut -d' ' -f1)"
     exec "$cargo_mutants" mutants "${scope[@]}" --output "/target/mut/$card" -- -E "$filter" --no-fail-fast "${extra[@]}"
 
+# ---------------------------------------------------------------------------------------------
+# Group run (PS-1204, docs/dev.md "Group run"): the producer's one test run of a group, as ONE recipe in place of a
+# hand-written script per run. It runs through one fixed `./dev` call (network none, wasm and key-type-lint image,
+# compiler cache off), because there is no `just` on the host. Standard tools only: the stages are the recipes above,
+# `just mutants-diff`, `just mutants` and `tools/dev/mutants-hand.sh`; this recipe adds the order, the gates, the
+# evidence and the refusals, never a verdict of its own (no new check). What a card brings is its own folder
+# `<scratch>/mutants/<card>/` (docs/dev.md "Per-card input").
+# ---------------------------------------------------------------------------------------------
+
+# The acceptance rows of a card (an `accept` row of its `card.list`): nextest only, as a gate stage. For what the
+# `rdeps()` tier does not select: an ignored test, a release build, an end-to-end test. The node comes first, like `card-test`.
+_group-accept pkgs filter mode: node-prebuild
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pkgs={{ quote(pkgs) }} filter={{ quote(filter) }} mode={{ quote(mode) }}
+    [[ $pkgs =~ ^pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*$ ]] || { echo "group-accept: pkgs is a comma list of pigeon-<dir>" >&2; exit 2; }
+    flags=(); IFS=, read -r -a items <<<"$pkgs"; for item in "${items[@]}"; do flags+=(-p "$item"); done
+    case $mode in
+        default) ;;
+        ignored) flags+=(--run-ignored only) ;;
+        release-ignored) flags+=(--release --run-ignored only) ;;
+        *) echo "group-accept: the mode is default, ignored or release-ignored" >&2; exit 2 ;;
+    esac
+    exec cargo nextest run --locked "${flags[@]}" -E "$filter" --no-fail-fast --no-tests=fail
+
+# One group run of PS-<number> cards, keep-going, exit non-zero on any red, skipped or pending stage. Call it only through
+# the fixed `./dev` line of docs/dev.md: the recipe refuses a container with a network, a compiler wrapper, a missing
+# `DEV_MIN_FREE_GB`, no `/runs` or an existing run directory, before any stage. Order (docs/dev.md "Stage order and
+# the group volume"): tree hash; preflight of the per-card input; the sweep; the scope check; the gates (card tier
+# of the crates the diff against `pigeonBase` touches, the extras its paths select, the acceptance rows, `ci-crate-review`,
+# with `deny` and `shellcheck` beside them); then, only when every gate is green and the disk holds the floor, the
+# generated scopes and the hand lists, a sweep before each; the closing sweep; tree hash. A diff that selects every member
+# also runs `just clippy` (the nine rows). Every stage runs as a fresh
+# process under `env -i` with only the names of the list below (the same list as `ci`, without the compiler-cache names), so
+# no `TRYBUILD`, `GIT_*` (but the `safe.directory` pair), `JUST_*` or wrapper variable reaches a stage. Mutant stages never
+# run beside another stage: they share `/target` with the build of `/w`, and the sweep before each purges the last one.
+group-run +cards:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    read -r -a cards <<<{{ quote(cards) }}
+    env_bin=/usr/bin/env just_bin={{ quote(just_executable()) }} justfile={{ quote(justfile()) }}
+    just_cmd=("$just_bin" --justfile "$justfile")
+    runs=/runs input_root=/scratch advisory_source=/advisory-db target=${CARGO_TARGET_DIR:-}
+    host_only_tests=cross_namespace # tests of the host-only step, never a mutant killer (docs/dev.md "The cross-namespace test")
+    refuse() { echo "group-run: $*: no stage started" >&2; exit 2; }
+    # --- refusals before the first stage ---
+    declare -A card_seen=()
+    for card in "${cards[@]}"; do
+        [[ $card =~ ^PS-[0-9]+$ && -z ${card_seen[$card]:-} ]] || refuse "the cards are distinct PS-<number> words, got $card"
+        card_seen[$card]=1
+    done
+    [[ $target == /target ]] || refuse "CARGO_TARGET_DIR must be /target (the group volume)"
+    [[ ${DEV_MIN_FREE_GB:-} =~ ^[0-9]+$ ]] || refuse "DEV_MIN_FREE_GB must be a whole number: pass -e DEV_MIN_FREE_GB in DEV_DOCKER_ARGS"
+    [[ -z ${RUSTC_WRAPPER:-} && -z ${CARGO_BUILD_RUSTC_WRAPPER:-} ]] || refuse "a compiler wrapper is set: run with DEV_SCCACHE=0"
+    mapfile -t interfaces < <(ls /sys/class/net)
+    [[ ${#interfaces[@]} -eq 1 && ${interfaces[0]} == lo ]] || refuse "the container has a network (${interfaces[*]}): run with DEV_DOCKER_ARGS containing --network none"
+    [[ -d $runs && -w $runs ]] || refuse "$runs is not a writable folder: mount the run folder with -v <scratch>/group-runs:/runs"
+    [[ -n $(command -v node) && -n $(command -v dbus-run-session) ]] || refuse "the wasm image is missing: run with DEV_WASM=1"
+    kept=(); for name in PATH HOME CARGO_HOME RUSTUP_HOME CARGO_TARGET_DIR RUSTUP_AUTO_INSTALL CARGO_INCREMENTAL CARGO_TERM_COLOR CARGO_BUILD_JOBS CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 RUST_BACKTRACE RUST_LOG; do
+        if [[ -v $name ]]; then kept+=("$name=${!name}"); fi
+    done
+    clean() { "$env_bin" -i "${kept[@]}" "$@"; }
+    # --- the advisory database: the stamp that the host call writes right after its fetch (docs/dev.md "Group run"), and the age of
+    # the newest commit (user ruling on SL-REV-PS1204 round 2, item C). Refused: no stamp, a stamp that is not a number, a stamp older
+    # than 3600 s or more than 300 s in the future, a database whose newest commit is older than 604800 s. Only advisory-db-* is copied.
+    [[ -d $advisory_source ]] || refuse "no advisory database at $advisory_source: run the host fetch step of docs/dev.md first"
+    now=$(date -u +%s) stamp="" databases=() db_lines=()
+    [[ -f $advisory_source/fetched-at ]] || refuse "no fetch stamp $advisory_source/fetched-at: the host call of docs/dev.md writes it right after the fetch"
+    read -r stamp <"$advisory_source/fetched-at" || true
+    [[ $stamp =~ ^[0-9]{1,12}$ ]] || refuse "the fetch stamp is not a number of seconds"
+    stamp=$((10#$stamp)) # decimal, a leading zero is not octal
+    [[ $((now - stamp)) -le 3600 ]] || refuse "the fetch stamp is $((now - stamp)) s old, more than 3600 s: fetch again"
+    [[ $((stamp - now)) -le 300 ]] || refuse "the fetch stamp is $((stamp - now)) s in the future, more than 300 s"
+    for database in "$advisory_source"/advisory-db-*; do [[ -d $database ]] && databases+=("$database"); done
+    [[ ${#databases[@]} -gt 0 ]] || refuse "$advisory_source holds no advisory-db-* folder: run the host fetch step of docs/dev.md"
+    for database in "${databases[@]}"; do
+        committed=$(clean git -C "$database" log -1 --format=%ct 2>/dev/null) && [[ $committed =~ ^[0-9]{1,12}$ ]] || refuse "cannot read the newest commit of $database"
+        [[ $((now - committed)) -le 604800 ]] || refuse "the newest commit of $database is $(((now - committed) / 3600)) h old, more than 604800 s: the database is stale"
+        db_lines+=("advisory database: $(clean git -C "$database" log -1 --format='%H committed %cI' 2>&1); commit age $(((now - committed) / 3600)) h $(((now - committed) % 3600 / 60)) min; fetch stamp age $((now - stamp)) s")
+    done
+    # The run directory is new and never reused: a second run in the same second, or a stray folder, is refused.
+    started_total=$SECONDS
+    run=$runs/$(IFS=_; echo "${cards[*]}")-$(date -u +%Y%m%dT%H%M%SZ)
+    mkdir "$run" || refuse "cannot create the new run directory $run"
+    # Read-only on every way out of the recipe, a refusal after this line included (user ruling on SL-REV-PS1204 round 2, item B).
+    trap 'chmod -R a-w "$run"' EXIT
+    mkdir "$run/logs" "$run/input"
+    : >"$run/ledger.tsv"
+    say() { printf '%s\n' "$*" | tee -a "$run/summary.txt"; }
+    die() { say "group-run: $*"; exit 2; }
+    say "group-run: ${cards[*]}; run directory $run; the container has no network and no compiler wrapper"
+    [[ -z ${TRYBUILD:-} ]] || say "group-run: TRYBUILD is set in the container and is dropped from every stage"
+    # --- the tree hash at the start (the end value must equal it), the advisory database, the base of the diff ---
+    tree_hash() { clean python3 -I tools/dev/tree-hash.py /w "$1"; }
+    hash_start=$(tree_hash "$run/snapshot-start.txt") || die "the tree hash failed"
+    say "tree hash at start: $hash_start"
+    mkdir -p "$CARGO_HOME/advisory-dbs" || die "cannot create the advisory database folder"
+    for database in "${databases[@]}"; do
+        rm -rf "${CARGO_HOME:?}/advisory-dbs/${database##*/}"
+        cp -a "$database" "$CARGO_HOME/advisory-dbs/" || die "cannot copy the advisory database $database"
+    done
+    for line in "${db_lines[@]}"; do say "$line"; done
+    # --- the ledger and the stage runner ---
+    # One line per stage: kind (gate, mutant, end), name, exit code or SKIPPED, seconds. A line that is not exit 0 is red.
+    halted="" mutants_blocked="" last_code=0
+    record() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >>"$run/ledger.tsv"; }
+    # run_stage <kind> <name> [NAME=value ...] -- <command ...>: logs/<name>.log is new for every stage, never overwritten.
+    run_stage() {
+        local kind=$1 name=$2; shift 2
+        local extra=(); while [[ $1 != -- ]]; do extra+=("$1"); shift; done; shift
+        local started=$SECONDS code=0 log=$run/logs/$name.log
+        if [[ -n $halted || ( $kind == mutant && -n $mutants_blocked ) ]]; then
+            record "$kind" "$name" SKIPPED 0; last_code=SKIPPED; say "$(printf 'SKIP  %-44s %s' "$name" "${halted:-$mutants_blocked}")"; return 0
+        fi
+        [[ ! -e $log ]] || die "$log exists: evidence is never overwritten"
+        clean "${extra[@]}" "$@" >"$log" 2>&1 || code=$?
+        record "$kind" "$name" "$code" "$((SECONDS - started))"
+        if grep -qE 'No space left on device|os error 28|ENOSPC' "$log"; then record "$kind" "$name:disk-full" 28 0; fi
+        last_code=$code
+        say "$(printf '%-5s %-44s %5ss  exit=%s' "$([[ $code -eq 0 ]] && echo PASS || echo FAIL)" "$name" "$((SECONDS - started))" "$code")"
+    }
+    gate_red() { awk -F'\t' '$1 == "gate" && $3 != 0 { found = 1 } END { exit !found }' "$run/ledger.tsv"; }
+    # --- the per-card input: copied once, read only as that copy (docs/dev.md "Per-card input") ---
+    scope_re='^scope ([A-Za-z0-9._-]{1,64}) ([A-Za-z0-9._/-]+(,[A-Za-z0-9._/-]+)*) (pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*) (pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*) ([^[:space:]]+) (default|daemon)$'
+    accept_re='^accept ([A-Za-z0-9._-]{1,64}) (pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)*) ([^[:space:]]+) (default|ignored|release-ignored)$'
+    hand_re='^[A-Za-z0-9._-]{1,64} [0-9a-f]{64} [A-Za-z0-9._/-]+ pigeon-[a-z0-9-]+(,pigeon-[a-z0-9-]+)* [^[:space:]]+ [13]$'
+    plan_scopes=() plan_hands=() plan_accepts=() preflight_bad=0
+    bad() { say "preflight: $*"; preflight_bad=1; }
+    dry_tree=/tmp/group-run-dry-tree
+    # A hand list is checked here, before the tier: the grammar, the sha256 of each patch and `patch -F0` on a copy of the tree.
+    # `mutants-hand.sh` refuses the same at its own start, after the gates; this is the same refusal in seconds (SL-HOLD-PS1204 P6).
+    check_hand_list() {
+        local card=$1 list=$2 line id sha patch rows=(); local -A seen=()
+        mapfile -t rows < <(grep -Ev '^(#.*)?$' "$list" || true)
+        [[ ${#rows[@]} -gt 0 ]] || { bad "$list holds no row"; return; }
+        if [[ ! -d $dry_tree ]]; then rm -rf "$dry_tree"; cp -a /w "$dry_tree"; fi
+        for line in "${rows[@]}"; do
+            if ! [[ $line =~ $hand_re ]]; then bad "$list: not a row: $line"; continue; fi
+            read -r id sha patch _ <<<"$line"
+            if [[ -n ${seen[$id]:-} ]]; then bad "$list: duplicate id $id"; fi
+            seen[$id]=1
+            if [[ $patch == /* || /$patch/ == */../* || $patch != "$card"/* ]]; then bad "$id: the patch path is $card/<path> without .. (got $patch)"; continue; fi
+            if [[ ! -f $run/input/$patch ]]; then bad "$id: no patch file $patch in the per-card input"; continue; fi
+            if [[ $(sha256sum <"$run/input/$patch") != "$sha  -" ]]; then bad "$id: the patch bytes differ from the sha256 of the row"; continue; fi
+            patch -u -p1 --dry-run -F0 --no-backup-if-mismatch -d "$dry_tree" <"$run/input/$patch" >/dev/null || bad "$id: the patch does not apply with -F0"
+        done
+    }
+    none_re='^none$'
+    for card in "${cards[@]}"; do
+        if [[ ! -d $input_root/$card ]]; then bad "$card has no per-card folder $input_root/$card (a card without mutants carries a card.list with the one row none)"; continue; fi
+        cp -a "$input_root/$card" "$run/input/$card" || die "cannot copy the per-card input of $card"
+        if [[ -n $(find "$run/input/$card" ! -type f ! -type d -print -quit) ]]; then bad "$card: the per-card folder holds a link or a special file"; continue; fi
+        if [[ ! -f $run/input/$card/card.list ]]; then bad "$card has no card.list (its generated scopes, or the one row none)"; continue; fi
+        local_ids=" " scope_rows=0 accept_rows=0 none_rows=0 hand_lists=0
+        while IFS= read -r line; do
+            if [[ $line =~ $scope_re ]]; then
+                read -r _ id paths pkgs testpkgs filter mode <<<"$line"; plan_scopes+=("$card $id $paths $pkgs $testpkgs $filter $mode"); scope_rows=$((scope_rows + 1))
+                [[ $local_ids != *" $id "* ]] || bad "$card/card.list: the id $id is used twice (its logs and tar are named after it)"; local_ids+="$id "
+                IFS=, read -r -a scope_paths <<<"$paths"
+                for path in "${scope_paths[@]}"; do [[ $path != /* && /$path/ != */../* ]] || bad "$card scope $id: unsafe path $path"; done
+            elif [[ $line =~ $accept_re ]]; then
+                read -r _ id pkgs filter mode <<<"$line"; plan_accepts+=("$card $id $pkgs $filter $mode"); accept_rows=$((accept_rows + 1))
+                [[ $local_ids != *" $id "* ]] || bad "$card/card.list: the id $id is used twice (its logs and tar are named after it)"; local_ids+="$id "
+            elif [[ $line =~ $none_re ]]; then none_rows=$((none_rows + 1))
+            else bad "$card/card.list: not a row: $line"; fi
+        done < <(grep -Ev '^(#.*)?$' "$run/input/$card/card.list" || true)
+        # A card names its generated scope or says `none`, never both and never neither: a forgotten file is not "no mutants".
+        if [[ $none_rows -gt 1 || ( $none_rows -eq 1 && $scope_rows -gt 0 ) ]]; then bad "$card/card.list: the row none stands alone, without scope rows"
+        elif [[ $none_rows -eq 0 && $scope_rows -eq 0 ]]; then bad "$card/card.list names no generated scope: add its scope rows, or the one row none"; fi
+        if [[ -f $run/input/$card/hand.list ]]; then plan_hands+=("$card hand.list default"); hand_lists=$((hand_lists + 1)); check_hand_list "$card" "$run/input/$card/hand.list"; fi
+        if [[ -f $run/input/$card/hand-daemon.list ]]; then plan_hands+=("$card hand-daemon.list daemon"); hand_lists=$((hand_lists + 1)); check_hand_list "$card" "$run/input/$card/hand-daemon.list"; fi
+        say "input: $card: $scope_rows generated scopes ($([[ $none_rows -eq 1 ]] && echo 'none: no generated scope' || echo listed)), $accept_rows acceptance rows, $hand_lists hand lists"
+    done
+    rm -rf "$dry_tree"
+    say "input: sha256 of every per-card file read"; (cd "$run/input" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) | tee -a "$run/summary.txt"
+    say "input: ${#plan_scopes[@]} generated scopes, ${#plan_hands[@]} hand lists, ${#plan_accepts[@]} acceptance rows"
+    if [[ $preflight_bad -ne 0 ]]; then record gate preflight 1 0; halted="preflight refused"; else record gate preflight 0 0; fi
+    # --- what the diff selects (closed path table, docs/dev.md "What the diff selects"); any doubt selects everything ---
+    # The host-step list is the signed one of the guards selector (SL-PS982 F-B), read from that file: one list, no drift.
+    # shellcheck source=tools/dev/guards-select.sh
+    source tools/dev/guards-select.sh || die "cannot read tools/dev/guards-select.sh"
+    declare -F gs_cross_ns_for_path >/dev/null || die "tools/dev/guards-select.sh does not define gs_cross_ns_for_path"
+    packages=() changed=() select_all=0 guards_full=0 shell_check=0 fuzz_check=0 cross_ns=0 dockerfile_card=0 select_failed=""
+    declare -A package_seen=()
+    changed_ok=0 branch="" base=""
+    if branch=$(clean git symbolic-ref --short HEAD) && base=$(clean git config --get "branch.$branch.pigeonBase") && [[ $base =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
+        && clean git merge-base --is-ancestor "$base" HEAD \
+        && clean GIT_OPTIONAL_LOCKS=0 git diff --name-only -z --no-renames "$base" >"$run/changed.z" \
+        && clean GIT_OPTIONAL_LOCKS=0 git ls-files -z --others --exclude-per-directory=.gitignore >>"$run/changed.z"; then
+        mapfile -d '' -t changed <"$run/changed.z"
+        # An empty set cannot be the diff of a group (the guards selector reads it as untrusted too): it selects everything.
+        if [[ ${#changed[@]} -gt 0 ]]; then changed_ok=1; fi
+    fi
+    if [[ $changed_ok -eq 0 ]]; then
+        select_all=1 guards_full=1 shell_check=1 fuzz_check=1 cross_ns=1
+        say "select: the diff against the card base is unreadable or empty: everything is selected, the host step cross-ns included"
+    else
+        say "select: ${#changed[@]} paths differ from the base ${base:0:12}"
+        for path in "${changed[@]}"; do
+            case $path in
+                crates/*/* | apps/*/*) dir=${path#*/}; package_seen[pigeon-${dir%%/*}]=1 ;;
+                docs/* | internal/* | design/* | site/* | planning/* | LICENSES/* | fuzz/* | *.md) ;;
+                tools/dev/*) select_all=1 guards_full=1 shell_check=1 fuzz_check=1 ;;
+                tools/*) guards_full=1 ;;
+                *) select_all=1 guards_full=1 shell_check=1 fuzz_check=1 ;;
+            esac
+            case $path in *.sh | dev | tools/* | e2e/* | justfile) shell_check=1 ;; esac
+            case $path in fuzz/* | crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/*) fuzz_check=1 ;; esac
+            # The signed list, plus the whole adapter folder and the daemon scripts (wider than the list, never narrower).
+            if gs_cross_ns_for_path "$path"; then cross_ns=1; fi
+            case $path in crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/* | tools/dev/secret-service/*) cross_ns=1 ;; esac
+            case $path in tools/dev/Dockerfile) dockerfile_card=1 ;; esac
+        done
+    fi
+    # Every member selected means a path the table cannot read, or a shared file: it can move the closure of the bus adapter (item A).
+    if [[ $select_all -eq 1 ]]; then cross_ns=1; fi
+    if [[ $select_all -eq 1 ]]; then
+        # A failing `cargo tree` is red here: with no package the card tier would be silently replaced by reuse and flows.
+        if tree_out=$(clean cargo tree --locked --workspace --depth 0 --prefix none --format '{p}'); then mapfile -t packages < <(awk 'NF { print $1 }' <<<"$tree_out"); fi
+        [[ ${#packages[@]} -gt 0 ]] || select_failed="cargo tree failed or lists no workspace member"
+    else
+        packages=("${!package_seen[@]}")
+    fi
+    say "select: packages: ${packages[*]:-none}; guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card"
+    if [[ -n $select_failed ]]; then say "select: $select_failed"; record gate select 1 0; halted="the selection failed"; else record gate select 0 0; fi
+    # --- the sweep: a forced rebuild before any test evidence. A red sweep or preflight stops every stage after it. ---
+    run_stage gate sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target"
+    [[ $last_code == 0 || -n $halted ]] || halted="the sweep is not green"
+    # The scope check: each generated scope is listed in its own mode, here, before the tier. It must list at least one test and
+    # no host-only one (the filter of G-M13-9 6d selected cross_namespace and failed its baseline after 1 h 45).
+    # shellcheck disable=SC2016 # the script is the text of `bash -c`: its variables expand in that shell
+    scope_check='tests=$(cargo nextest list --workspace --locked --message-format oneline -E "$1" "${@:2}") || exit 1
+        [[ -n $tests ]] || { echo "the scope selects no test" >&2; exit 1; }
+        ! grep -q -- "$HOST_ONLY" <<<"$tests" || { echo "the scope selects the host-only test $HOST_ONLY" >&2; exit 1; }
+        wc -l <<<"$tests"'
+    for scope in "${plan_scopes[@]}"; do
+        read -r card id paths pkgs testpkgs filter mode <<<"$scope"
+        names=(); IFS=, read -r -a names <<<"$pkgs,$testpkgs"; expression=""
+        for name in "${names[@]}"; do expression+="${expression:+ | }package($name)"; done
+        expression="($filter) & ($expression)"
+        mode_flags=(); [[ $mode == daemon ]] && mode_flags=(--run-ignored only)
+        run_stage gate "scope-check-$card-$id" HOST_ONLY="$host_only_tests" -- bash -c "$scope_check" _ "$expression" "${mode_flags[@]}"
+    done
+    gate_red && [[ -z $halted ]] && halted="a scope check is not green"
+    # --- the gates; deny and shellcheck read no build output and run beside the heavy chain ---
+    wave=() wave_names=()
+    if [[ -z $halted ]]; then
+        run_stage gate deny -- "${just_cmd[@]}" deny offline &
+        wave+=($!) wave_names+=(deny)
+        if [[ $shell_check -eq 1 ]]; then
+            run_stage gate shellcheck -- "${just_cmd[@]}" shellcheck &
+            wave+=($!) wave_names+=(shellcheck)
+        fi
+    fi
+    if [[ ${#packages[@]} -gt 0 ]]; then
+        run_stage gate card-tier -- "${just_cmd[@]}" ci-crate "${packages[@]}"
+    else
+        # No crate in the diff: the always-on tests (they read the spec and the guides) and the guards still run.
+        run_stage gate reuse -- "${just_cmd[@]}" reuse
+        run_stage gate flows -- "${just_cmd[@]}" flows
+        run_stage gate always-on -- "${just_cmd[@]}" card-always-on
+        if [[ $guards_full -eq 0 ]]; then run_stage gate guards-card -- "${just_cmd[@]}" guards-card; fi
+    fi
+    # Every member selected: the nine rows of `just clippy` too (producer ruling on SL-REV-PS1204 Q1).
+    if [[ $select_all -eq 1 ]]; then run_stage gate clippy -- "${just_cmd[@]}" clippy; fi
+    if [[ $guards_full -eq 1 ]]; then
+        run_stage gate guards -- "${just_cmd[@]}" guards
+        run_stage gate ci-selftest -- "${just_cmd[@]}" ci-selftest
+    fi
+    if [[ $fuzz_check -eq 1 ]]; then run_stage gate fuzz-check -- "${just_cmd[@]}" fuzz-check full offline; fi
+    for accept in "${plan_accepts[@]}"; do
+        read -r card id pkgs filter mode <<<"$accept"
+        run_stage gate "accept-$card-$id" -- "${just_cmd[@]}" _group-accept "$pkgs" "$filter" "$mode"
+    done
+    if [[ ${#packages[@]} -gt 0 ]]; then run_stage gate card-review -- "${just_cmd[@]}" ci-crate-review "${packages[@]}"; fi
+    # A wave stage that died before its ledger line, or whose process failed, is red: one ledger line per launched stage.
+    for index in "${!wave[@]}"; do
+        wait "${wave[$index]}" || record gate "${wave_names[$index]}:process" 1 0
+        awk -F'\t' -v name="${wave_names[$index]}" '$1 == "gate" && $2 == name { found = 1 } END { exit !found }' "$run/ledger.tsv" || record gate "${wave_names[$index]}" 1 0
+    done
+    # --- the mutants: only after a green gate and with room on the disk (the `./dev` guard checks at start only) ---
+    scopes_total=$((${#plan_scopes[@]} + ${#plan_hands[@]}))
+    free_gb=$(df -P -BG "$target" | awk 'NR == 2 { gsub(/G/, "", $4); print $4 }')
+    need_gb=$((DEV_MIN_FREE_GB + 2 * scopes_total))
+    if [[ -z $halted ]] && gate_red; then mutants_blocked="a gate is red"
+    elif [[ -n $halted ]]; then mutants_blocked="$halted"
+    elif [[ $scopes_total -gt 0 && ${free_gb:-0} -lt $need_gb ]]; then
+        mutants_blocked="disk: ${free_gb:-?} GB free, floor $DEV_MIN_FREE_GB + 2 per scope = $need_gb"; record gate disk-floor 1 0
+    fi
+    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi
+    # The three settings of a daemon killer (docs/dev.md "Group-run mutants"): a fixed literal, never from a card.
+    host_triple=$(clean rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
+    daemon_env=(MUTANTS_RUN_IGNORED=only NEXTEST_TEST_THREADS=1 "CARGO_TARGET_${host_triple}_RUNNER=/w/tools/dev/secret-service/session.sh")
+    # The stage itself proves what the mutants need: no wrapper in its environment and no network. Printed, then run.
+    prove_mutant_environment() { # <label> [NAME=value ...]
+        local label=$1 wrapper; shift
+        wrapper=$(clean "$@" printenv RUSTC_WRAPPER CARGO_BUILD_RUSTC_WRAPPER)
+        mapfile -t interfaces < <(ls /sys/class/net)
+        [[ -z $wrapper && ${#interfaces[@]} -eq 1 && ${interfaces[0]} == lo ]] || { record mutant "$label:environment" 1 0; mutants_blocked="the mutant environment of $label is not clean"; }
+    }
+    # After a scope: what the log of each mutant shows, printed only (docs/dev.md "Group-run mutants"; no verdict here).
+    kill_evidence() {
+        local card=$1 id=$2 out=/target/mut/$1/mutants.out file=$run/logs/evidence-$1-$2.txt
+        {
+            echo "mutants listed: $(wc -l <"/target/mut/$card.list")"; echo "diff sha256: $(sha256sum <"/target/mut/$card.diff" | cut -d' ' -f1)"
+            echo "logs without a Compiling line: $(grep -L Compiling "$out"/log/* 2>&1 | grep -v '/baseline.log$' | tr '\n' ' ')"
+            echo "caught logs with no FAIL line, then logs with a TIMEOUT line:"
+            clean python3 -I - "$out" <<'PY'
+    import json
+    import re
+    import sys
+
+    out = sys.argv[1]
+    outcomes = json.load(open(out + "/outcomes.json", encoding="utf-8"))["outcomes"]
+    caught = [o for o in outcomes if o.get("summary") == "CaughtMutant"]
+    text = {o["log_path"]: open(out + "/" + o["log_path"], encoding="utf-8", errors="replace").read() for o in outcomes if o.get("log_path")}
+    print("  no FAIL:", [o["log_path"] for o in caught if not re.search(r"^ *FAIL ", text[o["log_path"]], re.M)])
+    print("  TIMEOUT:", [p for p, t in text.items() if re.search(r"^ *TIMEOUT ", t, re.M)])
+    PY
+            echo "disk-full marks: $(grep -rlE 'No space left on device|os error 28|ENOSPC' "$out/log" 2>&1 | tr '\n' ' ')"
+        } >"$file" 2>&1
+        cat "$file" | tee -a "$run/summary.txt"
+        if grep -rqE 'No space left on device|os error 28|ENOSPC' "$out/log" 2>/dev/null; then record mutant "$card-$id:disk-full" 28 0; fi
+    }
+    # Generated scopes of every card first, then the hand lists (a sweep before each: a mutant build never reaches the next scope).
+    for scope in "${plan_scopes[@]}"; do
+        read -r card id paths pkgs testpkgs filter mode <<<"$scope"
+        scope_env=(); [[ $mode == daemon ]] && scope_env=("${daemon_env[@]}")
+        # Nothing of an earlier scope or run stays to be read: the outputs of this card are removed before and after each scope.
+        mut_files=("/target/mut/$card" "/target/mut/$card.list" "/target/mut/$card-list" "/target/mut/$card.diff")
+        if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi
+        run_stage mutant "sweep-$card-$id" -- "${just_cmd[@]}" ci-crate-clean-only "$target"
+        [[ $last_code == 0 ]] || mutants_blocked="${mutants_blocked:-the sweep before $card $id is not green}"
+        [[ -n $mutants_blocked ]] || prove_mutant_environment "$card-$id" "${scope_env[@]}"
+        IFS=, read -r -a scope_paths <<<"$paths"
+        run_stage mutant "diff-$card-$id" -- "${just_cmd[@]}" mutants-diff "$card" "${scope_paths[@]}"
+        run_stage mutant "mutants-$card-$id" "${scope_env[@]}" -- "${just_cmd[@]}" mutants "$card" "$pkgs" "$testpkgs" "$filter"
+        # Evidence and tar only of a finished run of cargo-mutants (exit 0 all caught, 2 missed, 3 timeout), never of a
+        # baseline failure (4), a refusal or a skip: those would read the leftovers of another scope.
+        case $last_code in
+            0 | 2 | 3)
+                kill_evidence "$card" "$id"
+                run_stage mutant "tar-$card-$id" -- tar -C /target/mut -cf "$run/$card-$id.tar" "$card" "$card.list" "$card.diff" ;;
+        esac
+        if [[ -z $mutants_blocked ]]; then rm -rf "${mut_files[@]}"; fi
+    done
+    for hand in "${plan_hands[@]}"; do
+        read -r card file mode <<<"$hand"
+        hand_env=(); [[ $mode == daemon ]] && hand_env=("${daemon_env[@]}")
+        run_stage mutant "sweep-$card-${file%.list}" -- "${just_cmd[@]}" ci-crate-clean-only "$target"
+        [[ $last_code == 0 ]] || mutants_blocked="${mutants_blocked:-the sweep before $card $file is not green}"
+        [[ -n $mutants_blocked ]] || prove_mutant_environment "$card-${file%.list}" "${hand_env[@]}"
+        rm -rf /tmp/hp /tmp/hw
+        run_stage mutant "hand-$card-${file%.list}" "${hand_env[@]}" -- bash tools/dev/mutants-hand.sh "$run/input/$card/$file"
+    done
+    # --- the end: the sweep that purges every mutant artifact, the tree hash, the summary ---
+    halted=""
+    run_stage end closing-sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target" prebuilt
+    hash_end=$(tree_hash "$run/snapshot-end.txt") || hash_end="the tree hash failed"
+    say "tree hash at end:   $hash_end"
+    if [[ $hash_start != "$hash_end" ]]; then record end tree-hash-differs 1 0; fi
+    if [[ $cross_ns -eq 1 ]]; then say "HOST-STEP-PENDING: the cross-namespace Secret Service test runs on the host (docs/dev.md \"Group run\", host steps), on the tree of hash $hash_start; this run is not green until it has"; fi
+    if [[ $dockerfile_card -eq 1 ]]; then say "DOCKERFILE-CARD: tools/dev/Dockerfile changed: the full just ci and just ci-selftest on a volume created empty for that run are the producer's step (.studio/producer.md, Tiers); this run is not green until they have run"; fi
+    say "== group-run summary: seconds per stage and in total =="
+    awk -F'\t' '{ printf "%-7s %-44s %-8s %6ss\n", $1, $2, ($3 == 0 ? "PASS" : ($3 == "SKIPPED" ? "SKIPPED" : "FAIL(" $3 ")")), $4 }' "$run/ledger.tsv" | tee -a "$run/summary.txt"
+    red=$(awk -F'\t' '$3 != 0 { print $2 }' "$run/ledger.tsv" | paste -sd' ' -)
+    say "total: $((SECONDS - started_total)) s; run directory $run"
+    # The run directory turns read-only in the EXIT trap above: a later stage of another run in this container cannot rewrite it (the
+    # deliberate writer, a process of the same uid that runs chmod, is the residual of SL-REV-PS1204 finding 11).
+    if [[ -n $red ]]; then say "group-run: RED: $red"; verdict=1
+    elif [[ $cross_ns -eq 1 || $dockerfile_card -eq 1 ]]; then verdict=1
+    else say "group-run: GREEN"; verdict=0; fi
+    exit "$verdict"
+
 # Rustdoc for the whole workspace, warnings are errors (broken or private intra-doc links).
 doc:
     RUSTDOCFLAGS=-Dwarnings cargo doc --workspace --no-deps --locked
@@ -595,9 +974,10 @@ secret-service: node-prebuild
 # The fuzz harness of the Secret Service reply path (docs/security/fuzzing.md): format, lints, licences,
 # the parity of its zbus closure with the product and the harness tests, on stable in the toolchain
 # container (tools/dev/fuzz/check.sh). `mode` is `full` (the ci stage: the tests run) or `build` (the
-# tests are compiled and linked, not run). It runs no fuzzer: that is `fuzz-run`.
-fuzz-check mode="full":
-    bash tools/dev/fuzz/check.sh {{ quote(mode) }}
+# tests are compiled and linked, not run). `offline` is the group run's form: `cargo deny --offline` over the advisory
+# database fetched before (docs/dev.md, "Group run"). It runs no fuzzer: that is `fuzz-run`.
+fuzz-check mode="full" offline="":
+    bash tools/dev/fuzz/check.sh {{ quote(mode) }} {{ quote(offline) }}
 
 # Fuzzes each named target for <seconds> (no default), one after the other in one container, after the
 # parity check (docs/security/fuzzing.md, "Running"). HOST ONLY: it builds and starts the derived image
@@ -654,16 +1034,18 @@ e2e:
 # Licences compatible with AGPL-3.0-only, advisories (RustSec, fetched
 # read-only), duplicate versions, sources. Policy: deny.toml, for the product
 # workspace, for the guard tool and for the key-type lint (each its own workspace and lockfile).
-deny:
+# `deny offline` is the group run's form (`group-run` has no network, docs/dev.md "Group run"):
+# the same three checks over the advisory database that the host fetched before the run.
+deny offline="":
     # Unmatched skips/git allowances are an error: stale exceptions must go.
-    cargo deny --locked check -D unmatched-skip -D unmatched-source
+    cargo deny --locked {{ if offline == "offline" { "--offline" } else if offline == "" { "" } else { error("deny: the argument is empty or exactly offline") } }} check -D unmatched-skip -D unmatched-source
     # The guard workspace has its own config without the product-only skips and
     # git allowances (they would warn as unmatched there). Its [licenses]
     # section must equal the root one: diff fails on drift.
     diff <(sed -n '/^\[licenses\]/,/^\[bans\]/p' deny.toml | sed '$d') <(sed -n '/^\[licenses\]/,/^\[bans\]/p' tools/guards/deny.toml | sed '$d')
-    cargo deny --manifest-path tools/guards/Cargo.toml --config tools/guards/deny.toml --locked check -D unmatched-skip -D unmatched-source
+    cargo deny --manifest-path tools/guards/Cargo.toml --config tools/guards/deny.toml --locked {{ if offline == "offline" { "--offline" } else if offline == "" { "" } else { error("deny: the argument is empty or exactly offline") } }} check -D unmatched-skip -D unmatched-source
     # The key-type lint workspace (PS-796, tools/guards/keylint, own lockfile) under the same config.
-    cargo deny --manifest-path tools/guards/keylint/Cargo.toml --config tools/guards/deny.toml --locked check -D unmatched-skip -D unmatched-source
+    cargo deny --manifest-path tools/guards/keylint/Cargo.toml --config tools/guards/deny.toml --locked {{ if offline == "offline" { "--offline" } else if offline == "" { "" } else { error("deny: the argument is empty or exactly offline") } }} check -D unmatched-skip -D unmatched-source
 
 # REUSE 3.3 compliance of the repository minus studio tooling and build
 # output, with negative controls (see tools/guards/reuse-lint.sh).

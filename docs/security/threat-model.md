@@ -600,8 +600,10 @@ Detecting the edit on the node itself is not a goal of v1.
 
 **An uninitialised-memory read through a planted `-wal` file (RUSTSEC-2026-0459, CVE-2026-119375), closed by the upgrade to `rusqlite` 0.42.0.**
 `SQLite` before 3.54.0 returns uninitialised page-cache memory when a database is opened beside a `-wal` file whose page
-size differs from the database's. Precondition: write access to the data directory, which is this section's attacker.
-Severity by path: the node's `records.db` (a WAL database whose query results are served to peers, so stale process
+size differs from the database's. Precondition: write access to the data directory, which is this section's attacker. The node refuses to start on a data
+directory that another local user could write, or that sits below a directory such a user could write, and `health` reports
+it unhealthy ([spec §4.1](../architecture/v1-design.md#41-the-node)), so a misconfigured `umask` or volume does not create this attacker.
+Severity by path: the node's `directory.db` (a WAL database whose query results are served to peers, so stale process
 memory could leave the node) is MEDIUM; the store's SQLCipher profile database (rollback journal in `DELETE` mode, the
 header is encrypted) is LOW. `rustix` 1.1.5 (RUSTSEC-2026-0486, an unsound extended-attribute call) is LOW: no code of
 the workspace calls it. Closed by that upgrade: `rusqlite` 0.42.0 with `libsqlite3-sys` 0.40.0 bundles `SQLite` 3.54.1 in both

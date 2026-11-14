@@ -9,6 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
 
 use std::{
     fs,
@@ -92,7 +93,7 @@ fn plant_previous_status(data_dir: &Path) {
 
 #[test]
 fn a_key_log_variable_stops_the_node_before_it_builds_anything() {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     plant_previous_status(data_dir.path());
 
     let output = run_node(data_dir.path(), Some(KEY_LOG_PATH));
@@ -112,7 +113,7 @@ fn a_key_log_variable_stops_the_node_before_it_builds_anything() {
 
 #[test]
 fn an_empty_key_log_variable_also_stops_the_node() {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     let output = run_node(data_dir.path(), Some(""));
     assert!(!output.status.success());
     let stderr = &output.stderr;
@@ -123,14 +124,14 @@ fn an_empty_key_log_variable_also_stops_the_node() {
 fn without_the_key_log_variable_the_node_starts_and_listens() {
     // Negative control for the two tests above: same binary, same arguments,
     // only the variable removed.
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     let node = NodeProcess::spawn(data_dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     node.listen_addr("/tcp/");
 }
 
 #[test]
 fn the_previous_status_is_discarded_before_the_store_is_opened() {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     plant_previous_status(data_dir.path());
     // A directory where the database file goes: opening the store fails, so
     // the node stops right there. Whatever it removed, it removed before.
@@ -170,7 +171,7 @@ fn a_running_node_has_core_dumps_disabled() {
         eprintln!("note: /proc checks need Linux; run this test through ./dev");
         return;
     }
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     let node = NodeProcess::spawn(data_dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     node.listen_addr("/tcp/");
     let pid = node.pid();

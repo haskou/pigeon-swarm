@@ -17,7 +17,10 @@ companion client is described in [the command line client](cli.md).
 
 - A binary (`pigeon-node`), or the container image built from the `Dockerfile`
   at the repository root.
-- A writable data directory. The node keeps its mailbox database
+- A writable data directory that only the node's user can reach: mode `0700`,
+  owned by that user, in a parent directory that exists and that no other user
+  can write (spec §4.1; the `Dockerfile` image and its volumes already are). The
+  node keeps its mailbox database
   (`mailboxes.db`), the database of the identity records it serves
   (`directory.db`, protocol `/pigeon/directory/0`), the first messages of
   strangers waiting for their recipients (`intro.db`, see [Intro
@@ -100,7 +103,7 @@ meaning and what validation refuses.
 | --- | --- | --- | --- |
 | `--listen <multiaddr>` | `PIGEON_LISTEN` | `/ip4/0.0.0.0/tcp/0` (TCP on any interface, port 0) | Address to listen on. Repeat the flag, or comma-separate in the variable. At least one is required. An address that is not plain TCP is accepted and warned about once at start (the cost is stated at the end of "Ports and addresses"). |
 | `--peer <multiaddr>` | `PIGEON_PEERS` | none | A peer to join. Must end in `/p2p/<peer-id>` so the node authenticates whom it dials. Repeatable. A peer is exempt from the request rate and gets replica treatment on `/pigeon/mailbox/1` (see [Writing to a mailbox](#writing-to-a-mailbox)). |
-| `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created when missing. |
+| `--data-dir <path>` | `PIGEON_DATA_DIR` | `data` | Directory for the database and the status file. Created with mode `0700` when missing (its parent must exist); refused at start when another user could reach it (spec §4.1). |
 | `--put-replay-window-secs <n>` | `PIGEON_PUT_REPLAY_WINDOW_SECS` | 300 | Seconds a `Put` timestamp may differ from the node's clock (see [Writing to a mailbox](#writing-to-a-mailbox)). 1 to 300. |
 | `--allow-new-mailboxes` | `PIGEON_ALLOW_NEW_MAILBOXES` | off | Let identities register new mailboxes here. Needs `--max-mailboxes`. A node without it only serves mailboxes it already has. |
 | `--max-mailboxes <n>` | `PIGEON_MAX_MAILBOXES` | none | Most mailboxes kept; over it, a registration of a mailbox the node does not hold gets a quota error (`QUOTA_EXCEEDED`) and nothing is removed. The same error also answers a new version of one mailbox that has used its commits (16 at once, then one a minute): both mean wait and retry later, never rotate to a new key. Greater than zero, and only valid with `--allow-new-mailboxes`. There is no default: the owner chooses. `--max-total-bytes` divided by this value must be at least 1 MiB (see [The share of one mailbox](#the-share-of-one-mailbox)). |
@@ -685,14 +688,23 @@ recently, listens on at least one address and can write to its store. On
 success it prints one line, for example `healthy admission=open mailboxes=3/16`;
 otherwise it prints the reason on standard error and exits 1. The container
 image uses it as its healthcheck. It honours the same `--data-dir`,
-`--status-interval-secs` and `--status-max-age-secs` flags and variables.
+`--status-interval-secs` and `--status-max-age-secs` flags and variables. It
+also applies the data directory rule of the start (spec §4.1) without creating
+anything: a directory the node would refuse, or a missing one, is unhealthy
+with that reason, even when a fresh status file is in it.
 
 ## Stopping and exit codes
 
 `Ctrl-C` or `SIGTERM` stops the node cleanly and removes its status file.
 Exit code 0 means a clean stop; 1 means the node could not start (a rejected
 setting, a refused guard, an unusable data directory) or `health` found the node
-unhealthy. Exit code 2 means the command line itself was refused before anything
+unhealthy. A data directory that another user could reach (a group or other
+permission bit, another owner, a symbolic link, a parent that another user can
+write) is refused with a message that names the path and the command that fixes
+it. A directory that was ever loose may hold files that another user planted:
+the node refuses a file that is neither yours nor root's, and a file that has a
+second hard link, so check every file in it and remove what you did not create,
+or recreate the directory. Exit code 2 means the command line itself was refused before anything
 ran: an unknown flag, a value that is not a number, or `0` for
 `--requests-per-second` or `--request-burst`. Like `pigeon-cli`, the node disables core dumps and refuses to start
 when `SSLKEYLOGFILE` is set.

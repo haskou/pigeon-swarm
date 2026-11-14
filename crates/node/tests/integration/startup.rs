@@ -6,6 +6,7 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use pigeon_platform::data_dir::private_tempdir;
 use std::{
     io::Read as _,
     net::SocketAddr,
@@ -47,7 +48,7 @@ const REFUSAL_WAIT: Duration = Duration::from_secs(20);
 /// [`REFUSAL_WAIT`] and fails the test, so a refusal that is missing cannot
 /// hang the run.
 fn refused_start_stderr(args: &[&str]) -> String {
-    refused_start_stderr_in(args, tempfile::tempdir().unwrap().path())
+    refused_start_stderr_in(args, private_tempdir().unwrap().path())
 }
 
 /// Like [`refused_start_stderr`] on the data directory `data_dir`, which may
@@ -129,7 +130,7 @@ fn a_node_that_cannot_give_each_mailbox_one_mib_refuses_to_start_and_names_both_
 
 #[test]
 fn a_node_that_holds_too_many_mailboxes_for_its_total_is_told_only_to_raise_the_total() {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     {
         let store = SqliteMailboxStore::open(
             &data_dir.path().join("mailboxes.db"),
@@ -164,7 +165,7 @@ fn a_node_that_holds_too_many_mailboxes_for_its_total_is_told_only_to_raise_the_
 #[test]
 fn a_node_that_opens_admission_over_a_mailbox_that_filled_the_total_refuses_and_the_named_total_starts()
  {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     let mib = usize::try_from(MIN_MAILBOX_BYTES).unwrap();
     {
         // Closed admission and no mailbox held: the one mailbox may hold the
@@ -264,7 +265,7 @@ fn a_stream_cap_of_zero_or_the_library_default_stops_the_node_at_startup() {
 
 #[test]
 fn a_per_peer_challenge_limit_above_the_total_stops_the_node_at_startup() {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
         .args(["--max-challenges", "4", "--max-challenges-per-peer", "5"])
         .arg("--data-dir")
@@ -298,7 +299,7 @@ fn a_quota_without_the_admission_switch_stops_the_node_at_startup() {
 
 #[test]
 fn a_directory_database_that_cannot_be_opened_stops_the_node_at_startup() {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     // A directory where the database file belongs.
     std::fs::create_dir(data_dir.path().join("directory.db")).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
@@ -332,7 +333,7 @@ fn an_intro_sweep_interval_out_of_range_stops_the_node_at_startup() {
 
 #[test]
 fn an_intro_database_that_cannot_be_opened_stops_the_node_at_startup() {
-    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = private_tempdir().unwrap();
     // A directory where the database file belongs.
     std::fs::create_dir(data_dir.path().join("intro.db")).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_pigeon-node"))
@@ -442,7 +443,7 @@ fn a_listen_line_is_plain_tcp_only_in_its_exact_form() {
 
 #[test]
 fn a_node_started_without_listen_prints_only_tcp_listen_lines() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let mut node = NodeProcess::spawn(dir.path(), &[]);
     node.wait_log(&["listening", "/tcp/"]);
     // A QUIC listener reports within LISTEN_WINDOW of the start (see the test
@@ -464,7 +465,7 @@ fn a_node_started_without_listen_prints_only_tcp_listen_lines() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_owner_quic_address_is_listened_on_served_and_warned_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let started = Instant::now();
     let mut node = NodeProcess::spawn(
         dir.path(),

@@ -13,6 +13,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
 
 use std::{num::NonZeroU64, path::Path, sync::Arc};
 
@@ -63,7 +64,7 @@ fn sent(record: &MailboxRegistration) -> RegistrationRecord {
 
 #[test]
 fn a_record_sent_as_wire_bytes_reaches_the_database_file_and_survives_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
     let mailbox_key = MailboxKey::generate_for_tests().unwrap();
     let mailbox_id = mailbox_key.public_key().unwrap().mailbox_id();
@@ -113,7 +114,7 @@ fn shared_limits(total: u64, slots: Option<u64>) -> StoreLimits {
 
 #[test]
 fn a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
     let floor = MIN_MAILBOX_BYTES;
     let store = SqliteMailboxStore::open(&path, shared_limits(2 * floor, Some(2))).unwrap();
@@ -127,7 +128,7 @@ fn a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below() {
 
 #[test]
 fn a_node_with_closed_admission_and_no_mailbox_gives_one_mailbox_the_whole_total() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
     let store =
         SqliteMailboxStore::open(&path, shared_limits(3 * MIN_MAILBOX_BYTES, None)).unwrap();
@@ -139,7 +140,7 @@ fn a_node_with_closed_admission_and_no_mailbox_gives_one_mailbox_the_whole_total
 
 #[test]
 fn lowering_max_mailboxes_below_the_held_count_divides_the_total_by_the_held_count() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
     let floor = MIN_MAILBOX_BYTES;
     {
@@ -188,7 +189,7 @@ fn refusal_text(path: &Path, limits: StoreLimits) -> String {
 
 #[test]
 fn raising_max_mailboxes_over_a_full_mailbox_is_refused_and_the_named_fixes_start() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
     let floor = MIN_MAILBOX_BYTES;
     // Two slots over 4 MiB gave the mailbox 2 MiB, and it filled them.
@@ -213,7 +214,7 @@ fn raising_max_mailboxes_over_a_full_mailbox_is_refused_and_the_named_fixes_star
 
 #[test]
 fn opening_admission_over_a_mailbox_that_filled_the_whole_total_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
     let floor = MIN_MAILBOX_BYTES;
     // Closed admission and no mailbox held: the one mailbox may hold the total.
@@ -236,7 +237,7 @@ fn opening_admission_over_a_mailbox_that_filled_the_whole_total_is_refused() {
 
 #[test]
 fn a_mailbox_over_its_share_starts_when_the_remainder_of_the_total_holds_the_excess() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
     let floor = MIN_MAILBOX_BYTES;
     database_with_one_mailbox_holding(&path, shared_limits(4 * floor, Some(2)), floor + 3);
@@ -251,7 +252,7 @@ fn a_mailbox_over_its_share_starts_when_the_remainder_of_the_total_holds_the_exc
 
 #[test]
 fn a_tombstone_in_the_file_refuses_the_removed_record_after_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
     let mailbox_key = MailboxKey::generate_for_tests().unwrap();
     let mailbox_id = mailbox_key.public_key().unwrap().mailbox_id();

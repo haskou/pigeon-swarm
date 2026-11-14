@@ -29,6 +29,7 @@
 mod common;
 mod connection_gate;
 mod constant_work;
+mod data_dir;
 mod directory;
 mod directory_publish_share;
 mod half_open;

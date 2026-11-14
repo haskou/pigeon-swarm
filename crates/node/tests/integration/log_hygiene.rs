@@ -18,6 +18,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
 
 use common::{
     NodeProcess, TestClient,
@@ -325,7 +326,7 @@ async fn serve_one_intro(addr: &Multiaddr, account: &Account) -> Vec<Planted> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     // The blob that the `Get` serves goes into the database file before the
     // node starts.
     let (tcp_owner, quic_owner) = (Owner::new(), Owner::new());

@@ -145,7 +145,9 @@ impl NodeProcess {
 
     /// Starts a node with `extra` flags on a loopback TCP port of its choosing.
     pub fn spawn_with(extra: &[&str]) -> Self {
-        let data = tempfile::tempdir().unwrap();
+        // The node refuses a data directory that others can reach, and
+        // `tempdir()` makes `0777 & !umask`.
+        let data = pigeon_platform::data_dir::private_tempdir().unwrap();
         let mut child = Command::new(node_binary())
             .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
             .args(extra)

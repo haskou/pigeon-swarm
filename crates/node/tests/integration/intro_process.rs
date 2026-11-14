@@ -13,6 +13,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
 
 use common::{
     NodeProcess, TestClient,
@@ -90,7 +91,7 @@ async fn read_blobs(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_message_left_with_one_process_is_read_from_the_file_by_the_next() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let (account, device) = (Account::alice(), Device::new(1));
 
     let mut node = spawn(dir.path());

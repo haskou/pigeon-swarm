@@ -104,8 +104,17 @@ fn run_health(config: &Config) -> ExitCode {
         eprintln!("pigeon-node health: {err}");
         return ExitCode::FAILURE;
     }
+    // The same rule as the start (spec section 4.1), without creating anything:
+    // a status file planted in a directory the node refuses must not read healthy.
+    let data_dir = match pigeon_platform::data_dir::check(&config.data_dir) {
+        Ok(data_dir) => data_dir,
+        Err(err) => {
+            eprintln!("pigeon-node health: unhealthy: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let now = unix_now(&SystemClock);
-    match health::check_report(&config.data_dir, now, config.status_max_age_secs) {
+    match health::check_report(data_dir.path(), now, config.status_max_age_secs) {
         Ok(status) => {
             println!("healthy {}", status.admission_summary());
             ExitCode::SUCCESS
@@ -117,9 +126,13 @@ fn run_health(config: &Config) -> ExitCode {
     }
 }
 
-async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
-    std::fs::create_dir_all(&config.data_dir)?;
+    // Created `0700` when missing, refused when another local user could reach
+    // it (spec section 4.1). Before `remove_status`, which deletes inside it.
+    // Everything below opens its file through the resolved path.
+    let data_dir = pigeon_platform::data_dir::prepare(&config.data_dir)?;
+    config.data_dir = data_dir.path().to_owned();
     // A status left by a crashed predecessor must not vouch for this process
     // while the store opens (PS-099, PS-097): discard it before anything else.
     remove_status(&config.data_dir).map_err(StaleStatusError)?;

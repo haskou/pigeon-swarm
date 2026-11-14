@@ -11,11 +11,13 @@
 //! secret lines from standard input ([`terminal`], PS-408) and the
 //! suspend-counting monotonic clock of deadlines ([`monotonic`], PS-233) and the
 //! single-open lock of a profile file ([`profile_lock`], PS-730) and the keystore
-//! factor port ([`keystore`], ADR 0008 section 2.7, PS-210) with its Linux Secret Service adapter (PS-839). Real logic for the other adapters
+//! factor port ([`keystore`], ADR 0008 section 2.7, PS-210) with its Linux Secret Service adapter (PS-839) and the owner-only data directory of the node, created `0700` and
+//! refused when another local user could reach it ([`data_dir`], spec section 4.1). Real logic for the other adapters
 //! lands in later cards.
 
 pub mod capability;
 pub mod clock;
+pub mod data_dir;
 mod hardening;
 pub mod key_files;
 mod key_log;

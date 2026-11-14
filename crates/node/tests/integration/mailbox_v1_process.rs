@@ -14,6 +14,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
 
 use common::{
     NodeProcess, TestClient,
@@ -40,7 +41,7 @@ fn denied() -> Response {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_node_binary_is_closed_to_new_mailboxes_by_default() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let node = NodeProcess::spawn(dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     let addr = node.listen_addr("/tcp/");
     let mut client = TestClient::new();
@@ -56,7 +57,7 @@ async fn the_node_binary_is_closed_to_new_mailboxes_by_default() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_node_binary_registers_mailboxes_up_to_its_quota() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let node = NodeProcess::spawn(
         dir.path(),
         &[
@@ -102,7 +103,7 @@ async fn the_node_binary_registers_mailboxes_up_to_its_quota() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_registration_and_its_blobs_survive_a_restart_and_a_tombstone_is_rotated_past() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let args = [
         "--listen",
         "/ip4/127.0.0.1/tcp/0",
@@ -192,7 +193,7 @@ async fn a_registration_and_its_blobs_survive_a_restart_and_a_tombstone_is_rotat
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signed_put_to_the_node_binary_is_stored_within_its_window_and_survives_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let args = [
         "--listen",
         "/ip4/127.0.0.1/tcp/0",
@@ -250,7 +251,7 @@ async fn a_signed_put_to_the_node_binary_is_stored_within_its_window_and_survive
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_node_binary_denies_a_get_for_a_mailbox_nobody_registered() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let owner = Owner::new();
     // A blob under an id nobody registered is not readable by anyone, not even
     // by the key the id would come from.

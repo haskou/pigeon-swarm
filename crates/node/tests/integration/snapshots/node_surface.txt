@@ -1337,6 +1337,6 @@ exit: 1
 --- stdout ---
 
 --- stderr ---
-pigeon-node health: unhealthy: no status file: the node is not running or has not started yet
+pigeon-node health: unhealthy: data directory data does not exist
 
 --- end ---

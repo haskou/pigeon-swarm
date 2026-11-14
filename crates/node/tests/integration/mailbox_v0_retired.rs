@@ -16,6 +16,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
 
 use std::io;
 
@@ -208,7 +209,7 @@ async fn a_dial_to_the_retired_mailbox_protocol_fails_as_unsupported_on_an_in_pr
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dial_to_the_retired_mailbox_protocol_fails_as_unsupported_on_the_node_binary() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir().unwrap();
     let node = NodeProcess::spawn(dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
     let addr = node.listen_addr("/tcp/");
     assert_every_retired_request_is_unsupported(&addr).await;

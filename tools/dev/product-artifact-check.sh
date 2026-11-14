@@ -118,6 +118,12 @@ PAC_MARKERS=(
     # hook-free derivation it calls in `kdf/derivation.rs`.
     test_cost
     derive_at_test_cost
+    # The test-only helpers of the data directory (PS-1197): the permission setter
+    # and the `0700` temporary directory the node accepts as its data directory.
+    # The product opens a data directory only through
+    # `data_dir::prepare` and `data_dir::check`.
+    set_permission_bits
+    private_tempdir
 )
 
 # Gated items that are not in PAC_MARKERS, each as `name:reason`. A reason is
@@ -126,6 +132,7 @@ PAC_SYNC_EXCLUDED=(
     "WIDENED_MODE:a constant, it emits no symbol"
     "ALL_PERMISSION_BITS:a constant, it emits no symbol"
     "widen:a private helper of widen_permission_bits, its name is too short to search without false hits"
+    "set_bits:a private helper of set_permission_bits and private_tempdir, its name is too short to search without false hits"
     "test_opening:a module with one empty trait and a blanket impl, it emits no symbol; the feature list of the artifact line is its check"
 )
 

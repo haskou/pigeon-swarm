@@ -13,6 +13,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
+use pigeon_platform::data_dir::private_tempdir;
 
 use std::{
     num::NonZeroUsize,
@@ -77,7 +78,7 @@ fn open_node(data_dir: &std::path::Path) -> NodeProcess {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_one_node_publishes_another_node_fetches() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let server = open_node(data.path());
     let addr = server.listen_addr("/tcp/");
     let server_peer = peer_of(&addr);
@@ -167,7 +168,7 @@ async fn what_one_node_publishes_another_node_fetches() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_record_survives_a_restart_of_the_node() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let alice = Account::alice();
     let doc = alice.doc(1, &[SERVED_NETWORK]);
     {
@@ -197,7 +198,7 @@ async fn a_record_survives_a_restart_of_the_node() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_started_without_the_admission_switch_refuses_a_first_identity_over_the_wire() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let server = NodeProcess::spawn(data.path(), &["--listen", LISTEN_TCP]);
     let addr = server.listen_addr("/tcp/");
     let alice = Account::alice();
@@ -224,7 +225,7 @@ async fn a_node_started_without_the_admission_switch_refuses_a_first_identity_ov
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_identity_quota_of_the_flags_is_enforced_over_the_wire() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let server = NodeProcess::spawn(
         data.path(),
         &[
@@ -275,7 +276,7 @@ struct Served {
 /// An in-process node that serves the directory and `/pigeon/mailbox/1`, with
 /// `extra_args`.
 async fn serve_both(extra_args: &[&str]) -> Served {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let mut args = vec!["pigeon-node", "--listen", LISTEN_TCP, "--data-dir"];
     args.push(data.path().to_str().unwrap());
     args.extend_from_slice(extra_args);
@@ -454,7 +455,7 @@ async fn a_configured_peer_is_not_rate_limited_on_the_directory_protocol_and_oth
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_without_a_directory_service_answers_nothing_on_the_protocol() {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let config = Config::try_parse_from([
         "pigeon-node",
         "--listen",
@@ -542,7 +543,7 @@ impl Drop for FullGate {
 /// holds: a node of the product builds its own from its flags and has nothing a
 /// test could fill.
 async fn serve_directory_over(gate: &Arc<VerificationGate>) -> Served {
-    let data = tempfile::tempdir().unwrap();
+    let data = private_tempdir().unwrap();
     let config = Config::try_parse_from([
         "pigeon-node",
         "--listen",

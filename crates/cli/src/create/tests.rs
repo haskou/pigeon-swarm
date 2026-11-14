@@ -67,6 +67,9 @@ struct ScriptedUser {
     notes: Shared,
     answers_left: usize,
     wrong_first: bool,
+    /// Answer with the group's check letter after its four characters, as a
+    /// user who copies the whole group would.
+    with_letter: bool,
     asked: usize,
     terminal: bool,
     echoes: Vec<Echo>,
@@ -79,6 +82,7 @@ impl ScriptedUser {
             notes: notes.clone(),
             answers_left: answers,
             wrong_first,
+            with_letter: false,
             asked: 0,
             terminal: false,
             echoes: Vec::new(),
@@ -86,7 +90,8 @@ impl ScriptedUser {
     }
 
     /// The group the program asked for last, read from the question it wrote,
-    /// and the seed block with that number from the last grid it wrote.
+    /// and the seed block with that number from the last grid it wrote: its
+    /// four characters, and its check letter too when `with_letter` is set.
     fn correct_answer(&self) -> String {
         let notes = self.notes.text();
         let question = notes.rsplit("Type group ").next().unwrap();
@@ -98,7 +103,14 @@ impl ScriptedUser {
             .chunks(2)
             .position(|pair| pair[0] == number.to_string())
             .unwrap();
-        last_seed[position * 2 + 1].to_owned()
+        let shown = &last_seed[position * 2 + 1];
+        let (seed_characters, dash_and_letter) = shown.split_at(SEED_GROUP_LEN);
+        if self.with_letter {
+            // `abcd-p` as the grid shows it: the dash is a separator.
+            format!("{seed_characters}{dash_and_letter}")
+        } else {
+            seed_characters.to_owned()
+        }
     }
 }
 
@@ -184,7 +196,7 @@ fn seed_words(out: &SeedFile) -> Vec<String> {
 }
 
 #[test]
-fn the_seed_is_shown_as_sixteen_numbered_groups_of_four() {
+fn the_seed_is_shown_as_sixteen_numbered_groups_of_four_characters_and_a_check_letter() {
     let out = SeedFile::new();
     let notes = Shared::default();
     let mut user = ScriptedUser::new(&out, &notes, 1, false);
@@ -194,10 +206,13 @@ fn the_seed_is_shown_as_sixteen_numbered_groups_of_four() {
     assert_eq!(words.len(), 2 * SEED_GROUP_COUNT);
     for (index, pair) in words.chunks(2).enumerate() {
         assert_eq!(pair[0], (index + 1).to_string());
-        assert_eq!(pair[1].len(), SEED_GROUP_LEN);
+        let (seed_characters, dash_and_letter) = pair[1].split_at(SEED_GROUP_LEN);
+        assert_eq!(dash_and_letter.len(), 2, "a dash and the letter: {pair:?}");
+        assert!(dash_and_letter.starts_with('-'), "{pair:?}");
         assert!(
-            pair[1]
+            seed_characters
                 .bytes()
+                .chain(dash_and_letter.bytes().skip(1))
                 .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
         );
     }
@@ -208,15 +223,97 @@ fn the_seed_is_shown_as_sixteen_numbered_groups_of_four() {
 }
 
 #[test]
+fn the_groups_as_shown_are_a_seed_whose_check_letters_hold() {
+    let out = SeedFile::new();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 1, false);
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
+
+    // What a user types from the paper: the groups with their dashes. The
+    // numbers are not part of the seed, so they are left out.
+    let words = seed_words(&out);
+    let typed: String = words.chunks(2).map(|pair| pair[1].as_str()).collect();
+
+    let seed = pigeon_crypto::seed::Seed::parse_typed(&typed);
+    assert!(seed.is_ok(), "{:?}", seed.err());
+}
+
+#[test]
+fn an_answer_with_the_check_letter_confirms_the_group() {
+    let out = SeedFile::new();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 1, false);
+    user.with_letter = true;
+
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
+
+    assert!(notes.text().contains("Confirmed."));
+    assert!(!notes.text().contains("a new one follows"));
+}
+
+#[test]
+fn the_instructions_ask_for_the_check_letters_to_be_written_down() {
+    let out = SeedFile::new();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 1, false);
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
+
+    assert!(notes.text().contains("check letter"), "{}", notes.text());
+}
+
+#[test]
 fn nothing_but_the_seed_goes_to_the_output_stream() {
     let out = SeedFile::new();
     let notes = Shared::default();
     let mut user = ScriptedUser::new(&out, &notes, 1, false);
     confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
 
-    assert!(!notes.text().contains(&seed_words(&out)[1..].concat()));
     for line in out.text().lines() {
         assert_eq!(line.split_whitespace().count(), 2 * GROUPS_PER_LINE);
+    }
+}
+
+/// The groups as the grid shows them (`abcd-p`), without their numbers.
+fn shown_groups(out: &SeedFile) -> Vec<String> {
+    seed_words(out)
+        .chunks(2)
+        .map(|pair| pair[1].clone())
+        .collect()
+}
+
+// Two seeds are shown (the first answer is wrong), so the notes after a new
+// seed are covered too.
+#[test]
+fn the_notes_hold_no_group_of_the_seed_as_the_grid_shows_it() {
+    let out = SeedFile::new();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 2, true);
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
+
+    let groups = shown_groups(&out);
+    assert_eq!(groups.len(), 2 * SEED_GROUP_COUNT);
+    let notes = notes.text();
+    for group in &groups {
+        assert!(!notes.contains(group.as_str()), "{group} is in the notes");
+    }
+}
+
+#[test]
+fn the_notes_hold_no_line_of_the_seed_grid() {
+    let out = SeedFile::new();
+    let notes = Shared::default();
+    let mut user = ScriptedUser::new(&out, &notes, 2, true);
+    confirm_identity(&mut user, &mut out.output(), &mut notes.clone()).unwrap();
+
+    let shown = out.text();
+    let lines: Vec<&str> = shown.lines().map(str::trim).collect();
+    assert_eq!(lines.len(), 2 * SEED_GROUP_COUNT / GROUPS_PER_LINE);
+    let notes = notes.text();
+    for line in lines {
+        assert!(
+            !notes.contains(line),
+            "the grid line {line:?} is in the notes"
+        );
     }
 }
 

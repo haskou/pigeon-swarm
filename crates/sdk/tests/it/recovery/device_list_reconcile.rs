@@ -17,6 +17,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+use super::support::displayed_seed::{confirm_new_identity, new_seed_texts};
 use super::support::node_process::NodeProcess;
 use pigeon_core::account::Account;
 use pigeon_crypto::{
@@ -32,8 +33,7 @@ use pigeon_crypto::{
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Confirmation, DeviceIdentity, Libp2pConnector, PublishRequest, ReconcileError, Reconciled,
-    SEED_GROUP_LEN, begin_identity,
+    DeviceIdentity, Libp2pConnector, PublishRequest, ReconcileError, Reconciled,
     directory::DirectoryClient,
     error::TransportError,
     port::{DirectoryConnector, DirectoryNode},
@@ -84,19 +84,8 @@ struct Owner {
 
 impl Owner {
     async fn published_at(address: &str) -> Self {
-        let mut pending = begin_identity().unwrap();
-        let group = pending.confirmation_group();
-        let (answer, seed) = pending
-            .expose_for_display(|text| {
-                (
-                    text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned(),
-                    text.to_owned(),
-                )
-            })
-            .unwrap();
-        let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
-            panic!("the asked group was refused");
-        };
+        let (confirmed, seed) = confirm_new_identity();
+        let seed = seed.canonical;
         let directory = tempfile::tempdir().unwrap();
         let identity = confirmed
             .open_profile(&directory.path().join("owner.db"), PASSWORD.as_bytes())
@@ -480,10 +469,7 @@ async fn a_list_that_does_not_verify_teaches_nothing_and_publishes_nothing() {
         .await;
     let revoking = revoking(&served_devices, &listed);
     // Signed by the keys of another account.
-    let stranger_seed = begin_identity()
-        .unwrap()
-        .expose_for_display(str::to_owned)
-        .unwrap();
+    let stranger_seed = new_seed_texts().canonical;
     let stranger =
         Account::from_seed_bytes(stranger_seed.as_bytes(), RegistrationId::generate()).unwrap();
     let foreign = sign_with(&stranger, 1, &revoking);
@@ -606,16 +592,7 @@ async fn a_stale_answer_that_reports_a_floor_no_served_list_shows_ends_after_one
 #[tokio::test]
 async fn a_device_that_published_nothing_has_no_list_to_merge() {
     let (_node, address) = node();
-    let mut pending = begin_identity().unwrap();
-    let group = pending.confirmation_group();
-    let answer = pending
-        .expose_for_display(|text| {
-            text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned()
-        })
-        .unwrap();
-    let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
-        panic!("the asked group was refused");
-    };
+    let (confirmed, _) = confirm_new_identity();
     let directory_path = tempfile::tempdir().unwrap();
     let identity = confirmed
         .open_profile(&directory_path.path().join("owner.db"), PASSWORD.as_bytes())

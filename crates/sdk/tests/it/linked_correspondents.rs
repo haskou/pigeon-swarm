@@ -40,8 +40,8 @@ use pigeon_crypto::{
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    Confirmation, ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _,
-    Messenger, NodeRoles, Profile, PublishRequest, SEED_GROUP_LEN, SizeClass, begin_identity,
+    ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger,
+    NodeRoles, Profile, PublishRequest, SizeClass,
     directory::DirectoryClient,
     error::{GrantRefusal, SdkError},
     libp2p_node::{ClassU, Libp2pNode},
@@ -55,7 +55,10 @@ use pigeon_sdk::{
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
-use crate::support::{message, node_process::NodeProcess, recording_connector::Recording};
+use crate::support::{
+    displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
+    recording_connector::Recording,
+};
 
 const NETWORK: &[u8] = b"public";
 /// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
@@ -108,16 +111,7 @@ impl Party {
     /// A new account created and published at `address` the way F01 does, then
     /// reopened with its password alone, with a mailbox in `public`.
     async fn published_at(address: &str) -> Self {
-        let mut pending = begin_identity().unwrap();
-        let group = pending.confirmation_group();
-        let answer = pending
-            .expose_for_display(|text| {
-                text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned()
-            })
-            .unwrap();
-        let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
-            panic!("the asked group was refused");
-        };
+        let (confirmed, _) = confirm_new_identity();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let identity = confirmed.open_profile(&path, PASSWORD.as_bytes()).unwrap();

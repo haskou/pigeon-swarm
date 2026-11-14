@@ -70,8 +70,11 @@ pub struct OneDevice {
     pub node: NodeProcess,
     /// The address of the node, ending in `/p2p/<peer-id>`.
     pub address: String,
-    /// The recovery seed text of the account.
+    /// The recovery seed text of the account: the 64 characters of the seed.
     pub seed: String,
+    /// The seed as `create-identity` showed it: 80 characters, each group of
+    /// four followed by its check letter.
+    pub checked_seed: String,
     /// The profile of the first device.
     pub first_profile: PathBuf,
     /// The directory of the profile.
@@ -100,11 +103,13 @@ pub fn account_with_one_device() -> OneDevice {
     let (node, address) = identity_node();
     let directory = tempfile::tempdir().unwrap();
     let first_profile = directory.path().join("first.db");
-    let seed = runtime().block_on(create_first_device(&address, &first_profile));
+    let SeedTexts { canonical, checked } =
+        runtime().block_on(create_first_device(&address, &first_profile));
     OneDevice {
         node,
         address,
-        seed,
+        seed: canonical,
+        checked_seed: checked,
         first_profile,
         directory,
     }
@@ -118,7 +123,9 @@ pub fn account_with_a_second_device() -> Fixture {
     let first_profile = directory.path().join("first.db");
     let second_profile = directory.path().join("second.db");
     let seed = runtime().block_on(async {
-        let seed = create_first_device(&address, &first_profile).await;
+        let seed = create_first_device(&address, &first_profile)
+            .await
+            .canonical;
         let candidate = begin_recovery(&Libp2pConnector, &address, &seed)
             .await
             .unwrap();
@@ -144,16 +151,46 @@ pub fn account_with_a_second_device() -> Fixture {
     }
 }
 
+/// The seed of a new account in the two spellings the CLI deals with (spec
+/// §3.13.3): the text `create-identity` shows, and the seed itself.
+pub struct SeedTexts {
+    /// The 80 characters shown: per group, its 4 characters and its check letter.
+    pub checked: String,
+    /// The 64 characters of the seed, without the letters.
+    pub canonical: String,
+}
+
+/// Characters of a group in the displayed text: its seed characters, then its
+/// check letter.
+const DISPLAYED_GROUP_LEN: usize = SEED_GROUP_LEN + 1;
+
+impl SeedTexts {
+    /// Splits the text the SDK displays into its two spellings.
+    pub fn of_displayed(checked: &str) -> Self {
+        let canonical = checked
+            .chars()
+            .enumerate()
+            .filter(|(index, _)| index % DISPLAYED_GROUP_LEN < SEED_GROUP_LEN)
+            .map(|(_, character)| character)
+            .collect();
+        Self {
+            checked: checked.to_owned(),
+            canonical,
+        }
+    }
+}
+
 /// Creates and publishes the first device the way `create-identity` does, and
-/// returns the seed text. The profile is closed when this returns.
-async fn create_first_device(address: &str, profile: &Path) -> String {
+/// returns the seed texts. The profile is closed when this returns.
+async fn create_first_device(address: &str, profile: &Path) -> SeedTexts {
     let mut pending = begin_identity().unwrap();
     let group = pending.confirmation_group();
     let (answer, seed) = pending
         .expose_for_display(|text| {
+            let start = group * DISPLAYED_GROUP_LEN;
             (
-                text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned(),
-                text.to_owned(),
+                text[start..start + SEED_GROUP_LEN].to_owned(),
+                SeedTexts::of_displayed(text),
             )
         })
         .unwrap();

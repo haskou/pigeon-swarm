@@ -21,8 +21,8 @@
 #      question, types the asked group back, and the CLI creates the profile,
 #      then publishes the IdentityDoc, the DeviceList, the device bundle and
 #      100 one-time prekeys, and reads the two records back from the node.
-#      Pass: exit 0, one grid on standard output, an account id, 100 prekeys
-#      stored, the same account id in the log.
+#      Pass: exit 0, one grid on standard output (every group with its check
+#      letter), an account id, 100 prekeys stored, the same account id in the log.
 #   3. A second run asks for a network the node does not serve, with another
 #      profile. Pass: exit non-zero and the refusal names NetworkNotListed.
 #   4. The profile opens with the password alone (PS-698, PS-826): `send` on
@@ -31,9 +31,12 @@
 #      the seed of another account is message bytes, not a seed; a path without
 #      a profile is refused and nothing is created.
 #   4b. `recover` brings the first account to a second profile from its seed
-#      (the one command that reads a seed): the account id is the first run's,
-#      the device id is 2, a second recovery on the same path is refused, and
-#      `send` on the recovered profile opens with the password alone.
+#      (the one command that reads a seed), typed with its check letters: the
+#      account id is the first run's, the device id is 2; the same seed with
+#      one wrong character is refused by its check letter, naming the group,
+#      before any node is asked, and leaves no profile file; a second recovery
+#      on the same path is refused, and `send` on the recovered profile opens
+#      with the password alone.
 #   5. The traffic: a tcpdump sidecar (the image of e2e/tcpdump, in the network
 #      namespace of the Docker VM, filtered to the subnet of the flow's network)
 #      records every packet of steps 1-4. It is stopped after the last run and
@@ -43,7 +46,11 @@
 #      files and the captured traffic (the seed is on the CLI's standard output
 #      by design), and the password is not on its standard output either, after
 #      a control that finds planted copies in the logs, the disk, a copy of the
-#      profile and a copy of the pcap.
+#      profile and a copy of the pcap. The seeds are scanned in every form a
+#      person or a log has them (f01_seed_forms): 80 characters with the check
+#      letters, the groups with their dashes, 64 characters, in groups of four,
+#      and each line of the grid as the CLI printed it; the mistyped seed of
+#      step 4b in its typed forms too. The control plants each form alone.
 
 # The names of the run. f01_preflight validates the prefix (f01_prefix_ok) and
 # refuses names that exist; nothing is created before that.
@@ -78,6 +85,10 @@ F01_CLI_MEMORY=768m
 F01_PASSWORD=""
 # The account id of the first run, for the recovery to be compared with.
 F01_ACCOUNT_ONE=""
+# The first seed with one wrong character, as step 4b types it (80 characters
+# with the check letters); a canary of the scan (scan.sh), because a refusal
+# that logged it would leak all but one character of the real seed.
+F01_SUBSTITUTED=""
 # A card path that does not exist: a `send` that reaches it has passed the
 # profile and the account check.
 F01_MISSING_CARD=/nonexistent/f01.card
@@ -283,10 +294,12 @@ f01_run() {
   f01_create "$F01_DIR/run-public" "$F01_SERVED_HEX" public.db
   f01_check_created "$F01_DIR/run-public"
   F01_SEED_ONE=$F01_SEED
+  F01_CHECKED_ONE=$F01_CHECKED
 
   f01_create "$F01_DIR/run-other" "$F01_OTHER_HEX" other.db
   f01_check_refused "$F01_DIR/run-other"
   F01_SEED_TWO=$(f01_seed "$(cat "$F01_DIR/run-other/stdout")") || F01_SEED_TWO=""
+  F01_CHECKED_TWO=$(f01_checked_seed "$(cat "$F01_DIR/run-other/stdout")") || F01_CHECKED_TWO=""
 
   f01_check_password_only
   f01_check_recovered

@@ -56,8 +56,28 @@ fn request(prekeys: usize) -> PublishRequest {
 
 const PASSWORD: &str = "identity test password";
 
+/// Characters of a group in the displayed text: its seed characters, then its
+/// check letter (spec §3.13.3).
+const DISPLAYED_GROUP_LEN: usize = GROUP_LEN + 1;
+
+/// The seed characters of group `group` (0-based) of the displayed text.
+fn answer_for(displayed: &str, group: usize) -> String {
+    let start = group * DISPLAYED_GROUP_LEN;
+    displayed[start..start + GROUP_LEN].to_owned()
+}
+
+/// The 64 canonical characters of the displayed text: the check letters taken out.
+fn canonical_seed(displayed: &str) -> String {
+    displayed
+        .chars()
+        .enumerate()
+        .filter(|(index, _)| index % DISPLAYED_GROUP_LEN < GROUP_LEN)
+        .map(|(_, character)| character)
+        .collect()
+}
+
 /// A confirmed identity with its profile in a temporary directory, and the
-/// seed text: the test copies the displayed text only to answer the
+/// canonical seed text: the test copies the displayed text only to answer the
 /// confirmation, which is what a user does with the screen, and to open the
 /// profile again.
 struct Created {
@@ -76,12 +96,7 @@ fn created_identity() -> Created {
     let mut pending = begin_identity().unwrap();
     let group = pending.confirmation_group();
     let (answer, seed) = pending
-        .expose_for_display(|text| {
-            (
-                text[group * GROUP_LEN..(group + 1) * GROUP_LEN].to_owned(),
-                text.to_owned(),
-            )
-        })
+        .expose_for_display(|text| (answer_for(text, group), canonical_seed(text)))
         .unwrap();
     let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
         panic!("the asked group was refused");
@@ -134,6 +149,30 @@ fn a_wrong_group_discards_the_seed() {
     // Four characters that no seed group can be: the seed alphabet has no `!`.
     let result = pending.confirm("!!!!").unwrap();
     assert!(matches!(result, Confirmation::WrongAnswer));
+}
+
+#[test]
+fn the_asked_group_with_its_check_letter_confirms_the_seed() {
+    let mut pending = begin_identity().unwrap();
+    let group = pending.confirmation_group();
+    let answer = pending
+        .expose_for_display(|text| {
+            let start = group * DISPLAYED_GROUP_LEN;
+            text[start..start + DISPLAYED_GROUP_LEN].to_owned()
+        })
+        .unwrap();
+    assert!(matches!(
+        pending.confirm(&answer).unwrap(),
+        Confirmation::Confirmed(_)
+    ));
+}
+
+#[test]
+fn the_displayed_text_is_sixteen_groups_of_four_characters_and_a_check_letter() {
+    let mut pending = begin_identity().unwrap();
+    let displayed = pending.expose_for_display(str::to_owned).unwrap();
+    assert_eq!(displayed.len(), 16 * DISPLAYED_GROUP_LEN);
+    assert_eq!(canonical_seed(&displayed).len(), 64);
 }
 
 #[test]

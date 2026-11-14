@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # shellcheck shell=sh
 # Flow F08a: the canary scan (PS-026, PS-692). Functions only, sourced by flow.sh. The seed
-# of the account, the seed with the typo and the profile password must be in none
+# of the account (in every form of f01_seed_forms, the grid lines included), the
+# seed with the typo and the profile password must be in none
 # of the node's disk and logs, the CLI's standard output and error, the profile
 # files and the captured traffic. Unlike F01, where every run's standard output is
 # scanned for the password only because `create-identity` shows its seed by
@@ -54,9 +55,17 @@ f08_scan() {
     fail "F08 canary: the seed could not be read from standard output, nothing to scan for"
     return 0
   fi
-  canary_patterns_file "$F01_TMP/patterns" "$F01_SEED_ONE" "$F08_TYPO_SEED" \
-    "$(f01_spaced_seed "$F01_SEED_ONE")" "$(f01_spaced_seed "$F08_TYPO_SEED")" "$F01_PASSWORD" \
+  # Every form of the account's seed as the creation showed it
+  # (f01_seed_forms): the 80 characters with the check letters, the groups with
+  # their dashes, the 64 characters, in groups of four, and the grid lines.
+  s8_forms=$(f01_seed_forms "$(cat "$F01_DIR/run-create/stdout")") || s8_forms=""
+  if [ -z "$s8_forms" ]; then
+    fail "F08 canary: the forms of the seed could not be read from standard output, nothing to scan for"
+    return 0
+  fi
+  canary_patterns_file "$F01_TMP/patterns" "$F08_TYPO_SEED" "$(f01_spaced_seed "$F08_TYPO_SEED")" "$F01_PASSWORD" \
     || die "F08: cannot build the canary patterns (reason above)"
+  f01_form_patterns "$F01_TMP/patterns" "$s8_forms" || die "F08: cannot build the seed patterns (reason above)"
   canary_patterns_file "$F01_TMP/password-patterns" "$F01_PASSWORD" \
     || die "F08: cannot build the password patterns (reason above)"
   f08_collect_run_output
@@ -71,6 +80,11 @@ f08_scan() {
   f08_scan_control stderr "$F01_TMP/patterns" "$F01_TMP/control/stderr"
   f08_scan_control log-typo-seed "$F01_TMP/patterns" "$F01_TMP/control/logs"
   f08_scan_control log-password "$F01_TMP/password-patterns" "$F01_TMP/control/password"
+  # Every form of the seed alone: form n is line n of f01_seed_forms.
+  f01_plant_forms "$F01_TMP/control/seed-forms" "$s8_forms" || die "F08: cannot plant the seed forms (reason above)"
+  for s8_place in "$F01_TMP/control/seed-forms"/form-*; do
+    f08_scan_control "seed-${s8_place##*/}" "$F01_TMP/patterns" "$s8_place"
+  done
   if f01_plant_profile_copy "$F01_DIR/disk/profile" "$F01_TMP/control/profile" recovered.db "$F01_SEED_ONE" 2>"$F01_DIR/control-profile-copy.err"; then
     f08_scan_control profile-copy "$F01_TMP/patterns" "$F01_TMP/control/profile"
   else

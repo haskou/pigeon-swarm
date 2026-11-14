@@ -101,9 +101,11 @@ pub enum Confirmation {
 }
 
 impl PendingIdentity {
-    /// Shows the seed once: calls `show` with its 64 canonical characters and
-    /// returns what it returns. The closure belongs to the client; it must not
-    /// store, copy or log the text (ADR 0001 section 2.5).
+    /// Shows the seed once: calls `show` with its 80 display characters (per
+    /// group of the seed, its 4 characters and then its check letter, no
+    /// separators; spec §3.13.3) and returns what it returns. The closure
+    /// belongs to the client, which lays the text out; it must not store, copy
+    /// or log it (ADR 0001 section 2.5).
     ///
     /// # Errors
     /// [`SdkError::SeedAlreadyDisplayed`] on every call after the first.
@@ -118,7 +120,9 @@ impl PendingIdentity {
         self.seed.confirmation_group()
     }
 
-    /// Checks the user's retyped group. A wrong answer consumes the seed.
+    /// Checks the user's retyped group: its 4 seed characters, or those and
+    /// the check letter shown with them (spec §3.13.3). A wrong answer
+    /// consumes the seed.
     ///
     /// # Errors
     /// [`SdkError::SeedConfirmation`] if the seed was never displayed.

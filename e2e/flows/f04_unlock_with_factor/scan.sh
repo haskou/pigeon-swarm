@@ -12,6 +12,7 @@
 #
 # Needs `pass`, `fail`, `die`, the functions of e2e/harness/canary.sh and of F01,
 # and F01_DIR, F01_TMP, F01_PCAP, F04_SEEDS (the seeds the creation runs showed, spaces between),
+# F04_SHOWN_RUNS (the runs that showed them),
 # F01_PASSWORD, F04_NEW_PASSWORD and F04_ITEM_VALUE (empty for F05).
 
 # f04_scan_place <label> <name> <patterns file> <path>...: a hit is a failed
@@ -77,8 +78,8 @@ f04_collect_run_output() {
   done
 }
 
-# f04_secret_patterns <seed patterns|password patterns>: writes the pattern files of
-# the scan to $F01_TMP: `patterns` (seed, passwords, T1 value) and
+# f04_secret_patterns: writes the pattern files of
+# the scan to $F01_TMP: `patterns` (seed forms, passwords, T1 value) and
 # `secret-patterns` (passwords and T1 value, for the places that show the seed by
 # design). The raw bytes of the T1 value are not in them: f04_raw_scan looks for those.
 f04_secret_patterns() {
@@ -89,9 +90,32 @@ f04_secret_patterns() {
     cat "$F01_TMP/value-patterns" >>"$F01_TMP/secret-patterns"
   fi
   cp "$F01_TMP/secret-patterns" "$F01_TMP/patterns"
-  for sp4_seed in $F04_SEEDS; do
-    canary_patterns_file "$F01_TMP/seed-patterns" "$sp4_seed" "$(f01_spaced_seed "$sp4_seed")" || die "F04: cannot build the seed patterns (reason above)"
-    cat "$F01_TMP/seed-patterns" >>"$F01_TMP/patterns"
+  # Every form of each shown seed (f01_seed_forms): the 80 characters with the
+  # check letters, the groups with their dashes, the 64 characters, in groups
+  # of four, and the lines of the grid as the CLI printed them.
+  for sp4_run in $F04_SHOWN_RUNS; do
+    sp4_forms=$(f01_seed_forms "$(cat "$F01_DIR/$sp4_run/stdout")") \
+      || die "F04: the seed forms of $sp4_run cannot be read from its standard output"
+    f01_form_patterns "$F01_TMP/patterns" "$sp4_forms" || die "F04: cannot build the seed patterns (reason above)"
+  done
+}
+
+# f04_forms_control <label>: every form of the first shown seed, planted alone
+# (f01_plant_forms), must be found by the scan; form n is line n of
+# f01_seed_forms, the grid lines included.
+f04_forms_control() {
+  fo4_label=$1
+  fo4_run=${F04_SHOWN_RUNS# }
+  fo4_run=${fo4_run%% *}
+  if [ -z "$fo4_run" ]; then
+    fail "$fo4_label canary control: no shown seed to plant its forms"
+    return 0
+  fi
+  fo4_forms=$(f01_seed_forms "$(cat "$F01_DIR/$fo4_run/stdout")") \
+    || die "F04: the seed forms of $fo4_run cannot be read from its standard output"
+  f01_plant_forms "$F01_TMP/control/seed-forms" "$fo4_forms" || die "F04: cannot plant the seed forms (reason above)"
+  for fo4_place in "$F01_TMP/control/seed-forms"/form-*; do
+    f04_scan_control "$fo4_label" "seed-${fo4_place##*/}" "$F01_TMP/patterns" "$fo4_place"
   done
 }
 
@@ -119,6 +143,7 @@ f04_plant_controls() {
     printf 'log line %s\n' "$(f01_spaced_seed "$pc4_seed")" >"$F01_TMP/control/logs/leaky-seed.log"
     f04_scan_control "$pc4_label" seed-in-logs "$F01_TMP/patterns" "$F01_TMP/control/logs/leaky-seed.log"
   fi
+  f04_forms_control "$pc4_label"
   # The raw bytes of the T1 value, as a store dump or a core would hold them: all
   # 32, whatever they are, so the control runs for every value.
   if [ -n "$F04_ITEM_VALUE" ]; then f04_raw_control "$pc4_label"; fi

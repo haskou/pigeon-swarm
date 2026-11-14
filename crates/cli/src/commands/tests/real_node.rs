@@ -45,6 +45,11 @@ fn seed_bytes(account: &OneDevice) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(account.seed.clone().into_bytes())
 }
 
+/// The seed of `account` as `create-identity` showed it: with its check letters.
+fn checked_seed_bytes(account: &OneDevice) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(account.checked_seed.clone().into_bytes())
+}
+
 /// The seed of `account` with its last character swapped for another character
 /// of the seed: still a well-formed seed, of another account.
 fn seed_with_a_typo(account: &OneDevice) -> Zeroizing<Vec<u8>> {
@@ -143,10 +148,11 @@ fn a_recovery_shows_the_account_and_makes_a_profile_that_opens_with_the_password
     let recovering = args(&account, profile.clone(), RecoverMode::Recover);
     let mut notes = Vec::new();
 
+    // The seed as it was written down at creation, with its check letters.
     run(recover(
         &recovering,
         NEW_PASSWORD,
-        seed_bytes(&account),
+        checked_seed_bytes(&account),
         &mut notes,
     ))
     .unwrap();
@@ -154,6 +160,7 @@ fn a_recovery_shows_the_account_and_makes_a_profile_that_opens_with_the_password
     let shown = String::from_utf8(notes).unwrap();
     assert!(shown.contains(&account_id_text(&account)), "{shown}");
     assert!(!shown.contains(&account.seed), "the seed is never shown");
+    assert!(!shown.contains(&account.checked_seed), "{shown}");
     Profile::open(&profile, NEW_PASSWORD).unwrap();
 }
 

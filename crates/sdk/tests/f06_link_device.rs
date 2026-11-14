@@ -83,9 +83,8 @@ use pigeon_platform::{
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    Confirmation, ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode,
-    MailboxVault as _, Messenger, NodeRoles, Profile, PublishRequest, Receiver, SEED_GROUP_LEN,
-    begin_identity,
+    ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, MailboxVault as _,
+    Messenger, NodeRoles, Profile, PublishRequest, Receiver,
     directory::{DirectoryClient, FetchKind},
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
@@ -98,6 +97,7 @@ use pigeon_sdk::{
     port::{DirectoryConnector, IntroNode, OwnMailboxNode},
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
+use support::displayed_seed::confirm_new_identity;
 use support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
@@ -180,19 +180,8 @@ impl Device {
 /// (a seed shown and confirmed, a profile, the records, the bundle and the
 /// one-time prekeys), then closed and opened again with the password alone.
 async fn first_device(path: &Path, password: &str, node_address: &str) -> Device {
-    let mut pending = begin_identity().unwrap();
-    let group = pending.confirmation_group();
-    let (answer, seed_text) = pending
-        .expose_for_display(|text| {
-            (
-                text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned(),
-                text.to_owned(),
-            )
-        })
-        .unwrap();
-    let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
-        panic!("the asked group was refused");
-    };
+    let (confirmed, seed_text) = confirm_new_identity();
+    let seed_text = seed_text.canonical;
     let identity = confirmed.open_profile(path, password.as_bytes()).unwrap();
     identity
         .publish(

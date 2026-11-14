@@ -40,8 +40,7 @@ use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use pigeon_sdk::{
-    Confirmation, DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, Profile,
-    PublishRequest, SEED_GROUP_LEN, begin_identity,
+    DeviceAccount, InboxOutcome, Libp2pConnector, LinkingCode, Profile, PublishRequest,
     directory::DirectoryClient,
     error::TransportError,
     linking::{
@@ -51,6 +50,7 @@ use pigeon_sdk::{
     linking_code::CheckCode,
     port::{DirectoryConnector, DirectoryNode, LinkingConnector, LinkingNode},
 };
+use support::displayed_seed::confirm_new_identity;
 use support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
@@ -96,19 +96,8 @@ struct Existing {
 
 impl Existing {
     async fn published_at(address: &str) -> Self {
-        let mut pending = begin_identity().unwrap();
-        let group = pending.confirmation_group();
-        let (answer, seed) = pending
-            .expose_for_display(|text| {
-                (
-                    text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned(),
-                    text.to_owned(),
-                )
-            })
-            .unwrap();
-        let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
-            panic!("the asked group was refused");
-        };
+        let (confirmed, seed) = confirm_new_identity();
+        let seed = seed.canonical;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("existing.db");
         let identity = confirmed.open_profile(&path, PASSWORD.as_bytes()).unwrap();

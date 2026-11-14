@@ -22,6 +22,10 @@ F04_RUNS=" "
 F04_SEED_RUNS=" "
 # The seeds the creation runs showed, separated by spaces (a seed has none).
 F04_SEEDS=""
+# The creation runs whose seed is in F04_SEEDS, separated by spaces: the scan
+# builds the patterns of every form of their seed from their standard output
+# (f01_seed_forms).
+F04_SHOWN_RUNS=""
 
 # f04_note_run <name>: the scan reads this run's standard output and error.
 f04_note_run() {
@@ -135,7 +139,10 @@ f04_create() {
   docker rm -f -v "$F01_CLI" >/dev/null || log "F04: could not remove $F01_CLI"
   if [ "$F01_RC" -eq 0 ]; then
     fc4_seed=$(f01_seed "$(cat "$fc4_dir/stdout")") || fc4_seed=""
-    if [ -n "$fc4_seed" ]; then F04_SEEDS="$F04_SEEDS $fc4_seed"; fi
+    if [ -n "$fc4_seed" ]; then
+      F04_SEEDS="$F04_SEEDS $fc4_seed"
+      F04_SHOWN_RUNS="$F04_SHOWN_RUNS $fc4_name"
+    fi
   fi
 }
 

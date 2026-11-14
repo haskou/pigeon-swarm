@@ -202,14 +202,15 @@ What happens, in this order:
    that path, and a password that can be set. Otherwise it stops here, before any
    seed exists.
 2. The command makes a seed and writes it to standard output as 16 numbered
-   groups of four characters, four groups a line. This is the only time the
-   seed is shown. The profile keeps a sealed copy for its own use, but no command
-   shows it again: write it on paper at once. Anyone who has the seed controls
-   the account, and nobody can recover it for you.
+   groups, four groups a line. Each group is its four seed characters, a dash
+   and one check letter (`3 abcd-p`). This is the only time the seed is shown.
+   The profile keeps a sealed copy for its own use, but no command shows it
+   again: write it on paper at once, every group with its check letter. Anyone
+   who has the seed controls the account, and nobody can recover it for you.
 3. It asks for one group, by its number, on standard error, and reads your
-   answer from one line of standard input. On a terminal the answer is not shown
-   as you type it; from a pipe it is read as it is. Case, spaces and dashes do
-   not matter.
+   answer from one line of standard input: the four characters of the group, or
+   those and its check letter. On a terminal the answer is not shown as you type
+   it; from a pipe it is read as it is. Case, spaces and dashes do not matter.
    A wrong answer discards that seed and the command starts again with a new one.
 4. It creates the profile, which takes about a second (Argon2id), and binds it to
    the new account. The device key and the registration id in the published
@@ -322,9 +323,21 @@ What happens, in this order:
    standard input from a pipe; or the first line of `--password-file`) and
    checks that the profile can be created, as `create-identity` does.
 2. It reads the seed from the next line of standard input, without echo on a
-   terminal. Type or paste the 64 characters; case, spaces and dashes do not
-   matter. The numbered groups that `create-identity` prints are not the
-   seed; remove the numbers.
+   terminal. Type or paste the 64 characters of the seed, or the 80 characters
+   with the check letters that `create-identity` printed after each group (the
+   form to use when you have the paper copy); case, spaces and dashes do not
+   matter. The numbers that `create-identity` prints before the groups are not
+   part of the seed; remove them. A count between 64 and 80 is refused, because
+   it is a seed with some letters missing, not either form.
+   With the 80 characters the command checks every group's letter first. When
+   some do not match it stops, before any node is asked and with nothing made,
+   and names the groups to retype, counted from 1 as `create-identity` numbers
+   them: `the check letter does not match in the seed groups 3, 12 (counted from
+   1)`. A single wrong character in a group names that group; two groups
+   copied into each other's place name both. The letters are worked out from the
+   typed text alone; the command never compares anything with a stored seed.
+   A typo in the 64-character form has no letters to check: it is a valid seed
+   of another account, which no node knows (the next step).
 3. It derives the account from the seed and fetches the account's records from
    the node, verifying them under the keys of the seed. A seed that no node
    knows (a typo derives another account) stops here with `NoIdentity`, and no

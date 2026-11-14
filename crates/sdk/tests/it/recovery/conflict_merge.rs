@@ -505,10 +505,7 @@ async fn forged_list_after_a_conflict_moves_nothing(forged: impl FnOnce(&FirstDe
 #[tokio::test]
 async fn a_list_the_node_serves_after_a_conflict_that_another_account_signed_is_not_believed() {
     forged_list_after_a_conflict_moves_nothing(|first| {
-        let stranger = begin_identity()
-            .unwrap()
-            .expose_for_display(str::to_owned)
-            .unwrap();
+        let stranger = new_seed_texts().canonical;
         forged_v9(&stranger, first)
     })
     .await;

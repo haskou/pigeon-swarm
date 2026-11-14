@@ -148,15 +148,14 @@ fn seed_grid(stdout: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-#[test]
-fn with_the_flag_the_seed_leaves_the_binary_and_a_missing_answer_stops_the_run() {
-    let directory = tempfile::tempdir().unwrap();
-    let profile = directory.path().join("profile.db");
+/// `create-identity` on `profile` with the flag and a password line on standard
+/// input, then the end of input: the run shows a seed and finds no answer.
+fn create_identity_with_the_flag_and_no_answer(profile: &Path) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"))
         .env_remove("SSLKEYLOGFILE")
         .env("NO_COLOR", "1")
         .args(["create-identity", "--profile"])
-        .arg(&profile)
+        .arg(profile)
         .args(["--node", NODE_ADDRESS, "--network", "7075626c6963", FLAG])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -167,7 +166,14 @@ fn with_the_flag_the_seed_leaves_the_binary_and_a_missing_answer_stops_the_run()
     let mut pipe = child.stdin.take().unwrap();
     pipe.write_all(format!("{PASSWORD}\n").as_bytes()).unwrap();
     drop(pipe);
-    let output = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn with_the_flag_the_seed_leaves_the_binary_and_a_missing_answer_stops_the_run() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+    let output = create_identity_with_the_flag_and_no_answer(&profile);
 
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = stderr_of(&output);
@@ -175,19 +181,57 @@ fn with_the_flag_the_seed_leaves_the_binary_and_a_missing_answer_stops_the_run()
     assert_eq!(grid.len(), 16, "sixteen numbered groups: {stdout:?}");
     for (index, (number, group)) in grid.iter().enumerate() {
         assert_eq!(*number, (index + 1).to_string());
-        assert_eq!(group.len(), 4, "a group of four characters");
+        // Four characters, a dash, the check letter of the group.
+        assert_eq!(group.len(), 6, "a group and its letter: {group}");
+        assert_eq!(group.as_bytes()[4], b'-', "{group}");
     }
     assert!(!output.status.success());
     assert!(
         stderr.contains("standard input ended before the seed group was typed"),
         "{stderr}"
     );
-    let seed: String = grid.iter().map(|(_, group)| group.as_str()).collect();
+    let seed: String = grid.iter().map(|(_, group)| &group[..4]).collect();
+    let checked: String = grid
+        .iter()
+        .map(|(_, group)| group.replace('-', ""))
+        .collect();
     assert!(!stderr.contains(&seed), "the seed is not on standard error");
+    assert!(
+        !stderr.contains(&checked),
+        "the seed with its letters is not on standard error"
+    );
     assert!(
         profile_files(directory.path()).is_empty(),
         "no profile was made: {:?}",
         profile_files(directory.path())
     );
     assert_no_secret_in(&output);
+}
+
+#[test]
+fn with_the_flag_standard_error_holds_no_group_and_no_line_of_the_seed_grid() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+    let output = create_identity_with_the_flag_and_no_answer(&profile);
+
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = stderr_of(&output);
+    let grid = seed_grid(&stdout);
+    assert_eq!(grid.len(), 16, "sixteen numbered groups: {stdout:?}");
+    // Each group as the grid shows it (`abcd-p`), and each line of the grid
+    // without its leading blanks, as a log line that copied it would hold it.
+    for (_, group) in &grid {
+        assert!(
+            !stderr.contains(group.as_str()),
+            "{group} is on standard error"
+        );
+    }
+    let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
+    assert_eq!(lines.len(), 4, "four lines of groups: {stdout:?}");
+    for line in lines {
+        assert!(
+            !stderr.contains(line),
+            "the grid line {line:?} is on standard error"
+        );
+    }
 }

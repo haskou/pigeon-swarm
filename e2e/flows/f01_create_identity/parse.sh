@@ -7,29 +7,61 @@
 # each). POSIX sh and awk only.
 #
 # What the CLI writes (crates/cli/src/create.rs, docs/guide/cli.md):
-#   standard output  the seed as 16 numbered groups of four characters, four
-#                    groups a line ("  1 abcd   2 efgh ..."), then, after the
-#                    publication, one line "account-id <64 hex digits>"
+#   standard output  the seed as 16 numbered groups, four groups a line: the
+#                    number, four characters, a dash and the check letter of the
+#                    group ("  1 abcd-p   2 efgh-w ..."; spec 3.13.1), then,
+#                    after the publication, one line "account-id <64 hex digits>"
 #   standard error   the instructions, the question "Type group <n> of the
 #                    seed (...) and press Enter: " and the log lines
 
-# f01_groups <stdout text>: one line "<number> <group>" for every seed group on
-# a grid line: eight fields, the odd ones numbers, the even ones four
-# characters of [0-9a-z]. Nothing else counts as a group.
+# f01_grid_line_awk: prints the awk function grid_line(), true when the current
+# line is a line of the seed grid: eight fields, the odd ones numbers, the even
+# ones four characters of [0-9a-z], a dash and one check letter of [0-9a-z].
+# f01_groups and f01_grid_lines both read the grid with it, so they agree on
+# what a grid line is.
+f01_grid_line_awk() {
+  cat <<'EOF'
+  function grid_line(   i, cell) {
+    if (NF != 8) return 0
+    for (i = 1; i <= 8; i += 2) {
+      cell = $(i + 1)
+      if ($i !~ /^[0-9]+$/ || length(cell) != 6 || substr(cell, 5, 1) != "-" \
+          || substr(cell, 1, 4) !~ /^[0-9a-z]+$/ || substr(cell, 6, 1) !~ /^[0-9a-z]$/) return 0
+    }
+    return 1
+  }
+EOF
+}
+
+# f01_groups <stdout text>: one line "<number> <characters> <letter>" for every
+# seed group on a grid line (grid_line above). Nothing else counts as a group.
 f01_groups() {
-  printf '%s\n' "${1:-}" | awk '
-    NF == 8 {
-      for (i = 1; i <= 8; i += 2) {
-        if ($i !~ /^[0-9]+$/ || length($(i + 1)) != 4 || $(i + 1) !~ /^[0-9a-z]+$/) next_line = 1
-      }
-      if (!next_line) { for (i = 1; i <= 8; i += 2) print $i, $(i + 1) }
-      next_line = 0
+  printf '%s\n' "${1:-}" | awk "$(f01_grid_line_awk)"'
+    grid_line() { for (i = 1; i <= 8; i += 2) print $i, substr($(i + 1), 1, 4), substr($(i + 1), 6, 1) }'
+}
+
+# f01_grid_lines <stdout text>: the lines of the seed grid as the CLI wrote
+# them ("1 abcd-p   2 efgh-w   3 ...", crates/cli/src/create.rs), in order, the
+# leading blanks taken off: a log line that copied one may start anywhere, and
+# a pattern without them still finds a line with them. Exit 1 unless exactly
+# one grid is there, by the rules of f01_seed (sixteen groups numbered 1 to 16,
+# each once).
+f01_grid_lines() {
+  printf '%s\n' "${1:-}" | awk "$(f01_grid_line_awk)"'
+    grid_line() {
+      for (i = 1; i <= 8; i += 2) { if ($i < 1 || $i > 16 || ($i in seen)) bad = 1; seen[$i] = 1; count++ }
+      line = $0; sub(/^[ \t]+/, "", line); lines[++n] = line
+    }
+    END {
+      if (bad || count != 16) exit 1
+      for (k = 1; k <= n; k++) print lines[k]
     }'
 }
 
 # f01_seed <stdout text>: the 64 characters of the seed, the groups 1 to 16 in
-# order. Exit 1 unless exactly one grid is there: sixteen groups, numbered 1 to
-# 16, each once (a second grid, a missing group or a repeated number fails).
+# order, without the check letters. Exit 1 unless exactly one grid is there:
+# sixteen groups, numbered 1 to 16, each once (a second grid, a missing group or
+# a repeated number fails).
 f01_seed() {
   f01_groups "${1:-}" | awk '
     { if ($1 < 1 || $1 > 16 || ($1 in seen)) bad = 1; seen[$1] = $2; count++ }
@@ -40,10 +72,104 @@ f01_seed() {
     }'
 }
 
+# f01_checked_seed <stdout text>: the 80 characters of the seed with its check
+# letters, as it is written down: per group in order its four characters and
+# its letter. The same grid rules as f01_seed.
+f01_checked_seed() {
+  f01_groups "${1:-}" | awk '
+    { if ($1 < 1 || $1 > 16 || ($1 in seen)) bad = 1; seen[$1] = $2 $3; count++ }
+    END {
+      if (bad || count != 16) exit 1
+      for (n = 1; n <= 16; n++) printf "%s", seen[n]
+      printf "\n"
+    }'
+}
+
+# f01_shown_seed <checked seed>: the groups as the grid shows them, one space
+# between ("abcd-p efgh-w ..."), the way a log line that printed the groups
+# would show them. The grid lines themselves, with their numbers, are
+# f01_grid_lines.
+f01_shown_seed() {
+  printf '%s\n' "${1:-}" | awk '{ for (i = 1; i <= length($0); i += 5) printf "%s%s-%s", (i > 1 ? " " : ""), substr($0, i, 4), substr($0, i + 4, 1); printf "\n" }'
+}
+
+# f01_with_a_substitution <checked seed> <group 1 to 16>: the seed with the first
+# character of that group replaced by another character of the seed alphabet
+# (the next one, 9 and z wrapping), so the check letter of the group fails.
+f01_with_a_substitution() {
+  printf '%s\n' "${1:-}" | awk -v group="${2:-}" '
+    BEGIN { alphabet = "0123456789abcdefghijklmnopqrstuvwxyz" }
+    {
+      at = (group - 1) * 5 + 1
+      next_at = index(alphabet, substr($0, at, 1)) % 36 + 1
+      printf "%s%s%s\n", substr($0, 1, at - 1), substr(alphabet, next_at, 1), substr($0, at + 1)
+    }'
+}
+
 # f01_spaced_seed <seed>: the seed in groups of four joined by one space, the
 # way a log line that printed it group by group would show it.
 f01_spaced_seed() {
   printf '%s\n' "${1:-}" | awk '{ for (i = 1; i <= length($0); i += 4) printf "%s%s", (i > 1 ? " " : ""), substr($0, i, 4); printf "\n" }'
+}
+
+# f01_typed_forms <checked seed>: every spelling of a seed with its check
+# letters that a person types or a log line could copy, one per line, in this
+# order: the 80 characters, the groups as the grid shows them (f01_shown_seed),
+# the 64 characters without the letters, and those in groups of four
+# (f01_spaced_seed). Exit 1 unless the seed is 80 characters of [0-9a-z].
+f01_typed_forms() {
+  ftf_checked=${1:-}
+  [ "${#ftf_checked}" -eq 80 ] || return 1
+  case "$ftf_checked" in *[!0-9a-z]*) return 1 ;; esac
+  ftf_plain=$(printf '%s\n' "$ftf_checked" | awk '{ for (i = 1; i <= length($0); i += 5) printf "%s", substr($0, i, 4); printf "\n" }')
+  printf '%s\n' "$ftf_checked" "$(f01_shown_seed "$ftf_checked")" "$ftf_plain" "$(f01_spaced_seed "$ftf_plain")"
+}
+
+# f01_seed_forms <stdout text>: every form of the seed that a run of
+# create-identity showed, one per line: the forms of f01_typed_forms for the
+# seed of the grid, then the four lines of the grid (f01_grid_lines). The
+# canary scans of every flow that creates an identity build their seed patterns
+# from it (f01_form_patterns), so a new form of the seed is added here once.
+# Exit 1 unless exactly one grid is there.
+f01_seed_forms() {
+  fsf_checked=$(f01_checked_seed "${1:-}") || return 1
+  fsf_lines=$(f01_grid_lines "${1:-}") || return 1
+  f01_typed_forms "$fsf_checked" || return 1
+  printf '%s\n' "$fsf_lines"
+}
+
+# f01_form_patterns <patterns file> <forms>: appends the canary variants of
+# every line of <forms> (canary_variants, e2e/harness/canary.sh, which the
+# caller sources) to <patterns file>. Exit 2, with the reason on stderr, for no
+# file, no forms, or a line that canary_variants refuses (an empty or short
+# line would match by accident).
+f01_form_patterns() {
+  ffp_out=${1:-}; ffp_forms=${2:-}
+  if [ -z "$ffp_out" ]; then echo "f01_form_patterns: no patterns file" >&2; return 2; fi
+  if [ -z "$ffp_forms" ]; then echo "f01_form_patterns: no forms" >&2; return 2; fi
+  ffp_variants=$(printf '%s\n' "$ffp_forms" | while IFS= read -r ffp_form; do
+      canary_variants "$ffp_form" || exit 2
+    done) || { echo "f01_form_patterns: a form was refused (reason above)" >&2; return 2; }
+  printf '%s\n' "$ffp_variants" >>"$ffp_out"
+}
+
+# f01_plant_forms <directory> <forms>: plants every line of <forms> as a log
+# line in a directory of its own, <directory>/form-<n>/leaky.log with n from 1,
+# so a canary control scans each form alone and proves that the patterns hold
+# that form. Exit 2, with the reason on stderr, for no directory, no forms, or
+# a write that fails.
+f01_plant_forms() {
+  fpf_dir=${1:-}; fpf_forms=${2:-}
+  if [ -z "$fpf_dir" ]; then echo "f01_plant_forms: no directory" >&2; return 2; fi
+  if [ -z "$fpf_forms" ]; then echo "f01_plant_forms: no forms" >&2; return 2; fi
+  fpf_n=0
+  while IFS= read -r fpf_form; do
+    fpf_n=$((fpf_n + 1))
+    mkdir -p "$fpf_dir/form-$fpf_n" || return 2
+    printf 'log line %s\n' "$fpf_form" >"$fpf_dir/form-$fpf_n/leaky.log" || return 2
+  done <<EOF
+$fpf_forms
+EOF
 }
 
 # f01_asked_group <stderr text>: the number (1 to 16) in the last question

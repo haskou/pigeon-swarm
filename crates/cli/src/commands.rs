@@ -598,4 +598,5 @@ mod tests {
     }
 
     mod real_node;
+    mod seed_check;
 }

@@ -64,6 +64,17 @@ pub enum CommandError {
     /// The account was not found on the node, or the recovery stopped.
     #[error(transparent)]
     Recovery(#[from] pigeon_sdk::RecoveryError),
+    /// The typed seed is not a seed: a character that is not accepted, a wrong
+    /// length, or (in the 80-character form) check letters that do not match.
+    /// It is refused before any node is asked, so nothing was created or sent.
+    /// The inner error names the position or the groups (counted from 1, as
+    /// `create-identity` numbers them), never a character.
+    #[error(
+        "the recovery seed was refused before any node was asked and nothing was created: {0}. \
+         A seed is 64 characters, or 80 with the check letters that `create-identity` shows; \
+         compare it with the paper copy and type it again"
+    )]
+    SeedRefused(pigeon_sdk::RecoveryError),
     /// The seed line is not text.
     #[error("the recovery seed must be text")]
     SeedNotText,

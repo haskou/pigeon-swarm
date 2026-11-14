@@ -28,13 +28,14 @@ use pigeon_crypto::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::{
-    Confirmation, Libp2pConnector, Profile, PublishRequest, SEED_GROUP_LEN, begin_identity,
+    Libp2pConnector, Profile, PublishRequest,
     directory::DirectoryClient,
     error::{IntroSendError, TransportError},
     libp2p_node::{ClassN, Libp2pNode},
     port::{DirectoryConnector as _, IntroNode as _, OwnIntroQueue},
 };
 
+use crate::support::displayed_seed::confirm_new_identity;
 use crate::support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
@@ -81,19 +82,8 @@ struct Receiver {
 
 impl Receiver {
     async fn published_at(address: &str) -> Self {
-        let mut pending = begin_identity().unwrap();
-        let group = pending.confirmation_group();
-        let (answer, seed) = pending
-            .expose_for_display(|text| {
-                (
-                    text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned(),
-                    text.to_owned(),
-                )
-            })
-            .unwrap();
-        let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
-            panic!("the asked group was refused");
-        };
+        let (confirmed, seed) = confirm_new_identity();
+        let seed = seed.canonical;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("receiver.db");
         let identity = confirmed.open_profile(&path, PASSWORD.as_bytes()).unwrap();

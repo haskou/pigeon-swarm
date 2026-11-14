@@ -9,6 +9,7 @@
 // `clippy.toml` do not reach their helper functions (PS-111).
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
 
+pub mod displayed_seed;
 pub mod fake_network;
 pub mod node_process;
 pub mod raw_mailbox_responder;

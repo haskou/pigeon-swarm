@@ -37,8 +37,7 @@ use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::profile::{KeyProtection, KeyStoreClass};
 use pigeon_sdk::{
-    Confirmation, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, PublishRequest,
-    SEED_GROUP_LEN, begin_identity,
+    DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, PublishRequest,
     directory::{DirectoryClient, FetchKind},
     libp2p_node::{ClassU, Libp2pNode},
     linking::{
@@ -51,6 +50,7 @@ use pigeon_sdk::{
 use pigeon_sdk::{Profile, ProfileError};
 use pigeon_store::key_files::{KeyFiles, PlatformFiles};
 use pigeon_store::own_mailboxes::OwnMailbox;
+use support::displayed_seed::confirm_new_identity;
 use support::node_process::NodeProcess;
 
 const SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
@@ -521,16 +521,7 @@ async fn replicate_records(profile: &Profile, account_id: &AccountId, from: &str
 /// The existing device: the first device of a new account, made the way F01
 /// does and opened again with the password alone.
 async fn first_device(path: &Path, node_address: &str) -> (Profile, DeviceAccount, AccountId) {
-    let mut pending = begin_identity().unwrap();
-    let group = pending.confirmation_group();
-    let answer = pending
-        .expose_for_display(|text| {
-            text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned()
-        })
-        .unwrap();
-    let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
-        panic!("the asked group was refused");
-    };
+    let (confirmed, _) = confirm_new_identity();
     let identity = confirmed
         .open_profile(path, EXISTING_PASSWORD.as_bytes())
         .unwrap();

@@ -36,14 +36,15 @@ use pigeon_crypto::{
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Confirmation, DeviceIdentity, Libp2pConnector, PeerPins, Profile, ProfileError, PublishRequest,
-    RecoveryError, SEED_GROUP_LEN, begin_identity, begin_recovery,
+    DeviceIdentity, Libp2pConnector, PeerPins, Profile, ProfileError, PublishRequest,
+    RecoveryError, begin_recovery,
     directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
     port::{DirectoryConnector, DirectoryNode, ViaClient},
     recovery::MAX_LISTING_ATTEMPTS,
     resolve_peer,
 };
+use support::displayed_seed::{SeedTexts, confirm_new_identity, new_seed_texts};
 use support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
@@ -71,25 +72,16 @@ fn node() -> (NodeProcess, String) {
 
 /// The account's first device, created and published the way F01 does.
 struct FirstDevice {
+    /// The seed as the account's records are signed under it: 64 characters.
     seed: String,
+    /// The seed as the user saw it on creation: 80 characters with check letters.
+    checked_seed: String,
     identity: DeviceIdentity,
     directory: tempfile::TempDir,
 }
 
 async fn first_device(address: &str) -> FirstDevice {
-    let mut pending = begin_identity().unwrap();
-    let group = pending.confirmation_group();
-    let (answer, seed) = pending
-        .expose_for_display(|text| {
-            (
-                text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned(),
-                text.to_owned(),
-            )
-        })
-        .unwrap();
-    let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
-        panic!("the asked group was refused");
-    };
+    let (confirmed, SeedTexts { checked, canonical }) = confirm_new_identity();
     let directory = tempfile::tempdir().unwrap();
     let identity = {
         confirmed
@@ -109,7 +101,8 @@ async fn first_device(address: &str) -> FirstDevice {
         .await
         .unwrap();
     FirstDevice {
-        seed,
+        seed: canonical,
+        checked_seed: checked,
         identity,
         directory,
     }
@@ -576,7 +569,8 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
 
-    let candidate = begin_recovery(&Libp2pConnector, &address, &first.seed)
+    // The seed as it was shown at creation, with its check letters.
+    let candidate = begin_recovery(&Libp2pConnector, &address, &first.checked_seed)
         .await
         .unwrap();
     assert_eq!(
@@ -845,15 +839,8 @@ async fn a_path_that_holds_a_profile_is_refused_before_anything_is_published() {
 async fn a_node_that_holds_the_document_and_not_the_list_is_refused_and_creates_nothing() {
     let (_node, address) = node();
     // Only the IdentityDoc of a seed reaches the node (an interrupted F01).
-    let mut pending = begin_identity().unwrap();
-    let group = pending.confirmation_group();
-    let seed = pending.expose_for_display(str::to_owned).unwrap();
-    let answer = seed[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned();
-    assert!(matches!(
-        pending.confirm(&answer).unwrap(),
-        Confirmation::Confirmed(_)
-    ));
-    let account = account_of(&seed);
+    let (_confirmed, seed) = confirm_new_identity();
+    let account = account_of(&seed.canonical);
     let identity = account.identity().unwrap();
     let identity_pq = account.identity_pq().unwrap();
     let doc = RecordSigner::new(&identity, &identity_pq)
@@ -871,7 +858,7 @@ async fn a_node_that_holds_the_document_and_not_the_list_is_refused_and_creates_
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
 
-    let error = activate(&address, &seed, &recovered_path(&directory))
+    let error = activate(&address, &seed.canonical, &recovered_path(&directory))
         .await
         .err()
         .unwrap();

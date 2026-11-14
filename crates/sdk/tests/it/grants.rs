@@ -22,12 +22,13 @@ use pigeon_crypto::{account::AccountId, device::DeviceId};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    Confirmation, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Profile,
-    PublishRequest, SEED_GROUP_LEN, SizeClass, begin_identity,
+    DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Profile, PublishRequest,
+    SizeClass,
     directory::DirectoryClient,
     port::{DirectoryConnector, DirectoryNode},
 };
 
+use crate::support::displayed_seed::confirm_new_identity;
 use crate::support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
@@ -75,16 +76,7 @@ impl Contact {
     /// A new account created and published at `address` the way F01 does,
     /// then reopened with its password alone, with a mailbox in `public`.
     pub(crate) async fn published_at(address: &str) -> Self {
-        let mut pending = begin_identity().unwrap();
-        let group = pending.confirmation_group();
-        let answer = pending
-            .expose_for_display(|text| {
-                text[group * SEED_GROUP_LEN..(group + 1) * SEED_GROUP_LEN].to_owned()
-            })
-            .unwrap();
-        let Confirmation::Confirmed(confirmed) = pending.confirm(&answer).unwrap() else {
-            panic!("the asked group was refused");
-        };
+        let (confirmed, _) = confirm_new_identity();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let identity = confirmed.open_profile(&path, PASSWORD.as_bytes()).unwrap();

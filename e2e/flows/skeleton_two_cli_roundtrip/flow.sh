@@ -49,7 +49,8 @@
 #      `route="put"`. b reads it from its mailbox with `receive` and prints
 #      `payload matches`. Both new payloads are canaries of the scan below.
 #   5. After the capture is stopped, the canary scan looks for the payload, the
-#      seeds and the profile passwords (raw, hex, base64) on every node's disk,
+#      seeds (in every form of f01_seed_forms, the grid lines included) and the
+#      profile passwords (raw, hex, base64) on every node's disk,
 #      in every container log, in the profile volumes (the database and the
 #      `<name>.rootkey` file) and in the pcap, and first proves with planted
 #      copies that it finds them, the profile place included: a planted seed is
@@ -86,6 +87,9 @@ SK_NETWORK=7075626c6963
 # containers get more than the 256m the keyless skeleton ran in.
 SK_CLI_MEMORY=768m
 SK_TMP=""
+# Every form of the seed of each cli (f01_seed_forms), one per line; canaries.
+SK_FORMS_A=""
+SK_FORMS_B=""
 
 # sk_random <character class> <length>: random characters from the operating
 # system source; dies when the result is shorter than asked.
@@ -302,13 +306,20 @@ skeleton_run() {
     if [ "$SK_RC" -eq 0 ] && sk_seed=$(f01_seed "$(cat "$SK_DIR/create-$who/stdout")"); then
       pass "skeleton: create-identity made the account and profile of cli $who"
     else cat "$SK_DIR/create-$who/stderr" >&2; fail "skeleton: create-identity for cli $who exited $SK_RC (its log is above)"; return 0; fi
-    case $who in a) SK_SEED_A=$sk_seed ;; b) SK_SEED_B=$sk_seed ;; esac
+    # Every form of the seed as the CLI showed it (f01_seed_forms): the 80
+    # characters with the check letters, the groups with their dashes, the 64
+    # characters, in groups of four, and the grid lines.
+    sk_forms=$(f01_seed_forms "$(cat "$SK_DIR/create-$who/stdout")") \
+      || { fail "skeleton: the seed forms of cli $who cannot be read from its standard output"; return 0; }
+    case $who in a) SK_SEED_A=$sk_seed; SK_FORMS_A=$sk_forms ;; b) SK_SEED_B=$sk_seed; SK_FORMS_B=$sk_forms ;; esac
   done
   # The pattern file is the one place the canaries are written, outside the
   # artifacts directory, and it is removed by skeleton_cleanup.
-  canary_patterns_file "$SK_TMP/patterns" "$SK_PAYLOAD" "$SK_REPLY" "$SK_SECOND" "$SK_SEED_A" "$SK_SEED_B" \
-    "$(f01_spaced_seed "$SK_SEED_A")" "$(f01_spaced_seed "$SK_SEED_B")" "$SK_PASSWORD_A" "$SK_PASSWORD_B" \
+  canary_patterns_file "$SK_TMP/patterns" "$SK_PAYLOAD" "$SK_REPLY" "$SK_SECOND" "$SK_PASSWORD_A" "$SK_PASSWORD_B" \
     || die "skeleton: cannot build the canary patterns (reason above)"
+  for sk_forms in "$SK_FORMS_A" "$SK_FORMS_B"; do
+    f01_form_patterns "$SK_TMP/patterns" "$sk_forms" || die "skeleton: cannot build the seed patterns (reason above)"
+  done
 
   # b: registers a mailbox on the identity node, writes its card, waits for the payload.
   # `--expect-stdin` makes b compare in memory and print only `payload matches`.
@@ -440,10 +451,23 @@ skeleton_scan() {
   else
     fail "skeleton canary control: could not plant a seed in a profile volume (reason above)"
   fi
+  # Every form of a's seed alone, the grid lines included: form n is line n of
+  # f01_seed_forms.
+  if [ -n "$SK_FORMS_A" ] && f01_plant_forms "$ctl/seed-forms" "$SK_FORMS_A"; then
+    :
+  else
+    fail "skeleton canary control: could not plant the forms of a seed (reason above)"
+  fi
   for place in traffic logs disk profile; do
     rc=0; canary_scan "$SK_TMP/patterns" "$ctl/$place" >"$SK_DIR/control-$place.txt" 2>&1 || rc=$?
     if [ "$rc" -eq 1 ]; then pass "skeleton canary control: the scan finds a planted leak in $place"
     else fail "skeleton canary control: the scan returned $rc for a planted leak in $place (expected 1): it cannot be trusted"; fi
+  done
+  for sk_place in "$ctl/seed-forms"/form-*; do
+    sk_name="seed-${sk_place##*/}"
+    rc=0; canary_scan "$SK_TMP/patterns" "$sk_place" >"$SK_DIR/control-$sk_name.txt" 2>&1 || rc=$?
+    if [ "$rc" -eq 1 ]; then pass "skeleton canary control: the scan finds a planted leak in $sk_name"
+    else fail "skeleton canary control: the scan returned $rc for a planted leak in $sk_name (expected 1): it cannot be trusted"; fi
   done
 
   # The real scans.

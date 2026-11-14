@@ -32,14 +32,25 @@ use crate::commands::CommandError;
 /// Seed groups shown on one line.
 const GROUPS_PER_LINE: usize = 4;
 
-/// Most bytes of one answer. The group is four characters; the rest is room
-/// for the separators and case that the typed-seed rules accept (ADR 0001
-/// section 2.2). A longer line is a wrong answer.
+/// Characters of one group in the text the SDK shows: its seed characters,
+/// then its check letter (spec §3.13.3).
+const DISPLAYED_GROUP_LEN: usize = SEED_GROUP_LEN + 1;
+
+/// What stands between a group's seed characters and its check letter on the
+/// screen. A hyphen is a separator of the typed-seed rules (ADR 0001 section
+/// 2.2), so the line can be typed back with or without it.
+const LETTER_SEPARATOR: u8 = b'-';
+
+/// Most bytes of one answer. The group is four characters, or five with its
+/// check letter; the rest is room for the separators and case that the
+/// typed-seed rules accept (ADR 0001 section 2.2). A longer line is a wrong
+/// answer.
 const MAX_ANSWER_BYTES: usize = 64;
 
 /// What is said before the seed.
 const BEFORE_THE_SEED: &str = "Your recovery seed follows. It is shown once and is not kept anywhere.\n\
-Write it on paper now. Anyone who has it controls the account, and nobody can recover it for you.\n";
+Write it on paper now, every group with the check letter after its dash. Anyone who has it controls the account, and nobody can recover it for you.\n\
+The check letters let `recover` name a group you copied wrong.\n";
 
 /// Decides whether the seed may go to this standard output: a terminal always,
 /// anything else only with `--allow-non-terminal-seed-output`.
@@ -94,17 +105,24 @@ fn show_seed(
     Ok(())
 }
 
-/// Writes the 64 characters as numbered groups of four, four groups a line.
-fn write_groups(out: &mut impl Write, seed: &str) -> std::io::Result<()> {
-    let line_len = SEED_GROUP_LEN * GROUPS_PER_LINE;
-    for (line, chunk) in seed.as_bytes().chunks(line_len).enumerate() {
-        for (column, group) in chunk.chunks(SEED_GROUP_LEN).enumerate() {
+/// Writes the 80 characters of the SDK's display text as numbered groups, four
+/// groups a line: the number, the four seed characters, a dash, the check
+/// letter (`3 abcd-p`). The SDK's display text is always
+/// [`SEED_GROUP_COUNT`] whole groups of [`DISPLAYED_GROUP_LEN`] characters
+/// (`PendingIdentity::expose_for_display`), so every group is whole.
+fn write_groups(out: &mut impl Write, displayed: &str) -> std::io::Result<()> {
+    let line_len = DISPLAYED_GROUP_LEN * GROUPS_PER_LINE;
+    for (line, chunk) in displayed.as_bytes().chunks(line_len).enumerate() {
+        let (groups, _) = chunk.as_chunks::<DISPLAYED_GROUP_LEN>();
+        for (column, group) in groups.iter().enumerate() {
             let number = line * GROUPS_PER_LINE + column + 1;
             if column > 0 {
                 out.write_all(b"  ")?;
             }
             write!(out, "{number:>2} ")?;
-            out.write_all(group)?;
+            let [seed_characters @ .., letter] = group;
+            out.write_all(seed_characters)?;
+            out.write_all(&[LETTER_SEPARATOR, *letter])?;
         }
         out.write_all(b"\n")?;
     }
@@ -154,7 +172,7 @@ pub fn confirm_identity(
         let group = pending.confirmation_group();
         write!(
             notes,
-            "Type group {} of the seed (the block numbered {} above) and press Enter: ",
+            "Type group {} of the seed (the block numbered {} above, with or without its check letter) and press Enter: ",
             group + 1,
             group + 1
         )?;

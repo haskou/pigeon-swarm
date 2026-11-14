@@ -15,6 +15,9 @@ set -eu
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=parse.sh
 . "$HERE/parse.sh"
+# canary_variants and canary_scan, for the cases of f01_form_patterns.
+# shellcheck source=../../harness/canary.sh
+. "$HERE/../../harness/canary.sh"
 CONTROL=0
 if [ "${1:-}" = "--control" ]; then
   CONTROL=1
@@ -73,11 +76,12 @@ run() {
   OUT=$("$@" 2>"$WORK/err") || RC=$?
 }
 
-GRID="  1 aaaa   2 bbbb   3 cccc   4 dddd
-  5 eeee   6 ffff   7 gggg   8 hhhh
-  9 iiii  10 jjjj  11 kkkk  12 llll
- 13 mmmm  14 nnnn  15 oooo  16 pppp"
+GRID="  1 aaaa-0   2 bbbb-1   3 cccc-2   4 dddd-3
+  5 eeee-4   6 ffff-5   7 gggg-6   8 hhhh-7
+  9 iiii-8  10 jjjj-9  11 kkkk-a  12 llll-b
+ 13 mmmm-c  14 nnnn-d  15 oooo-e  16 pppp-f"
 SEED=aaaabbbbccccddddeeeeffffgggghhhhiiiijjjjkkkkllllmmmmnnnnoooopppp
+CHECKED=aaaa0bbbb1cccc2dddd3eeee4ffff5gggg6hhhh7iiii8jjjj9kkkkallllbmmmmcnnnndooooeppppf
 ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 group seed
@@ -94,15 +98,173 @@ expect "a missing line of groups is refused" 1 "" "$RC" "$OUT"
 run f01_seed ""
 expect "no output has no seed" 1 "" "$RC" "$OUT"
 
-run f01_seed "$(printf '%s\n' "$GRID" | sed 's/ 16 pppp/ 15 pppp/')"
+run f01_seed "$(printf '%s\n' "$GRID" | sed 's/ 16 pppp-f/ 15 pppp-f/')"
 expect "a repeated number is refused" 1 "" "$RC" "$OUT"
 
 run f01_seed "$(printf '%s\n' "$GRID" | sed 's/aaaa/aaAa/')"
 expect "a group with a capital is no group" 1 "" "$RC" "$OUT"
 
+run f01_seed "$(printf '%s\n' "$GRID" | sed -E 's/-[0-9a-f]( |$)/\1/g')"
+expect "a grid without check letters is no grid" 1 "" "$RC" "$OUT"
+
+group checked_seed
+run f01_checked_seed "$GRID"
+expect "the checked seed is the groups with their letters in order" 0 "$CHECKED" "$RC" "$OUT"
+
+run f01_checked_seed "$GRID
+$GRID"
+expect "a checked seed shown twice is refused" 1 "" "$RC" "$OUT"
+
+run f01_checked_seed "$(printf '%s\n' "$GRID" | sed -E 's/-[0-9a-f]( |$)/\1/g')"
+expect "a grid without check letters has no checked seed" 1 "" "$RC" "$OUT"
+
+run f01_checked_seed "$(printf '%s\n' "$GRID" | sed 's/pppp-f/pppp-F/')"
+expect "a check letter with a capital is no letter" 1 "" "$RC" "$OUT"
+
+run f01_checked_seed "$(printf '%s\n' "$GRID" | sed 's/cccc-2/cccc_2/')"
+expect "another character than a dash before the letter is no group" 1 "" "$RC" "$OUT"
+
+group shown_seed unplanted
+run f01_shown_seed "$CHECKED"
+expect "the shown form of the checked seed" 0 "aaaa-0 bbbb-1 cccc-2 dddd-3 eeee-4 ffff-5 gggg-6 hhhh-7 iiii-8 jjjj-9 kkkk-a llll-b mmmm-c nnnn-d oooo-e pppp-f" "$RC" "$OUT"
+
+group substitution unplanted
+run f01_with_a_substitution "$CHECKED" 3
+expect "the first character of group 3 changes" 0 "aaaa0bbbb1dccc2dddd3eeee4ffff5gggg6hhhh7iiii8jjjj9kkkkallllbmmmmcnnnndooooeppppf" "$RC" "$OUT"
+
+run f01_with_a_substitution "$CHECKED" 16
+expect "the first character of group 16 changes" 0 "aaaa0bbbb1cccc2dddd3eeee4ffff5gggg6hhhh7iiii8jjjj9kkkkallllbmmmmcnnnndooooeqpppf" "$RC" "$OUT"
+
 group spaced_seed unplanted
 run f01_spaced_seed "$SEED"
 expect "the spaced form of the seed" 0 "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp" "$RC" "$OUT"
+
+GRID_LINES="1 aaaa-0   2 bbbb-1   3 cccc-2   4 dddd-3
+5 eeee-4   6 ffff-5   7 gggg-6   8 hhhh-7
+9 iiii-8  10 jjjj-9  11 kkkk-a  12 llll-b
+13 mmmm-c  14 nnnn-d  15 oooo-e  16 pppp-f"
+TYPED="$CHECKED
+aaaa-0 bbbb-1 cccc-2 dddd-3 eeee-4 ffff-5 gggg-6 hhhh-7 iiii-8 jjjj-9 kkkk-a llll-b mmmm-c nnnn-d oooo-e pppp-f
+$SEED
+aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp"
+FORMS="$TYPED
+$GRID_LINES"
+
+group grid_lines
+run f01_grid_lines "$GRID"
+expect "the grid lines in order, without their leading blanks" 0 "$GRID_LINES" "$RC" "$OUT"
+
+run f01_grid_lines "Your recovery seed follows.
+$GRID
+account-id $ID"
+expect "only the lines of the grid are grid lines" 0 "$GRID_LINES" "$RC" "$OUT"
+
+run f01_grid_lines "$GRID
+$GRID"
+expect "a grid shown twice has no grid lines" 1 "" "$RC" "$OUT"
+
+run f01_grid_lines "$(printf '%s\n' "$GRID" | sed '2d')"
+expect "a grid with a missing line has no grid lines" 1 "" "$RC" "$OUT"
+
+run f01_grid_lines "$(printf '%s\n' "$GRID" | sed 's/ 16 pppp-f/ 15 pppp-f/')"
+expect "a grid with a repeated number has no grid lines" 1 "" "$RC" "$OUT"
+
+run f01_grid_lines ""
+expect "no output has no grid lines" 1 "" "$RC" "$OUT"
+
+group typed_forms
+run f01_typed_forms "$CHECKED"
+expect "the forms of a checked seed: 80, shown, 64, spaced" 0 "$TYPED" "$RC" "$OUT"
+
+run f01_typed_forms "$SEED"
+expect "a seed without its letters has no checked forms" 1 "" "$RC" "$OUT"
+
+run f01_typed_forms "${CHECKED%?}"
+expect "79 characters are no checked seed" 1 "" "$RC" "$OUT"
+
+run f01_typed_forms "$(printf '%s' "$CHECKED" | sed 's/a/A/')"
+expect "a capital is no character of a checked seed" 1 "" "$RC" "$OUT"
+
+group seed_forms
+run f01_seed_forms "$GRID"
+expect "the forms of a shown seed: the typed forms, then the grid lines" 0 "$FORMS" "$RC" "$OUT"
+
+run f01_seed_forms "$GRID
+$GRID"
+expect "a seed shown twice has no forms" 1 "" "$RC" "$OUT"
+
+run f01_seed_forms ""
+expect "no output has no seed forms" 1 "" "$RC" "$OUT"
+
+# patterns_miss <forms>: the forms that the patterns file f01_form_patterns
+# writes for <forms> lacks, one per line (nothing when it holds each verbatim).
+# shellcheck disable=SC2329 # called by name through run
+patterns_miss() {
+  : >"$WORK/patterns"
+  f01_form_patterns "$WORK/patterns" "$1" || return $?
+  printf '%s\n' "$1" | while IFS= read -r pm_form; do
+    grep -q -x -F -- "$pm_form" "$WORK/patterns" || printf 'missing %s\n' "$pm_form"
+  done
+}
+# scan_planted <forms> <planted line>: the exit code of canary_scan, with the
+# patterns of <forms>, over a file that holds only <planted line>.
+# shellcheck disable=SC2329 # called by name through run
+scan_planted() {
+  : >"$WORK/patterns"
+  f01_form_patterns "$WORK/patterns" "$1" || return $?
+  mkdir -p "$WORK/planted"
+  printf 'log line %s\n' "$2" >"$WORK/planted/leaky.log"
+  sp_rc=0
+  canary_scan "$WORK/patterns" "$WORK/planted" >/dev/null || sp_rc=$?
+  return "$sp_rc"
+}
+
+group form_patterns
+run patterns_miss "$FORMS"
+expect "the patterns hold every form verbatim" 0 "" "$RC" "$OUT"
+
+run scan_planted "$FORMS" "  9 iiii-8  10 jjjj-9  11 kkkk-a  12 llll-b"
+expect "a planted grid line is found by the patterns of the seed forms" 1 "" "$RC" "$OUT"
+
+run scan_planted "$TYPED" "  9 iiii-8  10 jjjj-9  11 kkkk-a  12 llll-b"
+expect "the typed forms alone do not find a grid line (the grid control is not vacuous)" 0 "" "$RC" "$OUT"
+
+printf 'kept line of the caller\n' >"$WORK/patterns"
+run f01_form_patterns "$WORK/patterns" "$CHECKED"
+expect "the patterns are appended to what the file held" 0 "kept line of the caller" "$RC" "$(head -n 1 "$WORK/patterns")"
+
+run f01_form_patterns "$WORK/patterns" ""
+expect "no forms are refused" 2 "" "$RC" "$OUT"
+refused "no forms are refused"
+
+run f01_form_patterns "$WORK/patterns" "$CHECKED
+short"
+expect "a short form is refused" 2 "" "$RC" "$OUT"
+refused "a short form is refused"
+
+# planted_forms <forms>: plants <forms> with f01_plant_forms and prints, per
+# directory in order, the line it holds.
+# shellcheck disable=SC2329 # called by name through run
+planted_forms() {
+  rm -rf "$WORK/plant"
+  f01_plant_forms "$WORK/plant" "$1" || return $?
+  pf_n=1
+  while [ -d "$WORK/plant/form-$pf_n" ]; do
+    cat "$WORK/plant/form-$pf_n/leaky.log"
+    pf_n=$((pf_n + 1))
+  done
+  # Nothing else is in the directory: one file per form directory.
+  find "$WORK/plant" -type f | wc -l | tr -d ' '
+}
+
+group plant_forms
+run planted_forms "$FORMS"
+expect "every form is planted alone, in order" 0 "$(printf '%s\n' "$FORMS" | sed 's/^/log line /')
+8" "$RC" "$OUT"
+
+run f01_plant_forms "$WORK/plant-none" ""
+expect "no forms are refused for planting" 2 "" "$RC" "$OUT"
+refused "no forms are refused for planting"
 
 group asked_group
 QUESTION="Type group 7 of the seed (the block numbered 7 above) and press Enter: "

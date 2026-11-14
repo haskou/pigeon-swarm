@@ -83,6 +83,9 @@ pub(super) fn found_account_note(mode: RecoverMode, account_id: &str) -> String 
 ///
 /// # Errors
 /// [`CommandError::SeedNotText`] for a seed line that is not text;
+/// [`CommandError::SeedRefused`] for a typed seed that is not a seed (a wrong
+/// length, a character that is not accepted, check letters that do not
+/// match), before any node is asked;
 /// [`CommandError::Recovery`] when the node does not know the account (a typo
 /// seed), serves a record that does not verify, or holds no device list;
 /// [`CommandError::Terminal`] when `notes` cannot be written.
@@ -92,7 +95,12 @@ pub(super) async fn find_account(
     notes: &mut impl std::io::Write,
 ) -> Result<(RecoveryCandidate, String), CommandError> {
     let text = std::str::from_utf8(&typed_seed).map_err(|_| CommandError::SeedNotText)?;
-    let candidate = pigeon_sdk::begin_recovery(&Libp2pConnector, &args.node, text).await?;
+    let candidate = pigeon_sdk::begin_recovery(&Libp2pConnector, &args.node, text)
+        .await
+        .map_err(|error| match error {
+            RecoveryError::Seed(_) => CommandError::SeedRefused(error),
+            other => CommandError::Recovery(other),
+        })?;
     drop(typed_seed);
     let account_id = hex::encode(candidate.account_id().as_bytes());
     tracing::info!(account_id = %account_id, "account found on the node");
@@ -113,6 +121,9 @@ pub(super) async fn find_account(
 ///
 /// # Errors
 /// [`CommandError::SeedNotText`] for a seed line that is not text;
+/// [`CommandError::SeedRefused`] for a typed seed that is not a seed (a wrong
+/// length, a character that is not accepted, check letters that do not
+/// match), before any node is asked;
 /// [`CommandError::Recovery`] when the node does not know the account, serves a
 /// record that does not verify, or refuses the listing;
 /// [`CommandError::UnconfirmedProfile`] when the recovery stopped and left its

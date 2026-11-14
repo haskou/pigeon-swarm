@@ -176,13 +176,19 @@ fn an_unreadable_reading_ends_every_open_deadline_at_the_next_read() {
     source.set(Reading::native(None));
     let failed_at = clock.now();
     assert_eq!(failed_at, Duration::from_secs(5) + UNREADABLE_READING_STEP);
-    assert!(is_over(sent_at, failed_at, LV12));
+    for deadline in [LV10, LV12] {
+        assert!(is_over(sent_at, failed_at, deadline), "{deadline:?}");
+    }
     // A deadline taken at the failed read ends at the next one, even when the
-    // source reads again: the failure is never forgotten.
+    // source reads again: the failure is never forgotten. The step is longer
+    // than every linking deadline, so no deadline of ADR 0025 section 7
+    // survives it.
     source.set(native(ORIGIN_SECONDS + 6));
     let next = clock.now();
     assert_eq!(next, failed_at + UNREADABLE_READING_STEP);
-    assert!(is_over(failed_at, next, LV12));
+    for deadline in [LV10, LV12] {
+        assert!(is_over(failed_at, next, deadline), "{deadline:?}");
+    }
 }
 
 #[test]
@@ -192,12 +198,6 @@ fn an_unreadable_origin_fails_closed_from_the_first_read() {
     let first = clock.now();
     assert_eq!(first, UNREADABLE_READING_STEP);
     assert!(is_over(first, clock.now(), LV12));
-}
-
-#[test]
-fn the_unreadable_step_is_longer_than_every_linking_deadline() {
-    assert!(UNREADABLE_READING_STEP > LV10);
-    assert!(UNREADABLE_READING_STEP > LV12);
 }
 
 #[test]

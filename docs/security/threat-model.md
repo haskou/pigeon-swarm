@@ -129,6 +129,9 @@ is by design (user decision 2026-10-23, row U6 of `design/client/NOTES.md` secti
 compromise there is an option that rotates the root key and rekeys the database; it is decided but not in this build.
 Until it ships, an old key-file copy together with the old password stays an open residual. The user text says the same
 (`docs/guide/cli.md`, `change-password`).
+*Closes it:* the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4).
+After that change a key file copied before it, together with the old password, no longer opens the database; it still
+opens a copy of the database made before the change.
 
 **Mailbox records bind their version, network and sender by record name only (native store).** The own-mailbox record
 (`mailbox.own.v1.<network>`), the write-key record (`mailbox.write-key.v1.<mailbox id>.<version>`) and the received-grant
@@ -1208,7 +1211,8 @@ only remedy, is by design ([spec §3.5](../architecture/v1-design.md#35-recovery
 in v1: the successor statement that would keep an identity across an exposure is kept out of v1 by user decision
 ([spec §3.12.4](../architecture/v1-design.md#3124-what-forces-a-new-account)). The ways to reach the root key keep
 their own entries: secret pages in swap or a hibernation image (section 2.2, closed by the locked-memory port card of
-M2, Gate M2), an old key-file copy with the old password (section 2.2), and the limits of each tier (section 2.3).
+M2, Gate M2), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
+rotation card of M4, Gate M4), and the limits of each tier (section 2.3).
 
 ## 3. Custom constructions that need external review
 
@@ -1263,3 +1267,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-13 | [ADR 0006 §2.3](../adr/0006-openmls-for-communities.md#23-storage) | Section 2.8: the advisory RUSTSEC-2026-0459 (`SQLite` uninitialised memory through a planted `-wal` file) and RUSTSEC-2026-0486 (`rustix`), their severity per path and their closing by the upgrade to `rusqlite` 0.42.0 (`SQLite` 3.54.1 on both build shapes, `rustix` 1.1.6, two pinning tests). No other text changed |
 | 2026-11-13 | [Spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator) | Sections 2.5 and 2.6: the citations of ADR 0023 point to the rules of spec §4.6.18, which now holds the values ADR 0023 used to carry. No other text changed |
 | 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
+| 2026-11-14 | [Spec §3.3](../architecture/v1-design.md#33-local-key-protection) | Section 2.2: the residual of an old key-file copy together with the old password names its closer, the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4, user decision 2026-10-23), and what stays open after it (a copy of the database made before the change); section 2.13 names the same closer. No value is new. No other text changed |

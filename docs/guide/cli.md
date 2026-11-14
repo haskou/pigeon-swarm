@@ -494,7 +494,11 @@ a copy of it made before or after the change alike. On a tier T1 profile the
 opening also needs the factor of the system key store, which the change does not
 touch. If an old key-file copy and the old password may both have leaked,
 changing the password does not close that exposure: this build has no change of
-the root key and no rekey of the database.
+the root key and no rekey of the database. That change is planned for milestone
+M4 (gate M4): an option of the password change, for a suspected compromise, that
+replaces the root key and the database key and re-encrypts the database; after it
+an old key-file copy and the old password no longer open the database, only a
+copy of the database made before the change.
 
 ```sh
 printf '%s\n%s\n' "$OLD_PASSWORD" "$NEW_PASSWORD" | ./dev cargo run -q -p pigeon-cli -- change-password --profile alice.db

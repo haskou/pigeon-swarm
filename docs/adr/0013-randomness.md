@@ -565,16 +565,20 @@ Residual risks (G4):
   no-password wrap of that root key and factor gets the same wrap key, which is the situation ADR 0002 §2.6
   (finding 4 of SL-PS067) avoids with a per-wrap salt. It stays safe: the nonce is bound to the plaintext and the
   AAD (section 3.2), so the repeated wraps are byte-identical encryptions of the same root key, with no nonce reuse
-  over different inputs, and a leaked wrap key opens nothing that the current wrap does not already protect (the
-  root key never changes in v1). A VM resumed twice also repeats the fresh bytes of row 31, so two plain ratchet
+  over different inputs, and a leaked wrap key opens only wraps of the root key it was made for, so it gives nothing
+  that a leak of the current wrap key would not give. The salt depends on the root key through `HK`, so the rotation
+  of the root key after a suspected compromise (user decision 2026-10-23, milestone M4, card PS-251) makes a new `HK`
+  and with it new values of rows 5 to 8, so a wrap key of the old root key opens none of the new wraps. Under a constant
+  `R` this holds only if the new root key differs from the old one: the source and rule of the rotated root key join
+  row 3 in the card that builds the rotation (section 3.3), which hedges it (PS-251). A VM resumed twice also repeats the fresh bytes of row 31, so two plain ratchet
   messages under one reused message key show their common leading cipher blocks again; the clones share the whole
   profile; on Linux since 5.18 the kernel reseeds on a VM generation change (section 3.1), and other platforms have no
   such reseed. Likewise a password wrap keeps its Argon2 salt across password changes, so an
   attacker holding an old and a new wrap of one user tests each guess against both for one Argon2 cost; the salt's
   job, separating users, is kept by `HK`. With a working generator both salts are fresh per wrap, as ADR 0002 §2.7
   requires. Under a constant `R` the database key of row 7 also repeats for a given root key (its only inputs are `HK`
-  and the format version); it is made once per profile, so this matters only for a profile re-created from the same
-  root key (PS-235 review).
+  and the format version); it is made once per root key (at profile creation, and again only by the rotation above,
+  after a new `HK`), so this matters only for a profile re-created from the same root key (PS-235 review).
 
 ## 7. Implementation map and follow-ups
 
@@ -687,3 +691,4 @@ the amended text itself gave is that date; any other date is the commit date of 
 | 2026-11-07 | PS-1022 | Body rewritten to state the decision in force: every amendment mark above moved out of the body into this log, the list of draws of the first text moved into the PS-234 row and the search that finds draw sites into section 9, the section numbers, the headings and the row numbers are unchanged, and so is every rule except as the SL-RULE-PS1022 rows above state; the user decisions of section 5.1 and F5 and the residual risks R1 to R4 are kept byte for byte |
 | 2026-11-08 | PS-970 (ADR 0001 [A31], now spec §3.13.9) | Section 3.5: libsignal `Fingerprint`, the base of the account safety number, draws no randomness (file and lines); no row of section 3.3 |
 | 2026-11-11 | PS-951 (holder SL-HOLD-PS951, addendum 1) | Row 31: the 11 fresh bytes of a plain ratchet padded plaintext (spec §3.11.2, padding version 2), OS only through the aborting draw path, with the reasons under the table of section 3.3; a bullet in section 3.4; a sentence in R4 (section 6). No new domain, no `DRAW_SITES` change (`padding_fresh.rs` calls `random::fill` and names no generator) |
+| 2026-11-14 | PS-1217 (security-lead ruling SL-DOCS-1217) | Section 6, R4: the parenthesis "the root key never changes in v1" was stale, because the root-key and database-key rotation of PS-251 (user decision 2026-10-23, milestone M4) changes it in v1; R4 now says the leaked wrap key opens only wraps of its own root key, that a rotation makes a new `HK` and new values of rows 5 to 8, and that under a constant `R` this needs a rotated root key that differs from the old one, whose source and rule join row 3 in PS-251 (section 3.3); the database-key sentence says once per root key. No rule, row, domain or value changes |

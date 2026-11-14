@@ -8,6 +8,7 @@ use pigeon_crypto::error::RecordError;
 use pigeon_proto::identity_records::{DeviceList, IdentityDoc, RecordSignature, Signed};
 
 use super::*;
+use crate::profile::grant_receive::Received;
 
 /// Which of the two signatures of a record a test breaks.
 #[derive(Clone, Copy)]
@@ -95,7 +96,7 @@ fn bob_holding_a_newer_device_list(alice: &Sender) -> Receiver {
     bob
 }
 
-fn assert_refused_as_a_bad_signature(result: Result<Zeroizing<Vec<u8>>, ReceiveError>) {
+fn assert_refused_as_a_bad_signature(result: Result<Received, ReceiveError>) {
     assert!(
         matches!(
             result,

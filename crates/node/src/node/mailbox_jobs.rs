@@ -21,6 +21,17 @@
 //! request does not compile until it has a class, and its author checks the
 //! handler against the rule.
 //!
+//! **The confirms hold at most a share of the write class.** `ConfirmMailbox` and
+//! `ConfirmIntro` are writes, and each accepted one is a commit, so a holder of a
+//! mailbox key could otherwise keep every write slot busy and leave no slot for a
+//! `Put`. They take a permit of the confirm share first, at most
+//! [`confirm_share`] of them at once (`max(1, write / 2)`, 16 of the default 32;
+//! ADR 0021 section 2.3, holder SL-HOLD-PS162 ND-F1), then the write slot; either
+//! one full drops the request as a full class does. `write - share` slots always
+//! stay for `Put` and the other writes. The share is derived from
+//! `--max-mailbox-write-jobs`, not a setting of its own, and it adds no thread.
+//! `ConfirmLinkingIntro` is outside it: an existing kind, bound to a nonce.
+//!
 //! **Before the slot, on the loop, the `Register` rate of the source prefix**
 //! ([`RegisterLimiter`]): a `Register` over the rate is dropped unanswered with no
 //! slot, no thread and no signature check. It is charged for every `Register` the
@@ -54,6 +65,27 @@ use crate::{
     registration::rate::RegisterLimiter,
 };
 
+/// What the write class is divided by to give the confirms their share: they
+/// hold at most half the write slots, and at least one (ADR 0021 section 2.3,
+/// holder SL-HOLD-PS162 ND-F1).
+pub(super) const CONFIRM_SHARE_DIVISOR: usize = 2;
+
+/// The most write slots the confirms hold at once for a write class of `write`
+/// slots: `max(1, write / CONFIRM_SHARE_DIVISOR)`. At `write = 1` the share is
+/// the whole class: the operator chose no concurrency.
+pub(super) const fn confirm_share(write: usize) -> usize {
+    let share = write / CONFIRM_SHARE_DIVISOR;
+    if share == 0 { 1 } else { share }
+}
+
+/// Whether `request` takes a permit of the confirm share before its write slot.
+const fn takes_confirm_share(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::ConfirmMailbox(_) | Request::ConfirmIntro(_)
+    )
+}
+
 /// The three classes of `/pigeon/mailbox/1` request, each with a job bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum JobClass {
@@ -61,7 +93,8 @@ pub(super) enum JobClass {
     Register,
     /// A request that may change a stored row. The mailbox confirm and the
     /// intro confirm are writes: they delete the rows they confirm (ADR 0021
-    /// sections 2.7 and 2.8), even while the node still answers them `DENIED`.
+    /// sections 2.7 and 2.8), and they hold at most the confirm share of the
+    /// class.
     Write,
     /// A request whose own effect only reads or touches memory. `ReserveIntro`
     /// and `FetchLinkingBundle` first run the due linking expiry, a bounded
@@ -96,12 +129,14 @@ impl JobClass {
     }
 }
 
-/// The job slots of the three classes. A slot is held by a [`JobSlot`].
+/// The job slots of the three classes and the confirm share of the write
+/// class. A slot is held by a [`JobSlot`].
 #[derive(Clone, Debug)]
 pub(super) struct JobSlots {
     register: Arc<Semaphore>,
     write: Arc<Semaphore>,
     read: Arc<Semaphore>,
+    confirm_share: Arc<Semaphore>,
 }
 
 impl JobSlots {
@@ -111,29 +146,54 @@ impl JobSlots {
             register: Arc::new(Semaphore::new(limits.register().get())),
             write: Arc::new(Semaphore::new(limits.write().get())),
             read: Arc::new(Semaphore::new(limits.read().get())),
+            confirm_share: Arc::new(Semaphore::new(confirm_share(limits.write().get()))),
         }
     }
 
+    /// The slot `request` runs in: a permit of the confirm share first for a
+    /// confirm, then a slot of its class. `None` when either is full; a share
+    /// permit taken for a write slot that is full goes back at once. Never
+    /// waits.
+    pub(super) fn try_take_for(&self, request: &Request) -> Option<JobSlot> {
+        let share = if takes_confirm_share(request) {
+            Some(self.confirm_share.clone().try_acquire_owned().ok()?)
+        } else {
+            None
+        };
+        let permit = self.class_permit(JobClass::of(request))?;
+        Some(JobSlot {
+            _permit: permit,
+            _share: share,
+        })
+    }
+
     /// A slot of `class`, or `None` when the class is full: the caller drops the
-    /// request unanswered. Never waits.
+    /// request unanswered. Never waits. The node takes its slots with
+    /// [`Self::try_take_for`]; this is for the tests of the bounds.
+    #[cfg(test)]
     pub(super) fn try_take(&self, class: JobClass) -> Option<JobSlot> {
+        self.class_permit(class).map(|permit| JobSlot {
+            _permit: permit,
+            _share: None,
+        })
+    }
+
+    fn class_permit(&self, class: JobClass) -> Option<OwnedSemaphorePermit> {
         let semaphore = match class {
             JobClass::Register => &self.register,
             JobClass::Write => &self.write,
             JobClass::Read => &self.read,
         };
-        semaphore
-            .clone()
-            .try_acquire_owned()
-            .ok()
-            .map(|permit| JobSlot { _permit: permit })
+        semaphore.clone().try_acquire_owned().ok()
     }
 }
 
-/// One taken job slot; it returns when this is dropped.
+/// One taken job slot, with the permit of the confirm share for a confirm;
+/// both return when this is dropped.
 #[derive(Debug)]
 pub(super) struct JobSlot {
     _permit: OwnedSemaphorePermit,
+    _share: Option<OwnedSemaphorePermit>,
 }
 
 /// The two ends of a request, owned so a job can carry them to the blocking
@@ -220,7 +280,7 @@ impl<C: Send + 'static> MailboxJobs<C> {
             self.drops.register_over_rate();
             return;
         }
-        let Some(slot) = self.slots.try_take(class) else {
+        let Some(slot) = self.slots.try_take_for(&request) else {
             self.drops.class_full();
             return;
         };

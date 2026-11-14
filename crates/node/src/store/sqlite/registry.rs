@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Mailbox registry of the `SQLite` adapter: the [`MailboxRegistry`]
 //! implementation over the `mailbox_registrations` and `mailbox_tombstones`
-//! tables (schema v2, see [`registry_schema`](super::registry_schema)).
+//! tables (schema 4, see [`registry_schema`](super::registry_schema)).
 //!
 //! The signature of a record is checked first, before the store mutex is taken
 //! ([`verify_before_lock`]), so a bad signature costs no lock, no floor read and

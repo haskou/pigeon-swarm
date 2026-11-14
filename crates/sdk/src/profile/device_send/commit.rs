@@ -27,7 +27,9 @@ use pigeon_store::sessions::SessionRows;
 use super::{Profile, SendingDevice, before_send_commit};
 use crate::{
     error::SdkError,
-    profile::{sessions::session_commit_error, stored_contacts::ReadContact},
+    profile::{
+        grant_send::SendContent, sessions::session_commit_error, stored_contacts::ReadContact,
+    },
 };
 
 /// Fixes the device a send is for at its first round, and refuses a later round
@@ -73,16 +75,17 @@ impl Profile {
     /// is dropped and the caller reads again.
     ///
     /// `device` is the key the session is for; it must still be the active
-    /// holder of its id in `basis` (see the module documentation).
+    /// holder of its id in `basis` (see the module documentation), and only
+    /// then may a write grant go with `content` (`grant_send.rs`).
     pub(super) fn seal_and_commit(
         &self,
         conversation: &mut OutboundConversation,
-        plaintext: &[u8],
+        content: &SendContent<'_>,
         sending: &SendingDevice<'_>,
         (basis, device): (&ReadContact, &RemoteDevice),
     ) -> Result<Vec<u8>, SdkError> {
         ensure_holder(basis, device)?;
-        let blob = conversation.seal_from_device(plaintext, sending)?;
+        let blob = self.seal_content(conversation, content, sending, (basis, device))?;
         before_send_commit();
         self.commit_on_unchanged_contact(basis, |transaction| {
             conversation

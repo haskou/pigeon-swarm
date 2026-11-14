@@ -1419,3 +1419,109 @@ fn a_provider_swap_inside_a_removal_keeps_the_record() {
     assert_eq!(read_back(&locator), MARKER_VALUE);
     assert_eq!(os_keychain_source().remove(&locator), Ok(Removal::Deleted));
 }
+
+/// The repeat bound and pause of holder SL-HOLD-PS1173 (ADR 0008 section 2.7 Create),
+/// written out so that the tests do not move with a change of `bus::first_call`.
+const RULED_RACE_REPEATS: u32 = 2;
+const RULED_RACE_PAUSE: Duration = Duration::from_millis(50);
+
+/// Holder SL-HOLD-PS1173 D1: a store without a default collection answers `/` to
+/// `ReadAlias` for real, which is the race answer, so the first call of `available`
+/// is sent twice more, each after the pause, to the owner its reply pinned; then the
+/// answer is the one without repeats. The repeats are recorded apart from the calls.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn available_without_a_default_collection_repeats_the_alias_twice_then_is_temporary() {
+    require_the_session();
+    SESSION.start_keyring_without_login();
+    call_seam::start_recording();
+
+    let started = Instant::now();
+    let answer = os_keychain_source().available();
+    let elapsed = started.elapsed();
+    let repeats = call_seam::take_the_recorded_repeats();
+    let calls = call_seam::take_the_recorded_calls();
+
+    assert_eq!(
+        answer,
+        Availability::Temporary(TemporaryReason::Unclassified)
+    );
+    assert_eq!(calls, ["ReadAlias"]);
+    assert_eq!(repeats, ["ReadAlias", "ReadAlias"]);
+    assert!(
+        RULED_RACE_PAUSE * RULED_RACE_REPEATS <= elapsed && elapsed < OPERATION_DEADLINE,
+        "available took {elapsed:?}"
+    );
+}
+
+/// Holder SL-HOLD-PS1173 D2: the `ReadAlias` of the absence proof is not the first
+/// call of its connection, so its real `/` is never repeated.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn the_absence_proof_never_repeats_its_alias() {
+    require_the_session();
+    SESSION.start_keyring_without_login();
+    SESSION.plant("session", a_new_name().as_str(), &[7; T1Value::LEN]);
+    let locator = a_new_locator();
+    call_seam::start_recording();
+
+    let answer = failed_read(&locator);
+    let repeats = call_seam::take_the_recorded_repeats();
+    let calls = call_seam::take_the_recorded_calls();
+
+    assert_eq!(answer, UNCLASSIFIED);
+    assert!(
+        calls.iter().any(|call| call == "ReadAlias"),
+        "the absence proof reads the alias: {calls:?}"
+    );
+    assert!(
+        !repeats.iter().any(|repeat| repeat == "ReadAlias"),
+        "the alias of the absence proof was repeated: {repeats:?}"
+    );
+}
+
+/// Holder SL-HOLD-PS1173 D3 (H5): `remove` of a present item sends its search, the
+/// one call that can be repeated, before its one `Delete`, which never is.
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn remove_searches_before_its_one_delete() {
+    require_the_session();
+    SESSION.start_keyring();
+    let locator = stored(MARKER_VALUE);
+    call_seam::start_recording();
+
+    let removal = os_keychain_source().remove(&locator);
+    let calls = call_seam::take_the_recorded_calls();
+
+    assert_eq!(removal, Ok(Removal::Deleted));
+    assert_eq!(calls, ["SearchItems", "Delete"]);
+}
+
+/// Holder SL-HOLD-PS1173 D4 and -r2 R4b: the owner that answered `/` to the first
+/// `ReadAlias` of `available` leaves before the repeat, and a new owner takes the
+/// name. The repeat goes to the pinned owner and finds none: an owner that left,
+/// temporary, never `Absent` (ADR 0008 section 2.3 rule 3).
+#[test]
+#[ignore = "needs the test daemons: just secret-service"]
+fn an_owner_that_leaves_during_a_repeat_is_temporary_not_absent() {
+    require_the_session();
+    SESSION.start_keyring_without_login();
+    call_seam::plant_pause_before_the_repeat("ReadAlias", || {
+        SESSION.stop_keyring();
+        SESSION.start_keyring_without_login();
+    });
+
+    let started = Instant::now();
+    let answer = os_keychain_source().available();
+    let elapsed = started.elapsed();
+
+    assert!(
+        !call_seam::take_the_unrun_repeat_pause(),
+        "the restart before the repeat never ran"
+    );
+    assert!(elapsed < OPERATION_DEADLINE, "available took {elapsed:?}");
+    assert_eq!(
+        answer,
+        Availability::Temporary(TemporaryReason::ServiceUnavailable)
+    );
+}

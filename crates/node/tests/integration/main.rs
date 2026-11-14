@@ -59,6 +59,7 @@ mod linking_settings;
 mod linking_wire;
 mod linking_witness;
 mod log_hygiene;
+mod mailbox_confirm;
 mod mailbox_v0_retired;
 mod mailbox_v1;
 mod mailbox_v1_process;

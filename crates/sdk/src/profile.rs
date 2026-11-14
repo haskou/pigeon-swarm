@@ -182,12 +182,15 @@ impl Profile {
 pub(crate) mod activation_records;
 mod authorization;
 mod claims;
+mod correspondents;
 mod create;
 pub(crate) mod device_id;
 mod device_send;
 pub(crate) mod environment;
 mod error;
 mod first_message;
+pub(crate) mod grant_receive;
+mod grant_send;
 mod held_lock;
 mod held_prekeys;
 pub(crate) mod key_protection;

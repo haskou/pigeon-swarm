@@ -17,7 +17,7 @@ use std::{
 use pigeon_crypto::error::DirectoryError;
 use pigeon_net::directory::{DirectoryResponse, ErrorCode};
 
-use super::{send_conflict::OtherHandle, *};
+use super::{grants, send_conflict::OtherHandle, *};
 use crate::{port::DirectoryNode, profile::device_send::test_hook, scripted::ScriptedNode};
 
 /// Alice's own device, the only entry of the list she published.
@@ -80,6 +80,8 @@ pub(super) async fn send_through<N: DirectoryNode>(
             &to.account_id(),
             to.account.device_id(),
             plaintext,
+            &public(),
+            SizeClass::MailboxPut,
             clock(),
         )
         .await
@@ -192,10 +194,12 @@ async fn a_record_bound_by_a_first_message_is_still_unconfirmed_after_a_restart(
 #[tokio::test]
 async fn no_grant_goes_out_on_an_unconfirmed_record_before_the_fetch_confirms_it() {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
+    grants::may_grant(&bob, &alice);
     let row_before = bob.row_for(&alice).unwrap();
     let mut silent = node_answering(vec![]);
 
-    let grant = send_through(&bob, &mut silent, &alice, &grant_only_plaintext()).await;
+    let (peer, device_id) = (alice.account_id(), alice.account.device_id());
+    let grant = grants::grant_only_through(&bob, &mut silent, &peer, device_id).await;
     let control = send_through(&bob, &mut silent, &alice, b"a control message").await;
 
     assert!(matches!(grant, Err(SdkError::Transport(_))), "{grant:?}");
@@ -211,7 +215,7 @@ async fn no_grant_goes_out_on_an_unconfirmed_record_before_the_fetch_confirms_it
     );
     assert_eq!(device_list_fetches(&silent), 2);
     // Once a node confirms, a grant-only message goes like any other.
-    let confirmed = send(&bob, &mut alice, &grant_only_plaintext()).await;
+    let confirmed = grants::grant_only(&bob, &mut alice).await;
     assert!(confirmed.is_ok(), "{confirmed:?}");
     assert_eq!(bob.row_for(&alice).unwrap()[0], SEND_READY);
 }
@@ -266,12 +270,13 @@ async fn a_confirmation_stays_after_a_restart_and_needs_no_new_fetch() {
 #[tokio::test]
 async fn no_reply_goes_to_a_device_the_fetched_list_revokes() {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
+    grants::may_grant(&bob, &alice);
     let revoking = alices_revoking_list(&alice, FIRST_VERSION + 1, false);
     serve_list(&mut alice, revoking).await;
     let requests_before = requests_made(&alice.served);
 
     let refused = send(&bob, &mut alice, b"to a revoked device").await;
-    let grant = send(&bob, &mut alice, &grant_only_plaintext()).await;
+    let grant = grants::grant_only(&bob, &mut alice).await;
 
     assert!(
         matches!(

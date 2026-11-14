@@ -61,6 +61,14 @@
 
 use std::sync::Arc;
 
+use super::{
+    Profile,
+    grant_receive::{GrantSource, Received},
+};
+use crate::{
+    contacts::{Source, accept_from},
+    error::SdkError,
+};
 use pigeon_core::{
     account::Account,
     error::CoreError,
@@ -74,13 +82,6 @@ use pigeon_store::{
     error::StoreError,
     private_prekeys,
     sessions::{SessionRows, SessionTable},
-};
-use zeroize::Zeroizing;
-
-use super::Profile;
-use crate::{
-    contacts::{Source, accept_from},
-    error::SdkError,
 };
 
 mod commit;
@@ -208,9 +209,11 @@ impl<'profile> ProfileInbox<'profile> {
 }
 
 impl ProfileInbox<'_> {
-    /// Opens one mailbox blob and returns the plaintext once the profile's
-    /// records no longer hold anything the blob spent and the sender is stored
-    /// as a contact.
+    /// Opens one mailbox blob and returns its text, or [`Received::Control`]
+    /// for a control message, once the profile's records no longer hold
+    /// anything the blob spent and the sender is stored as a contact. A write
+    /// grant it carried is stored or dropped by `grant_receive.rs` and never
+    /// returned.
     ///
     /// # Errors
     /// [`ReceiveError::Core`] when the blob does not open or bind (the held
@@ -230,7 +233,7 @@ impl ProfileInbox<'_> {
         &mut self,
         account: &Account,
         blob: &[u8],
-    ) -> Result<Zeroizing<Vec<u8>>, ReceiveError> {
+    ) -> Result<Received, ReceiveError> {
         for _ in 0..OPEN_ATTEMPTS {
             match self.open_once(account, blob) {
                 Err(ReceiveError::Contended) => {}
@@ -243,11 +246,7 @@ impl ProfileInbox<'_> {
     /// One round of [`ProfileInbox::open`]. A round that fails after the
     /// held set was changed has taken the inbox out of `self`, so it is
     /// dropped.
-    fn open_once(
-        &mut self,
-        account: &Account,
-        blob: &[u8],
-    ) -> Result<Zeroizing<Vec<u8>>, ReceiveError> {
+    fn open_once(&mut self, account: &Account, blob: &[u8]) -> Result<Received, ReceiveError> {
         let claimed = Inbox::peek_sender(blob)?;
         let starts_session = Inbox::starts_session(blob)?;
         let mut inbox = match self.inbox.take() {
@@ -260,9 +259,9 @@ impl ProfileInbox<'_> {
             self.open_established(&inbox, account, blob, &claimed)
         };
         match opened {
-            Ok(plaintext) => {
+            Ok(received) => {
                 self.inbox = Some(inbox);
-                Ok(plaintext)
+                Ok(received)
             }
             Err(Failure::InboxIntact(error)) => {
                 // A blob that does not open or bind changes nothing in the
@@ -284,11 +283,15 @@ impl ProfileInbox<'_> {
         account: &Account,
         blob: &[u8],
         claimed: &ClaimedSender,
-    ) -> Result<Zeroizing<Vec<u8>>, Failure> {
-        let holder = self
+    ) -> Result<Received, Failure> {
+        let read = self
             .profile
             .read_contact(&claimed.account_id)?
-            .and_then(|read| read.contact.device_list().active_device(claimed.device_id))
+            .ok_or(ReceiveError::NoActiveHolder)?;
+        let holder = read
+            .contact
+            .device_list()
+            .active_device(claimed.device_id)
             .ok_or(ReceiveError::NoActiveHolder)?;
         let opened = self
             .profile
@@ -301,7 +304,8 @@ impl ProfileInbox<'_> {
                 )?)
             })
             .map_err(|error| Failure::InboxIntact(contention(error)))?;
-        Ok(opened.plaintext)
+        let source = GrantSource::of(Some(&holder), &holder, &read.contact);
+        Ok(self.profile.received(opened, &source))
     }
 
     /// A session-starting message: ADR 0011 section 2.6, decrypt-then-bind list, steps 1 to 6.
@@ -311,7 +315,7 @@ impl ProfileInbox<'_> {
         account: &Account,
         blob: &[u8],
         claimed: &ClaimedSender,
-    ) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    ) -> Result<Received, Failure> {
         let read = self.profile.read_contact(&claimed.account_id)?;
         let held = read.as_ref().map(|read| &read.contact);
         let provisional =
@@ -362,9 +366,12 @@ impl ProfileInbox<'_> {
         let bound = match (refusal, remote) {
             (Some(refusal), _) => Err(refusal),
             (None, Err(no_holder)) => Err(no_holder),
-            (None, Ok(remote)) => pending.bind(&remote).map_err(ReceiveError::from),
+            (None, Ok(remote)) => pending
+                .bind(&remote)
+                .map(|bound| (bound, remote))
+                .map_err(ReceiveError::from),
         };
-        let bound = match bound {
+        let (bound, sender) = match bound {
             Ok(bound) => bound,
             Err(refusal) => {
                 self.keep_what_was_learned(&claimed.account_id, read.as_ref(), &acceptance)?;
@@ -379,7 +386,8 @@ impl ProfileInbox<'_> {
             attached.as_ref(),
             bound,
         )?;
-        Ok(outcome.plaintext)
+        let source = GrantSource::of(provisional.as_ref(), &sender, &acceptance.contact);
+        Ok(self.profile.received(outcome, &source))
     }
 
     /// An inbox over the record as it is now.

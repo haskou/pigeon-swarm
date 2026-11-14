@@ -2,14 +2,17 @@
 //! Sealing a message for a device over its stored session: the one send path of
 //! the profile (ADR 0011 section 2.6, rules R1 to R4; PS-484).
 //!
-//! [`Profile::seal_for_device`] is the only function that turns a plaintext into
-//! a blob for a device with a stored or a new session. **Every** kind of message
-//! goes through it: chat, grant-only and other control messages, because rule R4
-//! has no exception for a kind (ADR 0021 section 2.5: a write grant goes only on
-//! a bound and send-ready session). A caller that wants another kind passes its
-//! plaintext here; nothing else in this crate encrypts for a device with the
-//! stored table, and `OutboundConversation` refuses a session that is not `0x02`
-//! whatever calls it (the second lock, in core).
+//! [`Profile::seal_for_device`] is the only path that turns a plaintext into a
+//! blob for a device with a stored or a new session. **Every** kind of message
+//! goes through it: chat, and grant-only and other control messages
+//! ([`Profile::seal_grant_only_for_device`] is this path with no text), because
+//! rule R4 has no exception for a kind (ADR 0021 section 2.5: a write grant goes
+//! only on a bound and send-ready session). Nothing else in this crate encrypts
+//! for a device with the stored table, and `OutboundConversation` refuses a
+//! session that is not `0x02` whatever calls it (the second lock, in core). The
+//! payload is a payload envelope that carries a grant of the own mailbox when
+//! the send gate of `grant_send.rs` lets one go; the caller names the network
+//! of that mailbox and the size class of the blob.
 //!
 //! The steps, each one rule of the ADR:
 //!
@@ -62,6 +65,7 @@ use pigeon_core::{
     account::Account,
     error::CoreError,
     outbound::{OutboundConversation, SendingDevice},
+    payload::SizeClass,
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -76,9 +80,10 @@ use pigeon_crypto::{
         record::{SessionRecordAddress, SessionRecordError, SessionRecordStore as _},
     },
 };
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{error::StoreError, sessions::SessionTable};
 
-use super::Profile;
+use super::{Profile, grant_send::SendContent};
 use crate::{
     device_account::DeviceAccount, directory::DirectoryClient, error::SdkError, port::DirectoryNode,
 };
@@ -126,9 +131,12 @@ enum Stored {
 
 impl Profile {
     /// Seals `plaintext` for device `device_id` of `peer` and stores the
-    /// session's new state; returns the blob for the device's mailbox. This is
-    /// the only send path of the profile and it applies rule R4 to every kind of
-    /// message (see the module documentation).
+    /// session's new state; returns the blob for the device's mailbox, of size
+    /// class `class`. This is the only send path of the profile and it applies
+    /// rule R4 to every kind of message (see the module documentation). A
+    /// grant of this device's mailbox in `network` goes with the text when the
+    /// send gate of `grant_send.rs` lets one go, and the message goes without
+    /// one otherwise.
     ///
     /// `account` is this device's account (the one the profile is bound to) and
     /// `directory` serves the peer's records and bundle, which are asked for
@@ -152,10 +160,14 @@ impl Profile {
     /// holder of the id: the copy for the device is dropped and its retry must
     /// not go to a new holder; the errors of `resolve_for_send`
     /// (`resolve.rs`) and of the contact rules when a new state must start;
-    /// [`SdkError::Core`] when the message does not seal (too large, no
-    /// binding can be made); [`SdkError::Store`] with `SessionRecordChanged`
-    /// or `ContactChanged` when the record or the contact kept moving under
-    /// every attempt, and the other store errors.
+    /// [`SdkError::Core`] when the message does not seal (too large, an empty
+    /// text, no binding can be made); [`SdkError::Store`] with
+    /// `SessionRecordChanged` or `ContactChanged` when the record or the
+    /// contact kept moving under every attempt, and the other store errors.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the send path's arguments and the grant's network and class"
+    )]
     pub async fn seal_for_device<N: DirectoryNode>(
         &self,
         account: &DeviceAccount,
@@ -163,6 +175,28 @@ impl Profile {
         peer: &AccountId,
         device_id: DeviceId,
         plaintext: &[u8],
+        network: &NetworkId,
+        class: SizeClass,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Vec<u8>, SdkError> {
+        self.seal_content_for_device(
+            account,
+            directory,
+            (peer, device_id),
+            &SendContent::text(plaintext, network, class),
+            clock,
+        )
+        .await
+    }
+
+    /// [`Profile::seal_for_device`] for any content: a text, or nothing for a
+    /// grant-only message.
+    pub(super) async fn seal_content_for_device<N: DirectoryNode>(
+        &self,
+        account: &DeviceAccount,
+        directory: &mut DirectoryClient<N>,
+        (peer, device_id): (&AccountId, DeviceId),
+        content: &SendContent<'_>,
         clock: Arc<dyn Clock>,
     ) -> Result<Vec<u8>, SdkError> {
         let account = account.account();
@@ -190,7 +224,7 @@ impl Profile {
                     directory,
                     peer,
                     device_id,
-                    plaintext,
+                    content,
                     &sending,
                     &clock,
                     (&mut fetched, &mut chosen),
@@ -220,7 +254,7 @@ impl Profile {
         directory: &mut DirectoryClient<N>,
         peer: &AccountId,
         device_id: DeviceId,
-        plaintext: &[u8],
+        content: &SendContent<'_>,
         sending: &SendingDevice<'_>,
         clock: &Arc<dyn Clock>,
         (fetched, chosen): (&mut Option<FetchedDeviceList>, &mut Option<RemoteDevice>),
@@ -261,7 +295,7 @@ impl Profile {
         if let (Some(conversation), Some(basis), Some(remote)) =
             (stored_session.as_mut(), basis, *chosen)
         {
-            match self.seal_and_commit(conversation, plaintext, sending, (basis, &remote)) {
+            match self.seal_and_commit(conversation, content, sending, (basis, &remote)) {
                 // The current state went stale: a new state starts from a
                 // bundle, in this record (R4).
                 Err(SdkError::Core(CoreError::Binding(BindingError::StaleStart))) => {}
@@ -273,7 +307,7 @@ impl Profile {
             directory,
             (peer, device_id),
             stored_session,
-            (plaintext, sending, clock),
+            (content, sending, clock),
             chosen,
         )
         .await
@@ -295,7 +329,7 @@ impl Profile {
         directory: &mut DirectoryClient<N>,
         (peer, device_id): (&AccountId, DeviceId),
         stale: Option<OutboundConversation>,
-        (plaintext, sending, clock): (&[u8], &SendingDevice<'_>, &Arc<dyn Clock>),
+        (content, sending, clock): (&SendContent<'_>, &SendingDevice<'_>, &Arc<dyn Clock>),
         chosen: &mut Option<RemoteDevice>,
     ) -> Result<Vec<u8>, SdkError> {
         let resolved = self
@@ -321,7 +355,7 @@ impl Profile {
         };
         self.seal_and_commit(
             &mut conversation,
-            plaintext,
+            content,
             sending,
             (&resolved.stored, &resolved.device),
         )

@@ -184,26 +184,61 @@ pub fn encode(
     device_list: &[u8],
     payload: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, FrameError> {
+    let total = frame_length(identity_doc, device_list, payload.len())?;
+    let mut frame = Zeroizing::new(Vec::with_capacity(total));
+    write_head(binding, identity_doc, device_list, &mut |bytes: &[u8]| {
+        frame.extend_from_slice(bytes);
+        Ok::<(), FrameError>(())
+    })?;
+    frame.extend_from_slice(payload);
+    Ok(frame)
+}
+
+/// The length of a frame with these records and a payload of `payload_length`
+/// bytes.
+///
+/// # Errors
+/// [`FrameError::EmptyRecord`] or [`FrameError::RecordTooLarge`] for a record
+/// the reader would refuse; [`FrameError::FrameTooLarge`] past
+/// [`MAX_FRAME_BYTES`].
+pub fn frame_length(
+    identity_doc: &[u8],
+    device_list: &[u8],
+    payload_length: usize,
+) -> Result<usize, FrameError> {
     check_record(identity_doc)?;
     check_record(device_list)?;
     let total = FRAME_OVERHEAD_BYTES
         .saturating_add(identity_doc.len())
         .saturating_add(device_list.len())
-        .saturating_add(payload.len());
+        .saturating_add(payload_length);
     if total > MAX_FRAME_BYTES {
         return Err(FrameError::FrameTooLarge);
     }
-    let mut frame = Zeroizing::new(Vec::with_capacity(total));
-    frame.push(FRAME_VERSION);
-    frame.extend_from_slice(binding.as_bytes());
+    Ok(total)
+}
+
+/// Writes the frame up to its payload, through `put`: the version, the binding
+/// and the two records with their length prefixes. The one writer of that
+/// layout: [`encode`] puts the bytes in a buffer of its own, the payload writer
+/// of `crate::payload` in a `SecretPayload`. The payload follows, written by the
+/// caller; the records were checked by [`frame_length`].
+pub(crate) fn write_head<E: From<FrameError>>(
+    binding: &SessionBinding,
+    identity_doc: &[u8],
+    device_list: &[u8],
+    put: &mut impl FnMut(&[u8]) -> Result<(), E>,
+) -> Result<(), E> {
+    put(&[FRAME_VERSION])?;
+    put(binding.as_bytes())?;
     for record in [identity_doc, device_list] {
-        // Checked above: at most `MAX_RECORD_BYTES`, so it fits four bytes.
+        // Checked by `frame_length`: at most `MAX_RECORD_BYTES`, so it fits
+        // four bytes.
         let length = u32::try_from(record.len()).map_err(|_| FrameError::RecordTooLarge)?;
-        frame.extend_from_slice(&length.to_be_bytes());
-        frame.extend_from_slice(record);
+        put(&length.to_be_bytes())?;
+        put(record)?;
     }
-    frame.extend_from_slice(payload);
-    Ok(frame)
+    Ok(())
 }
 
 /// A record the reader would accept: not empty and within the limit.

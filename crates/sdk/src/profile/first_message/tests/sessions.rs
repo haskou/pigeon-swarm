@@ -9,15 +9,20 @@
 //! The replay of a first message after a restart is PS-457 and is not tested
 //! here.
 
-use pigeon_core::registration::FirstRecords;
-use pigeon_crypto::{session::record::SessionRecordAddress, write_grant::WriteGrant};
+use pigeon_core::{payload::SizeClass, registration::FirstRecords};
+use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_net::directory::{DirectoryRequest, RecordKind};
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::sessions::{plant_row_for_a_test, row_name};
 
 use super::*;
-use crate::{directory::DirectoryClient, error::SdkError, scripted::MemoryDirectory, test_signing};
+use crate::{
+    directory::DirectoryClient, error::SdkError, profile::grant_receive::Received,
+    scripted::MemoryDirectory, test_signing,
+};
 
 mod confirmation;
+mod grants;
 mod revoked_receive;
 mod revoked_rows;
 mod revoked_sends;
@@ -210,12 +215,26 @@ async fn send_at(
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     from.profile
-        .seal_for_device(&handle, &mut to.served, &peer, device_id, plaintext, at)
+        .seal_for_device(
+            &handle,
+            &mut to.served,
+            &peer,
+            device_id,
+            plaintext,
+            &public(),
+            SizeClass::MailboxPut,
+            at,
+        )
         .await
 }
 
+/// The network every party of these tests is in.
+fn public() -> NetworkId {
+    NetworkId::new(b"public".to_vec()).unwrap()
+}
+
 /// `party` opens `blob` with a fresh inbox: nothing is held in memory.
-fn open(party: &Party, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, ReceiveError> {
+fn open(party: &Party, blob: &[u8]) -> Result<Received, ReceiveError> {
     party.profile.inbox(clock()).open(&party.account, blob)
 }
 
@@ -326,19 +345,6 @@ async fn bound_sessions_survive_a_restart_and_stay_two_way() {
     assert_eq!(bundle_fetches(&bob.served), 1, "no bundle after the reply");
     bob.restart();
     assert_eq!(open(&bob, &second).unwrap().as_slice(), b"second");
-}
-
-/// A grant-only message: a write grant record, the plaintext of a message that
-/// carries nothing else (ADR 0021 section 2.5).
-fn grant_only_plaintext() -> Vec<u8> {
-    let network = b"public";
-    let mut record = vec![1, u8::try_from(network.len()).unwrap()];
-    record.extend_from_slice(network);
-    record.extend_from_slice(&[7_u8; 32]);
-    record.extend_from_slice(&[9_u8; 32]);
-    record.extend_from_slice(&1_u64.to_be_bytes());
-    WriteGrant::parse(&record).expect("a well-formed grant record");
-    record
 }
 
 // R2: a row the import refuses counts as no record.

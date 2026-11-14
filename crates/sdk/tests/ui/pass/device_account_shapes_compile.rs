@@ -14,7 +14,8 @@ use pigeon_crypto::{
 };
 use pigeon_platform::monotonic::MonotonicClock;
 use pigeon_sdk::{
-    DeviceAccount, DeviceId, Messenger, Profile, RegistrationId, SharedVault, VerifiedOwnList,
+    DeviceAccount, DeviceId, Messenger, NetworkId, Profile, RegistrationId, SharedVault,
+    SizeClass, VerifiedOwnList,
     directory::DirectoryClient,
     linking::{
         AcceptedProvisioning, DeviceDraft, DeviceDrafter, DraftError, OwnDevice, ProvisionedSeed,
@@ -61,11 +62,12 @@ async fn seals<N: DirectoryNode>(
     profile: &Profile,
     handle: &DeviceAccount,
     directory: &mut DirectoryClient<N>,
-    (peer, device_id): (&AccountId, DeviceId),
+    (peer, device_id, network): (&AccountId, DeviceId, &NetworkId),
     clock: Arc<dyn Clock>,
 ) {
+    let class = SizeClass::MailboxPut;
     let _ = profile
-        .seal_for_device(handle, directory, peer, device_id, b"hello", clock)
+        .seal_for_device(handle, directory, peer, device_id, b"hello", network, class, clock)
         .await;
 }
 

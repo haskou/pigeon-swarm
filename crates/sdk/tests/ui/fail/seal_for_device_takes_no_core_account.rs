@@ -5,18 +5,20 @@ use std::sync::Arc;
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{account::AccountId, clock::Clock};
-use pigeon_sdk::{DeviceId, Profile, directory::DirectoryClient, port::DirectoryNode};
+use pigeon_sdk::{
+    DeviceId, NetworkId, Profile, SizeClass, directory::DirectoryClient, port::DirectoryNode,
+};
 
 async fn probe<N: DirectoryNode>(
     profile: &Profile,
     account: &Account,
     directory: &mut DirectoryClient<N>,
-    peer: &AccountId,
-    device_id: DeviceId,
+    (peer, device_id, network): (&AccountId, DeviceId, &NetworkId),
     clock: Arc<dyn Clock>,
 ) {
+    let class = SizeClass::MailboxPut;
     let _ = profile
-        .seal_for_device(account, directory, peer, device_id, b"hello", clock)
+        .seal_for_device(account, directory, peer, device_id, b"hello", network, class, clock)
         .await;
 }
 

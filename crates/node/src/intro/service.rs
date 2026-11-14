@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The intro queues of the node: the handlers of `ReserveIntro`, `PutIntro`,
-//! `ReadIntro` and `ConfirmLinkingIntro`, the expiry and the purge (ADR 0021
-//! section 2.7, ADR 0025 section 2.8.3).
+//! `ReadIntro`, `ConfirmIntro` and `ConfirmLinkingIntro`, the expiry and the
+//! purge (ADR 0021 section 2.7, ADR 0025 section 2.8.3).
 //!
 //! **Answers.** Every refusal of `ReserveIntro` (limiter, not the custodian,
 //! unknown or revoked device) is [`ReserveOutcome::Denied`], the same shape.
@@ -17,17 +17,18 @@
 //! caller of the book's `issue_intro_ticket`, and it calls it only after
 //! [`IntroLimiter::allows`](super::limiter::IntroLimiter::allows) said yes.
 //!
-//! **No signature check under the state lock.** `ReadIntro` and
-//! `ConfirmLinkingIntro` take the owner key under the lock, verify the proof
+//! **No signature check under the state lock.** `ReadIntro`, `ConfirmIntro`
+//! and `ConfirmLinkingIntro` take the owner key under the lock, verify the proof
 //! with the lock released, and re-check the owner after locking again
 //! (SL-PS584 F1), so a slow verify cannot stall the other handlers.
 //!
 //! This module holds the shared state and the helpers every handler needs
 //! (construction, time, who owns a queue, giving a released share back); the
 //! handlers themselves are split by what they do: `reserve` issues the
-//! ticket, `data_path` stores and serves the blobs (`PutIntro`, `ReadIntro`,
-//! the confirm by row id), `linking_confirm` deletes named blobs of a
-//! temporary queue (`ConfirmLinkingIntro`), `housekeeping` deletes what
+//! ticket, `data_path` stores and serves the blobs (`PutIntro`, `ReadIntro`),
+//! `intro_confirm` deletes named blobs of a device's own queue
+//! (`ConfirmIntro`), `linking_confirm` deletes named blobs of a temporary queue
+//! (`ConfirmLinkingIntro`), `housekeeping` deletes what
 //! expired, what a key change or a bundle close orphaned, and what a linking
 //! queue opens or closes.
 
@@ -48,7 +49,8 @@ use super::{
     limiter::IntroLimiter,
     limits::IntroLimits,
     ports::{
-        IntroDevices, IntroQueueKeys, IntroReadVerifier, LinkingConfirmVerifier, PeriodicExpiry,
+        IntroConfirmVerifier, IntroDevices, IntroQueueKeys, IntroReadVerifier,
+        LinkingConfirmVerifier, PeriodicExpiry,
     },
     store::{IntroBlobId, IntroStore, IntroStoreError, Removed},
 };
@@ -56,6 +58,7 @@ use crate::{challenge::ChallengeBook, connection_gate::SourcePrefix, store::lock
 
 mod data_path;
 mod housekeeping;
+mod intro_confirm;
 mod linking_confirm;
 mod reserve;
 
@@ -102,9 +105,9 @@ pub enum PutOutcome {
 /// on the wire (ADR 0025 section 2.8.3).
 #[derive(Clone, PartialEq, Eq)]
 pub struct IntroBlob {
-    /// The row of the store, for [`IntroService::confirm`]. Never sent: the row
-    /// ids are one counter over every queue, so they would tell a reader how
-    /// many blobs others wrote.
+    /// The row of the store, which the deletes of this service use. Never
+    /// sent: the row ids are one counter over every queue, so they would tell a
+    /// reader how many blobs others wrote.
     pub id: IntroBlobId,
     /// The `SHA-256` of `bytes`, the name the wire carries.
     pub name: IntroBlobName,
@@ -133,16 +136,18 @@ pub enum ReadOutcome {
     Denied,
 }
 
-/// The answer to `ConfirmLinkingIntro` (ADR 0025 section 2.8.3).
+/// The answer to `ConfirmIntro` (ADR 0021 section 2.7) and to
+/// `ConfirmLinkingIntro` (ADR 0025 section 2.8.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "every outcome is an answer to the requester"]
 pub enum ConfirmOutcome {
     /// The named blobs that were still in the queue are deleted and their
     /// writers' shares released. The answer does not say how many there were.
     Confirmed,
-    /// `DENIED`: a foreign, spent or expired nonce, a queue with no linking
-    /// binding (closed, expired, never opened, or a device's queue), or a
-    /// proof that does not verify. Nothing was deleted.
+    /// `DENIED`: a foreign, spent or expired nonce, a queue without the owner
+    /// the confirm needs (for `ConfirmIntro` the custodian key of the device,
+    /// for `ConfirmLinkingIntro` a linking binding), or a proof that does not
+    /// verify. Nothing was deleted.
     Denied,
 }
 
@@ -180,8 +185,10 @@ pub struct IntroService {
     queue_keys: Arc<dyn IntroQueueKeys>,
     verifier: Arc<dyn IntroReadVerifier>,
     confirm_verifier: Arc<dyn LinkingConfirmVerifier>,
+    intro_confirm_verifier: Arc<dyn IntroConfirmVerifier>,
     /// Verified against when a `ReadIntro` names a queue this node has no
-    /// owner key for (no linking binding and no custodian key), or a
+    /// owner key for (no linking binding and no custodian key), a
+    /// `ConfirmIntro` names a queue with no custodian key, or a
     /// `ConfirmLinkingIntro` names a queue with no linking binding, so that
     /// case costs the same signature check as a bound queue with a bad proof
     /// (ADR 0021 sections 2.4 and 2.7, no disclosure of custodianship;
@@ -206,6 +213,8 @@ pub struct IntroPorts {
     pub verifier: Arc<dyn IntroReadVerifier>,
     /// The linking confirm proof check (ADR 0025 section 2.8.3).
     pub confirm_verifier: Arc<dyn LinkingConfirmVerifier>,
+    /// The intro confirm proof check (ADR 0021 section 2.7).
+    pub intro_confirm_verifier: Arc<dyn IntroConfirmVerifier>,
     /// The time source.
     pub clock: Arc<dyn Clock>,
 }
@@ -249,6 +258,7 @@ impl IntroService {
             queue_keys: ports.queue_keys,
             verifier: ports.verifier,
             confirm_verifier: ports.confirm_verifier,
+            intro_confirm_verifier: ports.intro_confirm_verifier,
             stand_in_key,
             periodic: Mutex::new(Vec::new()),
             state: Mutex::new(State {

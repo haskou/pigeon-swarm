@@ -7,8 +7,9 @@
 # production cost) and libsignal sessions, with three shortcuts the test lists
 # at its head: (a) the account's records are copied between nodes until they
 # replicate (PS-032); (b) a mailbox write key is handed between devices until
-# contacts exchange grants (PS-502); (c) the first message to a device is
-# composed from the core primitives until the SDK has a call for it (PS-438).
+# a contact puts with the grant it received (PS-503, with PS-438); (c) the
+# first message to a device is composed from the core primitives until the SDK
+# has a call for it (PS-438).
 # The test is crates/sdk/tests/f06_link_device.rs; in order it checks:
 #
 #   - the invitation of the new device on a node and its text code (the QR);

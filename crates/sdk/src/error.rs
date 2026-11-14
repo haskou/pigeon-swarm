@@ -231,6 +231,31 @@ pub enum SdkError {
     /// 2.8.4; the blob is not handed on to the normal handler).
     #[error(transparent)]
     Linking(#[from] LinkingError),
+    /// A grant-only message was asked for and no write grant may go to the
+    /// device (ADR 0021 section 2.5). Nothing was sealed and no session state
+    /// moved.
+    #[error("no write grant may go to this device: {0}")]
+    GrantNotSent(GrantRefusal),
+}
+
+/// Why no write grant goes to a device (ADR 0021 section 2.5). A text message
+/// then goes without one; a grant-only message is refused with
+/// [`SdkError::GrantNotSent`]. No variant names the account or the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum GrantRefusal {
+    /// The peer is not an accepted correspondent: an account this device
+    /// started a conversation with, replied to, or added as a contact. A
+    /// stranger whose first message was never answered gets no grant.
+    #[error("the account is not an accepted correspondent")]
+    NotACorrespondent,
+    /// This device has no mailbox in the network, so it has nothing to grant
+    /// there.
+    #[error("this device has no mailbox in the network")]
+    NoOwnMailbox,
+    /// The verified `IdentityDoc` the profile holds for the peer does not list
+    /// the network (decision R5 of the holder note of PS-502).
+    #[error("the peer does not list the network")]
+    NetworkNotListed,
 }
 
 impl SdkError {

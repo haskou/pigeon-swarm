@@ -29,6 +29,13 @@
 //! - Any other message goes through [`Inbox::open_established`], on the stored
 //!   record a bound first message made.
 //!
+//! The device-bound path reads every unpadded payload as one payload envelope
+//! ([`crate::payload`]), with no fallback to a raw payload: the text goes to
+//! [`OpenOutcome::plaintext`] and a write grant is held apart, with the
+//! provenance of the session it came on, for the caller that decides whether it
+//! may be stored ([`OpenOutcome::take_write_grant`]). The account-only path
+//! reads the raw payload as before.
+//!
 //! **The inbox keeps no device-bound session in memory** (PS-484): the sessions
 //! table behind a [`SessionRecordStore`] is the only copy, so a restart loses
 //! nothing and no second copy can disagree with the record or its provenance
@@ -44,12 +51,16 @@ use pigeon_crypto::{
     prekeys::{PrivatePrekeys, PublicBundle, generate_prekeys_with_registration_id},
     session::{
         self, Session, first_message_one_time_prekey_id,
+        provenance::SessionProvenance,
         record::{SessionRecordAddress, SessionRecordError, SessionRecordStore},
     },
+    write_grant::ReceivedWriteGrant,
 };
 use zeroize::Zeroizing;
 
-use crate::{account::Account, envelope::Envelope, error::CoreError, padding};
+use crate::{
+    account::Account, envelope::Envelope, error::CoreError, padding, payload::OpenedPayload,
+};
 
 mod first_message;
 
@@ -83,13 +94,84 @@ pub struct ClaimedSender {
 /// prove that libsignal consumed no prekey inside an established session; it
 /// only says that this open was not a fresh accept.
 ///
+/// A device-bound open also reads the payload envelope: `plaintext` is its
+/// text entry (empty for a control message, [`OpenOutcome::is_control`]), and a
+/// write grant it carried is held apart until [`OpenOutcome::take_write_grant`].
+///
 /// No `Clone` or `Serialize`; `Debug` is written by hand and leaves the
-/// plaintext out, because it is message content.
+/// plaintext and the grant out, because they are message content and a key.
 pub struct OpenOutcome {
-    /// The decrypted payload with its padding removed, wiped on drop.
+    /// The decrypted payload with its padding removed (device-bound: the text
+    /// entry of its envelope), wiped on drop.
     pub plaintext: Zeroizing<Vec<u8>>,
     /// The id of the one-time prekey a fresh accept spent, if any.
     pub spent_one_time_prekey: Option<u32>,
+    /// What a device-bound open read beside the text; `None` on the
+    /// account-only path.
+    bound: Option<BoundPayload>,
+}
+
+/// What a device-bound open read beside the text.
+struct BoundPayload {
+    /// The message had no text entry: a control message.
+    control: bool,
+    /// The write grant the envelope carried, not yet taken.
+    grant: Option<ReceivedWriteGrant>,
+    /// The provenance of the session record the message was opened on, as it
+    /// was committed.
+    provenance: SessionProvenance,
+}
+
+impl OpenOutcome {
+    /// The outcome of an account-only open: the raw payload.
+    const fn raw(plaintext: Zeroizing<Vec<u8>>, spent_one_time_prekey: Option<u32>) -> Self {
+        Self {
+            plaintext,
+            spent_one_time_prekey,
+            bound: None,
+        }
+    }
+
+    /// The outcome of a device-bound open of `payload` on a session of
+    /// `provenance`.
+    fn bound(
+        payload: OpenedPayload,
+        spent_one_time_prekey: Option<u32>,
+        provenance: SessionProvenance,
+    ) -> Self {
+        let (text, grant) = payload.into_parts();
+        let control = text.is_none();
+        Self {
+            plaintext: text.unwrap_or_else(|| Zeroizing::new(Vec::new())),
+            spent_one_time_prekey,
+            bound: Some(BoundPayload {
+                control,
+                grant,
+                provenance,
+            }),
+        }
+    }
+
+    /// Whether the message was a control message: a device-bound envelope with
+    /// no text entry, which no history, user interface or event may show.
+    #[must_use]
+    pub fn is_control(&self) -> bool {
+        self.bound.as_ref().is_some_and(|bound| bound.control)
+    }
+
+    /// The provenance of the session record a device-bound message was opened
+    /// on, as the open committed it; `None` on the account-only path.
+    #[must_use]
+    pub fn provenance(&self) -> Option<SessionProvenance> {
+        self.bound.as_ref().map(|bound| bound.provenance)
+    }
+
+    /// Takes the write grant the message carried, once. Whether it may be
+    /// stored is the caller's decision (ADR 0021 section 2.5); a grant that is
+    /// not taken is wiped with the outcome.
+    pub fn take_write_grant(&mut self) -> Option<ReceivedWriteGrant> {
+        self.bound.as_mut().and_then(|bound| bound.grant.take())
+    }
 }
 
 impl fmt::Debug for OpenOutcome {
@@ -97,6 +179,7 @@ impl fmt::Debug for OpenOutcome {
         formatter
             .debug_struct("OpenOutcome")
             .field("spent_one_time_prekey", &self.spent_one_time_prekey)
+            .field("control", &self.is_control())
             .finish_non_exhaustive()
     }
 }
@@ -217,6 +300,9 @@ impl Inbox {
     /// record, ADR 0011 section 2.6, R2); [`CoreError::Crypto`] for a message
     /// that does not authenticate, a replay or a `PreKeySignalMessage`;
     /// [`CoreError::Padding`] for a plaintext that is not padded;
+    /// [`CoreError::PayloadEnvelope`] and [`CoreError::WriteGrant`] for a
+    /// payload that is not one canonical envelope or whose grant body is not
+    /// exactly one record (the record is not advanced);
     /// [`CoreError::SessionRecord`] when the store fails or the record moved.
     pub fn open_established(
         &self,
@@ -248,12 +334,10 @@ impl Inbox {
             Err(other) => return Err(other.into()),
         };
         let padded = session.decrypt(&envelope.ciphertext)?;
-        let plaintext = remove_padding(&padded)?;
+        let payload = OpenedPayload::read(padding::unpad_ratchet(&padded)?)?;
+        let provenance = session.provenance();
         session.commit_record(store)?;
-        Ok(OpenOutcome {
-            plaintext,
-            spent_one_time_prekey: None,
-        })
+        Ok(OpenOutcome::bound(payload, None, provenance))
     }
 
     /// Opens one mailbox blob: reads the envelope, decrypts with the session
@@ -276,10 +360,7 @@ impl Inbox {
         let key = (sender, envelope.sender_device);
         if let Some(session) = self.sessions.get_mut(&key) {
             let padded = session.decrypt(&envelope.ciphertext)?;
-            return Ok(OpenOutcome {
-                plaintext: remove_padding(&padded)?,
-                spent_one_time_prekey: None,
-            });
+            return Ok(OpenOutcome::raw(remove_padding(&padded)?, None));
         }
         let mut session = Session::accept(
             &account.identity()?,
@@ -292,10 +373,7 @@ impl Inbox {
         let plaintext = remove_padding(&padded)?;
         let spent_one_time_prekey = first_message_one_time_prekey_id(&envelope.ciphertext)?;
         self.sessions.insert(key, session);
-        Ok(OpenOutcome {
-            plaintext,
-            spent_one_time_prekey,
-        })
+        Ok(OpenOutcome::raw(plaintext, spent_one_time_prekey))
     }
 }
 

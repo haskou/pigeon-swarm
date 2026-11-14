@@ -19,10 +19,12 @@
 //! - [`recovery`]: the bundle a device signs when it recovers an existing
 //!   account from the seed (F08);
 //! - [`padding`]: the padded plaintext sizes behind the blob buckets of spec section 4.5;
+//! - [`payload`]: the payload envelope of a device-bound message (text, a write
+//!   grant, or both), written into a `SecretPayload` and read back;
 //! - [`outbound`] and [`inbox`]: the sending and the receiving state machines.
 //!
 //! Module graph, without cycles: [`padding`], [`envelope`], [`frame`], [`contact`] ←
-//! [`error`] ← [`account`] ← [`outbound`], [`inbox`].
+//! [`error`] ← [`payload`], [`account`] ← [`outbound`], [`inbox`].
 
 #![deny(missing_docs)]
 
@@ -36,5 +38,6 @@ pub mod inbox;
 pub mod outbound;
 pub mod own_list;
 pub mod padding;
+pub mod payload;
 pub mod recovery;
 pub mod registration;

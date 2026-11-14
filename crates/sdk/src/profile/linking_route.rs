@@ -10,13 +10,12 @@
 //! which is crate-private; review SL-PS024, I2 and I4). The caller passes no
 //! linking state: the profile has exactly one (card PS-730).
 
-use super::{Profile, ProfileInbox, ReceiveError};
+use super::{Profile, ProfileInbox, ReceiveError, grant_receive::Received};
 use crate::{
     device_account::DeviceAccount,
     linking::{InboxOutcome, LinkingError, OwnLinking},
 };
 use pigeon_core::account::Account;
-use zeroize::Zeroizing;
 
 /// Opens one blob of the own mailbox as a message: the normal handler behind
 /// [`ProfileInbox::open_or_link`].
@@ -30,18 +29,18 @@ use zeroize::Zeroizing;
 /// double is a closure that counts; the production handler is
 /// `ProfileInbox::open`.
 pub(crate) trait ProfileNormalHandler {
-    /// The plaintext of `blob` for `account`, with the padding removed.
+    /// What `blob` came to for `account`: its text, or a control message.
     ///
     /// # Errors
     /// [`ReceiveError`] for a blob that does not open.
-    fn open(&mut self, account: &Account, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, ReceiveError>;
+    fn open(&mut self, account: &Account, blob: &[u8]) -> Result<Received, ReceiveError>;
 }
 
 impl<F> ProfileNormalHandler for F
 where
-    F: FnMut(&Account, &[u8]) -> Result<Zeroizing<Vec<u8>>, ReceiveError>,
+    F: FnMut(&Account, &[u8]) -> Result<Received, ReceiveError>,
 {
-    fn open(&mut self, account: &Account, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, ReceiveError> {
+    fn open(&mut self, account: &Account, blob: &[u8]) -> Result<Received, ReceiveError> {
         self(account, blob)
     }
 }
@@ -106,6 +105,9 @@ impl ProfileInbox<'_> {
         if let Some(event) = routed {
             return Ok(InboxOutcome::Linking(event));
         }
-        Ok(InboxOutcome::Message(handler.open(account, blob)?))
+        Ok(match handler.open(account, blob)? {
+            Received::Message(text) => InboxOutcome::Message(text),
+            Received::Control => InboxOutcome::Control,
+        })
     }
 }

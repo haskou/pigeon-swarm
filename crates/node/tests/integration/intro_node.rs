@@ -41,8 +41,8 @@ use pigeon_node::{
     intro::{
         IntroPorts, IntroService, IntroStore, PutOutcome, QueueKind, Requester, ReserveOutcome,
         adapters::{
-            CryptoIntroQueueKeys, CryptoIntroReadVerifier, CryptoLinkingConfirmVerifier,
-            StoredIntroDevices,
+            CryptoIntroConfirmVerifier, CryptoIntroQueueKeys, CryptoIntroReadVerifier,
+            CryptoLinkingConfirmVerifier, StoredIntroDevices,
         },
         purge::CombinedPurge,
         sweep::run_expiry_sweep,
@@ -443,6 +443,7 @@ impl RacingNode {
                     queue_keys: Arc::new(CryptoIntroQueueKeys),
                     verifier: Arc::new(CryptoIntroReadVerifier::new(&peer)),
                     confirm_verifier: Arc::new(CryptoLinkingConfirmVerifier::new(&peer)),
+                    intro_confirm_verifier: Arc::new(CryptoIntroConfirmVerifier::new(&peer)),
                     clock,
                 },
             )

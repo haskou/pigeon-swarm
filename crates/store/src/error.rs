@@ -262,20 +262,22 @@ pub enum StoreError {
     /// section 2.6 (decision S2): 64 lower-case hex digits, a dot, 64 more.
     #[error("the sender device address is not canonical")]
     SenderAddressInvalid,
-    /// A grant for another mailbox than the one held for the same sender
-    /// device and network. ADR 0021 section 2.1 gives a device one mailbox per
-    /// network and a rotation keeps the mailbox, so this is not a rotation;
-    /// nothing was written.
+    /// A grant for another mailbox than the one held for the same sender device and network.
+    /// ADR 0021 section 2.1 gives a device one mailbox per network and a rotation keeps the
+    /// mailbox, so this is not a rotation; nothing was written.
     #[error("the sender already granted another mailbox in this network")]
     ReceivedGrantMailboxChanged,
-    /// A grant at the version already held, for the same mailbox, with another
-    /// write key. One version has one write key, so nothing was written.
+    /// A grant at the held version of the same mailbox with another write key; nothing written.
     #[error("the grant conflicts with the one held at the same version")]
     ReceivedGrantConflict,
     /// The stored grant is no longer the one the caller read, or appeared in
     /// between. Nothing was written; read it again and decide again.
     #[error("the stored write grant changed since it was read")]
     ReceivedGrantChanged,
+    /// A stored accepted-correspondent record is not the one format byte the store writes. It is
+    /// never read as "not a correspondent" nor overwritten: no grant goes out (ADR 0021 2.5).
+    #[error("the accepted correspondent record is malformed")]
+    CorrespondentMalformed,
     /// A node peer id of zero bytes or longer than the cap was offered for a
     /// batch sequence (PS-450). The id is not in the error.
     #[error("the node peer id has an invalid length")]

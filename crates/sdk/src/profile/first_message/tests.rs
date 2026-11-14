@@ -12,6 +12,7 @@ use std::{
 use pigeon_core::{
     envelope::Envelope,
     outbound::{OutboundConversation, SendingDevice},
+    payload::{OutgoingPayload, SizeClass},
     registration::{FIRST_VERSION, FirstRecords, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
@@ -279,7 +280,11 @@ impl Sender {
 
     fn seal(&self, conversation: &mut OutboundConversation, text: &[u8]) -> Vec<u8> {
         conversation
-            .seal_from_device(text, &self.sending())
+            .seal_from_device(
+                &OutgoingPayload::text(text),
+                SizeClass::MailboxPut,
+                &self.sending(),
+            )
             .unwrap()
     }
 }

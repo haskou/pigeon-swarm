@@ -34,8 +34,9 @@
 //! - (a) the account's records are copied from one node to the others, where
 //!   the nodes will replicate them (PS-032);
 //! - (b) the write key of a mailbox is handed from one device to the other,
-//!   where contacts will exchange write grants (PS-502; the carried grants of
-//!   the linking itself are the product's);
+//!   where a contact will put with the write grant it received (PS-503, joint
+//!   with PS-438; the grants travel in the messages since PS-502, and the
+//!   carried grants of the linking itself are the product's);
 //! - (c) the first message to a device is composed in the test from the
 //!   `pigeon-core` primitives (`resolve_peer`, `OutboundConversation`,
 //!   `seal_from_device`), where the SDK will have its own call for it (PS-438).
@@ -61,6 +62,7 @@ use std::{
 use pigeon_core::{
     account::Account,
     outbound::{OutboundConversation, SendingDevice},
+    payload::{OutgoingPayload, SizeClass},
 };
 use pigeon_crypto::{
     account::AccountId,
@@ -337,7 +339,13 @@ async fn first_message(
     .unwrap();
     let (list, identity_doc, device_list) = own_records;
     let sending = SendingDevice::new(sender.1, list, identity_doc, device_list).unwrap();
-    conversation.seal_from_device(text, &sending).unwrap()
+    conversation
+        .seal_from_device(
+            &OutgoingPayload::text(text),
+            SizeClass::MailboxPut,
+            &sending,
+        )
+        .unwrap()
 }
 
 /// What `device` reads from `blob` through its profile inbox, the linking
@@ -346,6 +354,7 @@ async fn opened_message(device: &Device, blob: &[u8]) -> Vec<u8> {
     let mut inbox = device.profile.inbox(Arc::new(SystemClock));
     match inbox.open_or_link(&device.handle, blob).await.unwrap() {
         InboxOutcome::Message(plaintext) => plaintext.to_vec(),
+        InboxOutcome::Control => panic!("a message was expected, a control message arrived"),
         InboxOutcome::Linking(_) => panic!("a message was expected, the linking took the blob"),
     }
 }

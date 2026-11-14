@@ -34,11 +34,15 @@
 //!   that leaves mid-operation answers `ServiceUnknown` or `NameHasNoOwner`, which
 //!   becomes `BusFailure::OwnerLeft`: temporary in every operation, `available`
 //!   included (review SL-PS966 item 1).
+//! - The first `ReadAlias("default")` or `Service.SearchItems` of an operation is
+//!   sent again on the first-call race answer of `gnome-keyring` 42.1, at most twice,
+//!   through [`Bus::call`] like every call ([`Bus::call_first`] in `bus/first_call.rs`;
+//!   ADR 0008 section 2.7 Create). No other call is ever repeated.
 //! - [`zbus::Connection`] stays private to this file and the operation it serves.
 //!   `clippy.toml` bans the entry points everywhere else; the two reviewed sites
 //!   below are listed in `tools/guards/keylint/suppression-sites.txt`.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::future::Future;
@@ -59,8 +63,13 @@ use serde::Serialize;
 use zbus::names::OwnedUniqueName;
 use zbus::{Connection, DynamicType, Message, connection::Builder};
 
+use self::first_call::FirstCallKind;
 use super::address::{AddressRefused, BusEnvironment, SocketTarget};
 use super::classify::{BusFailure, failure_of_a_pinned_call};
+
+mod first_call;
+
+pub(super) use self::first_call::FirstCall;
 
 /// The bound of one D-Bus call (ADR 0008 section 2.7, user decision 2026-11-04).
 const CALL_BOUND: Duration = Duration::from_secs(2);
@@ -71,7 +80,8 @@ const CALL_BOUND: Duration = Duration::from_secs(2);
 /// of the mark of the name and `CreateItem` (card PS-966, ruling SL-ASK-PS966; the
 /// order of `ReadAlias` and `OpenSession` is card PS-1100): the
 /// deadline stays, and a store too slow for it is temporary. An absence proof over
-/// many collections can need more calls; it stops here too, as temporary.
+/// many collections can need more calls; it stops here too, as temporary. A race
+/// answer adds at most two sends and 100 ms under it ([`Bus::call_first`]).
 pub(super) const OPERATION_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Where the kernel publishes the uid that an unmapped uid reads as in another
@@ -93,11 +103,14 @@ pub(super) struct Bus {
 
 /// The unique name every call after the first goes to: the sender of the first
 /// reply, set once per operation by the bus daemon in the reply header (no call of
-/// its own). Unset before the first reply; `None` once the first call failed or its
-/// reply named no sender, and then no further call is sent.
+/// its own). Unset until the first reply that is not a first-call race answer of
+/// `SearchItems` while a repeat is left; `None` once a first call failed otherwise
+/// or its reply named no sender, and then no further call is sent.
 #[derive(Default)]
 struct OwnerPin {
     first_reply_sender: OnceCell<Option<OwnedUniqueName>>,
+    /// The first call whose race answer pins nothing while a repeat is left.
+    armed_for: Cell<Option<FirstCallKind>>,
 }
 
 impl OwnerPin {
@@ -121,15 +134,43 @@ impl OwnerPin {
         matches!(self.first_reply_sender.get(), Some(Some(_)))
     }
 
+    /// Whether a first answer was taken: pinned, or refused for good.
+    fn holds_a_first_answer(&self) -> bool {
+        self.first_reply_sender.get().is_some()
+    }
+
+    /// Arms the pin for the next reply to a first call of `kind`, which has a repeat
+    /// left (holder SL-HOLD-PS1173-r2 R4).
+    fn arm(&self, kind: FirstCallKind) {
+        self.armed_for.set(Some(kind));
+    }
+
+    /// Clears the arm, whatever the reply was.
+    fn disarm(&self) {
+        self.armed_for.set(None);
+    }
+
+    /// Whether `reply` is the race error of an armed first `SearchItems`: it carries
+    /// no sender (`zbus` 6.2.1 keeps none for `UnknownMethod`) and nothing of it is
+    /// used, so it pins nothing and its repeat goes to the well-known name again.
+    fn is_an_armed_race_error(&self, reply: &Result<Message, BusFailure>) -> bool {
+        reply.is_err()
+            && self
+                .armed_for
+                .get()
+                .is_some_and(|kind| first_call::is_a_race_answer(kind.target(), reply))
+    }
+
     /// Pins the sender of `reply` when it answers the first call; a later reply
-    /// changes nothing.
+    /// changes nothing, and neither does an armed race error
+    /// ([`Self::is_an_armed_race_error`]).
     ///
     /// # Errors
     ///
     /// [`BusFailure::Unclassified`] when the first reply is a message without a
     /// sender: a reply the bus daemon did not stamp is not trusted.
     fn pin_on_the_first(&self, reply: &Result<Message, BusFailure>) -> Result<(), BusFailure> {
-        if self.first_reply_sender.get().is_some() {
+        if self.holds_a_first_answer() || self.is_an_armed_race_error(reply) {
             return Ok(());
         }
         let sender = reply
@@ -208,14 +249,21 @@ impl Bus {
 #[cfg(not(test))]
 mod call_seam {
     pub(super) const fn before(_method: &str) {}
+
+    pub(super) const fn before_a_repeat(_method: &str) {}
 }
 
 /// The test form of the seam: records `method` and runs the pause a daemon test
-/// planted for it.
+/// planted for it. A repeat of a first call is recorded apart, so the recorded
+/// calls stay the calls whose answers the operation used.
 #[cfg(test)]
 mod call_seam {
     pub(super) fn before(method: &str) {
         super::super::daemon_tests::call_seam::record_and_run_the_pause_before(method);
+    }
+
+    pub(super) fn before_a_repeat(method: &str) {
+        super::super::daemon_tests::call_seam::record_a_repeat_and_run_its_pause(method);
     }
 }
 
@@ -628,6 +676,8 @@ mod tests {
             pin.pin_on_the_first(&Ok(a_reply_from(Some(":1.7")))),
             Ok(())
         );
+        // The gate of `Bus::call_first`: a later first call repeats nothing.
+        assert!(pin.holds_a_first_answer());
         assert_eq!(
             pin.pin_on_the_first(&Ok(a_reply_from(Some(":1.9")))),
             Ok(())
@@ -668,6 +718,137 @@ mod tests {
         let pin = OwnerPin::default();
 
         assert_eq!(pin.pin_on_the_first(&Err(BusFailure::Stalled)), Ok(()));
+        // A refused first answer is held too, so no later first call repeats.
+        assert!(pin.holds_a_first_answer());
         assert_eq!(pin.destination(), Err(BusFailure::Unclassified));
+    }
+
+    const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+
+    /// An error reply named `name` from a unique name, through the conversion the
+    /// `zbus` socket reader applies to every error reply.
+    fn an_error_reply(name: &str) -> Result<Message, BusFailure> {
+        let call = Message::method_call("/", "Probe")
+            .destination(SECRET_SERVICE_NAME)
+            .build(&())
+            .expect("a valid message");
+        let reply = Message::error(&call.header(), name)
+            .sender(":1.7")
+            .build(&("detail",))
+            .expect("a valid reply");
+        Err(BusFailure::of_zbus_error(&zbus::Error::from(reply)))
+    }
+
+    #[test]
+    fn a_first_race_error_leaves_the_pin_unset() {
+        let pin = OwnerPin::default();
+
+        pin.arm(FirstCallKind::ServiceSearch);
+        assert_eq!(
+            pin.pin_on_the_first(&an_error_reply(UNKNOWN_METHOD)),
+            Ok(())
+        );
+        pin.disarm();
+
+        assert!(!pin.holds_a_first_answer());
+        assert!(!pin.is_pinned());
+        assert_eq!(pin.destination(), Ok(SECRET_SERVICE_NAME));
+        assert_eq!(
+            pin.pin_on_the_first(&Ok(a_reply_from(Some(":1.42")))),
+            Ok(())
+        );
+        assert_eq!(pin.destination(), Ok(":1.42"));
+    }
+
+    /// The real sequence of an exhausted `SearchItems`: the armed attempt leaves the
+    /// pin unset, the disarm clears the arm, and the race error of the unarmed last
+    /// attempt refuses the operation (holder SL-HOLD-PS1173-r2 R4).
+    #[test]
+    fn the_race_error_of_the_last_attempt_after_a_disarm_refuses_the_operation() {
+        let pin = OwnerPin::default();
+
+        pin.arm(FirstCallKind::ServiceSearch);
+        assert_eq!(
+            pin.pin_on_the_first(&an_error_reply(UNKNOWN_METHOD)),
+            Ok(())
+        );
+        pin.disarm();
+        assert_eq!(pin.destination(), Ok(SECRET_SERVICE_NAME));
+
+        assert_eq!(
+            pin.pin_on_the_first(&an_error_reply(UNKNOWN_METHOD)),
+            Ok(())
+        );
+
+        assert_eq!(pin.destination(), Err(BusFailure::Unclassified));
+    }
+
+    /// The `/` race reply of an armed `ReadAlias` is a method return: it pins its
+    /// sender, so the repeats go to that owner (holder SL-HOLD-PS1173-r2 R4).
+    #[test]
+    fn an_armed_alias_reply_pins_its_sender() {
+        let call = Message::method_call("/", "Probe")
+            .destination(SECRET_SERVICE_NAME)
+            .build(&())
+            .expect("a valid message");
+        let no_object = zbus::OwnedObjectPath::try_from("/").expect("a valid path");
+        let race_reply = Message::method_return(&call.header())
+            .sender(":1.7")
+            .build(&no_object)
+            .expect("a valid reply");
+        let pin = OwnerPin::default();
+
+        pin.arm(FirstCallKind::DefaultAlias);
+        assert_eq!(pin.pin_on_the_first(&Ok(race_reply)), Ok(()));
+        pin.disarm();
+
+        assert_eq!(pin.destination(), Ok(":1.7"));
+    }
+
+    #[test]
+    fn any_other_first_error_pins_nothing() {
+        let rows = [
+            (
+                "IsLocked with a sender",
+                Some(FirstCallKind::ServiceSearch),
+                an_error_reply("org.freedesktop.Secret.Error.IsLocked"),
+            ),
+            (
+                "ServiceUnknown",
+                Some(FirstCallKind::ServiceSearch),
+                an_error_reply("org.freedesktop.DBus.Error.ServiceUnknown"),
+            ),
+            (
+                "Stalled",
+                Some(FirstCallKind::ServiceSearch),
+                Err(BusFailure::Stalled),
+            ),
+            (
+                "Unclassified",
+                Some(FirstCallKind::ServiceSearch),
+                Err(BusFailure::Unclassified),
+            ),
+            (
+                "UnknownMethod to an armed alias",
+                Some(FirstCallKind::DefaultAlias),
+                an_error_reply(UNKNOWN_METHOD),
+            ),
+            (
+                "UnknownMethod with no repeat left",
+                None,
+                an_error_reply(UNKNOWN_METHOD),
+            ),
+        ];
+        for (row, armed, reply) in rows {
+            let pin = OwnerPin::default();
+            if let Some(kind) = armed {
+                pin.arm(kind);
+            }
+
+            assert_eq!(pin.pin_on_the_first(&reply), Ok(()), "{row}");
+            pin.disarm();
+
+            assert_eq!(pin.destination(), Err(BusFailure::Unclassified), "{row}");
+        }
     }
 }

@@ -24,9 +24,15 @@
 //!   answered `DENIED`. A confirm finds a binding only for a temporary queue the
 //!   [`LinkingService`] opened, so on a node that does not serve device linking
 //!   it is always `DENIED`.
-//! - **`ConfirmMailbox`** and **`ConfirmIntro`** (ADR 0021 sections 2.7 and
-//!   2.8) are answered `DENIED` until the confirm service is wired: nothing is
-//!   deleted.
+//! - **`ConfirmMailbox`** goes through the [`ConfirmService`] (ADR 0021
+//!   sections 2.8 and 2.11): the registration, the window, one signature check
+//!   against the mailbox key (or a stand-in key for an unknown mailbox), then
+//!   the delete, the floor and the confirmed set as one step. Without a confirm
+//!   service it is `DENIED`.
+//! - **`ConfirmIntro`** is handed to the [`IntroService`] (ADR 0021 section
+//!   2.7): the nonce, the custodian's device key, one signature check, then the
+//!   delete of the named blobs of the oldest read window. Without one it is
+//!   `DENIED`.
 //! - **`PublishLinkingBundle`**, **`FetchLinkingBundle`**, **`CloseLinking`**
 //!   and the `Challenge` with the purpose "linking close" are handed to the
 //!   [`LinkingService`] when the node serves
@@ -37,10 +43,6 @@
 //! challenge for the intro ticket purpose) never reaches this service: the codec
 //! hands the node a [`WireRequest::Refused`](pigeon_net::mailbox_v1::WireRequest) and
 //! the node answers `INVALID` for every such failure (`crate::node`).
-//!
-//! Both confirms, `ConfirmMailbox` and `ConfirmIntro`, are on the wire (ADR
-//! 0021 section 2.12); the node answers both `DENIED` until their handler, the
-//! node side of ADR 0021 sections 2.7, 2.8 and 2.11, lands.
 //!
 //! **One answer shape for refusals.** Every reason a record or a read is
 //! refused is `DENIED`: a version at or below the floor, a tombstone, the held
@@ -70,6 +72,7 @@ use crate::{
     store::MailboxStore,
 };
 
+pub mod confirm;
 mod intro;
 mod linking;
 pub mod replay;
@@ -77,6 +80,7 @@ pub mod replica;
 pub mod wiring;
 pub mod write;
 
+pub use confirm::{ConfirmParts, ConfirmService, ConfirmSetupError};
 pub use write::{WriteParts, WriteService, WriteSetupError};
 
 /// The two ends of one request: this node and the peer the transport
@@ -110,6 +114,9 @@ pub struct MailboxV1Service {
     intro: Option<Arc<IntroService>>,
     /// The temporary linking bundles, when this node serves linking (PS-610).
     linking: Option<Arc<LinkingService>>,
+    /// The mailbox confirm (ADR 0021 section 2.8); the production wiring
+    /// always serves one.
+    confirms: Option<Arc<ConfirmService>>,
 }
 
 impl MailboxV1Service {
@@ -130,7 +137,16 @@ impl MailboxV1Service {
             store,
             intro: None,
             linking: None,
+            confirms: None,
         }
+    }
+
+    /// Serves `ConfirmMailbox` with `confirms`. Without this it is `DENIED`
+    /// and nothing is deleted.
+    #[must_use]
+    pub fn serving_confirms(mut self, confirms: Arc<ConfirmService>) -> Self {
+        self.confirms = Some(confirms);
+        self
     }
 
     /// Serves the intro requests (`ReserveIntro`, `PutIntro`, `ReadIntro`,
@@ -182,9 +198,13 @@ impl MailboxV1Service {
             Request::Challenge(ChallengeRequest::LinkingClose(queue)) => {
                 self.close_linking_challenge(queue, peers.remote)
             }
-            // ADR 0021 §2.7, §2.8, §2.11: the confirm service is not wired
-            // yet, so both confirms fail closed: nothing is deleted.
-            Request::ConfirmMailbox(_) | Request::ConfirmIntro(_) => denied(),
+            // ADR 0021 §2.8, §2.11: the mailbox confirm.
+            Request::ConfirmMailbox(confirm) => self
+                .confirms
+                .as_ref()
+                .map_or_else(denied, |confirms| confirms.confirm(confirm)),
+            // ADR 0021 §2.7: the intro confirm of a device's own queue.
+            Request::ConfirmIntro(confirm) => self.confirm_intro(peers, confirm),
         }
     }
 

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Registration of ADR 0021 section 2.3 and the end of the v0 registry
-//! (PS-498), with real keys, real signatures and real database files.
+//! Registration of ADR 0021 section 2.3, with real keys, real signatures and
+//! real database files.
 //!
 //! The rules themselves are unit tests in `registry/tests.rs`,
 //! `registration/tests.rs` and `store/sqlite/registry*`; here the pieces meet:
 //! a record as wire bytes reaches the database file and survives a restart,
-//! and the `pigeon-node` binary steps a v0 database to schema 3 and says so
-//! once.
+//! and a database of an older schema is refused and left as it is.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -15,9 +14,9 @@
 
 use crate::common;
 
-use std::{fmt::Write as _, num::NonZeroU64, path::Path, sync::Arc};
+use std::{num::NonZeroU64, path::Path, sync::Arc};
 
-use common::{NodeProcess, mailbox_owner::seed_blob, random_mailbox};
+use common::mailbox_owner::seed_blob;
 use pigeon_crypto::{
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
@@ -26,7 +25,7 @@ use pigeon_crypto::{
 use pigeon_node::{
     registration::{AdmissionPolicy, RegisterDecision, RegistrationService},
     registry::{MailboxRegistry as _, RegisterOutcome, StoredFloor},
-    store::{MIN_MAILBOX_BYTES, MailboxStore as _, PutOutcome, SqliteMailboxStore, StoreLimits},
+    store::{MIN_MAILBOX_BYTES, PutOutcome, SqliteMailboxStore, StoreLimits},
 };
 use pigeon_proto::{mailbox::MailboxId, mailbox_v1::RegistrationRecord};
 use rusqlite::Connection;
@@ -280,92 +279,43 @@ fn a_tombstone_in_the_file_refuses_the_removed_record_after_a_restart() {
     assert_eq!(service.register(&sent(&next)), RegisterDecision::Registered);
 }
 
-/// Turns the database at `path` into one that `/pigeon/mailbox/0` left: blobs
-/// without a write proof, a `mailbox_keys` table with a device-key row, schema 0.
-fn make_v0_database(path: &Path, registered: &MailboxId, unregistered: &MailboxId) {
-    drop(SqliteMailboxStore::open(path, LIMITS).unwrap());
-    let conn = Connection::open(path).unwrap();
-    conn.execute_batch(
-        "DROP TABLE mailbox_registrations;
-         DROP TABLE mailbox_tombstones;
-         DROP TABLE blobs;
-         CREATE TABLE blobs (
-             seq        INTEGER PRIMARY KEY AUTOINCREMENT,
-             mailbox_id BLOB NOT NULL,
-             len        INTEGER NOT NULL,
-             blob       BLOB NOT NULL
-         );
-         CREATE TABLE mailbox_keys (
-             mailbox_id BLOB PRIMARY KEY,
-             public_key BLOB NOT NULL
-         ) WITHOUT ROWID;
-         PRAGMA user_version = 0;",
-    )
-    .unwrap();
-    for (mailbox, blob) in [
-        (registered, &b"a blob of a v0 mailbox"[..]),
-        (unregistered, &b"a blob nobody registered"[..]),
-    ] {
-        conn.execute(
-            "INSERT INTO blobs (mailbox_id, len, blob) VALUES (?1, ?2, ?3)",
-            rusqlite::params![
-                mailbox.as_bytes().as_slice(),
-                i64::try_from(blob.len()).unwrap(),
-                blob
-            ],
-        )
-        .unwrap();
-    }
-    conn.execute(
-        "INSERT INTO mailbox_keys (mailbox_id, public_key) VALUES (?1, ?2)",
-        rusqlite::params![registered.as_bytes().as_slice(), [5_u8; 33].as_slice()],
-    )
-    .unwrap();
-}
-
+/// A database written by a node of an older schema is refused with the schema
+/// number named and is left as it is: there is no step from an older layout.
 #[test]
-fn a_node_started_on_a_v0_database_drops_the_v0_registry_and_says_so_once() {
+fn a_database_of_an_older_schema_is_refused_and_left_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
-    let (registered, unregistered) = (random_mailbox(), random_mailbox());
-    make_v0_database(&dir.path().join(DB_FILE), &registered, &unregistered);
-
-    // First start: the step is logged once at warn level, with counts only.
-    let mut node = NodeProcess::spawn(dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
-    node.wait_log(&[
-        "WARN",
-        "dropped the v0 mailbox registry",
-        "registrations=1",
-        "blobs=2",
-    ]);
-    let _ = node.listen_addr("/tcp/");
-    let (_, rest) = node.stop_and_collect_output();
-    assert!(
-        !rest.contains("dropped the v0 mailbox registry"),
-        "logged twice: {rest}"
-    );
-    for id in [registered, unregistered] {
-        let hex = id.as_bytes()[..8]
-            .iter()
-            .fold(String::new(), |mut text, byte| {
-                let _ = write!(text, "{byte:02x}");
-                text
-            });
-        assert!(!rest.contains(&hex), "a mailbox id in the log: {rest}");
+    let path = dir.path().join(DB_FILE);
+    let mailbox_key = MailboxKey::generate_for_tests().unwrap();
+    let record = MailboxRegistration::sign(&mailbox_key, 1, &write_public_key()).unwrap();
+    {
+        let store = Arc::new(SqliteMailboxStore::open(&path, LIMITS).unwrap());
+        let service = RegistrationService::new(store, admission(4));
+        assert_eq!(
+            service.register(&sent(&record)),
+            RegisterDecision::Registered
+        );
     }
+    for older in [0, 2, 3] {
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!("PRAGMA user_version = {older};"))
+            .unwrap();
 
-    // The registry is gone, and so is every blob stored without a write proof.
-    let store = SqliteMailboxStore::open(&dir.path().join(DB_FILE), LIMITS).unwrap();
-    assert_eq!(store.mailbox_count().unwrap(), 0);
-    assert_eq!(store.blob_count(&registered).unwrap(), 0);
-    assert_eq!(store.blob_count(&unregistered).unwrap(), 0);
-    drop(store);
+        let text = refusal_text(&path, LIMITS);
 
-    // Second start: schema 3, nothing to say.
-    let mut node = NodeProcess::spawn(dir.path(), &["--listen", "/ip4/127.0.0.1/tcp/0"]);
-    let _ = node.listen_addr("/tcp/");
-    let (_, output) = node.stop_and_collect_output();
-    assert!(
-        !output.contains("dropped the v0 mailbox registry"),
-        "logged again: {output}"
-    );
+        assert!(
+            text.contains(&format!("unsupported mailbox database schema {older}")),
+            "{text}"
+        );
+        let conn = Connection::open(&path).unwrap();
+        let number: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        let registrations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM mailbox_registrations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!((number, registrations), (older, 1), "schema {older}");
+    }
 }

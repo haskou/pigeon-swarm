@@ -29,6 +29,7 @@ use crate::{
     store::{MemoryMailboxStore, StoreLimits, tests::put as store_blob},
 };
 
+mod confirm;
 mod write;
 
 const LIMITS: ChallengeLimits = ChallengeLimits {
@@ -356,10 +357,11 @@ fn intro_requests_are_denied_and_touch_nothing_without_an_intro_service() {
     assert_eq!(node.store.blob_count(&mailbox_id).unwrap(), 0);
 }
 
-/// ADR 0021 §2.7, §2.8: until the confirm service is wired, a confirm with a
-/// valid proof by the right key is still `DENIED` and deletes nothing.
+/// ADR 0021 §2.7, §2.8: a service built without a confirm service and without
+/// intro queues answers a confirm with a valid proof by the right key `DENIED`
+/// and deletes nothing (the production wiring serves both, `tests/confirm.rs`).
 #[test]
-fn both_confirm_kinds_are_denied_until_the_confirm_service_is_wired() {
+fn both_confirm_kinds_are_denied_on_a_service_without_their_handlers_and_delete_nothing() {
     use pigeon_crypto::{
         account::AccountId,
         device::DeviceId,

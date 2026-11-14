@@ -12,8 +12,8 @@ use super::{
     IntroLimits, IntroPorts, IntroPurgeAlreadyBound, IntroService, IntroSetupError, IntroStore,
     IntroStoreError,
     adapters::{
-        CryptoIntroQueueKeys, CryptoIntroReadVerifier, CryptoLinkingConfirmVerifier,
-        StoredIntroDevices,
+        CryptoIntroConfirmVerifier, CryptoIntroQueueKeys, CryptoIntroReadVerifier,
+        CryptoLinkingConfirmVerifier, StoredIntroDevices,
     },
 };
 use crate::{challenge::ChallengeBook, directory::DirectoryStores};
@@ -46,7 +46,7 @@ pub struct IntroWiring<'node> {
     /// The directory stores: they say which devices this node is the custodian
     /// of, whose key checks a read, and run the purge when a key changes.
     pub directory: &'node DirectoryStores,
-    /// This node's identity, which an intro read proof and a linking confirm
+    /// This node's identity, which an intro read proof and both intro confirms
     /// are bound to.
     pub node_peer_id: &'node PeerId,
     /// The challenge book of the node: tickets and read challenges live in it.
@@ -75,6 +75,9 @@ impl IntroWiring<'_> {
                 queue_keys: Arc::new(CryptoIntroQueueKeys),
                 verifier: Arc::new(CryptoIntroReadVerifier::new(self.node_peer_id)),
                 confirm_verifier: Arc::new(CryptoLinkingConfirmVerifier::new(self.node_peer_id)),
+                intro_confirm_verifier: Arc::new(CryptoIntroConfirmVerifier::new(
+                    self.node_peer_id,
+                )),
                 clock: self.clock,
             },
         )?);

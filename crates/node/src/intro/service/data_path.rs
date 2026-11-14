@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `PutIntro`, `ReadIntro` and the confirm: the data path of an intro queue,
-//! once a ticket or a challenge has been spent. See [`super::reserve`] for the
+//! `PutIntro` and `ReadIntro`: the data path of an intro queue, once a ticket
+//! or a challenge has been spent. The confirms that delete are
+//! `intro_confirm` and `linking_confirm`. See [`super::reserve`] for the
 //! ticket and [`super::housekeeping`] for the expiry, the purge and the
 //! linking queue lifecycle.
 
@@ -9,17 +10,13 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
         ChallengePurpose, IntroQueueKey, PutIntro, ReadIntro,
-        limits::{ACCOUNT_ID_BYTES, MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES},
+        limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES},
     },
 };
 
 use super::{IntroBlob, IntroService, PutOutcome, QueueKind, ReadOutcome, Requester};
 use crate::{
-    intro::{
-        blob_name::intro_blob_name,
-        limits::MIN_INTRO_BLOB_BYTES,
-        store::{IntroBlobId, IntroStoreError},
-    },
+    intro::{blob_name::intro_blob_name, limits::MIN_INTRO_BLOB_BYTES, store::IntroStoreError},
     store::lock,
 };
 
@@ -174,35 +171,5 @@ impl IntroService {
             })
             .collect();
         Ok(ReadOutcome::Blobs(blobs))
-    }
-
-    /// Deletes the blobs `ids` of the queue and gives their bytes and their
-    /// writers' shares back. The caller has verified the device key's signed
-    /// confirm (PS-162, ADR 0021 section 2.11) before calling. The temporary
-    /// queue of device linking has its own wired confirm,
-    /// [`Self::confirm_linking`], which does not go through this function.
-    ///
-    /// **When the confirm is wired** (PS-162), that verification must be the
-    /// same constant-work check as [`Self::read`]: the owner key comes from
-    /// `queue_owner` under the state lock, the proof is verified outside the
-    /// lock against the **stand-in key** when the queue has no owner (so an
-    /// unbound queue costs the signature check of a bad proof and its `DENIED`
-    /// cannot be told from one), the result goes through `black_box`, and the
-    /// owner is looked up again before the delete (SL-PS584 F3). This function
-    /// takes no key and no proof: it must only be called after that check said
-    /// yes, and never on a path that skipped it.
-    ///
-    /// # Errors
-    /// [`IntroStoreError`] when the delete fails.
-    pub fn confirm(
-        &self,
-        account_id: &[u8; ACCOUNT_ID_BYTES],
-        device_id: u8,
-        ids: &[IntroBlobId],
-    ) -> Result<usize, IntroStoreError> {
-        let queue = self.queue_keys.queue_key(account_id, device_id);
-        let mut state = lock(&self.state);
-        let removed = state.store.delete_blobs(&queue, ids)?;
-        Ok(Self::release(&mut state, &removed))
     }
 }

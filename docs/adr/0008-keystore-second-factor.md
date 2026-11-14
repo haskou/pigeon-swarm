@@ -393,7 +393,11 @@ Rules:
   `available()` included, and the record is kept (review SL-PS966 item 1). `available()` never reads it as `Absent`:
   the service answered a call ago, and a first-run `Absent` would set up T2 for good (2.3 rule 3). On the first call of
   an operation the same names still mean no service, `Absent` under `available()`. A first reply without a sender, or
-  a first call that failed, sends nothing more (`Temporary(Unclassified)`). Not closed by the pin: one provider that switches its backing database under one connection between two
+  a first call that failed, sends nothing more (`Temporary(Unclassified)`), except for the first-call race answer of
+  `SearchItems` (Create, below): while a repeat is left, that error reply pins nothing and its repeat goes to
+  `org.freedesktop.secrets` again as a first call; the first reply that is not a race answer pins its sender. Nothing
+  of the race answer is used, and `zbus` 6.2.1 keeps no sender of an `UnknownMethod` reply. A repeat that finds no
+  owner is `OwnerLeft`. Not closed by the pin: one provider that switches its backing database under one connection between two
   calls of one operation; a window of milliseconds that still needs the later reboot sequence, inside the physical
   limits of R4 (section 3). Closing card: PS-1071 (M1.6, the store mark read at both ends of every multi-call operation).
 - **`available()`:** no reachable bus or no peer of this uid (no socket, a refused address, `ENOENT`, `ECONNREFUSED`, a
@@ -430,9 +434,18 @@ Rules:
   store other than the one of its mark, and a proven absence in the store of the mark stays a proof after a swap
   between `prepare` and `create`. The bounds are unchanged: `create` is six calls (handshake, `ReadAlias`,
   `OpenSession`, `SearchItems` of the name, `SearchItems` of the mark of the name, `CreateItem`), every one after the
-  first pinned to the owner of the first reply, and nothing retries inside an operation. `OpenSession` is never the
+  first pinned to the owner of the first reply, and nothing retries inside an operation
+  except the first call, below. `OpenSession` is never the
   first call of a connection (card PS-1100): `gnome-keyring` 42.1 makes the record of a caller from an idle callback
   after its first message, and an `OpenSession` that races it aborts the daemon (the call then answers `NoReply`).
+  A first `ReadAlias("default")` or `Service.SearchItems` that races the same record does not abort the daemon: it
+  answers `/` or `UnknownMethod`. Only that call, and only on that answer, is sent again, at most `RACE_REPEATS` = 2
+  times, each after `RACE_PAUSE` = 50 ms (`keystore/secret_service/bus/first_call.rs`; holder SL-HOLD-PS1173, closing
+  residual R-FCR): `ReadAlias` to the owner its `/` reply pinned, `SearchItems` to `org.freedesktop.secrets`. No other
+  call is repeated. The repeats run under the same `CALL_BOUND` and `OPERATION_DEADLINE`. Without the race answer each
+  operation sends exactly the calls this section lists. After the last repeat the answer is the one without repeats,
+  `Temporary(Unclassified)`, never key loss, never `Absent` and never `Deleted`. A store with no default collection
+  answers `/` for real and also gets the repeats: 100 ms more, the same answer.
   A read searches first and opens its session only on the present path, right before `GetSecret`: four calls for a
   present item, one fewer for a proven absence.
 - **Prepare and the store mark:** `prepare_locator` makes a new name, of the layout of 2.10, and stores no T1
@@ -1057,3 +1070,4 @@ the node image (one-time pull).
 | 2026-11-08 | PS-1018 (closers, producer decision on SL-RULE-PS1018) | Every residual names its closing card and milestone: the Linux adapter residual of 2.3 rule 7 (b) PS-1070 (M5); R4, the profile removal and the failed set-up PS-969 (M1.6); the library wipe of 2.7 rule 1 PS-094, PS-095, PS-096 (M4) and PS-840 (M1.5); the window of 2.7 (The bus) PS-1071 (M1.6); the mark loss that reads `Temporary` for good PS-1072 (M4). The sentences stand after the frozen texts, which are unchanged |
 | 2026-11-08 | PS-1018 (rewrite, technical-director) | The body states only the decision in force: amendment marks, card-order narration and S6 drafts are out of the body, kept where a cited heading (2.10, 2.12) or a bullet title that code cites by name carries a card tag. No rule is added, dropped or changed in meaning beyond the rulings above; the signed and confirmed residual texts, the threat-model text, the vectors of 2.11, the UI strings and every row of this log are byte for byte as before |
 | 2026-11-09 | PS-983 (security-lead SL-HOLD-PS983) | 2.7 The bus and `available()`: a client whose euid is the kernel overflow uid refuses every peer, and an unreadable or non-canonical `/proc/sys/kernel/overflowuid` refuses the bus; both are `BusFailure::PeerUncheckable`, `Temporary(Unclassified)`, never `Absent` (ruling SL-ASK-PS023 F4). A client of that uid with no socket reachable reads `NoBus`, `Absent`: no bus exists |
+| 2026-11-12 | PS-1173 (security-lead SL-HOLD-PS1173) | 2.7 The bus and Create: the first `ReadAlias("default")` or `Service.SearchItems` of an operation is sent again on the first-call race answer of `gnome-keyring` 42.1 (`/`, `UnknownMethod`), at most 2 times, 50 ms apart; a `ReadAlias` repeat goes to the owner its reply pinned, a `SearchItems` race error pins nothing and its repeat goes to `org.freedesktop.secrets`, where the first non-race reply pins; a repeat that finds no owner is `OwnerLeft`; bounds and normal-path call counts unchanged; closes residual R-FCR |

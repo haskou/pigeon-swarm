@@ -38,6 +38,9 @@
 //!   both keys sealed under the root key (PS-500).
 //! - [`received_grants`]: the account-wide write grants received from other
 //!   devices, per sender device and network, the write key sealed (PS-500).
+//! - [`correspondents`]: the accounts this account accepted as correspondents
+//!   (started a conversation with, replied to, added as a contact), the set a
+//!   write grant may go to (ADR 0021 section 2.5); written by user actions only.
 //! - [`own_device_notices`]: three records, the observed set of the own
 //!   account, its fixed anchor (`own.observation_anchor.v1`: the own key,
 //!   its listing id L and the baseline tombstone set T) and the notices of
@@ -56,6 +59,7 @@
 pub mod account_binding;
 pub mod batch_sequence;
 pub mod contacts;
+pub mod correspondents;
 pub mod database;
 pub mod device_state;
 pub mod error;

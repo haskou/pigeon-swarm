@@ -12,11 +12,11 @@
 # `<package> ` followed by the module path for a lib test. A group is a row, so a stage that drops the tests
 # of one group, or swaps them for other ignored tests at an equal total, is refused by name; the filter text of
 # run.sh is not what decides, since any shape of bash can make its expansion differ from what it reads like.
-# The tallies: 50 in pigeon-platform, 2 in pigeon-crypto, 9 in pigeon-sdk (PS-959), 3 in pigeon-cli for
+# The tallies: 54 in pigeon-platform, 2 in pigeon-crypto, 9 in pigeon-sdk (PS-959), 3 in pigeon-cli for
 # `create-identity` (2 from PS-994, 1 from PS-1128: the spawned cli writes a production-tuple key file) and 2 for
 # `recover` (PS-1006).
 SS_STAGE_GROUPS=(
-    '50:pigeon-platform keystore::secret_service::daemon_tests::'
+    '54:pigeon-platform keystore::secret_service::daemon_tests::'
     '2:pigeon-crypto::os_keychain_daemon '
     '9:pigeon-sdk::os_keychain_profile_daemon '
     '3:pigeon-cli::create_identity_key_store '

@@ -21,6 +21,7 @@ use pigeon_core::{
     error::CoreError,
     inbox::{Inbox, OpenOutcome},
     outbound::{OutboundConversation, SendingDevice},
+    payload::{OutgoingPayload, SizeClass},
     registration::{FIRST_VERSION, first_records, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
@@ -281,10 +282,16 @@ impl Peer {
         .unwrap()
     }
 
-    /// Seals `payload` on `conversation` with the binding and the records.
-    pub fn seal(&self, conversation: &mut OutboundConversation, payload: &[u8]) -> Vec<u8> {
+    /// Seals `text` on `conversation` as the text entry of a payload envelope,
+    /// for a mailbox `Put`, with the binding and the records while the session
+    /// is session-starting.
+    pub fn seal(&self, conversation: &mut OutboundConversation, text: &[u8]) -> Vec<u8> {
         conversation
-            .seal_from_device(payload, &self.sending())
+            .seal_from_device(
+                &OutgoingPayload::text(text),
+                SizeClass::MailboxPut,
+                &self.sending(),
+            )
             .unwrap()
     }
 
@@ -295,6 +302,19 @@ impl Peer {
         self.seal(&mut conversation, payload)
     }
 }
+
+/// `text` as the one text entry of a payload envelope of version 1, for the
+/// tests that build a plaintext by hand.
+pub fn text_envelope(text: &[u8]) -> Vec<u8> {
+    let mut envelope = vec![1, 0x01];
+    envelope.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+    envelope.extend_from_slice(text);
+    envelope
+}
+
+/// What a text of `length` bytes adds to it in a payload envelope: the version
+/// byte and the header of the text entry.
+pub const TEXT_ENVELOPE_OVERHEAD: usize = 1 + 5;
 
 /// Why the honest receiver refused a blob.
 #[derive(Debug)]

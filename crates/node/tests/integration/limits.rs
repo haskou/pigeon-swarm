@@ -20,7 +20,7 @@ use common::{
     served::{Served, serve_v1_as},
 };
 use libp2p::{PeerId, identity::Keypair};
-use pigeon_node::{mailbox_v1::replay::NoConfirms, node::NodeEvent};
+use pigeon_node::{mailbox_v1::replay::MemoryConfirmState, node::NodeEvent};
 use tokio::sync::mpsc;
 
 /// A freed connection slot is polled for up to `SLOT_ATTEMPTS x SLOT_POLL`
@@ -43,7 +43,7 @@ async fn serve_as(
     extra_args: &[&str],
     keypair: Keypair,
 ) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
-    serve_v1_as(extra_args, Arc::new(NoConfirms), keypair).await
+    serve_v1_as(extra_args, Arc::new(MemoryConfirmState::new()), keypair).await
 }
 
 /// Sends the probe request (a read challenge, which any peer may ask for and

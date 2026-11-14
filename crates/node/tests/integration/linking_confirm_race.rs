@@ -34,7 +34,10 @@ use pigeon_node::{
     intro::{
         ConfirmOutcome, IntroLimits, IntroPorts, IntroService, IntroSettings, IntroStore,
         PutOutcome, Requester, ReserveOutcome,
-        adapters::{CryptoIntroQueueKeys, CryptoIntroReadVerifier, CryptoLinkingConfirmVerifier},
+        adapters::{
+            CryptoIntroConfirmVerifier, CryptoIntroQueueKeys, CryptoIntroReadVerifier,
+            CryptoLinkingConfirmVerifier,
+        },
         blob_name::intro_blob_name,
         ports::{IntroDevices, IntroPortError, LinkingConfirmVerifier},
     },
@@ -150,6 +153,7 @@ impl Harness {
             queue_keys: Arc::new(CryptoIntroQueueKeys),
             verifier: Arc::new(CryptoIntroReadVerifier::new(&peer)),
             confirm_verifier,
+            intro_confirm_verifier: Arc::new(CryptoIntroConfirmVerifier::new(&peer)),
             clock: clock.clone(),
         };
         let intro = Arc::new(

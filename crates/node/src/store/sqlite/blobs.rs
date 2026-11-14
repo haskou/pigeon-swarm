@@ -5,14 +5,14 @@
 use std::collections::HashMap;
 
 use pigeon_proto::mailbox::MailboxId;
-use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension as _, params};
 
-use super::{SqliteInner, SqliteMailboxStore};
+use super::{SqliteInner, SqliteMailboxStore, confirm};
 use crate::store::{
-    MailboxStore, Occupancy, ProvenBlob, PutOutcome, StoreError, lock, within_budget,
+    MailboxStore, Occupancy, ProvenBlob, PutOutcome, PutRules, StoreError, lock, within_budget,
 };
 
-/// Tables owned by blob storage (schema v3).
+/// Tables owned by blob storage (schema 4).
 ///
 /// `digest` is the `SHA-256` of the blob and `proof` the 72 stored bytes of the
 /// write proof (ADR 0021 section 2.5 step 8). The unique index is the
@@ -82,6 +82,23 @@ impl MailboxStore for SqliteMailboxStore {
         mailbox_id: &MailboxId,
         write: &ProvenBlob<'_>,
     ) -> Result<PutOutcome, StoreError> {
+        self.put_under(mailbox_id, write, &PutRules::strictest())
+    }
+
+    /// The order inside the transaction (ADR 0021 section 2.5 steps 7 and 8,
+    /// holder SL-HOLD-PS162 H3): the held digest and the confirmed set are both
+    /// read on every path; a confirmed digest is answered as applied, then a
+    /// held one; only then the floor (without replica treatment, for a digest
+    /// not in the set) and last the quota, so a confirmed digest at the byte cap
+    /// is still answered as applied and `QUOTA_EXCEEDED` never tells it apart.
+    /// This transaction decides: a confirm that commits after the write check's
+    /// own reading cannot let a confirmed blob in.
+    fn put_under(
+        &self,
+        mailbox_id: &MailboxId,
+        write: &ProvenBlob<'_>,
+        rules: &PutRules,
+    ) -> Result<PutOutcome, StoreError> {
         let mut guard = lock(&self.inner);
         let SqliteInner {
             conn,
@@ -95,7 +112,7 @@ impl MailboxStore for SqliteMailboxStore {
         // bytes and mailbox bytes) and the insert are one step even when a
         // second process writes the same file. The caller checked the write
         // proof before this point, so a forged write never reaches the quota.
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = confirm::begin_immediate(conn)?;
         let duplicate: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM blobs WHERE mailbox_id = ?1 AND digest = ?2)",
             params![
@@ -104,8 +121,16 @@ impl MailboxStore for SqliteMailboxStore {
             ],
             |row| row.get(0),
         )?;
+        let confirmed =
+            confirm::is_confirmed_in(&tx, mailbox_id, write.digest().as_bytes(), rules.horizon)?;
+        if confirmed {
+            return Ok(PutOutcome::Confirmed);
+        }
         if duplicate {
             return Ok(PutOutcome::Duplicate);
+        }
+        if !rules.replica && write.proof().timestamp_ms() < confirm::floor_in(&tx, mailbox_id)? {
+            return Ok(PutOutcome::BelowFloor);
         }
         let count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM blobs WHERE mailbox_id = ?1",
@@ -286,9 +311,11 @@ mod tests {
     fn sqlite_store_refuses_a_database_with_a_negative_total() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mailboxes.db");
+        // A database of this node's own schema (every table, schema number 4),
+        // then a row with a negative length written behind the store's back.
+        drop(SqliteMailboxStore::open(&path, LIMITS).unwrap());
         {
             let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(SCHEMA).unwrap();
             conn.execute(
                 "INSERT INTO blobs (mailbox_id, len, blob, digest, proof)
                  VALUES (?1, -5, x'00', zeroblob(32), zeroblob(72))",

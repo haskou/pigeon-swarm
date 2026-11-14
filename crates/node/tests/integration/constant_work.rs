@@ -87,18 +87,21 @@ use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     identity_records::device_join::stand_in::StandInDeviceJoin,
     intro_read_proof::IntroReadProof,
+    mailbox_confirm_proof::{MailboxConfirmProof, confirm_digest},
+    mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
+    mailbox_write_proof::BlobDigest,
     work_count::{self, WorkCounts},
 };
 use pigeon_node::{
     connection_gate::SourcePrefix,
     intro::{
-        ReadOutcome, Requester, ReserveOutcome, adapters::CryptoIntroQueueKeys,
+        ConfirmOutcome, ReadOutcome, Requester, ReserveOutcome, adapters::CryptoIntroQueueKeys,
         ports::IntroQueueKeys,
     },
     mailbox_v1::{
-        WriteParts, WriteService,
-        replay::{NoConfirms, ReplayWindow},
+        ConfirmParts, ConfirmService, WriteParts, WriteService,
+        replay::{MemoryConfirmState, ReplayWindow},
     },
     registration::{AdmissionPolicy, RegisterDecision, RegistrationService},
     registry::{MailboxRegistry, MemoryMailboxRegistry},
@@ -107,7 +110,10 @@ use pigeon_node::{
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
-    mailbox_v1::{ErrorCode, ReadIntro, RegistrationRecord, ReserveIntro, Response},
+    mailbox_v1::{
+        ConfirmIntro, ConfirmMailbox, ErrorCode, IntroBlobName, IntroBlobNames, MailboxBlobDigests,
+        ReadIntro, RegistrationRecord, ReserveIntro, Response, intro_confirm_signed_bytes,
+    },
 };
 
 /// The device whose queue most `ReadIntro` cases read.
@@ -164,6 +170,14 @@ const RESERVE_WORK: WorkCounts = WorkCounts {
     canonical_key_checks: 4,
     hashed_bytes: 58,
 };
+/// The work of a `ConfirmMailbox` with a bad signature, whatever the mailbox:
+/// one signature check, and the hash of the mailbox id the confirm proof derives
+/// from the key it is verified under (53 bytes, as for `Register`).
+const CONFIRM_MAILBOX_WORK: WorkCounts = REGISTER_WORK;
+/// The work of a `ConfirmIntro` with a bad proof, whoever owns the queue: the
+/// work of a `ReadIntro` with a bad proof (the queue key, the custodian lookup
+/// and one signature check over bytes `pigeon-proto` builds without hashing).
+const CONFIRM_INTRO_WORK: WorkCounts = ACCOUNT_READ_WORK;
 /// The last device of the custodian account: listed, and the node holds no
 /// prekeys for it.
 const UNSERVED_DEVICE_ID: u8 = 4;
@@ -291,7 +305,7 @@ fn write_service(registry: Arc<MemoryMailboxRegistry>) -> WriteService {
             max_blobs_per_mailbox: 10,
             mailbox_slots: None,
         })),
-        confirms: Arc::new(NoConfirms),
+        confirms: Arc::new(MemoryConfirmState::new()),
         clock: Arc::new(ManualClock::at_unix_secs(NOW_MS / 1000)),
         window: ReplayWindow::default(),
     })
@@ -360,6 +374,91 @@ fn a_put_of_an_unknown_mailbox_does_the_signature_work_of_a_bad_proof() {
 /// A signer of a `ReadIntro` proof: the node it names and the challenge nonce
 /// in, the 64 proof bytes out.
 type ProofSigner<'a> = Box<dyn Fn(&PeerId, &ChallengeNonce) -> [u8; 64] + 'a>;
+
+/// The confirm of the blob `b"processed"`, signed by `key` for `mailbox_id`
+/// (the mailbox's own key or another one), at the fixture's time.
+fn confirm_mailbox(
+    key: &MailboxKey,
+    mailbox_id: pigeon_proto::mailbox::MailboxId,
+) -> ConfirmMailbox {
+    let digests =
+        MailboxBlobDigests::new(vec![confirm_digest(&BlobDigest::of(b"processed"))]).unwrap();
+    let signature = *MailboxConfirmProof::sign(key, NOW_MS, &digests)
+        .unwrap()
+        .as_bytes();
+    ConfirmMailbox {
+        mailbox_id,
+        confirm_ts_ms: NOW_MS,
+        digests,
+        signature,
+    }
+}
+
+/// Holder SL-HOLD-PS162 H1 and H7 (criterion 7, SL-HOLD-PS1004 MEDIUM): a
+/// `ConfirmMailbox` for an unknown mailbox and for a tombstoned one is verified
+/// against the stand-in mailbox key, so it costs the work of a bad signature
+/// for a registered mailbox, the reference, exactly. Planted-bug control (hand
+/// patch M2): an unknown mailbox answered `DENIED` before the verify checks no
+/// signature and hashes no key, and the count differs.
+#[test]
+fn confirm_for_an_unknown_a_tombstoned_and_a_bad_signature_mailbox_costs_the_work_of_the_bad_signature_reference()
+ {
+    let (registry, registration) = registration_service();
+    let register = |key: &MailboxKey| {
+        let record =
+            MailboxRegistration::sign(key, 1, &fresh_write_key().public_key().unwrap()).unwrap();
+        assert_eq!(
+            registration.register(&wire(&record)),
+            RegisterDecision::Registered
+        );
+        key.public_key().unwrap().mailbox_id()
+    };
+    let (known_key, tombstoned_key) = (
+        MailboxKey::generate_for_tests().unwrap(),
+        MailboxKey::generate_for_tests().unwrap(),
+    );
+    let known = register(&known_key);
+    let tombstoned = register(&tombstoned_key);
+    assert!(registry.remove(&tombstoned).unwrap());
+    let unknown_key = MailboxKey::generate_for_tests().unwrap();
+    let unknown = unknown_key.public_key().unwrap().mailbox_id();
+    let service = ConfirmService::new(ConfirmParts {
+        registry: registry.clone(),
+        confirms: Arc::new(MemoryConfirmState::new()),
+        clock: Arc::new(ManualClock::at_unix_secs(NOW_MS / 1000)),
+        window: ReplayWindow::default(),
+    })
+    .unwrap();
+    let stranger = MailboxKey::generate_for_tests().unwrap();
+    // Each signed by its own id's key where it has one, so only the missing
+    // registration refuses the unknown and the tombstoned confirm.
+    let bad_signature = confirm_mailbox(&stranger, known);
+    let cases = [
+        ("unknown mailbox", confirm_mailbox(&unknown_key, unknown)),
+        (
+            "tombstoned mailbox",
+            confirm_mailbox(&tombstoned_key, tombstoned),
+        ),
+        ("signature by another key", bad_signature.clone()),
+    ];
+
+    let (response, reference) = counted(|| service.confirm(&bad_signature));
+    assert!(is_denied(&response));
+    assert_eq!(
+        reference, CONFIRM_MAILBOX_WORK,
+        "confirm: bad signature, registered mailbox (reference)"
+    );
+    for (name, request) in &cases {
+        let (response, work) = counted(|| service.confirm(request));
+        assert!(is_denied(&response), "{name}");
+        assert_eq!(work, reference, "confirm: {name}");
+    }
+    // Control: the mailbox's own key is applied.
+    assert_eq!(
+        service.confirm(&confirm_mailbox(&known_key, known)),
+        Response::ConfirmMailbox
+    );
+}
 
 /// One queue a `ReadIntro` case reads: the 32 account bytes and the device id
 /// of the request, the proof of the key the queue is bound to (where the case
@@ -816,4 +915,83 @@ fn good_read(node: &IntroNode, target: &ReadTarget<'_>) -> (ReadIntro, PeerId) {
         challenge_nonce: nonce,
     };
     (request, reader)
+}
+
+/// `ConfirmIntro` requests for the queue (`account_bytes`, `device_id`), each on
+/// its own fresh challenge for its own peer and each signed by `wrong`, a device
+/// key the queue is not owned by: the real signature over the bytes of
+/// `pigeon-proto` for this node, so only the key differs from an honest one.
+fn bad_proof_confirms(
+    node: &IntroNode,
+    account_bytes: [u8; 32],
+    device_id: u8,
+    wrong: &DeviceAuthKey,
+    count: usize,
+) -> Vec<(ConfirmIntro, PeerId)> {
+    let queue = CryptoIntroQueueKeys.queue_key(&account_bytes, device_id);
+    let names = IntroBlobNames::new(vec![IntroBlobName::new([0x4e; 32])]).unwrap();
+    (0..count)
+        .map(|_| {
+            let reader = PeerId::random();
+            let nonce = node.intro.issue_read_challenge(&queue, &reader).unwrap();
+            let signed =
+                intro_confirm_signed_bytes(&node.peer.to_bytes(), &queue, &nonce, &names).unwrap();
+            let request = ConfirmIntro {
+                account_id: account_bytes,
+                device_id,
+                names: names.clone(),
+                auth_proof: *wrong.sign(&signed).unwrap().as_bytes(),
+                challenge_nonce: nonce,
+            };
+            (request, reader)
+        })
+        .collect()
+}
+
+/// Holder SL-HOLD-PS162 H5: a `ConfirmIntro` with a bad proof costs the same
+/// work for a queue this node is the custodian of (the reference), a device the
+/// node lists without prekeys, an unknown account and a temporary linking queue,
+/// whose binding the confirm does not read (it has no custodian key, so it is
+/// checked against the stand-in key like an unknown account). The 4-device join
+/// matches the stand-in join, as for `ReadIntro`.
+#[test]
+fn a_confirm_intro_with_a_bad_proof_does_the_same_work_for_every_queue_owner() {
+    let node = IntroNode::new(&[]);
+    let alice = Account::alice();
+    let custodian_device = Device::new(INTRO_DEVICE_ID);
+    let other_devices: Vec<Device> = (LISTED_DEVICE_ID..)
+        .take(StandInDeviceJoin::TYPICAL_DEVICE_COUNT - 1)
+        .map(Device::new)
+        .collect();
+    let mut all_devices = vec![&custodian_device];
+    all_devices.extend(&other_devices);
+    node.publish_account(&alice, &all_devices);
+    node.publish_prekeys(&alice, &custodian_device, 1);
+    let temporary = Temporary::new();
+    node.intro.open_linking_queue(&temporary.witness);
+    let wrong = DeviceAuthKey::generate_for_tests().unwrap();
+    let cases = [
+        ("listed, not custodian", alice.id(), LISTED_DEVICE_ID),
+        ("unknown account", [0x5C; 32], INTRO_DEVICE_ID),
+        ("linking queue", temporary.id(), INTRO_DEVICE_ID),
+    ];
+    let work_of = |account_bytes: [u8; 32], device_id: u8| {
+        let (request, reader) =
+            bad_proof_confirms(&node, account_bytes, device_id, &wrong, 1).remove(0);
+        let (outcome, work) = counted(|| node.intro.confirm_intro(&request, &reader).unwrap());
+        assert_eq!(outcome, ConfirmOutcome::Denied);
+        work
+    };
+    let reference = work_of(alice.id(), INTRO_DEVICE_ID);
+    assert_eq!(
+        reference, CONFIRM_INTRO_WORK,
+        "confirm intro: bad proof, custodian (reference)"
+    );
+    for (name, account_bytes, device_id) in cases {
+        assert_eq!(
+            work_of(account_bytes, device_id),
+            reference,
+            "confirm intro: bad proof, {name}"
+        );
+    }
 }

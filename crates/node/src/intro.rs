@@ -10,12 +10,12 @@
 //!   known, and how it scales the allowances down.
 //! - `earmark`: the 256 KiB of the linking reserve each live temporary queue holds.
 //! - [`store`]: the blobs on disk, without any source prefix.
-//! - [`service`]: the handlers of `ReserveIntro`, `PutIntro`, `ReadIntro` and
-//!   `ConfirmLinkingIntro`, the expiry and the purge.
+//! - [`service`]: the handlers of `ReserveIntro`, `PutIntro`, `ReadIntro`,
+//!   `ConfirmIntro` and `ConfirmLinkingIntro`, the expiry and the purge.
 //! - [`blob_name`]: the name a read gives each blob and a confirm takes back
 //!   (ADR 0025 section 2.8.3).
 //! - [`ports`]: what the service needs.
-//! - [`adapters`]: the production implementations of the four ports.
+//! - [`adapters`]: the production implementations of the ports.
 //! - [`purge`]: the purge of a revoked key's queue, and the one hook that joins it
 //!   with the bundle purge.
 //! - [`sweep`]: the periodic expiry task and its validated interval.
@@ -24,9 +24,10 @@
 //!
 //! The requests reach the service through `crate::mailbox_v1`. The temporary
 //! queue of device linking is confirmed by `ConfirmLinkingIntro`
-//! ([`IntroService::confirm_linking`], ADR 0025 section 2.8.3); the confirm of
-//! a device's own intro queue waits for the wire message of PS-162:
-//! [`IntroService::confirm`] is not called from the protocol yet. The linking
+//! ([`IntroService::confirm_linking`], ADR 0025 section 2.8.3), a device's own
+//! intro queue by `ConfirmIntro` ([`IntroService::confirm_intro`], ADR 0021
+//! section 2.7); both verify the device key's proof before they delete, and
+//! there is no other way to delete a named blob. The linking
 //! service (`crate::linking`) gets the service from
 //! [`wiring::IntroWiring::open`]: it opens a temporary queue with
 //! `open_linking_queue`, which takes only the witness of a verified bundle, and

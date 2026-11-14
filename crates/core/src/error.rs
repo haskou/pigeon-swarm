@@ -4,8 +4,11 @@
 
 use pigeon_crypto::{
     error::{CryptoError, DirectoryError, RecordError, SeedError},
+    secret_payload::SecretPayloadError,
     session::{binding::BindingError, record::SessionRecordError},
+    write_grant::WriteGrantError,
 };
+use pigeon_proto::payload_envelope::PayloadEnvelopeError;
 
 use crate::{
     contact::ContactError, envelope::EnvelopeError, frame::FrameError, padding::PaddingError,
@@ -62,4 +65,18 @@ pub enum CoreError {
     /// 127, so a new device cannot take one (ADR 0011 section 2.6).
     #[error("the account has no free device id")]
     NoFreeDeviceId,
+    /// The payload of a device-bound message is not one canonical payload
+    /// envelope (spec section 8 seam 1), or a planned one would not be. No
+    /// byte of the payload is in the error.
+    #[error(transparent)]
+    PayloadEnvelope(#[from] PayloadEnvelopeError),
+    /// The write-grant entry of a payload envelope is not exactly one grant
+    /// record (ADR 0021 section 2.5). The whole payload is refused; no byte of
+    /// it is in the error.
+    #[error(transparent)]
+    WriteGrant(#[from] WriteGrantError),
+    /// The buffer of a device-bound plaintext refused a write. A payload of
+    /// the planned size never makes it.
+    #[error(transparent)]
+    SecretPayload(#[from] SecretPayloadError),
 }

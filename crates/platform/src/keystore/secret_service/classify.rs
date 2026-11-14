@@ -13,8 +13,9 @@ use crate::keystore::{Availability, FactorSourceError, TemporaryReason};
 const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
 /// The name has no owner.
 const NAME_HAS_NO_OWNER: &str = "org.freedesktop.DBus.Error.NameHasNoOwner";
-/// The object is gone: `gnome-keyring` answers this for a deleted item.
-const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+/// The object is gone: `gnome-keyring` answers this for a deleted item, and for
+/// a first `SearchItems` that races the record of its caller (`bus::first_call`).
+pub(super) const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 /// The collection or item is locked.
 const IS_LOCKED: &str = "org.freedesktop.Secret.Error.IsLocked";
 /// The session of the call does not exist: the adapter asked wrongly.

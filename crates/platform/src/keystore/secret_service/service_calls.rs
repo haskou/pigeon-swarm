@@ -18,7 +18,7 @@ use zbus::{Message, ObjectPath, OwnedObjectPath, Variant};
 use zeroize::Zeroizing;
 
 use super::boot::BootTag;
-use super::bus::Bus;
+use super::bus::{Bus, FirstCall};
 use super::classify::{BusFailure, delete_outcome_of};
 use super::locator::ItemName;
 use super::store_mark;
@@ -26,17 +26,19 @@ use crate::keystore::{
     FactorSourceError, KeyLossReason, RawOutput, Removal, T1Value, TemporaryReason,
 };
 
-const SERVICE_PATH: &str = "/org/freedesktop/secrets";
-const SERVICE_INTERFACE: &str = "org.freedesktop.Secret.Service";
+/// The object path of the Service.
+pub(super) const SERVICE_PATH: &str = "/org/freedesktop/secrets";
+/// The interface of the Service object.
+pub(super) const SERVICE_INTERFACE: &str = "org.freedesktop.Secret.Service";
 const COLLECTION_INTERFACE: &str = "org.freedesktop.Secret.Collection";
 /// The interface of an item, for its methods and its properties.
 pub(super) const ITEM_INTERFACE: &str = "org.freedesktop.Secret.Item";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 
 /// The object path that means "no object": no alias, no prompt needed.
-const NO_OBJECT: &str = "/";
+pub(super) const NO_OBJECT: &str = "/";
 /// The alias of the collection the adapter writes into; never created by it.
-const DEFAULT_ALIAS: &str = "default";
+pub(super) const DEFAULT_ALIAS: &str = "default";
 /// The attribute that marks every item of this application, and every store mark.
 pub(super) const SERVICE_ATTRIBUTE: &str = "service";
 /// Its constant value: no profile data (ADR 0008 section 2.10).
@@ -135,10 +137,10 @@ pub(super) async fn open_plain_session(bus: &Bus) -> Result<OwnedObjectPath, Bus
     Ok(session)
 }
 
+/// `ReadAlias("default")`; as the first call of an operation, sent again on the
+/// first-call race answer (`Bus::call_first`).
 async fn default_alias(bus: &Bus) -> Result<OwnedObjectPath, BusFailure> {
-    let reply = bus
-        .call(SERVICE_PATH, SERVICE_INTERFACE, "ReadAlias", &DEFAULT_ALIAS)
-        .await?;
+    let reply = bus.call_first(FirstCall::DefaultAlias).await?;
     parse_reply(&reply)
 }
 
@@ -192,14 +194,13 @@ async fn require_proof_of_absence(bus: &Bus) -> Result<(), BusFailure> {
 }
 
 /// The items whose attributes include `attributes`, in the whole store:
-/// (unlocked, locked).
+/// (unlocked, locked). As the first call of an operation, sent again on the
+/// first-call race answer (`Bus::call_first`).
 pub(super) async fn search_by(
     bus: &Bus,
     attributes: &HashMap<&str, &str>,
 ) -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>), BusFailure> {
-    let reply = bus
-        .call(SERVICE_PATH, SERVICE_INTERFACE, "SearchItems", attributes)
-        .await?;
+    let reply = bus.call_first(FirstCall::ServiceSearch(attributes)).await?;
     parse_reply(&reply)
 }
 
@@ -238,7 +239,8 @@ pub(super) async fn require_an_unlocked_default_collection(bus: Bus) -> Result<(
 /// store that answers must hold the mark of the name (ruling SL-ASK-PS966 C1): an
 /// item never lands under a name prepared in another store, so a proven absence in
 /// the store of the mark stays a proof. Six calls with the handshake, under the one
-/// deadline of the operation.
+/// deadline of the operation, and at most two repeats of the first `ReadAlias` on
+/// its first-call race answer (ADR 0008 section 2.7 Create).
 ///
 /// `OpenSession` is never the first call of a connection (PS-1100): `gnome-keyring`
 /// 42.1 makes the record of a caller from an idle callback after the first message,
@@ -341,7 +343,9 @@ pub(super) async fn create_item_past_the_search(
 /// The search and, when it finds nothing, the proof of absence come first, so the
 /// first call of the connection is never `OpenSession` (PS-1100, see [`create_item`]).
 /// The plain session opens only on the present path, right before `GetSecret`, so an
-/// absence needs no session: four calls with the handshake for a present item.
+/// absence needs no session: four calls with the handshake for a present item, and
+/// at most two repeats of the first `SearchItems` on its first-call race answer
+/// (ADR 0008 section 2.7 Create).
 pub(super) async fn read_item(
     bus: Bus,
     name: &ItemName,

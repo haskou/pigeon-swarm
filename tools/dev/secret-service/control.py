@@ -22,6 +22,13 @@ Commands (the bus comes from DBUS_SESSION_BUS_ADDRESS):
   describe <path>                     prints the sorted attributes and the label of an item
   overwrite <path> <hex>              replaces the value of an item
   delete <path>                       deletes an item, as another program would (PS-959 D6)
+
+The first keyring call of a command follows the protocol of the adapter (ADR 0008 section 2.7 Create,
+holder SL-HOLD-PS1173 H6): gnome-keyring 42.1 makes the record of a caller from an idle callback after its
+first message, and a call that races it answers "/" (ReadAlias) or UnknownMethod (SearchItems), or aborts
+the daemon (OpenSession). So every command that talks to the keyring sends ReadAlias("default") or its
+SearchItems first, sends that call again on the race answer at most RACE_REPEATS times, RACE_PAUSE_SECONDS
+apart, and prints one stderr line per repeat. The last answer is then used as it is, as before.
 """
 
 import os
@@ -45,6 +52,9 @@ STORE_MARK = "pigeon-swarm-store"
 LOGIN_PASSWORD = b"pigeon-test-login"
 KEYRING_NAME_PREFIX = "gnome-keyring-d"  # /proc/<pid>/comm keeps 15 bytes
 WAIT_SECONDS = 10
+RACE_REPEATS = 2  # the bound of the adapter, crates/platform/src/keystore/secret_service/bus/first_call.rs
+RACE_PAUSE_SECONDS = 0.05  # RACE_PAUSE there
+UNKNOWN_METHOD = "org.freedesktop.DBus.Error.UnknownMethod"
 DAEMON_LOG = "keyring-daemon.log"  # in $HOME, the session home of session.sh, which prints its warnings at exit
 
 
@@ -62,6 +72,43 @@ def service_of(bus):
 
 def default_alias_exists(bus):
     return str(service_of(bus).ReadAlias("default")) != "/"
+
+
+def is_a_race_error(method, error):
+    return method == "SearchItems" and error.get_dbus_name() == UNKNOWN_METHOD
+
+
+def is_a_race_reply(method, reply):
+    return method == "ReadAlias" and str(reply) == "/"
+
+
+def first_keyring_call(method, send):
+    """The answer of send(), the first keyring call of this command, sent again on its race answer.
+
+    The race answer is UnknownMethod for SearchItems and "/" for ReadAlias. After the last repeat the last
+    answer is returned or raised, as without repeats.
+    """
+    repeat = 0
+    while True:
+        try:
+            reply = send()
+        except dbus.exceptions.DBusException as error:
+            if not is_a_race_error(method, error) or repeat == RACE_REPEATS:
+                raise
+        else:
+            if not is_a_race_reply(method, reply) or repeat == RACE_REPEATS:
+                return reply
+        repeat += 1
+        time.sleep(RACE_PAUSE_SECONDS)
+        print(f"control: first-call race repeat {repeat} of {method}", file=sys.stderr)
+
+
+def settle_the_first_call(bus):
+    """ReadAlias("default") as the first keyring call, for a command whose own first call is another one.
+
+    Its answer is not used: "/" is also the real answer of a store started with --no-login.
+    """
+    first_keyring_call("ReadAlias", lambda: service_of(bus).ReadAlias("default"))
 
 
 def daemon_output():
@@ -133,6 +180,7 @@ def stop_keyring(_arguments):
 
 def lock(_arguments):
     bus = dbus.SessionBus()
+    settle_the_first_call(bus)
     _, prompt = service_of(bus).Lock([dbus.ObjectPath(LOGIN_PATH)])
     if str(prompt) != "/":
         raise RuntimeError("lock asked for a prompt")
@@ -154,6 +202,7 @@ def plant(arguments):
     collection, account, value = arguments
     path = {"login": LOGIN_PATH, "session": SESSION_PATH}[collection]
     bus = dbus.SessionBus()
+    settle_the_first_call(bus)
     session = plain_session(bus)
     properties = dbus.Dictionary(
         {
@@ -175,6 +224,7 @@ def plant_mark(arguments):
     collection, tag = arguments
     path = {"login": LOGIN_PATH, "session": SESSION_PATH}[collection]
     bus = dbus.SessionBus()
+    settle_the_first_call(bus)
     session = plain_session(bus)
     properties = dbus.Dictionary(
         {
@@ -193,7 +243,10 @@ def plant_mark(arguments):
 
 
 def search_items(bus, attributes):
-    return service_of(bus).SearchItems(dbus.Dictionary(attributes, signature="ss"))
+    """SearchItems as the first keyring call of search, marks and count."""
+    return first_keyring_call(
+        "SearchItems", lambda: service_of(bus).SearchItems(dbus.Dictionary(attributes, signature="ss"))
+    )
 
 
 def search(arguments):
@@ -222,6 +275,7 @@ def count(_arguments):
 
 def read(arguments):
     bus = dbus.SessionBus()
+    settle_the_first_call(bus)
     session = plain_session(bus)
     item = dbus.Interface(bus.get_object(SERVICE, arguments[0]), ITEM_INTERFACE)
     secret = item.GetSecret(session)
@@ -230,6 +284,7 @@ def read(arguments):
 
 def describe(arguments):
     bus = dbus.SessionBus()
+    settle_the_first_call(bus)
     item = dbus.Interface(bus.get_object(SERVICE, arguments[0]), PROPERTIES_INTERFACE)
     attributes = item.Get(ITEM_INTERFACE, "Attributes")
     for key in sorted(attributes):
@@ -240,6 +295,7 @@ def describe(arguments):
 def overwrite(arguments):
     path, value = arguments
     bus = dbus.SessionBus()
+    settle_the_first_call(bus)
     session = plain_session(bus)
     item = dbus.Interface(bus.get_object(SERVICE, path), ITEM_INTERFACE)
     item.SetSecret(secret_of(session, bytes.fromhex(value)))
@@ -247,6 +303,7 @@ def overwrite(arguments):
 
 def delete(arguments):
     bus = dbus.SessionBus()
+    settle_the_first_call(bus)
     item = dbus.Interface(bus.get_object(SERVICE, arguments[0]), ITEM_INTERFACE)
     prompt = item.Delete()
     if prompt != "/":

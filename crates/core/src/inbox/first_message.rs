@@ -16,13 +16,23 @@
 //!   bind leaves the inbox as it was;
 //! - the held sessions are looked up through a [`HeldSessions`] the caller hands
 //!   in (the SDK passes the sessions table), and the inbox keeps none of its own;
-//! - the plaintext leaves only through [`BoundMessage::commit`], which writes the
+//! - the payload is read as one payload envelope at the bind, from the
+//!   plaintext `bind` released ([`crate::payload`]), and leaves only through
+//!   [`BoundMessage::commit`], which writes the
 //!   session record into the caller's open transaction, the same one that stores
 //!   the contact and removes the spent one-time prekey (step 6), so the session
 //!   is stored with them or not at all (PS-484).
 
 use std::sync::Arc;
 
+use super::{ClaimedSender, Inbox, OpenOutcome};
+use crate::{
+    envelope::Envelope,
+    error::CoreError,
+    frame::{self, FrameLayout},
+    padding,
+    payload::OpenedPayload,
+};
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
@@ -33,15 +43,6 @@ use pigeon_crypto::{
         first_message::{HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage},
         record::SessionRecordStore,
     },
-};
-use zeroize::Zeroizing;
-
-use super::{ClaimedSender, Inbox, OpenOutcome};
-use crate::{
-    envelope::Envelope,
-    error::CoreError,
-    frame::{self, FrameLayout},
-    padding,
 };
 
 /// A first message that libsignal decrypted but that is not yet bound to a
@@ -62,7 +63,7 @@ pub struct PendingFirstMessage<'a> {
 /// A first message that was bound: the payload and the session, held back until
 /// [`BoundMessage::commit`]. No `Debug`, `Clone` or `Serialize`.
 pub struct BoundMessage {
-    plaintext: Zeroizing<Vec<u8>>,
+    payload: OpenedPayload,
     spent_one_time_prekey: Option<u32>,
     session: Session,
 }
@@ -86,18 +87,21 @@ impl BoundMessage {
     /// `0x01` on an empty, refused or `0x01` record and `0x02` on a `0x02`
     /// record of the same address (ADR 0011 section 2.6, R2). The write is the
     /// compare-and-swap of `Session::commit_record` against the record read
-    /// when the message was opened.
+    /// when the message was opened. The outcome carries that provenance beside
+    /// a write grant the payload held ([`OpenOutcome::take_write_grant`]).
     ///
     /// # Errors
     /// [`CoreError::SessionRecord`] when the stored record moved since the open
     /// (`CommitConflict`: nothing is written, open the message again) or the
     /// store fails.
     pub fn commit(mut self, store: &mut dyn SessionRecordStore) -> Result<OpenOutcome, CoreError> {
+        let provenance = self.session.provenance();
         self.session.commit_record(store)?;
-        Ok(OpenOutcome {
-            plaintext: self.plaintext,
-            spent_one_time_prekey: self.spent_one_time_prekey,
-        })
+        Ok(OpenOutcome::bound(
+            self.payload,
+            self.spent_one_time_prekey,
+            provenance,
+        ))
     }
 }
 
@@ -213,16 +217,18 @@ impl PendingFirstMessage<'_> {
     /// device, the binding is not canonical or its signature does not verify
     /// under `remote`'s key, or the second open fails; [`CoreError::Padding`]
     /// and [`CoreError::Frame`] if the released plaintext is not the frame that
-    /// was checked.
+    /// was checked; [`CoreError::PayloadEnvelope`] and [`CoreError::WriteGrant`]
+    /// for a frame payload that is not one canonical envelope or whose grant
+    /// body is not exactly one record.
     pub fn bind(self, remote: &RemoteDevice) -> Result<BoundMessage, CoreError> {
         let binding = frame::binding(self.frame())?;
         let bound = self.unbound.bind(remote, &binding)?;
         // Read again from the plaintext that was released, not from the offsets
         // of the lent one: the payload comes from what `bind` vouches for.
         let frame = padding::unpad_session_start(&bound.plaintext)?;
-        let payload = Zeroizing::new(FrameLayout::locate(frame)?.payload(frame).to_vec());
+        let payload = OpenedPayload::read(FrameLayout::locate(frame)?.payload(frame))?;
         Ok(BoundMessage {
-            plaintext: payload,
+            payload,
             spent_one_time_prekey: bound.spent_one_time_prekey_id,
             session: bound.session,
         })

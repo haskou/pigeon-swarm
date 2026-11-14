@@ -18,10 +18,14 @@
 //! - **Step 6, digest and signature** under the *current* write key of the
 //!   registration. A superseded key, another mailbox, another blob and
 //!   another timestamp are all `DENIED`.
-//! - **Step 7, replay.** Without replica treatment a timestamp below the mailbox's
-//!   confirm floor is `DENIED` (the floor is for clients only); a digest in the
-//!   confirmed set is `DENIED` with or without it; a digest the mailbox holds
-//!   is answered as applied and stores nothing (the sender's own retry).
+//! - **Step 7, replay.** A digest in the confirmed set is answered as applied and
+//!   stores nothing, with or without replica treatment, exactly like a digest the
+//!   mailbox holds (the sender's own retry): a `DENIED` there would tell a relay
+//!   that replays a `Put` within the window that the reader confirmed it. Only
+//!   then, without replica treatment, a timestamp below the mailbox's confirm
+//!   floor is `DENIED` (the floor is for clients only). This check here only
+//!   exits early; the store's own transaction repeats it and decides, so a
+//!   confirm that commits between the two cannot let a confirmed blob in.
 //! - **Step 8, quota** (per-mailbox blob cap and the node quota; nothing is deleted),
 //!   then the store, with the 72-byte proof.
 //!
@@ -35,7 +39,7 @@
 //! **Nothing here logs a mailbox id, a blob, a proof or a key.** A failing
 //! store or registry is logged with its error text only.
 
-use std::{sync::Arc, time::UNIX_EPOCH};
+use std::sync::Arc;
 
 use pigeon_crypto::{
     clock::Clock,
@@ -47,11 +51,11 @@ use pigeon_proto::mailbox_v1::{ErrorCode, Put, Response};
 
 use super::{
     denied,
-    replay::{ConfirmState, ReplayWindow},
+    replay::{ConfirmHorizon, ConfirmState, ReplayWindow, node_time_ms},
 };
 use crate::{
     registry::MailboxRegistry,
-    store::{MailboxStore, ProvenBlob, PutOutcome, StoreError},
+    store::{MailboxStore, ProvenBlob, PutOutcome, PutRules, StoreError},
 };
 
 /// The write check and the store behind it.
@@ -116,7 +120,7 @@ impl WriteService {
             return Response::Error(ErrorCode::Invalid);
         }
         let replica = put.replica && connection_has_replica_treatment;
-        let now_ms = self.now_ms();
+        let now_ms = node_time_ms(self.clock.as_ref());
         if self
             .window
             .check(now_ms, put.proof.timestamp_ms, replica)
@@ -150,46 +154,44 @@ impl WriteService {
         if registered_key.is_none() || !proof_is_valid {
             return denied();
         }
-        match self.replay_refusal(put, &digest, replica) {
-            Ok(false) => {}
-            Ok(true) => return denied(),
+        let horizon = self.window.horizon_at(now_ms);
+        match self.replay_answer(put, &digest, replica, horizon) {
+            Ok(None) => {}
+            Ok(Some(answer)) => return answer,
             Err(error) => return internal(&error, "write: confirm state failed"),
         }
         let write = ProvenBlob::verified(&put.blob, digest, proof);
-        match self.store.put(&put.mailbox_id, &write) {
-            Ok(PutOutcome::Stored | PutOutcome::Duplicate) => Response::Put,
+        let rules = PutRules { replica, horizon };
+        match self.store.put_under(&put.mailbox_id, &write, &rules) {
+            Ok(PutOutcome::Stored | PutOutcome::Duplicate | PutOutcome::Confirmed) => Response::Put,
+            Ok(PutOutcome::BelowFloor) => denied(),
             Ok(PutOutcome::QuotaExceeded) => Response::Error(ErrorCode::QuotaExceeded),
             Err(error) => internal(&error, "write: store failed"),
         }
     }
 
-    /// Step 7 (the part that refuses): below the confirm floor, without
-    /// replica treatment, or in the confirmed set, with or without it (ADR 0021
-    /// sections 2.5 step 7 and 2.8, "Confirmed set": a confirmed blob cannot be
-    /// stored again from a client connection at all, nor by replication within
-    /// the repair horizon). `true` means refuse.
-    fn replay_refusal(
+    /// Step 7 before the store (ADR 0021 sections 2.5 step 7 and 2.8): a
+    /// digest in the confirmed set is answered as applied, with or without
+    /// replica treatment; otherwise a client `Put` below the confirm floor is
+    /// `DENIED`. `None` lets the `Put` go on to the store, which checks both
+    /// again inside its transaction.
+    fn replay_answer(
         &self,
         put: &Put,
         digest: &BlobDigest,
         replica: bool,
-    ) -> Result<bool, StoreError> {
-        if !replica && put.proof.timestamp_ms < self.confirms.floor_ms(&put.mailbox_id)? {
-            return Ok(true);
+        horizon: ConfirmHorizon,
+    ) -> Result<Option<Response>, StoreError> {
+        if self
+            .confirms
+            .is_confirmed(&put.mailbox_id, digest, horizon)?
+        {
+            return Ok(Some(Response::Put));
         }
-        self.confirms.is_confirmed(&put.mailbox_id, digest)
-    }
-
-    /// The node's time in milliseconds since the Unix epoch. A clock before the
-    /// epoch reads 0, which refuses every timestamp as too far ahead (fail
-    /// closed).
-    fn now_ms(&self) -> u64 {
-        let since_epoch = self
-            .clock
-            .now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
+        if !replica && put.proof.timestamp_ms < self.confirms.floor_ms(&put.mailbox_id)? {
+            return Ok(Some(denied()));
+        }
+        Ok(None)
     }
 }
 

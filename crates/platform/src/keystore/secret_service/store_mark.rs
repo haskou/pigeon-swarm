@@ -65,9 +65,11 @@ fn mark_attributes(tag: &StoreTag) -> HashMap<&str, &str> {
 }
 
 /// The store tag a new name prepared in `boot` takes: the smallest mark of this
-/// store, or a new mark when there is none (holder H6). At most five calls: the
-/// handshake, the mark search, then either the tags of at most three marks, or
-/// `OpenSession`, `ReadAlias` and the `CreateItem` of the new mark.
+/// store, or a new mark when there is none (holder H6). At most five calls without
+/// the first-call race answer: the handshake, the mark search, then either the tags
+/// of at most three marks, or `OpenSession`, `ReadAlias` and the `CreateItem` of the
+/// new mark. A mark search that races the record of its caller is sent again at
+/// most twice (ADR 0008 section 2.7 Create, `bus::first_call`).
 pub(super) async fn store_tag_for_a_new_name(
     bus: &Bus,
     boot: &BootTag,

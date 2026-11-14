@@ -84,6 +84,28 @@ pub trait LinkingConfirmVerifier: Send + Sync {
     ) -> bool;
 }
 
+/// Port: the authorization of a `ConfirmIntro` (ADR 0021 section 2.7):
+/// whether `proof` is the signature of the device authentication key `key` over
+/// the confirm of `names` in `queue`, at this node, under the "intro read"
+/// challenge `nonce`. The signed bytes are
+/// [`pigeon_proto::mailbox_v1::intro_confirm_signed_bytes`]; the node peer id
+/// is the implementation's own, never a value from the request, and `queue`
+/// is the key the node derived from the account and the device. The service
+/// decides which key is asked (the custodian key, or the stand-in key) and
+/// what a refusal answers.
+pub trait IntroConfirmVerifier: Send + Sync {
+    /// Whether `proof` authorizes deleting `names` from `queue` under `nonce`,
+    /// as a signature of `key`.
+    fn verifies(
+        &self,
+        key: &DeviceAuthPublicKey,
+        queue: &IntroQueueKey,
+        nonce: &ChallengeNonce,
+        names: &IntroBlobNames,
+        proof: &[u8; SIGNATURE_BYTES],
+    ) -> bool;
+}
+
 /// Port: what else the periodic expiry sweep of the intro queues deletes
 /// (`IntroService::expire`, which the node runs on a timer).
 ///

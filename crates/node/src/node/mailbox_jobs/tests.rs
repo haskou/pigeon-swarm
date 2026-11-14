@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The job classes of `/pigeon/mailbox/1` (holder SL-HOLD-PS597, cases C6, C7 and
 //! the node half of C14): the class of every request, the bounds, the slot that
-//! returns only after the loop took the answer, the answer of a panic, and the
-//! `Register` rate that runs before the slot. No test measures time: a parked
-//! job is held by a channel, and a wait only stops a hang.
+//! returns only after the loop took the answer, the answer of a panic, the
+//! `Register` rate that runs before the slot, and the confirm share of the write
+//! class (holder SL-HOLD-PS162 H6). No test measures time: a parked job is held
+//! by a channel or by the store mutex, and a wait only stops a hang.
 
 use std::{
     num::NonZeroU64,
@@ -32,8 +33,11 @@ use crate::{
     },
     read_auth::MailboxReadAuth,
     registration::{AdmissionPolicy, RegistrationService, rate::RegisterRate},
-    registry::{MemoryMailboxRegistry, tests::Owner},
-    store::{MemoryMailboxStore, StoreLimits},
+    registry::{
+        MailboxRegistry as _, MemoryMailboxRegistry,
+        tests::{Owner, open},
+    },
+    store::{MailboxStore as _, MemoryMailboxStore, SqliteMailboxStore, StoreLimits},
 };
 use pigeon_platform::clock::ManualClock;
 
@@ -570,4 +574,239 @@ async fn the_sweep_drops_the_register_buckets_that_are_full_again() {
     assert_eq!(jobs.register_limiter.tracked_prefixes(), 1);
     jobs.sweep(now + Duration::from_secs(60));
     assert_eq!(jobs.register_limiter.tracked_prefixes(), 0);
+}
+
+// The confirm share of the write class (holder SL-HOLD-PS162 H6, ND-F1).
+
+/// The default bounds: 16 `Register`, 32 writes, 32 reads.
+fn default_limits() -> MailboxJobLimits {
+    MailboxJobLimits::new(16, 32, 32).unwrap()
+}
+
+fn write_limits(write: u32) -> MailboxJobLimits {
+    MailboxJobLimits::new(16, write, 32).unwrap()
+}
+
+fn confirm_mailbox() -> Request {
+    Request::ConfirmMailbox(ConfirmMailbox {
+        mailbox_id: Owner::new().id(),
+        confirm_ts_ms: 1_800_000_000_000,
+        digests: MailboxBlobDigests::new(vec![MailboxBlobDigest::new([1; 32])]).unwrap(),
+        signature: [0; SIGNATURE_BYTES],
+    })
+}
+
+fn confirm_intro() -> Request {
+    Request::ConfirmIntro(ConfirmIntro {
+        account_id: [7; 32],
+        device_id: 1,
+        names: IntroBlobNames::new(vec![IntroBlobName::new([1; 32])]).unwrap(),
+        auth_proof: [0; SIGNATURE_BYTES],
+        challenge_nonce: ChallengeNonce::new([3; 32]),
+    })
+}
+
+/// The `n`-th confirm of a flood, both kinds in turn.
+fn a_confirm(n: usize) -> Request {
+    if n.is_multiple_of(2) {
+        confirm_mailbox()
+    } else {
+        confirm_intro()
+    }
+}
+
+fn a_put() -> Request {
+    register_and_write_cases()
+        .into_iter()
+        .find_map(|(name, request, _)| (name == "Put").then_some(request))
+        .unwrap()
+}
+
+/// Killer of hand patch M11 (the share removed), with the flood test below.
+#[test]
+fn confirms_take_at_most_their_share_of_the_write_slots_and_a_put_still_finds_one() {
+    let slots = JobSlots::new(&default_limits());
+    let confirms: Vec<_> = (0..16)
+        .map(|n| slots.try_take_for(&a_confirm(n)).expect("within the share"))
+        .collect();
+    assert!(slots.try_take_for(&confirm_mailbox()).is_none(), "the 17th");
+    assert!(slots.try_take_for(&confirm_intro()).is_none(), "the 17th");
+    let puts: Vec<_> = (0..16)
+        .map(|_| slots.try_take_for(&a_put()).expect("the rest of the class"))
+        .collect();
+    assert!(slots.try_take_for(&a_put()).is_none(), "the class is full");
+    assert_eq!((confirms.len(), puts.len()), (16, 16));
+    for (write, share) in [(1, 1), (2, 1), (3, 1), (4, 2), (32, 16), (512, 256)] {
+        assert_eq!(confirm_share(write), share, "write {write}");
+    }
+}
+
+#[test]
+fn the_share_is_at_least_one_slot_and_a_small_class_keeps_the_rest_for_puts() {
+    for write in [1_u32, 2, 3] {
+        let slots = JobSlots::new(&write_limits(write));
+        let held = slots.try_take_for(&confirm_mailbox()).expect("one confirm");
+        assert!(
+            slots.try_take_for(&confirm_intro()).is_none(),
+            "write {write}"
+        );
+        let rest: Vec<_> = (1..write)
+            .map(|_| slots.try_take_for(&a_put()).expect("a Put"))
+            .collect();
+        assert_eq!(rest.len() + 1, usize::try_from(write).unwrap());
+        drop(held);
+    }
+}
+
+#[test]
+fn the_linking_confirm_is_outside_the_confirm_share() {
+    let slots = JobSlots::new(&default_limits());
+    let _confirms: Vec<_> = (0..16)
+        .map(|n| slots.try_take_for(&a_confirm(n)).unwrap())
+        .collect();
+    let linking = register_and_write_cases()
+        .into_iter()
+        .find_map(|(name, request, _)| (name == "ConfirmLinkingIntro").then_some(request))
+        .unwrap();
+    assert!(slots.try_take_for(&linking).is_some());
+}
+
+#[tokio::test]
+async fn a_confirm_slot_gives_back_its_share_when_the_loop_took_the_answer() {
+    let mut jobs = MailboxJobs::none(&default_limits(), limiter(64));
+    let slot = jobs.slots.try_take_for(&confirm_mailbox()).unwrap();
+    jobs.spawn(slot, (), || Response::ConfirmMailbox);
+    let finished = jobs.next_finished().await.unwrap();
+    assert_eq!(jobs.slots.confirm_share.available_permits(), 15);
+    assert_eq!(jobs.slots.write.available_permits(), 31);
+    drop(finished);
+    assert_eq!(jobs.slots.confirm_share.available_permits(), 16);
+    assert_eq!(jobs.slots.write.available_permits(), 32);
+
+    // And on a panic.
+    let slot = jobs.slots.try_take_for(&confirm_intro()).unwrap();
+    jobs.spawn(slot, (), || panic!("a store broke an invariant"));
+    let finished = jobs.next_finished().await.unwrap();
+    assert_eq!(finished.response, Response::Error(ErrorCode::Internal));
+    drop(finished);
+    assert_eq!(jobs.slots.confirm_share.available_permits(), 16);
+    assert_eq!(jobs.slots.write.available_permits(), 32);
+}
+
+/// A mailbox service over one `SQLite` store, as the production wiring builds
+/// it: registry, blobs and confirm state in one file under one mutex.
+fn sqlite_service(store: &Arc<SqliteMailboxStore>, clock: &Arc<ManualClock>) -> MailboxV1Service {
+    use crate::mailbox_v1::{ConfirmParts, ConfirmService};
+
+    let challenges = Arc::new(
+        ChallengeBook::new(
+            ChallengeLimits {
+                ttl: Duration::from_secs(30),
+                max_outstanding: 16,
+                max_per_peer: 8,
+            },
+            clock.clone(),
+        )
+        .unwrap(),
+    );
+    let reads = MailboxReadAuth::new(store.clone(), challenges).unwrap();
+    let writes = WriteService::new(WriteParts {
+        registry: store.clone(),
+        store: store.clone(),
+        confirms: store.clone(),
+        clock: clock.clone(),
+        window: ReplayWindow::default(),
+    })
+    .unwrap();
+    let confirms = ConfirmService::new(ConfirmParts {
+        registry: store.clone(),
+        confirms: store.clone(),
+        clock: clock.clone(),
+        window: ReplayWindow::default(),
+    })
+    .unwrap();
+    MailboxV1Service::new(
+        RegistrationService::new(store.clone(), open(16)),
+        Arc::new(reads),
+        writes,
+        store.clone(),
+    )
+    .serving_confirms(Arc::new(confirms))
+}
+
+/// Holder H6, M11: 32 confirms against a store whose mutex a probe holds (as a
+/// long commit would) spawn 16 and drop 16, and a `Put` started after them
+/// still finds a write slot and is answered once the probe lets go. The probe
+/// holds the mutex and the flood fills the share before the `Put` starts, so
+/// the order cannot race.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_confirm_flood_parked_on_the_store_leaves_a_put_answered() {
+    use pigeon_crypto::{
+        mailbox_write_key::MailboxWriteKey, mailbox_write_proof::MailboxWriteProof,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(
+        SqliteMailboxStore::open(
+            &dir.path().join("mailboxes.db"),
+            StoreLimits {
+                max_total_bytes: 10_000,
+                max_blobs_per_mailbox: 10,
+                mailbox_slots: None,
+            },
+        )
+        .unwrap(),
+    );
+    let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
+    let owner = Owner::new();
+    let write_key = MailboxWriteKey::generate_for_tests().unwrap();
+    store
+        .register(
+            &owner.record_for(1, &write_key.public_key().unwrap()),
+            open(16),
+        )
+        .unwrap();
+    let timestamp_ms = 1_800_000_000_000;
+    let proof = MailboxWriteProof::sign(&write_key, &owner.id(), timestamp_ms, b"blob").unwrap();
+    let honest_put = Request::Put(Put {
+        mailbox_id: owner.id(),
+        blob: b"blob".to_vec(),
+        replica: false,
+        proof: WriteProof {
+            timestamp_ms,
+            signature: *proof.signature().as_bytes(),
+        },
+    });
+    let mut jobs = MailboxJobs::none(&default_limits(), limiter(64));
+    jobs.serve(sqlite_service(&store, &clock));
+    let now = Instant::now();
+
+    let probe = store.hold_mutex_for_tests();
+    for n in 0..32 {
+        jobs.start(caller(Some(prefix(1))), a_confirm(n), (), now);
+    }
+    assert_eq!(jobs.drops.counts(), (0, 16), "16 spawned, 16 dropped");
+    assert_eq!(jobs.slots.confirm_share.available_permits(), 0);
+    assert_eq!(jobs.slots.write.available_permits(), 16);
+    jobs.start(caller(Some(prefix(1))), honest_put, (), now);
+    assert_eq!(jobs.drops.counts(), (0, 16), "the Put found a slot");
+    drop(probe);
+
+    let mut answers = Vec::new();
+    for _ in 0..17 {
+        let finished = tokio::time::timeout(HANG_GUARD, jobs.next_finished())
+            .await
+            .expect("a job was not answered after the store was released")
+            .unwrap();
+        answers.push(finished.response);
+    }
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|answer| **answer == Response::Put)
+            .count(),
+        1,
+        "{answers:?}"
+    );
+    assert_eq!(store.blob_count(&owner.id()).unwrap(), 1);
 }

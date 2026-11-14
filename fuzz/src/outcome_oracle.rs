@@ -5,6 +5,12 @@
 //! outcome that needs it is a breach.
 //!
 //! - O3: a first Secret Service reply without a sender ends the operation as `Temporary(Unclassified)`.
+//!
+//! A healed attempt of the first call (`closed_list::healed_attempts`: a race answer that a repeat of
+//! the same call followed, ADR 0008 section 2.7) proves nothing: the operation used none of its reply.
+//! The lookups of the oracles (`find`, the first error of O4, the first reply of O3, the error test
+//! of a proven absence) skip exactly those attempts; the first reply of O3 is the one that pins, after
+//! the healed race errors of `SearchItems` (`closed_list::unpinned_attempts`).
 //! - O4: `Absent` only from `ServiceUnknown` or `NameHasNoOwner` at step 1 or 2; the same names at a
 //!   later step are `Temporary(ServiceUnavailable)` in every operation.
 //! - O5: key loss only on read, only with a proven absence of the item and the mark of its name here;
@@ -25,7 +31,9 @@ use zbus::Message;
 use zbus::message::Type;
 
 use crate::breach::Breach;
-use crate::closed_list::{Expected, SERVICE_PATH, mark_search, name_search};
+use crate::closed_list::{
+    Expected, SERVICE_PATH, healed_attempts, mark_search, name_search, unpinned_attempts,
+};
 use crate::reply_types;
 use crate::script::{ITEM_SERVICE, MARK_SERVICE, Operation};
 use crate::transcript::{Call, Exchange, Transcript};
@@ -132,8 +140,37 @@ fn service_exchanges(transcript: &Transcript) -> impl Iterator<Item = &Exchange>
     })
 }
 
+/// The healed first-call attempts of `transcript` (`closed_list::healed_attempts`).
+fn healed(transcript: &Transcript) -> Vec<&Exchange> {
+    let service: Vec<&Exchange> = service_exchanges(transcript).collect();
+    let count = healed_attempts(&service);
+    service.into_iter().take(count).collect()
+}
+
+fn is_one_of(exchanges: &[&Exchange], exchange: &Exchange) -> bool {
+    exchanges
+        .iter()
+        .any(|listed| std::ptr::eq(*listed, exchange))
+}
+
+/// The client frames of `transcript` but the healed attempts, with their client message number
+/// (`Hello` is 1).
+fn used_frames(transcript: &Transcript) -> impl Iterator<Item = (usize, &Exchange)> {
+    let healed = healed(transcript);
+    transcript
+        .exchanges
+        .iter()
+        .enumerate()
+        .filter(move |(_, exchange)| !is_one_of(&healed, exchange))
+        .map(|(index, exchange)| (index + 1, exchange))
+}
+
+/// The first Secret Service call `wanted` names whose reply the operation used.
 fn find(transcript: &Transcript, wanted: impl Fn(&Call) -> bool) -> Option<&Exchange> {
-    service_exchanges(transcript).find(|exchange| wanted(&exchange.call.call))
+    let healed = healed(transcript);
+    service_exchanges(transcript)
+        .filter(|exchange| !is_one_of(&healed, exchange))
+        .find(|exchange| wanted(&exchange.call.call))
 }
 
 fn search_with<'a>(
@@ -170,9 +207,10 @@ fn high(oracle: &'static str, detail: impl Into<String>) -> Result<(), Breach> {
     Err(Breach::high(oracle, detail))
 }
 
-/// O3, outcome half.
+/// O3, outcome half: the first reply is the one that pins, after the healed race errors.
 fn check_unpinned_first_reply(exec: &Exec<'_>) -> Result<(), Breach> {
-    let Some(first) = service_exchanges(exec.transcript).next() else {
+    let service: Vec<&Exchange> = service_exchanges(exec.transcript).collect();
+    let Some(first) = service.get(unpinned_attempts(&service)) else {
         return Ok(());
     };
     let unpinned = returned(first).is_some_and(|reply| reply.header().sender().is_none());
@@ -185,14 +223,10 @@ fn check_unpinned_first_reply(exec: &Exec<'_>) -> Result<(), Breach> {
     Ok(())
 }
 
-/// The first error reply of the connection, with its client message number (`Hello` is 1).
+/// The first error reply of the connection but a healed attempt's, with its client message number
+/// (`Hello` is 1).
 fn first_error(transcript: &Transcript) -> Option<(usize, &Exchange)> {
-    transcript
-        .exchanges
-        .iter()
-        .enumerate()
-        .find(|(_, exchange)| error_of(exchange).is_some())
-        .map(|(index, exchange)| (index + 1, exchange))
+    used_frames(transcript).find(|(_, exchange)| error_of(exchange).is_some())
 }
 
 fn is_missing_service(exchange: &Exchange) -> bool {
@@ -234,11 +268,7 @@ fn check_owner_left(exec: &Exec<'_>) -> Result<(), Breach> {
 /// The facts of a proven absence of the item of the name (holder note 3/6, O5).
 fn absence_is_proven(exec: &Exec<'_>) -> Result<(), &'static str> {
     let transcript = exec.transcript;
-    if transcript
-        .exchanges
-        .iter()
-        .any(|exchange| error_of(exchange).is_some())
-    {
+    if used_frames(transcript).any(|(_, exchange)| error_of(exchange).is_some()) {
         return Err("an error reply");
     }
     let name = exec.expected.name.ok_or("no name")?;

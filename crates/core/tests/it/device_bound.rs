@@ -20,6 +20,7 @@ use pigeon_core::{
     outbound::OutboundConversation,
     own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
     padding,
+    payload::{OutgoingPayload, SizeClass},
     registration::{FIRST_VERSION, network_ids},
 };
 use pigeon_crypto::{
@@ -31,13 +32,16 @@ use pigeon_crypto::{
         device_list::{RemoteDevice, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
+    mailbox_write_key::MailboxWriteKey,
     session::{
         Session,
         binding::BindingError,
         provenance::SessionProvenance,
         record::{SessionRecordAddress, SessionRecordStore as _},
     },
+    write_grant::WriteGrant,
 };
+use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
 use support::{
     ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, clock, held_sessions, open_first,
     open_first_as_holder, peer, peer_holding, start,
@@ -584,7 +588,17 @@ fn a_resumed_session_that_only_a_first_message_bound_seals_nothing() {
     let mut conversation = OutboundConversation::resume(&bob.account, session).unwrap();
 
     let plain = conversation.seal(b"a reply");
-    let framed = conversation.seal_from_device(b"a grant-only message", &bob.sending());
+    let grant = WriteGrant::new(
+        NetworkId::new(b"public".to_vec()).unwrap(),
+        MailboxId::new([7; 32]),
+        &MailboxWriteKey::generate_for_tests().unwrap(),
+        1,
+    );
+    let framed = conversation.seal_from_device(
+        &OutgoingPayload::grant_only(&grant),
+        SizeClass::MailboxPut,
+        &bob.sending(),
+    );
 
     let refused = Some(CoreError::Crypto(CryptoError::SessionNotSendReady));
     assert_eq!(plain.err(), refused);

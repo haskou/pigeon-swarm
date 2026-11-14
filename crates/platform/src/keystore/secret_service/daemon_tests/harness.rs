@@ -76,6 +76,8 @@ fn control_script() -> PathBuf {
 }
 
 /// Runs the control script against the bus at `address` (`None`: the session bus).
+/// Its stderr reaches the stderr of the test on success too, so the lines of its
+/// first-call race repeats (ADR 0008 section 2.7 Create) reach the log of a run.
 fn run_control(address: Option<&str>, arguments: &[&str]) -> String {
     let mut command = Command::new("python3");
     command.arg("-I").arg(control_script()).args(arguments);
@@ -88,6 +90,7 @@ fn run_control(address: Option<&str>, arguments: &[&str]) -> String {
         "control {arguments:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).expect("the control script prints text")
 }
 

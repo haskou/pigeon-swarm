@@ -8,6 +8,7 @@ use std::sync::Arc;
 use pigeon_core::{
     account::Account,
     outbound::{OutboundConversation, SendingDevice},
+    payload::{OutgoingPayload, SizeClass},
     registration::network_ids,
 };
 use pigeon_crypto::{
@@ -356,5 +357,11 @@ pub(super) async fn sealed_for(scene: &Scene, text: &[u8]) -> Vec<u8> {
         &contact.list_bytes,
     )
     .unwrap();
-    conversation.seal_from_device(text, &sending).unwrap()
+    conversation
+        .seal_from_device(
+            &OutgoingPayload::text(text),
+            SizeClass::MailboxPut,
+            &sending,
+        )
+        .unwrap()
 }

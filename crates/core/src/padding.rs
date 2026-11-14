@@ -196,6 +196,34 @@ pub fn pad_ratchet(payload: &[u8]) -> Result<Vec<u8>, PaddingError> {
     Ok(padded)
 }
 
+/// The header of a session-starting padded plaintext whose frame has
+/// `frame_length` bytes: padding version 1 and the length. The one writer of
+/// that header: every session-starting plaintext, including one built inside a
+/// `SecretPayload`, starts with it.
+///
+/// # Errors
+/// [`PaddingError::PayloadTooLarge`] past [`MAX_SESSION_START_PAYLOAD_BYTES`].
+pub fn session_start_header(
+    frame_length: usize,
+) -> Result<[u8; SESSION_START_HEADER_BYTES], PaddingError> {
+    session_start_padded_size(frame_length)?;
+    let length = u32::try_from(frame_length).map_err(|_| PaddingError::PayloadTooLarge)?;
+    let mut header = [0_u8; SESSION_START_HEADER_BYTES];
+    header[0] = PADDING_VERSION_SESSION_START;
+    header[LENGTH_OFFSET..].copy_from_slice(&length.to_be_bytes());
+    Ok(header)
+}
+
+/// The padded size of a session-starting plaintext whose frame has
+/// `frame_length` bytes: the smallest size that holds the header and the frame
+/// and is at least [`SESSION_START_PADDED_BYTES`].
+///
+/// # Errors
+/// [`PaddingError::PayloadTooLarge`] past [`MAX_SESSION_START_PAYLOAD_BYTES`].
+pub fn session_start_padded_size(frame_length: usize) -> Result<usize, PaddingError> {
+    padded_size(&SESSION_START, frame_length)
+}
+
 /// Pads the frame of a session-starting message (padding version 1) to the
 /// smallest padded size that holds it and is at least
 /// [`SESSION_START_PADDED_BYTES`]. The result is a plaintext secret: the caller
@@ -204,11 +232,10 @@ pub fn pad_ratchet(payload: &[u8]) -> Result<Vec<u8>, PaddingError> {
 /// # Errors
 /// [`PaddingError::PayloadTooLarge`] past [`MAX_SESSION_START_PAYLOAD_BYTES`].
 pub fn pad_session_start(frame: &[u8]) -> Result<Vec<u8>, PaddingError> {
-    let size = padded_size(&SESSION_START, frame.len())?;
-    let length = u32::try_from(frame.len()).map_err(|_| PaddingError::PayloadTooLarge)?;
+    let size = session_start_padded_size(frame.len())?;
+    let header = session_start_header(frame.len())?;
     let mut padded = Vec::with_capacity(size);
-    padded.push(PADDING_VERSION_SESSION_START);
-    padded.extend_from_slice(&length.to_be_bytes());
+    padded.extend_from_slice(&header);
     padded.extend_from_slice(frame);
     padded.resize(size, 0);
     Ok(padded)

@@ -15,6 +15,7 @@ mod mailbox_common;
 
 mod batch_sequence;
 mod contacts;
+mod correspondents;
 mod database;
 mod device_state;
 mod key_file_attempts;

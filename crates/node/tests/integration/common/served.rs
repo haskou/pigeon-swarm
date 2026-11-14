@@ -13,7 +13,7 @@ use pigeon_node::{
     config::Config,
     mailbox_v1::{
         MailboxV1Service, WriteParts, WriteService,
-        replay::{ConfirmState, NoConfirms},
+        replay::{ConfirmState, MemoryConfirmState},
     },
     node::{Node, NodeEvent},
     read_auth::MailboxReadAuth,
@@ -37,9 +37,10 @@ pub struct Served {
     _stop: oneshot::Sender<()>,
 }
 
-/// Starts a node with `extra_args` as flags, on which nothing is confirmed.
+/// Starts a node with `extra_args` as flags, on which nothing is confirmed (a
+/// confirm state of its own that no test changes).
 pub async fn serve_v1(extra_args: &[&str]) -> Served {
-    serve_v1_with(extra_args, Arc::new(NoConfirms)).await
+    serve_v1_with(extra_args, Arc::new(MemoryConfirmState::new())).await
 }
 
 /// Starts a node with `extra_args` as flags and `confirms` as the confirm floor

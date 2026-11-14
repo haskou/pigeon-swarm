@@ -279,7 +279,8 @@ async fn a_write_key_replaced_by_a_rotation_is_denied_and_the_new_key_is_stored(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_put_below_the_confirm_floor_or_in_the_confirmed_set_is_denied() {
+async fn a_put_below_the_confirm_floor_is_denied_and_one_in_the_confirmed_set_is_answered_as_applied()
+ {
     let confirms = Arc::new(MemoryConfirmState::new());
     let node = serve_v1_with(OPEN, confirms.clone()).await;
     let mut client = TestClient::new();
@@ -288,12 +289,22 @@ async fn a_put_below_the_confirm_floor_or_in_the_confirmed_set_is_denied() {
     let now = now_ms(&node);
     confirms.confirm(&owner.id(), now, BlobDigest::of(b"confirmed"));
 
-    for put in [owner.put(BLOB, now - 1), owner.put(b"confirmed", now)] {
-        assert_eq!(
-            client.request_v1(peer, Request::Put(put)).await.unwrap(),
-            denied()
-        );
-    }
+    assert_eq!(
+        client
+            .request_v1(peer, Request::Put(owner.put(BLOB, now - 1)))
+            .await
+            .unwrap(),
+        denied()
+    );
+    // A confirmed digest is answered as a held blob's retry is, and not stored
+    // (criterion 3: no read receipt to a replaying relay).
+    assert_eq!(
+        client
+            .request_v1(peer, Request::Put(owner.put(b"confirmed", now)))
+            .await
+            .unwrap(),
+        Response::Put
+    );
     assert_eq!(client.read_v1(peer, &owner).await, blobs(&[]));
     assert_eq!(
         client

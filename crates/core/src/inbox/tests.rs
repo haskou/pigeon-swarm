@@ -112,6 +112,15 @@ fn device(seed: &[u8; 64]) -> Device {
     }
 }
 
+/// `text` as the one text entry of a payload envelope of version 1, the
+/// payload every device-bound message carries (`crate::payload`).
+fn text_envelope(text: &[u8]) -> Vec<u8> {
+    let mut envelope = vec![1, 0x01];
+    envelope.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+    envelope.extend_from_slice(text);
+    envelope
+}
+
 /// Alice's session with Bob and its first message, already framed and sealed.
 fn first_message(alice: &Device, bob: &Device) -> (Session, Vec<u8>) {
     let mut session = Session::initiate_to_device_with_registration_id(
@@ -131,7 +140,7 @@ fn first_message(alice: &Device, bob: &Device) -> (Session, Vec<u8>) {
         pending.binding(),
         &alice.doc_bytes,
         &alice.list_bytes,
-        b"first",
+        &text_envelope(b"first"),
     )
     .unwrap();
     let ciphertext = pending
@@ -204,7 +213,7 @@ fn established() -> (Device, Device, Inbox, MemorySessions, Session) {
 #[test]
 fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
-    let padded = padding::pad_ratchet(b"after the reply").unwrap();
+    let padded = padding::pad_ratchet(&text_envelope(b"after the reply")).unwrap();
     let ciphertext = at_alice.encrypt(&padded).unwrap();
     assert!(!session::starts_session(&ciphertext).unwrap());
     let sealed = envelope_of(&alice, ciphertext);
@@ -215,13 +224,35 @@ fn a_message_after_the_reply_is_opened_on_the_session_the_first_message_made() {
 
     assert_eq!(opened.plaintext.as_slice(), b"after the reply");
     assert_eq!(opened.spent_one_time_prekey, None);
+    assert!(!opened.is_control());
+    assert_eq!(
+        opened.provenance(),
+        Some(SessionProvenance::BoundNotConfirmed)
+    );
+}
+
+#[test]
+fn a_raw_payload_on_the_established_path_is_refused_and_the_record_is_kept() {
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
+    let address = SessionRecordAddress::of(&alice.remote).unwrap();
+    let before = sessions.0.get(address.as_str()).cloned();
+    let ciphertext = at_alice
+        .encrypt(&padding::pad_ratchet(b"a raw payload").unwrap())
+        .unwrap();
+    let sealed = envelope_of(&alice, ciphertext);
+
+    let refused = inbox.open_established(&bob.account, &sealed, &alice.remote, &mut sessions);
+
+    assert!(matches!(refused, Err(CoreError::PayloadEnvelope(_))));
+    assert!(before.is_some());
+    assert_eq!(sessions.0.get(address.as_str()).cloned(), before);
 }
 
 #[test]
 fn the_established_path_refuses_a_sender_the_envelope_does_not_name() {
     let (alice, bob, inbox, mut sessions, mut at_alice) = established();
     let ciphertext = at_alice
-        .encrypt(&padding::pad_ratchet(b"x").unwrap())
+        .encrypt(&padding::pad_ratchet(&text_envelope(b"x")).unwrap())
         .unwrap();
     let sealed = envelope_of(&alice, ciphertext);
 

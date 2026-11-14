@@ -23,6 +23,7 @@ use pigeon_core::{
         self, BUCKET_BYTES, MAX_SESSION_START_PAYLOAD_BYTES, PADDED_PLAINTEXT_BYTES, PaddingError,
         SESSION_START_HEADER_BYTES,
     },
+    payload::{OutgoingPayload, SizeClass},
     registration::{first_records, network_ids},
 };
 use pigeon_crypto::{
@@ -35,8 +36,8 @@ use pigeon_crypto::{
     session::{Session, binding::SessionBinding},
 };
 use support::{
-    ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, TestClock, clock, held_sessions, open_first,
-    peer, peer_holding, start,
+    ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, TEXT_ENVELOPE_OVERHEAD, TestClock, clock,
+    held_sessions, open_first, peer, peer_holding, start, text_envelope,
 };
 
 // What the ADR 0011 section 2.6 "Size" block measures, written out so that a
@@ -106,10 +107,14 @@ impl Measured {
         .unwrap()
     }
 
-    /// A first message of `payload_len` bytes to `bob`.
-    fn first_message(&self, bob: &Peer, payload_len: usize) -> Result<Vec<u8>, CoreError> {
+    /// A first message of a text of `text_len` bytes to `bob`.
+    fn first_message(&self, bob: &Peer, text_len: usize) -> Result<Vec<u8>, CoreError> {
         let mut conversation = start(&self.account, bob);
-        conversation.seal_from_device(&vec![0x5A; payload_len], &self.sending())
+        conversation.seal_from_device(
+            &OutgoingPayload::text(&vec![0x5A; text_len]),
+            SizeClass::MailboxPut,
+            &self.sending(),
+        )
     }
 }
 
@@ -156,7 +161,7 @@ fn a_session_starting_frame_never_pads_below_the_16_kib_bucket() {
     // smallest bucket, so no payload can bring a frame under the 16 KiB bucket.
     assert!(record_bytes > PADDED_PLAINTEXT_BYTES[0]);
 
-    for payload in [&b""[..], b"x", &[7_u8; 2_000]] {
+    for payload in [&b"x"[..], &[7_u8; 2_000]] {
         let sealed = alice.first_message_to(&bob, payload);
         assert!(sealed.len() > BUCKET_BYTES[0], "{} bytes", sealed.len());
         assert_eq!(bucket_of(&sealed), 1, "{} bytes", sealed.len());
@@ -174,14 +179,15 @@ fn a_frame_goes_in_the_smallest_bucket_that_holds_it_at_every_edge() {
     let sender = measured_sender();
     let mut bob = peer(BOB_SEED, false);
     let mut inbox = bob.inbox();
-    // The largest payload that keeps the frame in the padded size `index`.
+    // The largest frame payload that keeps the frame in the padded size
+    // `index`; the payload is an envelope, so its text is a little shorter.
     let room = |index: usize| {
         PADDED_PLAINTEXT_BYTES[index] - SESSION_START_HEADER_BYTES - FRAME_WITHOUT_PAYLOAD_BYTES
     };
 
     // 16 KiB bucket (padded 13 KiB), 64 KiB bucket (61 KiB), 256 KiB bucket.
     for index in 1..PADDED_PLAINTEXT_BYTES.len() {
-        let largest = room(index);
+        let largest = room(index) - TEXT_ENVELOPE_OVERHEAD;
         let at_the_edge = sender.first_message(&bob, largest).unwrap();
         assert_eq!(bucket_of(&at_the_edge), index, "{largest} bytes");
         let read = open_first(&bob, &mut inbox, &at_the_edge, None).unwrap();
@@ -209,7 +215,7 @@ fn the_smallest_payload_of_the_four_bucket_ladder_is_never_chosen_for_a_frame() 
     // The 4 KiB bucket exists for later messages; no frame can use it.
     let sender = measured_sender();
     let bob = peer(BOB_SEED, false);
-    let sealed = sender.first_message(&bob, 0).unwrap();
+    let sealed = sender.first_message(&bob, 1).unwrap();
     assert!(sealed.len() > BUCKET_BYTES[0]);
     assert!(sealed.len() >= ENVELOPE_HEADER_BYTES + PADDED_PLAINTEXT_BYTES[1]);
 }
@@ -306,7 +312,11 @@ fn the_device_bound_seal_of_an_account_only_conversation_is_refused() {
     .unwrap();
     let mut conversation = OutboundConversation::start(&alice.account, &card, clock()).unwrap();
 
-    let refused = conversation.seal_from_device(b"hello", &alice.sending());
+    let refused = conversation.seal_from_device(
+        &OutgoingPayload::text(b"hello"),
+        SizeClass::MailboxPut,
+        &alice.sending(),
+    );
 
     assert_eq!(refused.err(), Some(CoreError::NotDeviceBound));
 }
@@ -327,7 +337,8 @@ fn a_device_that_is_not_active_in_its_own_list_seals_nothing() {
     )
     .unwrap();
 
-    let refused = conversation.seal_from_device(b"hello", &wrong_list);
+    let hello = OutgoingPayload::text(b"hello");
+    let refused = conversation.seal_from_device(&hello, SizeClass::MailboxPut, &wrong_list);
 
     assert_eq!(
         refused.err(),
@@ -338,7 +349,7 @@ fn a_device_that_is_not_active_in_its_own_list_seals_nothing() {
     // The refusal changed nothing: the honest sender seals on the same session.
     assert!(
         conversation
-            .seal_from_device(b"hello", &alice.sending())
+            .seal_from_device(&hello, SizeClass::MailboxPut, &alice.sending())
             .is_ok()
     );
 }
@@ -397,10 +408,15 @@ fn crafted(
 }
 
 /// The frame bytes of a good message, for tests that damage one field.
-fn good_frame(alice: &Peer, binding: &SessionBinding, payload: &[u8]) -> Vec<u8> {
-    frame::encode(binding, &alice.identity_doc, &alice.device_list, payload)
-        .unwrap()
-        .to_vec()
+fn good_frame(alice: &Peer, binding: &SessionBinding, text: &[u8]) -> Vec<u8> {
+    frame::encode(
+        binding,
+        &alice.identity_doc,
+        &alice.device_list,
+        &text_envelope(text),
+    )
+    .unwrap()
+    .to_vec()
 }
 
 fn padded(frame: &[u8]) -> Vec<u8> {

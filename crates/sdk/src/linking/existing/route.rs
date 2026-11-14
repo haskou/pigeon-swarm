@@ -22,8 +22,13 @@ use crate::linking::LinkingError;
 /// (`ProfileInbox::open_or_link`) and the messenger's
 /// [`Receiver`](crate::Receiver).
 pub enum InboxOutcome {
-    /// An ordinary message: its plaintext, opened by the normal handler.
+    /// An ordinary message: its text, opened by the normal handler. A write
+    /// grant it carried is not in it (ADR 0021 section 2.5).
     Message(Zeroizing<Vec<u8>>),
+    /// A control message (a grant-only message, ADR 0021 section 2.5): there
+    /// is nothing to show, store in a history or hand to a binding. The
+    /// account-only [`Receiver`](crate::Receiver) never yields it.
+    Control,
     /// The blob was the linking handler's; this is what it did.
     Linking(ReplyEvent),
 }

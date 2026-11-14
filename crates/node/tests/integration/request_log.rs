@@ -17,7 +17,7 @@
 use std::{sync::Arc, time::Duration};
 
 use libp2p::identity::Keypair;
-use pigeon_node::mailbox_v1::replay::NoConfirms;
+use pigeon_node::mailbox_v1::replay::MemoryConfirmState;
 
 use crate::common::{
     TestClient, WAIT, is_probe_answer, log_watch, probe_request, served::serve_v1_as,
@@ -36,7 +36,7 @@ async fn a_flood_over_the_rate_writes_no_line_while_it_runs_and_one_summary_line
     log_watch::install();
     let (node, _events) = serve_v1_as(
         &["--requests-per-second", "1", "--request-burst", "3"],
-        Arc::new(NoConfirms),
+        Arc::new(MemoryConfirmState::new()),
         Keypair::generate_ed25519(),
     )
     .await;

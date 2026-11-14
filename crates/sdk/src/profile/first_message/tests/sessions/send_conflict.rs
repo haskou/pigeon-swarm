@@ -80,6 +80,8 @@ impl OtherHandle {
             &self.peer,
             self.device_id,
             plaintext,
+            &public(),
+            SizeClass::MailboxPut,
             clock(),
         ))
         .unwrap()

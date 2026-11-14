@@ -10,15 +10,16 @@
 //! of `pigeon_proto::mailbox_v1`). An intro write never has replica treatment
 //! because the message cannot say it has.
 //!
-//! **One answer shape.** `ReserveIntro`, `ReadIntro` and `ConfirmLinkingIntro`
-//! refuse as `DENIED`;
+//! **One answer shape.** `ReserveIntro`, `ReadIntro`, `ConfirmIntro` and
+//! `ConfirmLinkingIntro` refuse as `DENIED`;
 //! `PutIntro` refuses as `DENIED` and, for a blob that does not fit after its
 //! ticket was spent, as `QUOTA_EXCEEDED` (section 2.7 step 2). A store failure
 //! is `INTERNAL`; it is logged without the request.
 
 use libp2p::PeerId;
 use pigeon_proto::mailbox_v1::{
-    ConfirmLinkingIntro, ErrorCode, IntroQueueKey, PutIntro, ReadIntro, ReserveIntro, Response,
+    ConfirmIntro, ConfirmLinkingIntro, ErrorCode, IntroQueueKey, PutIntro, ReadIntro, ReserveIntro,
+    Response,
 };
 
 use super::{MailboxV1Service, Peers, denied};
@@ -95,6 +96,22 @@ impl MailboxV1Service {
             Ok(ConfirmOutcome::Confirmed) => Response::ConfirmLinkingIntro,
             Ok(ConfirmOutcome::Denied) => denied(),
             Err(error) => internal(&error, "confirm_linking_intro failed"),
+        }
+    }
+}
+
+impl MailboxV1Service {
+    /// `ConfirmIntro`: the named blobs of a device's own intro queue deleted,
+    /// or `DENIED` (ADR 0021 section 2.7). The answer is the same empty one
+    /// whether a named blob was held or not.
+    pub(super) fn confirm_intro(&self, peers: Peers<'_>, confirm: &ConfirmIntro) -> Response {
+        let Some(intro) = &self.intro else {
+            return denied();
+        };
+        match intro.confirm_intro(confirm, peers.remote) {
+            Ok(ConfirmOutcome::Confirmed) => Response::ConfirmIntro,
+            Ok(ConfirmOutcome::Denied) => denied(),
+            Err(error) => internal(&error, "confirm_intro failed"),
         }
     }
 }

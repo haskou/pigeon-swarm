@@ -26,6 +26,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod grants;
 mod linking_existing_device;
 mod linking_invitation;
 mod linking_new_device;

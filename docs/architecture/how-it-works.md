@@ -439,8 +439,8 @@ All signing domains defined today, and who signs them:
 | `pigeon.mailbox-keys.v1` | Mailbox key `MK` | Mailbox registration record |
 | `pigeon.mailbox-read.v1` | Mailbox key `MK` | Read of a mailbox |
 | `pigeon.mailbox-put.v1` | Write key `WK` | Write of a blob |
-| `pigeon.mailbox-confirm.v1` | Mailbox key `MK` | Confirm of read blobs; defined, the node answers `DENIED` |
-| `pigeon.intro-confirm.v1` | Device key | Confirm of read intro blobs; defined, the node answers `DENIED` |
+| `pigeon.mailbox-confirm.v1` | Mailbox key `MK` | Confirm of read blobs; the node deletes them and keeps their digests |
+| `pigeon.intro-confirm.v1` | Device key | Confirm of read intro blobs; the custodian node deletes them |
 | `pigeon.linking-bundle.v1`, `pigeon.linking-close.v1`, `pigeon.linking-confirm.v1` | Temporary linking keys | Device linking |
 
 A test refuses any two registered domains, across all keys, where one is a prefix of the other.
@@ -597,9 +597,9 @@ queue** at its **custodian**, the node that holds the device's one-time prekeys.
 single-use ticket (`ReserveIntro`, rate-limited per requester, per target and per source prefix) and
 then stores one blob with it (`PutIntro`); the device reads its queue with a challenge signed by its
 device key (`ReadIntro`). The node answers those three calls and the SDK has the client adapter, but today only device
-linking uses intro queues. The confirm calls `ConfirmIntro` and `ConfirmMailbox` are on the wire,
-but the node answers both `DENIED` until a confirm service is wired, so an intro blob leaves
-only by its expiry or by the linking confirm (`ConfirmLinkingIntro`).
+linking uses intro queues. `ConfirmIntro` (device key, this node's join) deletes the named blobs
+of the oldest read window, and `ConfirmMailbox` (`MK`) deletes the named mailbox blobs; a bad or
+unknown key is `DENIED`. An intro blob also leaves by expiry or the linking confirm (`ConfirmLinkingIntro`).
 
 Source: `pigeon-crypto` `intro_queue_key`, `intro_read_proof`; `pigeon-node` `intro`,
 `mailbox_v1`; `pigeon-sdk` `libp2p_node::intro`.
@@ -847,7 +847,7 @@ Each item is one line; the guides list the details of what the binaries cannot d
   not put.
 - Write grants between contacts and the write-key rotation after a revocation.
 - First contact through intro queues: no use case calls the client adapter.
-- Confirming and deleting read blobs: the node never deletes a mailbox blob.
+- Confirming read blobs from the client: the node deletes confirmed blobs, no SDK path confirms.
 - Linking as a CLI command; the overflow of grants that do not fit the provisioning.
 - A CLI command to revoke a device (only `recover --give-up`), and a run of the own-list re-check.
 - Hardware key stores (Secure Enclave, TPM) and the password-free mode; key store adapters for

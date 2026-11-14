@@ -29,7 +29,7 @@ use std::{
 use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
 use pigeon_proto::mailbox::MailboxId;
 
-use crate::storage_policy::StoragePolicyError;
+use crate::{mailbox_v1::replay::ConfirmHorizon, storage_policy::StoragePolicyError};
 
 pub use mailbox_cap::{MIN_MAILBOX_BYTES, MailboxCapError, Shortfall};
 pub(crate) use mailbox_cap::{mailbox_byte_cap, mailbox_byte_cap_over};
@@ -60,6 +60,38 @@ pub enum PutOutcome {
     Duplicate,
     /// There is no quota left; nothing was stored or deleted.
     QuotaExceeded,
+    /// The digest is in the mailbox's confirmed set (ADR 0021 section 2.8);
+    /// nothing was stored. Answered as applied, exactly like
+    /// [`PutOutcome::Duplicate`], so a replaying relay does not learn that the
+    /// reader confirmed it.
+    Confirmed,
+    /// A `Put` without replica treatment whose timestamp is below the
+    /// mailbox's confirm floor; nothing was stored. Answered `DENIED`.
+    BelowFloor,
+}
+
+/// The confirm rules a `Put` is stored under (ADR 0021 sections 2.5 step 7 and
+/// 2.8), decided by the write check from the connection and the node's clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PutRules {
+    /// Whether the request has replica treatment: the confirm floor does not
+    /// apply to it.
+    pub replica: bool,
+    /// Which entries of the confirmed set still count.
+    pub horizon: ConfirmHorizon,
+}
+
+impl PutRules {
+    /// The rules of a [`MailboxStore::put`] that names none: a client `Put`
+    /// (the floor applies) for which every entry of the confirmed set counts,
+    /// the strictest reading.
+    #[must_use]
+    pub const fn strictest() -> Self {
+        Self {
+            replica: false,
+            horizon: ConfirmHorizon::keeping_every_entry(),
+        }
+    }
 }
 
 /// A blob together with the write proof that admitted it (ADR 0021 section
@@ -163,6 +195,26 @@ pub trait MailboxStore: Send + Sync {
     /// [`StoreError`] when the backend fails.
     fn put(&self, mailbox_id: &MailboxId, write: &ProvenBlob<'_>)
     -> Result<PutOutcome, StoreError>;
+
+    /// Like [`Self::put`], under the confirm state of the mailbox (ADR 0021
+    /// sections 2.5 step 7 and 2.8): inside the same atomic step, a digest in
+    /// the confirmed set is [`PutOutcome::Confirmed`] and, without replica
+    /// treatment, a timestamp below the confirm floor is
+    /// [`PutOutcome::BelowFloor`], both before the quota. An adapter without a
+    /// confirm state (the in-memory one of the unit tests) stores as `put`
+    /// does; the write check runs the same rules before it calls the store.
+    ///
+    /// # Errors
+    /// [`StoreError`] when the backend fails.
+    fn put_under(
+        &self,
+        mailbox_id: &MailboxId,
+        write: &ProvenBlob<'_>,
+        rules: &PutRules,
+    ) -> Result<PutOutcome, StoreError> {
+        let _ = rules;
+        self.put(mailbox_id, write)
+    }
 
     /// Blobs of the mailbox, oldest first, at most `max_blobs` and `max_bytes`
     /// in total. Non-destructive. Unknown mailboxes are empty.

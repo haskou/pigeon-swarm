@@ -27,27 +27,32 @@ use std::{
 
 use common::{
     intro_node::{IntroNode, reserve_request},
-    mailbox_owner::{Owner, fresh_write_key},
+    mailbox_owner::{Owner, fresh_write_key, seed_blob},
     records::{Account, Device},
 };
 use libp2p::PeerId;
 use pigeon_crypto::{
     error::MailboxRegistrationError,
+    intro_queue_key::intro_queue_key,
+    mailbox_confirm_proof::{MailboxConfirmProof, confirm_digest},
+    mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
     mailbox_write_proof::{BlobDigest, MailboxWriteProof},
 };
 use pigeon_node::{
+    intro::ConfirmOutcome,
     mailbox_v1::{
-        WriteParts, WriteService,
-        replay::{NoConfirms, ReplayWindow},
+        ConfirmParts, ConfirmService, WriteParts, WriteService,
+        replay::{MemoryConfirmState, ReplayWindow},
     },
     registration::AdmissionPolicy,
     registry::{MailboxRegistry as _, MemoryMailboxRegistry, RegisterOutcome, RegisterRefusal},
-    store::{MailboxStore as _, MemoryMailboxStore, SqliteMailboxStore, StoreLimits},
+    store::{MailboxStore as _, MemoryMailboxStore, PutOutcome, SqliteMailboxStore, StoreLimits},
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox_v1::{
-    ErrorCode, Put, Request, Response,
+    ConfirmIntro, ConfirmMailbox, ErrorCode, IntroBlobName, IntroBlobNames, MailboxBlobDigests,
+    Put, Request, Response, intro_confirm_signed_bytes,
     limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES, MAX_REQUEST_BYTES},
 };
 use rusqlite::Connection;
@@ -108,7 +113,7 @@ fn make_fixture(blob_bytes: usize) -> Fixture {
             max_blobs_per_mailbox: 10,
             mailbox_slots: None,
         })),
-        confirms: Arc::new(NoConfirms),
+        confirms: Arc::new(MemoryConfirmState::new()),
         clock: Arc::new(ManualClock::at_unix_secs(NOW_MS / 1000)),
         window: ReplayWindow::default(),
     })
@@ -417,7 +422,7 @@ fn write_service_over(store: &Arc<SqliteMailboxStore>) -> WriteService {
     WriteService::new(WriteParts {
         registry: store.clone(),
         store: store.clone(),
-        confirms: Arc::new(NoConfirms),
+        confirms: store.clone(),
         clock: Arc::new(ManualClock::at_unix_secs(NOW_MS / 1000)),
         window: ReplayWindow::default(),
     })
@@ -591,6 +596,51 @@ fn measure_reserve_refusal() -> Duration {
     })
 }
 
+/// The median of a `ConfirmIntro` refused for a proof by another device key on
+/// a queue this node is the custodian of: `t_tk + t_cust + t_xv` of the ADR
+/// 0021 section 2.14 row, each on its own fresh challenge (issued outside the
+/// timing).
+fn measure_intro_confirm_refusal() -> Duration {
+    let node = IntroNode::new(&[]);
+    let (account, device) = (Account::alice(), Device::new(1));
+    node.make_custodian(&account, &device);
+    let queue = intro_queue_key(&account.id(), 1);
+    let names = IntroBlobNames::new(vec![IntroBlobName::new([0x4e; 32])]).unwrap();
+    let other_device = Device::new(2);
+    median_of(
+        (0..CONTACT_RUNS)
+            .map(|_| {
+                let reader = PeerId::random();
+                let nonce = node.intro.issue_read_challenge(&queue, &reader).unwrap();
+                let statement =
+                    intro_confirm_signed_bytes(&node.peer.to_bytes(), &queue, &nonce, &names)
+                        .unwrap();
+                let request = ConfirmIntro {
+                    account_id: account.id(),
+                    device_id: 1,
+                    names: names.clone(),
+                    auth_proof: other_device.sign(&statement),
+                    challenge_nonce: nonce,
+                };
+                let start = Instant::now();
+                let outcome = node.intro.confirm_intro(&request, &reader).unwrap();
+                let elapsed = start.elapsed();
+                assert_eq!(outcome, ConfirmOutcome::Denied);
+                elapsed
+            })
+            .collect(),
+    )
+}
+
+#[test]
+#[ignore = "prints timings; run on demand, in release mode"]
+fn the_cost_of_an_intro_confirm_refusal_is_reported() {
+    println!(
+        "ConfirmIntro refused for another device key (t_tk + t_cust + t_xv), median of {CONTACT_RUNS} runs, release build: {:?}",
+        measure_intro_confirm_refusal()
+    );
+}
+
 #[test]
 fn each_measured_contact_operation_runs_with_the_outcome_it_names() {
     // The asserts inside the measurements are the test.
@@ -599,6 +649,7 @@ fn each_measured_contact_operation_runs_with_the_outcome_it_names() {
     assert!(costs.inserts_committed > 0);
     assert!(costs.replaces_committed > 0);
     let _ = measure_reserve_refusal();
+    let _ = measure_intro_confirm_refusal();
 }
 
 #[test]
@@ -851,4 +902,186 @@ fn the_cost_of_the_registered_mailbox_count_and_of_a_quota_refusal_is_reported()
         println!("N = {rows:>6}  T_count (COUNT(*) scan, before PS-1105)  {t_count:?}");
         println!("N = {rows:>6}  quota refusal, whole Register (after)    {t_refusal:?}");
     }
+}
+
+/// A `ConfirmMailbox` of `blobs` in `mailbox_id`, signed by `key` at the
+/// fixture's time.
+fn confirm_of(
+    key: &MailboxKey,
+    mailbox_id: pigeon_proto::mailbox::MailboxId,
+    blobs: &[Vec<u8>],
+) -> ConfirmMailbox {
+    confirm_of_at(key, mailbox_id, blobs, NOW_MS)
+}
+
+/// The same, signed at `confirm_ts_ms`.
+fn confirm_of_at(
+    key: &MailboxKey,
+    mailbox_id: pigeon_proto::mailbox::MailboxId,
+    blobs: &[Vec<u8>],
+    confirm_ts_ms: u64,
+) -> ConfirmMailbox {
+    let mut digests: Vec<_> = blobs
+        .iter()
+        .map(|blob| confirm_digest(&BlobDigest::of(blob)))
+        .collect();
+    digests.sort_unstable();
+    let digests = MailboxBlobDigests::new(digests).unwrap();
+    let signature = *MailboxConfirmProof::sign(key, confirm_ts_ms, &digests)
+        .unwrap()
+        .as_bytes();
+    ConfirmMailbox {
+        mailbox_id,
+        confirm_ts_ms,
+        digests,
+        signature,
+    }
+}
+
+/// The `ConfirmMailbox` rows of ADR 0021 section 2.14: the decode of the
+/// largest confirm (64 digests), its verify, a forged confirm, a replay (no
+/// transaction) and an accepted confirm that deletes one 4 KiB blob (one
+/// commit), on the `SQLite` store of a node.
+#[test]
+#[ignore = "prints timings; run on demand"]
+fn the_cost_of_a_mailbox_confirm_is_reported() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = roomy_store(&directory);
+    let mailbox_key = MailboxKey::generate_for_tests().unwrap();
+    let record =
+        MailboxRegistration::sign(&mailbox_key, 1, &fresh_write_key().public_key().unwrap())
+            .unwrap();
+    store.register(&record, roomy_admission()).unwrap();
+    let mailbox_public_key = mailbox_key.public_key().unwrap();
+    let mailbox_id = mailbox_public_key.mailbox_id();
+    let service = ConfirmService::new(ConfirmParts {
+        registry: store.clone(),
+        confirms: store.clone(),
+        clock: Arc::new(ManualClock::at_unix_secs(NOW_MS / 1000)),
+        window: ReplayWindow::default(),
+    })
+    .unwrap();
+    let largest: Vec<Vec<u8>> = (0..MAX_GET_BLOBS)
+        .map(|index| vec![u8::try_from(index).unwrap(); 16])
+        .collect();
+    let largest_confirm = confirm_of(&mailbox_key, mailbox_id, &largest);
+    let encoded = Request::ConfirmMailbox(largest_confirm.clone())
+        .encode()
+        .unwrap();
+
+    let t_dec = median(200, || {
+        let _ = Request::decode(&encoded).unwrap();
+    });
+    let proof = MailboxConfirmProof::from_bytes(&largest_confirm.signature).unwrap();
+    let t_verify = median(1000, || {
+        proof
+            .verify(&mailbox_public_key, NOW_MS, &largest_confirm.digests)
+            .unwrap();
+    });
+    let forged = confirm_of(
+        &MailboxKey::generate_for_tests().unwrap(),
+        mailbox_id,
+        &largest,
+    );
+    let refused = median(200, || {
+        assert_eq!(service.confirm(&forged), Response::Error(ErrorCode::Denied));
+    });
+    assert_eq!(service.confirm(&largest_confirm), Response::ConfirmMailbox);
+    let replay = median(200, || {
+        assert_eq!(service.confirm(&largest_confirm), Response::ConfirmMailbox);
+    });
+    let blobs: Vec<Vec<u8>> = (0..CONTACT_RUNS)
+        .map(|index| {
+            let mut blob = vec![0x5A; 4096];
+            blob[..8].copy_from_slice(&u64::try_from(index).unwrap().to_be_bytes());
+            blob
+        })
+        .collect();
+    for blob in &blobs {
+        assert_eq!(
+            seed_blob(store.as_ref(), &mailbox_id, blob),
+            PutOutcome::Stored
+        );
+    }
+    let accepted = median_of(
+        blobs
+            .iter()
+            .map(|blob| {
+                let confirm = confirm_of(&mailbox_key, mailbox_id, std::slice::from_ref(blob));
+                let start = Instant::now();
+                let response = service.confirm(&confirm);
+                let elapsed = start.elapsed();
+                assert_eq!(response, Response::ConfirmMailbox);
+                elapsed
+            })
+            .collect(),
+    );
+
+    // Review SL-REV-PS162 fix 1(c): the replay with the set at its cap of
+    // 10 000 rows, both shapes. All digests in the set, and all digests evicted
+    // (10 000 newer entries, so the eviction watermark is above the confirm):
+    // the same `2n + 1` primary-key reads, no count over the set, no commit.
+    let database = directory.path().join("mailboxes.db");
+    let held = confirmed_rows(&database);
+    fill_confirmed_set(&service, &mailbox_key, mailbox_id, 10_000 - held, NOW_MS, 1);
+    assert_eq!(confirmed_rows(&database), 10_000, "the set is at its cap");
+    let replay_full_in_set = median(200, || {
+        assert_eq!(service.confirm(&largest_confirm), Response::ConfirmMailbox);
+    });
+    fill_confirmed_set(&service, &mailbox_key, mailbox_id, 10_000, NOW_MS + 1, 2);
+    assert_eq!(confirmed_rows(&database), 10_000, "the set is at its cap");
+    let replay_full_evicted = median(200, || {
+        assert_eq!(service.confirm(&largest_confirm), Response::ConfirmMailbox);
+    });
+    assert_eq!(
+        confirmed_rows(&database),
+        10_000,
+        "no replay changed the set"
+    );
+
+    println!("ConfirmMailbox, 64 digests, median of N runs, release build");
+    println!("t_dec(2960)    Request::decode of a ConfirmMailbox     {t_dec:?}");
+    println!("t_xv           MailboxConfirmProof::verify             {t_verify:?}");
+    println!("ConfirmService::confirm, signature by another key      {refused:?}");
+    println!("ConfirmService::confirm, replay (no transaction)       {replay:?}");
+    println!("ConfirmService::confirm, accepted, deletes 4 KiB blob  {accepted:?}");
+    println!("replay, set at 10 000 rows, all digests in the set     {replay_full_in_set:?}");
+    println!("replay, set at 10 000 rows, all digests evicted        {replay_full_evicted:?}");
+}
+
+/// A 16-byte blob that is none of the others of this test: `tag` and `index`.
+fn set_blob(tag: u64, index: usize) -> Vec<u8> {
+    let mut blob = tag.to_be_bytes().to_vec();
+    blob.extend_from_slice(&u64::try_from(index).unwrap().to_be_bytes());
+    blob
+}
+
+/// Confirms `count` digests that no blob of the test has, 64 at a time, signed
+/// at `confirm_ts_ms`; `tag` keeps two calls apart.
+fn fill_confirmed_set(
+    service: &ConfirmService,
+    key: &MailboxKey,
+    mailbox_id: pigeon_proto::mailbox::MailboxId,
+    count: usize,
+    confirm_ts_ms: u64,
+    tag: u64,
+) {
+    let blobs: Vec<Vec<u8>> = (0..count).map(|index| set_blob(tag, index)).collect();
+    for batch in blobs.chunks(MAX_GET_BLOBS) {
+        assert_eq!(
+            service.confirm(&confirm_of_at(key, mailbox_id, batch, confirm_ts_ms)),
+            Response::ConfirmMailbox
+        );
+    }
+}
+
+/// The rows of the confirmed set in the database at `path`.
+fn confirmed_rows(path: &std::path::Path) -> usize {
+    let rows: i64 = Connection::open(path)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM mailbox_confirmed", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    usize::try_from(rows).unwrap()
 }

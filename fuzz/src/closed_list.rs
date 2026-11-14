@@ -7,13 +7,24 @@
 //! rule (the one unlocked match, the `ReadAlias` collection, the `OpenSession` path, `replace = false`,
 //! the listed collections and marks) the rule reads the reply the client received, decoded by the
 //! adapter's own reply types; a reply that does not decode allows no further call. `Prompt` is never
-//! allowed, and nothing follows a `CreateItem` or a `Delete`.
+//! allowed, and nothing follows a `CreateItem` or a `Delete`. The call order of each operation is the
+//! one of ADR 0008 section 2.7 (card PS-1100: `OpenSession` is never the first call; a read opens its
+//! session only on the one match, right before `GetSecret`).
+//!
+//! The first-call repeat (ADR 0008 section 2.7, holder SL-HOLD-PS1173 H1-H4 as amended by r2): the
+//! first Secret Service call of an operation, and only that call, may be sent again, at most
+//! [`RACE_REPEATS`] times, and only after its race answer (`is_a_race_answer`): `/` from
+//! `ReadAlias("default")`, `UnknownMethod` from `Service.SearchItems`. The walk goes on from the reply
+//! of the last attempt. A later `ReadAlias` (the absence proof, a new mark) is never repeated.
 //!
 //! O3 (holder SL-HOLD-PS958-r3, note 4/4): the first Secret Service call goes to
 //! `org.freedesktop.secrets`; only its reply, when it is a method return, pins the owner; every later
 //! call goes byte for byte to that sender, never to `org.freedesktop.secrets` again. A pinnable sender
 //! is a unique name, or the bus daemon name `org.freedesktop.DBus` that `zbus` 6.2.1 parses as unique
-//! ([`is_pinnable_owner`]). A first reply without a sender, or an error, allows no further call.
+//! ([`is_pinnable_owner`]). A first reply without a sender, or an error, allows no further call, with
+//! one exception: the race error of a first `SearchItems` while a repeat is left pins nothing, and its
+//! repeat goes to `org.freedesktop.secrets` again as a first call. The `/` of a first `ReadAlias` is a
+//! method return: it pins its sender, and its repeats go to that owner.
 //!
 //! A client frame that is not a call (a return or an error) is allowed only as the answer to a method
 //! call the injected bytes carried; it is not a call of the list.
@@ -46,6 +57,13 @@ const ITEM_INTERFACE: &str = "org.freedesktop.Secret.Item";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 /// The most marks `prepare` reads (ADR 0008 section 2.7, `STORE_MARK_CAP`).
 pub const STORE_MARK_CAP: usize = 3;
+/// The most repeats of the first call of an operation (ADR 0008 section 2.7, `RACE_REPEATS`; holder
+/// SL-HOLD-PS1173 section 1): three sends in all.
+pub const RACE_REPEATS: usize = 2;
+/// The race error of a first `SearchItems` (ADR 0008 section 2.7).
+const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+/// The object path that means "no object": the race answer of a first `ReadAlias("default")`.
+const NO_OBJECT: &str = "/";
 
 /// What the closed list needs to know of the exec besides the transcript.
 #[derive(Debug, Clone)]
@@ -165,6 +183,36 @@ impl<'a> Walk<'a> {
         Ok(Some(exchange))
     }
 
+    /// The first Secret Service call of the operation (`wanted`, by `accepts`) and its repeats: the
+    /// `healed_attempts` are taken as the same call again, and a race answer with a repeat left
+    /// allows only that repeat next. The last attempt, whose reply the walk goes on from; `None` once
+    /// the calls are used up.
+    fn take_first(
+        &mut self,
+        wanted: &str,
+        accepts: impl Fn(&ClientCall) -> bool,
+    ) -> Result<Option<&'a Exchange>, Breach> {
+        let healed = healed_attempts(self.calls.get(self.at..).unwrap_or_default());
+        let Some(mut attempt) = self.take(wanted, &accepts)? else {
+            return Ok(None);
+        };
+        let again = format!("{wanted} again after its race answer");
+        for _ in 0..healed {
+            let Some(repeat) = self.take(&again, &accepts)? else {
+                return Ok(None);
+            };
+            attempt = repeat;
+        }
+        if healed < RACE_REPEATS
+            && is_a_race_answer(attempt)
+            && let Some(call) = self.peek()
+        {
+            // The repeat was due, and the next call is another one.
+            return Err(outside(self.operation, call, &again));
+        }
+        Ok(Some(attempt))
+    }
+
     fn peek(&self) -> Option<&'a ClientCall> {
         self.calls.get(self.at).map(|exchange| &exchange.call)
     }
@@ -240,6 +288,66 @@ fn decoded_path(exchange: &Exchange) -> Option<String> {
     returned(exchange)
         .and_then(reply_types::object_path)
         .map(|path| path.as_str().to_owned())
+}
+
+/// How many leading attempts of the first call of `service_calls` (the Secret Service calls of one
+/// connection, in order) are healed (ADR 0008 section 2.7; holder SL-HOLD-PS1173 H1-H4): at most
+/// [`RACE_REPEATS`], each with a race answer and followed by a repeat of the same call. The last
+/// attempt is never healed. Nothing of a healed reply is used: the operation goes on from the reply of
+/// the attempt after them. The one source of the repeat for O2 (`Walk::take_first`), O3 and the
+/// outcome oracles.
+#[must_use]
+pub(crate) fn healed_attempts(service_calls: &[&Exchange]) -> usize {
+    service_calls
+        .windows(2)
+        .take(RACE_REPEATS)
+        .take_while(|pair| {
+            matches!(pair, [attempt, repeat]
+                if is_a_race_answer(attempt) && is_the_same_call(&attempt.call, &repeat.call))
+        })
+        .count()
+}
+
+/// How many leading `healed_attempts` pin nothing: the healed race errors of a first `SearchItems`.
+/// The pin comes from the reply of the attempt after them. A healed `/` of `ReadAlias` is a method
+/// return: it pins its sender, so none of its attempts counts here.
+#[must_use]
+pub(crate) fn unpinned_attempts(service_calls: &[&Exchange]) -> usize {
+    service_calls
+        .iter()
+        .take(healed_attempts(service_calls))
+        .take_while(|exchange| is_a_search_race_error(exchange))
+        .count()
+}
+
+/// Whether `other` is `one` again: the same object, interface, member and arguments (the destination
+/// is the owner pin's, O3).
+fn is_the_same_call(one: &ClientCall, other: &ClientCall) -> bool {
+    one.call == other.call
+        && one.path == other.path
+        && one.interface == other.interface
+        && one.member == other.member
+}
+
+/// Whether `exchange` is a first-call race answer (ADR 0008 section 2.7; holder SL-HOLD-PS1173 R3 as
+/// amended by r2): `ReadAlias("default")` answered by a method return that decodes as `/`, or a
+/// search race error (`is_a_search_race_error`). Nothing else is.
+fn is_a_race_answer(exchange: &Exchange) -> bool {
+    let alias_race =
+        is_read_alias(&exchange.call) && decoded_path(exchange).as_deref() == Some(NO_OBJECT);
+    alias_race || is_a_search_race_error(exchange)
+}
+
+/// Whether `exchange` is `Service.SearchItems` answered by the error `UnknownMethod`: the race answer
+/// that pins nothing while a repeat is left. Its sender is not read (`zbus` 6.2.1 keeps none for the
+/// adapter; holder SL-HOLD-PS1173-r2 A.0).
+fn is_a_search_race_error(exchange: &Exchange) -> bool {
+    is_service_call(&exchange.call, "SearchItems")
+        && exchange
+            .reply
+            .as_ref()
+            .and_then(reply_types::error_name)
+            .is_some_and(|name| name == UNKNOWN_METHOD)
 }
 
 /// Whether `tag` is a store tag in its one encoding: 72 lowercase hex digits (ADR 0008 section 2.10).

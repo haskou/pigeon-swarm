@@ -57,14 +57,25 @@
 //! and is refused ([`StoreError::ReceivedGrantMailboxChanged`]) instead of
 //! being ordered by a version that belongs to a different mailbox.
 //!
-//! Whether the sender may grant (a bound, send-ready session of an accepted
-//! correspondent; a network the sender's `IdentityDoc` lists), and that the
-//! grant matches the registration (`ReceivedWriteGrant::check_registration`), are the
-//! session layer's checks before [`store`].
+//! Whether the sender may grant (a bound, send-ready session whose device the
+//! held `DeviceList` lists as active; a network the sender's `IdentityDoc` lists
+//! and the receiver is in) is the session layer's check before [`store`]. The
+//! grantee holds no registration of the mailbox, so in this version the
+//! registration is proven by the node at the first `Put` (ADR 0021 section
+//! 2.5); `ReceivedWriteGrant::check_registration` is for a caller that holds
+//! one.
+//!
+//! **Cost before the comparison.** [`store`] reads and compares the held record
+//! before any key work: a grant of a lower version, or for another mailbox,
+//! costs no key derivation and no seal; one at the held version costs one
+//! derivation of its public half and no seal; only a grant that is stored or
+//! replaces the held one is sealed. A peer that sends the same grant again and
+//! again makes this device do at most one derivation per message.
 
 mod records;
 
 use pigeon_crypto::local_protection::RootKey;
+use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
 use pigeon_crypto::write_grant::ReceivedWriteGrant;
 use pigeon_proto::identity_records::NetworkId;
@@ -235,15 +246,12 @@ fn store_with(
     sender: &SenderDeviceAddress,
     grant: &ReceivedWriteGrant,
 ) -> Result<GrantOutcome, StoreError> {
+    // The held record is read and compared first: a grant that changes
+    // nothing, or one this module refuses, costs no key derivation and no seal
+    // (peer-driven cost, ADR 0021 section 2.5).
     let name = grant_name(sender, grant.network_id());
-    let write_public = grant.write_key().public_key()?;
-    let new = GrantRecord {
-        mailbox_id: *grant.mailbox_id(),
-        version: grant.registration_version(),
-        sealed: grant.write_key().wrap(root_key, grant.mailbox_id())?,
-        write_public,
-    };
     let Some(stored) = writer.get(&name)? else {
+        let new = sealed_record(root_key, grant)?;
         return if writer.put_if_absent(&name, &new.encode())? {
             Ok(GrantOutcome::Stored)
         } else {
@@ -251,16 +259,22 @@ fn store_with(
         };
     };
     let held = GrantRecord::decode(&stored)?;
-    if held.mailbox_id != new.mailbox_id {
+    if held.mailbox_id != *grant.mailbox_id() {
         return Err(StoreError::ReceivedGrantMailboxChanged);
     }
-    match new.version.cmp(&held.version) {
+    match grant.registration_version().cmp(&held.version) {
         std::cmp::Ordering::Less => Ok(GrantOutcome::Ignored),
-        std::cmp::Ordering::Equal if held.write_public == new.write_public => {
-            Ok(GrantOutcome::Ignored)
+        std::cmp::Ordering::Equal => {
+            // One version has one key; the key is named by its public half,
+            // never by the scalar bytes, which have several encodings.
+            if write_public_of(grant)? == held.write_public {
+                Ok(GrantOutcome::Ignored)
+            } else {
+                Err(StoreError::ReceivedGrantConflict)
+            }
         }
-        std::cmp::Ordering::Equal => Err(StoreError::ReceivedGrantConflict),
         std::cmp::Ordering::Greater => {
+            let new = sealed_record(root_key, grant)?;
             if writer.replace_if(&name, &stored, &new.encode())? {
                 Ok(GrantOutcome::Replaced)
             } else {
@@ -269,6 +283,49 @@ fn store_with(
         }
     }
 }
+
+/// The record of `grant`, its key sealed under `root_key`: one public-key
+/// derivation and one seal.
+fn sealed_record(
+    root_key: &RootKey,
+    grant: &ReceivedWriteGrant,
+) -> Result<GrantRecord, StoreError> {
+    let write_public = write_public_of(grant)?;
+    count_key_work(KeyWork::Seal);
+    Ok(GrantRecord {
+        mailbox_id: *grant.mailbox_id(),
+        version: grant.registration_version(),
+        sealed: grant.write_key().wrap(root_key, grant.mailbox_id())?,
+        write_public,
+    })
+}
+
+/// The public half of the key of `grant`: the identity of the key (ADR 0021
+/// section 2.5).
+fn write_public_of(grant: &ReceivedWriteGrant) -> Result<MailboxWritePublicKey, StoreError> {
+    count_key_work(KeyWork::PublicKey);
+    Ok(grant.write_key().public_key()?)
+}
+
+/// The key work of a [`store`] call, counted by the order tests of this module.
+#[derive(Clone, Copy)]
+enum KeyWork {
+    /// One derivation of the public half of a write key.
+    PublicKey,
+    /// One seal of a write key under the root key.
+    Seal,
+}
+
+/// Counts one piece of key work for the tests of this module, which pin that a
+/// grant that changes nothing costs none.
+#[cfg(test)]
+fn count_key_work(work: KeyWork) {
+    tests::count(work);
+}
+
+/// Nothing is counted outside tests.
+#[cfg(not(test))]
+const fn count_key_work(_work: KeyWork) {}
 
 /// The grant held for `sender` and `network`, with its key opened, or `None`.
 ///
@@ -337,4 +394,199 @@ pub fn held(database: &Database) -> Result<Vec<(SenderDeviceAddress, NetworkId)>
         .iter()
         .map(|name| name_parts(name))
         .collect()
+}
+
+/// The order of [`store`]: the held record is read and compared before any key
+/// work (ADR 0021 section 2.5). The counter is the module's own
+/// (`count_key_work`), reached only from these tests; the crypto underneath is
+/// real (a real root key, real X25519, a real seal).
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    use pigeon_crypto::kdf::UnlockBudget;
+    use pigeon_crypto::local_protection::database_key::create_database_key;
+    use pigeon_crypto::local_protection::{
+        PasswordRule, UnlockEnvironment, UpgradeGate, create_password_only,
+    };
+    use pigeon_crypto::password::Password;
+    use pigeon_crypto::write_grant::WriteGrant;
+    use pigeon_platform::memory::{MemInfo, MemoryProbe};
+    use pigeon_platform::monotonic::ManualMonotonicClock;
+
+    use super::*;
+
+    thread_local! {
+        static PUBLIC_KEYS: Cell<usize> = const { Cell::new(0) };
+        static SEALS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Called by `count_key_work`.
+    pub(super) fn count(work: KeyWork) {
+        let counter = match work {
+            KeyWork::PublicKey => &PUBLIC_KEYS,
+            KeyWork::Seal => &SEALS,
+        };
+        counter.with(|count| count.set(count.get() + 1));
+    }
+
+    /// The derivations and seals made by `work`, counted from zero.
+    fn key_work_of<T>(work: impl FnOnce() -> T) -> (T, usize, usize) {
+        PUBLIC_KEYS.with(|count| count.set(0));
+        SEALS.with(|count| count.set(0));
+        let result = work();
+        (result, PUBLIC_KEYS.with(Cell::get), SEALS.with(Cell::get))
+    }
+
+    struct UnknownMemory;
+
+    impl MemoryProbe for UnknownMemory {
+        fn read(&self) -> Option<MemInfo> {
+            None
+        }
+    }
+
+    /// A real Argon2id root key at the test cost and a database under it.
+    fn real_database(directory: &tempfile::TempDir) -> (RootKey, Database) {
+        let password = Password::for_set("received grants unit test password").expect("password");
+        let (memory, clock, gate) = (
+            UnknownMemory,
+            ManualMonotonicClock::stepping(Duration::from_millis(1)),
+            UpgradeGate::new(),
+        );
+        let environment = UnlockEnvironment {
+            password_rule: PasswordRule::Optional,
+            memory: &memory,
+            clock: &clock,
+            budget: UnlockBudget::DEFAULT,
+            upgrade_gate: &gate,
+            kdf_cost: pigeon_crypto::kdf::cost::test_cost::policy(),
+        };
+        let root_key = create_password_only(&password, &environment)
+            .expect("root key")
+            .0;
+        let (database_key, _) = create_database_key(&root_key).expect("database key");
+        let database = Database::create(&directory.path().join("profile.db"), &database_key)
+            .expect("database");
+        (root_key, database)
+    }
+
+    fn sender() -> SenderDeviceAddress {
+        SenderDeviceAddress::parse(&format!("{}.{}", "a".repeat(64), "b".repeat(64)))
+            .expect("address")
+    }
+
+    /// A grant for the network `public`, read from a record with these fields,
+    /// as a grantee reads one (the layout of `pigeon_crypto::write_grant`).
+    fn grant(mailbox: u8, scalar: [u8; 32], version: u64) -> ReceivedWriteGrant {
+        let mut record = vec![1, 6];
+        record.extend_from_slice(b"public");
+        record.extend_from_slice(&[mailbox; 32]);
+        record.extend_from_slice(&scalar);
+        record.extend_from_slice(&version.to_be_bytes());
+        WriteGrant::parse(&record).expect("a grant record")
+    }
+
+    const SCALAR: [u8; 32] = [0x5a; 32];
+    const OTHER_SCALAR: [u8; 32] = [0x6b; 32];
+
+    #[test]
+    fn a_lower_version_grant_is_ignored_before_any_key_work() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let (root_key, database) = real_database(&directory);
+        store(&database, &root_key, &sender(), &grant(1, SCALAR, 5)).expect("stored");
+
+        let (outcome, public_keys, seals) =
+            key_work_of(|| store(&database, &root_key, &sender(), &grant(1, OTHER_SCALAR, 4)));
+
+        assert_eq!(outcome, Ok(GrantOutcome::Ignored));
+        assert_eq!((public_keys, seals), (0, 0));
+    }
+
+    #[test]
+    fn a_changed_mailbox_is_refused_before_any_key_work() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let (root_key, database) = real_database(&directory);
+        store(&database, &root_key, &sender(), &grant(1, SCALAR, 5)).expect("stored");
+
+        // A lower version of another mailbox is still another mailbox: the
+        // mailbox rule comes before the version order.
+        let (outcome, public_keys, seals) =
+            key_work_of(|| store(&database, &root_key, &sender(), &grant(2, SCALAR, 4)));
+
+        assert_eq!(outcome, Err(StoreError::ReceivedGrantMailboxChanged));
+        assert_eq!((public_keys, seals), (0, 0));
+    }
+
+    #[test]
+    fn the_same_version_and_key_costs_one_public_key_and_no_seal() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let (root_key, database) = real_database(&directory);
+        store(&database, &root_key, &sender(), &grant(1, SCALAR, 5)).expect("stored");
+
+        let (again, public_keys, seals) =
+            key_work_of(|| store(&database, &root_key, &sender(), &grant(1, SCALAR, 5)));
+        let (conflict, _, conflict_seals) =
+            key_work_of(|| store(&database, &root_key, &sender(), &grant(1, OTHER_SCALAR, 5)));
+
+        assert_eq!(again, Ok(GrantOutcome::Ignored));
+        assert_eq!((public_keys, seals), (1, 0));
+        assert_eq!(conflict, Err(StoreError::ReceivedGrantConflict));
+        assert_eq!(conflict_seals, 0);
+    }
+
+    #[test]
+    fn a_higher_version_replaces_with_one_seal() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let (root_key, database) = real_database(&directory);
+        let ((), first_public_keys, first_seals) = key_work_of(|| {
+            assert_eq!(
+                store(&database, &root_key, &sender(), &grant(1, SCALAR, 5)),
+                Ok(GrantOutcome::Stored)
+            );
+        });
+
+        let (outcome, public_keys, seals) =
+            key_work_of(|| store(&database, &root_key, &sender(), &grant(1, OTHER_SCALAR, 6)));
+
+        assert_eq!((first_public_keys, first_seals), (1, 1));
+        assert_eq!(outcome, Ok(GrantOutcome::Replaced));
+        assert_eq!((public_keys, seals), (1, 1));
+        let held = load(
+            &database,
+            &root_key,
+            &sender(),
+            grant(1, SCALAR, 6).network_id(),
+        )
+        .expect("load")
+        .expect("held");
+        assert_eq!(held.registration_version(), 6);
+    }
+
+    #[test]
+    fn two_encodings_of_one_scalar_are_one_grant() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let (root_key, database) = real_database(&directory);
+        // The bits that clamping sets or clears (the low three bits of the
+        // first byte, the top bit of the last) change the bytes, not the key.
+        let mut second_encoding = SCALAR;
+        second_encoding[0] ^= 0b0000_0111;
+        second_encoding[31] ^= 0b1000_0000;
+        assert_ne!(second_encoding, SCALAR);
+        store(&database, &root_key, &sender(), &grant(1, SCALAR, 5)).expect("stored");
+
+        let outcome = store(
+            &database,
+            &root_key,
+            &sender(),
+            &grant(1, second_encoding, 5),
+        );
+
+        assert_eq!(
+            outcome,
+            Ok(GrantOutcome::Ignored),
+            "the key is named by its public half, so the second encoding is the held grant"
+        );
+    }
 }

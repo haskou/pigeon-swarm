@@ -18,11 +18,11 @@ use crate::{
         InboxOutcome, ReplyEvent,
         existing::tests::scene::{Scene, permanent_key},
     },
-    profile::{ProfileInbox, ReceiveError},
+    profile::{ProfileInbox, ReceiveError, grant_receive::Received},
 };
 
 /// What a normal handler returns for a blob.
-type Opened = Result<Zeroizing<Vec<u8>>, ReceiveError>;
+type Opened = Result<Received, ReceiveError>;
 
 /// The count of the blobs that reached a handler, and the handler itself: it
 /// opens everything it is given.
@@ -31,7 +31,9 @@ fn counting_handler() -> (Arc<AtomicUsize>, impl FnMut(&Account, &[u8]) -> Opene
     let counter = Arc::clone(&reached);
     let handler = move |_account: &Account, _blob: &[u8]| {
         counter.fetch_add(1, Ordering::SeqCst);
-        Ok(Zeroizing::new(b"opened by the normal handler".to_vec()))
+        Ok(Received::Message(Zeroizing::new(
+            b"opened by the normal handler".to_vec(),
+        )))
     };
     (reached, handler)
 }
@@ -118,4 +120,20 @@ async fn the_same_held_blob_with_no_linking_pending_reaches_the_normal_handler_o
 
     assert!(matches!(outcome, InboxOutcome::Message(_)));
     assert_eq!(reached.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_control_message_of_the_normal_handler_is_a_control_outcome_with_no_content() {
+    let mut scene = Scene::linking(Vec::new()).await;
+    let linking = scene.share_device();
+    let blob = scene.confirmed_blob(&permanent_key(), &[]);
+    linking.lock().await.cancel_pending();
+    let mut control = |_account: &Account, _blob: &[u8]| -> Opened { Ok(Received::Control) };
+
+    let outcome =
+        ProfileInbox::open_or_link_with(&linking, &mut control, &scene.existing.account, &blob)
+            .await
+            .expect("routed");
+
+    assert!(matches!(outcome, InboxOutcome::Control));
 }

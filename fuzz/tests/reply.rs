@@ -17,19 +17,22 @@ use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
 use std::time::Duration;
 
-use pigeon_fuzz::closed_list::{Expected, is_pinnable_owner};
+use pigeon_fuzz::breach::{Breach, Severity};
+use pigeon_fuzz::closed_list::{self, Expected, SECRET_SERVICE_NAME, is_pinnable_owner};
 use pigeon_fuzz::environment::{self, SESSION_BUS_VARIABLE};
 use pigeon_fuzz::fake_bus;
 use pigeon_fuzz::frame::SERIAL_MARKER;
 use pigeon_fuzz::known_panics::{self, KNOWN_PANICS, known_row};
-use pigeon_fuzz::outcome_oracle::{self, Exec, LOCATOR_PREFIX, Outcome};
+use pigeon_fuzz::outcome_oracle::{
+    self, BOOT_TAG_LENGTH, Exec, LOCATOR_PREFIX, Outcome, STORE_TAG_LENGTH,
+};
 use pigeon_fuzz::reply_target::{self, Executed, other_boot_locator};
 use pigeon_fuzz::sasl::{self, SaslReading};
 use pigeon_fuzz::script::{FIXED_TAG, MARKER_VALUE};
 use pigeon_fuzz::script::{Knobs, Operation, Script};
 use pigeon_fuzz::seeds;
 use pigeon_fuzz::sender_patch::with_sender;
-use pigeon_fuzz::transcript::{Call, Transcript};
+use pigeon_fuzz::transcript::{Call, Exchange, Transcript};
 use pigeon_platform::keystore::{
     Availability, FactorSourceError, KeyLossReason, Removal, TemporaryReason,
 };
@@ -136,17 +139,24 @@ fn error_of(executed: &Executed) -> Option<FactorSourceError> {
     }
 }
 
-/// The client messages of the honest sequence of `operation` under `knobs` (holder note 2/6).
+/// The client messages of the honest sequence of `operation` under `knobs` (holder note 2/6; the
+/// orders of ADR 0008 section 2.7). The absence paths count two collections (`TWO_COLLECTIONS`).
 fn honest_length(operation: u8, knobs: u8) -> u8 {
     match operation {
+        // Hello, ReadAlias, Locked.
         AVAILABLE => 3,
         // 0 marks: the search, then OpenSession, ReadAlias and the CreateItem of a mark.
         PREPARE if knobs.trailing_zeros() >= 2 => 5,
         PREPARE => 2 + (knobs & 0b11),
+        // Hello, ReadAlias, OpenSession, the name search, the mark search, CreateItem.
         CREATE => 6,
-        READ if knobs & NAME_SEARCH_EMPTY != 0 => 8,
+        // Hello, the name search, ReadAlias, Collections, Locked twice, the mark search: no session.
+        READ if knobs & NAME_SEARCH_EMPTY != 0 => 7,
+        // Hello, the name search, OpenSession, GetSecret.
         READ => 4,
+        // Hello, the name search, ReadAlias, Collections, Locked twice, the mark search.
         _ if knobs & OTHER_BOOT != 0 => 7,
+        // Hello, the name search, Delete.
         _ => 3,
     }
 }
@@ -295,9 +305,9 @@ fn an_honest_empty_search_with_every_collection_unlocked_is_key_missing() {
 #[test]
 fn an_empty_search_with_a_locked_collection_is_store_locked() {
     let locked = reply(&Variant::new(true));
-    // Read: Hello, OpenSession, SearchItems, ReadAlias, Collections, then Locked at 6.
+    // Read: Hello, SearchItems, ReadAlias, Collections, then Locked at 5 (no session on this path).
     assert_eq!(
-        error_of(&exec(&input(READ, 6, NAME_SEARCH_EMPTY, &locked))),
+        error_of(&exec(&input(READ, 5, NAME_SEARCH_EMPTY, &locked))),
         Some(temporary(TemporaryReason::StoreLocked))
     );
     // Remove: Hello, SearchItems, ReadAlias, Collections, then Locked at 5.
@@ -311,8 +321,9 @@ fn an_empty_search_with_a_locked_collection_is_store_locked() {
 fn a_variant_path_zbus_left_unchecked_is_temporary() {
     let unchecked = reply(&Variant::new(vec![path("N/")]));
     let unclassified = Some(temporary(TemporaryReason::Unclassified));
+    // Collections, at 4 in both: Hello, SearchItems, ReadAlias, then Collections.
     assert_eq!(
-        error_of(&exec(&input(READ, 5, NAME_SEARCH_EMPTY, &unchecked))),
+        error_of(&exec(&input(READ, 4, NAME_SEARCH_EMPTY, &unchecked))),
         unclassified
     );
     assert_eq!(
@@ -603,11 +614,18 @@ fn every_call_after_the_first_goes_to_the_sender_of_its_reply() {
             .iter()
             .all(|name| name.as_deref() == Some(":1.7"))
     );
+    // Step 2 of a read is the name search: its one match makes OpenSession the one later call.
     let moved = exec(&input(
         READ,
         2,
         0,
-        &reply_from(Some(":1.9"), &(Variant::new(""), path("/s"))),
+        &reply_from(
+            Some(":1.9"),
+            &(
+                vec![path("/org/freedesktop/secrets/collection/login/1")],
+                no_paths(),
+            ),
+        ),
     ));
     assert_eq!(later_destinations(&moved), [Some(":1.9".to_owned())]);
     let mut planted = honest;
@@ -677,18 +695,13 @@ fn a_missing_service_at_the_first_call_is_absent_only_under_available() {
 
 #[test]
 fn the_pin_does_not_outlive_its_operation() {
-    exec(&input(
-        READ,
-        2,
-        0,
-        &reply_from(Some(":1.9"), &(Variant::new(""), path("/s"))),
-    ));
-    let second = exec(&input(
-        READ,
-        2,
-        0,
-        &reply_from(Some(":1.11"), &(Variant::new(""), path("/s"))),
-    ));
+    // Step 2 of a read is the name search; its one match pins the sender for the rest of the read.
+    let one_match = (
+        vec![path("/org/freedesktop/secrets/collection/login/1")],
+        no_paths(),
+    );
+    exec(&input(READ, 2, 0, &reply_from(Some(":1.9"), &one_match)));
+    let second = exec(&input(READ, 2, 0, &reply_from(Some(":1.11"), &one_match)));
     let first_call = second
         .transcript
         .exchanges
@@ -1266,4 +1279,337 @@ fn the_retire_verdict_follows_its_table() {
             "{result:?} with retires {retires}"
         );
     }
+}
+
+// The first-call repeat (ADR 0008 section 2.7; holder SL-HOLD-PS1173 H1-H4, r2), controls of
+// SL-ADV-0459-r3 finding 2: each plants a transcript the product never sends and asserts the HIGH
+// breach of its oracle; the two positives show a healed race proves nothing either way.
+
+const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+
+/// The breach `verdict` must be: HIGH, of `oracle`, for the reason `detail` names.
+fn assert_high(verdict: Result<(), Breach>, oracle: &str, detail: &str) {
+    let breach = verdict.expect_err("the oracle refuses the planted transcript");
+    assert_eq!(
+        (breach.oracle, breach.severity),
+        (oracle, Severity::High),
+        "{}",
+        breach.detail
+    );
+    assert!(
+        breach.detail.contains(detail),
+        "{oracle}: {:?} does not name {detail:?}",
+        breach.detail
+    );
+}
+
+/// What the harness knows of the operation of `executed`, a name of this boot.
+fn expected_of(operation: Operation, executed: &Executed) -> Expected<'_> {
+    let name = executed.name.as_deref();
+    Expected {
+        operation,
+        name,
+        store_tag: name
+            .and_then(|name| name.get(BOOT_TAG_LENGTH..BOOT_TAG_LENGTH + STORE_TAG_LENGTH)),
+        other_boot: false,
+    }
+}
+
+/// O2 and O3 over `exchanges` as the transcript of `executed`.
+fn closed_list_verdict(
+    operation: Operation,
+    executed: &Executed,
+    exchanges: Vec<Exchange>,
+) -> Result<(), Breach> {
+    let transcript = Transcript {
+        exchanges,
+        ..executed.transcript.clone()
+    };
+    closed_list::check(&expected_of(operation, executed), &transcript)
+}
+
+/// O3 (outcome half) to O9 over `exchanges` and `outcome` as the exec of `executed`.
+fn outcome_verdict(
+    operation: Operation,
+    executed: &Executed,
+    exchanges: Vec<Exchange>,
+    outcome: &Outcome,
+) -> Result<(), Breach> {
+    let transcript = Transcript {
+        exchanges,
+        ..executed.transcript.clone()
+    };
+    outcome_oracle::check(&Exec {
+        expected: expected_of(operation, executed),
+        boot_tag: "",
+        recorded: None,
+        transcript: &transcript,
+        outcome,
+    })
+}
+
+/// `exchange` with `reply`, built by `answer` from its call, and sent to `destination`.
+fn answered(
+    exchange: &Exchange,
+    destination: &str,
+    answer: impl FnOnce(&Message) -> zbus::Result<Message>,
+) -> Exchange {
+    let call = exchange.call.message.as_ref().expect("a parsed call");
+    let mut planted = exchange.clone();
+    planted.call.destination = Some(destination.to_owned());
+    planted.reply = Some(answer(call).expect("a reply"));
+    planted.injected = true;
+    planted
+}
+
+/// `exchange` answered by the race error of `SearchItems`, to `destination`.
+fn search_race(exchange: &Exchange, destination: &str) -> Exchange {
+    answered(exchange, destination, |call| {
+        Message::error(&call.header(), UNKNOWN_METHOD)
+            .sender(":1.7")
+            .build(&"race")
+    })
+}
+
+/// `exchange` answered by `/` (the race answer of `ReadAlias`), to `destination`.
+fn alias_race(exchange: &Exchange, destination: &str) -> Exchange {
+    answered(exchange, destination, |call| {
+        Message::method_return(&call.header())
+            .sender(":1.7")
+            .build(&path("/"))
+    })
+}
+
+fn sent_to(exchange: &Exchange, destination: &str) -> Exchange {
+    let mut sent = exchange.clone();
+    sent.call.destination = Some(destination.to_owned());
+    sent
+}
+
+// (a) At most RACE_REPEATS repeats: a fourth send of ReadAlias after four `/` is O2.
+#[test]
+fn a_fourth_send_of_the_first_call_is_outside_the_list() {
+    let honest = exec(&input(AVAILABLE, HONEST, 0, &[]));
+    let hello = honest.transcript.exchanges[0].clone();
+    let alias = &honest.transcript.exchanges[1];
+    let mut exchanges = vec![hello, alias_race(alias, SECRET_SERVICE_NAME)];
+    exchanges.extend((0..3).map(|_| alias_race(alias, ":1.7")));
+    assert_high(
+        closed_list_verdict(Operation::Available, &honest, exchanges),
+        "O2",
+        "no further call",
+    );
+}
+
+// (b) A repeat only after a race answer: ReadAlias again after a real collection is O2.
+#[test]
+fn a_repeat_after_an_answer_that_is_not_a_race_is_outside_the_list() {
+    let honest = exec(&input(CREATE, HONEST, 0, &[]));
+    let mut exchanges = honest.transcript.exchanges.clone();
+    let again = sent_to(&exchanges[1], ":1.7");
+    exchanges.insert(2, again);
+    assert_high(
+        closed_list_verdict(Operation::Create, &honest, exchanges),
+        "O2",
+        "the list allows OpenSession(plain)",
+    );
+}
+
+// (c) A search race error pins nothing: its repeat sent to `:1.7` instead of the well-known name is
+// O3.
+#[test]
+fn the_repeat_of_a_search_race_error_goes_to_the_well_known_name() {
+    let honest = exec(&input(READ, HONEST, 0, &[]));
+    let mut exchanges = honest.transcript.exchanges.clone();
+    let race = search_race(&exchanges[1], SECRET_SERVICE_NAME);
+    exchanges[1].call.destination = Some(":1.7".to_owned());
+    exchanges.insert(1, race);
+    assert_high(
+        closed_list_verdict(Operation::RawOutput, &honest, exchanges),
+        "O3",
+        "the first Secret Service call went to",
+    );
+}
+
+// (d) The last attempt is never healed: a call after the third race error is O3.
+#[test]
+fn nothing_follows_the_race_error_of_the_last_attempt() {
+    let honest = exec(&input(READ, HONEST, 0, &[]));
+    let search = &honest.transcript.exchanges[1];
+    let mut exchanges = vec![honest.transcript.exchanges[0].clone()];
+    exchanges.extend((0..3).map(|_| search_race(search, SECRET_SERVICE_NAME)));
+    exchanges.push(honest.transcript.exchanges[2].clone());
+    assert_high(
+        closed_list_verdict(Operation::RawOutput, &honest, exchanges),
+        "O3",
+        "followed a first reply without a sender or an error",
+    );
+}
+
+// (e) Only the first call repeats: the ReadAlias of the absence proof sent again after `/` is O2.
+#[test]
+fn a_read_alias_after_the_first_call_is_never_repeated() {
+    let honest = exec(&input(READ, HONEST, NAME_SEARCH_EMPTY, &[]));
+    let mut exchanges = honest.transcript.exchanges.clone();
+    let race = alias_race(&exchanges[2], ":1.7");
+    exchanges[2] = race.clone();
+    exchanges.insert(3, race);
+    assert_high(
+        closed_list_verdict(Operation::RawOutput, &honest, exchanges),
+        "O2",
+        "the list allows Get Service.Collections",
+    );
+}
+
+// (f) The `/` of a first ReadAlias pins its sender: the repeat sent to the well-known name is O3.
+#[test]
+fn the_repeat_of_a_read_alias_race_goes_to_the_pinned_owner() {
+    let honest = exec(&input(AVAILABLE, HONEST, 0, &[]));
+    let mut exchanges = honest.transcript.exchanges.clone();
+    let race = alias_race(&exchanges[1], SECRET_SERVICE_NAME);
+    exchanges[1].call.destination = Some(SECRET_SERVICE_NAME.to_owned());
+    exchanges.insert(1, race);
+    assert_high(
+        closed_list_verdict(Operation::Available, &honest, exchanges),
+        "O3",
+        "not to the pinned owner",
+    );
+}
+
+// (g) A repeat that finds no owner is OwnerLeft (holder r2 R4b): ServiceUnknown on the repeat of a
+// search race with any outcome but ServiceUnavailable is O4.
+#[test]
+fn a_missing_service_on_a_search_repeat_is_owner_left() {
+    let honest = exec(&input(READ, HONEST, 0, &[]));
+    let search = &honest.transcript.exchanges[1];
+    let exchanges = vec![
+        honest.transcript.exchanges[0].clone(),
+        search_race(search, SECRET_SERVICE_NAME),
+        answered(search, SECRET_SERVICE_NAME, |call| {
+            Message::error(&call.header(), SERVICE_UNKNOWN)
+                .sender(":1.7")
+                .build(&"gone")
+        }),
+    ];
+    let outcome = Outcome::Read {
+        result: Err(temporary(TemporaryReason::Unclassified)),
+        out: vec![0; 32],
+    };
+    assert_high(
+        outcome_verdict(Operation::RawOutput, &honest, exchanges, &outcome),
+        "O4",
+        "an owner that left at step 3",
+    );
+}
+
+/// The honest exchanges of `executed` after a healed race error of its first call, a search.
+fn after_a_healed_search_race(executed: &Executed) -> Vec<Exchange> {
+    let mut exchanges = executed.transcript.exchanges.clone();
+    let race = search_race(&exchanges[1], SECRET_SERVICE_NAME);
+    exchanges.insert(1, race);
+    exchanges
+}
+
+#[test]
+fn a_healed_race_then_an_honest_absence_is_key_missing() {
+    let honest = exec(&input(READ, HONEST, NAME_SEARCH_EMPTY, &[]));
+    assert_eq!(
+        error_of(&honest),
+        Some(FactorSourceError::KeyLost(KeyLossReason::KeyMissing))
+    );
+    let exchanges = after_a_healed_search_race(&honest);
+    assert_eq!(
+        closed_list_verdict(Operation::RawOutput, &honest, exchanges.clone()),
+        Ok(())
+    );
+    assert_eq!(
+        outcome_verdict(Operation::RawOutput, &honest, exchanges, &honest.outcome),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_healed_race_then_an_honest_delete_is_deleted() {
+    let honest = exec(&input(REMOVE, HONEST, 0, &[]));
+    assert_eq!(honest.outcome, Outcome::Removed(Ok(Removal::Deleted)));
+    let exchanges = after_a_healed_search_race(&honest);
+    assert_eq!(
+        closed_list_verdict(Operation::Remove, &honest, exchanges.clone()),
+        Ok(())
+    );
+    assert_eq!(
+        outcome_verdict(Operation::Remove, &honest, exchanges, &honest.outcome),
+        Ok(())
+    );
+}
+
+/// `exchange` answered by a method return with `body`, from `sender` when one is given.
+fn returned_with<Body: zbus::export::serde::Serialize + zbus::DynamicType>(
+    exchange: &Exchange,
+    sender: Option<&str>,
+    body: &Body,
+) -> Exchange {
+    let destination = exchange.call.destination.clone().unwrap_or_default();
+    answered(exchange, &destination, |call| {
+        let reply = Message::method_return(&call.header());
+        match sender {
+            Some(name) => reply.sender(name).build(body),
+            None => reply.build(body),
+        }
+    })
+}
+
+// (h) After a healed search race the repeat's reply is the first reply: one without a sender ends the
+// operation as Temporary(Unclassified), and an Ok after it is O3.
+#[test]
+fn a_first_reply_without_a_sender_after_a_healed_race_ends_the_operation() {
+    let honest = exec(&input(READ, HONEST, 0, &[]));
+    let search = &honest.transcript.exchanges[1];
+    let one_match = (
+        vec![path("/org/freedesktop/secrets/collection/login/1")],
+        no_paths(),
+    );
+    let exchanges = vec![
+        honest.transcript.exchanges[0].clone(),
+        search_race(search, SECRET_SERVICE_NAME),
+        returned_with(search, None, &one_match),
+    ];
+    assert_high(
+        outcome_verdict(Operation::RawOutput, &honest, exchanges, &honest.outcome),
+        "O3",
+        "a first reply without a sender ended as",
+    );
+}
+
+/// The honest absence of `operation`, cut after its absence-proof `ReadAlias`, with the name search
+/// answered by `:1.7` in a body that does not decode as a search.
+fn an_undecoded_search_then_the_absence_proof(operation: u8) -> (Executed, Vec<Exchange>) {
+    let honest = exec(&input(operation, HONEST, NAME_SEARCH_EMPTY, &[]));
+    let mut exchanges = honest.transcript.exchanges.clone();
+    assert_eq!(exchanges[2].call.member, "ReadAlias", "the absence proof");
+    exchanges[1] = returned_with(&exchanges[1], Some(":1.7"), &"not a listing");
+    exchanges.truncate(3);
+    (honest, exchanges)
+}
+
+// (i) A name search that does not decode allows no further call (SL-ADV-0459-r3 finding 3): the
+// absence proof after it is O2, on a read and on a removal.
+#[test]
+fn a_read_walks_no_absence_proof_after_an_undecoded_search() {
+    let (honest, exchanges) = an_undecoded_search_then_the_absence_proof(READ);
+    assert_high(
+        closed_list_verdict(Operation::RawOutput, &honest, exchanges),
+        "O2",
+        "no further call",
+    );
+}
+
+#[test]
+fn a_removal_walks_no_absence_proof_after_an_undecoded_search() {
+    let (honest, exchanges) = an_undecoded_search_then_the_absence_proof(REMOVE);
+    assert_high(
+        closed_list_verdict(Operation::Remove, &honest, exchanges),
+        "O2",
+        "no further call",
+    );
 }

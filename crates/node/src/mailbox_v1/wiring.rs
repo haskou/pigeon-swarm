@@ -9,8 +9,8 @@ use libp2p::PeerId;
 use pigeon_crypto::clock::Clock;
 
 use super::{
-    MailboxV1Service, WriteParts, WriteService, WriteSetupError,
-    replay::{NoConfirms, ReplayWindowError},
+    ConfirmParts, ConfirmService, ConfirmSetupError, MailboxV1Service, WriteParts, WriteService,
+    WriteSetupError, replay::ReplayWindowError,
 };
 use crate::{
     challenge::{ChallengeBook, ChallengeSetupError},
@@ -54,6 +54,9 @@ pub enum MailboxV1WiringError {
     /// The stand-in write key could not be made.
     #[error(transparent)]
     WriteSetup(#[from] WriteSetupError),
+    /// The stand-in mailbox key of the confirm could not be made.
+    #[error(transparent)]
+    ConfirmSetup(#[from] ConfirmSetupError),
 }
 
 /// What `/pigeon/mailbox/1` is made of: the service for the node, and the intro
@@ -68,12 +71,17 @@ pub struct MailboxV1Parts {
 /// Builds the service of `/pigeon/mailbox/1`: `Register` under the owner's
 /// admission policy (closed unless `--allow-new-mailboxes`), `Get` under the
 /// mailbox key, `Put` under the write proof within `--put-replay-window-secs`,
-/// the intro requests over the intro queues, and the device-linking requests
-/// over the in-memory linking registry (ADR 0025 §2.6), all over the one
-/// challenge book that `--challenge-*` and `--max-challenges*` size.
+/// `ConfirmMailbox` under the mailbox key within the same window, the intro
+/// requests (`ConfirmIntro` included) over the intro queues, and the
+/// device-linking requests over the in-memory linking registry (ADR 0025
+/// §2.6), all over the one challenge book that `--challenge-*` and
+/// `--max-challenges*` size.
 ///
-/// Nothing is confirmed on a node yet (PS-162 adds the confirm), so the confirm
-/// floor and the confirmed set read as empty ([`NoConfirms`]).
+/// The confirm floor and the confirmed set are the store's own tables
+/// (`SqliteMailboxStore` is the [`ConfirmState`](super::replay::ConfirmState)),
+/// so the write check reads, and a confirm changes, the state that survives a
+/// restart, in the file and under the lock of the blobs it deletes (ADR 0021
+/// section 2.8, audit A02).
 ///
 /// # Errors
 /// [`MailboxV1WiringError`] when a limit is refused or the intro database cannot
@@ -116,12 +124,19 @@ pub fn build(
         },
     }));
     let reads = MailboxReadAuth::new(store.clone(), challenges)?;
+    let window = config.write.replay_window()?;
     let writes = WriteService::new(WriteParts {
         registry: store.clone(),
         store: store.clone(),
-        confirms: Arc::new(NoConfirms),
+        confirms: store.clone(),
         clock: clock.clone(),
-        window: config.write.replay_window()?,
+        window,
+    })?;
+    let confirms = ConfirmService::new(ConfirmParts {
+        registry: store.clone(),
+        confirms: store.clone(),
+        clock: clock.clone(),
+        window,
     })?;
     let service = MailboxV1Service::new(
         RegistrationService::new(store.clone(), config.admission_policy()),
@@ -130,7 +145,8 @@ pub fn build(
         store.clone(),
     )
     .serving_intro(intro.clone())
-    .serving_linking(linking);
+    .serving_linking(linking)
+    .serving_confirms(Arc::new(confirms));
     Ok(MailboxV1Parts { service, intro })
 }
 

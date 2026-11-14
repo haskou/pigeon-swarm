@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `SQLite` adapter: one database file, one connection, two responsibilities.
+//! `SQLite` adapter: one database file, one connection, three responsibilities.
 //!
 //! [`SqliteMailboxStore`] implements the [`MailboxStore`](super::MailboxStore)
-//! port in `blobs` and the
+//! port in `blobs`, the
 //! [`MailboxRegistry`](crate::registry::MailboxRegistry) port in `registry`
-//! (its tables and the step from the v0 schema are in `registry_schema`).
-//! Both share the connection opened here, so a blob write and a registration
-//! are serialized by the same lock and the same `SQLite` file.
+//! (its tables and the schema number are in `registry_schema`) and
+//! the [`ConfirmState`](crate::mailbox_v1::replay::ConfirmState) port in
+//! `confirm` (the floor and the confirmed set, ADR 0021 section 2.8). All three
+//! share the connection opened here, so a blob write, a confirm and a
+//! registration are serialized by the same lock and the same `SQLite` file.
 
 mod blobs;
+mod confirm;
 mod registry;
 mod registry_schema;
 mod stand_in;
@@ -43,8 +46,13 @@ pub struct SqliteMailboxStore {
     stand_in: StandInRecord,
 }
 
-/// State behind the lock: the connection and the blob byte totals that the
-/// quota check reads on every write (kept in memory, restored on open).
+/// State behind the lock: the connection and the byte totals that the quota
+/// check reads on every write (kept in memory, restored on open). A total is
+/// the bytes of the blobs plus [`CONFIRMED_ENTRY_BYTES`] per entry of the
+/// confirmed set (ADR 0021 section 2.8, "Cap of the confirmed set"), so a
+/// mailbox that confirms and refills stays within its own byte cap.
+///
+/// [`CONFIRMED_ENTRY_BYTES`]: crate::mailbox_v1::replay::CONFIRMED_ENTRY_BYTES
 ///
 /// Both totals are read and changed only under this lock, which `put` holds
 /// across its transaction, and only after the transaction committed, so a
@@ -84,8 +92,9 @@ impl SqliteMailboxStore {
     ///
     /// Applies the storage policy of [`crate::storage_policy`] (`secure_delete`
     /// on, rollback journal and no WAL, `synchronous = FULL`, temporary files
-    /// in memory) and reads it back: a database written by an earlier node in
-    /// WAL mode is switched to the rollback journal. A second handle (another
+    /// in memory) and reads it back: a database of this schema left in WAL mode
+    /// is switched to the rollback journal. A database of any other schema is
+    /// refused before that, and left as it is. A second handle (another
     /// process) can open the file for inspection; writes are serialized by
     /// `SQLite`'s lock.
     ///
@@ -108,17 +117,19 @@ impl SqliteMailboxStore {
         // Before the first write (journal mode, tables): a database this node
         // does not know is refused as it is, not changed first.
         registry_schema::refuse_unknown_schema(&conn)?;
-        // Applied and read back before the first write: the step below drops
-        // tables, and a dropped blob must not stay in a free page (PS-559).
+        // Applied and read back before the first write, so no page of this
+        // database is ever written under another policy (PS-559).
         storage_policy::apply_policy(&conn)?;
         storage_policy::verify_policy(&conn)?;
-        // Before the blob tables are created: the step from schema 0 or 2 drops
-        // a `blobs` table that has no write proofs, and the new layout (with
-        // its unique index on the digest) is created in its place. It also runs
-        // before the byte total is read, which must not count those blobs.
+        // Creates the registry tables of a new file; the blob and confirm
+        // tables follow. All of it runs before the byte total is read.
         registry_schema::prepare(&mut conn)?;
         conn.execute_batch(blobs::SCHEMA)?;
-        let stored = blobs::stored_bytes(&conn)?;
+        conn.execute_batch(confirm::SCHEMA)?;
+        let mut stored = blobs::stored_bytes(&conn)?;
+        // The confirmed set counts with the same formula a confirm keeps it by,
+        // so the share check below and the quota see what a mailbox holds.
+        confirm::add_set_bytes(&conn, &mut stored)?;
         // The first `current` of a new count reads `data_version` and then counts.
         let mut registered = RegisteredCount::default();
         let held = registered.current(&conn)?;

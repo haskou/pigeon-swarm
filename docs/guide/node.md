@@ -146,7 +146,7 @@ meaning and what validation refuses.
 | `--max-directory-jobs <n>` | `PIGEON_MAX_DIRECTORY_JOBS` | 256 | Directory requests in flight for each of two classes, publishes and fetches; a request over its class bound is dropped without an answer. 1 to 2048, and greater than `--max-concurrent-record-verifications` plus `--max-queued-record-verifications`. |
 | `--max-concurrent-publishes-per-prefix <n>` | `PIGEON_MAX_CONCURRENT_PUBLISHES_PER_PREFIX` | 2, or the verification limit when that is smaller | Publish requests one source prefix may have in flight, from the moment the node takes the request until the answer is taken; a publish over the share is dropped without an answer. At least 1 and at most `--max-concurrent-record-verifications`. See [Limits on record verification](#limits-on-record-verification). |
 | `--max-mailbox-register-jobs <n>` | `PIGEON_MAX_MAILBOX_REGISTER_JOBS` | 16 | `Register` requests in flight on the blocking pool; a request over the bound is dropped without an answer (see [Mailbox jobs and the Register rate](#mailbox-jobs-and-the-register-rate)). 1 to 256. |
-| `--max-mailbox-write-jobs <n>` | `PIGEON_MAX_MAILBOX_WRITE_JOBS` | 32 | Requests that can change a stored row (`Put`, `PutIntro`, `ReadIntro`, and the linking publish, close and confirm) in flight; a request over the bound is dropped without an answer. 1 to 512. |
+| `--max-mailbox-write-jobs <n>` | `PIGEON_MAX_MAILBOX_WRITE_JOBS` | 32 | Requests that can change a stored row (`Put`, `PutIntro`, `ReadIntro`, `ConfirmMailbox`, `ConfirmIntro`, and the linking publish, close and confirm) in flight; the two confirms take at most half of them (at least 1); a request over the bound is dropped without an answer. 1 to 512. |
 | `--max-mailbox-read-jobs <n>` | `PIGEON_MAX_MAILBOX_READ_JOBS` | 32 | Requests that read (`Get`, `ReserveIntro`, `FetchLinkingBundle` and every challenge; `ReserveIntro` and `FetchLinkingBundle` first delete the intro queues that expired) in flight; a request over the bound is dropped without an answer. 1 to 512. |
 | `--register-burst-per-prefix <n>` | `PIGEON_REGISTER_BURST_PER_PREFIX` | 64 | `Register` requests one source prefix may send at once after being idle: one linking device in every network. 1 to 1024. |
 | `--registers-per-hour-per-prefix <n>` | `PIGEON_REGISTERS_PER_HOUR_PER_PREFIX` | 60 | `Register` requests one source prefix gets per hour; a request over the rate is dropped without an answer, before any signature check. 1 to 3600. |
@@ -296,8 +296,13 @@ that another needs:
 
 - **Register**: `Register` (`--max-mailbox-register-jobs`, default 16).
 - **Write**: every request that may change a stored row: `Put`, `PutIntro`,
-  `ReadIntro` (it deletes the rows of expired blobs), and the linking publish,
-  close and confirm (`--max-mailbox-write-jobs`, default 32).
+  `ReadIntro` (it deletes the rows of expired blobs), `ConfirmMailbox` and
+  `ConfirmIntro` (they delete blobs), and the linking publish, close and confirm
+  (`--max-mailbox-write-jobs`, default 32). `ConfirmMailbox` and `ConfirmIntro`
+  together hold at most half of these places, and at least one: 16 at the
+  default. A confirm takes its part of that half first and then a write place, so
+  a flood of confirms always leaves the other half to `Put` and the other writes.
+  With `--max-mailbox-write-jobs 1` the one place is shared by all of them.
 - **Read**: `Get`, `ReserveIntro`, `FetchLinkingBundle` and every challenge
   (`--max-mailbox-read-jobs`, default 32). `ReserveIntro` and `FetchLinkingBundle`
   first delete the intro queues that have expired, as the periodic sweep does:
@@ -366,13 +371,13 @@ counted against them.
   one try, for the peer it was issued to and for `--challenge-ttl-secs`;
   `--max-challenges` and `--max-challenges-per-peer` bound how many are open.
   Reading does not delete the blobs.
+- `ConfirmMailbox` deletes blobs the reader has processed: see
+  [Confirming read blobs](#confirming-read-blobs).
 
 - `Put` writes a blob: see [Writing to a mailbox](#writing-to-a-mailbox).
 
-- `ReserveIntro`, `PutIntro`, `ReadIntro` and the challenge for reading an
-  intro queue: see [Intro queues](#intro-queues).
-
-The confirm of intro blobs is not on the wire yet.
+- `ReserveIntro`, `PutIntro`, `ReadIntro`, `ConfirmIntro` and the challenge for
+  reading an intro queue: see [Intro queues](#intro-queues).
 
 A request that is not a request of the protocol (too large, not protobuf, not in
 its one canonical form, or a challenge for the intro ticket purpose, which only
@@ -392,15 +397,14 @@ node's floor. The mailbox quota and the closed switch have codes of their own, b
 answers them only to a request that carries a record with a valid signature
 under the mailbox key, so only the holder of a validly signed record sees them.
 
-The mailbox database has a schema number. A node that opens a database written
-by `/pigeon/mailbox/0` (schema 0, mailboxes registered with a device key) drops
-those registrations and every blob it stored, and logs one warning with the
-counts. A database of schema 2 (registrations of this protocol, blobs stored
-without a write proof) loses its blobs the same way and keeps its
-registrations. Every blob this node stores keeps the write proof that admitted
-it, so a blob without one cannot be checked and is not kept. This happens
-once: the next start finds schema 3 and logs nothing. A database with any other
-schema number is refused at start and left as it is.
+The mailbox database has a schema number, 4. A new data directory gets that
+schema directly. There is no upgrade from an older layout: a node that opens a
+`mailboxes.db` of any other schema number (a database of an older node, or one
+written by a newer node) stops at start with `unsupported mailbox database
+schema <number>: this node reads schema 4` and leaves the file exactly as it
+is, with nothing dropped and nothing created. To start over, stop the node and
+remove `mailboxes.db` with its `-wal` and `-shm` files; the mailboxes and blobs
+it held are lost.
 
 **How `mailboxes.db` is stored.** The file holds blobs that other people sealed
 for the mailbox owners. It is written with the same four settings as `intro.db`,
@@ -445,15 +449,19 @@ order, and stores nothing until the signature verified:
    proof made for another mailbox, another blob or another timestamp are all
    answered `DENIED`, the same answer, so it does not tell a prober which
    mailboxes exist.
-4. A timestamp below the mailbox's confirm floor, and a blob in its confirmed
-   set, are `DENIED`. Nothing is confirmed on a node yet, so both are empty
-   today.
-5. A blob the mailbox already holds is answered as stored and kept once (the
-   sender's own retry).
+4. A blob the mailbox already holds (the sender's own retry), and a blob its
+   reader already confirmed (see [Confirming read blobs](#confirming-read-blobs)),
+   are answered as stored, and nothing is stored, from a client or a replica.
+   The answer is the same, so a relay that sends a write again cannot learn
+   whether the reader confirmed it.
+5. Without replica treatment, a timestamp below the mailbox's confirm floor is
+   `DENIED`.
 6. The limits come last, after the proof: the blob count of the mailbox
    (`--max-blobs-per-mailbox`), the bytes of the mailbox (its share, below) and
    the node total (`--max-total-bytes`). A mailbox that is over one of them
-   answers `QUOTA_EXCEEDED` only to its writer, and nothing is deleted.
+   answers `QUOTA_EXCEEDED` only to its writer, and nothing is deleted. Step 4
+   is checked before them, so a confirmed blob is answered as stored even when
+   the mailbox is full.
 
 The node keeps the timestamp and the signature (72 bytes) with each blob, so a
 replica can verify the write later. A `Put` for an unknown mailbox costs the
@@ -513,12 +521,50 @@ mailboxes. When `--max-mailboxes` leaves too little, raise
 `--max-total-bytes` to the value the message gives or lower `--max-mailboxes` to
 the most it gives.
 
-The node does not delete mailbox blobs, so a mailbox that reached its share
-stays full. The intro queues are not counted: their blobs live in `intro.db`,
+The node deletes a mailbox blob only when its reader confirms it, so a mailbox
+that reached its share stays full until then. The digests the reader confirmed
+count in the share too (below). The intro queues are not counted: their blobs live in `intro.db`,
 with the budget of `--intro-budget-bytes`, which draws neither on the share of a
 mailbox nor on `--max-total-bytes`. The most blob data on disk is therefore
 `--max-total-bytes` plus the intro budget (17/16 of `--max-total-bytes` at the
 defaults), without the overhead of the database file.
+
+### Confirming read blobs
+
+After it has read and processed blobs, the reader sends `ConfirmMailbox`: the
+mailbox id, its own time in milliseconds, the digests of 1 to 64 blobs and a
+signature by the mailbox key over all of them. Any connection may send it, a
+replica too: the signature, not the connection, proves it. The node checks, in
+this order:
+
+1. A time more than `--put-replay-window-secs` ahead of the node's clock is
+   answered `TIMESTAMP_REFUSED` with the node's time, for any mailbox. There is no lower
+   limit, so a late confirm from a replica still applies.
+2. One signature check, against the mailbox key of the registration, or against
+   a key nobody holds when the node has no registration for that mailbox. A
+   mailbox the node does not hold, a removed one and a signature by another key
+   are all `DENIED`, the same answer at the same cost, and change nothing.
+3. The node deletes the named blobs of that mailbox (only that one), raises its
+   confirm floor to the confirm's time minus twice `--put-replay-window-secs`
+   (it never moves down), and
+   remembers the digests (its confirmed set), all in one write to the database.
+   The answer is the same empty `ConfirmMailbox` whether or not a named blob was
+   held. A confirm the node already applied changes nothing and writes nothing.
+
+The confirmed set keeps each digest for 7 days from the confirm's time (or
+three times `--put-replay-window-secs` if that is longer), so a
+replica that sends a confirmed blob late does not store it again. Each digest
+takes 40 bytes of the mailbox's share; when the set holds
+`--max-blobs-per-mailbox` digests, or the share is full, the oldest are dropped.
+When digests are dropped for room, the node also remembers the newest time it
+dropped, and a confirm at or before that time stores no new digest (it still
+deletes its blobs), so sending an old confirm again cannot push newer digests
+out. A confirm that changes nothing (no higher floor, no blob to delete, no new
+digest) also drops nothing, even when the set is over its limits. An expired
+digest is removed only by that mailbox's next confirm that changes
+something; until then it counts in the mailbox's share and in the node total, so
+an idle mailbox keeps its expired digests. A confirm is never refused for room. The floor and the set are in
+`mailboxes.db` and survive a restart.
 
 ## Intro queues
 
@@ -541,7 +587,18 @@ it, through a node that holds that device's one-time prekeys (the device's
 
 Every refusal other than a full queue is `DENIED`, the same answer for a limiter
 that said no, a node that is not the custodian, an unknown device and a revoked
-key. The confirm that deletes read blobs is not on the wire yet.
+key.
+
+- `ConfirmIntro` deletes intro blobs the device has read: under a fresh "intro
+  read" challenge it names 1 to 64 blobs and signs them with its device key,
+  bound to this node's peer id. Only a device this node holds prekeys for (it is
+  the custodian of its join) can confirm; a temporary linking queue has its own
+  confirm (see [Device linking](#device-linking)). Only blobs that `ReadIntro`
+  would return now are deleted, and their writers' share comes back. A bad
+  proof, another device's key, an unknown or revoked device and a spent
+  challenge are all `DENIED` and delete nothing; a confirm that names nothing
+  the queue holds writes nothing and gets the same empty answer as one that
+  deleted.
 
 The blobs live in `intro.db`, which is not the mailbox database and does not draw
 on `--max-total-bytes`. The file uses `secure_delete` and a rollback journal (no

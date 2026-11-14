@@ -13,15 +13,17 @@ use crate::linking_witness;
 use std::{fs, num::NonZeroU64, time::Duration};
 
 use common::mailbox_owner::seed_blob;
-use intro_common::{BUCKET, GOOD_PROOF, Harness, KIB, MIB, queue_key, requester, settings};
+use intro_common::{
+    BUCKET, GOOD_PROOF, Harness, KIB, MIB, names_of, queue_key, requester, settings,
+};
 use libp2p::PeerId;
 use linking_witness::Temporary;
 use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, mailbox_write_proof::MailboxWriteProof};
 use pigeon_node::{
     connection_gate::SourcePrefix,
     intro::{
-        IntroBlobId, IntroStore, PutOutcome, QueueKind, ReadOutcome, Requester, ReserveOutcome,
-        ports::IntroQueueKeys as _,
+        ConfirmOutcome, IntroBlobId, IntroStore, PutOutcome, QueueKind, ReadOutcome, Requester,
+        ReserveOutcome, ports::IntroQueueKeys as _,
     },
     store::{
         MailboxStore as _, MemoryMailboxStore, ProvenBlob, PutOutcome as MailboxPut,
@@ -128,8 +130,9 @@ fn a_confirm_releases_the_share_and_a_write_is_accepted_again() {
     custodian_of_many(&harness);
     let who = requester(1);
     fill_share(&harness, &who);
-    let ids = read_ids(&harness, 1);
-    assert_eq!(harness.service.confirm(&[1; 32], 1, &ids).unwrap(), 1);
+    let names = names_of(harness.read_names(1, 1));
+    assert_eq!(harness.confirm(1, 1, &names), ConfirmOutcome::Confirmed);
+    assert_eq!(read_ids(&harness, 1).len(), 0);
     assert_eq!(harness.service.prefix_bytes(who.prefix), 768 * KIB as u64);
     assert_eq!(harness.write(&who, 1, 5, BUCKET), PutOutcome::Stored);
 }
@@ -488,13 +491,22 @@ fn a_confirm_of_the_restored_blobs_gives_the_allowance_back() {
     let harness = restarted_node(&path);
     let who = requester(10);
     assert!(is_held_to_one_largest_blob(&harness, &who, 2));
-    let ids = read_ids(&harness, 1);
-    assert_eq!(harness.service.confirm(&[1; 32], 1, &ids[..2]).unwrap(), 2);
+    let names = harness.read_names(1, 1);
+    assert_eq!(names.len(), 4);
+    assert_eq!(
+        harness.confirm(1, 1, &names_of(names[..2].to_vec())),
+        ConfirmOutcome::Confirmed
+    );
+    assert_eq!(read_ids(&harness, 1).len(), 2);
     // Half of the restored bytes are gone: the allowance is 512 KiB, and the
     // prefix holds 256 KiB + 16 KiB (the refused write was not stored).
     assert_eq!(harness.write(&who, 1, 4, 256 * KIB), PutOutcome::Stored);
     assert_eq!(harness.write(&who, 1, 5, BUCKET), PutOutcome::QuotaExceeded);
-    assert_eq!(harness.service.confirm(&[1; 32], 1, &ids[2..]).unwrap(), 2);
+    assert_eq!(
+        harness.confirm(1, 1, &names_of(names[2..].to_vec())),
+        ConfirmOutcome::Confirmed
+    );
+    assert_eq!(read_ids(&harness, 1).len(), 0);
     assert_eq!(harness.write(&who, 1, 5, 256 * KIB), PutOutcome::Stored);
 }
 

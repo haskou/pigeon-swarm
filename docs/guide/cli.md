@@ -380,12 +380,26 @@ password is wrong:
   It is refused, with the profile kept and nothing sent, when the profile was not
   made by a recovery, when the node's list does not name this device as the only
   active holder of its id, when the profile published its keys already, when the
-  publication in progress was signed for another node (the batch is signed for one
-  node only: run `--resume` against that node), and when the node answers the
-  repeat with a refusal. A bundle that a node answers as `STALE` with a floor
-  beyond the re-sign window is ended by `--give-up` (see below). A publication
-  pending for a node that never comes back has no way out in this version (ADR
-  0014 section 8, the amendment of 2026-11-11).
+  publication in progress was signed for another node and that node first
+  refused less than 24 hours ago (the batch is signed for one node only: run
+  `--resume` against that node, or against this one again at the time the
+  refusal names), and when the node answers the repeat with a refusal. A bundle
+  that a node answers as `STALE` with a floor beyond the re-sign window is ended
+  by `--give-up` (see below).
+- A publication pending for a node that never comes back moves. The first
+  `--resume` against another node is refused with nothing sent, and the profile
+  keeps the time of that first refusal; a later refusal never moves it, and
+  setting the clock back only makes the wait longer. From 24 hours after it,
+  `--resume` against another node of the account checks that this device is not
+  removed and that the node's list names it, then signs a fresh batch of new
+  one-time prekeys for that node (the bundle is sent as it was signed) and
+  publishes it. The private keys of a batch that a fresh one replaced are kept
+  30 days after the fresh batch is published, so a first message that used one
+  of them can still be read, and are wiped at the first opening of the profile
+  after that; a key once wiped is never published again. After such a
+  publication `--resume` prints, on standard error, `the keys are published at
+  <node>; the private keys of the batch they replace are kept until <time>
+  (Unix seconds) and wiped at the first open after that`.
 
 ### A publication stuck beyond the re-sign window
 

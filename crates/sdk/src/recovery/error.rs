@@ -17,7 +17,10 @@ use crate::{
     error::{SdkError, TransportError},
     identity::ReconcileError,
     new_device_draft::PublishKeysError,
-    profile::{ProfileError, pending_publication::DeviceNotListed},
+    profile::{
+        ProfileError,
+        pending_publication::{DeviceNotListed, ForAnotherNode},
+    },
 };
 
 /// Why a recovery from the seed stopped.
@@ -130,21 +133,28 @@ pub enum RecoveryError {
     ListingNotConfirmed,
     /// A publication of the bundle and the one-time prekeys was started for
     /// another node than the one the resume reached: its batch is signed for
-    /// that node only (ADR 0014 section 2.6 rules 1 and 3). Nothing was sent
-    /// and the publication is kept; resume against the node `node_address`
-    /// names (the address the first attempt connected to) and `node_peer_id`
-    /// identifies. Both are public data; the message names the address, so a
-    /// client that shows only the message (the CLI) still tells the user where
-    /// to resume.
+    /// that node only (ADR 0014 section 2.6 rules 1 and 3). Nothing was signed
+    /// or sent and the publication is kept; resume against the node
+    /// `node_address` names (the address the first attempt connected to) and
+    /// `node_peer_id` identifies, or against this node at or after
+    /// `may_move_after` (Unix seconds, 24 hours after the first refusal by
+    /// another node), when the device signs a fresh batch for it (ADR 0014
+    /// section 2.9, exit O1). All public data; the message names the address and
+    /// the time, so a client that shows only the message (the CLI) still tells
+    /// the user where and when to resume.
     #[error(
         "the publication in progress was signed for another node, at {node_address}; nothing \
-         was sent: resume against that node"
+         was sent: resume against that node, or against this one at or after {may_move_after} \
+         (Unix seconds), when this device signs a fresh batch for it"
     )]
     PublicationForAnotherNode {
         /// The address of the node the publication was signed for.
         node_address: String,
         /// The peer id of that node.
         node_peer_id: Vec<u8>,
+        /// From this Unix second on, a resume at another node moves the
+        /// publication there.
+        may_move_after: u64,
     },
     /// The exit of a stuck publication
     /// ([`give_up_stuck_publication`](super::RecoveryCandidate::give_up_stuck_publication))
@@ -244,6 +254,16 @@ impl From<DeviceNotListed> for RecoveryError {
     /// signed again, is a listing that is not confirmed: nothing was signed.
     fn from(_: DeviceNotListed) -> Self {
         Self::ListingNotConfirmed
+    }
+}
+
+impl From<ForAnotherNode> for RecoveryError {
+    fn from(refusal: ForAnotherNode) -> Self {
+        Self::PublicationForAnotherNode {
+            node_address: refusal.node_address,
+            node_peer_id: refusal.node_peer_id,
+            may_move_after: refusal.may_move_after,
+        }
     }
 }
 

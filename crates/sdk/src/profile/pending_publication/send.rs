@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one sender of a kept publication: the signed bundle, then the signed
-//! batch, then the deletion of the record (cards PS-817 and PS-738; ADR 0014
+//! batch, then the finish (the record deleted, retired keys stamped) (cards PS-817 and PS-738; ADR 0014
 //! sections 2.6 and 2.9; ADR 0027 section 2.4).
 //!
 //! The linking tail (`new_device_draft::publish`) and the recovery
@@ -10,11 +10,15 @@
 //! before that leaves the record and the kept keys, and the next call sends the
 //! same bytes again.
 
-use pigeon_crypto::identity_records::AccountKeys;
+use pigeon_crypto::{clock::Clock, identity_records::AccountKeys};
+use pigeon_store::private_prekeys;
 
 use super::{
-    PendingPublication,
+    PendingPublication, RECORD_NAME,
     exits::{self, DeviceNotListed, Stale},
+    first_refusal,
+    retired::StoredRetired,
+    unix_seconds,
 };
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
@@ -47,6 +51,10 @@ pub(crate) struct Sent {
 /// second `STALE` answer is [`ProfileError::PublicationNodeFault`]. A re-signed
 /// bundle goes with a new batch, which counts as the one re-sign of the batch.
 ///
+/// The finish (the record deleted, the retired keys of a replaced batch stamped)
+/// takes its time from `clock`; a clock at or before 1970 leaves the record, and
+/// the next call sends the same bytes again.
+///
 /// The error type is the caller's own, so that each path keeps the variants it
 /// had: `E` takes a refusal or a failed request as [`SdkError`], a record that
 /// cannot be deleted as [`ProfileError`], and a list that does not list the
@@ -57,11 +65,12 @@ pub(crate) struct Sent {
 /// request that fails or that the node refuses; the errors of `exits::resign`
 /// for a `STALE` answer; [`ProfileError`] when the record cannot be deleted (the
 /// record then stays and the next publication sends the same bytes again, which
-/// the node answers as applied).
+/// the node answers as applied); [`SdkError::ClockUnusable`] at the finish, with
+/// the record kept the same way.
 pub(crate) async fn send_publication<N, E>(
     directory: &mut DirectoryClient<N>,
     profile: &Profile,
-    keys: &AccountKeys,
+    (keys, clock): (&AccountKeys, &dyn Clock),
     pending: PendingPublication,
 ) -> Result<Sent, E>
 where
@@ -118,9 +127,52 @@ where
                 .map_err(|error| exits::after_resign::<E>(error, &pending))?
         }
     };
-    profile.finish_publication()?;
+    let finished_at = unix_seconds(clock).ok_or(SdkError::ClockUnusable)?;
+    profile.finish_publication(finished_at)?;
     Ok(Sent {
         receipt,
         signed_again,
     })
+}
+
+impl Profile {
+    /// The node took both messages at `now` (Unix seconds): deletes the record
+    /// and the first refusal, and stamps `now` on every retired one-time key of
+    /// a replaced batch that waited for this publication (`retired`), in one
+    /// transaction. The 30 days of those keys start here, never at signing.
+    ///
+    /// # Errors
+    /// [`ProfileError::RetiredPrekeysMalformed`] for a damaged list;
+    /// [`ProfileError::PublicationChanged`] when the list changed meanwhile;
+    /// [`ProfileError::Store`] when the write fails. The record then stays and
+    /// the next publication sends the same bytes again, which the node answers
+    /// as applied. Its one product caller is [`send_publication`].
+    pub(super) fn finish_publication(&self, now: u64) -> Result<(), ProfileError> {
+        let retired = StoredRetired::read(&self.database)?;
+        let stamped = if retired.list.is_empty() {
+            retired.list.clone()
+        } else {
+            retired.list.stamped(now, &self.held_one_time_ids()?)
+        };
+        let record = StoredRetired::encoded(&stamped)?;
+        self.database
+            .transaction(|transaction| {
+                transaction.delete(RECORD_NAME)?;
+                first_refusal::clear_in(transaction)?;
+                retired.write_in(transaction, record.as_deref())
+            })
+            .map_err(exits::publication_changed)
+    }
+
+    /// The ids of the one-time prekeys the sealed set holds (none without a set).
+    fn held_one_time_ids(&self) -> Result<Vec<u32>, ProfileError> {
+        Ok(private_prekeys::load(
+            &self.database,
+            &self.root_key,
+            self.device.registration_id(),
+            self.device_id,
+        )?
+        .map(|held| held.one_time_prekey_ids())
+        .unwrap_or_default())
+    }
 }

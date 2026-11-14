@@ -52,7 +52,11 @@
 //! made for another node than the one asked is refused
 //! ([`PublishKeysError::PendingForAnotherNode`]): its batch is signed for the
 //! first node only (ADR 0014 section 2.6), so the retry goes to that node, and
-//! the error names its address and peer id, kept in the record.
+//! the error names its address and peer id, kept in the record, and the time
+//! from which another node is served. At or after 24 hours from the first such
+//! refusal, the call at the other node, whose list step 2 verified, signs a
+//! fresh batch for it after a second check of its list and sends the kept bundle
+//! bytes (exit O1 of `profile::pending_publication::exits`).
 //!
 //! The seed is only borrowed (`Linked` lends it), so the bundle is built with
 //! the same pieces `pigeon_core::recovery::recovery_bundle` and
@@ -82,7 +86,8 @@ use crate::{
     profile::{
         Profile, ProfileError,
         pending_publication::{
-            DeviceNotListed, PendingPublication, PublicationState, send_publication,
+            DeviceNotListed, ForAnotherNode, PendingPublication, PublicationState, Reached,
+            kept_for_this_node, send_publication,
         },
     },
 };
@@ -139,15 +144,24 @@ pub enum PublishKeysError {
     /// node already took the bundle.
     #[error("the bundle of this device was already published")]
     AlreadyPublished,
-    /// A publication in progress was signed for another node. Nothing was sent;
-    /// retry with that node, which `node_address` names (the address the first
-    /// call connected to) and `node_peer_id` identifies. Both are public data.
-    #[error("the publication in progress was signed for another node")]
+    /// A publication in progress was signed for another node. Nothing was signed
+    /// or sent; retry with that node, which `node_address` names (the address the
+    /// first call connected to) and `node_peer_id` identifies, or with this node
+    /// at or after `may_move_after` (Unix seconds, 24 hours after the first
+    /// refusal by another node), when the device signs a fresh batch for it (ADR
+    /// 0014 section 2.9, exit O1). All public data.
+    #[error(
+        "the publication in progress was signed for another node, at {node_address}; retry \
+         there, or here at or after {may_move_after} (Unix seconds)"
+    )]
     PendingForAnotherNode {
         /// The address of the node the publication was signed for.
         node_address: String,
         /// The peer id of that node.
         node_peer_id: Vec<u8>,
+        /// From this Unix second on, a call at another node moves the
+        /// publication there.
+        may_move_after: u64,
     },
     /// The seed is not the account the profile is bound to
     /// ([`resume_new_device_keys`]). Nothing was sent.
@@ -170,6 +184,16 @@ impl From<pigeon_store::error::StoreError> for PublishKeysError {
 impl From<DeviceNotListed> for PublishKeysError {
     fn from(_: DeviceNotListed) -> Self {
         Self::DeviceNotListed
+    }
+}
+
+impl From<ForAnotherNode> for PublishKeysError {
+    fn from(refusal: ForAnotherNode) -> Self {
+        Self::PendingForAnotherNode {
+            node_address: refusal.node_address,
+            node_peer_id: refusal.node_peer_id,
+            may_move_after: refusal.may_move_after,
+        }
     }
 }
 
@@ -259,13 +283,15 @@ pub(crate) async fn publish_through<N: DirectoryNode>(
     let (pending, resumed) = match profile.publication_state()? {
         PublicationState::Published => return Err(PublishKeysError::AlreadyPublished),
         PublicationState::Interrupted(pending) => {
-            if pending.node_peer_id() != directory.node_peer_id() {
-                return Err(PublishKeysError::PendingForAnotherNode {
-                    node_address: pending.node_address().to_owned(),
-                    node_peer_id: pending.node_peer_id().to_vec(),
-                });
-            }
-            (*pending, true)
+            let reached = Reached {
+                node_address,
+                clock,
+            };
+            let pending = kept_for_this_node::<_, PublishKeysError>(
+                directory, profile, facts.keys, *pending, reached,
+            )
+            .await?;
+            (pending, true)
         }
         PublicationState::Fresh => (
             start(
@@ -280,7 +306,8 @@ pub(crate) async fn publish_through<N: DirectoryNode>(
         ),
     };
     let sent =
-        send_publication::<_, PublishKeysError>(directory, profile, facts.keys, pending).await?;
+        send_publication::<_, PublishKeysError>(directory, profile, (facts.keys, clock), pending)
+            .await?;
     Ok(PublishedKeys {
         account_id: *facts.account_id.as_bytes(),
         one_time_prekeys_stored: sent.receipt.stored,

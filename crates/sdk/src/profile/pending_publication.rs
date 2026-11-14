@@ -48,7 +48,8 @@
 //! can only go to that node. The record keeps the address the first call
 //! connected to, and a retry at another node is refused with it
 //! ([`PublishKeysError::PendingForAnotherNode`](crate::new_device_draft::PublishKeysError::PendingForAnotherNode)),
-//! so a client that restarted and picked another node learns where to go.
+//! so a client that restarted and picked another node learns where to go, and
+//! from when that other node gets a batch of its own (the next section but one).
 //!
 //! # A resend that is answered `STALE`
 //!
@@ -58,8 +59,17 @@
 //! the kept public content again above that floor, inside a window, and the
 //! `signed_floor` module keeps the highest bundle version and batch sequence the
 //! device signed (`publication.signed.v1`), raised in the transaction that keeps
-//! the signed bytes. A publication kept for a node that never returns still has
-//! no way out here (ADR 0014 section 2.9).
+//! the signed bytes.
+//!
+//! # A node that never returns
+//!
+//! A call at another node is refused, and the first such refusal is stored
+//! (`first_refusal`, `publication.first_refusal.v1`). From 24 hours after it, a
+//! call at another node signs a fresh batch for that node and keeps the bundle
+//! bytes (exit O1, the `exits` module). The one-time keys of a batch that a move
+//! or a re-sign replaced stay held until 30 days after the new batch is
+//! published, and are then wiped when the profile opens (`retired`,
+//! `publication.retired.v1`). [`Profile::publication_status`] shows the state.
 //!
 //! # Layout
 //!
@@ -71,19 +81,28 @@
 //! bytes, is [`ProfileError::PendingPublicationMalformed`] and is never read
 //! as "no record".
 
-use pigeon_crypto::prekeys::PrivatePrekeys;
+use std::time::UNIX_EPOCH;
+
+use pigeon_crypto::{
+    clock::Clock, device::DeviceId, local_protection::RootKey, prekeys::PrivatePrekeys,
+    registration_id::RegistrationId,
+};
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_store::{error::StoreError, private_prekeys};
+use pigeon_store::{database::Database, error::StoreError, private_prekeys};
 
 use super::{Profile, ProfileError};
 
 mod exits;
+mod first_refusal;
+mod retired;
 mod send;
 mod signed_floor;
+mod status;
 
-pub(crate) use exits::DeviceNotListed;
+pub(crate) use exits::{DeviceNotListed, ForAnotherNode, Reached, kept_for_this_node};
 pub(crate) use send::send_publication;
 use signed_floor::{SignedFloor, StoredFloor};
+pub use status::PublicationStatus;
 
 /// The name of the record in the database. Crate-visible so that a test can
 /// damage the record by its name.
@@ -142,7 +161,9 @@ impl PendingPublication {
         &self.node_address
     }
 
-    /// The peer id of the node the batch is signed for.
+    /// The peer id of the node the batch is signed for, for a test that states
+    /// where a publication goes (the O1 decision reads the field in place).
+    #[cfg(test)]
     pub(crate) fn node_peer_id(&self) -> &[u8] {
         &self.node_peer_id
     }
@@ -300,9 +321,10 @@ impl Profile {
         Ok(())
     }
 
-    /// Writes `pending`, replacing a stale record, and raises the signed counter
-    /// (`publication.signed.v1`) to what `pending` holds, in one transaction: a
-    /// signed value is never kept above the counter. The record half of
+    /// Writes `pending`, replacing a stale record, raises the signed counter
+    /// (`publication.signed.v1`) to what `pending` holds and clears the first
+    /// refusal of another node, in one transaction: a signed value is never kept
+    /// above the counter. The record half of
     /// [`Profile::keep_publication`], the only caller: no product path writes
     /// the record without the keys that go with it.
     ///
@@ -324,6 +346,8 @@ impl Profile {
                 if !written {
                     return Err(StoreError::PrivatePrekeysChanged);
                 }
+                // A new record never inherits the timer of the one it replaces.
+                first_refusal::clear_in(transaction)?;
                 floor.raise_in(transaction, SignedFloor::of(pending))
             })
             .map_err(exits::publication_changed)
@@ -365,17 +389,43 @@ impl Profile {
             .get(signed_floor::SIGNED_FLOOR_RECORD_NAME)?
             .map(|bytes| bytes.to_vec()))
     }
+}
 
-    /// Deletes the record: the node took both messages.
-    ///
-    /// # Errors
-    /// [`ProfileError::Store`] when the delete fails; the record then stays and
-    /// the next publication sends the same bytes again, which the node answers
-    /// as applied. Private to this module: its one caller is [`send_publication`].
-    fn finish_publication(&self) -> Result<(), ProfileError> {
-        self.database.delete(RECORD_NAME)?;
-        Ok(())
-    }
+/// The Unix seconds of `clock`, or `None` for a time before or at 1970: the
+/// stamp 0 means "not yet published" (`retired`), so no record of this module
+/// is ever written at that time.
+fn unix_seconds(clock: &dyn Clock) -> Option<u64> {
+    clock
+        .now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs())
+        .filter(|seconds| *seconds != 0)
+}
+
+/// Wipes the retired one-time prekeys whose 30 days have passed at the time of
+/// `clock` (`retired`). Called once when the profile opens, right after every
+/// held id was made a used id and before anything else is cleaned up.
+///
+/// # Errors
+/// [`ProfileError::RetiredPrekeysMalformed`] for a damaged list,
+/// [`ProfileError::PublicationChanged`] for a set or list changed meanwhile, and
+/// the errors of opening and writing the sealed set: the open fails, nothing is
+/// wiped.
+pub(super) fn wipe_retired_prekeys(
+    database: &Database,
+    (root_key, registration_id, device_id): (&RootKey, RegistrationId, DeviceId),
+    clock: &dyn Clock,
+) -> Result<(), ProfileError> {
+    retired::wipe_due(
+        database,
+        &retired::WipedDevice {
+            root_key,
+            registration_id,
+            device_id,
+        },
+        clock,
+    )
 }
 
 #[cfg(test)]

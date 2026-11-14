@@ -137,6 +137,7 @@ pub use profile::{
     UserAuthorization,
     own_exit::OwnExitError,
     own_observation::{AnswerError, OwnDeviceEvent, OwnDeviceEvents},
+    pending_publication::PublicationStatus,
 };
 pub use recovery::{Recovered, RecoveryCandidate, RecoveryError, begin_recovery};
 pub use revocation::{RevocationError, Revoked};

@@ -12,21 +12,24 @@ use pigeon_crypto::{
     prekeys::{PrivatePrekeys, generate_static_prekeys_with_registration_id},
     seed::Seed,
 };
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::clock::{ManualClock, SystemClock};
+use pigeon_store::key_files::PlatformFiles;
 
 use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
 use pigeon_store::error::StoreError;
 
 use super::{FORMAT, MAX_NODE_ADDRESS_BYTES, PendingPublication, PublicationState, RECORD_NAME};
-use crate::profile::{Profile, ProfileError};
+use crate::profile::{Profile, ProfileError, environment::Environment};
 
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &[u8] = b"pending publication test password";
 const NODE: &[u8] = b"a node peer id";
 const ADDRESS: &str = "/ip4/127.0.0.1/tcp/4001/p2p/a-node-peer-id";
+/// A Unix time at which a node took a publication, in 2026.
+const FINISHED_AT: u64 = 1_790_000_000;
 
 pub(super) struct Disk {
-    _directory: tempfile::TempDir,
+    directory: tempfile::TempDir,
     pub(super) profile: Profile,
 }
 
@@ -34,9 +37,38 @@ pub(super) fn disk() -> Disk {
     let directory = tempfile::tempdir().unwrap();
     let profile =
         Profile::open_or_create(&directory.path().join("profile.db"), PASSWORD, SEED).unwrap();
-    Disk {
-        _directory: directory,
-        profile,
+    Disk { directory, profile }
+}
+
+impl Disk {
+    /// The path of the profile's database.
+    pub(super) fn path(&self) -> std::path::PathBuf {
+        self.directory.path().join("profile.db")
+    }
+
+    /// A start of the application whose wall clock reads `clock`: the profile is
+    /// dropped and opened again from its files.
+    pub(super) fn reopened_at(self, clock: ManualClock) -> Result<Self, ProfileError> {
+        let (directory, opened) = self.reopen_keeping_the_files(clock);
+        opened.map(|profile| Self { directory, profile })
+    }
+
+    /// As [`Disk::reopened_at`], keeping the directory of the profile whatever
+    /// the open answers, for a test that looks at the files after a refusal.
+    pub(super) fn reopen_keeping_the_files(
+        self,
+        clock: ManualClock,
+    ) -> (tempfile::TempDir, Result<Profile, ProfileError>) {
+        let Self { directory, profile } = self;
+        drop(profile);
+        let opened = Profile::open_in(
+            &directory.path().join("profile.db"),
+            PASSWORD,
+            &Seed::from_provisioning(SEED).unwrap(),
+            &PlatformFiles,
+            &Environment::for_open().with_wall_clock(Box::new(clock)),
+        );
+        (directory, opened)
     }
 }
 
@@ -159,7 +191,7 @@ fn finishing_deletes_the_record_and_the_keys_stay() {
     disk.profile.keep_pending_publication(&pending).unwrap();
     disk.profile.keep_private_prekeys(&private).unwrap();
 
-    disk.profile.finish_publication().unwrap();
+    disk.profile.finish_publication(FINISHED_AT).unwrap();
 
     assert!(matches!(
         disk.profile.publication_state().unwrap(),

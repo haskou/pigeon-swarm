@@ -245,6 +245,10 @@ enum Fault {
     BundleStaleAt(u64),
     /// As `BundleStaleAt`, for every batch of one-time prekeys.
     BatchStaleAt(u64),
+    /// As `BundleStaleAt` for the first bundle only; every later request is
+    /// forwarded to the real node (a node that purged the bundle of this key
+    /// once and holds a floor of it).
+    BundleStaleOnceAt(u64),
     /// The node answers `STALE` to every bundle and reports no floor, which only
     /// a faulty node does.
     BundleStaleWithoutCurrent,
@@ -361,6 +365,12 @@ impl FaultNode {
         match (&self.fault, request) {
             (Fault::BundleStaleAt(reported), DirectoryRequest::PublishBundle(_))
             | (Fault::BatchStaleAt(reported), DirectoryRequest::PublishPrekeys(_)) => {
+                let reported = *reported;
+                Some(self.stale(reported, None))
+            }
+            (Fault::BundleStaleOnceAt(reported), DirectoryRequest::PublishBundle(_))
+                if self.stale_answers.load(Ordering::SeqCst) == 0 =>
+            {
                 let reported = *reported;
                 Some(self.stale(reported, None))
             }
@@ -1186,6 +1196,7 @@ mod conflict_merge;
 mod device_list_reconcile;
 mod finish;
 mod publication_exits;
+mod publication_move;
 mod restored_beyond_window;
 mod resume;
 mod resume_publication;

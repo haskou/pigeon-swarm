@@ -278,8 +278,19 @@ async fn a_resume_ignores_a_new_prekey_count_and_sends_the_kept_batch() {
     assert_eq!(recovered.published.one_time_prekeys_stored, 5);
 }
 
+/// Opens the profile a recovery left in `directory`, as the next start does.
+pub(super) fn open_recovered(directory: &tempfile::TempDir, seed: &str) -> Profile {
+    Profile::open_or_create_as_device(
+        &recovered_path(directory),
+        PASSWORD.as_bytes(),
+        seed.as_bytes(),
+        id(2),
+    )
+    .unwrap()
+}
+
 /// Publishes to `to` the records of the account of `seed` that `from` serves.
-async fn relay_account(from: &str, to: &str, seed: &str) {
+pub(super) async fn relay_account(from: &str, to: &str, seed: &str) {
     let account_id = *account_of(seed).account_id().unwrap().as_bytes();
     let mut source = directory_of(from).await;
     let mut target = directory_of(to).await;
@@ -331,6 +342,7 @@ async fn a_publication_signed_for_another_node_is_refused_and_no_request_reaches
     let RecoveryError::PublicationForAnotherNode {
         node_address,
         node_peer_id,
+        may_move_after,
     } = error
     else {
         panic!("another error: {error}");
@@ -340,8 +352,22 @@ async fn a_publication_signed_for_another_node_is_refused_and_no_request_reaches
         shown.contains(&address),
         "the message names the node: {shown}"
     );
+    assert!(
+        shown.contains(&may_move_after.to_string()),
+        "the message names the time: {shown}"
+    );
     assert_eq!(node_peer_id, directory_of(&address).await.node_peer_id());
     assert_eq!(at_other.requests_sent(), 0);
+    // The first refusal is stored, on the clock of the call: the other node is
+    // served 24 hours after it.
+    let status = open_recovered(&directory, &first.seed)
+        .publication_status()
+        .unwrap();
+    let first_refusal = status
+        .first_refusal_at
+        .expect("the first refusal is stored");
+    assert_eq!(may_move_after, first_refusal + 86_400);
+    assert_eq!(status.may_move_after, Some(may_move_after));
     // The record stayed: the node it is signed for ends the recovery.
     let at_first = FaultConnector::new(Fault::Forward);
     let recovered = resume_over(

@@ -16,7 +16,10 @@
 //!   signed, kept, then sent.
 //! - [`ToPublish::Again`]: a request may have left. **Nothing is signed**, no
 //!   prekey id is drawn and `one_time_prekeys` is ignored; the kept bytes go to
-//!   the node they are signed for, and to no other.
+//!   the node they are signed for. Another node refuses them, with no request,
+//!   until 24 hours after the first such refusal; from then on that node gets a
+//!   fresh batch of its own and the kept bundle bytes (exit O1 of
+//!   `profile::pending_publication::exits`).
 //! - A profile that published already (private prekeys held, no record) is
 //!   refused before any request, as the second set of private prekeys always was.
 //!
@@ -46,7 +49,9 @@ use crate::{
     port::DirectoryNode,
     profile::{
         Profile,
-        pending_publication::{PendingPublication, PublicationState, send_publication},
+        pending_publication::{
+            PendingPublication, PublicationState, Reached, kept_for_this_node, send_publication,
+        },
     },
 };
 
@@ -90,7 +95,8 @@ pub(super) struct KeysRequest<'a> {
     pub(super) node_address: &'a str,
     /// How many one-time prekeys a **fresh** batch holds; ignored by a resend.
     pub(super) one_time_prekeys: usize,
-    /// The clock the bundle's prekeys are stamped with.
+    /// The clock the bundle's prekeys are stamped with, and the clock of the
+    /// first refusal at another node and its 24 hours.
     pub(super) clock: &'a dyn Clock,
 }
 
@@ -100,7 +106,9 @@ pub(super) struct KeysRequest<'a> {
 ///
 /// # Errors
 /// [`RecoveryError::PublicationForAnotherNode`] for a kept publication signed
-/// for another node than `directory`; [`SdkError::OwnDeviceRemoved`] (as
+/// for another node than `directory`, inside the 24 hours after the first
+/// refusal (at or after them the publication moves to `directory`);
+/// [`SdkError::OwnDeviceRemoved`] (as
 /// `RecoveryError::Sdk`) for a removed device; the errors of signing, keeping
 /// and sending. A failure before the first request keeps whatever was kept; a
 /// failure after it keeps the record, and the next call sends the same bytes.
@@ -111,11 +119,30 @@ pub(super) async fn publish_device_keys<N: DirectoryNode>(
     request: &KeysRequest<'_>,
 ) -> Result<Published, RecoveryError> {
     let (pending, private_prekeys) = match what {
-        ToPublish::Again(pending) => reload(directory, profile, *pending)?,
+        ToPublish::Again(pending) => {
+            let reached = Reached {
+                node_address: request.node_address,
+                clock: request.clock,
+            };
+            let pending = kept_for_this_node::<_, RecoveryError>(
+                directory,
+                profile,
+                request.keys,
+                *pending,
+                reached,
+            )
+            .await?;
+            reload(profile, pending)?
+        }
         ToPublish::Fresh => start(directory, profile, request)?,
     };
-    let sent =
-        send_publication::<_, RecoveryError>(directory, profile, request.keys, pending).await?;
+    let sent = send_publication::<_, RecoveryError>(
+        directory,
+        profile,
+        (request.keys, request.clock),
+        pending,
+    )
+    .await?;
     // A message signed again added private keys to the sealed set after the set
     // above was read: the ones returned are the ones the sent batch names.
     let private_prekeys = if sent.signed_again {
@@ -137,20 +164,14 @@ pub(super) async fn publish_device_keys<N: DirectoryNode>(
     })
 }
 
-/// A kept publication, to be sent again: it must be for this node, the device
-/// must not be removed, and the private halves are loaded **before** the first
-/// request, so a set that does not open sends nothing.
-fn reload<N: DirectoryNode>(
-    directory: &DirectoryClient<N>,
+/// A kept publication for this node (`kept_for_this_node` decided it), to be
+/// sent again: the device must not be removed, and the private halves are
+/// loaded **before** the first request, so a set that does not open sends
+/// nothing.
+fn reload(
     profile: &Profile,
     pending: PendingPublication,
 ) -> Result<(PendingPublication, PrivatePrekeys), RecoveryError> {
-    if pending.node_peer_id() != directory.node_peer_id() {
-        return Err(RecoveryError::PublicationForAnotherNode {
-            node_address: pending.node_address().to_owned(),
-            node_peer_id: pending.node_peer_id().to_vec(),
-        });
-    }
     let _ = profile.refuse_sending_when_removed()?;
     let held = profile
         .load_held_private_prekeys()

@@ -5,7 +5,7 @@
   its card and history, is in section 8. The rate-limit values of 2.7 are a **user decision** (2026-10-24); everything
   else, including the bounds in 2.7, the requester definition and the caps, is a decision of the technical director,
   for the security lead to confirm or change; the security lead confirmed the ranges of 2.7 and the requester definition in review SL-R-PS308 of PS-308 (2026-10-23), and the caps of 2.8 against the code in SL-RULE-PS1023 (2026-11-07).
-- Date: 2026-10-24 (last amended 2026-11-07, section 8)
+- Date: 2026-10-24 (last amended 2026-11-14, section 8)
 - Author: TD-PS308 (technical-director); the author of each amendment is named in section 8 · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §3.1 (identity records), §3.2 (devices, bundles), §4.3 (64 KiB control-plane
   cap), §4.4 (swarms), §4.5 (mailboxes, quotas, request limits), §4.7 (propagation between networks), §4.8 (what each
@@ -733,11 +733,40 @@ the floor row is all that is left: a bundle version or a batch sequence at or be
   with new ids (2.6 rules 1 and 4), never the kept public keys, since some may have been served before the purge; its
   count is the kept count, or the room under the cap of held private keys when that is smaller (no room is a batch
   of no keys, which is valid). The record, the counter `publication.signed.v1` and the sealed private keys are
-  written in one transaction before the request leaves, and the private keys of the replaced batch stay held. At
-  most one message is signed again per message per call; a `STALE` answer to the bytes signed again is the same
-  node fault. One path does it for the linking tail, `activate`, `finish` and `resume`. The case of a publication
-  kept for a node that never returns is not closed by this: it keeps refusing with the other node's address until
-  the card named in the section 8 row of 2026-11-11.
+  written in one transaction before the request leaves, and the one-time private keys of the replaced batch are
+  retired (the bullet "Retired one-time keys" below). At most one message is signed again per message per call; a
+  `STALE` answer to the bytes signed again is the same node fault. One path does it for the linking tail,
+  `activate`, `finish` and `resume`. This exit never deletes the first refusal of the next bullet, so a kept node
+  that answers `STALE` cannot restart its 24 hours.
+- **A publication kept for a node that never returns (exit O1).** The batch is signed for one node (2.6 rule 3), so
+  a call at another node is refused with no request, naming the node it was signed for and the time from which it
+  moves. The first such refusal is stored once, `publication.first_refusal.v1` (`u8 format (1) || u64 BE Unix
+  seconds`, exactly 9 bytes, a time of 1 or later, strict decode), with `put_if_absent`, so a later refusal never
+  moves it; the time comes only from the clock the caller injects, and a clock at or before 1970 is refused with
+  nothing written. A call at another node at or after the first refusal plus 86 400 seconds (24 hours, spec
+  section 1, decision row "Re-sign window and publication exits") checks that the device is not removed, fetches
+  and verifies the account's `DeviceList` at that node in the same call and requires that it lists the key as the
+  active holder of its id, requires that the kept record is still the one the call read, and signs a fresh batch
+  for the node it reached (the peer id of the authenticated connection, never one parsed from the address) at the
+  highest batch sequence signed plus 1, with new one-time keys and the count of the `STALE` exit above; the kept
+  bundle is sent as it was signed. The record, the counter, the sealed private keys, the retired list and the
+  deletion of the first refusal are one transaction, written before the request leaves. The first refusal is also
+  deleted in the transaction that finishes the publication and in the one that keeps a new publication. One path
+  does it for the linking tail and the recovery.
+- **Retired one-time keys.** The one-time private keys of a batch that a move or a `STALE` re-sign replaces are
+  retired, never wiped at once: a first message may already have used one. `publication.retired.v1` (`u8 format
+  (1) || u16 BE count || count × (u32 BE id || u64 BE stamp)`, ids strictly increasing in `1..=0xFFFFFF`, a count
+  from 1 to the cap of held one-time private keys, re-encoded and compared, an empty list is no record) lists them
+  at stamp 0 (not yet published), and every write is pruned to the held set read for that write, so it never grows
+  past that cap. The transaction that finishes the publication stamps every
+  entry at 0 with the finish time, so the 30 days start when the fresh batch is published, never at signing; a later
+  move keeps the stamps already set. At every open, after the used ids are recorded, the entries stamped at least
+  2 592 000 seconds (30 days, the same spec row) before the clock are removed from the sealed set and from the list
+  in one transaction; their `prekey.used.v1` records stay, so a wiped id is never drawn again. A clock set back or
+  one that gives no time wipes nothing and the open goes on; a damaged record of either kind fails the call or the
+  open with a typed error and is never read as absent. The signed prekey and the Kyber prekey of the kept bundle are
+  not retired. `Profile::publication_status` shows the state (pending since, first refusal, the time of the move,
+  the next wipe, the number of retired keys) and holds no key, id or batch.
 - **The exit of a stuck publication.** A floor more than 1 024 above the highest number the device signed (a profile
   restored from a backup, or a key whose other copy went on) is answered with `ProfileError::PublicationNodeFault`
   and the cause `BeyondWindow`; the other causes (no floor reported, no number above the floor, `STALE` to the bytes
@@ -757,9 +786,11 @@ the floor row is all that is left: a bundle version or a batch sequence at or be
   counter `publication.signed.v1` is per profile and goes with the file; the floor of a node belongs to the key
   (2.6 rule (a)), so the fresh key signs its bundle at version 1. The revocation holds for every copy of the key,
   including one that published after the backup, which is why the preview says so. No wire, stored-by-node or
-  signed layout changes and no new durable record. Residual: a lying custodian of the kept publication can still
-  make the user wait or confirm an exit (the unsigned `current`), but cannot make it run unconfirmed, revoke
-  without the live re-proof, or remove a profile that no served list shows revoked; card PS-1097 closes it.
+  signed layout changes and no new durable record. A lying custodian of the kept publication (the unsigned
+  `current`) can make the user wait at most 24 hours from the first refusal at another node, after which a call at
+  another node of the account moves the publication there (exit O1 above), so the exit is never the only way on;
+  it cannot make the exit run unconfirmed, revoke without the live re-proof, or remove a profile that no served list
+  shows revoked.
 
 ### 2.10 What a node stores, and for how long
 
@@ -1082,3 +1113,4 @@ commit 79d8b74.
 | 2026-11-09 | PS-597 (security-lead SL-DEC-PS597; user delegated 2026-11-08: safest, SL pick) | 2.11 "The answer reveals no pool state": one sentence states that "no pool state" means the one-time prekey count and the requester's rate state, and that custody of a bundle is public through the `NOT_FOUND` of a fetch, which reconciles it with spec §4.5.8 (the `ReserveIntro` answer shows no more). No rule, value or wire change |
 | 2026-11-11 | PS-962 (sdk-engineer; security-lead holder SL-HOLD-PS962; values: spec section 1, decision row "Re-sign window and publication exits", user decision 2026-11-07) | **The exit from a `STALE` answer to a resend (2.6 rule (b), 2.9 "Resend of a signed bundle and batch").** Closes the O2 case of the 2026-11-05 PS-738 row, which stays in force as the history of the refusal: a device whose resent bundle (or batch) is answered `STALE` signs its kept public content again at `max(own, reported) + 1` when `reported <= own + 1 024`, with a new batch of new one-time keys, once per message per call, after the removed check and a list verified in the same call, in one transaction with the counter `publication.signed.v1` (17 bytes: format 1, highest bundle version signed, highest batch sequence signed, strict decode, raised before the request leaves, bootstrap from the kept record). Beyond the window, with no floor reported or at the largest number, the answer is `ProfileError::PublicationNodeFault`: nothing is signed or written and the next node is tried. Still open and not closed here: (O1) a publication pending for a node that never returns is closed by card PS-1097 (M1.3: another node after 24 hours from the first refusal, the old batch keys kept 30 days after the new batch is published and then wiped, the state shown to the user); (a restored profile) a counter more than 1 024 below the floor of a node is closed by card PS-1098 (M1.3), which gives the stuck key up under the recovery gate and re-keys the device. The tests `a_stale_answer_to_a_resend_after_a_purge_is_signed_again_and_the_node_serves_the_new_bundle_and_a_new_key` (it replaces `a_stale_answer_to_a_resend_signs_nothing_and_keeps_the_record`) and `a_floor_one_above_the_window_is_a_node_fault_that_signs_nothing_and_the_next_resume_sends_the_kept_bytes` pin the exit. No wire, stored-by-node or signed layout and no node behaviour changes |
 | 2026-11-14 | PS-1098 (sdk-engineer; security-lead holders SL-HOLD-PS1098 and SL-PRE-PS1098) | **The exit of a publication stuck beyond the re-sign window (2.9 "The exit of a stuck publication"; closes the restored-profile residual of the 2026-11-11 row).** A profile whose resend is answered with a floor above `own + 1 024` is given up under the recovery gate (typed seed plus the gate result, through the existing `RecoveryGiveUp` list operation) and removed only after a verified served list shows its key revoked; the user then recovers on the same path with a fresh key on its own floor (rule (a) of 2.6; `publication.signed.v1` is per profile and goes with the file, so nothing binds the new key). `ProfileError::PublicationNodeFault` carries a public cause, and only `BeyondWindow` opens the exit; the exit is never taken by the refusal, shows a typed preview of what is removed (counts per family, no key or account), refuses a preview of another profile or one older than the data, and proves the refusal again at the kept node before it signs anything. Finding F1 (MEDIUM, unsigned `current`) stays as the residual named in 2.9, closed by PS-1097. No wire, stored-by-node or signed layout, no new list operation and no node behaviour changes |
+| 2026-11-14 | PS-1097 (sdk-engineer; security-lead holders SL-HOLD-PS1097, SL-HOLD-PS962 and SL-PRE-PS1097; values: spec section 1, decision row "Re-sign window and publication exits", user decision 2026-11-07) | **The exit of a publication kept for a node that never returns, and retired one-time keys (2.9 "A publication kept for a node that never returns (exit O1)" and "Retired one-time keys").** Closes the O1 case of the 2026-11-05 PS-738 and 2026-11-11 PS-962 rows, which stay in force as history: from 24 hours after the first refusal at another node (`publication.first_refusal.v1`, 9 bytes, stored once) a call at another node, after the removed check and a list verified at that node in the same call, signs a fresh batch for it at the batch sequence plus 1 in one transaction; the one-time private keys of the batch a move or a `STALE` re-sign replaces go to `publication.retired.v1` (pruned to the held ids at every write), are stamped when the replacing publication finishes and are wiped at the first open 30 days after that, their used records kept. Closes the lying-custodian residual of the 2026-11-14 PS-1098 row: such a node forces at most a 24-hour wait, then the move. Still open, LOW (L1): the cap of 100 held one-time private keys equals the default batch, so a moved default batch keeps no room and the new node gets a batch of no keys until the wipe and a refill; card PS-452 (M2.8, refill at or below the threshold) closes it. The tests `at_first_plus_86400_the_batch_moves`, `at_first_plus_86399_the_move_is_refused_and_nothing_is_signed`, `a_list_at_the_new_node_that_revokes_the_key_refuses_before_any_signature`, `retired_keys_are_kept_until_30_days_after_the_finish_and_wiped_then` and `an_o2_resign_retires_the_replaced_batch_at_stamp_0_and_the_finish_stamps_it` pin it. No wire, stored-by-node or signed layout and no node behaviour changes |

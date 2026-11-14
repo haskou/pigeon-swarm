@@ -3,7 +3,10 @@
 //! same call finishes it with the same signed bytes, never publishes a bundle
 //! without its private keys, and never draws a second set.
 
+use std::time::Duration;
+
 use pigeon_net::directory::DirectoryRequest;
+use pigeon_platform::clock::ManualClock;
 
 use super::{
     node::{Kind, Loss, Node},
@@ -17,6 +20,9 @@ use crate::{
     },
     profile::pending_publication::{PendingPublication, PublicationState},
 };
+
+/// The Unix time of the first refusal at another node in these tests (2026).
+const REFUSED_AT: u64 = 1_790_000_000;
 
 fn sent_bundle(node: &Node) -> Vec<DirectoryRequest> {
     node.requests(Kind::Bundle)
@@ -207,18 +213,91 @@ async fn a_publication_signed_for_another_node_is_refused_and_nothing_is_sent_to
     let outcome = scene.publish_to(&other, "the other address", 2).await;
 
     // The error hands the caller where to retry: the address the first call
-    // connected to and the peer id the batch is signed for.
+    // connected to and the peer id the batch is signed for, and from when the
+    // other node is served (24 hours after this first refusal, which is stored).
+    let status = scene.profile.publication_status().unwrap();
+    let first_refusal = status
+        .first_refusal_at
+        .expect("the first refusal is stored");
     match outcome {
         Err(PublishKeysError::PendingForAnotherNode {
             node_address,
             node_peer_id,
+            may_move_after,
         }) => {
             assert_eq!(node_address, NODE_ADDRESS);
             assert_eq!(node_peer_id, b"the node of the tail");
+            assert_eq!(may_move_after, first_refusal + 86_400);
         }
         other => panic!("expected PendingForAnotherNode, found {other:?}"),
     }
     assert_eq!(other.kinds(), [Kind::FetchListing]);
+}
+
+#[tokio::test]
+async fn a_publication_for_another_node_moves_after_24_h_through_publish_through() {
+    let scene = Scene::listed(2).await;
+    scene.node.lose_once(Kind::Prekeys, Loss::BeforeTheNode);
+    assert!(is_lost_request(&scene.publish(2).await));
+    let (kept_bundle, kept_batch) = pending_of(&scene).into_messages();
+    let other = scene.other_node_listing(2).await;
+    let clock = ManualClock::at_unix_secs(REFUSED_AT);
+    let refused = scene
+        .publish_to_at(&other, "the other address", 2, &clock)
+        .await;
+    assert!(
+        matches!(refused, Err(PublishKeysError::PendingForAnotherNode { .. })),
+        "{refused:?}"
+    );
+    clock.advance(Duration::from_hours(24));
+    other.clear();
+
+    let published = scene
+        .publish_to_at(&other, "the other address", 2, &clock)
+        .await
+        .unwrap();
+
+    assert!(published.resumed);
+    assert_eq!(published.one_time_prekeys_stored, 2);
+    // The listing of the tail, the listing of the move, then the two messages.
+    assert_eq!(
+        other.kinds(),
+        [
+            Kind::FetchListing,
+            Kind::FetchListing,
+            Kind::Bundle,
+            Kind::Prekeys
+        ]
+    );
+    assert_eq!(
+        sent_bundle(&other),
+        [DirectoryRequest::PublishBundle(Box::new(kept_bundle))],
+        "the kept bundle bytes"
+    );
+    let [DirectoryRequest::PublishPrekeys(batch)] = &other.requests(Kind::Prekeys)[..] else {
+        panic!("one batch reached the other node");
+    };
+    assert_eq!(batch.sequence, kept_batch.sequence + 1);
+    let kept_ids: Vec<u32> = kept_batch
+        .one_time_prekeys
+        .iter()
+        .map(|key| key.id)
+        .collect();
+    assert!(
+        batch
+            .one_time_prekeys
+            .iter()
+            .all(|key| !kept_ids.contains(&key.id)),
+        "a fresh batch"
+    );
+    let status = scene.profile.publication_status().unwrap();
+    assert_eq!(status.pending_at, None);
+    assert_eq!(status.retired_keys, 2, "the kept batch is retired");
+    assert_eq!(
+        status.next_wipe_at,
+        Some(REFUSED_AT + 86_400 + 2_592_000),
+        "30 days after the finish"
+    );
 }
 
 #[tokio::test]

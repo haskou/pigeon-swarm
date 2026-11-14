@@ -88,6 +88,19 @@ pub enum ProfileError {
     /// handle wrote them. Nothing was written; read the state again.
     #[error("the publication in progress changed while it was being written")]
     PublicationChanged,
+    /// The record of the time another node first refused a kept publication
+    /// (`publication.first_refusal.v1`) is not exactly what the SDK writes:
+    /// local corruption. It is never read as "no record", so a damaged record
+    /// never restarts or skips the 24 hours; nothing is signed or rewritten
+    /// over it.
+    #[error("the record of the first refusal of the publication in progress is malformed")]
+    FirstRefusalMalformed,
+    /// The record of the one-time prekeys that a moved or re-signed batch left
+    /// behind (`publication.retired.v1`) is not exactly what the SDK writes:
+    /// local corruption. It is never read as "no record", so no private key is
+    /// kept or wiped by a damaged list; nothing is rewritten over it.
+    #[error("the record of the retired one-time prekeys is malformed")]
+    RetiredPrekeysMalformed,
     /// The record of the `DeviceList` version that listed this device (card
     /// PS-817) is not exactly what the activation writes: local corruption.
     /// The publication after a restart refuses to go on without its floor.

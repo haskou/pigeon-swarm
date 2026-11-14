@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The way out of a resend that a node answers `STALE`: the device signs its
-//! kept public content again above the floor the node reports (ADR 0014
-//! sections 2.6 rule (b) and 2.9; spec section 1, decision row "Re-sign window
-//! and publication exits").
+//! The two ways out of a kept publication that cannot be sent as it is (ADR
+//! 0014 sections 2.6 and 2.9; spec section 1, decision row "Re-sign window and
+//! publication exits"): a resend that a node answers `STALE` is signed again
+//! above the floor the node reports (exit O2, [`resign`]), and a publication
+//! signed for a node that never returns moves to another node 24 hours after
+//! the first refusal (exit O1, [`kept_for_this_node`]).
 //!
-//! # When it applies
+//! # When O2 applies
 //!
 //! A device that stopped after it signed its bundle and its batch sends the same
 //! bytes again, which the node answers as applied. After a purge (the key was
@@ -39,29 +41,46 @@
 //!   the node's floor for the same reason. The count is the kept count, or the
 //!   room under the cap of held private keys when that is smaller; no room is a
 //!   batch of no keys, which is valid (2.6 rule 5). The private keys of the
-//!   replaced batch stay held.
-//! - **One transaction.** The new record, the raised counter and the sealed set
-//!   with the added private keys are written together or not at all, and the
-//!   request leaves only after the commit.
+//!   replaced batch stay held, retired: they are wiped 30 days after the new
+//!   batch is published (`retired`).
+//! - **One transaction.** The new record, the raised counter, the sealed set
+//!   with the added private keys and the retired ids of the replaced batch are
+//!   written together or not at all, and the request leaves only after the
+//!   commit.
+//!
+//! # O1: a node that never returns
+//!
+//! The batch is signed for one node only (2.6 rule 3). A call at another node
+//! is refused, with no request, and the first refusal is stored
+//! (`first_refusal`). At or after 24 hours from it, a call at another node
+//! moves the publication there (`moving`): after the removed check and a list
+//! verified at that node in the same call, a fresh batch of new one-time keys
+//! is signed for the peer id of that connection at one above the highest
+//! sequence signed, the bundle bytes are kept, and the kept batch's keys are
+//! retired. A `STALE` answer to the kept bundle at the new node then takes the
+//! O2 way, once. Every path (the linking tail, `activate`, `finish`, `resume`)
+//! calls [`kept_for_this_node`] before it sends a kept publication, so this
+//! decision exists once.
 
 use pigeon_core::error::CoreError;
 use pigeon_crypto::{
+    clock::Clock,
     device_bundle::{VerifiedDeviceBundle, sign_device_bundle},
     error::DirectoryError,
     identity_records::{
         AccountKeys,
         device_list::{RemoteDevice, VerifiedDeviceList},
     },
-    prekey_batch::{PrekeyBatchContent, generate_one_time_prekeys, sign_prekey_batch},
-    prekeys::MAX_HELD_ONE_TIME_PREKEYS,
 };
 use pigeon_net::directory::ErrorCode;
-use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
-use pigeon_store::{error::StoreError, private_prekeys};
+use pigeon_proto::directory::DeviceBundle;
+use pigeon_store::error::StoreError;
 
 use super::{
-    PendingPublication, PublicationState, RECORD_NAME,
+    PendingPublication, PublicationState, first_refusal,
+    retired::StoredRetired,
     signed_floor::{SignedFloor, StoredFloor},
+    unix_seconds,
 };
 use crate::{
     directory::DirectoryClient,
@@ -75,10 +94,83 @@ use crate::{
 /// publication exits": 1 024 above own).
 pub(crate) const RESIGN_WINDOW: u64 = 1_024;
 
+mod moving;
+mod replacement;
+
+use replacement::{BatchFor, Exit, fresh_batch, held_prekeys, write};
+
 /// The list a node serves does not list this device's key as the active holder
 /// of its id, so nothing is signed. Each path maps it to its own error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DeviceNotListed;
+
+/// A kept publication is signed for another node than the one this call
+/// reached, and the 24 hours after the first refusal have not passed: nothing
+/// was signed and no request was made. Each path maps it to its own error.
+/// Public data only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ForAnotherNode {
+    /// The address of the node the publication is signed for.
+    pub(crate) node_address: String,
+    /// The peer id of that node.
+    pub(crate) node_peer_id: Vec<u8>,
+    /// From this Unix second on, a call at another node moves the publication.
+    pub(crate) may_move_after: u64,
+}
+
+/// The node a call reached and the clock of the call: what the O1 decision
+/// needs besides the connection.
+#[derive(Clone, Copy)]
+pub(crate) struct Reached<'a> {
+    /// The address the connection was opened to, kept in the record of a move.
+    pub(crate) node_address: &'a str,
+    /// The clock of the call: the first refusal and the 24 hours are on it.
+    pub(crate) clock: &'a dyn Clock,
+}
+
+/// The kept publication to send over `directory` (exit O1, see the module
+/// documentation): `kept` itself when it is signed for that node; otherwise a
+/// refusal that stores the first refusal and makes no request, or, at or after
+/// 24 hours from that refusal, the publication moved to that node.
+///
+/// The order: the removed check, the first refusal (a local record), then on
+/// the move only the list verified at that node, the state of the profile and
+/// any signature; the move is one transaction and nothing is sent here.
+///
+/// # Errors
+/// [`SdkError::OwnDeviceRemoved`] for a removed device; [`SdkError::ClockUnusable`]
+/// for a clock at or before 1970 (nothing is written); `ForAnotherNode` inside
+/// the 24 hours; [`ProfileError::FirstRefusalMalformed`]; and the errors of the
+/// move ([`DeviceNotListed`], [`ProfileError::PublicationChanged`],
+/// [`ProfileError::SignedFloorMalformed`], [`ProfileError::RetiredPrekeysMalformed`],
+/// the request that fetches the list and signing).
+pub(crate) async fn kept_for_this_node<N, E>(
+    directory: &mut DirectoryClient<N>,
+    profile: &Profile,
+    keys: &AccountKeys,
+    kept: PendingPublication,
+    reached: Reached<'_>,
+) -> Result<PendingPublication, E>
+where
+    N: DirectoryNode,
+    E: From<SdkError> + From<ProfileError> + From<DeviceNotListed> + From<ForAnotherNode>,
+{
+    if kept.node_peer_id == directory.node_peer_id() {
+        return Ok(kept);
+    }
+    let _ = profile.refuse_sending_when_removed()?;
+    let now = unix_seconds(reached.clock).ok_or(SdkError::ClockUnusable)?;
+    let first = first_refusal::record_first_refusal(profile, now)?;
+    if !first.allows_move_at(now) {
+        return Err(ForAnotherNode {
+            node_address: kept.node_address,
+            node_peer_id: kept.node_peer_id,
+            may_move_after: first.may_move_after(),
+        }
+        .into());
+    }
+    moving::move_to::<N, E>(directory, profile, keys, &kept, reached.node_address).await
+}
 
 /// Which message a node answered `STALE`, with the floor it reported (`None`
 /// when the answer carried none, which only a faulty node gives).
@@ -144,7 +236,7 @@ where
     }
 }
 
-fn node_fault(kept: &PendingPublication, cause: NodeFaultCause) -> ProfileError {
+pub(super) fn node_fault(kept: &PendingPublication, cause: NodeFaultCause) -> ProfileError {
     ProfileError::PublicationNodeFault {
         node_address: kept.node_address().to_owned(),
         cause,
@@ -238,26 +330,38 @@ where
     let device = listed_device::<N, E>(directory, profile, keys).await?;
     require_unchanged(profile, kept)?;
     let stored = StoredFloor::read(profile, SignedFloor::of(kept))?;
+    let retired = StoredRetired::read(&profile.database)?;
     let numbers = decide(stored.floor, stale, kept)?;
     let bundle = match numbers.bundle_version {
         Some(version) => resign_bundle(profile, keys, &device, &kept.bundle, version)?,
         None => kept.bundle.clone(),
     };
     let held = held_prekeys(profile)?;
-    let (batch, held) = fresh_batch(profile, keys, kept, held, numbers.batch_sequence)?;
+    let batch_for = BatchFor {
+        node_peer_id: &kept.node_peer_id,
+        count: kept.batch.one_time_prekeys.len(),
+        sequence: numbers.batch_sequence,
+    };
+    let (batch, held) = fresh_batch(profile, keys, &batch_for, held)?;
     let signed = PendingPublication {
         node_peer_id: kept.node_peer_id.clone(),
         node_address: kept.node_address.clone(),
         bundle,
         batch,
     };
-    write(profile, kept, &signed, &stored, &held)?;
+    write(
+        profile,
+        kept,
+        &signed,
+        (&stored, &retired, &held),
+        Exit::Resign,
+    )?;
     Ok(signed)
 }
 
 /// The list the node serves, observed and verified in this call, lists the key
 /// of this device as the active holder of its id.
-async fn listed_device<N, E>(
+pub(super) async fn listed_device<N, E>(
     directory: &mut DirectoryClient<N>,
     profile: &Profile,
     keys: &AccountKeys,
@@ -284,7 +388,10 @@ where
 }
 
 /// The profile still holds exactly the publication that was sent.
-fn require_unchanged(profile: &Profile, kept: &PendingPublication) -> Result<(), ProfileError> {
+pub(super) fn require_unchanged(
+    profile: &Profile,
+    kept: &PendingPublication,
+) -> Result<(), ProfileError> {
     match profile.publication_state()? {
         PublicationState::Interrupted(held) if *held == *kept => Ok(()),
         _ => Err(ProfileError::PublicationChanged),
@@ -304,96 +411,6 @@ fn resign_bundle(
         .and_then(|verified| verified.public_bundle(None))
         .map_err(directory_error)?;
     sign_device_bundle(profile.device().auth_key(), version, &public).map_err(directory_error)
-}
-
-/// The private halves of the sealed set after a re-sign, with the stored bytes
-/// they were read from.
-struct HeldSet {
-    prekeys: pigeon_crypto::prekeys::PrivatePrekeys,
-    sealed: zeroize::Zeroizing<Vec<u8>>,
-}
-
-/// The sealed set of private prekeys as it stands, with the bytes it was read
-/// from. A profile that holds none is not the one that kept the publication.
-fn held_prekeys(profile: &Profile) -> Result<private_prekeys::HeldPrekeys, ProfileError> {
-    private_prekeys::load_with_seal(
-        &profile.database,
-        &profile.root_key,
-        profile.device().registration_id(),
-        profile.device_id(),
-    )?
-    .ok_or(ProfileError::PublicationChanged)
-}
-
-/// A batch of new one-time keys at `sequence` for the node of `kept`, and the
-/// sealed set `held` with their private halves added. The ids are claimed before
-/// the transaction (a burned id is safe, 2.6 rule 4).
-fn fresh_batch(
-    profile: &Profile,
-    keys: &AccountKeys,
-    kept: &PendingPublication,
-    held: private_prekeys::HeldPrekeys,
-    sequence: u64,
-) -> Result<(PrekeyBatch, HeldSet), SdkError> {
-    let room = MAX_HELD_ONE_TIME_PREKEYS.saturating_sub(held.prekeys.one_time_prekey_ids().len());
-    let count = kept.batch.one_time_prekeys.len().min(room);
-    let claims = profile.prekey_id_claims()?;
-    let drawn = generate_one_time_prekeys(count, &|id| claims.is_used(id));
-    // A store failure inside the predicate shows up as a failed draw; the
-    // failure itself is the better error.
-    claims.finish()?;
-    let (public, private) = drawn.map_err(directory_error)?;
-    let batch = sign_prekey_batch(
-        profile.device().auth_key(),
-        &kept.node_peer_id,
-        PrekeyBatchContent {
-            account_id: keys.account_id(),
-            device_id: profile.device_id(),
-            sequence,
-            one_time_prekeys: public,
-        },
-    )
-    .map_err(directory_error)?;
-    let mut prekeys = held.prekeys;
-    prekeys.add_one_time_prekeys(private);
-    Ok((
-        batch,
-        HeldSet {
-            prekeys,
-            sealed: held.sealed,
-        },
-    ))
-}
-
-/// The one transaction of a re-sign: the record `kept` becomes `signed`, the
-/// counter is raised to what `signed` holds and the sealed set takes the new
-/// private keys. A lost compare-and-swap rolls all of it back.
-fn write(
-    profile: &Profile,
-    kept: &PendingPublication,
-    signed: &PendingPublication,
-    stored: &StoredFloor,
-    held: &HeldSet,
-) -> Result<(), ProfileError> {
-    let old_record = kept.encode()?;
-    let new_record = signed.encode()?;
-    profile
-        .database
-        .transaction(|transaction| {
-            if !transaction.replace_if(RECORD_NAME, &old_record, &new_record)? {
-                return Err(StoreError::PrivatePrekeysChanged);
-            }
-            stored.raise_in(transaction, SignedFloor::of(signed))?;
-            private_prekeys::replace_in(
-                transaction,
-                &profile.root_key,
-                profile.device().registration_id(),
-                profile.device_id(),
-                &held.sealed,
-                &held.prekeys,
-            )
-        })
-        .map_err(publication_changed)
 }
 
 #[cfg(test)]

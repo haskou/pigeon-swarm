@@ -246,6 +246,42 @@ impl Scene {
         .await
     }
 
+    /// As [`Scene::publish_to`], on `clock` (the first refusal at another node
+    /// and its 24 hours are on the clock of the call).
+    pub(super) async fn publish_to_at(
+        &self,
+        node: &Node,
+        node_address: &str,
+        one_time_prekeys: usize,
+        clock: &dyn pigeon_platform::clock::Clock,
+    ) -> Result<PublishedKeys, PublishKeysError> {
+        publish_through(
+            &mut DirectoryClient::new(node.clone()),
+            node_address,
+            &self.facts(),
+            &self.profile,
+            one_time_prekeys,
+            clock,
+        )
+        .await
+    }
+
+    /// A second node that serves the list at `version` that lists the new
+    /// device, and has seen no other request.
+    pub(super) async fn other_node_listing(&self, version: u64) -> Node {
+        let other = Node::new(b"another node");
+        DirectoryClient::new(other.clone())
+            .publish_record(
+                RecordKind::DeviceList,
+                self.list(version, false),
+                crate::port::SendPermit::for_test(),
+            )
+            .await
+            .unwrap();
+        other.clear();
+        other
+    }
+
     /// The account of the seed as the new device.
     pub(super) fn new_device_account(&self) -> Account {
         Account::for_device(

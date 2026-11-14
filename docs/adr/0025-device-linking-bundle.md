@@ -24,6 +24,7 @@
   private network's gate (2.14).
 - Amended 2026-11-13 by PS-1190: standard form; values moved to the spec; history left to git.
 - Amended 2026-11-14 by PS-1098: 2.8.4, "Recovery from the seed": the give-up also serves a confirmed or linked profile stuck beyond the re-sign window.
+- Amended 2026-11-14 by PS-1097: 2.8.4, "Recovery from the seed": a recovery whose kept publication was signed for a node that never returns moves it to another node 24 hours after the first refusal.
 
 Layout: sections 1 to 8 are Nygard's context (1), decision (2 and 7), rejected alternatives (5) and consequences (3, 4,
 6, 8). The numbers 2.1 to 2.14, the labels E1 to E9 and E7a, N0 to N9, A1 to A9, D0 to D8, B1 to B4, C1 to C5, T1 to
@@ -354,7 +355,10 @@ restored backup of a key that went on) is the same case from the other side: it 
 can answer the node, so keeping it is a dead end. The give-up therefore also serves it, under the same gate, after the
 kept publication was sent again at its node and met the beyond-window answer again, and removes it only through the
 same revoking list and a verified served list that shows the key revoked (spec §3.8.9, recovery, point 5; ADR 0014
-§2.9).
+§2.9). A recovered profile whose kept publication was signed for a node that never returns is not a dead end either:
+its batch is signed for that node only, so another node refuses it with nothing sent, and from 24 hours after the first
+refusal a resume at another node signs a fresh batch for it, after a list that node serves names K′ as the active holder
+of its id (spec §3.8.9, recovery, point 2 case 4; ADR 0014 §2.9, exit O1).
 
 #### 2.8.5 The new device after the reply
 

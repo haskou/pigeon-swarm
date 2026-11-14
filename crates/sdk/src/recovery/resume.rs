@@ -50,7 +50,12 @@ impl RecoveryCandidate {
     ///   refuses a second set;
     /// - a publication that was signed for another node than the candidate's
     ///   is refused with [`RecoveryError::PublicationForAnotherNode`], which
-    ///   names that node; the batch is signed for one node only;
+    ///   names that node and the time from which this one is served; the batch
+    ///   is signed for one node only. At or after 24 hours from the first such
+    ///   refusal (on `clock`), the resume verifies the list this node serves,
+    ///   signs a fresh batch for it and sends the kept bundle bytes; the
+    ///   private keys of the kept batch are wiped at an open 30 days after
+    ///   (ADR 0014 section 2.9, exit O1);
     /// - a resend that the node answers `STALE` after a purge (the key was
     ///   displaced and purged, and the node holds a floor above the kept
     ///   bundle) is signed again, once per message: the kept bundle above the
@@ -109,7 +114,8 @@ impl RecoveryCandidate {
     /// [`RecoveryError::ListingNotConfirmed`] when the node's list does not
     /// name this device as the only non-revoked holder of its id (it is
     /// missing, revoked, a standby key beside another, or the id is held by a
-    /// larger key); [`RecoveryError::PublicationForAnotherNode`];
+    /// larger key); [`RecoveryError::PublicationForAnotherNode`] inside the
+    /// 24 hours;
     /// [`RecoveryError::Sdk`] for a profile that published already
     /// (`PrivatePrekeysAlreadyHeld`), a removed device, the transport, the
     /// bundle and the prekeys.

@@ -26,7 +26,9 @@ use super::{
     key_protection,
     key_unlock::{remove_other_locators, unlock},
     own_observation::EventHub,
-    own_records, revoked_sessions,
+    own_records,
+    pending_publication::wipe_retired_prekeys,
+    revoked_sessions,
     stored_seed::{self, SeedSource},
 };
 use crate::linking::OwnLinking;
@@ -240,6 +242,15 @@ impl Profile {
         // After the device state: it proves the root key, so a held set that
         // does not open is a mismatch of ids, not a wrong password (PS-421).
         mark_held_ids_used(&database, &root_key, device.registration_id(), device_id)?;
+        // Right after: a wiped id is a used id first, so it is never drawn
+        // again; and before the key files are cleaned up, so a refused open
+        // leaves them as it found them (spec section 1, decision row "Re-sign
+        // window and publication exits": the old batch keys are wiped at open).
+        wipe_retired_prekeys(
+            &database,
+            (&root_key, device.registration_id(), device_id),
+            environment.wall_clock(),
+        )?;
         // The pending notices are reported at every unlock, before any network
         // request (ADR 0027 section 2.4); read from the store only.
         let events = EventHub::at_unlock(&database)?;

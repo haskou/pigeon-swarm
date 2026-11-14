@@ -14,8 +14,9 @@ use pigeon_store::private_prekeys;
 use zeroize::Zeroizing;
 
 use super::super::tests::{disk, publication, publication_at};
+use super::replacement::HeldSet;
 use super::{
-    HeldSet, RESIGN_WINDOW, Reported, Stale, after_resign, after_stale, decide, require_unchanged,
+    Exit, RESIGN_WINDOW, Reported, Stale, after_resign, after_stale, decide, require_unchanged,
     resign, stale_floor, successor, write,
 };
 use crate::{
@@ -27,7 +28,10 @@ use crate::{
         own_observation::tests::{Scene, device, new_key},
         pending_publication::{
             PendingPublication, PublicationState, RECORD_NAME,
+            first_refusal::{self, record_first_refusal},
+            retired::{KEEP_SECONDS, NOT_YET_PUBLISHED, StoredRetired},
             signed_floor::{SIGNED_FLOOR_RECORD_NAME, SignedFloor, StoredFloor},
+            wipe_retired_prekeys,
         },
     },
     scripted::ScriptedNode,
@@ -275,6 +279,10 @@ fn kept_and_resigned(
     (kept, resigned)
 }
 
+fn retired_list(profile: &crate::profile::Profile) -> StoredRetired {
+    StoredRetired::read(&profile.database).unwrap()
+}
+
 fn held_set(profile: &crate::profile::Profile) -> HeldSet {
     let held = private_prekeys::load_with_seal(
         &profile.database,
@@ -301,7 +309,14 @@ fn a_write_replaces_the_record_raises_the_counter_and_replaces_the_held_set_toge
         pigeon_crypto::prekey_batch::generate_one_time_prekeys(1, &|_| false).unwrap();
     held.prekeys.add_one_time_prekeys(extra);
 
-    write(profile, &kept, &resigned, &stored, &held).unwrap();
+    write(
+        profile,
+        &kept,
+        &resigned,
+        (&stored, &retired_list(profile), &held),
+        Exit::Resign,
+    )
+    .unwrap();
 
     let record = profile.database.get(RECORD_NAME).unwrap().unwrap();
     assert_eq!(*record, resigned.encode().unwrap());
@@ -334,7 +349,13 @@ fn a_lost_compare_and_swap_of_the_held_set_rolls_back_the_record_and_the_counter
         sealed: Zeroizing::new(b"not the stored set".to_vec()),
     };
 
-    let outcome = write(profile, &kept, &resigned, &stored, &held);
+    let outcome = write(
+        profile,
+        &kept,
+        &resigned,
+        (&stored, &retired_list(profile), &held),
+        Exit::Resign,
+    );
 
     assert!(matches!(outcome, Err(ProfileError::PublicationChanged)));
     assert_eq!(
@@ -364,7 +385,13 @@ fn a_write_over_a_record_that_is_no_longer_the_one_sent_changes_nothing() {
     let held = held_set(profile);
 
     // `resigned` was never stored, so it is not the record the write replaces.
-    let outcome = write(profile, &resigned, &resigned, &stored, &held);
+    let outcome = write(
+        profile,
+        &resigned,
+        &resigned,
+        (&stored, &retired_list(profile), &held),
+        Exit::Resign,
+    );
 
     assert!(matches!(outcome, Err(ProfileError::PublicationChanged)));
     assert_eq!(
@@ -834,4 +861,87 @@ async fn with_no_room_a_batch_of_no_keys_is_signed_and_the_bundle_still_is() {
     assert_eq!(signed.bundle.version, 2);
     let held = resending.scene.profile.held_one_time_prekey_ids().unwrap();
     assert_eq!(held.len(), 100, "nothing was added over the cap");
+}
+
+fn ids_of(publication: &PendingPublication) -> Vec<u32> {
+    let mut ids: Vec<u32> = publication
+        .batch
+        .one_time_prekeys
+        .iter()
+        .map(|key| key.id)
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// A Unix time at which a node took the re-signed publication (2026).
+const FINISHED_AT: u64 = 1_790_000_000;
+
+#[tokio::test]
+async fn an_o2_resign_retires_the_replaced_batch_at_stamp_0_and_the_finish_stamps_it() {
+    let mut resending = Resending::serving(listing_the_device);
+    let replaced = ids_of(&resending.kept);
+
+    let signed = resending.resign().await.unwrap();
+
+    let profile = &resending.scene.profile;
+    let retired = StoredRetired::read(&profile.database).unwrap().list;
+    assert_eq!(
+        retired
+            .entries()
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>(),
+        replaced,
+        "the replaced batch is retired"
+    );
+    assert!(
+        retired
+            .entries()
+            .iter()
+            .all(|entry| entry.stamp == NOT_YET_PUBLISHED)
+    );
+
+    profile.finish_publication(FINISHED_AT).unwrap();
+
+    let stamped = StoredRetired::read(&profile.database).unwrap().list;
+    assert!(
+        stamped
+            .entries()
+            .iter()
+            .all(|entry| entry.stamp == FINISHED_AT),
+        "stamped at the finish: {stamped:?}"
+    );
+    wipe_retired_prekeys(
+        &profile.database,
+        (
+            &profile.root_key,
+            profile.device().registration_id(),
+            profile.device_id(),
+        ),
+        &pigeon_platform::clock::ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS),
+    )
+    .unwrap();
+    let mut held = profile.held_one_time_prekey_ids().unwrap();
+    held.sort_unstable();
+    assert_eq!(
+        held,
+        ids_of(&signed),
+        "the replaced keys are wiped 30 days on"
+    );
+}
+
+#[tokio::test]
+async fn an_o2_resign_keeps_the_first_refusal() {
+    let mut resending = Resending::serving(listing_the_device);
+    record_first_refusal(&resending.scene.profile, FINISHED_AT).unwrap();
+
+    resending.resign().await.unwrap();
+
+    let in_force = first_refusal::read(&resending.scene.profile).unwrap();
+    assert_eq!(
+        in_force.map(|refusal| refusal.at),
+        Some(FINISHED_AT),
+        "a kept node that answers STALE cannot restart the 24 hours"
+    );
 }

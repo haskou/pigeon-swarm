@@ -1144,7 +1144,7 @@ the bound.
 **Where the seed is.** Every profile keeps the seed, sealed under the device's root key with AES-256-GCM. The
 associated data names the account the profile is bound to, and after the tag the seed must derive that account. The
 sealed record is stored inside `SQLCipher`, whose key the same root key wraps
-([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-public-api-of-cratescrypto-takes-only-a-validated-seed);
+([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133);
 [spec §3.3](../architecture/v1-design.md#33-local-key-protection);
 [spec §3.4, invariant 2](../architecture/v1-design.md#34-invariants-on-secrets)). The nonce of the seal is hedged with
 the client hedge key `HK`, which is derived from the root key
@@ -1188,7 +1188,7 @@ cannot be rotated in v1 ([spec §3.5](../architecture/v1-design.md#35-recovery))
    of the spec.
 2. The design needs the seed on the device. A profile reopens with the password and the factor alone, without the user
    typing the seed again
-   ([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-public-api-of-cratescrypto-takes-only-a-validated-seed)),
+   ([ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133)),
    and linking sends the seed from an existing device to the new one, because the identity and the history key are
    derived from it ([spec §3.2, linking step 2](../architecture/v1-design.md#32-devices)).
 3. The seed is no weaker than any other local secret. The spec gives the local data one unlock, the root key
@@ -1262,4 +1262,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-12 | [Spec §3.4](../architecture/v1-design.md#34-invariants-on-secrets) | Sections 2.2 and 2.4: section 2.4 states that `mlock` and `MADV_DONTDUMP` are not built yet and that secret buffers are plain zeroizing boxes; section 2.2 adds one residual, "Secret pages can reach swap or a hibernation image" (MEDIUM, closed by the locked-memory port card of M2, Gate M2). No other text changed |
 | 2026-11-13 | [ADR 0006 §2.3](../adr/0006-openmls-for-communities.md#23-storage) | Section 2.8: the advisory RUSTSEC-2026-0459 (`SQLite` uninitialised memory through a planted `-wal` file) and RUSTSEC-2026-0486 (`rustix`), their severity per path and their closing by the upgrade to `rusqlite` 0.42.0 (`SQLite` 3.54.1 on both build shapes, `rustix` 1.1.6, two pinning tests). No other text changed |
 | 2026-11-13 | [Spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator) | Sections 2.5 and 2.6: the citations of ADR 0023 point to the rules of spec §4.6.18, which now holds the values ADR 0023 used to carry. No other text changed |
-| 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-public-api-of-cratescrypto-takes-only-a-validated-seed) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
+| 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |

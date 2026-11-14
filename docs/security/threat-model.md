@@ -14,6 +14,7 @@ in [`docs/adr/`](../adr/).
 - Private keys and the seed never exist in clear outside the device's memory. On disk they are only inside SQLCipher ([spec §3.4, invariant 2](../architecture/v1-design.md#34-invariants-on-secrets)).
 - The root key is wrapped under the password and, where the device has one, a hardware second factor; the root key in turn wraps the key of the SQLCipher database ([spec §3.3](../architecture/v1-design.md#33-local-key-protection); [ADR 0002 §2.6](../adr/0002-password-kdf.md#26-combining-password-and-hardware-factor-hkdf-labels)).
 - Without devices and without the seed, the account is unrecoverable. This is by design ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+- A device lost under tier T1 recovers the identity through the seed, and the local data of that device is lost: its history copy, its drafts and the contents of its OS credential store (the ADR 0008 keystore), including the T1 factor value ([spec §3.5](../architecture/v1-design.md#35-recovery)).
 
 ## 2. Attacker classes
 

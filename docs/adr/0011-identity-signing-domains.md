@@ -188,14 +188,14 @@ what a device id proves outside first messages (receipts, read state):
 
 1. **The authentication is by account, and it is the same in both cases.** Every device of an account shares the
    identity key (spec §3.1), and no message is signed by a device key except the CB1 binding of a session-starting
-   message (merge list, point 6.5), so the device id in the envelope is a claim that selects a session slot, never
+   message (spec §3.10.4 point 6.5), so the device id in the envelope is a claim that selects a session slot, never
    proof of which device wrote.
 2. **Binding the device key would stop only the case that is already out of scope.** A device that holds the identity
    key can write any device key into an envelope, and a revoked device that holds the seed can re-authorize itself (ADR
    0014 section 2.4, "What authorization does not give"); a locked device sends nothing. What remains is the honest
    revoked device that has not yet learned its revocation: its message is the account's own and is shown as the
    contact's. The seed holder of this reason is out of scope.
-3. **The id was reused, so the old holder is not refused by the rule of merge list point 6.5.** The address, not the id,
+3. **The id was reused, so the old holder is not refused by the rule of spec §3.10.4 point 6.5.** The address, not the id,
    names the holder (S2). A modified revoked device that holds the identity key can claim **any** active id of the
    account, not only a reused one; this widens the exposure of the reply path (so the provenance rule matters for every
    id), but it is not a new attacker: it is the seed holder of reason 2.
@@ -354,7 +354,7 @@ exists without a device key.
   initiator never saw only through R3 or a later list. A bound state that enters a `0x02` record gets no new fetch
   (R2). A device whose key was revoked and that the responder does not yet know is revoked can start a new state and
   receive the responder's next send, grants included, until the first verified list that revokes the key reaches the
-  responder (merge list, point 8). This adds nothing to what the responder's current state in that record already exposes, except
+  responder (spec §3.10.4 point 6.8). This adds nothing to what the responder's current state in that record already exposes, except
   for an honest stale device that lost its record, or a seed holder (out of scope). Attacker cost: holding the device
   authentication key and one PQXDH initiation. LOW; pinned by test
   `a_revoked_key_cannot_bind_a_new_state_into_its_send_ready_record`. User sign-off 2026-11-01.
@@ -433,7 +433,7 @@ The spike measures the signing, verification and second-open times; no rule here
   §3.8.7). There is no account-only exemption any more (PS-438): the two account-only constructors are gone, the guard of the
   session's libsignal store is unconditional, and the guard behaviour tests judge the result.
 - **Revocation and expiry timing.** No expiry: the key a binding names is judged by the held list at every bind and
-  every send; merge list point 8 and R3 bound the window.
+  every send; spec §3.10.4 point 6.8 and R3 bound the window.
 - **Bootstrap and stale-state recovery.** A responder that has never seen the account binds from the attached records
   and confirms by R3 before it replies; a restart keeps the byte (R2); a crash before the commit leaves nothing; a
   replay changes nothing (see Replay and delivery order).
@@ -710,7 +710,7 @@ set on every node.
      administrator set is empty, one seal of `A` is held and at most one seal verification succeeds. **This holds as
      written only without witnesses** (no witness information, as tests 14, 16 and 17). With witnesses, a seal that
      reaches the witnesses before `X` is justified kills `X` (`X` needs `A` and omits the seal, spec §4.6.13 H4 c and
-     §2.9) and `N` is back in the gate set; after `X` is justified the seal changes nothing and `X` becomes final (ADR
+     ADR 0024 §2.6) and `N` is back in the gate set; after `X` is justified the seal changes nothing and `X` becomes final (ADR
      0022 §2.8, Exploit A; R19). ADR 0024 test W6 e asserts both; no exemption is added to make this test pass with
      witnesses.
    - b. A seal entry with a previous hash or a wrapper: refused by the decoder (no such kind).

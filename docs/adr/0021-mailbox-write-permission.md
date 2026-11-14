@@ -475,7 +475,7 @@ is never a `MailboxKey` or a `MailboxWriteKey`). The mailbox id is derived, not 
 ### 2.10 Strings for the registry
 
 The strings, their lengths and the prefix-free check are spec §4.5.10. The two confirm domains are registered (spec §3.13.10 [A32]); the grant
-record and the challenge purposes are not signed strings and need no registry row. Spec §3.12.2 still needs rows for the new domains, the
+record and the challenge purposes are not signed strings and need no registry row. Spec §3.12.2 rows V6, V7 and V10 hold the new domains, the
 two hash prefixes and the protocol id of spec §4.5.11.
 
 ### 2.11 Requirements this ADR places on other cards

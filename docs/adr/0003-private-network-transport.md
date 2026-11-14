@@ -11,6 +11,7 @@
   by default until the M5 distributed DoS run"); the QUIC listener of a private network follows its policy (section
   3.6, default off; spec §4.6). It changes no value of this ADR.
 - History: the revision log of section 10; earlier text in git 79d8b74.
+- Amended 2026-11-14 by PS-1202: re-pointed cites after the ADR 0011, 0012, 0021 and 0024 rewrites.
 - Date: 2026-10-22
 - Author: TD-PS073, TD-PS073-r2 (technical-director) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §1, §4.2, §4.3, §4.3.1, §4.6, §4.8, §7.3, §8 (S3, S7), §9
@@ -190,6 +191,9 @@ Inputs: the local, verified governance log of the network (§4.6). `M(net)` = th
 PeerIds that hold a membership certificate valid under the policy at the head of the local log, not
 revoked and, if certificates carry an expiry (governance design, M3), not expired. Only verified log
 entries feed `M`; rendezvous records, peer exchange and addresses in invitations never add to it.
+With witnessed finality, `M(net)` takes additions at finality and removals at once, and the gate has one more class: an
+expelled witness keeps a governance-only connection until its expulsion is final (spec §4.6.15, G1). The gate admits that
+class for the governance protocol alone (spec §4.6.15, G1′, W-8); rules 7 and 8 stand (G2).
 
 Rules:
 

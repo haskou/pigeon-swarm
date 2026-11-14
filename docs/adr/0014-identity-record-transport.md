@@ -10,7 +10,7 @@
 - Spec: `docs/architecture/v1-design.md` §3.1 (identity records), §3.2 (devices, bundles), §4.3 (64 KiB control-plane
   cap), §4.4 (swarms), §4.5 (mailboxes, quotas, request limits), §4.7 (propagation between networks), §4.8 (what each
   actor can learn), §7.3 (attacks that must fail)
-- Inputs: spec §3.9.1, §3.10 (reasons: spec §3.9.1, §2.6); spec §3.12.1 AG3 and AG6, §3.12.6; spec §3.13.10, §3.13.7; the code and sources of
+- Inputs: spec §3.9.1, §3.10 (reasons: ADR 0011 §2.1, §2.6); spec §3.12.1 AG3 and AG6, §3.12.6; spec §3.13.10, §3.13.7; the code and sources of
   section 6
 - Versions: libsignal **v0.105.4**, commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d`; `prost` **0.14.4**
 

@@ -14,7 +14,7 @@
   §4.5.12 and ADR 0021 §2.11, ADR 0013 row 16 and ADR 0014 §2.4 and §2.9 (section 8). **Closes ADR 0014 O3** (how the existing device
   downloads the temporary bundle).
 - Related: spec §3.13.10 [A5], §3.13.3, §3.13.7; ADR 0011 §2.1 to §2.6; spec §3.12.2, §3.12.6; ADR 0013 rows 9, 13, 14, 16;
-  ADR 0014 §2.4 to §2.7; spec §4.5.3 to §2.7, §2.13; ADR 0022 and spec §3.7.5 (a sealed account is never
+  ADR 0014 §2.4 to §2.7; spec §4.5.3 to §4.5.8 and §4.5.12; ADR 0022 and spec §3.7.5 (a sealed account is never
   activated); ADR 0026 (private networks); ADR 0027 (own-device notice)
 - Primitives: only `XEdDSA` (libsignal `calculate_signature` and `verify_signature`), SHA-256, a libsignal PQXDH
   session (X25519 and Kyber1024) and libsignal key generation. Nothing new is derived with HKDF and no primitive is

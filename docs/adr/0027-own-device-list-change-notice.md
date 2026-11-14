@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0027 — The own-device notice: a change of the account's `DeviceList` that this device did not make
 
-- Status: **Proposed** (card PS-798, owner security-lead, reviewer technical-director). Custom construction: **no**.
+- Status: **Accepted** (2026-11-14, card PS-935; design card PS-798, owner security-lead, reviewer technical-director;
+  user decision 2026-11-03, SL-ASK-M1OPEN, delegated 2026-11-12 to the security lead, SL-DELEG-ASKS; residuals R1 to R6
+  signed in section 4). Custom construction: **no**.
   The design adds no wire format, no signed or hashed input and no cryptographic step: it is a local state machine
   over `DeviceList`s that are already verified by the rules of spec §3.10 and ADR 0014 §2.4. Its store records and
   the paths that feed it are security-relevant, so their code is reviewed by the security lead (section 7).
@@ -520,6 +522,8 @@ keep they already perform.
 
 - **R1. Detection, not prevention.** The seed holder acts first; the notice only tells the owner, whose remedy is a new
   account (spec §3.5) and, if they choose, the account seal (spec §3.7, ADR 0022).
+  Closer: none (inherent: the notice detects, the remedy is the user's, spec §3.5 and §3.7).
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS).
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
   connect or unlock, or on another path. A device that stays unlocked and connected without reconnecting, or never
   comes online, notices late or never, and an attacker who controls every node the device reaches can withhold the
@@ -527,9 +531,13 @@ keep they already perform.
   network, uniform, spec §4.7 step 5); it does not remove withholding by an attacker who controls every node the device
   reaches. The fetch at
   connect asks a node of each network (spec §4.7 step 1), and ADR 0014 O7 reconciliation narrows withholding further.
+  Closer: none for withholding (inherent: an attacker who controls every node the device reaches); the lag is narrowed by O1: card PS-804 built `RecheckSchedule` and `check_own_device_list`, and the closer is card PS-808 (M1.4), whose criterion "SDK drives RecheckSchedule while a profile is unlocked" wires them into the unlocked profile.
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); withholding is accepted as inherent; the lag is not: its closer is PS-808 (M1.4), the production draw and the unlocked driver of the O1 re-check that PS-804 built.
 - **R3. Recovery baseline.** A recovered device takes the list it first fetches as its baseline, so a key a thief
   added before the recovery raises no notice there. The existing devices raised it when it happened, and the device
   list screen shows every listed device.
+  Closer: none (inherent to a recovery that has no earlier list).
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS).
 - **R4. Benign notices.** Every link and revoke made from one device raises a notice on each other device. That is the
   spec's "the other devices of the account are notified that a device was linked" (§3.2), and it is what makes the
   malicious case visible; the answer `mine` closes it. One rare `ThisDeviceDisplaced` of rule (b) is benign too: a
@@ -539,11 +547,17 @@ keep they already perform.
   later move to another id still raises. The mark is once per id: after an answered (b) at id d, an already-known
   larger key later placed at d raises nothing (a new key raises `DeviceAdded`); it is the same once-per-key rule as
   for (a) and (c) (user decision A).
+  Closer: none (benign by design: the answer `mine` closes each notice).
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS).
 - **R5. Local control of an unlocked device.** Malware running as the user, or a person holding the unlocked device,
   can answer notices. Such an attacker already holds the seed (threat model §2.3).
+  Closer: none (inherent: such an attacker already holds the seed, threat model §2.3).
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS).
 - **R6. Cap.** Beyond 1 024 observed keys, individual keys are not listed and which keys are held depends on arrival
   order; the single `ObservationFull` record says so and is raised again by each higher list version that brings a key
   the set cannot hold.
+  Closer: none (the cap is a bound, set by 2.4).
+  Signature: signed 2026-11-14 by the security lead under the delegation of the user of 2026-11-12 (SL-DELEG-ASKS); the bound is pinned by `crates/crypto/src/identity_records/device_list/observation/cap_tests.rs`.
 
 ## 5. Alternatives rejected
 
@@ -682,7 +696,7 @@ keep they already perform.
   own short-lived class N connection to a randomly picked node of the network (spec §4.5.12), so no long-lived
   connection and no fixed node ties the checks together. Any other fetch of the own list resets the timer. The interval is a validated
   client setting with a fixed protocol floor of 5 minutes. Nothing runs while the device is locked: the fetch at unlock
-  covers that gap (R2). Spec §4.7 step 5 records it; a client card implements it and is proposed by the producer.
+  covers that gap (R2). Spec §4.7 step 5 records it; card PS-804 built `RecheckSchedule` and `check_own_device_list`, and card PS-808 (M1.4) drives them while a profile is unlocked.
 
 ## 9. References
 

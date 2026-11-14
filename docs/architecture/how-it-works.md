@@ -96,18 +96,45 @@ flowchart TD
     SEED -->|"HKDF pigeon.identity.v1"| IK["Identity key, Curve25519"]
     SEED -->|"HKDF pigeon.identity-pq.v1"| PQ["ML-DSA-65 identity key"]
     IK -->|"SHA-256 pigeon.account-id.v1"| AID["AccountId"]
-    SEED -->|"hedges"| RK["Root key, per profile"]
     PW["Password"] -->|"Argon2id"| PWK["pw_key"]
     KS["Key store value, T1 only"] -->|"HKDF"| FAC["Factor"]
     PWK --> WRAPKEY["Wrap key, HKDF"]
     FAC --> WRAPKEY
-    WRAPKEY -->|"AES-256-GCM"| RK
-    RK -->|"AES-256-GCM"| DBK["SQLCipher database key"]
+    WRAPKEY -->|"wraps, AES-256-GCM"| RK["Root key, per profile"]
+    RK -->|"wraps, AES-256-GCM"| DBK["SQLCipher database key"]
     RK -->|"HKDF"| HK["Hedge key HK"]
-    HK -->|"hedges"| DAK["Device auth key"]
-    HK -->|"hedges"| MBK["Mailbox keys, database key, T1 value"]
-    RK -->|"seals"| SEALED["Seed, device key, prekeys, mailbox keys"]
+    RK -->|"seals, AES-256-GCM"| SEALED["Seed, prekeys"]
+    RK -->|"seals, AES-256-GCM"| DAK["Device auth key"]
+    RK -->|"seals, AES-256-GCM"| MBK["Mailbox keys MK, WK"]
+
+    HR(["Hedged HKDF for the root key"])
+    HH(["Hedged HKDF"])
+    OS -->|"hedge: salt R, 32 fresh bytes"| HR
+    SEED -->|"hedge: S = seed"| HR
+    HR -->|"makes"| RK
+    OS -->|"hedge: salt R, 32 fresh bytes"| HH
+    HK -->|"hedge: S = HK"| HH
+    HH -->|"makes"| DAK
+    HH -->|"makes"| MBK
+    HH -->|"makes"| KS
+    HH -->|"makes"| DBK
 ```
+
+Two kinds of edge reach the root key and the keys below it, and they never merge. A **hedge**
+edge says how a key is made: fresh OS randomness `R` as the HKDF salt and a device secret `S`
+as the input (`HK` for every key except the root key, the seed for the root key). The
+formula is in [section 2.4](#24-randomness) and in ADR 0013 section 3.2 (the spec summarizes
+it in section 1, row "Randomness"). A **wraps** or **seals** edge says how a key is protected
+at rest: AES-256-GCM under the root key, or under the wrap key for the root key itself
+([section 2.5](#25-the-password-and-the-root-key)). Three keys have both edges: the device
+auth key, the mailbox keys and the database key are made by the hedge and then sealed or
+wrapped under the root key. The hedge does not reach the seed, which has no secret to mix
+with yet (ADR 0013 section 3.4).
+
+The loop from `RK` through `HK` and the key store value to the wrap key is an order in time,
+not a cycle: the root key exists first, `HK` comes from it, the hedge makes the key store
+value from `HK`, and only then does the wrap key take the value as its factor (ADR 0013
+section 3.3, row 20).
 
 ### 2.2 The seed and the account keys
 

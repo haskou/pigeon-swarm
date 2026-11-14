@@ -15,7 +15,8 @@ use std::io::{Read, Write};
 use std::num::NonZeroU32;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use pigeon_fuzz::breach::{Breach, Severity};
 use pigeon_fuzz::closed_list::{self, Expected, SECRET_SERVICE_NAME, is_pinnable_owner};
@@ -439,10 +440,102 @@ fn open_descriptors() -> usize {
         .count()
 }
 
-fn threads() -> usize {
+/// One thread of this process, as `/proc/self/task` lists it: its id, and its name (`comm`) when it can
+/// still be read (a thread that ends between the listing and the read has none).
+#[derive(Debug)]
+struct Task {
+    id: String,
+    name: Option<String>,
+}
+
+fn tasks() -> Vec<Task> {
     fs::read_dir("/proc/self/task")
         .expect("the task table")
-        .count()
+        .map(|entry| {
+            let entry = entry.expect("a task entry");
+            let name = fs::read_to_string(entry.path().join("comm"))
+                .ok()
+                .map(|comm| comm.trim_end().to_owned());
+            Task {
+                id: entry.file_name().to_string_lossy().into_owned(),
+                name,
+            }
+        })
+        .collect()
+}
+
+/// The id of the calling thread: `/proc/thread-self` links to `<pid>/task/<tid>`.
+fn this_thread_id() -> String {
+    let link = fs::read_link("/proc/thread-self").expect("the link of this thread");
+    link.file_name()
+        .expect("a thread id")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Whether `task` lives as long as the test process: the main thread of the process (named after the
+/// test binary), the thread that runs the test (named after the test) or the thread of the fake bus.
+///
+/// Inside the container (zbus 6.2.1, zruntime 0.2.2) these are the only threads up between two execs.
+/// The worker the adapter starts for each operation (`run_on_bus`, `secret_service/bus.rs`) has no
+/// name, so it carries the name of the thread that started it, the test thread: it is told apart by
+/// its id, never by its name. The runtime of zbus starts threads only for work that outlives a call
+/// (`zruntime`) and for blocking work (`zruntime blocking work`, which ends 10 s after its last job);
+/// each ends on its own, so it is waited out like the worker, never counted as lasting.
+fn outlives_every_exec(task: &Task, this_thread: &str) -> bool {
+    task.id == std::process::id().to_string()
+        || task.id == this_thread
+        || task.name.as_deref() == Some(fake_bus::BUS_THREAD_NAME)
+}
+
+/// How many threads the process has once every thread the execs started has ended. A joined thread is
+/// still listed for a moment after its join returned (the kernel wakes the join as the thread exits,
+/// before it removes the thread from the list), so a count taken at once can see the worker of the
+/// last exec; this waits, within [`fake_bus::FINISH_TIMEOUT`] (the bound of everything an exec leaves
+/// behind once its port call returned), until every listed thread is one that
+/// [`outlives_every_exec`], and fails naming the others when that does not happen.
+fn settled_threads() -> usize {
+    let this_thread = this_thread_id();
+    let started = Instant::now();
+    loop {
+        let tasks = tasks();
+        let transient: Vec<&Task> = tasks
+            .iter()
+            .filter(|task| !outlives_every_exec(task, &this_thread))
+            .collect();
+        if transient.is_empty() {
+            return tasks.len();
+        }
+        assert!(
+            started.elapsed() < fake_bus::FINISH_TIMEOUT,
+            "threads still running {:?} after the last exec: {transient:?}",
+            fake_bus::FINISH_TIMEOUT
+        );
+        // A condition wait on threads that end on their own: no event marks the moment the kernel
+        // removes one, so the list is read again as soon as the exiting thread had the processor.
+        thread::yield_now();
+    }
+}
+
+/// Runs `rounds` honest execs after a first one and checks that they leave as many threads and
+/// descriptors as there were before them; `plant` runs right after the first count (the negative
+/// control plants a thread there). Threads are counted first, so no thread that is still ending holds
+/// a descriptor when the descriptors are counted.
+fn calls_leave_no_thread_or_descriptor(rounds: usize, plant: impl FnOnce()) {
+    reply_target::init();
+    exec(&input(READ, HONEST, 0, &[]));
+    let threads_before = settled_threads();
+    let descriptors_before = open_descriptors();
+    plant();
+    for round in 0..rounds {
+        exec(&input(OPERATIONS[round % OPERATIONS.len()], HONEST, 0, &[]));
+    }
+    let threads_after = settled_threads();
+    let descriptors_after = open_descriptors();
+    assert_eq!(
+        (descriptors_after, threads_after),
+        (descriptors_before, threads_before)
+    );
 }
 
 #[test]
@@ -464,13 +557,22 @@ fn a_reply_with_passed_descriptors_leaks_none() {
 
 #[test]
 fn five_hundred_calls_leave_no_thread_or_descriptor() {
-    reply_target::init();
-    exec(&input(READ, HONEST, 0, &[]));
-    let (descriptors, tasks) = (open_descriptors(), threads());
-    for round in 0..500_usize {
-        exec(&input(OPERATIONS[round % OPERATIONS.len()], HONEST, 0, &[]));
-    }
-    assert_eq!((open_descriptors(), threads()), (descriptors, tasks));
+    calls_leave_no_thread_or_descriptor(500, || ());
+}
+
+// The negative control of the settle wait above: a thread that never ends, started the way the
+// adapter starts its worker (no name, so it carries the name of the test thread) and left detached,
+// still fails the count, after the wait, rather than being waited out or taken for a lasting thread.
+#[test]
+#[should_panic(expected = "threads still running")]
+fn a_detached_parked_thread_still_fails_the_thread_count() {
+    calls_leave_no_thread_or_descriptor(OPERATIONS.len(), || {
+        drop(thread::spawn(|| {
+            loop {
+                thread::park();
+            }
+        }));
+    });
 }
 
 /// How many honest execs [`no_descriptor_of_an_exec_is_open_once_it_returned`] checks one by one.

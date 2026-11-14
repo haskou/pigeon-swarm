@@ -52,8 +52,9 @@ pub const BUS_THREAD_NAME: &str = "pigeon-fuzz-bus";
 /// deadline (10 s, ADR 0008 section 2.7), so only a client that is gone hits it.
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// How long [`FakeBus::finish`] waits for the connection to end after the port call returned.
-const FINISH_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long [`FakeBus::finish`] waits for the connection to end after the port call returned. The
+/// thread count of `tests/reply.rs` waits as long for the threads of an exec to end.
+pub const FINISH_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The most the bus reads of the SASL lines before it gives up on a client.
 const MAX_SASL_LENGTH: usize = 4096;

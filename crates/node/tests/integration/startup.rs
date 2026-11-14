@@ -34,7 +34,7 @@ use pigeon_node::{
 use tokio::net::{TcpSocket, UdpSocket};
 
 use crate::common::{
-    NodeProcess, TestClient, is_probe_answer,
+    NodeProcess, TestClient, client_read_budget, is_probe_answer,
     mailbox_owner::{Owner, seed_blob},
     probe_request,
 };
@@ -612,8 +612,14 @@ async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_r
         .gate_limits()
         .unwrap();
     limits.max_pending_incoming = SLOTS;
-    let mut node =
-        build_swarm(Duration::from_secs(30), Duration::from_secs(60), limits, 16).unwrap();
+    let mut node = build_swarm(
+        Duration::from_secs(30),
+        Duration::from_secs(60),
+        limits,
+        16,
+        client_read_budget(),
+    )
+    .unwrap();
     node.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
         .unwrap();
     node.listen_on("/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap())

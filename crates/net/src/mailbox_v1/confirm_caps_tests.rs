@@ -99,11 +99,11 @@ fn padded_to(request: &Request, total: usize) -> Vec<u8> {
 /// What the node codec reads from `bytes`, and how many bytes it took.
 async fn node_reads(bytes: Vec<u8>) -> (WireRequest, u64) {
     let mut wire = Cursor::new(bytes);
-    let read = MailboxV1Codec
+    let read = node_codec()
         .read_request(&protocol(), &mut wire)
         .await
         .unwrap();
-    (read, wire.position())
+    (wire_of(read), wire.position())
 }
 
 /// A stream of 300 KiB behind `tag`: read for `cap + 1` bytes and refused by

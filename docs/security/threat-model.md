@@ -690,14 +690,43 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   stream before its answer, could make the node write one line for each.
 - *Bound today:* 16 inbound streams per connection for each of the two protocols (user answer 2026-11-01; validated to
   1 to 99, so no value restores the library default of 100), 4 connections per peer, 16 per prefix, 512 established
-  connections. The cap bounds concurrent streams, not memory: with the numbers above 512 connections, 16 streams and
-  about 1 MiB plus 66 KiB for the two protocols pin up to about 8.6 GiB (the library default of 100 would be about
-  53 GiB). The library's `WARN` line for a stream over the cap is hidden by the node's log filter at any `RUST_LOG`
-  (`CAPPED_TARGETS`, [log hygiene](../security-logging.md)); dropped requests and responses to requesters that went
-  away are written as one `WARN` summary line per protocol every 60 s, with counts and no peer or address.
-- *Closes it:* the in-flight byte budget card (slice M1.3, Gate M1), which bounds the memory and is a precondition of a
-  public node release; the cap closes the stream count, not the memory. Replica `Put`s between configured nodes are not
-  exempt from the stream cap (criterion 3 of the byte budget card).
+  connections. For `/pigeon/mailbox/1` two budgets of bytes in flight bound the memory the protocol holds whatever the number
+  of connections ([spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas), "Mailbox byte budgets"; the terms in
+  [ADR 0021 §2.14](../adr/0021-mailbox-write-permission.md#214-cost-per-write-on-the-node)): a read budget of 128 MiB,
+  reserved after the first byte of a request for the cap that byte names and held until the request is dropped, and a
+  response budget of 128 MiB, reserved before the job is spawned and held until the write of the answer ends, of which one
+  source prefix holds at most an eighth (16 MiB; the share applies to the response budget only). A request that does not fit
+  is answered `INTERNAL` before its body is read. **Not bounded by the budgets: the transport windows.** yamux 0.14 credits
+  256 KiB to every inbound stream it accepts, up to 512 streams per connection, before a protocol is negotiated, so a client
+  that sends on its streams and never reads holds up to 128 MiB of the node's buffers per connection and up to 64 GiB at 512
+  connections (32 source prefixes at 16 connections each); the cap of 16 request streams does not limit it. The
+  `/pigeon/directory/0` bytes in flight (about 1 GiB) are not budgeted either. The library's `WARN` line for a stream over
+  the cap is hidden by the node's log filter at any `RUST_LOG` (`CAPPED_TARGETS`, [log hygiene](../security-logging.md));
+  dropped requests, refusals over a budget and responses to requesters that went away are written as one `WARN` summary line
+  per protocol every 60 s, with counts and no peer or address.
+- *Residual, read budget held by two source prefixes (signed 2026-11-14 by the security lead under the delegation of the user of
+  2026-11-12):* the read budget has no per-prefix share (the codec has no peer and no address); one source prefix reaches
+  `16 connections x 16 streams x 262 312 B` = 67 151 872 B, which is less than the read budget (134 217 728 B), and two reach
+  134 303 744 B, which is not. The attacker opens 32 connections (two prefixes at 16 each, 8 peer ids at 4 connections each)
+  and 512 `Put` streams, sends **one byte on each** and stops: every stream holds a full reserve for as long as the node reads
+  it, which is the node request timeout (30 s), and the request rate does not apply before the read ends. It opens new streams
+  as the node ends the old ones, so the effect lasts as long as the attacker keeps the two prefixes at the cap. While it does,
+  a request that does not fit the remaining read budget, a read or a write, is answered `INTERNAL`, never `INVALID`, never
+  stored in part and never acknowledged; the memory stays inside the bound of ADR 0021 §2.14, so this is availability only.
+  Requests already admitted are not affected: their reserves outlive the read timeout until their job ends, bounded by the
+  job slots (80 x `MAX_REQUEST_BYTES`, about 20 MiB), and the peer cannot renew them. The client sees the answer at once for
+  a request that fits the 256 KiB transport window; a `Put` above it ends when the client's own request timeout ends the
+  stream (the node answered and dropped the stream, and the transport sends no reset to a client whose credit is spent), and
+  nothing is stored and the budget is whole. The SDK returns `TransportError::Rejected(INTERNAL)` to its caller and does not
+  send the request again on its own; the caller decides when to retry. No `--peer` is exempt from the stream cap or a budget.
+  The cost of the attacker is two prefixes and 32 connections; a prefix is scarcer than a key but not unforgeable, as the
+  "Handshake pool and established slots" and "IPv6 grouping" residuals above say.
+- *Closes it:* the distributed denial of service run of Gate M5 measures the two-prefix case against its row bound; raising the
+  default read budget, a per-prefix share of it or a reservation that grows with the bytes read would narrow it and are
+  decided with that run. The transport windows and the directory bytes are closed by the card "Node: bound the transport
+  receive windows and the directory bytes in flight" (slice M1.3, Gate M1 depends on it), whose security-lead holder sets the
+  yamux stream value and the directory budget. Replica `Put`s between configured nodes are not exempt from the stream cap or
+  a budget: one that is refused is refused visibly and never acknowledged, and the sender repeats it.
 
 **Intro queue flood.**
 

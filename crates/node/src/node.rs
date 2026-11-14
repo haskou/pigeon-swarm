@@ -24,7 +24,10 @@ use libp2p::{
     Multiaddr, PeerId, Swarm, futures::StreamExt as _, identify, identity::Keypair,
     request_response, swarm::SwarmEvent,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_net::{
+    directory::{DirectoryRequest, DirectoryResponse},
+    mailbox_v1::ByteBudget,
+};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -36,6 +39,7 @@ use crate::{
 
 mod directory_jobs;
 mod drop_summary;
+mod mailbox_budget;
 mod mailbox_jobs;
 mod mailbox_v1_events;
 mod request_policy;
@@ -132,6 +136,9 @@ impl Node {
         let mailbox_limits = config
             .mailbox_job_limits()
             .map_err(|err| NodeError::Build(err.to_string()))?;
+        let budgets = config
+            .mailbox_budgets()
+            .map_err(|err| NodeError::Build(err.to_string()))?;
         let register_limiter = RegisterLimiter::new(
             config
                 .register_rate()
@@ -144,6 +151,7 @@ impl Node {
             config.idle_connection_timeout(),
             gate_limits,
             config.streams_per_connection_cap(),
+            ByteBudget::new(budgets.read_bytes()),
         )?;
         warn_about_udp_listeners(&config.listen);
         for addr in &config.listen {
@@ -163,7 +171,7 @@ impl Node {
             redial_interval: config.redial_interval(),
             request_policy: RequestPolicy::new(config, &gate_limits),
             directory: DirectoryJobs::none(job_bound),
-            mailbox_jobs: MailboxJobs::none(&mailbox_limits, register_limiter),
+            mailbox_jobs: MailboxJobs::none(&mailbox_limits, &budgets, register_limiter),
             connected: HashSet::new(),
         })
     }
@@ -356,18 +364,16 @@ impl Node {
     }
 
     fn send_mailbox_answer(&mut self, finished: mailbox_jobs::Finished) {
-        let mailbox_jobs::Finished {
-            channel,
-            response,
-            slot,
-        } = finished;
+        // The answer carries the reserve of the response budget into the codec,
+        // which keeps it until the write ends: it is not dropped here.
+        let (channel, answer, slot) = finished.into_answer();
         // Counted, not logged: a peer can make this happen with every request it
         // sends.
         self.request_policy.send_answer(
             Protocol::MailboxV1,
             &mut self.swarm.behaviour_mut().mailbox_v1,
             channel,
-            response,
+            answer,
         );
         // The job slot returns only now, with the answer taken by the swarm.
         drop(slot);

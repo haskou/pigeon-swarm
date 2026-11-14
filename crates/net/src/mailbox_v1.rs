@@ -25,8 +25,17 @@
 //!
 //! The reason a request is refused is logged by kind only: a
 //! [`MailboxV1Error`] never carries message content.
+//!
+//! **Memory.** The node codec holds a [`ByteBudget`] of bytes in flight (PS-596,
+//! ADR 0021 section 2.14): after the first byte of a request it reserves the
+//! cap that byte names, and a request that does not fit is refused as
+//! [`NodeRequest::OverBudget`] before any other byte is read. The reserve rides
+//! in the [`NodeRequest`] the node receives and returns to the budget when that
+//! value is dropped, whatever the way it ends. The answers carry what holds
+//! them in the response budget the same way ([`Answer`]). The client codec has
+//! no budget: it reads the response of its own request, which it asked for.
 
-use std::io;
+use std::{io, sync::Arc};
 
 use libp2p::{
     StreamProtocol,
@@ -35,9 +44,15 @@ use libp2p::{
 };
 use pigeon_proto::mailbox_v1::{MailboxV1Error, PROTOCOL_NAME, Request, Response};
 
-use self::caps::{read_capped, request_cap, response_cap};
+use self::caps::{Admitted, read_capped, read_capped_within, request_cap, response_cap};
+pub use self::{
+    budget::{ByteBudget, Reserve},
+    held::{Answer, NodeRequest},
+};
 
+mod budget;
 mod caps;
+mod held;
 
 /// The protocol identifier, as a `libp2p` type.
 #[must_use]
@@ -45,9 +60,24 @@ pub const fn protocol() -> StreamProtocol {
     StreamProtocol::new(PROTOCOL_NAME)
 }
 
-/// The node side: codec for [`WireRequest`] and [`Response`].
-#[derive(Debug, Default, Clone, Copy)]
-pub struct MailboxV1Codec;
+/// The node side: codec for [`NodeRequest`] and [`Answer`].
+///
+/// It has no `Default`: every codec of the node is built with the read budget
+/// it reserves from ([`MailboxV1Codec::new`]), so a swarm cannot be built that
+/// reads requests without one. `libp2p` clones the codec for every connection
+/// and every stream; the clones share the one budget.
+#[derive(Debug, Clone)]
+pub struct MailboxV1Codec {
+    read_budget: Arc<ByteBudget>,
+}
+
+impl MailboxV1Codec {
+    /// A codec that reserves the requests it reads from `read_budget`.
+    #[must_use]
+    pub const fn new(read_budget: Arc<ByteBudget>) -> Self {
+        Self { read_budget }
+    }
+}
 
 /// The client side: codec for [`WireRequest`] and [`Response`], outbound only.
 #[derive(Debug, Default, Clone, Copy)]
@@ -104,7 +134,7 @@ where
     Response::decode(&bytes).map_err(invalid)
 }
 
-async fn write_response<T>(io: &mut T, response: Response) -> io::Result<()>
+async fn write_response<T>(io: &mut T, response: &Response) -> io::Result<()>
 where
     T: AsyncWrite + Unpin + Send,
 {
@@ -113,49 +143,73 @@ where
 
 impl request_response::Codec for MailboxV1Codec {
     type Protocol = StreamProtocol;
-    type Request = WireRequest;
-    type Response = Response;
+    type Request = NodeRequest;
+    type Response = Answer;
 
-    async fn read_request<T>(&mut self, _: &StreamProtocol, io: &mut T) -> io::Result<WireRequest>
+    async fn read_request<T>(&mut self, _: &StreamProtocol, io: &mut T) -> io::Result<NodeRequest>
     where
         T: AsyncRead + Unpin + Send,
     {
-        let bytes = read_capped(io, request_cap).await?;
-        Ok(match Request::decode(&bytes) {
-            Ok(request) => WireRequest::Request(request),
-            Err(error) => WireRequest::Refused(error),
-        })
+        Ok(
+            match read_capped_within(io, request_cap, &self.read_budget).await? {
+                Admitted::OverBudget => NodeRequest::OverBudget,
+                Admitted::Read { bytes, reserve } => match Request::decode(&bytes) {
+                    Ok(request) => NodeRequest::Wire {
+                        wire: WireRequest::Request(request),
+                        reserve,
+                    },
+                    // The bytes are gone: a refused request holds nothing.
+                    Err(error) => WireRequest::Refused(error).into(),
+                },
+            },
+        )
     }
 
-    async fn read_response<T>(&mut self, _: &StreamProtocol, io: &mut T) -> io::Result<Response>
+    async fn read_response<T>(&mut self, _: &StreamProtocol, io: &mut T) -> io::Result<Answer>
     where
         T: AsyncRead + Unpin + Send,
     {
-        read_response(io).await
+        read_response(io).await.map(Answer::received)
     }
 
     async fn write_request<T>(
         &mut self,
         _: &StreamProtocol,
         io: &mut T,
-        request: WireRequest,
+        request: NodeRequest,
     ) -> io::Result<()>
     where
         T: AsyncWrite + Unpin + Send,
     {
-        write_request(io, request).await
+        match request {
+            NodeRequest::Wire { wire, .. } => write_request(io, wire).await,
+            // Only a read produces this form; it is never a message.
+            NodeRequest::OverBudget => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a request that was over the budget is not a message",
+            )),
+        }
     }
 
     async fn write_response<T>(
         &mut self,
         _: &StreamProtocol,
         io: &mut T,
-        response: Response,
+        answer: Answer,
     ) -> io::Result<()>
     where
         T: AsyncWrite + Unpin + Send,
     {
-        write_response(io, response).await
+        // The hold stays in this scope: it is released when the write ends or
+        // when the future is dropped (a timeout, a reset), never earlier.
+        let (response, _hold) = answer.into_parts();
+        // The response is dropped once it is encoded: while the write waits on a
+        // reader that does not read, the answer exists once, as the encoded
+        // bytes, which is what the hold reserved (ADR 0021 section 2.14: `SB`
+        // is held once, not twice).
+        let encoded = response.encode().map_err(invalid)?;
+        drop(response);
+        io.write_all(&encoded).await
     }
 }
 
@@ -202,9 +256,29 @@ impl request_response::Codec for MailboxV1ClientCodec {
     where
         T: AsyncWrite + Unpin + Send,
     {
-        write_response(io, response).await
+        write_response(io, &response).await
     }
 }
+
+/// A node codec whose budget no test fills: the tests of the framing are not
+/// the tests of the budget (`budget_tests`).
+#[cfg(test)]
+fn node_codec() -> MailboxV1Codec {
+    MailboxV1Codec::new(ByteBudget::new(1 << 40))
+}
+
+/// The wire form of what the node codec read, for a read that has a budget to
+/// spare.
+#[cfg(test)]
+fn wire_of(read: NodeRequest) -> WireRequest {
+    match read {
+        NodeRequest::Wire { wire, .. } => wire,
+        NodeRequest::OverBudget => panic!("a budget nothing fills was over"),
+    }
+}
+
+#[cfg(test)]
+mod budget_tests;
 
 #[cfg(test)]
 mod caps_tests;
@@ -239,23 +313,25 @@ mod tests {
 
     async fn read_back(request: &Request) -> io::Result<Request> {
         let mut wire = Cursor::new(Vec::new());
-        MailboxV1Codec
+        node_codec()
             .write_request(&protocol(), &mut wire, request.clone().into())
             .await?;
         let mut wire = Cursor::new(wire.into_inner());
-        let read = MailboxV1Codec.read_request(&protocol(), &mut wire).await?;
-        read.into_result().map_err(invalid)
+        let read = node_codec().read_request(&protocol(), &mut wire).await?;
+        wire_of(read).into_result().map_err(invalid)
     }
 
     /// What the node reads from `bytes` sent by a peer: the request, or the
     /// reason it was refused. Never a stream error.
     async fn read_bytes(bytes: Vec<u8>) -> Result<Request, MailboxV1Error> {
         let mut wire = Cursor::new(bytes);
-        MailboxV1Codec
-            .read_request(&protocol(), &mut wire)
-            .await
-            .unwrap()
-            .into_result()
+        wire_of(
+            node_codec()
+                .read_request(&protocol(), &mut wire)
+                .await
+                .unwrap(),
+        )
+        .into_result()
     }
 
     #[test]
@@ -288,26 +364,32 @@ mod tests {
     async fn a_response_survives_the_codec() {
         let response = Response::Error(pigeon_proto::mailbox_v1::ErrorCode::Denied);
         let mut wire = Cursor::new(Vec::new());
-        MailboxV1Codec
-            .write_response(&protocol(), &mut wire, response.clone())
+        node_codec()
+            .write_response(
+                &protocol(),
+                &mut wire,
+                Answer::inline(pigeon_proto::mailbox_v1::ErrorCode::Denied),
+            )
             .await
             .unwrap();
         let mut wire = Cursor::new(wire.into_inner());
-        let read = MailboxV1Codec
+        let read = node_codec()
             .read_response(&protocol(), &mut wire)
             .await
             .unwrap();
-        assert_eq!(read, response);
+        assert_eq!(read.into_response(), response);
     }
 
     #[tokio::test]
     async fn an_oversized_request_stream_is_refused_without_reading_it_all() {
         // A stream far longer than the limit: the codec reads limit+1 bytes only.
         let mut wire = Cursor::new(vec![0xFF; MAX_REQUEST_BYTES * 4]);
-        let read = MailboxV1Codec
-            .read_request(&protocol(), &mut wire)
-            .await
-            .unwrap();
+        let read = wire_of(
+            node_codec()
+                .read_request(&protocol(), &mut wire)
+                .await
+                .unwrap(),
+        );
         assert!(
             matches!(read, WireRequest::Refused(MailboxV1Error::TooLarge { .. })),
             "{read:?}"
@@ -318,7 +400,7 @@ mod tests {
     #[tokio::test]
     async fn an_oversized_response_stream_is_rejected_without_reading_it_all() {
         let mut wire = Cursor::new(vec![0xFF; MAX_RESPONSE_BYTES * 2]);
-        let err = MailboxV1Codec
+        let err = node_codec()
             .read_response(&protocol(), &mut wire)
             .await
             .unwrap_err();
@@ -375,11 +457,11 @@ mod tests {
     #[tokio::test]
     async fn a_refused_request_is_never_written() {
         let mut wire = Cursor::new(Vec::new());
-        let err = MailboxV1Codec
+        let err = node_codec()
             .write_request(
                 &protocol(),
                 &mut wire,
-                WireRequest::Refused(MailboxV1Error::NotCanonical),
+                WireRequest::Refused(MailboxV1Error::NotCanonical).into(),
             )
             .await
             .unwrap_err();

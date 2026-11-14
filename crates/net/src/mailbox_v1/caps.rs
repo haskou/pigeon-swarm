@@ -18,7 +18,7 @@
 //! constants of `pigeon-proto` (ADR 0025 section 2.5, ADR 0021 section 2.12),
 //! not new numbers.
 
-use std::io;
+use std::{io, sync::Arc};
 
 use libp2p::futures::{AsyncRead, AsyncReadExt as _};
 use pigeon_proto::mailbox_v1::{
@@ -30,6 +30,8 @@ use pigeon_proto::mailbox_v1::{
         MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
     },
 };
+
+use super::{ByteBudget, Reserve};
 
 /// `MailboxRequest.publish_linking_bundle` (field 8, wire type 2).
 pub(super) const PUBLISH_LINKING_BUNDLE_TAG: u8 = (8 << 3) | 2;
@@ -90,6 +92,19 @@ pub(super) const fn response_cap(first_byte: u8) -> usize {
     }
 }
 
+/// What [`read_capped_within`] took from a stream.
+pub(super) enum Admitted {
+    /// The message bytes (empty for an empty stream) and the reserve that holds
+    /// them in the budget (`None` for an empty stream, which held nothing).
+    Read {
+        bytes: Vec<u8>,
+        reserve: Option<Reserve>,
+    },
+    /// The cap named by the first byte does not fit the budget: nothing but
+    /// that byte was read.
+    OverBudget,
+}
+
 /// Reads one message: its first byte, then at most the cap of that kind of
 /// message plus one more byte (enough for the decoder to refuse it). The bytes
 /// are never more than `cap + 1`, whatever the peer sends.
@@ -97,11 +112,61 @@ pub(super) async fn read_capped<T>(io: &mut T, cap_of: fn(u8) -> usize) -> io::R
 where
     T: AsyncRead + Unpin + Send,
 {
+    let Some((first, cap)) = read_first(io, cap_of).await? else {
+        return Ok(Vec::new());
+    };
+    read_rest(io, first, cap).await
+}
+
+/// Like [`read_capped`], with the cap of the message reserved in `budget`
+/// **between the first byte and every other byte** (PS-596, holder
+/// SL-HOLD-PS596 H1): a request that does not fit the budget is refused after
+/// its first byte and before any body byte is read, at the cost of one byte,
+/// one atomic operation and the short answer. The reserve is of the cap, the
+/// most the message may be, not of what it turns out to be: the cap is what the
+/// buffer is allowed to grow to.
+pub(super) async fn read_capped_within<T>(
+    io: &mut T,
+    cap_of: fn(u8) -> usize,
+    budget: &Arc<ByteBudget>,
+) -> io::Result<Admitted>
+where
+    T: AsyncRead + Unpin + Send,
+{
+    let Some((first, cap)) = read_first(io, cap_of).await? else {
+        return Ok(Admitted::Read {
+            bytes: Vec::new(),
+            reserve: None,
+        });
+    };
+    let Some(reserve) = budget.try_acquire(cap) else {
+        return Ok(Admitted::OverBudget);
+    };
+    let bytes = read_rest(io, first, cap).await?;
+    Ok(Admitted::Read {
+        bytes,
+        reserve: Some(reserve),
+    })
+}
+
+/// The first byte of the message and the cap it names, or `None` for a stream
+/// that ended before it.
+async fn read_first<T>(io: &mut T, cap_of: fn(u8) -> usize) -> io::Result<Option<(u8, usize)>>
+where
+    T: AsyncRead + Unpin + Send,
+{
     let mut first = [0_u8; 1];
     if io.read(&mut first).await? == 0 {
-        return Ok(Vec::new());
+        return Ok(None);
     }
-    let cap = cap_of(first[0]);
+    Ok(Some((first[0], cap_of(first[0]))))
+}
+
+/// The rest of the message after `first`: at most `cap` more bytes.
+async fn read_rest<T>(io: &mut T, first: u8, cap: usize) -> io::Result<Vec<u8>>
+where
+    T: AsyncRead + Unpin + Send,
+{
     // Fail closed: a cap that does not fit the reader's width is an error of the
     // stream, never "no limit".
     let rest = u64::try_from(cap).map_err(|_| {
@@ -110,7 +175,7 @@ where
             MailboxV1Error::TooLarge { len: cap, max: cap },
         )
     })?;
-    let mut buffer = first.to_vec();
+    let mut buffer = vec![first];
     // `cap + 1` bytes in all: `cap` is the largest message, one more refuses it.
     io.take(rest).read_to_end(&mut buffer).await?;
     Ok(buffer)

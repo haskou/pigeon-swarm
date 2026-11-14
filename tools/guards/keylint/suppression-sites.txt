@@ -83,7 +83,7 @@ site directory::stores::{impl#0}::open_for let_statement 6ba7cef5f0fe96b313e4164
 row pigeon-node src/node/drop_summary.rs disallowed_methods
 site node::drop_summary::{impl#1}::send_answer let_statement b24c3b05bcd2b2e043550133ef1ce1ce270e9fec5104d4ebe6efd083ac6fd7a6
 row pigeon-node tests/integration/half_open.rs disallowed_methods
-site half_open::drive let_statement 9031bd72259c8c8c37f3b0ca13147902d67e09f9405f9ab8ffc569f2bcd6025c
+site half_open::drive let_statement 31286029fa5f27411718efe31ac1120e631fbeaaf073280be51ab3a7e47ec3ba
 row pigeon-platform src/clock.rs disallowed_methods
 site clock::read_system_time let_statement de9612269bee001313264c678c717a5aa60a5f4c3e252c9db90d2311cdad8937
 row pigeon-platform src/keystore/secret_service/bus.rs disallowed_methods

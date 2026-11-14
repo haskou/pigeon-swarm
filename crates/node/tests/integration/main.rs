@@ -65,6 +65,8 @@ mod mailbox_v0_retired;
 mod mailbox_v1;
 mod mailbox_v1_process;
 mod mailbox_v1_put;
+mod memory_budget;
+mod memory_rss;
 mod node_surface;
 mod process_guards;
 mod registration;

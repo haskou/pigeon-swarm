@@ -50,16 +50,30 @@
 //!
 //! A request the codec refused is answered `INVALID` inline: it costs no work and
 //! touches no store, so it takes no slot.
+//!
+//! **Byte budgets** (PS-596, ADR 0021 section 2.14, [`super::mailbox_budget`]). A
+//! request holds a reserve of the read budget from its first byte (the codec
+//! takes it, `pigeon_net::mailbox_v1`) to the end of its job, and its answer
+//! holds a reserve of the response budget from before the job is spawned to the
+//! end of the write. The response reserve is taken here, after the class slot
+//! and before any task exists; a request that finds no room is answered
+//! `INTERNAL` (the SDK returns it to its caller as a transport error and does
+//! not send the request again on its own; `INVALID` would be a permanent
+//! refusal), takes no thread and holds nothing.
 
 use std::{sync::Arc, time::Instant};
 
 use libp2p::{PeerId, request_response::ResponseChannel};
+use pigeon_net::mailbox_v1::{Answer, Reserve};
 use pigeon_proto::mailbox_v1::{ErrorCode, Request, Response};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
-use super::drop_summary::JobDrops;
+use super::{
+    drop_summary::JobDrops,
+    mailbox_budget::{ResponseBudget, ResponseHold},
+};
 use crate::{
-    config::MailboxJobLimits,
+    config::{MailboxBudgets, MailboxJobLimits},
     connection_gate::SourcePrefix,
     mailbox_v1::{MailboxV1Service, Peers},
     registration::rate::RegisterLimiter,
@@ -221,19 +235,68 @@ impl Caller {
 /// An answer ready to be sent on the stream it belongs to. `C` is the channel of
 /// the stream: a `ResponseChannel` in the node, anything in a test, which has no
 /// swarm.
-pub(super) struct Finished<C = ResponseChannel<Response>> {
+pub(super) struct Finished<C = ResponseChannel<Answer>> {
     pub(super) channel: C,
     pub(super) response: Response,
     /// Held until the loop has taken the answer, so a slot is not free while its
     /// request still waits to be sent.
     pub(super) slot: JobSlot,
+    /// The reserve of the response budget, `None` only for the inline `INTERNAL`
+    /// of a request that found no room ([`Finished::refused`]). It goes with the
+    /// answer to the codec, which drops it when the write ends.
+    hold: Option<ResponseHold>,
+}
+
+impl<C> Finished<C> {
+    /// The answer of a job, with the reserve of the answer it holds.
+    fn held(channel: C, response: Response, slot: JobSlot, hold: ResponseHold) -> Self {
+        Self {
+            channel,
+            response,
+            slot,
+            hold: Some(hold),
+        }
+    }
+
+    /// The inline `INTERNAL` of a request over the response budget: no job ran,
+    /// no reserve is held, and the slot goes with the answer like any other.
+    fn refused(channel: C, slot: JobSlot) -> Self {
+        Self {
+            channel,
+            response: Response::Error(ErrorCode::Internal),
+            slot,
+            hold: None,
+        }
+    }
+
+    /// The channel, the answer for the codec (which keeps the reserve until the
+    /// write ends) and the slot, which the loop returns once the swarm has the
+    /// answer.
+    pub(super) fn into_answer(self) -> (C, Answer, JobSlot) {
+        let Self {
+            channel,
+            response,
+            slot,
+            hold,
+        } = self;
+        let answer = match (response, hold) {
+            (response, Some(hold)) => Answer::held(response, hold),
+            (Response::Error(code), None) => Answer::inline(code),
+            // Not built: `refused` is the only form without a reserve and it
+            // carries an error code. An answer of any other kind that somehow
+            // has none is replaced by the code a transport error maps from.
+            (_, None) => Answer::inline(ErrorCode::Internal),
+        };
+        (channel, answer, slot)
+    }
 }
 
 /// The mailbox service of a node, if it serves one, the `Register` limiter, and
 /// the way the answers return to the swarm loop.
-pub(super) struct MailboxJobs<C = ResponseChannel<Response>> {
+pub(super) struct MailboxJobs<C = ResponseChannel<Answer>> {
     service: Option<Arc<MailboxV1Service>>,
     slots: JobSlots,
+    responses: ResponseBudget,
     register_limiter: RegisterLimiter,
     drops: JobDrops,
     finished_sender: mpsc::UnboundedSender<Finished<C>>,
@@ -242,11 +305,16 @@ pub(super) struct MailboxJobs<C = ResponseChannel<Response>> {
 
 impl<C: Send + 'static> MailboxJobs<C> {
     /// A node that serves no mailbox: requests on the protocol get no answer.
-    pub(super) fn none(limits: &MailboxJobLimits, register_limiter: RegisterLimiter) -> Self {
+    pub(super) fn none(
+        limits: &MailboxJobLimits,
+        budgets: &MailboxBudgets,
+        register_limiter: RegisterLimiter,
+    ) -> Self {
         let (finished_sender, finished) = mpsc::unbounded_channel();
         Self {
             service: None,
             slots: JobSlots::new(limits),
+            responses: ResponseBudget::new(budgets),
             register_limiter,
             drops: JobDrops::default(),
             finished_sender,
@@ -264,11 +332,22 @@ impl<C: Send + 'static> MailboxJobs<C> {
         self.service.is_some()
     }
 
-    /// Starts answering `request` at `now`. Without a service, when a `Register`
-    /// is over the rate of its source prefix, or when its class is full, the
-    /// channel is dropped, which ends the stream with no answer, as a request over
-    /// the rate of its connection.
-    pub(super) fn start(&mut self, caller: Caller, request: Request, channel: C, now: Instant) {
+    /// Starts answering `request` at `now`, which holds `reserve` of the read
+    /// budget (`None` for a request that did not come through the node codec).
+    /// Without a service, when a `Register` is over the rate of its source
+    /// prefix, or when its class is full, the channel is dropped, which ends the
+    /// stream with no answer, as a request over the rate of its connection. When
+    /// the answer does not fit the response budget the request is answered
+    /// `INTERNAL`. Whatever the outcome, `request` and `reserve` are dropped
+    /// when the job ends or at once if there is none.
+    pub(super) fn start(
+        &mut self,
+        caller: Caller,
+        request: Request,
+        reserve: Option<Reserve>,
+        channel: C,
+        now: Instant,
+    ) {
         let Some(service) = self.service.clone() else {
             return;
         };
@@ -284,23 +363,60 @@ impl<C: Send + 'static> MailboxJobs<C> {
             self.drops.class_full();
             return;
         };
-        self.spawn(slot, channel, move || {
+        // After the slot and before the task: no room for the answer is an
+        // answer, and it costs the request nothing more than this check.
+        let Some(hold) = self.responses.try_reserve(caller.source, &request) else {
+            self.drops.over_budget();
+            self.queue(Finished::refused(channel, slot));
+            return;
+        };
+        self.spawn(slot, hold, channel, move || {
+            // The read reserve goes with the request, when the job is done with it.
+            let _reserve = reserve;
             service.handle(caller.peers(), &request)
         });
     }
 
-    /// Runs `job` on the blocking pool and queues its answer, with `slot` and
-    /// `channel`, for the loop. The slot goes with the answer, not before it.
-    fn spawn(&self, slot: JobSlot, channel: C, job: impl FnOnce() -> Response + Send + 'static) {
+    /// [`Self::start`] for a request that holds no read reserve: the tests of
+    /// the classes, which have no codec.
+    #[cfg(test)]
+    pub(super) fn start_unreserved(
+        &mut self,
+        caller: Caller,
+        request: Request,
+        channel: C,
+        now: Instant,
+    ) {
+        self.start(caller, request, None, channel, now);
+    }
+
+    /// Counts one request refused by the read budget, which the codec turned
+    /// into [`NodeRequest::OverBudget`](pigeon_net::mailbox_v1::NodeRequest).
+    pub(super) fn read_over_budget(&mut self) {
+        self.drops.over_budget();
+    }
+
+    /// Queues an answer for the loop.
+    fn queue(&self, finished: Finished<C>) {
+        // The loop owns the receiver; it is gone only when the node stops.
+        let _ = self.finished_sender.send(finished);
+    }
+
+    /// Runs `job` on the blocking pool and queues its answer, with `slot`, the
+    /// reserve of the answer and `channel`, for the loop. The slot goes with the
+    /// answer, not before it.
+    fn spawn(
+        &self,
+        slot: JobSlot,
+        hold: ResponseHold,
+        channel: C,
+        job: impl FnOnce() -> Response + Send + 'static,
+    ) {
         let finished = self.finished_sender.clone();
         tokio::spawn(async move {
             let response = run_blocking(job).await;
             // The loop owns the receiver; it is gone only when the node stops.
-            let _ = finished.send(Finished {
-                channel,
-                response,
-                slot,
-            });
+            let _ = finished.send(Finished::held(channel, response, slot, hold));
         });
     }
 

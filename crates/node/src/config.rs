@@ -23,6 +23,7 @@ mod id;
 mod identity_admission;
 mod intro;
 mod linking;
+mod mailbox_budgets;
 mod mailbox_jobs;
 mod verification_limits;
 mod write;
@@ -30,6 +31,7 @@ mod write;
 pub use connection_limits::{MAX_PARKED_REQUEST_BUCKETS_CAP, MAX_STREAMS_PER_CONNECTION};
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
+pub use mailbox_budgets::{MailboxBudgetArgs, MailboxBudgets, MailboxBudgetsError};
 pub use mailbox_jobs::{
     MailboxJobArgs, MailboxJobLimits, MailboxJobLimitsError, READ_SLOT_BYTES, REGISTER_SLOT_BYTES,
     WRITE_SLOT_BYTES,
@@ -230,6 +232,10 @@ pub struct Config {
     /// source prefix (spec 4.5).
     pub mailbox_jobs: MailboxJobArgs,
 
+    /// The byte budgets of `/pigeon/mailbox/1`: requests and answers in flight
+    /// (spec 4.5, PS-596).
+    pub mailbox_budgets: MailboxBudgetArgs,
+
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
 
@@ -346,6 +352,7 @@ impl Config {
         self.mailbox_job_limits()
             .map_err(|error| error.to_string())?;
         self.register_rate().map_err(|error| error.to_string())?;
+        self.mailbox_budgets().map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -420,6 +427,9 @@ impl Config {
 
 #[cfg(test)]
 mod flag_tests;
+
+#[cfg(test)]
+mod mailbox_budgets_tests;
 
 #[cfg(test)]
 mod mailbox_jobs_tests;

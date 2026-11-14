@@ -2,7 +2,7 @@
 //! Building the node's `libp2p` swarm: transports, behaviours and the errors
 //! of building or starting it.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use libp2p::{
     Multiaddr, Swarm, SwarmBuilder, identify,
@@ -13,7 +13,7 @@ use libp2p::{
 };
 use pigeon_net::{
     directory::codec::{DirectoryCodec, protocol as directory_protocol},
-    mailbox_v1::{MailboxV1Codec, protocol as mailbox_v1_protocol},
+    mailbox_v1::{ByteBudget, MailboxV1Codec, protocol as mailbox_v1_protocol},
 };
 
 use crate::{
@@ -90,6 +90,9 @@ pub use behaviour::{Behaviour, BehaviourEvent};
 /// each of the two protocols separately (spec section 4.5, "Streams per
 /// connection"): a stream over it is dropped before its request is read. All
 /// four come from the validated [`Config`](crate::config::Config).
+/// `mailbox_read_budget` is the budget of request bytes in flight that the
+/// mailbox codec reserves from after the first byte of a request (PS-596, ADR
+/// 0021 section 2.14); it comes from `--mailbox-read-budget-mib`.
 ///
 /// # Errors
 /// [`NodeError::StreamCap`] when `max_streams_per_connection` is not in 1 to
@@ -100,6 +103,7 @@ pub fn build_swarm(
     idle_connection_timeout: Duration,
     gate_limits: GateLimits,
     max_streams_per_connection: usize,
+    mailbox_read_budget: Arc<ByteBudget>,
 ) -> Result<Swarm<Behaviour>, NodeError> {
     build_swarm_with_identity(
         Keypair::generate_ed25519(),
@@ -107,6 +111,7 @@ pub fn build_swarm(
         idle_connection_timeout,
         gate_limits,
         max_streams_per_connection,
+        mailbox_read_budget,
     )
 }
 
@@ -124,6 +129,7 @@ pub fn build_swarm_with_identity(
     idle_connection_timeout: Duration,
     gate_limits: GateLimits,
     max_streams_per_connection: usize,
+    mailbox_read_budget: Arc<ByteBudget>,
 ) -> Result<Swarm<Behaviour>, NodeError> {
     // `Config::validate` refuses the same values at start; a caller of this
     // function that did not come through `Config` is refused here, so no code
@@ -155,7 +161,10 @@ pub fn build_swarm_with_identity(
         .with_quic()
         .with_behaviour(|key| Behaviour {
             gate: ConnectionGate::new(gate_limits),
-            mailbox_v1: request_response::Behaviour::new(
+            // `with_codec`, not `new`: the mailbox codec has no `Default`, so a
+            // swarm cannot be built that reads requests without a budget.
+            mailbox_v1: request_response::Behaviour::with_codec(
+                MailboxV1Codec::new(mailbox_read_budget),
                 [(mailbox_v1_protocol(), ProtocolSupport::Full)],
                 protocol_config(),
             ),
@@ -195,6 +204,7 @@ mod tests {
             Duration::from_secs(60),
             limits(),
             cap,
+            ByteBudget::new(1 << 20),
         )
     }
 
@@ -205,6 +215,7 @@ mod tests {
             Duration::from_secs(60),
             limits(),
             cap,
+            ByteBudget::new(1 << 20),
         )
     }
 

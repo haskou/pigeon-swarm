@@ -18,7 +18,7 @@ use pigeon_node::{
     node::{Node, NodeEvent},
     read_auth::MailboxReadAuth,
     registration::RegistrationService,
-    store::SqliteMailboxStore,
+    store::{MailboxStore, SqliteMailboxStore},
 };
 use pigeon_platform::clock::ManualClock;
 use tokio::sync::{mpsc, oneshot};
@@ -58,6 +58,18 @@ pub async fn serve_v1_as(
     confirms: Arc<dyn ConfirmState>,
     keypair: Keypair,
 ) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
+    serve_v1_reading_through(extra_args, confirms, keypair, |store| store).await
+}
+
+/// Like [`serve_v1_as`], and the blobs a `Get` returns are read through the
+/// store `reads` makes of the node's own: a test that must hold a `Get` in the
+/// middle of its job (to fill a budget with it) wraps the store with a gate.
+pub async fn serve_v1_reading_through(
+    extra_args: &[&str],
+    confirms: Arc<dyn ConfirmState>,
+    keypair: Keypair,
+    reads_store: impl FnOnce(Arc<dyn MailboxStore>) -> Arc<dyn MailboxStore>,
+) -> (Served, mpsc::UnboundedReceiver<NodeEvent>) {
     let mut args = vec!["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"];
     args.extend_from_slice(extra_args);
     let config = Config::try_parse_from(args).unwrap();
@@ -83,7 +95,7 @@ pub async fn serve_v1_as(
         RegistrationService::new(store.clone(), config.admission_policy()),
         Arc::new(reads),
         writes,
-        store.clone(),
+        reads_store(store.clone()),
     );
     let node = Node::with_identity(&config, keypair)
         .unwrap()

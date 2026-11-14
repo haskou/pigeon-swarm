@@ -153,6 +153,8 @@ meaning and what validation refuses.
 | `--max-mailbox-read-jobs <n>` | `PIGEON_MAX_MAILBOX_READ_JOBS` | 32 | Requests that read (`Get`, `ReserveIntro`, `FetchLinkingBundle` and every challenge; `ReserveIntro` and `FetchLinkingBundle` first delete the intro queues that expired) in flight; a request over the bound is dropped without an answer. 1 to 512. |
 | `--register-burst-per-prefix <n>` | `PIGEON_REGISTER_BURST_PER_PREFIX` | 64 | `Register` requests one source prefix may send at once after being idle: one linking device in every network. 1 to 1024. |
 | `--registers-per-hour-per-prefix <n>` | `PIGEON_REGISTERS_PER_HOUR_PER_PREFIX` | 60 | `Register` requests one source prefix gets per hour; a request over the rate is dropped without an answer, before any signature check. 1 to 3600. |
+| `--mailbox-read-budget-mib <n>` | `PIGEON_MAILBOX_READ_BUDGET_MIB` | 128 | MiB of `/pigeon/mailbox/1` requests in flight, from the first byte of a request to the end of its job (see [Mailbox byte budgets](#mailbox-byte-budgets)). A request that does not fit is answered `INTERNAL` before its body is read. 1 to 1024. |
+| `--mailbox-response-budget-mib <n>` | `PIGEON_MAILBOX_RESPONSE_BUDGET_MIB` | 128 | MiB of `/pigeon/mailbox/1` answers in flight, from before a request is run to the end of the write; one source prefix holds at most an eighth of it, and never less than one largest answer. A request that does not fit is answered `INTERNAL` and is not run. 2 to 1024. |
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 
@@ -344,6 +346,24 @@ newest version again after a minute, and do not rotate again because of silence.
 The drops are counted, not logged one by one: once a minute the node writes one
 line with the number of `Register` requests dropped over the rate and the number
 of requests dropped for a full class.
+
+## Mailbox byte budgets
+
+Two budgets bound the memory that the requests of `/pigeon/mailbox/1` and their
+answers hold at once, whatever the number of connections. The node reserves the
+bytes of a request after its first byte and before it reads the rest
+(`--mailbox-read-budget-mib`, default 128 MiB), and the bytes of an answer before
+it runs the request (`--mailbox-response-budget-mib`, default 128 MiB). A reserve
+is of the largest message of the kind of request, not of what it turns out to be,
+and it returns when the request ends, whichever way: the answer is written, the
+request is refused, the stream is reset or the request times out. A request that
+does not fit a budget is answered `INTERNAL`, which the SDK returns to its caller
+as a transport error (`Rejected(INTERNAL)`); the SDK does not send the request
+again on its own, so the caller decides when to retry. A node at its connection limit
+with every client sending a full-size `Put` at the same instant can refuse the
+last of them; raise the read budget for that. Over-budget requests are counted
+in the one summary line a minute, as `over_budget`, with no peer or address.
+The memory bound with its terms is in ADR 0021 section 2.14.
 
 ## Mailbox registrations and upgrading
 

@@ -39,7 +39,7 @@ use libp2p::{
     swarm::{ConnectionId, ListenError, SwarmEvent},
     tcp, yamux,
 };
-use pigeon_net::mailbox_v1::protocol as mailbox_v1_protocol;
+use pigeon_net::mailbox_v1::{Answer, protocol as mailbox_v1_protocol};
 use pigeon_node::{
     config::Config,
     connection_gate::{ConnectionLedger, PrefixLengths, Refusal, SourcePrefix},
@@ -51,7 +51,7 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-use crate::common::{TestClient, WAIT, probe_request, stall::StallCodec};
+use crate::common::{TestClient, WAIT, client_read_budget, probe_request, stall::StallCodec};
 
 /// The loopback address `127.0.0.<host>`: a source prefix of its own.
 fn source(host: u8) -> Ipv4Addr {
@@ -239,7 +239,7 @@ async fn drive(node: &mut Swarm<Behaviour>, until: Instant, refused: &mut Refuse
                 let _ = node
                     .behaviour_mut()
                     .mailbox_v1
-                    .send_response(channel, Response::Error(ErrorCode::Invalid));
+                    .send_response(channel, Answer::inline(ErrorCode::Invalid));
             }
             _ => {}
         }
@@ -338,6 +338,7 @@ async fn start_node_swarm() -> (Swarm<Behaviour>, SocketAddr, Multiaddr) {
         config.idle_connection_timeout(),
         config.gate_limits().unwrap(),
         config.streams_per_connection_cap(),
+        client_read_budget(),
     )
     .unwrap();
     node.listen_on("/ip4/0.0.0.0/tcp/0".parse().unwrap())

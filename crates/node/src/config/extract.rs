@@ -17,6 +17,7 @@ use super::{
     id,
     identity_admission::IdentityAdmissionArgs,
     intro::IntroArgs,
+    mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs,
     verification_limits::VerificationArgs,
     write::WriteArgs,
@@ -70,6 +71,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         write: WriteArgs::from_matches(matches)?,
         verification: VerificationArgs::from_matches(matches)?,
         mailbox_jobs: MailboxJobArgs::from_matches(matches)?,
+        mailbox_budgets: MailboxBudgetArgs::from_matches(matches)?,
         status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
         status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
     })

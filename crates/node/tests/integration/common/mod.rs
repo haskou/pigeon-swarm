@@ -20,7 +20,10 @@ use libp2p::{
     request_response::{self, OutboundFailure},
     swarm::SwarmEvent,
 };
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
+use pigeon_net::{
+    directory::{DirectoryRequest, DirectoryResponse},
+    mailbox_v1::ByteBudget,
+};
 use pigeon_node::{
     config::Config,
     node::{Behaviour, BehaviourEvent, build_swarm_with_identity},
@@ -41,6 +44,13 @@ pub const WAIT: Duration = Duration::from_secs(30);
 /// The stream cap of a test client: the largest the node accepts, so a client
 /// never stops itself before the node's own cap is the one under test.
 const CLIENT_STREAM_CAP: usize = 99;
+
+/// The read budget of a test client or a bare swarm: 1 GiB, which no test
+/// fills, so the budget under test is the one of the node and never the
+/// client's own.
+pub fn client_read_budget() -> std::sync::Arc<ByteBudget> {
+    ByteBudget::new(1 << 30)
+}
 
 /// The wall clock in milliseconds since the Unix epoch: what a `pigeon-node`
 /// process under test reads as its own time.
@@ -95,16 +105,27 @@ impl TestClient {
 
     /// A client with a known identity, for a node that lists it with `--peer`.
     pub fn with_keypair(keypair: Keypair) -> Self {
+        Self::with_keypair_and_timeout(keypair, Duration::from_secs(30))
+    }
+
+    /// A client whose own request timeout is `request_timeout`, for a test that
+    /// waits for a request the node never answers.
+    pub fn with_request_timeout(request_timeout: Duration) -> Self {
+        Self::with_keypair_and_timeout(Keypair::generate_ed25519(), request_timeout)
+    }
+
+    fn with_keypair_and_timeout(keypair: Keypair, request_timeout: Duration) -> Self {
         Self {
             swarm: build_swarm_with_identity(
                 keypair,
-                Duration::from_secs(30),
+                request_timeout,
                 Duration::from_secs(60),
                 Config::try_parse_from(["pigeon-node"])
                     .unwrap()
                     .gate_limits()
                     .unwrap(),
                 CLIENT_STREAM_CAP,
+                client_read_budget(),
             )
             .unwrap(),
             authenticated: HashSet::new(),
@@ -196,7 +217,7 @@ impl TestClient {
                                 },
                             ..
                         },
-                    )) if request_id == id => return Ok(response),
+                    )) if request_id == id => return Ok(response.into_response()),
                     SwarmEvent::Behaviour(BehaviourEvent::MailboxV1(
                         request_response::Event::OutboundFailure {
                             request_id, error, ..
@@ -335,8 +356,15 @@ impl NodeProcess {
     pub fn listen_addr(&self, needle: &str) -> Multiaddr {
         let deadline = Instant::now() + WAIT;
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            let Ok(line) = self.stdout.recv_timeout(left) else {
-                break;
+            let line = match self.stdout.recv_timeout(left) {
+                Ok(line) => line,
+                // The node closed its stdout: it has exited. Say what it said, so
+                // a refused start is not read as a missing address.
+                Err(mpsc::RecvTimeoutError::Disconnected) => panic!(
+                    "the node exited before it reported a listen address containing {needle}; its stderr:\n{}",
+                    drain(&self.stderr)
+                ),
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
             };
             if let Some(addr) = line.strip_prefix("LISTEN ")
                 && addr.contains("127.0.0.1")

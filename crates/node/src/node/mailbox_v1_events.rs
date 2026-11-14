@@ -9,8 +9,8 @@
 use std::time::Instant;
 
 use libp2p::request_response::{self, Event, Message};
-use pigeon_net::mailbox_v1::WireRequest;
-use pigeon_proto::mailbox_v1::{ErrorCode, Response};
+use pigeon_net::mailbox_v1::{Answer, NodeRequest, WireRequest};
+use pigeon_proto::mailbox_v1::ErrorCode;
 
 use super::{Node, drop_summary::Protocol, mailbox_jobs::Caller};
 
@@ -23,7 +23,7 @@ impl Node {
     /// [`Node::send_mailbox_answer`].
     pub(super) fn on_mailbox_v1_event(
         &mut self,
-        event: request_response::Event<WireRequest, Response>,
+        event: request_response::Event<NodeRequest, Answer>,
     ) {
         match event {
             Event::Message {
@@ -41,19 +41,26 @@ impl Node {
                     return;
                 }
                 match request {
-                    WireRequest::Request(request) => {
+                    NodeRequest::Wire {
+                        wire: WireRequest::Request(request),
+                        reserve,
+                    } => {
                         let caller = Caller {
                             local: *self.swarm.local_peer_id(),
                             remote: peer,
                             source: self.request_policy.source_of(connection_id),
                             replica_treatment: self.replica_peers.grants(&peer),
                         };
-                        // Not served, over the `Register` rate or class full:
-                        // the channel is dropped, the stream ends.
+                        // Not served, over the `Register` rate, class full or
+                        // over the response budget: see `MailboxJobs::start`. The
+                        // read reserve goes with the request.
                         self.mailbox_jobs
-                            .start(caller, request, channel, Instant::now());
+                            .start(caller, request, reserve, channel, Instant::now());
                     }
-                    WireRequest::Refused(reason) => {
+                    NodeRequest::Wire {
+                        wire: WireRequest::Refused(reason),
+                        ..
+                    } => {
                         if !self.mailbox_jobs.serves() {
                             return;
                         }
@@ -65,7 +72,26 @@ impl Node {
                             Protocol::MailboxV1,
                             &mut self.swarm.behaviour_mut().mailbox_v1,
                             channel,
-                            Response::Error(ErrorCode::Invalid),
+                            Answer::inline(ErrorCode::Invalid),
+                        );
+                    }
+                    NodeRequest::OverBudget => {
+                        if !self.mailbox_jobs.serves() {
+                            return;
+                        }
+                        // The codec read the first byte and no other: the
+                        // request did not fit the read budget. `INTERNAL`, not
+                        // `INVALID`: the SDK returns the first as a transport
+                        // error that its caller may retry, the second as a
+                        // permanent refusal, and a peer that only fills the budget
+                        // must not be able to make honest writes fail for good. Counted,
+                        // not logged: a peer can do this with every stream.
+                        self.mailbox_jobs.read_over_budget();
+                        self.request_policy.send_answer(
+                            Protocol::MailboxV1,
+                            &mut self.swarm.behaviour_mut().mailbox_v1,
+                            channel,
+                            Answer::inline(ErrorCode::Internal),
                         );
                     }
                 }

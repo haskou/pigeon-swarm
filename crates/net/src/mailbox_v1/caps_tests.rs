@@ -79,11 +79,11 @@ fn stream_of(first_byte: u8, total: usize) -> Vec<u8> {
 /// What the node codec reads from `bytes`, and how many bytes it took.
 async fn node_reads(bytes: Vec<u8>) -> (WireRequest, u64) {
     let mut wire = Cursor::new(bytes);
-    let read = MailboxV1Codec
+    let read = node_codec()
         .read_request(&protocol(), &mut wire)
         .await
         .unwrap();
-    (read, wire.position())
+    (wire_of(read), wire.position())
 }
 
 /// The error a decode failure of the response side carries.
@@ -315,7 +315,10 @@ async fn a_fetch_response_of_one_thousand_nine_hundred_six_bytes_is_refused_by_t
                 .read_response(&protocol(), &mut wire)
                 .await
         } else {
-            MailboxV1Codec.read_response(&protocol(), &mut wire).await
+            node_codec()
+                .read_response(&protocol(), &mut wire)
+                .await
+                .map(Answer::into_response)
         }
         .unwrap_err();
         assert!(

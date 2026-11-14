@@ -603,6 +603,72 @@ reaching 1.65 CPU-seconds per second takes. With 4 KiB blobs (the smallest bucke
 order as the one `t_xv` per `Get` that the node already accepts. An
 unknown id and a refusal before the registration cost only the decode.
 
+**Memory bound of `/pigeon/mailbox/1`.** The CPU bound above says how fast a node can be made to work; this one says how much
+memory a request holds while it is read, worked and answered. Two ledgers of bytes in flight (spec §4.5, row "Mailbox byte
+budgets") bound what the protocol itself holds, whatever the number of connections. A request reserves `request_cap(first byte)`
+from the read budget `RB` after its first byte and before any other byte is read, and keeps it until the node drops the request
+(when its job ends, or when the node drops it without serving it) or libp2p drops the read (a timeout, a reset, a closed
+connection); an answer reserves its largest size from the response budget `SB` and from the share of the source prefix on the
+loop, after the class slot and before the job is spawned, and keeps it until the write ends. Both are released by `Drop` alone,
+so every end of a request releases (answered, refused, dropped over the rate or a full class, reset, timed out, connection
+closed). A request that does not fit is answered `INTERNAL` after one byte, one atomic operation and 56 bytes of answer; nothing
+is decoded, stored or spawned.
+
+| Term | At the defaults |
+|---|---|
+| `RB`: bytes read of requests, never more than their reserve; the read buffer grows by doubling, so the memory behind a reserve is at most twice the reserve | 128 MiB of reserve (`--mailbox-read-budget-mib`), up to 256 MiB of memory |
+| `SB`: answers in flight, `MAX_RESPONSE_BYTES` (1 MiB + 4 KiB) for a `Get` or a `ReadIntro`, `MAX_SMALL_RESPONSE_BYTES` (56) for the small kinds, so the answers of the `jobs` (16 + 32 + 32 slots) are inside it. `MailboxV1Codec::write_response` drops the `Response` once it is encoded and before the first byte is written, so a reader that does not read leaves the node holding the encoded bytes only, which are what the reserve counted: `SB` is held once, not twice | 128 MiB (`--mailbox-response-budget-mib`) |
+| inline refusals: `connections x stream cap x MAX_SMALL_RESPONSE_BYTES`, answers that hold no reserve | 512 x 16 x 56 B = 448 KiB |
+| decode and encode copies: a request being decoded exists twice, once in the read buffer (inside `RB`) and once decoded, and an answer being encoded exists twice until the `Response` is dropped; neither awaits, so at most one of each per runtime worker, `W x MAX_REQUEST_BYTES` | 256 KiB per worker, 16 MiB at 64 workers |
+| transport windows, **not governed by the budgets**: yamux 0.14.1 credits `DEFAULT_CREDIT` (256 KiB) to every inbound stream it accepts (`connection.rs`, `make_new_inbound_stream`), up to `max_num_streams` (512, `lib.rs`) per connection, before libp2p has negotiated a protocol on it: streams that are negotiating, queued or of another protocol count, and the 1 GiB connection window only caps growth above that credit. The cap of 16 request streams per protocol (spec §4.5) is the library's and applies after negotiation, so it does not limit this term. A client that sends 256 KiB on each stream and never reads fills the node's buffers before the node reads a byte | 512 x 256 KiB = 128 MiB per connection; 512 connections = **64 GiB** ceiling (32 source prefixes at 16 connections each reach it). QUIC (off by default) credits 15 MB per connection (`libp2p-quic` 0.14, `max_connection_data`; 10 MB per stream), 512 connections about 7.5 GB |
+| directory term, `/pigeon/directory/0`, not covered by the two budgets: `connections x stream cap x (request cap + answer cap)` | 512 x 16 x (64 KiB + 64 KiB) = 1 GiB |
+
+`2 x RB + SB` is 384 MiB: that is what the two ledgers bound. Before the budgets the same protocol could pin 512 connections x 16
+streams x (1 MiB + 66 KiB), about 8.6 GiB. **The two last rows are not bounded by this card.** The transport-window ceiling
+of 64 GiB (and the directory term of 1 GiB) is above what a node holds, and a node is brought to it by connections alone, whatever
+the budgets say; the budgets are a precondition of a public node, and they are not enough. The closer is the card PS-1215,
+"Node: bound the transport receive windows and the directory bytes in flight" (M1.3; Gate PS-930 depends on it): its
+security-lead holder sets the yamux stream value and the directory budget, and ends this paragraph with a bound whose every term
+is measured or derived from source. Per peer a client reaches `4 connections x 16 streams x 262 312 B`, about 16 MiB of `RB`; per
+source prefix `16 connections x 16 streams x 262 312 B = 67 151 872 B`, which is less than `RB` (134 217 728 B); two prefixes reach
+134 303 744 B, which is not. The per-prefix share of the response budget (an eighth of `SB`) applies to `SB` only: the read codec
+has no peer and no address, so `RB` has no per-prefix share. Two source prefixes at the stream cap therefore fill `RB`: the
+stated residual of the threat model, section 2.9, "Stream count", whose numbers (connections, peer ids, streams, duration) are
+there.
+
+*Behaviour of a refused `Put` above the stream window.* The node refuses at the first byte, answers `INTERNAL` and drops the
+stream without reading the body. A client that is still within its 256 KiB of credit sees the refusal at once. A client whose
+`Put` is larger than the window, with the credit already spent, gets no reset from yamux 0.14 for a stream the node dropped after
+the end of its answer, so it learns the refusal when its own request timeout ends the stream; the request is never stored and
+the budget is already whole. This is part of the effect of the Q4 residual, not a second residual: it happens only while `RB` is
+full, when every request fails anyway, and a reset would drop the typed answer or tie the codec to the yamux window.
+`crates/node/tests/integration/memory_budget.rs` pins both cases
+(`a_full_size_put_over_the_budget_is_never_stored_and_ends_at_the_clients_timeout`).
+
+*Measured.* Two ignored tests, run on demand in release with
+`./dev cargo nextest run --locked --release -p pigeon-node --test integration --run-ignored only --success-output immediate --test-threads 1 -E 'test(/^memory_rss::rss_/)'`
+(one at a time, so that the two node processes do not share the machine); each reads the peak `VmHWM` of the
+node process from `/proc/<pid>/status` and fails with a clear message where that file has no such line.
+
+- Put side, `rss_stays_under_the_stated_bound_at_512_connections`: 512 connections, each with 16 stalled full-size `Put` streams
+  (the stream cap), and a second group that sends bytes past the cap and closes. It asserts against the terms this pattern
+  exercises, `2 x RB` + inline refusals + decode copies + a 64 MiB baseline, about 336 MiB, plus a wave term for the yamux windows
+  of the refused streams in flight (the node drops a refused stream after its first byte, so the windows of the 8 064 streams
+  are not held together, but one wave of 64 connections x 16 streams x 256 KiB is: 256 MiB), about 592 MiB in all. Not in it:
+  `SB` (no answer is built) and the directory term (no directory stream is opened). The same pattern with no read budget would
+  hold 512 x 16 x 262 143 B, about **2 GiB**, which is the figure the bound sits below, so a node without the budget fails the
+  test. Peak `VmHWM`: **213 MiB** (223 715 328 B, from 15 028 224 B at start) against the
+  592 MiB bound (621 226 496 B), and against about 2 049 MiB with no budget. Machine: Ryzen 7 7800X3D, 32 GB, Linux, Docker, run on
+  2026-11-14 (PS-596 group run tree); log `scratch/ne-ps596-r4-rss.log`.
+- `Get` side, `rss_per_reserved_answer_byte_with_stalled_readers`: seven clients on one address, each with 16 signed `Get`
+  streams for a mailbox of 1 MiB of blobs that never read their answer (the node's write stalls on the transport window), at
+  `--request-burst 32` (16 challenges and 16 `Get`s on one connection are 32 requests, over the default burst of 20) and
+  `--mailbox-response-budget-mib 1024` so that the share of one source prefix (128 MiB) holds the 112 answers: 112 x 1 MiB + 4 KiB
+  of reserve. It asserts that the growth of the peak is at least half and under 3/2 of the reserve (a factor of 2 would mean the answer is
+  held twice) and prints the percentage, the
+  RSS-per-reserved-byte factor of `SB` at one prefix share. Factor: growth of **121 MiB** (145 084 416 B from 17 747 968 B) for a 112 MiB
+  reserve (112 answers of 1 052 672 B), **108 %** of the reserve, a factor of 1.08. Same machine, date and log as above.
+
 **Register, contact `Put` and `Get` under load (rows, not gates).** `crates/node/tests/integration/write_cost.rs` (the ignored tests
 `the_cost_of_a_register_is_reported_...`, `the_cost_of_a_contact_put_and_get_is_reported_...` and
 `the_cost_of_a_reserve_intro_refusal_is_reported_...`, run on demand with `--ignored --nocapture`) times them; no test asserts a time. Machine:

@@ -137,14 +137,16 @@ impl DropSummary {
 }
 
 /// What the mailbox jobs dropped before any work: a `Register` over the rate of
-/// its source prefix, and a request that found its job class full. Both are
-/// caused by the peer, so, like [`DropSummary`], neither writes a line of its own:
+/// its source prefix, a request that found its job class full, and a request
+/// that did not fit a byte budget (answered `INTERNAL`). All are caused by the
+/// peer, so, like [`DropSummary`], none writes a line of its own:
 /// [`JobDrops::flush`] writes one line a minute at most, with the counts and no
 /// peer id, prefix or address.
 #[derive(Debug, Default)]
 pub(super) struct JobDrops {
     register_over_rate: u64,
     class_full: u64,
+    over_budget: u64,
 }
 
 impl JobDrops {
@@ -158,6 +160,18 @@ impl JobDrops {
         self.class_full = self.class_full.saturating_add(1);
     }
 
+    /// Counts one request that did not fit the read budget or the response
+    /// budget (PS-596).
+    pub(super) fn over_budget(&mut self) {
+        self.over_budget = self.over_budget.saturating_add(1);
+    }
+
+    /// The requests over a byte budget so far (tests).
+    #[cfg(test)]
+    pub(super) const fn over_budget_count(&self) -> u64 {
+        self.over_budget
+    }
+
     /// The counts so far: `Register`s over the rate, requests over a class bound
     /// (tests).
     #[cfg(test)]
@@ -168,7 +182,7 @@ impl JobDrops {
     /// Writes one line when something was counted, then starts the counts again.
     pub(super) fn flush(&mut self) {
         let counts = std::mem::take(self);
-        if counts.register_over_rate == 0 && counts.class_full == 0 {
+        if counts.register_over_rate == 0 && counts.class_full == 0 && counts.over_budget == 0 {
             return;
         }
         tracing::warn!(
@@ -176,8 +190,10 @@ impl JobDrops {
             interval_secs = SUMMARY_INTERVAL.as_secs(),
             register_over_rate = counts.register_over_rate,
             job_class_full = counts.class_full,
+            over_budget = counts.over_budget,
             "requests dropped before any work in the last interval: a Register over the rate of \
-             its source prefix, or a request that found its job class full"
+             its source prefix, a request that found its job class full, or a request answered \
+             INTERNAL because it did not fit a byte budget"
         );
     }
 }

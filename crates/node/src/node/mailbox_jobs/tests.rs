@@ -57,12 +57,25 @@ fn limits() -> MailboxJobLimits {
     .unwrap()
 }
 
+/// The default byte budgets: no test of the classes comes near them.
+fn budgets() -> MailboxBudgets {
+    MailboxBudgets::new(128, 128).unwrap()
+}
+
+/// A reserve of the response budget for an answer that is small, for the tests
+/// that spawn a job by hand.
+fn hold(jobs: &MailboxJobs<()>) -> ResponseHold {
+    jobs.responses
+        .try_reserve(None, &register_request())
+        .unwrap()
+}
+
 fn limiter(burst: u32) -> RegisterLimiter {
     RegisterLimiter::new(RegisterRate::new(burst, 60).unwrap(), 16)
 }
 
 fn jobs(register_burst: u32) -> MailboxJobs<()> {
-    MailboxJobs::none(&limits(), limiter(register_burst))
+    MailboxJobs::none(&limits(), &budgets(), limiter(register_burst))
 }
 
 /// A real mailbox service over in-memory stores that admits new mailboxes.
@@ -321,7 +334,7 @@ async fn a_get_and_a_put_are_answered_while_every_register_slot_is_parked_on_a_r
         releases.push(release);
         // A `Register` that waits on a real blocking thread, as one waits for
         // its signature check or for the database writer.
-        jobs.spawn(slot, (), move || {
+        jobs.spawn(slot, hold(&jobs), (), move || {
             let _ = parked.recv();
             Response::Register
         });
@@ -333,9 +346,11 @@ async fn a_get_and_a_put_are_answered_while_every_register_slot_is_parked_on_a_r
     // the store mutex is the sqlite registry test
     // `a_bad_signature_is_refused_while_the_store_mutex_is_held`.
     let read_slot = jobs.slots.try_take(JobClass::Read).unwrap();
-    jobs.spawn(read_slot, (), || Response::Get { blobs: Vec::new() });
+    jobs.spawn(read_slot, hold(&jobs), (), || Response::Get {
+        blobs: Vec::new(),
+    });
     let write_slot = jobs.slots.try_take(JobClass::Write).unwrap();
-    jobs.spawn(write_slot, (), || Response::Put);
+    jobs.spawn(write_slot, hold(&jobs), (), || Response::Put);
 
     let mut answers = Vec::new();
     for _ in 0..2 {
@@ -362,7 +377,7 @@ async fn a_get_and_a_put_are_answered_while_every_register_slot_is_parked_on_a_r
 async fn a_job_slot_returns_when_the_loop_took_the_answer() {
     let mut jobs = jobs(64);
     let slot = jobs.slots.try_take(JobClass::Write).unwrap();
-    jobs.spawn(slot, (), || Response::Put);
+    jobs.spawn(slot, hold(&jobs), (), || Response::Put);
     let finished = jobs.next_finished().await.unwrap();
     // The work is over and its answer is here, but the loop has not sent it:
     // the slot is still out.
@@ -375,7 +390,9 @@ async fn a_job_slot_returns_when_the_loop_took_the_answer() {
 async fn a_job_that_panics_is_answered_internal_and_gives_its_slot_back() {
     let mut jobs = jobs(64);
     let slot = jobs.slots.try_take(JobClass::Read).unwrap();
-    jobs.spawn(slot, (), || panic!("a store broke an invariant"));
+    jobs.spawn(slot, hold(&jobs), (), || {
+        panic!("a store broke an invariant")
+    });
     let finished = jobs.next_finished().await.unwrap();
     assert_eq!(
         finished.response,
@@ -391,18 +408,18 @@ async fn a_register_over_the_rate_of_its_prefix_takes_no_slot_and_spawns_nothing
     let mut jobs = jobs(1);
     jobs.serve(service());
     let now = Instant::now();
-    jobs.start(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(jobs.slots.register.available_permits(), BOUND - 1);
     // The burst of the prefix is one: the second is dropped on the loop, before
     // any slot, thread or signature check.
-    jobs.start(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(
         jobs.slots.register.available_permits(),
         BOUND - 1,
         "the dropped Register took a slot"
     );
     // Another prefix has its own bucket.
-    jobs.start(caller(Some(prefix(2))), register_request(), (), now);
+    jobs.start_unreserved(caller(Some(prefix(2))), register_request(), (), now);
     assert_eq!(jobs.slots.register.available_permits(), BOUND - 2);
 
     let mut answers = 0;
@@ -436,8 +453,8 @@ async fn a_register_with_a_bad_signature_is_charged_like_any_other() {
     let mut jobs = jobs(1);
     jobs.serve(service());
     let now = Instant::now();
-    jobs.start(caller(Some(prefix(1))), forged_register_request(), (), now);
-    jobs.start(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(caller(Some(prefix(1))), forged_register_request(), (), now);
+    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(
         jobs.slots.register.available_permits(),
         BOUND - 1,
@@ -451,8 +468,8 @@ async fn a_source_less_register_shares_one_key() {
     let mut jobs = jobs(1);
     jobs.serve(service());
     let now = Instant::now();
-    jobs.start(caller(None), register_request(), (), now);
-    jobs.start(caller(None), register_request(), (), now);
+    jobs.start_unreserved(caller(None), register_request(), (), now);
+    jobs.start_unreserved(caller(None), register_request(), (), now);
     assert_eq!(
         jobs.slots.register.available_permits(),
         BOUND - 1,
@@ -467,7 +484,7 @@ async fn a_request_that_is_not_a_register_is_not_charged_to_the_register_rate() 
     let now = Instant::now();
     let owner = Owner::new();
     for _ in 0..3 {
-        jobs.start(
+        jobs.start_unreserved(
             caller(Some(prefix(1))),
             Request::Challenge(ChallengeRequest::MailboxRead(owner.id())),
             (),
@@ -481,7 +498,7 @@ async fn a_request_that_is_not_a_register_is_not_charged_to_the_register_rate() 
 #[tokio::test]
 async fn a_node_that_serves_no_mailbox_charges_nothing_and_takes_no_slot() {
     let mut jobs = jobs(1);
-    jobs.start(
+    jobs.start_unreserved(
         caller(Some(prefix(1))),
         register_request(),
         (),
@@ -514,10 +531,10 @@ async fn a_register_that_finds_its_class_full_is_still_charged_to_its_prefix() {
         .collect();
     let now = Instant::now();
     // The burst of the prefix is one: this request spends it and finds no slot.
-    jobs.start(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(jobs.drops.counts(), (0, 1), "dropped for the full class");
     // The next one finds the bucket empty before it looks for a slot.
-    jobs.start(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(jobs.drops.counts(), (1, 1), "dropped for the rate");
 }
 
@@ -529,7 +546,7 @@ async fn a_request_that_finds_its_class_full_is_dropped_unanswered() {
         .map(|_| jobs.slots.try_take(JobClass::Read).unwrap())
         .collect();
     let owner = Owner::new();
-    jobs.start(
+    jobs.start_unreserved(
         caller(Some(prefix(1))),
         Request::Challenge(ChallengeRequest::MailboxRead(owner.id())),
         (),
@@ -544,12 +561,12 @@ async fn the_drops_are_counted_in_one_summary_line_and_never_in_a_line_of_their_
     let mut jobs = jobs(1);
     jobs.serve(service());
     let now = Instant::now();
-    jobs.start(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
     let capture = Capture::default();
     // `trace` shows every level: a drop must write nothing at all.
     tracing::subscriber::with_default(subscriber(capture.clone(), Some("trace")), || {
         for _ in 0..500 {
-            jobs.start(caller(Some(prefix(1))), register_request(), (), now);
+            jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
         }
     });
     assert_eq!(capture.text(), "", "a drop wrote a line of its own");
@@ -570,7 +587,7 @@ async fn the_sweep_drops_the_register_buckets_that_are_full_again() {
     let mut jobs = jobs(64);
     jobs.serve(service());
     let now = Instant::now();
-    jobs.start(caller(Some(prefix(1))), register_request(), (), now);
+    jobs.start_unreserved(caller(Some(prefix(1))), register_request(), (), now);
     assert_eq!(jobs.register_limiter.tracked_prefixes(), 1);
     jobs.sweep(now + Duration::from_secs(60));
     assert_eq!(jobs.register_limiter.tracked_prefixes(), 0);
@@ -673,9 +690,9 @@ fn the_linking_confirm_is_outside_the_confirm_share() {
 
 #[tokio::test]
 async fn a_confirm_slot_gives_back_its_share_when_the_loop_took_the_answer() {
-    let mut jobs = MailboxJobs::none(&default_limits(), limiter(64));
+    let mut jobs = MailboxJobs::none(&default_limits(), &budgets(), limiter(64));
     let slot = jobs.slots.try_take_for(&confirm_mailbox()).unwrap();
-    jobs.spawn(slot, (), || Response::ConfirmMailbox);
+    jobs.spawn(slot, hold(&jobs), (), || Response::ConfirmMailbox);
     let finished = jobs.next_finished().await.unwrap();
     assert_eq!(jobs.slots.confirm_share.available_permits(), 15);
     assert_eq!(jobs.slots.write.available_permits(), 31);
@@ -685,7 +702,9 @@ async fn a_confirm_slot_gives_back_its_share_when_the_loop_took_the_answer() {
 
     // And on a panic.
     let slot = jobs.slots.try_take_for(&confirm_intro()).unwrap();
-    jobs.spawn(slot, (), || panic!("a store broke an invariant"));
+    jobs.spawn(slot, hold(&jobs), (), || {
+        panic!("a store broke an invariant")
+    });
     let finished = jobs.next_finished().await.unwrap();
     assert_eq!(finished.response, Response::Error(ErrorCode::Internal));
     drop(finished);
@@ -777,18 +796,18 @@ async fn a_confirm_flood_parked_on_the_store_leaves_a_put_answered() {
             signature: *proof.signature().as_bytes(),
         },
     });
-    let mut jobs = MailboxJobs::none(&default_limits(), limiter(64));
+    let mut jobs = MailboxJobs::none(&default_limits(), &budgets(), limiter(64));
     jobs.serve(sqlite_service(&store, &clock));
     let now = Instant::now();
 
     let probe = store.hold_mutex_for_tests();
     for n in 0..32 {
-        jobs.start(caller(Some(prefix(1))), a_confirm(n), (), now);
+        jobs.start_unreserved(caller(Some(prefix(1))), a_confirm(n), (), now);
     }
     assert_eq!(jobs.drops.counts(), (0, 16), "16 spawned, 16 dropped");
     assert_eq!(jobs.slots.confirm_share.available_permits(), 0);
     assert_eq!(jobs.slots.write.available_permits(), 16);
-    jobs.start(caller(Some(prefix(1))), honest_put, (), now);
+    jobs.start_unreserved(caller(Some(prefix(1))), honest_put, (), now);
     assert_eq!(jobs.drops.counts(), (0, 16), "the Put found a slot");
     drop(probe);
 
@@ -810,3 +829,5 @@ async fn a_confirm_flood_parked_on_the_store_leaves_a_put_answered() {
     );
     assert_eq!(store.blob_count(&owner.id()).unwrap(), 1);
 }
+
+mod budget_tests;

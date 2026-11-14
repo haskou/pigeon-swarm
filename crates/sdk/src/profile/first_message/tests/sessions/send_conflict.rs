@@ -53,6 +53,13 @@ impl OtherHandle {
             .unwrap()
         };
         let handle = profile.device_account().unwrap();
+        // This handle is another open of the file: its first send per device
+        // address would ask a node for the list (spec section 3.11.4, rule R4),
+        // and the directory of `seal` serves nothing. The list was fetched in
+        // the open of `from`; this handle takes that as given.
+        if let Some(contact) = profile.contact(&to.account_id()).unwrap() {
+            profile.note_lists_fetched(&contact);
+        }
         Self {
             profile,
             handle,

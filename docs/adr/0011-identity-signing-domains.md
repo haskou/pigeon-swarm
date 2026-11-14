@@ -23,6 +23,8 @@
   and `libsignal-core` 0.1.0 at that commit, `Cargo.lock`); `prost` **0.14.4**
 - Amended 2026-11-13 by PS-1191
 - Amended 2026-11-13 by PS-274
+- Amended 2026-11-14 by PS-947 (2.6.3, "Freshness beyond R3" and the checklist item "Revocation and expiry timing": the first send per device address after each profile open; the residual rows of a stale node)
+- Amended 2026-11-14 by PS-947, rework of the receive side (user decision 2026-11-14, bound pick SL-PICK-PS947 option (b)): the checklist item "Revocation and expiry timing" states that a received message names its sender only when a list fetched in this open confirmed the device
 
 ## 1. Context
 
@@ -358,6 +360,20 @@ exists without a device key.
   for an honest stale device that lost its record, or a seed holder (out of scope). Attacker cost: holding the device
   authentication key and one PQXDH initiation. LOW; pinned by test
   `a_revoked_key_cannot_bind_a_new_state_into_its_send_ready_record`. User sign-off 2026-11-01.
+- Freshness of a `0x02` record after a restore, and of the list a send asks a node for (amended 2026-11-14, card PS-947;
+  user rule of 2026-11-03 on review SL-PS928, finding S1, option A). The claim of R3 that a `0x02` record needs no new
+  fetch holds for a profile that was not put back. A restored profile puts back the rows that a revocation had deleted
+  and an older contact list, so a send could seal for a key the current list revokes. **The first send per device
+  address after each profile open therefore runs the R3 fetch whatever the byte says** (spec §3.11.4, R4,
+  `first_send.rs`): it seals only on what the answer teaches, and no answer seals nothing and keeps the message. The
+  set of fetched addresses is in memory only, so a restart fetches again, and the product path (`Messenger`) asks for the list on every
+  send. What stays is a node that withholds a newer list or serves an older one that teaches nothing: the send goes on from
+  the held list. That exposure, with its bound in numbers (at most 127 copies per send, one list fetch per send or per
+  device and open, unbounded in time against a withholding node), its attacker cost and its closer (PS-925, milestone
+  M2, before Gate M2), is the first residual row of ADR 0014 §2.9; the recovery from a stale node is the second. Pins:
+  `a_restored_profile_fetches_the_list_before_its_first_send_and_seals_nothing_for_a_revoked_key`,
+  `a_first_send_after_open_without_an_answer_seals_nothing_and_keeps_the_row`, `two_opens_make_two_list_fetches`,
+  `a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoking_list`.
 
 *Replay and delivery order (residuals).*
 
@@ -433,7 +449,12 @@ The spike measures the signing, verification and second-open times; no rule here
   §3.8.7). There is no account-only exemption any more (PS-438): the two account-only constructors are gone, the guard of the
   session's libsignal store is unconditional, and the guard behaviour tests judge the result.
 - **Revocation and expiry timing.** No expiry: the key a binding names is judged by the held list at every bind and
-  every send; spec §3.10.4 point 6.8 and R3 bound the window.
+  every send; spec §3.10.4 point 6.8 and R3 bound the window. A send judges a `0x02` record by a list fetched in this
+  profile open (the first send per device address after each open, spec §3.11.4 R4); a restored profile therefore
+  learns a revocation at its first send, on the profile path, and on every send, on the product path. On the receive
+  side a message names its sender only when a list fetched in this open confirmed the device, so a restored profile
+  shows a message of a revoked key with no sender, never as the contact's, unless a node withheld the revoking list
+  (R7 row of ADR 0002 §2.10; ADR 0014 §2.9, row 1).
 - **Bootstrap and stale-state recovery.** A responder that has never seen the account binds from the attached records
   and confirms by R3 before it replies; a restart keeps the byte (R2); a crash before the commit leaves nothing; a
   replay changes nothing (see Replay and delivery order).

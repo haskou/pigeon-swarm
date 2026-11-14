@@ -255,7 +255,7 @@ async fn the_first_reply_fetches_the_device_list_once_and_no_bundle() {
 }
 
 #[tokio::test]
-async fn a_confirmation_stays_after_a_restart_and_needs_no_new_fetch() {
+async fn a_confirmation_stays_after_a_restart_and_the_new_open_asks_for_the_list_once() {
     let (mut alice, mut bob) = bob_bound_alices_first_message().await;
     send(&bob, &mut alice, b"confirms").await.unwrap();
     bob.restart();
@@ -263,7 +263,10 @@ async fn a_confirmation_stays_after_a_restart_and_needs_no_new_fetch() {
 
     let after = send(&bob, &mut alice, b"after the restart").await.unwrap();
 
-    assert_eq!(requests_made(&alice.served), requests_before);
+    // The record stays `0x02`, so no bundle is asked; the first send of the new
+    // open asks for the list once (spec section 3.11.4, rule R4).
+    assert_eq!(requests_made(&alice.served), requests_before + 1);
+    assert_eq!(bundle_fetches(&alice.served), 0);
     assert!(open(&alice, &after).is_ok());
 }
 

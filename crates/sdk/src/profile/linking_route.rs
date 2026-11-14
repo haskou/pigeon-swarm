@@ -29,7 +29,8 @@ use pigeon_core::account::Account;
 /// double is a closure that counts; the production handler is
 /// `ProfileInbox::open`.
 pub(crate) trait ProfileNormalHandler {
-    /// What `blob` came to for `account`: its text, or a control message.
+    /// What `blob` came to for `account`: its text, with its sender only when
+    /// this open confirmed it, or a control message.
     ///
     /// # Errors
     /// [`ReceiveError`] for a blob that does not open.
@@ -106,7 +107,8 @@ impl ProfileInbox<'_> {
             return Ok(InboxOutcome::Linking(event));
         }
         Ok(match handler.open(account, blob)? {
-            Received::Message(text) => InboxOutcome::Message(text),
+            Received::Message(text, _confirmed) => InboxOutcome::Message(text),
+            Received::Unconfirmed(text) => InboxOutcome::UnconfirmedMessage(text),
             Received::Control => InboxOutcome::Control,
         })
     }

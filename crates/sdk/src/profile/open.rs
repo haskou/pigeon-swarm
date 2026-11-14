@@ -16,7 +16,7 @@ use pigeon_store::{
 };
 
 use super::{
-    OpenMode, Profile, ProfileError,
+    ListsFetched, OpenMode, Profile, ProfileError,
     create::create,
     device_id,
     environment::Environment,
@@ -274,6 +274,7 @@ impl Profile {
             database_path: database_path.to_path_buf(),
             database,
             events,
+            lists_fetched: ListsFetched::default(),
             root_key,
             _lock: lock,
         })

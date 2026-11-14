@@ -153,8 +153,24 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   mailbox no more than a repeated ratchet header (a counter sent twice), because every plain ratchet and session-starting
   message has fresh bytes in its first cipher block
   ([spec §3.11.2](../architecture/v1-design.md#3112-plain-ratchet-padding-padding-version-2)) (the peer refuses the repeated
-  counters, and a blob already read opens again if a node serves it again; no one can forge a new message; a residual of R7, with its cost, in
+  counters, and a blob already read opens again if a node serves it again; a residual of R7, with its cost, in
   [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)).
+  The copy also puts back an older list of every contact's devices and the session rows that a revocation had
+  deleted. **Sending** to a key that the current list revokes is closed at a current node: the first send to a device
+  after each profile open asks a node for the contact's list whatever the stored session says, and an answer that does
+  not come seals nothing ([spec §3.11.4](../architecture/v1-design.md#3114-the-bound-reply-session-cb1), rule R4); what stays is the residual
+  of [ADR 0014 §2.9](../adr/0014-identity-record-transport.md#29-replay-and-rollback-version-floors), row 1 (a node
+  that withholds the newer list). **Receiving** is bounded the same way (user decision of 2026-11-14): a thief who holds
+  a revoked device of a contact, with its keys and its session, can still make the copy open a message on the rows and
+  the older list it put back, but the message is returned with its text and **no sender**, because a message names its
+  sender only when a list a node served in this open of the profile confirmed the device (the set of fetched device
+  addresses is in memory and empty at every open, and the list a first message carries never confirms). At a node that
+  serves the revoking list, no message of a removed device is shown as the contact's, whatever the number of messages or
+  opens; unconfirmed messages are unbounded in number and shown with no sender name (availability, not integrity). What
+  stays is the same residual on the receive side: a node that withholds the revoking list, or an honest node that has not
+  stored it, confirms the revoked device at the first fetch of the open (closed by the second-source list fetch of
+  slice M2.6, before Gate M2; the closer of R7 in milestone M3 adds a fetch of every contact list after a detected
+  restore; R7 row of ADR 0002 §2.10).
 
 The argument holds only for a backend that authenticates the record name together with the value. The web store has no
 such page authentication, so it must bind the record name into the AEAD of each record. That is the work of the web
@@ -259,7 +275,10 @@ The other accepted risks of the password derivation, all from
   which shows an observer of the mailbox no more than a repeated ratchet header (a counter sent twice), because every
   plain ratchet and session-starting message has fresh bytes in its first cipher block
   ([spec §3.11.2](../architecture/v1-design.md#3112-plain-ratchet-padding-padding-version-2)), and an old blob can open
-  again, with no forgery (the cost is in the R7 row of ADR 0002 §2.10).
+  again. The rollback also brings back an older contact list: a send to a revoked key is closed at a current node by
+  the first send per device after each open (section 2.2), and a message of a revoked device whose session the copy
+  holds is shown with no sender until a list served in that open confirms the device; only a node that withholds the
+  revoking list makes it the contact's (section 2.2; the bound and the cost are in the R7 row of ADR 0002 §2.10).
 - R8: a header raised on one reading of the machine can meet a smaller machine later; the last resort is the seed,
   never a silently weaker derivation.
 
@@ -1269,3 +1288,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-11-13 | [Spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator) | Sections 2.5 and 2.6: the citations of ADR 0023 point to the rules of spec §4.6.18, which now holds the values ADR 0023 used to carry. No other text changed |
 | 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
 | 2026-11-14 | [Spec §3.3](../architecture/v1-design.md#33-local-key-protection) | Section 2.2: the residual of an old key-file copy together with the old password names its closer, the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4, user decision 2026-10-23), and what stays open after it (a copy of the database made before the change); section 2.13 names the same closer. No value is new. No other text changed |
+| 2026-11-14 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: the R7 text no longer says that no one can forge a message after a restore. It states what a restored contact list does: the send side is closed at a current node by the first send per device after each profile open, and the receive side is bounded (user decision of 2026-11-14): a message names its sender only when a list a node served in this open confirmed the device, every other message is shown with no sender, so at a node that serves the revoking list no message of a removed device is shown as the contact's. What stays on both sides is the residual of a node that withholds the list (ADR 0014 §2.9, row 1). No value is new |

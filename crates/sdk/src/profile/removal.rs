@@ -52,6 +52,7 @@ impl Profile {
             database_path,
             database,
             events,
+            lists_fetched: _,
             root_key,
             _lock: lock,
         } = self;

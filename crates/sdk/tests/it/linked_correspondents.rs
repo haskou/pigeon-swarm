@@ -170,7 +170,8 @@ impl Party {
             .unwrap()
     }
 
-    /// Reads `blob` through the profile inbox; it must be a message.
+    /// Reads `blob` through the profile inbox; it must be a message, its sender
+    /// confirmed or not.
     async fn read(&self, blob: &[u8]) {
         let outcome = self
             .profile
@@ -178,7 +179,10 @@ impl Party {
             .open_or_link(&self.handle, blob)
             .await
             .unwrap();
-        assert!(matches!(outcome, InboxOutcome::Message(_)));
+        assert!(matches!(
+            outcome,
+            InboxOutcome::Message(_) | InboxOutcome::UnconfirmedMessage(_)
+        ));
     }
 }
 

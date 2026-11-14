@@ -76,7 +76,8 @@ fn receiver_of<'p>(
 /// sees whether a blob reached the normal handler at all, which the real inbox
 /// cannot show for a blob it refuses (a message of the temporary identity can
 /// only be sealed with that identity's private key, which only the new device
-/// holds).
+/// holds). It confirms no sender (only a list served in an open does), so what
+/// it opens is an unconfirmed message.
 struct OpensEverything(Arc<AtomicUsize>);
 
 impl Opens for OpensEverything {
@@ -87,7 +88,7 @@ impl Opens for OpensEverything {
         _source: BlobSource,
     ) -> Result<Received, ReceiveError> {
         self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(Received::Message(Zeroizing::new(
+        Ok(Received::Unconfirmed(Zeroizing::new(
             b"opened by the normal handler".to_vec(),
         )))
     }
@@ -162,7 +163,7 @@ async fn the_same_blob_with_no_linking_pending_reaches_the_normal_handler() {
 
     let outcome = receiver.poll().await.expect("polled");
 
-    assert!(matches!(outcome, Some(InboxOutcome::Message(_))));
+    assert!(matches!(outcome, Some(InboxOutcome::UnconfirmedMessage(_))));
     assert_eq!(
         reached.load(Ordering::SeqCst),
         1,

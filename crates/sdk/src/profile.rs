@@ -63,6 +63,7 @@ pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
 pub use self::device_send::FetchedDeviceList;
+use self::device_send::ListsFetched;
 pub use self::error::{NodeFaultCause, ProfileError};
 pub use self::first_message::{ProfileInbox, ReceiveError};
 pub(crate) use self::grant_receive::Received;
@@ -99,6 +100,10 @@ pub struct Profile {
     /// password ([`Profile::authorize`]), which reads the key file again.
     database_path: PathBuf,
     database: Database,
+    /// The device addresses of contacts whose `DeviceList` this open already
+    /// fetched on a send (spec section 3.11.4, rule R4; `device_send/first_send.rs`).
+    /// In memory only and empty at every open: a restart always fetches again.
+    lists_fetched: ListsFetched,
     /// The events of the own-device notice (ADR 0027 section 2.5): queued
     /// after each commit that raised notices, and with the pending ones at
     /// every unlock.

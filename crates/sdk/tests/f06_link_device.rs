@@ -866,7 +866,8 @@ async fn a_second_device_is_linked_by_qr_and_exchanges_first_messages_with_a_con
 /// How long a device may wait for a message that was already sent.
 const MESSAGE_WAIT: Duration = Duration::from_secs(60);
 
-/// The next message `inbox` yields, skipping control messages.
+/// The next message `inbox` yields, its sender confirmed or not, skipping
+/// control messages.
 async fn text_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>) -> Vec<u8> {
     loop {
         match inbox
@@ -874,7 +875,9 @@ async fn text_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>
             .await
             .unwrap()
         {
-            InboxOutcome::Message(plaintext) => return plaintext.to_vec(),
+            InboxOutcome::Message(plaintext) | InboxOutcome::UnconfirmedMessage(plaintext) => {
+                return plaintext.to_vec();
+            }
             InboxOutcome::Control => {}
             InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
         }
@@ -889,7 +892,9 @@ async fn control_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N,
         .unwrap()
     {
         InboxOutcome::Control => {}
-        InboxOutcome::Message(_) => panic!("a grant-only message was expected, a text arrived"),
+        InboxOutcome::Message(_) | InboxOutcome::UnconfirmedMessage(_) => {
+            panic!("a grant-only message was expected, a text arrived")
+        }
         InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),
     }
 }

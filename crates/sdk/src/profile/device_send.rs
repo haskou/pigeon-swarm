@@ -71,7 +71,7 @@ use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
     device::DeviceId,
-    error::{CryptoError, DirectoryError},
+    error::CryptoError,
     identity_records::device_list::RemoteDevice,
     session::{
         Session,
@@ -96,9 +96,11 @@ pub(super) const SEND_ATTEMPTS: usize = 3;
 
 mod commit;
 mod confirmation;
+mod first_send;
 mod resolve;
-use commit::pin_holder;
 pub use confirmation::FetchedDeviceList;
+pub(crate) use first_send::ConfirmedSender;
+pub(super) use first_send::ListsFetched;
 
 /// Runs in the two gaps of a send where another handle can write the profile
 /// file: before the transaction that stores a confirmation (the contact and the
@@ -259,43 +261,31 @@ impl Profile {
         clock: &Arc<dyn Clock>,
         (fetched, chosen): (&mut Option<FetchedDeviceList>, &mut Option<RemoteDevice>),
     ) -> Result<Vec<u8>, SdkError> {
-        let read = self.read_contact(peer)?;
-        let mut basis = read.as_ref();
-        let confirmed;
-        let mut stored_session = None;
-        if let Some(read) = &read {
-            // R4: a send goes only to the active holder of the id, the same key
-            // in every round.
-            let remote = read
-                .contact
-                .device_list()
-                .active_device(device_id)
-                .ok_or(DirectoryError::DeviceNotActive)?;
-            pin_holder(chosen, remote)?;
-            match self.stored_session(account, &remote, clock)? {
-                Stored::Ready(conversation) => stored_session = Some(*conversation),
-                Stored::NotConfirmed(mut conversation) => {
-                    // R3: one fetch, then the confirmation; the list it made is
-                    // the contact the rest of this round reads.
-                    if fetched.is_none() {
-                        *fetched = Some(
-                            confirmation::fetch_device_list(directory, peer, self.account_id())
-                                .await?,
-                        );
-                    }
-                    let list = fetched.as_ref().ok_or(SdkError::SessionNotConfirmed)?;
-                    confirmed =
-                        self.confirm_bound_session(read, &remote, &mut conversation, list)?;
-                    basis = Some(&confirmed);
-                    stored_session = Some(*conversation);
-                }
-                Stored::Absent => {}
-            }
-        }
-        if let (Some(conversation), Some(basis), Some(remote)) =
-            (stored_session.as_mut(), basis, *chosen)
-        {
-            match self.seal_and_commit(conversation, content, sending, (basis, &remote)) {
+        let Some(read) = self.read_contact(peer)? else {
+            return self
+                .seal_from_new_state(
+                    account,
+                    directory,
+                    (peer, device_id),
+                    None,
+                    (content, sending, clock),
+                    chosen,
+                )
+                .await;
+        };
+        // R4, R1 to R3 and the first send after an open (`first_send.rs`): the
+        // contact the rest of the round reads and the session a row gives.
+        let (basis, mut stored_session) = self
+            .session_of_holder(
+                account,
+                directory,
+                device_id,
+                read,
+                (clock, fetched, chosen),
+            )
+            .await?;
+        if let (Some(conversation), Some(remote)) = (stored_session.as_mut(), *chosen) {
+            match self.seal_and_commit(conversation, content, sending, (&basis, &remote)) {
                 // The current state went stale: a new state starts from a
                 // bundle, in this record (R4).
                 Err(SdkError::Core(CoreError::Binding(BindingError::StaleStart))) => {}
@@ -335,6 +325,9 @@ impl Profile {
         let resolved = self
             .resolve_for_send(directory, (peer, device_id), chosen)
             .await?;
+        // The resolution fetched and verified the list: it was this open's
+        // first-send fetch for the device (`first_send.rs`).
+        self.note_list_fetched(&resolved.device);
         let mut conversation = match stale {
             Some(mut conversation) => {
                 conversation.start_new_state(

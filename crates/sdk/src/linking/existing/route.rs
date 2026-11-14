@@ -22,9 +22,17 @@ use crate::linking::LinkingError;
 /// (`ProfileInbox::open_or_link`) and the messenger's
 /// [`Receiver`](crate::Receiver).
 pub enum InboxOutcome {
-    /// An ordinary message: its text, opened by the normal handler. A write
+    /// An ordinary message whose sender a `DeviceList` served in this open of
+    /// the profile confirmed: its text, opened by the normal handler. A write
     /// grant it carried is not in it (ADR 0021 section 2.5).
     Message(Zeroizing<Vec<u8>>),
+    /// An ordinary message whose sender no `DeviceList` served in this open of
+    /// the profile confirmed: its text, opened by the normal handler, and no
+    /// sender. Show it without any sender name: after a restore the device can
+    /// be one the contact revoked (ADR 0002 section 2.10, R7 receive side). A
+    /// send to the contact, or its acceptance, fetches the list and confirms the
+    /// next message. A write grant it carried is not in it.
+    UnconfirmedMessage(Zeroizing<Vec<u8>>),
     /// A control message (a grant-only message, ADR 0021 section 2.5): there
     /// is nothing to show, store in a history or hand to a binding. The
     /// account-only [`Receiver`](crate::Receiver) never yields it.

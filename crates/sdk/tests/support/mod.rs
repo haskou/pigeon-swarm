@@ -246,10 +246,12 @@ impl LinkingHolder {
     }
 }
 
-/// The plaintext of an outcome that must be a message.
+/// The plaintext of an outcome that must be a message, its sender confirmed or
+/// not: a receiver confirms a sender only after a list fetch of its own open
+/// (`InboxOutcome::UnconfirmedMessage`), which these flows do not all make.
 pub fn message(outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
     match outcome {
-        InboxOutcome::Message(plaintext) => plaintext,
+        InboxOutcome::Message(plaintext) | InboxOutcome::UnconfirmedMessage(plaintext) => plaintext,
         InboxOutcome::Control => panic!("a message was expected, a control message arrived"),
         InboxOutcome::Linking(_) => {
             panic!("the linking handler took a blob, no linking is pending")

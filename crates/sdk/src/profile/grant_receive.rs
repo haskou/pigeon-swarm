@@ -7,8 +7,11 @@
 //! whole message there). It hands the text out as the plaintext and holds a
 //! grant apart with the provenance of the record the message was opened on.
 //! This module takes the grant, decides whether it may be stored, and strips
-//! it: what leaves the profile inbox is [`Received`], the text or a control
-//! message, never a grant.
+//! it: what leaves the profile inbox is [`Received`], the text (with its sender
+//! only when this open confirmed it) or a control message, never a grant. A
+//! grant is judged by the gate below whatever the standing of the message: it
+//! is stored under the sender's device address, and a send to that address runs
+//! the first-send fetch of the open before it uses the grant.
 //!
 //! **The receive gate, in order**, after the session record was committed:
 //!
@@ -43,15 +46,22 @@ use pigeon_store::{
 };
 use zeroize::Zeroizing;
 
-use super::Profile;
+use super::{Profile, device_send::ConfirmedSender};
 use crate::{contacts::StoredContact, linking::GrantSender};
 
 /// What one blob of the own mailbox came to once the normal handler opened it:
-/// the text of a message, or a control message, which no history, user
-/// interface, event or binding shows. A write grant never leaves in it.
+/// the text of a message, with its sender only when this open confirmed it, or
+/// a control message, which no history, user interface, event or binding shows.
+/// A write grant never leaves in it.
 pub(crate) enum Received {
-    /// A message: its text, wiped on drop.
-    Message(Zeroizing<Vec<u8>>),
+    /// A message whose sender a `DeviceList` served in this open confirmed
+    /// (`device_send/first_send.rs`, the receive side): its text, wiped on
+    /// drop, and the confirmed device.
+    Message(Zeroizing<Vec<u8>>, ConfirmedSender),
+    /// A message whose sender no list served in this open confirmed: its text,
+    /// wiped on drop, and no sender. It is shown with no sender name (ADR 0002
+    /// section 2.10, R7 receive side).
+    Unconfirmed(Zeroizing<Vec<u8>>),
     /// A control message (grant-only): nothing to show.
     Control,
 }
@@ -61,7 +71,8 @@ pub(crate) enum Received {
 impl std::fmt::Debug for Received {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
-            Self::Message(_) => "Message(..)",
+            Self::Message(..) => "Message(..)",
+            Self::Unconfirmed(_) => "Unconfirmed(..)",
             Self::Control => "Control",
         })
     }
@@ -69,11 +80,20 @@ impl std::fmt::Debug for Received {
 
 #[cfg(test)]
 impl Received {
-    /// The text of a message, for the tests that expect one.
+    /// The text of a message, confirmed or not, for the tests that expect one.
     pub(crate) fn as_slice(&self) -> &[u8] {
         match self {
-            Self::Message(text) => text,
+            Self::Message(text, _) | Self::Unconfirmed(text) => text,
             Self::Control => panic!("a message was expected, a control message arrived"),
+        }
+    }
+
+    /// The device that confirmed the sender, `None` for an unconfirmed message
+    /// or a control message.
+    pub(crate) fn confirmed_sender(&self) -> Option<&RemoteDevice> {
+        match self {
+            Self::Message(_, sender) => Some(sender.as_ref()),
+            Self::Unconfirmed(_) | Self::Control => None,
         }
     }
 }
@@ -107,15 +127,22 @@ impl<'a> GrantSource<'a> {
 
 impl Profile {
     /// Takes the grant out of `opened`, stores it when the receive gate lets
-    /// it (module documentation) and returns what is left to hand out.
-    pub(super) fn received(&self, mut opened: OpenOutcome, source: &GrantSource<'_>) -> Received {
+    /// it (module documentation) and returns what is left to hand out: a
+    /// message names its sender only with `standing`, the confirmation of this
+    /// open (`ListsFetched::confirm`).
+    pub(super) fn received(
+        &self,
+        mut opened: OpenOutcome,
+        source: &GrantSource<'_>,
+        standing: Option<ConfirmedSender>,
+    ) -> Received {
         if let Some(grant) = opened.take_write_grant() {
             self.keep_received_grant(opened.provenance(), source, &grant);
         }
-        if opened.is_control() {
-            Received::Control
-        } else {
-            Received::Message(opened.plaintext)
+        match (opened.is_control(), standing) {
+            (true, _) => Received::Control,
+            (false, Some(sender)) => Received::Message(opened.plaintext, sender),
+            (false, None) => Received::Unconfirmed(opened.plaintext),
         }
     }
 

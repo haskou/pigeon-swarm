@@ -25,13 +25,14 @@ use crate::{
 type Opened = Result<Received, ReceiveError>;
 
 /// The count of the blobs that reached a handler, and the handler itself: it
-/// opens everything it is given.
+/// opens everything it is given, as an unconfirmed message (only a list served
+/// in an open confirms a sender).
 fn counting_handler() -> (Arc<AtomicUsize>, impl FnMut(&Account, &[u8]) -> Opened) {
     let reached = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&reached);
     let handler = move |_account: &Account, _blob: &[u8]| {
         counter.fetch_add(1, Ordering::SeqCst);
-        Ok(Received::Message(Zeroizing::new(
+        Ok(Received::Unconfirmed(Zeroizing::new(
             b"opened by the normal handler".to_vec(),
         )))
     };
@@ -97,7 +98,7 @@ async fn the_same_dropped_blob_with_no_linking_pending_reaches_the_normal_handle
             .await
             .expect("routed");
 
-    assert!(matches!(outcome, InboxOutcome::Message(_)));
+    assert!(matches!(outcome, InboxOutcome::UnconfirmedMessage(_)));
     assert_eq!(
         reached.load(Ordering::SeqCst),
         1,
@@ -118,7 +119,7 @@ async fn the_same_held_blob_with_no_linking_pending_reaches_the_normal_handler_o
             .await
             .expect("routed");
 
-    assert!(matches!(outcome, InboxOutcome::Message(_)));
+    assert!(matches!(outcome, InboxOutcome::UnconfirmedMessage(_)));
     assert_eq!(reached.load(Ordering::SeqCst), 1);
 }
 

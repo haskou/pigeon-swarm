@@ -55,6 +55,14 @@
 //! times; the other errors are returned. The inbox holds no session: the
 //! sessions table is the only copy, so dropping the inbox loses none (PS-484).
 //!
+//! **Who sent it.** A message names its sender only through the confirmation of
+//! this open (`device_send/first_send.rs`, the receive side): the device it
+//! opened on must be in the set of addresses whose list a node served since the
+//! profile opened, else the text is returned with no sender. A sibling device
+//! of the own account follows the same rule (fail closed): the check of the own
+//! list adds no address, so its messages stay unconfirmed until a send of this
+//! open fetched a list that names it.
+//!
 //! A replay of a first message after a restart is not detected beyond what
 //! libsignal refuses (PS-457 persists the seen set; ADR 0011 section 2.6,
 //! "Replay after the record is lost").
@@ -169,7 +177,9 @@ impl<'profile> ProfileInbox<'profile> {
 impl ProfileInbox<'_> {
     /// Opens one mailbox blob and returns its text, or [`Received::Control`]
     /// for a control message, once the profile's records no longer hold
-    /// anything the blob spent and the sender is stored as a contact. A write
+    /// anything the blob spent and the sender is stored as a contact. The text
+    /// names its sender ([`Received::Message`]) only when a list served in this
+    /// open confirmed the device, else it is [`Received::Unconfirmed`]. A write
     /// grant it carried is stored or dropped by `grant_receive.rs` and never
     /// returned.
     ///
@@ -280,8 +290,12 @@ impl ProfileInbox<'_> {
                 )?)
             })
             .map_err(|error| Failure::InboxIntact(contention(error)))?;
+        // The sender is named only when a list served in this open confirmed
+        // the holder (`first_send.rs`, the receive side); never from the
+        // envelope.
+        let standing = self.profile.lists_fetched.confirm(&holder);
         let source = GrantSource::of(Some(&holder), &holder, &read.contact);
-        Ok(self.profile.received(opened, &source))
+        Ok(self.profile.received(opened, &source, standing))
     }
 
     /// A session-starting message: ADR 0011 section 2.6, decrypt-then-bind list, steps 1 to 6.
@@ -362,8 +376,11 @@ impl ProfileInbox<'_> {
             attached.as_ref(),
             bound,
         )?;
+        // The attached list bound the message but confirms nothing: only a list
+        // served in this open does (`first_send.rs`, the receive side).
+        let standing = self.profile.lists_fetched.confirm(&sender);
         let source = GrantSource::of(provisional.as_ref(), &sender, &acceptance.contact);
-        Ok(self.profile.received(outcome, &source))
+        Ok(self.profile.received(outcome, &source, standing))
     }
 
     /// An inbox over the record as it is now.

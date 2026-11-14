@@ -102,6 +102,25 @@ pub(super) async fn fetch_device_list<N: DirectoryNode>(
     Ok(FetchedDeviceList { bytes })
 }
 
+/// The token of this send: the one kept from an earlier step or round of the
+/// send, or the result of one [`fetch_device_list`] made now. A send asks the
+/// node for the list once, whichever of the two rules that need it (R3 here,
+/// the first send after an open in `first_send.rs`) comes first.
+///
+/// # Errors
+/// As [`fetch_device_list`].
+pub(super) async fn fetched_once<'send, N: DirectoryNode>(
+    fetched: &'send mut Option<FetchedDeviceList>,
+    directory: &mut DirectoryClient<N>,
+    peer: &AccountId,
+    own: &AccountId,
+) -> Result<&'send FetchedDeviceList, SdkError> {
+    if fetched.is_none() {
+        *fetched = Some(fetch_device_list(directory, peer, own).await?);
+    }
+    fetched.as_ref().ok_or(SdkError::SessionNotConfirmed)
+}
+
 impl Profile {
     /// Confirms `conversation`, the resumed bound session with `remote`, from
     /// `fetched` (see the module documentation) and stores the confirmed byte

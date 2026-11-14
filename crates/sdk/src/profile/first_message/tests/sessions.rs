@@ -22,6 +22,7 @@ use crate::{
 };
 
 mod confirmation;
+mod first_send_after_open;
 mod grants;
 mod revoked_receive;
 mod revoked_rows;

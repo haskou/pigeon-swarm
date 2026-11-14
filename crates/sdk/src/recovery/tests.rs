@@ -28,6 +28,7 @@ mod key_protection;
 mod leftover;
 mod removed;
 mod resend;
+mod stale_node;
 
 use super::*;
 use crate::{error::TransportError, port::DirectoryConnector, scripted::ScriptedNode};

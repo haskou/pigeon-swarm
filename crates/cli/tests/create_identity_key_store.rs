@@ -2,17 +2,20 @@
 //! PS-994 (mutation control n13 of card PS-959), with the real binary and a
 //! real Secret Service: `create-identity` hands the profile the first-run choice
 //! of its command line, which is the password-only choice only with
-//! `--password-only`.
+//! `--password-only`, so a run without the flag never lowers a refused T1 set-up
+//! to a T2 profile.
 //!
-//! The two runs differ only where the key store answers the check and then
-//! refuses the T1 set-up (here a damaged attempt list beside the database, which
-//! the check does not read): a store that is absent gives T2 whatever the flag,
-//! and a store that cannot answer is refused by the check before the seed is
-//! shown. So the tests need a store that answers, which is why they are
-//! `#[ignore]`d and run under `just secret-service`: that stage gives each test
-//! process its own session bus and keyring (`tools/dev/secret-service/session.sh`)
-//! and, like the daemon tests of the other crates, they panic without it and
-//! never skip.
+//! That run needs a key store that answers the check and then refuses the T1
+//! set-up (here a damaged attempt list beside the database, which the check does
+//! not read): a store that is absent gives T2 whatever the flag, and a store that
+//! cannot answer is refused by the check before the seed is shown. The run with
+//! the flag, which lowers that refusal to T2, has no daemon test: the profile
+//! tests of the sdk assert that choice in process and `profile.rs` of the cli its
+//! wiring (security-lead board note SL-SIGN-PS1226, section 5.2). The tests need
+//! a store that answers, which is why they are `#[ignore]`d and run under
+//! `just secret-service`: that stage gives each test process its own session bus
+//! and keyring (`tools/dev/secret-service/session.sh`) and, like the daemon tests
+//! of the other crates, they panic without it and never skip.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -165,24 +168,6 @@ fn create_identity_without_the_flag_refuses_a_t1_set_up_the_store_refuses_and_ma
     assert!(!run.stderr.contains(T2_BANNER), "{}", run.stderr);
     assert!(!directory.path().join("profile.db.rootkey").exists());
     assert!(!profile.exists(), "no database");
-    assert!(!run.stderr.contains("PS994-PASSWORD-MARKER"));
-}
-
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
-fn create_identity_with_the_password_only_flag_lowers_that_refusal_to_a_t2_profile() {
-    let _lock = exclusive_memory_lock();
-    in_the_stage();
-    let directory = tempfile::tempdir().unwrap();
-    let profile = profile_with_a_damaged_attempt_list(&directory);
-
-    let run = create_identity(&profile, &["--password-only"]);
-
-    // The run ends at the node, which does not exist: the profile was made first.
-    assert!(!run.succeeded, "{}", run.stderr);
-    assert!(run.stderr.contains(T2_BANNER), "{}", run.stderr);
-    assert!(!run.stderr.contains(RETRY_TEXT), "{}", run.stderr);
-    assert!(directory.path().join("profile.db.rootkey").exists());
     assert!(!run.stderr.contains("PS994-PASSWORD-MARKER"));
 }
 

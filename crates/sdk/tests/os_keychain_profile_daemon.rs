@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A profile on tier T1 through the product path, against a real Secret Service
-//! (card PS-959, holder SL-HOLD-PS959-r2 D1 to D7 and SL-HOLD-PS959-r3 5/8 D9;
-//! ADR 0008 sections 2.3 and 2.10).
+//! (card PS-959, holder SL-HOLD-PS959-r2 D1 to D7; ADR 0008 sections 2.3 and
+//! 2.10).
+//!
+//! Only outcomes that need the real keyring run here. An overwritten item, a
+//! locked keyring at first run, a deleted item and a locator of an old layout
+//! are asserted in process over a T1 store double (`profile::tests` of the sdk:
+//! `key_protection`, `change_password`), and the real reply mapping behind them
+//! by the daemon tests of `pigeon-platform`, so they have no test here
+//! (security-lead board note SL-SIGN-PS1226, section 5.2).
 //!
 //! The profile entries take their T1 store from `os_keychain_source()` only, so
 //! these tests reach the real `gnome-keyring-daemon` of the session that
@@ -126,10 +133,6 @@ fn items_of(name: &[u8]) -> Vec<String> {
         .collect()
 }
 
-fn item_count() -> usize {
-    control(&["count"]).trim().parse().expect("a count")
-}
-
 /// Every file of the directory with its bytes, the lock sidecar left out.
 fn files_of(directory: &Path) -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(directory)
@@ -182,42 +185,6 @@ fn a_profile_on_a_real_keyring_is_t1_and_reopens_after_a_keyring_restart() {
     );
     assert_eq!(reopened.device().registration_id(), registration);
     assert!(!sibling(&database, ".t1-attempts").exists());
-}
-
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
-fn an_overwritten_item_is_wrong_password_or_factor() {
-    in_the_stage();
-    let directory = tempfile::tempdir().unwrap();
-    let database = database(&directory);
-    drop(create(&database).unwrap());
-    let item = items_of(&name_on_disk(&database)).remove(0);
-
-    control(&["overwrite", &item, &"5a".repeat(32)]);
-    let refused = open(&database);
-
-    assert!(matches!(
-        refused,
-        Err(ProfileError::Protection(
-            pigeon_crypto::error::LocalProtectionError::WrongPasswordOrFactor
-        ))
-    ));
-}
-
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
-fn a_locked_keyring_at_first_run_writes_nothing() {
-    in_the_stage();
-    let directory = tempfile::tempdir().unwrap();
-    let database = database(&directory);
-    let items_before = item_count();
-
-    control(&["lock"]);
-    let refused = create(&database).err().expect("a refusal");
-
-    assert_eq!(refused.key_store_class(), Some(KeyStoreClass::Temporary));
-    assert_eq!(files_of(directory.path()), Vec::new(), "no file is written");
-    assert_eq!(item_count(), items_before, "no item is made");
 }
 
 #[test]
@@ -361,25 +328,6 @@ fn no_secret_service_at_first_run_is_t2() {
 
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
-fn a_deleted_item_is_key_loss_and_deletes_nothing() {
-    in_the_stage();
-    let directory = tempfile::tempdir().unwrap();
-    let database = database(&directory);
-    drop(create(&database).unwrap());
-    let item = items_of(&name_on_disk(&database)).remove(0);
-    let before = files_of(directory.path());
-
-    control(&["delete", &item]);
-    let items_after_the_delete = item_count();
-    let refused = open(&database).err().expect("a refusal");
-
-    assert_eq!(refused.key_store_class(), Some(KeyStoreClass::KeyLost));
-    assert_eq!(files_of(directory.path()), before);
-    assert_eq!(item_count(), items_after_the_delete);
-}
-
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
 fn the_t1_value_is_in_no_profile_file_or_log() {
     in_the_stage();
     let directory = tempfile::tempdir().unwrap();
@@ -409,39 +357,6 @@ fn the_t1_value_is_in_no_profile_file_or_log() {
             "{name} holds the T1 value in hex"
         );
     }
-}
-
-/// D9: a locator in the 40-digit layout of card PS-839, which no product caller
-/// ever stored, is key loss at an unlock, and nothing is removed for it.
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
-fn a_ps839_layout_locator_is_key_loss_and_deletes_nothing() {
-    in_the_stage();
-    let directory = tempfile::tempdir().unwrap();
-    let database = database(&directory);
-    drop(create(&database).unwrap());
-    let mut old_layout = vec![1, T1_KIND];
-    old_layout.extend_from_slice(NAME_PREFIX);
-    old_layout.extend_from_slice(&[b'0'; 40]);
-    let locator = sibling(&database, ".locator-10");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).truncate(true);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (PS-959 D9): plants a locator of the PS-839 layout over the T1 locator of the test's own scratch profile"
-    )]
-    let opened = options.open(&locator);
-    let mut written = opened.unwrap();
-    std::io::Write::write_all(&mut written, &old_layout).unwrap();
-    drop(written);
-    let items_before = item_count();
-    let before = files_of(directory.path());
-
-    let refused = open(&database).err().expect("a refusal");
-
-    assert_eq!(refused.key_store_class(), Some(KeyStoreClass::KeyLost));
-    assert_eq!(item_count(), items_before);
-    assert_eq!(files_of(directory.path()), before);
 }
 
 // ---- L-daemon: a linked device on T1 (holder SL-HOLD-PS959-r3 5/8) ----

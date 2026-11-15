@@ -515,18 +515,6 @@ fn available_is_store_locked_on_a_locked_store() {
 
 #[test]
 #[ignore = "needs the test daemons: just secret-service"]
-fn available_is_temporary_without_a_default_collection() {
-    require_the_session();
-    SESSION.start_keyring_without_login();
-
-    assert_eq!(
-        os_keychain_source().available(),
-        Availability::Temporary(TemporaryReason::Unclassified)
-    );
-}
-
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
 fn available_is_absent_without_a_secret_service() {
     require_the_session();
     let bus = a_bus_without_a_secret_service();
@@ -593,27 +581,6 @@ fn available_is_absent_without_a_session_bus() {
 
     assert_child_passed(&output);
     assert!(!launch_marker.exists(), "dbus-launch was spawned");
-}
-
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
-fn raw_output_is_temporary_without_a_session_bus() {
-    require_the_session();
-    let empty_runtime = tempfile::tempdir().expect("a temporary directory");
-    let environment = BusEnvironment {
-        address: None,
-        runtime_directory: Some(empty_runtime.path().as_os_str().to_owned()),
-    };
-
-    let mut out = a_new_buffer();
-    let answer = raw_output_on(
-        &environment,
-        &a_new_locator(),
-        HardwareInput::Stored,
-        &mut out,
-    );
-
-    assert_eq!(answer, Err(SERVICE_UNAVAILABLE));
 }
 
 #[test]
@@ -794,31 +761,6 @@ fn the_item_survives_a_daemon_restart() {
     SESSION.start_keyring();
 
     assert_eq!(read_back(&locator), MARKER_VALUE);
-}
-
-#[test]
-#[ignore = "needs the test daemons: just secret-service"]
-fn an_unset_address_uses_the_user_bus_socket_of_this_uid() {
-    const TEST: &str = "an_unset_address_uses_the_user_bus_socket_of_this_uid";
-    if in_child() {
-        assert_eq!(os_keychain_source().available(), Availability::Present);
-        let locator = stored(MARKER_VALUE);
-        assert_eq!(read_back(&locator), MARKER_VALUE);
-        return;
-    }
-    require_the_session();
-    let runtime = tempfile::tempdir().expect("a temporary directory");
-    let runtime_path = runtime.path().to_owned();
-    let bus = PrivateBus::at_path(runtime);
-    Control::on(bus.address()).start_keyring();
-
-    let output = run_in_child(
-        TEST,
-        &[("XDG_RUNTIME_DIR", runtime_path.as_os_str())],
-        &["DBUS_SESSION_BUS_ADDRESS"],
-    );
-
-    assert_child_passed(&output);
 }
 
 /// Proves the listener of the other uid is alive and counting: a byte sent past

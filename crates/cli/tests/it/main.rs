@@ -15,10 +15,15 @@
 mod test_files;
 // `kdf_slots` is a shim over the shared file (see `kdf_slots.rs`).
 mod kdf_slots;
+// The helper that starts the node, included here only for the rules that pick its
+// binary (`node_binary`); the other binaries that use it run no test of it.
+#[path = "../notice_support/node_process.rs"]
+mod node_process;
 
 mod cli_surface;
 mod kdf_slots_semantics;
 mod key_log_env;
+mod node_binary;
 mod process_guards;
 mod profile;
 mod seed_output;

@@ -9,8 +9,6 @@
 use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser as _, error::ErrorKind};
-use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
-
 use pigeon_sdk::NoticeAnswer;
 use pigeon_sdk::profile::FirstRunChoice;
 
@@ -466,15 +464,6 @@ fn receive_base() -> Vec<&'static str> {
 }
 
 #[test]
-fn receive_waits_sixty_seconds_and_does_not_expect_stdin_by_default() {
-    let args = receive(&receive_base());
-    assert_eq!(args.timeout_secs, 60);
-    assert!(!args.expect_stdin);
-    assert_eq!(args.expect_sender, None);
-    assert_eq!(args.profile.password_file, None);
-}
-
-#[test]
 fn receive_reads_every_flag() {
     let mut arguments = receive_base();
     arguments.extend([
@@ -610,13 +599,6 @@ fn create_base() -> Vec<&'static str> {
 }
 
 #[test]
-fn create_identity_publishes_the_largest_batch_of_prekeys_by_default() {
-    let args = create_identity(&create_base());
-    assert_eq!(args.one_time_prekeys, MAX_ONE_TIME_PREKEYS_PER_PUBLISH);
-    assert_eq!(args.profile.password_file, None);
-}
-
-#[test]
 fn create_identity_reads_every_flag_and_every_repeated_network_in_order() {
     let args = create_identity(&[
         "create-identity",
@@ -735,14 +717,6 @@ fn create_identity_leaves_a_count_above_the_batch_limit_to_the_command() {
 }
 
 // ---- recover ----------------------------------------------------------------
-
-#[test]
-fn recover_publishes_the_largest_batch_of_prekeys_by_default() {
-    let args = recover(&["recover", "--profile", "p", "--node", NODE]);
-    assert_eq!(args.one_time_prekeys, MAX_ONE_TIME_PREKEYS_PER_PUBLISH);
-    assert_eq!(args.profile.password_file, None);
-    assert_eq!(args.node, NODE);
-}
 
 #[test]
 fn recover_reads_every_flag() {

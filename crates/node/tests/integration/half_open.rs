@@ -683,19 +683,63 @@ impl RunningNode {
         }
     }
 
+    /// Applies one event of the node to `connected`.
+    fn apply(&mut self, event: &NodeEvent) {
+        match event {
+            NodeEvent::PeerConnected(peer) => {
+                self.connected.insert(*peer);
+            }
+            NodeEvent::PeerDisconnected(peer) => {
+                self.connected.remove(peer);
+            }
+            NodeEvent::Listening(_) | NodeEvent::StoppedListening(_) => {}
+        }
+    }
+
     /// Applies what the node reported so far to `connected`.
     fn catch_up(&mut self) {
         while let Ok(event) = self.events.try_recv() {
-            match event {
-                NodeEvent::PeerConnected(peer) => {
-                    self.connected.insert(peer);
-                }
-                NodeEvent::PeerDisconnected(peer) => {
-                    self.connected.remove(&peer);
-                }
-                NodeEvent::Listening(_) | NodeEvent::StoppedListening(_) => {}
-            }
+            self.apply(&event);
         }
+    }
+
+    /// Waits until the node reports that `peer` disconnected, reading the events
+    /// in order. [`Self::until`] sees only the state, and a node that redials
+    /// every second can have disconnected and connected again between two of its
+    /// polls: the disconnect is then never seen. Call it right after the command
+    /// that causes the disconnect, with no `catch_up` in between: an earlier
+    /// disconnect of `peer` that is still queued would end the wait at once.
+    async fn until_disconnected(&mut self, what: &str, within: Duration, peer: PeerId) {
+        let seen = tokio::time::timeout(within, async {
+            loop {
+                let event = self.events.recv().await.expect("the node stopped");
+                let lost = matches!(&event, NodeEvent::PeerDisconnected(gone) if *gone == peer);
+                self.apply(&event);
+                if lost {
+                    return;
+                }
+            }
+        })
+        .await;
+        assert!(seen.is_ok(), "{what}: {} peers", self.connected.len());
+    }
+
+    /// Waits until the node has reported every peer of `peers` connected, reading
+    /// the events in order: a peer that connects and is closed again by the node
+    /// (an idle timeout) between two polls of [`Self::until`] would never be seen.
+    async fn until_connected(&mut self, what: &str, within: Duration, peers: &[PeerId]) {
+        let mut missing: HashSet<PeerId> = peers.iter().copied().collect();
+        let seen = tokio::time::timeout(within, async {
+            while !missing.is_empty() {
+                let event = self.events.recv().await.expect("the node stopped");
+                if let NodeEvent::PeerConnected(peer) = &event {
+                    missing.remove(peer);
+                }
+                self.apply(&event);
+            }
+        })
+        .await;
+        assert!(seen.is_ok(), "{what}: {} peers missing", missing.len());
     }
 
     /// Waits until `condition` holds of the peers the node reports as connected.
@@ -950,13 +994,13 @@ async fn thirty_two_addresses_of_sixteen_connections_hold_every_established_slot
 
     // The node's own dial to the configured peer is admitted at the node while
     // it is full: outgoing connections count per peer only.
+    // The wait is on the disconnect event: the node redials every second, so
+    // a poll of the state can miss the gap between the two.
     configured_commands
         .send(Command::Disconnect(node.peer))
         .unwrap();
-    node.until("the node loses the configured peer", WAIT, |peers| {
-        !peers.contains(&configured_id)
-    })
-    .await;
+    node.until_disconnected("the node loses the configured peer", WAIT, configured_id)
+        .await;
     node.until("the node dials the configured peer again", WAIT, |peers| {
         peers.contains(&configured_id)
     })
@@ -1008,10 +1052,8 @@ async fn a_connection_with_no_stream_closes_at_the_idle_timeout_and_one_with_a_s
         commands.send(Command::Dial(node.address.clone())).unwrap();
         probes.push(task);
     }
-    node.until("both connect", WAIT, |peers| {
-        peers.contains(&silent_id) && peers.contains(&kept_id)
-    })
-    .await;
+    node.until_connected("both connect", WAIT, &[silent_id, kept_id])
+        .await;
     node.until(
         "the silent connection is closed",
         Duration::from_secs(15),

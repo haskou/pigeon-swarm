@@ -26,6 +26,7 @@ warm, plus the flows.
 | `skeleton` (PS-016) | `flows/skeleton_two_cli_roundtrip/flow.sh` | two CLIs, a mailbox, a canary; sourced by `harness/run.sh` |
 | F01 (PS-022, PS-407) | `flows/f01_create_identity/flow.sh` | create an identity on a node that allows it; sourced by `harness/run.sh` (after the skeleton flow) and by `flows/f01_create_identity/run.sh` (alone, Docker only) |
 | F08a (PS-026, PS-692) | `flows/f08a_recover_identity/flow.sh` | recover the identity from its seed with `pigeon-cli recover`, `--finish` and `--give-up` against a real node; sourced by `harness/run.sh` (after F01) and by `flows/f08a_recover_identity/run.sh` (alone, Docker only). F08b (account state and history, M2, PS-684) is pending |
+| F09 (PS-027, PS-1243) | `flows/f09_verify_fingerprint/flow.sh` | verify the safety number of a contact and what an identity change does to a verified one, with `pigeon-cli add-contact`, `verify`, `reconfirm` and `send` against two real nodes; a test tool image (`tool.Dockerfile`, example `crates/sdk/examples/f09_conflicting_identity.rs`, never a product image) signs the records a real user never signs and plays the hostile node; runs alone with `flows/f09_verify_fingerprint/run.sh` (Docker only), not part of `harness/run.sh` |
 
 `harness/run.sh` runs all three. F08a reuses F01's functions under its own prefix
 (`E2E_F08_PREFIX`, default `pigeon-f08`) and runs after F01 has been cleaned up;

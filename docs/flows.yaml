@@ -110,7 +110,7 @@ flows:
     title: "Verify the fingerprint; a change of a verified identity blocks sending"
     milestone: M1
     card: PS-027
-    test: pending
+    test: f09_verify_fingerprint
   - id: F10
     title: "Claim a node with the first-start code"
     milestone: M3

@@ -52,6 +52,10 @@
 //! - [`sessions`]: the sessions table, one row per device address holding the
 //!   opaque session record with its provenance byte (ADR 0011 section 2.6 R1,
 //!   R2; PS-484).
+//! - [`seen_base_keys`]: the base keys of the first messages this device
+//!   accepted, per prekey pair, so a replayed first message is refused after
+//!   its state left the session record or the record was lost (ADR 0011
+//!   section 2.6, "Replay and delivery order").
 //!
 //! This crate names no cryptographic library: keys and wraps come from
 //! `pigeon-crypto`, file durability from `pigeon-platform`.
@@ -73,4 +77,5 @@ pub mod prekey_ids;
 pub mod private_prekeys;
 pub mod received_grants;
 pub mod rotation_mark;
+pub mod seen_base_keys;
 pub mod sessions;

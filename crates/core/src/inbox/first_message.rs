@@ -16,6 +16,13 @@
 //!   bind leaves the inbox as it was;
 //! - the held sessions are looked up through a [`HeldSessions`] the caller hands
 //!   in (the SDK passes the sessions table), and the inbox keeps none of its own;
+//! - the base keys this device already accepted are looked up through a
+//!   [`SeenBaseKeys`] the caller hands in (the SDK passes its seen-base-key
+//!   table): a first message that would start a new state with a base key the
+//!   caller committed is a replay and does not open (ADR 0011 section 2.6,
+//!   "Replay and delivery order"). The caller commits
+//!   [`BoundMessage::fresh_state`] in the transaction of step 6, so the key is
+//!   stored with the session or not at all;
 //! - the payload is read as one payload envelope at the bind, from the
 //!   plaintext `bind` released ([`crate::payload`]), and leaves only through
 //!   [`BoundMessage::commit`], which writes the
@@ -42,6 +49,7 @@ use pigeon_crypto::{
         Session,
         first_message::{HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage},
         record::SessionRecordStore,
+        seen_base_key::{SeenBaseKey, SeenBaseKeys},
     },
 };
 
@@ -65,6 +73,7 @@ pub struct PendingFirstMessage<'a> {
 pub struct BoundMessage {
     payload: OpenedPayload,
     spent_one_time_prekey: Option<u32>,
+    fresh_state: Option<SeenBaseKey>,
     session: Session,
 }
 
@@ -75,6 +84,18 @@ impl BoundMessage {
     #[must_use]
     pub const fn spent_one_time_prekey(&self) -> Option<u32> {
         self.spent_one_time_prekey
+    }
+
+    /// The base key of the new state this message started, to be stored in the
+    /// caller's commit beside the session, so that a replay of the message is
+    /// refused at its open after a restart, after its state left the session
+    /// record or after the record was lost (ADR 0011 section 2.6, "Replay and
+    /// delivery order"). `None` for a message that continues a state the held
+    /// record already has (message 2 before the first reply): it started
+    /// nothing. Read from what libsignal marked, never from the wire.
+    #[must_use]
+    pub const fn fresh_state(&self) -> Option<SeenBaseKey> {
+        self.fresh_state
     }
 
     /// Phase three: writes the session record to `store` and releases the
@@ -117,15 +138,19 @@ impl Inbox {
     /// the public half of this device's authentication key (the responder side
     /// of every binding statement). `held` answers the lookup of a stored
     /// session by device (`Ok(None)` only for no record or a refused one, `Err`
-    /// for a store that cannot be read).
+    /// for a store that cannot be read). `seen` answers whether a base key was
+    /// committed before with the same prekey pair (`Err` for a store that
+    /// cannot be read, never "not seen").
     ///
     /// # Errors
     /// [`CoreError::Envelope`] for an invalid envelope (also a device id outside
     /// `1..=127`, before anything is rebuilt from it); [`CoreError::SenderMismatch`]
     /// when `provisional` is not the account and device id the envelope claims;
     /// [`CoreError::Crypto`] when the message does not open (not a first message,
-    /// another identity than the claimed account's, prekeys not held, a replay,
-    /// a message for a temporary linking identity); [`CoreError::Padding`] and
+    /// another identity than the claimed account's, prekeys not held, a replay
+    /// (`DuplicateMessage`, also for a base key `seen` holds), a message for a
+    /// temporary linking identity, the error of a `seen` lookup that failed);
+    /// [`CoreError::Padding`] and
     /// [`CoreError::Frame`] for a plaintext that is not a frame of this version.
     pub fn begin_first_message<'a>(
         &'a self,
@@ -134,6 +159,7 @@ impl Inbox {
         blob: &[u8],
         provisional: Option<&RemoteDevice>,
         held: &'a dyn HeldSessions,
+        seen: &'a dyn SeenBaseKeys,
     ) -> Result<PendingFirstMessage<'a>, CoreError> {
         let envelope = Envelope::decode(blob)?;
         let claimed = ClaimedSender {
@@ -152,7 +178,7 @@ impl Inbox {
             None => ProvisionalSender::unknown(&claimed.account_id, claimed.device_id),
         };
         let unbound = UnboundFirstMessage::open(
-            ReceiverDevice::new(identity, device_key, &self.prekeys),
+            ReceiverDevice::new(identity, device_key, &self.prekeys, seen),
             &sender,
             held,
             &envelope.ciphertext,
@@ -230,6 +256,7 @@ impl PendingFirstMessage<'_> {
         Ok(BoundMessage {
             payload,
             spent_one_time_prekey: bound.spent_one_time_prekey_id,
+            fresh_state: bound.fresh_state,
             session: bound.session,
         })
     }

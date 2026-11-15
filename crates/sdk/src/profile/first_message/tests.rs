@@ -27,7 +27,7 @@ use pigeon_crypto::{
     },
     registration_id::RegistrationId,
     seed::Seed,
-    session::binding::BindingError,
+    session::{binding::BindingError, seen_base_key::SeenBaseKey},
 };
 use pigeon_net::directory::RecordKind;
 use pigeon_proto::directory::OneTimePrekey;
@@ -38,7 +38,11 @@ use crate::contacts::StoredContact;
 mod attached_records;
 mod commit_refusal;
 mod contact_changed;
+mod replay;
 mod sessions;
+
+/// A hook of `before_commit`: it sees the base key the commit will store.
+type CommitHook = Box<dyn FnMut(Option<&SeenBaseKey>)>;
 
 thread_local! {
     /// What runs between reading the held record and replacing it (see
@@ -52,6 +56,10 @@ thread_local! {
     /// What runs before a keep stores the contact (see `before_keep`); empty
     /// unless a test sets it.
     static BEFORE_KEEP: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// What runs between the bind and the commit, with the base key the commit
+    /// will store (see `before_commit`); empty unless a test sets it.
+    static BEFORE_COMMIT: std::cell::RefCell<Option<CommitHook>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -98,6 +106,37 @@ pub(super) fn run_before_keep_hook() {
             *slot = Some(hook);
         }
     });
+}
+
+/// Runs the commit hook of this test, if it set one; taken out while it runs,
+/// like the other hooks.
+pub(super) fn run_before_commit_hook(fresh_state: Option<&SeenBaseKey>) {
+    let Some(mut hook) = BEFORE_COMMIT.take() else {
+        return;
+    };
+    hook(fresh_state);
+    BEFORE_COMMIT.with_borrow_mut(|slot| {
+        if slot.is_none() {
+            *slot = Some(hook);
+        }
+    });
+}
+
+/// Clears the `before_commit` hook when dropped, like [`BeforeSwapHook`].
+#[must_use = "the hook is cleared as soon as the guard is dropped"]
+struct BeforeCommitHook;
+
+impl Drop for BeforeCommitHook {
+    fn drop(&mut self) {
+        BEFORE_COMMIT.set(None);
+    }
+}
+
+/// Sets the `before_commit` hook of this test until the returned guard is
+/// dropped.
+fn set_before_commit(hook: impl FnMut(Option<&SeenBaseKey>) + 'static) -> BeforeCommitHook {
+    BEFORE_COMMIT.set(Some(Box::new(hook)));
+    BeforeCommitHook
 }
 
 /// Clears the `before_keep` hook when dropped, like [`BeforeSwapHook`].

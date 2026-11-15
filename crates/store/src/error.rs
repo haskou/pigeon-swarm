@@ -125,11 +125,10 @@ pub enum StoreError {
     /// 4) was offered to be recorded.
     #[error("a prekey id is outside the valid range")]
     PrekeyIdOutOfRange,
-    /// The sealed private prekeys of the profile do not open for this device:
-    /// the record was sealed for another registration id or device id, or it
-    /// was edited (PS-421). This is not a wrong password: the root key already
-    /// opened the database key and the device key, so the password is right.
-    /// Nothing is rewritten over the record.
+    /// The sealed private prekeys of the profile do not open for this device: the record was sealed
+    /// for another registration id or device id, or it was edited (PS-421). This is not a wrong
+    /// password: the root key already opened the database key and the device key, so the password
+    /// is right. Nothing is rewritten over the record.
     #[error("the sealed private prekeys do not open for this device")]
     PrivatePrekeysDoNotOpen,
     /// `keep` found a set already held and refused a second one (PS-421). A
@@ -152,9 +151,9 @@ pub enum StoreError {
     /// evicted and nothing is published.
     #[error("the device would hold more one-time prekeys than the cap allows")]
     HeldPrekeysOverCap,
-    /// A stored contact record is not exactly what the store writes (format,
-    /// lengths, trailing bytes), or a signed record handed to it is empty or
-    /// over the cap (PS-446). Nothing is rewritten over a stored one.
+    /// A stored contact record is not exactly what the store writes (format, lengths, trailing
+    /// bytes), or a signed record handed to it is empty or over the cap (PS-446). Nothing is
+    /// rewritten over a stored one.
     #[error("the contact record is malformed")]
     ContactMalformed,
     /// A contact was offered with more revoked device keys than a contact
@@ -186,10 +185,9 @@ pub enum StoreError {
     /// written. Carries no record byte.
     #[error("the session record could not be written")]
     SessionRecordNotWritten,
-    /// The stored record of the profile's own published `IdentityDoc` and
-    /// `DeviceList` is not exactly what the store writes (format, lengths,
-    /// trailing bytes), or a signed record handed to it is empty or over the
-    /// cap (PS-478). Nothing is rewritten over a stored one.
+    /// The stored record of the profile's own published `IdentityDoc` and `DeviceList` is not
+    /// exactly what the store writes (format, lengths, trailing bytes), or a signed record handed
+    /// to it is empty or over the cap (PS-478). Nothing is rewritten over a stored one.
     #[error("the own published records are malformed")]
     OwnRecordsMalformed,
     /// Own records were offered whose versions go below the stored ones, or
@@ -202,11 +200,10 @@ pub enum StoreError {
     /// read them again and decide again.
     #[error("the stored own records changed since they were read")]
     OwnRecordsChanged,
-    /// The stored record of the device keys this device offered in a published
-    /// `DeviceList` is not exactly what the store writes (format byte, count,
-    /// order, a key that is not a canonical device key, trailing bytes; ADR 0025
-    /// A9, PS-710). Local corruption: nothing is rewritten over it and the next
-    /// own `DeviceList` is not signed.
+    /// The stored record of the device keys this device offered in a published `DeviceList` is not
+    /// exactly what the store writes (format byte, count, order, a key that is not a canonical
+    /// device key, trailing bytes; ADR 0025 A9, PS-710). Local corruption: nothing is rewritten
+    /// over it and the next own `DeviceList` is not signed.
     #[error("the offered device keys record is malformed")]
     OfferedKeysMalformed,
     /// The set of offered device keys would hold more keys than a `DeviceList`
@@ -278,6 +275,14 @@ pub enum StoreError {
     /// never read as "not a correspondent" nor overwritten: no grant goes out (ADR 0021 2.5).
     #[error("the accepted correspondent record is malformed")]
     CorrespondentMalformed,
+    /// A stored seen-base-key record is not the one format byte the store writes (ADR 0011 section
+    /// 2.6, "Replay and delivery order"): never read as "not seen" nor written over.
+    #[error("the seen base key record is malformed")]
+    SeenBaseKeyMalformed,
+    /// The base key of a first message was stored since the message was opened: another handle
+    /// accepted it. Nothing was written; open the message again from the records as they are now.
+    #[error("the base key of this first message was accepted since it was opened")]
+    SeenBaseKeyStored,
     /// A node peer id of zero bytes or longer than the cap was offered for a
     /// batch sequence (PS-450). The id is not in the error.
     #[error("the node peer id has an invalid length")]
@@ -315,22 +320,19 @@ pub enum StoreError {
     /// The database file is missing (open) or already present (create).
     #[error("the database file is missing or already present")]
     DatabaseFile,
-    /// The stored observed set of the own account, or the anchor stored with
-    /// it (own key, listing id, baseline tombstone set), is not in its
-    /// canonical form, the two disagree or one is stored without the other,
-    /// or the set disagrees with the `ObservationFull` record (ADR 0027
-    /// sections 2.4 and 2.6: local corruption, reported like an own record
-    /// that does not verify). Nothing is written over it.
+    /// The stored observed set of the own account, or the anchor stored with it (own key, listing
+    /// id, baseline tombstone set), is not in its canonical form, the two disagree or one is stored
+    /// without the other, or the set disagrees with the `ObservationFull` record (ADR 0027 sections
+    /// 2.4 and 2.6: local corruption, reported like an own record that does not verify). Nothing is
+    /// written over it.
     #[error("the stored observed device set is malformed")]
     ObservedSetMalformed,
-    /// The stored own-device notices are malformed (a field, the order of
-    /// the ids, a second `ObservationFull` record, or two answer states in
-    /// one change). Nothing is written over them.
+    /// The stored own-device notices are malformed (a field, the order of the ids, a second
+    /// `ObservationFull` record, or two answer states in one change). Nothing is written over them.
     #[error("the stored own-device notices are malformed")]
     OwnDeviceNoticesMalformed,
-    /// The stored observed set is no longer the starting point of the
-    /// observation step being committed (a concurrent commit won). Nothing
-    /// was written; observe again from a fresh read.
+    /// The stored observed set is no longer the starting point of the observation step being
+    /// committed (a concurrent commit won). Nothing was written; observe again from a fresh read.
     #[error("the observed device set changed since it was read")]
     ObservedSetChanged,
     /// The notices record changed between the read and the write of an
@@ -341,10 +343,9 @@ pub enum StoreError {
     /// observation step cannot reach. Nothing was written.
     #[error("the own-device notices are full")]
     OwnDeviceNoticesFull,
-    /// A write of the own records did not show the observation of its list
-    /// (ADR 0027 section 2.2): the stored observed set is not the one the
-    /// transition committed, a baseline-less write found an anchor, or a
-    /// mark-only write changed the list. Nothing was written.
+    /// A write of the own records did not show the observation of its list (ADR 0027 section 2.2):
+    /// the stored observed set is not the one the transition committed, a baseline-less write found
+    /// an anchor, or a mark-only write changed the list. Nothing was written.
     #[error("the own records were written without their observation")]
     OwnRecordsUnobserved,
     /// The stored rotation mark (the keys a revocation asks the mailbox write
@@ -373,14 +374,13 @@ pub enum StoreError {
     /// conversion or a misuse of the driver).
     #[error("database driver error")]
     SqliteDriver,
-    /// A database path the key files cannot be named after: no file name
-    /// (`..`, `/`, empty), a dangling symlink, or a file name the database
-    /// name rule of `pigeon_platform::profile_lock::canonical_database_path`
-    /// refuses (card PS-865, review SL-PS865, criterion 7b): not printable
-    /// ASCII, one of `< > : " / \ | ? * ~`, a trailing `.` or space, a DOS
-    /// device stem, or the tail of a file beside a profile (`.rootkey`,
-    /// `.locator-<kk>`, `.lock`, `-wal`, `-shm`, `-journal`, `.creating`,
-    /// `.t1-attempts`, `.tmp`, `.tmp-<n>`, any ASCII case).
+    /// A database path the key files cannot be named after: no file name (`..`, `/`, empty), a
+    /// dangling symlink, or a file name the database name rule of
+    /// `pigeon_platform::profile_lock::canonical_database_path` refuses (card PS-865, review
+    /// SL-PS865, criterion 7b): not printable ASCII, one of `< > : " / \ | ? * ~`, a trailing `.`
+    /// or space, a DOS device stem, or the tail of a file beside a profile (`.rootkey`,
+    /// `.locator-<kk>`, `.lock`, `-wal`, `-shm`, `-journal`, `.creating`, `.t1-attempts`, `.tmp`,
+    /// `.tmp-<n>`, any ASCII case).
     #[error("the database path cannot name the files of a profile")]
     InvalidPath,
     /// A file-system failure; carries the error kind only.

@@ -18,9 +18,8 @@ use crate::linking::{
     LinkingError,
     payload::{PayloadError, ReceivedCarriedGrant},
     test_support::{
-        Existing, NewDevice, bare_payload, grant, manual_clock, millis_now, provision,
-        provision_unchecked, provision_with_correspondents, seal_payload_bytes,
-        seal_payload_with_binding,
+        Existing, NewDevice, bare_payload, grant, manual_clock, millis_now, provision_unchecked,
+        seal_only, seal_payload_bytes, seal_payload_with_binding,
     },
 };
 
@@ -56,9 +55,14 @@ impl Scene {
     }
 
     fn blob(&self) -> Vec<u8> {
-        provision(&self.existing, &self.new, &self.nonce, vec![], &self.clock)
-            .0
-            .blob
+        seal_only(
+            &self.existing,
+            &self.new,
+            &self.nonce,
+            (vec![], Vec::new()),
+            &self.clock,
+        )
+        .blob
     }
 
     fn payload_blob(&self, payload: &[u8]) -> Vec<u8> {
@@ -77,11 +81,11 @@ impl Scene {
 fn a_provisioning_that_passes_n1_to_n5_is_accepted_with_its_seed_records_and_grants() {
     let scene = scene();
     let grants = vec![grant(1, b"public"), grant(2, b"public")];
-    let (sealed, _) = provision(
+    let sealed = seal_only(
         &scene.existing,
         &scene.new,
         &scene.nonce,
-        grants,
+        (grants, Vec::new()),
         &scene.clock,
     );
     let accepted = scene.judge(&sealed.blob).expect("accepted");
@@ -109,7 +113,13 @@ fn a_provisioning_that_passes_n1_to_n5_is_accepted_with_its_seed_records_and_gra
 fn n1_a_blob_for_another_invitation_does_not_decrypt() {
     let scene = scene();
     let other = NewDevice::new(scene.clock.as_ref(), millis_now(scene.clock.as_ref()));
-    let (sealed, _) = provision(&scene.existing, &other, &scene.nonce, vec![], &scene.clock);
+    let sealed = seal_only(
+        &scene.existing,
+        &other,
+        &scene.nonce,
+        (vec![], Vec::new()),
+        &scene.clock,
+    );
     assert!(matches!(scene.refusal(&sealed.blob), BlobRefusal::Open(_)));
 }
 
@@ -215,7 +225,7 @@ fn n3_a_payload_that_breaks_the_strict_reader_is_refused() {
 fn an_accepted_provisioning_carries_the_accepted_correspondents_of_its_payload() {
     let scene = scene();
     let set = vec![[0x70; 32], [0x20; 32]];
-    let (sealed, _) = provision_with_correspondents(
+    let sealed = seal_only(
         &scene.existing,
         &scene.new,
         &scene.nonce,
@@ -279,7 +289,13 @@ fn n4_a_provisioning_with_another_nonce_than_the_invitation_is_refused() {
     let scene = scene();
     let mut nonce = scene.nonce;
     nonce[LINKING_NONCE_BYTES - 1] ^= 1;
-    let (sealed, _) = provision(&scene.existing, &scene.new, &nonce, vec![], &scene.clock);
+    let sealed = seal_only(
+        &scene.existing,
+        &scene.new,
+        &nonce,
+        (vec![], Vec::new()),
+        &scene.clock,
+    );
     assert_eq!(scene.refusal(&sealed.blob), BlobRefusal::Nonce);
 }
 
@@ -313,9 +329,14 @@ fn accepted(outcome: Result<RoundOutcome, LinkingError>) -> AcceptedProvisioning
 
 impl Scene {
     fn blob_of(&self, existing: &Existing) -> Vec<u8> {
-        provision(existing, &self.new, &self.nonce, vec![], &self.clock)
-            .0
-            .blob
+        seal_only(
+            existing,
+            &self.new,
+            &self.nonce,
+            (vec![], Vec::new()),
+            &self.clock,
+        )
+        .blob
     }
 }
 
@@ -398,9 +419,14 @@ fn n6_blobs_that_fail_n1_to_n5_do_not_count_and_do_not_block_a_valid_one() {
     let other = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
     let mut wrong_nonce = scene.nonce;
     wrong_nonce[0] ^= 0xFF;
-    let junk = provision(&other, &scene.new, &wrong_nonce, vec![], &scene.clock)
-        .0
-        .blob;
+    let junk = seal_only(
+        &other,
+        &scene.new,
+        &wrong_nonce,
+        (vec![], Vec::new()),
+        &scene.clock,
+    )
+    .blob;
     let blobs = [vec![0; 3], junk, scene.blob()];
     assert!(matches!(
         one_round(&scene, &blobs),
@@ -474,6 +500,28 @@ fn n6_a_replay_of_the_same_account_in_a_later_round_is_not_a_second_account() {
     assert!(matches!(first, Ok(RoundOutcome::Waiting)));
     let second = rounds.add_round(identity, &clock, &[scene.blob()], false);
     assert!(matches!(second, Ok(RoundOutcome::Accepted(_))));
+}
+
+/// A node serves the same bytes again in the next round (the mailbox still
+/// holds them). The second open of that provisioning is refused as a replay and
+/// skipped; the account the first round kept is the one accepted, and the
+/// refusal never ends the invitation.
+#[test]
+fn n6_the_same_blob_served_again_in_a_later_round_keeps_the_first() {
+    let scene = scene();
+    let mut rounds = ProvisioningRounds::default();
+    let identity = &scene.new.identity;
+    let clock = scene.as_clock();
+    let blob = scene.blob();
+    let first = rounds.add_round(identity, &clock, std::slice::from_ref(&blob), true);
+    assert!(matches!(first, Ok(RoundOutcome::Waiting)));
+
+    let second = rounds.add_round(identity, &clock, &[blob], false);
+
+    assert_eq!(
+        accepted(second).account_id(),
+        &scene.existing.account.account_id().expect("account id")
+    );
 }
 
 /// The marker on `AcceptedProvisioning` is its own wipe: the seed and the

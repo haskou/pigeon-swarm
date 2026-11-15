@@ -36,10 +36,12 @@
 //!    the prekey record (a compare-and-swap of the sealed bytes read in 3) and
 //!    write the session record with its provenance byte (a compare-and-swap
 //!    against the record the message was opened on, `Session::commit_record`,
-//!    PS-484). A lost swap in any of them rolls back the others: the contact
-//!    is not stored when the prekey was not spent, the prekey is not spent when
-//!    the session was not stored, and no session is stored for a contact that
-//!    was not;
+//!    PS-484), and store the base key of the state the message started
+//!    (`seen_base_keys::insert_in`, refused when it is already stored). A lost
+//!    swap in any of them rolls back the others: the contact is not stored when
+//!    the prekey was not spent, the prekey is not spent when the session was
+//!    not stored, no session is stored for a contact that was not, and no
+//!    session is stored without its base key;
 //! 5. remove the prekey from the inbox's held set and only then hand out the
 //!    plaintext.
 //!
@@ -63,9 +65,9 @@
 //! list adds no address, so its messages stay unconfirmed until a send of this
 //! open fetched a list that names it.
 //!
-//! A replay of a first message after a restart is not detected beyond what
-//! libsignal refuses (PS-457 persists the seen set; ADR 0011 section 2.6,
-//! "Replay after the record is lost").
+//! **Replays** are refused at the open, before anything is verified or stored
+//! (ADR 0011 section 2.6, "Replay and delivery order"): by libsignal while the
+//! sender's row holds the state, else by the seen-base-key table.
 
 use std::sync::Arc;
 
@@ -90,6 +92,7 @@ use pigeon_crypto::{
 use pigeon_store::{
     error::StoreError,
     private_prekeys,
+    seen_base_keys::SeenBaseKeyTable,
     sessions::{SessionRows, SessionTable},
 };
 
@@ -147,18 +150,21 @@ impl<E: Into<ReceiveError>> From<E> for Failure {
 }
 
 /// A compare-and-swap lost to another handle is contention, to be retried from
-/// the records that won; every other error is returned as it is.
+/// the records that won (a base key stored since the open too: the retry's open
+/// refuses it as a replay); every other error is returned as it is.
 fn contention(error: impl Into<ReceiveError>) -> ReceiveError {
     match error.into() {
         ReceiveError::Records(SdkError::Store(
             StoreError::ContactChanged
             | StoreError::PrivatePrekeysChanged
-            | StoreError::SessionRecordChanged,
+            | StoreError::SessionRecordChanged
+            | StoreError::SeenBaseKeyStored,
         ))
         | ReceiveError::Store(
             StoreError::ContactChanged
             | StoreError::PrivatePrekeysChanged
-            | StoreError::SessionRecordChanged,
+            | StoreError::SessionRecordChanged
+            | StoreError::SeenBaseKeyStored,
         )
         | ReceiveError::Core(CoreError::SessionRecord(SessionRecordError::CommitConflict)) => {
             ReceiveError::Contended
@@ -325,12 +331,14 @@ impl ProfileInbox<'_> {
             &table,
             Arc::clone(&self.clock),
         );
+        let seen = SeenBaseKeyTable::new(&self.profile.database);
         let pending = inbox.begin_first_message(
             &identity,
             device_key,
             blob,
             provisional.as_ref(),
             &held_sessions,
+            &seen,
         )?;
         let mut acceptance = accept_from(
             Source::Attached,

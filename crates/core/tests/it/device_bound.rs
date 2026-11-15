@@ -513,6 +513,7 @@ fn a_binding_that_does_not_belong_to_the_claimed_device_is_a_binding_error() {
             &first,
             None,
             &held,
+            &inbox.seen,
         )
         .unwrap();
 

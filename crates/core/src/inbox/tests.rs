@@ -9,11 +9,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
+    error::CryptoError,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
     registration_id::RegistrationId,
     session::{
         Session,
         record::{ExportedSessionRecord, SessionStoreFailure},
+        seen_base_key::{SeenBaseKey, SeenBaseKeys},
         stored::StoredSessions,
     },
 };
@@ -65,6 +67,17 @@ impl SessionRecordStore for MemorySessions {
     ) -> Result<(), SessionStoreFailure> {
         self.0.insert(address.as_str().to_owned(), record.to_vec());
         Ok(())
+    }
+}
+
+/// The seen-base-key table in memory, behind the port of the real one: the
+/// base keys the test committed.
+#[derive(Default)]
+struct MemorySeen(Vec<SeenBaseKey>);
+
+impl SeenBaseKeys for MemorySeen {
+    fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError> {
+        Ok(self.0.contains(base_key))
     }
 }
 
@@ -167,6 +180,7 @@ fn established() -> (Device, Device, Inbox, MemorySessions, Session) {
     let mut bob = device(BOB_SEED);
     let inbox = Inbox::with_prekeys(bob.private.take().unwrap(), clock());
     let mut sessions = MemorySessions::default();
+    let mut seen = MemorySeen::default();
     let (mut at_alice, first) = first_message(&alice, &bob);
     let identity = bob.account.identity().unwrap();
     let bound = {
@@ -184,11 +198,13 @@ fn established() -> (Device, Device, Inbox, MemorySessions, Session) {
                 &first,
                 None,
                 &held,
+                &seen,
             )
             .unwrap()
             .bind(&alice.remote)
             .unwrap()
     };
+    seen.0.extend(bound.fresh_state());
     bound.commit(&mut sessions).unwrap();
 
     let stored = sessions

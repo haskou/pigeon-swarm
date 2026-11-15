@@ -730,7 +730,23 @@ pub(super) fn provision_with_correspondents(
     (grants, correspondents): (Vec<CarriedGrant>, Vec<[u8; 32]>),
     clock: &Arc<ManualClock>,
 ) -> (super::provisioning::Sealed, BoundProvisioning) {
-    let sealed = super::provisioning::seal_provisioning(
+    let sealed = seal_only(existing, new, nonce, (grants, correspondents), clock);
+    let bound = new.receive(existing, &sealed.blob, Arc::clone(clock) as Arc<dyn Clock>);
+    (sealed, bound)
+}
+
+/// As [`provision_with_correspondents`], without binding the blob at the new
+/// device: a test that hands the blob to the code under test needs it unopened,
+/// because the temporary identity refuses a provisioning it already bound
+/// (ADR 0011 section 2.6, "Replay and delivery order"; ADR 0025).
+pub(super) fn seal_only(
+    existing: &Existing,
+    new: &NewDevice,
+    nonce: &[u8; LINKING_NONCE_BYTES],
+    (grants, correspondents): (Vec<CarriedGrant>, Vec<[u8; 32]>),
+    clock: &Arc<ManualClock>,
+) -> super::provisioning::Sealed {
+    super::provisioning::seal_provisioning(
         &existing.own(),
         &new.target(),
         nonce,
@@ -738,9 +754,7 @@ pub(super) fn provision_with_correspondents(
         correspondents,
         Arc::clone(clock) as Arc<dyn Clock>,
     )
-    .expect("sealed");
-    let bound = new.receive(existing, &sealed.blob, Arc::clone(clock) as Arc<dyn Clock>);
-    (sealed, bound)
+    .expect("sealed")
 }
 
 /// The strict reader on the payload of `bound`, for the account that sent it

@@ -4,8 +4,11 @@
 //! documentation of [`super`] gives the order and the reasons.
 
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome, PendingFirstMessage};
-use pigeon_crypto::account::AccountId;
-use pigeon_store::{private_prekeys, sessions::SessionRows};
+use pigeon_crypto::{account::AccountId, session::seen_base_key::SeenBaseKey};
+use pigeon_store::{
+    database::Transaction, error::StoreError, private_prekeys, seen_base_keys,
+    sessions::SessionRows,
+};
 
 use super::{
     Failure, OPEN_ATTEMPTS, ProfileInbox, ReceiveError, before_contact_store, before_swap,
@@ -55,6 +58,42 @@ fn before_keep() {
 /// Nothing happens before the keep outside tests.
 #[cfg(not(test))]
 const fn before_keep() {}
+
+/// Runs between the bind and the commit with the base key the commit will
+/// store, so a test can make another handle store it in that gap. Nothing in
+/// a release build.
+#[cfg(test)]
+fn before_commit(fresh_state: Option<&SeenBaseKey>) {
+    super::tests::run_before_commit_hook(fresh_state);
+}
+
+/// Nothing happens between the bind and the commit outside tests.
+#[cfg(not(test))]
+const fn before_commit(_fresh_state: Option<&SeenBaseKey>) {}
+
+/// Stores the base key of the state the bound message started, in the
+/// transaction of step 6, so that a replay of the message is refused at its
+/// open from then on (ADR 0011 section 2.6, "Replay and delivery order"). A
+/// message that continued a held state started none and stores nothing.
+///
+/// # Errors
+/// [`StoreError::SeenBaseKeyStored`] when the key is already stored: another
+/// handle accepted the same message since it was opened, and the error rolls
+/// the whole transaction back (no session, contact or prekey change, no
+/// plaintext). The store error of the insert.
+fn store_fresh_state(
+    writes: &Transaction<'_>,
+    fresh_state: Option<&SeenBaseKey>,
+) -> Result<(), StoreError> {
+    let Some(base_key) = fresh_state else {
+        return Ok(());
+    };
+    if seen_base_keys::insert_in(writes, base_key)? {
+        Ok(())
+    } else {
+        Err(StoreError::SeenBaseKeyStored)
+    }
+}
 
 impl ProfileInbox<'_> {
     /// Stores what the attached records of a **refused** message taught (it
@@ -195,12 +234,13 @@ impl ProfileInbox<'_> {
     }
 
     /// Step 6: in one database transaction, stores the contact the records make,
-    /// writes the session record of the bound message with its provenance byte
-    /// and replaces the stored prekey record by the set without the spent
-    /// one-time prekey; then removes that prekey from the held set of the
-    /// inbox. Either all of them are stored or none is (a lost
-    /// compare-and-swap in one rolls the others back). The plaintext is handed
-    /// out only after this returns.
+    /// writes the session record of the bound message with its provenance byte,
+    /// stores the base key of the state it started and replaces the stored
+    /// prekey record by the set without the spent one-time prekey; then removes
+    /// that prekey from the held set of the inbox. Either all of them are
+    /// stored or none is (a lost compare-and-swap in one, or a base key already
+    /// stored, rolls the others back). The plaintext is handed out only after
+    /// this returns.
     pub(super) fn commit(
         &self,
         inbox: &mut Inbox,
@@ -209,11 +249,14 @@ impl ProfileInbox<'_> {
         contact: &StoredContact,
         bound: BoundMessage,
     ) -> Result<OpenOutcome, Failure> {
+        before_commit(bound.fresh_state().as_ref());
         let Some(id) = bound.spent_one_time_prekey() else {
             before_contact_store();
+            let fresh_state = bound.fresh_state();
             let mut outcome = None;
             self.profile
                 .store_contact_with(account_id, read, contact, |writes| {
+                    store_fresh_state(writes, fresh_state.as_ref())?;
                     outcome = Some(
                         bound
                             .commit(&mut SessionRows::new(writes))
@@ -263,9 +306,11 @@ impl ProfileInbox<'_> {
         }
         before_contact_store();
         before_swap();
+        let fresh_state = bound.fresh_state();
         let mut outcome = None;
         profile
             .store_contact_with(account_id, read, contact, |writes| {
+                store_fresh_state(writes, fresh_state.as_ref())?;
                 outcome = Some(
                     bound
                         .commit(&mut SessionRows::new(writes))

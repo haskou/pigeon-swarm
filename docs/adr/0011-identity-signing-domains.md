@@ -25,6 +25,7 @@
 - Amended 2026-11-13 by PS-274
 - Amended 2026-11-14 by PS-947 (2.6.3, "Freshness beyond R3" and the checklist item "Revocation and expiry timing": the first send per device address after each profile open; the residual rows of a stale node)
 - Amended 2026-11-14 by PS-947, rework of the receive side (user decision 2026-11-14, bound pick SL-PICK-PS947 option (b)): the checklist item "Revocation and expiry timing" states that a received message names its sender only when a list fetched in this open confirmed the device
+- Amended 2026-11-14 by PS-457 (security-lead holder SL-HOLD-PS457): 2.6, "Replay and delivery order": a persisted set of seen base keys refuses a replayed first message after its state left the record, after the row was deleted or lost and after a restart (the two LOW residuals of a replay without a one-time prekey are closed)
 
 ## 1. Context
 
@@ -375,22 +376,38 @@ exists without a device key.
   `a_first_send_after_open_without_an_answer_seals_nothing_and_keeps_the_row`, `two_opens_make_two_list_fetches`,
   `a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoking_list`.
 
-*Replay and delivery order (residuals).*
+*Replay and delivery order.*
 
-- A replayed first message (the same bytes) has a base key that matches a state of the record: libsignal promotes that
-  state on the copy and refuses the used message key (`DuplicatedMessage`); the copy is dropped and nothing changes
-  (R1). If the responder no longer holds that state and the message used no one-time prekey, it opens again while its
-  signed and Kyber prekeys are held (because borrowed prekeys give each open a fresh Kyber store, so libsignal's
-  reused-base-key refusal never outlives one open; a Kyber store that persisted across opens would make libsignal
-  refuse the replay itself, which is safe and only different; with a spent one-time prekey the
-  replay cannot open), and its binding verifies because it is genuine: the state is the initiator's real
-  one, the attacker cannot derive its keys without the initiator's base private key, and a reply reaches only the
-  genuine device. This is PQXDH's replay without a one-time prekey, unchanged by CB1 and bounded by the prekey rotation
-  of ADR 0014. LOW, accepted.
-- **Replay after the record is lost.** That replay opens again and rebinds the old state as the current one, so the
-  responder's next send follows a state the initiator may have left; the two sides desynchronize until the next
-  exchange on a newer state (R4 sends on the current state). The plaintext is shown again (core has no
-  message id). LOW, accepted. An optional persisted set of seen base keys would close it; it is not carded.
+- **A replayed first message is refused at its open** (the rule; amended 2026-11-14). While the responder's record
+  holds the state the message started, libsignal promotes that state on the copy and refuses the used message key
+  (`DuplicatedMessage`, R1); the port below is not asked. Once that state is gone (a record keeps the current state and
+  40 archived ones, pinned libsignal v0.105.4 `ARCHIVED_STATES_MAX_LENGTH`, so 41 newer states of the same remote device
+  push it out; or the row was deleted or lost), the message would start a new state from the signed and Kyber prekeys,
+  which stay held for the life of the prekey pair whether or not a one-time prekey was used. libsignal then calls
+  `mark_kyber_pre_key_used` with the prekey pair and the base key, and the Kyber store that every open hands it (also
+  the second open of the bind) asks the responder's persisted set of seen base keys (`SeenBaseKeys`): a key accepted
+  before with the same pair is refused (`DuplicateMessage`), before any record is verified or stored, and a lookup
+  that fails fails the open, never "not seen". The responder stores the base key of every new state it accepts in the
+  transaction of step 6, with the session, the contact and the prekey record; a key stored by another handle since the
+  open rolls that transaction back, and the open of the retry refuses the message. The key is read from what libsignal
+  marked on the copy, never from the wire, in its one canonical 33-byte encoding (ADR 0001 §2.9), so a re-encoded
+  replay cannot look new. A message 2 sent before the first reply continues the state of message 1: it starts no
+  state, the set is not asked, and it opens. Cost: the refusal comes after the PQXDH decapsulation and the decrypt on
+  copies, the cost of any first message that fails its MAC today; storage is one row of about 110 bytes per accepted
+  first message that starts a state, with no cap, bounded by the number of accepted first messages until PS-451 (M4)
+  prunes the rows of the retired prekey pair at rotation (the rows are keyed by the pair; ADR 0014 §2.6). A repeated
+  first message from a known device replaces its session row and keeps its contact, so these rows are its only
+  growth; a first message from a new account already stores a contact of kilobytes, so the set adds no new growth
+  class. The linking provisioning of a temporary identity keeps its own set in memory for its one provisioning (ADR
+  0025). A profile restored from an older copy rolls the set back together with its sessions and contacts, like every
+  other record of the copy, so a first message accepted after the copy was made can open once more on the restored
+  profile: that is the restored-profile residual of ADR 0002 §2.10, R7, closed by PS-1157 (M3). Pins:
+  `a_replayed_first_message_is_refused_after_reopening_the_profile`,
+  `a_replayed_first_message_is_refused_after_its_state_left_the_archived_states`,
+  `a_replayed_first_message_is_refused_after_its_session_row_was_deleted`,
+  `a_replayed_first_message_is_refused_after_the_sending_key_was_revoked`,
+  `a_base_key_seen_between_open_and_commit_rolls_back_the_commit`,
+  `an_honest_second_first_message_before_the_reply_still_opens`.
 - **Delivery-order rollback.** A node that delays a session-starting message moves the responder's current state back
   to the older one (R1). It costs availability only, never a binding, and is how Signal behaves. LOW, accepted.
 

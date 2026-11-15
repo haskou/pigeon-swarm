@@ -28,7 +28,7 @@ use pigeon_crypto::{
     clock::Clock,
     device_auth::DeviceAuthKey,
     device_bundle::VerifiedDeviceBundle,
-    error::RecordError,
+    error::{CryptoError, RecordError},
     identity_records::{
         device_list::{RemoteDevice, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
@@ -40,6 +40,7 @@ use pigeon_crypto::{
         record::{
             ExportedSessionRecord, SessionRecordAddress, SessionRecordStore, SessionStoreFailure,
         },
+        seen_base_key::{SeenBaseKey, SeenBaseKeys},
         stored::StoredSessions,
     },
 };
@@ -195,6 +196,26 @@ impl SessionRecordStore for MemorySessions {
     }
 }
 
+/// The seen-base-key table of a receiver in memory: the port `SeenBaseKeys`
+/// over the base keys the test committed, as the SDK's table answers after its
+/// commits (ADR 0011 section 2.6, "Replay and delivery order").
+#[derive(Default)]
+pub struct MemorySeen(Vec<SeenBaseKey>);
+
+impl SeenBaseKeys for MemorySeen {
+    fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError> {
+        Ok(self.0.contains(base_key))
+    }
+}
+
+impl MemorySeen {
+    /// What a commit of a bound message leaves behind: its fresh state, if it
+    /// started one.
+    pub fn commit(&mut self, fresh_state: Option<SeenBaseKey>) {
+        self.0.extend(fresh_state);
+    }
+}
+
 impl MemorySessions {
     /// Stores `bytes` as the row of `address` with no check, the way a damaged
     /// or edited database would hold it. A test that needs a value
@@ -211,6 +232,7 @@ impl MemorySessions {
 pub struct TestInbox {
     pub inbox: Inbox,
     pub sessions: MemorySessions,
+    pub seen: MemorySeen,
 }
 
 impl Deref for TestInbox {
@@ -278,6 +300,7 @@ impl Peer {
         TestInbox {
             inbox: Inbox::with_prekeys(prekeys, clock()),
             sessions: MemorySessions::default(),
+            seen: MemorySeen::default(),
         }
     }
 
@@ -372,10 +395,14 @@ pub fn open_first(
             &inbox.sessions,
             clock(),
         );
-        let pending =
-            inbox
-                .inbox
-                .begin_first_message(&identity, device_key, blob, provisional, &held)?;
+        let pending = inbox.inbox.begin_first_message(
+            &identity,
+            device_key,
+            blob,
+            provisional,
+            &held,
+            &inbox.seen,
+        )?;
         let claimed = *pending.claimed_sender();
         let doc =
             VerifiedIdentityDoc::verify(pending.identity_doc(), &claimed.account_id, None, None)?;
@@ -385,7 +412,10 @@ pub fn open_first(
             .ok_or(Refused::NoActiveHolder)?;
         pending.bind(&remote)?
     };
-    Ok(bound.commit(&mut inbox.sessions)?)
+    let fresh_state = bound.fresh_state();
+    let outcome = bound.commit(&mut inbox.sessions)?;
+    inbox.seen.commit(fresh_state);
+    Ok(outcome)
 }
 
 /// A device that is not the one `peer` holds, under the same seed and id: the
@@ -415,11 +445,18 @@ pub fn open_first_as_holder(
             &inbox.sessions,
             clock(),
         );
-        let pending =
-            inbox
-                .inbox
-                .begin_first_message(&identity, device_key, blob, Some(holder), &held)?;
+        let pending = inbox.inbox.begin_first_message(
+            &identity,
+            device_key,
+            blob,
+            Some(holder),
+            &held,
+            &inbox.seen,
+        )?;
         pending.bind(holder)?
     };
-    bound.commit(&mut inbox.sessions)
+    let fresh_state = bound.fresh_state();
+    let outcome = bound.commit(&mut inbox.sessions)?;
+    inbox.seen.commit(fresh_state);
+    Ok(outcome)
 }

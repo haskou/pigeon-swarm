@@ -349,6 +349,217 @@ expect_ok   "scan: short pattern is 2"         is_rc 2 canary_scan "$CAN_TMP/sho
 # shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
 expect_ok   "scan: unreadable tree is 2"       sh -c 'd="$1/locked"; mkdir -p "$d"; printf "%s" "$3" >"$d/f"; chmod 000 "$d/f"; rc=0; (. "$2"; canary_scan "$1/pat" "$d") >/dev/null 2>&1 || rc=$?; chmod 600 "$d/f"; [ "$(id -u)" = 0 ] || [ "$rc" = 2 ]' _ "$CAN_TMP" "$HERE/canary.sh" "$SECRET"
 
+# Binary canaries (PS-171): a derived key is bytes. BINHEX holds a NUL (the first
+# byte) and a newline (the second); the fixtures are written with printf octal
+# escapes of their own, so the cases do not lean on the function they test.
+BINHEX=000a4142434445464748494a4b4c4d4e4f505152
+BINHEX2=ff0d01020304050607080910111213141516171819
+# bin_fixture <file>: the bytes of BINHEX.
+# shellcheck disable=SC2329 # called by name below
+bin_fixture() { printf '\000\012ABCDEFGHIJKLMNOPQR' >"$1"; }
+
+grp canary_bytes_variants
+bv_count() { canary_bytes_variants "$1" | wc -l | tr -d ' '; }
+# shellcheck disable=SC2329 # called by name through expect_ok
+bv_has() { canary_bytes_variants "$1" | grep -q -x -F -- "$2"; }
+expect_ok   "bytes variants: seven text spellings"    test "$(bv_count "$BINHEX")" = 7
+expect_ok   "bytes variants: lower hex"               bv_has "$BINHEX" "$BINHEX"
+expect_ok   "bytes variants: upper hex"               bv_has "$BINHEX" 000A4142434445464748494A4B4C4D4E4F505152
+expect_ok   "bytes variants: upper-case input gives the same forms" test "$(canary_bytes_variants 000A4142434445464748494A4B4C4D4E4F505152)" = "$(canary_bytes_variants "$BINHEX")"
+expect_ok   "bytes variants: decimal list"            bv_has "$BINHEX" "0, 10, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82"
+expect_ok   "bytes variants: hex list"                bv_has "$BINHEX" "0, a, 41, 42, 43, 44, 45, 46, 47, 48, 49, 4a, 4b, 4c, 4d, 4e, 4f, 50, 51, 52"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "bytes variants: no empty line"           sh -c '. "$1"; ! canary_bytes_variants "$2" | grep -q "^$"' _ "$HERE/canary.sh" "$BINHEX"
+expect_ok   "bytes variants: empty is 2"              is_rc 2 canary_bytes_variants ""
+expect_ok   "bytes variants: not hex is 2"            is_rc 2 canary_bytes_variants 0123456789abcdef0123456789abcdeg
+expect_ok   "bytes variants: odd digits is 2"         is_rc 2 canary_bytes_variants 0123456789abcdef0123456789abcdef0
+expect_ok   "bytes variants: 15 bytes is 2"           is_rc 2 canary_bytes_variants 0123456789abcdef0123456789ab
+expect_ok   "bytes variants: 16 bytes is 0"           is_rc 0 canary_bytes_variants 0123456789abcdef0123456789abcdef
+expect_ok   "bytes variants: a refusal prints no secret" test -z "$(canary_bytes_variants 0123456789abcdef0123456789abcdeg 2>&1 | grep -F 0123456789abcdef)"
+# The text forms of the bytes are found by the ordinary scan, at every alignment.
+canary_bytes_patterns_file "$CAN_TMP/bpat" "$CAN_TMP/braw" "$BINHEX" "$BINHEX2" || bad "bytes patterns file"
+mkdir -p "$CAN_TMP/bclean" "$CAN_TMP/bhexlo" "$CAN_TMP/bhexup" "$CAN_TMP/bb64a" "$CAN_TMP/bb64b" "$CAN_TMP/bb64c" "$CAN_TMP/bdec" "$CAN_TMP/bhexlist" "$CAN_TMP/braw1" "$CAN_TMP/braw2" "$CAN_TMP/bnear" "$CAN_TMP/bsplit"
+printf 'nothing here\n' >"$CAN_TMP/bclean/a"; head -c 4096 /dev/zero >"$CAN_TMP/bclean/zeros"
+printf 'k=%s' "$BINHEX" >"$CAN_TMP/bhexlo/f"
+printf 'k=%s' 000A4142434445464748494A4B4C4D4E4F505152 >"$CAN_TMP/bhexup/f"
+{ printf 'ab'; bin_fixture /dev/stdout; printf 'cd'; } | base64 | tr -d '\n' >"$CAN_TMP/bb64a/f"
+{ printf 'a'; bin_fixture /dev/stdout; printf 'cd'; } | base64 | tr -d '\n' >"$CAN_TMP/bb64b/f"
+{ bin_fixture /dev/stdout; printf 'cd'; } | base64 | tr -d '\n' >"$CAN_TMP/bb64c/f"
+printf '[9, 0, 10, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 9]' >"$CAN_TMP/bdec/f"
+printf '[9, 0, a, 41, 42, 43, 44, 45, 46, 47, 48, 49, 4a, 4b, 4c, 4d, 4e, 4f, 50, 51, 52, 9]' >"$CAN_TMP/bhexlist/f"
+expect_ok   "bytes text forms: clean is 0"            is_rc 0 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bclean"
+expect_ok   "bytes text forms: lower hex is 1"        is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bhexlo"
+expect_ok   "bytes text forms: upper hex is 1"        is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bhexup"
+expect_ok   "bytes text forms: base64 alignment 2 is 1" is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bb64a"
+expect_ok   "bytes text forms: base64 alignment 1 is 1" is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bb64b"
+expect_ok   "bytes text forms: base64 alignment 0 is 1" is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bb64c"
+expect_ok   "bytes text forms: Debug decimal list is 1" is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bdec"
+expect_ok   "bytes text forms: Debug hex list is 1"   is_rc 1 canary_scan "$CAN_TMP/bpat" "$CAN_TMP/bhexlist"
+expect_ok   "bytes patterns: two secrets, fourteen lines" test "$(wc -l <"$CAN_TMP/bpat" | tr -d ' ')" = 14
+expect_ok   "bytes patterns: raw file has one line per secret" test "$(wc -l <"$CAN_TMP/braw" | tr -d ' ')" = 2
+expect_ok   "bytes patterns: no secrets is 2"         is_rc 2 canary_bytes_patterns_file "$CAN_TMP/x1" "$CAN_TMP/x2"
+expect_ok   "bytes patterns: a bad secret is 2"       is_rc 2 canary_bytes_patterns_file "$CAN_TMP/x1" "$CAN_TMP/x2" "$BINHEX" short
+expect_ok   "bytes patterns: no output file is 2"     is_rc 2 canary_bytes_patterns_file "" "" "$BINHEX"
+
+grp canary_scan_raw
+expect_ok   "raw pattern: spaced lower hex"           test "$(canary_bytes_raw_pattern "$BINHEX")" = "00 0a 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f 50 51 52"
+{ head -c 64 /dev/zero; bin_fixture /dev/stdout; head -c 64 /dev/zero; } >"$CAN_TMP/braw1/leak.db"
+{ printf 'header\n'; printf '\377\015\001\002\003\004\005\006\007\010\011\020\021\022\023\024\025\026\027\030\031'; printf 'trailer'; } >"$CAN_TMP/braw2/leak.bin"
+# One byte off (0x52 became 0x53) and the right bytes with a gap in the middle.
+printf '\000\012ABCDEFGHIJKLMNOPQS' >"$CAN_TMP/bnear/near.bin"
+printf '\000\012ABCDEFGHIJ\000KLMNOPQR' >"$CAN_TMP/bsplit/split.bin"
+expect_ok   "raw scan: clean tree is 0"               is_rc 0 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bclean"
+expect_ok   "raw scan: bytes with a NUL and a newline are found" is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw1"
+expect_ok   "raw scan: the second secret is found"    is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw2"
+expect_ok   "raw scan: one byte off is 0"             is_rc 0 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bnear"
+expect_ok   "raw scan: a gap in the middle is 0"      is_rc 0 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bsplit"
+expect_ok   "raw scan: names the leaking file"        test "$(canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw1" 2>/dev/null)" = "$CAN_TMP/braw1/leak.db"
+expect_ok   "raw scan: a single file path"            is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/braw1/leak.db"
+expect_ok   "raw scan: leak only in the last path"    is_rc 1 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bclean" "$CAN_TMP/braw2"
+expect_ok   "raw scan: no paths is 2"                 is_rc 2 canary_scan_raw "$CAN_TMP/braw"
+expect_ok   "raw scan: missing path is 2"             is_rc 2 canary_scan_raw "$CAN_TMP/braw" "$CAN_TMP/bclean" "$CAN_TMP/does-not-exist"
+expect_ok   "raw scan: missing patterns is 2"         is_rc 2 canary_scan_raw "$CAN_TMP/no-raw-patterns" "$CAN_TMP/bclean"
+expect_ok   "raw scan: empty patterns is 2"           is_rc 2 canary_scan_raw "$CAN_TMP/empty-patterns" "$CAN_TMP/braw1"
+printf '%s\n' "$BINHEX" >"$CAN_TMP/unspaced-patterns"
+expect_ok   "raw scan: unspaced hex line is 2"        is_rc 2 canary_scan_raw "$CAN_TMP/unspaced-patterns" "$CAN_TMP/braw1"
+printf '00 0a 41 42\n' >"$CAN_TMP/short-raw-patterns"
+expect_ok   "raw scan: short line is 2"               is_rc 2 canary_scan_raw "$CAN_TMP/short-raw-patterns" "$CAN_TMP/braw1"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "raw scan: unreadable file is 2"          sh -c 'd="$1/rawlocked"; mkdir -p "$d"; printf "x" >"$d/f"; chmod 000 "$d/f"; rc=0; (. "$2"; canary_scan_raw "$3" "$d") >/dev/null 2>&1 || rc=$?; chmod 600 "$d/f"; [ "$(id -u)" = 0 ] || [ "$rc" = 2 ]' _ "$CAN_TMP" "$HERE/canary.sh" "$CAN_TMP/braw"
+
+grp canary_scan_all
+expect_ok   "scan all: clean tree is 0"               is_rc 0 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/bclean"
+expect_ok   "scan all: a raw-only leak is 1"          is_rc 1 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/braw1"
+expect_ok   "scan all: a text-only leak is 1"         is_rc 1 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/bhexup"
+expect_ok   "scan all: names the files of both kinds" test "$(canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw" "$CAN_TMP/braw1" "$CAN_TMP/bhexup" 2>/dev/null | wc -l | tr -d ' ')" = 2
+expect_ok   "scan all: a refused raw file is 2"       is_rc 2 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/empty-patterns" "$CAN_TMP/bclean"
+expect_ok   "scan all: a refused text file is 2"      is_rc 2 canary_scan_all "$CAN_TMP/empty-patterns" "$CAN_TMP/braw" "$CAN_TMP/braw1"
+expect_ok   "scan all: no paths is 2"                 is_rc 2 canary_scan_all "$CAN_TMP/bpat" "$CAN_TMP/braw"
+
+grp canary_blob
+# Two copies of a node's /data: a database with content, a file that never changes.
+mkdir -p "$CAN_TMP/blob-before" "$CAN_TMP/blob-after" "$CAN_TMP/blob-grown" "$CAN_TMP/blob-zero-grown" "$CAN_TMP/blob-wiped" "$CAN_TMP/blob-new-file" "$CAN_TMP/blob-over" "$CAN_TMP/blob-empty"
+head -c 4096 /dev/zero | tr '\000' 'h' >"$CAN_TMP/blob-before/store.db"
+head -c 2048 /dev/zero >>"$CAN_TMP/blob-before/store.db"
+printf 'status\n' >"$CAN_TMP/blob-before/node-status.txt"
+cp "$CAN_TMP/blob-before/store.db" "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-after/"
+cp "$CAN_TMP/blob-before/store.db" "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-grown/"
+head -c 5000 /dev/zero | tr '\000' 'b' >>"$CAN_TMP/blob-grown/store.db"
+cp "$CAN_TMP/blob-before/store.db" "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-zero-grown/"
+head -c 9000 /dev/zero >>"$CAN_TMP/blob-zero-grown/store.db"
+cp "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-wiped/"
+head -c 6144 /dev/zero >"$CAN_TMP/blob-wiped/store.db"
+cp "$CAN_TMP/blob-before/store.db" "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-new-file/"
+head -c 3000 /dev/zero | tr '\000' 'n' >"$CAN_TMP/blob-new-file/mailbox.db"
+# The new blob goes into the zeroed tail of the old size (an overwrite, no growth).
+{ head -c 4096 /dev/zero | tr '\000' 'h'; head -c 2048 /dev/zero | tr '\000' 'o'; } >"$CAN_TMP/blob-over/store.db"
+cp "$CAN_TMP/blob-before/node-status.txt" "$CAN_TMP/blob-over/"
+expect_ok   "blob: no change is zero new bytes"       test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-after")" = 0
+expect_ok   "blob: appended content is counted"       test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown")" = 5000
+expect_ok   "blob: appended zeros are not counted"    test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-zero-grown")" = 0
+expect_ok   "blob: overwritten zeros are counted"     test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-over")" = 2048
+expect_ok   "blob: a new file is counted"             test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-new-file")" = 3000
+expect_ok   "blob: a wiped store adds nothing"        test "$(canary_new_bytes "$CAN_TMP/blob-before" "$CAN_TMP/blob-wiped")" = 0
+expect_ok   "blob: found at the minimum"              is_rc 0 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown" 5000
+expect_ok   "blob: found by overwrite"                is_rc 0 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-over" 2000
+expect_ok   "blob: one byte under the minimum is 1"   is_rc 1 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown" 5001
+expect_ok   "blob: nothing sent is 1"                 is_rc 1 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-after" 1000
+expect_ok   "blob: zero growth is not a blob (1)"     is_rc 1 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-zero-grown" 1000
+expect_ok   "blob: a deleted blob is 1"               is_rc 1 ck_blob_stored "$CAN_TMP/blob-grown" "$CAN_TMP/blob-wiped" 1000
+expect_ok   "blob: a missing before directory is 2"   is_rc 2 ck_blob_stored "$CAN_TMP/blob-none" "$CAN_TMP/blob-grown" 1000
+expect_ok   "blob: a missing after directory is 2"    is_rc 2 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-none" 1000
+expect_ok   "blob: an after directory with no file is 2" is_rc 2 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-empty" 1000
+expect_ok   "blob: minimum 0 is 2"                    is_rc 2 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown" 0
+expect_ok   "blob: no minimum is 2"                   is_rc 2 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown"
+expect_ok   "blob: a text minimum is 2"               is_rc 2 ck_blob_stored "$CAN_TMP/blob-before" "$CAN_TMP/blob-grown" 10k
+
+# What the confirm removed: the blob of the copy before the confirm (blob-grown)
+# is not in the copy after it (blob-before holds none of it).
+expect_ok   "blob removed: the stored copy over the confirmed one" is_rc 0 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-before" 5000
+expect_ok   "blob removed: one byte under the minimum is 1"      is_rc 1 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-before" 5001
+expect_ok   "blob removed: nothing confirmed away is 1"          is_rc 1 ck_blob_removed "$CAN_TMP/blob-after" "$CAN_TMP/blob-before" 1000
+expect_ok   "blob removed: unrelated churn that stays is 1"      is_rc 1 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-grown" 1000
+expect_ok   "blob removed: wiped by the confirm is found"        is_rc 0 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-wiped" 1000
+expect_ok   "blob removed: a missing directory is 2"             is_rc 2 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-none" 1000
+expect_ok   "blob removed: minimum 0 is 2"                       is_rc 2 ck_blob_removed "$CAN_TMP/blob-grown" "$CAN_TMP/blob-before" 0
+
+grp canary_journal
+mkdir -p "$CAN_TMP/jr-clean/sub" "$CAN_TMP/jr-hot/sub" "$CAN_TMP/jr-other/sub"
+printf 'db\n' >"$CAN_TMP/jr-clean/mailbox.db"
+printf 'db\n' >"$CAN_TMP/jr-hot/mailbox.db"; printf 'j\n' >"$CAN_TMP/jr-hot/sub/mailbox.db-journal"
+printf 'db\n' >"$CAN_TMP/jr-other/mailbox.db"; printf 'x\n' >"$CAN_TMP/jr-other/journal.txt"; printf 'x\n' >"$CAN_TMP/jr-other/sub/db-journals"
+expect_ok   "journal: a clean copy is 0"                is_rc 0 ck_no_hot_journal "$CAN_TMP/jr-clean"
+expect_ok   "journal: a nested -journal file is 1"      is_rc 1 ck_no_hot_journal "$CAN_TMP/jr-hot"
+expect_ok   "journal: names the file"                   test "$(ck_no_hot_journal "$CAN_TMP/jr-hot" 2>/dev/null)" = "$CAN_TMP/jr-hot/sub/mailbox.db-journal"
+expect_ok   "journal: look-alike names are 0"           is_rc 0 ck_no_hot_journal "$CAN_TMP/jr-other"
+expect_ok   "journal: a missing directory is 2"         is_rc 2 ck_no_hot_journal "$CAN_TMP/jr-none"
+expect_ok   "journal: no argument is 2"                 is_rc 2 ck_no_hot_journal
+
+grp canary_oracle
+# shellcheck disable=SC2034 # read by canary_derive_oracle
+CANARY_ORACLE="$HERE/derive_oracle.py"
+VEC_SRC="$HERE/../../crates/crypto/src/derive.rs"
+# oracle_row_ok <seed> <identity okm> <clamped key> <history key>: the oracle
+# reproduces the first three values of the row.
+# shellcheck disable=SC2329 # called by name through expect_ok and expect_fail
+oracle_row_ok() {
+  ora_out=$(canary_derive_oracle "$1") || return 1
+  [ "$(printf '%s\n' "$ora_out" | sed -n 1p)" = "$2" ] || return 1
+  [ "$(printf '%s\n' "$ora_out" | sed -n 2p)" = "$3" ] || return 1
+  [ "$(printf '%s\n' "$ora_out" | sed -n 3p)" = "$4" ]
+}
+vec_rows=$(canary_vector_rows "$VEC_SRC") || { bad "oracle: the vector table of derive.rs has no 3 complete rows"; vec_rows=""; }
+expect_ok   "oracle: the table of derive.rs has 3 rows"        test "$(printf '%s\n' "$vec_rows" | wc -l | tr -d ' ')" = 3
+vec_n=0
+while IFS=' ' read -r vr_seed vr_okm vr_key vr_hist; do
+  [ -n "$vr_seed" ] || continue
+  vec_n=$((vec_n + 1))
+  expect_ok "oracle: ADR 0001 2.4 vector $vec_n (identity output, clamped key, history key)" oracle_row_ok "$vr_seed" "$vr_okm" "$vr_key" "$vr_hist"
+  if [ "$vec_n" = 1 ]; then vec1_seed=$vr_seed; fi
+done <<EOF
+$vec_rows
+EOF
+expect_ok   "oracle: the CANARY_VECTOR_* constants are the oracle's values for CANARY_VECTOR_SEED" oracle_row_ok "$CANARY_VECTOR_SEED" "$CANARY_VECTOR_IDENTITY_OKM" "$CANARY_VECTOR_IDENTITY_KEY" "$CANARY_VECTOR_HISTORY_KEY"
+expect_ok   "oracle: CANARY_VECTOR_SEED is vector 1 of the table" test "$CANARY_VECTOR_SEED" = "${vec1_seed:-none}"
+expect_ok   "oracle: CANARY_VECTOR_SEED is the seed of the test mothers" grep -q -F "b\"$CANARY_VECTOR_SEED\"" "$HERE/../../crates/crypto/src/mothers.rs"
+# The identity-pq xi: the value `openssl kdf` computed for the seed of the
+# identity_pq known-answer tests (crates/crypto/tests/vectors/ml_dsa_65).
+PQ_SEED=0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr
+PQ_XI=$(sed -n 's/^xi = //p' "$HERE/../../crates/crypto/tests/vectors/ml_dsa_65/openssl_frozen.txt")
+expect_ok   "oracle: the xi of the identity_pq vectors (computed by openssl kdf)" test "$(canary_derive_oracle "$PQ_SEED" | sed -n 4p)" = "${PQ_XI:-none}"
+expect_ok   "oracle: four lines of 64 hex digits" test "$(canary_derive_oracle "$PQ_SEED" | grep -c -E '^[0-9a-f]{64}$')" = 4
+# A copy of the oracle without the clamping must fail vector 1: the check on the
+# clamped key has teeth (the clamping of vector 1 changes byte 31).
+sed 's/out\[31\] &= 127/out[31] \&= 255/' "$HERE/derive_oracle.py" >"$CAN_TMP/oracle-noclamp.py"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_fail "oracle: a copy that does not clamp is refused"  sh -c '. "$1"; CANARY_ORACLE="$2"; canary_derive_oracle "$3" | sed -n 2p | grep -q -x "$4"' _ "$HERE/canary.sh" "$CAN_TMP/oracle-noclamp.py" "$CANARY_VECTOR_SEED" "$CANARY_VECTOR_IDENTITY_KEY"
+sed 's/pigeon.history.v1/pigeon.history.v2/' "$HERE/derive_oracle.py" >"$CAN_TMP/oracle-label.py"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_fail "oracle: a copy with another label is refused"   sh -c '. "$1"; CANARY_ORACLE="$2"; canary_derive_oracle "$3" | sed -n 3p | grep -q -x "$4"' _ "$HERE/canary.sh" "$CAN_TMP/oracle-label.py" "$CANARY_VECTOR_SEED" "$CANARY_VECTOR_HISTORY_KEY"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "oracle: the patched copies were really patched" sh -c '! cmp -s "$1" "$2" && ! cmp -s "$1" "$3"' _ "$HERE/derive_oracle.py" "$CAN_TMP/oracle-noclamp.py" "$CAN_TMP/oracle-label.py"
+# Refusals: nothing on stdout, exit 2, no character of the input in the message.
+expect_ok   "oracle: a short seed is 2"          is_rc 2 canary_derive_oracle "abcdefghij"
+expect_ok   "oracle: an empty seed is 2"         is_rc 2 canary_derive_oracle ""
+expect_ok   "oracle: 63 characters is 2"         is_rc 2 canary_derive_oracle "${CANARY_VECTOR_SEED%?}"
+expect_ok   "oracle: 65 characters is 2"         is_rc 2 canary_derive_oracle "${CANARY_VECTOR_SEED}0"
+expect_ok   "oracle: an upper-case seed is 2"    is_rc 2 canary_derive_oracle "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ01"
+expect_ok   "oracle: a trailing space is 2"      is_rc 2 canary_derive_oracle "$CANARY_VECTOR_SEED "
+expect_ok   "oracle: two lines are 2"            is_rc 2 canary_derive_oracle "${CANARY_VECTOR_SEED}${nl}${CANARY_VECTOR_SEED}"
+expect_ok   "oracle: a refusal prints no seed"   test -z "$(canary_derive_oracle "${CANARY_VECTOR_SEED}0" 2>&1 | grep -F abcdefghijklmnop)"
+expect_ok   "oracle: the seed is read from standard input only (it ignores arguments)" test "$(printf '%s\n' "$CANARY_VECTOR_SEED" | python3 -I "$HERE/derive_oracle.py" "$PQ_SEED" | sed -n 1p)" = "$CANARY_VECTOR_IDENTITY_OKM"
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "oracle: a missing script is 2"      sh -c '. "$1"; CANARY_ORACLE="$2"; canary_derive_oracle "$3" >/dev/null 2>&1; [ "$?" = 2 ]' _ "$HERE/canary.sh" "$CAN_TMP/no-such-oracle.py" "$CANARY_VECTOR_SEED"
+
+grp canary_vectors
+expect_ok   "vectors: an unreadable source is 2"         is_rc 2 canary_vector_rows "$CAN_TMP/no-such-source.rs"
+printf '    seed: "aaaa",\n    identity_okm: "bbbb",\n    clamped_key: "cccc",\n    history_okm: "dddd",\n' >"$CAN_TMP/one-row.rs"
+expect_ok   "vectors: a table of one row is 1"           is_rc 1 canary_vector_rows "$CAN_TMP/one-row.rs"
+expect_ok   "vectors: rows are in table order"           test "$(canary_vector_rows "$VEC_SRC" | cut -d' ' -f1 | sed -n 3p)" = 0000000000000000000000000000000000000000000000000000000000000000
+expect_ok   "vectors: a row keeps its own fields together" test "$(canary_vector_rows "$VEC_SRC" | sed -n 2p | cut -d' ' -f2)" = a5d3e33ee83b66cd7e06cf1022b965b9ec68f9af2cf9562c9ee3fed898683e7d
+# shellcheck disable=SC2016 # the single-quoted text is the script of the inner sh -c
+expect_ok   "vectors: each constant is 32 bytes of hex"  sh -c 'for v in "$@"; do printf "%s" "$v" | grep -q -E "^[0-9a-f]{64}$" || exit 1; done' _ "$CANARY_VECTOR_IDENTITY_OKM" "$CANARY_VECTOR_IDENTITY_KEY" "$CANARY_VECTOR_HISTORY_KEY"
+
 grp listen_addr
 good_listen="LISTEN /ip4/10.231.77.2/tcp/4001/p2p/12D3KooWAbc123"
 quic_listen="LISTEN /ip4/10.231.77.2/udp/4001/quic-v1/p2p/12D3KooWAbc123"

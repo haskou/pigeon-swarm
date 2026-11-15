@@ -12,7 +12,7 @@
 # PLANTED lists the case groups (the `G=` names in selftest.sh) that carry a bug.
 
 # Exported because selftest.sh, which sources this file, reads it.
-export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan listen_addr tcp_listen listen_env kept_profile payload_match profile_files trap_status"
+export PLANTED="user uids mounts tmpfs caps secopt networks vols pcap connected count volume_leaks andor strip_ansi health healthcmd canary_variants canary_patterns canary_scan canary_bytes_variants canary_scan_raw canary_scan_all canary_blob canary_journal canary_oracle canary_vectors listen_addr tcp_listen listen_env kept_profile payload_match profile_files trap_status"
 
 # accepts any gid, even 0 ("65532:0"), and any non-empty text without a colon
 ck_user_ok() {
@@ -146,6 +146,85 @@ canary_scan() {
   cs_hits=$(grep -r -a -l -F -f "$1" -- "$2") || return 0
   printf '%s\n' "$cs_hits"
   return 1
+}
+
+# canary_bytes_variants: lower hex only (the upper-case hex, the Debug lists and
+# the base64 spellings of a binary key go unseen)
+canary_bytes_variants() {
+  cbv_hex=$(canary_hex_normal "${1:-}") || return 2
+  printf '%s\n' "$cbv_hex"
+}
+
+# canary_scan_raw: reads the pattern file as the first line only, and a file
+# whose dump holds the bytes after a zero byte passes (it stops at the first NUL)
+canary_scan_raw() {
+  [ $# -ge 2 ] || return 2
+  [ -s "$1" ] || return 2
+  csr_first=$(head -n 1 "$1")
+  csr_rc=0
+  for csr_path in "$@"; do
+    [ "$csr_path" = "$1" ] && continue
+    [ -e "$csr_path" ] || return 2
+    csr_hits=$(find "$csr_path" -type f | while IFS= read -r csr_file; do
+      if od -An -v -tx1 <"$csr_file" | tr -s ' \n' ' ' | grep -q -F -- "$csr_first"; then printf '%s\n' "$csr_file"; fi
+    done)
+    if [ -n "$csr_hits" ]; then printf '%s\n' "$csr_hits"; csr_rc=1; fi
+  done
+  return "$csr_rc"
+}
+
+# canary_scan_all: the text patterns only; the raw bytes are never looked for
+canary_scan_all() {
+  [ $# -ge 3 ] || return 2
+  canary_scan "$1" "$@" 2>/dev/null
+  csa_rc=$?
+  return "$csa_rc"
+}
+
+# canary_new_bytes: counts every byte that is new or different, zeros included
+# (a page that grew with zeros, or a wiped one, looks like a stored blob), and
+# reads a missing before directory as empty
+canary_new_bytes() {
+  [ -d "${2:-}" ] || return 2
+  cnb_total=0
+  for cnb_new in "$2"/*; do
+    [ -f "$cnb_new" ] || continue
+    cnb_old="${1:-}/${cnb_new##*/}"
+    [ -f "$cnb_old" ] || cnb_old=/dev/null
+    cnb_diff=$(cmp -l "$cnb_old" "$cnb_new" 2>/dev/null | wc -l | tr -d ' ')
+    cnb_grow=$(( $(wc -c <"$cnb_new") - $(wc -c <"$cnb_old") ))
+    [ "$cnb_grow" -gt 0 ] || cnb_grow=0
+    cnb_total=$(( cnb_total + cnb_diff + cnb_grow ))
+  done
+  printf '%s\n' "$cnb_total"
+}
+
+# ck_blob_stored: any new byte is a blob, whatever the minimum says
+ck_blob_stored() {
+  cbs_count=$(canary_new_bytes "${1:-}" "${2:-}") || return 2
+  [ "$cbs_count" -gt 0 ]
+}
+
+# ck_blob_removed: always "removed" (unrelated churn in the window passes)
+ck_blob_removed() {
+  return 0
+}
+
+# ck_no_hot_journal: never looks for a journal file
+ck_no_hot_journal() {
+  return 0
+}
+
+# canary_derive_oracle: answers with the values of vector 1 whatever the seed
+# (the constants of the flow agree with it, every other seed is mis-derived)
+canary_derive_oracle() {
+  printf '%s\n%s\n%s\n%s\n' "$CANARY_VECTOR_IDENTITY_OKM" "$CANARY_VECTOR_IDENTITY_KEY" "$CANARY_VECTOR_HISTORY_KEY" "$CANARY_VECTOR_IDENTITY_OKM"
+}
+
+# canary_vector_rows: the first row of the table only, and never an error
+canary_vector_rows() {
+  canary_vector_rows_first=$(awk '/seed: "/ { n++ } n == 1' "${1:-/dev/null}" | head -n 4)
+  printf '%s\n' "$canary_vector_rows_first" | sed -n 's/.*"\(.*\)".*/\1/p' | paste -s -d' ' -
 }
 
 # node_listen_addr: the first LISTEN line, whatever it holds (QUIC, loopback, wrong port)

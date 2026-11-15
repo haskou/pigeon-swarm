@@ -6,13 +6,16 @@
 //! on a contact path. It reads the `IdentityDoc` first ([`super::doc`]), then
 //! sends the list to the join or the stale step ([`super::route`]), and only then
 //! decides, by where the records came from ([`Source`]), what a list that
-//! teaches nothing means.
+//! teaches nothing means. A refused `IdentityDoc` of a held contact also goes to
+//! the mark of an identity change ([`super::conflict`]), and what it proved
+//! leaves with the decision on every exit ([`Accepted`]).
 
 use pigeon_crypto::{account::AccountId, error::RecordError};
 use pigeon_net::directory::RecordKind;
 
 use super::{
     StoredContact,
+    conflict::{self, IdentityChange, KnownTrust},
     doc::{AcceptedDoc, route_doc},
     route::{AcceptedList, Routed, route_list},
 };
@@ -62,6 +65,19 @@ pub(crate) struct Acceptance {
     pub(crate) refusal: Option<SdkError>,
 }
 
+/// The decision of [`accept_from`] and the identity change the refused
+/// `IdentityDoc` proved, if any. The change is set whatever the decision is, an
+/// error included: a record that proves a change usually comes with a list only
+/// the conflicting keys verify, so the decision is a refusal (review finding F1
+/// of SL-HOLD-PS027-r2). A caller writes the mark before it acts on the result.
+#[must_use = "a proven identity change that is dropped marks nothing"]
+pub(crate) struct Accepted {
+    /// What the records make of the contact, or why they are refused.
+    pub(crate) result: Result<Acceptance, SdkError>,
+    /// The identity change to mark (`super::conflict`).
+    pub(crate) change: Option<IdentityChange>,
+}
+
 /// What the routing of a list means for the contact.
 enum Outcome {
     /// The held list stays as it is.
@@ -79,6 +95,9 @@ enum Outcome {
 /// the one `held` already holds. The `DeviceList` fetch of rule R3 asks a node
 /// for the list only.
 ///
+/// The held document is not received, so it is never refused and nothing can
+/// prove an identity change here.
+///
 /// # Errors
 ///
 /// As [`accept_from`].
@@ -86,11 +105,11 @@ pub(crate) fn accept_served_list(
     held: &StoredContact,
     device_list_bytes: &[u8],
 ) -> Result<Acceptance, SdkError> {
-    accept_from(
+    accept_routed(
         Source::Served,
         Some(held),
         held.account_id(),
-        held.identity_doc_bytes(),
+        Ok(AcceptedDoc::held(held)),
         device_list_bytes,
     )
 }
@@ -114,24 +133,46 @@ pub(crate) fn accept_served_list(
 /// error of the document is returned after it (`Acceptance::refusal`). A list
 /// that fails to verify is the error of the call, whatever the document was.
 ///
+/// Every refusal of the `IdentityDoc` of a held contact, whatever its variant,
+/// is also handed to `conflict::decide` with `known`, the trust state read before
+/// the call, and the change it proves is in [`Accepted::change`] on every exit.
+///
 /// # Errors
 ///
-/// [`SdkError::PeerRecord`] when a record does not verify (wrong account, bad
-/// signature, a pinned key that changed, or, for [`Source::Served`], a version
-/// older than the held one for a record that teaches nothing);
-/// [`SdkError::PeerEquivocation`] for another `IdentityDoc` signed for the held
-/// version when the list changes nothing. Nothing is stored for an error.
+/// In [`Accepted::result`]: [`SdkError::PeerRecord`] when a record does not
+/// verify (wrong account, bad signature, a pinned key that changed, or, for
+/// [`Source::Served`], a version older than the held one for a record that
+/// teaches nothing); [`SdkError::PeerEquivocation`] for another `IdentityDoc`
+/// signed for the held version when the list changes nothing. Nothing is
+/// stored for an error.
 pub(crate) fn accept_from(
     source: Source,
     held: Option<&StoredContact>,
+    known: KnownTrust<'_>,
     account_id: &AccountId,
     identity_doc_bytes: &[u8],
     device_list_bytes: &[u8],
+) -> Accepted {
+    let doc = route_doc(source, held, account_id, identity_doc_bytes);
+    let change = match (&doc, held) {
+        (Err(_), Some(held)) => conflict::decide(known, held, identity_doc_bytes),
+        _ => None,
+    };
+    Accepted {
+        result: accept_routed(source, held, account_id, doc, device_list_bytes),
+        change,
+    }
+}
+
+/// The decision of [`accept_from`] once the `IdentityDoc` was routed.
+fn accept_routed(
+    source: Source,
+    held: Option<&StoredContact>,
+    account_id: &AccountId,
+    routed_doc: Result<AcceptedDoc, SdkError>,
+    device_list_bytes: &[u8],
 ) -> Result<Acceptance, SdkError> {
-    let (doc, doc_refusal) = match (
-        route_doc(source, held, account_id, identity_doc_bytes),
-        held,
-    ) {
+    let (doc, doc_refusal) = match (routed_doc, held) {
         (Ok(doc), _) => (doc, None),
         (Err(refused), Some(held)) => (AcceptedDoc::held(held), Some(refused)),
         (Err(refused), None) => return Err(refused),

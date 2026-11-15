@@ -415,3 +415,136 @@ fn an_attached_forged_identity_doc_does_not_stop_its_list_when_the_contact_is_he
         assert_eq!(sorted(bob.held_ids()), sorted(published), "no prekey spent");
     }
 }
+
+// The mark of an identity change (spec section 3.2, "Verification"): a sender
+// that holds the identity key of a held contact attaches an `IdentityDoc` with
+// another post-quantum key. The message is refused and the contact is marked.
+
+/// An `IdentityDoc` of `alice`'s account signed by her identity key, carrying
+/// the post-quantum key of another account.
+fn conflicting_doc_of(alice: &Sender) -> Vec<u8> {
+    RecordSigner::conflicting_identity_doc_for_tests(
+        &alice.device.account.identity().unwrap(),
+        &foreign_pq(),
+        FIRST_VERSION,
+        network_ids(&[b"public".to_vec()]).unwrap(),
+    )
+    .unwrap()
+}
+
+/// The post-quantum key of test account C of the shared mothers, which no party
+/// of these tests is.
+fn foreign_pq() -> pigeon_crypto::identity_pq::IdentityPqKey {
+    Account::from_seed_bytes(
+        pigeon_crypto::mothers::provisioning_c(),
+        RegistrationId::generate(),
+    )
+    .unwrap()
+    .identity_pq()
+    .unwrap()
+}
+
+/// Bob holds Alice's own records.
+fn bob_holding(alice: &Sender) -> Receiver {
+    let bob = receiver(3);
+    bob.profile
+        .accept_contact(
+            &alice.account_id(),
+            &alice.device.doc_bytes,
+            &alice.device.list_bytes,
+        )
+        .unwrap();
+    bob
+}
+
+fn changed(bob: &Receiver, alice: &Sender) -> bool {
+    bob.profile
+        .contact_trust(&alice.account_id())
+        .unwrap()
+        .changed()
+}
+
+#[test]
+fn a_conflicting_attached_doc_marks_the_contact() {
+    let mut alice = sender("alice");
+    let bob = bob_holding(&alice);
+    let held_before = bob.contact_of(&alice).unwrap();
+    let mut devices = DeviceSet::new();
+    devices
+        .add(
+            alice.device.account.device_id(),
+            alice.key.public_key().unwrap(),
+        )
+        .unwrap();
+    // The list only the conflicting keys verify, as a node that pinned the
+    // conflicting document would serve it: the acceptance itself is refused.
+    alice.device.list_bytes = RecordSigner::conflicting_device_list_for_tests(
+        &alice.device.account.identity().unwrap(),
+        &foreign_pq(),
+        FIRST_VERSION + 1,
+        &devices,
+    )
+    .unwrap();
+    alice.device.doc_bytes = conflicting_doc_of(&alice);
+    let published = bob.published_ids();
+    let first = bob.first_message_from(&alice, 0, b"from a changed identity");
+
+    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+
+    assert!(refused.is_err());
+    assert!(changed(&bob, &alice));
+    let held_after = bob.contact_of(&alice).unwrap();
+    assert_eq!(
+        held_after.identity_doc_bytes(),
+        held_before.identity_doc_bytes()
+    );
+    assert_eq!(sorted(bob.held_ids()), sorted(published), "no prekey spent");
+}
+
+#[test]
+fn a_conflicting_attached_doc_beside_the_held_list_marks_the_contact() {
+    let mut alice = sender("alice");
+    let bob = bob_holding(&alice);
+    alice.device.doc_bytes = conflicting_doc_of(&alice);
+    let first = bob.first_message_from(&alice, 0, b"from a changed identity");
+
+    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+
+    assert!(
+        matches!(
+            refused,
+            Err(ReceiveError::Records(SdkError::PeerRecord(
+                RecordError::PinnedKeyChanged
+            )))
+        ),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    assert!(changed(&bob, &alice));
+}
+
+#[test]
+fn a_conflicting_attached_doc_beside_a_list_that_teaches_is_marked_with_the_revocation() {
+    let mut alice = sender("alice");
+    let second = second_device();
+    let bob = receiver(3);
+    bob.profile
+        .accept_contact(
+            &alice.account_id(),
+            &alice.device.doc_bytes,
+            &alices_pair_list(&alice, FIRST_VERSION + 1, &second, false),
+        )
+        .unwrap();
+    alice.device.doc_bytes = conflicting_doc_of(&alice);
+    alice.device.list_bytes = alices_pair_list(&alice, FIRST_VERSION, &second, true);
+    let first = bob.first_message_from(&alice, 0, b"from a changed identity");
+
+    let refused = bob.profile.inbox(clock()).open(&bob.device.account, &first);
+
+    assert!(refused.is_err());
+    assert!(second_is_revoked_in(
+        &bob.contact_of(&alice).unwrap(),
+        &second
+    ));
+    assert!(changed(&bob, &alice));
+}

@@ -2,12 +2,17 @@
 //! Step 6 of the decrypt-then-bind order: the one transaction that stores a
 //! bound first message (ADR 0011 section 2.6; PS-482, PS-484). The module
 //! documentation of [`super`] gives the order and the reasons.
+//!
+//! The acceptance of the attached records is here too, with the mark of an
+//! identity change they prove (spec section 3.2, `profile/trust.rs`): a refused
+//! acceptance marks before the refusal returns, and a keep of what a refused
+//! message taught stores the mark in its own transaction.
 
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome, PendingFirstMessage};
 use pigeon_crypto::{account::AccountId, session::seen_base_key::SeenBaseKey};
 use pigeon_store::{
-    database::Transaction, error::StoreError, private_prekeys, seen_base_keys,
-    sessions::SessionRows,
+    correspondents::trust::TrustRecord, database::Transaction, error::StoreError, private_prekeys,
+    seen_base_keys, sessions::SessionRows,
 };
 
 use super::{
@@ -15,9 +20,23 @@ use super::{
     contention,
 };
 use crate::{
-    contacts::{Acceptance, Source, StoredContact, accept_from},
-    profile::{sessions::session_commit_error, stored_contacts::ReadContact},
+    contacts::{Acceptance, IdentityChange, KnownTrust, Source, StoredContact, accept_from},
+    error::SdkError,
+    profile::{
+        sessions::session_commit_error, stored_contacts::ReadContact,
+        trust::mark_identity_change_in,
+    },
 };
+
+/// The attached records of a first message, accepted for the sender: the
+/// decision of the contact rules, the identity change they proved and the trust
+/// record it was decided on (the `expected` of the mark's compare-and-swap).
+pub(super) struct AttachedAcceptance {
+    /// What the records make of the contact.
+    pub(super) acceptance: Acceptance,
+    change: Option<IdentityChange>,
+    trust: Option<TrustRecord>,
+}
 
 /// The records a first message attached, kept as bytes past the bind (which
 /// consumes the message) so a keep that lost its swap can accept them again.
@@ -32,9 +51,9 @@ impl AttachedRecords {
     /// revocation: nothing else is ever kept after a refusal.
     pub(super) fn when_learned(
         pending: &PendingFirstMessage<'_>,
-        acceptance: &Acceptance,
+        acceptance: &AttachedAcceptance,
     ) -> Option<Self> {
-        acceptance.learned.then(|| Self {
+        acceptance.acceptance.learned.then(|| Self {
             identity_doc: pending.identity_doc().to_vec(),
             device_list: pending.device_list().to_vec(),
         })
@@ -96,6 +115,60 @@ fn store_fresh_state(
 }
 
 impl ProfileInbox<'_> {
+    /// Accepts the records `pending` attached for `account_id` against the
+    /// contact `read` holds (`contacts::accept_from`, [`Source::Attached`]). An
+    /// identity change they prove is marked before a refusal is returned.
+    pub(super) fn accept_attached(
+        &self,
+        account_id: &AccountId,
+        read: Option<&ReadContact>,
+        pending: &PendingFirstMessage<'_>,
+    ) -> Result<AttachedAcceptance, Failure> {
+        self.decide_attached(
+            account_id,
+            read,
+            pending.identity_doc(),
+            pending.device_list(),
+        )?
+        .map_err(Failure::from)
+    }
+
+    /// The contact rules on attached records, with the trust record read first.
+    /// The outer error is the read or the mark; the inner one is the refusal of
+    /// the records, returned once the identity change they proved is marked.
+    fn decide_attached(
+        &self,
+        account_id: &AccountId,
+        read: Option<&ReadContact>,
+        identity_doc: &[u8],
+        device_list: &[u8],
+    ) -> Result<Result<AttachedAcceptance, SdkError>, Failure> {
+        let held = read.map(|read| &read.contact);
+        let trust = self.profile.trust_before_acceptance(account_id, held)?;
+        let known = KnownTrust::of(trust.as_ref());
+        let accepted = accept_from(
+            Source::Attached,
+            held,
+            known,
+            account_id,
+            identity_doc,
+            device_list,
+        );
+        match accepted.result {
+            Ok(acceptance) => Ok(Ok(AttachedAcceptance {
+                acceptance,
+                change: accepted.change,
+                trust,
+            })),
+            Err(refused) => {
+                self.profile
+                    .mark_identity_change(account_id, trust.as_ref(), accepted.change.as_ref())
+                    .map_err(|error| Failure::InboxIntact(contention(error)))?;
+                Ok(Err(refused))
+            }
+        }
+    }
+
     /// Stores what the attached records of a **refused** message taught (it
     /// does not bind, or its commit is refused), so a revocation that only this
     /// message carried is not lost with it (ADR 0011 section 2.6, merge list,
@@ -120,18 +193,28 @@ impl ProfileInbox<'_> {
     /// contention; after a refused commit
     /// ([`ProfileInbox::commit_keeping_what_was_learned`]) the caller re-reads
     /// the contact itself and accepts the attached records again.
+    ///
+    /// The identity change the records proved is marked in the same
+    /// transaction as the contact, or alone when nothing was learned.
     pub(super) fn keep_what_was_learned(
         &self,
         account_id: &AccountId,
         read: Option<&ReadContact>,
-        acceptance: &Acceptance,
+        attached: &AttachedAcceptance,
     ) -> Result<(), Failure> {
-        if !acceptance.learned {
-            return Ok(());
+        let (trust, change) = (attached.trust.as_ref(), attached.change.as_ref());
+        if !attached.acceptance.learned {
+            return self
+                .profile
+                .mark_identity_change(account_id, trust, change)
+                .map_err(|error| Failure::InboxIntact(contention(error)));
         }
         before_keep();
         self.profile
-            .store_contact(account_id, read, &acceptance.contact)
+            .store_contact_with(account_id, read, &attached.acceptance.contact, |writes| {
+                mark_identity_change_in(writes, account_id, trust, change)
+            })
+            .map(drop)
             .map_err(|error| Failure::InboxIntact(contention(error)))
     }
 
@@ -162,11 +245,12 @@ impl ProfileInbox<'_> {
         inbox: &mut Inbox,
         account_id: &AccountId,
         read: Option<&ReadContact>,
-        acceptance: &Acceptance,
+        acceptance: &AttachedAcceptance,
         attached: Option<&AttachedRecords>,
         bound: BoundMessage,
     ) -> Result<OpenOutcome, Failure> {
-        let refused = match self.commit(inbox, account_id, read, &acceptance.contact, bound) {
+        let contact = &acceptance.acceptance.contact;
+        let refused = match self.commit(inbox, account_id, read, contact, bound) {
             Ok(outcome) => return Ok(outcome),
             Err(refused) => refused,
         };
@@ -189,7 +273,7 @@ impl ProfileInbox<'_> {
         &self,
         account_id: &AccountId,
         read: Option<&ReadContact>,
-        acceptance: &Acceptance,
+        acceptance: &AttachedAcceptance,
         attached: Option<&AttachedRecords>,
     ) -> Result<(), ReceiveError> {
         match self.keep_what_was_learned(account_id, read, acceptance) {
@@ -213,20 +297,22 @@ impl ProfileInbox<'_> {
     /// so what is stored is the contact those records make now, and nothing is
     /// stored when they teach nothing any more (another handle stored the
     /// revocation) or no longer verify against the contact (nothing can be
-    /// learned from them).
+    /// learned from them). An identity change they prove is still marked.
     fn keep_again(
         &self,
         account_id: &AccountId,
         attached: &AttachedRecords,
     ) -> Result<(), ReceiveError> {
         let read = self.profile.read_contact(account_id)?;
-        let Ok(acceptance) = accept_from(
-            Source::Attached,
-            read.as_ref().map(|read| &read.contact),
-            account_id,
-            &attached.identity_doc,
-            &attached.device_list,
-        ) else {
+        let decided = self
+            .decide_attached(
+                account_id,
+                read.as_ref(),
+                &attached.identity_doc,
+                &attached.device_list,
+            )
+            .map_err(failure_error)?;
+        let Ok(acceptance) = decided else {
             return Ok(());
         };
         self.keep_what_was_learned(account_id, read.as_ref(), &acceptance)

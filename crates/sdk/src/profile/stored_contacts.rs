@@ -17,9 +17,9 @@ use pigeon_store::{
     error::StoreError,
 };
 
-use super::{Profile, revoked_sessions};
+use super::{Profile, revoked_sessions, trust::mark_identity_change_in};
 use crate::{
-    contacts::{Folded, Source, StoredContact, fold_answers},
+    contacts::{FoldOutcome, Folded, KnownTrust, Source, StoredContact, fold_answers},
     error::SdkError,
 };
 
@@ -313,6 +313,11 @@ impl Profile {
     /// taught in one compare-and-swap and, when `when_accepted` is given and no
     /// answer was refused, makes its writes in that transaction. A lost swap
     /// decides again from the contact that won (`WRITE_ATTEMPTS` rounds).
+    ///
+    /// The identity change an answer proved (`contacts::conflict`) is marked on
+    /// every exit: in the transaction of the contact when one is written, and in
+    /// a transaction of its own before a refusal is returned (`trust.rs`). A
+    /// mark that loses its compare-and-swap decides again, as a contact does.
     fn settle_answers(
         &self,
         source: Source,
@@ -323,16 +328,41 @@ impl Profile {
         for _ in 0..WRITE_ATTEMPTS {
             let read = self.read_contact(account_id)?;
             let held = read.as_ref().map(|read| &read.contact);
-            let (contact, refusal) = match fold_answers(source, held, account_id, answers)? {
+            let trust = self.trust_before_acceptance(account_id, held)?;
+            let known = KnownTrust::of(trust.as_ref());
+            let FoldOutcome { result, change } =
+                fold_answers(source, held, known, account_id, answers);
+            let mark = |writes: &Transaction<'_>| {
+                mark_identity_change_in(writes, account_id, trust.as_ref(), change.as_ref())
+            };
+            let folded = match result {
+                Ok(folded) => folded,
+                Err(refused) => {
+                    match self.mark_identity_change(account_id, trust.as_ref(), change.as_ref()) {
+                        Ok(()) => return Err(refused),
+                        Err(StoreError::TrustChanged) => continue,
+                        Err(other) => return Err(other.into()),
+                    }
+                }
+            };
+            let (contact, refusal) = match folded {
                 Folded::Changed { contact, refusal } => (contact, refusal),
                 Folded::Unchanged => {
                     let basis = read.ok_or(StoreError::ContactMalformed)?;
-                    let Some(writes) = when_accepted else {
+                    if when_accepted.is_none() && change.is_none() {
                         return Ok(basis);
+                    }
+                    let writes = |transaction: &Transaction<'_>| {
+                        when_accepted.map_or(Ok(()), |writes| writes(transaction))?;
+                        mark(transaction)
                     };
                     match self.commit_on_unchanged_contact(&basis, writes) {
                         Ok(()) => return Ok(basis),
-                        Err(SdkError::Store(StoreError::ContactChanged)) => continue,
+                        Err(SdkError::Store(
+                            StoreError::ContactChanged | StoreError::TrustChanged,
+                        )) => {
+                            continue;
+                        }
                         Err(other) => return Err(other),
                     }
                 }
@@ -343,11 +373,14 @@ impl Profile {
             // also keeps the writes of `when_accepted` out of the transaction.
             let writes = when_accepted.filter(|_| refusal.is_none());
             let stored = self.store_contact_with(account_id, read.as_ref(), &contact, |tx| {
-                writes.map_or(Ok(()), |writes| writes(tx))
+                writes.map_or(Ok(()), |writes| writes(tx))?;
+                mark(tx)
             });
             return match stored {
                 Ok(stored) => refusal.map_or(Ok(stored), Err),
-                Err(SdkError::Store(StoreError::ContactChanged)) => continue,
+                Err(SdkError::Store(StoreError::ContactChanged | StoreError::TrustChanged)) => {
+                    continue;
+                }
                 Err(other) => return Err(other),
             };
         }

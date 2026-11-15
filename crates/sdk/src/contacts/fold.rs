@@ -20,6 +20,11 @@
 //!   contact is stored;
 //! - else the contact, when any answer was accepted;
 //! - else the first refusal.
+//!
+//! Beside the result, the first identity change an answer proved
+//! ([`super::conflict`]), whatever the result is. Once one answer proved a
+//! change, the later ones are decided as for a contact already marked, so one
+//! fold proves at most once, however many answers carry a conflicting record.
 
 use pigeon_crypto::account::AccountId;
 use pigeon_proto::identity_records::{DeviceList, Signed};
@@ -27,6 +32,7 @@ use pigeon_proto::identity_records::{DeviceList, Signed};
 use super::{
     StoredContact,
     accept::{Source, accept_from},
+    conflict::{IdentityChange, KnownTrust},
 };
 use crate::error::{SdkError, TransportError};
 
@@ -45,6 +51,16 @@ pub(crate) enum Folded {
     },
 }
 
+/// The result of [`fold_answers`] and the identity change an answer proved, if
+/// any; the change is set on every exit, a refusal included.
+#[must_use = "a proven identity change that is dropped marks nothing"]
+pub(crate) struct FoldOutcome {
+    /// What folding the answers did to the contact, or the refusal.
+    pub(crate) result: Result<Folded, SdkError>,
+    /// The identity change to mark.
+    pub(crate) change: Option<IdentityChange>,
+}
+
 /// The version a served list carries, `0` when it does not decode (the
 /// acceptance refuses such an answer, wherever it sorts).
 fn version_of(device_list: &[u8]) -> u64 {
@@ -52,18 +68,21 @@ fn version_of(device_list: &[u8]) -> u64 {
 }
 
 /// Folds `answers`, each an `IdentityDoc` and a `DeviceList` as one node served
-/// them, for the contact `held` (`None`: a first sight).
+/// them, for the contact `held` (`None`: a first sight) whose trust state was
+/// `known` before the fold.
 ///
 /// # Errors
 ///
-/// [`SdkError::Transport`] (`TimedOut`) when there is no answer at all; the
-/// first refusal when no answer was accepted; see [`accept_from`].
+/// In [`FoldOutcome::result`]: [`SdkError::Transport`] (`TimedOut`) when there
+/// is no answer at all; the first refusal when no answer was accepted; see
+/// [`accept_from`].
 pub(crate) fn fold_answers(
     source: Source,
     held: Option<&StoredContact>,
+    known: KnownTrust<'_>,
     account_id: &AccountId,
     answers: &[(&[u8], &[u8])],
-) -> Result<Folded, SdkError> {
+) -> FoldOutcome {
     let mut ascending: Vec<&(&[u8], &[u8])> = answers.iter().collect();
     ascending.sort_by(|(first_doc, first_list), (second_doc, second_list)| {
         (version_of(first_list), first_list, first_doc).cmp(&(
@@ -76,9 +95,24 @@ pub(crate) fn fold_answers(
     let mut report: Option<SdkError> = None;
     let mut first_refusal: Option<SdkError> = None;
     let mut accepted_any = false;
+    let mut change: Option<IdentityChange> = None;
     for (identity_doc, device_list) in ascending {
         let basis = working.as_ref().or(held);
-        match accept_from(source, basis, account_id, identity_doc, device_list) {
+        let known_now = if change.is_some() {
+            known.marked()
+        } else {
+            known
+        };
+        let accepted = accept_from(
+            source,
+            basis,
+            known_now,
+            account_id,
+            identity_doc,
+            device_list,
+        );
+        change = change.or(accepted.change);
+        match accepted.result {
             Ok(acceptance) => {
                 accepted_any = true;
                 if acceptance.changed {
@@ -93,12 +127,13 @@ pub(crate) fn fold_answers(
             }
         }
     }
-    match (working, report, accepted_any) {
+    let result = match (working, report, accepted_any) {
         (Some(contact), refusal, _) => Ok(Folded::Changed {
             contact: Box::new(contact),
             refusal,
         }),
         (None, _, true) => Ok(Folded::Unchanged),
         (None, _, false) => Err(first_refusal.unwrap_or(TransportError::TimedOut.into())),
-    }
+    };
+    FoldOutcome { result, change }
 }

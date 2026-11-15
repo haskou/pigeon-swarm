@@ -256,6 +256,13 @@ pub enum SdkError {
     /// moved.
     #[error("no write grant may go to this device: {0}")]
     GrantNotSent(GrantRefusal),
+    /// The user verified this contact and its identity has changed since
+    /// (spec section 3.2, "Verification"): a record signed by its identity key
+    /// carries another post-quantum key. Nothing was sealed or sent; the send
+    /// stays blocked until the user reconfirms the safety number. It carries no
+    /// digit, key or account.
+    #[error("the identity of this verified contact changed; reconfirm its safety number to send")]
+    VerifiedIdentityChanged,
 }
 
 /// Why no write grant goes to a device (ADR 0021 section 2.5). A text message

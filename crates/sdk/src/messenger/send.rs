@@ -53,6 +53,17 @@
 //!
 //! The routes of one device are in `routes`, the outcome types in `report`.
 //!
+//! **An identity change** (spec section 3.2, "Verification"). After step 1, and
+//! before the recipient becomes a correspondent, the send reads the gate of
+//! the profile (`contacts::SendGate`): a verified contact marked changed is
+//! refused with [`SdkError::VerifiedIdentityChanged`] and nothing is sealed; an
+//! unverified one is sent to and the report carries the warning
+//! ([`SendReport::identity_changed`]). Step 1 is also where a node can show the
+//! change: its answer is marked by the contact rules and refused, and the send
+//! then returns the block for a verified contact, or the refusal of the
+//! records for an unverified one, whose warning the caller reads from
+//! `Profile::contact_trust`. The seal of each device checks the gate again.
+//!
 //! A removed device sends nothing. No log line or error carries a message, a
 //! blob, a grant or a card address.
 
@@ -68,7 +79,7 @@ pub use self::report::{Delivery, DeviceUnreachable, SendReport};
 use super::{Messenger, Receiver};
 use crate::{
     contact_card::{CardNodes, ContactCard},
-    contacts::StoredContact,
+    contacts::{SendGate, StoredContact},
     directory::{DirectoryClient, FetchKind},
     error::SdkError,
     mailbox_vault::MailboxVault as _,
@@ -111,8 +122,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`SdkError::Transport`] when no intro node of the card answers the
     /// directory; [`SdkError::PeerRecord`] and [`SdkError::PeerBundle`] when the
     /// node serves a document of another account or records that do not verify;
-    /// [`SdkError::OwnListAsContactList`] for a card of this account. A failure
-    /// for one device is in its [`Delivery`], not here.
+    /// [`SdkError::OwnListAsContactList`] for a card of this account;
+    /// [`SdkError::VerifiedIdentityChanged`] for a verified contact whose
+    /// identity is marked changed, also when the records a node served just
+    /// showed the change (see the module documentation). A failure for one
+    /// device is in its [`Delivery`], not here.
     pub async fn send(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -184,7 +198,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let _ = self.profile.refuse_when_removed()?;
         let addresses: Vec<&str> = card.node_addresses().collect();
         let nodes = CardNodes::of(&addresses)?;
-        let (mut directory, peer, contact) = self.fetch_contact(card, &nodes).await?;
+        let (mut directory, peer, document) = self.resolve_at_answering_node(card, &nodes).await?;
+        let contact = match self.store_fetched(&mut directory, &peer, &document).await {
+            Ok(contact) => contact,
+            Err(refused) => return Err(self.block_or(&peer, refused)),
+        };
+        let gate = self.profile.send_gate(&peer)?;
         self.profile.add_correspondent(&peer)?;
         let mut devices = Vec::new();
         for (device_id, _key) in contact.device_list().devices().active() {
@@ -200,7 +219,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             };
             devices.push((device_id, delivery));
         }
-        Ok(SendReport::new(devices))
+        Ok(SendReport::new(devices, gate.warns()))
+    }
+
+    /// The error of a send whose records `peer`'s node served were refused: the
+    /// block when `peer` is a verified contact marked changed (the refused
+    /// records may be the ones that marked it), else `refused` as it is.
+    fn block_or(&self, peer: &AccountId, refused: SdkError) -> SdkError {
+        SendGate::block_or(&self.profile.send_gate(peer), refused)
     }
 
     /// Step 1 of a send (see the module documentation): the account `card`
@@ -226,13 +252,26 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         SdkError,
     > {
         let (mut directory, peer, document) = self.resolve_at_answering_node(card, nodes).await?;
+        let contact = self.store_fetched(&mut directory, &peer, &document).await?;
+        Ok((directory, peer, contact))
+    }
+
+    /// The rest of step 1 once `peer` is proven by `document`: its list fetched
+    /// from `directory` and both stored as the contact, whose active devices
+    /// count as fetched in this open.
+    async fn store_fetched(
+        &self,
+        directory: &mut DirectoryClient<<C as DirectoryConnector>::Node>,
+        peer: &AccountId,
+        document: &[u8],
+    ) -> Result<StoredContact, SdkError> {
         let list = directory
             .fetch_device_list(*peer.as_bytes())
             .await?
             .of_contact(self.profile.account_id())?;
-        let contact = self.profile.accept_contact(&peer, &document, &list)?;
+        let contact = self.profile.accept_contact(peer, document, &list)?;
         self.profile.note_lists_fetched(&contact);
-        Ok((directory, peer, contact))
+        Ok(contact)
     }
 
     /// The directory connection of the first intro node that **answers** the

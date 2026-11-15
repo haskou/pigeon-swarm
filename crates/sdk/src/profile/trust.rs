@@ -38,16 +38,28 @@
 //!
 //! This is the numeric form of spec section 3.2. The QR form is client work
 //! (the Phase 2 row of the spec) and is not part of the SDK.
+//!
+//! # The mark and the gate
+//!
+//! The mark of an identity change is written here and nowhere else, with the
+//! store's compare-and-swap against the record read before the acceptance that
+//! proved it (`contacts::conflict` decides; `settle_answers` of
+//! `stored_contacts.rs` and the attached-records receive of `first_message`
+//! write). The mark keeps the Verified bit and the acknowledged key: only a
+//! reconfirm clears it. The send reads the gate here (`contacts::SendGate`):
+//! once before anything is asked of a node, and again in the transaction that
+//! commits the session (`device_send`).
 
 use pigeon_crypto::{account::AccountId, safety_number::SafetyNumber};
 use pigeon_store::{
     correspondents::trust::{self, TrustRecord},
+    database::Transaction,
     error::StoreError,
 };
 
 use super::Profile;
 use crate::{
-    contacts::StoredContact,
+    contacts::{IdentityChange, SendGate, StoredContact},
     device_account::DeviceAccount,
     error::{SdkError, TrustError},
 };
@@ -165,6 +177,54 @@ impl Profile {
         self.write_trust(peer, stored.as_ref(), &reconfirmed)
     }
 
+    /// The gate of a send to `peer` (`contacts::SendGate`): one read of the
+    /// store, no hash and no safety number.
+    ///
+    /// # Errors
+    /// [`SdkError::VerifiedIdentityChanged`] for a verified contact marked
+    /// changed; [`SdkError::Store`] with `TrustMalformed` (the send is refused,
+    /// never let through) or `Sqlite`.
+    pub(crate) fn send_gate(&self, peer: &AccountId) -> Result<SendGate, SdkError> {
+        SendGate::of(trust::load(&self.database, peer)?.as_ref())
+    }
+
+    /// The trust record of `account_id`, read before an acceptance of its
+    /// records decides on the contact `held`: the state the mark is decided on
+    /// and written against. A first sight (`held` is `None`) has no pin, so
+    /// nothing can be marked and nothing is read.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] with `TrustMalformed` (the acceptance is refused) or
+    /// `Sqlite`.
+    pub(super) fn trust_before_acceptance(
+        &self,
+        account_id: &AccountId,
+        held: Option<&StoredContact>,
+    ) -> Result<Option<TrustRecord>, SdkError> {
+        if held.is_none() {
+            return Ok(None);
+        }
+        Ok(trust::load(&self.database, account_id)?)
+    }
+
+    /// Writes the mark of `change` alone, in a transaction of its own, over the
+    /// record `read` (see the module documentation); nothing for no change.
+    ///
+    /// # Errors
+    /// [`StoreError::TrustChanged`] when the record moved since `read` (nothing
+    /// was written; read again and decide again); [`StoreError::Sqlite`].
+    pub(super) fn mark_identity_change(
+        &self,
+        account_id: &AccountId,
+        read: Option<&TrustRecord>,
+        change: Option<&IdentityChange>,
+    ) -> Result<(), StoreError> {
+        let Some(change) = change else {
+            return Ok(());
+        };
+        trust::replace(&self.database, account_id, read, &marked(read, change)?)
+    }
+
     /// Writes `new` over the record `expected` was read from, by
     /// compare-and-swap; a lost swap is [`TrustError::Retry`].
     fn write_trust(
@@ -180,6 +240,48 @@ impl Profile {
             Err(other) => Err(SdkError::from(other).into()),
         }
     }
+}
+
+/// As [`Profile::mark_identity_change`], inside `transaction`: the mark is
+/// stored with what the same answer taught, or not at all.
+///
+/// # Errors
+/// As [`Profile::mark_identity_change`].
+pub(super) fn mark_identity_change_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+    read: Option<&TrustRecord>,
+    change: Option<&IdentityChange>,
+) -> Result<(), StoreError> {
+    let Some(change) = change else {
+        return Ok(());
+    };
+    trust::replace_in(transaction, account_id, read, &marked(read, change)?)
+}
+
+/// The record `read` becomes once `change` is marked: the Verified bit and the
+/// acknowledged key are kept (spec section 3.6.6 item 3), the conflict is the
+/// changed key.
+fn marked(read: Option<&TrustRecord>, change: &IdentityChange) -> Result<TrustRecord, StoreError> {
+    TrustRecord::new(
+        read.is_some_and(TrustRecord::verified),
+        Some(change.conflicting_key()),
+        read.and_then(TrustRecord::acknowledged),
+    )
+}
+
+/// The gate of a send to `peer` read inside `transaction`, the one that commits
+/// the session of the send (`device_send`): a mark stored since the first read
+/// drops the blob.
+///
+/// # Errors
+/// The outer error is the store's (`TrustMalformed`, `Sqlite`), which rolls the
+/// transaction back; the inner one is the gate's block.
+pub(super) fn send_gate_in(
+    transaction: &Transaction<'_>,
+    peer: &AccountId,
+) -> Result<Result<SendGate, SdkError>, StoreError> {
+    Ok(SendGate::of(trust::load_in(transaction, peer)?.as_ref()))
 }
 
 /// Whether `typed` is the safety number of the own account and `contact`: the

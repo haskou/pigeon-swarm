@@ -20,7 +20,9 @@
 //!   one, or a fork: `commit.rs`, `keep_what_was_learned`), and the same holds
 //!   for a bound message whose commit is refused (its one-time prekey already
 //!   spent, a store error, a swap lost to another handle). The contact it writes is the acceptance's, so a
-//!   newer attached `IdentityDoc` that verified is stored with it.
+//!   newer attached `IdentityDoc` that verified is stored with it. An attached
+//!   `IdentityDoc` that proves an identity change of a held contact marks it
+//!   before the refusal returns (`commit.rs`; spec section 3.2).
 //!
 //! **Order, and why.** For a first message that binds (step 6):
 //!
@@ -75,10 +77,7 @@ use super::{
     Profile,
     grant_receive::{GrantSource, Received},
 };
-use crate::{
-    contacts::{Source, accept_from},
-    error::SdkError,
-};
+use crate::error::SdkError;
 use pigeon_core::{
     account::Account,
     error::CoreError,
@@ -158,13 +157,15 @@ fn contention(error: impl Into<ReceiveError>) -> ReceiveError {
             StoreError::ContactChanged
             | StoreError::PrivatePrekeysChanged
             | StoreError::SessionRecordChanged
-            | StoreError::SeenBaseKeyStored,
+            | StoreError::SeenBaseKeyStored
+            | StoreError::TrustChanged,
         ))
         | ReceiveError::Store(
             StoreError::ContactChanged
             | StoreError::PrivatePrekeysChanged
             | StoreError::SessionRecordChanged
-            | StoreError::SeenBaseKeyStored,
+            | StoreError::SeenBaseKeyStored
+            | StoreError::TrustChanged,
         )
         | ReceiveError::Core(CoreError::SessionRecord(SessionRecordError::CommitConflict)) => {
             ReceiveError::Contended
@@ -340,13 +341,7 @@ impl ProfileInbox<'_> {
             &held_sessions,
             &seen,
         )?;
-        let mut acceptance = accept_from(
-            Source::Attached,
-            held,
-            &claimed.account_id,
-            pending.identity_doc(),
-            pending.device_list(),
-        )?;
+        let mut accepted = self.accept_attached(&claimed.account_id, read.as_ref(), &pending)?;
         // Whatever refuses the message from here on, the revocations the
         // attached list taught are stored first: an older list or a fork may
         // never be served again, and the message was the only carrier (ADR 0011
@@ -354,9 +349,10 @@ impl ProfileInbox<'_> {
         // acceptance (a fork that taught, a refused `IdentityDoc`), the lack of a
         // holder, or the bind; any refusal at the commit is kept the same way by
         // `commit_keeping_what_was_learned`.
-        let attached = AttachedRecords::when_learned(&pending, &acceptance);
-        let refusal = acceptance.refusal.take().map(ReceiveError::from);
-        let remote = acceptance
+        let attached = AttachedRecords::when_learned(&pending, &accepted);
+        let refusal = accepted.acceptance.refusal.take().map(ReceiveError::from);
+        let remote = accepted
+            .acceptance
             .contact
             .device_list()
             .active_device(claimed.device_id)
@@ -372,7 +368,7 @@ impl ProfileInbox<'_> {
         let (bound, sender) = match bound {
             Ok(bound) => bound,
             Err(refusal) => {
-                self.keep_what_was_learned(&claimed.account_id, read.as_ref(), &acceptance)?;
+                self.keep_what_was_learned(&claimed.account_id, read.as_ref(), &accepted)?;
                 return Err(refusal.into());
             }
         };
@@ -380,14 +376,14 @@ impl ProfileInbox<'_> {
             inbox,
             &claimed.account_id,
             read.as_ref(),
-            &acceptance,
+            &accepted,
             attached.as_ref(),
             bound,
         )?;
         // The attached list bound the message but confirms nothing: only a list
         // served in this open does (`first_send.rs`, the receive side).
         let standing = self.profile.lists_fetched.confirm(&sender);
-        let source = GrantSource::of(provisional.as_ref(), &sender, &acceptance.contact);
+        let source = GrantSource::of(provisional.as_ref(), &sender, &accepted.acceptance.contact);
         Ok(self.profile.received(outcome, &source, standing))
     }
 

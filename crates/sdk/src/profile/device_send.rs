@@ -54,6 +54,10 @@
 //!    meanwhile makes the send read again, up to [`SEND_ATTEMPTS`] times, and the
 //!    key it sends to is the one the first round chose.
 //!
+//! Before step 1, the gate of an identity change (spec section 3.2, `trust.rs`):
+//! a verified contact marked changed gets nothing, and no node is asked for
+//! anything. The commit of step 3 reads the gate again in its transaction.
+//!
 //! The blob is returned, not put: a node write needs the write key of the
 //! contact's mailbox (ADR 0021 section 2.5), which is the next card's business.
 //! A put that fails after this function returned loses that one message and
@@ -147,6 +151,8 @@ impl Profile {
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device;
+    /// [`SdkError::VerifiedIdentityChanged`] for a verified contact marked
+    /// changed (nothing is asked of `directory`, nothing is sealed);
     /// [`SdkError::OwnRecordsNotPublished`] when the profile published no
     /// records to attach; [`SdkError::PeerBundle`] with `DeviceNotActive` when
     /// the held `DeviceList` of the peer does not list the device as active;
@@ -203,6 +209,8 @@ impl Profile {
     ) -> Result<Vec<u8>, SdkError> {
         let account = account.account();
         let _ = self.refuse_sending_when_removed()?;
+        // Before any directory request, bundle or one-time prekey.
+        self.send_gate(peer)?;
         let own_records = self
             .published_records(&account.account_id()?)?
             .ok_or(SdkError::OwnRecordsNotPublished)?;

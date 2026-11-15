@@ -30,16 +30,32 @@ pub enum Delivery {
     Failed(SdkError),
 }
 
-/// What a send did, for each active device of the recipient, in device-id order.
+/// What a send did, for each active device of the recipient, in device-id order,
+/// and whether it went to a contact whose identity is marked changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendReport {
     devices: Vec<(DeviceId, Delivery)>,
+    identity_changed: bool,
 }
 
 impl SendReport {
-    /// The report of a send that handled `devices`, in device-id order.
-    pub(super) const fn new(devices: Vec<(DeviceId, Delivery)>) -> Self {
-        Self { devices }
+    /// The report of a send that handled `devices`, in device-id order;
+    /// `identity_changed` is the warning of the send gate.
+    pub(super) const fn new(devices: Vec<(DeviceId, Delivery)>, identity_changed: bool) -> Self {
+        Self {
+            devices,
+            identity_changed,
+        }
+    }
+
+    /// The warning of spec section 3.2, "Verification": the recipient's
+    /// identity is marked changed (a record signed by its identity key carries
+    /// another post-quantum key) and the user never verified it, so the send
+    /// went ahead. A verified contact so marked gets no send at all
+    /// ([`SdkError::VerifiedIdentityChanged`]). The warning names no key.
+    #[must_use]
+    pub const fn identity_changed(&self) -> bool {
+        self.identity_changed
     }
 
     /// The outcome per device.
@@ -54,5 +70,16 @@ impl SendReport {
         self.devices
             .iter()
             .all(|(_, delivery)| matches!(delivery, Delivery::Put | Delivery::Intro))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SendReport;
+
+    #[test]
+    fn the_report_carries_the_warning_of_the_gate() {
+        assert!(SendReport::new(Vec::new(), true).identity_changed());
+        assert!(!SendReport::new(Vec::new(), false).identity_changed());
     }
 }

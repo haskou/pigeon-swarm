@@ -19,6 +19,11 @@
 //!
 //! A blob whose commit fails is dropped, with nothing written, and the caller
 //! reads again (`SEND_ATTEMPTS` rounds).
+//!
+//! The same transaction reads the trust record of the contact again (spec
+//! section 3.2, `trust.rs`): an identity change marked while the message was
+//! sealed blocks a verified contact here, and the blob is dropped with no
+//! session step stored.
 
 use pigeon_core::outbound::OutboundConversation;
 use pigeon_crypto::{error::DirectoryError, identity_records::device_list::RemoteDevice};
@@ -29,6 +34,7 @@ use crate::{
     error::SdkError,
     profile::{
         grant_send::SendContent, sessions::session_commit_error, stored_contacts::ReadContact,
+        trust::send_gate_in,
     },
 };
 
@@ -87,12 +93,18 @@ impl Profile {
         ensure_holder(basis, device)?;
         let blob = self.seal_content(conversation, content, sending, (basis, device))?;
         before_send_commit();
+        let mut blocked = None;
         self.commit_on_unchanged_contact(basis, |transaction| {
+            if let Err(block) = send_gate_in(transaction, basis.contact.account_id())? {
+                // Nothing of the send is stored: the session step stays out.
+                blocked = Some(block);
+                return Ok(());
+            }
             conversation
                 .commit(&mut SessionRows::new(transaction))
                 .map_err(session_commit_error)
         })?;
-        Ok(blob)
+        blocked.map_or(Ok(blob), Err)
     }
 }
 

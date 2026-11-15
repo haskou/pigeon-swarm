@@ -36,7 +36,7 @@ use super::fixture::{
     identity_doc_with_broken,
 };
 use crate::{
-    contacts::{Acceptance, Source, StoredContact, accept_from},
+    contacts::{Acceptance, KnownTrust, Source, StoredContact, accept_from},
     error::SdkError,
     peer::{HeldDeviceList, HeldIdentityDoc, verify_device_list, verify_identity_doc},
 };
@@ -313,10 +313,18 @@ impl Scene {
         let (alice, second) = alice_with_a_second_device();
         let doc = alice.identity_doc(2, &[PUBLIC]);
         let list = alice.device_list(3, &alice.two_devices(&second));
-        let held = accept_from(Source::Served, None, &alice.account_id(), &doc, &list)
-            .ok()
-            .unwrap()
-            .contact;
+        let held = accept_from(
+            Source::Served,
+            None,
+            KnownTrust::default(),
+            &alice.account_id(),
+            &doc,
+            &list,
+        )
+        .result
+        .ok()
+        .unwrap()
+        .contact;
         Self {
             alice,
             second,
@@ -341,10 +349,12 @@ impl Scene {
         let decision = accept_from(
             source,
             Some(&self.held),
+            KnownTrust::default(),
             &self.alice.account_id(),
             doc,
             list,
-        );
+        )
+        .result;
         (decision, work_count::take())
     }
 
@@ -625,7 +635,15 @@ fn a_refused_identity_doc_stores_nothing_when_no_contact_is_held() {
     let forged = identity_doc_with_broken(&alice.identity_doc(1, &[PUBLIC]), Part::PostQuantum);
     let list = alice.device_list(1, &alice.first_devices());
 
-    let decision = accept_from(Source::Served, None, &alice.account_id(), &forged, &list);
+    let decision = accept_from(
+        Source::Served,
+        None,
+        KnownTrust::default(),
+        &alice.account_id(),
+        &forged,
+        &list,
+    )
+    .result;
 
     assert_eq!(decision.err(), Some(bad_signature()));
 }

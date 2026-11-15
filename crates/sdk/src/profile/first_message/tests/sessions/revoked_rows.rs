@@ -13,7 +13,7 @@ use super::{
     send_conflict::OtherHandle,
     *,
 };
-use crate::contacts::{Source, accept_from};
+use crate::contacts::{KnownTrust, Source, accept_from};
 
 #[tokio::test]
 async fn learning_a_revocation_deletes_the_bound_session_of_the_revoked_device() {
@@ -132,10 +132,12 @@ async fn a_failed_write_beside_the_list_keeps_the_old_contact_and_the_row() {
     let acceptance = accept_from(
         Source::Served,
         held,
+        KnownTrust::default(),
         &alice.account_id(),
         &alice.identity_doc,
         &revoking_list(&alice, FIRST_VERSION + 1),
     )
+    .result
     .unwrap();
     let list_before = held_list_bytes(&bob, &alice);
     let row_before = bob.row_for(&alice);
@@ -164,10 +166,12 @@ async fn a_lost_swap_of_the_contact_keeps_the_row_of_the_key() {
     let acceptance = accept_from(
         Source::Served,
         held,
+        KnownTrust::default(),
         &alice.account_id(),
         &alice.identity_doc,
         &revoking_list(&alice, FIRST_VERSION + 2),
     )
+    .result
     .unwrap();
     // Another handle stores a newer list that revokes nothing, after the read.
     let other = OtherHandle::of(&bob, &alice);

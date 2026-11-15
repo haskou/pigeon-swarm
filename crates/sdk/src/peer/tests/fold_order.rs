@@ -11,7 +11,7 @@
 use pigeon_crypto::work_count::{self, WorkCounts};
 
 use super::fixture::{ALICE_SEED, Person};
-use crate::contacts::{Folded, Source, fold_answers};
+use crate::contacts::{Folded, KnownTrust, Source, fold_answers};
 
 const LOWER_VERSION: u64 = 200;
 const HIGHER_VERSION: u64 = 256;
@@ -46,7 +46,14 @@ fn fold_in(order: [u64; 2]) -> (u64, WorkCounts) {
         .collect();
 
     work_count::reset();
-    let folded = fold_answers(Source::Served, None, &alice.account_id(), &served);
+    let folded = fold_answers(
+        Source::Served,
+        None,
+        KnownTrust::default(),
+        &alice.account_id(),
+        &served,
+    )
+    .result;
     let counts = work_count::take();
 
     let Ok(Folded::Changed { contact, refusal }) = folded else {

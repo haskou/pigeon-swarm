@@ -24,6 +24,7 @@ use pigeon_sdk::{
 use super::grants::{Contact, network, node};
 use crate::support::{message, recording_connector::Recording};
 
+mod identity_change;
 mod nodes;
 
 const WAIT: Duration = Duration::from_secs(30);

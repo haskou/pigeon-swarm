@@ -107,6 +107,7 @@ fn every_records_refusal_is_classed_by_the_error_it_carries() {
             SdkError::GrantNotSent(GrantRefusal::NotACorrespondent),
             RETRYABLE,
         ),
+        (SdkError::VerifiedIdentityChanged, RETRYABLE),
     ];
     for (error, class) in rows {
         receive_row(&ReceiveError::Records(error), class);

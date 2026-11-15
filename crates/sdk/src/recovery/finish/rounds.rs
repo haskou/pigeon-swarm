@@ -63,6 +63,7 @@ impl Unfinished {
             identity_doc,
             identity_doc_bytes,
             list: _,
+            environment: _,
         } = candidate;
         Self {
             account: Account::for_device(

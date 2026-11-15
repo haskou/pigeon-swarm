@@ -2,8 +2,9 @@
 //! The owner device publishes the merged `DeviceList` v+1 (ADR 0014 section 5,
 //! follow-up F6; card PS-593): the `sdk` against the real `pigeon-node` binary
 //! over TCP on the loopback address. The seed, the records, the signatures, the
-//! profile (Argon2id at its production cost) and the node's checks (the floor,
-//! the stale rule, the revival rule) are the real ones. Other devices of the
+//! profile (Argon2id at the test cost of ADR 0002 section 2.3, amendment
+//! 2026-11-10) and the node's checks (the floor, the stale rule, the revival
+//! rule) are the real ones. Other devices of the
 //! account, and the relays that deliver their lists, are played by signing
 //! `DeviceList`s with the account's keys, which is what any device that holds
 //! the seed can do.
@@ -88,7 +89,11 @@ impl Owner {
         let seed = seed.canonical;
         let directory = tempfile::tempdir().unwrap();
         let identity = confirmed
-            .open_profile(&directory.path().join("owner.db"), PASSWORD.as_bytes())
+            .open_profile_in(
+                &directory.path().join("owner.db"),
+                PASSWORD.as_bytes(),
+                super::support::test_cost_environment(),
+            )
             .unwrap();
         identity
             .publish(
@@ -595,7 +600,11 @@ async fn a_device_that_published_nothing_has_no_list_to_merge() {
     let (confirmed, _) = confirm_new_identity();
     let directory_path = tempfile::tempdir().unwrap();
     let identity = confirmed
-        .open_profile(&directory_path.path().join("owner.db"), PASSWORD.as_bytes())
+        .open_profile_in(
+            &directory_path.path().join("owner.db"),
+            PASSWORD.as_bytes(),
+            super::support::test_cost_environment(),
+        )
         .unwrap();
 
     let (mut directory, publishes) = counting(&address).await;

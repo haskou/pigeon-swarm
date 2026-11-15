@@ -16,7 +16,6 @@ pub mod raw_mailbox_responder;
 pub mod recording_connector;
 
 use std::{
-    fs::{File, OpenOptions},
     path::PathBuf,
     sync::{Arc, OnceLock},
     time::Duration,
@@ -41,7 +40,7 @@ use pigeon_platform::monotonic::ManualMonotonicClock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     DatabaseVault, DeviceState, InboxOutcome, MailboxVault as _, Profile, UserAuthorization,
-    linking::LinkingGuard, port::SendPermit,
+    linking::LinkingGuard, new_device_draft::DraftEnvironment, port::SendPermit,
 };
 use pigeon_store::database::Database;
 
@@ -53,19 +52,16 @@ impl MemoryProbe for UnknownMemory {
     }
 }
 
-/// Serializes the 256 MiB Argon2 matrices across test processes (the same
-/// lock file as `pigeon-crypto`'s tests, handbook "Toolchain").
-fn exclusive_memory_lock() -> File {
-    let mut options = OpenOptions::new();
-    options.create(true).truncate(false).write(true);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reviewed site (PS-868): the lock file of the heavy tests, not a file of a profile"
-    )]
-    let opened = options.open(std::env::temp_dir().join("pigeon-crypto-argon2-heavy.lock"));
-    let file = opened.unwrap();
-    file.lock().unwrap();
-    file
+/// The environment of every profile, recovery and identity an integration
+/// test opens when its subject is not the Argon2id cost: the default
+/// environment of the product entries ([`DraftEnvironment::for_open`]) with the
+/// test cost of ADR 0002 section 2.3 (amendment 2026-11-10), which only the
+/// `test-support` build of `pigeon-crypto` can name. Only the cost moves; the
+/// memory reading, the clocks, the T1 store and the raise attempt stay the
+/// product's. A test whose assertion depends on the product cost (holder
+/// SL-HOLD-DOUBLES, rule R-REAL) opens through the default entries instead.
+pub fn test_cost_environment() -> DraftEnvironment {
+    DraftEnvironment::for_open().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
 }
 
 /// The password of the profiles of [`confirmed_profile_for_seed`].
@@ -73,20 +69,21 @@ pub const CONFIRMATION_PASSWORD: &[u8] = b"sdk test confirmation password";
 
 /// A real profile of the account of `seed_text` and its password
 /// confirmation, made the way the product makes them: the password typed again
-/// (`Profile::authorize`, Argon2id at its production cost, twice). The account
-/// is the one `Account::from_seed_bytes` gives, device id 1. The profile is
-/// what `ExistingDevice::send` runs the removed-state refusal on (ADR 0027
-/// section 2.4); keep the folder for as long as the profile is used.
+/// (`Profile::authorize`, Argon2id at the cost of the profile, here the test
+/// cost of [`test_cost_environment`], twice). The account is the one
+/// `Account::from_seed_bytes` gives, device id 1. The profile is what
+/// `ExistingDevice::send` runs the removed-state refusal on (ADR 0027 section
+/// 2.4); keep the folder for as long as the profile is used.
 pub fn confirmed_profile_for_seed(
     seed_text: &[u8],
 ) -> (tempfile::TempDir, Profile, UserAuthorization) {
     const PASSWORD: &[u8] = CONFIRMATION_PASSWORD;
-    let _lock = exclusive_memory_lock();
     let directory = tempfile::tempdir().unwrap();
-    let profile = Profile::open_or_create(
+    let profile = Profile::open_or_create_in(
         &directory.path().join("confirmation.db"),
         PASSWORD,
         seed_text,
+        &test_cost_environment(),
     )
     .unwrap();
     let authorization = profile.authorize(PASSWORD).unwrap();
@@ -222,16 +219,17 @@ pub struct LinkingHolder {
 }
 
 impl LinkingHolder {
-    /// A holder whose state reads `clock` and times the wait on `monotonic`.
+    /// A holder whose state reads `clock` and times the wait on `monotonic`,
+    /// its profile at the test cost ([`test_cost_environment`]).
     pub fn new(clock: Arc<dyn Clock>, monotonic: Arc<dyn MonotonicClock>) -> Self {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
-        let profile = Profile::open_or_create_on_clocks(
+        let profile = Profile::open_or_create_on_clocks_in(
             &directory.path().join("holder.db"),
             b"sdk test holder password",
             HOLDER_SEED,
             clock,
             monotonic,
+            &test_cost_environment(),
         )
         .unwrap();
         Self {

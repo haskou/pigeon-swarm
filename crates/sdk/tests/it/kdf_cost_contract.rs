@@ -15,7 +15,10 @@
 //! The canaries of [`production`] pin the product side: a profile made by any
 //! default entry carries the floor tuple of ADR 0002 section 2.3 in its stored
 //! header, and a key file written at the test cost is refused by every default
-//! entry before any key is derived. `production` derives at the product cost,
+//! entry before any key is derived. The default entry of a recovery
+//! (`begin_recovery`, whose candidate carries its environment to every step) is
+//! one of them, on a real `pigeon-node` that holds test account A; `test_cost`
+//! proves the carry of `begin_recovery_in`. `production` derives at the product cost,
 //! so it is in the `argon2-heavy` group of `.config/nextest.toml`; `test_cost`
 //! derives at the test cost and runs outside it.
 
@@ -27,23 +30,33 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use pigeon_core::account::Account;
 use pigeon_crypto::{
     device::DeviceId,
+    device_auth::DeviceAuthKey,
     error::LocalProtectionError,
+    identity_records::{RecordSigner, device_list::DeviceSet},
     kdf::cost::{KdfCost, test_cost::policy as test_cost_policy},
     mothers,
+    registration_id::RegistrationId,
 };
+use pigeon_net::directory::RecordKind;
 use pigeon_platform::{
     clock::SystemClock,
     memory::{MemInfo, MemoryProbe},
     monotonic::ManualMonotonicClock,
 };
 use pigeon_sdk::{
-    Profile, ProfileError, UnlockBudget,
+    Libp2pConnector, NetworkId, Profile, ProfileError, RecoveryError, UnlockBudget,
+    directory::DirectoryClient,
     new_device_draft::DraftEnvironment,
+    port::DirectoryConnector,
     profile::{FirstRunChoice, KeyProtection},
+    recovery::{GateResult, RecoveryCandidate, begin_recovery, begin_recovery_in},
 };
 use pigeon_store::error::StoreError;
+
+use crate::support::{self, node_process::NodeProcess};
 
 const PASSWORD: &[u8] = b"kdf cost contract password";
 const NEW_PASSWORD: &[u8] = b"kdf cost contract new password";
@@ -237,6 +250,96 @@ fn is_malformed_key_file<T>(result: &Result<T, ProfileError>) -> bool {
     )
 }
 
+/// The network the node of the recovery canaries serves, and its hexadecimal
+/// for the node's `--served-network` flag.
+const NETWORK: &[u8] = b"public";
+const NETWORK_HEX: &str = "7075626c6963";
+/// One-time prekeys a recovery of these tests publishes.
+const RECOVERY_PREKEYS: usize = 1;
+
+/// The seed of test account A as a recovery takes it: its 64 canonical
+/// characters.
+fn typed_seed_a() -> &'static str {
+    std::str::from_utf8(mothers::provisioning_a()).unwrap()
+}
+
+/// A real node that holds the `IdentityDoc` and a `DeviceList` v1 of test
+/// account A, which lists a first device (id 1) under a fresh key: what a
+/// recovery of that account finds. The records are signed with the account's
+/// keys, as any holder of the seed can.
+fn node_with_account_a(runtime: &tokio::runtime::Runtime) -> (NodeProcess, String) {
+    let node = NodeProcess::spawn_with(&[
+        "--allow-new-identities",
+        "--max-identities",
+        "10",
+        "--served-network",
+        NETWORK_HEX,
+    ]);
+    let address = node.address();
+    let account =
+        Account::from_seed_bytes(mothers::provisioning_a(), RegistrationId::generate()).unwrap();
+    let identity = account.identity().unwrap();
+    let identity_pq = account.identity_pq().unwrap();
+    let doc = RecordSigner::new(&identity, &identity_pq)
+        .unwrap()
+        .identity_doc(1, vec![NetworkId::new(NETWORK.to_vec()).unwrap()])
+        .unwrap();
+    let first_key = DeviceAuthKey::generate_for_tests()
+        .unwrap()
+        .public_key()
+        .unwrap();
+    let mut devices = DeviceSet::new();
+    devices.add(DeviceId::new(1).unwrap(), first_key).unwrap();
+    let list = support::signed_device_list(&account, 1, &devices);
+    runtime.block_on(async {
+        let sender = support::TestSender::new();
+        let mut directory =
+            DirectoryClient::new(Libp2pConnector.connect_directory(&address).await.unwrap());
+        directory
+            .publish_record(RecordKind::IdentityDoc, doc, sender.permit())
+            .await
+            .unwrap();
+        directory
+            .publish_record(RecordKind::DeviceList, list, sender.permit())
+            .await
+            .unwrap();
+    });
+    (node, address)
+}
+
+/// The candidate of test account A at `address`, from the default entry.
+fn default_candidate(runtime: &tokio::runtime::Runtime, address: &str) -> RecoveryCandidate {
+    runtime
+        .block_on(begin_recovery(&Libp2pConnector, address, typed_seed_a()))
+        .unwrap()
+}
+
+/// Activates `candidate` at `database` and drops the recovered identity.
+fn activate_at(
+    runtime: &tokio::runtime::Runtime,
+    candidate: RecoveryCandidate,
+    database: &Path,
+) -> Result<(), RecoveryError> {
+    runtime
+        .block_on(candidate.activate(
+            &Libp2pConnector,
+            database,
+            PASSWORD,
+            RECOVERY_PREKEYS,
+            &SystemClock,
+        ))
+        .map(drop)
+}
+
+fn is_malformed_key_file_of_a_recovery<T>(result: &Result<T, RecoveryError>) -> bool {
+    matches!(
+        result,
+        Err(RecoveryError::Profile(ProfileError::Store(
+            StoreError::KeyFileMalformed
+        )))
+    )
+}
+
 /// The contract at the product cost, and the canaries of the default entries.
 mod production {
     use super::*;
@@ -266,6 +369,24 @@ mod production {
                 "{entry} writes the floor tuple"
             );
         }
+    }
+
+    /// The default entry of a recovery writes the floor tuple too: the profile
+    /// its activation makes, on a real node. A test of its own, apart from the
+    /// entries above, because it starts a node.
+    #[test]
+    fn the_default_recovery_entry_writes_the_floor_header() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (_node, address) = node_with_account_a(&runtime);
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("recovered.db");
+        activate_at(&runtime, default_candidate(&runtime, &address), &database)
+            .unwrap_or_else(|error| panic!("begin_recovery: {error}"));
+        assert_eq!(
+            stored_tuple(&database),
+            FLOOR,
+            "begin_recovery writes the floor tuple"
+        );
     }
 
     /// A key file written at the test cost is refused by every default entry
@@ -309,6 +430,85 @@ mod production {
                 FirstRunChoice::FollowSelection,
             )),
             "check_new_with_choice refuses a test-cost key file"
+        );
+        assert_eq!(
+            std::fs::read(key_file_of(&database)).unwrap(),
+            written,
+            "the key file is left as it was"
+        );
+    }
+
+    /// A recovery begun by the default entry refuses a profile of its account
+    /// written at the test cost in every step that opens or creates one (the
+    /// stuck exit's preview, the resume, the finishing, the giving up and the
+    /// activation): the header is read before any key is derived, and the key
+    /// file is left as it was.
+    #[test]
+    fn a_test_cost_profile_is_refused_by_the_default_recovery_entry() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (_node, address) = node_with_account_a(&runtime);
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("recovered.db");
+        drop(
+            Profile::open_or_create_as_device_in(
+                &database,
+                PASSWORD,
+                mothers::provisioning_a(),
+                DeviceId::new(2).unwrap(),
+                &quiet_environment_at(test_cost_policy()),
+            )
+            .unwrap(),
+        );
+        let written = std::fs::read(key_file_of(&database)).unwrap();
+
+        let candidate = default_candidate(&runtime, &address);
+        assert!(
+            is_malformed_key_file_of_a_recovery(
+                &candidate.preview_stuck_publication(&database, PASSWORD)
+            ),
+            "preview_stuck_publication refuses a test-cost key file"
+        );
+        assert!(
+            is_malformed_key_file_of_a_recovery(&runtime.block_on(candidate.resume(
+                &Libp2pConnector,
+                &database,
+                PASSWORD,
+                RECOVERY_PREKEYS,
+                &SystemClock,
+            ))),
+            "resume refuses a test-cost key file"
+        );
+        assert!(
+            is_malformed_key_file_of_a_recovery(&runtime.block_on(
+                default_candidate(&runtime, &address).finish(
+                    &Libp2pConnector,
+                    &database,
+                    PASSWORD,
+                    GateResult::PasswordVerified,
+                    RECOVERY_PREKEYS,
+                    &SystemClock,
+                )
+            )),
+            "finish refuses a test-cost key file"
+        );
+        assert!(
+            is_malformed_key_file_of_a_recovery(&runtime.block_on(
+                default_candidate(&runtime, &address).give_up(
+                    &Libp2pConnector,
+                    &database,
+                    PASSWORD,
+                    GateResult::PasswordVerified,
+                )
+            )),
+            "give_up refuses a test-cost key file"
+        );
+        assert!(
+            is_malformed_key_file_of_a_recovery(&activate_at(
+                &runtime,
+                default_candidate(&runtime, &address),
+                &database
+            )),
+            "activate refuses a test-cost key file"
         );
         assert_eq!(
             std::fs::read(key_file_of(&database)).unwrap(),
@@ -396,6 +596,48 @@ mod test_cost {
             ),
             Err(ProfileError::AlreadyExists)
         ));
+        assert_eq!(stored_tuple(&database), TEST_TUPLE);
+    }
+
+    /// A recovery begun in an environment keeps it: the profile its
+    /// activation makes is at the test tuple, and the resume of that profile
+    /// in the same environment opens it (and finds the recovery complete).
+    #[test]
+    fn a_recovery_begun_at_the_test_cost_makes_its_profile_at_the_test_cost() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (_node, address) = node_with_account_a(&runtime);
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("recovered.db");
+        let begin = || {
+            runtime
+                .block_on(begin_recovery_in(
+                    &Libp2pConnector,
+                    &address,
+                    typed_seed_a(),
+                    environment(),
+                ))
+                .unwrap()
+        };
+
+        activate_at(&runtime, begin(), &database).unwrap();
+        assert_eq!(stored_tuple(&database), TEST_TUPLE);
+
+        let resumed = runtime.block_on(begin().resume(
+            &Libp2pConnector,
+            &database,
+            PASSWORD,
+            RECOVERY_PREKEYS,
+            &SystemClock,
+        ));
+        assert!(
+            matches!(
+                resumed,
+                Err(RecoveryError::Sdk(pigeon_sdk::error::SdkError::Store(
+                    StoreError::PrivatePrekeysAlreadyHeld
+                )))
+            ),
+            "the resume opened the test-cost profile and refused a second publication"
+        );
         assert_eq!(stored_tuple(&database), TEST_TUPLE);
     }
 }

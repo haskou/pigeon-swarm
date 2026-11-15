@@ -58,10 +58,12 @@ use crate::{
     error::SdkError,
     port::{DirectoryConnector, DirectoryNode},
     profile::{
-        FirstRunChoice, KeyProtection, Profile, ProfileError, own_records::PublishedRecords,
+        FirstRunChoice, KeyProtection, Profile, ProfileError, environment::DraftEnvironment,
+        own_records::PublishedRecords,
     },
 };
 
+mod open_in;
 mod reconcile;
 mod revoke;
 
@@ -179,15 +181,12 @@ impl ConfirmedIdentity {
         password: &[u8],
         choice: FirstRunChoice,
     ) -> Result<DeviceIdentity, ProfileError> {
-        let profile = Profile::open_or_create_with_seed_and_choice(
+        self.open_profile_with_choice_in(
             database_path,
             password,
-            &self.seed,
             choice,
-        )?;
-        let registration_id = profile.device().registration_id();
-        let account = Account::for_device(self.seed, profile.device_id(), registration_id);
-        Ok(DeviceIdentity { account, profile })
+            DraftEnvironment::for_open(),
+        )
     }
 }
 

@@ -35,7 +35,10 @@
 # cost), the raise tests of the sdk unit tests (`profile::environment::tests`,
 # `profile::tests::raise`, `profile::tests::key_protection::raise`: the test cost
 # never raises), one open of `pigeon-store` (`production_cost`) and the `pigeon-cli`
-# tests, which spawn the binary or call the product constructors. Every other
+# tests, which spawn the binary or call the product constructors. A module whose
+# tests pass the test cost to the `_in` entries leaves the filter (holder
+# SL-HOLD-DOUBLES); of `recovery::` only the race of two activations (its window is
+# the Argon2id run) and the canary of the production tuple stay. Every other
 # test of `pigeon-sdk` and `pigeon-store` runs the test cost (ADR
 # 0002 section 2.3, amendment 2026-11-10: `m` = 64 MiB, `t` = 1) outside any
 # group, in parallel with the others. A test that derives at the production cost
@@ -147,7 +150,8 @@ filter = """
     binary(argon2id_raise_on_open) | binary(node_wire) | binary(os_keychain_profile_daemon)
     | (binary(it) & (
         test(/^linking_existing_device::/) | test(/^linking_new_device::/)
-        | test(/^linking_provisioning::/) | test(/^recovery::/)
+        | test(/^linking_provisioning::/)
+        | test(/^recovery::resume::race::/) | test(/^recovery::production_tuple::/)
         | test(/^grants::/) | test(/^linked_correspondents::/)
         | test(/^messenger::/) | test(/^send::/)
         | test(/^kdf_cost_contract::production::/)

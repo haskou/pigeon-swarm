@@ -118,7 +118,12 @@ impl RecoveryCandidate {
         database_path: &Path,
         password: &[u8],
     ) -> Result<RemovalPreview, RecoveryError> {
-        let profile = Profile::open_unconfirmed_with_seed(database_path, password, &self.seed)?;
+        let profile = Profile::open_unconfirmed_with_seed(
+            database_path,
+            password,
+            &self.seed,
+            &self.environment,
+        )?;
         require_stuck(&profile)?;
         Ok(profile.removal_preview()?)
     }
@@ -158,7 +163,12 @@ impl RecoveryCandidate {
         clock: &dyn Clock,
     ) -> Result<StuckExit, RecoveryError> {
         gate.require()?;
-        let profile = Profile::open_unconfirmed_with_seed(database_path, password, &self.seed)?;
+        let profile = Profile::open_unconfirmed_with_seed(
+            database_path,
+            password,
+            &self.seed,
+            &self.environment,
+        )?;
         let now = profile.removal_preview()?;
         if !preview.binds_to(&now) {
             return Err(RecoveryError::PreviewForAnotherProfile);

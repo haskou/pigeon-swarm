@@ -257,9 +257,10 @@ async fn a_restart_finds_the_mailbox_registered_and_the_node_still_serves_it_wit
     drop(bob);
 
     // The restart: the same file, opened again.
-    let bob = Profile::open(
+    let bob = Profile::open_existing_in(
         &directory.path().join("confirmation.db"),
         support::CONFIRMATION_PASSWORD,
+        &support::test_cost_environment(),
     )
     .unwrap();
     let messenger = Messenger::new(Libp2pConnector, &bob, Arc::new(SystemClock)).unwrap();

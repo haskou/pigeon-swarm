@@ -46,11 +46,16 @@ impl Stuck {
 
     /// The preview a user reads before the exit.
     async fn preview(&self) -> RemovalPreview {
-        begin_recovery(&Libp2pConnector, &self.address, &self.first.seed)
-            .await
-            .unwrap()
-            .preview_stuck_publication(&self.path(), PASSWORD.as_bytes())
-            .unwrap()
+        begin_recovery_in(
+            &Libp2pConnector,
+            &self.address,
+            &self.first.seed,
+            support::test_cost_environment(),
+        )
+        .await
+        .unwrap()
+        .preview_stuck_publication(&self.path(), PASSWORD.as_bytes())
+        .unwrap()
     }
 }
 
@@ -79,9 +84,14 @@ async fn stopped_at_the_bundle_step() -> Stuck {
 /// The key of the profile at `path`, as the profile lists it. The profile is
 /// closed again when this returns.
 fn key_of_the_profile(seed: &str, path: &Path) -> DeviceAuthPublicKey {
-    let profile =
-        Profile::open_or_create_as_device(path, PASSWORD.as_bytes(), seed.as_bytes(), id(2))
-            .unwrap();
+    let profile = Profile::open_or_create_as_device_in(
+        path,
+        PASSWORD.as_bytes(),
+        seed.as_bytes(),
+        id(2),
+        &support::test_cost_environment(),
+    )
+    .unwrap();
     profile.device().auth_key().public_key().unwrap()
 }
 
@@ -94,9 +104,14 @@ fn signed_at(kept: &DirectoryRequest, version: u64, seed: &str, path: &Path) -> 
     };
     let mut later = *kept;
     later.version = version;
-    let profile =
-        Profile::open_or_create_as_device(path, PASSWORD.as_bytes(), seed.as_bytes(), id(2))
-            .unwrap();
+    let profile = Profile::open_or_create_as_device_in(
+        path,
+        PASSWORD.as_bytes(),
+        seed.as_bytes(),
+        id(2),
+        &support::test_cost_environment(),
+    )
+    .unwrap();
     let signature = profile
         .device()
         .auth_key()
@@ -133,17 +148,22 @@ async fn exit_via<C: DirectoryConnector>(
     gate: GateResult,
     preview: RemovalPreview,
 ) -> Result<StuckExit, RecoveryError> {
-    begin_recovery(&Libp2pConnector, &stuck.address, &stuck.first.seed)
-        .await?
-        .give_up_stuck_publication(
-            connector,
-            &stuck.path(),
-            PASSWORD.as_bytes(),
-            gate,
-            preview,
-            &SystemClock,
-        )
-        .await
+    begin_recovery_in(
+        &Libp2pConnector,
+        &stuck.address,
+        &stuck.first.seed,
+        support::test_cost_environment(),
+    )
+    .await?
+    .give_up_stuck_publication(
+        connector,
+        &stuck.path(),
+        PASSWORD.as_bytes(),
+        gate,
+        preview,
+        &SystemClock,
+    )
+    .await
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -336,12 +356,17 @@ async fn a_published_profile_is_not_stuck() {
             .unwrap(),
     );
 
-    let error = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap()
-        .preview_stuck_publication(&recovered_path(&directory), PASSWORD.as_bytes())
-        .err()
-        .unwrap();
+    let error = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap()
+    .preview_stuck_publication(&recovered_path(&directory), PASSWORD.as_bytes())
+    .err()
+    .unwrap();
 
     assert!(
         matches!(error, RecoveryError::PublicationNotStuck),

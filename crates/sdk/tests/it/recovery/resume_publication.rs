@@ -21,7 +21,13 @@ pub(super) async fn resume_with<C: DirectoryConnector>(
     path: &Path,
     count: usize,
 ) -> Result<pigeon_sdk::Recovered, RecoveryError> {
-    let candidate = begin_recovery(&Libp2pConnector, address, seed).await?;
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        address,
+        seed,
+        support::test_cost_environment(),
+    )
+    .await?;
     candidate
         .resume(connector, path, PASSWORD.as_bytes(), count, &SystemClock)
         .await
@@ -280,11 +286,12 @@ async fn a_resume_ignores_a_new_prekey_count_and_sends_the_kept_batch() {
 
 /// Opens the profile a recovery left in `directory`, as the next start does.
 pub(super) fn open_recovered(directory: &tempfile::TempDir, seed: &str) -> Profile {
-    Profile::open_or_create_as_device(
+    Profile::open_or_create_as_device_in(
         &recovered_path(directory),
         PASSWORD.as_bytes(),
         seed.as_bytes(),
         id(2),
+        &support::test_cost_environment(),
     )
     .unwrap()
 }
@@ -571,9 +578,14 @@ async fn a_finishing_stopped_at_the_bundle_is_ended_by_a_resume_with_the_same_by
     // The list is at the node, its answer was lost: the listing is unconfirmed.
     stopped_by(Fault::LoseListAnswer, &address, &first, &directory).await;
     let finishing = FaultConnector::new(Fault::RefuseBundle);
-    let candidate = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap();
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap();
     let error = candidate
         .finish(
             &finishing,
@@ -590,20 +602,25 @@ async fn a_finishing_stopped_at_the_bundle_is_ended_by_a_resume_with_the_same_by
     let refused = finishing.bundles_sent();
     assert_eq!(refused.len(), 1);
     // The listing was confirmed on the way: the finishing no longer applies.
-    let again = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap()
-        .finish(
-            &FaultConnector::new(Fault::Forward),
-            &recovered_path(&directory),
-            PASSWORD.as_bytes(),
-            GateResult::PasswordVerified,
-            PREKEYS,
-            &SystemClock,
-        )
-        .await
-        .err()
-        .unwrap();
+    let again = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap()
+    .finish(
+        &FaultConnector::new(Fault::Forward),
+        &recovered_path(&directory),
+        PASSWORD.as_bytes(),
+        GateResult::PasswordVerified,
+        PREKEYS,
+        &SystemClock,
+    )
+    .await
+    .err()
+    .unwrap();
     assert!(matches!(again, RecoveryError::ListingAlreadyConfirmed));
     let connector = FaultConnector::new(Fault::Forward);
 
@@ -627,11 +644,12 @@ async fn a_resume_on_a_profile_no_recovery_made_is_refused_before_any_request() 
     // The profile of a device that was not made by a recovery (a linked new
     // device, for example), at the id the list gives a new device.
     drop(
-        Profile::open_or_create_as_device(
+        Profile::open_or_create_as_device_in(
             &recovered_path(&directory),
             PASSWORD.as_bytes(),
             first.seed.as_bytes(),
             id(2),
+            &support::test_cost_environment(),
         )
         .unwrap(),
     );
@@ -782,7 +800,14 @@ async fn a_profile_with_a_publication_in_progress_opens_as_an_identity_and_still
 
     // The listing is confirmed, so the profile opens as the identity of a
     // device; the publication in progress does not stand in the way.
-    drop(Profile::open(&recovered_path(&directory), PASSWORD.as_bytes()).unwrap());
+    drop(
+        Profile::open_existing_in(
+            &recovered_path(&directory),
+            PASSWORD.as_bytes(),
+            &support::test_cost_environment(),
+        )
+        .unwrap(),
+    );
     let connector = FaultConnector::new(Fault::Forward);
     let recovered = resume_over(
         &connector,

@@ -16,7 +16,8 @@ use pigeon_store::{
 };
 
 use super::{
-    Environment, OpenMode, Profile, ProfileError, device_id,
+    Environment, Profile, ProfileError, device_id,
+    environment::DraftEnvironment,
     key_protection::{FirstRunChoice, write_new_key_files},
 };
 
@@ -75,47 +76,31 @@ impl Profile {
         choice: FirstRunChoice,
     ) -> Result<Self, ProfileError> {
         let seed = Seed::from_provisioning(seed_bytes)?;
-        Self::open_or_create_with_seed_and_choice(database_path, password, &seed, choice)
+        Self::open_or_create_with_seed_and_choice(
+            database_path,
+            password,
+            &seed,
+            choice,
+            DraftEnvironment::for_open(),
+        )
     }
 
     /// As [`Profile::open_or_create_with_choice`], for a seed that is already
-    /// parsed.
+    /// parsed, in `environment` with `choice` as its first-run choice: the
+    /// profile keeps the Argon2id cost of `environment`.
     pub(crate) fn open_or_create_with_seed_and_choice(
         database_path: &Path,
         password: &[u8],
         seed: &Seed,
         choice: FirstRunChoice,
+        environment: DraftEnvironment,
     ) -> Result<Self, ProfileError> {
         Self::open_in(
             database_path,
             password,
             seed,
             &PlatformFiles,
-            &Environment::for_open().with_first_run_choice(choice),
-        )
-    }
-
-    /// The profile of a recovering device at `database_path` with `device_id`
-    /// (as `Profile::create_with_seed_as_device`), with the caller's first-run
-    /// choice.
-    ///
-    /// # Errors
-    /// As [`Profile::open_or_create_with_choice`] for a new profile, and
-    /// [`ProfileError::AlreadyExists`].
-    pub(crate) fn create_as_device_with_choice(
-        database_path: &Path,
-        password: &[u8],
-        seed: &Seed,
-        device_id: DeviceId,
-        choice: FirstRunChoice,
-    ) -> Result<Self, ProfileError> {
-        Self::open_in_as(
-            database_path,
-            password,
-            seed,
-            (Some(device_id), OpenMode::CreateNew),
-            &PlatformFiles,
-            &Environment::for_open().with_first_run_choice(choice),
+            environment.with_first_run_choice(choice).environment(),
         )
     }
 }

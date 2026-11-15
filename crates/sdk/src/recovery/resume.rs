@@ -127,7 +127,12 @@ impl RecoveryCandidate {
         one_time_prekeys: usize,
         clock: &dyn Clock,
     ) -> Result<Recovered, RecoveryError> {
-        let profile = Profile::open_unconfirmed_with_seed(database_path, password, &self.seed)?;
+        let profile = Profile::open_unconfirmed_with_seed(
+            database_path,
+            password,
+            &self.seed,
+            &self.environment,
+        )?;
         if !profile.made_by_recovery()? {
             return Err(RecoveryError::NotARecoveryLeftover);
         }

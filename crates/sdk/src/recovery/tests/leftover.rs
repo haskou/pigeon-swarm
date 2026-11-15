@@ -55,7 +55,14 @@ async fn candidate() -> RecoveryCandidate {
 fn recovery_profile(directory: &tempfile::TempDir) -> (std::path::PathBuf, Profile) {
     let path = directory.path().join("profile.db");
     let seed = Seed::from_provisioning(SEED.as_bytes()).unwrap();
-    let profile = Profile::create_with_seed_as_device(&path, PASSWORD, &seed, id(2)).unwrap();
+    let profile = Profile::create_with_seed_as_device(
+        &path,
+        PASSWORD,
+        &seed,
+        id(2),
+        &crate::profile::environment::DraftEnvironment::for_open(),
+    )
+    .unwrap();
     (path, profile)
 }
 

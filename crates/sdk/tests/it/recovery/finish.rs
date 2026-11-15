@@ -27,7 +27,13 @@ async fn finish_gated<C: DirectoryConnector>(
     path: &Path,
     gate: GateResult,
 ) -> Result<Finish, RecoveryError> {
-    let candidate = begin_recovery(&Libp2pConnector, address, seed).await?;
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        address,
+        seed,
+        support::test_cost_environment(),
+    )
+    .await?;
     candidate
         .finish(
             connector,
@@ -47,7 +53,13 @@ async fn give_up_via<C: DirectoryConnector>(
     path: &Path,
     gate: GateResult,
 ) -> Result<Removal, RecoveryError> {
-    let candidate = begin_recovery(&Libp2pConnector, address, seed).await?;
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        address,
+        seed,
+        support::test_cost_environment(),
+    )
+    .await?;
     candidate
         .give_up(connector, path, PASSWORD.as_bytes(), gate)
         .await
@@ -122,11 +134,12 @@ async fn the_next_start_confirms_a_list_the_node_took_and_goes_on_with_the_bundl
     assert_eq!(served_list(&address, &first.seed).await.version(), 2);
     // The profile is a usable identity now: the mark is cleared.
     drop(recovered);
-    let reopened = Profile::open_or_create_as_device(
+    let reopened = Profile::open_or_create_as_device_in(
         &recovered_path(&directory),
         PASSWORD.as_bytes(),
         first.seed.as_bytes(),
         id(2),
+        &support::test_cost_environment(),
     )
     .unwrap();
     assert_eq!(reopened.device_id(), id(2));
@@ -166,9 +179,14 @@ async fn a_next_start_whose_id_another_key_took_revokes_the_key_above_the_kept_v
     let (_node, address) = node();
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
-    let candidate = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap();
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap();
     // A sibling takes id 2 at v2 before this recovery publishes: its v2 is
     // `STALE`, the served list holds the id, and the recovery ends with the
     // kept v2 (which lists its key under id 2) in the profile.
@@ -449,11 +467,12 @@ async fn a_profile_that_kept_no_list_and_was_not_made_by_a_recovery_is_not_remov
     for giving_up in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         drop(
-            Profile::open_or_create_as_device(
+            Profile::open_or_create_as_device_in(
                 &recovered_path(&directory),
                 PASSWORD.as_bytes(),
                 first.seed.as_bytes(),
                 id(2),
+                &support::test_cost_environment(),
             )
             .unwrap(),
         );
@@ -501,9 +520,14 @@ async fn the_finishing_and_the_giving_up_unlock_the_profile_with_the_password_wh
     let directory = tempfile::tempdir().unwrap();
     lost_answer(&address, &first, &directory).await;
     let connector = FaultConnector::new(Fault::Forward);
-    let candidate = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap();
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap();
     let finishing = candidate
         .finish(
             &connector,
@@ -516,9 +540,14 @@ async fn the_finishing_and_the_giving_up_unlock_the_profile_with_the_password_wh
         .await
         .err()
         .unwrap();
-    let candidate = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap();
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap();
     let giving_up = candidate
         .give_up(
             &connector,
@@ -584,11 +613,12 @@ async fn the_resume_confirms_the_listing_of_a_marked_profile_on_the_list_the_nod
 
     drop(recovered);
     // The mark is cleared: the profile opens as an identity.
-    Profile::open_or_create_as_device(
+    Profile::open_or_create_as_device_in(
         &recovered_path(&directory),
         PASSWORD.as_bytes(),
         first.seed.as_bytes(),
         id(2),
+        &support::test_cost_environment(),
     )
     .unwrap();
 }

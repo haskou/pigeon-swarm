@@ -71,7 +71,13 @@ impl Disk {
     /// unconfirmed mark says.
     fn open_unconfirmed(&self) -> Profile {
         let seed = pigeon_crypto::seed::Seed::from_provisioning(self.seed).unwrap();
-        Profile::open_unconfirmed_with_seed(&self.path, PASSWORD.as_bytes(), &seed).unwrap()
+        Profile::open_unconfirmed_with_seed(
+            &self.path,
+            PASSWORD.as_bytes(),
+            &seed,
+            &crate::profile::environment::DraftEnvironment::for_open(),
+        )
+        .unwrap()
     }
 }
 

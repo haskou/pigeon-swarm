@@ -24,8 +24,7 @@ use pigeon_store::{
 };
 
 use super::{
-    Environment, OpenMode, Profile, ProfileError, environment::DraftEnvironment, recovery_mark,
-    stored_seed,
+    OpenMode, Profile, ProfileError, environment::DraftEnvironment, recovery_mark, stored_seed,
 };
 
 /// The name of the record in the database. The new device's draft writes the
@@ -84,7 +83,9 @@ impl Profile {
 
     /// Creates the profile of a recovering device at `database_path` with
     /// `device_id`, for a seed that is already parsed (recovery from the seed
-    /// holds it as a `Seed` from the first moment, `crate::recovery`).
+    /// holds it as a `Seed` from the first moment, `crate::recovery`), in
+    /// `environment`: the environment the recovery was begun in, whose
+    /// Argon2id cost and first-run choice the profile takes.
     ///
     /// A path that holds a profile is refused with [`ProfileError::AlreadyExists`]
     /// and the profile there is not opened, so of two callers that race on one
@@ -100,6 +101,7 @@ impl Profile {
         password: &[u8],
         seed: &Seed,
         device_id: DeviceId,
+        environment: &DraftEnvironment,
     ) -> Result<Self, ProfileError> {
         Self::open_in_as(
             database_path,
@@ -107,7 +109,7 @@ impl Profile {
             seed,
             (Some(device_id), OpenMode::CreateNew),
             &PlatformFiles,
-            &Environment::for_open(),
+            environment.environment(),
         )
     }
 
@@ -117,7 +119,7 @@ impl Profile {
     /// recovery that kept it after a
     /// `DeviceList` may have reached a node (`own_records::listing`). Only the
     /// recovery that made the profile calls it, to finish it, give it up or
-    /// resume it.
+    /// resume it, in the environment the recovery was begun in.
     ///
     /// # Errors
     /// As [`Profile::open_or_create`] for an existing profile, and
@@ -126,6 +128,7 @@ impl Profile {
         database_path: &Path,
         password: &[u8],
         seed: &Seed,
+        environment: &DraftEnvironment,
     ) -> Result<Self, ProfileError> {
         Self::open_in_as(
             database_path,
@@ -133,7 +136,7 @@ impl Profile {
             seed,
             (None, OpenMode::OpenUnconfirmed),
             &PlatformFiles,
-            &Environment::for_open(),
+            environment.environment(),
         )
     }
 

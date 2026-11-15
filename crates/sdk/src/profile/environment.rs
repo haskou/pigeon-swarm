@@ -116,8 +116,9 @@ impl Environment {
     /// section 2.5 is never tried. On a development machine the raise made
     /// every second open of a test derive a key at 576 MiB or more after the
     /// one at 256 MiB, and stored the raised wrap (PS-650). The Argon2id is
-    /// still the real one at the production cost; the raise has its own tests,
-    /// which pass a raising environment to `open_in`.
+    /// still the real one, at the test cost of this build
+    /// ([`kdf_cost_of_this_build`]); the raise has its own tests, which pass a
+    /// raising environment at the production cost to `open_in`.
     ///
     /// The budget it was asked for is noted on this thread
     /// (`noted_budget::take`), so a unit test can see which budget an entry
@@ -336,6 +337,8 @@ const _: fn() -> DraftEnvironment = DraftEnvironment::for_open;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> DraftEnvironment =
     DraftEnvironment::with_ports;
 const _: fn(DraftEnvironment, KdfCost) -> DraftEnvironment = DraftEnvironment::with_kdf_cost;
+const _: fn(DraftEnvironment, FirstRunChoice) -> DraftEnvironment =
+    DraftEnvironment::with_first_run_choice;
 
 /// A memory reading that reports nothing: no advisory check and no raise.
 struct UnreadMemory;
@@ -398,6 +401,14 @@ impl DraftEnvironment {
     pub const fn with_kdf_cost(mut self, cost: KdfCost) -> Self {
         self.0.kdf_cost = cost;
         self
+    }
+
+    /// This environment with `choice` as the first-run choice, and nothing
+    /// else changed: the explicit input of the `_with_choice` entries that take
+    /// an environment (the recovery's activation, the confirmed identity),
+    /// never derived from an error (ADR 0008 section 2.3 rules 1 and 3).
+    pub(crate) fn with_first_run_choice(self, choice: FirstRunChoice) -> Self {
+        Self(self.0.with_first_run_choice(choice))
     }
 
     /// This environment with `wall_clock` as the clock of the root key hedge

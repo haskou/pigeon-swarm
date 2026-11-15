@@ -28,8 +28,21 @@ fn every_way_to_open_the_file_is_refused_while_a_profile_is_open() {
     let results = [
         Profile::open_or_create_as_device(&path, PASSWORD.as_bytes(), SEED, device_one()).err(),
         Profile::open(&path, PASSWORD.as_bytes()).err(),
-        Profile::create_with_seed_as_device(&path, PASSWORD.as_bytes(), &seed, device_one()).err(),
-        Profile::open_unconfirmed_with_seed(&path, PASSWORD.as_bytes(), &seed).err(),
+        Profile::create_with_seed_as_device(
+            &path,
+            PASSWORD.as_bytes(),
+            &seed,
+            device_one(),
+            &crate::profile::environment::DraftEnvironment::for_open(),
+        )
+        .err(),
+        Profile::open_unconfirmed_with_seed(
+            &path,
+            PASSWORD.as_bytes(),
+            &seed,
+            &crate::profile::environment::DraftEnvironment::for_open(),
+        )
+        .err(),
     ];
 
     for refused in results {

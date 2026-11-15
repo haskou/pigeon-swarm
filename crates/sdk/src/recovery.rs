@@ -99,7 +99,7 @@ impl TypedSeedProof {
 pub use crate::profile::RemovalPreview;
 pub use crate::profile::own_records::MAX_LISTING_ATTEMPTS;
 pub use activate::Recovered;
-pub use candidate::{RecoveryCandidate, begin_recovery};
+pub use candidate::{RecoveryCandidate, begin_recovery, begin_recovery_in};
 pub use error::RecoveryError;
 pub use finish::{Finish, Removal, StuckExit};
 pub use gate::GateResult;

@@ -3,8 +3,9 @@
 //! PS-400; ADR 0014 section 2.4, "the publisher fetches, merges and publishes
 //! v+1", follow-up F6 of section 5), on the real wire: the `sdk` against the
 //! real `pigeon-node` binary. The seed, the records, the signatures, the
-//! profile (Argon2id at its production cost) and the node's checks (the floor,
-//! the stale rule, the revival rule) are the real ones. A sibling device of the
+//! profile (Argon2id at the test cost of ADR 0002 section 2.3, amendment
+//! 2026-11-10) and the node's checks (the floor, the stale rule, the revival
+//! rule) are the real ones. A sibling device of the
 //! account, and the relay that delivers its lists, are played by signing
 //! `DeviceList`s with the account's keys, which is what any device that holds
 //! the seed can do.
@@ -316,19 +317,24 @@ async fn a_recovery_that_ended_unexplained_is_finished_once_a_sibling_publishes_
         .await
         .unwrap();
 
-    let finished = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap()
-        .finish(
-            &Libp2pConnector,
-            &recovered_path(&directory),
-            PASSWORD.as_bytes(),
-            pigeon_sdk::recovery::GateResult::PasswordVerified,
-            PREKEYS,
-            &SystemClock,
-        )
-        .await
-        .unwrap();
+    let finished = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap()
+    .finish(
+        &Libp2pConnector,
+        &recovered_path(&directory),
+        PASSWORD.as_bytes(),
+        pigeon_sdk::recovery::GateResult::PasswordVerified,
+        PREKEYS,
+        &SystemClock,
+    )
+    .await
+    .unwrap();
 
     let pigeon_sdk::recovery::Finish::Recovered(recovered) = finished else {
         panic!("the profile was removed");
@@ -350,17 +356,22 @@ async fn finish_over<C: DirectoryConnector>(
     seed: &str,
     path: &Path,
 ) -> Result<pigeon_sdk::recovery::Finish, RecoveryError> {
-    begin_recovery(&Libp2pConnector, address, seed)
-        .await?
-        .finish(
-            connector,
-            path,
-            PASSWORD.as_bytes(),
-            pigeon_sdk::recovery::GateResult::PasswordVerified,
-            PREKEYS,
-            &SystemClock,
-        )
-        .await
+    begin_recovery_in(
+        &Libp2pConnector,
+        address,
+        seed,
+        support::test_cost_environment(),
+    )
+    .await?
+    .finish(
+        connector,
+        path,
+        PASSWORD.as_bytes(),
+        pigeon_sdk::recovery::GateResult::PasswordVerified,
+        PREKEYS,
+        &SystemClock,
+    )
+    .await
 }
 
 /// A recovery that ended unexplained: the profile is kept unconfirmed and the

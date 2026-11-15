@@ -2,9 +2,13 @@
 //! Recovering an identity on a new device with the seed, on the real wire (flow
 //! F08, identity part; PS-026): the `sdk` against the real `pigeon-node` binary
 //! over TCP on the loopback address. The seed, the records, the signatures, the
-//! profile (Argon2id at its production cost) and the node's checks are the real
-//! ones. A second device of the same account is played by signing a `DeviceList`
-//! with the account's keys, which is what any device that holds the seed can do.
+//! profile (Argon2id at the test cost of ADR 0002 section 2.3, amendment
+//! 2026-11-10: the subject is the recovery, not the cost) and the node's checks
+//! are the real ones. The race of two activations and the canary of the default
+//! entries stay at the product cost (holder SL-HOLD-DOUBLES, R-REAL 1 and 6).
+//! A second device of the same account is played by signing a `DeviceList`
+//! with the account's keys, which is what any device that holds the seed can
+//! do.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -40,8 +44,9 @@ use pigeon_sdk::{
     RecoveryError, begin_recovery,
     directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
+    new_device_draft::DraftEnvironment,
     port::{DirectoryConnector, DirectoryNode, ViaClient},
-    recovery::MAX_LISTING_ATTEMPTS,
+    recovery::{MAX_LISTING_ATTEMPTS, begin_recovery_in},
     resolve_peer,
 };
 use support::displayed_seed::{SeedTexts, confirm_new_identity, new_seed_texts};
@@ -52,12 +57,27 @@ const NETWORK: &[u8] = b"public";
 const NETWORK_HEX: &str = "7075626c6963";
 const PASSWORD: &str = "recovery test password";
 const PREKEYS: usize = 5;
+/// The request rate and burst of the node of these tests, per source prefix
+/// (see [`node`]).
+const REQUESTS_PER_SECOND: &str = "200";
 
 fn id(value: u8) -> DeviceId {
     DeviceId::new(value).unwrap()
 }
 
 /// A node that takes new identities of the network the tests serve.
+///
+/// It serves [`REQUESTS_PER_SECOND`] requests a second to one connection, with
+/// a burst of as many (`--requests-per-second`, `--request-burst`, spec section
+/// 4.5). The node drops, unanswered, every request of a connection over its
+/// bucket (default 10 a second, burst 20), and a connection that closes keeps
+/// its bucket parked under its source prefix until the bucket is full again,
+/// so the next connection of that prefix takes it over as it was spent; every
+/// connection of a test comes from the one loopback prefix. At the test cost a
+/// recovery and its checks send their requests faster than the default bucket
+/// refills (the `restored_beyond_window` tests met unanswered requests at the
+/// default), so the limit is raised; no test of this module is about the
+/// limiter, which has its own tests in `pigeon-node`.
 fn node() -> (NodeProcess, String) {
     let node = NodeProcess::spawn_with(&[
         "--allow-new-identities",
@@ -65,6 +85,10 @@ fn node() -> (NodeProcess, String) {
         "10",
         "--served-network",
         NETWORK_HEX,
+        "--requests-per-second",
+        REQUESTS_PER_SECOND,
+        "--request-burst",
+        REQUESTS_PER_SECOND,
     ]);
     let address = node.address();
     (node, address)
@@ -81,11 +105,22 @@ struct FirstDevice {
 }
 
 async fn first_device(address: &str) -> FirstDevice {
+    first_device_in(address, support::test_cost_environment()).await
+}
+
+/// As `first_device`, with its profile in `environment`: the race of
+/// `resume::race::two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing`
+/// keeps every profile at the product cost (holder SL-HOLD-DOUBLES, R-REAL 6).
+async fn first_device_in(address: &str, environment: DraftEnvironment) -> FirstDevice {
     let (confirmed, SeedTexts { checked, canonical }) = confirm_new_identity();
     let directory = tempfile::tempdir().unwrap();
     let identity = {
         confirmed
-            .open_profile(&directory.path().join("first.db"), PASSWORD.as_bytes())
+            .open_profile_in(
+                &directory.path().join("first.db"),
+                PASSWORD.as_bytes(),
+                environment,
+            )
             .unwrap()
     };
     identity
@@ -189,7 +224,13 @@ async fn activate_via<C: DirectoryConnector>(
     seed: &str,
     path: &Path,
 ) -> Result<pigeon_sdk::Recovered, RecoveryError> {
-    let candidate = begin_recovery(&Libp2pConnector, address, seed).await?;
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        address,
+        seed,
+        support::test_cost_environment(),
+    )
+    .await?;
     candidate
         .activate(connector, path, PASSWORD.as_bytes(), PREKEYS, &SystemClock)
         .await
@@ -532,11 +573,12 @@ async fn assert_path_is_free_for_a_retry(
 /// unconfirmed). Says nothing of what the node holds.
 fn assert_profile_is_kept_unconfirmed(directory: &tempfile::TempDir, seed: &str, device: DeviceId) {
     assert!(recovered_path(directory).exists());
-    let opened = Profile::open_or_create_as_device(
+    let opened = Profile::open_or_create_as_device_in(
         &recovered_path(directory),
         PASSWORD.as_bytes(),
         seed.as_bytes(),
         device,
+        &support::test_cost_environment(),
     );
     assert!(matches!(opened, Err(ProfileError::ListingUnconfirmed)));
 }
@@ -570,9 +612,14 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
     let directory = tempfile::tempdir().unwrap();
 
     // The seed as it was shown at creation, with its check letters.
-    let candidate = begin_recovery(&Libp2pConnector, &address, &first.checked_seed)
-        .await
-        .unwrap();
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.checked_seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         *candidate.account_id().as_bytes(),
         first.identity.account_id().unwrap()
@@ -621,20 +668,22 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
     // The profile kept the id it was made with: reopening it as another
     // device is refused, as the same device it opens.
     drop(recovered);
-    let reopened = Profile::open_or_create_as_device(
+    let reopened = Profile::open_or_create_as_device_in(
         &recovered_path(&directory),
         PASSWORD.as_bytes(),
         first.seed.as_bytes(),
         id(2),
+        &support::test_cost_environment(),
     )
     .unwrap();
     assert_eq!(reopened.device_id(), id(2));
     drop(reopened);
-    let as_another = Profile::open_or_create_as_device(
+    let as_another = Profile::open_or_create_as_device_in(
         &recovered_path(&directory),
         PASSWORD.as_bytes(),
         first.seed.as_bytes(),
         id(3),
+        &support::test_cost_environment(),
     );
     assert!(matches!(as_another, Err(ProfileError::DeviceIdMismatch)));
 }
@@ -678,9 +727,14 @@ async fn a_list_published_meanwhile_is_joined_and_the_new_list_is_signed_above_t
     let (_node, address) = node();
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
-    let candidate = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap();
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap();
     // The candidate holds v1. A sibling publishes v2 under id 3 before this
     // device activates, so the v2 this device would sign is STALE at the node.
     let sibling = sibling_key();
@@ -722,9 +776,14 @@ async fn a_device_that_takes_the_chosen_id_meanwhile_ends_the_recovery_with_devi
     let (_node, address) = node();
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
-    let candidate = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap();
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap();
     assert_eq!(candidate.device_id().unwrap(), id(2));
     // The sibling's list keeps the first device and takes id 2.
     let first_key = first
@@ -785,9 +844,14 @@ async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revok
     publish_list(&address, &first.seed, 2, &after_revocation).await;
     let directory = tempfile::tempdir().unwrap();
 
-    let candidate = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap();
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap();
     assert_eq!(candidate.device_id().unwrap(), id(1));
     let recovered = {
         candidate
@@ -1148,35 +1212,42 @@ async fn a_bundle_the_node_refuses_after_the_list_keeps_the_profile() {
     assert_profile_is_kept_and_listed(&address, &first.seed, &directory).await;
 }
 
-/// The integration tests of this crate link the library without `cfg(test)`, so
-/// every profile they open through the product constructors is written at the
-/// production tuple (ADR 0002 section 2.3: `m` of at least 256 MiB, `t` = 3,
-/// `p` = 4), never at the test cost of the unit tests.
-#[test]
-fn an_integration_profile_is_written_at_the_production_tuple() {
-    // The key file version (1), the wrap preamble (4) and `alg`, `version` (2)
-    // come first; then `m`, `t` and `p`, four bytes each, little endian.
-    const MEMORY_OFFSET: usize = 7;
-    let directory = tempfile::tempdir().unwrap();
-    let database = directory.path().join("profile.db");
-    drop(
-        Profile::open_or_create(
-            &database,
-            PASSWORD.as_bytes(),
-            b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
-        )
-        .unwrap(),
-    );
-    let mut key_file_name = database.as_os_str().to_owned();
-    key_file_name.push(".rootkey");
-    let key_file = std::fs::read(key_file_name).unwrap();
-    let field = |index: usize| {
-        let start = MEMORY_OFFSET + 4 * index;
-        u32::from_le_bytes(key_file[start..start + 4].try_into().unwrap())
-    };
+/// The canary of the default entries, in a module of its own so the
+/// `argon2-heavy` filter of `.config/nextest.toml` names it by its prefix: it
+/// reads the production header (holder SL-HOLD-DOUBLES, R-REAL 1).
+mod production_tuple {
+    use super::*;
 
-    assert!(field(0) >= 262_144, "m is at least 256 MiB");
-    assert_eq!((field(1), field(2)), (3, 4), "t and p of the product tuple");
+    /// The integration tests of this crate link the library without `cfg(test)`, so
+    /// every profile they open through the product constructors is written at the
+    /// production tuple (ADR 0002 section 2.3: `m` of at least 256 MiB, `t` = 3,
+    /// `p` = 4), never at the test cost of the unit tests.
+    #[test]
+    fn an_integration_profile_is_written_at_the_production_tuple() {
+        // The key file version (1), the wrap preamble (4) and `alg`, `version` (2)
+        // come first; then `m`, `t` and `p`, four bytes each, little endian.
+        const MEMORY_OFFSET: usize = 7;
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("profile.db");
+        drop(
+            Profile::open_or_create(
+                &database,
+                PASSWORD.as_bytes(),
+                b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
+            )
+            .unwrap(),
+        );
+        let mut key_file_name = database.as_os_str().to_owned();
+        key_file_name.push(".rootkey");
+        let key_file = std::fs::read(key_file_name).unwrap();
+        let field = |index: usize| {
+            let start = MEMORY_OFFSET + 4 * index;
+            u32::from_le_bytes(key_file[start..start + 4].try_into().unwrap())
+        };
+
+        assert!(field(0) >= 262_144, "m is at least 256 MiB");
+        assert_eq!((field(1), field(2)), (3, 4), "t and p of the product tuple");
+    }
 }
 
 mod conflict_merge;

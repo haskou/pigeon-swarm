@@ -237,6 +237,7 @@ fn a_recovery_profile_holds_its_sealed_seed_and_opens_it() {
             PASSWORD.as_bytes(),
             &seed,
             DeviceId::new(2).unwrap(),
+            &crate::profile::environment::DraftEnvironment::for_open(),
         )
         .unwrap()
     };

@@ -491,7 +491,13 @@ fn a_recovered_profile_is_t1() {
     let device_id = DeviceId::new(2).unwrap();
 
     let recovered = with_key_store(&store, || {
-        Profile::create_with_seed_as_device(&path, PASSWORD.as_bytes(), &seed, device_id)
+        Profile::create_with_seed_as_device(
+            &path,
+            PASSWORD.as_bytes(),
+            &seed,
+            device_id,
+            &crate::profile::environment::DraftEnvironment::for_open(),
+        )
     })
     .unwrap();
 
@@ -1430,6 +1436,7 @@ fn a_discarded_t1_recovery_leaves_no_unnamed_item() {
             PASSWORD.as_bytes(),
             &seed,
             DeviceId::new(2).unwrap(),
+            &crate::profile::environment::DraftEnvironment::for_open(),
         )
     })
     .unwrap();

@@ -39,7 +39,13 @@ pub(super) async fn resume_via<C: DirectoryConnector>(
     seed: &str,
     path: &Path,
 ) -> Result<pigeon_sdk::Recovered, RecoveryError> {
-    let candidate = begin_recovery(&Libp2pConnector, address, seed).await?;
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        address,
+        seed,
+        support::test_cost_environment(),
+    )
+    .await?;
     candidate
         .resume(connector, path, PASSWORD.as_bytes(), PREKEYS, &SystemClock)
         .await
@@ -65,9 +71,14 @@ async fn a_recovery_that_stopped_after_its_list_was_taken_resumes_without_a_seco
     recovery_whose_list_answer_was_lost(&address, &first, &directory).await;
     assert_eq!(served_ids(&address, &first.seed).await, vec![1, 2]);
     // A new recovery would take the next free id, a second one for the device.
-    let again = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap();
+    let again = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap();
     assert_eq!(again.device_id().unwrap(), id(3));
     drop(again);
     let connector = FaultConnector::new(Fault::Forward);
@@ -106,11 +117,12 @@ async fn a_recovery_that_stopped_after_its_list_was_taken_resumes_without_a_seco
     let own = recovered.identity.published_records().unwrap().unwrap();
     assert_eq!(own.device_list().version(), 2);
     drop(recovered);
-    let reopened = Profile::open_or_create_as_device(
+    let reopened = Profile::open_or_create_as_device_in(
         &recovered_path(&directory),
         PASSWORD.as_bytes(),
         first.seed.as_bytes(),
         id(2),
+        &support::test_cost_environment(),
     )
     .unwrap();
     assert_eq!(reopened.device_id(), id(2));
@@ -227,11 +239,12 @@ async fn a_profile_that_never_sent_its_list_is_not_resumed_and_the_id_is_not_bur
     let directory = tempfile::tempdir().unwrap();
     // A stop between the creation of the profile and its first request.
     drop(
-        Profile::open_or_create_as_device(
+        Profile::open_or_create_as_device_in(
             &recovered_path(&directory),
             PASSWORD.as_bytes(),
             first.seed.as_bytes(),
             id(2),
+            &support::test_cost_environment(),
         )
         .unwrap(),
     );
@@ -267,11 +280,12 @@ async fn a_resume_on_a_profile_no_recovery_made_is_refused_though_the_list_holds
     let first = first_device(&address).await;
     let directory = tempfile::tempdir().unwrap();
     drop(
-        Profile::open_or_create_as_device(
+        Profile::open_or_create_as_device_in(
             &recovered_path(&directory),
             PASSWORD.as_bytes(),
             first.seed.as_bytes(),
             id(2),
+            &support::test_cost_environment(),
         )
         .unwrap(),
     );
@@ -315,9 +329,14 @@ async fn a_resume_with_a_wrong_password_is_refused_before_any_request() {
     let directory = tempfile::tempdir().unwrap();
     recovery_whose_list_answer_was_lost(&address, &first, &directory).await;
     let connector = FaultConnector::new(Fault::Forward);
-    let candidate = begin_recovery(&Libp2pConnector, &address, &first.seed)
-        .await
-        .unwrap();
+    let candidate = begin_recovery_in(
+        &Libp2pConnector,
+        &address,
+        &first.seed,
+        support::test_cost_environment(),
+    )
+    .await
+    .unwrap();
 
     let error = candidate
         .resume(
@@ -405,73 +424,87 @@ async fn an_internal_refusal_keeps_the_profile_even_when_the_node_stored_nothing
     assert_eq!(served_list(&address, &first.seed).await.version(), 1);
 }
 
-/// A smoke test of the whole flow under a real race. Which branch refuses the
-/// loser depends on the timing of the two Argon2id runs, so this test is not
-/// the evidence for any single rule: the refusal of an existing profile is
-/// `creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole`
-/// (`profile/tests/device_id.rs`), the lost race for the key file is
-/// `a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and_makes_no_database`,
-/// and the exclusive create itself is `key_files/create_race_tests.rs` of
-/// `pigeon-platform`.
-#[test]
-fn two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing() {
-    let (_node, address) = node();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let first = runtime.block_on(first_device(&address));
-    let directory = tempfile::tempdir().unwrap();
-    let path = recovered_path(&directory);
-    let barrier = std::sync::Barrier::new(2);
+/// The race of two activations on one path, in a module of its own so the
+/// `argon2-heavy` filter of `.config/nextest.toml` names it by its prefix: it
+/// stays at the product cost (holder SL-HOLD-DOUBLES, R-REAL 6).
+mod race {
+    use super::*;
 
-    let outcomes: Vec<Result<pigeon_sdk::Recovered, RecoveryError>> = std::thread::scope(|scope| {
-        let callers: Vec<_> = (0..2)
-            .map(|_| {
-                scope.spawn(|| {
-                    let runtime = tokio::runtime::Runtime::new().unwrap();
-                    let candidate = runtime
-                        .block_on(begin_recovery(&Libp2pConnector, &address, &first.seed))
-                        .unwrap();
-                    barrier.wait();
-                    runtime.block_on(candidate.activate(
-                        &Libp2pConnector,
-                        &path,
-                        PASSWORD.as_bytes(),
-                        PREKEYS,
-                        &SystemClock,
+    /// A smoke test of the whole flow under a real race. Which branch refuses the
+    /// loser depends on the timing of the two Argon2id runs, so this test is not
+    /// the evidence for any single rule: the refusal of an existing profile is
+    /// `creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole`
+    /// (`profile/tests/device_id.rs`), the lost race for the key file is
+    /// `a_creator_that_loses_the_race_for_the_key_file_is_told_the_profile_exists_and_makes_no_database`,
+    /// and the exclusive create itself is `key_files/create_race_tests.rs` of
+    /// `pigeon-platform`. Its race window is the length of the Argon2id runs, so
+    /// every profile of it stays at the product cost, through the default entries
+    /// (holder SL-HOLD-DOUBLES, R-REAL 6).
+    #[test]
+    fn two_activations_on_one_path_leave_one_profile_and_the_loser_removes_nothing() {
+        let (_node, address) = node();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let first = runtime.block_on(first_device_in(&address, DraftEnvironment::for_open()));
+        let directory = tempfile::tempdir().unwrap();
+        let path = recovered_path(&directory);
+        let barrier = std::sync::Barrier::new(2);
+
+        let outcomes: Vec<Result<pigeon_sdk::Recovered, RecoveryError>> =
+            std::thread::scope(|scope| {
+                let callers: Vec<_> = (0..2)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            let runtime = tokio::runtime::Runtime::new().unwrap();
+                            let candidate = runtime
+                                .block_on(begin_recovery(&Libp2pConnector, &address, &first.seed))
+                                .unwrap();
+                            barrier.wait();
+                            runtime.block_on(candidate.activate(
+                                &Libp2pConnector,
+                                &path,
+                                PASSWORD.as_bytes(),
+                                PREKEYS,
+                                &SystemClock,
+                            ))
+                        })
+                    })
+                    .collect();
+                callers.into_iter().map(|c| c.join().unwrap()).collect()
+            });
+
+        // Of the two, one holds the profile it made; the other was refused before
+        // it held any handle, so it could not remove the winner's files.
+        let winners = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
+        let refused = outcomes
+            .iter()
+            .filter(|outcome| {
+                // Late enough, the winner already holds the profile open and the
+                // single-open lock refuses the loser first (card PS-730).
+                matches!(
+                    outcome,
+                    Err(RecoveryError::Profile(
+                        ProfileError::AlreadyExists | ProfileError::AlreadyOpen
                     ))
-                })
+                )
             })
-            .collect();
-        callers.into_iter().map(|c| c.join().unwrap()).collect()
-    });
-
-    // Of the two, one holds the profile it made; the other was refused before
-    // it held any handle, so it could not remove the winner's files.
-    let winners = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
-    let refused = outcomes
-        .iter()
-        .filter(|outcome| {
-            // Late enough, the winner already holds the profile open and the
-            // single-open lock refuses the loser first (card PS-730).
-            matches!(
-                outcome,
-                Err(RecoveryError::Profile(
-                    ProfileError::AlreadyExists | ProfileError::AlreadyOpen
-                ))
-            )
-        })
-        .count();
-    assert_eq!((winners, refused), (1, 1));
-    assert!(path.exists());
-    // The winner's handle is closed before the profile is opened again.
-    drop(outcomes);
-    let reopened =
-        Profile::open_or_create_as_device(&path, PASSWORD.as_bytes(), first.seed.as_bytes(), id(2))
-            .unwrap();
-    assert_eq!(reopened.device_id(), id(2));
-    assert_eq!(
-        runtime.block_on(served_ids(&address, &first.seed)),
-        vec![1, 2]
-    );
+            .count();
+        assert_eq!((winners, refused), (1, 1));
+        assert!(path.exists());
+        // The winner's handle is closed before the profile is opened again.
+        drop(outcomes);
+        let reopened = Profile::open_or_create_as_device(
+            &path,
+            PASSWORD.as_bytes(),
+            first.seed.as_bytes(),
+            id(2),
+        )
+        .unwrap();
+        assert_eq!(reopened.device_id(), id(2));
+        assert_eq!(
+            runtime.block_on(served_ids(&address, &first.seed)),
+            vec![1, 2]
+        );
+    }
 }
 
 /// The state after a lost list answer, and the key and id it listed: the

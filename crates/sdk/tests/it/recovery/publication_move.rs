@@ -48,9 +48,14 @@ impl Moving {
         let first = first_device(&kept_address).await;
         let directory = tempfile::tempdir().unwrap();
         let stopped = FaultConnector::new(Fault::LoseBatchRequest);
-        let candidate = begin_recovery(&Libp2pConnector, &kept_address, &first.seed)
-            .await
-            .unwrap();
+        let candidate = begin_recovery_in(
+            &Libp2pConnector,
+            &kept_address,
+            &first.seed,
+            support::test_cost_environment(),
+        )
+        .await
+        .unwrap();
         let error = candidate
             .activate(
                 &stopped,
@@ -95,7 +100,13 @@ impl Moving {
         connector: &FaultConnector,
         address: &str,
     ) -> Result<pigeon_sdk::Recovered, RecoveryError> {
-        let candidate = begin_recovery(&Libp2pConnector, address, &self.first.seed).await?;
+        let candidate = begin_recovery_in(
+            &Libp2pConnector,
+            address,
+            &self.first.seed,
+            support::test_cost_environment(),
+        )
+        .await?;
         candidate
             .resume(
                 connector,

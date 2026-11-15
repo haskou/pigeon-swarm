@@ -20,6 +20,7 @@ use crate::{
     error::SdkError,
     peer::verify_identity_doc,
     port::DirectoryConnector,
+    profile::environment::DraftEnvironment,
 };
 
 /// An account found on a node for a typed seed, before it is activated. Holds
@@ -34,6 +35,11 @@ pub struct RecoveryCandidate {
     /// The `DeviceList` the node served and the verifier accepted, with its
     /// bytes (a resume confirms the listing on it and observes them).
     pub(super) list: VerifiedOwnList,
+    /// The environment the recovery was begun in: every profile the
+    /// activation, the resume, the finishing, the giving up and the exits of
+    /// this candidate create or open is in it, so the profile keeps its
+    /// Argon2id cost for its whole life (holder SL-HOLD-DOUBLES, rule K1).
+    pub(super) environment: DraftEnvironment,
 }
 
 impl RecoveryCandidate {
@@ -87,6 +93,28 @@ pub async fn begin_recovery<C: DirectoryConnector>(
     node_address: &str,
     typed_seed: &str,
 ) -> Result<RecoveryCandidate, RecoveryError> {
+    begin_recovery_in(
+        connector,
+        node_address,
+        typed_seed,
+        DraftEnvironment::for_open(),
+    )
+    .await
+}
+
+/// As [`begin_recovery`], in `environment`: the candidate keeps it, and every
+/// profile its activation, resume, finishing, giving up and exits create or
+/// open is in it and keeps its Argon2id cost (as
+/// [`Profile::open_or_create_in`](crate::Profile::open_or_create_in)).
+///
+/// # Errors
+/// As [`begin_recovery`].
+pub async fn begin_recovery_in<C: DirectoryConnector>(
+    connector: &C,
+    node_address: &str,
+    typed_seed: &str,
+    environment: DraftEnvironment,
+) -> Result<RecoveryCandidate, RecoveryError> {
     let seed = Seed::parse_typed(typed_seed)?;
     let identity = seed.identity().map_err(SdkError::from)?;
     let account_id = AccountId::of(&identity.public_key().map_err(SdkError::from)?);
@@ -129,6 +157,7 @@ pub async fn begin_recovery<C: DirectoryConnector>(
         identity_doc,
         identity_doc_bytes,
         list,
+        environment,
     })
 }
 

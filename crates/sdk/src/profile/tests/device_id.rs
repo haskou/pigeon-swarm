@@ -251,9 +251,15 @@ fn creating_a_profile_where_one_exists_is_refused_and_leaves_it_whole() {
     drop(made);
 
     let refused = {
-        Profile::create_with_seed_as_device(&path(&directory), PASSWORD, &seed(), id(2))
-            .err()
-            .unwrap()
+        Profile::create_with_seed_as_device(
+            &path(&directory),
+            PASSWORD,
+            &seed(),
+            id(2),
+            &crate::profile::environment::DraftEnvironment::for_open(),
+        )
+        .err()
+        .unwrap()
     };
 
     assert!(matches!(refused, ProfileError::AlreadyExists));
@@ -268,7 +274,14 @@ fn creating_a_profile_where_none_exists_makes_one_with_the_given_id() {
     let directory = tempfile::tempdir().unwrap();
 
     let made = {
-        Profile::create_with_seed_as_device(&path(&directory), PASSWORD, &seed(), id(3)).unwrap()
+        Profile::create_with_seed_as_device(
+            &path(&directory),
+            PASSWORD,
+            &seed(),
+            id(3),
+            &crate::profile::environment::DraftEnvironment::for_open(),
+        )
+        .unwrap()
     };
 
     assert_eq!(made.device_id(), id(3));

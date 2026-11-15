@@ -55,7 +55,9 @@ impl RecoveryCandidate {
     /// [`begin_recovery`](super::begin_recovery)) and **before** the first
     /// request, because the device key and the registration id of the records
     /// are the profile's. A path that already holds a profile is refused before
-    /// anything is derived. Argon2id runs for about a second and uses 256 MiB.
+    /// anything is derived. The profile is made in the environment the
+    /// recovery was begun in ([`begin_recovery_in`](super::begin_recovery_in));
+    /// at the product cost Argon2id runs for about a second and uses 256 MiB.
     ///
     /// # The profile after an error
     /// One fact decides, never the error variant (ADR 0025 2.8.4, the recovery
@@ -121,31 +123,25 @@ impl RecoveryCandidate {
     /// carries the temporary key-store errors of the set-up
     /// (`ProfileError::key_store_class`).
     pub async fn activate_with_choice<C: DirectoryConnector>(
-        self,
+        mut self,
         connector: &C,
         (database_path, password): (&Path, &[u8]),
         one_time_prekeys: usize,
         clock: &dyn Clock,
         choice: FirstRunChoice,
     ) -> Result<Recovered, RecoveryError> {
-        Profile::check_new_with_choice(database_path, password, choice)?;
+        Profile::check_new_with_choice_in(database_path, password, choice, &self.environment)?;
         let device_id = self.device_id()?;
-        // Both forms make the profile exclusively; only the explicit choice
-        // reads the environment's first-run choice.
-        let profile = match choice {
-            FirstRunChoice::FollowSelection => {
-                Profile::create_with_seed_as_device(database_path, password, &self.seed, device_id)?
-            }
-            FirstRunChoice::PasswordOnlyIfStoreCannotAnswer => {
-                Profile::create_as_device_with_choice(
-                    database_path,
-                    password,
-                    &self.seed,
-                    device_id,
-                    choice,
-                )?
-            }
-        };
+        // The profile is made exclusively, in the environment the recovery was
+        // begun in, with the caller's first-run choice.
+        self.environment = self.environment.with_first_run_choice(choice);
+        let profile = Profile::create_with_seed_as_device(
+            database_path,
+            password,
+            &self.seed,
+            device_id,
+            &self.environment,
+        )?;
         match self
             .register(connector, &profile, one_time_prekeys, clock)
             .await

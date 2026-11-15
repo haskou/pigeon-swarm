@@ -221,7 +221,12 @@ impl RecoveryCandidate {
         database_path: &Path,
         password: &[u8],
     ) -> Result<Option<Opened<C::Node>>, RecoveryError> {
-        let profile = Profile::open_unconfirmed_with_seed(database_path, password, &self.seed)?;
+        let profile = Profile::open_unconfirmed_with_seed(
+            database_path,
+            password,
+            &self.seed,
+            &self.environment,
+        )?;
         self.settle_opened(profile, connector, Settling::Unconfirmed)
             .await
     }

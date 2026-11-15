@@ -91,6 +91,7 @@ impl Scene {
                 PASSWORD,
                 &seed,
                 id(NEW_DEVICE),
+                &crate::profile::environment::DraftEnvironment::for_open(),
             )
             .unwrap()
         };

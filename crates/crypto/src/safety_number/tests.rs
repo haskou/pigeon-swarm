@@ -69,11 +69,18 @@ fn a_different_local_key_changes_the_number() {
 #[test]
 fn a_key_changes_only_its_own_half_of_the_number() {
     // Each half of the 60 digits is one account's 30 digits, the smaller half first: the half
-    // of the unchanged account is still there when the other account changes.
+    // of the unchanged account is still there when the other account changes. Each half is
+    // checked against the fixed digits 0..30 and 30..60, so a wrong half length fails here and
+    // cannot make the count trivially true (an empty first half is shared by every number).
     let one_two = number(&KEY_ONE, &KEY_TWO);
     let one_three = number(&KEY_ONE, &KEY_THREE);
     let halves = |number: &SafetyNumber| {
-        let (first, second) = number.digits().split_at(HALF_DIGIT_COUNT);
+        let digits = number.digits();
+        let (first, second) = digits.split_at(HALF_DIGIT_COUNT);
+        assert_eq!(first.len(), 30, "first half of {digits}");
+        assert_eq!(second.len(), 30, "second half of {digits}");
+        assert_eq!(first, &digits[..30]);
+        assert_eq!(second, &digits[30..]);
         [first.to_owned(), second.to_owned()]
     };
     let shared = halves(&one_two)

@@ -61,13 +61,3 @@ impl AccountId {
         &self.0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_domain_separation_prefix_is_20_bytes() {
-        assert_eq!(ACCOUNT_ID_PREFIX.len(), 20);
-    }
-}

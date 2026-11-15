@@ -139,15 +139,6 @@ mod tests {
         assert_zeroize_on_drop::<WrapKey>();
     }
 
-    #[test]
-    fn the_labels_are_the_registered_ascii_strings() {
-        assert_eq!(LABEL_UNLOCK, b"pigeon.unlock.v1");
-        assert_eq!(LABEL_UNLOCK.len(), 16);
-        assert_eq!(LABEL_UNLOCK_NO_PASSWORD, b"pigeon.unlock.nopw.v1");
-        assert_eq!(LABEL_UNLOCK_PASSWORD_ONLY, b"pigeon.unlock.pwonly.v1");
-        assert_eq!(LABEL_UNLOCK_PASSWORD_ONLY.len(), 23);
-    }
-
     /// ADR 0008 section 2.3 rule 6, test
     /// `password_only_wrap_key_has_its_own_label_and_is_not_unlock_v1_with_a_zero_factor`.
     #[test]

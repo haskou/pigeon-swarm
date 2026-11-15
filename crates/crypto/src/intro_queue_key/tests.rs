@@ -7,12 +7,6 @@ use super::*;
 const ACCOUNT: [u8; 32] = [0x42; 32];
 
 #[test]
-fn the_prefix_is_the_registered_25_ascii_bytes() {
-    assert_eq!(INTRO_QUEUE_KEY_PREFIX, b"pigeon.intro-queue-key.v1");
-    assert_eq!(INTRO_QUEUE_KEY_PREFIX.len(), 25);
-}
-
-#[test]
 fn the_key_is_sha256_of_the_prefix_the_account_and_one_device_byte() {
     let mut input = b"pigeon.intro-queue-key.v1".to_vec();
     input.extend_from_slice(&ACCOUNT);

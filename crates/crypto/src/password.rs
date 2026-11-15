@@ -416,17 +416,15 @@ mod tests {
 
     /// ADR 0002 section 2.10 R1 items 1 to 4 were read in these exact versions;
     /// a bump must re-read the residues (and pass the vectors) before this pin
-    /// moves. Read from the lockfile, the version actually built.
+    /// moves. Read from the lockfile, the version actually built. `argon2` is
+    /// not listed: the reviewed pins of the lockfile guard
+    /// (`tools/guards/src/lockfile/pins.rs`) already hold it at 0.5.3.
     #[test]
     fn the_normalizer_is_the_reviewed_version() {
         let lock =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
                 .expect("the workspace lockfile");
-        for (name, version) in [
-            ("unicode-normalization", "0.1.25"),
-            ("argon2", "0.5.3"),
-            ("blake2", "0.10.6"),
-        ] {
+        for (name, version) in [("unicode-normalization", "0.1.25"), ("blake2", "0.10.6")] {
             let entry = format!("name = \"{name}\"\nversion = \"{version}\"\n");
             assert!(lock.contains(&entry), "{name} is not locked at {version}");
             let versions = lock.matches(&format!("name = \"{name}\"\n")).count();

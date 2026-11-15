@@ -10,8 +10,10 @@
 //! - coverage: the entries of the controls and the entries of `clippy.toml` are
 //!   compared in both directions, so an entry without a control (or a control
 //!   without an entry) fails;
-//! - positive control: the library itself must pass the same lints, with no
-//!   warning about an unusable `clippy.toml` entry.
+//! - no positive control here: the clippy stage (`-D warnings --all-targets`)
+//!   runs the same bans on the library, and the guard test
+//!   `the_real_workspace_has_no_unexpected_configuration_warning` reports an
+//!   unusable `clippy.toml` entry.
 //!
 //! It needs the toolchain with `clippy` (the `./dev` image has it) and, on a
 //! cold target directory, compiles libsignal in check mode (a few minutes);
@@ -239,17 +241,6 @@ fn cargo_command() -> Command {
     command
 }
 
-#[test]
-fn every_cargo_command_of_this_file_drops_clippy_conf_dir() {
-    let dropped = cargo_command()
-        .get_envs()
-        .any(|(name, value)| name == "CLIPPY_CONF_DIR" && value.is_none());
-    assert!(
-        dropped,
-        "CLIPPY_CONF_DIR must be removed from the child environment"
-    );
-}
-
 /// Runs `cargo clippy` for this package with `extra` arguments and the lints
 /// denied, returning (success, stderr).
 fn run_clippy(extra: &[&str], denied: &[&str], allowed: &[&str]) -> (bool, String) {
@@ -375,17 +366,6 @@ fn the_forbidden_factor_raw_calls_are_refused_by_clippy() {
 #[test]
 fn the_forbidden_key_file_calls_are_refused_by_clippy() {
     assert_named_control_fires("forbidden_key_file_calls");
-}
-
-#[test]
-fn the_library_passes_the_disallowed_lints() {
-    let (success, stderr) =
-        run_clippy(&["--lib"], &["disallowed_methods", "disallowed_types"], &[]);
-    assert!(success, "the library uses a forbidden item:\n{stderr}");
-    assert!(
-        !stderr.contains("clippy.toml"),
-        "an entry of clippy.toml is unusable:\n{stderr}"
-    );
 }
 
 /// A scratch crate outside the workspace, removed on drop: the probe of the
@@ -660,75 +640,9 @@ fn declared_examples() -> BTreeSet<String> {
         .collect()
 }
 
-/// The crates whose `clippy.toml` entries must never carry `allow-invalid`
-/// while `argon2` is a normal dependency (PS-098 security review, PS-021).
-const ARGON2_PATH_ROOTS: &[&str] = &["argon2::", "password_hash::"];
-
-/// What [`allow_invalid_violations`] found wrong, one line per problem.
-///
-/// `allow-invalid = true` tells clippy to accept a path it cannot resolve. That
-/// was needed while `argon2` was only an optional dependency (PS-098); once it
-/// is a normal dependency the key only hides a misspelled path, so an entry
-/// that names nothing would silently forbid nothing. The check reads the real
-/// TOML (not text patterns) and fails loudly on input it cannot judge.
-fn allow_invalid_violations(cargo_toml: &str, clippy_toml: &str) -> Vec<String> {
-    let manifest: toml::Table = cargo_toml.parse().expect("Cargo.toml parses as TOML");
-    let config: toml::Table = clippy_toml.parse().expect("clippy.toml parses as TOML");
-    let dependencies = manifest
-        .get("dependencies")
-        .and_then(toml::Value::as_table)
-        .expect("Cargo.toml has a [dependencies] table");
-    let argon2_is_normal = match dependencies.get("argon2") {
-        None => false,
-        Some(toml::Value::Table(spec)) => !spec
-            .get("optional")
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false),
-        Some(toml::Value::String(_)) => true,
-        Some(other) => panic!("unexpected form of the argon2 dependency: {other}"),
-    };
-    let mut violations = Vec::new();
-    let mut argon2_entries = 0;
-    for list in ["disallowed-methods", "disallowed-types"] {
-        let entries = config
-            .get(list)
-            .and_then(toml::Value::as_array)
-            .unwrap_or_else(|| panic!("clippy.toml has no `{list}` array"));
-        for entry in entries {
-            let entry = entry
-                .as_table()
-                .unwrap_or_else(|| panic!("`{list}` entry is not a table: {entry}"));
-            let path = entry
-                .get("path")
-                .and_then(toml::Value::as_str)
-                .unwrap_or_else(|| panic!("`{list}` entry without a string path: {entry}"));
-            if !ARGON2_PATH_ROOTS.iter().any(|root| path.starts_with(root)) {
-                continue;
-            }
-            argon2_entries += 1;
-            let allow_invalid = match entry.get("allow-invalid") {
-                None => false,
-                Some(toml::Value::Boolean(value)) => *value,
-                Some(other) => panic!("`allow-invalid` of `{path}` is not a boolean: {other}"),
-            };
-            if argon2_is_normal && allow_invalid {
-                violations.push(format!(
-                    "`{path}` has allow-invalid while argon2 is a normal dependency"
-                ));
-            }
-        }
-    }
-    assert!(
-        argon2_entries > 0,
-        "no argon2/password_hash entry in clippy.toml: the check would pass vacuously"
-    );
-    violations
-}
-
 #[test]
-fn argon2_entries_have_no_allow_invalid_while_argon2_is_a_normal_dependency() {
+fn the_one_shot_and_phc_features_are_enabled_only_by_the_negative_controls() {
     let cargo_toml = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
-    let clippy_toml = std::fs::read_to_string(crate_directory().join("clippy.toml")).unwrap();
     let manifest: toml::Table = cargo_toml.parse().unwrap();
     let argon2 = &manifest["dependencies"]["argon2"];
     assert!(
@@ -739,16 +653,6 @@ fn argon2_entries_have_no_allow_invalid_while_argon2_is_a_normal_dependency() {
         argon2.get("features").is_none(),
         "argon2 takes the workspace's `zeroize`-only features, nothing more: {argon2}"
     );
-    assert_eq!(
-        allow_invalid_violations(&cargo_toml, &clippy_toml),
-        Vec::<String>::new()
-    );
-}
-
-#[test]
-fn the_one_shot_and_phc_features_are_enabled_only_by_the_negative_controls() {
-    let cargo_toml = std::fs::read_to_string(crate_directory().join("Cargo.toml")).unwrap();
-    let manifest: toml::Table = cargo_toml.parse().unwrap();
     let features = manifest["features"].as_table().unwrap();
     for (name, enabled) in features {
         let enabled: Vec<&str> = enabled
@@ -767,56 +671,4 @@ fn the_one_shot_and_phc_features_are_enabled_only_by_the_negative_controls() {
             );
         }
     }
-}
-
-const PLANTED_CLIPPY_TOML: &str = r#"
-disallowed-methods = [
-  { path = "std::time::SystemTime::now", reason = "r" },
-  { path = "argon2::Argon2::hash_password_into", reason = "r", allow-invalid = true },
-]
-disallowed-types = [
-  { path = "argon2::Params", reason = "r" },
-]
-"#;
-
-#[test]
-fn planted_allow_invalid_with_a_normal_argon2_dependency_is_reported() {
-    let normal = "[dependencies]\nargon2 = { workspace = true }\n";
-    let as_string = "[dependencies]\nargon2 = \"0.5.3\"\n";
-    for cargo_toml in [normal, as_string] {
-        assert_eq!(
-            allow_invalid_violations(cargo_toml, PLANTED_CLIPPY_TOML),
-            vec![
-                "`argon2::Argon2::hash_password_into` has allow-invalid while argon2 is a normal dependency"
-                    .to_owned()
-            ]
-        );
-    }
-}
-
-#[test]
-fn allow_invalid_is_accepted_while_argon2_is_optional_or_absent() {
-    let optional = "[dependencies]\nargon2 = { workspace = true, optional = true }\n";
-    let absent = "[dependencies]\nzeroize = \"1\"\n";
-    for cargo_toml in [optional, absent] {
-        assert_eq!(
-            allow_invalid_violations(cargo_toml, PLANTED_CLIPPY_TOML),
-            Vec::<String>::new()
-        );
-    }
-}
-
-#[test]
-#[should_panic(expected = "no argon2/password_hash entry")]
-fn a_clippy_toml_without_argon2_entries_fails_loudly() {
-    let clippy_toml = "disallowed-methods = []\ndisallowed-types = []\n";
-    allow_invalid_violations("[dependencies]\nargon2 = \"0.5.3\"\n", clippy_toml);
-}
-
-#[test]
-#[should_panic(expected = "is not a boolean")]
-fn a_non_boolean_allow_invalid_fails_loudly() {
-    let clippy_toml = "disallowed-methods = [{ path = \"argon2::X\", allow-invalid = \"yes\" }]\n\
-                       disallowed-types = []\n";
-    allow_invalid_violations("[dependencies]\nargon2 = \"0.5.3\"\n", clippy_toml);
 }

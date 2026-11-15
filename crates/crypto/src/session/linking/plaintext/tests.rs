@@ -43,13 +43,6 @@ fn grant() -> WriteGrant {
 }
 
 #[test]
-fn the_provisioning_size_is_the_largest_padded_size_of_core() {
-    assert_eq!(PROVISIONING_PLAINTEXT_BYTES, 258_048);
-    assert_eq!(PROVISIONING_PLAINTEXT_BYTES, CORE_PADDED_SIZES[3]);
-    assert_eq!(MAX_PROVISIONING_FRAME_BYTES, 258_043);
-}
-
-#[test]
 fn the_plaintext_is_the_core_header_the_frame_and_zeros_to_the_full_size() {
     let bytes = padded(b"frame");
     assert_eq!(bytes.len(), PROVISIONING_PLAINTEXT_BYTES);

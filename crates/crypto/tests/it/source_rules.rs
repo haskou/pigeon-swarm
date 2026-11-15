@@ -528,27 +528,6 @@ const PLANTED_IMPORTS: &[&str] = &[
     "extern crate r#ml_dsa as m;",
 ];
 
-/// Known limits, carded as PS-296 (module aliases and re-exports of a guarded
-/// crate's modules): an alias of a module, not of the crate, hides the root
-/// from the use-tree resolution. `clippy.toml` still forbids every method
-/// these would reach. Kept here so PS-296 starts from them.
-const KNOWN_LIMIT_IMPORTS: &[&str] = &[
-    "use ml_dsa::common;\nuse common::*;",
-    "use ml_dsa::common as c;\nuse c::*;",
-    "use ml_dsa::common::{self as c};\nuse c::*;",
-    "mod a {\n    pub use ml_dsa::common;\n}\nuse a::common::*;",
-];
-
-/// PS-296 turns this on once module aliases are resolved.
-#[test]
-#[ignore = "known limit, card PS-296: module aliases and re-exports of a guarded crate"]
-fn module_aliases_of_a_guarded_crate_are_reported() {
-    for planted in KNOWN_LIMIT_IMPORTS {
-        let found = import_violations(planted).unwrap_or_else(|error| panic!("{planted}: {error}"));
-        assert!(!found.is_empty(), "not reported: {planted}");
-    }
-}
-
 #[test]
 fn every_planted_import_is_reported() {
     for planted in PLANTED_IMPORTS {

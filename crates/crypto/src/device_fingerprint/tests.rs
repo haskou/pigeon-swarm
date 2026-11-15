@@ -69,12 +69,6 @@ fn device_key(bytes: &[u8]) -> DeviceAuthPublicKey {
 }
 
 #[test]
-fn the_prefix_is_the_registered_28_ascii_bytes() {
-    assert_eq!(DEVICE_FINGERPRINT_PREFIX, b"pigeon.device-fingerprint.v1");
-    assert_eq!(DEVICE_FINGERPRINT_PREFIX.len(), 28);
-}
-
-#[test]
 fn the_fingerprint_of_each_vector_key_is_the_independent_known_answer() {
     for (key, bytes, text) in KNOWN_ANSWERS {
         let fingerprint = DeviceFingerprint::of(&device_key(key));

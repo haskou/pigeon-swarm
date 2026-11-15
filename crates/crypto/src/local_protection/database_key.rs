@@ -310,16 +310,6 @@ mod tests {
         );
     }
 
-    /// The AAD binds the purpose (the refusal of another label is the kind-swap
-    /// tests of the other record types).
-    #[test]
-    fn the_purpose_string_is_part_of_the_aad() {
-        assert_eq!(
-            &database_key_aad(FORMAT_VERSION)[..25],
-            b"pigeon.store.sqlcipher.v1"
-        );
-    }
-
     #[test]
     fn malformed_wrapped_keys_are_refused() {
         assert!(WrappedDatabaseKey::from_bytes(&[]).is_err());

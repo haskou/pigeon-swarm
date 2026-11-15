@@ -220,16 +220,6 @@ fn oversized_plaintext_and_ciphertext_are_refused_before_any_work() {
 const PADDING_HEADER_ROOM_BYTES: usize = CIPHERTEXT_OVERHEAD_BYTES / 2;
 
 #[test]
-fn the_derivation_of_the_plaintext_limit_is_the_largest_blob_minus_the_overhead() {
-    const LARGEST_BLOB_BYTES: usize = 256 * 1024; // spec 4.5
-    assert_eq!(
-        MAX_PLAINTEXT_BYTES,
-        LARGEST_BLOB_BYTES - CIPHERTEXT_OVERHEAD_BYTES
-    );
-    assert_eq!(MAX_CIPHERTEXT_BYTES, LARGEST_BLOB_BYTES);
-}
-
-#[test]
 fn the_largest_plaintext_fits_the_largest_blob_after_a_session_starting_message() {
     let mut pair = pair();
     // The test frame is the 64 binding bytes then the payload, so the payload

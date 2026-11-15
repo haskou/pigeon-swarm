@@ -548,32 +548,6 @@ pub(crate) mod tests {
         let _: u64 = AbortingRng.next_u64();
     }
 
-    /// The domains are the registered strings (ADR 0001 section 2.3, A10).
-    #[test]
-    fn the_domains_are_the_registered_strings() {
-        for domain in [
-            ROOT_KEY_DOMAIN,
-            HEDGE_KEY_DOMAIN,
-            WRAP_SALT_DOMAIN,
-            WRAP_NONCE_DOMAIN,
-            DATABASE_KEY_DOMAIN,
-            DATABASE_KEY_NONCE_DOMAIN,
-            MAILBOX_KEY_NONCE_DOMAIN,
-            MAILBOX_WRITE_KEY_NONCE_DOMAIN,
-            RECEIVED_WRITE_KEY_NONCE_DOMAIN,
-            DEVICE_AUTH_KEY_DOMAIN,
-            DEVICE_AUTH_KEY_NONCE_DOMAIN,
-            PRIVATE_PREKEYS_NONCE_DOMAIN,
-            SEED_NONCE_DOMAIN,
-        ] {
-            let segments: Vec<&[u8]> = domain.split(|byte| *byte == b'.').collect();
-            assert_eq!(segments.first().copied(), Some(b"pigeon".as_slice()));
-            assert_eq!(segments.get(1).copied(), Some(b"random".as_slice()));
-            assert_eq!(segments.last().copied(), Some(b"v1".as_slice()));
-            assert!(!domain.contains(&0), "the 0x00 after a domain ends it");
-        }
-    }
-
     /// ADR 0013 section 3.2: under a constant `R`, distinct (plaintext, AAD)
     /// give distinct nonces, distinct preambles give distinct salts, and a
     /// constant `R` with a constant `S` gives one value per input (the

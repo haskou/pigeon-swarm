@@ -99,8 +99,8 @@ pub const REVIEWED_ATOM_STRINGS: &[ReviewedStrings] = &[
     ReviewedStrings {
         crate_name: "pigeon-crypto",
         path: "tests/clippy_disallowed.rs",
-        count: 27,
-        sha256: "8dea7192bcbfcbd49e3cc1eba052e47943cbbf902baa278f3f5b9e63412f78d8",
+        count: 21,
+        sha256: "afb4191be8f2db2bc9a6193990ce626f6717b8287c5b408caaa7628f8e78dcdf",
         reason: "the test that runs `cargo clippy` on a probe: the subcommand name and `-D clippy::{lint}` flags as `Command` arguments, the file name `clippy.toml` in assertions and `expect` messages; no macro of a dependency, no attribute",
     },
     ReviewedStrings {

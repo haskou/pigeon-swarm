@@ -163,9 +163,4 @@ mod tests {
         );
         assert_eq!(mib(raised), Some(1024));
     }
-
-    #[test]
-    fn the_floor_is_the_spec_floor() {
-        assert_eq!(FLOOR_KIB, 262_144);
-    }
 }

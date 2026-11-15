@@ -190,8 +190,27 @@ mod tests {
         }
     }
 
+    /// ADR 0002 section 2.4 step 2: a call that takes the default policy gets
+    /// the advisory free-RAM check. A 256 MiB matrix needs 512 MiB free with
+    /// the 256 MiB headroom, so a reading of 511 MiB is refused before any
+    /// allocation (a `Proceed` default would start the derivation instead).
     #[test]
-    fn checked_is_the_default_ram_policy() {
-        assert_eq!(RamPolicy::default(), RamPolicy::Checked);
+    fn the_default_ram_policy_refuses_a_raise_that_does_not_fit() {
+        const MIB: u64 = 1024 * 1024;
+        let password = crate::password::Password::for_unlock("correct horse battery staple")
+            .expect("valid password");
+        let header =
+            header::KdfHeader::with_memory(262_144, [0; header::SALT_LEN]).expect("the floor");
+        let reading = pigeon_platform::memory::MemInfo {
+            available: 511 * MIB,
+            total: 16 * 1024 * MIB,
+        };
+        assert_eq!(
+            derivation::pw_key(&password, &header, Some(reading), RamPolicy::default()).err(),
+            Some(KdfError::NotEnoughMemory {
+                needed: 512 * MIB,
+                available: 511 * MIB,
+            })
+        );
     }
 }

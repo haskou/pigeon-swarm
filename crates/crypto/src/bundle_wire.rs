@@ -184,10 +184,52 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
+    /// The two lengths of the layout above, through the real encoder: 1778
+    /// bytes without a one-time prekey, 1815 with one; any other length is
+    /// refused before a field is read.
     #[test]
-    fn the_summed_lengths_match_the_documented_layout() {
-        assert_eq!(WIRE_LEN_WITHOUT_ONE_TIME, 1778);
-        assert_eq!(WIRE_LEN_WITH_ONE_TIME, 1815);
+    fn a_bundle_of_1778_or_1815_bytes_parses_and_any_other_length_is_refused() {
+        use crate::clock::tests::clock_at_millis;
+        use crate::prekeys::{
+            PublicBundle, generate_prekeys_with_registration_id,
+            generate_static_prekeys_with_registration_id,
+        };
+        use crate::registration_id::RegistrationId;
+
+        let identity = crate::mothers::seed_a()
+            .expect("test seed")
+            .identity()
+            .expect("identity");
+        let device = DeviceId::new(1).expect("valid id");
+        let clock = clock_at_millis(1_700_000_000_000);
+        let (without, _) = generate_static_prekeys_with_registration_id(
+            &identity,
+            device,
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("prekeys");
+        let (with, _) = generate_prekeys_with_registration_id(
+            &identity,
+            device,
+            RegistrationId::generate(),
+            &clock,
+        )
+        .expect("prekeys");
+        for (bundle, length) in [(without, 1778), (with, 1815)] {
+            let bytes = bundle.to_bytes().expect("bytes");
+            assert_eq!(bytes.len(), length);
+            assert!(PublicBundle::from_bytes(&bytes).is_ok(), "{length} bytes");
+            for other in [0, length - 1, length + 1] {
+                let mut changed = bytes.clone();
+                changed.resize(other, 0);
+                assert_eq!(
+                    PublicBundle::from_bytes(&changed).err(),
+                    Some(CryptoError::InvalidBundle),
+                    "{other} bytes"
+                );
+            }
+        }
     }
 
     /// A real serialized ML-KEM-1024 public key, from libsignal's own generator.

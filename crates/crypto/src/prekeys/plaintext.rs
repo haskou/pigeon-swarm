@@ -164,14 +164,20 @@ mod tests {
         prekeys
     }
 
+    /// The layout of the module comment through the real encoder: 4956 bytes
+    /// with no one-time prekey, 11 856 with the 100 of the per-device cap
+    /// (spec section 4.5), and a 101st one-time prekey is not encodable.
     #[test]
-    fn the_lengths_and_the_cap_are_the_documented_ones() {
-        assert_eq!(FIXED_PLAINTEXT_LEN, 4956);
-        assert_eq!(MAX_PLAINTEXT_LEN, 11_856);
-        assert_eq!(MAX_HELD_ONE_TIME_PREKEYS, 100);
+    fn the_sealed_prekey_plaintext_is_4956_bytes_and_11_856_with_the_most_one_time_keys() {
+        assert_eq!(real_prekeys(0).encode().expect("encodes").len(), 4956);
+        let mut most = real_prekeys(100);
+        assert_eq!(most.encode().expect("encodes").len(), 11_856);
+        let held = most.one_time_prekey_ids();
+        let (_, one_more) = generate_one_time_prekeys(1, &|id| held.contains(&id)).expect("batch");
+        most.add_one_time_prekeys(one_more);
         assert_eq!(
-            MAX_HELD_ONE_TIME_PREKEYS,
-            pigeon_proto::directory::limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH
+            most.encode().err(),
+            Some(NotEncodable::TooManyOneTimePrekeys)
         );
     }
 

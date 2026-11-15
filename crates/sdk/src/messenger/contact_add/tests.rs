@@ -261,6 +261,15 @@ impl OwnMailboxNode for NoOwn {
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
     }
+
+    fn confirm(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+        _confirm_ts_ms: u64,
+        _digests: &pigeon_proto::mailbox_v1::MailboxBlobDigests,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Err(TransportError::TimedOut))
+    }
 }
 
 impl OutboundNode for NoOutbound {

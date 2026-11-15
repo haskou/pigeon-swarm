@@ -28,14 +28,14 @@
 
 use pigeon_core::padding::BUCKET_BYTES;
 use pigeon_crypto::{
-    identity_records::device_list::RemoteDevice, intro_queue_key::intro_queue_key,
-    intro_read_proof::IntroReadProof,
+    identity_records::device_list::RemoteDevice, intro_confirm_proof::IntroConfirmProof,
+    intro_queue_key::intro_queue_key, intro_read_proof::IntroReadProof,
 };
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        ChallengeRequest, ErrorCode, IntroTicket, PutIntro, ReadIntro, Request, ReserveIntro,
-        Response, limits::MAX_BLOB_BYTES,
+        ChallengeRequest, ConfirmIntro, ErrorCode, IntroBlobNames, IntroTicket, PutIntro,
+        ReadIntro, Request, ReserveIntro, Response, limits::MAX_BLOB_BYTES,
     },
 };
 
@@ -112,6 +112,37 @@ fn read_request(
     Ok(Request::ReadIntro(ReadIntro {
         account_id: *own.account_id().as_bytes(),
         device_id: own.device_id().get(),
+        auth_proof: *proof.as_bytes(),
+        challenge_nonce: nonce,
+    }))
+}
+
+/// The request that confirms `names` of the own queue: the proof of the device
+/// key over `node_peer_id`, the own account and device id, `nonce` and `names`,
+/// built by `pigeon-crypto` (ADR 0021 section 2.7).
+///
+/// # Errors
+/// [`TransportError::Proof`] when the proof cannot be built, for example for an
+/// empty or over-long peer id.
+fn confirm_request(
+    own: &OwnIntroQueue<'_>,
+    node_peer_id: &[u8],
+    nonce: ChallengeNonce,
+    names: &IntroBlobNames,
+) -> Result<Request, TransportError> {
+    let proof = IntroConfirmProof::sign(
+        own.auth_key(),
+        node_peer_id,
+        own.account_id(),
+        own.device_id(),
+        &nonce,
+        names,
+    )
+    .map_err(TransportError::Proof)?;
+    Ok(Request::ConfirmIntro(ConfirmIntro {
+        account_id: *own.account_id().as_bytes(),
+        device_id: own.device_id().get(),
+        names: names.clone(),
         auth_proof: *proof.as_bytes(),
         challenge_nonce: nonce,
     }))
@@ -218,6 +249,21 @@ impl IntroNode for Libp2pNode<ClassN> {
         let request = read_request(own, &Self::node_peer_id(self), nonce)?;
         let response = self.connection.request(request.into()).await?;
         blobs_of(response)
+    }
+
+    async fn confirm_own_intro(
+        &mut self,
+        own: &OwnIntroQueue<'_>,
+        names: &IntroBlobNames,
+        _permit: SendPermit<'_>,
+    ) -> Result<(), TransportError> {
+        // The nonce of the read is spent: the confirm redeems one of its own.
+        let nonce = self.own_intro_nonce(own).await?;
+        let request = confirm_request(own, &Self::node_peer_id(self), nonce, names)?;
+        match self.connection.request(request.into()).await? {
+            Response::ConfirmIntro => Ok(()),
+            other => Err(unexpected(&other)),
+        }
     }
 }
 

@@ -6,9 +6,9 @@
   side of both confirms is built; the replication and the open points O1 to O3 (section 8) are requirements on other cards (2.11).
   The whole access-control scheme is a **custom construction (CW1)** built only from `XEdDSA` (libsignal) and SHA-256
   (RustCrypto `sha2`, spec §3.13.5 rule 9): changing a rule of it needs the security lead's review again. This ADR invents
-  none of the values of section 7: Q1 to Q3 and Q6 to Q14 are user decisions, Q4 and Q5 the producer's; every other value is
+  none of the values of section 7: Q1 to Q3 and Q6 to Q14 are user decisions, Q4 and Q5 the producer's, Q15 the security lead's under the user delegation; every other value is
   a decision of the technical director, reviewed by the security lead.
-- Date: 2026-10-24. Amended 2026-11-13 by PS-1193 (standard form; every rule and value moved to the spec). Amended 2026-11-13 by PS-162 (the node side of both confirms is built) and PS-502 (two sentences, no value).
+- Date: 2026-10-24. Amended 2026-11-13 by PS-1193 (standard form; every rule and value moved to the spec). Amended 2026-11-13 by PS-162 (the node side of both confirms is built) and PS-502 (two sentences, no value). Amended 2026-11-15 by PS-169 (the receiver confirms; Q15 and one residual, no value).
 - Author: TD-PS486 (technical-director) · Reviewer: security-lead
 - Rules: spec §4.5.1 to §4.5.13 hold every value, layout, order and limit of this decision. This ADR holds the context, the
   reasons, the residuals, the decisions and the rejected alternatives. Its sections 2.1 to 2.14 keep the numbers they always
@@ -935,11 +935,26 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   one of them with a forged clear header (and, under sealed sender, any garbage) cannot be attributed; a rotation gives
   the new key to every remaining grantee, the spammer included unless the owner identifies it. Bound: the per-mailbox
   blob cap and byte cap, pinned by `a_full_mailbox_tells_its_writer_and_nobody_else_and_deletes_nothing`
-  (`crates/node/tests/integration/mailbox_v1_put.rs`). The read-and-confirm (PS-162) does not remove it: a reader
-  confirms a blob only after its plaintext is stored or shown (PS-169), never a refused one, so the garbage keeps its
-  share of the blob and byte cap of the mailbox until PS-1083 lets a reader delete a blob that can never open. That no one
+  (`crates/node/tests/integration/mailbox_v1_put.rs`). The receiver (PS-169) closes the cap share of the garbage: it
+  confirms and so deletes a blob that can never open in the round it classes it, and one that opened only after the caller
+  took the outcome, so garbage does not keep its share of the blob and byte cap of the mailbox. Pinned by
+  `a_garbage_blob_from_a_grantee_is_confirmed_and_deleted` and `a_first_page_of_64_never_opening_blobs_is_confirmed_and_the_65th_is_read_on_the_next_poll`
+  (`crates/sdk/tests/node_wire/receiver/`), `a_garbage_intro_blob_is_confirmed_and_deleted_by_the_device_key_confirm`
+  (the intro queue) and `every_receive_refusal_has_the_class_of_the_holder_table`
+  (`crates/sdk/src/messenger/receiver/tests/refusal.rs`). That no one
   can attribute the garbage is a consequence of the design: the alternative, one write key per grantee, would give
   nodes a stable pseudonym per sender (section 5).
+- **No automatic resend in M1 (residual, closer PS-924, milestone M3).** The receiver treats a refusal that a peer can
+  cause and that cannot be told apart from a lost or forged message (the ambiguous variants of the table, for example a
+  ratchet message that does not decrypt) as PERMANENT: it confirms and deletes the blob. The same holds for the F2 bound:
+  the receiver confirms a blob only after the caller has the text, but the ratchet state is committed when the blob
+  opens, so a crash between that commit and the caller showing the text loses the message: the blob is still on the node,
+  and the next read of it is a replay of a committed state, which is PERMANENT and is confirmed and deleted. M1 has no
+  automatic resend, so the sender recovers by a manual resend. PS-924 (M3) adds the durable outbox and the resend and
+  closes the residual. Pinned by `every_receive_refusal_has_the_class_of_the_holder_table`
+  (`crates/sdk/src/messenger/receiver/tests/refusal.rs`) and
+  `a_delivered_blob_read_again_after_a_restart_is_confirmed_and_shows_nothing`
+  (`crates/sdk/src/messenger/receiver/tests/restart.rs`).
 - **Rotation race.** A blob signed by a write key that a replica already knows as superseded is refused there and is
   kept only by the nodes that took it before the rotation; the sender's encrypted acknowledgements detect a loss.
   A rotation past `MAILBOX_COMMIT_BURST` (16) accepted commits of one mailbox within its refill time (16 min, one
@@ -1105,7 +1120,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
 
 ## 7. Open values and questions for the producer
 
-Questions Q1 to Q14 are decided: the user decided Q1 to Q3, Q6 to Q14, the producer Q4 and Q5; Q12 to Q14 on 2026-10-30, each option
+Questions Q1 to Q15 are decided: the user decided Q1 to Q3, Q6 to Q14, the producer Q4 and Q5, the security lead Q15; Q12 to Q14 on 2026-10-30, each option
 recommended by an independent security lead. The value of each decision is in the spec section named; this table holds who decided and why.
 
 | # | Question | Decision and why |
@@ -1124,6 +1139,7 @@ recommended by an independent security lead. The value of each decision is in th
 | Q12 | The bounds of the random delay before a remaining device rotates its mailbox write keys after an own-device revoke | **User, 2026-10-30.** Spec §4.5.7; one draw per mailbox, a validated client setting that holds the pair of bounds. The long maximum spreads the registration far from the `DeviceList` publish (2.6) and lengthens the window in which the revoked device can still write into the remaining mailboxes (2.6, residual 3) |
 | Q13 | How the remaining devices of the account learn each other's rotated write keys | **User, 2026-10-30:** the rotating device sends the grant of its own mailbox over the ordinary own-device session (ADR 0025 option B3, provenance `0x02`, sibling active in the verified `DeviceList`), written into the sibling's intro queue (option C4). Fallback: a sibling that is `DENIED` asks through the owner's intro queue and gets the grant back through its own queue. Residuals: intro blobs are not replicated and expire, so the fallback covers those cases. A custom construction (CW1): the security lead reviews it on the code card |
 | Q14 | Decoupling the timing of the grant-only messages from the registration of version + 1, which the clear sender header ties to the account and device | **User, 2026-10-30:** accepted as a residual until the adapted sealed sender removes the header, on the condition that the seam check PS-744 confirms that the header can be replaced without a rewrite of the wire format. The sealed-sender card re-checks jitter on the grant fan-out. No mechanism and no value are added in v1. Blocking a contact has the same property today. Placement moved 2026-11-08 (security-lead ruling SL-RULE-SLOTS Q3, user delegated: safest pick): that card is PS-1081, in v1 milestone M4 (Gate PS-057), before the v1 release gate PS-065 |
+| Q15 | What the receiver does with a blob it cannot open: delete it or keep it | **Security lead, 2026-11-15 (SL-HOLD-PS169, user delegation 2026-11-08).** The RULE: a refusal is PERMANENT when the blob can never open (decided by the blob bytes or by forward-only state): confirm and delete it in the round it is classed. It is RETRYABLE when the cause is local (contention, database or I/O fault, own keys, clock): keep the blob and reopen it on every poll. An ambiguous refusal that a peer can cause is PERMANENT, so a peer cannot pin a blob in the mailbox. Residual: no automatic resend in M1 (section 4, closer PS-924, M3) |
 
 ## 8. Open points
 

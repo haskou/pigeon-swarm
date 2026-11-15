@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The read side of the [`Receiver`]: one source is read, the blobs the receiver
+//! has not handled are routed (the linking state first, rule A1 of ADR 0025
+//! section 2.8.4, then the normal handler), and each ends in one of three ways
+//! that the module [`refusal`](super::refusal) decides: it opened (handled,
+//! confirmed after the caller has it), it can never open (handled and
+//! confirmed now), or it was refused for a local cause (left alone, opened
+//! again by the next read).
+
+use std::collections::BTreeSet;
+
+use pigeon_core::{account::Account, payload::BlobSource};
+
+use super::{
+    Parked, Receiver,
+    cursor::{Digest, digest_of},
+    refusal::{Refusal, of_inbox_error},
+};
+use crate::{
+    error::SdkError,
+    linking::InboxOutcome,
+    mailbox_vault::MailboxVault as _,
+    port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
+    profile::{InboxError, ProfileInbox},
+};
+
+/// One blob of an answer with its digest, computed from the bytes read.
+struct Served {
+    blob: Vec<u8>,
+    digest: Digest,
+}
+
+impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
+    /// Reads `source` once, handles the blobs that are new, then confirms what
+    /// is due for it. The confirm comes after the handling and also when the
+    /// handling fails, so a blob classed permanent is never left behind by the
+    /// error that ended the round.
+    pub(super) async fn poll_source(
+        &mut self,
+        source: BlobSource,
+    ) -> Result<Option<InboxOutcome>, SdkError> {
+        let served = self.read(source).await?;
+        let found = self.open_first(source, served).await;
+        self.confirm_logged(source).await;
+        found
+    }
+
+    /// Reads the own mailbox once for a send whose `Put` was refused: a grant
+    /// that the contact wrote there after it rotated its mailbox is stored by
+    /// the profile inbox (intake of ADR 0021 section 2.5) before the send
+    /// retries. It is the same read as [`Receiver::poll`] makes: the linking
+    /// state first (rule A1), the digests of the blobs looked at are
+    /// remembered, so no blob is opened twice, and what opened as a message or
+    /// as a linking event waits for the next `poll`, which confirms it once the
+    /// caller has it. A blob that can never open is confirmed now.
+    ///
+    /// # Errors
+    /// As [`Receiver::poll`] for the mailbox source.
+    pub(in crate::messenger) async fn take_grants_from_mailbox(&mut self) -> Result<(), SdkError> {
+        let served = self.read(BlobSource::Mailbox).await?;
+        let parked = self.park_all(served).await;
+        self.confirm_logged(BlobSource::Mailbox).await;
+        parked
+    }
+
+    /// The answer of `source` with the digest of each blob; the digests the
+    /// node no longer serves are dropped from what the receiver remembers.
+    async fn read(&mut self, source: BlobSource) -> Result<Vec<Served>, SdkError> {
+        let blobs = match source {
+            BlobSource::Mailbox => self.mailbox_node.fetch(self.mailbox.mailbox_key()).await?,
+            BlobSource::IntroQueue => {
+                let permit = self.profile.refuse_when_removed()?;
+                let queue = OwnIntroQueue::of(self.profile);
+                self.intro_node.read_own_intro(&queue, permit).await?
+            }
+        };
+        let served: Vec<Served> = blobs
+            .into_iter()
+            .map(|blob| Served {
+                digest: digest_of(&blob),
+                blob,
+            })
+            .collect();
+        let answer: BTreeSet<Digest> = served.iter().map(|entry| entry.digest).collect();
+        self.cursor_mut(source).keep_only(&answer);
+        Ok(served)
+    }
+
+    /// The first new blob of `served` that opens: the rest waits for the next
+    /// poll, which reads the source again.
+    async fn open_first(
+        &mut self,
+        source: BlobSource,
+        served: Vec<Served>,
+    ) -> Result<Option<InboxOutcome>, SdkError> {
+        for entry in served {
+            if self.cursor_mut(source).is_handled(&entry.digest) {
+                continue;
+            }
+            if let Some(outcome) = self.route(&entry, source).await? {
+                self.cursor_mut(source).deliver(entry.digest);
+                return Ok(Some(outcome));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Handles every new blob of `served` and keeps what opened for the next
+    /// poll.
+    async fn park_all(&mut self, served: Vec<Served>) -> Result<(), SdkError> {
+        for entry in served {
+            if self.mailbox_cursor.is_handled(&entry.digest) {
+                continue;
+            }
+            if let Some(outcome) = self.route(&entry, BlobSource::Mailbox).await? {
+                self.opened_early.push_back(Parked {
+                    outcome,
+                    digest: entry.digest,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// One blob of `source`: the linking state first (A1), the handler only for
+    /// what it left alone. The blob is handled after this returns, so a poll
+    /// that is dropped while it waits for the linking state (an `offer` holds
+    /// it across a dial) does not lose the blob it never routed.
+    ///
+    /// # Errors
+    /// [`SdkError::Linking`] for a reply that broke the strict reader; the blob
+    /// is handled when that refusal is permanent.
+    async fn route(
+        &mut self,
+        entry: &Served,
+        source: BlobSource,
+    ) -> Result<Option<InboxOutcome>, SdkError> {
+        let account: &Account = self.account.account();
+        let opens = &mut *self.opens;
+        let mut handler = |account: &Account, blob: &[u8]| opens.open(account, blob, source);
+        let routed =
+            ProfileInbox::open_or_link_with(&self.linking, &mut handler, account, &entry.blob)
+                .await;
+        match routed {
+            Ok(outcome) => {
+                self.cursor_mut(source).opened(entry.digest);
+                Ok(Some(outcome))
+            }
+            Err(error) => {
+                let class = of_inbox_error(&error);
+                self.settle_refusal(source, entry.digest, class);
+                match error {
+                    InboxError::Linking(error) => Err(error.into()),
+                    InboxError::Receive(error) => {
+                        tracing::warn!(?source, ?class, %error, "skipped a blob that does not open");
+                        Ok(None)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A blob that can never open is handled and confirmed in this round; one
+    /// refused for a local cause is left alone, so the next read opens it again.
+    fn settle_refusal(&mut self, source: BlobSource, digest: Digest, class: Refusal) {
+        match class {
+            Refusal::Permanent => self.cursor_mut(source).refused_for_good(digest),
+            Refusal::Retryable => {}
+        }
+    }
+}

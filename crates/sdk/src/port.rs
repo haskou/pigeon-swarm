@@ -45,7 +45,7 @@ use pigeon_crypto::{
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
 use pigeon_proto::{
     mailbox::MailboxId,
-    mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes},
+    mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes, MailboxBlobDigests},
 };
 
 use crate::error::{IntroSendError, TransportError};
@@ -100,6 +100,23 @@ pub trait OwnMailboxNode: Send {
         &mut self,
         mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
+
+    /// Confirms that the blobs with `digests` were processed, so the node
+    /// deletes them (`ConfirmMailbox`, ADR 0021 sections 2.8 and 2.11). The
+    /// confirm is signed here, by the mailbox key `mailbox_key` over its own
+    /// mailbox id, `confirm_ts_ms` (the reader's clock, milliseconds since the
+    /// Unix epoch) and `digests`; it names no node and has no challenge, so
+    /// every node of the mailbox swarm applies the same one.
+    ///
+    /// A digest the node no longer holds is not an error. A `confirm_ts_ms` more
+    /// than the replay window ahead of the node's clock comes back as
+    /// [`TransportError::TimestampRefused`] with the node's time.
+    fn confirm(
+        &mut self,
+        mailbox_key: &MailboxKey,
+        confirm_ts_ms: u64,
+        digests: &MailboxBlobDigests,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send;
 }
 
 /// A connection of class N (ADR 0021 section 2.13): requests that name an
@@ -253,8 +270,10 @@ pub trait LinkingNode: Send {
 ///   put run back to back on one connection, with nothing a user waits for in
 ///   between.
 /// - The time the node takes to refuse a reservation is a side channel of the
-///   node (PS-1062). The confirm of a read and the release of a sender's share
-///   are PS-169 over PS-162: reading here removes nothing. Pacing a sender
+///   node (PS-1062). Reading here removes nothing: the confirm of a read
+///   ([`IntroNode::confirm_own_intro`]) is another request, made by the
+///   [`Receiver`](crate::Receiver) once a blob is processed, and it releases the
+///   share of the sender. Pacing a sender
 ///   after a refusal and the `DeviceUnreachable` outcome are PS-503. Sending
 ///   the two classes to different nodes (ADR 0021 section 2.13, question 3) is
 ///   PS-438.
@@ -309,6 +328,26 @@ pub trait IntroNode: Send {
         own: &OwnIntroQueue<'_>,
         permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send;
+
+    /// Confirms that the blobs named by `names` of the own intro queue were
+    /// processed, so the node deletes them and gives their share back
+    /// (`ConfirmIntro`, ADR 0021 section 2.7): asks for a fresh "intro read"
+    /// challenge and signs the names with the device key over this node and
+    /// that nonce. A name the queue no longer holds is not an error.
+    ///
+    /// `permit` is spent by this one confirm: its proof is signed with the
+    /// device key, and a removed device signs nothing with it (ADR 0027 section
+    /// 2.4).
+    ///
+    /// # Errors
+    /// [`TransportError::Rejected`] with `DENIED` when the node refuses the
+    /// proof, does not serve the device or has revoked its key.
+    fn confirm_own_intro(
+        &mut self,
+        own: &OwnIntroQueue<'_>,
+        names: &IntroBlobNames,
+        permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send;
 }
 
 /// Opens connections of [`LinkingNode`] by address. Every call opens a
@@ -382,6 +421,16 @@ macro_rules! impl_no_intro_queue {
                 Output = Result<Vec<Vec<u8>>, $crate::error::TransportError>,
             > + Send {
                 std::future::ready(Ok(Vec::new()))
+            }
+
+            fn confirm_own_intro(
+                &mut self,
+                _own: &$crate::port::OwnIntroQueue<'_>,
+                _names: &pigeon_proto::mailbox_v1::IntroBlobNames,
+                _permit: $crate::port::SendPermit<'_>,
+            ) -> impl std::future::Future<Output = Result<(), $crate::error::TransportError>> + Send
+            {
+                std::future::ready(Ok(()))
             }
         }
     };

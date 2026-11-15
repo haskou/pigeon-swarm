@@ -61,6 +61,15 @@ impl OwnMailboxNode for NoOwn {
     async fn fetch(&mut self, _mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
         Err(TransportError::TimedOut)
     }
+
+    async fn confirm(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+        _confirm_ts_ms: u64,
+        _digests: &pigeon_proto::mailbox_v1::MailboxBlobDigests,
+    ) -> Result<(), TransportError> {
+        Err(TransportError::TimedOut)
+    }
 }
 
 /// A class N connection that never exists.

@@ -21,6 +21,7 @@
 use std::marker::PhantomData;
 
 use pigeon_crypto::{
+    mailbox_confirm_proof::MailboxConfirmProof,
     mailbox_key::MailboxKey,
     mailbox_proof::MailboxProofError,
     mailbox_read_proof::MailboxReadProof,
@@ -31,7 +32,10 @@ use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, protocol};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox::MailboxId,
-    mailbox_v1::{ChallengeRequest, Get, Put, RegistrationRecord, Request, Response, WriteProof},
+    mailbox_v1::{
+        ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, RegistrationRecord,
+        Request, Response, WriteProof,
+    },
 };
 
 use crate::{
@@ -165,6 +169,32 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
         });
         match self.connection.request(request.into()).await? {
             Response::Get { blobs } => Ok(blobs),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    async fn confirm(
+        &mut self,
+        mailbox_key: &MailboxKey,
+        confirm_ts_ms: u64,
+        digests: &MailboxBlobDigests,
+    ) -> Result<(), TransportError> {
+        let mailbox_id = mailbox_key
+            .public_key()
+            .map_err(internal_proof_error)?
+            .mailbox_id();
+        // The statement is built and signed in `pigeon-crypto`: no challenge,
+        // no node peer id (ADR 0021 section 2.11).
+        let proof = MailboxConfirmProof::sign(mailbox_key, confirm_ts_ms, digests)
+            .map_err(TransportError::Proof)?;
+        let request = Request::ConfirmMailbox(ConfirmMailbox {
+            mailbox_id,
+            confirm_ts_ms,
+            digests: digests.clone(),
+            signature: *proof.as_bytes(),
+        });
+        match self.connection.request(request.into()).await? {
+            Response::ConfirmMailbox => Ok(()),
             other => Err(unexpected(&other)),
         }
     }

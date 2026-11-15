@@ -14,7 +14,10 @@
 //! The profile is a real one (the proof is signed by its device key); the
 //! responder checks no proof, so these tests say nothing about who may read.
 
-use pigeon_proto::mailbox_v1::limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_RESPONSE_BYTES};
+use pigeon_proto::mailbox_v1::{
+    ErrorCode, IntroBlobName, IntroBlobNames,
+    limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_RESPONSE_BYTES},
+};
 use pigeon_sdk::{
     MailboxVault as _, Profile,
     error::TransportError,
@@ -167,4 +170,33 @@ async fn the_names_a_node_sends_with_intro_blobs_are_not_returned() {
     let result = read_against(answer).await;
 
     assert_eq!(result, Ok(blobs));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_intro_confirm_a_node_refuses_is_an_error_and_never_a_success() {
+    // The responder answers the challenge and refuses every confirm with
+    // `DENIED`, as a node does that does not serve the device: the receiver must
+    // see a failed confirm and keep the blob due, not believe it was deleted.
+    let responder = RawMailboxResponder::start(Vec::new()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile::open_or_create(
+        &directory.path().join("confirmer.db"),
+        PASSWORD.as_bytes(),
+        SEED.as_bytes(),
+    )
+    .unwrap();
+    let mut node = Libp2pNode::<ClassN>::connect(responder.address())
+        .await
+        .unwrap();
+    let names = IntroBlobNames::new(vec![IntroBlobName::new([9; 32])]).unwrap();
+
+    let result = node
+        .confirm_own_intro(
+            &OwnIntroQueue::of(&profile),
+            &names,
+            profile.refuse_when_removed().unwrap(),
+        )
+        .await;
+
+    assert_eq!(result, Err(TransportError::Rejected(ErrorCode::Denied)));
 }

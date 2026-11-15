@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Why a blob could not be opened by the receiving side of a profile (see the
-//! module documentation of [`super`]).
+//! module documentation of [`super`]). The class of each variant, whether the
+//! blob can never open or is kept for the next read, is decided in
+//! `messenger/receiver/refusal.rs`, which matches every variant.
 
 use pigeon_core::error::CoreError;
 use pigeon_store::error::StoreError;

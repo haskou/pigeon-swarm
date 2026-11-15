@@ -308,3 +308,90 @@ fn an_unpadded_plaintext_on_the_established_path_is_refused() {
 
     assert!(matches!(refused, Err(CoreError::Padding(_))));
 }
+
+/// A sessions table over `inner` whose reads, or whose writes, fail: a fault of
+/// the store, whatever the cause (the database is busy, the file is not
+/// readable).
+struct FailingSessions<'inner> {
+    inner: &'inner mut MemorySessions,
+    reads_fail: bool,
+    writes_fail: bool,
+}
+
+impl SessionRecordStore for FailingSessions<'_> {
+    fn read_record(
+        &self,
+        address: &SessionRecordAddress,
+    ) -> Result<Option<ExportedSessionRecord>, SessionStoreFailure> {
+        if self.reads_fail {
+            return Err(SessionStoreFailure);
+        }
+        self.inner.read_record(address)
+    }
+
+    fn write_record(
+        &mut self,
+        address: &SessionRecordAddress,
+        record: &[u8],
+    ) -> Result<(), SessionStoreFailure> {
+        if self.writes_fail {
+            return Err(SessionStoreFailure);
+        }
+        self.inner
+            .0
+            .insert(address.as_str().to_owned(), record.to_vec());
+        Ok(())
+    }
+}
+
+/// A store that fails is a store failure and nothing else, so the receiver can
+/// keep the blob (it is not decided by the blob bytes): the record is not
+/// advanced by the open that failed, and the same message opens afterwards.
+#[test]
+fn a_store_fault_on_the_established_path_is_a_store_failure_and_the_record_is_kept() {
+    let (alice, bob, inbox, mut sessions, mut at_alice) = established();
+    let address = SessionRecordAddress::of(&alice.remote).unwrap();
+    let before = sessions.0.get(address.as_str()).cloned();
+    let ciphertext = at_alice
+        .encrypt(&padding::pad_ratchet(&text_envelope(b"after the fault")).unwrap())
+        .unwrap();
+    let sealed = envelope_of(&alice, ciphertext);
+
+    for (reads_fail, writes_fail) in [(true, false), (false, true)] {
+        let mut faulty = FailingSessions {
+            inner: &mut sessions,
+            reads_fail,
+            writes_fail,
+        };
+        let refused = inbox.open_established(
+            &bob.account,
+            &sealed,
+            &alice.remote,
+            &mut faulty,
+            BlobSource::Mailbox,
+        );
+
+        assert_eq!(
+            refused.err(),
+            Some(CoreError::SessionRecord(SessionRecordError::StoreFailed)),
+            "reads fail: {reads_fail}, writes fail: {writes_fail}"
+        );
+        assert!(before.is_some());
+        assert_eq!(
+            sessions.0.get(address.as_str()).cloned(),
+            before,
+            "the record is byte-equal to what it was"
+        );
+    }
+
+    let opened = inbox
+        .open_established(
+            &bob.account,
+            &sealed,
+            &alice.remote,
+            &mut sessions,
+            BlobSource::Mailbox,
+        )
+        .unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"after the fault");
+}

@@ -32,6 +32,9 @@ use support::{TestProfile, node_process::NodeProcess};
 mod intro;
 #[path = "node_wire/intro_misbehaving_peer.rs"]
 mod intro_misbehaving_peer;
+// The receiver that confirms what it is done with (PS-169).
+#[path = "node_wire/receiver.rs"]
+mod receiver;
 
 const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
 const MARKER: &[u8] = b"PS501-WIRE-MARKER-3b7e90a2";

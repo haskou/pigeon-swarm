@@ -10,27 +10,51 @@
 //! **Every blob of both sources goes to the linking state first** (rule A1 of
 //! ADR 0025 section 2.8.4), then to the profile's inbox: a blob that names the
 //! pending temporary identity is the linking handler's and is never given to the
-//! normal handler, whatever the handler does with it. A blob that does not open
-//! (garbled, replayed, from an unknown sender) is skipped and logged without any
-//! of its bytes. Each source has its own cursor: reading removes nothing, so a
-//! blob is tried once per source and not once per poll.
+//! normal handler, whatever the handler does with it.
+//!
+//! **Confirming** (ADR 0021 sections 2.7 and 2.8). Reading removes nothing: the
+//! node deletes a blob only when the receiver confirms it, so the receiver
+//! confirms a blob only when it is done with it, and never earlier:
+//!
+//! - a blob that can never open ([`refusal`]: garbled, replayed, from an
+//!   unknown sender, refused by the contact rules) is confirmed in the round it
+//!   is classed, which frees its share of the blob and byte caps of the queue;
+//! - a blob that opened is confirmed after the caller has its outcome: by the
+//!   next [`Receiver::poll`], or by [`Receiver::confirm_delivered`], which a
+//!   caller that must show the message first calls once it did;
+//! - a blob refused for a local cause (contention, no held prekeys, a database
+//!   fault) is never confirmed and is opened again by the next poll, so no
+//!   honest message is deleted unopened.
+//!
+//! The receiver names a blob by the digest of the bytes it read (see
+//! `cursor`), keeps those digests in memory only and prunes them to the latest
+//! answer, so a blob that the node drops (expiry, another reader's confirm)
+//! never shifts what the receiver skips. After a restart nothing is remembered:
+//! a delivered blob that the node still serves opens as a replay, which is
+//! permanent, shows nothing and is confirmed.
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
-use pigeon_core::{account::Account, payload::BlobSource};
+use pigeon_core::payload::BlobSource;
 use pigeon_crypto::clock::Clock;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
+use self::cursor::{Digest, SourceCursor};
 use crate::{
     device_account::DeviceAccount,
     error::{SdkError, TransportError},
     linking::{InboxOutcome, OwnLinking},
-    mailbox_vault::MailboxVault,
-    port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
-    profile::{InboxError, Profile, ProfileInbox},
+    port::{IntroNode, OwnMailboxNode},
+    profile::Profile,
 };
 
+mod confirm;
+mod cursor;
 mod handler;
+mod open;
+mod refusal;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use self::handler::{Opens, ProfileOpens};
 
@@ -51,28 +75,38 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// The class N connection: the own intro queue.
     intro_node: I,
     account: Arc<DeviceAccount>,
-    /// The profile, for the intro read (its device key proves it) and for the
-    /// removed-state permit that read takes.
+    /// The clock of the confirm time of the own mailbox (ADR 0021 section 2.11).
+    clock: Arc<dyn Clock>,
+    /// The profile, for the intro read and confirm (its device key proves them)
+    /// and for the removed-state permit those take.
     profile: &'profile Profile,
     /// The normal handler: reached only by blobs the linking state left alone.
     opens: Box<dyn Opens + 'profile>,
     mailbox: OwnMailbox,
     /// The linking state of the device, asked first about every blob.
     linking: OwnLinking,
-    /// How many blobs of the mailbox were already looked at. The node returns
-    /// the whole mailbox, oldest first, and does not drop what it returned.
-    seen_mailbox: usize,
-    /// How many blobs of the intro queue were already looked at (the same rule).
-    seen_intro: usize,
+    /// The digests of the blobs of the mailbox that were handled (see
+    /// `cursor`): the node returns the whole mailbox, oldest first, and drops
+    /// only what a confirm names or what expired.
+    mailbox_cursor: SourceCursor,
+    /// The same for the intro queue.
+    intro_cursor: SourceCursor,
     /// What an own-mailbox read made for a send
     /// ([`Receiver::take_grants_from_mailbox`]) opened: a message that arrived
     /// meanwhile is kept here and returned by the next [`Receiver::poll`], never
     /// lost to the send that happened to read it.
-    opened_early: VecDeque<InboxOutcome>,
+    opened_early: VecDeque<Parked>,
     /// The error of the last read of each source, `None` when that read worked:
     /// a source that fails does not hide the other one, and the failure stays
     /// visible here ([`Receiver::last_mailbox_error`]).
     last_errors: LastErrors,
+}
+
+/// An outcome that waits for the next [`Receiver::poll`], with the digest of
+/// the blob it came from.
+struct Parked {
+    outcome: InboxOutcome,
+    digest: Digest,
 }
 
 /// What the last read of each source ended with.
@@ -103,19 +137,21 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             mailbox_node,
             intro_node,
             account,
+            clock: Arc::clone(&clock),
             profile,
             opens: Box::new(ProfileOpens::new(profile.inbox(clock))),
             mailbox,
             linking: profile.linking().clone(),
-            seen_mailbox: 0,
-            seen_intro: 0,
+            mailbox_cursor: SourceCursor::default(),
+            intro_cursor: SourceCursor::default(),
             opened_early: VecDeque::new(),
             last_errors: LastErrors::default(),
         }
     }
 
     /// A receiver over the given parts, for the tests that play the two sources
-    /// with scripted nodes and count the blobs that reach the handler.
+    /// with scripted nodes and count the blobs that reach the handler. Its
+    /// clock is the system clock; [`Receiver::with_clock`] replaces it.
     #[cfg(test)]
     pub(crate) fn from_parts(
         profile: &'profile Profile,
@@ -128,15 +164,23 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             mailbox_node,
             intro_node,
             account,
+            clock: Arc::new(pigeon_platform::clock::SystemClock),
             profile,
             opens,
             mailbox,
             linking,
-            seen_mailbox: 0,
-            seen_intro: 0,
+            mailbox_cursor: SourceCursor::default(),
+            intro_cursor: SourceCursor::default(),
             opened_early: VecDeque::new(),
             last_errors: LastErrors::default(),
         }
+    }
+
+    /// This receiver reading the time of its confirms from `clock`.
+    #[cfg(test)]
+    pub(crate) fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Reads the own mailbox and then the own intro queue once and returns the
@@ -147,6 +191,12 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// logged without any blob bytes, and the other source is still read. The
     /// intro queue is held by the first intro node only (rule C1), so a node
     /// that refuses that read must not hide a message waiting in the mailbox.
+    ///
+    /// After it reads a source, the poll confirms the blobs of that source whose
+    /// confirm is due: the ones that can never open, and the ones whose outcome
+    /// the caller of the last poll has taken (see the module documentation). A
+    /// confirm that fails is logged and sent again by a later poll while the
+    /// node still serves the blob; it never fails the poll.
     ///
     /// The linking state is the one of this device ([`Messenger::linking`](super::Messenger::linking)),
     /// the instance that ran `offer` and `send`: it alone knows the pending
@@ -163,16 +213,18 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// when the linking handler took a reply that broke the strict reader (the
     /// linking is over and the blob is not handed on), also at once.
     pub async fn poll(&mut self) -> Result<Option<InboxOutcome>, SdkError> {
-        if let Some(outcome) = self.opened_early.pop_front() {
-            return Ok(Some(outcome));
+        self.release_delivered();
+        if let Some(parked) = self.opened_early.pop_front() {
+            self.mailbox_cursor.deliver(parked.digest);
+            return Ok(Some(parked.outcome));
         }
-        let mailbox = self.poll_mailbox().await;
+        let mailbox = self.poll_source(BlobSource::Mailbox).await;
         let mailbox = self.settle(BlobSource::Mailbox, mailbox)?;
         let mailbox = match mailbox {
             Read::Blob(outcome) => return Ok(Some(outcome)),
             other => other,
         };
-        let intro = self.poll_intro().await;
+        let intro = self.poll_source(BlobSource::IntroQueue).await;
         match (mailbox, self.settle(BlobSource::IntroQueue, intro)?) {
             (_, Read::Blob(outcome)) => Ok(Some(outcome)),
             (Read::Failed(error), Read::Failed(_)) => Err(error.into()),
@@ -222,76 +274,6 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// Whether this receiver reads the mailbox of `profile`.
     pub(super) fn is_of(&self, profile: &Profile) -> bool {
         std::ptr::eq(self.profile, profile)
-    }
-
-    /// Reads the own mailbox once, on the class U connection, for a send whose
-    /// `Put` was refused: a grant that the contact wrote there after it rotated
-    /// its mailbox is stored by the profile inbox (intake of ADR 0021 section
-    /// 2.5) before the send retries. It is the same read as [`Receiver::poll`]
-    /// makes: the linking state first (rule A1), the cursor of the mailbox moves
-    /// past every blob looked at, so no blob is opened twice, and what opened as
-    /// a message or as a linking event waits for the next `poll`.
-    ///
-    /// # Errors
-    /// As [`Receiver::poll`] for the mailbox source.
-    pub(super) async fn take_grants_from_mailbox(&mut self) -> Result<(), SdkError> {
-        let blobs = self.mailbox_node.fetch(self.mailbox.mailbox_key()).await?;
-        while let Some(blob) = blobs.get(self.seen_mailbox) {
-            let outcome = self.route(blob, BlobSource::Mailbox).await?;
-            self.seen_mailbox += 1;
-            self.opened_early.extend(outcome);
-        }
-        Ok(())
-    }
-
-    /// The own mailbox, on the class U connection.
-    async fn poll_mailbox(&mut self) -> Result<Option<InboxOutcome>, SdkError> {
-        let blobs = self.mailbox_node.fetch(self.mailbox.mailbox_key()).await?;
-        while let Some(blob) = blobs.get(self.seen_mailbox) {
-            let outcome = self.route(blob, BlobSource::Mailbox).await?;
-            self.seen_mailbox += 1;
-            if outcome.is_some() {
-                return Ok(outcome);
-            }
-        }
-        Ok(None)
-    }
-
-    /// The own intro queue, on the class N connection.
-    async fn poll_intro(&mut self) -> Result<Option<InboxOutcome>, SdkError> {
-        let permit = self.profile.refuse_when_removed()?;
-        let queue = OwnIntroQueue::of(self.profile);
-        let blobs = self.intro_node.read_own_intro(&queue, permit).await?;
-        while let Some(blob) = blobs.get(self.seen_intro) {
-            let outcome = self.route(blob, BlobSource::IntroQueue).await?;
-            self.seen_intro += 1;
-            if outcome.is_some() {
-                return Ok(outcome);
-            }
-        }
-        Ok(None)
-    }
-
-    /// One blob of `source`: the linking state first (A1), the handler only for
-    /// what it left alone. The cursor moves after this returns, so a poll that is
-    /// dropped while it waits for the linking state (an `offer` holds it across
-    /// a dial) does not lose the blob it never routed.
-    async fn route(
-        &mut self,
-        blob: &[u8],
-        source: BlobSource,
-    ) -> Result<Option<InboxOutcome>, SdkError> {
-        let account: &Account = self.account.account();
-        let opens = &mut *self.opens;
-        let mut handler = |account: &Account, blob: &[u8]| opens.open(account, blob, source);
-        match ProfileInbox::open_or_link_with(&self.linking, &mut handler, account, blob).await {
-            Ok(outcome) => Ok(Some(outcome)),
-            Err(InboxError::Linking(error)) => Err(error.into()),
-            Err(InboxError::Receive(error)) => {
-                tracing::warn!(%error, "skipped a blob that does not open");
-                Ok(None)
-            }
-        }
     }
 
     /// Polls every `interval` until a message opens, the linking handler takes

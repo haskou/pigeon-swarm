@@ -24,12 +24,17 @@ use std::{
 
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
+    mailbox_confirm_proof::MailboxConfirmProof,
     mailbox_key::MailboxKey,
     mailbox_read_proof::MailboxReadProof,
     mailbox_registration::{MailboxRegistration, VersionFloor},
     mailbox_write_proof::{BlobDigest, MailboxWriteProof, PutSigner},
 };
-use pigeon_proto::{challenge::ChallengeNonce, mailbox::MailboxId, mailbox_v1::ErrorCode};
+use pigeon_proto::{
+    challenge::ChallengeNonce,
+    mailbox::MailboxId,
+    mailbox_v1::{ErrorCode, IntroBlobNames, MailboxBlobDigests, limits::MAX_GET_BLOBS},
+};
 use pigeon_sdk::{
     error::{IntroSendError, TransportError},
     port::{
@@ -56,7 +61,8 @@ pub struct Served {
     pub connection: usize,
     /// The class of the connection.
     pub class: Class,
-    /// `register`, `fetch` or `put`.
+    /// `register`, `fetch`, `confirm`, `put`, `send_intro`, `read_intro` or
+    /// `confirm_intro`.
     pub request: &'static str,
 }
 
@@ -267,9 +273,48 @@ impl OwnMailboxNode for Link {
             proof
                 .verify(held.mailbox_public_key(), &peer, &nonce)
                 .map_err(|_| denied())?;
-            Ok(node.blobs.get(&id).cloned().unwrap_or_default())
+            // One page: the real node ends an answer at 64 blobs, and deletes
+            // only what a confirm names.
+            Ok(page_of(node.blobs.get(&id)))
         })
     }
+
+    async fn confirm(
+        &mut self,
+        mailbox_key: &MailboxKey,
+        confirm_ts_ms: u64,
+        digests: &MailboxBlobDigests,
+    ) -> Result<(), TransportError> {
+        assert_eq!(self.class, Class::Own, "confirm on a class N connection");
+        self.with_node("confirm", |node| {
+            let id = mailbox_key.public_key().unwrap().mailbox_id();
+            let proof = MailboxConfirmProof::sign(mailbox_key, confirm_ts_ms, digests).unwrap();
+            let held = node.registered.get(&id).ok_or_else(denied)?;
+            proof
+                .verify(held.mailbox_public_key(), confirm_ts_ms, digests)
+                .map_err(|_| denied())?;
+            if let Some(blobs) = node.blobs.get_mut(&id) {
+                blobs.retain(|blob| !names_digest(digests, blob));
+            }
+            Ok(())
+        })
+    }
+}
+
+/// The first page of an answer: at most `MAX_GET_BLOBS` blobs, oldest first.
+fn page_of(blobs: Option<&Vec<Vec<u8>>>) -> Vec<Vec<u8>> {
+    blobs
+        .map(|held| held.iter().take(MAX_GET_BLOBS).cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Whether `digests` names `blob`.
+fn names_digest(digests: &MailboxBlobDigests, blob: &[u8]) -> bool {
+    let digest = BlobDigest::of(blob);
+    digests
+        .as_slice()
+        .iter()
+        .any(|named| named.as_bytes() == digest.as_bytes())
 }
 
 impl OutboundNode for Link {
@@ -326,9 +371,33 @@ impl IntroNode for Link {
             "intro read on a class U connection"
         );
         let key = (*own.account_id().as_bytes(), own.device_id().get());
-        Ok(self.with_node("read_intro", |node| {
-            node.intro.get(&key).cloned().unwrap_or_default()
-        }))
+        Ok(self.with_node("read_intro", |node| page_of(node.intro.get(&key))))
+    }
+
+    async fn confirm_own_intro(
+        &mut self,
+        own: &OwnIntroQueue<'_>,
+        names: &IntroBlobNames,
+        _permit: pigeon_sdk::port::SendPermit<'_>,
+    ) -> Result<(), TransportError> {
+        assert_eq!(
+            self.class,
+            Class::Outbound,
+            "intro confirm on a class U connection"
+        );
+        let key = (*own.account_id().as_bytes(), own.device_id().get());
+        self.with_node("confirm_intro", |node| {
+            if let Some(blobs) = node.intro.get_mut(&key) {
+                blobs.retain(|blob| {
+                    let digest = BlobDigest::of(blob);
+                    !names
+                        .as_slice()
+                        .iter()
+                        .any(|name| name.as_bytes() == digest.as_bytes())
+                });
+            }
+            Ok(())
+        })
     }
 }
 

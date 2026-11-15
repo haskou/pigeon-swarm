@@ -19,7 +19,11 @@ use pigeon_crypto::{
     clock::Clock, mailbox_key::MailboxKey, mailbox_registration::MailboxRegistration,
     secret_payload::SecretPayload,
 };
-use pigeon_proto::{identity_records::NetworkId, mailbox::MailboxId};
+use pigeon_proto::{
+    identity_records::NetworkId,
+    mailbox::MailboxId,
+    mailbox_v1::{IntroBlobNames, MailboxBlobDigests},
+};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -57,6 +61,15 @@ impl OwnMailboxNode for ServedBlobs {
         _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         std::future::ready(Ok(self.0.clone()))
+    }
+
+    fn confirm(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+        _confirm_ts_ms: u64,
+        _digests: &MailboxBlobDigests,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Ok(()))
     }
 }
 
@@ -261,6 +274,15 @@ impl OwnMailboxNode for CountedReads {
         self.0.fetch_add(1, Ordering::SeqCst);
         std::future::ready(Ok(Vec::new()))
     }
+
+    fn confirm(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+        _confirm_ts_ms: u64,
+        _digests: &MailboxBlobDigests,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Ok(()))
+    }
 }
 
 /// Calls `receive` with `interval` on a mailbox that holds nothing and returns
@@ -356,6 +378,81 @@ async fn a_reply_that_decrypts_but_does_not_parse_ends_the_linking_through_poll(
         "a one-byte reply is refused by the reply reader, not by the padding"
     );
     assert!(linking.lock().await.pending().is_none());
+}
+
+/// A node that serves `blobs` on every read and counts the confirms it is asked
+/// for, without deleting anything.
+struct ServedAndConfirmed(Vec<Vec<u8>>, Arc<AtomicUsize>);
+
+impl OwnMailboxNode for ServedAndConfirmed {
+    fn register(
+        &mut self,
+        _record: &MailboxRegistration,
+        _permit: crate::port::SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
+    fn fetch(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        std::future::ready(Ok(self.0.clone()))
+    }
+
+    fn confirm(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+        _confirm_ts_ms: u64,
+        _digests: &MailboxBlobDigests,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn the_reply_that_ended_the_linking_is_confirmed_once_and_is_not_handled_again() {
+    let mut scene = Scene::linking(Vec::new()).await;
+    let linking = scene.share_device();
+    let reply = [0xFF_u8];
+    let size = padding::ratchet_padded_size(reply.len()).expect("size");
+    let mut payload = SecretPayload::with_capacity(size).expect("capacity");
+    payload
+        .extend_from_slice(&padding::ratchet_header(reply.len()).expect("header"))
+        .expect("header");
+    payload.extend_from_slice(&reply).expect("reply");
+    payload.pad_with_zeros_to(size).expect("padded");
+    let blob = scene.blob_of_payload(&payload);
+    let confirms = Arc::new(AtomicUsize::new(0));
+    let mut receiver = receiver_over(
+        &scene,
+        &linking,
+        (
+            ServedAndConfirmed(vec![blob], Arc::clone(&confirms)),
+            NoIntro,
+        ),
+    );
+
+    let ended = receiver.poll().await;
+    let after = receiver.poll().await;
+
+    assert!(
+        matches!(
+            ended,
+            Err(SdkError::Linking(LinkingError::ReplyUnreadable(_)))
+        ),
+        "the linking is over"
+    );
+    assert!(
+        matches!(after, Ok(None)),
+        "the blob is not given to the handler again"
+    );
+    assert_eq!(
+        confirms.load(Ordering::SeqCst),
+        1,
+        "a reply that can never open is confirmed, once"
+    );
 }
 
 /// A connector whose only node serves `blobs` from its own mailbox and takes no
@@ -491,6 +588,15 @@ impl IntroNode for ServedIntro {
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         std::future::ready(Ok(self.0.clone()))
     }
+
+    fn confirm_own_intro(
+        &mut self,
+        _own: &OwnIntroQueue<'_>,
+        _names: &IntroBlobNames,
+        _permit: crate::port::SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Ok(()))
+    }
 }
 
 /// A normal handler that records the source of every blob it is given and
@@ -605,6 +711,15 @@ impl OwnMailboxNode for UnreachableMailbox {
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
     }
+
+    fn confirm(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+        _confirm_ts_ms: u64,
+        _digests: &MailboxBlobDigests,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Err(TransportError::TimedOut))
+    }
 }
 
 /// A class N node that is not the custodian of the intro queue: it refuses the
@@ -626,6 +741,15 @@ impl IntroNode for RefusingIntro {
         _own: &OwnIntroQueue<'_>,
         _permit: crate::port::SendPermit<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        std::future::ready(Err(DENIED))
+    }
+
+    fn confirm_own_intro(
+        &mut self,
+        _own: &OwnIntroQueue<'_>,
+        _names: &IntroBlobNames,
+        _permit: crate::port::SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
         std::future::ready(Err(DENIED))
     }
 }

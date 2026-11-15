@@ -3,7 +3,10 @@
 //! received message to the user, split from `commands` to keep that file under
 //! the size limit.
 
-use std::time::{Duration, Instant};
+use std::{
+    io::Write as _,
+    time::{Duration, Instant},
+};
 
 use pigeon_sdk::{DeviceId, InboxOutcome, MessageSender, NodeRoles, Profile, messenger::Delivery};
 use zeroize::Zeroizing;
@@ -153,13 +156,26 @@ pub async fn receive(
         payload: input.message(),
         sender: expected_sender.as_deref(),
     };
-    show(
-        args,
-        &expected,
-        &shown,
-        notices,
-        (&mut std::io::stderr().lock(), &mut std::io::stdout().lock()),
-    )
+    {
+        let mut output = std::io::stdout().lock();
+        show(
+            args,
+            &expected,
+            &shown,
+            notices,
+            (&mut std::io::stderr().lock(), &mut output),
+        )?;
+        // The message is shown only once it has left this process: the node may
+        // delete it after this, and not before (ADR 0021 section 2.8). The lock
+        // is not held across the confirm.
+        output.flush().map_err(CommandError::Output)?;
+    }
+    if let Err(error) = receiver.confirm_delivered().await {
+        // The message is delivered; the confirm is sent again by the next run
+        // that reads the blob, which opens as a replay and shows nothing.
+        tracing::warn!(%error, "the node was not told that the message was received");
+    }
+    Ok(())
 }
 
 /// What one outcome of the receiver is for `receive`: a message to show, with

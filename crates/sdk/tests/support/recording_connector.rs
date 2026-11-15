@@ -17,7 +17,10 @@ use pigeon_crypto::{
     mailbox_registration::MailboxRegistration, mailbox_write_proof::PutSigner,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse};
-use pigeon_proto::mailbox::MailboxId;
+use pigeon_proto::{
+    mailbox::MailboxId,
+    mailbox_v1::{IntroBlobNames, MailboxBlobDigests},
+};
 use pigeon_sdk::{
     Libp2pConnector,
     error::{IntroSendError, TransportError},
@@ -34,8 +37,8 @@ pub struct Event {
     /// The node address the connection was opened to.
     pub address: String,
     /// What happened: `connect_own`, `connect_outbound`, `connect_directory`,
-    /// `register`, `fetch` (class U), `put`, `send_intro`, `read_intro`
-    /// (class N), `fetch_record`, `fetch_bundle` and `directory_other`
+    /// `register`, `fetch`, `confirm` (class U), `put`, `send_intro`,
+    /// `read_intro`, `confirm_intro` (class N), `fetch_record`, `fetch_bundle` and `directory_other`
     /// (directory).
     pub what: &'static str,
 }
@@ -53,11 +56,21 @@ enum IntroPolicy {
 }
 
 /// The libp2p connector with a log of what each node saw. Clones share the
-/// log and the intro policy.
+/// log, the intro policy and the held puts.
 #[derive(Clone, Default)]
 pub struct Recording {
     events: Arc<Mutex<Vec<Event>>>,
     policy: Arc<Mutex<IntroPolicy>>,
+    held_puts: Arc<Mutex<HeldPuts>>,
+}
+
+/// What the connector does with a `put`, and what it kept back.
+#[derive(Default)]
+struct HeldPuts {
+    /// Keep every put back and answer it as stored.
+    holding: bool,
+    /// The mailbox and blob of each put kept back, in the order they came.
+    puts: Vec<(MailboxId, Vec<u8>)>,
 }
 
 impl Recording {
@@ -80,6 +93,19 @@ impl Recording {
     /// From now on every intro blob is passed to the node again.
     pub fn pass_intros(&self) {
         *self.policy.lock().unwrap() = IntroPolicy::Pass;
+    }
+
+    /// From now on a `put` is kept back and answered as stored: the sender sees
+    /// a delivery, the node sees nothing. [`Recording::held_puts`] returns what
+    /// was kept, so a test can write it itself, in another order.
+    pub fn hold_puts(&self) {
+        self.held_puts.lock().unwrap().holding = true;
+    }
+
+    /// The mailbox and blob of every put kept back since [`Recording::hold_puts`],
+    /// oldest first.
+    pub fn held_puts(&self) -> Vec<(MailboxId, Vec<u8>)> {
+        self.held_puts.lock().unwrap().puts.clone()
     }
 
     /// Everything recorded so far, in order.
@@ -175,6 +201,16 @@ impl OwnMailboxNode for RecordingOwn {
         self.log.note(&self.address, "fetch");
         self.node.fetch(mailbox_key).await
     }
+
+    async fn confirm(
+        &mut self,
+        mailbox_key: &MailboxKey,
+        confirm_ts_ms: u64,
+        digests: &MailboxBlobDigests,
+    ) -> Result<(), TransportError> {
+        self.log.note(&self.address, "confirm");
+        self.node.confirm(mailbox_key, confirm_ts_ms, digests).await
+    }
 }
 
 /// A class N connection that records its requests.
@@ -194,6 +230,13 @@ impl OutboundNode for RecordingOutbound {
         permit: PutPermit<'_>,
     ) -> Result<(), TransportError> {
         self.log.note(&self.address, "put");
+        {
+            let mut held = self.log.held_puts.lock().unwrap();
+            if held.holding {
+                held.puts.push((*mailbox, blob));
+                return Ok(());
+            }
+        }
         self.node
             .put(mailbox, blob, write_key, timestamp_ms, permit)
             .await
@@ -227,6 +270,16 @@ impl IntroNode for RecordingOutbound {
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         self.log.note(&self.address, "read_intro");
         self.node.read_own_intro(own, permit).await
+    }
+
+    async fn confirm_own_intro(
+        &mut self,
+        own: &OwnIntroQueue<'_>,
+        names: &IntroBlobNames,
+        permit: SendPermit<'_>,
+    ) -> Result<(), TransportError> {
+        self.log.note(&self.address, "confirm_intro");
+        self.node.confirm_own_intro(own, names, permit).await
     }
 }
 

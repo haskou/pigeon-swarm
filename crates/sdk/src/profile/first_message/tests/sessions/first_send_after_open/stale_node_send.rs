@@ -87,6 +87,15 @@ impl OwnMailboxNode for EmptyMailbox {
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         std::future::ready(Ok(Vec::new()))
     }
+
+    fn confirm(
+        &mut self,
+        _mailbox_key: &pigeon_crypto::mailbox_key::MailboxKey,
+        _confirm_ts_ms: u64,
+        _digests: &pigeon_proto::mailbox_v1::MailboxBlobDigests,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Ok(()))
+    }
 }
 
 /// The class N side: takes every intro and records the device it was left for.
@@ -122,6 +131,15 @@ impl IntroNode for IntroQueues {
         _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         std::future::ready(Ok(Vec::new()))
+    }
+
+    fn confirm_own_intro(
+        &mut self,
+        _own: &OwnIntroQueue<'_>,
+        _names: &pigeon_proto::mailbox_v1::IntroBlobNames,
+        _permit: SendPermit<'_>,
+    ) -> impl Future<Output = Result<(), TransportError>> + Send {
+        std::future::ready(Ok(()))
     }
 }
 

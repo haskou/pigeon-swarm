@@ -297,6 +297,39 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_with_as_many_slots_as_held_mailboxes_names_only_the_total() {
+        // Lowering the slots to the held count changes nothing here, so the
+        // refusal may never offer it, whichever shortfall caused it. Each case:
+        // held (also the slots), total, bytes stored per mailbox, and the total
+        // the held mailboxes need.
+        let cases = [
+            (1, MIB - 1, vec![], MIB),
+            (3, 3 * MIB - 1, vec![], 3 * MIB),
+            (3, 3 * MIB - 1, vec![MIB, MIB, MIB], 3 * MIB),
+            // A mailbox holds 3 MiB, over the share of 2 MiB, and the total has
+            // no remainder to put that excess in.
+            (2, 4 * MIB, vec![3 * MIB, MIB], 6 * MIB),
+            // Every share is met, the remainder of 2 bytes is not room for the
+            // 3 bytes that one mailbox holds above its share.
+            (3, 3 * MIB + 2, vec![MIB + 3, MIB, MIB], 3 * MIB + 9),
+        ];
+        for (held, total, stored, required) in cases {
+            let error = mailbox_byte_cap_over(total, held, slots(held), MIB, &stored).unwrap_err();
+            let MailboxCapError::HeldMailboxesBind {
+                divisor,
+                required_total_bytes,
+                ..
+            } = error
+            else {
+                panic!("held {held}, slots {held}, total {total}: {error}");
+            };
+            assert_eq!(divisor, held);
+            assert_eq!(required_total_bytes, required, "{error}");
+            assert!(!error.to_string().contains("--max-mailboxes"), "{error}");
+        }
+    }
+
+    #[test]
     fn a_refusal_never_offers_a_max_mailboxes_that_the_held_count_would_still_refuse() {
         // Two held mailboxes need 2 MiB: at 1 MiB lowering the slots to the
         // held count cannot pass, so only the total is named.

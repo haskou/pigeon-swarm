@@ -118,6 +118,7 @@ fn receive(matches: &mut ArgMatches) -> Result<ReceiveArgs, ExtractError> {
         card_out: required::<PathBuf>(matches, id::CARD_OUT)?,
         timeout_secs: required::<u64>(matches, id::TIMEOUT_SECS)?,
         expect_stdin: switch(matches, id::EXPECT_STDIN)?,
+        expect_sender: optional::<PathBuf>(matches, id::EXPECT_SENDER)?,
     })
 }
 

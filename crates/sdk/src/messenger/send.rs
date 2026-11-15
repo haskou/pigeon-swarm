@@ -47,7 +47,9 @@
 //! the first send to a device after a profile open owes (spec section 3.11.4,
 //! R4): the profile is told which devices it covered, and the seal of each device
 //! asks no second time (`Profile::note_lists_fetched`). A send never makes fewer
-//! list fetches than the profile alone would.
+//! list fetches than the profile alone would. [`Messenger::confirm_senders`] is
+//! step 1 alone, for a program that receives from a contact it has not sent to
+//! in this open of the profile.
 //!
 //! The routes of one device are in `routes`, the outcome types in `report`.
 //!
@@ -66,6 +68,7 @@ pub use self::report::{Delivery, DeviceUnreachable, SendReport};
 use super::{Messenger, Receiver};
 use crate::{
     contact_card::{CardNodes, ContactCard},
+    contacts::StoredContact,
     directory::{DirectoryClient, FetchKind},
     error::SdkError,
     mailbox_vault::MailboxVault as _,
@@ -138,6 +141,34 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         self.deliver(inbox, card, network, Content::GrantOnly).await
     }
 
+    /// Fetches the `DeviceList` of the account `card` names the way step 1 of a
+    /// send does (see the module documentation), and seals and sends nothing:
+    /// the list is stored as the contact, and its active devices count as
+    /// fetched in this open of the profile. A message that one of them sends
+    /// after this call, on its session, names its sender
+    /// ([`InboxOutcome::Message`](crate::InboxOutcome::Message)); without a fetch
+    /// in the open it would be an `UnconfirmedMessage` (ADR 0002 section 2.10,
+    /// R7 receive side). This is how a program that only receives, such as one
+    /// run of the command-line `receive`, confirms the sender it expects.
+    ///
+    /// Returns the account the card's node proved, never the card's claim
+    /// alone. The account does not become an accepted correspondent.
+    ///
+    /// # Errors
+    /// As step 1 of [`Messenger::send`]: [`SdkError::OwnDeviceRemoved`],
+    /// [`SdkError::Transport`] when no intro node of the card answers,
+    /// [`SdkError::PeerRecord`] and [`SdkError::PeerEquivocation`] for records
+    /// that do not verify or a fork, [`SdkError::OwnListAsContactList`] for a
+    /// card of this account, and [`SdkError::Store`]. Nothing is recorded as
+    /// fetched then.
+    pub async fn confirm_senders(&self, card: &ContactCard) -> Result<AccountId, SdkError> {
+        let _ = self.profile.refuse_when_removed()?;
+        let addresses: Vec<&str> = card.node_addresses().collect();
+        let nodes = CardNodes::of(&addresses)?;
+        let (_directory, peer, _contact) = self.fetch_contact(card, &nodes).await?;
+        Ok(peer)
+    }
+
     async fn deliver(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -153,16 +184,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let _ = self.profile.refuse_when_removed()?;
         let addresses: Vec<&str> = card.node_addresses().collect();
         let nodes = CardNodes::of(&addresses)?;
-        let (mut directory, peer, document) = self.resolve_at_answering_node(card, &nodes).await?;
-        let list = directory
-            .fetch_device_list(*peer.as_bytes())
-            .await?
-            .of_contact(self.profile.account_id())?;
-        let contact = self.profile.accept_contact(&peer, &document, &list)?;
-        // This fetch is the list fetch of the first send after an open (spec
-        // section 3.11.4, R4): the seals below ask no second time. Only after
-        // the acceptance returned `Ok`.
-        self.profile.note_lists_fetched(&contact);
+        let (mut directory, peer, contact) = self.fetch_contact(card, &nodes).await?;
         self.profile.add_correspondent(&peer)?;
         let mut devices = Vec::new();
         for (device_id, _key) in contact.device_list().devices().active() {
@@ -179,6 +201,38 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             devices.push((device_id, delivery));
         }
         Ok(SendReport::new(devices))
+    }
+
+    /// Step 1 of a send (see the module documentation): the account `card`
+    /// claims, proven at the first intro node of `nodes` that answers, its list
+    /// fetched there and stored as the contact. Returns that directory
+    /// connection, the proven account and the stored contact.
+    ///
+    /// The fetch is also the list fetch of the first send after an open (spec
+    /// section 3.11.4, R4): the profile records the active devices of the
+    /// stored contact as fetched, so the seals of the send ask no second time
+    /// and the messages those devices send in this open name their sender. Only
+    /// after the acceptance returned `Ok`.
+    async fn fetch_contact(
+        &self,
+        card: &ContactCard,
+        nodes: &CardNodes<'_>,
+    ) -> Result<
+        (
+            DirectoryClient<<C as DirectoryConnector>::Node>,
+            AccountId,
+            StoredContact,
+        ),
+        SdkError,
+    > {
+        let (mut directory, peer, document) = self.resolve_at_answering_node(card, nodes).await?;
+        let list = directory
+            .fetch_device_list(*peer.as_bytes())
+            .await?
+            .of_contact(self.profile.account_id())?;
+        let contact = self.profile.accept_contact(&peer, &document, &list)?;
+        self.profile.note_lists_fetched(&contact);
+        Ok((directory, peer, contact))
     }
 
     /// The directory connection of the first intro node that **answers** the

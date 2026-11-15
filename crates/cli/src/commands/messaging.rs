@@ -5,12 +5,13 @@
 
 use std::time::{Duration, Instant};
 
-use pigeon_sdk::{InboxOutcome, NodeRoles, Profile, messenger::Delivery};
+use pigeon_sdk::{DeviceId, InboxOutcome, MessageSender, NodeRoles, Profile, messenger::Delivery};
 use zeroize::Zeroizing;
 
 use super::{CommandError, POLL_INTERVAL, messenger, network, read_card, write_card};
 use crate::{
     args::{ReceiveArgs, SendArgs},
+    hex,
     input::Input,
     notices::NoticeReporter,
 };
@@ -76,10 +77,28 @@ const fn route_of(delivery: &Delivery) -> &'static str {
 const UNCONFIRMED_SENDER: &str =
     "sender not confirmed: no device list of the sender was fetched in this run";
 
+/// The sender of a message this run confirmed, as `receive` reports it.
+struct ShownSender {
+    /// The account, as lowercase hexadecimal.
+    account: String,
+    /// The device of that account.
+    device: DeviceId,
+}
+
+impl ShownSender {
+    /// The sender of an [`InboxOutcome::Message`].
+    fn of(sender: &MessageSender) -> Self {
+        Self {
+            account: hex::encode(sender.account_id().as_bytes()),
+            device: sender.device_id(),
+        }
+    }
+}
+
 /// A received message and whether this run confirmed its sender.
 enum Shown {
     /// `InboxOutcome::Message`: the sender was confirmed.
-    Confirmed(Zeroizing<Vec<u8>>),
+    Confirmed(Zeroizing<Vec<u8>>, ShownSender),
     /// `InboxOutcome::UnconfirmedMessage`: no sender is known.
     Unconfirmed(Zeroizing<Vec<u8>>),
 }
@@ -87,13 +106,18 @@ enum Shown {
 /// `receive`: publish an inbox, write its card, wait for one message.
 ///
 /// A control message (a grant-only message) is not a message to show: the
-/// command keeps waiting until the timeout. A message whose sender this run
-/// did not confirm is handed out the same way, after the line
-/// [`UNCONFIRMED_SENDER`] on standard error.
+/// command keeps waiting until the timeout. The sender of a message is
+/// reported on standard error, never on standard output: one line
+/// `sender: account <hex> device <id>` when this run confirmed it, else the
+/// line [`UNCONFIRMED_SENDER`]. With `--expect-sender`, the device list of the
+/// card's account is fetched before the wait (the confirmation of this run),
+/// and a message from another account, or whose sender is not confirmed,
+/// writes nothing to standard output.
 ///
 /// # Errors
-/// [`CommandError`] for a node that cannot be used, a timeout, or
-/// (with `--expect-stdin`) a message that differs.
+/// [`CommandError`] for a node that cannot be used, a timeout, (with
+/// `--expect-stdin`) a message that differs, or (with `--expect-sender`) a
+/// card whose records do not verify and a sender that is not the expected one.
 pub async fn receive(
     args: &ReceiveArgs,
     input: &Input,
@@ -101,11 +125,18 @@ pub async fn receive(
     notices: &mut NoticeReporter,
 ) -> Result<(), CommandError> {
     let messenger = messenger(&profile)?;
+    let expected_card = args.expect_sender.as_deref().map(read_card).transpose()?;
     let roles = NodeRoles::choose(&args.node)?;
     let mut receiver = messenger
         .publish_inbox(&network(&args.network.0)?, &roles)
         .await?;
     write_card(&args.card_out, &messenger.contact_card(&roles).await?)?;
+    let expected_sender = match &expected_card {
+        Some(card) => Some(hex::encode(
+            messenger.confirm_senders(card).await?.as_bytes(),
+        )),
+        None => None,
+    };
     tracing::info!("inbox registered, contact card written, waiting for a message");
     // This command links nothing, so the linking state of the profile has
     // nothing pending and asks nobody's blob to be the linking handler's; the
@@ -118,9 +149,13 @@ pub async fn receive(
             break shown;
         }
     };
+    let expected = Expected {
+        payload: input.message(),
+        sender: expected_sender.as_deref(),
+    };
     show(
         args,
-        input.message(),
+        &expected,
         &shown,
         notices,
         (&mut std::io::stderr().lock(), &mut std::io::stdout().lock()),
@@ -135,11 +170,21 @@ pub async fn receive(
 /// [`CommandError::UnexpectedLinkingBlob`]: this command links nothing.
 fn shown_of(outcome: InboxOutcome) -> Result<Option<Shown>, CommandError> {
     match outcome {
-        InboxOutcome::Message(plaintext) => Ok(Some(Shown::Confirmed(plaintext))),
+        InboxOutcome::Message(plaintext, sender) => {
+            Ok(Some(Shown::Confirmed(plaintext, ShownSender::of(&sender))))
+        }
         InboxOutcome::UnconfirmedMessage(plaintext) => Ok(Some(Shown::Unconfirmed(plaintext))),
         InboxOutcome::Control => Ok(None),
         InboxOutcome::Linking(_) => Err(CommandError::UnexpectedLinkingBlob),
     }
+}
+
+/// What `receive` checks a message against: the payload of `--expect-stdin`
+/// (read only with that flag) and the account of `--expect-sender`, as
+/// lowercase hexadecimal, that the node of its card proved.
+struct Expected<'a> {
+    payload: &'a [u8],
+    sender: Option<&'a str>,
 }
 
 /// Hands `shown` to the user. A notice raised while the command waited is
@@ -147,7 +192,7 @@ fn shown_of(outcome: InboxOutcome) -> Result<Option<Shown>, CommandError> {
 /// [`hand_over_shown`].
 fn show(
     args: &ReceiveArgs,
-    expected: &[u8],
+    expected: &Expected<'_>,
     shown: &Shown,
     notices: &mut NoticeReporter,
     (notes, output): (&mut impl std::io::Write, &mut impl std::io::Write),
@@ -156,8 +201,8 @@ fn show(
     hand_over_shown(args, expected, shown, (notes, output))
 }
 
-/// [`show`] for a message whose sender was confirmed: the form the tests of
-/// the notice order call.
+/// [`show`] for a message whose sender was confirmed, with no expected
+/// sender: the form the tests of the notice order call.
 #[cfg(test)]
 pub(super) fn deliver(
     args: &ReceiveArgs,
@@ -166,25 +211,62 @@ pub(super) fn deliver(
     notices: &mut NoticeReporter,
     sinks: (&mut impl std::io::Write, &mut impl std::io::Write),
 ) -> Result<(), CommandError> {
-    let shown = Shown::Confirmed(Zeroizing::new(plaintext.to_vec()));
-    show(args, expected, &shown, notices, sinks)
+    let sender = ShownSender {
+        account: "00".repeat(32),
+        device: DeviceId::new(1).expect("1 is a device id"),
+    };
+    let shown = Shown::Confirmed(Zeroizing::new(plaintext.to_vec()), sender);
+    let expected = Expected {
+        payload: expected,
+        sender: None,
+    };
+    show(args, &expected, &shown, notices, sinks)
 }
 
-/// The message part of [`show`]: for a sender this run did not confirm, the
-/// line [`UNCONFIRMED_SENDER`] on `notes` first; then the payload on `output`
+/// The message part of [`show`]: the sender check of `--expect-sender`, which
+/// refuses before anything is written; then the sender on `notes` (the line
+/// `sender: ...`, or [`UNCONFIRMED_SENDER`]), and the payload on `output`
 /// ([`hand_over`]).
+///
+/// The check fails closed: a run given `--expect-sender` that holds no account
+/// proven for it shows nothing, whatever the message, so a run that lost the
+/// proven account can never fall back to showing any sender's message.
+///
+/// # Errors
+/// [`CommandError::SenderMismatch`] and [`CommandError::SenderNotConfirmed`]
+/// with an expected sender, and [`CommandError::SenderNotConfirmed`] for
+/// `--expect-sender` with no proven account; the errors of [`hand_over`].
 fn hand_over_shown(
     args: &ReceiveArgs,
-    expected: &[u8],
+    expected: &Expected<'_>,
     shown: &Shown,
     (notes, output): (&mut impl std::io::Write, &mut impl std::io::Write),
 ) -> Result<(), CommandError> {
+    if args.expect_sender.is_some() && expected.sender.is_none() {
+        return Err(CommandError::SenderNotConfirmed);
+    }
     let plaintext = match shown {
-        Shown::Confirmed(plaintext) => {
+        Shown::Confirmed(plaintext, sender) => {
+            if expected
+                .sender
+                .is_some_and(|account| account != sender.account)
+            {
+                return Err(CommandError::SenderMismatch);
+            }
             tracing::info!(bytes = plaintext.len(), "message received and decrypted");
+            writeln!(
+                notes,
+                "sender: account {} device {}",
+                sender.account,
+                sender.device.get()
+            )
+            .map_err(CommandError::Output)?;
             plaintext
         }
         Shown::Unconfirmed(plaintext) => {
+            if expected.sender.is_some() {
+                return Err(CommandError::SenderNotConfirmed);
+            }
             tracing::info!(
                 bytes = plaintext.len(),
                 "message received and decrypted, sender not confirmed"
@@ -193,7 +275,7 @@ fn hand_over_shown(
             plaintext
         }
     };
-    hand_over(args, expected, plaintext, output)
+    hand_over(args, expected.payload, plaintext, output)
 }
 
 /// The payload part of [`show`]: the `--expect-stdin` check, or the
@@ -216,6 +298,7 @@ fn hand_over(
 #[cfg(test)]
 mod tests {
     use pigeon_sdk::{
+        DeviceId,
         error::SdkError,
         messenger::{Delivery, DeviceUnreachable},
     };
@@ -223,8 +306,18 @@ mod tests {
     use pigeon_sdk::InboxOutcome;
     use zeroize::Zeroizing;
 
-    use super::{Shown, UNCONFIRMED_SENDER, hand_over_shown, route_of, shown_of};
-    use crate::args::{NetworkIdBytes, ProfileArgs, ReceiveArgs};
+    use super::{
+        Expected, Shown, ShownSender, UNCONFIRMED_SENDER, hand_over_shown, route_of, shown_of,
+    };
+    use crate::{
+        args::{NetworkIdBytes, ProfileArgs, ReceiveArgs},
+        commands::CommandError,
+    };
+
+    /// The account of the sender in these tests, as `receive` prints it.
+    const ALICE: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+    /// Another account.
+    const MALLORY: &str = "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d";
 
     fn receive_args(expect_stdin: bool) -> ReceiveArgs {
         ReceiveArgs {
@@ -237,20 +330,46 @@ mod tests {
             card_out: "/nonexistent/card".into(),
             timeout_secs: 1,
             expect_stdin,
+            expect_sender: None,
         }
     }
 
-    /// What `shown` writes, as (standard error, standard output).
-    fn handed_over(expect_stdin: bool, expected: &[u8], shown: &Shown) -> (String, Vec<u8>) {
+    fn confirmed(text: &[u8], account: &str, device: u8) -> Shown {
+        Shown::Confirmed(
+            Zeroizing::new(text.to_vec()),
+            ShownSender {
+                account: account.to_owned(),
+                device: DeviceId::new(device).unwrap(),
+            },
+        )
+    }
+
+    /// What `shown` writes, as (standard error, standard output), or the error.
+    fn handed_over_with(
+        expect_stdin: bool,
+        expected: &Expected<'_>,
+        shown: &Shown,
+    ) -> (Result<(), CommandError>, String, Vec<u8>) {
         let (mut notes, mut output) = (Vec::new(), Vec::new());
-        hand_over_shown(
+        let result = hand_over_shown(
             &receive_args(expect_stdin),
             expected,
             shown,
             (&mut notes, &mut output),
-        )
-        .unwrap();
-        (String::from_utf8(notes).unwrap(), output)
+        );
+        (result, String::from_utf8(notes).unwrap(), output)
+    }
+
+    /// What `shown` writes with no expected sender, as (standard error,
+    /// standard output).
+    fn handed_over(expect_stdin: bool, payload: &[u8], shown: &Shown) -> (String, Vec<u8>) {
+        let expected = Expected {
+            payload,
+            sender: None,
+        };
+        let (result, notes, output) = handed_over_with(expect_stdin, &expected, shown);
+        result.unwrap();
+        (notes, output)
     }
 
     #[test]
@@ -273,25 +392,109 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmed_message_goes_to_stdout_with_no_sender_mark() {
-        let shown = Shown::Confirmed(Zeroizing::new(b"the decrypted payload".to_vec()));
+    fn stdout_holds_the_payload_only_and_the_sender_goes_to_stderr() {
+        let shown = confirmed(b"the decrypted payload", ALICE, 3);
 
         let (notes, output) = handed_over(false, b"", &shown);
 
         assert_eq!(output, b"the decrypted payload");
-        assert_eq!(notes, "", "a confirmed sender writes nothing to stderr");
+        assert_eq!(notes, format!("sender: account {ALICE} device 3\n"));
+    }
+
+    #[test]
+    fn the_expected_sender_shows_the_message_and_reports_its_sender() {
+        let shown = confirmed(b"same", ALICE, 1);
+        let expected = Expected {
+            payload: b"same",
+            sender: Some(ALICE),
+        };
+
+        let (result, notes, output) = handed_over_with(true, &expected, &shown);
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(output, b"payload matches\n");
+        assert_eq!(notes, format!("sender: account {ALICE} device 1\n"));
+    }
+
+    #[test]
+    fn a_sender_mismatch_writes_nothing_to_stdout() {
+        let expected = Expected {
+            payload: b"",
+            sender: Some(ALICE),
+        };
+        // Without `--expect-stdin` the payload itself would go to stdout, and
+        // with it `payload matches`: neither may be written.
+        for expect_stdin in [false, true] {
+            let shown = confirmed(b"from mallory", MALLORY, 1);
+
+            let (result, notes, output) = handed_over_with(expect_stdin, &expected, &shown);
+
+            assert!(
+                matches!(result, Err(CommandError::SenderMismatch)),
+                "{result:?}"
+            );
+            assert!(output.is_empty(), "nothing on stdout");
+            assert!(
+                !notes.contains(MALLORY),
+                "no sender reported for a refused message"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unconfirmed_sender_is_not_the_expected_one_and_writes_nothing_to_stdout() {
+        let expected = Expected {
+            payload: b"",
+            sender: Some(ALICE),
+        };
+        let shown = Shown::Unconfirmed(Zeroizing::new(b"anyone".to_vec()));
+
+        let (result, _notes, output) = handed_over_with(false, &expected, &shown);
+
+        assert!(
+            matches!(result, Err(CommandError::SenderNotConfirmed)),
+            "{result:?}"
+        );
+        assert!(output.is_empty(), "nothing on stdout");
+    }
+
+    #[test]
+    fn an_expect_sender_run_with_no_proven_account_writes_nothing_to_stdout() {
+        let mut args = receive_args(false);
+        args.expect_sender = Some("/nonexistent/alice.card".into());
+        let expected = Expected {
+            payload: b"",
+            sender: None,
+        };
+        let shown = [
+            confirmed(b"from alice", ALICE, 1),
+            Shown::Unconfirmed(Zeroizing::new(b"anyone".to_vec())),
+        ];
+
+        for shown in &shown {
+            let (mut notes, mut output) = (Vec::new(), Vec::new());
+            let result = hand_over_shown(&args, &expected, shown, (&mut notes, &mut output));
+
+            assert!(
+                matches!(result, Err(CommandError::SenderNotConfirmed)),
+                "{result:?}"
+            );
+            assert!(output.is_empty(), "nothing on stdout");
+            assert!(notes.is_empty(), "no sender reported");
+        }
     }
 
     #[test]
     fn each_message_outcome_keeps_the_standing_of_its_sender() {
+        // A confirmed `InboxOutcome::Message` is made only by the profile (its
+        // sender comes from the confirmation of the open), so this test cannot
+        // build one; the SDK tests and the e2e skeleton flow cover it.
         let text = || Zeroizing::new(b"text".to_vec());
 
         let unconfirmed = shown_of(InboxOutcome::UnconfirmedMessage(text())).unwrap();
-        let confirmed = shown_of(InboxOutcome::Message(text())).unwrap();
         let control = shown_of(InboxOutcome::Control).unwrap();
 
         assert!(matches!(unconfirmed, Some(Shown::Unconfirmed(_))));
-        assert!(matches!(confirmed, Some(Shown::Confirmed(_))));
         assert!(control.is_none(), "a control message is not shown");
     }
 

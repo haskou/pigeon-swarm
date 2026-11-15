@@ -42,6 +42,7 @@ pub(super) mod id {
     pub(in super::super) const CARD_OUT: &str = "card_out";
     pub(in super::super) const TIMEOUT_SECS: &str = "timeout_secs";
     pub(in super::super) const EXPECT_STDIN: &str = "expect_stdin";
+    pub(in super::super) const EXPECT_SENDER: &str = "expect_sender";
     pub(in super::super) const ONE_TIME_PREKEYS: &str = "one_time_prekeys";
     pub(in super::super) const ALLOW_NON_TERMINAL_SEED_OUTPUT: &str =
         "allow_non_terminal_seed_output";

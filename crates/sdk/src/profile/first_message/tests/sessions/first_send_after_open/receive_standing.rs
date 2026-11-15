@@ -183,7 +183,7 @@ async fn a_confirmation_lasts_one_open() {
     let second = open_or_link(&alice, &in_the_second_open).await;
 
     assert!(
-        matches!(&first, InboxOutcome::Message(text) if text.as_slice() == b"in the first open"),
+        matches!(&first, InboxOutcome::Message(text, _) if text.as_slice() == b"in the first open"),
         "the open that sent to Bob confirmed him"
     );
     assert!(

@@ -62,6 +62,7 @@ use pigeon_store::key_files::{FileSystem, KeyFiles, PlatformFiles};
 pub use self::activation_records::GrantsPending;
 pub(crate) use self::authorization::SpentAuthorization;
 pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAuthorization};
+pub(crate) use self::device_send::ConfirmedSender;
 pub use self::device_send::FetchedDeviceList;
 use self::device_send::ListsFetched;
 pub use self::error::{NodeFaultCause, ProfileError};
@@ -75,8 +76,8 @@ use self::{
     claims::PrekeyIdClaims, environment::Environment, held_lock::HeldLock,
     own_observation::EventHub,
 };
-pub use crate::linking::InboxOutcome;
 use crate::linking::OwnLinking;
+pub use crate::linking::{InboxOutcome, MessageSender};
 
 /// A device's profile, open: what the device keeps between runs.
 ///

@@ -85,4 +85,10 @@ pub(super) fn receive() -> Command {
                 )
                 .action(ArgAction::SetTrue),
         )
+        .arg(path_arg(id::EXPECT_SENDER, "expect-sender", "CARD").help(
+            "Contact card of the account the message must come from: its device list is \
+                 fetched from the card's node first, so this run confirms the sender; a \
+                 message from another sender, or whose sender is not confirmed, fails with \
+                 nothing on standard output",
+        ))
 }

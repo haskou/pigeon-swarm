@@ -604,16 +604,27 @@ and prints it.
 | `--card-out <path>` | yes | none | Where to write your contact card once the inbox is ready. The card is public data: give it to the sender. |
 | `--timeout-secs <n>` | no | `60` | Seconds to wait for a message before failing. |
 | `--expect-stdin` | no | off | Treat the rest of standard input as the expected message. Prints `payload matches` and exits 0 when the received message is equal; fails otherwise. The message itself is never printed. |
+| `--expect-sender <path>` | no | none | The contact card of the account the message must come from. Before the wait, the device list of that account is fetched from the card's node, so this run can confirm the sender. A message from another account, or whose sender is not confirmed, fails with nothing written to standard output. |
 
 Without `--expect-stdin` the decrypted message is written to standard output
 exactly as received, with no added newline. Standard input still has to carry
 the password line (unless `--password-file` is given); it carries no seed.
 
+The sender is reported on standard error, never on standard output, so
+standard output holds the message (or `payload matches`) and nothing else. The
+sender is the device whose session opened the message, never the clear header of
+the blob: a blob whose header names a contact but that was sealed on another
+session does not open, and nothing is written for it. When a list fetch of this
+run confirmed the sender, the line is `sender: account <hex> device <id>`, with
+the account as lowercase hexadecimal. A run confirms the senders whose device
+list it fetched: the list of the account of `--expect-sender`. Each run of
+`receive` opens the profile again, so without that flag no sender is confirmed.
+
 A message whose sender no list fetch of this run confirmed is still written to
 standard output as above, after the line `sender not confirmed: no device list of
 the sender was fetched in this run` on standard error. After a restore the
 sending device can be one the contact revoked, so treat such a message as coming
-from an unknown sender.
+from an unknown sender. With `--expect-sender` it fails instead.
 
 The inbox is a mailbox with a mailbox key and a write key of its own, made on
 the first run for the network you name and kept sealed in the profile. It is not
@@ -718,7 +729,7 @@ printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- add-contact --pr
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 | abort | The operating-system random generator failed its start-up check (the generator health check of the program, run before the command line is read). The process aborts: on Unix with `SIGABRT`, shell status 134. The only output is the line `the operating-system random generator failed` on standard error, with no `pigeon-cli:` prefix. |
 

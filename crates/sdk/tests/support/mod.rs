@@ -252,7 +252,9 @@ impl LinkingHolder {
 /// (`InboxOutcome::UnconfirmedMessage`), which these flows do not all make.
 pub fn message(outcome: InboxOutcome) -> zeroize::Zeroizing<Vec<u8>> {
     match outcome {
-        InboxOutcome::Message(plaintext) | InboxOutcome::UnconfirmedMessage(plaintext) => plaintext,
+        InboxOutcome::Message(plaintext, _) | InboxOutcome::UnconfirmedMessage(plaintext) => {
+            plaintext
+        }
         InboxOutcome::Control => panic!("a message was expected, a control message arrived"),
         InboxOutcome::Linking(_) => {
             panic!("the linking handler took a blob, no linking is pending")

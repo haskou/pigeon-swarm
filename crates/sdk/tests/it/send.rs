@@ -67,6 +67,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Device<'profile, C> {
 
     /// The next message, skipping control messages.
     async fn next_message(&mut self) -> Vec<u8> {
+        message(self.next_outcome().await).to_vec()
+    }
+
+    /// The next outcome that is not a control message.
+    async fn next_outcome(&mut self) -> InboxOutcome {
         loop {
             match self
                 .inbox
@@ -75,7 +80,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Device<'profile, C> {
                 .unwrap()
             {
                 InboxOutcome::Control => {}
-                other => return message(other).to_vec(),
+                other => return other,
             }
         }
     }
@@ -299,4 +304,64 @@ async fn a_receiver_of_another_profile_is_refused_before_anything_is_sent() {
         !alice.profile.is_correspondent(&bob.account_id).unwrap(),
         "nothing was resolved or sealed"
     );
+}
+
+// The sender the receiver names (ADR 0002 section 2.10, R7 receive side): only
+// after a list fetch of this open of the profile, the one a send makes or
+// `Messenger::confirm_senders` alone.
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_receiver_names_the_sender_once_its_open_fetched_the_senders_list() {
+    let (_node, address) = node();
+    let (alice, bob) = (
+        Contact::published_at(&address).await,
+        Contact::published_at(&address).await,
+    );
+    let roles = roles_of(&address);
+    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
+    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    alice_device.send(&bob_device.card, b"hello bob").await;
+
+    let confirmed = bob_device
+        .messenger
+        .confirm_senders(&alice_device.card)
+        .await
+        .unwrap();
+    let outcome = bob_device.next_outcome().await;
+
+    assert_eq!(confirmed, alice.account_id, "the account the node proved");
+    let InboxOutcome::Message(text, sender) = outcome else {
+        panic!("the open fetched Alice's list: the message names its sender");
+    };
+    assert_eq!(text.as_slice(), b"hello bob");
+    assert_eq!(sender.account_id(), &alice.account_id);
+    assert_eq!(sender.device_id(), alice.device);
+    assert!(
+        !bob.profile.is_correspondent(&alice.account_id).unwrap(),
+        "confirming a sender accepts no correspondent"
+    );
+    assert!(
+        alice_device.inbox.poll().await.unwrap().is_none(),
+        "confirming a sender sends nothing"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_receiver_names_no_sender_whose_list_its_open_did_not_fetch() {
+    let (_node, address) = node();
+    let (alice, bob) = (
+        Contact::published_at(&address).await,
+        Contact::published_at(&address).await,
+    );
+    let roles = roles_of(&address);
+    let mut alice_device = Device::start(&alice, Libp2pConnector, &roles).await;
+    let mut bob_device = Device::start(&bob, Libp2pConnector, &roles).await;
+    alice_device.send(&bob_device.card, b"hello bob").await;
+
+    let outcome = bob_device.next_outcome().await;
+
+    let InboxOutcome::UnconfirmedMessage(text) = outcome else {
+        panic!("no list of Alice was fetched in Bob's open: the message names no sender");
+    };
+    assert_eq!(text.as_slice(), b"hello bob");
 }

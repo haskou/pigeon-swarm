@@ -470,6 +470,7 @@ fn receive_waits_sixty_seconds_and_does_not_expect_stdin_by_default() {
     let args = receive(&receive_base());
     assert_eq!(args.timeout_secs, 60);
     assert!(!args.expect_stdin);
+    assert_eq!(args.expect_sender, None);
     assert_eq!(args.profile.password_file, None);
 }
 
@@ -480,6 +481,8 @@ fn receive_reads_every_flag() {
         "--timeout-secs",
         "5",
         "--expect-stdin",
+        "--expect-sender",
+        "alice.card",
         "--password-file",
         "pass",
     ]);
@@ -491,6 +494,14 @@ fn receive_reads_every_flag() {
     assert_eq!(args.card_out, path("c"));
     assert_eq!(args.timeout_secs, 5);
     assert!(args.expect_stdin);
+    assert_eq!(args.expect_sender, Some(path("alice.card")));
+}
+
+#[test]
+fn receive_refuses_an_expect_sender_flag_with_no_card() {
+    let mut arguments = receive_base();
+    arguments.push("--expect-sender");
+    assert_eq!(refusal(&arguments).kind(), ErrorKind::InvalidValue);
 }
 
 #[test]

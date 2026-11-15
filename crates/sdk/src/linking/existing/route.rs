@@ -12,10 +12,11 @@
 //! otherwise open a `PreKeySignalMessage` for that address and start a session
 //! with the temporary identity (review SL-PS024, I2 and I4).
 
+use pigeon_crypto::{account::AccountId, device::DeviceId};
 use zeroize::Zeroizing;
 
 use super::{ExistingDevice, accept::ReplyEvent};
-use crate::linking::LinkingError;
+use crate::{linking::LinkingError, profile::ConfirmedSender};
 
 /// What one blob of the own mailbox came to, for every reader of that mailbox
 /// that asks the linking state first (rule A1): the profile inbox
@@ -23,9 +24,10 @@ use crate::linking::LinkingError;
 /// [`Receiver`](crate::Receiver).
 pub enum InboxOutcome {
     /// An ordinary message whose sender a `DeviceList` served in this open of
-    /// the profile confirmed: its text, opened by the normal handler. A write
-    /// grant it carried is not in it (ADR 0021 section 2.5).
-    Message(Zeroizing<Vec<u8>>),
+    /// the profile confirmed: its text, opened by the normal handler, and its
+    /// sender, the device whose session opened it. A write grant it carried is
+    /// not in it (ADR 0021 section 2.5).
+    Message(Zeroizing<Vec<u8>>, MessageSender),
     /// An ordinary message whose sender no `DeviceList` served in this open of
     /// the profile confirmed: its text, opened by the normal handler, and no
     /// sender. Show it without any sender name: after a restore the device can
@@ -39,6 +41,43 @@ pub enum InboxOutcome {
     Control,
     /// The blob was the linking handler's; this is what it did.
     Linking(ReplyEvent),
+}
+
+/// Who sent an [`InboxOutcome::Message`]: the account and the device of the
+/// session the message opened on, which libsignal authenticated, and which a
+/// `DeviceList` a node served in this open of the profile showed as the active
+/// holder of its id.
+///
+/// The sender is never read from the clear header of the blob nor from the
+/// envelope inside it: a header that names a contact on the session of another
+/// device does not decrypt, and an envelope that names another device than the
+/// session is refused, so no message is returned for either. Made only from the
+/// confirmation of the profile (`device_send/first_send.rs`, the receive side);
+/// a message with no confirmation is an [`InboxOutcome::UnconfirmedMessage`],
+/// which carries no sender at all.
+///
+/// Public data (an account id and a device id), but it names a contact: no
+/// `Clone`, `Debug`, `Serialize` or `Display`, so it is not copied out of the
+/// message or written to a log by accident.
+pub struct MessageSender(ConfirmedSender);
+
+impl MessageSender {
+    /// The sender of a message whose standing the profile confirmed.
+    pub(crate) const fn confirmed(sender: ConfirmedSender) -> Self {
+        Self(sender)
+    }
+
+    /// The account that sent the message.
+    #[must_use]
+    pub fn account_id(&self) -> &AccountId {
+        self.0.as_ref().account_id()
+    }
+
+    /// The device of that account that sent the message.
+    #[must_use]
+    pub fn device_id(&self) -> DeviceId {
+        self.0.as_ref().device_id()
+    }
 }
 
 impl ExistingDevice {

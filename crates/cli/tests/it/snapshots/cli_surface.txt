@@ -307,6 +307,7 @@ Options:
       --card-out <CARD_OUT>            Where to write the contact card (public data) once the inbox is ready
       --timeout-secs <TIMEOUT_SECS>    Seconds to wait for a message [default: 60]
       --expect-stdin                   Treat the rest of standard input as the expected message: print `payload matches` and exit 0 on equality, fail otherwise, and never print the message itself
+      --expect-sender <CARD>           Contact card of the account the message must come from: its device list is fetched from the card's node first, so this run confirms the sender; a message from another sender, or whose sender is not confirmed, fails with nothing on standard output
   -h, --help                           Print help
 
 --- stderr ---
@@ -327,6 +328,7 @@ Options:
       --card-out <CARD_OUT>            Where to write the contact card (public data) once the inbox is ready
       --timeout-secs <TIMEOUT_SECS>    Seconds to wait for a message [default: 60]
       --expect-stdin                   Treat the rest of standard input as the expected message: print `payload matches` and exit 0 on equality, fail otherwise, and never print the message itself
+      --expect-sender <CARD>           Contact card of the account the message must come from: its device list is fetched from the card's node first, so this run confirms the sender; a message from another sender, or whose sender is not confirmed, fails with nothing on standard output
   -h, --help                           Print help
 
 --- stderr ---
@@ -347,6 +349,7 @@ Options:
       --card-out <CARD_OUT>            Where to write the contact card (public data) once the inbox is ready
       --timeout-secs <TIMEOUT_SECS>    Seconds to wait for a message [default: 60]
       --expect-stdin                   Treat the rest of standard input as the expected message: print `payload matches` and exit 0 on equality, fail otherwise, and never print the message itself
+      --expect-sender <CARD>           Contact card of the account the message must come from: its device list is fetched from the card's node first, so this run confirms the sender; a message from another sender, or whose sender is not confirmed, fails with nothing on standard output
   -h, --help                           Print help
 
 --- stderr ---

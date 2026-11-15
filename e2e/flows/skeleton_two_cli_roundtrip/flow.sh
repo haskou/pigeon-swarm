@@ -38,16 +38,23 @@
 #      of the skeleton, which is why the card names the node that holds the
 #      records, the mailbox and the intro queue of b.
 #   4. b reads its intro queue, decrypts (decrypt-then-bind), compares with the
-#      payload it was given and prints `payload matches`.
+#      payload it was given and prints `payload matches`. No list of a was
+#      fetched in that run, so b reports the sender as not confirmed on standard
+#      error, and names no sender (the list a first message carries confirms
+#      nothing, ADR 0002 section 2.10, R7 receive side).
 #   4a. b answers with `send` to the card of a. b holds no grant of a (a grant in
 #      a first message is dropped, rule R2), so the reply goes by the intro queue
 #      (`route="intro"`) and carries the grant of b's mailbox. a reads it with
-#      `receive` and prints `payload matches`; the reply confirms the session and
-#      a stores the grant of b.
+#      `receive --expect-sender` on the card of b and prints `payload matches`;
+#      the reply confirms the session and a stores the grant of b. The flag
+#      fetches the list of b first, so the run confirms the sender, and the CLI
+#      fails unless the message comes from the account of the card; the flow
+#      checks the `sender:` line on standard error.
 #   4b. a sends a second message to b. a now holds the grant of b's mailbox, so
 #      the message is written with `Put` into it: the CLI log of a says
-#      `route="put"`. b reads it from its mailbox with `receive` and prints
-#      `payload matches`. Both new payloads are canaries of the scan below.
+#      `route="put"`. b reads it from its mailbox with `receive --expect-sender`
+#      on the card of a and prints `payload matches`, with the same sender
+#      check. Both new payloads are canaries of the scan below.
 #   5. After the capture is stopped, the canary scan looks for the payload, the
 #      seeds (in every form of f01_seed_forms, the grid lines included) and the
 #      profile passwords (raw, hex, base64) on every node's disk,
@@ -90,6 +97,12 @@ SK_TMP=""
 # Every form of the seed of each cli (f01_seed_forms), one per line; canaries.
 SK_FORMS_A=""
 SK_FORMS_B=""
+# The line `receive` writes on standard error for a message whose sender no list
+# fetch of the run confirmed (`UNCONFIRMED_SENDER` of the CLI).
+SK_UNCONFIRMED="sender not confirmed: no device list of the sender was fetched in this run"
+# The line `receive` writes on standard error for a confirmed sender: the
+# account as 64 lowercase hexadecimal digits and the device id.
+SK_SENDER_LINE='^sender: account [0-9a-f]{64} device [0-9]+$'
 
 # sk_random <character class> <length>: random characters from the operating
 # system source; dies when the result is shorter than asked.
@@ -107,6 +120,22 @@ sk_listed() {
 # sk_routed <cli log> <route>: the log of a `send` says that the message went to
 # a device by this route (`intro` or `put`, from `route_of` of the CLI) and to no
 # device by another one, so a route that silently changed fails the flow.
+# sk_sender_unconfirmed <cli stderr>: `receive` reported the sender as not
+# confirmed and named none.
+sk_sender_unconfirmed() {
+  grep -q -x -F "$SK_UNCONFIRMED" "$1" || return 1
+  if grep -q -E "$SK_SENDER_LINE" "$1"; then return 1; fi
+  return 0
+}
+
+# sk_sender_confirmed <cli stderr>: `receive` named one confirmed sender and did
+# not report it as unconfirmed.
+sk_sender_confirmed() {
+  [ "$(grep -c -E "$SK_SENDER_LINE" "$1")" -eq 1 ] || return 1
+  if grep -q -x -F "$SK_UNCONFIRMED" "$1"; then return 1; fi
+  return 0
+}
+
 sk_routed() {
   grep -q -F "route=\"$2\"" "$1" || return 1
   for sr_other in intro put unreachable failed; do
@@ -358,6 +387,12 @@ skeleton_run() {
     cat "$SK_DIR/logs/cli-b.stderr" >&2
     fail "skeleton: cli b exited $b_rc, expected 0 and \`payload matches\` (its log is above)"
   fi
+  if sk_sender_unconfirmed "$SK_DIR/logs/cli-b.stderr"; then
+    pass "skeleton: cli b named no sender for the first message (no list of a was fetched in its run)"
+  else
+    cat "$SK_DIR/logs/cli-b.stderr" >&2
+    fail "skeleton: cli b did not report the sender of the first message as unconfirmed (its log is above)"
+  fi
 
   # Step 4a: b answers to the card of a. b holds no grant of a, so the reply
   # goes by the intro queue and carries the grant of b's mailbox; a reads it.
@@ -370,11 +405,12 @@ skeleton_run() {
   else cat "$SK_DIR/logs/cli-b-reply.stderr" >&2; fail "skeleton: cli b exited $b2_rc, expected 0 and route intro (its log is above)"; return 0; fi
   a2_rc=0
   printf '%s\n%s' "$SK_PASSWORD_A" "$SK_REPLY" \
-    | sk_cli "$SK_CLI_A_READ" "$SK_PROFILE_A" "$SK_VOLUME:/share" receive --profile /profile/a.db --node "$SK_ID_ADDR" --network "$SK_NETWORK" --card-out /share/a-receive.card --expect-stdin --timeout-secs 60 \
+    | sk_cli "$SK_CLI_A_READ" "$SK_PROFILE_A" "$SK_VOLUME:/share" receive --profile /profile/a.db --node "$SK_ID_ADDR" --network "$SK_NETWORK" --card-out /share/a-receive.card --expect-stdin --expect-sender /share/b.card --timeout-secs 60 \
       >"$SK_DIR/logs/cli-a-read.stdout" 2>"$SK_DIR/logs/cli-a-read.stderr" || a2_rc=$?
-  if [ "$a2_rc" -eq 0 ] && ck_payload_match_ok "$(cat "$SK_DIR/logs/cli-a-read.stdout")"; then
-    pass "skeleton: cli a read the reply of b and printed \`payload matches\` (it now holds the grant of b's mailbox)"
-  else cat "$SK_DIR/logs/cli-a-read.stderr" >&2; fail "skeleton: cli a exited $a2_rc, expected 0 and \`payload matches\` (its log is above)"; return 0; fi
+  if [ "$a2_rc" -eq 0 ] && ck_payload_match_ok "$(cat "$SK_DIR/logs/cli-a-read.stdout")" \
+    && sk_sender_confirmed "$SK_DIR/logs/cli-a-read.stderr"; then
+    pass "skeleton: cli a read the reply of b, confirmed b as its sender and printed \`payload matches\` (it now holds the grant of b's mailbox)"
+  else cat "$SK_DIR/logs/cli-a-read.stderr" >&2; fail "skeleton: cli a exited $a2_rc, expected 0, \`payload matches\` and one confirmed sender line (its log is above)"; return 0; fi
 
   # Step 4b: a holds the grant of b's mailbox, so its next message is a `Put`
   # into that mailbox; b reads it there.
@@ -387,11 +423,12 @@ skeleton_run() {
   else cat "$SK_DIR/logs/cli-a-put.stderr" >&2; fail "skeleton: cli a exited $a3_rc, expected 0 and route put (its log is above)"; return 0; fi
   b3_rc=0
   printf '%s\n%s' "$SK_PASSWORD_B" "$SK_SECOND" \
-    | sk_cli "$SK_CLI_B_READ" "$SK_PROFILE_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$SK_ID_ADDR" --network "$SK_NETWORK" --card-out /share/b-receive.card --expect-stdin --timeout-secs 60 \
+    | sk_cli "$SK_CLI_B_READ" "$SK_PROFILE_B" "$SK_VOLUME:/share" receive --profile /profile/b.db --node "$SK_ID_ADDR" --network "$SK_NETWORK" --card-out /share/b-receive.card --expect-stdin --expect-sender /share/a.card --timeout-secs 60 \
       >"$SK_DIR/logs/cli-b-read.stdout" 2>"$SK_DIR/logs/cli-b-read.stderr" || b3_rc=$?
-  if [ "$b3_rc" -eq 0 ] && ck_payload_match_ok "$(cat "$SK_DIR/logs/cli-b-read.stdout")"; then
-    pass "skeleton: cli b read the Put message from its mailbox and printed \`payload matches\`"
-  else cat "$SK_DIR/logs/cli-b-read.stderr" >&2; fail "skeleton: cli b exited $b3_rc, expected 0 and \`payload matches\` (its log is above)"; fi
+  if [ "$b3_rc" -eq 0 ] && ck_payload_match_ok "$(cat "$SK_DIR/logs/cli-b-read.stdout")" \
+    && sk_sender_confirmed "$SK_DIR/logs/cli-b-read.stderr"; then
+    pass "skeleton: cli b read the Put message from its mailbox, confirmed a as its sender and printed \`payload matches\`"
+  else cat "$SK_DIR/logs/cli-b-read.stderr" >&2; fail "skeleton: cli b exited $b3_rc, expected 0, \`payload matches\` and one confirmed sender line (its log is above)"; fi
 
   # Collect what the scan will read: container logs, every node's disk, the
   # shared volume and the two profile volumes. Each docker call stands alone,

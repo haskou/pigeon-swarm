@@ -13,7 +13,7 @@
 use super::{Profile, ProfileInbox, ReceiveError, grant_receive::Received};
 use crate::{
     device_account::DeviceAccount,
-    linking::{InboxOutcome, LinkingError, OwnLinking},
+    linking::{InboxOutcome, LinkingError, MessageSender, OwnLinking},
 };
 use pigeon_core::account::Account;
 
@@ -107,7 +107,9 @@ impl ProfileInbox<'_> {
             return Ok(InboxOutcome::Linking(event));
         }
         Ok(match handler.open(account, blob)? {
-            Received::Message(text, _confirmed) => InboxOutcome::Message(text),
+            Received::Message(text, confirmed) => {
+                InboxOutcome::Message(text, MessageSender::confirmed(confirmed))
+            }
             Received::Unconfirmed(text) => InboxOutcome::UnconfirmedMessage(text),
             Received::Control => InboxOutcome::Control,
         })

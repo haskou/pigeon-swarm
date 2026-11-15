@@ -407,6 +407,7 @@ mod tests {
             card_out: "/nonexistent/card".into(),
             timeout_secs: 1,
             expect_stdin,
+            expect_sender: None,
         }
     }
 

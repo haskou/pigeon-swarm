@@ -302,7 +302,7 @@ mod route;
 mod step_four;
 
 pub use accept::{AcceptedReply, ReplyEvent};
-pub use route::InboxOutcome;
+pub use route::{InboxOutcome, MessageSender};
 pub use step_four::{LinkedDevice, OfferedListing, StepFour, StepFourError};
 
 #[cfg(test)]

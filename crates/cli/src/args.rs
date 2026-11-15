@@ -161,6 +161,11 @@ pub struct ReceiveArgs {
     /// `payload matches` and exit 0 on equality, fail otherwise, and never
     /// print the message itself.
     pub expect_stdin: bool,
+    /// The contact card of the account the message must come from: its device
+    /// list is fetched from the card's node before the wait, so this run can
+    /// confirm the sender, and a message from any other sender, or whose sender
+    /// is not confirmed, is refused with nothing on standard output.
+    pub expect_sender: Option<PathBuf>,
 }
 
 /// Arguments of `add-contact`.

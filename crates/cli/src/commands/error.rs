@@ -34,6 +34,15 @@ pub enum CommandError {
     /// The received message differs from the expected one.
     #[error("payload mismatch")]
     PayloadMismatch,
+    /// With `--expect-sender`: the message came from another account than the
+    /// one the card names. Nothing of it was written to standard output.
+    #[error("sender mismatch: the message does not come from the account of the expected card")]
+    SenderMismatch,
+    /// With `--expect-sender`: no device list fetched in this run confirmed the
+    /// sender of the message, so it cannot be the expected one. Nothing of it
+    /// was written to standard output.
+    #[error("sender not confirmed: the message cannot be checked against the expected card")]
+    SenderNotConfirmed,
     /// The linking handler took a blob of the mailbox although this command
     /// started no linking: nothing is pending in its fresh linking state, so
     /// this cannot happen unless the handler is broken.

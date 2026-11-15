@@ -151,7 +151,9 @@ impl Contact {
     /// The text of `blob`, which must be a message, its sender confirmed or not.
     async fn text_of(&self, blob: &[u8]) -> Vec<u8> {
         match self.open(blob).await {
-            InboxOutcome::Message(text) | InboxOutcome::UnconfirmedMessage(text) => text.to_vec(),
+            InboxOutcome::Message(text, _) | InboxOutcome::UnconfirmedMessage(text) => {
+                text.to_vec()
+            }
             InboxOutcome::Control => panic!("a message was expected, a control message arrived"),
             InboxOutcome::Linking(_) => panic!("a message was expected, the linking took it"),
         }

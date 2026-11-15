@@ -624,7 +624,7 @@ async fn the_opened_message_holds_the_text_only() {
 
     let opened = open_or_link(&alice, &reply).await;
 
-    let InboxOutcome::Message(text) = opened else {
+    let InboxOutcome::Message(text, _sender) = opened else {
         panic!("a message was expected");
     };
     assert_eq!(

@@ -175,7 +175,7 @@ impl Party {
             .unwrap();
         assert!(matches!(
             outcome,
-            InboxOutcome::Message(_) | InboxOutcome::UnconfirmedMessage(_)
+            InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_)
         ));
     }
 }

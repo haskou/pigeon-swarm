@@ -864,7 +864,7 @@ async fn text_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N, I>
             .await
             .unwrap()
         {
-            InboxOutcome::Message(plaintext) | InboxOutcome::UnconfirmedMessage(plaintext) => {
+            InboxOutcome::Message(plaintext, _) | InboxOutcome::UnconfirmedMessage(plaintext) => {
                 return plaintext.to_vec();
             }
             InboxOutcome::Control => {}
@@ -881,7 +881,7 @@ async fn control_of<N: OwnMailboxNode, I: IntroNode>(inbox: &mut Receiver<'_, N,
         .unwrap()
     {
         InboxOutcome::Control => {}
-        InboxOutcome::Message(_) | InboxOutcome::UnconfirmedMessage(_) => {
+        InboxOutcome::Message(..) | InboxOutcome::UnconfirmedMessage(_) => {
             panic!("a grant-only message was expected, a text arrived")
         }
         InboxOutcome::Linking(_) => panic!("the linking took a blob of a messaging step"),

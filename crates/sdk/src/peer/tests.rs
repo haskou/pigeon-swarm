@@ -4,6 +4,7 @@
 //! are handled.
 
 mod fixture;
+mod fold_order;
 mod refusals;
 mod rollback;
 

@@ -95,3 +95,6 @@ impl Profile {
         Ok(blob)
     }
 }
+
+#[cfg(test)]
+mod tests;

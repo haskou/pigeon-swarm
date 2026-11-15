@@ -92,6 +92,23 @@ fn count_0_and_count_5_are_refused() {
 }
 
 #[test]
+fn the_writer_refuses_a_card_with_no_address() {
+    assert_eq!(
+        ContactCard::new(&account(), &[]),
+        Err(ContactCardError::InvalidCount)
+    );
+}
+
+#[test]
+fn the_writer_refuses_a_card_with_five_valid_distinct_addresses() {
+    let five: Vec<String> = (1..=5).map(address).collect();
+    assert_eq!(
+        ContactCard::new(&account(), &five),
+        Err(ContactCardError::InvalidCount)
+    );
+}
+
+#[test]
 fn address_length_0_and_256_are_refused_before_slicing() {
     let empty = bytes_with(1, &[&[]]);
     assert_eq!(

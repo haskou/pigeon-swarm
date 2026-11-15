@@ -40,11 +40,16 @@ pub(crate) async fn publish_own_device_list<N: DirectoryNode>(
     operation: OwnListOperation<'_>,
 ) -> Result<OwnListOutcome, OwnListError> {
     let mut run = Run::start(directory, profile, subject, operation).await?;
-    loop {
+    // A round that goes on has signed a list, and `spend_budget` refuses the
+    // signing after `MAX_LISTING_ATTEMPTS` lists: the round after the last
+    // allowed one ends the publication. The loop holds the same bound itself,
+    // so the publication ends even if a round goes on without spending it.
+    for _ in 0..=MAX_LISTING_ATTEMPTS {
         if let Some(outcome) = run.round(directory).await? {
             return Ok(outcome);
         }
     }
+    Err(OwnListError::VersionFloorNotReached)
 }
 
 /// One publication in progress.

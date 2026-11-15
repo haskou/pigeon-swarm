@@ -437,3 +437,90 @@ fn a_keep_that_loses_its_swap_after_a_contended_commit_accepts_the_attached_reco
         "the document the other handle stored is kept"
     );
 }
+
+/// A hook for the gap before a store of the contact that makes another handle
+/// of the profile of `bob` replace every stored contact by bytes that are no
+/// contact, once: the compare-and-swap of that store is lost, and reading the
+/// contact again fails with something other than contention.
+fn another_handle_damages_the_contact_once(bob: &Receiver) -> impl FnMut() + 'static {
+    let other = bob.restarted();
+    let mut damaged = false;
+    move || {
+        if !std::mem::replace(&mut damaged, true) {
+            for name in other.database.names_with_prefix("contact.v1.").unwrap() {
+                other.database.put(&name, b"not a contact").unwrap();
+            }
+        }
+    }
+}
+
+/// Whether `refused` is the error of the keep that read the damaged contact
+/// again, and not the error of the commit or a contention.
+fn is_the_error_of_the_keep<T>(refused: &Result<T, ReceiveError>) -> bool {
+    matches!(
+        refused,
+        Err(ReceiveError::Records(SdkError::Store(
+            StoreError::ContactMalformed
+        )))
+    )
+}
+
+#[test]
+fn a_keep_that_fails_for_another_reason_than_a_lost_swap_replaces_the_error_of_a_stale_commit() {
+    let Teaching {
+        bob,
+        second,
+        refused_blob,
+        ..
+    } = teaching();
+    let handle = bob.restarted();
+    let mut stale = Stale::built_on(&handle, &bob);
+    spend_the_first_prekey(&bob, &second);
+    let _hook = set_before_keep(another_handle_damages_the_contact_once(&bob));
+
+    let refused = stale.inbox.open(&bob.device.account, &refused_blob);
+
+    assert!(
+        is_the_error_of_the_keep(&refused),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    // The commit failure left the held set stale: the inbox is rebuilt whatever
+    // the keep returned.
+    let carol = sender("carol");
+    let from_carol = bob.first_message_from(&carol, 0, b"names the spent prekey");
+    let next = stale.inbox.open(&bob.device.account, &from_carol);
+    assert!(
+        matches!(next, Err(ReceiveError::Core(CoreError::Crypto(_)))),
+        "{next:?}"
+    );
+}
+
+#[test]
+fn a_keep_that_fails_for_another_reason_than_a_lost_swap_replaces_the_error_of_an_intact_commit() {
+    let Teaching {
+        bob,
+        refused_blob: _,
+        alice,
+        ..
+    } = teaching();
+    // No one-time prekey is named, so the commit of the message is the one that
+    // spends none and its refusal leaves the inbox intact.
+    let without_prekey = bob.first_message_from(&alice, usize::MAX, b"names no prekey");
+    let mut inbox = bob.profile.inbox(clock());
+    let _hook = set_before_contact_store(another_handle_damages_the_contact_once(&bob));
+
+    // One round, not `open`: a commit refused as contention is retried by
+    // `open`, and the retry would meet the damaged contact on its own.
+    let refused = inbox.open_once(&bob.device.account, &without_prekey, BlobSource::Mailbox);
+
+    assert!(
+        is_the_error_of_the_keep(&refused),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    let carol = sender("carol");
+    let from_carol = bob.first_message_from(&carol, 0, b"opens on the same inbox");
+    let next = inbox.open(&bob.device.account, &from_carol);
+    assert_eq!(next.unwrap().as_slice(), b"opens on the same inbox");
+}

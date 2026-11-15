@@ -19,6 +19,10 @@ use pigeon_proto::mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes};
 
 use super::*;
 
+/// How long the test waits for the first refused put: it comes at once, so the
+/// wait is long only when the put never happens.
+const FIRST_REFUSAL_WAIT: Duration = Duration::from_secs(10);
+
 const OTHER_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
 
 /// Makes the scene's device a removed one: its profile keeps the first
@@ -204,7 +208,12 @@ async fn a_device_removed_while_the_retry_waits_reserves_no_new_ticket() {
         Duration::from_millis(200),
     );
     let removal = async {
-        refusals.recv().await.expect("the first put is refused");
+        // Bounded, so that a retry that never puts ends this test in a failure
+        // and not in a hang: the sender of the signal lives in `node`.
+        tokio::time::timeout(FIRST_REFUSAL_WAIT, refusals.recv())
+            .await
+            .expect("the first put is refused in time")
+            .expect("the first put is refused");
         remove_the_existing_device(&scene);
     };
     let (outcome, ()) = tokio::join!(retry, removal);

@@ -67,6 +67,25 @@ fn a_new_profile_holds_nothing_and_the_preview_names_its_own_account_key_and_dev
 }
 
 #[test]
+fn each_count_of_a_preview_is_read_from_its_own_family() {
+    let disk = profile_of(SEED);
+    let mut preview = disk.profile.removal_preview().unwrap();
+    preview.held = HeldData {
+        contacts: 1,
+        correspondents: 2,
+        write_grants: 3,
+        sessions: 4,
+        mailboxes: 5,
+    };
+
+    assert_eq!(preview.stored_contacts(), 1);
+    assert_eq!(preview.accepted_correspondents(), 2);
+    assert_eq!(preview.write_grants(), 3);
+    assert_eq!(preview.contacts_with_a_session(), 4);
+    assert_eq!(preview.mailboxes(), 5);
+}
+
+#[test]
 fn a_preview_binds_to_the_profile_it_was_read_from_and_to_no_other() {
     let one = profile_of(SEED);
     let other_device = profile_of(SEED);
@@ -153,6 +172,14 @@ fn a_preview_shows_its_counts_and_the_fingerprint_and_never_the_key_or_the_accou
     assert!(shown.contains("stored contacts: 7"), "{shown}");
     assert!(shown.contains(&preview.device_fingerprint().to_string()));
     assert!(shown.contains("revoked too"), "{shown}");
+    assert!(
+        debug.contains(&preview.device_fingerprint().to_string()),
+        "the Debug text names the fingerprint: {debug}"
+    );
+    assert!(
+        debug.contains("contacts: 7"),
+        "the Debug text holds the counts: {debug}"
+    );
     for text in [&shown, &debug] {
         assert!(!text.contains(&key_hex), "the device key is not shown");
         assert!(!text.contains(&account_hex), "the account id is not shown");

@@ -151,7 +151,6 @@ impl StoredFloor {
         let raised = self.floor.raised_to(signed);
         let written = match &self.expected {
             None => transaction.put_if_absent(SIGNED_FLOOR_RECORD_NAME, &raised.encode())?,
-            Some(_) if raised == self.floor => true,
             Some(old) => transaction.replace_if(SIGNED_FLOOR_RECORD_NAME, old, &raised.encode())?,
         };
         if written {

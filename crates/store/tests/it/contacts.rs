@@ -1031,6 +1031,9 @@ fn a_pinned_key_moved_to_the_revoked_set_is_accepted() {
     }
 }
 
+/// The lookup of one held contact by the account bytes a card claims.
+mod held_claim;
+
 /// The accounts a profile holds contacts of (PS-920), for the start-up sweep of
 /// `PS-348`: real signed `IdentityDoc` bytes, because the id is derived from them.
 mod stored_account_ids {
@@ -1045,7 +1048,7 @@ mod stored_account_ids {
 
     use super::{ALICE_SEED, BOB_SEED, Profile, account_of, contact, record_name};
 
-    fn identity_doc(seed: &[u8]) -> Vec<u8> {
+    pub(super) fn identity_doc(seed: &[u8]) -> Vec<u8> {
         let seed = Seed::from_provisioning(seed).unwrap();
         let identity = seed.identity().unwrap();
         let identity_pq = seed.identity_pq().unwrap();
@@ -1056,7 +1059,7 @@ mod stored_account_ids {
     }
 
     /// Stores under the account of `name_seed` a contact holding `doc`.
-    fn store(database: &Database, name_seed: &[u8], doc: Vec<u8>) -> AccountId {
+    pub(super) fn store(database: &Database, name_seed: &[u8], doc: Vec<u8>) -> AccountId {
         let (account_id, pin) = account_of(name_seed);
         let record = ContactRecord::new(
             pin,
@@ -1068,7 +1071,7 @@ mod stored_account_ids {
     }
 
     /// The real document of `seed` with `edit` applied, encoded again.
-    fn edited_doc(seed: &[u8], edit: impl FnOnce(&mut Signed<IdentityDoc>)) -> Vec<u8> {
+    pub(super) fn edited_doc(seed: &[u8], edit: impl FnOnce(&mut Signed<IdentityDoc>)) -> Vec<u8> {
         let mut signed = Signed::<IdentityDoc>::decode(&identity_doc(seed)).unwrap();
         edit(&mut signed);
         signed.encode().unwrap()

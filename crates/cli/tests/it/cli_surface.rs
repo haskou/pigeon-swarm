@@ -32,14 +32,20 @@ const RECORD_VARIABLE: &str = "PIGEON_RECORD_CLI_SURFACE";
 
 const NODE_ADDRESS: &str =
     "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
-/// The five commands of the program.
-const COMMANDS: [&str; 5] = [
+/// The commands whose surface the snapshot holds in full: the first five, and
+/// the two that read a safety number, which no argument may carry.
+const COMMANDS: [&str; 7] = [
     "send",
     "receive",
     "create-identity",
     "recover",
     "answer-change",
+    "verify",
+    "reconfirm",
 ];
+
+/// A safety number in the grouped form, as a user would paste it.
+const NUMBER: &str = "12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890";
 
 fn cli() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"));
@@ -331,6 +337,27 @@ fn answer_change_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
+/// The refusals of `verify` and `reconfirm`: no flag and no positional value
+/// takes the number, and both need a profile and a card.
+fn trust_refusals() -> Vec<Vec<&'static str>> {
+    let mut refusals = Vec::new();
+    for command in ["verify", "reconfirm"] {
+        refusals.push(vec![command, "--profile", "p"]);
+        refusals.push(vec![command, "--card", "c"]);
+        refusals.push(vec![
+            command,
+            "--profile",
+            "p",
+            "--card",
+            "c",
+            "--number",
+            NUMBER,
+        ]);
+        refusals.push(vec![command, "--profile", "p", "--card", "c", NUMBER]);
+    }
+    refusals
+}
+
 /// Every case of the snapshot: the arguments of one run of the binary.
 fn cases() -> Vec<Vec<&'static str>> {
     let mut cases: Vec<Vec<&'static str>> = vec![
@@ -356,6 +383,7 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(create_identity_refusals());
     cases.extend(recover_refusals());
     cases.extend(answer_change_refusals());
+    cases.extend(trust_refusals());
     cases
 }
 
@@ -410,10 +438,11 @@ fn the_snapshot_has_a_section_for_every_command_help() {
 
 #[test]
 fn no_flag_reads_an_environment_variable() {
-    // The program binds no flag to the environment: the password, the seed and
-    // the message never travel there (module docs of `args`). A variable named
-    // after any flag must change nothing.
-    const NAMES: [&str; 14] = [
+    // The program binds no flag to the environment: the password, the seed,
+    // the message and the safety number never travel there (module docs of
+    // `args`). A variable named after any flag, or after the number, must
+    // change nothing.
+    const NAMES: [&str; 19] = [
         "PROFILE",
         "PASSWORD_FILE",
         "NODE",
@@ -428,6 +457,11 @@ fn no_flag_reads_an_environment_variable() {
         "PIGEON_NETWORK",
         "PIGEON_PASSWORD",
         "PIGEON_SEED",
+        "CARD",
+        "NUMBER",
+        "SAFETY_NUMBER",
+        "PIGEON_NUMBER",
+        "PIGEON_SAFETY_NUMBER",
     ];
     for command in COMMANDS {
         let plain = cli().arg(command).output().unwrap();
@@ -440,6 +474,71 @@ fn no_flag_reads_an_environment_variable() {
         assert_eq!(
             plain.stderr, polluted.stderr,
             "`{command}` reads one of the variables {NAMES:?}"
+        );
+    }
+}
+
+#[test]
+fn verify_and_reconfirm_take_no_number_argument_and_no_env_var() {
+    // The help of each lists the profile, the password file and the card, and
+    // nothing that could carry the number; the snapshot holds the full text.
+    for command in ["verify", "reconfirm"] {
+        let help = cli().args([command, "--help"]).output().unwrap();
+        let text = String::from_utf8(help.stdout).unwrap();
+        let flags: std::collections::BTreeSet<&str> = text
+            .split_whitespace()
+            .filter(|word| {
+                word.starts_with("--")
+                    && word
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+            })
+            .collect();
+        assert_eq!(
+            flags,
+            std::collections::BTreeSet::from(["--card", "--help", "--password-file", "--profile"]),
+            "{command}"
+        );
+        assert!(!text.to_lowercase().contains("env:"), "{text}");
+        for refused in [
+            vec![command, "--profile", "p", "--card", "c", "--number", NUMBER],
+            vec![command, "--profile", "p", "--card", "c", NUMBER],
+        ] {
+            let output = cli().args(&refused).output().unwrap();
+            assert_eq!(output.status.code(), Some(2), "{refused:?}");
+            assert!(output.stdout.is_empty(), "{refused:?}");
+        }
+    }
+}
+
+#[test]
+fn verify_and_reconfirm_of_a_missing_profile_exit_1_and_print_nothing() {
+    use std::io::Write as _;
+    for command in ["verify", "reconfirm"] {
+        let mut child = cli()
+            .args([
+                command,
+                "--profile",
+                "/nonexistent/ps1242.profile",
+                "--card",
+                "/nonexistent/ps1242.card",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The refusal may come before the pipe is read: a closed pipe is fine.
+        let _ = child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("a password line\n{NUMBER}\n").as_bytes());
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        assert!(
+            output.stdout.is_empty(),
+            "{command}: nothing on standard output"
         );
     }
 }

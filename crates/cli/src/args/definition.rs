@@ -61,7 +61,7 @@ pub(super) const ANSWER_MINE: &str = "mine";
 /// The answer `not-mine` of `--answer`.
 pub(super) const ANSWER_NOT_MINE: &str = "not-mine";
 
-/// The whole program: `pigeon-cli` and its eight commands.
+/// The whole program: `pigeon-cli` and its ten commands.
 pub(super) fn cli() -> Command {
     Command::new("pigeon-cli")
         .version(env!("CARGO_PKG_VERSION"))
@@ -87,6 +87,8 @@ pub(super) fn cli() -> Command {
         .subcommand(unlock())
         .subcommand(change_password())
         .subcommand(add_contact())
+        .subcommand(verify())
+        .subcommand(reconfirm())
 }
 
 /// `add-contact`: the contact a card names, stored unverified, and its safety
@@ -113,6 +115,54 @@ fn add_contact() -> Command {
                 .help("Contact card of the contact (written by their `--card-out`)")
                 .required(true),
         )
+}
+
+/// `verify`: the user types the safety number of a held contact on standard
+/// input (spec section 3.2, "Verification"). No flag takes the number.
+fn verify() -> Command {
+    with_card_of_a_held_contact(Command::new("verify"))
+        .about(
+            "Verify a contact: compare its safety number with the contact over a channel you \
+             trust, then type it on standard input",
+        )
+        .long_about(
+            "Verify a contact: compare its safety number with the contact over a channel you \
+             trust, then type it on standard input.\n\n\
+             The contact is the one the profile holds for the account of `--card`; no node is \
+             asked. Standard input is the password line (unless `--password-file` supplies it), \
+             then the number line: the 60 digits, in groups or not. The number is never an \
+             argument or a variable of the environment, and is never printed. A number that \
+             differs records nothing.",
+        )
+}
+
+/// `reconfirm`: as [`verify`], for a contact marked changed (spec section 3.6.6
+/// item 3).
+fn reconfirm() -> Command {
+    with_card_of_a_held_contact(Command::new("reconfirm"))
+        .about(
+            "Reconfirm a contact whose identity changed: compare the safety number again, then \
+             type it on standard input as for `verify`",
+        )
+        .long_about(
+            "Reconfirm a contact whose identity changed: compare the safety number again, then \
+             type it on standard input as for `verify`.\n\n\
+             Only for a contact marked as changed. The safety number does not change with the \
+             identity material it does not cover, so the number is the one shown before; the \
+             changed key is then accepted and sends go again.",
+        )
+}
+
+/// The profile arguments and the `--card` of `verify` and `reconfirm`.
+fn with_card_of_a_held_contact(command: Command) -> Command {
+    with_profile(command).arg(
+        path_arg(id::CARD, "card", "CARD")
+            .help(
+                "Contact card of the contact: only the account it names is read, and the \
+                 contact must be one the profile holds",
+            )
+            .required(true),
+    )
 }
 
 /// Adds the two arguments of [`super::ProfileArgs`], first in the command.

@@ -27,6 +27,13 @@
 //! password on a terminal is refused ([`InputError::PasswordOnTerminal`]).
 //! `create-identity` and `recover` are the commands with a prompt, and they
 //! read without echo.
+//!
+//! `verify` and `reconfirm` read the safety number the user typed from
+//! standard input only, never from an argument, the environment or a file
+//! (spec section 3.2, "Verification"): the password line as for `send`, then
+//! one number line ([`number_line`]), bounded by [`MAX_NUMBER_LINE_BYTES`]. The
+//! number is public, but this program never writes it back or logs it, and no
+//! refusal carries a byte of it.
 
 use std::io::Read;
 
@@ -111,6 +118,99 @@ pub fn read_seed_line(source: &mut impl SecretLines) -> Result<Zeroizing<Vec<u8>
     )
 }
 
+/// Most bytes of the number line of `verify` and `reconfirm`, its line end
+/// included. The longest form a user types is 60 digits with a space between
+/// any two of them and a CRLF, 121 bytes; 256 leaves room for extra spaces of a
+/// pasted number. Local input of this device, so the bound is a choice, not a
+/// wire limit: the pick of the security-lead holder note SL-HOLD-PS027-r2,
+/// item M-6. An all-space line within it is walked once by
+/// `SafetyNumber::matches_typed`.
+pub const MAX_NUMBER_LINE_BYTES: usize = 256;
+
+/// The safety number as the user typed it: text of at most
+/// [`MAX_NUMBER_LINE_BYTES`] bytes with its one line end removed. It is checked
+/// for nothing else here; the SDK compares it (`SafetyNumber::matches_typed`,
+/// spec section 3.2), so a tab, a no-break space or a missing digit is a
+/// mismatch there. No `Debug` and no `Display`: it cannot reach a log or an
+/// output line through a format string.
+pub struct TypedNumber(String);
+
+impl TypedNumber {
+    /// The typed text, for the SDK compare.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The number line of `verify` and `reconfirm`: `rest` is what standard input
+/// holds after the password line (all of it when `--password-file` gives the
+/// password). Exactly one line end, LF or CRLF, is removed when there is one,
+/// and nothing else: no space, no tab, no second line end.
+///
+/// # Errors
+/// [`InputError::NumberLineTooLong`] over [`MAX_NUMBER_LINE_BYTES`];
+/// [`InputError::NumberLineNotOne`] for a second line end or any byte after
+/// the first one; [`InputError::NumberNotText`] for bytes that are not UTF-8.
+/// No error carries a byte of `rest`.
+pub fn number_line(rest: &[u8]) -> Result<TypedNumber, InputError> {
+    if rest.len() > MAX_NUMBER_LINE_BYTES {
+        return Err(InputError::NumberLineTooLong);
+    }
+    let line = rest
+        .strip_suffix(b"\r\n")
+        .or_else(|| rest.strip_suffix(b"\n"))
+        .unwrap_or(rest);
+    if line.contains(&b'\n') {
+        return Err(InputError::NumberLineNotOne);
+    }
+    let text = std::str::from_utf8(line).map_err(|_| InputError::NumberNotText)?;
+    Ok(TypedNumber(text.to_owned()))
+}
+
+/// Reads the number line of `verify` and `reconfirm` from `source`, what is left
+/// of standard input after the password line: at most one byte over
+/// [`MAX_NUMBER_LINE_BYTES`], so a reader that never ends costs a bounded read,
+/// then [`number_line`].
+///
+/// # Errors
+/// [`InputError::Read`] when the read fails; the errors of [`number_line`].
+pub fn read_number_line(source: impl Read) -> Result<TypedNumber, InputError> {
+    let mut bytes = Vec::with_capacity(MAX_NUMBER_LINE_BYTES + 1);
+    source
+        .take(u64::try_from(MAX_NUMBER_LINE_BYTES + 1).unwrap_or(u64::MAX))
+        .read_to_end(&mut bytes)?;
+    number_line(&bytes)
+}
+
+/// Standard input of `verify` and `reconfirm` up to the number: the password
+/// line when `password_first`, read alone, so the number line stays unread
+/// until the command found the contact. A terminal is refused first: the
+/// number would be shown as it is typed.
+///
+/// # Errors
+/// [`InputError::NumberOnTerminal`] for a terminal; the errors of
+/// [`read_password_line`].
+pub fn read_password_input(
+    source: &mut impl SecretLines,
+    password_first: bool,
+) -> Result<Input, InputError> {
+    if source.is_terminal() {
+        return Err(InputError::NumberOnTerminal);
+    }
+    let all = if password_first {
+        read_password_line(source, Echo::Hidden)?
+    } else {
+        Zeroizing::new(Vec::new())
+    };
+    let password_len = password_first.then_some(all.len());
+    Ok(Input {
+        message_start: all.len(),
+        all,
+        password_len,
+    })
+}
+
 /// One line from `source`, at most `limit` bytes; `missing` is the error for an
 /// input that ends before the newline.
 fn read_secret_line(
@@ -157,6 +257,28 @@ pub enum InputError {
     /// is no newline after it.
     #[error("standard input must start with the password line")]
     NoPasswordLine,
+    /// Standard input of `verify` or `reconfirm` is a terminal, which would
+    /// show the number and the password as they are typed.
+    #[error(
+        "standard input is a terminal, so the safety number would be shown as it is typed; \
+         pipe the password line and the number line in, or the number line alone with \
+         --password-file"
+    )]
+    NumberOnTerminal,
+    /// The number line of `verify` or `reconfirm` is over
+    /// [`MAX_NUMBER_LINE_BYTES`].
+    #[error("the safety number line is longer than {MAX_NUMBER_LINE_BYTES} bytes")]
+    NumberLineTooLong,
+    /// Standard input holds more than one number line: a second line end, or
+    /// bytes after the first one.
+    #[error(
+        "the safety number must be one line after the password line, with nothing after its \
+         line end"
+    )]
+    NumberLineNotOne,
+    /// The number line is not UTF-8 text.
+    #[error("the safety number line is not text")]
+    NumberNotText,
 }
 
 /// Standard input of `send` and `receive`, split into an optional password
@@ -521,5 +643,137 @@ mod tests {
         at.push(b'\n');
         let line = read_seed_line(&mut Scripted::piped(&at)).unwrap();
         assert_eq!(line.len(), MAX_SEED_LINE_BYTES);
+    }
+
+    /// A reader of endless digits that counts the bytes it gave.
+    struct Counted(usize);
+
+    impl Read for Counted {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            buffer.fill(b'1');
+            self.0 += buffer.len();
+            Ok(buffer.len())
+        }
+    }
+
+    /// A number in the grouped form the CLI prints: 12 groups of 5 digits.
+    const NUMBER: &str = "98765 43210 98765 43210 98765 43210 98765 43210 98765 43210 98765 43210";
+
+    fn with_end(number: &str, end: &str) -> Vec<u8> {
+        format!("{number}{end}").into_bytes()
+    }
+
+    #[test]
+    fn a_number_line_keeps_one_lf_or_crlf_stripped() {
+        for end in ["", "\n", "\r\n"] {
+            let typed = number_line(&with_end(NUMBER, end)).unwrap();
+            assert_eq!(typed.as_str(), NUMBER, "{end:?}");
+        }
+        // Nothing but that one line end is removed: a trailing space or a lone
+        // carriage return stays, for the SDK compare to refuse or skip.
+        let spaced = number_line(&with_end(NUMBER, " \n")).unwrap();
+        assert_eq!(spaced.as_str(), format!("{NUMBER} "));
+        let carriage = number_line(&with_end(NUMBER, "\r")).unwrap();
+        assert_eq!(carriage.as_str(), format!("{NUMBER}\r"));
+    }
+
+    #[test]
+    fn a_number_line_with_two_line_ends_is_refused() {
+        for input in [
+            with_end(NUMBER, "\n\n"),
+            with_end(NUMBER, "\r\n\r\n"),
+            with_end(NUMBER, "\n\r\n"),
+            with_end(NUMBER, "\nmore"),
+            with_end("\n", &format!("{NUMBER}\n")),
+        ] {
+            let refused = number_line(&input);
+            assert!(
+                matches!(refused, Err(InputError::NumberLineNotOne)),
+                "{:?}",
+                String::from_utf8_lossy(&input)
+            );
+        }
+    }
+
+    #[test]
+    fn a_number_line_over_256_bytes_is_refused_and_an_endless_reader_returns() {
+        let at_the_bound = with_end(&"1".repeat(MAX_NUMBER_LINE_BYTES - 2), "\r\n");
+        assert_eq!(at_the_bound.len(), MAX_NUMBER_LINE_BYTES);
+        assert!(number_line(&at_the_bound).is_ok());
+        for over in [
+            with_end(&"1".repeat(MAX_NUMBER_LINE_BYTES - 1), "\r\n"),
+            "1".repeat(MAX_NUMBER_LINE_BYTES + 1).into_bytes(),
+        ] {
+            assert!(matches!(
+                number_line(&over),
+                Err(InputError::NumberLineTooLong)
+            ));
+        }
+        // A reader that never ends stops one byte over the bound.
+        assert!(matches!(
+            read_number_line(std::io::repeat(b'1')),
+            Err(InputError::NumberLineTooLong)
+        ));
+        let mut counted = Counted(0);
+        let _ = read_number_line(&mut counted);
+        assert_eq!(counted.0, MAX_NUMBER_LINE_BYTES + 1, "the read is bounded");
+    }
+
+    #[test]
+    fn a_number_line_that_is_not_utf8_is_refused() {
+        for input in [
+            vec![0xFF, b'1', b'\n'],
+            [NUMBER.as_bytes(), &[0xC3], b"\n"].concat(),
+        ] {
+            assert!(matches!(
+                number_line(&input),
+                Err(InputError::NumberNotText)
+            ));
+        }
+    }
+
+    #[test]
+    fn the_password_line_is_read_alone_and_the_number_line_stays_for_later() {
+        let mut input = Scripted::piped(b"the password\n12345\n");
+
+        let read = read_password_input(&mut input, true).unwrap();
+
+        assert_eq!(read.password(), Some(&b"the password"[..]));
+        assert_eq!(read.message(), b"");
+        assert_eq!(input.rest(), b"12345\n");
+        let without = read_password_input(&mut Scripted::piped(b"12345\n"), false).unwrap();
+        assert_eq!(without.password(), None);
+    }
+
+    #[test]
+    fn a_terminal_is_refused_before_the_password_or_the_number_is_read() {
+        for password_first in [true, false] {
+            let mut terminal = Scripted::terminal(b"the password\n12345\n");
+
+            let refused = read_password_input(&mut terminal, password_first);
+
+            assert!(matches!(refused, Err(InputError::NumberOnTerminal)));
+            assert_eq!(terminal.rest(), b"the password\n12345\n");
+        }
+    }
+
+    #[test]
+    fn a_refused_number_line_is_never_on_stdout_or_stderr() {
+        // What a refusal prints is the line `pigeon-cli: <error>` on standard
+        // error, and nothing on standard output; the typed number has no
+        // `Display` and no `Debug`. No group of the input reaches the error.
+        let long = format!("{NUMBER} {NUMBER} {NUMBER} {NUMBER}\n");
+        for input in [
+            long.into_bytes(),
+            with_end(NUMBER, "\n\n"),
+            [NUMBER.as_bytes(), &[0xFF], b"\n"].concat(),
+        ] {
+            let error = number_line(&input).err().unwrap();
+            let printed = crate::commands::CommandError::Input(error);
+            for shown in [printed.to_string(), format!("{printed:?}")] {
+                assert!(!shown.contains("98765"), "{shown}");
+                assert!(!shown.contains("43210"), "{shown}");
+            }
+        }
     }
 }

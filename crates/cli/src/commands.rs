@@ -17,7 +17,7 @@ use pigeon_sdk::{
 
 mod contacts;
 mod error;
-pub use contacts::add_contact;
+pub use contacts::{add_contact, reconfirm, verify};
 pub use error::CommandError;
 mod identity;
 use identity::find_account;
@@ -596,6 +596,365 @@ mod tests {
         .unwrap();
         assert!(reopened.contact(&claimed).unwrap().is_none());
         assert!(!reopened.is_correspondent(&claimed).unwrap());
+    }
+
+    // ---- verify, reconfirm and the send warning (flow F09) -------------------
+    //
+    // Real nodes, real profiles and records. A change of identity is marked the
+    // way a node answer marks it: the profile accepts, as served, an
+    // `IdentityDoc` really signed by the contact's identity key that carries the
+    // post-quantum key of test account C of the shared mothers, beside the
+    // contact's own `DeviceList`.
+
+    use pigeon_crypto::{identity_records::RecordSigner, mothers, seed::Seed};
+
+    use super::messaging::{IDENTITY_CHANGED_WARNING, TRUST_UNREADABLE_WARNING, send_with_notes};
+    use crate::args::{NetworkIdBytes, SendArgs, TrustArgs};
+
+    fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    fn account_id_of_seed(seed: &[u8]) -> pigeon_crypto::account::AccountId {
+        pigeon_sdk::DeviceAccount::from_seed_bytes(seed, pigeon_sdk::RegistrationId::generate())
+            .unwrap()
+            .account_id()
+            .unwrap()
+    }
+
+    fn account_id_of(
+        account: &crate::notice_support::OneDevice,
+    ) -> pigeon_crypto::account::AccountId {
+        account_id_of_seed(account.seed.as_bytes())
+    }
+
+    fn open(account: &crate::notice_support::OneDevice) -> Profile {
+        Profile::open(
+            &account.first_profile,
+            crate::notice_support::PASSWORD.as_bytes(),
+        )
+        .unwrap()
+    }
+
+    /// The safety number `viewer` and `contact` both show.
+    fn number_between(
+        viewer: &crate::notice_support::OneDevice,
+        contact: &crate::notice_support::OneDevice,
+    ) -> pigeon_sdk::SafetyNumber {
+        pigeon_sdk::SafetyNumber::between(
+            &identity_key_of(&viewer.seed),
+            &identity_key_of(&contact.seed),
+        )
+        .unwrap()
+    }
+
+    /// `card` written to a file of `directory`.
+    fn card_file(directory: &tempfile::TempDir, card: &ContactCard) -> std::path::PathBuf {
+        let path = directory.path().join("contact.card");
+        crate::test_files::write(&path, card.encode()).unwrap();
+        path
+    }
+
+    fn trust_args(
+        viewer: &crate::notice_support::OneDevice,
+        card: std::path::PathBuf,
+    ) -> TrustArgs {
+        TrustArgs {
+            profile: ProfileArgs {
+                profile: viewer.first_profile.clone(),
+                password_file: None,
+            },
+            card,
+        }
+    }
+
+    /// `viewer`'s profile, once `add-contact` of `contact`'s card stored it.
+    fn holding(
+        viewer: &crate::notice_support::OneDevice,
+        contact: &crate::notice_support::OneDevice,
+    ) -> Profile {
+        add(viewer, &card_of(contact)).0.unwrap();
+        open(viewer)
+    }
+
+    /// `viewer`'s profile is served a change of `contact`'s identity and marks it.
+    fn marks_a_change_of(viewer: &Profile, contact: &crate::notice_support::OneDevice) {
+        let seed = Seed::from_provisioning(contact.seed.as_bytes()).unwrap();
+        let foreign_pq = Seed::from_provisioning(mothers::provisioning_c())
+            .unwrap()
+            .identity_pq()
+            .unwrap();
+        let doc = RecordSigner::conflicting_identity_doc_for_tests(
+            &seed.identity().unwrap(),
+            &foreign_pq,
+            1,
+            vec![NetworkId::new(b"public".to_vec()).unwrap()],
+        )
+        .unwrap();
+        let contact_id = account_id_of(contact);
+        let own = open(contact);
+        let records = own.published_records(&contact_id).unwrap().unwrap();
+        let (_, list) = records.records_to_hand_out().unwrap();
+
+        let refused = viewer.accept_contact(&contact_id, &doc, list);
+
+        assert!(refused.is_err(), "the changed identity is refused");
+        assert!(viewer.contact_trust(&contact_id).unwrap().changed());
+    }
+
+    /// A reader that fails the test when anything reads it.
+    struct NeverRead;
+
+    impl std::io::Read for NeverRead {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            panic!("the number line was read")
+        }
+    }
+
+    #[test]
+    fn verify_of_a_card_the_profile_does_not_hold_is_refused_and_reads_no_number() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let viewer = crate::notice_support::account_with_one_device();
+        let stranger = account_id_of_seed(mothers::provisioning_c());
+        let directory = tempfile::tempdir().unwrap();
+        let card = ContactCard::new(&stranger, std::slice::from_ref(&viewer.address)).unwrap();
+        let args = trust_args(&viewer, card_file(&directory, &card));
+        let profile = open(&viewer);
+        let mut output = Vec::new();
+
+        let verified = verify(&args, &profile, NeverRead, &mut output).unwrap_err();
+        let reconfirmed = reconfirm(&args, &profile, NeverRead, &mut output).unwrap_err();
+
+        for error in [verified, reconfirmed] {
+            assert!(matches!(error, CommandError::NotAContact), "{error}");
+            assert!(error.to_string().contains("`add-contact`"), "{error}");
+        }
+        assert!(output.is_empty(), "nothing on standard output");
+        assert_eq!(
+            profile.contact_trust(&stranger).unwrap(),
+            pigeon_sdk::ContactTrust::default()
+        );
+    }
+
+    #[test]
+    fn verify_with_a_wrong_number_writes_nothing_and_with_the_number_verifies() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let viewer = crate::notice_support::account_with_one_device();
+        let contact = crate::notice_support::account_with_one_device();
+        let profile = holding(&viewer, &contact);
+        let directory = tempfile::tempdir().unwrap();
+        let args = trust_args(&viewer, card_file(&directory, &card_of(&contact)));
+        let number = number_between(&viewer, &contact);
+        let mut wrong = number.digits().to_owned();
+        let last = wrong.pop().unwrap();
+        wrong.push(if last == '0' { '1' } else { '0' });
+        let mut output = Vec::new();
+
+        let refused = verify(
+            &args,
+            &profile,
+            format!("{wrong}\n").as_bytes(),
+            &mut output,
+        );
+
+        assert!(
+            matches!(
+                refused,
+                Err(CommandError::Trust(
+                    pigeon_sdk::error::TrustError::NumberMismatch
+                ))
+            ),
+            "{refused:?}"
+        );
+        assert!(output.is_empty(), "nothing on standard output");
+        let contact_id = account_id_of(&contact);
+        assert!(!profile.contact_trust(&contact_id).unwrap().verified());
+
+        verify(
+            &args,
+            &profile,
+            format!("{number}\r\n").as_bytes(),
+            &mut output,
+        )
+        .unwrap();
+
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            format!(
+                "contact verified: account {}\n",
+                crate::hex::encode(contact_id.as_bytes())
+            )
+        );
+        assert!(profile.contact_trust(&contact_id).unwrap().verified());
+    }
+
+    #[test]
+    fn re_adding_a_verified_contact_prints_verified() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let viewer = crate::notice_support::account_with_one_device();
+        let contact = crate::notice_support::account_with_one_device();
+        let profile = holding(&viewer, &contact);
+        let directory = tempfile::tempdir().unwrap();
+        let args = trust_args(&viewer, card_file(&directory, &card_of(&contact)));
+        let number = number_between(&viewer, &contact);
+        verify(&args, &profile, number.digits().as_bytes(), &mut Vec::new()).unwrap();
+        drop(profile);
+
+        let (outcome, output) = add(&viewer, &card_of(&contact));
+
+        outcome.unwrap();
+        assert_eq!(
+            output,
+            format!("contact added: verified\nsafety number: {number}\n")
+        );
+    }
+
+    #[test]
+    fn reconfirm_of_a_changed_contact_says_the_identity_changed_and_the_number_did_not() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let viewer = crate::notice_support::account_with_one_device();
+        let contact = crate::notice_support::account_with_one_device();
+        let profile = holding(&viewer, &contact);
+        marks_a_change_of(&profile, &contact);
+        let directory = tempfile::tempdir().unwrap();
+        let args = trust_args(&viewer, card_file(&directory, &card_of(&contact)));
+        let number = number_between(&viewer, &contact).to_string();
+        let mut output = Vec::new();
+
+        let refused = verify(&args, &profile, number.as_bytes(), &mut output);
+        reconfirm(&args, &profile, number.as_bytes(), &mut output).unwrap();
+
+        assert!(
+            matches!(
+                refused,
+                Err(CommandError::Trust(
+                    pigeon_sdk::error::TrustError::ReconfirmRequired
+                ))
+            ),
+            "{refused:?}"
+        );
+        let contact_id = account_id_of(&contact);
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "contact reconfirmed: account {}\n{}\n",
+                crate::hex::encode(contact_id.as_bytes()),
+                super::contacts::RECONFIRMED_NOTE
+            )
+        );
+        assert!(
+            !text.contains(number.as_str()),
+            "the number is never printed"
+        );
+        let trust = profile.contact_trust(&contact_id).unwrap();
+        assert!(trust.verified() && !trust.changed(), "{trust:?}");
+    }
+
+    fn send_args(
+        sender: &crate::notice_support::OneDevice,
+        directory: &tempfile::TempDir,
+        card: &ContactCard,
+    ) -> SendArgs {
+        SendArgs {
+            profile: ProfileArgs {
+                profile: sender.first_profile.clone(),
+                password_file: None,
+            },
+            node: vec![sender.address.clone()],
+            network: NetworkIdBytes(b"public".to_vec()),
+            to: card_file(directory, card),
+            card_out: None,
+        }
+    }
+
+    /// Runs `send` of `profile` to `card` with a message: its result and what
+    /// it wrote to standard error.
+    fn sent(
+        sender: &crate::notice_support::OneDevice,
+        profile: Profile,
+        card: &ContactCard,
+    ) -> (Result<(), CommandError>, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let args = send_args(sender, &directory, card);
+        let input = crate::input::read_input(&b"a message"[..], false).unwrap();
+        let mut notes = Vec::new();
+        let outcome = block_on(send_with_notes(&args, &input, profile, &mut notes));
+        (outcome, String::from_utf8(notes).unwrap())
+    }
+
+    #[test]
+    fn send_to_a_changed_unverified_contact_warns_on_stderr_only() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let sender = crate::notice_support::account_with_one_device();
+        let recipient = crate::notice_support::account_with_one_device();
+        let profile = holding(&sender, &recipient);
+        marks_a_change_of(&profile, &recipient);
+
+        let (outcome, notes) = sent(&sender, profile, &card_of(&recipient));
+
+        assert!(
+            outcome.is_ok(),
+            "an unverified contact is sent to: {outcome:?}"
+        );
+        assert_eq!(notes, format!("{IDENTITY_CHANGED_WARNING}\n"));
+    }
+
+    #[test]
+    fn a_failed_send_to_a_changed_unverified_contact_warns_on_stderr() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let sender = crate::notice_support::account_with_one_device();
+        let recipient = crate::notice_support::account_with_one_device();
+        let profile = holding(&sender, &recipient);
+        marks_a_change_of(&profile, &recipient);
+        // A node that never saw the recipient takes the directory request.
+        let (_node, empty_address) = crate::notice_support::identity_node_with(&[]);
+        let card = ContactCard::new(
+            &account_id_of(&recipient),
+            &[recipient.address.clone(), empty_address],
+        )
+        .unwrap();
+
+        let (outcome, notes) = sent(&sender, profile, &card);
+
+        assert!(outcome.is_err(), "{outcome:?}");
+        assert_eq!(notes, format!("{IDENTITY_CHANGED_WARNING}\n"));
+        assert!(!notes.contains(TRUST_UNREADABLE_WARNING));
+    }
+
+    #[test]
+    fn a_failed_send_to_a_card_of_no_held_contact_prints_no_warning() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let sender = crate::notice_support::account_with_one_device();
+        // An account the node of the card does not hold: the send fails.
+        let stranger = account_id_of_seed(mothers::provisioning_c());
+        let card = ContactCard::new(&stranger, std::slice::from_ref(&sender.address)).unwrap();
+
+        let (outcome, notes) = sent(&sender, open(&sender), &card);
+
+        assert!(outcome.is_err(), "{outcome:?}");
+        assert_eq!(notes, "");
+    }
+
+    /// The `send` command itself, not only its helper with the notes: a card of
+    /// an account the node holds nothing of is a failed send.
+    #[test]
+    fn the_send_command_to_a_card_of_no_held_contact_fails() {
+        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
+        let sender = crate::notice_support::account_with_one_device();
+        let stranger = account_id_of_seed(mothers::provisioning_c());
+        let card = ContactCard::new(&stranger, std::slice::from_ref(&sender.address)).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let args = send_args(&sender, &directory, &card);
+        let input = crate::input::read_input(&b"a message"[..], false).unwrap();
+
+        let outcome = block_on(send(&args, &input, open(&sender)));
+
+        assert!(outcome.is_err(), "{outcome:?}");
     }
 
     mod real_node;

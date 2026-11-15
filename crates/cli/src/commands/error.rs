@@ -4,7 +4,10 @@
 
 use std::path::PathBuf;
 
-use pigeon_sdk::{AnswerError, ProfileError, error::SdkError};
+use pigeon_sdk::{
+    AnswerError, ProfileError,
+    error::{SdkError, TrustError},
+};
 
 use crate::input::InputError;
 
@@ -209,6 +212,18 @@ pub enum CommandError {
          was created"
     )]
     HiddenSeedUnsupported,
+    /// `verify` or `reconfirm` of a card whose account the profile holds no
+    /// contact of: the number is compared with the keys the profile pinned, so
+    /// the contact is added first. No number was read and nothing was written.
+    #[error(
+        "this profile holds no contact of the account of this card; add it first with \
+         `add-contact`"
+    )]
+    NotAContact,
+    /// The number did not match, the contact is not in the state the command
+    /// needs, or the trust state moved meanwhile (`verify`, `reconfirm`).
+    #[error(transparent)]
+    Trust(#[from] TrustError),
     /// The password file can be read by other users.
     #[error(
         "the password file {path} can be read by other users; \

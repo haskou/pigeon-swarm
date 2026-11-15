@@ -14,7 +14,7 @@ use pigeon_sdk::profile::FirstRunChoice;
 
 use super::{
     AddContactArgs, AnswerChangeArgs, ChangePasswordArgs, Cli, Command, CreateIdentityArgs,
-    ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, UnlockArgs,
+    ReceiveArgs, RecoverArgs, RecoverMode, SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -97,7 +97,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_eight_commands() {
+fn the_program_has_exactly_the_ten_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -112,9 +112,11 @@ fn the_program_has_exactly_the_eight_commands() {
             "change-password",
             "create-identity",
             "receive",
+            "reconfirm",
             "recover",
             "send",
-            "unlock"
+            "unlock",
+            "verify"
         ]
     );
 }
@@ -444,6 +446,76 @@ fn add_contact_takes_no_node_and_no_network() {
     for flag in ["--node", "--network"] {
         let error = refusal(&["add-contact", "--profile", "p", "--card", "c", flag, "x"]);
         assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{flag}");
+    }
+}
+
+// ---- verify and reconfirm -------------------------------------------------
+
+fn trust_arguments(arguments: &[&str]) -> TrustArgs {
+    match parse(arguments).unwrap().command {
+        Command::Verify(args) | Command::Reconfirm(args) => args,
+        other => panic!("not verify or reconfirm: {other:?}"),
+    }
+}
+
+#[test]
+fn verify_and_reconfirm_read_the_profile_the_password_file_and_the_card() {
+    for command in ["verify", "reconfirm"] {
+        let args = trust_arguments(&[
+            command,
+            "--profile",
+            "p",
+            "--card",
+            "bob.card",
+            "--password-file",
+            "pass",
+        ]);
+        assert_eq!(args.profile.profile, path("p"));
+        assert_eq!(args.profile.password_file, Some(path("pass")));
+        assert_eq!(args.card, path("bob.card"));
+    }
+    assert!(matches!(
+        parse(&["verify", "--profile", "p", "--card", "c"])
+            .unwrap()
+            .command,
+        Command::Verify(_)
+    ));
+    assert!(matches!(
+        parse(&["reconfirm", "--profile", "p", "--card", "c"])
+            .unwrap()
+            .command,
+        Command::Reconfirm(_)
+    ));
+}
+
+#[test]
+fn verify_and_reconfirm_require_a_profile_and_a_card() {
+    for command in ["verify", "reconfirm"] {
+        for arguments in [
+            vec![command, "--card", "c"],
+            vec![command, "--profile", "p"],
+        ] {
+            assert_eq!(
+                refusal(&arguments).kind(),
+                ErrorKind::MissingRequiredArgument,
+                "{arguments:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn verify_and_reconfirm_take_no_number_and_no_node() {
+    // The number comes on standard input only: no flag and no positional
+    // value takes it.
+    let number = "12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890";
+    for command in ["verify", "reconfirm"] {
+        for flag in ["--number", "--safety-number", "--node", "--network"] {
+            let error = refusal(&[command, "--profile", "p", "--card", "c", flag, number]);
+            assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{flag}");
+        }
+        let error = refusal(&[command, "--profile", "p", "--card", "c", number]);
+        assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{command}");
     }
 }
 

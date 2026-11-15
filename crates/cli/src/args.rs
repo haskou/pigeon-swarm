@@ -52,6 +52,22 @@ pub enum Command {
     /// unverified: compare the 60 digits it prints with the contact over a
     /// channel you trust, such as a call. Nothing is sent to the contact.
     AddContact(AddContactArgs),
+    /// Verify a contact: compare its safety number with the contact over a
+    /// channel you trust, then type it on standard input.
+    ///
+    /// The contact is the one the profile holds for the account of `--card`;
+    /// no node is asked. Standard input is the password line (unless
+    /// `--password-file` supplies it), then the number line: the 60 digits, in
+    /// groups or not. The number is never an argument or a variable of the
+    /// environment, and is never printed. A number that differs records nothing.
+    Verify(TrustArgs),
+    /// Reconfirm a contact whose identity changed: compare the safety number
+    /// again, then type it on standard input as for `verify`.
+    ///
+    /// Only for a contact marked as changed. The safety number does not change
+    /// with the identity material it does not cover, so the number is the one
+    /// shown before; the changed key is then accepted and sends go again.
+    Reconfirm(TrustArgs),
     /// Create a new identity: make a seed, show it once, ask for one group of it
     /// back, create the profile, then publish the identity records and one-time
     /// prekeys on `--node`.
@@ -174,6 +190,16 @@ pub struct AddContactArgs {
     /// The profile of this device.
     pub profile: ProfileArgs,
     /// Contact card of the contact (written by their `--card-out`).
+    pub card: PathBuf,
+}
+
+/// Arguments of `verify` and `reconfirm`.
+#[derive(Debug)]
+pub struct TrustArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// Contact card of the contact: only the account it names is read, and the
+    /// contact must be one the profile holds.
     pub card: PathBuf,
 }
 

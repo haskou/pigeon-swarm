@@ -4,11 +4,16 @@
 //! the size limit.
 
 use std::{
-    io::Write as _,
+    io::Write,
     time::{Duration, Instant},
 };
 
-use pigeon_sdk::{DeviceId, InboxOutcome, MessageSender, NodeRoles, Profile, messenger::Delivery};
+use pigeon_sdk::{
+    ContactCard, ContactTrust, DeviceId, InboxOutcome, Libp2pConnector, MessageSender, Messenger,
+    NodeRoles, Profile,
+    error::SdkError,
+    messenger::{Delivery, SendReport},
+};
 use zeroize::Zeroizing;
 
 use super::{CommandError, POLL_INTERVAL, messenger, network, read_card, write_card};
@@ -27,26 +32,39 @@ use crate::{
 /// device sends no request that names an account to its own mailbox node while
 /// another node is reachable (spec section 4.5.12). A device whose grant this
 /// device holds is written to with `Put`; any other gets the message through its
-/// intro queue (ADR 0021 section 2.7).
+/// intro queue (ADR 0021 section 2.7). A send to a contact whose identity is
+/// marked changed and was never verified writes [`IDENTITY_CHANGED_WARNING`] to
+/// standard error; a verified contact so marked gets nothing sent (spec section
+/// 3.2, "Verification").
 ///
 /// # Errors
 /// [`CommandError`] for a bad card, a node that cannot be used, a profile that
-/// cannot be opened with the password, or [`CommandError::NotDelivered`] when
-/// the message did not reach every device.
+/// cannot be opened with the password, a verified contact whose identity
+/// changed, or [`CommandError::NotDelivered`] when the message did not reach
+/// every device.
 pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<(), CommandError> {
+    send_with_notes(args, input, profile, &mut std::io::stderr()).await
+}
+
+/// [`send`], with the warning written to `notes` (standard error in `send`).
+pub(super) async fn send_with_notes(
+    args: &SendArgs,
+    input: &Input,
+    profile: Profile,
+    notes: &mut impl Write,
+) -> Result<(), CommandError> {
     let messenger = messenger(&profile)?;
     let card = read_card(&args.to)?;
-    let card_nodes: Vec<&str> = card.node_addresses().collect();
-    let roles = NodeRoles::choose_for_card(&args.node, &card_nodes)?;
-    let network = network(&args.network.0)?;
-    let mut receiver = messenger.publish_inbox(&network, &roles).await?;
-    tracing::info!("inbox registered");
-    if let Some(path) = &args.card_out {
-        write_card(path, &messenger.contact_card(&roles).await?)?;
+    let report = match send_to_card(args, input, &messenger, &card).await {
+        Ok(report) => report,
+        Err(error) => {
+            warn_after_a_failed_send(&profile, &card, notes);
+            return Err(error);
+        }
+    };
+    if report.identity_changed() {
+        write_identity_changed_warning(notes)?;
     }
-    let report = messenger
-        .send(&mut receiver, &card, &network, input.message())
-        .await?;
     for (device, delivery) in report.devices() {
         tracing::info!(
             device = device.get(),
@@ -59,6 +77,97 @@ pub async fn send(args: &SendArgs, input: &Input, profile: Profile) -> Result<()
     }
     tracing::info!(devices = report.devices().len(), "message sent");
     Ok(())
+}
+
+/// The network part of [`send`]: the inbox, the own card, the message.
+async fn send_to_card(
+    args: &SendArgs,
+    input: &Input,
+    messenger: &Messenger<'_, Libp2pConnector>,
+    card: &ContactCard,
+) -> Result<SendReport, CommandError> {
+    let card_nodes: Vec<&str> = card.node_addresses().collect();
+    let roles = NodeRoles::choose_for_card(&args.node, &card_nodes)?;
+    let network = network(&args.network.0)?;
+    let mut receiver = messenger.publish_inbox(&network, &roles).await?;
+    tracing::info!("inbox registered");
+    if let Some(path) = &args.card_out {
+        write_card(path, &messenger.contact_card(&roles).await?)?;
+    }
+    Ok(messenger
+        .send(&mut receiver, card, &network, input.message())
+        .await?)
+}
+
+/// The line `send` writes to standard error, never to standard output, when
+/// the recipient's identity is marked changed (a record signed by its identity
+/// key carries another post-quantum key) and the user never verified its
+/// safety number (spec section 3.2, "Verification"). It names no key and no
+/// account.
+pub(super) const IDENTITY_CHANGED_WARNING: &str = "warning: the identity of this contact \
+     changed and its safety number was never verified; compare the number with the contact \
+     over a channel you trust, then run `reconfirm`";
+
+/// The line `send` writes to standard error after a failed send when the
+/// trust state of the recipient could not be read, so it is not known whether
+/// [`IDENTITY_CHANGED_WARNING`] applies. It names no cause.
+pub(super) const TRUST_UNREADABLE_WARNING: &str = "warning: the trust state of this contact \
+     could not be read, so whether its identity changed is not known";
+
+/// After a send that failed, a send that discovered the change of an
+/// unverified contact included, writes the line its trust state calls for
+/// ([`warning_after_a_failed_send`]; holder D1 of SL-BR-PS1241: an error carries
+/// no report, so the state is read from the profile). Best effort: the error of
+/// the send is what the command returns, whatever happens here.
+fn warn_after_a_failed_send(profile: &Profile, card: &ContactCard, notes: &mut impl Write) {
+    let standing = profile.held_contact_account(card).and_then(|held| {
+        held.map(|peer| profile.contact_trust(&peer).map(Standing::of))
+            .transpose()
+    });
+    if let Some(line) = warning_after_a_failed_send(&standing) {
+        let _ = writeln!(notes, "{line}");
+    }
+}
+
+/// What a failed send knows of the trust state of its recipient.
+#[derive(Debug, Clone, Copy)]
+struct Standing {
+    /// The user verified the safety number.
+    verified: bool,
+    /// The identity is marked changed and not reconfirmed.
+    changed: bool,
+}
+
+impl Standing {
+    const fn of(trust: ContactTrust) -> Self {
+        Self {
+            verified: trust.verified(),
+            changed: trust.changed(),
+        }
+    }
+}
+
+/// The line a failed send writes to standard error for `standing`, the trust
+/// state of the held contact of the card (`None`: no held contact):
+/// [`IDENTITY_CHANGED_WARNING`] for a contact marked changed and not verified,
+/// [`TRUST_UNREADABLE_WARNING`] when the state could not be read, and nothing
+/// otherwise (a mark exists only for a held contact; a verified one so marked
+/// was refused with its own error).
+fn warning_after_a_failed_send(
+    standing: &Result<Option<Standing>, SdkError>,
+) -> Option<&'static str> {
+    match standing {
+        Ok(Some(standing)) if standing.changed && !standing.verified => {
+            Some(IDENTITY_CHANGED_WARNING)
+        }
+        Ok(_) => None,
+        Err(_) => Some(TRUST_UNREADABLE_WARNING),
+    }
+}
+
+/// Writes [`IDENTITY_CHANGED_WARNING`] to `notes`.
+fn write_identity_changed_warning(notes: &mut impl Write) -> Result<(), CommandError> {
+    writeln!(notes, "{IDENTITY_CHANGED_WARNING}").map_err(CommandError::Output)
 }
 
 /// The name of the way a message went to a device, for the log: no cause and no
@@ -323,7 +432,8 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::{
-        Expected, Shown, ShownSender, UNCONFIRMED_SENDER, hand_over_shown, route_of, shown_of,
+        Expected, IDENTITY_CHANGED_WARNING, Shown, ShownSender, Standing, TRUST_UNREADABLE_WARNING,
+        UNCONFIRMED_SENDER, hand_over_shown, route_of, shown_of, warning_after_a_failed_send,
     };
     use crate::{
         args::{NetworkIdBytes, ProfileArgs, ReceiveArgs},
@@ -512,6 +622,28 @@ mod tests {
 
         assert!(matches!(unconfirmed, Some(Shown::Unconfirmed(_))));
         assert!(control.is_none(), "a control message is not shown");
+    }
+
+    #[test]
+    fn a_failed_send_warns_by_the_trust_state_of_the_held_contact() {
+        let standing = |verified, changed| Ok(Some(Standing { verified, changed }));
+
+        assert_eq!(warning_after_a_failed_send(&Ok(None)), None);
+        assert_eq!(
+            warning_after_a_failed_send(&standing(false, true)),
+            Some(IDENTITY_CHANGED_WARNING)
+        );
+        for (verified, changed) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(
+                warning_after_a_failed_send(&standing(verified, changed)),
+                None,
+                "verified {verified} changed {changed}"
+            );
+        }
+        assert_eq!(
+            warning_after_a_failed_send(&Err(SdkError::ClockUnusable)),
+            Some(TRUST_UNREADABLE_WARNING)
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has eight
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has ten
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed, and
 with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half way.
@@ -12,7 +12,9 @@ store) and says how its key is protected; `change-password` changes the local
 password of a profile (see [`unlock`](#unlock) and
 [`change-password`](#change-password)).
 `add-contact` adds the contact a contact card names and prints the safety
-number to compare with it (see [`add-contact`](#add-contact)).
+number to compare with it (see [`add-contact`](#add-contact)); `verify` records
+that you compared it, and `reconfirm` accepts a contact whose identity changed
+(see [`verify`](#verify) and [`reconfirm`](#reconfirm)).
 `send` and `receive` prove one thing end to end: a message encrypted on one
 machine reaches another machine through a node's mailbox and is decrypted
 there. They keep a profile on disk, protected by a password (see
@@ -36,7 +38,10 @@ missing here or documented here without existing.
   standard input is the password line (unless `--password-file` supplies the
   password), then the one group you retype (see below). `recover` is the only
   command that reads a seed: the password line (unless `--password-file`
-  supplies the password), then the seed line.
+  supplies the password), then the seed line. `verify` and `reconfirm` read the
+  password line (unless `--password-file` supplies the password), then one line
+  with the safety number; the number is never an argument or an environment
+  variable.
 - Standard input is limited to 300 KiB. Longer input is refused.
 - Standard input is read straight from the descriptor, one byte at a time, not
   through the buffer of the Rust standard library, so no copy of the password
@@ -674,14 +679,25 @@ the intro queue). The log of `send` (standard error) says, for each device, the
 route it took: `route="put"`, `route="intro"`, `route="unreachable"` or
 `route="failed"`.
 
+When the identity of the recipient is marked changed (see
+[`reconfirm`](#reconfirm)), `send` refuses a contact you verified: nothing is
+sent and the reason says to reconfirm its safety number. A contact you never
+verified still gets the message, and `send` writes one warning line to standard
+error, never to standard output: `warning: the identity of this contact changed
+and its safety number was never verified; ...`. The same line follows a send
+that fails, when the profile holds the contact as changed and unverified; if
+the profile cannot read the contact's trust state then, the line says so
+instead, and the send's own error and exit code stay as they are.
+
 ```sh
 printf '%s\n%s' "$PASSWORD" 'hello' | ./dev cargo run -q -p pigeon-cli -- send --profile alice.db --node "$NODE" --network 7075626c6963 --to bob.card --card-out alice.card
 ```
 
 ## `add-contact`
 
-Adds the contact that a contact card names, stores it as **unverified**, and
-prints the safety number to compare with that person.
+Adds the contact that a contact card names, stores it (a new contact as
+**unverified**), and prints its trust state and the safety number to compare
+with that person.
 
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |
@@ -711,17 +727,87 @@ contact added: unverified
 safety number: 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890 12345 67890
 ```
 
-The number is 60 digits in 12 groups of 5, the same on both sides. Compare it
-with the contact over a channel you trust, such as a call; the contact stays
-unverified until you verify it (the verify command is not in the CLI yet). The
+The first line is the trust state the profile holds for the contact:
+`unverified`, `verified`, `unverified, identity changed` or `verified, identity
+changed`. A new contact is `unverified`; a contact you add again keeps the
+state it had. The number is 60 digits in 12 groups of 5, the same on both
+sides. Compare it with the contact over a channel you trust, such as a call,
+then run [`verify`](#verify); the contact stays unverified until you do. The
 number is computed once, after the contact is stored; it costs about a million
-SHA-512 bytes, so no other command computes one. `add-contact` sends nothing to
-the contact: it fetches no prekey bundle and uses no one-time prekey, writes to
-no mailbox and sends no grant (the grant goes with your next `send`). The log
-says only `contact added, unverified`: no address, account id or card byte.
+SHA-512 bytes, so the only other commands that compute one are `verify` and
+`reconfirm`, once per run, from the keys the profile holds. `add-contact` sends
+nothing to the contact: it fetches no prekey bundle and uses no one-time
+prekey, writes to no mailbox and sends no grant (the grant goes with your next
+`send`). The log says only `contact added`: no address, account id or card
+byte.
 
 ```sh
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- add-contact --profile alice.db --card bob.card
+```
+
+## `verify`
+
+Records that you compared the safety number of a contact with that person and
+that it matched. The number is typed on standard input, never given as an
+argument.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--card <path>` | yes | none | The contact card of the contact. Only the account it names is read; the contact must be one the profile holds (added with `add-contact`, or a sender whose first message it stored). No node is asked. |
+
+Standard input is the password line (unless `--password-file` is given), then
+one line with the number: the 60 digits, with or without the spaces between the
+groups. One line end, LF or CRLF, may follow it, and nothing else: a second
+line, a line over 256 bytes or bytes that are not text are refused. Standard
+input must be a pipe or a file: a terminal is refused, because it would show
+the number as it is typed. The number is never printed and never logged, and a
+refusal does not repeat it.
+
+The contact is looked up first: a card of an account the profile holds no
+contact of is refused with `add it first with add-contact`, before the number
+line is read. The number is computed from the identity keys the profile holds
+for you and for the contact, never from the card, and compared with what you
+typed. If it differs, nothing is recorded and the command exits with code 1.
+If it matches, standard output says `contact verified: account <hex>`, with the
+account of the contact as lowercase hexadecimal, so a card of another contact
+shows.
+
+A verified contact stays verified when its identity changes: the change is
+marked, and `send` then refuses to send to it until you run
+[`reconfirm`](#reconfirm). `verify` of a contact marked changed is refused and
+names `reconfirm`.
+
+```sh
+printf '%s\n%s\n' "$PASSWORD" "$NUMBER" | ./dev cargo run -q -p pigeon-cli -- verify --profile alice.db --card bob.card
+```
+
+## `reconfirm`
+
+Accepts the changed identity of a contact once you compared the safety number
+again. Only for a contact whose identity is marked changed.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--card <path>` | yes | none | The contact card of the contact, read as for `verify`. |
+
+Standard input is read as for `verify`. An identity is marked changed when a
+record signed by the contact's identity key carries another post-quantum key
+than the one the profile pinned. The safety number covers the identity key and
+not that post-quantum key, so it does not change: the number you compare is the
+one shown before. Compare it with the contact over a channel you trust and ask
+whether they changed their keys. If the number matches, the contact is
+verified, the mark is cleared and the changed key is accepted, so the same key
+is not marked again; standard output says `contact reconfirmed: account <hex>`
+and that the identity key material changed and the safety number did not. A
+number that differs keeps the mark and records nothing. `reconfirm` of a
+contact that is not marked changed is refused.
+
+```sh
+printf '%s\n%s\n' "$PASSWORD" "$NUMBER" | ./dev cargo run -q -p pigeon-cli -- reconfirm --profile alice.db --card bob.card
 ```
 
 ## Exit codes
@@ -729,7 +815,7 @@ printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- add-contact --pr
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded; `--help` and `--version` also exit 0. |
-| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a core-dump guard or `SSLKEYLOGFILE` refusal at start, unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a profile that was made before profiles kept their seed, a path without a profile (`send`, `receive`, `unlock`, `change-password`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of, a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 | abort | The operating-system random generator failed its start-up check (the generator health check of the program, run before the command line is read). The process aborts: on Unix with `SIGABRT`, shell status 134. The only output is the line `the operating-system random generator failed` on standard error, with no `pigeon-cli:` prefix. |
 
@@ -763,7 +849,8 @@ The generator check runs before the command line is parsed, so the abort holds f
   terminal.
 - `recover` shows the account on standard error before it makes the profile, but
   does not ask you to confirm it (it is scriptable): stop it with Ctrl-C if the
-  account is not yours. The safety number belongs to the verification flow.
+  account is not yours. The safety number belongs to the verification flow
+  (`add-contact`, `verify`, `reconfirm`).
 - The node must accept new mailboxes (`--allow-new-mailboxes` with
   `--max-mailboxes`), because `send` and `receive` register an inbox.
 - There is no configuration file and no bot runner yet.

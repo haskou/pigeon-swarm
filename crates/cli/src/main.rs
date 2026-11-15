@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `pigeon-cli`: headless client and bot runner (`create-identity`, `recover`,
-//! `send`, `receive`, `answer-change`, `unlock` and `change-password`).
+//! `send`, `receive`, `add-contact`, `verify`, `reconfirm`, `answer-change`,
+//! `unlock` and `change-password`).
 //!
 //! The first statement of `main` is [`startup::secure_process`]: core dumps are
 //! disabled, the random generator is health-checked (a broken one aborts the
@@ -37,7 +38,7 @@ use zeroize::Zeroizing;
 use crate::{
     args::{
         ChangePasswordArgs, Cli, Command, CreateIdentityArgs, ProfileArgs, RecoverArgs,
-        RecoverMode, UnlockArgs,
+        RecoverMode, TrustArgs, UnlockArgs,
     },
     input::Input,
 };
@@ -120,6 +121,12 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
                 Ok(())
             })
         }
+        Command::Verify(args) => trust_command(args, |args, profile, stdin, output| {
+            commands::verify(args, profile, stdin, output)
+        }),
+        Command::Reconfirm(args) => trust_command(args, |args, profile, stdin, output| {
+            commands::reconfirm(args, profile, stdin, output)
+        }),
         Command::AnswerChange(args) => {
             let mut input = read_input(&args.profile)?;
             let profile = profile::unlock_profile(&args.profile, &mut input)?;
@@ -132,6 +139,32 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Unlock(args) => unlock(args),
         Command::ChangePassword(args) => change_password(args),
     }
+}
+
+/// `verify` and `reconfirm` (flow F09): standard input, which must not be a
+/// terminal, gives the password line (unless `--password-file` supplies it);
+/// the profile opens and its notices are reported; then `command` looks the
+/// contact up and only then reads the number line from what is left of
+/// standard input. No node is contacted.
+fn trust_command(
+    args: &TrustArgs,
+    command: impl FnOnce(
+        &TrustArgs,
+        &pigeon_sdk::Profile,
+        &mut UnbufferedStdin,
+        &mut std::io::StdoutLock<'_>,
+    ) -> Result<(), commands::CommandError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut stdin = UnbufferedStdin::new().map_err(input::InputError::Read)?;
+    let mut input = input::read_password_input(&mut stdin, args.profile.password_file.is_none())?;
+    let profile = profile::unlock_profile(&args.profile, &mut input)?;
+    let mut notices = profile::notice_reporter(&profile)?;
+    notices.report();
+    notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
+        let mut output = std::io::stdout().lock();
+        command(args, &profile, &mut stdin, &mut output)?;
+        Ok(())
+    })
 }
 
 /// `unlock` (flow F04): opens the profile with the password, and the factor of

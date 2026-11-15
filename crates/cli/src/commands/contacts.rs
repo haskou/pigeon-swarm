@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The contact commands: `add-contact`.
+//! The contact commands: `add-contact`, `verify` and `reconfirm`.
 
-use std::io::Write;
+use std::io::{Read, Write};
 
 use pigeon_sdk::{Profile, SafetyNumber};
 
 use super::{CommandError, messenger, read_card};
-use crate::args::AddContactArgs;
-
-/// The word that says the contact was not verified, printed with the number.
-const UNVERIFIED: &str = "unverified";
+use crate::{
+    args::{AddContactArgs, TrustArgs},
+    hex,
+    input::read_number_line,
+};
 
 /// `add-contact`: reads the card, asks the nodes it names for the records of the
-/// account it claims, stores the contact unverified when they verify, and writes
-/// its safety number to `output` (spec section 3.2, "Verification"; ADR 0021
-/// section 2.5).
+/// account it claims, stores the contact when they verify, and writes the trust
+/// state the profile holds for it and its safety number to `output` (spec
+/// section 3.2, "Verification"; ADR 0021 section 2.5).
 ///
 /// Nothing is written to `output` for a card that stores nothing, and no error
-/// carries a byte of the card. The contact stays unverified until the user
-/// compares the number with the contact and verifies it (flow F09).
+/// carries a byte of the card. A new contact is unverified until the user
+/// compares the number with the contact and verifies it (flow F09); a contact
+/// the profile already holds keeps its state, which is what is printed.
 ///
 /// # Errors
 /// [`CommandError`] for a card that cannot be read or decoded, a card whose
@@ -32,25 +34,123 @@ pub async fn add_contact(
     let messenger = messenger(&profile)?;
     let card = read_card(&args.card)?;
     let added = messenger.add_contact(&card).await?;
-    tracing::info!("contact added, unverified");
-    write_added_contact(output, added.safety_number())
+    tracing::info!("contact added");
+    let trust = added.trust();
+    write_added_contact(
+        output,
+        trust_words(trust.verified(), trust.changed()),
+        added.safety_number(),
+    )
 }
 
-/// The two lines the user reads: the contact is unverified, and the number to
-/// compare out of band, 60 digits in 12 groups of 5.
+/// The words of the trust state the user reads: whether the safety number was
+/// verified, and whether the identity of the contact is marked changed and not
+/// reconfirmed (spec section 3.2; a change keeps the Verified bit, spec section
+/// 3.6.6 item 3).
+const fn trust_words(verified: bool, changed: bool) -> &'static str {
+    match (verified, changed) {
+        (false, false) => "unverified",
+        (true, false) => "verified",
+        (false, true) => "unverified, identity changed",
+        (true, true) => "verified, identity changed",
+    }
+}
+
+/// The two lines the user reads: the trust state of the contact, and the
+/// number to compare out of band, 60 digits in 12 groups of 5.
 fn write_added_contact(
     output: &mut impl Write,
+    state: &str,
     safety_number: &SafetyNumber,
 ) -> Result<(), CommandError> {
-    writeln!(output, "contact added: {UNVERIFIED}").map_err(CommandError::Output)?;
+    writeln!(output, "contact added: {state}").map_err(CommandError::Output)?;
     writeln!(output, "safety number: {safety_number}").map_err(CommandError::Output)
+}
+
+/// The line `reconfirm` adds: what changed, and why the number is the same.
+pub(super) const RECONFIRMED_NOTE: &str = "the identity key material of this contact changed and its \
+     safety number did not: the number you compared is the one shown before";
+
+/// `verify`: the contact the profile holds for the account of `--card` is
+/// recorded as verified when the number line of `number` is its safety number
+/// (spec section 3.2, "Verification"). The contact is looked up before the
+/// number is read, and no node is asked. On success `output` gets the line
+/// `contact verified: account <hex>`, so a card of another contact shows.
+///
+/// # Errors
+/// [`CommandError::NotAContact`] when the profile holds no contact of the
+/// card's account (no number is read); [`CommandError::Input`] for a number
+/// line that is refused; [`CommandError::Trust`] for a number that differs, a
+/// contact marked changed (use `reconfirm`) or a state that moved meanwhile;
+/// the errors of the card, the profile and the output.
+pub fn verify(
+    args: &TrustArgs,
+    profile: &Profile,
+    number: impl Read,
+    output: &mut impl Write,
+) -> Result<(), CommandError> {
+    let account = confirm(Confirmation::Verify, args, profile, number)?;
+    tracing::info!("contact verified");
+    writeln!(output, "contact verified: account {account}").map_err(CommandError::Output)
+}
+
+/// `reconfirm`: as [`verify`], for a contact whose identity is marked changed:
+/// the contact stays or becomes verified and the changed key is accepted
+/// (spec section 3.6.6 item 3). `output` gets the line `contact reconfirmed:
+/// account <hex>`, then [`RECONFIRMED_NOTE`].
+///
+/// # Errors
+/// As [`verify`]; [`CommandError::Trust`] also for a contact that is not
+/// marked changed.
+pub fn reconfirm(
+    args: &TrustArgs,
+    profile: &Profile,
+    number: impl Read,
+    output: &mut impl Write,
+) -> Result<(), CommandError> {
+    let account = confirm(Confirmation::Reconfirm, args, profile, number)?;
+    tracing::info!("contact reconfirmed");
+    writeln!(output, "contact reconfirmed: account {account}")
+        .and_then(|()| writeln!(output, "{RECONFIRMED_NOTE}"))
+        .map_err(CommandError::Output)
+}
+
+/// Which of the two user actions on a held contact runs.
+#[derive(Clone, Copy)]
+enum Confirmation {
+    Verify,
+    Reconfirm,
+}
+
+/// The steps `verify` and `reconfirm` share, in this order: the card, the
+/// contact the profile holds for its account (the id comes from the stored
+/// contact, never from the claim: `Profile::held_contact_account`), and only
+/// then the number line, which the SDK compares with the stored keys. Returns
+/// the account of the contact as lowercase hexadecimal.
+fn confirm(
+    action: Confirmation,
+    args: &TrustArgs,
+    profile: &Profile,
+    number: impl Read,
+) -> Result<String, CommandError> {
+    let card = read_card(&args.card)?;
+    let peer = profile
+        .held_contact_account(&card)?
+        .ok_or(CommandError::NotAContact)?;
+    let account = profile.device_account()?;
+    let typed = read_number_line(number)?;
+    match action {
+        Confirmation::Verify => profile.verify_contact(&account, &peer, typed.as_str()),
+        Confirmation::Reconfirm => profile.reconfirm_contact(&account, &peer, typed.as_str()),
+    }?;
+    Ok(hex::encode(peer.as_bytes()))
 }
 
 #[cfg(test)]
 mod tests {
     use pigeon_crypto::{identity::IdentityPrivateKey, seed::Seed};
 
-    use super::{SafetyNumber, write_added_contact};
+    use super::{SafetyNumber, trust_words, write_added_contact};
 
     fn identity_key_of(seed: &str) -> pigeon_crypto::identity::IdentityPublicKey {
         let identity: IdentityPrivateKey = Seed::from_provisioning(seed.as_bytes())
@@ -70,7 +170,7 @@ mod tests {
                 .unwrap();
         let mut output = Vec::new();
 
-        write_added_contact(&mut output, &number).unwrap();
+        write_added_contact(&mut output, trust_words(false, false), &number).unwrap();
 
         let text = String::from_utf8(output).unwrap();
         let mut lines = text.lines();
@@ -89,5 +189,24 @@ mod tests {
             })
         );
         assert_eq!(groups.concat(), number.digits());
+    }
+
+    #[test]
+    fn each_trust_state_has_its_own_words() {
+        let words = [
+            trust_words(false, false),
+            trust_words(true, false),
+            trust_words(false, true),
+            trust_words(true, true),
+        ];
+        assert_eq!(
+            words,
+            [
+                "unverified",
+                "verified",
+                "unverified, identity changed",
+                "verified, identity changed"
+            ]
+        );
     }
 }

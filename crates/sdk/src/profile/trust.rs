@@ -19,7 +19,9 @@
 //! contact **the profile holds** (never a byte of a card or a record that has
 //! just arrived), and compared only through [`SafetyNumber::matches_typed`]
 //! (exactly 60 ASCII digits after dropping U+0020, nothing else), never by
-//! comparing digits. A refusal carries no digit of the input.
+//! comparing digits. A refusal carries no digit of the input. A front end that
+//! holds a contact card finds the account they take with
+//! [`Profile::held_contact_account`], which reads the stored contact only.
 //!
 //! - A verify of a contact marked changed is refused and names the reconfirm.
 //! - A reconfirm is only of a contact marked changed. It keeps the Verified
@@ -52,6 +54,7 @@
 
 use pigeon_crypto::{account::AccountId, safety_number::SafetyNumber};
 use pigeon_store::{
+    contacts::held_account_of_claim,
     correspondents::trust::{self, TrustRecord},
     database::Transaction,
     error::StoreError,
@@ -59,6 +62,7 @@ use pigeon_store::{
 
 use super::Profile;
 use crate::{
+    contact_card::ContactCard,
     contacts::{IdentityChange, SendGate, StoredContact},
     device_account::DeviceAccount,
     error::{SdkError, TrustError},
@@ -110,6 +114,24 @@ impl Profile {
     pub fn contact_trust(&self, peer: &AccountId) -> Result<ContactTrust, SdkError> {
         let record = trust::load(&self.database, peer)?;
         Ok(ContactTrust::of_record(record.as_ref()))
+    }
+
+    /// The account of the contact this profile holds for the account `card`
+    /// claims, or `None` when it holds none: the id that
+    /// [`Profile::verify_contact`], [`Profile::reconfirm_contact`] and
+    /// [`Profile::contact_trust`] take. The card's nodes are not read. The id
+    /// comes from the stored contact (`contacts::held_account_of_claim` of the
+    /// store), never from the claim alone, so a card names only a contact whose
+    /// stored identity key (the classical key of the stored `IdentityDoc`, under
+    /// `AccountId` v1) hashes to its claim. Writes nothing, computes no safety
+    /// number and checks no signature: [`Profile::verify_contact`] and
+    /// [`Profile::reconfirm_contact`] load the contact again, verifying it.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`]: `ContactMalformed` for a stored contact of that
+    /// claim that does not give its own account (never `None`), `Sqlite`.
+    pub fn held_contact_account(&self, card: &ContactCard) -> Result<Option<AccountId>, SdkError> {
+        Ok(held_account_of_claim(&self.database, card.account_bytes())?)
     }
 
     /// Records `peer` as verified, if `typed` is the safety number of the own

@@ -74,6 +74,7 @@
 //!
 //! **Listing** ([`stored_account_ids`]) derives each account from the stored
 //! `IdentityDoc` and checks no signature, because it runs at every open (PS-920).
+//! [`held_account_of_claim`] reads the one row a card's claim names, the same way.
 //!
 //! The stored value is canonical: [`load`] refuses anything that
 //! [`ContactRecord`]'s encoder would not have written (format byte, lengths,
@@ -81,16 +82,18 @@
 //! `expected` against the stored bytes.
 
 mod codec;
+mod held_claim;
 mod reload_pairs;
 mod revoked;
 
 use std::fmt::Write as _;
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
+pub use self::held_claim::held_account_of_claim;
 pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
@@ -290,9 +293,15 @@ impl ContactRecord {
 
 /// The name of the record of `account_id`.
 fn record_name(account_id: &AccountId) -> String {
-    let mut name = String::with_capacity(NAME_PREFIX.len() + 2 * account_id.as_bytes().len());
+    name_of_account_bytes(account_id.as_bytes())
+}
+
+/// The record name of the account bytes `bytes`: the prefix, then lower-case
+/// hex, so one account has one name.
+fn name_of_account_bytes(bytes: &[u8; ACCOUNT_ID_LEN]) -> String {
+    let mut name = String::with_capacity(NAME_PREFIX.len() + 2 * bytes.len());
     name.push_str(NAME_PREFIX);
-    for byte in account_id.as_bytes() {
+    for byte in bytes {
         // Writing to a `String` cannot fail.
         let _ = write!(name, "{byte:02x}");
     }

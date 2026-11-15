@@ -10,6 +10,7 @@ use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
+    mothers,
     registration_id::RegistrationId,
 };
 use pigeon_store::correspondents::trust::PqKeyBytes;
@@ -552,4 +553,69 @@ fn verifying_a_reconfirmed_contact_again_keeps_the_acknowledged_key() {
         .unwrap();
 
     assert_eq!(scene.stored(&alice), before);
+}
+
+/// A contact card naming `peer`'s account and one node: only its claim is read.
+fn card_of(peer: &Peer) -> ContactCard {
+    ContactCard::new(
+        &peer.id,
+        &[
+            "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA"
+                .to_owned(),
+        ],
+    )
+    .unwrap()
+}
+
+/// The bytes stored under the contact record name of `peer`.
+fn stored_contact(scene: &Scene, peer: &Peer) -> Option<Vec<u8>> {
+    let name = trust_name(&peer.id).replacen("trust.v1.", "contact.v1.", 1);
+    scene
+        .profile
+        .database
+        .get(&name)
+        .unwrap()
+        .map(|bytes| bytes.to_vec())
+}
+
+#[test]
+fn the_held_contact_of_a_card_is_its_account_and_verify_through_it_marks_that_contact_only() {
+    let scene = Scene::new();
+    let alice = scene.contact(mothers::provisioning_a());
+    let bob = scene.contact(mothers::provisioning_b());
+
+    let found = scene.profile.held_contact_account(&card_of(&bob)).unwrap();
+
+    assert_eq!(found, Some(bob.id));
+    scene
+        .profile
+        .verify_contact(
+            &scene.owner,
+            &found.unwrap(),
+            &scene.number_of(&bob).to_string(),
+        )
+        .unwrap();
+    assert!(scene.trust(&bob).verified());
+    assert_eq!(scene.trust(&alice), ContactTrust::default());
+    assert_eq!(scene.stored(&alice), None);
+}
+
+#[test]
+fn a_card_of_an_account_the_profile_does_not_hold_finds_nothing_and_writes_nothing() {
+    let scene = Scene::new();
+    let alice = scene.contact(mothers::provisioning_a());
+    let stranger = Peer::new(mothers::provisioning_c());
+    let snapshot = |scene: &Scene| {
+        [&alice, &stranger].map(|peer| (scene.stored(peer), stored_contact(scene, peer)))
+    };
+    let before = snapshot(&scene);
+
+    let found = scene
+        .profile
+        .held_contact_account(&card_of(&stranger))
+        .unwrap();
+
+    assert_eq!(found, None);
+    assert_eq!(snapshot(&scene), before);
+    assert!(before[0].1.is_some(), "the held contact is stored");
 }

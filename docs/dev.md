@@ -576,17 +576,9 @@ Owner mode checks the packages you name and everything that depends on them:
    `secret-service`.
 5. **Dry run.** `./dev just ci-crate-plan <package>...` prints the set, the stages
    and the `just` command of each stage, and runs nothing.
-6. **When the card tier is enough (closed list).** Only when every file the card
-   changes is under `crates/<x>/`, `apps/<x>/`, `docs/`, `internal/` or `design/`,
-   plus group entries in `.config/nextest.toml`. A change to a crate's `Cargo.toml`
-   also runs `./dev just deny`. **Anything else runs the full `./dev just ci`**: the
-   root `Cargo.toml`, `Cargo.lock`, `justfile`, `dev`, `clippy.toml`, `rustfmt.toml`,
-   `rust-toolchain.toml`, `deny.toml`, `REUSE.toml`, Dockerfiles, `e2e/`, `tools/`,
-   `.studio/`, the workspace guards, or a change to every crate (handbook, Definition
-   of Done). The list is closed on purpose: a file that is not on it is a shared
-   input that other crates' fmt, clippy, deny or shellcheck read, and the card tier
-   would not see them go red. Use a warm volume (handbook, "Warm volumes"): on a cold
-   volume the first run compiles everything.
+6. **What a group run adds.** The stages of a group run come from its diff ("Group run: `just group-run`",
+   "What the diff selects"); a change to `.config/nextest.toml` selects every member and the cross-ns host step.
+   The full `./dev just ci` runs only at the milestone gate and in a group with a `tools/dev/Dockerfile` card.
 
    A card that changes a file under `docs/` or `internal/` still names the crate whose
    tests read it (the always-on guide tests run in every call, but the `fmt`, `clippy`
@@ -1356,25 +1348,24 @@ on the host, so the recipe runs through `./dev`, in one container with one set o
 
 ```sh
 SCRATCH=$(cd ../scratch && pwd)
-mkdir -p "$SCRATCH/advisory-db" "$SCRATCH/group-runs" "$SCRATCH/mutants"
+mkdir -p "$SCRATCH/advisory-db-psNNN" "$SCRATCH/group-runs" "$SCRATCH/mutants"
 # Host step 1: the advisory database (the only call with a network; it writes that folder and nothing else), then the stamp.
 # Host step 2: the group run, the one fixed call. The steps are ONE shell line (joined by &&) in every run: the database of the
 # run is the one this line just fetched, the stamp is the time of that fetch, and the recipe refuses a stamp older than 1 h.
-DEV_VOL_TARGET=pigeon-target-psNNN DEV_DOCKER_ARGS="-v $SCRATCH/advisory-db:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
-&& date -u +%s > "$SCRATCH/advisory-db/fetched-at" \
-&& MUTANTS_JOBS=6 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-psNNN DEV_SCRATCH="$SCRATCH/mutants" \
-DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db:/advisory-db:ro" \
+DEV_VOL_TARGET=pigeon-target-psNNN DEV_DOCKER_ARGS="-v $SCRATCH/advisory-db-psNNN:/usr/local/cargo/advisory-dbs" ./dev cargo deny --locked fetch db \
+&& date -u +%s > "$SCRATCH/advisory-db-psNNN/fetched-at" \
+&& MUTANTS_JOBS=1 DEV_WASM=1 DEV_KEYLINT=1 DEV_SCCACHE=0 DEV_VOL_TARGET=pigeon-target-psNNN DEV_SCRATCH="$SCRATCH/mutants" \
+DEV_DOCKER_ARGS="--network none -e DEV_MIN_FREE_GB -e MUTANTS_JOBS -v $SCRATCH/group-runs:/runs -v $SCRATCH/advisory-db-psNNN:/advisory-db:ro" \
   ./dev just group-run PS-NNN
 ```
 
 Why each part. `--network none`: the mutant stages must have no network (SL-HOLD-PS1204 K2), and one container serves every
 stage, so the whole run has none; `cargo deny` cannot fetch the advisory database then, which is why host step 1 fetches it
-before (chained in the same line, so a run never reuses an old database; the folder is shared, so a fetch never overlaps another group run, which the one-group-at-a-time rule of the heavy stages already ensures) and the recipe copies it into `$CARGO_HOME/advisory-dbs`,
+before (chained in the same line, so a run never reuses an old database; the folder is the group's own, `advisory-db-psNNN`, so two group runs never share a fetch) and the recipe copies it into `$CARGO_HOME/advisory-dbs`,
 copies only the `advisory-db-*` folders, prints the commit with its age and the age of the fetch stamp, and runs `just deny offline` (the
 same three checks, `--offline`). `DEV_SCCACHE=0`: no compiler wrapper in any stage (the recipe
 refuses one). `DEV_WASM=1` and `DEV_KEYLINT=1`: the `wasm`, `secret-service` and `guards` stages need the derived images.
-`MUTANTS_JOBS=6` with `-e MUTANTS_JOBS`: the jobs of cargo-mutants ("Group-run mutants", "Jobs"). The recipe default is 1; the group run call line uses 6
-(16-thread host); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage,
+`MUTANTS_JOBS=1` with `-e MUTANTS_JOBS`: one cargo-mutants job on the shared `/target` (user decision 2026-11-15; "Group-run mutants", "Jobs"); a daemon scope still runs one job. The recipe refuses anything but empty or 1 to 6 (exit 2) before any stage,
 keeps the name in every stage environment and, when jobs > 1, adds 2 GB per job to the disk floor of the mutants. A daemon scope (`MUTANTS_RUN_IGNORED=only`) always runs one job: `group-run` puts `MUTANTS_JOBS=1` in the daemon settings, and `just mutants` refuses more than 1 job with `MUTANTS_RUN_IGNORED=only` (exit 2). `-e DEV_MIN_FREE_GB`: the floor the recipe checks before the mutants (`./dev` checks the disk only before the container
 starts). `/runs`: the run directory has a home that outlives the volume. `DEV_SCRATCH`: the per-card input, read-only at `/scratch`.
 Everything else is the environment of the session (`CARGO_BUILD_JOBS`). The recipe refuses before any stage, exit 2, a
@@ -1576,7 +1567,7 @@ CARGO_INCREMENTAL=0 [env -u CARGO_TARGET_DIR, only when MUTANTS_JOBS is 2 to 6] 
   kill, and goes to the security-lead, never to a `--timeout` flag.
   Every argument is checked and enters the script once, through `quote()`.
 - Jobs: `MUTANTS_JOBS` is the `-j` of cargo-mutants, an integer from 1 to 6; empty or unset means 1, anything else is refused
-  (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The fixed call line sets 6 (user decision 2026-11-14). The test timeout
+  (exit 2, "MUTANTS_JOBS is empty or an integer from 1 to 6"). The fixed call line sets 1 (user decision 2026-11-15; it replaces the 6 of 2026-11-14). The test timeout
   of cargo-mutants comes from the baseline, so a loaded machine can turn a kill into a TIMEOUT: a TIMEOUT at `-j 6` is no kill until
   a rerun of that scope at `-j 1` confirms it (see "TIMEOUT" below). `just group-run`
   keeps `MUTANTS_JOBS` in the stage environment and the fixed call line passes it with `-e MUTANTS_JOBS` ("Group run").

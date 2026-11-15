@@ -20,13 +20,13 @@ use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::LINKING_CLOSE_DOMAIN;
 
 use super::temporary_device_key::TemporaryDeviceAuthKey;
+use super::temporary_id::{LINKING_TEMPORARY_ID_LEN, LinkingTemporaryId};
 use super::verified::VerifiedLinkingBundle;
-use crate::account::{ACCOUNT_ID_LEN, AccountId};
 use crate::device_auth::{DeviceAuthSignature, SIGNATURE_LEN};
 use crate::mailbox_proof::{MailboxProofError, node_bound_message};
 
 const _: () = assert!(LINKING_CLOSE_DOMAIN.len() == 23);
-const _: () = assert!(ACCOUNT_ID_LEN == 32);
+const _: () = assert!(LINKING_TEMPORARY_ID_LEN == 32);
 
 /// A close proof: the temporary device key's signature over a node-bound
 /// `LINKING_CLOSE` challenge. Public data.
@@ -34,18 +34,18 @@ const _: () = assert!(ACCOUNT_ID_LEN == 32);
 pub struct LinkingCloseProof(DeviceAuthSignature);
 
 impl LinkingCloseProof {
-    /// Signs the close of the invitation of `account_id` at the node that
+    /// Signs the close of the invitation of `temporary_id` at the node that
     /// issued `nonce`. The fresh signature is checked before it is returned.
     pub(super) fn sign(
         device_key: &TemporaryDeviceAuthKey,
-        account_id: &AccountId,
+        temporary_id: &LinkingTemporaryId,
         node_peer_id: &[u8],
         nonce: &ChallengeNonce,
     ) -> Result<Self, MailboxProofError> {
         let device_public = device_key
             .public_key()
             .map_err(|_| MailboxProofError::Internal)?;
-        let signed = signed_bytes(node_peer_id, account_id, nonce)?;
+        let signed = signed_bytes(node_peer_id, temporary_id, nonce)?;
         let signature = device_key
             .sign(&signed)
             .map_err(|_| MailboxProofError::Internal)?;
@@ -83,7 +83,7 @@ impl LinkingCloseProof {
         node_peer_id: &[u8],
         nonce: &ChallengeNonce,
     ) -> Result<(), MailboxProofError> {
-        let signed = signed_bytes(node_peer_id, bundle.account_id(), nonce)?;
+        let signed = signed_bytes(node_peer_id, bundle.temporary_id(), nonce)?;
         bundle
             .device_auth_public_key()
             .verify(&signed, &self.0)
@@ -100,12 +100,12 @@ impl LinkingCloseProof {
 /// The bytes the device key signs, rebuilt from the values the verifier holds.
 fn signed_bytes(
     node_peer_id: &[u8],
-    account_id: &AccountId,
+    temporary_id: &LinkingTemporaryId,
     nonce: &ChallengeNonce,
 ) -> Result<Vec<u8>, MailboxProofError> {
     node_bound_message(
         LINKING_CLOSE_DOMAIN,
         node_peer_id,
-        &[account_id.as_bytes(), nonce.as_bytes()],
+        &[temporary_id.as_bytes(), nonce.as_bytes()],
     )
 }

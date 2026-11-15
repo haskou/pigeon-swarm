@@ -58,7 +58,7 @@ fn blobs(response: Response) -> Vec<Vec<u8>> {
 fn a_full_size_provisioning_lands_in_the_temporary_queue_and_only_its_key_reads_it() {
     let node = IntroNode::new(&ROOMY_RATE);
     let invitation = published_from(&node, 20);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
 
     assert_eq!(
         deliver_from(&node, &account, 21, provisioning()),
@@ -108,14 +108,14 @@ fn the_reserve_floor_holds_four_provisionings_and_a_close_gives_a_place_back() {
     for (index, invitation) in invitations.iter().enumerate() {
         let writer = 40 + u32::try_from(index).unwrap();
         assert_eq!(
-            deliver_from(&node, &invitation.account_id(), writer, provisioning()),
+            deliver_from(&node, &invitation.temporary_id(), writer, provisioning()),
             Response::PutIntro,
             "provisioning {}",
             index + 1
         );
     }
     let fifth =
-        |node: &IntroNode| deliver_from(node, &invitations[1].account_id(), 44, provisioning());
+        |node: &IntroNode| deliver_from(node, &invitations[1].temporary_id(), 44, provisioning());
     assert_eq!(fifth(&node), quota(), "the reserve is full");
     assert_eq!(node.intro.slice_bytes(QueueKind::Stranger), 0);
 
@@ -200,7 +200,7 @@ fn the_data_directory_holds_no_bundle_byte_and_no_source_prefix_while_the_queue_
         publish_from(&node, Some(SourcePrefix::V4(V4_PREFIX)), invitation.bytes()),
         Response::PublishLinkingBundle
     );
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
     for writer in [SourcePrefix::V4(V4_PREFIX), SourcePrefix::V6(V6_PREFIX)] {
         let source = Some(writer);
         let peer = libp2p::PeerId::random();
@@ -277,9 +277,9 @@ fn a_whole_linking_life_logs_no_account_queue_key_prefix_or_bundle_at_any_level(
         let _ = publish_from(&node, source, &spliced);
         let _ = publish_from(&node, None, honest.bytes());
         // The queue: a fetch, a write, a read, a close.
-        let _ = fetch(&node, &honest.account_id());
+        let _ = fetch(&node, &honest.temporary_id());
         assert_eq!(
-            deliver_from(&node, &honest.account_id(), 33, vec![0x5A; 5000]),
+            deliver_from(&node, &honest.temporary_id(), 33, vec![0x5A; 5000]),
             Response::PutIntro
         );
         let _ = blobs_of(&read(&node, &honest));
@@ -287,10 +287,10 @@ fn a_whole_linking_life_logs_no_account_queue_key_prefix_or_bundle_at_any_level(
         // The end of a grace by the sweep and by a request.
         let swept = Invitation::now(&node);
         let _ = publish_as(&node, 61, swept.bytes());
-        let _ = deliver_from(&node, &swept.account_id(), 34, vec![0x5A; 5000]);
+        let _ = deliver_from(&node, &swept.temporary_id(), 34, vec![0x5A; 5000]);
         advance_ms(&node, LIFETIME_MS);
         node.intro.expire().unwrap();
-        let _ = fetch(&node, &swept.account_id());
+        let _ = fetch(&node, &swept.temporary_id());
         let _ = free_slots(&node, 62, 3);
     });
     assert!(
@@ -366,16 +366,16 @@ const ITEM_12_NODE_TESTS: [(&str, &str, &str, &str); 24] = [
         "a_bundle_with_a_kyber_prekey_signature_of_another_identity_is_denied_and_binds_nothing",
     ),
     (
-        "hash mismatch of the AccountId",
+        "hash mismatch of the temporary id",
         include_str!("linking_publish.rs"),
         "linking_publish",
         "a_bundle_signed_for_another_account_than_the_derived_one_binds_neither_account",
     ),
     (
-        "hash mismatch against a stored victim (oracle vectors)",
+        "hash mismatch against the temporary id of a stored account's key (oracle vectors)",
         include_str!("linking_a4.rs"),
         "linking_a4",
-        "a_bundle_signed_for_a_stored_victim_account_is_denied_and_binds_neither_account",
+        "a_bundle_signed_for_the_temporary_id_of_a_stored_accounts_key_is_denied_and_binds_nothing",
     ),
     (
         "non-canonical or torsion key",

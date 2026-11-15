@@ -17,7 +17,11 @@ use crate::support;
 
 use std::{sync::Arc, time::SystemTime};
 
-use pigeon_core::{account::Account, envelope::Envelope, frame};
+use pigeon_core::{
+    account::Account,
+    envelope::{Envelope, TEMPORARY_SENDER_CLAIM},
+    frame,
+};
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
@@ -33,7 +37,10 @@ use pigeon_crypto::{
     },
     mailbox_write_key::MailboxWriteKey,
     registration_id::RegistrationId,
-    session::linking::responder::{BoundProvisioning, UnboundProvisioning},
+    session::{
+        linking::responder::{BoundProvisioning, UnboundProvisioning},
+        peer::SessionPeer,
+    },
     write_grant::WriteGrant,
 };
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, RecordKind};
@@ -179,7 +186,7 @@ async fn new_device_publishing(address: &str) -> NewDevice {
     let code = identity.with_nonce(|nonce| {
         LinkingCode::new(
             address,
-            &identity.account_id(),
+            &identity.temporary_id(),
             bundle.fingerprint(),
             *nonce,
         )
@@ -212,7 +219,7 @@ async fn provisioned(
         .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
         .await
         .unwrap();
-    let shown = CheckCode::of(&new.identity.account_id()).to_display_text();
+    let shown = CheckCode::of_temporary_id(&new.identity.temporary_id()).to_display_text();
     let confirmed = offer.confirm_typed(&shown).unwrap();
     linking
         .lock()
@@ -234,7 +241,8 @@ async fn provisioned(
     let envelope = Envelope::decode(blob).unwrap();
     let unbound = UnboundProvisioning::open(
         &new.identity,
-        &existing.account_id,
+        &envelope.sender_identity,
+        &envelope.sender_claim,
         existing.account.device_id(),
         &envelope.ciphertext,
         Arc::new(SystemClock),
@@ -245,7 +253,8 @@ async fn provisioned(
         .verified_list
         .active_device(existing.account.device_id())
         .unwrap();
-    unbound.bind(&initiator, &binding).unwrap()
+    let peer = SessionPeer::new(existing.doc.keys(), &initiator).unwrap();
+    unbound.bind(&peer, &binding).unwrap()
 }
 
 /// The blob of a reply of kind "confirmed" that the new device would put in the
@@ -265,6 +274,7 @@ fn reply_blob(
     let ciphertext = bound.seal_reply(&existing.verified_list, &payload).unwrap();
     Envelope {
         sender_identity: *new.identity.identity_public_key(),
+        sender_claim: TEMPORARY_SENDER_CLAIM,
         sender_device: id(LINKING_DEVICE_ID),
         ciphertext,
     }

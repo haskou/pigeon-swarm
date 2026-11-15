@@ -7,8 +7,8 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
-    account::AccountId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     local_protection::database_key::create_database_key,
     password::Password,
@@ -144,8 +144,9 @@ impl MemoryDrafter {
         // see the root key's refusal, not this key's (card PS-284).
         let device_key =
             DeviceAuthKey::generate_hedged(&root_key, &SystemClock).map_err(|_| DraftError)?;
-        let identity = seed.identity().map_err(|_| DraftError)?;
-        let account_id = AccountId::of(&identity.public_key().map_err(|_| DraftError)?);
+        let account_id = *seed_account_keys(seed)
+            .map_err(|_| DraftError)?
+            .account_id();
         Ok(Secrets {
             password: Some(typed),
             root_key: Some(root_key),

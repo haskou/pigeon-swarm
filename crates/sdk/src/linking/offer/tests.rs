@@ -75,15 +75,15 @@ fn error_of<N>(result: Result<LinkingOffer<N>, LinkingError>) -> LinkingError {
 }
 
 #[tokio::test]
-async fn a_good_code_gives_an_offer_with_the_check_code_of_the_derived_account() {
+async fn a_good_code_gives_an_offer_with_the_check_code_of_the_derived_temporary_id() {
     let scene = scene();
     let offer = offer_of(&scene, &scene.code, &mut SentAccounts::default())
         .await
         .expect("offer");
-    assert_eq!(offer.temporary_account(), scene.new.bundle.account_id());
+    assert_eq!(offer.temporary_id(), scene.new.bundle.temporary_id());
     assert_eq!(
         offer.check_code(),
-        &CheckCode::of(scene.new.bundle.account_id())
+        &CheckCode::of_temporary_id(scene.new.bundle.temporary_id())
     );
 }
 
@@ -135,15 +135,15 @@ async fn e4_a_response_that_is_not_a_bundle_is_refused_before_any_key_work() {
 }
 
 #[tokio::test]
-async fn e5_a_code_whose_account_is_not_the_hash_of_the_bundle_key_is_refused() {
+async fn e5_a_code_whose_temporary_id_is_not_the_hash_of_the_bundle_key_is_refused() {
     let scene = scene();
-    // The fingerprint names the genuine bundle, but the code names the account
-    // of another identity: the derived account differs from the code's.
+    // The fingerprint names the genuine bundle, but the code names the
+    // temporary id of another identity: the derived id differs from the code's.
     let other = NewDevice::new(scene.clock.as_ref(), millis_now(scene.clock.as_ref()));
     let (address, peer) = node_address();
     let forged = crate::linking_code::LinkingCode::new(
         &address,
-        other.bundle.account_id(),
+        other.bundle.temporary_id(),
         scene.new.bundle.fingerprint(),
         NONCE,
     )
@@ -178,7 +178,7 @@ async fn e5_a_bundle_with_a_broken_signature_is_refused_even_when_the_fingerprin
     let (address, peer) = node_address();
     let code = crate::linking_code::LinkingCode::new(
         &address,
-        scene.new.bundle.account_id(),
+        scene.new.bundle.temporary_id(),
         tampered.fingerprint(),
         NONCE,
     )
@@ -244,10 +244,10 @@ async fn e6_the_bundle_of_a_minute_ago_is_accepted() {
 }
 
 #[tokio::test]
-async fn e7_an_account_already_provisioned_is_refused() {
+async fn e7_a_temporary_id_already_provisioned_is_refused() {
     let scene = scene();
     let mut sent = SentAccounts::default();
-    sent.record(scene.new.bundle.account_id(), scene.clock.now());
+    sent.record(scene.new.bundle.temporary_id(), scene.clock.now());
     let refused = error_of(offer_of(&scene, &scene.code, &mut sent).await);
     assert_eq!(refused, LinkingError::AlreadyProvisioned);
 }
@@ -265,7 +265,7 @@ async fn e8_the_typed_check_code_must_be_the_one_of_the_fetched_bundle() {
         .await
         .expect("offer");
     let other = NewDevice::new(scene.clock.as_ref(), millis_now(scene.clock.as_ref()));
-    let another = CheckCode::of(other.bundle.account_id()).to_display_text();
+    let another = CheckCode::of_temporary_id(other.bundle.temporary_id()).to_display_text();
     assert!(matches!(
         offer.confirm_typed(&another),
         Err(LinkingError::CheckCodeMismatch)

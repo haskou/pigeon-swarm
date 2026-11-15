@@ -305,7 +305,11 @@ mod key_rows {
 
     fn account() -> AccountId {
         let seed = Seed::from_provisioning(SEED).unwrap();
-        AccountId::of(&seed.identity().unwrap().public_key().unwrap())
+        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+        *RecordSigner::new(&identity, &identity_pq)
+            .unwrap()
+            .keys()
+            .account_id()
     }
 
     fn prefix_of(key: &DeviceAuthPublicKey) -> SessionRecordKeyPrefix {

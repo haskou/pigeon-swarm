@@ -18,25 +18,28 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
+use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
 
-const SEED_A: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-const SEED_B: &[u8] = b"bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz012";
+/// The test mothers of accounts A and B (PS-1227).
+const SEED_A: &[u8; 64] = mothers::provisioning_a();
+const SEED_B: &[u8; 64] = mothers::provisioning_b();
 
 /// Device ids a key can hold: both ends of the range, and one id that does not
 /// start with the digit of the others, so a prefix that kept `1` of an id cannot
 /// pass by matching 1, 12 and 127 alone.
 const DEVICE_IDS: [u8; 4] = [1, 2, 12, 127];
 
-fn account_of(seed: &[u8]) -> AccountId {
-    let identity = Seed::from_provisioning(seed)
+/// The account of `seed`: both identity keys through the product signer
+/// (spec section 3.13.7).
+fn account_of(seed: &[u8; 64]) -> AccountId {
+    let seed = Seed::from_provisioning(seed).unwrap();
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    *RecordSigner::new(&identity, &identity_pq)
         .unwrap()
-        .identity()
-        .unwrap()
-        .public_key()
-        .unwrap();
-    AccountId::of(&identity)
+        .keys()
+        .account_id()
 }
 
 fn fresh_key() -> DeviceAuthPublicKey {
@@ -48,7 +51,7 @@ fn fresh_key() -> DeviceAuthPublicKey {
 
 /// `key` as the device `id` of the account of `seed`, read from a real verified
 /// `DeviceList`. A list holds a key once, so each id has its own list.
-fn device(seed: &[u8], id: u8, key: DeviceAuthPublicKey) -> RemoteDevice {
+fn device(seed: &[u8; 64], id: u8, key: DeviceAuthPublicKey) -> RemoteDevice {
     let seed = Seed::from_provisioning(seed).unwrap();
     let identity = seed.identity().unwrap();
     let identity_pq = seed.identity_pq().unwrap();

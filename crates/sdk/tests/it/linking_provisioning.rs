@@ -121,7 +121,7 @@ async fn new_device_publishing(address: &str) -> NewDevice {
     let code = identity.with_nonce(|nonce| {
         LinkingCode::new(
             address,
-            &identity.account_id(),
+            &identity.temporary_id(),
             bundle.fingerprint(),
             *nonce,
         )
@@ -163,9 +163,9 @@ fn device_timed_by(clock: &Arc<ManualClock>, monotonic: &Arc<ManualMonotonic>) -
     )
 }
 
-/// The check code the new device shows for its temporary account.
+/// The check code the new device shows for its temporary id.
 fn shown_by(new: &NewDevice) -> String {
-    CheckCode::of(&new.identity.account_id()).to_display_text()
+    CheckCode::of_temporary_id(&new.identity.temporary_id()).to_display_text()
 }
 
 fn node() -> (NodeProcess, String) {
@@ -187,7 +187,7 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
         .offer(&Libp2pConnector, &new.code, CodeOrigin::Pasted)
         .await
         .expect("E1 to E7 against the real node");
-    assert_eq!(offer.temporary_account(), &new.identity.account_id());
+    assert_eq!(offer.temporary_id(), &new.identity.temporary_id());
     let confirmed = offer.confirm_typed(&shown_by(&new)).expect("E8");
     let grants = vec![grant(1, b"public"), grant(2, b"public")];
     let (_profile_directory, profile, authorization) =
@@ -228,7 +228,7 @@ async fn the_new_device_reads_and_opens_the_provisioning_the_existing_device_put
     assert_eq!(accepted.total_grants(), 2);
 
     let pending = linking.pending().expect("pending linking");
-    assert_eq!(pending.temporary_account(), &new.identity.account_id());
+    assert_eq!(pending.temporary_id(), &new.identity.temporary_id());
 }
 
 #[tokio::test]
@@ -239,7 +239,7 @@ async fn a_code_for_a_bundle_the_node_does_not_hold_is_unknown_or_expired() {
     let code = identity.with_nonce(|nonce| {
         LinkingCode::new(
             &address,
-            &identity.account_id(),
+            &identity.temporary_id(),
             bundle.fingerprint(),
             *nonce,
         )
@@ -264,7 +264,7 @@ async fn a_code_that_names_another_node_than_the_one_reached_is_refused() {
     let code = new.identity.with_nonce(|nonce| {
         LinkingCode::new(
             &wrong.to_string(),
-            &new.identity.account_id(),
+            &new.identity.temporary_id(),
             new.bundle.fingerprint(),
             *nonce,
         )
@@ -287,7 +287,7 @@ async fn a_code_with_the_fingerprint_of_another_bundle_is_refused_at_e4() {
     let code = new.identity.with_nonce(|nonce| {
         LinkingCode::new(
             &address,
-            &new.identity.account_id(),
+            &new.identity.temporary_id(),
             other.bundle.fingerprint(),
             *nonce,
         )

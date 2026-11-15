@@ -3,7 +3,10 @@
 //! and 2.8.2, ADR 0021 section 2.7 writer side): what the new device reads
 //! back, the always-full bucket, the grant room and the overflow.
 
-use pigeon_core::{envelope::Envelope, frame::FrameLayout};
+use pigeon_core::{
+    envelope::{ENVELOPE_HEADER_BYTES, Envelope},
+    frame::FrameLayout,
+};
 use pigeon_crypto::session::linking::responder::BoundProvisioning;
 use pigeon_crypto::{
     mailbox_write_key::MailboxWriteKey,
@@ -33,11 +36,11 @@ const NONCE: [u8; LINKING_NONCE_BYTES] = [5; LINKING_NONCE_BYTES];
 const MAX_VARINT_JITTER_BYTES: usize = 7;
 
 /// What a blob carries besides the bucket when every random varint is at its
-/// longest (4 bytes for each prekey id, 2 for the registration id): the
-/// `Envelope`, the session message headers, the ratchet and Kyber material, and
-/// the AEAD tag. Measured on the real session; a change of the wire format
-/// moves it and this test with it, on purpose.
-const LONGEST_VARINT_OVERHEAD_BYTES: usize = 1_803;
+/// longest (4 bytes for each prekey id, 2 for the registration id): the 67-byte
+/// `Envelope` header, then 1 768 bytes of session message headers, ratchet and
+/// Kyber material and AEAD tag. Measured on the real session; a change of the
+/// wire format moves it and this test with it, on purpose.
+const LONGEST_VARINT_OVERHEAD_BYTES: usize = ENVELOPE_HEADER_BYTES + 1_768;
 
 fn devices() -> (
     std::sync::Arc<pigeon_platform::clock::ManualClock>,

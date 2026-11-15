@@ -15,8 +15,9 @@ use pigeon_crypto::{
     account::AccountId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     error::RecordError,
-    identity::IdentityPublicKey,
-    identity_records::{RecordSigner, device_list::DeviceSet},
+    identity_records::{
+        AccountKeys, RecordSigner, device_list::DeviceSet, identity_doc::account_of_doc,
+    },
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
     mailbox_write_proof::PutSigner,
@@ -65,8 +66,9 @@ impl Peer {
         self.account.account_id().unwrap()
     }
 
-    fn identity_key(&self) -> IdentityPublicKey {
-        self.account.identity().unwrap().public_key().unwrap()
+    /// The account's keys from its seed pair, as a safety number takes them.
+    fn keys(&self) -> AccountKeys {
+        self.account.keys().unwrap().clone()
     }
 
     fn signed<T>(&self, sign: impl FnOnce(&RecordSigner<'_>) -> T) -> T {
@@ -108,6 +110,34 @@ impl Peer {
             devices.revoke(second).unwrap();
         }
         devices
+    }
+
+    /// The conflict records (mode (a), the test-only signer) of this account:
+    /// its identity key with the ML-DSA-87 key of `other`, under this account,
+    /// signed by both. Their keys name a third account (spec section 3.13.7).
+    fn served_with_pq_key_of(&self, other: &Self) -> Served {
+        let identity = self.account.identity().unwrap();
+        let foreign_pq = other.account.identity_pq().unwrap();
+        let victim = self.account.keys().unwrap();
+        let networks = network_ids(&[b"public".to_vec()]).unwrap();
+        Served {
+            identity_doc: RecordSigner::conflicting_identity_doc_for_tests(
+                &identity,
+                victim,
+                &foreign_pq,
+                1,
+                networks,
+            )
+            .unwrap(),
+            device_list: RecordSigner::conflicting_device_list_for_tests(
+                &identity,
+                victim,
+                &foreign_pq,
+                1,
+                &self.first_devices(),
+            )
+            .unwrap(),
+        }
     }
 
     /// What a node serves for this account at `list_version`.
@@ -316,11 +346,6 @@ fn messenger(network: Network, scene: &Scene) -> Messenger<'_, Network> {
     Messenger::new(network, &scene.profile, Arc::new(SystemClock)).unwrap()
 }
 
-/// The own identity key, from the keys of the scene's account.
-fn own_key(scene: &Scene) -> IdentityPublicKey {
-    *scene.keys().identity_public_key()
-}
-
 /// A scene with the baseline of a created account: a device that can send.
 fn device_of_an_account() -> Scene {
     let scene = Scene::new();
@@ -331,9 +356,9 @@ fn device_of_an_account() -> Scene {
 /// The bytes one safety number hashes (the two fingerprint loops and the two
 /// account ids), measured with the same work counter the tests below read.
 fn hashed_bytes_of_one_safety_number() -> usize {
-    let key = Peer::new(BOB_SEED).identity_key();
+    let keys = Peer::new(BOB_SEED).keys();
     work_count::reset();
-    SafetyNumber::between(&key, &key).unwrap();
+    SafetyNumber::between(&keys, &keys).unwrap();
     work_count::take().hashed_bytes
 }
 
@@ -367,9 +392,9 @@ async fn adding_a_contact_from_a_card_stores_it_as_a_correspondent_and_returns_t
     assert_eq!(added.account_id(), &bob.account_id());
     assert!(scene.profile.contact(&bob.account_id()).unwrap().is_some());
     assert!(scene.profile.is_correspondent(&bob.account_id()).unwrap());
-    let expected = SafetyNumber::between(&own_key(&scene), &bob.identity_key()).unwrap();
+    let expected = SafetyNumber::between(&scene.keys(), &bob.keys()).unwrap();
     assert_eq!(added.safety_number().digits(), expected.digits());
-    let from_bobs_side = SafetyNumber::between(&bob.identity_key(), &own_key(&scene)).unwrap();
+    let from_bobs_side = SafetyNumber::between(&bob.keys(), &scene.keys()).unwrap();
     assert_eq!(added.safety_number().digits(), from_bobs_side.digits());
     assert!(
         (one_number..2 * one_number).contains(&hashed),
@@ -401,13 +426,68 @@ async fn a_card_claiming_an_account_its_served_identity_doc_does_not_hash_to_sto
     );
 }
 
+/// The card claim is checked on the two keys of the served document before the
+/// document or the account is used (SL-HOLD-PS1179-r2 T-C1', row H7): a node
+/// that serves the claimed account's classical key with another PQ key under the
+/// claimed account, or the consistent records of another account, is refused
+/// with `WrongAccount` by the add and by the send's step 1, no list is asked for
+/// and nothing is stored.
+#[tokio::test]
+async fn a_served_doc_whose_keys_do_not_hash_to_the_card_claim_is_refused() {
+    let scene = device_of_an_account();
+    let claimed = Peer::new(pigeon_crypto::mothers::provisioning_d());
+    let other = Peer::new(pigeon_crypto::mothers::provisioning_e());
+    let cases = [
+        (
+            "the claimed key with another pq key",
+            claimed.served_with_pq_key_of(&other),
+        ),
+        ("the records of another account", other.served(1)),
+    ];
+    for (name, served) in cases {
+        let named = account_of_doc(&served.identity_doc).unwrap();
+        let node = address(1);
+        let network = Network::default().serving(&node, served);
+        let seen = network.seen();
+        let messenger = messenger(network, &scene);
+        let card = claimed.card(&[&node]);
+
+        let added = messenger.add_contact(&card).await.err();
+        let confirmed = messenger.confirm_senders(&card).await.err();
+
+        for refused in [added, confirmed] {
+            assert!(
+                matches!(
+                    refused,
+                    Some(SdkError::PeerRecord(RecordError::WrongAccount))
+                ),
+                "{name}: {refused:?}"
+            );
+        }
+        let asked: Vec<&str> = seen
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .map(|(_, asked)| *asked)
+            .collect();
+        assert_eq!(
+            asked, [FETCH_IDENTITY_DOC; 2],
+            "{name}: nothing asked after the claim"
+        );
+        nothing_stored(&scene, &[&claimed, &other]);
+        assert!(scene.profile.contact(&named).unwrap().is_none(), "{name}");
+        assert!(!scene.profile.is_correspondent(&named).unwrap(), "{name}");
+    }
+}
+
 #[tokio::test]
 async fn a_card_whose_identity_doc_signature_does_not_verify_stores_nothing() {
     let scene = device_of_an_account();
     let bob = Peer::new(BOB_SEED);
     let mut served = bob.served(1);
-    // The key and so the account hash are intact: the answer passes the claim
-    // check, and only the contact rules (a signature check) refuse it.
+    // The keys and so the account they name are intact: the answer passes the
+    // claim check, and only the contact rules (a signature check) refuse it.
     let mut signed = Signed::<IdentityDoc>::decode(&served.identity_doc).unwrap();
     let mut classical = *signed.signature.classical();
     classical[0] ^= 1;

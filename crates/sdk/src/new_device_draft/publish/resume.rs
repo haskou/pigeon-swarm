@@ -28,7 +28,8 @@
 //! the profile signs the bundle with its device key, and that key must never
 //! sign for an account whose list did not list it.
 
-use pigeon_crypto::{account::AccountId, clock::Clock, seed::Seed};
+use pigeon_core::account::seed_account_keys;
+use pigeon_crypto::{clock::Clock, seed::Seed};
 use pigeon_net::directory::ErrorCode;
 
 use super::{KeyFacts, PublishKeysError, PublishedKeys, publish_through};
@@ -59,8 +60,8 @@ pub async fn resume_new_device_keys<C: DirectoryConnector>(
     one_time_prekeys: usize,
     clock: &dyn Clock,
 ) -> Result<PublishedKeys, PublishKeysError> {
-    let identity = seed.identity().map_err(SdkError::from)?;
-    let account_id = AccountId::of(&identity.public_key().map_err(SdkError::from)?);
+    let own_keys = seed_account_keys(seed).map_err(SdkError::from)?;
+    let account_id = *own_keys.account_id();
     profile
         .check_account(&account_id)
         .map_err(|error| match error {
@@ -70,10 +71,6 @@ pub async fn resume_new_device_keys<C: DirectoryConnector>(
     let listed_version = profile
         .listing_seen_at_activation()?
         .ok_or(PublishKeysError::NotTheLinkedProfile)?;
-    let identity_pq = seed
-        .identity_pq()
-        .and_then(|key| key.public_key())
-        .map_err(SdkError::from)?;
     let device_key = profile
         .device()
         .auth_key()
@@ -95,7 +92,12 @@ pub async fn resume_new_device_keys<C: DirectoryConnector>(
         }) => return Err(PublishKeysError::IdentityNotServed),
         Err(error) => return Err(SdkError::from(error).into()),
     };
-    let doc = verify_identity_doc(&served, &account_id, Some(&identity_pq), None)?;
+    let doc = verify_identity_doc(
+        &served,
+        &account_id,
+        Some(own_keys.identity_pq_public_key()),
+        None,
+    )?;
     let facts = KeyFacts {
         seed,
         account_id: &account_id,

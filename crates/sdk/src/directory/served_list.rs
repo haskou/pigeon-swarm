@@ -22,6 +22,7 @@
 //! Every exit that names an account checks it against the one the fetch asked
 //! for, so the list of one account never leaves as another's.
 
+use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{account::AccountId, identity_records::AccountKeys, seed::Seed};
 
 use crate::{error::SdkError, linking::AcceptedProvisioning, profile::Profile};
@@ -125,11 +126,9 @@ impl ServedDeviceList {
     /// # Errors
     /// [`SdkError::ServedListOfAnotherAccount`] when the fetch asked for
     /// another account; [`SdkError::Core`] when the seed cannot derive its
-    /// identity key.
+    /// keys.
     pub fn for_recovery(self, seed: &Seed) -> Result<Vec<u8>, SdkError> {
-        let identity = seed.identity().map_err(SdkError::from)?;
-        let account_id = AccountId::of(&identity.public_key().map_err(SdkError::from)?);
-        self.refuse_unless_of(&account_id)?;
+        self.refuse_unless_of(seed_account_keys(seed)?.account_id())?;
         Ok(self.bytes)
     }
 

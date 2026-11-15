@@ -16,6 +16,7 @@
 //! its own; the two files above include it with `mod wasm_cases;`.
 
 use pigeon_crypto::device::DeviceId;
+use pigeon_crypto::dual_signature::{dual_sign, dual_verify};
 use pigeon_crypto::local_protection::{MonotonicClock, PasswordRule};
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor};
@@ -24,6 +25,7 @@ use pigeon_crypto::prekeys::generate_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::capability::{NoPasswordCapability, PlatformClass};
 use pigeon_platform::monotonic::{SuspendCountingClock, UNREADABLE_READING_STEP};
+use pigeon_proto::identity_records::{IdentityDoc, IdentityRecordFields};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 use crate::support::{Peer, SEED_V1, SEED_V2, clock, hex, identity_of};
@@ -142,4 +144,42 @@ fn a_mailbox_registration_signs_and_verifies_and_a_changed_version_is_refused() 
     )
     .expect("well-formed");
     assert!(changed.verify(&VersionFloor::Unset).is_err());
+}
+
+/// The ML-DSA-87 identity key signs and verifies on wasm32 (SL-HOLD-PS1177
+/// T10): its expanded signing key lives on the stack for one call, and the
+/// 1 MiB default wasm32 linker stack (in linear memory, the same in the
+/// browser and in Node) holds it; `pigeon-crypto` builds at opt-level 1 in the
+/// dev profile for this reason (root `Cargo.toml`). A changed field is refused.
+#[wasm_bindgen_test]
+fn an_ml_dsa_87_sign_and_verify_fits_the_wasm32_stack() {
+    let seed = pigeon_crypto::mothers::seed_a().expect("seed");
+    let identity = seed.identity().expect("identity");
+    let identity_pq = seed.identity_pq().expect("identity pq");
+    let public = identity.public_key().expect("public");
+    let public_pq = identity_pq.public_key().expect("public pq");
+    let signature =
+        dual_sign(&identity, &identity_pq, IdentityDoc::DOMAIN, b"fields").expect("sign");
+    assert_eq!(
+        dual_verify(
+            &public,
+            &public_pq,
+            None,
+            IdentityDoc::DOMAIN,
+            b"fields",
+            &signature
+        ),
+        Ok(())
+    );
+    assert!(
+        dual_verify(
+            &public,
+            &public_pq,
+            None,
+            IdentityDoc::DOMAIN,
+            b"fielde",
+            &signature
+        )
+        .is_err()
+    );
 }

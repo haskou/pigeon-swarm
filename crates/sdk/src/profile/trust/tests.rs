@@ -122,14 +122,10 @@ impl Scene {
         self.profile.reconfirm_contact(&self.owner, &peer.id, typed)
     }
 
-    /// The number the contact shows on its own side.
+    /// The number the contact shows on its own side, from both accounts' keys.
     fn number_of(&self, peer: &Peer) -> SafetyNumber {
-        let own = self.owner.identity().unwrap().public_key().unwrap();
-        SafetyNumber::between(
-            &peer.account.identity().unwrap().public_key().unwrap(),
-            &own,
-        )
-        .unwrap()
+        let own = self.owner.account().keys().unwrap();
+        SafetyNumber::between(peer.account.keys().unwrap(), own).unwrap()
     }
 
     fn trust(&self, peer: &Peer) -> ContactTrust {
@@ -212,7 +208,7 @@ impl Peer {
     }
 }
 
-/// The ML-DSA-65 key of the account of `seed`: the key another identity of a
+/// The ML-DSA-87 key of the account of `seed`: the key another identity of a
 /// contact would carry.
 fn pq_key_of(seed: &[u8; 64]) -> PqKeyBytes {
     *Account::from_seed_bytes(seed, RegistrationId::generate())
@@ -464,9 +460,8 @@ fn the_number_is_unchanged_by_a_revocation_a_newer_list_and_a_newer_doc_of_the_s
         .unwrap();
 
     let contact = scene.profile.contact(&alice.id).unwrap().unwrap();
-    let own = scene.owner.identity().unwrap().public_key().unwrap();
-    let after =
-        SafetyNumber::between(&own, contact.identity_doc().keys().identity_public_key()).unwrap();
+    let own = scene.owner.account().keys().unwrap();
+    let after = SafetyNumber::between(own, contact.identity_doc().keys()).unwrap();
     assert_eq!(after.digits(), before);
     scene.verify(&alice, &before).unwrap();
     assert!(scene.trust(&alice).verified());

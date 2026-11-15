@@ -478,13 +478,15 @@ mod tests {
         ContactCard::new(&account_id, std::slice::from_ref(&account.address)).unwrap()
     }
 
-    fn identity_key_of(seed: &str) -> pigeon_crypto::identity::IdentityPublicKey {
-        pigeon_crypto::seed::Seed::from_provisioning(seed.as_bytes())
+    /// The public keys of the account of `seed`, from its own two identity
+    /// keys (the keys a safety number is made of).
+    fn account_keys_of(seed: &str) -> pigeon_crypto::identity_records::AccountKeys {
+        let seed = pigeon_crypto::seed::Seed::from_provisioning(seed.as_bytes()).unwrap();
+        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+        pigeon_crypto::identity_records::RecordSigner::new(&identity, &identity_pq)
             .unwrap()
-            .identity()
-            .unwrap()
-            .public_key()
-            .unwrap()
+            .keys()
+            .clone()
     }
 
     /// Runs `add-contact` for the profile of `adder` with `card`: the result, what
@@ -526,8 +528,8 @@ mod tests {
 
         outcome.unwrap();
         let number = pigeon_sdk::SafetyNumber::between(
-            &identity_key_of(&adder.seed),
-            &identity_key_of(&contact.seed),
+            &account_keys_of(&adder.seed),
+            &account_keys_of(&contact.seed),
         )
         .unwrap();
         assert_eq!(
@@ -586,10 +588,11 @@ mod tests {
     // ---- verify, reconfirm and the send warning (flow F09) -------------------
     //
     // Real nodes, real profiles and records. A change of identity is marked the
-    // way a node answer marks it: the profile accepts, as served, an
-    // `IdentityDoc` really signed by the contact's identity key that carries the
-    // post-quantum key of test account C of the shared mothers, beside the
-    // contact's own `DeviceList`.
+    // way a hostile node's answer marks it (an honest node refuses the record
+    // under `AccountId` v2): the profile accepts, as served, the conflict
+    // `IdentityDoc` (mode (a): the contact's account and identity key, signed by
+    // that key) that carries the post-quantum key of test account C of the
+    // shared mothers, beside the contact's own `DeviceList`.
 
     use pigeon_crypto::{identity_records::RecordSigner, mothers, seed::Seed};
 
@@ -630,8 +633,8 @@ mod tests {
         contact: &crate::notice_support::OneDevice,
     ) -> pigeon_sdk::SafetyNumber {
         pigeon_sdk::SafetyNumber::between(
-            &identity_key_of(&viewer.seed),
-            &identity_key_of(&contact.seed),
+            &account_keys_of(&viewer.seed),
+            &account_keys_of(&contact.seed),
         )
         .unwrap()
     }
@@ -674,6 +677,7 @@ mod tests {
             .unwrap();
         let doc = RecordSigner::conflicting_identity_doc_for_tests(
             &seed.identity().unwrap(),
+            &account_keys_of(&contact.seed),
             &foreign_pq,
             1,
             vec![NetworkId::new(b"public".to_vec()).unwrap()],
@@ -686,7 +690,15 @@ mod tests {
 
         let refused = viewer.accept_contact(&contact_id, &doc, list);
 
-        assert!(refused.is_err(), "the changed identity is refused");
+        assert!(
+            matches!(
+                refused,
+                Err(pigeon_sdk::error::SdkError::PeerRecord(
+                    pigeon_crypto::error::RecordError::WrongAccount
+                ))
+            ),
+            "the changed identity is refused at the account step: {refused:?}"
+        );
         assert!(viewer.contact_trust(&contact_id).unwrap().changed());
     }
 

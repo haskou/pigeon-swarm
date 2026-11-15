@@ -252,15 +252,7 @@ async fn a_conflict_the_recovery_meets_ends_with_one_merged_v_plus_1_and_no_revo
     assert!(own.is_settled());
     assert_eq!(recovered.published.one_time_prekeys_stored, 5);
     let account_id = account_of(&first.seed).account_id().unwrap();
-    let resolved = resolve_peer(
-        &mut directory_of(&address).await,
-        &account_id,
-        id(3),
-        &PeerPins::default(),
-        &reader(),
-    )
-    .await
-    .unwrap();
+    let resolved = resolved_device(&address, &account_id, id(3)).await;
     assert_eq!(resolved.device().device_id(), id(3));
 }
 

@@ -34,7 +34,6 @@
 
 use pigeon_proto::directory::{DeviceBundle, KyberPrekey, OneTimePrekey, SignedPrekey};
 
-use crate::account::AccountId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
 use crate::error::{CryptoError, DirectoryError};
 use crate::identity::IdentityPublicKey;
@@ -48,19 +47,27 @@ use crate::signature_gate::{Gated, Slot};
 /// Signs the static part of `bundle` (its one-time prekey, if any, is left
 /// out: one-time prekeys travel in batches, `crate::prekey_batch`) as
 /// `version` of the device's bundle, with the device's authentication key.
-/// The account is the one `bundle`'s identity key hashes to.
+/// The account is the signer's own: `own` are the account's keys from its seed
+/// ([`RecordSigner::keys`](crate::identity_records::RecordSigner::keys)), never
+/// a hash of `bundle`'s identity key alone, which names no account (spec
+/// section 3.13.7).
 ///
 /// # Errors
 ///
-/// [`DirectoryError::Internal`] if libsignal cannot read its own bundle or
-/// refuses to sign.
+/// [`DirectoryError::WrongAccount`] when `bundle`'s identity key is not the
+/// identity key of `own`; [`DirectoryError::Internal`] if libsignal cannot
+/// read its own bundle or refuses to sign.
 pub fn sign_device_bundle(
     device_key: &DeviceAuthKey,
+    own: &AccountKeys,
     version: u64,
     bundle: &PublicBundle,
 ) -> Result<DeviceBundle, DirectoryError> {
+    if bundle.identity_key() != own.identity_public_key() {
+        return Err(DirectoryError::WrongAccount);
+    }
     let device_public = device_key.public_key().map_err(internal)?;
-    let mut fields = static_fields(bundle, &device_public, version).map_err(internal)?;
+    let mut fields = static_fields(bundle, own, &device_public, version).map_err(internal)?;
     let signature = device_key
         .sign(&fields.signed_message())
         .map_err(internal)?;
@@ -269,15 +276,17 @@ fn verify_prekey_signature(
     }
 }
 
-/// The static fields of `bundle` with an empty signature, for the signer.
+/// The static fields of `bundle` with an empty signature, for the signer of
+/// the account `own`.
 fn static_fields(
     bundle: &PublicBundle,
+    own: &AccountKeys,
     device_key: &DeviceAuthPublicKey,
     version: u64,
 ) -> Result<DeviceBundle, CryptoError> {
     let parts = bundle_keys::read(&bundle.bundle)?;
     Ok(DeviceBundle {
-        account_id: *AccountId::of(bundle.identity_key()).as_bytes(),
+        account_id: *own.account_id().as_bytes(),
         device_id: bundle.device_id().get(),
         version,
         registration_id: parts.registration_id,

@@ -2,9 +2,11 @@
 //! The class of every `LinkingError` the linking handler can end a blob with
 //! (the rule is in the module documentation of [`super`]).
 //!
-//! The handler returns exactly one of them for a blob, `ReplyUnreadable` (the
-//! reply decrypted on the pending session and then broke the strict reader, so
-//! the linking is over): the blob can never open and is permanent. The other
+//! The handler returns two of them for a blob, `ReplyClaimNotTemporary` (the
+//! reply decrypted on the pending session under a header claim other than the
+//! all-zero one) and `ReplyUnreadable` (it decrypted and then broke the strict
+//! reader); either way the linking is over: the blob can never open and is
+//! permanent. The other
 //! variants that the bytes of a reply decide (`ReplyKeyIsTemporary`,
 //! `ReplyKeyKnown`, `ReplyGrantForUnknownNetwork`, `AnotherDeviceAnswered`) are
 //! permanent too. A store, transport, clock, permit or caller variant is local
@@ -17,6 +19,7 @@ use crate::linking::LinkingError;
 pub(super) fn of_linking_error(error: &LinkingError) -> Refusal {
     match error {
         LinkingError::ReplyUnreadable(_)
+        | LinkingError::ReplyClaimNotTemporary
         | LinkingError::ReplyKeyIsTemporary
         | LinkingError::ReplyKeyKnown
         | LinkingError::ReplyGrantForUnknownNetwork

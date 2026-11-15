@@ -19,7 +19,6 @@ use libsignal_protocol::{
 use super::super::addressing::GuardedSessions;
 use super::super::fixture::{Party, clock, from_hex, receive_first, record_bytes};
 use super::{FLOOR, meets};
-use crate::account::AccountId;
 use crate::address::{device_address, protocol_address};
 use crate::error::{CryptoError, map_protocol_error};
 use crate::framing;
@@ -56,9 +55,8 @@ fn parties() -> (Party, Party) {
 
 /// Alice's local address and her address for Bob's device.
 fn addresses(alice: &Party, bob: &Party) -> (ProtocolAddress, ProtocolAddress) {
-    let alice_account = AccountId::of(&alice.identity.public_key().expect("public key"));
     (
-        protocol_address(&alice_account, alice.device_id).expect("address"),
+        protocol_address(alice.keys.account_id(), alice.device_id).expect("address"),
         device_address(
             bob.contact.account_id(),
             bob.contact.key(),
@@ -208,6 +206,7 @@ fn alice_with_an_archived_state_below_the_floor(old: &str) -> ArchivedBelowTheFl
         RegistrationId::generate().get(),
         local.clone(),
         remote.clone(),
+        *bob.keys.identity_public_key(),
         clock(),
     );
     let mut plain = InMemSessionStore::new();
@@ -265,10 +264,10 @@ fn an_archived_state_below_the_floor_is_never_used() {
         "the record is unchanged"
     );
     // The identity store is not read here: `IdentityKeyStore::get_identity` is
-    // banned outside `keys`. `LocalIdentityStore` sends `save_identity` and
-    // `is_trusted_identity` through `canonical` (`names_identity`), which refuses
-    // any key the address does not name, so a refused write can at most add the
-    // address key itself, and `process_prekey_bundle` in the setup already saved it.
+    // banned outside `keys`. `LocalIdentityStore` holds only the keys expected
+    // from verified state, filled when the session was built; `save_identity`
+    // and `is_trusted_identity` accept only the key expected at the address and
+    // write nothing, so a refused write cannot change the store.
 }
 
 /// The same for the state started with PQXDH but without SPQR. Whether the pinned

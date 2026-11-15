@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Case A4 of the linking publish (ADR 0025 §2.3, §2.6.1 steps 8 and 12, PS-619,
 //! review finding SL-R610 F1): the bundle signature covers
-//! `pigeon.linking-bundle.v1 || account || bytes`, and the node derives the
-//! account from the identity key. A bundle whose signer put another account `X`
-//! in that message, with `X != SHA-256("pigeon.account-id.v1" || identity key)`,
-//! must be denied and bind neither the derived account nor `X`.
+//! `pigeon.linking-bundle.v1 || temporary id || bytes`, and the node derives
+//! the temporary id from the identity key (spec section 3.13.7). A bundle whose
+//! signer put another id `X` in that message, with
+//! `X != SHA-256("pigeon.account-id.v1" || identity key)`, must be denied and
+//! bind neither the derived id nor `X`.
 //!
 //! The bundles are the frozen negative vectors of
 //! `crates/crypto/tests/vectors/linking_bundle_v1.txt` (the `a4_*` entries),
@@ -34,7 +35,9 @@ use common::{
     },
     records::{Account, Device},
 };
-use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
+use pigeon_crypto::identity_records::linking_bundle::{
+    bundle::LinkingBundle, temporary_id::LinkingTemporaryId,
+};
 use pigeon_proto::mailbox_v1::{Response, limits::LINKING_BUNDLE_BYTES};
 
 const VECTORS: &str = include_str!("../vectors/linking_a4.txt");
@@ -108,10 +111,18 @@ fn assert_unbound(node: &IntroNode, account_id: &[u8; 32], which: &str) {
 }
 
 #[test]
-fn the_frozen_victim_account_is_the_stored_canonical_test_account() {
-    // The vector names a victim by its account id; the node test stores that
-    // account, so the two must be the same 32 bytes.
-    assert_eq!(array::<32>("a4_victim_account_id"), Account::alice().id());
+fn the_frozen_victim_id_is_the_temporary_id_of_the_canonical_test_key_not_its_account() {
+    // The vector names its victim by the classical-only hash of the canonical
+    // test key (spec section 3.13.7): the temporary id that key would have,
+    // never the `AccountId` of the stored test account, which also hashes its
+    // ML-DSA-87 key.
+    let alice = Account::alice();
+    let victim = array::<32>("a4_victim_account_id");
+    assert_eq!(
+        &victim,
+        LinkingTemporaryId::of(alice.keys().identity_public_key()).as_bytes()
+    );
+    assert_ne!(victim, alice.id());
 }
 
 #[test]
@@ -128,7 +139,7 @@ fn the_a4_bundles_derive_the_frozen_account_with_the_real_key_checks() {
             .check_keys()
             .expect("canonical keys");
         assert_eq!(
-            canonical.account_id().as_bytes(),
+            canonical.temporary_id().as_bytes(),
             &array::<32>("a4_derived_account_id"),
             "{name}"
         );
@@ -149,20 +160,23 @@ fn the_a4_bundles_differ_from_the_honest_control_only_in_the_bundle_signature() 
     );
 }
 
+/// The bundle is signed for the temporary id of a stored account's key: the
+/// node derives its own id from the bundle's key and never reads the signed
+/// one, so it binds neither id, nor the stored account.
 #[test]
-fn a_bundle_signed_for_a_stored_victim_account_is_denied_and_binds_neither_account() {
+fn a_bundle_signed_for_the_temporary_id_of_a_stored_accounts_key_is_denied_and_binds_nothing() {
     let node = IntroNode::new(&[]);
     let (alice, device) = (Account::alice(), Device::new(1));
     node.make_custodian(&alice, &device);
     let derived = array::<32>("a4_derived_account_id");
     let victim = array::<32>("a4_victim_account_id");
-    assert_eq!(victim, alice.id());
 
     assert_eq!(publish(&node, &bundle("a4_victim_bundle")), denied());
 
-    assert_unbound(&node, &derived, "the derived account");
-    // No temporary bundle was bound to the victim either.
-    assert_eq!(fetch(&node, &victim), denied(), "fetch of the victim");
+    assert_unbound(&node, &derived, "the derived id");
+    // No temporary bundle was bound to the victim id or the account either.
+    assert_eq!(fetch(&node, &victim), denied(), "fetch of the victim id");
+    assert_eq!(fetch(&node, &alice.id()), denied(), "fetch of the account");
     assert_prefix_slot_is_free(&node);
 }
 

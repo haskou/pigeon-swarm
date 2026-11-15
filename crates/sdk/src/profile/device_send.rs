@@ -80,6 +80,7 @@ use pigeon_crypto::{
     session::{
         Session,
         binding::BindingError,
+        peer::SessionPeer,
         provenance::SessionProvenance,
         record::{SessionRecordAddress, SessionRecordError, SessionRecordStore as _},
     },
@@ -362,24 +363,26 @@ impl Profile {
         )
     }
 
-    /// The row of `remote`, imported (R1, R2). A row that cannot be read is an
-    /// error, never an empty answer: a record that is only unreadable must not
-    /// make the next send start a new session.
+    /// The row of the device of `remote`, imported under this account's own
+    /// keys (R1, R2). A row that cannot be read is an error, never an empty
+    /// answer: a record that is only unreadable must not make the next send
+    /// start a new session.
     fn stored_session(
         &self,
         account: &Account,
-        remote: &RemoteDevice,
+        remote: &SessionPeer,
         clock: &Arc<dyn Clock>,
     ) -> Result<Stored, SdkError> {
         let table = SessionTable::new(&self.database);
         let Some(record) = table
-            .read_record(&SessionRecordAddress::of(remote)?)
+            .read_record(&SessionRecordAddress::of(remote.device())?)
             .map_err(|_| CryptoError::SessionStoreFailed)?
         else {
             return Ok(Stored::Absent);
         };
         let session = match Session::import_record(
             &account.identity()?,
+            account.keys()?,
             account.device_id(),
             account.registration_id(),
             remote,

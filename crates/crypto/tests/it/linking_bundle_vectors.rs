@@ -72,7 +72,7 @@ fn the_frozen_bundle_is_1881_bytes_with_the_fields_at_the_adr_offsets() {
 fn the_frozen_bundle_verifies_and_names_the_frozen_account_and_queue() {
     let bundle = verified();
     assert_eq!(
-        bundle.account_id().as_bytes().as_slice(),
+        bundle.temporary_id().as_bytes().as_slice(),
         entry("account_id")
     );
     assert_eq!(
@@ -169,7 +169,7 @@ fn the_a4_honest_control_verifies_and_names_the_derived_account() {
     )
     .expect("the control verifies");
     assert_eq!(
-        bundle.account_id().as_bytes(),
+        bundle.temporary_id().as_bytes(),
         &a4_account("a4_derived_account_id")
     );
 }
@@ -193,7 +193,7 @@ fn the_a4_bundles_are_well_formed_and_derive_the_frozen_account() {
             .check_keys()
             .expect("canonical keys");
         assert_eq!(
-            canonical.account_id().as_bytes(),
+            canonical.temporary_id().as_bytes(),
             &a4_account("a4_derived_account_id"),
             "{name}"
         );

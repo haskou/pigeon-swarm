@@ -19,9 +19,9 @@
 //!   format (1) = 1                                                     1 byte
 //!   trust (1)        0 unverified, 1 verified                          1 byte
 //!   conflict tag (1) 0 none, 1 changed                                 1 byte
-//!   conflict key     present only with tag 1, an ML-DSA-65 key         1952 bytes
+//!   conflict key     present only with tag 1, an ML-DSA-87 key         2592 bytes
 //!   acknowledged tag (1) 0 none, 1 a key was acknowledged              1 byte
-//!   acknowledged key present only with tag 1                           1952 bytes
+//!   acknowledged key present only with tag 1                           2592 bytes
 //! ```
 //!
 //! One account has one name, computed from the typed `AccountId` and never
@@ -68,7 +68,7 @@ const NO: u8 = 0;
 /// The tag of a present optional key and the trust byte of a verified contact.
 const YES: u8 = 1;
 
-/// A public ML-DSA-65 identity key, as the contact pins it.
+/// A public ML-DSA-87 identity key, as the contact pins it.
 pub type PqKeyBytes = [u8; PQ_PUBLIC_KEY_LEN];
 
 /// The trust state of one contact. Public keys only; see the module

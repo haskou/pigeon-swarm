@@ -3,14 +3,14 @@
 //! spec section 3.2 step 1). The QR shows the same string, so there is one
 //! writer and one parser.
 //!
-//! The code holds {node address, temporary `AccountId`, bundle fingerprint,
+//! The code holds {node address, temporary id, bundle fingerprint,
 //! nonce} and no secret the node does not already see, except the nonce, which
 //! only the person who saw the code knows (ADR 0025 section 2.8.3 check N4).
 //!
 //! **Binary payload** (the bytes after the version prefix):
 //!
 //! ```text
-//! u8 len(node_address) (1..=255) || node_address || temporary_account_id (32)
+//! u8 len(node_address) (1..=255) || node_address || temporary_id (32)
 //!   || fingerprint (32) || linking_nonce (16)
 //! ```
 //!
@@ -45,12 +45,10 @@ pub use check_code::{CHECK_CODE_BYTES, CHECK_CODE_SYMBOLS, CheckCode};
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 use zeroize::Zeroizing;
 
-use pigeon_crypto::{
-    account::{ACCOUNT_ID_LEN, AccountId},
-    identity_records::linking_bundle::{
-        fingerprint::{LINKING_FINGERPRINT_BYTES, LinkingFingerprint},
-        temporary::LINKING_NONCE_BYTES,
-    },
+use pigeon_crypto::identity_records::linking_bundle::{
+    fingerprint::{LINKING_FINGERPRINT_BYTES, LinkingFingerprint},
+    temporary::LINKING_NONCE_BYTES,
+    temporary_id::{LINKING_TEMPORARY_ID_LEN, LinkingTemporaryId},
 };
 
 /// The largest raw input the parser reads (ADR 0025 section 2.4, value LV3).
@@ -72,9 +70,9 @@ pub(crate) const MAX_ADDRESS_BYTES: usize = 255;
 const DISPLAY_GROUP_SYMBOLS: usize = 4;
 
 /// The bytes of the payload that do not depend on the address: the length
-/// byte, the account, the fingerprint and the nonce.
+/// byte, the temporary id, the fingerprint and the nonce.
 const FIXED_PAYLOAD_BYTES: usize =
-    1 + ACCOUNT_ID_LEN + LINKING_FINGERPRINT_BYTES + LINKING_NONCE_BYTES;
+    1 + LINKING_TEMPORARY_ID_LEN + LINKING_FINGERPRINT_BYTES + LINKING_NONCE_BYTES;
 
 /// Why a code could not be read or built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -100,7 +98,7 @@ pub enum LinkingCodeError {
 pub struct LinkingCode {
     node_address: Multiaddr,
     node_peer_id: PeerId,
-    account_id: [u8; ACCOUNT_ID_LEN],
+    temporary_id: [u8; LINKING_TEMPORARY_ID_LEN],
     fingerprint: LinkingFingerprint,
     nonce: Zeroizing<[u8; LINKING_NONCE_BYTES]>,
 }
@@ -123,7 +121,7 @@ impl LinkingCode {
     /// `/p2p/<peer id>`.
     pub fn new(
         node_address: &str,
-        account_id: &AccountId,
+        temporary_id: &LinkingTemporaryId,
         fingerprint: LinkingFingerprint,
         nonce: [u8; LINKING_NONCE_BYTES],
     ) -> Result<Self, LinkingCodeError> {
@@ -131,7 +129,7 @@ impl LinkingCode {
         Ok(Self {
             node_address,
             node_peer_id,
-            account_id: *account_id.as_bytes(),
+            temporary_id: *temporary_id.as_bytes(),
             fingerprint,
             nonce: Zeroizing::new(nonce),
         })
@@ -208,12 +206,12 @@ impl LinkingCode {
         &self.node_peer_id
     }
 
-    /// The temporary `AccountId` the code names. It comes from the text and is
-    /// not trusted: the existing device compares it with the one it derives
-    /// from the fetched bundle.
+    /// The temporary id the code names. It comes from the text and is not
+    /// trusted: the existing device compares it with the one it derives from
+    /// the fetched bundle.
     #[must_use]
-    pub const fn account_id(&self) -> &[u8; ACCOUNT_ID_LEN] {
-        &self.account_id
+    pub const fn temporary_id(&self) -> &[u8; LINKING_TEMPORARY_ID_LEN] {
+        &self.temporary_id
     }
 
     /// The fingerprint of the bundle the code names.
@@ -237,7 +235,7 @@ impl LinkingCode {
         // `canonical_address` bounded the length to 255, so it fits the byte.
         payload.push(u8::try_from(address.len()).unwrap_or(u8::MAX));
         payload.extend_from_slice(address);
-        payload.extend_from_slice(&self.account_id);
+        payload.extend_from_slice(&self.temporary_id);
         payload.extend_from_slice(self.fingerprint.as_bytes());
         payload.extend_from_slice(self.nonce.as_slice());
         payload
@@ -253,13 +251,13 @@ impl LinkingCode {
             return None;
         }
         let (address, rest) = rest.split_at(address_length);
-        let (account_id, rest) = rest.split_at(ACCOUNT_ID_LEN);
+        let (temporary_id, rest) = rest.split_at(LINKING_TEMPORARY_ID_LEN);
         let (fingerprint, nonce) = rest.split_at(LINKING_FINGERPRINT_BYTES);
         let (node_address, node_peer_id) = canonical_address(address)?;
         Some(Self {
             node_address,
             node_peer_id,
-            account_id: account_id.try_into().ok()?,
+            temporary_id: temporary_id.try_into().ok()?,
             fingerprint: LinkingFingerprint::from_bytes(fingerprint).ok()?,
             nonce: Zeroizing::new(nonce.try_into().ok()?),
         })

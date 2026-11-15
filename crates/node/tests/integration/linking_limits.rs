@@ -189,7 +189,7 @@ fn a_bundle_whose_account_has_a_stored_identity_doc_is_denied_and_binds_nothing(
     // (ADR 0025 section 2.6.1 step 10). One token is spent.
     let node = IntroNode::new(&[]);
     let invitation = Invitation::now(&node);
-    store_identity_row(&node, &invitation.account_id());
+    store_identity_row(&node, &invitation.temporary_id());
     assert_eq!(publish_as(&node, PREFIX, invitation.bytes()), denied());
     assert_nothing_bound(&node, &invitation);
     assert_tokens_left(&node, PREFIX, 4);
@@ -200,7 +200,7 @@ fn the_stored_account_is_refused_again_after_the_bucket_refills() {
     // The refusal is not a one-off: the row stays, the answer stays.
     let node = IntroNode::new(&[]);
     let invitation = Invitation::now(&node);
-    store_identity_row(&node, &invitation.account_id());
+    store_identity_row(&node, &invitation.temporary_id());
     for _ in 0..3 {
         assert_eq!(publish_as(&node, PREFIX, invitation.bytes()), denied());
     }
@@ -220,7 +220,7 @@ fn a_stored_account_is_denied_before_the_prefix_cap_is_looked_at() {
         );
     }
     let stored = Invitation::now(&node);
-    store_identity_row(&node, &stored.account_id());
+    store_identity_row(&node, &stored.temporary_id());
     assert_eq!(publish_as(&node, PREFIX, stored.bytes()), denied());
     // Control: a third bundle of a free account is the cap.
     let third = Invitation::now(&node);
@@ -233,7 +233,7 @@ fn a_stored_account_is_denied_before_the_global_cap_is_looked_at() {
     let node = IntroNode::new(&["--intro-linking-reserve-bytes", "1048576"]);
     fill_to_the_global_cap(&node, 4);
     let stored = Invitation::now(&node);
-    store_identity_row(&node, &stored.account_id());
+    store_identity_row(&node, &stored.temporary_id());
     assert_eq!(publish_as(&node, 2_000, stored.bytes()), denied());
 }
 
@@ -288,14 +288,14 @@ fn an_identity_doc_stored_while_a_bundle_is_live_keeps_the_binding_to_its_expiry
         publish_as(&node, PREFIX, invitation.bytes()),
         Response::PublishLinkingBundle
     );
-    store_identity_row(&node, &invitation.account_id());
+    store_identity_row(&node, &invitation.temporary_id());
 
     assert_eq!(blobs_of(&read(&node, &invitation)), 0);
     assert_eq!(
         publish_as(&node, PREFIX, invitation.bytes()),
         Response::PublishLinkingBundle
     );
-    assert_ne!(fetch(&node, &invitation.account_id()), denied());
+    assert_ne!(fetch(&node, &invitation.temporary_id()), denied());
 
     advance_ms(&node, LIFETIME_MS);
     assert_eq!(read(&node, &invitation), denied());

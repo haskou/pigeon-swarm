@@ -4,14 +4,20 @@
 //! decision U1 of 2026-11-07, option A; ADR 0012 section 2.8, "Proof of an
 //! identity conflict"; ADR 0011 section 2.6, "Which keys verify").
 //!
+//! The `AccountId` commits to both identity keys (spec section 3.13.7), so such a
+//! record is inconsistent by construction: its keys do not hash to its
+//! `account_id`, because its PQ key is foreign.
 //! [`VerifiedIdentityDoc::verify`](super::identity_doc::VerifiedIdentityDoc::verify)
-//! refuses such a record with `PinnedKeyChanged` before any signature work, and
-//! keeps doing so: a pinned PQ key is never replaced. [`IdentityConflict::prove`]
+//! refuses it at the `AccountId` step (`WrongAccount`) before any signature
+//! work, and keeps doing so: a pinned PQ key is never replaced. The meaning of
+//! a proof: the pinned classical identity key signed a conflicting PQ key, so
+//! that classical key is broken; the conversation stays blocked and nothing is
+//! re-pinned. [`IdentityConflict::prove`]
 //! is a separate reader of the same bytes, not a mode of `dual_verify`. It shows
 //! only that the holder of the account's identity key signed identity material
 //! that conflicts with the pin, and nothing else:
 //!
-//! - it rests on the classical signature alone and never checks the ML-DSA-65
+//! - it rests on the classical signature alone and never checks the ML-DSA-87
 //!   signature, because its key is the one in question;
 //! - it never returns a verified record, an [`AccountKeys`] or a PQ public key,
 //!   and it takes the pinned keys by reference, so it cannot re-pin;
@@ -60,18 +66,20 @@ impl IdentityConflict {
     ///
     /// `pinned` holds the keys the caller pinned for the account: an
     /// [`AccountKeys`] comes only from a verified `IdentityDoc` or the
-    /// account's own seed, so its `AccountId` is the hash of its identity key.
-    /// No pin, no proof.
+    /// account's own seed, so its `AccountId` is the hash of its two identity
+    /// keys. No pin, no proof. The record's own `AccountId` is never computed
+    /// again: its keys do not hash to it (module documentation), and a
+    /// recompute would refuse every conflict.
     ///
     /// The checks, cheapest first, nothing hashed or verified before the
     /// canonical form (ADR 0011 section 2.6, record check list, steps 1 to 5
     /// and the classical half of step 7):
     ///
     /// 1. one canonical `IdentityDoc` within the size cap, with every exact
-    ///    field length (the ML-DSA-65 signature too, which is never verified);
+    ///    field length (the ML-DSA-87 signature too, which is never verified);
     /// 2. its `account_id` is the pinned account (a compare, no hash);
     /// 3. its identity key is in canonical form;
-    /// 4. that key hashes to the pinned account, so it is the pinned key;
+    /// 4. that key is the pinned key (a byte compare, no hash);
     /// 5. its PQ key has the exact length;
     /// 6. its PQ key differs from the pinned one, before any signature work;
     /// 7. the signed bytes are rebuilt from the decoded values under the fixed
@@ -80,9 +88,9 @@ impl IdentityConflict {
     /// 9. the `XEdDSA` signature verifies under the pinned identity key.
     ///
     /// No version rule (record check list, step 6): under the label
-    /// `pigeon.identity-pq.v1` no record of the account, at any version, may
+    /// `pigeon.identity-pq.v2` no record of the account, at any version, may
     /// carry another PQ key, so an older conflicting record proves the
-    /// conflict as well as a newer one. Never ML-DSA-65.
+    /// conflict as well as a newer one. Never ML-DSA-87.
     ///
     /// # Errors
     ///
@@ -98,8 +106,8 @@ impl IdentityConflict {
         }
         let identity = IdentityPublicKey::from_serialized(&fields.identity_public_key)
             .map_err(|_| IdentityConflictError::InvalidKey)?;
-        if AccountId::of(&identity) != *pinned.account_id() {
-            return Err(IdentityConflictError::WrongAccount);
+        if identity != *pinned.identity_public_key() {
+            return Err(IdentityConflictError::OtherIdentityKey);
         }
         let conflicting_pq =
             IdentityPqPublicKey::from_bytes(fields.identity_pq_public_key.as_slice())
@@ -137,7 +145,7 @@ impl IdentityConflict {
         self.version
     }
 
-    /// The 1 952 bytes of the conflicting PQ key. The ML-DSA-65 public key
+    /// The 2 592 bytes of the conflicting PQ key. The ML-DSA-87 public key
     /// encoding is one-to-one, so the bytes identify the key: a caller keeps
     /// them to recognise a conflict the user already acknowledged. They are
     /// never a pin: the pin stays the key of the verified `IdentityDoc`.
@@ -147,7 +155,7 @@ impl IdentityConflict {
     }
 }
 
-/// The account and the version only: the 1 952 key bytes are noise in a log.
+/// The account and the version only: the 2 592 key bytes are noise in a log.
 impl fmt::Debug for IdentityConflict {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

@@ -1,10 +1,10 @@
 error[E0308]: mismatched types
-  --> tests/ui/fail/session_initiate_to_device_public_bundle.rs:29:13
+  --> tests/ui/fail/session_initiate_to_device_public_bundle.rs:32:13
    |
-24 |         let _ = Session::initiate_to_device_with_registration_id(
+26 |         let _ = Session::initiate_to_device_with_registration_id(
    |                 ------------------------------------------------ arguments to this function are incorrect
 ...
-29 |             bundle,
+32 |             bundle,
    |             ^^^^^^ expected `&VerifiedDeviceBundle`, found `&PublicBundle`
    |
    = note: expected reference `&VerifiedDeviceBundle`

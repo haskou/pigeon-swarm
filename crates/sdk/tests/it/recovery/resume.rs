@@ -102,16 +102,7 @@ async fn a_recovery_that_stopped_after_its_list_was_taken_resumes_without_a_seco
     // The device is a peer under id 2: its bundle verifies under the key the
     // list holds for it.
     let account_id = account_of(&first.seed).account_id().unwrap();
-    let mut directory_client = directory_of(&address).await;
-    let resolved = resolve_peer(
-        &mut directory_client,
-        &account_id,
-        id(2),
-        &PeerPins::default(),
-        &reader(),
-    )
-    .await
-    .unwrap();
+    let resolved = resolved_device(&address, &account_id, id(2)).await;
     assert_eq!(resolved.device().device_id(), id(2));
     // The identity it hands back is the device of the profile that was kept.
     let own = recovered.identity.published_records().unwrap().unwrap();

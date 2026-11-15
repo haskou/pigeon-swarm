@@ -392,6 +392,7 @@ fn initiate_refuses_mallorys_honest_bundle_when_alice_means_to_reach_bob() {
     assert_eq!(
         Session::initiate_to_device_with_registration_id(
             &alice.identity,
+            &alice.keys,
             alice.device_id,
             RegistrationId::generate(),
             &bob.contact,
@@ -551,9 +552,10 @@ fn a_full_mlkem1024_session_runs_pqxdh_and_first_messages() {
         let record = session.export_record().expect("exports");
         Session::import_record(
             &owner.identity,
+            &owner.keys,
             owner.device_id,
             RegistrationId::generate(),
-            &peer.contact,
+            &peer.peer(),
             record,
             clock(),
         )

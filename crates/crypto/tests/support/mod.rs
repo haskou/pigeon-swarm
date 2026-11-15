@@ -8,13 +8,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::claim::ClaimedPqKeyHash;
+use pigeon_crypto::account::{AccountId, IdentityPqKeyHash};
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::device_bundle::{VerifiedDeviceBundle, sign_device_bundle};
 use pigeon_crypto::error::{CryptoError, DirectoryError};
-use pigeon_crypto::identity::IdentityPrivateKey;
+use pigeon_crypto::identity::{IdentityPrivateKey, IdentityPublicKey};
 use pigeon_crypto::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
 use pigeon_crypto::mothers;
@@ -29,6 +30,7 @@ use pigeon_crypto::session::binding::{BindingError, SessionBinding};
 use pigeon_crypto::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
+use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
@@ -176,9 +178,30 @@ impl Peer {
         }
     }
 
-    /// The account id of the identity key.
+    /// The account id of the seed's two identity keys (spec section 3.13.7).
     pub fn account_id(&self) -> AccountId {
-        AccountId::of(&self.identity.public_key().expect("public key"))
+        *self.keys.account_id()
+    }
+
+    /// The classical identity key of the account.
+    pub fn public(&self) -> IdentityPublicKey {
+        *self.keys.identity_public_key()
+    }
+
+    /// This device with its account's classical key, as a verified peer.
+    pub fn peer(&self) -> SessionPeer {
+        SessionPeer::new(&self.keys, &self.contact).expect("same account")
+    }
+
+    /// The `pq_key_hash` claim an honest envelope of this account carries.
+    pub fn claim(&self) -> ClaimedPqKeyHash {
+        claim_of(&self.keys)
+    }
+
+    /// The provisional sender an envelope of this device names when the
+    /// receiver holds it as the holder of its id.
+    pub fn held_sender(&self) -> ProvisionalSender {
+        held_sender_of(&self.keys, &self.contact)
     }
 
     /// Fresh static prekeys of this device (the signed and the Kyber prekey),
@@ -203,7 +226,8 @@ impl Peer {
 
     /// `public` as the wire bundle this device signs with its device key.
     pub fn sign(&self, public: &PublicBundle) -> DeviceBundle {
-        sign_device_bundle(&self.device_key, BUNDLE_VERSION, public).expect("signed bundle")
+        sign_device_bundle(&self.device_key, &self.keys, BUNDLE_VERSION, public)
+            .expect("signed bundle")
     }
 
     /// What a sender does with a fetched bundle of this device: encode and
@@ -241,6 +265,7 @@ impl Peer {
     ) -> Result<Session, CryptoError> {
         Session::initiate_to_device_with_registration_id(
             &self.identity,
+            &self.keys,
             self.device_id,
             RegistrationId::generate(),
             &responder.contact,
@@ -257,7 +282,13 @@ impl Peer {
         initiator: &Self,
         prekeys: &PrivatePrekeys,
     ) -> Result<Session, CryptoError> {
-        Session::accept_from_device(&self.identity, prekeys, &initiator.contact, clock())
+        Session::accept_from_device(
+            &self.identity,
+            &self.keys,
+            prekeys,
+            &initiator.peer(),
+            clock(),
+        )
     }
 
     /// The first message of `session`, which this peer started: the CB1
@@ -282,10 +313,12 @@ impl Peer {
         open_first_seeing(
             ReceiverDevice::new(
                 &self.identity,
+                &self.keys,
                 self.device_key.public_key().expect("public key"),
                 prekeys,
                 &self.seen,
-            ),
+            )?,
+            &initiator.keys,
             &initiator.contact,
             held,
             ciphertext,
@@ -335,39 +368,61 @@ pub fn seal_first_with(
 }
 
 /// As [`Peer::open_first`], for a caller that holds the pieces itself and has
-/// committed no base key.
+/// committed no base key. `own_keys` are the receiver's account keys and
+/// `initiator_keys` the verified keys of the initiator's account.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the pieces of both ends, which this helper exists to take apart"
+)]
 pub fn open_first_with(
     identity: &IdentityPrivateKey,
+    own_keys: &AccountKeys,
     device_key: DeviceAuthPublicKey,
     prekeys: &PrivatePrekeys,
+    initiator_keys: &AccountKeys,
     initiator: &RemoteDevice,
     held: &Vec<Session>,
     ciphertext: &[u8],
 ) -> Result<BoundFirstMessage, BindingError> {
     let nothing_committed = SeenSet::default();
     open_first_seeing(
-        ReceiverDevice::new(identity, device_key, prekeys, &nothing_committed),
+        ReceiverDevice::new(identity, own_keys, device_key, prekeys, &nothing_committed)?,
+        initiator_keys,
         initiator,
         held,
         ciphertext,
     )
 }
 
-/// `receiver` opens a session-starting message from `initiator` on `held` and
-/// binds it with the binding of its frame.
+/// The `pq_key_hash` claim an honest envelope of the account of `keys` carries.
+pub fn claim_of(keys: &AccountKeys) -> ClaimedPqKeyHash {
+    ClaimedPqKeyHash::from_bytes(*IdentityPqKeyHash::of(keys.identity_pq_public_key()).as_bytes())
+}
+
+/// The provisional sender of an honest envelope from `holder`, a device of the
+/// account of `keys`, that the receiver holds as the holder of its id.
+pub fn held_sender_of(keys: &AccountKeys, holder: &RemoteDevice) -> ProvisionalSender {
+    ProvisionalSender::held(holder, keys.identity_public_key(), &claim_of(keys))
+        .expect("the claim names the holder's account")
+}
+
+/// `receiver` opens a session-starting message from `initiator`, a device of
+/// the account of `initiator_keys`, on `held` and binds it with the binding of
+/// its frame.
 fn open_first_seeing(
     receiver: ReceiverDevice<'_>,
+    initiator_keys: &AccountKeys,
     initiator: &RemoteDevice,
     held: &Vec<Session>,
     ciphertext: &[u8],
 ) -> Result<BoundFirstMessage, BindingError> {
     let unbound = UnboundFirstMessage::open(
         receiver,
-        &ProvisionalSender::held(initiator),
+        &held_sender_of(initiator_keys, initiator),
         held as &dyn HeldSessions,
         ciphertext,
         clock(),
     )?;
     let binding = SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64])?;
-    unbound.bind(initiator, &binding)
+    unbound.bind(&SessionPeer::new(initiator_keys, initiator)?, &binding)
 }

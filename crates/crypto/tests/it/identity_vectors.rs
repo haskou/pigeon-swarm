@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! ADR 0001 known-answer vectors and the canonical public-key rules
-//! (sections 2.4 and 2.9), through the public API only, with real libsignal,
-//! `hkdf` and `sha2` and no mocks. These tests pass unchanged on every
-//! libsignal bump.
+//! (sections 2.4 and 2.9, spec section 3.13.7), through the public API only,
+//! with real libsignal, `hkdf`, `ml-dsa` and `sha2` and no mocks. The
+//! `AccountId` and temporary id values are the rows of the Python oracle
+//! (`tests/vectors/account_id_v2_oracle.py`, file `account_id_v2.txt`). These
+//! tests pass unchanged on every libsignal bump.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -11,9 +13,11 @@
 
 use crate::support;
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{AccountId, IdentityPqKeyHash};
 use pigeon_crypto::error::IdentityKeyError;
 use pigeon_crypto::identity::IdentityPublicKey;
+use pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
+use pigeon_crypto::seed::Seed;
 use proptest::prelude::*;
 use sha2::{Digest, Sha256};
 use support::{SEED_V1, SEED_V2, SEED_V3, from_hex, hex, identity_of};
@@ -21,24 +25,31 @@ use support::{SEED_V1, SEED_V2, SEED_V3, from_hex, hex, identity_of};
 struct Vector {
     seed: &'static [u8; 64],
     public_key: &'static str,
+    /// `vector<n>.account_id`: the v2 id of both identity keys of the seed.
     account_id: &'static str,
+    /// `vector<n>.temporary_id`: the classical-only formula, which only the
+    /// linking temporary identity keeps.
+    temporary_id: &'static str,
 }
 
 const VECTORS: [Vector; 3] = [
     Vector {
         seed: SEED_V1,
         public_key: "051d685fceea58d3ca53d94d3fb89e45f49703123e21251e7a049c61f2d9547662",
-        account_id: "a0343cf19f1838335aa15e6f1830ff97c30c56bdfa0f86024c1c05508b497c0c",
+        account_id: "6db3fbae3505b94f3bdf3b918903b22553dc7a04de2e8daa9273a18de667aaef",
+        temporary_id: "a0343cf19f1838335aa15e6f1830ff97c30c56bdfa0f86024c1c05508b497c0c",
     },
     Vector {
         seed: SEED_V2,
         public_key: "05f893c850039683187dcd3b07693ab58a157a537857bacab5fc38b2beb4eb1f6d",
-        account_id: "2a205669e8c0929cba1e79f0fa0ab27910d521d73c6c50c8df589b33653ebf86",
+        account_id: "51e1381c4330d923c063cabd70e0177e6cd62dcc0682e61df18744a3f56971b3",
+        temporary_id: "2a205669e8c0929cba1e79f0fa0ab27910d521d73c6c50c8df589b33653ebf86",
     },
     Vector {
         seed: SEED_V3,
         public_key: "0521aa8e78fd25cbbd805c087e1ed2dd5f8011df4ed263cca0ffbd9a601339aa0a",
-        account_id: "7a79b4f23743efd95f91553fb2936635cc12b61911e5e62f6ff1d31b05b8827c",
+        account_id: "38e793fa8a025c611199cad590241c12efd38fbdca9732e217fcc2f36c5eea65",
+        temporary_id: "7a79b4f23743efd95f91553fb2936635cc12b61911e5e62f6ff1d31b05b8827c",
     },
 ];
 
@@ -55,9 +66,9 @@ fn parse(text: &str) -> Result<IdentityPublicKey, IdentityKeyError> {
     IdentityPublicKey::from_serialized(&from_hex(text))
 }
 
-/// The hash of arbitrary bytes under the `AccountId` definition, bypassing the
-/// type, to show what an alias would hash to.
-fn account_id_hash_of_raw(bytes: &[u8]) -> String {
+/// The hash of arbitrary bytes under the classical-only id definition (the
+/// temporary id), bypassing the type, to show what an alias would hash to.
+fn temporary_id_hash_of_raw(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"pigeon.account-id.v1");
     hasher.update(bytes);
@@ -92,11 +103,24 @@ fn seeds_derive_the_adr_identity_public_keys() {
     }
 }
 
+/// Seed, then both identity keys, then `pq_key_hash`, then the `AccountId`.
+fn account_of(seed: &[u8; 64]) -> AccountId {
+    let seed = Seed::from_provisioning(seed).expect("canonical test seed");
+    let identity = seed
+        .identity()
+        .and_then(|private| private.public_key())
+        .expect("public key");
+    let identity_pq = seed
+        .identity_pq()
+        .and_then(|private| private.public_key())
+        .expect("pq public key");
+    AccountId::of(&identity, &IdentityPqKeyHash::of(&identity_pq))
+}
+
 #[test]
 fn seeds_derive_the_adr_account_ids_through_the_whole_chain() {
     for vector in &VECTORS {
-        let public = identity_of(vector.seed).public_key().expect("public key");
-        assert_eq!(hex(AccountId::of(&public).as_bytes()), vector.account_id);
+        assert_eq!(hex(account_of(vector.seed).as_bytes()), vector.account_id);
     }
 }
 
@@ -105,7 +129,10 @@ fn identity_public_key_accepts_vectors() {
     for vector in &VECTORS {
         let key = parse(vector.public_key).expect("honest key is canonical");
         assert_eq!(hex(&key.serialize()), vector.public_key);
-        assert_eq!(hex(AccountId::of(&key).as_bytes()), vector.account_id);
+        assert_eq!(
+            hex(LinkingTemporaryId::of(&key).as_bytes()),
+            vector.temporary_id
+        );
     }
 }
 
@@ -113,7 +140,7 @@ fn identity_public_key_accepts_vectors() {
 fn account_ids_of_different_keys_differ() {
     let ids: Vec<AccountId> = VECTORS
         .iter()
-        .map(|vector| AccountId::of(&parse(vector.public_key).expect("canonical")))
+        .map(|vector| account_of(vector.seed))
         .collect();
     assert_ne!(ids[0], ids[1]);
     assert_ne!(ids[1], ids[2]);
@@ -228,14 +255,16 @@ fn adr_alias_vectors_behave_as_marked() {
     }
 }
 
-/// Why the rule exists: an alias would hash to a different `AccountId`.
+/// Why the rule exists: an alias would hash to a different id. Shown on the
+/// classical-only formula of the ADR test data; the `AccountId` input holds the
+/// same 33 key bytes, so an alias changes it too.
 #[test]
-fn rejected_aliases_would_have_hashed_to_a_different_account_id() {
+fn rejected_aliases_would_have_hashed_to_a_different_id() {
     let first_alias = from_hex(V1_BIT_255_SET);
-    assert_eq!(account_id_hash_of_raw(&first_alias), V1_BIT_255_SET_HASH);
-    assert_ne!(V1_BIT_255_SET_HASH, VECTORS[0].account_id);
+    assert_eq!(temporary_id_hash_of_raw(&first_alias), V1_BIT_255_SET_HASH);
+    assert_ne!(V1_BIT_255_SET_HASH, VECTORS[0].temporary_id);
     let base_point_alias = from_hex(U9_PLUS_P);
-    assert_eq!(account_id_hash_of_raw(&base_point_alias), U9_PLUS_P_HASH);
+    assert_eq!(temporary_id_hash_of_raw(&base_point_alias), U9_PLUS_P_HASH);
 }
 
 /// Little-endian comparison `candidate < p`.

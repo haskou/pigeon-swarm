@@ -16,7 +16,7 @@ fn the_bound_provisioning_holds_its_plaintext_in_wiped_memory() {
         Zeroizing<Vec<u8>>,
         Range<usize>,
         Session,
-        RemoteDevice,
+        SessionPeer,
         IdentityPublicKey,
         bool,
     );

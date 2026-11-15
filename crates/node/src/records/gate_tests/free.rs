@@ -11,7 +11,7 @@ use super::support::{
     saturate, tiny_node,
 };
 use crate::records::bundle::test_support::{
-    Device, Node, bundle_bytes, fresh_keys, prefix, set_of,
+    Device, Node, bundle_bytes, fresh_keys, prefix, set_of, store_doc_past_the_checks,
 };
 use crate::records::bundle::{BundleFetchOutcome, BundlePublishOutcome, BundleStore as _};
 use crate::records::device_list::{DeviceListStore as _, PublishOutcome};
@@ -128,15 +128,24 @@ fn an_undecodable_record_of_each_kind_is_answered_by_a_full_gate_without_a_signa
     assert_no_signature_checked();
 }
 
+/// The stored row pins another ML-DSA key than the received document carries.
+/// No publication can store such a row (`AccountId` v2 hashes both keys, spec
+/// section 3.13.7), so it is written past the checks; the pin compare stays as
+/// defence in depth and still needs no signature.
 #[test]
 fn an_identity_doc_with_another_pinned_post_quantum_key_is_refused_without_verifying_the_stored_one()
  {
     let node = tiny_node();
-    let rekeyed = node.alice.doc_with_pq_key_of(&node.bob, 2);
+    store_doc_past_the_checks(
+        &node.docs,
+        &node.alice.bytes(),
+        &node.alice.doc_with_pq_key_of(&node.bob, 1),
+    );
+    let current = node.alice.doc(2);
     let _saturated = saturate(&node);
     reset_counts();
 
-    let outcome = node.docs.publish(&rekeyed).unwrap();
+    let outcome = node.docs.publish(&current).unwrap();
 
     assert!(matches!(
         outcome,

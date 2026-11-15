@@ -44,10 +44,14 @@ async fn open_or_link(party: &Party, blob: &[u8]) -> Result<InboxOutcome, InboxE
 }
 
 /// `blob` with a clear header that names the device of `named` instead of the
-/// sender's: the one thing a writer of Alice's mailbox can change freely.
+/// sender's (its identity key, its own `pq_key_hash` claim and its device id,
+/// so the header names `named`'s account): the one thing a writer of Alice's
+/// mailbox can change freely.
 fn naming(blob: &[u8], named: &Party) -> Vec<u8> {
     let mut envelope = Envelope::decode(blob).unwrap();
-    envelope.sender_identity = named.account.identity().unwrap().public_key().unwrap();
+    let keys = named.account.keys().unwrap();
+    envelope.sender_identity = *keys.identity_public_key();
+    envelope.sender_claim = ClaimedPqKeyHash::from_bytes(*keys.pq_key_hash().as_bytes());
     envelope.sender_device = named.account.device_id();
     envelope.encode()
 }

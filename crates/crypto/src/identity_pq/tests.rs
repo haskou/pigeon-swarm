@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! ML-DSA-65 against the NIST ACVP vectors and OpenSSL (ADR 0012 section 2.8
+//! ML-DSA-87 against the NIST ACVP vectors and OpenSSL (ADR 0012 section 2.8
 //! condition 8), the one-shot randomness (condition 4), the length checks
 //! (condition 5) and the zeroize features (condition 3).
 //!
-//! The ACVP sigGen cases carry an expanded 4 032-byte secret key and no seed;
+//! The ACVP sigGen cases carry an expanded 4 896-byte secret key and no seed;
 //! building a signer from it needs `ExpandedSigningKey::from_expanded`, which
 //! condition 6 forbids in every target of this crate (`clippy.toml`, no
 //! suppression). So the hedged sigGen group is run through the verifier here,
@@ -17,16 +17,16 @@ use crate::seed::Seed;
 
 thread_local! {
     /// How many times [`verify`] ran on this thread: lets the dual-signature
-    /// tests prove that ML-DSA-65 is skipped when the classical signature
+    /// tests prove that ML-DSA-87 is skipped when the classical signature
     /// fails (ADR 0014 section 2.5 step 5). A count of real verifications,
     /// not a replacement for one.
     pub(crate) static VERIFY_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
-const KEYGEN: &str = include_str!("../../tests/vectors/ml_dsa_65/acvp_keygen.txt");
-const SIGVER: &str = include_str!("../../tests/vectors/ml_dsa_65/acvp_sigver.txt");
-const SIGGEN: &str = include_str!("../../tests/vectors/ml_dsa_65/acvp_siggen_hedged.txt");
-const FROZEN: &str = include_str!("../../tests/vectors/ml_dsa_65/openssl_frozen.txt");
+const KEYGEN: &str = include_str!("../../tests/vectors/ml_dsa_87/acvp_keygen.txt");
+const SIGVER: &str = include_str!("../../tests/vectors/ml_dsa_87/acvp_sigver.txt");
+const SIGGEN: &str = include_str!("../../tests/vectors/ml_dsa_87/acvp_siggen_hedged.txt");
+const FROZEN: &str = include_str!("../../tests/vectors/ml_dsa_87/openssl_frozen.txt");
 
 fn unhex(text: &str) -> Vec<u8> {
     if text == "-" {
@@ -109,7 +109,7 @@ fn every_acvp_sigver_case_of_the_external_pure_group_is_judged_as_expected() {
     let cases = rows(SIGVER, 6);
     assert_eq!(cases.len(), 15);
     for case in cases {
-        let key = IdentityPqPublicKey::from_bytes(&unhex(case[2])).expect("1952 bytes");
+        let key = IdentityPqPublicKey::from_bytes(&unhex(case[2])).expect("2592 bytes");
         let verdict = verify(&key, &unhex(case[3]), &unhex(case[4]), &unhex(case[5]));
         assert_eq!(verdict, case[1] == "1", "tcId {}", case[0]);
     }
@@ -120,7 +120,7 @@ fn every_acvp_siggen_hedged_signature_verifies_and_a_changed_one_does_not() {
     let cases = rows(SIGGEN, 6);
     assert_eq!(cases.len(), 15);
     for case in cases {
-        let key = IdentityPqPublicKey::from_bytes(&unhex(case[1])).expect("1952 bytes");
+        let key = IdentityPqPublicKey::from_bytes(&unhex(case[1])).expect("2592 bytes");
         let (message, context, signature) = (unhex(case[2]), unhex(case[3]), unhex(case[5]));
         assert_eq!(unhex(case[4]).len(), 32, "tcId {}: rnd", case[0]);
         assert!(
@@ -138,7 +138,7 @@ fn every_acvp_siggen_hedged_signature_verifies_and_a_changed_one_does_not() {
     }
 }
 
-/// ADR 0012 PQ-13 criterion 1: the key derived under `pigeon.identity-pq.v1`
+/// ADR 0012 PQ-13 criterion 1: the key derived under `pigeon.identity-pq.v2`
 /// equals OpenSSL's key from the same ξ (ξ itself computed by `openssl kdf`).
 #[test]
 fn the_identity_pq_key_from_the_seed_matches_openssl() {
@@ -148,6 +148,32 @@ fn the_identity_pq_key_from_the_seed_matches_openssl() {
         key.public_key().expect("key").as_bytes().as_slice(),
         frozen("pk")
     );
+}
+
+/// The ML-DSA-87 key of each ADR 0001 section 2.4 vector seed, ξ and public
+/// key, equals OpenSSL's (`openssl_frozen.sh`, rows `vector<n>.*`). The seeds
+/// come from the test mothers; the expected bytes only from the OpenSSL file.
+#[test]
+fn the_ml_dsa_87_key_of_each_vector_seed_matches_openssl() {
+    let seeds = [
+        crate::mothers::seed_a(),
+        crate::mothers::seed_b(),
+        crate::mothers::seed_c(),
+    ];
+    for (index, seed) in seeds.into_iter().enumerate() {
+        let vector = index + 1;
+        let key = seed.expect("vector seed").identity_pq().expect("derive");
+        assert_eq!(
+            key.xi.expose().as_slice(),
+            frozen(&format!("vector{vector}.xi")),
+            "vector {vector}: xi"
+        );
+        assert_eq!(
+            key.public_key().expect("key").as_bytes().as_slice(),
+            frozen(&format!("vector{vector}.pk")),
+            "vector {vector}: public key"
+        );
+    }
 }
 
 /// Condition 8: one frozen hedged signature per domain, made by OpenSSL with
@@ -272,6 +298,7 @@ fn signatures_of_the_wrong_length_or_all_one_value_are_refused() {
         Vec::new(),
         signature[..PQ_SIGNATURE_LEN - 1].to_vec(),
         [signature.as_slice(), &[0]].concat(),
+        signature[..ML_DSA_65_SIGNATURE_LEN].to_vec(),
         vec![0xff; PQ_SIGNATURE_LEN],
         vec![0x00; PQ_SIGNATURE_LEN],
     ] {
@@ -283,20 +310,37 @@ fn signatures_of_the_wrong_length_or_all_one_value_are_refused() {
     }
 }
 
+/// The encoded hint h closes the signature: ω + k bytes, with ω = 75 and k = 8
+/// for ML-DSA-87 (FIPS 204, table 2 and `HintBitPack`).
+const HINT_ENCODING_LEN: usize = 75 + 8;
+
 #[test]
 fn a_garbage_hint_section_is_refused() {
     let key = kat_seed().identity_pq().expect("derive");
     let public_key = key.public_key().expect("key");
     let mut garbage_hint = key.sign(b"m", b"c").expect("sign").to_vec();
-    for byte in garbage_hint.iter_mut().skip(PQ_SIGNATURE_LEN - 61) {
+    for byte in garbage_hint
+        .iter_mut()
+        .skip(PQ_SIGNATURE_LEN - HINT_ENCODING_LEN)
+    {
         *byte = 0xff;
     }
     assert!(!verify(&public_key, b"m", b"c", &garbage_hint));
 }
 
+/// The ML-DSA-65 lengths (FIPS 204, table 2): the parameter set the identity
+/// key left, with no path kept (spec section 3.13.2).
+const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1952;
+const ML_DSA_65_SIGNATURE_LEN: usize = 3309;
+
 #[test]
 fn keys_of_the_wrong_length_are_refused() {
-    for bad_key in [0, 1951, 1953] {
+    for bad_key in [
+        0,
+        PQ_PUBLIC_KEY_LEN - 1,
+        PQ_PUBLIC_KEY_LEN + 1,
+        ML_DSA_65_PUBLIC_KEY_LEN,
+    ] {
         assert!(
             IdentityPqPublicKey::from_bytes(&vec![1; bad_key]).is_err(),
             "{bad_key}"
@@ -323,8 +367,8 @@ fn the_wrapper_and_the_zeroize_features_of_ml_dsa_and_shake_are_on() {
     const _: fn(IdentityPqKey) -> Secret<[u8; XI_LEN]> = |key| key.xi;
     assert_zeroize_on_drop::<Secret<[u8; XI_LEN]>>();
     assert_zeroize_on_drop::<IdentityPqKey>();
-    assert_zeroize_on_drop::<ml_dsa::SigningKey<MlDsa65>>();
-    assert_zeroize_on_drop::<ml_dsa::ExpandedSigningKey<MlDsa65>>();
+    assert_zeroize_on_drop::<ml_dsa::SigningKey<MlDsa87>>();
+    assert_zeroize_on_drop::<ml_dsa::ExpandedSigningKey<MlDsa87>>();
     assert_zeroize_on_drop::<shake::Shake256>();
     // ξ is one pointer wide: its 32 bytes live on the heap, not in the struct
     // next to the public tag.
@@ -366,9 +410,42 @@ fn debug_of_a_public_key_shows_only_its_length() {
         .public_key()
         .expect("public key");
     let printed = format!("{public_key:?}");
-    assert_eq!(printed, "IdentityPqPublicKey { len: 1952 }");
+    assert_eq!(printed, "IdentityPqPublicKey { len: 2592 }");
     let leading_hex = public_key.as_bytes()[..8]
         .iter()
         .fold(String::new(), |hex, byte| hex + &format!("{byte:02x}"));
     assert!(!printed.contains(&leading_hex));
+}
+
+/// Canonical form of the public key (FIPS 204 `pkEncode`): ρ is 32 free bytes
+/// and t1 is 8 × 256 coefficients of 10 bits, every value valid, so each
+/// 2 592-byte string is the one encoding of one key and the exact length is
+/// the whole check.
+mod canonical_public_key {
+    use proptest::prelude::*;
+    use proptest::test_runner::Config;
+
+    use super::*;
+
+    fn config() -> Config {
+        // No regression files in the source tree (a mutant must not write one).
+        Config {
+            failure_persistence: None,
+            ..Config::default()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(config())]
+
+        #[test]
+        fn every_2592_byte_string_round_trips_as_an_ml_dsa_87_public_key(
+            bytes in proptest::collection::vec(any::<u8>(), PQ_PUBLIC_KEY_LEN)
+        ) {
+            let key = IdentityPqPublicKey::from_bytes(&bytes).expect("exact length");
+            let decoded = key.decode().expect("every string of this length decodes");
+            let encoded = decoded.encode();
+            prop_assert_eq!(encoded.as_slice(), bytes.as_slice());
+        }
+    }
 }

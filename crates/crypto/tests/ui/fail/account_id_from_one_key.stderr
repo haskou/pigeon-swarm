@@ -1,0 +1,15 @@
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+ --> tests/ui/fail/account_id_from_one_key.rs:9:9
+  |
+9 |         AccountId::of(identity)
+  |         ^^^^^^^^^^^^^---------- argument #2 of type `&IdentityPqKeyHash` is missing
+  |
+note: associated function defined here
+ --> src/account.rs
+  |
+  |     pub fn of(identity: &IdentityPublicKey, pq_key_hash: &IdentityPqKeyHash) -> Self {
+  |            ^^
+help: provide the argument
+  |
+9 |         AccountId::of(identity, /* &IdentityPqKeyHash */)
+  |                               ++++++++++++++++++++++++++

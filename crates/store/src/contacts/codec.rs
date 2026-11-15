@@ -310,7 +310,7 @@ mod tests {
     use super::*;
 
     fn pin(fill: u8) -> IdentityPqPublicKey {
-        IdentityPqPublicKey::from_bytes(&[fill; PQ_PUBLIC_KEY_LEN]).expect("1952 bytes")
+        IdentityPqPublicKey::from_bytes(&[fill; PQ_PUBLIC_KEY_LEN]).expect("2592 bytes")
     }
 
     fn record(doc_version: u64, list_version: u64) -> ContactRecord {

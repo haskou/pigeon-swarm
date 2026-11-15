@@ -159,11 +159,20 @@ const LIBP2P_SIGNING_CONTEXTS: &[&[u8]] = &[
 /// written only in `crates/crypto/tests/factor_vectors.rs`.
 const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.identity.v1", Kind::HkdfInfo),
-    // ADR 0012 section 2.8 (PS-265): the ML-DSA-65 identity key seed.
+    // Spec §3.13.2: the seed ξ of the ML-DSA-87 identity key.
+    (b"pigeon.identity-pq.v2", Kind::HkdfInfo),
+    // [A12] Withdrawn with the ML-DSA-65 identity key (spec §3.13.2): stays
+    // registered so no other card takes the name; never derived again.
     (b"pigeon.identity-pq.v1", Kind::HkdfInfo),
     (b"pigeon.history.v1", Kind::HkdfInfo),
     // ADR 0019 section 2.3 (F1): the per-object key of encrypted history.
     (b"pigeon.history.object-key.v1", Kind::HkdfInfo),
+    // Spec §3.13.7: the `AccountId`, committing to both identity keys, and the
+    // hash of the ML-DSA-87 identity key it commits to.
+    (b"pigeon.account-id.v2", Kind::HashPrefix),
+    (b"pigeon.identity-pq-key-hash.v1", Kind::HashPrefix),
+    // Spec §3.13.7: the classical-only formula, kept only for the linking
+    // temporary id (ADR 0025), never for an `AccountId`.
     (b"pigeon.account-id.v1", Kind::HashPrefix),
     // [A13] ADR 0011 section 2.6, decision S2 (PS-020): the device part of a
     // libsignal address name.
@@ -299,6 +308,9 @@ const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     // proof domains in `pigeon-proto`; PS-555 defined the intro queue key in
     // `pigeon-crypto` (`intro_queue_key.rs`), so it left this list.
     // `pigeon.random.mailbox-id.v1` above is withdrawn: it stays here for good.
+    // [A12] The ML-DSA-65 identity key seed label, withdrawn when the identity
+    // key moved to ML-DSA-87 (spec §3.13.2): it stays here for good.
+    "pigeon.identity-pq.v1",
 ];
 
 /// The first byte of every serialized libsignal public key that the identity
@@ -717,6 +729,32 @@ mod tests {
         );
     }
 
+    /// The identifier and seed labels of spec §3.13.7 and §3.13.2, live and
+    /// withdrawn, are prefix-free against each other (one label never reads as
+    /// the start of another).
+    #[test]
+    fn the_account_id_and_identity_key_labels_are_prefix_free() {
+        let labels: &[&[u8]] = &[
+            b"pigeon.account-id.v1",
+            b"pigeon.account-id.v2",
+            b"pigeon.identity.v1",
+            b"pigeon.identity-pq.v1",
+            b"pigeon.identity-pq.v2",
+            b"pigeon.identity-pq-key-hash.v1",
+        ];
+        for label in labels {
+            assert!(
+                registered_strings()
+                    .iter()
+                    .any(|(string, _)| string.as_bytes() == *label),
+                "not registered: {}",
+                String::from_utf8_lossy(label)
+            );
+        }
+        let named = named_prefix_related_pairs(labels);
+        assert!(named.is_empty(), "prefix-related labels: {named:?}");
+    }
+
     #[test]
     fn no_two_identity_key_domains_are_prefix_related() {
         let named = named_prefix_related_pairs(IDENTITY_KEY_SIGNING_DOMAINS);
@@ -1126,7 +1164,15 @@ mod tests {
                 "pigeon.mailbox-register.v1",
             ),
             ("crates/crypto/src/derive.rs", "pigeon.identity.v1"),
-            ("crates/crypto/src/account.rs", "pigeon.account-id.v1"),
+            ("crates/crypto/src/account.rs", "pigeon.account-id.v2"),
+            (
+                "crates/crypto/src/account.rs",
+                "pigeon.identity-pq-key-hash.v1",
+            ),
+            (
+                "crates/crypto/src/identity_records/linking_bundle/temporary_id.rs",
+                "pigeon.account-id.v1",
+            ),
         ] {
             assert!(
                 literals.contains(&(path.to_owned(), string.to_owned())),

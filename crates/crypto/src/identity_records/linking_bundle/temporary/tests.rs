@@ -89,7 +89,7 @@ fn two_invitations_share_no_key_nonce_or_account() {
         first.device_auth_public_key(),
         second.device_auth_public_key()
     );
-    assert_ne!(first.account_id(), second.account_id());
+    assert_ne!(first.temporary_id(), second.temporary_id());
     assert_ne!(first.nonce.expose(), second.nonce.expose());
     assert_ne!(
         first.device_auth_public_key().serialize(),
@@ -102,8 +102,8 @@ fn two_invitations_share_no_key_nonce_or_account() {
 fn the_account_is_derived_from_the_identity_key() {
     let temporary = identity();
     assert_eq!(
-        temporary.account_id(),
-        AccountId::of(temporary.identity_public_key())
+        temporary.temporary_id(),
+        LinkingTemporaryId::of(temporary.identity_public_key())
     );
 }
 
@@ -181,7 +181,7 @@ fn the_device_key_does_not_verify_the_bundle_signature() {
     use crate::device_auth::DeviceAuthSignature;
     let temporary = identity();
     let verified = sign_linking_bundle(&temporary, 5).expect("signed");
-    let message = signed_message(&temporary.account_id(), &fields_of_bundle(&verified));
+    let message = signed_message(&temporary.temporary_id(), &fields_of_bundle(&verified));
     let signature =
         DeviceAuthSignature::from_bytes(&verified.as_bytes()[1817..]).expect("64 bytes");
     assert!(

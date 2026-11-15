@@ -18,6 +18,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
+use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
@@ -103,13 +104,14 @@ fn open(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Databa
     Database::open(path, &key).unwrap()
 }
 
+/// The account of `seed` and the ML-DSA-87 key a contact of it is pinned to,
+/// from the product signer over its two keys.
 fn account_of(seed: &[u8]) -> (AccountId, IdentityPqPublicKey) {
     let seed = Seed::from_provisioning(seed).unwrap();
-    let account_id = AccountId::of(&seed.identity().unwrap().public_key().unwrap());
-    (
-        account_id,
-        seed.identity_pq().unwrap().public_key().unwrap(),
-    )
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let keys = signer.keys();
+    (*keys.account_id(), keys.identity_pq_public_key().clone())
 }
 
 fn signed(version: u64, bytes: &[u8]) -> SignedRecord {
@@ -1038,11 +1040,16 @@ mod held_claim;
 /// `PS-348`: real signed `IdentityDoc` bytes, because the id is derived from them.
 mod stored_account_ids {
     use pigeon_crypto::account::AccountId;
+    use pigeon_crypto::identity_pq::IdentityPqPublicKey;
     use pigeon_crypto::identity_records::RecordSigner;
+    use pigeon_crypto::identity_records::identity_doc::account_of_doc;
+    use pigeon_crypto::mothers;
     use pigeon_crypto::seed::Seed;
     use pigeon_crypto::work_count;
     use pigeon_proto::identity_records::{IdentityDoc, RecordSignature, Signed};
-    use pigeon_store::contacts::{ContactRecord, SignedRecord, replace, stored_account_ids};
+    use pigeon_store::contacts::{
+        ContactRecord, SignedRecord, held_account_of_claim, replace, stored_account_ids,
+    };
     use pigeon_store::database::Database;
     use pigeon_store::error::StoreError;
 
@@ -1058,16 +1065,73 @@ mod stored_account_ids {
             .unwrap()
     }
 
-    /// Stores under the account of `name_seed` a contact holding `doc`.
+    /// Stores under the account of `name_seed` a contact holding `doc`, pinned
+    /// to the ML-DSA-87 key of `name_seed`.
     pub(super) fn store(database: &Database, name_seed: &[u8], doc: Vec<u8>) -> AccountId {
         let (account_id, pin) = account_of(name_seed);
+        store_pinned(database, &account_id, pin, doc);
+        account_id
+    }
+
+    /// Stores under the row of `account_id` a contact pinned to `pin` holding
+    /// `doc`.
+    pub(super) fn store_pinned(
+        database: &Database,
+        account_id: &AccountId,
+        pin: IdentityPqPublicKey,
+        doc: Vec<u8>,
+    ) {
         let record = ContactRecord::new(
             pin,
             SignedRecord::new(1, doc).unwrap(),
             SignedRecord::new(1, b"list".to_vec()).unwrap(),
         );
-        replace(database, &account_id, None, &record).unwrap();
+        replace(database, account_id, None, &record).unwrap();
+    }
+
+    /// Stores under the row of the account of `name_seed` the document of
+    /// `doc_seed`, pinned to the document's own ML-DSA-87 key, so only the row
+    /// name tells the record apart from the contact of `doc_seed`.
+    pub(super) fn store_under_another_name(
+        database: &Database,
+        name_seed: &[u8],
+        doc_seed: &[u8],
+    ) -> AccountId {
+        let (account_id, _) = account_of(name_seed);
+        let (_, doc_pin) = account_of(doc_seed);
+        store_pinned(database, &account_id, doc_pin, identity_doc(doc_seed));
         account_id
+    }
+
+    /// Holds, beside the contact of `classical_seed`, the account that shares
+    /// its classical key with the ML-DSA-87 key of `pq_seed` (the
+    /// self-consistent mode (b) document of the test-only signer), each pinned
+    /// to its own ML-DSA-87 key. Returns the two accounts, the seed's first.
+    pub(super) fn hold_two_sharing_a_classical_key(
+        database: &Database,
+        classical_seed: &[u8],
+        pq_seed: &[u8],
+    ) -> (AccountId, AccountId) {
+        let own = store(database, classical_seed, identity_doc(classical_seed));
+        let identity = Seed::from_provisioning(classical_seed)
+            .unwrap()
+            .identity()
+            .unwrap();
+        let foreign_pq = Seed::from_provisioning(pq_seed)
+            .unwrap()
+            .identity_pq()
+            .unwrap();
+        let twin_doc = RecordSigner::shared_classical_key_identity_doc_for_tests(
+            &identity,
+            &foreign_pq,
+            1,
+            Vec::new(),
+        )
+        .unwrap();
+        let twin = account_of_doc(&twin_doc).unwrap();
+        let (_, foreign_pin) = account_of(pq_seed);
+        store_pinned(database, &twin, foreign_pin, twin_doc);
+        (own, twin)
     }
 
     /// The real document of `seed` with `edit` applied, encoded again.
@@ -1171,15 +1235,63 @@ mod stored_account_ids {
     }
 
     /// One value, one encoding: a document cannot speak for the row of another
-    /// account, so no sweep of that account starts from it.
+    /// account, so no sweep of that account starts from it. The pin is the
+    /// document's own key, so only the row name refuses it.
     #[test]
     fn a_document_stored_under_the_name_of_another_account_is_malformed() {
         let profile = Profile::new();
-        store(&profile.database, ALICE_SEED, identity_doc(BOB_SEED));
+        store_under_another_name(&profile.database, ALICE_SEED, BOB_SEED);
 
         assert_eq!(
             stored_account_ids(&profile.database).unwrap(),
             vec![Err(StoreError::ContactMalformed)]
+        );
+    }
+
+    /// F6 mode (b): one classical key with two ML-DSA-87 keys is two accounts,
+    /// each the account of its own row's document and pin.
+    #[test]
+    fn two_contacts_sharing_a_classical_key_are_two_rows() {
+        let profile = Profile::new();
+        let (alice, twin) = hold_two_sharing_a_classical_key(
+            &profile.database,
+            mothers::provisioning_a(),
+            mothers::provisioning_b(),
+        );
+        let classical_key_of = |account_id: &AccountId| {
+            let held = super::stored(&profile.database, account_id);
+            Signed::<IdentityDoc>::decode(held.identity_doc().bytes())
+                .unwrap()
+                .fields
+                .identity_public_key
+        };
+
+        let listed = accounts_ok(stored_account_ids(&profile.database).unwrap());
+
+        assert_ne!(alice, twin);
+        assert_eq!(classical_key_of(&alice), classical_key_of(&twin));
+        assert_eq!(listed, in_name_order(vec![alice, twin]));
+    }
+
+    /// A row named by the account of its own document but pinned to another
+    /// ML-DSA-87 key does not give that account: the account comes from the
+    /// keys the contact is pinned to, never from the document alone.
+    #[test]
+    fn a_contact_row_whose_doc_pq_key_is_not_its_pin_is_malformed() {
+        let profile = Profile::new();
+        let seed = mothers::provisioning_a();
+        let doc = identity_doc(seed);
+        let alice = account_of_doc(&doc).unwrap();
+        let (_, other_pin) = account_of(mothers::provisioning_b());
+        store_pinned(&profile.database, &alice, other_pin, doc);
+
+        assert_eq!(
+            stored_account_ids(&profile.database).unwrap(),
+            vec![Err(StoreError::ContactMalformed)]
+        );
+        assert_eq!(
+            held_account_of_claim(&profile.database, alice.as_bytes()),
+            Err(StoreError::ContactMalformed)
         );
     }
 

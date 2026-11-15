@@ -80,7 +80,7 @@ fn other_bytes_with_a_shifted_signature_scalar_for_a_live_account_are_denied_and
     assert_eq!(publish(&node, &twin), denied());
     let resigned = invitation.resigned_at(now_ms(&node) + 1);
     assert_eq!(publish(&node, &resigned), denied());
-    let fetched = fetched_bundle(&node, &invitation.account_id());
+    let fetched = fetched_bundle(&node, &invitation.temporary_id());
     assert_eq!(fetched.as_bytes(), invitation.bytes());
     // The binding and the device key are unchanged: the original key reads.
     assert_eq!(blobs_of(&read(&node, &invitation)), 0);
@@ -104,11 +104,11 @@ fn a_byte_identical_retry_is_applied_and_changes_neither_the_lifetime_nor_the_co
 
     advance_ms(&node, INVITATION_WINDOW_MS - 100_000 - 1);
     assert_eq!(
-        fetched_bundle(&node, &first.account_id()).as_bytes(),
+        fetched_bundle(&node, &first.temporary_id()).as_bytes(),
         first.bytes()
     );
     advance_ms(&node, 1);
-    assert_eq!(fetch(&node, &first.account_id()), denied(), "r + 120 000");
+    assert_eq!(fetch(&node, &first.temporary_id()), denied(), "r + 120 000");
     // In the grace the queue still reads.
     assert_eq!(blobs_of(&read(&node, &first)), 0);
     advance_ms(&node, LIFETIME_MS - INVITATION_WINDOW_MS - 1);
@@ -161,7 +161,7 @@ fn a_retry_of_an_expired_unswept_bundle_is_a_new_publish_with_a_new_lifetime() {
     let node = IntroNode::new(&[]);
     let invitation = published(&node, PREFIX_A);
     advance_ms(&node, LIFETIME_MS + 1_000);
-    assert_eq!(fetch(&node, &invitation.account_id()), denied());
+    assert_eq!(fetch(&node, &invitation.temporary_id()), denied());
     assert_eq!(
         publish_from(&node, Some(PREFIX_A), invitation.bytes()),
         Response::PublishLinkingBundle
@@ -169,7 +169,7 @@ fn a_retry_of_an_expired_unswept_bundle_is_a_new_publish_with_a_new_lifetime() {
     // New r: still fetchable 100 s later, which the old r would not allow.
     advance_ms(&node, 100_000);
     assert_eq!(
-        fetched_bundle(&node, &invitation.account_id()).as_bytes(),
+        fetched_bundle(&node, &invitation.temporary_id()).as_bytes(),
         invitation.bytes()
     );
     assert_eq!(blobs_of(&read(&node, &invitation)), 0);
@@ -183,15 +183,15 @@ fn the_fetch_window_closes_at_one_hundred_twenty_seconds_and_the_grace_keeps_the
     let invitation = published(&node, PREFIX_A);
     advance_ms(&node, INVITATION_WINDOW_MS - 1);
     assert_eq!(
-        fetched_bundle(&node, &invitation.account_id()).as_bytes(),
+        fetched_bundle(&node, &invitation.temporary_id()).as_bytes(),
         invitation.bytes()
     );
     advance_ms(&node, 1);
-    assert_eq!(fetch(&node, &invitation.account_id()), denied());
+    assert_eq!(fetch(&node, &invitation.temporary_id()), denied());
     advance_ms(&node, 1_000);
-    assert_eq!(fetch(&node, &invitation.account_id()), denied());
+    assert_eq!(fetch(&node, &invitation.temporary_id()), denied());
     assert_eq!(
-        deliver_blob(&node, &invitation.account_id()),
+        deliver_blob(&node, &invitation.temporary_id()),
         Response::PutIntro
     );
     assert_eq!(blobs_of(&read(&node, &invitation)), 1);
@@ -213,13 +213,13 @@ fn the_lifetime_runs_from_the_moment_the_node_took_the_bundle_not_from_created_a
     }
     advance_ms(&node, 100_000);
     assert_eq!(
-        fetched_bundle(&node, &past.account_id()).as_bytes(),
+        fetched_bundle(&node, &past.temporary_id()).as_bytes(),
         past.bytes(),
         "created_at in the past, served at r + 100 s"
     );
     advance_ms(&node, 21_000);
     assert_eq!(
-        fetch(&node, &future.account_id()),
+        fetch(&node, &future.temporary_id()),
         denied(),
         "created_at in the future, denied at r + 121 s"
     );
@@ -233,18 +233,18 @@ fn every_request_on_the_queue_works_one_millisecond_before_the_grace_ends_and_no
     let node = IntroNode::new(&[]);
     let invitation = published(&node, PREFIX_A);
     assert_eq!(
-        deliver_blob(&node, &invitation.account_id()),
+        deliver_blob(&node, &invitation.temporary_id()),
         Response::PutIntro
     );
     assert!(node.intro.slice_bytes(QueueKind::Linking) > 0);
     advance_ms(&node, LIFETIME_MS - 1);
     assert!(matches!(
-        reserve(&node, &invitation.account_id()),
+        reserve(&node, &invitation.temporary_id()),
         Response::ReserveIntro { .. }
     ));
     assert_eq!(blobs_of(&read(&node, &invitation)), 1);
     advance_ms(&node, 1);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
     assert_eq!(reserve(&node, &account), denied());
     assert_eq!(put(&node, &account), denied());
     assert_eq!(read(&node, &invitation), denied());
@@ -263,7 +263,7 @@ fn a_put_intro_that_is_the_first_request_at_the_end_of_the_grace_is_denied_and_f
     // reservation and the slice are released.
     let node = IntroNode::new(&[]);
     let invitation = published(&node, PREFIX_A);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
     advance_ms(&node, LIFETIME_MS - 1);
     let writer = PeerId::random();
     let reserve_request = Request::ReserveIntro(ReserveIntro {
@@ -291,7 +291,7 @@ fn the_queue_of_an_account_without_a_binding_or_with_another_device_id_is_denied
     // is for device 1 whatever device id the request names.
     let node = IntroNode::new(&[]);
     let invitation = Invitation::now(&node);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
     assert_eq!(reserve(&node, &account), denied(), "before the publish");
     assert_eq!(put(&node, &account), denied(), "before the publish");
     assert_eq!(read(&node, &invitation), denied(), "before the publish");
@@ -334,7 +334,7 @@ fn a_close_frees_the_prefix_slot_so_the_third_bundle_is_taken() {
     let _second = published(&node, PREFIX_A);
     assert!(!takes_a_slot(&node, PREFIX_A));
     assert_eq!(close(&node, &first), Response::CloseLinking);
-    assert_eq!(fetch(&node, &first.account_id()), denied());
+    assert_eq!(fetch(&node, &first.temporary_id()), denied());
     assert!(takes_a_slot(&node, PREFIX_A));
     assert!(!takes_a_slot(&node, PREFIX_A));
 }
@@ -346,7 +346,7 @@ fn a_close_deletes_the_blobs_and_releases_the_writer_shares() {
     let node = IntroNode::new(&[]);
     let invitation = published(&node, PREFIX_A);
     assert_eq!(
-        deliver_blob(&node, &invitation.account_id()),
+        deliver_blob(&node, &invitation.temporary_id()),
         Response::PutIntro
     );
     assert!(node.intro.prefix_bytes(PREFIX_A) > 0);
@@ -363,7 +363,7 @@ fn a_republished_bundle_after_a_close_has_an_empty_queue_and_costs_the_replayer(
     let node = IntroNode::new(&[]);
     let invitation = published(&node, PREFIX_A);
     assert_eq!(
-        deliver_blob(&node, &invitation.account_id()),
+        deliver_blob(&node, &invitation.temporary_id()),
         Response::PutIntro
     );
     assert_eq!(close(&node, &invitation), Response::CloseLinking);
@@ -386,7 +386,7 @@ fn a_close_proof_for_another_node_or_another_key_is_denied_and_the_bundle_stays(
     let node = IntroNode::new(&[]);
     let invitation = published(&node, PREFIX_A);
     let other = Invitation::now(&node);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
     let requester = PeerId::random();
 
     let nonce = close_challenge(&node, &requester, &account);
@@ -458,7 +458,7 @@ fn a_close_nonce_of_another_purpose_peer_subject_or_age_is_denied() {
     let node = IntroNode::new(&[]);
     let invitation = published(&node, PREFIX_A);
     let other = published(&node, PREFIX_B);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
     let requester = PeerId::random();
     let proof_for = |nonce: &_| {
         *invitation
@@ -495,7 +495,7 @@ fn a_close_nonce_of_another_purpose_peer_subject_or_age_is_denied() {
         "nonce of another peer"
     );
     // A LINKING_CLOSE nonce for another subject.
-    let other_nonce = close_challenge(&node, &requester, &other.account_id());
+    let other_nonce = close_challenge(&node, &requester, &other.temporary_id());
     assert_eq!(
         close_as(
             &node,
@@ -536,7 +536,7 @@ fn a_close_nonce_works_one_millisecond_before_its_ttl_and_not_one_after() {
     for (offset, expected) in [(ttl_ms - 1, Response::CloseLinking), (ttl_ms + 1, denied())] {
         let invitation = published(&node, PREFIX_A);
         let requester = PeerId::random();
-        let account = invitation.account_id();
+        let account = invitation.temporary_id();
         let nonce = close_challenge(&node, &requester, &account);
         let proof = invitation
             .temporary
@@ -559,7 +559,7 @@ fn the_challenge_book_caps_apply_to_close_nonces() {
     // from the peer that holds most drops its oldest.
     let node = IntroNode::new(&["--max-challenges", "2", "--max-challenges-per-peer", "2"]);
     let invitation = published(&node, PREFIX_A);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
     let busy = PeerId::random();
     let first = close_challenge(&node, &busy, &account);
     let second = close_challenge(&node, &busy, &account);
@@ -599,7 +599,7 @@ fn a_valid_nonce_with_a_bad_proof_is_denied_and_the_nonce_is_spent() {
     // proof cannot be retried on the same nonce, honest or not.
     let node = IntroNode::new(&[]);
     let invitation = published(&node, PREFIX_A);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
     let requester = PeerId::random();
     let nonce = close_challenge(&node, &requester, &account);
     let good = invitation
@@ -626,7 +626,7 @@ fn a_read_proof_is_not_a_close_proof_and_a_close_proof_is_not_a_read_proof() {
     // the other request even with the right key, node and a fresh nonce.
     let node = IntroNode::new(&[]);
     let invitation = published(&node, PREFIX_A);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
     let requester = PeerId::random();
 
     let close_nonce = close_challenge(&node, &requester, &account);
@@ -758,7 +758,7 @@ fn a_node_in_private_linking_mode_denies_every_linking_request_and_keeps_no_stat
     let node = IntroNode::new(&[]);
     let (private, book) = mailbox_with_mode(&node, LinkingMode::Private);
     let invitation = Invitation::now(&node);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
 
     let publish_request = Request::PublishLinkingBundle(
         pigeon_proto::mailbox_v1::LinkingBundleBytes::new(*invitation.bytes()),

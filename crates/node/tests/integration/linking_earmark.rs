@@ -64,7 +64,8 @@ fn four_prefixes_fill_their_share(node: &IntroNode) -> (Vec<Invitation>, usize) 
     let mut stored = 0;
     for prefix in ATTACKERS {
         for invitation in &invitations {
-            if deliver_from(node, &invitation.account_id(), prefix, blob()) == Response::PutIntro {
+            if deliver_from(node, &invitation.temporary_id(), prefix, blob()) == Response::PutIntro
+            {
                 stored += 1;
             }
         }
@@ -83,7 +84,7 @@ fn four_prefixes_filling_their_share_cannot_make_an_admitted_provisioning_fail()
     // The reserve (16 blobs) minus the user's earmark (1 blob).
     assert_eq!(stored, 15, "the attackers take everything but the earmark");
     assert_eq!(
-        deliver_from(&node, &user.account_id(), EXISTING_DEVICE, blob()),
+        deliver_from(&node, &user.temporary_id(), EXISTING_DEVICE, blob()),
         Response::PutIntro,
         "the provisioning of the user still fits after the password"
     );
@@ -108,7 +109,7 @@ fn an_invitation_the_reserve_cannot_hold_is_refused_at_publish() {
         Response::PublishLinkingBundle
     );
     assert_eq!(
-        deliver_from(&node, &user.account_id(), EXISTING_DEVICE, blob()),
+        deliver_from(&node, &user.temporary_id(), EXISTING_DEVICE, blob()),
         Response::PutIntro
     );
 }
@@ -129,7 +130,7 @@ fn the_end_of_a_grace_gives_the_earmark_and_the_blobs_back() {
         Response::PublishLinkingBundle
     );
     assert_eq!(
-        deliver_from(&node, &user.account_id(), EXISTING_DEVICE, blob()),
+        deliver_from(&node, &user.temporary_id(), EXISTING_DEVICE, blob()),
         Response::PutIntro
     );
 }
@@ -151,7 +152,7 @@ fn a_refused_invitation_holds_no_earmark() {
     // Four prefixes, a quarter of the queue each, fill the 1 MiB of the queue.
     for prefix in &ATTACKERS[..SHARE_BLOBS] {
         assert_eq!(
-            deliver_from(&node, &attacker.account_id(), *prefix, blob()),
+            deliver_from(&node, &attacker.temporary_id(), *prefix, blob()),
             Response::PutIntro
         );
     }
@@ -190,7 +191,7 @@ fn a_restart_starts_without_earmarks() {
     let first = IntroNode::new(&ROOMY_RATE);
     let user = published_from(&first, NEW_DEVICE);
     assert_eq!(
-        deliver_from(&first, &user.account_id(), EXISTING_DEVICE, blob()),
+        deliver_from(&first, &user.temporary_id(), EXISTING_DEVICE, blob()),
         Response::PutIntro
     );
     published_from(&first, ATTACKERS[0]);

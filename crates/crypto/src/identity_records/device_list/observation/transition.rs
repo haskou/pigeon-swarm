@@ -6,7 +6,7 @@
 //! the caller applies the format ratchet of ADR 0014 section 2.9 first); the
 //! evidence test runs (step 2) and, if the list carries no evidence, the step
 //! ends **without verifying any signature**; otherwise both signatures are
-//! verified, `XEdDSA` first and ML-DSA-65 only if it passed, for any version
+//! verified, `XEdDSA` first and ML-DSA-87 only if it passed, for any version
 //! (step 3); then the evidence is classified against the fixed anchor and the
 //! set joined with the list (step 4, `step`).
 //!

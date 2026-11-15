@@ -90,6 +90,7 @@
 
 use std::{fs, io, path::Path};
 
+use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, AccountId},
     device::DeviceId,
@@ -423,12 +424,9 @@ fn check_seed(secrets: &Secrets, seed: &Seed) -> Result<(), ActivationError> {
     }
 }
 
-/// The account id of `seed`; a seed whose identity cannot be derived is a
-/// seed mismatch.
+/// The account id of `seed`, the one of both its keys; a seed whose keys
+/// cannot be derived is a seed mismatch.
 fn account_of(seed: &Seed) -> Result<AccountId, ActivationError> {
-    let identity = seed.identity().map_err(|_| ActivationError::SeedMismatch)?;
-    let public = identity
-        .public_key()
-        .map_err(|_| ActivationError::SeedMismatch)?;
-    Ok(AccountId::of(&public))
+    let keys = seed_account_keys(seed).map_err(|_| ActivationError::SeedMismatch)?;
+    Ok(*keys.account_id())
 }

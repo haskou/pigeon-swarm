@@ -188,6 +188,7 @@ async fn a_document_signed_with_a_post_quantum_key_other_than_the_seeds_is_refus
     let foreign_pq = foreign.identity_pq().unwrap();
     let doc = RecordSigner::conflicting_identity_doc_for_tests(
         &identity,
+        account.keys().unwrap(),
         &foreign_pq,
         FIRST_VERSION,
         network_ids(&[b"public".to_vec()]).unwrap(),

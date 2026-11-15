@@ -7,8 +7,10 @@
 use super::*;
 use crate::device_auth::DeviceAuthKey;
 use crate::keys::test_support::{base_key_bytes, with_group_order_added};
+use crate::mothers;
 use crate::prekeys::generate_prekeys_with_registration_id;
 use crate::registration_id::RegistrationId;
+use crate::safety_number::SafetyNumber;
 use crate::seed::Seed;
 use crate::session::fixture::{
     Party, SEED_A, SEED_B, SEED_C, binding_of, clock, receive_first, record_bytes, text_of,
@@ -75,7 +77,7 @@ fn the_unbound_message_lends_the_plaintext_that_bind_releases() {
     let unbound = open_from(
         &bob,
         &published.private,
-        &ProvisionalSender::held(&alice.contact),
+        &alice.held_sender(),
         &held,
         &first,
     )
@@ -87,7 +89,7 @@ fn the_unbound_message_lends_the_plaintext_that_bind_releases() {
         &alice.identity.public_key().unwrap()
     );
     let binding = binding_of(&unbound);
-    let bound = unbound.bind(&alice.contact, &binding).unwrap();
+    let bound = unbound.bind(&alice.peer(), &binding).unwrap();
     assert_eq!(*bound.plaintext, lent);
 }
 
@@ -101,18 +103,18 @@ fn a_first_message_from_an_unknown_sender_binds_and_the_session_answers() {
     let unbound = open_from(
         &bob,
         &published.private,
-        &ProvisionalSender::unknown(alice.contact.account_id(), alice.device_id),
+        &alice.unknown_sender(),
         &held,
         &first,
     )
     .unwrap();
     let binding = binding_of(&unbound);
-    let mut at_bob = unbound.bind(&alice.contact, &binding).unwrap().session;
+    let mut at_bob = unbound.bind(&alice.peer(), &binding).unwrap().session;
     let reply = at_bob.encrypt(b"hi alice").unwrap();
     assert_eq!(&**at_alice.decrypt(&reply).unwrap(), b"hi alice");
     // The session now lives at the address of the bound device.
     let held = vec![at_bob];
-    assert!(held.held_session(&alice.contact).unwrap().is_some());
+    assert!(held.held_session(&alice.peer()).unwrap().is_some());
 }
 
 // No effect before bind.
@@ -134,7 +136,7 @@ fn opening_changes_no_held_session_and_spends_no_prekey_and_a_dropped_message_le
     let unbound = open_from(
         &bob,
         &published.private,
-        &ProvisionalSender::held(&alice.contact),
+        &alice.held_sender(),
         &held,
         &second,
     )
@@ -200,7 +202,7 @@ fn a_prekey_message_without_a_valid_binding_leaves_the_stored_record_unchanged()
         let unbound = open_from(
             &bob,
             &published.private,
-            &ProvisionalSender::held(&alice.contact),
+            &alice.held_sender(),
             &held,
             &message,
         )
@@ -209,7 +211,7 @@ fn a_prekey_message_without_a_valid_binding_leaves_the_stored_record_unchanged()
         let refused = field_of_frame
             .as_deref()
             .map_or(Err(BindingError::Invalid), SessionBinding::from_bytes)
-            .and_then(|binding| unbound.bind(&alice.contact, &binding));
+            .and_then(|binding| unbound.bind(&alice.peer(), &binding));
         assert_eq!(refused.err(), Some(BindingError::Invalid), "{field:?}");
         assert_eq!(record_bytes(&held[0]), record_before);
     }
@@ -263,7 +265,7 @@ fn a_binding_for_another_base_key_is_refused() {
     let first_binding = open_from(
         &bob,
         &published.private,
-        &ProvisionalSender::held(&alice.contact),
+        &alice.held_sender(),
         &held,
         &for_first_state,
     )
@@ -293,22 +295,19 @@ fn a_binding_for_another_responder_device_is_refused() {
         .unwrap();
     let receiver = ReceiverDevice::new(
         &bob.identity,
+        &bob.keys,
         other_device_key,
         &published.private,
         &bob.seen,
-    );
-    let held = Vec::new();
-    let unbound = UnboundFirstMessage::open(
-        receiver,
-        &ProvisionalSender::held(&alice.contact),
-        &held,
-        &message,
-        clock(),
     )
     .unwrap();
+    let held = Vec::new();
+    let unbound =
+        UnboundFirstMessage::open(receiver, &alice.held_sender(), &held, &message, clock())
+            .unwrap();
     let binding = binding_of(&unbound);
     assert_eq!(
-        unbound.bind(&alice.contact, &binding).err(),
+        unbound.bind(&alice.peer(), &binding).err(),
         Some(BindingError::Invalid)
     );
 }
@@ -341,14 +340,14 @@ fn bind_refuses_a_device_that_is_not_the_claimed_account_and_id() {
         let unbound = open_from(
             &bob,
             &published.private,
-            &ProvisionalSender::held(&alice.contact),
+            &alice.held_sender(),
             &held,
             &message,
         )
         .unwrap();
         let binding = binding_of(&unbound);
         assert_eq!(
-            unbound.bind(&other.contact, &binding).err(),
+            unbound.bind(&other.peer(), &binding).err(),
             Some(BindingError::DeviceMismatch),
             "{why}"
         );
@@ -366,7 +365,11 @@ fn a_first_message_whose_identity_is_not_the_claimed_account_is_refused() {
     let refused = open_from(
         &bob,
         &published.private,
-        &ProvisionalSender::unknown(someone_else.contact.account_id(), DeviceId::new(1).unwrap()),
+        &ProvisionalSender::unknown(
+            &someone_else.public(),
+            &someone_else.claim(),
+            DeviceId::new(1).unwrap(),
+        ),
         &held,
         &message,
     );
@@ -411,7 +414,7 @@ fn a_replayed_first_message_changes_no_stored_record() {
     let replayed = open_from(
         &bob,
         &published.private,
-        &ProvisionalSender::held(&alice.contact),
+        &alice.held_sender(),
         &held,
         &first,
     );
@@ -448,13 +451,13 @@ fn a_list_that_changes_the_holder_reopens_on_the_new_holders_record() {
     let unbound = open_from(
         &bob,
         &published.private,
-        &ProvisionalSender::held(&old_holder.contact),
+        &old_holder.held_sender(),
         &held,
         &second,
     )
     .unwrap();
     let binding = binding_of(&unbound);
-    let mut result = unbound.bind(&new_holder.contact, &binding).unwrap().session;
+    let mut result = unbound.bind(&new_holder.peer(), &binding).unwrap().session;
     // The result continues the new holder's record: its older state opens the
     // message that was in flight.
     assert_eq!(
@@ -492,13 +495,13 @@ fn a_holder_change_to_a_device_without_a_record_reopens_on_an_empty_record() {
     let unbound = open_from(
         &bob,
         &published.private,
-        &ProvisionalSender::held(&old_holder.contact),
+        &old_holder.held_sender(),
         &held,
         &second,
     )
     .unwrap();
     let binding = binding_of(&unbound);
-    let mut result = unbound.bind(&new_holder.contact, &binding).unwrap().session;
+    let mut result = unbound.bind(&new_holder.peer(), &binding).unwrap().session;
 
     // The result starts from an empty record: nothing of the old holder's
     // states carried over, so its in-flight message does not open.
@@ -582,7 +585,7 @@ fn a_ratchet_message_is_not_a_first_message() {
     let refused = open_from(
         &alice,
         &published.private,
-        &ProvisionalSender::held(&bob.contact),
+        &bob.held_sender(),
         &held,
         &ratchet,
     );
@@ -594,7 +597,7 @@ fn input_past_the_limit_or_that_does_not_parse_is_refused_before_any_work() {
     let (alice, bob) = alice_and_bob();
     let published = bob.publish();
     let held = Vec::new();
-    let sender = ProvisionalSender::held(&alice.contact);
+    let sender = alice.held_sender();
     let too_large = vec![3_u8; MAX_CIPHERTEXT_BYTES + 1];
     assert_eq!(
         open_from(&bob, &published.private, &sender, &held, &too_large).err(),
@@ -617,7 +620,7 @@ fn input_past_the_limit_or_that_does_not_parse_is_refused_before_any_work() {
 fn a_message_to_a_temporary_linking_identity_is_never_opened_by_the_inbox_path() {
     let (primary, linked) = alice_and_bob();
     let temporary = Seed::from_provisioning(SEED_C).unwrap().identity().unwrap();
-    let temporary_account = AccountId::of(&temporary.public_key().unwrap());
+    let temporary_id = LinkingTemporaryId::of(&temporary.public_key().unwrap());
     let (temporary_bundle, temporary_private) = generate_prekeys_with_registration_id(
         &temporary,
         DeviceId::new(1).unwrap(),
@@ -627,9 +630,10 @@ fn a_message_to_a_temporary_linking_identity_is_never_opened_by_the_inbox_path()
     .unwrap();
     let mut provisioning = Session::initiate_unbound_for_test(
         &primary.identity,
+        &primary.keys,
         primary.device_id,
         RegistrationId::generate(),
-        &temporary_account,
+        temporary_id.as_bytes(),
         &temporary_bundle,
         clock(),
     );
@@ -639,10 +643,7 @@ fn a_message_to_a_temporary_linking_identity_is_never_opened_by_the_inbox_path()
     // the message is not for it and does not open, so no session can come of it.
     let own_prekeys = linked.publish().private;
     let held = Vec::new();
-    for sender in [
-        ProvisionalSender::held(&primary.contact),
-        ProvisionalSender::unknown(primary.contact.account_id(), primary.device_id),
-    ] {
+    for sender in [primary.held_sender(), primary.unknown_sender()] {
         let refused = open_from(&linked, &own_prekeys, &sender, &held, &message);
         assert!(
             matches!(
@@ -655,8 +656,9 @@ fn a_message_to_a_temporary_linking_identity_is_never_opened_by_the_inbox_path()
     // Control: the temporary identity's own flow opens it (only that flow does).
     let mut linking = Session::accept_unbound_for_test(
         &temporary,
+        temporary_id.as_bytes(),
         &temporary_private,
-        primary.contact.account_id(),
+        &primary.keys,
         primary.device_id,
         clock(),
     );
@@ -678,7 +680,7 @@ fn every_session_starting_message_of_one_start_names_the_same_base_key() {
         let unbound = open_from(
             &bob,
             &published.private,
-            &ProvisionalSender::held(&alice.contact),
+            &alice.held_sender(),
             &held,
             &sealed,
         )
@@ -687,4 +689,94 @@ fn every_session_starting_message_of_one_start_names_the_same_base_key() {
     }
     assert_eq!(base_keys[0], base_keys[1]);
     assert_eq!(base_keys[1], base_keys[2]);
+}
+
+// AccountId v2: one classical key belongs to many accounts (spec section
+// 3.13.7). The twin below shares Alice's classical key and device id and has
+// another PQ key: the conflicting signer's mode (b), which no product path
+// mints and a holder of Alice's classical private key can.
+
+/// Alice, Bob, and the twin account of Alice's classical key.
+fn alice_bob_and_twin() -> (Party, Party, Party) {
+    let alice = Party::of(mothers::provisioning_a(), 1);
+    let twin = Party::sharing_the_classical_key_of(
+        mothers::provisioning_a(),
+        mothers::provisioning_c(),
+        1,
+    );
+    assert_eq!(twin.public(), alice.public());
+    assert_eq!(twin.device_id, alice.device_id);
+    assert_ne!(twin.keys.account_id(), alice.keys.account_id());
+    (alice, Party::of(mothers::provisioning_b(), 2), twin)
+}
+
+/// The identity and device-id halves of the check pass for the twin's device;
+/// only the account half refuses it, before the binding is read.
+#[test]
+fn a_first_message_bound_to_a_device_of_another_account_is_refused_with_device_mismatch() {
+    let (alice, bob, twin) = alice_bob_and_twin();
+    let published = bob.publish();
+    let mut at_alice = alice.initiate(&bob, &published, clock());
+    let first = alice.send_first(&mut at_alice, b"hello bob");
+    let held = Vec::new();
+    let sender = alice.unknown_sender();
+
+    let unbound = open_from(&bob, &published.private, &sender, &held, &first).unwrap();
+    let binding = binding_of(&unbound);
+    assert_eq!(
+        unbound.bind(&twin.peer(), &binding).err(),
+        Some(BindingError::DeviceMismatch)
+    );
+    // Control: the sender's own device binds the same message.
+    let unbound = open_from(&bob, &published.private, &sender, &held, &first).unwrap();
+    assert!(unbound.bind(&alice.peer(), &binding).is_ok());
+}
+
+/// Alice's real classical key with the claim of another PQ key names the twin,
+/// not the held holder; the twin's key with Alice's claim names Alice, not the
+/// twin's holder.
+#[test]
+fn a_held_provisional_sender_whose_claim_names_another_account_is_refused() {
+    let (alice, _, twin) = alice_bob_and_twin();
+    assert_eq!(
+        ProvisionalSender::held(&alice.contact, &alice.public(), &twin.claim()).err(),
+        Some(CryptoError::UntrustedIdentity)
+    );
+    assert_eq!(
+        ProvisionalSender::held(&twin.contact, &twin.public(), &alice.claim()).err(),
+        Some(CryptoError::UntrustedIdentity)
+    );
+    assert!(ProvisionalSender::held(&alice.contact, &alice.public(), &alice.claim()).is_ok());
+}
+
+/// Two accounts with one classical key: two store addresses, two sessions and
+/// two safety numbers, and neither account's key is expected at the other's
+/// address.
+#[test]
+fn two_accounts_sharing_a_classical_key_are_two_peers() {
+    let (alice, bob, twin) = alice_bob_and_twin();
+    let addresses = [
+        alice.peer().address().unwrap(),
+        twin.peer().address().unwrap(),
+    ];
+    assert_ne!(addresses[0], addresses[1]);
+
+    let published = bob.publish();
+    for (sender, own, other) in [
+        (&alice, &addresses[0], &addresses[1]),
+        (&twin, &addresses[1], &addresses[0]),
+    ] {
+        let mut at_sender = sender.initiate(&bob, &published, clock());
+        let first = sender.send_first(&mut at_sender, b"hello bob");
+        let at_bob = receive_first(&bob, &published.private, sender, &Vec::new(), &first)
+            .unwrap()
+            .session;
+        assert_eq!(&at_bob.remote, own);
+        assert_eq!(at_bob.identity.expected_key(own), Some(&sender.public()));
+        assert_eq!(at_bob.identity.expected_key(other), None);
+    }
+
+    let with_alice = SafetyNumber::between(&bob.keys, &alice.keys).unwrap();
+    let with_twin = SafetyNumber::between(&bob.keys, &twin.keys).unwrap();
+    assert_ne!(with_alice.digits(), with_twin.digits());
 }

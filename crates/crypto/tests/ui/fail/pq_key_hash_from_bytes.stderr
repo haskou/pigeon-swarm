@@ -1,0 +1,27 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/pq_key_hash_from_bytes.rs:6:37
+  |
+6 |     let _ = IdentityPqKeyHash::from([0_u8; 32]);
+  |             ----------------------- ^^^^^^^^^^ expected `IdentityPqKeyHash`, found `[u8; 32]`
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> $RUST/core/src/convert/mod.rs
+
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui/fail/pq_key_hash_from_bytes.rs:7:13
+  |
+7 |     let _ = IdentityPqKeyHash([0_u8; 32]);
+  |             ^^^^^^^^^^^^^^^^^
+  |
+  = note: a struct named `IdentityPqKeyHash` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> src/account.rs
+  |
+  | pub struct IdentityPqKeyHash([u8; PQ_KEY_HASH_LEN]);
+  |                              ^^^^^^^^^^^^^^^^^^^^^ private field
+help: you might have meant to use the `of` associated function
+  |
+7 |     let _ = IdentityPqKeyHash::of([0_u8; 32]);
+  |                              ++++

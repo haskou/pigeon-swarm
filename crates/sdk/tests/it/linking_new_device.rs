@@ -36,7 +36,11 @@ use std::{
     time::Duration,
 };
 
-use pigeon_core::{account::Account, registration::network_ids};
+use pigeon_core::{
+    account::Account,
+    envelope::{Envelope, TEMPORARY_SENDER_CLAIM},
+    registration::network_ids,
+};
 use pigeon_crypto::{
     account::ACCOUNT_ID_LEN,
     clock::Clock,
@@ -808,6 +812,24 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
         .await
         .expect("registered at the own node");
     assert_eq!(blobs.len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reply_of_a_temporary_identity_carries_the_zero_claim() {
+    let scene = Scene::replied().await;
+    let blobs = scene.world.reply_mailbox().await;
+    let [blob] = blobs.as_slice() else {
+        panic!("one reply expected, got {}", blobs.len());
+    };
+    // The temporary identity has no PQ key: its one reply claims the fixed
+    // all-zero value, so one reply has one header (ADR 0025 section 2.8.4).
+    let envelope = Envelope::decode(blob).unwrap();
+    assert_eq!(envelope.sender_claim, TEMPORARY_SENDER_CLAIM);
+    assert_eq!(envelope.sender_claim.as_bytes(), &[0; 32]);
+    let mut device = scene.existing_device.lock().await;
+    let pending = device.pending().expect("pending");
+    assert_eq!(&envelope.sender_identity, pending.temporary_identity_key());
+    assert_eq!(envelope.sender_device, DeviceId::new(1).unwrap());
 }
 
 #[tokio::test(flavor = "multi_thread")]

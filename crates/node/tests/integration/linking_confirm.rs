@@ -286,7 +286,7 @@ fn published_with_a_blob(node: &IntroNode) -> Invitation {
         Response::PublishLinkingBundle
     );
     assert_eq!(
-        invitations::deliver_blob(node, &invitation.account_id()),
+        invitations::deliver_blob(node, &invitation.temporary_id()),
         Response::PutIntro
     );
     invitation
@@ -323,7 +323,7 @@ fn a_refused_confirm_does_the_same_work_whether_the_queue_is_bound_or_not() {
     let closed = published_with_a_blob(&node);
     assert_eq!(invitations::close(&node, &closed), Response::CloseLinking);
     assert_eq!(
-        refused_confirm(&node, &closed.account_id()),
+        refused_confirm(&node, &closed.temporary_id()),
         bound_work,
         "confirm: queue closed"
     );
@@ -334,7 +334,7 @@ fn a_refused_confirm_does_the_same_work_whether_the_queue_is_bound_or_not() {
     invitations::advance_ms(&node, LIFETIME_MS);
     assert_eq!(invitations::read(&node, &expired), denied());
     assert_eq!(
-        refused_confirm(&node, &expired.account_id()),
+        refused_confirm(&node, &expired.temporary_id()),
         bound_work,
         "confirm: queue expired"
     );

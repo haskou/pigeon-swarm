@@ -18,21 +18,15 @@
 use std::hint::black_box;
 
 use pigeon_proto::identity_records::{
-    ACCOUNT_ID_BYTES, DeviceEntry, DeviceList, DeviceState, RecordEncodingError, RecordSignature,
+    ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry,
+    DeviceList, DeviceState, POST_QUANTUM_SIGNATURE_BYTES, RecordEncodingError, RecordSignature,
     Signed,
 };
 
 use super::decision::peek;
 
-/// Length of a device authentication public key on the wire: type byte and 32
-/// bytes of point.
-const KEY_BYTES: usize = 33;
 /// The type byte of a curve public key (ADR 0001 section 2.9).
 const CURVE_KEY_TYPE: u8 = 0x05;
-/// Length of the classical signature of a list.
-const CLASSICAL_SIGNATURE_BYTES: usize = 64;
-/// Length of the post-quantum signature of a list.
-const POST_QUANTUM_SIGNATURE_BYTES: usize = 3_309;
 
 /// An encoded `DeviceList` of made-up devices, copied and decoded again for
 /// every lookup of an account the node holds no list for. See the module
@@ -56,7 +50,7 @@ impl StandInListRecord {
                 let device_id = u8::try_from(index).map_err(|_| {
                     RecordEncodingError::InvalidDeviceId(u32::try_from(index).unwrap_or(u32::MAX))
                 })?;
-                let mut auth_public_key = [0_u8; KEY_BYTES];
+                let mut auth_public_key = [0_u8; DEVICE_AUTH_PUBLIC_KEY_BYTES];
                 auth_public_key[0] = CURVE_KEY_TYPE;
                 auth_public_key[1] = device_id;
                 Ok(DeviceEntry {
@@ -97,9 +91,46 @@ impl StandInListRecord {
 
 #[cfg(test)]
 mod tests {
+    use pigeon_crypto::device::DeviceId;
+    use pigeon_crypto::device_auth::DeviceAuthKey;
+    use pigeon_crypto::identity_records::RecordSigner;
     use pigeon_crypto::identity_records::device_join::stand_in::StandInDeviceJoin;
+    use pigeon_crypto::identity_records::device_list::DeviceSet;
+    use pigeon_crypto::mothers;
 
     use super::*;
+
+    /// A real `DeviceList` of test account A, version 1, listing `device_count`
+    /// devices with real keys, dual-signed (`XEdDSA` and ML-DSA-87).
+    fn real_list(device_count: usize) -> Vec<u8> {
+        let seed = mothers::seed_a().unwrap();
+        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+        let mut devices = DeviceSet::new();
+        for index in 1..=device_count {
+            let device_id = DeviceId::new(u8::try_from(index).unwrap()).unwrap();
+            let key = DeviceAuthKey::generate_for_tests()
+                .unwrap()
+                .public_key()
+                .unwrap();
+            devices.add(device_id, key).unwrap();
+        }
+        RecordSigner::new(&identity, &identity_pq)
+            .unwrap()
+            .device_list(1, &devices)
+            .unwrap()
+    }
+
+    /// Equal work (ADR 0021 section 2.14): the miss copies and decodes as many
+    /// bytes as the hit, so the stand-in carries an ML-DSA-87 signature of the
+    /// real length.
+    #[test]
+    fn the_stand_in_list_has_the_encoded_length_of_a_real_ml_dsa_87_list() {
+        let device_count = StandInDeviceJoin::TYPICAL_DEVICE_COUNT;
+
+        let stand_in = StandInListRecord::new(device_count).unwrap();
+
+        assert_eq!(stand_in.encoded.len(), real_list(device_count).len());
+    }
 
     #[test]
     fn the_stand_in_record_decodes_with_the_entries_of_the_typical_account() {

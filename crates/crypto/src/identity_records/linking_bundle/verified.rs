@@ -20,7 +20,7 @@ use pigeon_proto::mailbox_v1::{IntroQueueKey, LINKING_BUNDLE_DOMAIN, LinkingBund
 use super::bundle::{Fields, LinkingBundle};
 use super::error::LinkingBundleError;
 use super::fingerprint::LinkingFingerprint;
-use crate::account::AccountId;
+use super::temporary_id::LinkingTemporaryId;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::identity::IdentityPublicKey;
@@ -65,7 +65,7 @@ struct CheckedKeys {
 #[derive(Clone)]
 pub struct CanonicalLinkingBundle {
     bundle: LinkingBundle,
-    account_id: AccountId,
+    temporary_id: LinkingTemporaryId,
     keys: CheckedKeys,
 }
 
@@ -90,26 +90,27 @@ impl CanonicalLinkingBundle {
     /// Checks the three curve keys for canonical form (ADR 0001 section 2.9),
     /// then derives the account id from the checked identity key. The
     /// canonical check comes first and nothing is hashed before it, so one
-    /// identity has one `AccountId`. Reached through
+    /// identity has one temporary id. Reached through
     /// [`LinkingBundle::check_keys`], which is where a caller finds it; the
     /// private fields of this type are why the body lives here.
     pub(super) fn from_bundle(bundle: LinkingBundle) -> Result<Self, LinkingBundleError> {
         let keys = CheckedKeys::of(bundle.fields())?;
-        let account_id = AccountId::of(&keys.identity);
+        let temporary_id = LinkingTemporaryId::of(&keys.identity);
         Ok(Self {
             bundle,
-            account_id,
+            temporary_id,
             keys,
         })
     }
 }
 
 impl CanonicalLinkingBundle {
-    /// The account derived from the identity key: `SHA-256("pigeon.account-id.v1"
-    /// || identity key)`. Not received from anyone.
+    /// The temporary id derived from the identity key:
+    /// `SHA-256("pigeon.account-id.v1" || identity key)` (spec section 3.13.7).
+    /// Not received from anyone, and never an `AccountId`.
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
-        &self.account_id
+    pub const fn temporary_id(&self) -> &LinkingTemporaryId {
+        &self.temporary_id
     }
 
     /// The exact bytes, for the node's byte-identical retry comparison
@@ -137,7 +138,7 @@ impl CanonicalLinkingBundle {
     pub fn verify(self) -> Result<VerifiedLinkingBundle, LinkingBundleError> {
         let fields = self.bundle.fields();
         let identity = &self.keys.identity;
-        let signed_message = signed_message(&self.account_id, fields);
+        let signed_message = signed_message(&self.temporary_id, fields);
         let checks: [(&[u8], &[u8; 64]); 3] = [
             (&signed_message, &fields.bundle_signature),
             (
@@ -156,20 +157,20 @@ impl CanonicalLinkingBundle {
         }
         Ok(VerifiedLinkingBundle {
             bundle: self.bundle,
-            account_id: self.account_id,
+            temporary_id: self.temporary_id,
             keys: self.keys,
         })
     }
 }
 
-/// `pigeon.linking-bundle.v1 || account_id (32) || bundle[0 .. 1817]`, 1 873
+/// `pigeon.linking-bundle.v1 || temporary id (32) || bundle[0 .. 1817]`, 1 873
 /// bytes, rebuilt from the parsed fields (ADR 0025 §2.3, ADR 0011 §2.1).
-pub(super) fn signed_message(account_id: &AccountId, fields: &Fields) -> Vec<u8> {
+pub(super) fn signed_message(temporary_id: &LinkingTemporaryId, fields: &Fields) -> Vec<u8> {
     let signed_part = fields.signed_part();
     let mut message =
         Vec::with_capacity(LINKING_BUNDLE_DOMAIN.len() + ACCOUNT_ID_BYTES + signed_part.len());
     message.extend_from_slice(LINKING_BUNDLE_DOMAIN);
-    message.extend_from_slice(account_id.as_bytes());
+    message.extend_from_slice(temporary_id.as_bytes());
     message.extend_from_slice(&signed_part);
     message
 }
@@ -185,7 +186,7 @@ pub(super) fn signed_message(account_id: &AccountId, fields: &Fields) -> Vec<u8>
 #[derive(Clone)]
 pub struct VerifiedLinkingBundle {
     bundle: LinkingBundle,
-    account_id: AccountId,
+    temporary_id: LinkingTemporaryId,
     keys: CheckedKeys,
 }
 
@@ -224,16 +225,17 @@ impl VerifiedLinkingBundle {
             return Err(LinkingBundleError::FingerprintMismatch);
         }
         let canonical = bundle.check_keys()?;
-        if canonical.account_id.as_bytes() != code_account_id {
+        if canonical.temporary_id.as_bytes() != code_account_id {
             return Err(LinkingBundleError::AccountMismatch);
         }
         canonical.verify()
     }
 
-    /// The temporary account: the hash of the identity key, derived.
+    /// The temporary id: the hash of the identity key, derived (spec section
+    /// 3.13.7). Never an `AccountId`.
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
-        &self.account_id
+    pub const fn temporary_id(&self) -> &LinkingTemporaryId {
+        &self.temporary_id
     }
 
     /// The temporary device id, always [`LINKING_DEVICE_ID`].
@@ -247,7 +249,7 @@ impl VerifiedLinkingBundle {
     /// `LINKING_CLOSE` challenge.
     #[must_use]
     pub fn intro_queue_key(&self) -> IntroQueueKey {
-        intro_queue_key(self.account_id.as_bytes(), LINKING_DEVICE_ID)
+        intro_queue_key(self.temporary_id.as_bytes(), LINKING_DEVICE_ID)
     }
 
     /// The temporary identity public key.

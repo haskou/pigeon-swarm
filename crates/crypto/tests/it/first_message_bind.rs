@@ -13,7 +13,7 @@ use crate::support;
 use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::{BindingError, SessionBinding};
-use pigeon_crypto::session::first_message::{ProvisionalSender, UnboundFirstMessage};
+use pigeon_crypto::session::first_message::UnboundFirstMessage;
 use support::{Peer, SEED_V1, SEED_V2, clock};
 
 /// Length of the binding field at the start of core's frame.
@@ -43,24 +43,20 @@ fn the_whole_flow_through_the_public_api_ends_in_a_two_way_session() {
     let held: Vec<Session> = Vec::new();
     let receiver = pigeon_crypto::session::first_message::ReceiverDevice::new(
         &bob.identity,
+        &bob.keys,
         bob.device_key.public_key().expect("public key"),
         &published.private,
         &bob.seen,
-    );
-    let unbound = UnboundFirstMessage::open(
-        receiver,
-        &ProvisionalSender::held(&alice.contact),
-        &held,
-        &first,
-        clock(),
     )
-    .expect("opens on copies");
+    .expect("own keys");
+    let unbound = UnboundFirstMessage::open(receiver, &alice.held_sender(), &held, &first, clock())
+        .expect("opens on copies");
     // Core unpads and parses the frame from the lent bytes; this test's frame is
     // the binding field and the payload.
     let (field, payload) = unbound.untrusted_plaintext().split_at(BINDING_BYTES);
     assert_eq!(payload, b"hello bob");
     let binding = SessionBinding::from_bytes(field).expect("64 bytes");
-    let bound = unbound.bind(&alice.contact, &binding).expect("binds");
+    let bound = unbound.bind(&alice.peer(), &binding).expect("binds");
     assert_eq!(&bound.plaintext[BINDING_BYTES..], b"hello bob");
 
     let mut at_bob = bound.session;

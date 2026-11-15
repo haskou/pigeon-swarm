@@ -112,9 +112,9 @@ impl Person {
             .unwrap()
     }
 
-    /// An `IdentityDoc` for this account's identity key, signed with the
-    /// ML-DSA-65 key of `other` (the test-only signer: a signer refuses keys
-    /// of two seeds).
+    /// The conflict `IdentityDoc` (mode (a)) of this account: its identity
+    /// key with the ML-DSA-87 key of `other`, signed by both (the test-only
+    /// signer: a signer refuses keys of two seeds).
     fn identity_doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
         let (identity, identity_pq) = (
             self.account.identity().unwrap(),
@@ -122,6 +122,7 @@ impl Person {
         );
         RecordSigner::conflicting_identity_doc_for_tests(
             &identity,
+            self.account.keys().unwrap(),
             &identity_pq,
             version,
             network_ids(&[b"public".to_vec()]).unwrap(),
@@ -143,9 +144,9 @@ impl Person {
         .unwrap()
     }
 
-    /// A `DeviceList` listing the first device, signed with the identity key
-    /// of this account and the ML-DSA-65 key of `other` (the test-only
-    /// signer).
+    /// A `DeviceList` (mode (a)) listing the first device, signed with the
+    /// identity key of this account and the ML-DSA-87 key of `other` (the
+    /// test-only signer).
     fn device_list_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
         let (identity, identity_pq) = (
             self.account.identity().unwrap(),
@@ -153,6 +154,7 @@ impl Person {
         );
         RecordSigner::conflicting_device_list_for_tests(
             &identity,
+            self.account.keys().unwrap(),
             &identity_pq,
             version,
             &self.first_device(),
@@ -401,15 +403,16 @@ fn a_newer_identity_doc_with_another_post_quantum_key_is_refused() {
     )
     .unwrap();
 
-    // A document and a list that agree with each other, so only the pin of the
-    // published key can refuse them.
+    // The account's identity key with another PQ key names another account
+    // (spec section 3.13.7): refused at the `AccountId` step, before the pin
+    // of the published key and before any signature.
     let swapped = alice.identity_doc_with_pq_key_of(&bob, 2);
     let list = alice.device_list_with_pq_key_of(&bob, 2);
     let result = keep(&profile, &alice, &swapped, &list);
 
     assert_eq!(
         result.err(),
-        Some(SdkError::OwnRecordInvalid(RecordError::PinnedKeyChanged))
+        Some(SdkError::OwnRecordInvalid(RecordError::WrongAccount))
     );
     assert_eq!(held(&profile, &alice).identity_doc().version(), 1);
 }

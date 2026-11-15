@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use super::error::ProvisioningError;
 use super::plaintext::frame_range;
-use crate::account::AccountId;
+use crate::account::claim::ClaimedPqKeyHash;
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::error::CryptoError;
@@ -21,6 +21,7 @@ use crate::secret_payload::SecretPayload;
 use crate::session::Session;
 use crate::session::binding::SessionBinding;
 use crate::session::first_message::{HeldSessions, ProvisionalSender, UnboundFirstMessage};
+use crate::session::peer::SessionPeer;
 use crate::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 
 /// The temporary device holds no session: every provisioning opens on an
@@ -28,7 +29,7 @@ use crate::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 struct NoHeldSessions;
 
 impl HeldSessions for NoHeldSessions {
-    fn held_session(&self, _device: &RemoteDevice) -> Result<Option<&Session>, CryptoError> {
+    fn held_session(&self, _peer: &SessionPeer) -> Result<Option<&Session>, CryptoError> {
         Ok(None)
     }
 }
@@ -93,9 +94,11 @@ impl<'a> UnboundProvisioning<'a> {
     /// [`PROVISIONING_PLAINTEXT_BYTES`](super::plaintext::PROVISIONING_PLAINTEXT_BYTES)
     /// in canonical padding.
     ///
-    /// `sender_account_id` and `sender_device_id` are the sender the envelope
-    /// names; libsignal refuses a message whose identity key is not that
-    /// account's.
+    /// `sender_identity`, `sender_claim` and `sender_device_id` are the sender
+    /// the envelope names: the claimed account is computed from the key and the
+    /// claim, libsignal refuses a message whose identity key is not
+    /// `sender_identity`, and `bind` confirms the claim against the verified
+    /// initiator.
     ///
     /// # Errors
     ///
@@ -110,12 +113,13 @@ impl<'a> UnboundProvisioning<'a> {
     /// canonical 256 KiB padding.
     pub fn open(
         identity: &'a TemporaryIdentity,
-        sender_account_id: &AccountId,
+        sender_identity: &IdentityPublicKey,
+        sender_claim: &ClaimedPqKeyHash,
         sender_device_id: DeviceId,
         ciphertext: &[u8],
         clock: Arc<dyn Clock>,
     ) -> Result<Self, ProvisioningError> {
-        let sender = ProvisionalSender::unknown(sender_account_id, sender_device_id);
+        let sender = ProvisionalSender::unknown(sender_identity, sender_claim, sender_device_id);
         let message = UnboundFirstMessage::open(
             identity.receiver(),
             &sender,
@@ -149,7 +153,7 @@ impl<'a> UnboundProvisioning<'a> {
 
     /// Verifies the CB1 `binding` of the frame for `initiator`, the active
     /// holder of the claimed device id in the sender's verified `DeviceList`
-    /// of the frame, with the temporary device as the responder (N2; V1 to
+    /// of the frame with the keys of the sender's verified `IdentityDoc`, with the temporary device as the responder (N2; V1 to
     /// V5), and only then releases the plaintext. The base key of the
     /// provisioning joins the identity's seen set, so the same provisioning
     /// opened again is refused.
@@ -165,7 +169,7 @@ impl<'a> UnboundProvisioning<'a> {
     /// set cannot be written.
     pub fn bind(
         self,
-        initiator: &RemoteDevice,
+        initiator: &SessionPeer,
         binding: &SessionBinding,
     ) -> Result<BoundProvisioning, ProvisioningError> {
         let sender_identity = *self.message.sender_identity_key();
@@ -194,7 +198,7 @@ pub struct BoundProvisioning {
     plaintext: Zeroizing<Vec<u8>>,
     frame: Range<usize>,
     session: Session,
-    initiator: RemoteDevice,
+    initiator: SessionPeer,
     sender_identity: IdentityPublicKey,
     replied: bool,
 }
@@ -218,7 +222,7 @@ impl BoundProvisioning {
     /// The existing device the binding verified for.
     #[must_use]
     pub const fn initiator(&self) -> &RemoteDevice {
-        &self.initiator
+        self.initiator.device()
     }
 
     /// The identity key libsignal authenticated in the message.
@@ -246,15 +250,14 @@ impl BoundProvisioning {
         if self.replied {
             return Err(ProvisioningError::AlreadySealed);
         }
-        let Some(entry) = initiator_devices
-            .active_device(self.initiator.device_id())
-            .filter(|entry| *entry == self.initiator)
-        else {
+        if initiator_devices.active_device(self.initiator.device().device_id())
+            != Some(*self.initiator.device())
+        {
             return Err(ProvisioningError::InitiatorNotActive);
-        };
+        }
         // The one route from the `0x01` of `bind` to the send: R3 just passed.
         self.session
-            .confirm_send_ready(&entry)
+            .confirm_send_ready(&self.initiator)
             .map_err(|_| ProvisioningError::InitiatorNotActive)?;
         let ciphertext = reply.encrypt(&mut self.session)?;
         self.replied = true;

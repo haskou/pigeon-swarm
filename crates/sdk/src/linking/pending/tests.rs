@@ -23,7 +23,7 @@ fn the_secret_fields_of_the_pending_linking_are_wiped_holders() {
             own_account: _,
             own_device: _,
             session: _,
-            temporary_account: _,
+            temporary_id: _,
             temporary_identity_key: _,
             temporary_device_key: _,
             sent_at: _,

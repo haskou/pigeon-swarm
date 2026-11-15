@@ -10,7 +10,7 @@ use super::layout::{IMAGE_NONE, STATE_LISTED, STATE_REVOKED};
 use super::*;
 
 fn signature() -> RecordSignature {
-    RecordSignature::new([0xc1; 64], Box::new([0xd2; 3309]))
+    RecordSignature::new([0xc1; 64], Box::new([0xd2; 4627]))
 }
 
 fn network(bytes: &[u8]) -> NetworkId {
@@ -22,7 +22,7 @@ fn identity_doc() -> IdentityDoc {
         account_id: [0xa1; 32],
         version: 7,
         identity_public_key: [0x05; 33],
-        identity_pq_public_key: Box::new([0xb2; 1952]),
+        identity_pq_public_key: Box::new([0xb2; 2592]),
         network_ids: vec![network(b"family"), network(b"public")],
     }
 }
@@ -227,7 +227,7 @@ fn fields_out_of_order_are_refused_as_not_canonical() {
         version: 3,
         devices: Vec::new(),
         classical_signature: vec![0xc1; 64],
-        post_quantum_signature: vec![0xd2; 3309],
+        post_quantum_signature: vec![0xd2; 4627],
     };
     let canonical = encoded(&wire_record);
     assert!(Signed::<DeviceList>::decode(&canonical).is_ok());
@@ -315,11 +315,11 @@ fn every_fixed_length_field_is_checked_exactly() {
         ),
         (
             wire::IdentityDoc {
-                identity_pq_public_key: vec![0xb2; 1951],
+                identity_pq_public_key: vec![0xb2; 2591],
                 ..base.clone()
             },
             RecordField::IdentityPqPublicKey,
-            1951,
+            2591,
         ),
         (
             wire::IdentityDoc {
@@ -331,11 +331,11 @@ fn every_fixed_length_field_is_checked_exactly() {
         ),
         (
             wire::IdentityDoc {
-                post_quantum_signature: vec![0xd2; 3310],
+                post_quantum_signature: vec![0xd2; 4628],
                 ..base
             },
             RecordField::PostQuantumSignature,
-            3310,
+            4628,
         ),
     ];
     for (message, field, len) in cases {
@@ -349,7 +349,7 @@ fn every_fixed_length_field_is_checked_exactly() {
 
 #[test]
 fn a_record_with_only_one_signature_is_refused() {
-    for (classical, post_quantum) in [(vec![0xc1; 64], Vec::new()), (Vec::new(), vec![0xd2; 3309])]
+    for (classical, post_quantum) in [(vec![0xc1; 64], Vec::new()), (Vec::new(), vec![0xd2; 4627])]
     {
         let message = wire::Profile {
             account_id: vec![0xa1; 32],
@@ -370,7 +370,7 @@ fn the_signature_fields_swapped_are_refused_by_their_lengths() {
     let message = wire::Profile {
         account_id: vec![0xa1; 32],
         version: 1,
-        classical_signature: vec![0xd2; 3309],
+        classical_signature: vec![0xd2; 4627],
         post_quantum_signature: vec![0xc1; 64],
         ..Default::default()
     };
@@ -378,9 +378,24 @@ fn the_signature_fields_swapped_are_refused_by_their_lengths() {
         Signed::<Profile>::decode(&encoded(&message)),
         Err(RecordEncodingError::FieldLength {
             field: RecordField::ClassicalSignature,
-            len: 3309
+            len: 4627
         })
     );
+}
+
+// ------------------------------------------------------------ ML-DSA-87 lengths
+
+/// FIPS 204 table 2: an ML-DSA-87 public key is 2 592 bytes (the PQ identity
+/// key of spec §3.13.7). The literal is the standard's, not the constant's.
+#[test]
+fn the_identity_pq_key_length_is_the_ml_dsa_87_length() {
+    assert_eq!(IDENTITY_PQ_PUBLIC_KEY_BYTES, 2592);
+}
+
+/// FIPS 204 table 2: an ML-DSA-87 signature is 4 627 bytes.
+#[test]
+fn the_post_quantum_signature_length_is_the_ml_dsa_87_length() {
+    assert_eq!(POST_QUANTUM_SIGNATURE_BYTES, 4627);
 }
 
 // ------------------------------------------------------------ IdentityDoc
@@ -475,7 +490,7 @@ fn device_list_wire(devices: Vec<wire::DeviceEntry>) -> wire::DeviceList {
         version: 3,
         devices,
         classical_signature: vec![0xc1; 64],
-        post_quantum_signature: vec![0xd2; 3309],
+        post_quantum_signature: vec![0xd2; 4627],
     }
 }
 
@@ -578,7 +593,7 @@ fn profile_wire() -> wire::Profile {
         account_id: vec![0xa1; 32],
         version: 1,
         classical_signature: vec![0xc1; 64],
-        post_quantum_signature: vec![0xd2; 3309],
+        post_quantum_signature: vec![0xd2; 4627],
         ..Default::default()
     }
 }
@@ -864,7 +879,7 @@ fn the_signed_messages_follow_the_documented_layouts() {
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&7_u64.to_be_bytes());
     expected.extend_from_slice(&[0x05; 33]);
-    expected.extend_from_slice(&[0xb2; 1952]);
+    expected.extend_from_slice(&[0xb2; 2592]);
     expected.extend_from_slice(&[2, 6]);
     expected.extend_from_slice(b"family");
     expected.push(6);
@@ -985,7 +1000,7 @@ fn debug_forms_carry_no_key_signature_name_or_image_bytes() {
         signed(profile())
     );
     assert!(printed.contains("classical_len: 64"));
-    assert!(printed.contains("post_quantum_len: 3309"));
+    assert!(printed.contains("post_quantum_len: 4627"));
     assert!(printed.contains("a1a1a1a1.."));
     assert!(!printed.contains("Alice"));
     assert!(!printed.contains("178")); // 0xb2, a PQ key byte, in decimal

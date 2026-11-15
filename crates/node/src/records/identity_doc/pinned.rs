@@ -65,7 +65,7 @@ pub(in crate::records) fn check_keys(
 
 /// What a received `IdentityDoc` must pass before the node spends any signature
 /// on it, **including the one that verifies the stored document** (PS-397, spec
-/// 4.5): the account its own identity key hashes to, the form of its ML-DSA key,
+/// 4.5): the account its own two keys hash to, the form of its ML-DSA key,
 /// and the ML-DSA key pinned by the stored document, compared as bytes. `None`
 /// when it passes all three.
 ///

@@ -2,10 +2,10 @@
 //! The account number of the new device at step 3 (spec sections 3.2 and 3.6.4;
 //! ADR 0025 sections 2.8.3, 2.8.4 and 2.7): the check code of the account the
 //! accepted provisioning carries, never the step-2 check code of the temporary
-//! account. The test whose linking is `Waiting` needs a real node and is in
+//! id. The test whose linking is `Waiting` needs a real node and is in
 //! `tests/it/linking_new_device/observer.rs`.
 
-use pigeon_crypto::account::AccountId;
+use pigeon_core::account::seed_account_keys;
 
 use super::{Existing, LinkingState, Scene, Watch, scene};
 use crate::linking_code::CheckCode;
@@ -30,13 +30,7 @@ async fn the_new_device_shows_the_account_number_of_the_accepted_provisioning() 
         "step 3 shows the account number of the existing device"
     );
     let seed = scene.linking.accepted().expect("held").seed();
-    let from_the_seed = AccountId::of(
-        &seed
-            .identity()
-            .expect("identity")
-            .public_key()
-            .expect("public key"),
-    );
+    let from_the_seed = *seed_account_keys(seed).expect("keys").account_id();
     assert_eq!(
         shown,
         CheckCode::of(&from_the_seed),
@@ -53,7 +47,7 @@ async fn the_new_device_account_number_is_not_the_step_two_check_code() {
     assert_ne!(
         shown.to_display_text(),
         step_two,
-        "step 3 does not repeat the check code of the temporary account"
+        "step 3 does not repeat the check code of the temporary id"
     );
     assert!(
         !shown.matches(&step_two),

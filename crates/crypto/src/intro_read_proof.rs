@@ -24,10 +24,15 @@ use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature, SIGNATURE_LEN};
 use crate::error::CryptoError;
 use crate::identity_records::linking_bundle::temporary_device_key::TemporaryDeviceAuthKey;
+use crate::identity_records::linking_bundle::temporary_id::{
+    LINKING_TEMPORARY_ID_LEN, LinkingTemporaryId,
+};
 use crate::mailbox_proof::{MailboxProofError, node_bound_message};
 
 const _: () = assert!(INTRO_READ_DOMAIN.len() == 20);
 const _: () = assert!(ACCOUNT_ID_LEN == 32);
+// A temporary id fills the same 32-byte slot of the signed bytes.
+const _: () = assert!(LINKING_TEMPORARY_ID_LEN == ACCOUNT_ID_LEN);
 
 /// An intro read proof: the device authentication key's signature over a
 /// node-bound intro read challenge. Public data.
@@ -61,7 +66,7 @@ impl IntroReadProof {
             &device_public_key,
             |signed| device_key.sign(signed),
             node_peer_id,
-            account_id,
+            account_id.as_bytes(),
             device_id,
             nonce,
         )
@@ -78,7 +83,7 @@ impl IntroReadProof {
     pub(crate) fn sign_temporary(
         device_key: &TemporaryDeviceAuthKey,
         node_peer_id: &[u8],
-        account_id: &AccountId,
+        temporary_id: &LinkingTemporaryId,
         device_id: DeviceId,
         nonce: &ChallengeNonce,
     ) -> Result<Self, MailboxProofError> {
@@ -89,7 +94,7 @@ impl IntroReadProof {
             &device_public_key,
             |signed| device_key.sign(signed),
             node_peer_id,
-            account_id,
+            temporary_id.as_bytes(),
             device_id,
             nonce,
         )
@@ -97,20 +102,22 @@ impl IntroReadProof {
 
     /// The body of both signers: builds the signed bytes, signs them with
     /// `sign`, and checks the fresh signature under `device_public_key`
-    /// before it is returned.
+    /// before it is returned. `account_id` is the 32 bytes of an `AccountId` or
+    /// of a linking temporary id, the same layout (spec section 3.13.7).
     fn sign_with(
         device_public_key: &DeviceAuthPublicKey,
         sign: impl FnOnce(&[u8]) -> Result<DeviceAuthSignature, CryptoError>,
         node_peer_id: &[u8],
-        account_id: &AccountId,
+        account_id: &[u8; ACCOUNT_ID_LEN],
         device_id: DeviceId,
         nonce: &ChallengeNonce,
     ) -> Result<Self, MailboxProofError> {
-        let signed = Self::signed_bytes(node_peer_id, account_id, device_id, nonce)?;
+        let signed =
+            Self::signed_bytes_for_account_bytes(node_peer_id, account_id, device_id, nonce)?;
         let signature = sign(&signed).map_err(|_| MailboxProofError::Internal)?;
         let proof = Self(signature);
         proof
-            .verify(
+            .verify_for_account_bytes(
                 device_public_key,
                 node_peer_id,
                 account_id,

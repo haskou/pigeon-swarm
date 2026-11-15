@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The dual-signed identity records through the public API (card PS-020,
-//! criteria 1, 4, 5 and 6), with real `XEdDSA` (libsignal) and ML-DSA-65
+//! criteria 1, 4, 5 and 6), with real `XEdDSA` (libsignal) and ML-DSA-87
 //! (`ml-dsa`) keys derived from seeds; no doubles.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
@@ -15,7 +15,7 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity::IdentityPrivateKey;
-use pigeon_crypto::identity_pq::IdentityPqKey;
+use pigeon_crypto::identity_pq::{IdentityPqKey, PQ_SIGNATURE_LEN};
 use pigeon_crypto::identity_records::device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList};
 use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
 use pigeon_crypto::identity_records::profile::{
@@ -32,8 +32,10 @@ use support::{SEED_V1, SEED_V2, SEED_V3, from_hex, hex};
 /// A fourth test seed whose identity public key serves as a device key.
 const SEED_D4: &[u8; 64] = b"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 
-/// ADR 0001 section 2.4 vector 1: the `AccountId` of `SEED_V1`.
-const ACCOUNT_ID_V1: &str = "a0343cf19f1838335aa15e6f1830ff97c30c56bdfa0f86024c1c05508b497c0c";
+/// Spec section 3.13.7 vector 1: the `AccountId` of `SEED_V1` (row
+/// `vector1.account_id` of the Python oracle, `tests/vectors/account_id_v2.txt`).
+const ACCOUNT_ID_VECTOR_1: &str =
+    "6db3fbae3505b94f3bdf3b918903b22553dc7a04de2e8daa9273a18de667aaef";
 
 struct Account {
     identity: IdentityPrivateKey,
@@ -163,12 +165,12 @@ fn flip_post_quantum(signature: &mut RecordSignature) {
 fn a_verified_identity_doc_names_the_adr_0001_account_id_of_its_seed() {
     let alice = Account::of(SEED_V1);
     let bytes = alice.signer().identity_doc(1, networks()).expect("signed");
-    let expected = AccountId::of(alice.signer().keys().identity_public_key());
-    assert_eq!(hex(expected.as_bytes()), ACCOUNT_ID_V1);
+    let expected = *alice.signer().keys().account_id();
+    assert_eq!(hex(expected.as_bytes()), ACCOUNT_ID_VECTOR_1);
     let doc = VerifiedIdentityDoc::verify(&bytes, &expected, None, None).expect("verifies");
-    assert_eq!(hex(doc.keys().account_id().as_bytes()), ACCOUNT_ID_V1);
+    assert_eq!(hex(doc.keys().account_id().as_bytes()), ACCOUNT_ID_VECTOR_1);
     let signed = Signed::<wire_records::IdentityDoc>::decode(&bytes).expect("decodes");
-    assert_eq!(hex(&signed.fields.account_id), ACCOUNT_ID_V1);
+    assert_eq!(hex(&signed.fields.account_id), ACCOUNT_ID_VECTOR_1);
 }
 
 #[test]
@@ -440,12 +442,12 @@ fn prost_encode(message: &wire_records::wire::Profile) -> Vec<u8> {
             avatar_original: None,
             banner_original: None,
         },
-        signature: RecordSignature::new([0; 64], Box::new([0; 3309])),
+        signature: RecordSignature::new([0; 64], Box::new([0; PQ_SIGNATURE_LEN])),
     };
     // Encode a full record, then rebuild the signature fields by hand: the
     // signatures are the last two fields (8 and 9), both length-delimited.
     let mut bytes = signed_shape.encode().expect("encodes");
-    let full_signatures = 2 + 64 + 3 + 3309; // tag+len+bytes, tag+2-byte len+bytes
+    let full_signatures = 2 + 64 + 3 + PQ_SIGNATURE_LEN; // tag+len+bytes, tag+2-byte len+bytes
     bytes.truncate(bytes.len() - full_signatures);
     append_bytes_field(&mut bytes, 8, &message.classical_signature);
     append_bytes_field(&mut bytes, 9, &message.post_quantum_signature);
@@ -473,8 +475,11 @@ fn a_pq_key_swapped_into_an_identity_doc_is_refused() {
     let mallory = Account::of(SEED_V2);
     let bytes = alice.signer().identity_doc(1, networks()).expect("signed");
     // Mallory replaces the PQ key and the PQ signature with his own, over the
-    // changed fields, and keeps Alice's classical signature: the classical
-    // signature covers the PQ key, so it no longer verifies.
+    // changed fields, and keeps Alice's classical signature. The `AccountId`
+    // commits to the PQ key, so the keys no longer hash to Alice's account and
+    // the doc is refused before any signature (spec section 3.13.7). Naming
+    // another account means changing `account_id`, which the classical
+    // signature covers too.
     let mallory_doc = mallory
         .signer()
         .identity_doc(1, networks())
@@ -489,7 +494,7 @@ fn a_pq_key_swapped_into_an_identity_doc_is_refused() {
     });
     assert_eq!(
         VerifiedIdentityDoc::verify(&swapped, &account_id(&alice), None, None),
-        Err(RecordError::InvalidSignature)
+        Err(RecordError::WrongAccount)
     );
 }
 
@@ -882,8 +887,10 @@ fn a_held_id_or_a_listed_key_cannot_be_added_and_a_revoked_holders_id_can() {
 /// The committed records of `tests/vectors/identity_records.txt`, a byte-identical
 /// copy of `crates/proto/tests/vectors/identity_records.txt` (a crate reads only its
 /// own files, guard `source-scope`; the oracle script checks the two are equal)
-/// were signed once by the `SEED_V1` account; they still verify, so the
-/// encoding, the signed layouts and both signature schemes are unchanged.
+/// were signed once by the `SEED_V1` account, regenerated under `AccountId` v2
+/// (spec section 3.13.7) and ML-DSA-87. They verify under the account of both
+/// keys of that seed, so the encoding, the signed layouts and both signature
+/// schemes are pinned.
 #[test]
 fn the_frozen_record_vectors_verify_under_the_seed_v1_account() {
     let vectors = crate::vector_files::IDENTITY_RECORDS;
@@ -896,8 +903,8 @@ fn the_frozen_record_vectors_verify_under_the_seed_v1_account() {
         from_hex(&line[prefix.len()..])
     };
     let alice = Account::of(SEED_V1);
-    let expected_account = AccountId::of(alice.signer().keys().identity_public_key());
-    assert_eq!(hex(&value("account_id")), ACCOUNT_ID_V1);
+    let expected_account = *alice.signer().keys().account_id();
+    assert_eq!(hex(&value("account_id")), ACCOUNT_ID_VECTOR_1);
     let doc = VerifiedIdentityDoc::verify(
         &value("identity_doc.encoded"),
         &expected_account,

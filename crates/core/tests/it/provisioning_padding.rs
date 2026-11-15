@@ -23,7 +23,7 @@ use crate::support;
 
 use pigeon_core::padding::{pad_session_start, unpad_session_start};
 use pigeon_crypto::{
-    account::AccountId,
+    account::claim::ClaimedPqKeyHash,
     identity_records::linking_bundle::{
         target::VerifiedLinkingTarget,
         temporary::{TemporaryIdentity, sign_linking_bundle},
@@ -63,8 +63,10 @@ fn real_provisioned_frame() -> Vec<u8> {
     let temporary = TemporaryIdentity::generate(clock().as_ref()).unwrap();
     let bundle = sign_linking_bundle(&temporary, BUNDLE_CREATED_AT_MS).unwrap();
     let target = VerifiedLinkingTarget::from_verified_bundle(&bundle).unwrap();
+    let own_keys = existing.account.keys().unwrap();
     let mut session = ProvisioningSession::start(
         &identity,
+        own_keys,
         existing.account.device_id(),
         RegistrationId::generate(),
         &target,
@@ -85,17 +87,18 @@ fn real_provisioned_frame() -> Vec<u8> {
     assert_eq!(plaintext.remaining_frame_bytes(), 0);
     let ciphertext = pending.seal(plaintext).unwrap();
 
-    let account_id = AccountId::of(&identity.public_key().unwrap());
+    let claim = ClaimedPqKeyHash::from_bytes(*own_keys.pq_key_hash().as_bytes());
     let unbound = UnboundProvisioning::open(
         &temporary,
-        &account_id,
+        own_keys.identity_public_key(),
+        &claim,
         existing.account.device_id(),
         &ciphertext,
         clock(),
     )
     .unwrap();
     let binding = SessionBinding::from_bytes(&unbound.untrusted_frame()[..BINDING_BYTES]).unwrap();
-    let bound = unbound.bind(&existing.remote, &binding).unwrap();
+    let bound = unbound.bind(&existing.remote_with_keys, &binding).unwrap();
     bound.frame().to_vec()
 }
 

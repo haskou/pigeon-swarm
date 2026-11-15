@@ -3,7 +3,9 @@
 //! fresh [`Session`] built from the borrowed prekeys that receives a copy of
 //! what the caller holds, so the held sessions are only read, and a fresh
 //! [`CheckedKyberPreKeys`] that asks the receiver's seen-base-key port
-//! (`session::seen_base_key`). Also which record `bind` opens the message on.
+//! (`session::seen_base_key`). Also the addresses and the held record the
+//! first open uses, the claimed-device check of `bind` and the record `bind`
+//! opens the message on.
 
 use std::sync::Arc;
 
@@ -13,14 +15,16 @@ use libsignal_protocol::{
 };
 use zeroize::Zeroizing;
 
-use super::{ReceiverDevice, UnboundFirstMessage};
+use super::{HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage};
+use crate::address::{protocol_address, temporary_protocol_address};
 use crate::clock::Clock;
 use crate::error::{CryptoError, internal, map_protocol_error};
-use crate::identity_records::device_list::RemoteDevice;
+use crate::identity::IdentityPublicKey;
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
 use crate::session::Session;
-use crate::session::binding::BindingError;
+use crate::session::binding::{BindingError, PartyId};
+use crate::session::peer::SessionPeer;
 use crate::session::provenance::Provenance;
 use crate::session::seen_base_key::{CheckedKyberPreKeys, SeenBaseKey, checked_kyber_pre_keys};
 
@@ -35,7 +39,9 @@ pub(super) struct OpenedCopy {
 
 /// Opens `message` at `address` on copies: a session built from the borrowed
 /// prekeys with a copy of `held`'s state, decrypted once with a Kyber store
-/// that asks the receiver's seen-base-key port.
+/// that asks the receiver's seen-base-key port. The session trusts only
+/// `expected` at `address` (`keys::store`): libsignal refuses a message whose
+/// identity key is another.
 ///
 /// `held` comes from a caller's [`super::HeldSessions`], which this module does
 /// not trust to answer for the right device: a session that is not the one at
@@ -47,6 +53,7 @@ pub(super) struct OpenedCopy {
 pub(super) fn open_on_copies(
     receiver: ReceiverDevice<'_>,
     address: ProtocolAddress,
+    expected: IdentityPublicKey,
     held: Option<&Session>,
     message: &PreKeySignalMessage,
     clock: &Arc<dyn Clock>,
@@ -54,7 +61,9 @@ pub(super) fn open_on_copies(
     let mut session = Session::accept_at(
         receiver.identity,
         receiver.prekeys,
+        receiver.local_address()?,
         address,
+        expected,
         Arc::clone(clock),
     )?;
     if let Some(held) = held {
@@ -108,7 +117,7 @@ impl<'a> UnboundFirstMessage<'a> {
     /// same seen-base-key check (case table at [`UnboundFirstMessage::bind`]).
     pub(super) fn opened_for(
         self,
-        remote: &RemoteDevice,
+        remote: &SessionPeer,
         address: ProtocolAddress,
     ) -> Result<OpenedCopy, BindingError> {
         let RecordChoice::ReopenOn(held_for_remote) = self.record_choice(remote)? else {
@@ -121,6 +130,7 @@ impl<'a> UnboundFirstMessage<'a> {
         let reopened = open_on_copies(
             self.receiver,
             address,
+            *remote.identity_key(),
             held_for_remote,
             &self.message,
             &self.clock,
@@ -135,15 +145,34 @@ impl<'a> UnboundFirstMessage<'a> {
         Ok(reopened)
     }
 
+    /// `remote` is the account and device id the envelope claimed, and the
+    /// message's authenticated identity key is `remote`'s verified key (V3).
+    /// The account half confirms the claim: the claimed account, computed from
+    /// the envelope's key and claim, equals the verified account.
+    pub(super) fn check_claimed_device(&self, remote: &SessionPeer) -> Result<(), BindingError> {
+        let device = remote.device();
+        // The identity half repeats what the open and the account half already
+        // give (the store held libsignal to the envelope's key, and an equal
+        // account means an equal key): defence in depth, no test can fail it
+        // on its own.
+        if *device.account_id() != self.sender.account_id
+            || device.device_id() != self.sender.device_id
+            || self.sender_identity != *remote.identity_key()
+        {
+            return Err(BindingError::DeviceMismatch);
+        }
+        Ok(())
+    }
+
     /// Whether the first open stands or the message is opened again, and on
     /// which record (case table at [`UnboundFirstMessage::bind`]). Reads the
     /// lookup only when the provisional holder is not `remote`.
-    fn record_choice(&self, remote: &RemoteDevice) -> Result<RecordChoice<'a>, CryptoError> {
+    fn record_choice(&self, remote: &SessionPeer) -> Result<RecordChoice<'a>, CryptoError> {
         if self
             .sender
             .holder
             .as_ref()
-            .is_some_and(|holder| holder.key() == remote.key())
+            .is_some_and(|holder| holder.device().key() == remote.device().key())
         {
             return Ok(RecordChoice::FirstOpenStands);
         }
@@ -152,6 +181,40 @@ impl<'a> UnboundFirstMessage<'a> {
             return Ok(RecordChoice::FirstOpenStands);
         }
         Ok(RecordChoice::ReopenOn(held_for_remote))
+    }
+}
+
+impl ReceiverDevice<'_> {
+    /// The local address of the receiver's sessions.
+    pub(super) fn local_address(&self) -> Result<ProtocolAddress, CryptoError> {
+        match &self.party {
+            PartyId::Account(account) => protocol_address(account, self.prekeys.device_id),
+            PartyId::LinkingTemporary(temporary) => {
+                temporary_protocol_address(temporary, self.prekeys.device_id)
+            }
+        }
+    }
+}
+
+impl ProvisionalSender {
+    /// The libsignal address the first open uses.
+    pub(super) fn address(&self) -> Result<ProtocolAddress, CryptoError> {
+        match &self.holder {
+            Some(holder) => holder.address(),
+            None => protocol_address(&self.account_id, self.device_id),
+        }
+    }
+
+    /// The held session this provisional sender opens on: none when no device
+    /// list names a holder yet.
+    pub(super) fn held_session<'s>(
+        &self,
+        held: &'s dyn HeldSessions,
+    ) -> Result<Option<&'s Session>, CryptoError> {
+        match &self.holder {
+            Some(holder) => held.held_session(holder),
+            None => Ok(None),
+        }
     }
 }
 
@@ -178,8 +241,8 @@ impl Session {
     }
 
     /// Copies what `held` knows about the remote device into this fresh session:
-    /// the record (through its own export, so nothing is shared), the pinned
-    /// identity, the facts of a session started here, its provenance and the
+    /// the record (through its own export, so nothing is shared), the expected
+    /// identity (refused when this session expects another key there), the facts of a session started here, its provenance and the
     /// stored record it descends from, which is the snapshot the commit compares
     /// against.
     fn copy_state_from(&mut self, held: &Self) -> Result<(), CryptoError> {
@@ -199,7 +262,9 @@ impl Session {
     }
 
     /// Moves the session to the address of the bound device: the record and the
-    /// pinned identity are stored under `address`, which becomes the remote.
+    /// expected identity are stored under `address`, which becomes the remote.
+    /// The identity moves only to an address of the same account
+    /// (`keys::store`).
     pub(super) fn rebind_to(&mut self, address: ProtocolAddress) -> Result<(), CryptoError> {
         if address == self.remote {
             return Ok(());

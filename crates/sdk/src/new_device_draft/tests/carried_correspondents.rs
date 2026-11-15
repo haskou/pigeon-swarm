@@ -26,7 +26,9 @@ use crate::{
 /// The account of a seed other than the one the tests link.
 fn account_of(seed_text: &[u8; 64]) -> AccountId {
     let seed = Seed::from_provisioning(seed_text).expect("a canonical seed");
-    AccountId::of(&seed.identity().unwrap().public_key().unwrap())
+    *pigeon_core::account::seed_account_keys(&seed)
+        .unwrap()
+        .account_id()
 }
 
 const FRIEND: &[u8; 64] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";

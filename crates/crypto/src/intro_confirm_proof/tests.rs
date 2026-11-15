@@ -8,7 +8,9 @@ use pigeon_proto::mailbox_v1::{
 };
 
 use super::*;
+use crate::account::IdentityPqKeyHash;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use crate::intro_read_proof::IntroReadProof;
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 use crate::mailbox_proof::node_bound_message;
@@ -23,11 +25,16 @@ fn public(key: &DeviceAuthKey) -> DeviceAuthPublicKey {
     key.public_key().expect("public key")
 }
 
-/// A new account id. Any canonical key makes one; a device key is a handy one.
+/// A new account id: a device key is a handy canonical classical key, and 2 592
+/// drawn bytes are an ML-DSA-87 public key (spec section 3.13.7); nobody holds
+/// either private key.
 fn new_account() -> AccountId {
     let identity =
         IdentityPublicKey::from_serialized(&public(&device_key()).serialize()).expect("canonical");
-    AccountId::of(&identity)
+    let mut pq_bytes = vec![0_u8; PQ_PUBLIC_KEY_LEN];
+    crate::random::fill(&mut pq_bytes);
+    let identity_pq = IdentityPqPublicKey::from_bytes(&pq_bytes).expect("every length-exact key");
+    AccountId::of(&identity, &IdentityPqKeyHash::of(&identity_pq))
 }
 
 fn device(id: u8) -> DeviceId {
@@ -99,7 +106,7 @@ fn an_intro_confirm_fails_under_another_device_key() {
 fn an_intro_confirm_fails_under_the_identity_key() {
     let identity = IdentityPrivateKey::derive_from_seed(&[0x5e; 64]).expect("identity key");
     let identity_public = identity.public_key().expect("public");
-    let account = AccountId::of(&identity_public);
+    let account = new_account();
     let key = device_key();
     let list = names(2);
     let refused = Err(MailboxProofError::InvalidSignature);

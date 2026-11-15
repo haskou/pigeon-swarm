@@ -3,55 +3,42 @@
 //! starting a session with it (ADR 0014 sections 2.5 to 2.7, ADR 0011 section
 //! 2.6).
 //!
-//! [`resolve_peer`] fetches three things and trusts none of them until the
-//! verifiers of `pigeon-crypto` have checked them, each against the one before:
-//!
-//! 1. the `IdentityDoc` of the account: its identity key must hash to the
-//!    account the caller asked for, and both signatures must verify (a PQ key
-//!    other than the pinned one is refused);
-//! 2. the `DeviceList`, verified under the keys of that `IdentityDoc`: the
-//!    device must be the **active** holder of its id, which gives the
-//!    [`RemoteDevice`];
-//! 3. the `DeviceBundle`, verified for that account and that device: the
-//!    device key signature, and both prekey signatures under the identity key,
-//!    give the [`VerifiedDeviceBundle`]. The optional one-time prekey is
-//!    unsigned (ADR 0011 section 2.6, bundle list, point 3); only its key form is checked.
+//! Every resolution of a contact runs through the contact rules of the profile
+//! (`Profile::accept_contact`, and the send path of the profile, which fetches
+//! the records, stores what they teach, marks an identity change and only then
+//! asks for a bundle). This module holds the steps those paths share: the
+//! verifiers of a served record against the one held (`verify_identity_doc`,
+//! `verify_device_list`) and the one bundle fetch of the SDK
+//! (`fetch_verified_bundle`).
 //!
 //! The bundle is fetched **last**, because the node removes a one-time prekey
 //! from its pool when it hands it out: a record that fails to verify costs no
-//! prekey. For the same reason call this only when a session is about to
-//! start.
+//! prekey. For the same reason the bundle is asked for only when a session is
+//! about to start.
 //!
-//! A stored contact is enforced through [`PeerPins`]: the pinned PQ key
-//! ([`ResolvedPeer::account_keys`] gives the key to pin). **The records a
-//! contact holds are not a parameter of a resolution**: a public caller that
-//! handed `resolve_peer` the held records would resolve under a version floor
-//! that refuses a list below the held version before the stale step has taught
-//! its revocations (ADR 0011 section 2.6, merge list, points 6.1 and 6.2). The
-//! contact rules decide on every received record (`Profile::accept_contact`,
-//! and the send path of the profile, which fetches the records, stores what
-//! they teach and only then asks for a bundle); a resolution here checks what
-//! one node served, alone.
+//! There is no public resolution of a peer: one that verified what a node
+//! served without the contact rules would refuse an identity change of a held
+//! contact and mark nothing (spec section 3.2, "Verification"). The resolution
+//! of one node's answer, alone, is kept for the tests of the verifiers
+//! (`resolve_peer`, test builds only).
 
 use pigeon_crypto::{
     account::AccountId,
-    device::DeviceId,
     device_bundle::VerifiedDeviceBundle,
+    identity_records::{AccountKeys, device_list::RemoteDevice},
+};
+#[cfg(test)]
+use pigeon_crypto::{
+    device::DeviceId,
     error::DirectoryError,
     identity_pq::IdentityPqPublicKey,
-    identity_records::{
-        AccountKeys,
-        device_list::{RemoteDevice, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
-    },
+    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
 };
 use pigeon_proto::directory::OneTimePrekey;
 
-use crate::{
-    directory::{DirectoryClient, FetchKind},
-    error::SdkError,
-    port::DirectoryNode,
-};
+#[cfg(test)]
+use crate::directory::FetchKind;
+use crate::{directory::DirectoryClient, error::SdkError, port::DirectoryNode};
 
 mod held;
 
@@ -59,17 +46,20 @@ pub(crate) use held::{HeldDeviceList, HeldIdentityDoc, verify_device_list, verif
 
 /// What the caller already holds about a peer and wants enforced: the pinned
 /// post-quantum key. The records of a stored contact are not part of it (see
-/// the module documentation).
+/// the module documentation). Test builds only.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, Default)]
-pub struct PeerPins<'pinned> {
-    /// The ML-DSA-65 identity key pinned for the account when it was first
+pub(crate) struct PeerPins<'pinned> {
+    /// The ML-DSA-87 identity key pinned for the account when it was first
     /// seen; an `IdentityDoc` that carries another one is refused.
-    pub identity_pq: Option<&'pinned IdentityPqPublicKey>,
+    pub(crate) identity_pq: Option<&'pinned IdentityPqPublicKey>,
 }
 
-/// A peer device whose records and bundle were verified. Public data.
+/// A peer device whose records and bundle were verified. Public data. Test
+/// builds only.
+#[cfg(test)]
 #[derive(Clone)]
-pub struct ResolvedPeer {
+pub(crate) struct ResolvedPeer {
     identity_doc: VerifiedIdentityDoc,
     identity_doc_bytes: Vec<u8>,
     device_list: VerifiedDeviceList,
@@ -78,36 +68,37 @@ pub struct ResolvedPeer {
     one_time_prekey: Option<OneTimePrekey>,
 }
 
+#[cfg(test)]
 impl ResolvedPeer {
     /// The device, as the active holder of its id in the verified list.
     #[must_use]
-    pub const fn device(&self) -> &RemoteDevice {
+    pub(crate) const fn device(&self) -> &RemoteDevice {
         self.bundle.device()
     }
 
     /// The verified bundle, to start a session with.
     #[must_use]
-    pub const fn bundle(&self) -> &VerifiedDeviceBundle {
+    pub(crate) const fn bundle(&self) -> &VerifiedDeviceBundle {
         &self.bundle
     }
 
     /// The one-time prekey the node handed out, key form checked, or `None`.
     /// The node no longer holds it: use it for the session being started.
     #[must_use]
-    pub const fn one_time_prekey(&self) -> Option<&OneTimePrekey> {
+    pub(crate) const fn one_time_prekey(&self) -> Option<&OneTimePrekey> {
         self.one_time_prekey.as_ref()
     }
 
     /// The keys of the account, from its verified `IdentityDoc`: the PQ key a
     /// contact pins.
     #[must_use]
-    pub const fn account_keys(&self) -> &AccountKeys {
+    pub(crate) const fn account_keys(&self) -> &AccountKeys {
         self.identity_doc.keys()
     }
 
     /// The verified `IdentityDoc`, for the version a caller keeps.
     #[must_use]
-    pub const fn identity_doc(&self) -> &VerifiedIdentityDoc {
+    pub(crate) const fn identity_doc(&self) -> &VerifiedIdentityDoc {
         &self.identity_doc
     }
 
@@ -117,7 +108,7 @@ impl ResolvedPeer {
     /// to the contact's revocations (ADR 0011 section 2.6, merge list, points 4
     /// and 6) before anything is sent to the device.
     #[must_use]
-    pub const fn device_list(&self) -> &VerifiedDeviceList {
+    pub(crate) const fn device_list(&self) -> &VerifiedDeviceList {
         &self.device_list
     }
 
@@ -125,7 +116,7 @@ impl ResolvedPeer {
     /// verified from: public data, to hand to `Profile::accept_contact` so the
     /// contact keeps exactly the record that was checked.
     #[must_use]
-    pub fn identity_doc_bytes(&self) -> &[u8] {
+    pub(crate) fn identity_doc_bytes(&self) -> &[u8] {
         &self.identity_doc_bytes
     }
 
@@ -133,22 +124,22 @@ impl ResolvedPeer {
     /// verified from (the list itself may also carry revocations learned from
     /// the held one): public data, to hand to `Profile::accept_contact`.
     #[must_use]
-    pub fn device_list_bytes(&self) -> &[u8] {
+    pub(crate) fn device_list_bytes(&self) -> &[u8] {
         &self.device_list_bytes
     }
 }
 
-/// Fetches and verifies device `device_id` of `account_id` (from the contact
-/// card) through `directory`. `own` is the account of the caller: the list of
-/// the own account is never read as a contact's (it goes through the
-/// observation step, ADR 0027 section 2.2), so `account_id` equal to `own` is
-/// refused once the list is served.
+/// Fetches and verifies device `device_id` of `account_id` through
+/// `directory`, the answer of one node alone: the `IdentityDoc` (its keys must
+/// hash to `account_id`, a PQ key other than the pinned one is refused), then
+/// the `DeviceList` under its keys, which must name the device as active, and
+/// last the bundle of that device. `own` is the account of the caller: the
+/// list of the own account is never read as a contact's (ADR 0027 section
+/// 2.2), so `account_id` equal to `own` is refused once the list is served.
 ///
-/// **Consumes a one-time prekey on the node** when it succeeds or fails at the
-/// bundle step: call it when a session with the device is about to start. A
-/// caller that holds a contact does not call it: the send of the profile fetches
-/// and stores the records first and asks for the bundle only for the stored
-/// contact's device.
+/// Test builds only (see the module documentation): it runs no contact rule
+/// and marks no identity change. **Consumes a one-time prekey on the node**
+/// when it succeeds or fails at the bundle step.
 ///
 /// # Errors
 /// [`SdkError::Transport`] when a request fails or the node refuses it;
@@ -158,7 +149,8 @@ impl ResolvedPeer {
 /// [`SdkError::PeerBundle`] when the list does not name the device as active
 /// (`DeviceNotActive`) or the bundle does not verify (another account or
 /// device, a bad signature, a non-canonical key).
-pub async fn resolve_peer<N: DirectoryNode>(
+#[cfg(test)]
+pub(crate) async fn resolve_peer<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     account_id: &AccountId,
     device_id: DeviceId,

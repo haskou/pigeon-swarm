@@ -6,10 +6,16 @@
 
 use std::sync::Arc;
 
-use pigeon_core::envelope::Envelope;
+use pigeon_core::{envelope::Envelope, registration::network_ids};
 use pigeon_crypto::{
-    clock::Clock, device_auth::DeviceAuthKey,
-    identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES,
+    account::claim::ClaimedPqKeyHash,
+    clock::Clock,
+    device_auth::DeviceAuthKey,
+    identity_records::{
+        AccountKeys, RecordSigner, device_list::DeviceSet, identity_doc::account_of_doc,
+        linking_bundle::temporary::LINKING_NONCE_BYTES,
+    },
+    mothers,
 };
 use pigeon_platform::clock::ManualClock;
 
@@ -18,8 +24,9 @@ use crate::linking::{
     LinkingError,
     payload::{PayloadError, ReceivedCarriedGrant},
     test_support::{
-        Existing, NewDevice, bare_payload, grant, manual_clock, millis_now, provision_unchecked,
-        seal_only, seal_payload_bytes, seal_payload_with_binding,
+        Existing, NewDevice, SEED, bare_payload, grant, manual_clock, millis_now,
+        provision_unchecked, seal_only, seal_payload_as, seal_payload_bytes,
+        seal_payload_with_binding,
     },
 };
 
@@ -172,6 +179,20 @@ fn n2_an_identity_doc_of_another_account_is_refused() {
 }
 
 #[test]
+fn n2_a_header_whose_claim_is_not_the_senders_pq_key_hash_is_refused_at_the_identity_doc() {
+    let scene = scene();
+    let mut envelope = Envelope::decode(&scene.blob()).expect("envelope");
+    // The same identity key with the claim of another account: the claimed
+    // account is not the one the frame's `IdentityDoc` names.
+    let other = mothers::account_keys_b().expect("account keys");
+    envelope.sender_claim = ClaimedPqKeyHash::from_bytes(*other.pq_key_hash().as_bytes());
+    assert_eq!(
+        scene.refusal(&envelope.encode()),
+        BlobRefusal::IdentityDoc(RecordError::WrongAccount)
+    );
+}
+
+#[test]
 fn n2_a_device_list_that_does_not_verify_under_the_senders_keys_is_refused() {
     let mut scene = scene();
     let stranger = Existing::with_seed(OTHER_SEED, scene.clock.as_ref());
@@ -303,6 +324,74 @@ fn n4_a_provisioning_with_another_nonce_than_the_invitation_is_refused() {
 fn n5_a_seed_of_another_account_than_the_sender_is_refused() {
     let scene = scene();
     let blob = scene.payload_blob(&bare_payload(OTHER_SEED, &scene.nonce, 0));
+    assert_eq!(scene.refusal(&blob), BlobRefusal::SeedNotTheSenders);
+}
+
+/// Gives `existing` the records of the account of its identity key with the
+/// PQ key of another seed (the conflicting signer's mode (b), ADR 0012 section
+/// 2.8): self-consistent, verified under its own account, which is not the
+/// account of `existing`'s seed. Returns the verified keys of those records.
+fn with_shared_classical_key_records(existing: &mut Existing) -> AccountKeys {
+    let identity = existing.account.identity().expect("identity");
+    let foreign_pq = mothers::seed_b()
+        .expect("seed")
+        .identity_pq()
+        .expect("PQ key");
+    let networks = network_ids(&[b"public".to_vec()]).expect("networks");
+    let doc = RecordSigner::shared_classical_key_identity_doc_for_tests(
+        &identity,
+        &foreign_pq,
+        1,
+        networks,
+    )
+    .expect("doc");
+    let account = account_of_doc(&doc).expect("the doc names an account");
+    let verified = VerifiedIdentityDoc::verify(&doc, &account, None, None).expect("doc verifies");
+    let mut devices = DeviceSet::new();
+    let device_key = existing.device_key.public_key().expect("device key");
+    devices
+        .add(existing.account.device_id(), device_key)
+        .expect("added");
+    let list = RecordSigner::shared_classical_key_device_list_for_tests(
+        &identity,
+        &foreign_pq,
+        1,
+        &devices,
+    )
+    .expect("list");
+    existing.verified_list =
+        VerifiedDeviceList::verify(&list, verified.keys(), None).expect("list verifies");
+    existing.identity_doc = doc;
+    existing.device_list = list;
+    let keys = verified.keys().clone();
+    existing.doc = verified;
+    keys
+}
+
+#[test]
+fn a_provisioning_whose_envelope_claim_is_not_the_seeds_pq_key_hash_is_refused_with_seed_not_the_senders()
+ {
+    let mut scene = scene();
+    let shared_key_account = with_shared_classical_key_records(&mut scene.existing);
+    let seed_account = scene.existing.account.account_id().expect("account id");
+    assert_ne!(shared_key_account.account_id(), &seed_account);
+    // The frame, the binding and the header claim are those of the
+    // shared-key account, so N1 to N4 pass; the payload carries the seed
+    // whose identity key the sender holds, but whose PQ key is another one.
+    let blob = seal_payload_as(
+        &scene.existing,
+        &shared_key_account,
+        &scene.new,
+        &bare_payload(SEED, &scene.nonce, 0),
+        &scene.clock,
+    );
+    let envelope = Envelope::decode(&blob).expect("envelope");
+    assert_eq!(
+        envelope
+            .sender_claim
+            .claimed_account(&envelope.sender_identity),
+        *shared_key_account.account_id()
+    );
     assert_eq!(scene.refusal(&blob), BlobRefusal::SeedNotTheSenders);
 }
 

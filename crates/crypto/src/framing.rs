@@ -66,7 +66,6 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::account::AccountId;
     use crate::clock::tests::clock_at_millis;
     use crate::device::DeviceId;
     use crate::prekeys::generate_prekeys_with_registration_id;
@@ -93,8 +92,8 @@ mod tests {
             .expect("test seed")
             .identity()
             .expect("identity");
-        let alice_account = AccountId::of(&alice.public_key().expect("public key"));
-        let bob_account = AccountId::of(&bob.public_key().expect("public key"));
+        let alice_keys = crate::mothers::account_keys_a().expect("keys");
+        let bob_keys = crate::mothers::account_keys_b().expect("keys");
         let (alice_device, bob_device) = (
             DeviceId::new(1).expect("valid id"),
             DeviceId::new(2).expect("valid id"),
@@ -109,17 +108,19 @@ mod tests {
         .expect("prekeys");
         let mut at_alice = Session::initiate_unbound_for_test(
             &alice,
+            &alice_keys,
             alice_device,
             RegistrationId::generate(),
-            &bob_account,
+            bob_keys.account_id().as_bytes(),
             &bob_bundle,
             clock(),
         );
         let first = at_alice.encrypt_unguarded_for_test(b"first");
         let mut at_bob = Session::accept_unbound_for_test(
             &bob,
+            bob_keys.account_id().as_bytes(),
             &bob_prekeys,
-            &alice_account,
+            &alice_keys,
             alice_device,
             clock(),
         );

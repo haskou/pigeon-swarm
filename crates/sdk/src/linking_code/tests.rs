@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The writer and the one parser of the `psw1` code (ADR 0025 section 2.4),
-//! with a real temporary account and a real fingerprint.
+//! with a real temporary id and a real fingerprint.
 
 use libp2p::PeerId;
-use pigeon_crypto::{
-    account::AccountId,
-    identity_records::linking_bundle::{
-        fingerprint::LinkingFingerprint,
-        temporary::{LINKING_NONCE_BYTES, TemporaryIdentity, sign_linking_bundle},
-    },
+use pigeon_crypto::identity_records::linking_bundle::{
+    fingerprint::LinkingFingerprint,
+    temporary::{LINKING_NONCE_BYTES, TemporaryIdentity, sign_linking_bundle},
+    temporary_id::LinkingTemporaryId,
 };
 use pigeon_platform::clock::SystemClock;
 use zeroize::Zeroizing;
@@ -18,12 +16,12 @@ use super::{
     payload_after_prefix, symbols_of,
 };
 
-/// A real temporary identity, its account, and the fingerprint of the bundle it
-/// signed.
-fn temporary() -> (AccountId, LinkingFingerprint) {
+/// A real temporary identity, its temporary id, and the fingerprint of the
+/// bundle it signed.
+fn temporary() -> (LinkingTemporaryId, LinkingFingerprint) {
     let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
     let bundle = sign_linking_bundle(&identity, 1_700_000_000_000).unwrap();
-    (identity.account_id(), bundle.fingerprint())
+    (identity.temporary_id(), bundle.fingerprint())
 }
 
 fn node_address() -> String {
@@ -31,10 +29,10 @@ fn node_address() -> String {
 }
 
 fn code() -> LinkingCode {
-    let (account, fingerprint) = temporary();
+    let (temporary_id, fingerprint) = temporary();
     LinkingCode::new(
         &node_address(),
-        &account,
+        &temporary_id,
         fingerprint,
         [0x5A; LINKING_NONCE_BYTES],
     )
@@ -65,7 +63,7 @@ fn a_code_reads_back_to_the_values_it_was_written_from() {
     let parsed = LinkingCode::parse(&code.to_text()).unwrap();
     assert_eq!(parsed, code);
     assert_eq!(parsed.node_peer_id(), code.node_peer_id());
-    assert_eq!(parsed.account_id(), code.account_id());
+    assert_eq!(parsed.temporary_id(), code.temporary_id());
     assert_eq!(parsed.fingerprint(), code.fingerprint());
     assert_eq!(parsed.nonce(), &[0x5A; LINKING_NONCE_BYTES]);
 }
@@ -186,22 +184,27 @@ fn a_huge_input_is_refused_by_its_size() {
 
 #[test]
 fn the_longest_code_is_542_characters_and_reads_back() {
-    let (account, fingerprint) = temporary();
+    let (temporary_id, fingerprint) = temporary();
     let peer = PeerId::random();
     let tail = format!("/tcp/4001/p2p/{peer}");
     // `/dns4/<name>` is 1 code byte, a length varint and the name; the rest is
     // fixed. A name over 127 bytes has a two-byte varint, so the one-character
     // address is `fixed` bytes and a name of `n` bytes makes `fixed + n - 1 + 1`.
     // Pick the name length that makes the whole address 255 bytes.
-    let fixed = LinkingCode::new(&format!("/dns4/a{tail}"), &account, fingerprint, [1; 16])
-        .unwrap()
-        .node_address()
-        .as_ref()
-        .len();
+    let fixed = LinkingCode::new(
+        &format!("/dns4/a{tail}"),
+        &temporary_id,
+        fingerprint,
+        [1; 16],
+    )
+    .unwrap()
+    .node_address()
+    .as_ref()
+    .len();
     let name = "a".repeat(255 - fixed);
     let longest = LinkingCode::new(
         &format!("/dns4/{name}{tail}"),
-        &account,
+        &temporary_id,
         fingerprint,
         [1; 16],
     )
@@ -214,18 +217,23 @@ fn the_longest_code_is_542_characters_and_reads_back() {
 
 #[test]
 fn an_address_one_byte_over_the_limit_cannot_be_written() {
-    let (account, fingerprint) = temporary();
+    let (temporary_id, fingerprint) = temporary();
     let tail = format!("/tcp/4001/p2p/{}", PeerId::random());
-    let fixed = LinkingCode::new(&format!("/dns4/a{tail}"), &account, fingerprint, [1; 16])
-        .unwrap()
-        .node_address()
-        .as_ref()
-        .len();
+    let fixed = LinkingCode::new(
+        &format!("/dns4/a{tail}"),
+        &temporary_id,
+        fingerprint,
+        [1; 16],
+    )
+    .unwrap()
+    .node_address()
+    .as_ref()
+    .len();
     let name = "a".repeat(256 - fixed);
     assert_eq!(
         LinkingCode::new(
             &format!("/dns4/{name}{tail}"),
-            &account,
+            &temporary_id,
             fingerprint,
             [1; 16]
         ),
@@ -235,7 +243,7 @@ fn an_address_one_byte_over_the_limit_cannot_be_written() {
 
 #[test]
 fn an_address_without_a_final_peer_id_cannot_be_written() {
-    let (account, fingerprint) = temporary();
+    let (temporary_id, fingerprint) = temporary();
     let peer = PeerId::random();
     for address in [
         "/ip4/127.0.0.1/tcp/4001".to_owned(),
@@ -245,7 +253,7 @@ fn an_address_without_a_final_peer_id_cannot_be_written() {
         String::new(),
     ] {
         assert_eq!(
-            LinkingCode::new(&address, &account, fingerprint, [1; 16]),
+            LinkingCode::new(&address, &temporary_id, fingerprint, [1; 16]),
             Err(LinkingCodeError::InvalidNodeAddress),
             "{address}"
         );
@@ -344,7 +352,7 @@ fn a_refusal_and_its_debug_form_carry_nothing_of_the_input() {
 }
 
 #[test]
-fn debug_of_a_code_leaves_the_nonce_and_the_account_out() {
+fn debug_of_a_code_leaves_the_nonce_and_the_temporary_id_out() {
     let code = code();
     let shown = format!("{code:?}");
     assert!(!shown.contains("5a5a5a"));
@@ -352,21 +360,27 @@ fn debug_of_a_code_leaves_the_nonce_and_the_account_out() {
     assert!(!shown.contains(code.to_text().as_str()));
     assert!(!shown.contains("nonce"));
     assert!(!shown.contains("account"));
+    assert!(!shown.contains("temporary"));
 }
 
 /// The code with the longest node address the code can carry: 255 bytes.
 fn longest_code() -> LinkingCode {
-    let (account, fingerprint) = temporary();
+    let (temporary_id, fingerprint) = temporary();
     let tail = format!("/tcp/4001/p2p/{}", PeerId::random());
-    let fixed = LinkingCode::new(&format!("/dns4/a{tail}"), &account, fingerprint, [1; 16])
-        .unwrap()
-        .node_address()
-        .as_ref()
-        .len();
+    let fixed = LinkingCode::new(
+        &format!("/dns4/a{tail}"),
+        &temporary_id,
+        fingerprint,
+        [1; 16],
+    )
+    .unwrap()
+    .node_address()
+    .as_ref()
+    .len();
     let name = "a".repeat(255 - fixed);
     LinkingCode::new(
         &format!("/dns4/{name}{tail}"),
-        &account,
+        &temporary_id,
         fingerprint,
         [1; 16],
     )
@@ -375,10 +389,10 @@ fn longest_code() -> LinkingCode {
 
 /// The code with the shortest address that ends in a peer id: the peer id alone.
 fn shortest_code() -> LinkingCode {
-    let (account, fingerprint) = temporary();
+    let (temporary_id, fingerprint) = temporary();
     LinkingCode::new(
         &format!("/p2p/{}", PeerId::random()),
-        &account,
+        &temporary_id,
         fingerprint,
         [1; 16],
     )

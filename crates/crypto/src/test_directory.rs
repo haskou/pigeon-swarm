@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use pigeon_proto::directory::OneTimePrekey;
 
+use crate::account::IdentityPqKeyHash;
+use crate::account::claim::ClaimedPqKeyHash;
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
@@ -27,6 +29,7 @@ use crate::session::binding::{BindingError, SessionBinding};
 use crate::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
+use crate::session::peer::SessionPeer;
 use crate::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
@@ -159,7 +162,8 @@ impl DevicePeer {
     /// The bundle `public` signed by this device and verified, as a sender
     /// that fetched it holds it.
     fn verified_bundle(&self, public: &PublicBundle) -> VerifiedDeviceBundle {
-        let wire = sign_device_bundle(&self.device_key, 1, public).expect("signed bundle");
+        let wire =
+            sign_device_bundle(&self.device_key, &self.keys, 1, public).expect("signed bundle");
         VerifiedDeviceBundle::verify(&wire, &self.keys, &self.contact).expect("verifies")
     }
 
@@ -175,6 +179,7 @@ impl DevicePeer {
     ) -> Session {
         Session::initiate_to_device_with_registration_id(
             &self.account.identity,
+            &self.keys,
             self.contact.device_id(),
             registration_id,
             &responder.contact,
@@ -211,17 +216,39 @@ impl DevicePeer {
         let unbound = UnboundFirstMessage::open(
             ReceiverDevice::new(
                 &self.account.identity,
+                &self.keys,
                 public(&self.device_key),
                 prekeys,
                 &self.seen_base_keys,
-            ),
-            &ProvisionalSender::held(&initiator.contact),
+            )?,
+            &ProvisionalSender::held(
+                &initiator.contact,
+                initiator.keys.identity_public_key(),
+                &initiator.claim(),
+            )?,
             held as &dyn HeldSessions,
             ciphertext,
             clock,
         )?;
         let binding = SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64])?;
-        unbound.bind(&initiator.contact, &binding)
+        unbound.bind(&initiator.peer(), &binding)
+    }
+
+    /// This device with its account's classical key, as a verified peer.
+    pub(crate) fn peer(&self) -> SessionPeer {
+        SessionPeer::new(&self.keys, &self.contact).expect("same account")
+    }
+
+    /// The `pq_key_hash` claim an honest envelope of this account carries.
+    pub(crate) fn claim(&self) -> ClaimedPqKeyHash {
+        ClaimedPqKeyHash::from_bytes(
+            *IdentityPqKeyHash::of(self.keys.identity_pq_public_key()).as_bytes(),
+        )
+    }
+
+    /// The verified keys of this device's account.
+    pub(crate) const fn keys(&self) -> &AccountKeys {
+        &self.keys
     }
 }
 

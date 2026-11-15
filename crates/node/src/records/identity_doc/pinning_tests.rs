@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! ADR 0014 sections 2.4 and 2.13: whose document is accepted (the account
-//! binding and the ML-DSA pin), and the `AccountKeyLookup` the other stores
-//! rely on.
+//! binding of both keys, spec section 3.13.7, and the ML-DSA pin), and the
+//! `AccountKeyLookup` the other stores rely on.
 
 use pigeon_crypto::error::RecordError;
+use pigeon_crypto::work_count;
 
-use super::IdentityDocStore as _;
+use super::{IdentityAdmission, IdentityDocStore as _};
 use crate::records::delete_guard;
 use crate::records::fixtures::{Directory, account_id_of, doc_claiming};
+use crate::records::gate_tests::support::{Saturated, gate_of};
 use crate::records::verification_gate::keys_of;
 use crate::records::{RecordPublishOutcome, RecordStoreError};
 
@@ -44,8 +46,74 @@ fn a_document_whose_account_id_is_not_the_hash_of_its_key_is_invalid() {
     assert_eq!(node.docs.fetch(&node.alice.account_bytes()).unwrap(), None);
 }
 
+/// F6 mode (a), the first-store attack: the victim's real classical key with
+/// a foreign ML-DSA-87 key, dual-signed under the victim's `AccountId`. Its two
+/// keys hash to another account, so the node pins nothing, and the victim's
+/// real document is still the first one it stores.
 #[test]
-fn a_higher_version_with_another_post_quantum_key_is_refused_as_a_changed_pin() {
+fn a_first_stored_doc_with_the_victims_classical_key_and_a_foreign_pq_key_is_refused() {
+    let node = Directory::new();
+    let forged = node.alice.doc_with_pq_key_of(&node.bob, 1);
+
+    let outcome = node.docs.publish(&forged).unwrap();
+
+    assert_eq!(
+        outcome,
+        RecordPublishOutcome::Invalid(RecordError::WrongAccount)
+    );
+    assert_eq!(node.docs.fetch(&node.alice.account_bytes()).unwrap(), None);
+    assert_eq!(
+        keys_of(&*node.docs, &node.alice.account_bytes()).unwrap(),
+        None
+    );
+    let real = node.alice.doc(1, &[]);
+    assert_eq!(
+        node.docs.publish(&real).unwrap(),
+        RecordPublishOutcome::Accepted { version: 1 }
+    );
+    assert_eq!(
+        keys_of(&*node.docs, &node.alice.account_bytes()).unwrap(),
+        Some(node.alice.keys())
+    );
+}
+
+/// The account check needs no signature (ADR 0014 section 2.5): with every
+/// permit and waiting place of the gate held, the forged document is still
+/// answered `WrongAccount`, not dropped as busy, so it never asked the gate
+/// for a slot, and no signature was checked.
+#[test]
+fn a_doc_whose_keys_do_not_hash_to_its_account_takes_no_signature_slot() {
+    let gate = gate_of(1, 1);
+    let node = Directory::with_gate(IdentityAdmission::Closed, gate.clone());
+    let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
+    let forged = node.alice.doc_with_pq_key_of(&node.bob, 2);
+    let _saturated = Saturated::of(
+        &gate,
+        1,
+        1,
+        &node.alice.keys(),
+        &node.alice.profile(1, "holder"),
+    );
+    work_count::reset();
+
+    let outcome = node.docs.publish(&forged);
+
+    let counts = work_count::take();
+    assert!(matches!(
+        outcome,
+        Ok(RecordPublishOutcome::Invalid(RecordError::WrongAccount))
+    ));
+    assert_eq!(
+        (
+            counts.classical_signature_checks,
+            counts.post_quantum_signature_checks
+        ),
+        (0, 0)
+    );
+}
+
+#[test]
+fn a_higher_version_with_another_post_quantum_key_names_another_account_and_is_refused() {
     let node = Directory::new();
     let first = node.alice.doc(1, &["public"]);
     let _ = node.docs.publish(&first).unwrap();
@@ -55,7 +123,7 @@ fn a_higher_version_with_another_post_quantum_key_is_refused_as_a_changed_pin() 
 
     assert_eq!(
         outcome,
-        RecordPublishOutcome::Invalid(RecordError::PinnedKeyChanged)
+        RecordPublishOutcome::Invalid(RecordError::WrongAccount)
     );
     assert_eq!(
         node.docs.fetch(&node.alice.account_bytes()).unwrap(),
@@ -67,15 +135,21 @@ fn a_higher_version_with_another_post_quantum_key_is_refused_as_a_changed_pin() 
     );
 }
 
+/// The pin is read from the stored row, not from the key cache: a row that
+/// pins another ML-DSA key (one no publication can store, since that key names
+/// another account) refuses the real document on a cold handle before any
+/// signature, the stored one's included.
 #[test]
-fn the_pin_holds_for_a_handle_that_has_not_cached_the_keys() {
+fn the_pin_of_the_stored_row_holds_for_a_handle_that_has_not_cached_the_keys() {
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
+    node.overwrite_stored_doc(
+        &node.alice.account_bytes(),
+        &node.alice.doc_with_pq_key_of(&node.bob, 1),
+    );
     let restarted = node.another_docs_handle();
 
-    let outcome = restarted
-        .publish(&node.alice.doc_with_pq_key_of(&node.bob, 2))
-        .unwrap();
+    let outcome = restarted.publish(&node.alice.doc(2, &[])).unwrap();
 
     assert_eq!(
         outcome,

@@ -11,8 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
-    account::AccountId,
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
@@ -386,7 +386,7 @@ fn a_crash_after_the_rename_leaves_a_profile_that_opens_with_the_password_alone(
 
     assert_eq!(profile.device_id(), device(DEVICE));
     let account = profile.stored_account().unwrap();
-    let expected = AccountId::of(&seed.identity().unwrap().public_key().unwrap());
+    let expected = *seed_account_keys(&seed).unwrap().account_id();
     assert_eq!(account.account_id().unwrap(), expected);
 }
 
@@ -400,7 +400,7 @@ fn an_activated_profile_reopens_with_the_password_alone() {
     let reopened = { Profile::open(&database, PASSWORD.as_bytes()).unwrap() };
 
     assert_eq!(reopened.device_id(), device(DEVICE));
-    let expected = AccountId::of(&seed().identity().unwrap().public_key().unwrap());
+    let expected = *seed_account_keys(&seed()).unwrap().account_id();
     assert_eq!(
         reopened.stored_account().unwrap().account_id().unwrap(),
         expected

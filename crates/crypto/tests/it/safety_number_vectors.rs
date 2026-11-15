@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The frozen vectors of the account safety number (ADR 0001 section 2.11, card PS-970), read
-//! by the public API of `pigeon-crypto`. `tests/vectors/safety_number_v1.txt` holds four pairs of
-//! real canonical identity keys and their numbers; `tests/vectors/safety_number_oracle.py`
-//! computes every number with SHA-256 and SHA-512 from the Python standard library, after it
-//! reproduces libsignal's own known answer, so the expected numbers are not computed by the code
-//! under test.
+//! by the public API of `pigeon-crypto`. `tests/vectors/safety_number_v1.txt` holds the three
+//! accounts of ADR 0001 section 2.4 taken in pairs and their numbers;
+//! `tests/vectors/safety_number_oracle.py` computes every number with SHA-256 and SHA-512 from the
+//! Python standard library, after it reproduces libsignal's own known answer, so the expected
+//! numbers are not computed by the code under test.
+//!
+//! Under `AccountId` v2 each side is the [`AccountKeys`] of an account (spec section 3.13.7),
+//! which only a seed or a verified `IdentityDoc` gives, so a case names the vector account of each
+//! side and the file carries the classical key and the `AccountId` the oracle hashed. The test
+//! derives each side's keys from the vector seed (the input, through the test mothers), checks
+//! them against the file's key and `AccountId`, and only then compares the number. libsignal's
+//! own pair has no account and stays in the oracle's self-check.
+//!
+//! Format, one per line: `<case>.local_vector=<1..3>`, `<case>.local_key=hex`,
+//! `<case>.local_account_id=hex`, the same three for `remote`, and `<case>.number=60 digits`.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -15,26 +25,52 @@ use crate::support;
 
 use std::collections::BTreeMap;
 
-use pigeon_crypto::identity::IdentityPublicKey;
+use pigeon_crypto::identity_records::AccountKeys;
+use pigeon_crypto::mothers;
 use pigeon_crypto::safety_number::SafetyNumber;
-use support::from_hex;
+use support::hex;
 
 const VECTORS: &str = crate::vector_files::SAFETY_NUMBER_V1;
 
-/// Exact on purpose: a case added to the file or dropped from it fails here.
-const CASE_COUNT: usize = 4;
-
-/// The public key of the libsignal test pair of `fingerprint_test_v1` that must be a case.
-const LIBSIGNAL_ALICE_BOB: &str = "libsignal_alice_bob";
+/// Exact on purpose: a case added to the file or dropped from it fails here. The three vector
+/// accounts in pairs.
+const CASE_COUNT: usize = 3;
 
 struct Case {
     name: String,
-    local: IdentityPublicKey,
-    remote: IdentityPublicKey,
+    local: AccountKeys,
+    remote: AccountKeys,
     number: String,
 }
 
-/// The cases of the vector file, keys parsed with the canonical-form check.
+/// The keys of ADR 0001 section 2.4 vector `number`, from its seed.
+fn vector_account(number: &str) -> AccountKeys {
+    match number {
+        "1" => mothers::account_keys_a(),
+        "2" => mothers::account_keys_b(),
+        "3" => mothers::account_keys_c(),
+        other => panic!("no vector account {other}"),
+    }
+    .expect("the keys of a vector seed")
+}
+
+/// The keys of one side of `case`, checked against the key and the `AccountId` the file holds.
+fn side(case: &BTreeMap<String, String>, side: &str) -> AccountKeys {
+    let keys = vector_account(&case[&format!("{side}_vector")]);
+    assert_eq!(
+        hex(&keys.identity_public_key().serialize()),
+        case[&format!("{side}_key")],
+        "{side} key"
+    );
+    assert_eq!(
+        hex(keys.account_id().as_bytes()),
+        case[&format!("{side}_account_id")],
+        "{side} account id"
+    );
+    keys
+}
+
+/// The cases of the vector file.
 fn cases() -> Vec<Case> {
     let mut fields: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for line in VECTORS
@@ -50,26 +86,18 @@ fn cases() -> Vec<Case> {
     }
     fields
         .into_iter()
-        .map(|(name, case)| {
-            let key = |field: &str| {
-                IdentityPublicKey::from_serialized(&from_hex(&case[field]))
-                    .expect("the vector keys are canonical identity keys")
-            };
-            Case {
-                local: key("local_key"),
-                remote: key("remote_key"),
-                number: case["number"].clone(),
-                name,
-            }
+        .map(|(name, case)| Case {
+            local: side(&case, "local"),
+            remote: side(&case, "remote"),
+            number: case["number"].clone(),
+            name,
         })
         .collect()
 }
 
 #[test]
 fn the_vector_file_has_the_expected_cases() {
-    let cases = cases();
-    assert_eq!(cases.len(), CASE_COUNT);
-    assert!(cases.iter().any(|case| case.name == LIBSIGNAL_ALICE_BOB));
+    assert_eq!(cases().len(), CASE_COUNT);
 }
 
 #[test]

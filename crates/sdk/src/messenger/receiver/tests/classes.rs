@@ -7,8 +7,9 @@
 use pigeon_core::error::CoreError;
 use pigeon_core::{account::Account, envelope::Envelope, payload::BlobSource};
 use pigeon_crypto::{
-    device::DeviceId, error::CryptoError, identity::IdentityPublicKey,
-    registration_id::RegistrationId, session::record::SessionRecordError,
+    account::claim::ClaimedPqKeyHash, device::DeviceId, error::CryptoError,
+    identity_records::AccountKeys, registration_id::RegistrationId,
+    session::record::SessionRecordError,
 };
 use pigeon_store::error::StoreError;
 
@@ -17,21 +18,21 @@ use crate::profile::ReceiveError;
 
 const SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
-/// The identity key of an account that is not the profile's.
-fn stranger_identity() -> IdentityPublicKey {
+/// The keys of an account that is not the profile's.
+fn stranger_keys() -> AccountKeys {
     Account::from_seed_bytes(SEED, RegistrationId::generate())
         .unwrap()
-        .identity()
+        .keys()
         .unwrap()
-        .public_key()
-        .unwrap()
+        .clone()
 }
 
-/// A blob with a readable header that names `identity` and a ciphertext no
-/// session made.
-fn blob_naming(identity: IdentityPublicKey, ciphertext_len: usize) -> Vec<u8> {
+/// A blob with a readable header that names the account of `keys` (its
+/// identity key and its own `pq_key_hash`) and a ciphertext no session made.
+fn blob_naming(keys: &AccountKeys, ciphertext_len: usize) -> Vec<u8> {
     Envelope {
-        sender_identity: identity,
+        sender_identity: *keys.identity_public_key(),
+        sender_claim: ClaimedPqKeyHash::from_bytes(*keys.pq_key_hash().as_bytes()),
         sender_device: DeviceId::new(1).unwrap(),
         ciphertext: vec![0xA5; ciphertext_len],
     }
@@ -61,8 +62,8 @@ async fn a_garbage_blob_is_confirmed_and_deleted_whichever_shape_the_garbage_has
     // same under a header naming an account the profile does not know.
     let shapes = [
         vec![0x5A; 4_000],
-        blob_naming(stranger_identity(), 1_000),
-        blob_naming(stranger_identity(), 14_000),
+        blob_naming(&stranger_keys(), 1_000),
+        blob_naming(&stranger_keys(), 14_000),
     ];
     for source in [BlobSource::Mailbox, BlobSource::IntroQueue] {
         for garbage in &shapes {
@@ -83,7 +84,7 @@ async fn a_garbage_blob_is_confirmed_and_deleted_whichever_shape_the_garbage_has
 async fn a_blob_whose_header_names_an_unknown_account_is_confirmed_and_deleted() {
     let fixture = Fixture::new();
     let node = Node::default();
-    let blob = blob_naming(stranger_identity(), 500);
+    let blob = blob_naming(&stranger_keys(), 500);
     node.put(BlobSource::Mailbox, blob.clone());
     let mut receiver = fixture.receiver(&node);
 

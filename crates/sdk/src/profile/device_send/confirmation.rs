@@ -45,6 +45,7 @@ use pigeon_crypto::{
     account::AccountId,
     error::{DirectoryError, RecordError},
     identity_records::device_list::RemoteDevice,
+    session::peer::SessionPeer,
 };
 use pigeon_store::sessions::SessionRows;
 
@@ -171,6 +172,8 @@ impl Profile {
             self.store_contact(peer, Some(read), &contact)?;
             return Err(SdkError::SessionNotConfirmed);
         }
+        // The holder with the verified keys of its account, from the same list.
+        let holder = SessionPeer::new(contact.identity_doc().keys(), &holder)?;
         #[expect(
             clippy::disallowed_methods,
             reason = "reviewed site (PS-491): the one promotion of a bound session in the sdk, reached only with the holder read from the list the fetched DeviceList left (ADR 0011 section 2.6 R3, SL-RULE483 F2)"

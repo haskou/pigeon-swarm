@@ -7,7 +7,7 @@
 //! lends (the seed by reference, the profile's device key and registration id)
 //! instead of an `Account`, which would need the seed by value.
 
-use pigeon_core::error::CoreError;
+use pigeon_core::{account::seed_account_keys, error::CoreError};
 use pigeon_crypto::{
     clock::Clock,
     device_bundle::sign_device_bundle,
@@ -55,7 +55,10 @@ pub(in crate::new_device_draft) fn build(
         profile.device().registration_id(),
         clock,
     )?;
-    let bundle = sign_device_bundle(device_key, version, &public).map_err(directory_error)?;
+    // The own keys of the seed pair, never the keys of a served document.
+    let own_keys = seed_account_keys(facts.seed)?;
+    let bundle =
+        sign_device_bundle(device_key, &own_keys, version, &public).map_err(directory_error)?;
     let claims = profile.prekey_id_claims()?;
     let drawn = generate_one_time_prekeys(one_time_prekeys, &|id| claims.is_used(id));
     // A store failure inside the predicate shows up as a failed draw; the

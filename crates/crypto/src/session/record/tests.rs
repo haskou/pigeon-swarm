@@ -6,9 +6,11 @@
 use zeroize::ZeroizeOnDrop;
 
 use super::*;
+use crate::mothers;
 use crate::secret_payload::SecretPayload;
 use crate::session::binding::BindingError;
 use crate::session::fixture::{Party, SEED_A, SEED_B, SEED_C, clock, receive_first};
+use crate::session::provenance::Provenance;
 
 fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
@@ -97,7 +99,7 @@ fn a_record_of_another_account_under_the_right_address_is_not_confirmed() {
     other_identity.expect("ready").expect("stored");
 
     assert_eq!(
-        at_bob.confirm_send_ready(&alice.contact),
+        at_bob.confirm_send_ready(&alice.peer()),
         Err(SessionRecordError::DeviceMismatch)
     );
 }
@@ -130,12 +132,90 @@ fn import_refuses_a_record_with_archived_states_and_no_current_state() {
 
     let refused = Session::import_record(
         &alice.identity,
+        &alice.keys,
         alice.device_id,
         RegistrationId::generate(),
-        &bob.contact,
+        &bob.peer(),
         ExportedSessionRecord::from_stored_bytes(bytes),
         clock(),
     );
 
     assert_eq!(refused.err(), Some(SessionRecordError::Refused));
+}
+
+/// `owner` imports `bytes` as the stored record of `peer`'s device.
+fn import_as(owner: &Party, peer: &Party, bytes: Vec<u8>) -> Result<Session, SessionRecordError> {
+    Session::import_record(
+        &owner.identity,
+        &owner.keys,
+        owner.device_id,
+        RegistrationId::generate(),
+        &peer.peer(),
+        ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes)),
+        clock(),
+    )
+}
+
+/// Byte equality with the peer's verified key, not a hash against the address:
+/// a record of Alice's session with Carol, under the provenance byte and the
+/// address field of her row for Bob, holds Alice's key (the local half passes)
+/// and Carol's key where Bob's must be.
+#[test]
+fn an_imported_record_whose_remote_identity_is_not_the_peers_verified_key_is_refused() {
+    let (alice, bob, carol) = (
+        Party::of(mothers::provisioning_a(), 1),
+        Party::of(mothers::provisioning_b(), 2),
+        Party::of(mothers::provisioning_c(), 3),
+    );
+    let at_alice_for_bob = alice.initiate(&bob, &bob.publish(), clock());
+    let at_alice_for_carol = alice.initiate(&carol, &carol.publish(), clock());
+    let row_for_bob = at_alice_for_bob.export_record().expect("exports");
+    let carols = run_ready(
+        at_alice_for_carol
+            .sessions
+            .load_session(&at_alice_for_carol.remote),
+    )
+    .expect("ready")
+    .expect("store works")
+    .expect("a record");
+    let mut swapped = row_for_bob.bytes[..=ADDRESS_FIELD_BYTES].to_vec();
+    swapped.extend_from_slice(&carols.serialize().expect("serializes"));
+
+    assert_eq!(
+        import_as(&alice, &bob, swapped).err(),
+        Some(SessionRecordError::Refused)
+    );
+    // Control: the row as exported imports.
+    assert!(import_as(&alice, &bob, row_for_bob.bytes.to_vec()).is_ok());
+}
+
+/// The other half: Carol's row for Bob has the address field of Bob's device
+/// and Bob's key (the remote half passes), but its local identity is Carol's,
+/// so it is no record of Alice's.
+#[test]
+fn an_imported_record_whose_local_identity_is_not_this_accounts_key_is_refused() {
+    let (alice, bob, carol) = (
+        Party::of(mothers::provisioning_a(), 1),
+        Party::of(mothers::provisioning_b(), 2),
+        Party::of(mothers::provisioning_c(), 3),
+    );
+    let carols_row = carol
+        .initiate(&bob, &bob.publish(), clock())
+        .export_record()
+        .expect("exports");
+    let alices_row = alice
+        .initiate(&bob, &bob.publish(), clock())
+        .export_record()
+        .expect("exports");
+    assert_eq!(
+        carols_row.bytes[..=ADDRESS_FIELD_BYTES],
+        alices_row.bytes[..=ADDRESS_FIELD_BYTES]
+    );
+
+    assert_eq!(
+        import_as(&alice, &bob, carols_row.bytes.to_vec()).err(),
+        Some(SessionRecordError::Refused)
+    );
+    // Control: Carol imports her own row.
+    assert!(import_as(&carol, &bob, carols_row.bytes.to_vec()).is_ok());
 }

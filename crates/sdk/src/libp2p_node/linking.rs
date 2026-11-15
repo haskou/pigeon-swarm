@@ -60,10 +60,10 @@ impl Libp2pNode<ClassN> {
     }
 }
 
-/// The intro queue key of the temporary account of `identity` and the
+/// The intro queue key of the temporary id of `identity` and the
 /// temporary device id, the subject of both challenges.
 fn queue_key_of(identity: &TemporaryIdentity) -> IntroQueueKey {
-    intro_queue_key(identity.account_id().as_bytes(), LINKING_DEVICE_ID)
+    intro_queue_key(identity.temporary_id().as_bytes(), LINKING_DEVICE_ID)
 }
 
 impl LinkingNode for Libp2pNode<ClassN> {
@@ -103,7 +103,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
             .sign_linking_close(&Self::node_peer_id(self), &nonce)
             .map_err(TransportError::Proof)?;
         let request = Request::CloseLinking(CloseLinking {
-            account_id: *identity.account_id().as_bytes(),
+            account_id: *identity.temporary_id().as_bytes(),
             auth_proof: *proof.as_bytes(),
             challenge_nonce: nonce,
         });
@@ -119,7 +119,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
         _permit: SendPermit<'_>,
     ) -> Result<IntroTicket, TransportError> {
         let request = Request::ReserveIntro(ReserveIntro {
-            account_id: *bundle.account_id().as_bytes(),
+            account_id: *bundle.temporary_id().as_bytes(),
             device_id: LINKING_DEVICE_ID,
         });
         match self.connection.request(request.into()).await? {
@@ -136,7 +136,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
         _permit: SendPermit<'_>,
     ) -> Result<(), TransportError> {
         let request = Request::PutIntro(PutIntro {
-            account_id: *bundle.account_id().as_bytes(),
+            account_id: *bundle.temporary_id().as_bytes(),
             device_id: LINKING_DEVICE_ID,
             ticket,
             blob,
@@ -158,7 +158,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
             .sign_intro_read(&Self::node_peer_id(self), &nonce)
             .map_err(TransportError::Proof)?;
         let request = Request::ReadIntro(ReadIntro {
-            account_id: *identity.account_id().as_bytes(),
+            account_id: *identity.temporary_id().as_bytes(),
             device_id: LINKING_DEVICE_ID,
             auth_proof: *proof.as_bytes(),
             challenge_nonce: nonce,
@@ -184,7 +184,7 @@ impl LinkingNode for Libp2pNode<ClassN> {
             .sign_linking_confirm(&Self::node_peer_id(self), &nonce, names)
             .map_err(TransportError::Proof)?;
         let request = Request::ConfirmLinkingIntro(ConfirmLinkingIntro {
-            account_id: *identity.account_id().as_bytes(),
+            account_id: *identity.temporary_id().as_bytes(),
             names: names.clone(),
             auth_proof: *proof.as_bytes(),
             challenge_nonce: nonce,

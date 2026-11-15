@@ -39,8 +39,8 @@ use super::close_proof::LinkingCloseProof;
 use super::confirm_proof::LinkingConfirmProof;
 use super::error::{LinkingBundleError, internal};
 use super::temporary_device_key::TemporaryDeviceAuthKey;
+use super::temporary_id::LinkingTemporaryId;
 use super::verified::{LINKING_DEVICE, LINKING_DEVICE_ID, VerifiedLinkingBundle, signed_message};
-use crate::account::AccountId;
 use crate::clock::{Clock, epoch_millis};
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::CryptoError;
@@ -162,11 +162,11 @@ impl TemporaryIdentity {
         })
     }
 
-    /// The temporary `AccountId`: the hash of the identity public key, as every
-    /// reader derives it from the bundle.
+    /// The temporary id: the hash of the identity public key, as every reader
+    /// derives it from the bundle (spec section 3.13.7). Never an `AccountId`.
     #[must_use]
-    pub fn account_id(&self) -> AccountId {
-        AccountId::of(&self.identity_public_key)
+    pub fn temporary_id(&self) -> LinkingTemporaryId {
+        LinkingTemporaryId::of(&self.identity_public_key)
     }
 
     /// The temporary identity public key.
@@ -228,7 +228,7 @@ impl TemporaryIdentity {
     ) -> Result<LinkingCloseProof, MailboxProofError> {
         LinkingCloseProof::sign(
             &self.device_key,
-            &self.account_id(),
+            &self.temporary_id(),
             node_peer_id,
             challenge_nonce,
         )
@@ -254,7 +254,7 @@ impl TemporaryIdentity {
         IntroReadProof::sign_temporary(
             &self.device_key,
             node_peer_id,
-            &self.account_id(),
+            &self.temporary_id(),
             LINKING_DEVICE,
             challenge_nonce,
         )
@@ -279,7 +279,7 @@ impl TemporaryIdentity {
         challenge_nonce: &ChallengeNonce,
         names: &IntroBlobNames,
     ) -> Result<LinkingConfirmProof, MailboxProofError> {
-        let queue = intro_queue_key(self.account_id().as_bytes(), LINKING_DEVICE_ID);
+        let queue = intro_queue_key(self.temporary_id().as_bytes(), LINKING_DEVICE_ID);
         LinkingConfirmProof::sign(
             &self.device_key,
             node_peer_id,
@@ -294,9 +294,10 @@ impl TemporaryIdentity {
     /// responder key of the CB1 binding), the temporary prekeys, borrowed, and
     /// the base keys this identity already bound.
     /// Crate-private: only `session::linking` opens a provisioning with it.
-    pub(crate) const fn receiver(&self) -> ReceiverDevice<'_> {
-        ReceiverDevice::new(
+    pub(crate) fn receiver(&self) -> ReceiverDevice<'_> {
+        ReceiverDevice::for_linking(
             &self.identity,
+            &self.temporary_id(),
             self.device_public_key,
             &self.prekeys,
             &self.seen_base_keys,
@@ -342,7 +343,7 @@ pub fn sign_linking_bundle(
 ) -> Result<VerifiedLinkingBundle, LinkingBundleError> {
     let mut fields = identity.template.clone();
     fields.created_at_ms = created_at_ms;
-    let message = signed_message(&identity.account_id(), &fields);
+    let message = signed_message(&identity.temporary_id(), &fields);
     fields.bundle_signature = identity.signer().sign(&message).map_err(internal)?;
     let bundle = LinkingBundle::from_fields(&fields)?;
     VerifiedLinkingBundle::verify(bundle).map_err(|_| LinkingBundleError::Internal)

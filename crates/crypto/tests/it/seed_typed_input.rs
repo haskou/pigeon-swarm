@@ -24,7 +24,7 @@ use std::collections::HashSet;
 use std::str::FromStr as _;
 
 use libsignal_account_keys::AccountEntropyPool;
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{AccountId, IdentityPqKeyHash};
 use pigeon_crypto::error::SeedError;
 use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::seed::Seed;
@@ -364,19 +364,17 @@ fn checked_of(seed: &[u8; 64]) -> String {
     case.checked
 }
 
-/// Every public value a seed derives: the identity key, the ML-DSA-65 key and
+/// Every public value a seed derives: the identity key, the ML-DSA-87 key and
 /// the `AccountId`. Equal triples mean the derivations read equal bytes.
 fn derived_of(seed: &Seed) -> (IdentityPublicKey, Vec<u8>, AccountId) {
     let identity = public_of(seed);
-    let pq = seed
+    let pq_key = seed
         .identity_pq()
         .expect("pq identity")
         .public_key()
-        .expect("pq public key")
-        .as_bytes()
-        .to_vec();
-    let account = AccountId::of(&identity);
-    (identity, pq, account)
+        .expect("pq public key");
+    let account = AccountId::of(&identity, &IdentityPqKeyHash::of(&pq_key));
+    (identity, pq_key.as_bytes().to_vec(), account)
 }
 
 /// The `CheckMismatch` groups of a refused typed seed.

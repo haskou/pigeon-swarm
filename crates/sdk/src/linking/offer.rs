@@ -7,15 +7,16 @@
 //! In this order, before anything is shown as ready to send:
 //!
 //! - **E1** parse the code; **E2** dial its node and check the peer id
-//!   ([`connect_to_node`]); **E3** fetch the bundle by the code's account;
+//!   ([`connect_to_node`]); **E3** fetch the bundle by the code's temporary id;
 //! - **E4** the fingerprint of the 1 881 bytes equals the code's; **E5** the
-//!   key forms and the three signatures, and the **derived** `AccountId` equals
+//!   key forms and the three signatures, and the **derived** temporary id equals
 //!   the code's (both in `VerifiedLinkingBundle::verify_for_code`);
 //! - **E6** the bundle is dated within `W` of this clock and not older than the
 //!   invitation, the grace and `W`; **E7** this device did not provision that
-//!   account lately.
+//!   temporary id lately.
 //!
-//! The offer's check code is computed from the account derived in E5. The user
+//! The offer's check code is computed from the temporary id derived in E5. The
+//! temporary id is never an `AccountId` (spec section 3.13.7). The user
 //! compares it with the one the new device shows ([`LinkingOffer::confirm_typed`]
 //! or [`LinkingOffer::confirm_displayed_match`]); only then does a
 //! [`ConfirmedOffer`] exist, and only a confirmed offer can be sent. A code
@@ -23,11 +24,10 @@
 //! (spec section 3.2): the offer remembers its [`CodeOrigin`].
 
 use pigeon_crypto::{
-    account::AccountId,
     clock::Clock,
     identity_records::linking_bundle::{
         bundle::LinkingBundle, target::VerifiedLinkingTarget, temporary::LINKING_NONCE_BYTES,
-        verified::VerifiedLinkingBundle,
+        temporary_id::LinkingTemporaryId, verified::VerifiedLinkingBundle,
     },
 };
 use pigeon_proto::mailbox_v1::ErrorCode;
@@ -101,17 +101,17 @@ pub struct ConfirmedOffer<N> {
 }
 
 impl<N> LinkingOffer<N> {
-    /// The check code, from the account derived from the verified bundle. The
+    /// The check code, from the temporary id derived from the verified bundle. The
     /// device shows it and asks whether the new device shows the same.
     #[must_use]
     pub const fn check_code(&self) -> &CheckCode {
         &self.check_code
     }
 
-    /// The temporary account the verified bundle names.
+    /// The temporary id the verified bundle names.
     #[must_use]
-    pub const fn temporary_account(&self) -> &AccountId {
-        self.bundle.account_id()
+    pub const fn temporary_id(&self) -> &LinkingTemporaryId {
+        self.bundle.temporary_id()
     }
 
     /// The user typed the check code the new device shows (the paste path of
@@ -178,7 +178,7 @@ pub(super) async fn fetch_offer<C: LinkingConnector>(
 ) -> Result<LinkingOffer<C::Node>, LinkingError> {
     let code = LinkingCode::parse(code_text)?;
     let mut node = connect_to_node(connector, code.node_address()).await?;
-    let bytes = match node.fetch_linking_bundle(code.account_id()).await {
+    let bytes = match node.fetch_linking_bundle(code.temporary_id()).await {
         Err(TransportError::Rejected(ErrorCode::Denied)) => {
             return Err(LinkingError::CodeUnknownOrExpired);
         }
@@ -186,15 +186,15 @@ pub(super) async fn fetch_offer<C: LinkingConnector>(
     };
     let bundle = LinkingBundle::parse(bytes.as_bytes())?;
     let verified =
-        VerifiedLinkingBundle::verify_for_code(bundle, code.account_id(), code.fingerprint())?;
+        VerifiedLinkingBundle::verify_for_code(bundle, code.temporary_id(), code.fingerprint())?;
     check_bundle_age(verified.created_at_ms(), now_ms(clock)?)?;
-    if sent.contains(verified.account_id(), clock.now()) {
+    if sent.contains(verified.temporary_id(), clock.now()) {
         return Err(LinkingError::AlreadyProvisioned);
     }
     Ok(LinkingOffer {
         node,
         target: VerifiedLinkingTarget::from_verified_bundle(&verified)?,
-        check_code: CheckCode::of(verified.account_id()),
+        check_code: CheckCode::of_temporary_id(verified.temporary_id()),
         nonce: Zeroizing::new(*code.nonce()),
         bundle: verified,
         origin,

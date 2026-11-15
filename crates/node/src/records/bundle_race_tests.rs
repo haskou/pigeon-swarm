@@ -16,14 +16,13 @@ use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use super::RecordStoreError;
 use super::bundle::test_support::{
     Device, Node, batch_for, bundle_bytes, fresh_keys, revoking, set_of, standby_and_active,
-    users_limits,
+    store_doc_past_the_checks, users_limits,
 };
 use super::bundle::{BundlePublishOutcome, BundleStore as _, SqliteBundleStore};
 use super::device_list::{DeviceListStore, PublishOutcome, SqliteDeviceListStore};
 use super::identity_doc::IdentityDocStore as _;
 use super::prekeys::PrekeyPublishOutcome;
 use super::refusal::Refusal;
-use super::versioned::RecordPublishOutcome;
 use crate::store::lock;
 
 /// A `DeviceListStore` that tells the writer who the active holder is and then,
@@ -136,17 +135,17 @@ fn store_authorized_then(
     .unwrap()
 }
 
-/// Removes Alice's account and creates it again with Bob's ML-DSA key.
+/// Removes Alice's account and creates it again with Bob's ML-DSA key. No
+/// publication can store that row (`AccountId` v2 hashes both keys, spec
+/// section 3.13.7), so it is written past the checks: the re-check under the
+/// lock stays as defence in depth.
 fn recreates_alice_with_the_pq_key_of_bob(node: &Node) -> impl FnOnce() + Send + use<> {
     let docs = node.docs.clone();
     let alice = node.alice.bytes();
     let replacement = node.alice.doc_with_pq_key_of(&node.bob, 1);
     move || {
         assert!(docs.remove_account(&alice).unwrap());
-        assert!(matches!(
-            docs.publish(&replacement).unwrap(),
-            RecordPublishOutcome::Accepted { version: 1 }
-        ));
+        store_doc_past_the_checks(&docs, &alice, &replacement);
     }
 }
 

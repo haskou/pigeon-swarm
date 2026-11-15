@@ -15,7 +15,8 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::account::claim::ClaimedPqKeyHash;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId, IdentityPqKeyHash, PQ_KEY_HASH_LEN};
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::creation::{GROUP_COUNT, GROUP_LEN, PendingSeed, begin};
 use pigeon_crypto::device::DeviceId;
@@ -60,6 +61,9 @@ use pigeon_crypto::identity_records::linking_bundle::fingerprint::{
 use pigeon_crypto::identity_records::linking_bundle::target::VerifiedLinkingTarget;
 use pigeon_crypto::identity_records::linking_bundle::temporary::{
     LINKING_NONCE_BYTES, TemporaryIdentity, sign_linking_bundle,
+};
+use pigeon_crypto::identity_records::linking_bundle::temporary_id::{
+    LINKING_TEMPORARY_ID_LEN, LinkingTemporaryId,
 };
 use pigeon_crypto::identity_records::linking_bundle::verified::{
     CanonicalLinkingBundle, LINKING_DEVICE_ID, VerifiedLinkingBundle,
@@ -123,6 +127,7 @@ use pigeon_crypto::session::linking::plaintext::{
     ProvisioningPlaintext,
 };
 use pigeon_crypto::session::linking::responder::{BoundProvisioning, UnboundProvisioning};
+use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_crypto::session::provenance::SessionProvenance;
 use pigeon_crypto::session::record::{
     ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionRecordKeyPrefix,
@@ -161,8 +166,12 @@ fn every_public_function_has_the_documented_signature() {
         IdentityPublicKey::from_serialized;
     let _: fn(&IdentityPublicKey) -> [u8; 33] = IdentityPublicKey::serialize;
     // account.rs
-    let _: fn(&IdentityPublicKey) -> AccountId = AccountId::of;
+    let _: fn(&IdentityPublicKey, &IdentityPqKeyHash) -> AccountId = AccountId::of;
     let _: for<'a> fn(&'a AccountId) -> &'a [u8; ACCOUNT_ID_LEN] = AccountId::as_bytes;
+    let _: fn(&IdentityPqPublicKey) -> IdentityPqKeyHash = IdentityPqKeyHash::of;
+    let _: for<'a> fn(&'a IdentityPqKeyHash) -> &'a [u8; PQ_KEY_HASH_LEN] =
+        IdentityPqKeyHash::as_bytes;
+    assert_eq!((ACCOUNT_ID_LEN, PQ_KEY_HASH_LEN), (32, 32));
     // device.rs
     let _: fn(u8) -> Result<DeviceId, CryptoError> = DeviceId::new;
     let _: fn(DeviceId) -> u8 = DeviceId::get;
@@ -184,10 +193,20 @@ fn every_public_function_has_the_documented_signature() {
     // Decision S2 (ADR 0011 section 2.6): the device-bound constructors.
     let _: fn(
         &IdentityPrivateKey,
+        &AccountKeys,
         &PrivatePrekeys,
-        &RemoteDevice,
+        &SessionPeer,
         Arc<dyn Clock>,
     ) -> Result<Session, CryptoError> = Session::accept_from_device;
+    // PS-1178 (AccountId v2): the remote classical key comes with its device
+    // only from the account's verified keys.
+    let _: fn(&AccountKeys, &RemoteDevice) -> Result<SessionPeer, CryptoError> = SessionPeer::new;
+    let _: fn(&SessionPeer) -> &RemoteDevice = SessionPeer::device;
+    let _: fn(&SessionPeer) -> &IdentityPublicKey = SessionPeer::identity_key;
+    let _: fn([u8; PQ_KEY_HASH_LEN]) -> ClaimedPqKeyHash = ClaimedPqKeyHash::from_bytes;
+    let _: fn(&ClaimedPqKeyHash) -> &[u8; PQ_KEY_HASH_LEN] = ClaimedPqKeyHash::as_bytes;
+    let _: fn(&ClaimedPqKeyHash, &IdentityPublicKey) -> AccountId =
+        ClaimedPqKeyHash::claimed_account;
     let _: fn(&mut Session, &[u8]) -> Result<Vec<u8>, CryptoError> = Session::encrypt;
     // The plaintext comes back in a zeroizing buffer (ADR 0001 rule 5).
     let _: fn(&mut Session, &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> = Session::decrypt;
@@ -307,6 +326,7 @@ fn every_registration_id_function_has_the_documented_signature() {
         generate_prekeys_with_registration_id;
     let _: fn(
         &IdentityPrivateKey,
+        &AccountKeys,
         DeviceId,
         RegistrationId,
         &RemoteDevice,
@@ -336,12 +356,18 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
     // Responder: open on copies, lend, bind.
     let _: fn(
         &'static IdentityPrivateKey,
+        &AccountKeys,
         DeviceAuthPublicKey,
         &'static PrivatePrekeys,
         &'static dyn SeenBaseKeys,
-    ) -> ReceiverDevice<'static> = ReceiverDevice::new;
-    let _: fn(&RemoteDevice) -> ProvisionalSender = ProvisionalSender::held;
-    let _: fn(&AccountId, DeviceId) -> ProvisionalSender = ProvisionalSender::unknown;
+    ) -> Result<ReceiverDevice<'static>, CryptoError> = ReceiverDevice::new;
+    let _: fn(
+        &RemoteDevice,
+        &IdentityPublicKey,
+        &ClaimedPqKeyHash,
+    ) -> Result<ProvisionalSender, CryptoError> = ProvisionalSender::held;
+    let _: fn(&IdentityPublicKey, &ClaimedPqKeyHash, DeviceId) -> ProvisionalSender =
+        ProvisionalSender::unknown;
     let _: fn(
         ReceiverDevice<'static>,
         &ProvisionalSender,
@@ -355,7 +381,7 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
         UnboundFirstMessage::sender_identity_key;
     let _: fn(
         UnboundFirstMessage<'static>,
-        &RemoteDevice,
+        &SessionPeer,
         &SessionBinding,
     ) -> Result<BoundFirstMessage, BindingError> = UnboundFirstMessage::bind;
     // The result carries the plaintext in a zeroizing buffer (ADR 0001 rule 5).
@@ -382,7 +408,7 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
     let _: fn(&SeenBaseKey) -> u32 = SeenBaseKey::kyber_prekey_id;
     let _: for<'a> fn(&'a SeenBaseKey) -> &'a [u8; BASE_KEY_BYTES] = SeenBaseKey::base_key;
     let _: usize = BASE_KEY_BYTES;
-    let _: for<'a> fn(&'a Vec<Session>, &RemoteDevice) -> Result<Option<&'a Session>, CryptoError> =
+    let _: for<'a> fn(&'a Vec<Session>, &SessionPeer) -> Result<Option<&'a Session>, CryptoError> =
         <Vec<Session> as HeldSessions>::held_session;
 }
 
@@ -392,15 +418,16 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
 fn every_session_record_function_has_the_documented_signature() {
     let _: fn(&Session) -> SessionProvenance = Session::provenance;
     let _: fn(SessionProvenance) -> u8 = SessionProvenance::byte;
-    let _: fn(&mut Session, &RemoteDevice) -> Result<(), SessionRecordError> =
+    let _: fn(&mut Session, &SessionPeer) -> Result<(), SessionRecordError> =
         Session::confirm_send_ready;
     let _: fn(&Session) -> Result<ExportedSessionRecord, SessionRecordError> =
         Session::export_record;
     let _: fn(
         &IdentityPrivateKey,
+        &AccountKeys,
         DeviceId,
         RegistrationId,
-        &RemoteDevice,
+        &SessionPeer,
         ExportedSessionRecord,
         Arc<dyn Clock>,
     ) -> Result<Session, SessionRecordError> = Session::import_record;
@@ -409,6 +436,7 @@ fn every_session_record_function_has_the_documented_signature() {
     let _: fn(
         &mut Session,
         &IdentityPrivateKey,
+        &AccountKeys,
         DeviceId,
         &RemoteDevice,
         &VerifiedDeviceBundle,
@@ -424,6 +452,7 @@ fn every_session_record_function_has_the_documented_signature() {
     let _: fn(&SessionRecordKeyPrefix) -> &str = SessionRecordKeyPrefix::as_str;
     let _: fn(
         &'static IdentityPrivateKey,
+        &'static AccountKeys,
         DeviceId,
         RegistrationId,
         &'static dyn SessionRecordStore,
@@ -623,7 +652,7 @@ fn the_padding_fresh_bytes_have_the_documented_signature() {
     );
 }
 
-/// PS-265 (ADR 0012 section 2.8): the ML-DSA-65 identity key and the dual
+/// PS-265 (ADR 0012 section 2.8): the ML-DSA-87 identity key and the dual
 /// signatures. No `ml_dsa` type appears in any of these signatures.
 #[test]
 fn every_hybrid_signature_function_has_the_documented_signature() {
@@ -652,15 +681,16 @@ fn every_hybrid_signature_function_has_the_documented_signature() {
         &[u8],
         &DualSignature,
     ) -> Result<(), CryptoError> = dual_verify;
-    assert_eq!(PQ_PUBLIC_KEY_LEN, 1952);
-    assert_eq!(PQ_SIGNATURE_LEN, 3309);
+    assert_eq!(PQ_PUBLIC_KEY_LEN, 2592);
+    assert_eq!(PQ_SIGNATURE_LEN, 4627);
     assert_eq!(CLASSICAL_SIGNATURE_LEN, 64);
 }
 
 /// PS-1227 (SL-HOLD-PS1227 A2, A3, A6): the test mothers, which exist only with
 /// `test-support` (`tools/dev/product-artifact-check.sh`). They hand out the
-/// fixed test seeds as bytes and as product-parsed `Seed` values, nothing else:
-/// no key bytes in, no new type out.
+/// fixed test seeds as bytes, as product-parsed `Seed` values and as the
+/// `AccountKeys` of the product signer (PS-1177), nothing else: no key bytes
+/// in, no new type out.
 #[test]
 fn every_mother_has_the_documented_signature() {
     use pigeon_crypto::mothers;
@@ -668,9 +698,53 @@ fn every_mother_has_the_documented_signature() {
     let _: fn() -> &'static [u8; 64] = mothers::provisioning_a;
     let _: fn() -> &'static [u8; 64] = mothers::provisioning_b;
     let _: fn() -> &'static [u8; 64] = mothers::provisioning_c;
+    let _: fn() -> &'static [u8; 64] = mothers::provisioning_d;
+    let _: fn() -> &'static [u8; 64] = mothers::provisioning_e;
     let _: fn() -> Result<Seed, SeedError> = mothers::seed_a;
     let _: fn() -> Result<Seed, SeedError> = mothers::seed_b;
     let _: fn() -> Result<Seed, SeedError> = mothers::seed_c;
+    let _: fn() -> Result<Seed, SeedError> = mothers::seed_d;
+    let _: fn() -> Result<Seed, SeedError> = mothers::seed_e;
+    let _: fn() -> Result<AccountKeys, RecordError> = mothers::account_keys_a;
+    let _: fn() -> Result<AccountKeys, RecordError> = mothers::account_keys_b;
+    let _: fn() -> Result<AccountKeys, RecordError> = mothers::account_keys_c;
+    let _: fn() -> Result<AccountKeys, RecordError> = mothers::account_keys_d;
+    let _: fn() -> Result<AccountKeys, RecordError> = mothers::account_keys_e;
+}
+
+/// The test-only signers of a record with a foreign PQ key (ADR 0012 section
+/// 2.8), which exist only with `test-support`: mode (a), the conflict record
+/// under the victim's account, and mode (b), the shared-classical-key account.
+#[test]
+fn every_conflicting_signer_function_has_the_documented_signature() {
+    use pigeon_proto::identity_records::NetworkId;
+
+    let _: fn(
+        &IdentityPrivateKey,
+        &AccountKeys,
+        &IdentityPqKey,
+        u64,
+        Vec<NetworkId>,
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::conflicting_identity_doc_for_tests;
+    let _: fn(
+        &IdentityPrivateKey,
+        &AccountKeys,
+        &IdentityPqKey,
+        u64,
+        &DeviceSet,
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::conflicting_device_list_for_tests;
+    let _: fn(
+        &IdentityPrivateKey,
+        &IdentityPqKey,
+        u64,
+        Vec<NetworkId>,
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::shared_classical_key_identity_doc_for_tests;
+    let _: fn(
+        &IdentityPrivateKey,
+        &IdentityPqKey,
+        u64,
+        &DeviceSet,
+    ) -> Result<Vec<u8>, RecordError> = RecordSigner::shared_classical_key_device_list_for_tests;
 }
 
 /// PS-020: the dual-signed identity records. The record values are
@@ -695,20 +769,6 @@ fn every_identity_record_function_has_the_documented_signature() {
             RecordSigner::<'keys>::profile;
     }
     signer_methods(PhantomData);
-    // The test-only signers of a conflicting record (ADR 0012 section 2.8),
-    // which exist only with `test-support`.
-    let _: fn(
-        &IdentityPrivateKey,
-        &IdentityPqKey,
-        u64,
-        Vec<NetworkId>,
-    ) -> Result<Vec<u8>, RecordError> = RecordSigner::conflicting_identity_doc_for_tests;
-    let _: fn(
-        &IdentityPrivateKey,
-        &IdentityPqKey,
-        u64,
-        &DeviceSet,
-    ) -> Result<Vec<u8>, RecordError> = RecordSigner::conflicting_device_list_for_tests;
     let _: fn(u64, Option<u64>) -> Result<(), RecordError> = check_newer;
     let _: for<'a> fn(&'a AccountKeys) -> &'a AccountId = AccountKeys::account_id;
     let _: for<'a> fn(&'a AccountKeys) -> &'a IdentityPublicKey = AccountKeys::identity_public_key;
@@ -812,8 +872,12 @@ fn every_directory_function_has_the_documented_signature() {
     let _ = content_fields;
 
     // device_bundle.rs
-    let _: fn(&DeviceAuthKey, u64, &PublicBundle) -> Result<DeviceBundle, DirectoryError> =
-        sign_device_bundle;
+    let _: fn(
+        &DeviceAuthKey,
+        &AccountKeys,
+        u64,
+        &PublicBundle,
+    ) -> Result<DeviceBundle, DirectoryError> = sign_device_bundle;
     let _: fn(
         &DeviceBundle,
         &AccountKeys,
@@ -1006,7 +1070,12 @@ fn every_linking_bundle_function_has_the_documented_signature() {
     // temporary.rs
     let _: fn(&dyn Clock) -> Result<TemporaryIdentity, LinkingBundleError> =
         TemporaryIdentity::generate;
-    let _: fn(&TemporaryIdentity) -> AccountId = TemporaryIdentity::account_id;
+    let _: fn(&TemporaryIdentity) -> LinkingTemporaryId = TemporaryIdentity::temporary_id;
+    // temporary_id.rs
+    let _: fn(&IdentityPublicKey) -> LinkingTemporaryId = LinkingTemporaryId::of;
+    let _: for<'a> fn(&'a LinkingTemporaryId) -> &'a [u8; LINKING_TEMPORARY_ID_LEN] =
+        LinkingTemporaryId::as_bytes;
+    assert_eq!(LINKING_TEMPORARY_ID_LEN, 32);
     let _: for<'a> fn(&'a TemporaryIdentity) -> &'a IdentityPublicKey =
         TemporaryIdentity::identity_public_key;
     let _: for<'a> fn(&'a TemporaryIdentity) -> &'a DeviceAuthPublicKey =
@@ -1051,10 +1120,12 @@ fn every_linking_bundle_function_has_the_documented_signature() {
         &[u8; 32],
         &LinkingFingerprint,
     ) -> Result<VerifiedLinkingBundle, LinkingBundleError> = VerifiedLinkingBundle::verify_for_code;
-    let _: for<'a> fn(&'a CanonicalLinkingBundle) -> &'a AccountId =
-        CanonicalLinkingBundle::account_id;
-    let _: for<'a> fn(&'a VerifiedLinkingBundle) -> &'a AccountId =
-        VerifiedLinkingBundle::account_id;
+    let _: for<'a> fn(&'a CanonicalLinkingBundle) -> &'a LinkingTemporaryId =
+        CanonicalLinkingBundle::temporary_id;
+    let _: for<'a> fn(&'a VerifiedLinkingBundle) -> &'a LinkingTemporaryId =
+        VerifiedLinkingBundle::temporary_id;
+    let _: for<'a> fn(&'a VerifiedLinkingTarget) -> &'a LinkingTemporaryId =
+        VerifiedLinkingTarget::temporary_id;
     let _: fn(&VerifiedLinkingBundle) -> DeviceId = VerifiedLinkingBundle::device_id;
     let _: fn(&VerifiedLinkingBundle) -> IntroQueueKey = VerifiedLinkingBundle::intro_queue_key;
     let _: fn(&VerifiedLinkingBundle) -> LinkingBundleBytes = VerifiedLinkingBundle::to_wire;
@@ -1084,6 +1155,7 @@ fn every_provisioning_function_has_the_documented_signature() {
     // initiator: started from a verified linking target only.
     let _: fn(
         &IdentityPrivateKey,
+        &AccountKeys,
         DeviceId,
         RegistrationId,
         &VerifiedLinkingTarget,
@@ -1120,7 +1192,8 @@ fn every_provisioning_function_has_the_documented_signature() {
     // responder: opened with the temporary identity, bound, one reply.
     let _: fn(
         &'static TemporaryIdentity,
-        &AccountId,
+        &IdentityPublicKey,
+        &ClaimedPqKeyHash,
         DeviceId,
         &[u8],
         Arc<dyn Clock>,
@@ -1131,7 +1204,7 @@ fn every_provisioning_function_has_the_documented_signature() {
         UnboundProvisioning::sender_identity_key;
     let _: fn(
         UnboundProvisioning<'static>,
-        &RemoteDevice,
+        &SessionPeer,
         &SessionBinding,
     ) -> Result<BoundProvisioning, ProvisioningError> = UnboundProvisioning::bind;
     let _: for<'a> fn(&'a BoundProvisioning) -> &'a [u8] = BoundProvisioning::frame;

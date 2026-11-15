@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The ML-DSA-65 identity key of the hybrid identity signatures (ADR 0012
+//! The ML-DSA-87 identity key of the hybrid identity signatures (ADR 0012
 //! section 2.8, decision D-SIG and its conditions 3 to 5; card PS-265).
 //!
 //! - [`IdentityPqKey`] holds the 32-byte FIPS 204 seed ξ, derived from the
-//!   account seed under `pigeon.identity-pq.v1`, in a zeroizing heap block, and
+//!   account seed under `pigeon.identity-pq.v2`, in a zeroizing heap block, and
 //!   the public pairing tag: the 33-byte serialized identity public key of the
 //!   same seed, so a signer refuses a PQ key of another seed (ADR 0012 section
 //!   2.8). Per
-//!   use it builds `<ml_dsa::SigningKey<MlDsa65> as KeyInit>::new(&ξ)`, signs and
+//!   use it builds `<ml_dsa::SigningKey<MlDsa87> as KeyInit>::new(&ξ)`, signs and
 //!   drops it at the end of the call; `ml_dsa::SigningKey` derives `Clone` and
 //!   has a `Debug`, so it never leaves this module. Its wiping relies on the
 //!   `zeroize` features of `ml-dsa` and `shake`, pinned by the compile-time
@@ -16,8 +16,8 @@
 //!   `rng` is `OneShotBlock`: one 32-byte block drawn through ADR 0013's
 //!   aborting path (an all-zero block aborts), and an error for any other
 //!   request. FIPS 204 hedges it itself: ρ″ = H(K ‖ rnd ‖ μ) (ADR 0013 row 21).
-//! - Verification checks exact lengths before any decode (1 952-byte key,
-//!   3 309-byte signature, which refuses non-canonical hints and an
+//! - Verification checks exact lengths before any decode (2 592-byte key,
+//!   4 627-byte signature, which refuses non-canonical hints and an
 //!   out-of-range z) and then calls `verify_with_context`. It never panics on
 //!   network input (`tests/it/fuzz_pq_verify.rs`).
 //!
@@ -28,7 +28,7 @@
 use core::fmt;
 
 use ml_dsa::signature::rand_core::{TryCryptoRng, TryRng};
-use ml_dsa::{B32, EncodedVerifyingKey, KeyInit, MlDsa65, Signature, SigningKey, VerifyingKey};
+use ml_dsa::{B32, EncodedVerifyingKey, KeyInit, MlDsa87, Signature, SigningKey, VerifyingKey};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::derive::{self, DERIVED_KEY_LEN, IDENTITY_PQ_LABEL};
@@ -39,10 +39,10 @@ use crate::random;
 use crate::secret::Secret;
 use crate::seed::SEED_LEN;
 
-/// Length of an encoded ML-DSA-65 public key (FIPS 204, table 2).
-pub const PQ_PUBLIC_KEY_LEN: usize = 1952;
-/// Length of an encoded ML-DSA-65 signature (FIPS 204, table 2).
-pub const PQ_SIGNATURE_LEN: usize = 3309;
+/// Length of an encoded ML-DSA-87 public key (FIPS 204, table 2).
+pub const PQ_PUBLIC_KEY_LEN: usize = 2592;
+/// Length of an encoded ML-DSA-87 signature (FIPS 204, table 2).
+pub const PQ_SIGNATURE_LEN: usize = 4627;
 /// Length of the FIPS 204 seed ξ.
 const XI_LEN: usize = DERIVED_KEY_LEN;
 /// Length of the signing randomness `rnd` (FIPS 204 Algorithm 2).
@@ -50,7 +50,7 @@ const RND_LEN: usize = random::BLOCK_LEN;
 /// The largest FIPS 204 context string.
 pub(crate) const MAX_CONTEXT_LEN: usize = 255;
 
-/// The account's ML-DSA-65 signing key, as its 32-byte seed ξ. A secret type:
+/// The account's ML-DSA-87 signing key, as its 32-byte seed ξ. A secret type:
 /// zeroized on drop, no `Debug`, `Display`, `Clone`, `Serialize` or getter of
 /// ξ (compile-fail tests `tests/ui/fail/identity_pq_key_*.rs`, and a field
 /// binding test below).
@@ -69,14 +69,14 @@ pub struct IdentityPqKey {
 
 impl ZeroizeOnDrop for IdentityPqKey {}
 
-/// An ML-DSA-65 identity public key, 1 952 bytes. Not secret. Every 1 952-byte
+/// An ML-DSA-87 identity public key, 2 592 bytes. Not secret. Every 2 592-byte
 /// string decodes to exactly one key, so two keys are compared byte for byte
 /// (the pin rule of ADR 0012 section 2.8).
 #[derive(Clone, PartialEq, Eq)]
 pub struct IdentityPqPublicKey(Box<[u8; PQ_PUBLIC_KEY_LEN]>);
 
 impl IdentityPqPublicKey {
-    /// Reads a public key received from outside: exactly 1 952 bytes.
+    /// Reads a public key received from outside: exactly 2 592 bytes.
     ///
     /// # Errors
     ///
@@ -90,22 +90,22 @@ impl IdentityPqPublicKey {
         Ok(Self(Box::new(array)))
     }
 
-    /// The 1 952 encoded bytes (a field of `IdentityDoc`).
+    /// The 2 592 encoded bytes (a field of `IdentityDoc`).
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; PQ_PUBLIC_KEY_LEN] {
         &self.0
     }
 
     /// The `ml-dsa` key, decoded from the exact-length encoding.
-    fn decode(&self) -> Result<VerifyingKey<MlDsa65>, CryptoError> {
-        let encoded = EncodedVerifyingKey::<MlDsa65>::try_from(&self.0[..])
+    fn decode(&self) -> Result<VerifyingKey<MlDsa87>, CryptoError> {
+        let encoded = EncodedVerifyingKey::<MlDsa87>::try_from(&self.0[..])
             .map_err(|_| CryptoError::InvalidSignature)?;
-        Ok(VerifyingKey::<MlDsa65>::decode(&encoded))
+        Ok(VerifyingKey::<MlDsa87>::decode(&encoded))
     }
 }
 
 /// Shows only the length, never key bytes (code review of PS-265, criterion 7
-/// of PS-020). The key is public, but 1 952 bytes of hex in a log line are
+/// of PS-020). The key is public, but 2 592 bytes of hex in a log line are
 /// noise; compare keys with `==`, not by their printout.
 impl fmt::Debug for IdentityPqPublicKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -117,7 +117,7 @@ impl fmt::Debug for IdentityPqPublicKey {
 }
 
 impl IdentityPqKey {
-    /// ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v1`, 32), in place, paired
+    /// ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v2`, 32), in place, paired
     /// with the serialized identity public key of the same `seed`, derived
     /// here (ADR 0012 section 2.8: the tag is not a caller's argument, so a
     /// key of one seed cannot carry the tag of another).
@@ -197,18 +197,18 @@ impl IdentityPqKey {
     /// `ml-dsa`'s signing key for one use; dropped (and wiped) by the caller
     /// at the end of the call. `KeyInit::new`, not `from_seed`, which the
     /// randomness rules refuse by name (ADR 0012 condition 3).
-    fn signing_key(&self) -> Result<SigningKey<MlDsa65>, CryptoError> {
+    fn signing_key(&self) -> Result<SigningKey<MlDsa87>, CryptoError> {
         let xi: &B32 = self
             .xi
             .expose()
             .as_slice()
             .try_into()
             .map_err(|_| CryptoError::Internal)?;
-        Ok(<SigningKey<MlDsa65> as KeyInit>::new(xi))
+        Ok(<SigningKey<MlDsa87> as KeyInit>::new(xi))
     }
 }
 
-/// Whether `signature` is a valid ML-DSA-65 signature of `message` under
+/// Whether `signature` is a valid ML-DSA-87 signature of `message` under
 /// `context` by `key`. Lengths are checked before any decode; a malformed
 /// signature, a context over 255 bytes or a wrong key is `false`, never a panic.
 pub(crate) fn verify(
@@ -222,7 +222,7 @@ pub(crate) fn verify(
     if signature.len() != PQ_SIGNATURE_LEN || context.len() > MAX_CONTEXT_LEN {
         return false;
     }
-    let Ok(signature) = Signature::<MlDsa65>::try_from(signature) else {
+    let Ok(signature) = Signature::<MlDsa87>::try_from(signature) else {
         return false;
     };
     key.decode()

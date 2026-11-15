@@ -26,7 +26,7 @@
 //!   taught a revocation (both signatures checked): a forged fork frames
 //!   nobody. What was learned is stored first and the refusal is returned after.
 //! - **Pinned from the first record.** The first `IdentityDoc` accepted for an
-//!   account pins its ML-DSA-65 key; every later one must carry the same key.
+//!   account pins its ML-DSA-87 key; every later one must carry the same key.
 //! - **Revocations outlive the list that carried them** (PS-449, PS-464). A
 //!   newest list may omit a revocation an older one published (ADR 0011
 //!   section 2.6, merge list, points 4 and 6), and the joined list holds it only in
@@ -107,7 +107,7 @@ impl StoredContact {
         &self.account_id
     }
 
-    /// The ML-DSA-65 identity key the account is pinned to.
+    /// The ML-DSA-87 identity key the account is pinned to.
     #[must_use]
     pub const fn identity_pq(&self) -> &IdentityPqPublicKey {
         &self.identity_pq

@@ -28,10 +28,10 @@
 
 use std::path::Path;
 
-use pigeon_core::account::Account;
+use pigeon_core::account::{Account, seed_account_keys};
 use pigeon_crypto::{
-    account::AccountId, local_protection::RootKey, local_protection::seed_wrap::SealedSeed,
-    seed::Seed,
+    account::AccountId, error::CryptoError, local_protection::RootKey,
+    local_protection::seed_wrap::SealedSeed, seed::Seed,
 };
 use pigeon_platform::profile_lock::ProfileLock;
 use pigeon_store::{
@@ -296,9 +296,12 @@ fn check_or_store(
     open_stored(database, root_key).map(drop)
 }
 
-/// The account id of `seed` (ADR 0001 section 2.9).
+/// The account id of `seed` (ADR 0001 section 2.9): the one of both its keys,
+/// from `seed_account_keys`. A failed derivation is `CryptoError::Internal`,
+/// the error a seed key derivation has; the signer never refuses one seed's pair.
 fn account_of(seed: &Seed) -> Result<AccountId, StoreError> {
-    Ok(AccountId::of(&seed.identity()?.public_key()?))
+    let keys = seed_account_keys(seed).map_err(|_| CryptoError::Internal)?;
+    Ok(*keys.account_id())
 }
 
 /// The binding refusal as the profile error the callers match on.

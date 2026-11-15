@@ -28,9 +28,15 @@
 //! - No ban is bypassed: no function here calls a path that the `clippy.toml`
 //!   of any member disallows (methods or types), so a test of another crate
 //!   cannot reach a banned signer, verifier or session step through a mother.
-//! - The three seeds give three different accounts (the unit tests below).
+//! - The five seeds give five different accounts (the unit tests below). A, B
+//!   and C are the ADR 0001 section 2.4 vectors; D and E are plain fixed
+//!   strings with no known-answer value, for tests that need more accounts.
+//! - An account's keys come only from [`RecordSigner::new`] over the two keys of
+//!   one seed, so the `AccountId` of a mother is the product's (spec section
+//!   3.13.7), never a hex literal or a pairing of keys from two seeds.
 
-use crate::error::SeedError;
+use crate::error::{RecordError, SeedError};
+use crate::identity_records::{AccountKeys, RecordSigner};
 use crate::seed::Seed;
 
 /// ADR 0001 section 2.4 vector 1 seed. A test string, not an account.
@@ -39,6 +45,13 @@ const SEED_A: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnop
 const SEED_B: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
 /// ADR 0001 section 2.4 vector 3 seed (all `0`).
 const SEED_C: &[u8; 64] = b"0000000000000000000000000000000000000000000000000000000000000000";
+/// Test account D: a plain fixed provisioning string, not an ADR vector (no
+/// known-answer value is pinned to it). The seed of the `DAVE_SEED` of the
+/// `pigeon-sdk` conflict tests, so those can move here with no value change.
+const SEED_D: &[u8; 64] = b"davedavedavedavedavedavedavedavedavedavedavedavedavedavedave0123";
+/// Test account E: a plain fixed provisioning string, not an ADR vector (the
+/// `ERIN_SEED` of the `pigeon-sdk` conflict tests).
+const SEED_E: &[u8; 64] = b"erinerinerinerinerinerinerinerinerinerinerinerinerinerinerin0123";
 
 /// The provisioning payload of test account A, for the product entries that
 /// take seed bytes (a profile open, a recovery).
@@ -60,6 +73,20 @@ pub const fn provisioning_b() -> &'static [u8; 64] {
 #[inline(never)]
 pub const fn provisioning_c() -> &'static [u8; 64] {
     SEED_C
+}
+
+/// The provisioning payload of test account D (not an ADR vector).
+#[must_use]
+#[inline(never)]
+pub const fn provisioning_d() -> &'static [u8; 64] {
+    SEED_D
+}
+
+/// The provisioning payload of test account E (not an ADR vector).
+#[must_use]
+#[inline(never)]
+pub const fn provisioning_e() -> &'static [u8; 64] {
+    SEED_E
 }
 
 /// The seed of test account A, parsed by the product parser.
@@ -89,9 +116,83 @@ pub fn seed_c() -> Result<Seed, SeedError> {
     Seed::from_provisioning(SEED_C)
 }
 
+/// The seed of test account D, parsed by the product parser.
+///
+/// # Errors
+/// None for this constant; the result is the parser's.
+#[inline(never)]
+pub fn seed_d() -> Result<Seed, SeedError> {
+    Seed::from_provisioning(SEED_D)
+}
+
+/// The seed of test account E, parsed by the product parser.
+///
+/// # Errors
+/// None for this constant; the result is the parser's.
+#[inline(never)]
+pub fn seed_e() -> Result<Seed, SeedError> {
+    Seed::from_provisioning(SEED_E)
+}
+
+/// The two public keys and the `AccountId` of test account A, from the
+/// product signer over the two keys of [`seed_a`].
+///
+/// # Errors
+/// [`RecordError::Internal`] if a derivation fails; none for this constant.
+#[inline(never)]
+pub fn account_keys_a() -> Result<AccountKeys, RecordError> {
+    account_keys_of(SEED_A)
+}
+
+/// The keys and the `AccountId` of test account B (see [`account_keys_a`]).
+///
+/// # Errors
+/// [`RecordError::Internal`] if a derivation fails; none for this constant.
+#[inline(never)]
+pub fn account_keys_b() -> Result<AccountKeys, RecordError> {
+    account_keys_of(SEED_B)
+}
+
+/// The keys and the `AccountId` of test account C (see [`account_keys_a`]).
+///
+/// # Errors
+/// [`RecordError::Internal`] if a derivation fails; none for this constant.
+#[inline(never)]
+pub fn account_keys_c() -> Result<AccountKeys, RecordError> {
+    account_keys_of(SEED_C)
+}
+
+/// The keys and the `AccountId` of test account D (see [`account_keys_a`]).
+///
+/// # Errors
+/// [`RecordError::Internal`] if a derivation fails; none for this constant.
+#[inline(never)]
+pub fn account_keys_d() -> Result<AccountKeys, RecordError> {
+    account_keys_of(SEED_D)
+}
+
+/// The keys and the `AccountId` of test account E (see [`account_keys_a`]).
+///
+/// # Errors
+/// [`RecordError::Internal`] if a derivation fails; none for this constant.
+#[inline(never)]
+pub fn account_keys_e() -> Result<AccountKeys, RecordError> {
+    account_keys_of(SEED_E)
+}
+
+/// `RecordSigner::new(&seed.identity()?, &seed.identity_pq()?).keys()` of the
+/// seed `provisioning`.
+fn account_keys_of(provisioning: &[u8; 64]) -> Result<AccountKeys, RecordError> {
+    let seed = Seed::from_provisioning(provisioning).map_err(|_| RecordError::Internal)?;
+    let identity = seed.identity().map_err(|_| RecordError::Internal)?;
+    let identity_pq = seed.identity_pq().map_err(|_| RecordError::Internal)?;
+    Ok(RecordSigner::new(&identity, &identity_pq)?.keys().clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::account::{AccountId, IdentityPqKeyHash};
 
     /// The classic identity public keys of the three seeds, from the known-answer
     /// table of ADR 0001 section 2.4 (also pinned in `tests/it/identity_vectors.rs`).
@@ -129,17 +230,56 @@ mod tests {
         }
     }
 
+    /// All five mothers, with their account keys (D and E have no KAT).
+    fn all_seeds() -> [(Seed, &'static [u8; 64], AccountKeys); 5] {
+        [
+            (
+                seed_a().unwrap(),
+                provisioning_a(),
+                account_keys_a().unwrap(),
+            ),
+            (
+                seed_b().unwrap(),
+                provisioning_b(),
+                account_keys_b().unwrap(),
+            ),
+            (
+                seed_c().unwrap(),
+                provisioning_c(),
+                account_keys_c().unwrap(),
+            ),
+            (
+                seed_d().unwrap(),
+                provisioning_d(),
+                account_keys_d().unwrap(),
+            ),
+            (
+                seed_e().unwrap(),
+                provisioning_e(),
+                account_keys_e().unwrap(),
+            ),
+        ]
+    }
+
     #[test]
-    fn the_three_accounts_differ_in_both_identity_keys() {
-        let keys: Vec<_> = seeds()
+    fn the_five_accounts_differ_in_both_identity_keys_and_in_their_account_ids() {
+        let keys: Vec<_> = all_seeds()
             .iter()
-            .map(|(seed, provisioning, _)| {
-                let classic = seed.identity().unwrap().public_key().unwrap().serialize();
+            .map(|(seed, provisioning, account_keys)| {
+                let classic = seed.identity().unwrap().public_key().unwrap();
                 let pq = seed.identity_pq().unwrap().public_key().unwrap();
+                assert_eq!(account_keys.identity_public_key(), &classic, "classic key");
+                assert_eq!(account_keys.identity_pq_public_key(), &pq, "PQ key");
+                assert_eq!(
+                    account_keys.account_id(),
+                    &AccountId::of(&classic, &IdentityPqKeyHash::of(&pq)),
+                    "the account of the seed's two keys"
+                );
                 (
                     provisioning.to_vec(),
-                    classic.to_vec(),
+                    classic.serialize().to_vec(),
                     pq.as_bytes().to_vec(),
+                    *account_keys.account_id(),
                 )
             })
             .collect();
@@ -148,6 +288,7 @@ mod tests {
                 assert_ne!(a.0, b.0, "payloads");
                 assert_ne!(a.1, b.1, "classic keys");
                 assert_ne!(a.2, b.2, "PQ keys");
+                assert_ne!(a.3, b.3, "accounts");
             }
         }
     }

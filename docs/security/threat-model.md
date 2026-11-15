@@ -119,7 +119,11 @@ should recommend a long password and OS disk encryption with encrypted swap
 
 **A password change does not revoke an old key-file copy.** Changing the password only re-wraps the root key ([spec
 §3.3](../architecture/v1-design.md#33-local-key-protection)): the root key and the database key stay the same, and the
-database key is carried over byte for byte inside the key file (`crates/sdk/src/profile/key_protection/change.rs`). A
+database key is carried over byte for byte inside the key file (`crates/sdk/src/profile/key_protection/change.rs`). That
+key is 32 random bytes made once per profile and wrapped under the root key, never derived from the password, so the
+change has nothing to re-encrypt and nothing it could re-derive
+([ADR 0002 §2.11](../adr/0002-password-kdf.md#211-the-database-key-is-random-and-wrapped-under-the-root-key-not-derived);
+[spec §3.3](../architecture/v1-design.md#33-local-key-protection)). A
 copy of the key file made before the change (a backup, a synchronised folder, a disk image) is still wrapped under the
 old password. That copy together with the old password unwraps the root key and then the database key, and so opens the
 database file of the profile, a copy of it made before the change or after it. The new password protects only the key
@@ -426,7 +430,7 @@ change, and v1 has no such flow and moves no account; when the seed may be expos
 seed thief in any case, who can derive the new identity as well
 ([spec §3.13.2](../architecture/v1-design.md#3132-derivation-and-known-answers-adr-0001-23-24)): after the seed is exposed, the new
 account must use a **new seed**. And there is no successor statement in v1
-([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q7)): contacts do not follow the old account by
+([ADR 0012 §5, question Q3](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q9)): contacts do not follow the old account by
 themselves, they must be told and must verify the new safety number.
 
 There is also a window. A node may hold a newer `DeviceList` that still lists a revoked key, until the list that revokes
@@ -860,9 +864,11 @@ These are the mitigations that the rows below cite by name.
 
 - **M-fingerprint:** it downloads the bundle and checks it against the bundle fingerprint in the QR or text code. A
   node that serves a different bundle fails the check.
-- **M-hash:** it refuses to continue if the `AccountId` in the code is not the hash of the identity key of the fetched
-  bundle ([spec §3.13.7](../architecture/v1-design.md#3137-accountid-a1-and-canonical-identity-keys-a2-adr-0001-29)).
-  There is no continue-anyway action.
+- **M-hash:** it refuses to continue if the temporary id in the code is not the hash of the temporary identity key of the
+  fetched bundle. The temporary identity has no post-quantum key, so its id is a `LinkingTemporaryId` with the formula of
+  the temporary identity alone and never an `AccountId`
+  ([ADR 0025 §2.3, "The temporary id"](../adr/0025-device-linking-bundle.md#23-what-is-signed-and-by-which-key-spec-382);
+  [spec §3.2](../architecture/v1-design.md#32-devices)). There is no continue-anyway action.
 - **M-check-code:** it computes the 16-character check code (80 bits) from that fetched key, never from the pasted text,
   and shows it. The user confirms that the new device shows the same code. The confirmation is **required on the paste
   path and only shown on the QR path**.
@@ -907,7 +913,7 @@ account number ([spec §3.2, linking step 3](../architecture/v1-design.md#32-dev
   code for its own (a chat or mail relay, a shoulder-surfed or retaken photo, a swapped clipboard). The existing device
   then shows the attacker's check code, and the user is meant to notice that it differs from the one on the genuine new
   device. The attacker's only way through is to make the two codes look equal: grind temporary keys until the first
-  bytes of the `AccountId` match the target, or rely on a user who compares only part of the code. The attacker has the
+  bytes of the temporary id match the target, or rely on a user who compares only part of the code. The attacker has the
   target as soon as it sees the genuine code, and has 2 minutes.
 - *Mitigation today:* the code is 80 bits, computed from the fetched key (M-check-code, M-hash), so a swapped payload
   cannot carry a forged code. Matching all 16 characters costs about 2^80 trials, which no attacker can pay in 2
@@ -1001,7 +1007,7 @@ the code, the provisioning and the answer that carries the new device's key.
 
 | Attack | What stops it | What remains |
 |---|---|---|
-| **Squatting:** opening or binding a temporary queue for an `AccountId` the attacker chooses | The account id is computed from the bundle's identity key and the bundle must be signed by that key; the node refuses an id it holds as a real account and a second bundle for a live id | Needs a SHA-256 preimage or the victim's identity key |
+| **Squatting:** opening or binding a temporary queue for an `AccountId` the attacker chooses | The temporary id is computed from the bundle's temporary identity key and the bundle must be signed by that key; the node refuses an id it holds as a real account and a second bundle for a live id | Needs a SHA-256 preimage or the victim's identity key |
 | **Exhausting a node:** filling the live-invitation cap or the linking reserve | 2 live invitations per source prefix, a publish rate per prefix, a cap derived from the reserve | Many prefixes can deny linking at one node; the cap counts invitations but does not reserve space, so a provisioning can fail at the upload after the password (ADR 0025 R8); the new device uses another node |
 | **Replay** of an old bundle, provisioning, read or close proof, or answer | Clock window on the bundle, the node's lifetimes, node-bound one-time nonces, the new device's one-account rule, the existing device's one-reply rule | A closed bundle can be published again for a few minutes; it opens an empty queue nobody can read |
 | **Wrong-node code:** an edited code that names another node | The node is authenticated by the peer id in the code; the bundle must match the code's fingerprint; the provisioning is encrypted to the temporary identity | Denial of service, and that node learns the existing device's address and, if it relays the provisioning, the account (below) |
@@ -1047,10 +1053,12 @@ network key, certificate or other secret, because none travels; the network's ad
 one-to-one messages is protected against recorded traffic (PQXDH, then the Triple Ratchet with SPQR: stage Q0,
 [ADR 0012 §2.6](../adr/0012-crypto-agility-and-pq-roadmap.md#26-one-to-one-chats-stage-q0)); community content is not,
 yet (stage Q1, [ADR 0012 §2.5](../adr/0012-crypto-agility-and-pq-roadmap.md#25-stages-of-the-post-quantum-roadmap)).
-The `IdentityDoc`, the `DeviceList` and the `Profile` carry an `XEdDSA` and an ML-DSA-65 signature, and a verifier
-requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Five things
-this does not close are recorded here, in the form of section 2.9: what the attacker can do, the bound today, and what
-closes it. The cards PQ-7, PQ-16 and PQ-18 are those of
+The `IdentityDoc`, the `DeviceList` and the `Profile` carry an `XEdDSA` and an ML-DSA-87 signature, and a verifier
+requires both ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). The `AccountId`
+commits to the ML-DSA-87 key as well as to the classical one
+([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)), so a contact that holds an
+`AccountId` holds the post-quantum key with it. Six things this does not close are recorded here, in the form of
+section 2.9: what the attacker can do, the bound today, and what closes it. The cards PQ-7, PQ-16 and PQ-18 are those of
 [ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work). The page does not claim more than
 the bound.
 
@@ -1066,53 +1074,62 @@ the bound.
   So the attacker can open a session as a listed device of the account whatever the peer pinned, and the safety number
   does not show it, because it covers the same classical keys
   ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
-  Neither the pinned ML-DSA-65 key nor a safety-number comparison is a defence against it.
-- *Bound today:* the attacker must be active and hold a quantum computer. Once a contact has pinned the account
-  ML-DSA-65 key, the attacker can only claim a device that the contact's verified `DeviceList` already lists, because
+  Neither the pinned ML-DSA-87 key nor a safety-number comparison is a defence against it: the safety number covers the
+  classical keys and the PQ key hash, and a session never checks the PQ key.
+- *Bound today:* the attacker must be active and hold a quantum computer. The `AccountId` commits to the ML-DSA-87
+  key, so the attacker can only claim a device that the contact's verified `DeviceList` already lists, because
   the dual signatures stop it from forging the records (no added device, no replaced key, no changed `Profile`;
   [ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
-  Before the pin, the next residual applies. CB1 is not the weaker link: an adversary that can forge the device
+  At first sight of an account the next residual applies. CB1 is not the weaker link: an adversary that can forge the device
   authentication key could also break the classical authentication of PQXDH itself
   ([ADR 0011 §2.6.3, "What it does not give"](../adr/0011-identity-signing-domains.md#263-the-bound-reply-session-cb1-spec-3114)).
 - *Closes it:* the crypto-agility review of each gate (Gate M5 holds it) checks libsignal upstream for PQ-authenticated
-  sessions and opens the adoption card in the next milestone when it exists. Until then nothing in ADR 0012 closes it.
-  PQ-18 would put the ML-DSA-65 key into a comparable string; it does not
-  make sessions post-quantum authenticated
-  ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). A
-  post-quantum key inside `AccountId` would not make libsignal sessions authenticate any better
-  ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)). PQ-7 makes the README,
+  sessions and opens the adoption card in the next milestone when it exists (PQ-16, Gate M5). Until then nothing in
+  ADR 0012 closes it. The post-quantum key inside `AccountId` and the PQ verification string of PQ-18 do not make
+  sessions post-quantum authenticated
+  ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
+  [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)): libsignal sessions
+  authenticate by the classical identity key whatever the `AccountId` commits to. PQ-7 makes the README,
   the security documentation and the About screen say that authentication is classical
   ([ADR 0012 §2.10](../adr/0012-crypto-agility-and-pq-roadmap.md#210-what-the-project-says);
   [ADR 0012 §4, card PQ-7, criterion 1 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)); that is
   wording, not a fix.
 
-**Trust on first use of identity records.**
+**First sight of an account.**
 
-- *Attacker:* the same attacker, at a contact's first sight of an account. `AccountId` hashes only the classical
-  identity key ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account)), so the
-  attacker who derived that private key can sign, with both signatures, a valid `IdentityDoc` that carries an ML-DSA-65
-  key of its own, and a contact that sees it first pins that key: "Contacts that saw the PQ key under a classical
-  signature pin it" ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2)).
-  The records the attacker signs with that key then pass that contact's checks, and the safety number does not show
-  the substitution, because it covers only the classical keys
-  ([ADR 0012 §2.8, "What it does not give"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)).
-  This attack is an inference from the `AccountId` construction and the pin rule, not a separate statement of
-  ADR 0012, which says only that at first sight the pin is trust on first use.
-- *Bound today:* by the same inference, the attacker must reach the contact before the account's own `IdentityDoc`
-  does. A verifier that has pinned a PQ key for an account refuses any different PQ key for that account, and a
-  legitimate change does not exist under the label `pigeon.identity-pq.v1`
-  ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2)); ADR 0012 names the
-  first-sight pin trust on first use
-  ([ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory)). The pin covers
-  the dual-signed records only: `HandleEntry` and the mailbox proofs stay classical
-  ([ADR 0012 §1.3](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory);
-  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q7)).
-- *Closes it:* the PQ verification string card of M4 (Gate M4). It is PQ-18: a user-comparable check value that includes
-  a hash of the pinned ML-DSA key, and a PQ key change for a pinned account shown as an identity change
-  ([ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work);
-  [ADR 0012 §4, card PQ-18, criteria 1 and 3 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). Until
-  then the "compare safety numbers" of the PQ-7 wording does not cover the ML-DSA-65 key
-  ([ADR 0012 §2.10](../adr/0012-crypto-agility-and-pq-roadmap.md#210-what-the-project-says)).
+- *Attacker:* the same attacker, at a contact's first sight of an account. Since the `AccountId` commits to the ML-DSA-87
+  key as well as the classical one
+  ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account);
+  [spec §3.13.7](../architecture/v1-design.md#3137-accountid-a1-and-canonical-identity-keys-a2-adr-0001-29)), the attacker
+  who derived the classical private key of a victim can no longer sign a valid `IdentityDoc` for the victim's `AccountId`
+  with an ML-DSA key of its own: a record with the victim's real classical key next to a foreign PQ key hashes to another
+  account and is refused at the `AccountId` step, before any signature
+  ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2), refusal order). That closes first sight on
+  every path that carries the full 32-byte `AccountId`: a link, a QR code, an invitation, a contact card, the safety number,
+  a governance list, and the first store of a record on a node or in a swarm after churn. Three first-sight paths do not
+  carry the full `AccountId`. By **full handle** the lookup key holds only the 80-bit suffix of the `AccountId`
+  ([spec §3.6.2](../architecture/v1-design.md#362-uniqueness-name-plus-suffix)), so the attacker needs a key set whose
+  `AccountId` matches those 80 bits. By **bare-name search** and by a **first message from a stranger** the contact trusts
+  the person it is shown, not a key under a known `AccountId`, so the attacker's own account is as good as any
+  ([spec §3.6.6](../architecture/v1-design.md#366-how-clients-show-it-anti-impersonation), items 2 and 8).
+- *Bound today:* on the full-handle path the attacker must grind key sets until 80 bits of the `AccountId` match: about
+  2^80 classical work, each try one classical key and one 86-byte SHA-256 of the `AccountId` (the attacker fixes one
+  ML-DSA-87 key, so its `pq_key_hash` is computed once). That is impractical for a classical attacker; against a quantum
+  attacker Grover needs about 2^40 calls that run that key generation and hash in the circuit, and no post-quantum
+  level is claimed for it
+  ([spec §3.6.2](../architecture/v1-design.md#362-uniqueness-name-plus-suffix)). After a pin the pin rule also holds: a
+  verifier that has pinned a PQ key for an account refuses any different PQ key for that account. The handle is an alias
+  and never proof of identity; the unverified label, contacts pinned by `AccountId` and the safety number are the
+  defences ([spec §3.6.7](../architecture/v1-design.md#367-suffix-length-and-its-limit)).
+- *Closes it:* the paths that carry the full `AccountId` are closed by construction. The remaining residual is the
+  80-bit full-handle path; it is bounded by the work above and by the display rules, and no card widens the suffix,
+  which would change the display rule of spec §3.6.7; PQ-16 (Gate M5) re-reads the bound at each gate. The
+  safety number covers the PQ key through the `AccountId`
+  ([spec §3.2, "Verification"](../architecture/v1-design.md#32-devices)), so a user who compares it is covered with no
+  extra step. PQ-18 (Gate M4) is therefore not the closer of this residual: its comparable-string criteria are met by
+  construction, and it keeps its test that an identity change of a pinned account is shown
+  ([ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). That earlier text of this page, which
+  named PQ-18 as the closer of the first-sight gap, was wrong: a comparable string closes it only for users who compare.
 
 **Transport metadata.**
 
@@ -1141,11 +1158,11 @@ the bound.
 **Forgery or withdrawal of handle entries.**
 
 - *Attacker:* the same attacker, against an account's username. A `HandleEntry` carries the account's classical
-  identity key and is signed by that key alone
+  identity key and the hash of its PQ key (`pq_key_hash`), and is signed by the classical key alone
   ([spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)), and it stays
   classical: its forgery column reads "Open"
   ([ADR 0012 §1.3, row "Handle entries, mailbox proofs"](../adr/0012-crypto-agility-and-pq-roadmap.md#13-where-v1-is-exposed-inventory);
-  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q7)).
+  [ADR 0012 §5, question Q6](../adr/0012-crypto-agility-and-pq-roadmap.md#5-decided-values-q1-to-q9)).
   The attacker who derived that private key can therefore sign valid entries and withdrawals for the account in every
   network the account belongs to: withdraw its entries, so that a lookup finds the handle withdrawn and a search by
   name no longer lists it; publish names the user did not choose, also in a network where the user chose not to
@@ -1157,7 +1174,7 @@ the bound.
   collision for any of this. The lock-out by `version` is an inference from the verifier rules of spec §3.6.4 and the
   retention rule of spec §3.6.5, not a separate statement of the spec or of ADR 0012.
 - *Bound today:* the attacker must hold a quantum computer. A forged entry still names the account's own `AccountId`,
-  because the verifier checks that it is the hash of the identity key in the entry
+  because the verifier checks that it is the hash of the identity key and the `pq_key_hash` in the entry
   ([spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network)), so it cannot
   make a lookup lead to another account: the harm is to the account's name, to whether it is found, and to the
   networks where it appears by name. Contacts are pinned by `AccountId`, and links, QR codes and invitations carry the
@@ -1167,40 +1184,68 @@ the bound.
 - *Closes it:* nothing in ADR 0012. `HandleEntry` stays classical by the user decision of question Q6, and no card of
   the roadmap covers it
   ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2);
-  [ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). An ML-DSA-65 signature (3 309 bytes) does
-  not fit in the 256-byte limit of a `HandleEntry`
-  ([ADR 0012 §2.8, "Size check against the spec"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)),
+  [ADR 0012 §4](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). An ML-DSA-87 signature (4 627 bytes) does
+  not fit in the limit of a `HandleEntry`, which is the exact maximum of its encoding, 459 bytes of fields
+  ([spec §3.6.4](../architecture/v1-design.md#364-binding-to-the-accountid-and-publication-per-network);
+  [ADR 0012 §2.8, "Size check against the spec"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)),
   so closing it needs a new decision on the record and its limit.
 
 **False identity conflict.**
 
-- *Attacker:* the same attacker, against the contacts that pinned an account. The proof of an identity conflict rests
-  on the classical signature alone: an `IdentityDoc` of the account, signed by its identity key, that carries a PQ key
-  other than the pinned one, with its ML-DSA-65 signature not checked, because its key is the one in question
-  ([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
+- *Attacker:* the same attacker, against the contacts that pinned an account. Under the `AccountId` commitment a record
+  of a pinned account that carries another PQ key hashes to another account and stays refused by every verifier
+  ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2), refusal order). One separate,
+  classical-only function reads an `IdentityDoc` that names the pinned `AccountId`, carries the pinned classical key and
+  a foreign PQ key, and checks its `XEdDSA` signature alone; it never checks the ML-DSA-87 signature, because its key is
+  the one in question ([ADR 0012 §2.8, "Proof of an identity conflict"](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
   [spec §3.10.2](../architecture/v1-design.md#3102-which-keys-verify-the-identity-conflict-the-version-rule)).
-  The attacker who derived that private key can sign such a record with an ML-DSA-65 key of its own, and every contact
-  that pinned the account and reads it marks the account changed. No client reads such a record yet: the contact
-  verification of milestone M1.3 is the first caller of the proof, and from then on this residual applies.
+  The attacker who derived the private key of the pinned classical key can sign such a record with an ML-DSA-87 key of
+  its own, and every contact that pinned the account and reads it marks the account changed. No client reads such a
+  record yet: the contact verification of milestone M1.3 is the first caller of the proof, and from then on this
+  residual applies.
 - *Bound today:* the harm is availability. The record stays refused, the pinned PQ key is never replaced, and the proof
-  yields no key to verify with or to pin, so nothing the attacker signs with its own ML-DSA-65 key passes a contact's
-  checks ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2)). Under the
+  yields no key to verify with or to pin, so nothing the attacker signs with its own ML-DSA-87 key passes a contact's
+  checks ([spec §3.12.6](../architecture/v1-design.md#3126-dual-signatures-stage-q2)). Such a record also proves that
+  the pinned classical key is broken, by a leak or by a quantum attacker, so every session that key authenticated is
+  suspect: the block stays and nothing is re-pinned
+  ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2)). Under the
   user decision U1 of 2026-11-07, a contact so marked stays marked until its user reconfirms the safety number, and
   sending to a verified contact so marked is blocked until then. The attacker needs a quantum computer; a holder of the
   account's seed can make the same record, and then the conflict is true. Reading one such record costs a client at
-  most one `XEdDSA` check and no ML-DSA-65 check.
-- *Closes it:* the crypto-agility review of each gate (PQ-16, milestone M5; Gate M5 holds it) records here whether a
-  post-quantum identity root exists: a new label and `IdentityDoc` format whose `AccountId` covers a PQ key
-  ([ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account);
-  [ADR 0012 §4, card PQ-16 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). When it exists, the
-  review opens the adoption card in the next milestone that moves the proof of an identity conflict under that root,
-  which ends the false conflict. Until then nothing in ADR 0012 closes it: a proof that also checked the ML-DSA-65
-  signature would check it under the key in question. The residual is signed by the user 2026-11-07 (decision U1,
-  option A): a quantum forger of `XEdDSA` could raise a false conflict, which blocks a conversation and never adopts a
-  key. The PQ verification string card of M4 (PQ-18, Gate M4) lets the user check the pinned ML-DSA-65 key when
-  reconfirming the safety number
-  ([ADR 0012 §4, card PQ-18, criteria 1 and 3 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)); that
-  bounds this residual, it does not close it.
+  most one `XEdDSA` check and no ML-DSA-87 check.
+- *Closes it:* the false conflict needs no post-quantum root: the `AccountId` already commits to the PQ key, and what
+  stays open is the classical signature that proves the conflict. Replacing that signature needs post-quantum
+  authentication of the pinned classical key, which libsignal does not offer, so the crypto-agility review of each gate
+  (PQ-16, milestone M5; Gate M5 holds it) records here whether libsignal upstream offers it
+  ([ADR 0012 §4, card PQ-16 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). Until then a
+  proof that also checked the ML-DSA-87 signature would check it under the key in question, so nothing in ADR 0012 closes
+  it. The residual is signed by the user 2026-11-07 (decision U1, option A): a quantum forger of `XEdDSA` could raise a
+  false conflict, which blocks a conversation and never adopts a key. The safety number covers the PQ key through the
+  `AccountId`, so reconfirming it checks the pinned PQ key
+  ([spec §3.2, "Verification"](../architecture/v1-design.md#32-devices)); that bounds this residual, it does not close
+  it.
+
+**MLS community credentials and device sessions stay classical.**
+
+- *Attacker:* the same attacker, against a community. The MLS binding certificate of milestone M3 is signed by the
+  classical identity key, and the leaf keys and sessions are classical; in v2 the certificate carries only the 32-byte
+  `pq_key_hash`, because a per-leaf ML-DSA-87 signature would add about 4.6 MB to a 1 000-member Welcome
+  ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2);
+  [ADR 0006](../adr/0006-openmls-for-communities.md)). The attacker who derived a member's classical identity key can sign a binding
+  certificate for a leaf of its own and so join or impersonate that member in a group that checks the classical
+  certificate alone. A session opened as a listed device is the first residual of this section.
+- *Bound today:* the attacker must hold a quantum computer, and no community code exists before M3. A community member
+  is admitted by the group's own rules (an invitation, then a Welcome), so the attacker also needs an admission path.
+- *Closes it:* PQ-16 (milestone M5; Gate M5 holds it): the crypto-agility review of each gate checks whether OpenMLS
+  offers a post-quantum signature ciphersuite, and opens the adoption card in the next milestone when it does
+  ([ADR 0012 §4, card PQ-16 on the board](../adr/0012-crypto-agility-and-pq-roadmap.md#4-open-work)). PQ-9 (the MLS
+  binding certificate v2, milestone M6) gives a post-quantum root to chain to, the 32-byte `pq_key_hash`, and does not
+  close the residual on its own: the certificate stays signed by the classical identity key, so a quantum attacker who
+  forges that key can still sign a certificate that carries the victim's `AccountId` and `pq_key_hash` next to a leaf of
+  its own. A per-certificate ML-DSA signature is rejected on size
+  ([ADR 0012 §2.8](../adr/0012-crypto-agility-and-pq-roadmap.md#28-signatures-stage-q2), R3). The security review of the
+  credential binding (milestone M6) checks the certificate against this text. Until PQ-16 names an adoption card that
+  is Done, the community and the session rows stay classical.
 
 ### 2.13 The seed on the device, and a root-key compromise
 
@@ -1222,7 +1267,7 @@ exists while the profile is unlocked.
 **What a root-key compromise exposes.** With the root key and the profile files, an attacker opens the database and the
 sealed seed, so it holds:
 
-- The seed, and everything derived from it: the identity key and the ML-DSA-65 key, so the full authority over the
+- The seed, and everything derived from it: the identity key and the ML-DSA-87 key, so the full authority over the
   account's records, with every power of a seed holder in section 2.6 (sign a `DeviceList`, publish bundles, revoke
   the honest devices, seal the account); the history key, so the account state and history in the swarms; and every
   key that a later version derives from the same seed, such as a new history label
@@ -1423,8 +1468,5 @@ shows the seed gets the same checked text, because the display is the one exit.
 | 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
 | 2026-11-14 | [Spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22) | Section 2.14 added: a mistyped or mis-copied seed and the check letters (what they catch, what they leak, why there is no oracle on the stored seed, and that phishing stays attack 5 of section 2.10). Section 2.10, attack 5: the seed is typed as 64 characters or as 80 with the check letters. |
 | 2026-11-14 | [Spec §3.3](../architecture/v1-design.md#33-local-key-protection) | Section 2.2: the residual of an old key-file copy together with the old password names its closer, the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4, user decision 2026-10-23), and what stays open after it (a copy of the database made before the change); section 2.13 names the same closer. No value is new. No other text changed |
-<<<<<<< /tmp/claude-1000/-home-hasko-Projects-new-pigeon-swarm/00c0414a-0a39-42da-b808-483a5d302bb3/scratchpad/resolved1183/docs/security/threat-model.md
 | 2026-11-14 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: the R7 text no longer says that no one can forge a message after a restore. It states what a restored contact list does: the send side is closed at a current node by the first send per device after each profile open, and the receive side is bounded (user decision of 2026-11-14): a message names its sender only when a list a node served in this open confirmed the device, every other message is shown with no sender, so at a node that serves the revoking list no message of a removed device is shown as the contact's. What stays on both sides is the residual of a node that withholds the list (ADR 0014 §2.9, row 1). No value is new |
-=======
-| 2026-11-14 | [Spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22) | Section 2.14 added: a mistyped or mis-copied seed and the check letters (what they catch, what they leak, why there is no oracle on the stored seed, and that phishing stays attack 5 of section 2.10). Section 2.10, attack 5: the seed is typed as 64 characters or as 80 with the check letters. |
->>>>>>> /tmp/claude-1000/-home-hasko-Projects-new-pigeon-swarm/00c0414a-0a39-42da-b808-483a5d302bb3/scratchpad/b1183/docs/security/threat-model.md
+| 2026-11-15 | [Spec §3.13.7](../architecture/v1-design.md#3137-accountid-a1-and-canonical-identity-keys-a2-adr-0001-29) and [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account) | Section 2.12 rewritten for the `AccountId` v2: ML-DSA-87 replaces ML-DSA-65; "Trust on first use of identity records" becomes "First sight of an account" (the paths that carry the full `AccountId` are closed by construction, the full-handle path is bounded by 2^80 classical work and about 2^40 Grover calls, and PQ-18 is no longer named as the closer: the earlier text was wrong); the handle-entry residual carries `pq_key_hash` and the exact encoding maximum; the false-conflict residual states that the pinned classical key is broken and nothing is re-pinned; one residual added (MLS community credentials and device sessions stay classical, closer PQ-16 in M5; PQ-9 only gives a root to chain to). Section 2.11 (linking): the temporary identity has a `LinkingTemporaryId`, never an `AccountId`. Section 2.13: ML-DSA-87. Section 2.2: states that the `SQLCipher` database key is random and wrapped, never derived, with the link to [ADR 0002 §2.11](../adr/0002-password-kdf.md#211-the-database-key-is-random-and-wrapped-under-the-root-key-not-derived); no value is new |

@@ -22,7 +22,9 @@ use std::time::Duration;
 
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, device_auth::DeviceAuthPublicKey,
-    identity::IdentityPublicKey, session::linking::initiator::ProvisioningSession,
+    identity::IdentityPublicKey,
+    identity_records::linking_bundle::temporary_id::LinkingTemporaryId,
+    session::linking::initiator::ProvisioningSession,
 };
 
 use super::{payload::CarriedGrant, reply::ConfirmedReply};
@@ -67,7 +69,7 @@ pub struct PendingLinking {
     own_account: AccountId,
     own_device: DeviceId,
     session: ProvisioningSession,
-    temporary_account: AccountId,
+    temporary_id: LinkingTemporaryId,
     temporary_identity_key: IdentityPublicKey,
     temporary_device_key: DeviceAuthPublicKey,
     sent_at: Duration,
@@ -82,7 +84,7 @@ pub(super) struct PendingParts {
     pub(super) own_account: AccountId,
     pub(super) own_device: DeviceId,
     pub(super) session: ProvisioningSession,
-    pub(super) temporary_account: AccountId,
+    pub(super) temporary_id: LinkingTemporaryId,
     pub(super) temporary_identity_key: IdentityPublicKey,
     pub(super) temporary_device_key: DeviceAuthPublicKey,
     pub(super) sent_at: Duration,
@@ -96,7 +98,7 @@ impl PendingLinking {
             own_account: parts.own_account,
             own_device: parts.own_device,
             session: parts.session,
-            temporary_account: parts.temporary_account,
+            temporary_id: parts.temporary_id,
             temporary_identity_key: parts.temporary_identity_key,
             temporary_device_key: parts.temporary_device_key,
             sent_at: parts.sent_at,
@@ -139,10 +141,11 @@ impl PendingLinking {
         (&self.own_account, self.own_device)
     }
 
-    /// The temporary `AccountId` of the new device.
+    /// The temporary id of the new device: never an `AccountId` (spec
+    /// section 3.13.7).
     #[must_use]
-    pub const fn temporary_account(&self) -> &AccountId {
-        &self.temporary_account
+    pub const fn temporary_id(&self) -> &LinkingTemporaryId {
+        &self.temporary_id
     }
 
     /// The temporary identity key: the pending linking is the only handler of a

@@ -178,7 +178,7 @@ fn the_initiator_signs_the_binding_for_the_base_key_of_its_session_starting_stat
         initiator_account: alice.contact.account_id(),
         initiator_device: alice.device_id,
         initiator_key: &alice_key,
-        responder_account: bob.contact.account_id(),
+        responder: &PartyId::Account(*bob.contact.account_id()),
         responder_device: bob.device_id,
         responder_key: bob.contact.key(),
         base_key: &base_key,
@@ -216,9 +216,14 @@ fn a_session_the_device_did_not_start_has_no_binding() {
     let first = alice.send_first(&mut started, b"hello");
 
     // The responder's own session is not started here.
-    let mut accepted =
-        Session::accept_from_device(&bob.identity, &published.private, &alice.contact, clock())
-            .unwrap();
+    let mut accepted = Session::accept_from_device(
+        &bob.identity,
+        &bob.keys,
+        &published.private,
+        &alice.peer(),
+        clock(),
+    )
+    .unwrap();
     assert_eq!(
         accepted.session_binding(&bob.device_key, &bob.list).err(),
         Some(BindingError::NotSessionStarting)
@@ -401,14 +406,14 @@ fn a_base_key_in_a_second_encoding_is_refused() {
     second[32] ^= 0x80;
 
     let alice_key = alice.device_key.public_key().unwrap();
-    let bob_account = *bob.contact.account_id();
+    let bob_account = PartyId::Account(*bob.contact.account_id());
     let bob_key = *bob.contact.key();
     let sign_over = |base_key: &[u8; 33]| {
         let bytes = statement(&Parties {
             initiator_account: alice.contact.account_id(),
             initiator_device: alice.device_id,
             initiator_key: &alice_key,
-            responder_account: &bob_account,
+            responder: &bob_account,
             responder_device: bob.device_id,
             responder_key: &bob_key,
             base_key,
@@ -439,4 +444,79 @@ fn a_base_key_in_a_second_encoding_is_refused() {
     );
     // Control: the same statement over the canonical encoding verifies.
     assert_eq!(verify(&sign_over(&canonical), &canonical), Ok(()));
+}
+
+// The responder party id (ADR 0025 section 2.8.1 amending ADR 0011 section 2.6).
+
+/// The statement and the binding of the session Alice started with Bob, signed
+/// for Bob's account, with the base key that Bob's verifier takes from the
+/// decrypted message.
+fn bound_to_bob() -> (Party, Party, SessionBinding, CurvePublicKey) {
+    let (alice, bob) = alice_and_bob();
+    let mut session = alice.initiate(&bob, &bob.publish(), clock());
+    let record = session.current_record().unwrap();
+    let base_key = CurvePublicKey::from_serialized(record.alice_base_key().unwrap()).unwrap();
+    let binding = session
+        .session_binding(&alice.device_key, &alice.list)
+        .unwrap()
+        .binding()
+        .clone();
+    (alice, bob, binding, base_key)
+}
+
+/// The other parties a statement could name in Bob's place: the temporary id
+/// of Bob's own classical identity key, and another account.
+fn other_parties_than(bob: &Party) -> [PartyId; 2] {
+    let other_account = *crate::mothers::account_keys_c().unwrap().account_id();
+    [
+        PartyId::LinkingTemporary(LinkingTemporaryId::of(&bob.public())),
+        PartyId::Account(other_account),
+    ]
+}
+
+#[test]
+fn the_binding_statement_carries_the_32_bytes_of_the_responder_party_id() {
+    let (alice, bob, _, base_key) = bound_to_bob();
+    let alice_key = alice.device_key.public_key().unwrap();
+    let base_key = base_key.serialize();
+    let statement_for = |responder: &PartyId| {
+        statement(&Parties {
+            initiator_account: alice.contact.account_id(),
+            initiator_device: alice.device_id,
+            initiator_key: &alice_key,
+            responder,
+            responder_device: bob.device_id,
+            responder_key: bob.contact.key(),
+            base_key: &base_key,
+        })
+        .unwrap()
+    };
+    let bob_account = statement_for(&PartyId::Account(*bob.contact.account_id()));
+    // The responder field of the ADR 0011 layout: bytes 91 to 122.
+    assert_eq!(&bob_account[91..123], bob.contact.account_id().as_bytes());
+    let temporary = LinkingTemporaryId::of(&bob.public());
+    let bob_temporary = statement_for(&PartyId::LinkingTemporary(temporary));
+    assert_eq!(&bob_temporary[91..123], temporary.as_bytes());
+    assert_ne!(bob_account, bob_temporary);
+}
+
+#[test]
+fn a_binding_signed_for_one_responder_party_is_refused_for_another() {
+    let (alice, bob, binding, base_key) = bound_to_bob();
+    let verify_as = |responder: &PartyId| {
+        verify_for_responder(
+            &binding,
+            &alice.contact,
+            (responder, bob.device_id, bob.contact.key()),
+            &base_key,
+        )
+    };
+    // Control: the party the initiator signed for.
+    assert_eq!(
+        verify_as(&PartyId::Account(*bob.contact.account_id())),
+        Ok(())
+    );
+    for other in other_parties_than(&bob) {
+        assert_eq!(verify_as(&other), Err(BindingError::Invalid));
+    }
 }

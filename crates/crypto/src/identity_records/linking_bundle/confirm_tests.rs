@@ -99,8 +99,8 @@ fn the_signed_queue_is_the_intro_queue_of_the_temporary_account_and_device_1() {
     let proof = identity
         .sign_linking_confirm(NODE, &nonce(1), &names(2))
         .expect("proof");
-    let own_queue = intro_queue_key(identity.account_id().as_bytes(), LINKING_DEVICE_ID);
-    let device_2_queue = intro_queue_key(identity.account_id().as_bytes(), 2);
+    let own_queue = intro_queue_key(identity.temporary_id().as_bytes(), LINKING_DEVICE_ID);
+    let device_2_queue = intro_queue_key(identity.temporary_id().as_bytes(), 2);
     let key = identity.device_auth_public_key();
     assert!(verifies(
         key,

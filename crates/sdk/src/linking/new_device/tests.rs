@@ -14,6 +14,7 @@ mod judge;
 mod off_the_worker;
 mod paging;
 mod refusal;
+mod reply_envelope;
 mod rotation;
 mod safety_number;
 mod scripted;

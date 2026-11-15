@@ -7,11 +7,13 @@
 //! SL-DEC-G12, at most four) for the `IdentityDoc` of the claimed account and for
 //! its `DeviceList`, and:
 //!
-//! 1. per node, the `IdentityDoc` it serves must hash to the claimed account
-//!    (`resolve_claimed_account`, one hash, before any signature); a node that
-//!    serves another account's document, a record that does not decode or a node
-//!    that does not answer is one refused answer, and the add goes on with the
-//!    others. The list of the own account is never read as a contact's;
+//! 1. per node, the two keys of the `IdentityDoc` it serves must name the claimed
+//!    account (`resolve_claimed_account`: the `AccountId` of both keys, one
+//!    SHA-256 of the PQ key and one of the 86-byte input, before any signature,
+//!    spec section 3.13.7); a node that serves another account's document, a
+//!    record that does not decode or a node that does not answer is one refused
+//!    answer, and the add goes on with the others. The list of the own account is
+//!    never read as a contact's;
 //! 2. every answer goes to the contact rules together (`Profile::add_contact_from_answers`,
 //!    ADR 0011 section 2.6, merge list, point 6.1): the full verification of both
 //!    records, signatures included, and a revocation that only one node serves is
@@ -21,10 +23,10 @@
 //!    or a refused `IdentityDoc` beside a list that taught); an answer refused
 //!    outright beside an accepted one is one refused answer and does not stop the
 //!    add;
-//! 4. only after that commit is the safety number computed, from the identity key
-//!    of the stored contact and the own identity key, never from a byte of the
-//!    card. It costs about a million bytes of SHA-512, so it is computed on this
-//!    user action only, never per received record.
+//! 4. only after that commit is the safety number computed, from the verified
+//!    keys of the stored contact and the own keys of the seed (both `AccountId`s),
+//!    never from a byte of the card. It costs about a million bytes of SHA-512,
+//!    so it is computed on this user action only, never per received record.
 //!
 //! The contact is **unverified** when it is new to the profile. A contact the
 //! profile already holds keeps the trust state it has (verified, marked changed):
@@ -133,12 +135,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             .add_contact_from_answers(&account_id, &served)?;
         // A call of the safety number of this crate (the other is the verify of
         // `Profile::verify_contact`): after the commit, from the stored (verified)
-        // key of the contact and the own key.
-        let own_key = self.account.identity()?.public_key()?;
-        let safety_number = SafetyNumber::between(
-            &own_key,
-            contact.identity_doc().keys().identity_public_key(),
-        )?;
+        // keys of the contact and the own keys of the seed.
+        let own_keys = self.account.account().keys()?;
+        let safety_number = SafetyNumber::between(own_keys, contact.identity_doc().keys())?;
         let trust = self.profile.contact_trust(&account_id)?;
         Ok(AddedContact {
             account_id,
@@ -184,7 +183,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     }
 
     /// What the node at `address` serves for the claimed account: the
-    /// `IdentityDoc`, proven to hash to the claim, and then the `DeviceList`.
+    /// `IdentityDoc`, whose two keys name the claim, and then the `DeviceList`.
     async fn answer_of(&self, address: &str, card: &ContactCard) -> Result<Answer, SdkError> {
         let node = self.connector.connect_directory(address).await?;
         let mut directory = DirectoryClient::new(node);

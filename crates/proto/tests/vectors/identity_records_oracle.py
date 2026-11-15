@@ -4,9 +4,10 @@
 
 Written without any Pigeon code: a small protobuf reader (stdlib only) decodes
 each frozen record, rebuilds the signed message from the layouts of ADR 0011
-section 2.2 and compares it with the committed `.signed` value; it checks the
-`AccountId` of ADR 0001 section 2.9 against the record's identity key; and it
-verifies each record's ML-DSA-65 signature with OpenSSL 3.5 or later
+section 2.2 and compares it with the committed `.signed` value; it recomputes
+the `AccountId` v2 of spec section 3.13.7 from the record's two identity keys
+(`hashlib`); and it verifies each record's ML-DSA-87 signature with OpenSSL
+3.5 or later
 (`openssl pkeyutl -verify -rawin`, the record's domain as the FIPS 204
 context). A planted change of one message byte must make OpenSSL refuse. It also checks
 that the copy in `crates/crypto/tests/vectors/` is byte-identical.
@@ -32,9 +33,15 @@ VECTORS = os.path.join(HERE, "identity_records.txt")
 # own files); it must stay byte-identical to this one.
 CRYPTO_COPY = os.path.join(HERE, "..", "..", "..", "crypto", "tests", "vectors", "identity_records.txt")
 
-# SubjectPublicKeyInfo prefix of an ML-DSA-65 key (OID 2.16.840.1.101.3.4.3.18,
-# RFC 9881), followed by the 1 952 key bytes.
-MLDSA65_SPKI_PREFIX = bytes.fromhex("308207b2300b0609608648016503040312038207a100")
+# SubjectPublicKeyInfo prefix of an ML-DSA-87 key (OID 2.16.840.1.101.3.4.3.19,
+# RFC 9881), followed by the 2 592 key bytes (FIPS 204 table 2).
+MLDSA87_SPKI_PREFIX = bytes.fromhex("30820a32300b060960864801650304031303820a2100")
+MLDSA87_PUBLIC_KEY_LEN = 2592
+
+# Spec section 3.13.7: the two hash prefixes and the key kind byte of ML-DSA-87.
+PQ_KEY_HASH_PREFIX = b"pigeon.identity-pq-key-hash.v1"
+ACCOUNT_ID_PREFIX = b"pigeon.account-id.v2"
+K_MLDSA87 = b"\x87"
 
 DOMAINS = {
     "identity_doc": b"pigeon.identity-doc.v1",
@@ -153,11 +160,17 @@ def profile_message(parsed):
     return message
 
 
+def account_id_v2(identity_key, pq_key):
+    """SHA-256(prefix || identity key 33 || 0x87 || pq_key_hash), spec 3.13.7."""
+    pq_key_hash = hashlib.sha256(PQ_KEY_HASH_PREFIX + K_MLDSA87 + pq_key).digest()
+    return hashlib.sha256(ACCOUNT_ID_PREFIX + identity_key + K_MLDSA87 + pq_key_hash).digest()
+
+
 def openssl_verifies(public_key, message, signature, context):
     with tempfile.TemporaryDirectory(prefix="ce-ps020-oracle-") as scratch:
         paths = {name: os.path.join(scratch, name) for name in ("key.der", "msg", "sig")}
         for name, content in (
-            ("key.der", MLDSA65_SPKI_PREFIX + public_key),
+            ("key.der", MLDSA87_SPKI_PREFIX + public_key),
             ("msg", message),
             ("sig", signature),
         ):
@@ -183,9 +196,11 @@ def main():
     vectors = read_vectors(VECTORS)
     doc = fields(vectors["identity_doc.encoded"])
     identity_key, pq_key = single(doc, 3, b""), single(doc, 4, b"")
-    account_id = hashlib.sha256(b"pigeon.account-id.v1" + identity_key).digest()
+    if len(identity_key) != 33 or len(pq_key) != MLDSA87_PUBLIC_KEY_LEN:
+        raise SystemExit("FAIL: the identity keys do not have the ML-DSA-87 lengths")
+    account_id = account_id_v2(identity_key, pq_key)
     if account_id != vectors["account_id"] or single(doc, 1, b"") != account_id:
-        raise SystemExit("FAIL: account_id is not SHA-256(pigeon.account-id.v1 || identity key)")
+        raise SystemExit("FAIL: account_id is not the AccountId v2 of the two identity keys")
 
     builders = {
         "identity_doc": (identity_doc_message, 7),
@@ -201,8 +216,8 @@ def main():
             raise SystemExit(f"FAIL: {name}: account_id differs")
         signature = single(parsed, pq_signature_field, b"")
         if not openssl_verifies(pq_key, message, signature, DOMAINS[name]):
-            raise SystemExit(f"FAIL: {name}: OpenSSL refuses the ML-DSA-65 signature")
-        print(f"{name}: signed message rebuilt, ML-DSA-65 signature verified by OpenSSL")
+            raise SystemExit(f"FAIL: {name}: OpenSSL refuses the ML-DSA-87 signature")
+        print(f"{name}: signed message rebuilt, ML-DSA-87 signature verified by OpenSSL")
 
     # Planted change: one flipped byte of a signed message must be refused.
     parsed = fields(vectors["profile.encoded"])

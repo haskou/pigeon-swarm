@@ -2,9 +2,10 @@
 //! The payload writer and the strict reader (ADR 0025 sections 2.8.2 and
 //! 2.8.3 N3), on payloads that a real provisioning session carried.
 
+use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{
     error::SeedError,
-    identity::IdentityPublicKey,
+    mothers,
     session::linking::plaintext::MAX_PROVISIONING_FRAME_BYTES,
     write_grant::{ReceivedWriteGrant, WriteGrantError},
 };
@@ -42,16 +43,10 @@ fn sample() -> (Vec<u8>, usize, [u8; LINKING_NONCE_BYTES]) {
 const NO_ACCOUNTS: &[[u8; 32]] = &[];
 
 /// The account that sent the payloads of these tests: the one of the sample
-/// existing device, which N2 derives from the identity key of the message.
+/// existing device, the account of its seed's two keys that N2 verifies.
 fn sender() -> AccountId {
     let seed = Seed::from_provisioning(crate::linking::test_support::SEED).expect("seed");
-    AccountId::of(
-        &seed
-            .identity()
-            .expect("identity")
-            .public_key()
-            .expect("key"),
-    )
+    *seed_account_keys(&seed).expect("keys").account_id()
 }
 
 /// The strict reader on `payload`, as the new device runs it for the sample
@@ -287,15 +282,18 @@ const VECTOR_2_PUBLIC_KEY: [u8; 33] = [
     0x6d,
 ];
 
-/// The libsignal address name of the vector 2 device key under the vector 1
-/// account: the known answer of the session derivation
-/// (`pigeon-crypto` `address.rs`, `DEVICE_ADDRESS_KAT`), whose device part was
-/// computed independently with `shasum -a 256` and `openssl dgst -sha256` over
-/// `pigeon.device-address.v1` and the 33 key bytes.
-const VECTOR_DEVICE_ADDRESS: &str = "a0343cf19f1838335aa15e6f1830ff97c30c56bdfa0f86024c1c05508b497c0c.3b311b944c19a945c895cc2771a323e926e9e53b64c6b6f7dba87aaf3438679c";
+/// The libsignal address name of the vector 2 device key under the account of
+/// test mother A (the vector 1 seed): the known answer of the session
+/// derivation (`pigeon-crypto` `address.rs`, V17: `VECTOR_1_ACCOUNT_HEX`, the
+/// oracle row `vector1.account_id` of `account_id_v2.txt`, and
+/// `DEVICE_ADDRESS_KAT`), whose device part was computed independently with
+/// `shasum -a 256` and `openssl dgst -sha256` over `pigeon.device-address.v1`
+/// and the 33 key bytes.
+const VECTOR_DEVICE_ADDRESS: &str = "6db3fbae3505b94f3bdf3b918903b22553dc7a04de2e8daa9273a18de667aaef.3b311b944c19a945c895cc2771a323e926e9e53b64c6b6f7dba87aaf3438679c";
 
+/// The account of test mother A: its two keys, as `AccountKeys` gives them.
 fn vector_account() -> AccountId {
-    AccountId::of(&IdentityPublicKey::from_serialized(&VECTOR_1_PUBLIC_KEY).expect("canonical"))
+    *mothers::account_keys_a().expect("keys").account_id()
 }
 
 #[test]

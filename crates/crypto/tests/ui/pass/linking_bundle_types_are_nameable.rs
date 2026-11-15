@@ -9,6 +9,7 @@ use std::sync::Arc;
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::identity::IdentityPrivateKey;
+use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_crypto::identity_records::linking_bundle::error::LinkingBundleError;
 use pigeon_crypto::identity_records::linking_bundle::target::VerifiedLinkingTarget;
@@ -25,7 +26,7 @@ use pigeon_crypto::session::linking::plaintext::ProvisioningPlaintext;
 use pigeon_crypto::session::linking::responder::{BoundProvisioning, UnboundProvisioning};
 
 fn secret_moves_and_borrows(identity: TemporaryIdentity, other: &TemporaryIdentity) {
-    let _ = other.account_id();
+    let _ = other.temporary_id();
     let _ = other.registration_id();
     let _: Result<VerifiedLinkingBundle, LinkingBundleError> = sign_linking_bundle(other, 0);
     drop(identity);
@@ -40,12 +41,14 @@ fn witness_chain(bytes: &[u8]) -> Result<VerifiedLinkingTarget, LinkingBundleErr
 
 fn provisioning_from_a_target(
     own: &IdentityPrivateKey,
+    own_keys: &AccountKeys,
     target: &VerifiedLinkingTarget,
     clock: Arc<dyn Clock>,
 ) -> Result<ProvisioningSession, ProvisioningError> {
-    let _ = target.account_id();
+    let _ = target.temporary_id();
     ProvisioningSession::start(
         own,
+        own_keys,
         DeviceId::new(1).expect("device id"),
         RegistrationId::generate(),
         target,

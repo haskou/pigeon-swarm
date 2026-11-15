@@ -7,9 +7,8 @@
 //! network:
 //!
 //! - [`contacts`]: a contact with the signed records the profile last accepted,
-//!   verified again on load; [`peer`] takes only the pinned post-quantum key,
-//!   and the contact rules decide on every record received for a contact (ADR
-//!   0011 section 2.6, merge list);
+//!   verified again on load; the contact rules decide on every record received
+//!   for a contact (ADR 0011 section 2.6, merge list);
 //! - [`mailbox_vault`]: where the mailbox keys of the device live, sealed in the
 //!   store, one mailbox key and write key per network (ADR 0021 section 2.1); the
 //!   device authentication key is no mailbox key any more, so a messenger can
@@ -55,14 +54,16 @@
 //!   list the device under the lowest free id and publish its bundle, or go on
 //!   from the kept profile when the recovery stopped after the node took the
 //!   list (flow F08, cards PS-026 and PS-693);
-//! - [`peer`]: fetch the records and the bundle of a peer device and verify
-//!   them, the first step of a session with it.
+//! - `peer` (crate-private): the record verifiers and the one bundle fetch that
+//!   the contact rules and the send path of the profile share. No public call
+//!   resolves a peer without the contact rules, which mark an identity change
+//!   of a held contact (spec section 3.2, "Verification").
 //!
 //! Module graph, without cycles: [`error`] ← [`port`] ← `registration` ←
 //! [`messenger`] (which also uses [`mailbox_vault`] and [`node_roles`]);
 //! `pigeon_net` codecs ← {[`libp2p_node`], [`directory_node`]} (which
 //! implement [`port`]) ← `transport`;
-//! [`port`] ← [`directory`] ← {[`identity`], [`peer`]};
+//! [`port`] ← [`directory`] ← {[`identity`], `peer`};
 //! [`linking_code`] ← [`linking`] (which uses [`port`] and is implemented by
 //! [`libp2p_node`]). The witnesses the port methods take
 //! ([`port::SendPermit`], [`port::PreActivationPermit`], [`port::ViaClient`],
@@ -90,7 +91,7 @@ pub mod new_device_draft;
 pub mod node_roles;
 pub(crate) mod own_list;
 pub mod own_recheck;
-pub mod peer;
+mod peer;
 pub mod port;
 pub mod profile;
 pub mod recovery;
@@ -117,7 +118,6 @@ pub use linking_code::{LinkingCode, LinkingCodeError};
 pub use mailbox_vault::{DatabaseVault, MailboxVault, SharedVault};
 pub use messenger::{Messenger, Receiver};
 pub use node_roles::NodeRoles;
-pub use peer::{PeerPins, ResolvedPeer, resolve_peer};
 pub use pigeon_core::{own_list::VerifiedOwnList, payload::SizeClass};
 pub use pigeon_crypto::creation::{GROUP_COUNT as SEED_GROUP_COUNT, GROUP_LEN as SEED_GROUP_LEN};
 pub use pigeon_crypto::identity_records::device_list::observation::notice::{

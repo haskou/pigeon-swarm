@@ -22,10 +22,10 @@ use pigeon_core::{
     payload::{BlobSource, OutgoingPayload, SizeClass},
 };
 use pigeon_crypto::{
-    identity_records::device_list::RemoteDevice,
     mailbox_write_key::MailboxWriteKey,
     session::{
         Session,
+        peer::SessionPeer,
         provenance::SessionProvenance,
         record::{SessionRecordAddress, SessionRecordStore},
     },
@@ -48,22 +48,19 @@ fn grant_of(mailbox: u8) -> WriteGrant {
     )
 }
 
-/// The session of `device` stored in `sessions`, imported again the way a send
+/// The session of `peer` stored in `sessions`, imported again the way a send
 /// after a restart reads it.
-fn stored_session(
-    owner: &Peer,
-    sessions: &support::MemorySessions,
-    device: &RemoteDevice,
-) -> Session {
+fn stored_session(owner: &Peer, sessions: &support::MemorySessions, peer: &SessionPeer) -> Session {
     let record = sessions
-        .read_record(&SessionRecordAddress::of(device).unwrap())
+        .read_record(&SessionRecordAddress::of(peer.device()).unwrap())
         .unwrap()
         .expect("a record was stored");
     Session::import_record(
         &owner.account.identity().unwrap(),
+        owner.account.keys().unwrap(),
         owner.account.device_id(),
         owner.account.registration_id(),
-        device,
+        peer,
         record,
         clock(),
     )
@@ -92,21 +89,21 @@ fn send_ready_both_ways() -> (
 
     let mut reply = OutboundConversation::resume(
         &bob.account,
-        stored_session(&bob, &at_bob.sessions, &alice.remote),
+        stored_session(&bob, &at_bob.sessions, &alice.remote_with_keys),
     )
     .unwrap();
     // Rule R3, played by the test: the entry of Alice's device is the one a
     // fetched list gives.
-    reply.confirm_send_ready(&alice.remote).unwrap();
+    reply.confirm_send_ready(&alice.remote_with_keys).unwrap();
     let answer = bob.seal(&mut reply, b"hello alice");
     reply.commit(&mut at_bob.sessions).unwrap();
     at_alice
-        .open_established(&alice, &answer, &bob.remote)
+        .open_established(&alice, &answer, &bob.remote_with_keys)
         .unwrap();
 
     let resumed = OutboundConversation::resume(
         &alice.account,
-        stored_session(&alice, &at_alice.sessions, &bob.remote),
+        stored_session(&alice, &at_alice.sessions, &bob.remote_with_keys),
     )
     .unwrap();
     (alice, bob, at_alice, at_bob, resumed)
@@ -151,7 +148,7 @@ fn a_grant_beside_a_text_on_a_send_ready_session_leaves_the_plaintext_the_text_a
         )
         .unwrap();
     let mut opened = at_bob
-        .open_established(&bob, &sealed, &alice.remote)
+        .open_established(&bob, &sealed, &alice.remote_with_keys)
         .unwrap();
 
     assert_eq!(opened.plaintext.as_slice(), b"with a grant");
@@ -174,7 +171,7 @@ fn a_grant_only_message_opens_as_a_control_message_with_no_text() {
         )
         .unwrap();
     let mut opened = at_bob
-        .open_established(&bob, &sealed, &alice.remote)
+        .open_established(&bob, &sealed, &alice.remote_with_keys)
         .unwrap();
 
     assert!(opened.is_control());
@@ -238,7 +235,12 @@ fn a_fallback_ratchet_intro_plaintext_is_at_least_the_16_kib_bucket() {
     let (alice, mut at_bob, bob, intro, mailbox) = one_intro_and_one_mailbox_message();
 
     let opened = at_bob
-        .open_established_from(&bob, &intro, &alice.remote, BlobSource::IntroQueue)
+        .open_established_from(
+            &bob,
+            &intro,
+            &alice.remote_with_keys,
+            BlobSource::IntroQueue,
+        )
         .unwrap();
 
     assert_eq!(opened.plaintext.as_slice(), b"fallback");
@@ -252,13 +254,19 @@ fn a_fallback_ratchet_intro_plaintext_is_at_least_the_16_kib_bucket() {
 fn an_intro_floored_ratchet_plaintext_from_the_mailbox_is_refused() {
     let (alice, mut at_bob, bob, intro, _mailbox) = one_intro_and_one_mailbox_message();
 
-    let refused = at_bob.open_established_from(&bob, &intro, &alice.remote, BlobSource::Mailbox);
+    let refused =
+        at_bob.open_established_from(&bob, &intro, &alice.remote_with_keys, BlobSource::Mailbox);
 
     assert!(matches!(refused, Err(CoreError::Padding(_))));
     // Nothing was stored: the same blob opens from the source it belongs to.
     assert!(
         at_bob
-            .open_established_from(&bob, &intro, &alice.remote, BlobSource::IntroQueue)
+            .open_established_from(
+                &bob,
+                &intro,
+                &alice.remote_with_keys,
+                BlobSource::IntroQueue
+            )
             .is_ok()
     );
 }
@@ -267,16 +275,25 @@ fn an_intro_floored_ratchet_plaintext_from_the_mailbox_is_refused() {
 fn a_plain_ratchet_plaintext_from_the_intro_queue_is_refused() {
     let (alice, mut at_bob, bob, intro, mailbox) = one_intro_and_one_mailbox_message();
     at_bob
-        .open_established_from(&bob, &intro, &alice.remote, BlobSource::IntroQueue)
+        .open_established_from(
+            &bob,
+            &intro,
+            &alice.remote_with_keys,
+            BlobSource::IntroQueue,
+        )
         .unwrap();
 
-    let refused =
-        at_bob.open_established_from(&bob, &mailbox, &alice.remote, BlobSource::IntroQueue);
+    let refused = at_bob.open_established_from(
+        &bob,
+        &mailbox,
+        &alice.remote_with_keys,
+        BlobSource::IntroQueue,
+    );
 
     assert!(matches!(refused, Err(CoreError::Padding(_))));
     assert!(
         at_bob
-            .open_established_from(&bob, &mailbox, &alice.remote, BlobSource::Mailbox)
+            .open_established_from(&bob, &mailbox, &alice.remote_with_keys, BlobSource::Mailbox)
             .is_ok()
     );
 }

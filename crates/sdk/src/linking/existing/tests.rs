@@ -152,12 +152,12 @@ async fn a_confirmed_offer_puts_one_provisioning_the_new_device_opens() {
 }
 
 #[tokio::test]
-async fn sending_starts_the_pending_linking_with_the_temporary_account() {
+async fn sending_starts_the_pending_linking_with_the_temporary_id() {
     let mut scene = scene();
     assert!(scene.device.pending().is_none());
     scene.send(Vec::new()).await.expect("sent");
     let pending = scene.device.pending().expect("pending");
-    assert_eq!(pending.temporary_account(), scene.new.bundle.account_id());
+    assert_eq!(pending.temporary_id(), scene.new.bundle.temporary_id());
     assert_eq!(
         pending.temporary_identity_key(),
         scene.new.bundle.identity_public_key()

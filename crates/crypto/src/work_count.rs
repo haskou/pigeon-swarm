@@ -19,7 +19,7 @@
 //!   `CanonicalLinkingBundle::verify`), `dual_signature::dual_verify`,
 //!   `DeviceAuthPublicKey::verify` and the signed-prekey check of the device
 //!   bundle.
-//! - `post_quantum_signature_checks`: one per ML-DSA-65 signature handed to
+//! - `post_quantum_signature_checks`: one per ML-DSA-87 signature handed to
 //!   `identity_pq::verify` by `dual_verify`, after the classical one passed.
 //! - `canonical_key_checks`: one per curve public key that reaches the
 //!   libsignal decode in `CurvePublicKey::from_serialized`, after the length and
@@ -66,7 +66,7 @@ fn with_counts<T>(access: impl FnOnce(&Cell<WorkCounts>) -> T) -> T {
 pub struct WorkCounts {
     /// `XEdDSA` signatures that libsignal checked.
     pub classical_signature_checks: u32,
-    /// ML-DSA-65 signatures that were checked.
+    /// ML-DSA-87 signatures that were checked.
     pub post_quantum_signature_checks: u32,
     /// Curve public keys that went through the canonical-form check.
     pub canonical_key_checks: u32,
@@ -112,7 +112,7 @@ pub(crate) fn record_classical_signature_check() {
     });
 }
 
-/// One ML-DSA-65 signature is about to be checked.
+/// One ML-DSA-87 signature is about to be checked.
 #[inline(never)]
 pub(crate) fn record_post_quantum_signature_check() {
     update(|counts| {

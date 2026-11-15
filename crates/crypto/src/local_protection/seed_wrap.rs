@@ -54,7 +54,7 @@ use super::RootKey;
 use super::format::{NONCE_LEN, TAG_LEN};
 use super::hedge_key::HedgeKey;
 use super::seal::seed::{SEALED_SEED_LEN, SEED_AAD_LEN, open_seed, seal_seed, seed_aad};
-use crate::account::{ACCOUNT_ID_LEN, AccountId};
+use crate::account::{ACCOUNT_ID_LEN, AccountId, IdentityPqKeyHash};
 use crate::error::LocalProtectionError;
 use crate::random;
 use crate::seed::{SEED_LEN, Seed};
@@ -231,13 +231,21 @@ fn seal_bytes(
     Ok(SealedSeed(record))
 }
 
-/// The account id of `seed` (ADR 0001 section 2.9).
+/// The account id of `seed`, from the identity key and the ML-DSA-87 key the
+/// seed derives (spec section 3.13.7).
 fn account_of(seed: &Seed) -> Result<AccountId, LocalProtectionError> {
     let identity = seed
         .identity()
         .and_then(|private| private.public_key())
         .map_err(|_| LocalProtectionError::Internal)?;
-    Ok(AccountId::of(&identity))
+    let identity_pq = seed
+        .identity_pq()
+        .and_then(|private| private.public_key())
+        .map_err(|_| LocalProtectionError::Internal)?;
+    Ok(AccountId::of(
+        &identity,
+        &IdentityPqKeyHash::of(&identity_pq),
+    ))
 }
 
 /// The format version must lie in `[MIN_FORMAT_VERSION, FORMAT_VERSION]`
@@ -275,3 +283,41 @@ fn hedged_nonce(
 
 #[cfg(test)]
 mod tests;
+
+/// SL-HOLD-PS1177 T8: no v1 code is kept, so a seed wrap sealed under the
+/// former classical-only `AccountId` fails closed. The v1 id is built by hand
+/// here, `SHA-256("pigeon.account-id.v1" || identity public key)`, and only in
+/// this test.
+#[cfg(test)]
+mod v1_account_id_tests {
+    use sha2::{Digest, Sha256};
+
+    use super::*;
+    use crate::mothers;
+
+    #[test]
+    fn a_seed_wrap_sealed_under_the_v1_account_id_does_not_open() {
+        let seed = mothers::seed_a().expect("canonical");
+        let identity = seed
+            .identity()
+            .and_then(|private| private.public_key())
+            .expect("identity");
+        let mut v1_input = b"pigeon.account-id.v1".to_vec();
+        v1_input.extend_from_slice(&identity.serialize());
+        let v1_id: [u8; ACCOUNT_ID_LEN] = Sha256::digest(&v1_input).into();
+        let v2_id = account_of(&seed).expect("account");
+        assert_ne!(&v1_id, v2_id.as_bytes());
+        let root_key = RootKey::generate(None);
+        let v1_record = seal_bytes(&root_key, &v1_id, mothers::provisioning_a()).expect("sealed");
+        assert_eq!(
+            v1_record.open(&root_key, &v1_id).err(),
+            Some(LocalProtectionError::Malformed),
+            "the seed derives the v2 account, not the v1 id of its AAD"
+        );
+        assert_eq!(
+            v1_record.open(&root_key, v2_id.as_bytes()).err(),
+            Some(LocalProtectionError::WrongPasswordOrFactor),
+            "the AAD names the v1 id, so the tag fails under the v2 account"
+        );
+    }
+}

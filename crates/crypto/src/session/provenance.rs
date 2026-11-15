@@ -12,13 +12,10 @@
 use libsignal_protocol::SessionStore;
 
 use super::Session;
+use super::peer::SessionPeer;
 use super::record::SessionRecordError;
-use crate::account::AccountId;
-use crate::address::device_address;
 use crate::device_bundle::VerifiedDeviceBundle;
 use crate::error::{CryptoError, internal};
-use crate::identity::IdentityPublicKey;
-use crate::identity_records::device_list::RemoteDevice;
 use crate::identity_records::linking_bundle::target::VerifiedLinkingTarget;
 use crate::ready::run_ready;
 
@@ -113,25 +110,26 @@ impl Session {
     }
 
     /// Promotes this session to `0x02` on a confirmation (ADR 0011 section 2.6,
-    /// R3): `device` is the verified `DeviceList` entry of this session's remote
-    /// device, read from the list the client fetched for this send. The only
-    /// promotion of a bound session.
+    /// R3): `peer` is the verified `DeviceList` entry of this session's remote
+    /// device, read from the list the client fetched for this send, with its
+    /// account's verified identity key. The only promotion of a bound session.
     ///
     /// The entry must name this session's address (account, key and id) and the
-    /// identity key of the record's current state must be that account's. A
+    /// identity key of the record's current state must be exactly the peer's
+    /// key (a byte compare: an address and a classical key never decide trust
+    /// together under `AccountId` v2). A
     /// refusal leaves the session as it was. Choosing a list fresh enough is the
     /// caller's step of R3; this function cannot tell a fetched list from the
     /// list that came with the first message.
     ///
     /// # Errors
     ///
-    /// [`SessionRecordError::DeviceMismatch`] if `device` is not this session's
-    /// remote device (always for an account-only session);
+    /// [`SessionRecordError::DeviceMismatch`] if `peer` is not this session's
+    /// remote device, or the record holds another identity key;
     /// [`SessionRecordError::NoSessionState`] if the session has no state yet;
     /// [`SessionRecordError::Crypto`] if libsignal fails.
-    pub fn confirm_send_ready(&mut self, device: &RemoteDevice) -> Result<(), SessionRecordError> {
-        let address = device_address(device.account_id(), device.key(), device.device_id())?;
-        if address != self.remote {
+    pub fn confirm_send_ready(&mut self, peer: &SessionPeer) -> Result<(), SessionRecordError> {
+        if peer.address()? != self.remote {
             return Err(SessionRecordError::DeviceMismatch);
         }
         let record = run_ready(self.sessions.load_session(&self.remote))
@@ -142,9 +140,7 @@ impl Session {
             .remote_identity_key_bytes()
             .map_err(|_| SessionRecordError::NoSessionState)?
             .ok_or(SessionRecordError::NoSessionState)?;
-        let identity = IdentityPublicKey::from_serialized(&identity)
-            .map_err(|_| SessionRecordError::DeviceMismatch)?;
-        if AccountId::of(&identity) != *device.account_id() {
+        if identity.as_slice() != peer.identity_key().serialize().as_slice() {
             return Err(SessionRecordError::DeviceMismatch);
         }
         self.provenance.0 = SessionProvenance::SendReady;

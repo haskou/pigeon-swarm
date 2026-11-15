@@ -9,7 +9,7 @@
 //! This module is part of the `own_records` test binary so that it shares its
 //! real `SQLCipher` profile (Argon2id at 256 MiB) and its nextest group. The
 //! transitions come from the real observation step of `pigeon-crypto`, over
-//! lists signed with real `XEdDSA` and ML-DSA-65 identity keys and real device
+//! lists signed with real `XEdDSA` and ML-DSA-87 identity keys and real device
 //! keys; no doubles.
 
 use std::cell::RefCell;

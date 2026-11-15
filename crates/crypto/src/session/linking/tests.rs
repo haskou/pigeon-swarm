@@ -47,6 +47,7 @@ fn invitation() -> Invitation {
 fn start(existing: &Party, target: &VerifiedLinkingTarget) -> ProvisioningSession {
     ProvisioningSession::start(
         &existing.identity,
+        &existing.keys,
         existing.device_id,
         RegistrationId::generate(),
         target,
@@ -88,7 +89,8 @@ fn open<'a>(
 ) -> Result<UnboundProvisioning<'a>, ProvisioningError> {
     UnboundProvisioning::open(
         &invitation.temporary,
-        existing.contact.account_id(),
+        &existing.public(),
+        &existing.claim(),
         existing.device_id,
         ciphertext,
         clock(),
@@ -103,7 +105,7 @@ fn binding_of(unbound: &UnboundProvisioning<'_>) -> SessionBinding {
 fn receive(invitation: &Invitation, existing: &Party, ciphertext: &[u8]) -> BoundProvisioning {
     let unbound = open(invitation, existing, ciphertext).expect("opens");
     let binding = binding_of(&unbound);
-    unbound.bind(&existing.contact, &binding).expect("binds")
+    unbound.bind(&existing.peer(), &binding).expect("binds")
 }
 
 fn grant_of(key: &MailboxWriteKey) -> WriteGrant {
@@ -207,7 +209,7 @@ fn a_binding_that_names_another_target_is_refused_at_bind() {
     let unbound = open(&intended, &existing, &ciphertext).expect("decrypts");
     let binding = binding_of(&unbound);
     assert_eq!(
-        unbound.bind(&existing.contact, &binding).err(),
+        unbound.bind(&existing.peer(), &binding).err(),
         Some(ProvisioningError::Binding(BindingError::Invalid))
     );
 }
@@ -229,7 +231,7 @@ fn the_binding_of_another_provisioning_is_refused_at_bind() {
     .expect("64 bytes");
     let unbound = open(&invitation, &existing, &ciphertext).expect("decrypts");
     assert_eq!(
-        unbound.bind(&existing.contact, &other_binding).err(),
+        unbound.bind(&existing.peer(), &other_binding).err(),
         Some(ProvisioningError::Binding(BindingError::Invalid))
     );
 }
@@ -244,7 +246,7 @@ fn a_provisioning_bound_to_another_device_than_its_sender_is_refused() {
     let unbound = open(&invitation, &existing, &ciphertext).expect("decrypts");
     let binding = binding_of(&unbound);
     assert_eq!(
-        unbound.bind(&stranger.contact, &binding).err(),
+        unbound.bind(&stranger.peer(), &binding).err(),
         Some(ProvisioningError::Binding(BindingError::DeviceMismatch))
     );
 }

@@ -58,7 +58,7 @@ fn a_published_bundle_survives_the_wire_and_verifies_on_the_node() {
         panic!("a publish request");
     };
     let on_node = verify(received.as_bytes()).expect("the node verifies it");
-    assert_eq!(on_node.account_id(), &identity.account_id());
+    assert_eq!(on_node.temporary_id(), &identity.temporary_id());
     assert_eq!(on_node.as_bytes(), bundle.as_bytes());
 }
 
@@ -86,7 +86,7 @@ fn a_fetched_bundle_is_the_published_bytes() {
 fn a_fetch_request_names_the_temporary_account_and_survives_the_wire() {
     let identity = temporary();
     let fetch = Request::FetchLinkingBundle(FetchLinkingBundle {
-        account_id: *identity.account_id().as_bytes(),
+        account_id: *identity.temporary_id().as_bytes(),
     });
     assert_eq!(
         Request::decode(&fetch.encode().expect("encodes")),
@@ -100,7 +100,7 @@ fn a_fetched_bundle_matches_the_code_of_the_invitation() {
     let bundle = signed(&identity);
     let checked = VerifiedLinkingBundle::verify_for_code(
         LinkingBundle::parse(fetched(&bundle).as_bytes()).expect("parses"),
-        identity.account_id().as_bytes(),
+        identity.temporary_id().as_bytes(),
         &bundle.fingerprint(),
     )
     .expect("the existing device accepts the bundle the code names");
@@ -114,7 +114,7 @@ fn a_close_request_carries_a_proof_that_verifies_against_the_stored_bundle() {
     let nonce = ChallengeNonce::new([0x42; 32]);
     let proof = identity.sign_linking_close(NODE, &nonce).expect("proof");
     let request = Request::CloseLinking(CloseLinking {
-        account_id: *identity.account_id().as_bytes(),
+        account_id: *identity.temporary_id().as_bytes(),
         auth_proof: *proof.as_bytes(),
         challenge_nonce: nonce,
     });
@@ -127,7 +127,7 @@ fn a_close_request_carries_a_proof_that_verifies_against_the_stored_bundle() {
         &received.auth_proof,
     )
     .expect("64 bytes");
-    assert_eq!(&received.account_id, stored.account_id().as_bytes());
+    assert_eq!(&received.account_id, stored.temporary_id().as_bytes());
     assert_eq!(
         received_proof.verify(&stored, NODE, &received.challenge_nonce),
         Ok(())
@@ -138,11 +138,11 @@ fn a_close_request_carries_a_proof_that_verifies_against_the_stored_bundle() {
 fn the_linking_close_challenge_is_bound_to_the_queue_of_device_one() {
     let identity = temporary();
     let bundle = signed(&identity);
-    let queue = intro_queue_key(identity.account_id().as_bytes(), LINKING_DEVICE_ID);
+    let queue = intro_queue_key(identity.temporary_id().as_bytes(), LINKING_DEVICE_ID);
     assert_eq!(bundle.intro_queue_key(), queue);
     assert_ne!(
         bundle.intro_queue_key(),
-        intro_queue_key(identity.account_id().as_bytes(), 2),
+        intro_queue_key(identity.temporary_id().as_bytes(), 2),
         "another device id names another queue"
     );
     let request = Request::Challenge(ChallengeRequest::LinkingClose(queue));
@@ -172,7 +172,7 @@ fn a_hash_mismatch_between_the_code_account_and_the_key_fails() {
     let served = signed(&temporary());
     let result = VerifiedLinkingBundle::verify_for_code(
         LinkingBundle::parse(served.as_bytes()).expect("parses"),
-        named.account_id().as_bytes(),
+        named.temporary_id().as_bytes(),
         &served.fingerprint(),
     );
     assert_eq!(result.err(), Some(LinkingBundleError::AccountMismatch));

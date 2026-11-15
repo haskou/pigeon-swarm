@@ -19,9 +19,7 @@ use pigeon_crypto::mailbox_write_proof::{BlobDigest, MailboxWriteProof};
 use pigeon_crypto::secret_payload::SecretPayload;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::SessionBinding;
-use pigeon_crypto::session::first_message::{
-    ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
-};
+use pigeon_crypto::session::first_message::{ReceiverDevice, UnboundFirstMessage};
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WriteGrant, WriteGrantError};
 use pigeon_proto::identity_records::NetworkId;
 use support::{Peer, SEED_V1, SEED_V2, clock};
@@ -225,19 +223,15 @@ fn the_first_message_of_a_session_can_carry_a_grant_through_the_binding_exit() {
 
     let receiver = ReceiverDevice::new(
         &bob.identity,
+        &bob.keys,
         bob.device_key.public_key().expect("public key"),
         &published.private,
         &bob.seen,
-    );
-    let held: Vec<Session> = Vec::new();
-    let unbound = UnboundFirstMessage::open(
-        receiver,
-        &ProvisionalSender::held(&alice.contact),
-        &held,
-        &first,
-        clock(),
     )
-    .expect("opens");
+    .expect("own keys");
+    let held: Vec<Session> = Vec::new();
+    let unbound = UnboundFirstMessage::open(receiver, &alice.held_sender(), &held, &first, clock())
+        .expect("opens");
     let (field, rest) = unbound.untrusted_plaintext().split_at(64);
     SessionBinding::from_bytes(field).expect("a binding");
     let carried = WriteGrant::parse(rest).expect("parses");

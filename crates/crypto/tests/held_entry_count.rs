@@ -5,7 +5,7 @@
 //! reload frees no room under `MAX_DEVICE_ENTRIES` that the held state
 //! refused (pins replace the freed count of the first held-count rule).
 //!
-//! Real `XEdDSA` and ML-DSA-65 keys, real device keys, real signatures
+//! Real `XEdDSA` and ML-DSA-87 keys, real device keys, real signatures
 //! (`RecordSigner::device_list`); no doubles. Pins are made only through
 //! `restricted_to_allowed_pairs`, the way a verifier reloads them.
 

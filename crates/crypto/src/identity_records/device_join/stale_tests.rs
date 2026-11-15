@@ -60,7 +60,7 @@ pub(super) fn corrupt_classical(bytes: &[u8]) -> Vec<u8> {
     })
 }
 
-/// The same list with one bit of its ML-DSA-65 signature flipped.
+/// The same list with one bit of its ML-DSA-87 signature flipped.
 pub(super) fn corrupt_post_quantum(bytes: &[u8]) -> Vec<u8> {
     let signed = decode(bytes);
     let mut post_quantum = Box::new(*signed.signature.post_quantum());
@@ -335,7 +335,7 @@ fn a_stale_list_with_a_new_tombstone_and_a_bad_signature_is_invalid_and_teaches_
     let stale = fixture.alice.device_list(4, &fixture.second_revoked());
     for (name, bytes) in [
         ("XEdDSA", corrupt_classical(&stale)),
-        ("ML-DSA-65", corrupt_post_quantum(&stale)),
+        ("ML-DSA-87", corrupt_post_quantum(&stale)),
     ] {
         assert_eq!(
             learn(&fixture, &bytes, &v6),

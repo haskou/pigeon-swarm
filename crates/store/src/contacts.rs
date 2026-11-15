@@ -16,7 +16,7 @@
 //! format (1)                        = 1, 2 (legacy), 3 (revoked keys) or 4 (reload guard)
 //! identity_doc_version (8)
 //! device_list_version (8)
-//! pinned ML-DSA-65 identity key (1952)
+//! pinned ML-DSA-87 identity key (2592)
 //! identity_doc_len (4)              1..=MAX_SIGNED_RECORD_BYTES
 //! device_list_len (4)               1..=MAX_SIGNED_RECORD_BYTES
 //! count (2)                         format 3: 1..=MAX_REVOKED_KEYS; format 4: 0..=MAX_REVOKED_KEYS
@@ -72,9 +72,11 @@
 //! differ at an equal version, or whose pin changed, so a buggy caller cannot
 //! roll a contact back either.
 //!
-//! **Listing** ([`stored_account_ids`]) derives each account from the stored
-//! `IdentityDoc` and checks no signature, because it runs at every open (PS-920).
-//! [`held_account_of_claim`] reads the one row a card's claim names, the same way.
+//! **Listing** ([`stored_account_ids`]) derives each account from the two keys
+//! of the stored `IdentityDoc`, whose ML-DSA-87 key must be the pin, and checks
+//! no signature, because it runs at every open (ADR 0011 section 2.6 point
+//! 6.5; the rule is in `listing`). [`held_account_of_claim`] reads the one row
+//! a card's claim names, the same way.
 //!
 //! The stored value is canonical: [`load`] refuses anything that
 //! [`ContactRecord`]'s encoder would not have written (format byte, lengths,
@@ -83,17 +85,17 @@
 
 mod codec;
 mod held_claim;
+mod listing;
 mod reload_pairs;
 mod revoked;
 
 use std::fmt::Write as _;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
-use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
-use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
 pub use self::held_claim::held_account_of_claim;
+pub use self::listing::stored_account_ids;
 pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadGuard, ReloadPair};
 use self::revoked::RevokedKeys;
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
@@ -223,7 +225,7 @@ impl ContactRecord {
         Ok(self)
     }
 
-    /// The ML-DSA-65 identity key the contact is pinned to.
+    /// The ML-DSA-87 identity key the contact is pinned to.
     #[must_use]
     pub const fn identity_pq(&self) -> &IdentityPqPublicKey {
         &self.identity_pq
@@ -324,50 +326,6 @@ pub fn load(
         .transpose()
 }
 
-/// The accounts this profile holds a contact of, one entry per stored contact in
-/// row name order, for a sweep at the open of a profile (PS-348, PS-920). It
-/// checks no signature: see `account_of_record`.
-///
-/// A stored contact this cannot read is its own `Err` entry, so one bad contact
-/// does not hide the others; only a failure of the database stops the listing.
-///
-/// # Errors
-///
-/// [`StoreError::Sqlite`]. An entry is [`StoreError::ContactMalformed`].
-pub fn stored_account_ids(
-    database: &Database,
-) -> Result<Vec<Result<AccountId, StoreError>>, StoreError> {
-    let names = database.names_with_prefix(NAME_PREFIX)?;
-    let mut accounts = Vec::with_capacity(names.len());
-    for name in names {
-        if let Some(record) = database.get(&name)? {
-            accounts.push(account_of_record(&name, &record));
-        }
-    }
-    Ok(accounts)
-}
-
-/// The account of the stored contact `record` of the row `name`.
-///
-/// An [`AccountId`] exists only as the hash of a canonical identity key (ADR 0001
-/// section 2.9), so the row name is not parsed back into one: the key comes from
-/// the stored `IdentityDoc`, in canonical form, and the name must be the one of
-/// its account, so a document cannot speak for the row of another account. No
-/// signature is checked: that is the caller's when it uses the contact.
-fn account_of_record(name: &str, record: &[u8]) -> Result<AccountId, StoreError> {
-    let contact = ContactRecord::decode(record)?;
-    let document = Signed::<IdentityDoc>::decode(contact.identity_doc.bytes())
-        .map_err(|_| StoreError::ContactMalformed)?;
-    let identity = IdentityPublicKey::from_serialized(&document.fields.identity_public_key)
-        .map_err(|_| StoreError::ContactMalformed)?;
-    let account_id = AccountId::of(&identity);
-    if record_name(&account_id) == name {
-        Ok(account_id)
-    } else {
-        Err(StoreError::ContactMalformed)
-    }
-}
-
 /// Writes `new` as the contact of `account_id`, if the stored contact is still
 /// `expected` (`None`: still none), in one statement.
 ///
@@ -431,21 +389,15 @@ fn replace_with(
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::seed::Seed;
+    use pigeon_crypto::mothers;
 
     use super::*;
 
     #[test]
     fn a_record_name_is_the_account_id_in_lower_case_hex() {
-        let identity = Seed::from_provisioning(
-            b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
-        )
-        .expect("seed")
-        .identity()
-        .expect("identity")
-        .public_key()
-        .expect("public key");
-        let account_id = AccountId::of(&identity);
+        let account_id = *mothers::account_keys_a()
+            .expect("account keys")
+            .account_id();
         // Written out with a digit table, so it does not repeat the code under
         // test.
         let mut hex = String::new();

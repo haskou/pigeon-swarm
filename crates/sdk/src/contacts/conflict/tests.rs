@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The mark of an identity change, decided by the contact rules (spec section
 //! 3.2, "Verification"; holder SL-HOLD-PS027-r2, cases of part 2): real seeds,
-//! records really signed, the conflicting records of the test-only signers of
-//! `pigeon-crypto`, and the signature checks counted by `work_count`.
+//! records really signed, the conflict records (mode (a): the victim's account
+//! and classical key with a foreign post-quantum key) of the test-only signers
+//! of `pigeon-crypto`, and the signature checks counted by `work_count`. Under
+//! `AccountId` v2 the contact rules refuse such a record at the account step
+//! (`WrongAccount`), before any signature; only the proof reads it.
 
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthKey,
     error::RecordError,
+    identity_pq::IdentityPqKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
     registration_id::RegistrationId,
@@ -23,15 +27,18 @@ use crate::contacts::{Acceptance, Folded, Source, accept_from, fold_answers};
 const ALICE_SEED: &[u8; 64] = mothers::provisioning_a();
 const BOB_SEED: &[u8; 64] = mothers::provisioning_b();
 const CAROL_SEED: &[u8; 64] = mothers::provisioning_c();
-// The mothers hold three seeds; the fold case needs four conflicting keys beside
-// Alice's, so the last two are local (no mother accessor for them yet).
-const DAVE_SEED: &[u8; 64] = b"davedavedavedavedavedavedavedavedavedavedavedavedavedavedave0123";
-const ERIN_SEED: &[u8; 64] = b"erinerinerinerinerinerinerinerinerinerinerinerinerinerinerin0123";
+const DAVE_SEED: &[u8; 64] = mothers::provisioning_d();
+const ERIN_SEED: &[u8; 64] = mothers::provisioning_e();
 
-/// The bytes the account id of a record's identity key hashes: the 20-byte
-/// prefix and the 33-byte serialized key (spec section 1 row 165: one SHA-256 of
-/// 53 bytes).
-const ACCOUNT_ID_INPUT_BYTES: usize = 53;
+/// The bytes of the `pq_key_hash` input of a received `IdentityDoc` (spec
+/// section 3.13.7): the 30-byte prefix, the key kind byte and the 2 592-byte
+/// ML-DSA-87 key.
+const PQ_KEY_HASH_INPUT_BYTES: usize = 2_623;
+
+/// The bytes of the `AccountId` input (spec section 3.13.7): the 20-byte
+/// prefix, the 33-byte identity key, the key kind byte and the 32-byte
+/// `pq_key_hash`.
+const ACCOUNT_ID_INPUT_BYTES: usize = 86;
 
 fn account(seed: &[u8; 64]) -> Account {
     Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap()
@@ -102,24 +109,19 @@ impl Held {
         self.alice.account_id().unwrap()
     }
 
-    /// An `IdentityDoc` of `version` for Alice's identity key, carrying the
-    /// post-quantum key of `seed` (the test-only signer of a conflict).
+    /// The conflict `IdentityDoc` (mode (a)) of `version` of Alice's account:
+    /// her account id and identity key with the post-quantum key of `seed`.
     fn conflicting_doc(&self, seed: &[u8; 64], version: u64) -> Vec<u8> {
-        RecordSigner::conflicting_identity_doc_for_tests(
-            &self.alice.identity().unwrap(),
-            &account(seed).identity_pq().unwrap(),
-            version,
-            network_ids(&[b"public".to_vec()]).unwrap(),
-        )
-        .unwrap()
+        conflict_doc_of(&self.alice, &account(seed).identity_pq().unwrap(), version)
     }
 
-    /// A `DeviceList` of `version` for Alice's devices that only her identity
-    /// key and the post-quantum key of `seed` verify: the list a node that
-    /// pinned a conflicting document serves.
+    /// The `DeviceList` (mode (a)) of `version` of Alice's account and devices
+    /// that only her identity key and the post-quantum key of `seed` verify:
+    /// the list a node that pinned a conflicting document would serve.
     fn conflicting_list(&self, seed: &[u8; 64], version: u64) -> Vec<u8> {
         RecordSigner::conflicting_device_list_for_tests(
             &self.alice.identity().unwrap(),
+            self.alice.keys().unwrap(),
             &account(seed).identity_pq().unwrap(),
             version,
             &self.devices,
@@ -150,6 +152,20 @@ impl Held {
         );
         (accepted.result, accepted.change, work_count::take())
     }
+}
+
+/// The conflict `IdentityDoc` (mode (a)) of `version` of the account of
+/// `owner`: its account id and its identity key, signed by that key, with
+/// `foreign_pq` and its signature.
+fn conflict_doc_of(owner: &Account, foreign_pq: &IdentityPqKey, version: u64) -> Vec<u8> {
+    RecordSigner::conflicting_identity_doc_for_tests(
+        &owner.identity().unwrap(),
+        owner.keys().unwrap(),
+        foreign_pq,
+        version,
+        network_ids(&[b"public".to_vec()]).unwrap(),
+    )
+    .unwrap()
 }
 
 /// `doc` with one bit of the `R` half of its classical signature flipped: the
@@ -184,8 +200,8 @@ fn a_real_conflicting_doc_proves_and_marks() {
 
     assert_eq!(
         result.err(),
-        Some(SdkError::PeerRecord(RecordError::PinnedKeyChanged)),
-        "the record stays refused"
+        Some(SdkError::PeerRecord(RecordError::WrongAccount)),
+        "the record stays refused, at the account step"
     );
     assert_eq!(
         change.as_ref().map(IdentityChange::conflicting_key),
@@ -198,7 +214,7 @@ fn a_real_conflicting_doc_proves_and_marks() {
 }
 
 #[test]
-fn the_proof_costs_one_classical_check_and_one_account_id_hash() {
+fn the_proof_costs_one_classical_check_and_no_hash() {
     let held = Held::new();
     let doc = held.conflicting_doc(BOB_SEED, 1);
     let marked = record(false, Some(&pq_key_of(CAROL_SEED)), None);
@@ -213,8 +229,13 @@ fn the_proof_costs_one_classical_check_and_one_account_id_hash() {
     );
     assert_eq!(with_proof.post_quantum_signature_checks, 0);
     assert_eq!(
-        with_proof.hashed_bytes - without_proof.hashed_bytes,
-        ACCOUNT_ID_INPUT_BYTES
+        without_proof.hashed_bytes,
+        PQ_KEY_HASH_INPUT_BYTES + ACCOUNT_ID_INPUT_BYTES,
+        "the account step of the verifier, once"
+    );
+    assert_eq!(
+        with_proof.hashed_bytes, without_proof.hashed_bytes,
+        "the proof recomputes no account"
     );
 }
 
@@ -236,14 +257,8 @@ fn a_forged_classical_signature_marks_nothing() {
 #[test]
 fn another_account_with_the_same_pq_key_marks_nothing() {
     let held = Held::new();
-    // Bob's identity key with Alice's pinned post-quantum key: another account.
-    let bobs = RecordSigner::conflicting_identity_doc_for_tests(
-        &account(BOB_SEED).identity().unwrap(),
-        &held.alice.identity_pq().unwrap(),
-        1,
-        network_ids(&[b"public".to_vec()]).unwrap(),
-    )
-    .unwrap();
+    // Bob's account and identity key with Alice's pinned post-quantum key.
+    let bobs = conflict_doc_of(&account(BOB_SEED), &held.alice.identity_pq().unwrap(), 1);
 
     let (result, change, counts) = held.accept(Source::Served, KnownTrust::default(), &bobs);
 
@@ -255,13 +270,11 @@ fn another_account_with_the_same_pq_key_marks_nothing() {
 #[test]
 fn another_account_with_another_pq_key_marks_nothing() {
     let held = Held::new();
-    let bobs = RecordSigner::conflicting_identity_doc_for_tests(
-        &account(BOB_SEED).identity().unwrap(),
+    let bobs = conflict_doc_of(
+        &account(BOB_SEED),
         &account(CAROL_SEED).identity_pq().unwrap(),
         1,
-        network_ids(&[b"public".to_vec()]).unwrap(),
-    )
-    .unwrap();
+    );
 
     let (result, change, counts) = held.accept(Source::Served, KnownTrust::default(), &bobs);
 
@@ -334,13 +347,10 @@ fn an_older_conflicting_doc_marks_the_contact() {
         &held.conflicting_doc(BOB_SEED, 2),
     );
 
-    assert!(
-        matches!(
-            result,
-            Err(SdkError::PeerRecord(RecordError::NotNewer { .. }))
-        ),
-        "the version check refuses it before the pin compare: {:?}",
-        result.err()
+    assert_eq!(
+        result.err(),
+        Some(SdkError::PeerRecord(RecordError::WrongAccount)),
+        "the account step refuses it before the version check"
     );
     assert_eq!(
         change.as_ref().map(IdentityChange::conflicting_key),
@@ -404,7 +414,7 @@ fn one_fold_of_four_conflicting_answers_proves_once() {
 
     assert!(matches!(
         folded.result,
-        Err(SdkError::PeerRecord(RecordError::PinnedKeyChanged))
+        Err(SdkError::PeerRecord(RecordError::WrongAccount))
     ));
     assert!(folded.change.is_some());
     assert_eq!(counts.classical_signature_checks, 1, "one proof per fold");
@@ -505,7 +515,7 @@ fn only_a_warning_gate_warns() {
 
 #[test]
 fn a_refused_send_to_a_verified_changed_contact_returns_the_block() {
-    let refused = || SdkError::PeerRecord(RecordError::PinnedKeyChanged);
+    let refused = || SdkError::PeerRecord(RecordError::WrongAccount);
 
     assert_eq!(
         SendGate::block_or(&Err(SdkError::VerifiedIdentityChanged), refused()),

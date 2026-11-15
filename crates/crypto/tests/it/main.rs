@@ -40,9 +40,9 @@ mod vector_files {
     pub const IDENTITY_RECORDS: &str = include_str!("../vectors/identity_records.txt");
     /// `tests/vectors/linking_bundle_v1.txt`.
     pub const LINKING_BUNDLE_V1: &str = include_str!("../vectors/linking_bundle_v1.txt");
-    /// `tests/vectors/ml_dsa_65/openssl_frozen.txt`.
-    pub const ML_DSA_65_OPENSSL_FROZEN: &str =
-        include_str!("../vectors/ml_dsa_65/openssl_frozen.txt");
+    /// `tests/vectors/ml_dsa_87/openssl_frozen.txt`.
+    pub const ML_DSA_87_OPENSSL_FROZEN: &str =
+        include_str!("../vectors/ml_dsa_87/openssl_frozen.txt");
     /// `tests/vectors/safety_number_v1.txt`.
     pub const SAFETY_NUMBER_V1: &str = include_str!("../vectors/safety_number_v1.txt");
     /// `tests/vectors/seed_check_letters.txt`.

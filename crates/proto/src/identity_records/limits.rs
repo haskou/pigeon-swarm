@@ -10,15 +10,15 @@
 pub const ACCOUNT_ID_BYTES: usize = 32;
 /// Canonical libsignal identity public key: `0x05` and 32 key bytes (ADR 0001 §2.9).
 pub const IDENTITY_PUBLIC_KEY_BYTES: usize = 33;
-/// ML-DSA-65 public key (FIPS 204 table 2; ADR 0012 §2.8).
-pub const IDENTITY_PQ_PUBLIC_KEY_BYTES: usize = 1952;
+/// ML-DSA-87 public key (FIPS 204 table 2; ADR 0012 §2.8; spec §3.13.7).
+pub const IDENTITY_PQ_PUBLIC_KEY_BYTES: usize = 2592;
 /// Device authentication public key: canonical `0x05` key, like the identity
 /// key (spec §3.2; `pigeon_crypto::device_auth`).
 pub const DEVICE_AUTH_PUBLIC_KEY_BYTES: usize = 33;
 /// `XEdDSA` signature (libsignal).
 pub const CLASSICAL_SIGNATURE_BYTES: usize = 64;
-/// ML-DSA-65 signature (FIPS 204 table 2; ADR 0012 §2.8).
-pub const POST_QUANTUM_SIGNATURE_BYTES: usize = 3309;
+/// ML-DSA-87 signature (FIPS 204 table 2; ADR 0012 §2.8).
+pub const POST_QUANTUM_SIGNATURE_BYTES: usize = 4627;
 /// Highest device id: libsignal's `DeviceId` accepts `1..=127`. At most 127
 /// devices are active at once (one key per id).
 pub const MAX_DEVICE_ID: u8 = 127;

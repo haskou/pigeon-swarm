@@ -47,10 +47,10 @@ use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
     device::DeviceId,
-    identity_records::device_list::RemoteDevice,
     prekeys::PrivatePrekeys,
     session::{
         self, Session,
+        peer::SessionPeer,
         provenance::SessionProvenance,
         record::{SessionRecordAddress, SessionRecordError, SessionRecordStore},
     },
@@ -68,17 +68,19 @@ use crate::{
 
 mod first_message;
 
-pub use self::first_message::{BoundMessage, PendingFirstMessage};
+pub use self::first_message::{BoundMessage, PendingFirstMessage, ReceivingDevice};
 
 /// What a mailbox blob claims about its sender, before anything is decrypted.
 ///
 /// Both fields are claims: the caller looks the account up (the sender's
 /// verified `DeviceList`, `active_device`) and hands the resulting
-/// [`RemoteDevice`] to [`PendingFirstMessage::bind`], which refuses a blob that
-/// does not match it.
+/// `RemoteDevice`, with the verified keys of its account, to
+/// [`PendingFirstMessage::bind`], which refuses a blob that does not match it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClaimedSender {
-    /// The account the envelope names (the hash of its identity key).
+    /// The account the envelope names: its identity key and its claimed
+    /// `pq_key_hash` together (`ClaimedPqKeyHash::claimed_account`). A lookup
+    /// key, never a proof.
     pub account_id: AccountId,
     /// The device id the envelope names.
     pub device_id: DeviceId,
@@ -123,6 +125,19 @@ struct BoundPayload {
     /// The provenance of the session record the message was opened on, as it
     /// was committed.
     provenance: SessionProvenance,
+}
+
+impl ClaimedSender {
+    /// What `envelope` claims: the account its identity key and claim name
+    /// together, and its device id. One 86-byte hash, nothing verified.
+    fn of(envelope: &Envelope) -> Self {
+        Self {
+            account_id: envelope
+                .sender_claim
+                .claimed_account(&envelope.sender_identity),
+            device_id: envelope.sender_device,
+        }
+    }
 }
 
 impl OpenOutcome {
@@ -222,11 +237,7 @@ impl Inbox {
     /// # Errors
     /// [`CoreError::Envelope`] when the blob is not a valid envelope.
     pub fn peek_sender(blob: &[u8]) -> Result<ClaimedSender, CoreError> {
-        let envelope = Envelope::decode(blob)?;
-        Ok(ClaimedSender {
-            account_id: AccountId::of(&envelope.sender_identity),
-            device_id: envelope.sender_device,
-        })
+        Ok(ClaimedSender::of(&Envelope::decode(blob)?))
     }
 
     /// Whether the blob carries a session-starting message (a
@@ -243,9 +254,12 @@ impl Inbox {
 
     /// Opens a message that is not a first message, on the stored record that a
     /// bound first message made with `sender`, a device of the sender's
-    /// verified `DeviceList`. It cannot start a session: a `PreKeySignalMessage`
-    /// is refused here ([`pigeon_crypto::error::CryptoError::BindingRequired`])
-    /// and goes through [`Inbox::begin_first_message`].
+    /// verified `DeviceList` with the verified keys of its account. The
+    /// account the envelope's identity key and claim name must be `sender`'s
+    /// account, and its device id `sender`'s device id. It cannot start a
+    /// session: a `PreKeySignalMessage` is refused here
+    /// ([`pigeon_crypto::error::CryptoError::BindingRequired`]) and goes through
+    /// [`Inbox::begin_first_message`].
     ///
     /// The record is read from `store`, decrypted on, and written back with the
     /// advanced ratchet **before** the plaintext is returned, with the
@@ -255,8 +269,9 @@ impl Inbox {
     /// was.
     ///
     /// # Errors
-    /// [`CoreError::SenderMismatch`] when the envelope names another account or
-    /// device id than `sender`; [`CoreError::NoSession`] when `store` holds no
+    /// [`CoreError::SenderMismatch`] when the envelope names another account
+    /// (also the right identity key with a foreign claim) or device id than
+    /// `sender`; [`CoreError::NoSession`] when `store` holds no
     /// record of `sender`, or one the import refuses (such a row counts as no
     /// record, ADR 0011 section 2.6, R2); [`CoreError::Crypto`] for a message
     /// that does not authenticate, a replay or a `PreKeySignalMessage`;
@@ -270,22 +285,24 @@ impl Inbox {
         &self,
         account: &Account,
         blob: &[u8],
-        sender: &RemoteDevice,
+        sender: &SessionPeer,
         store: &mut dyn SessionRecordStore,
         source: BlobSource,
     ) -> Result<OpenOutcome, CoreError> {
         let envelope = Envelope::decode(blob)?;
-        if AccountId::of(&envelope.sender_identity) != *sender.account_id()
-            || envelope.sender_device != sender.device_id()
+        let claimed = ClaimedSender::of(&envelope);
+        if claimed.account_id != *sender.device().account_id()
+            || claimed.device_id != sender.device().device_id()
         {
             return Err(CoreError::SenderMismatch);
         }
         let record = store
-            .read_record(&SessionRecordAddress::of(sender)?)
+            .read_record(&SessionRecordAddress::of(sender.device())?)
             .map_err(|_| SessionRecordError::StoreFailed)?
             .ok_or(CoreError::NoSession)?;
         let mut session = match Session::import_record(
             &account.identity()?,
+            account.keys()?,
             account.device_id(),
             account.registration_id(),
             sender,

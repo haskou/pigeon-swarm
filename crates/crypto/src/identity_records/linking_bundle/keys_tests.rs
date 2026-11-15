@@ -4,10 +4,10 @@
 
 use sha2::{Digest as _, Sha256};
 
+use super::temporary_id::LinkingTemporaryId;
 use super::tests::{
     CREATED_AT_MS, bundle_bytes, fields_of, forge, identity, message, parse, sign_bytes,
 };
-use crate::account::AccountId;
 use crate::identity_records::linking_bundle::error::LinkingBundleError;
 use crate::identity_records::linking_bundle::temporary::sign_linking_bundle;
 use crate::identity_records::linking_bundle::verified::VerifiedLinkingBundle;
@@ -33,10 +33,10 @@ fn the_account_is_the_hash_of_the_canonical_identity_key() {
     hasher.update(b"pigeon.account-id.v1");
     hasher.update(identity.identity_public_key().serialize());
     assert_eq!(
-        bundle.account_id().as_bytes().as_slice(),
+        bundle.temporary_id().as_bytes().as_slice(),
         &*hasher.finalize()
     );
-    assert_eq!(bundle.account_id(), &identity.account_id());
+    assert_eq!(bundle.temporary_id(), &identity.temporary_id());
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn an_aliased_identity_key_that_libsignal_would_verify_is_refused() {
     hasher.update(b"pigeon.account-id.v1");
     hasher.update(fields.identity_public_key);
     let alias_account: [u8; 32] = hasher.finalize().into();
-    assert_ne!(&alias_account, identity.account_id().as_bytes());
+    assert_ne!(&alias_account, identity.temporary_id().as_bytes());
     let bytes = forge(&fields, &alias_account, &identity);
 
     let signature: [u8; 64] = bytes[1817..].try_into().expect("signature");
@@ -113,7 +113,7 @@ fn the_check_keys_stage_names_the_account_without_verifying_a_signature() {
     fields.kyber_prekey_signature = [0x33; 64];
     let bytes = *fields.encode().expect("encodes");
     let canonical = parse(&bytes).check_keys().expect("canonical keys");
-    assert_eq!(canonical.account_id(), &identity.account_id());
+    assert_eq!(canonical.temporary_id(), &identity.temporary_id());
     assert_eq!(canonical.as_bytes(), &bytes);
     assert_eq!(canonical.created_at_ms(), CREATED_AT_MS);
     assert_eq!(
@@ -126,7 +126,7 @@ fn the_check_keys_stage_names_the_account_without_verifying_a_signature() {
 fn the_account_of_a_verified_bundle_is_the_one_check_keys_derived() {
     let identity = identity();
     let verified = sign_linking_bundle(&identity, CREATED_AT_MS).expect("signed");
-    let derived = AccountId::of(verified.identity_public_key());
-    assert_eq!(verified.account_id(), &derived);
+    let derived = LinkingTemporaryId::of(verified.identity_public_key());
+    assert_eq!(verified.temporary_id(), &derived);
     let _ = sign_bytes;
 }

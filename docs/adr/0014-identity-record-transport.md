@@ -25,8 +25,8 @@ mailbox ids that are not tied to an identity (spec §4.5); no identity can be pu
 
 Facts this ADR builds on, each checked in the sources:
 
-- A record is self-certifying. Its dual signature (`XEdDSA` and ML-DSA-65) is made by the identity, `AccountId` is the
-  hash of the identity key, and the version rule refuses an equal or lower version (spec §3.10.2). Who submits a
+- A record is self-certifying. Its dual signature (`XEdDSA` and ML-DSA-87) is made by the identity, `AccountId` commits to
+  both identity keys (spec §3.13.7), and the version rule refuses an equal or lower version (spec §3.10.2). Who submits a
   record therefore adds nothing to its authenticity.
 - The bundle is not identity-signed. Only the signed prekey and the Kyber prekey are signed (by libsignal's own
   messages, spec §3.9.3 (b)). The registration id and the one-time prekeys are unsigned (ADR 0011 §2.6, bundle list, point 3).
@@ -115,7 +115,7 @@ message DeviceBundle {
   bytes identity_public_key = 5;       // 33, canonical; must equal the IdentityDoc's
   bytes device_auth_public_key = 6;    // 33, canonical; must be the active key of device_id
   PublicPrekey signed_prekey = 7;      // key 33, signature 64 by the identity (libsignal)
-  PublicPrekey kyber_prekey = 8;       // key 1569 (type byte 0x08), signature 64 by the identity
+  PublicPrekey kyber_prekey = 8;       // key 1569 (type byte 0x0A, ML-KEM-1024), signature 64 by the identity
   bytes signature = 9;                 // 64, XEdDSA by device_auth_public_key, domain pigeon.device-bundle.v1
 }
 message PublicPrekey { uint32 id = 1; bytes public_key = 2; bytes signature = 3; }
@@ -203,7 +203,7 @@ on it, ADR 0004), never by a hand-written check in the node.
 
 | Record | Who may write | What the node checks |
 |---|---|---|
-| `IdentityDoc` | **Anyone who holds a valid record** (the identity made it; clients, other devices and bridge nodes relay it, spec §4.7). The signature is the authorization, not the submitter. | Canonical form and caps; `identity_public_key` canonical and `SHA-256("pigeon.account-id.v1" \|\| key)` equals `account_id` (spec §3.13.7); both signatures under the record's own keys; the ML-DSA key equals the one in the stored document, if any (spec §3.12.6, pinned); version rule (2.9). **A first document of an unknown account that a client submits on this protocol** is also subject to the node's admission policy: the owner allows new identities (`REGISTRATION_CLOSED` otherwise), the identity count is below `max_identities` (`QUOTA_EXCEEDED`), and the document lists the network this node serves (spec §4.2, §4.5; `NETWORK_NOT_LISTED` otherwise). The three refusals are answered in the order of the two stages of the node: the two that depend only on the document and the policy first (`REGISTRATION_CLOSED`, then `NETWORK_NOT_LISTED`), the count against `max_identities` last, because it is read under the write lock (2.5, path 1 item 2). A document with several faults gets the first, so every node gives the same answer (the rule of 2.5). **That switch gates only identities that enter a network through this node** (spec §4.5). A record that was admitted at another node and reaches this one by replication (spec §4.4) or by a bridge (spec §4.7) is not refused by the switch or counted by `max_identities`; its intake is bounded by the per-network quota of §4.4, which the swarm card specifies (open point O6). An update of a known account is accepted whatever networks it lists, so that a leave is learned. |
+| `IdentityDoc` | **Anyone who holds a valid record** (the identity made it; clients, other devices and bridge nodes relay it, spec §4.7). The signature is the authorization, not the submitter. | Canonical form and caps; the keys canonical (the classical key 33 bytes, the ML-DSA-87 key exactly 2 592 bytes) and `AccountId::of(identity_public_key, pq_key_hash)` equal to `account_id` (spec §3.13.7), recomputed before any signature, so a record whose keys do not hash to its account costs no signature verification (spec §3.12.6, refusal order); both signatures under the record's own keys; the ML-DSA key equals the one in the stored document, if any (spec §3.12.6, pinned; a foreign PQ key under the real classical key is already another account); version rule (2.9). **A first document of an unknown account that a client submits on this protocol** is also subject to the node's admission policy: the owner allows new identities (`REGISTRATION_CLOSED` otherwise), the identity count is below `max_identities` (`QUOTA_EXCEEDED`), and the document lists the network this node serves (spec §4.2, §4.5; `NETWORK_NOT_LISTED` otherwise). The three refusals are answered in the order of the two stages of the node: the two that depend only on the document and the policy first (`REGISTRATION_CLOSED`, then `NETWORK_NOT_LISTED`), the count against `max_identities` last, because it is read under the write lock (2.5, path 1 item 2). A document with several faults gets the first, so every node gives the same answer (the rule of 2.5). **That switch gates only identities that enter a network through this node** (spec §4.5). A record that was admitted at another node and reaches this one by replication (spec §4.4) or by a bridge (spec §4.7) is not refused by the switch or counted by `max_identities`; its intake is bounded by the per-network quota of §4.4, which the swarm card specifies (open point O6). An update of a known account is accepted whatever networks it lists, so that a leave is learned. |
 | `DeviceList` | Anyone who holds a valid record (same reason). | The account has a stored `IdentityDoc` (`UNKNOWN_ACCOUNT` otherwise: publish the document first); both signatures verified with **that document's** keys, never with a key from an unsigned field (spec §3.10.2); version rule, except that a stale list still teaches its tombstones (below); **no revival** (below). |
 | `Profile` | Anyone who holds a valid record. | As for `DeviceList`, without the revival rule. Image bytes are not parsed by the node; only the declared fields are checked. |
 | Device bundle (static part) | **The device authentication key that is the active holder of `device_id` in the node's view of the account's `DeviceList`** (`DEVICE_NOT_ACTIVE` otherwise). | `DeviceBundle.device_auth_public_key` is that key; its `XEdDSA` signature verifies over the rebuilt bytes (2.6); the bundle's identity key equals the stored `IdentityDoc`'s; both prekey signatures verify under that identity key, each with a canonical scalar (`s < L`, one encoding); key forms and lengths; the Kyber prekey, checked by `pigeon-crypto` itself before libsignal reads it: exactly 1 569 bytes, Kyber type byte `0x08` only (ADR 0012 V8; `0x0A` is refused whatever libsignal features are compiled in), and every packed 12-bit coefficient below 3 329 (FIPS 203 section 7.2, `KemPublicKey::from_serialized` in `crates/crypto/src/keys/kem.rs`), so a second encoding is refused before the signature is checked; version rule. |
@@ -238,7 +238,7 @@ that may be never. So the node **learns the tombstones of a stale list, and noth
    for them under the 1 024-entry cap (in ascending key order). If there is none, the answer is `STALE` with `current`,
    and **no signature is verified**: a replayed old list, or one whose tombstones the node already holds,
    costs a decode and map lookups.
-3. **Then the signatures**, under the stored `IdentityDoc`'s keys, `XEdDSA` first and ML-DSA-65 only if that passed (2.5
+3. **Then the signatures**, under the stored `IdentityDoc`'s keys, `XEdDSA` first and ML-DSA-87 only if that passed (2.5
    step 5), without the version rule. A failure is `INVALID` and teaches nothing.
 4. **What changes.** In the transaction of 2.5 step 6, which re-reads the join, the new tombstones are applied: a key
    the join holds is marked revoked; a key it does not hold is added as a revoked entry under the device id the list
@@ -269,7 +269,7 @@ never given; the rule guarantees that after it, no list of any version makes K a
 - **Cost.** A stale list with no new tombstone costs a decode and map lookups (point 2). One with a new tombstone costs at most
   one dual verification, as an accepted write does, within the per-connection bucket of 2.1; once learned, every
   replay of it is cheap. Residual (low): a peer that holds a genuine stale list whose tombstones this node has not
-  learned can corrupt its ML-DSA signature and make the node spend one ML-DSA-65 verification per request until any
+  learned can corrupt its ML-DSA signature and make the node spend one ML-DSA-87 verification per request until any
   valid copy arrives. That is bounded by the same bucket, is the order of cost a new identity's first document already
   has on an open node, and needs no new knob. An unauthenticated peer who fabricates a tombstone (a list with a new
   tombstone and a forged signature) costs the node one `XEdDSA` verification per request, which fails before ML-DSA
@@ -356,13 +356,13 @@ answers do not depend on the implementation:
    such as 257 can never wrap to a valid id.
 3. Admission and prerequisites (account known or admissible, `DeviceList` stored, writer active).
 4. **Version or sequence against the floor, for the three public records**: before the signatures, because the
-   ML-DSA-65 verification is the expensive step and the version is public. **For a `DeviceList` at or below the floor,
+   ML-DSA-87 verification is the expensive step and the version is public. **For a `DeviceList` at or below the floor,
    this step also computes its new tombstones** (2.4, "Revocations that arrive below the floor"): none means `STALE`
    with no signature work; otherwise steps 5 and 6 run for those tombstones only, and the answer is still `STALE`.
    A list **above** the floor that the revival rule refuses is a second case, found only after step 5 verified it (see
    step 5 and 2.4, "Revocations carried by a list refused as `CONFLICT`").
 5. Signatures, over bytes rebuilt from the decoded fields, never over received bytes (spec §3.9.1). **A dual-signed
-   record is verified with the `XEdDSA` signature first and the ML-DSA-65 signature only if that one passed**, so the
+   record is verified with the `XEdDSA` signature first and the ML-DSA-87 signature only if that one passed**, so the
    expensive check is spent only on a record that already has a valid classical signature (both are still required,
    spec §3.12.6); the order is in `dual_verify` itself, so every verifier of a dual-signed record, node and client,
    follows it. **For the bundle
@@ -926,8 +926,8 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
 - Canonical form: unknown field, field out of order, explicit default, padded varint.
 - Swarm keys: a known-answer vector for each of the four keys (checked with `shasum -a 256`), and a test that two
   objects never share a key.
-- Writers: a record with a bad classical signature, with a bad post-quantum signature, with the PQ key swapped, with an
-  `account_id` that is not the key's hash, a `DeviceList` before the `IdentityDoc`, a bundle from a revoked key, from a
+- Writers: a record with a bad classical signature, with a bad post-quantum signature, with the PQ key swapped (the real classical key next to a foreign PQ key hashes to another account), with an
+  `account_id` that is not the hash of the record's key set, a `DeviceList` before the `IdentityDoc`, a bundle from a revoked key, from a
   standby key, from a key not in the list, and with the signature of another device or another account.
 - Floors: lower, equal-with-different-bytes, equal-identical (idempotent), `u64::MAX`, a stale batch sequence, a replayed
   batch to another node (different peer id), the device's own retry after a consumed key, and the check order (a stale
@@ -971,7 +971,7 @@ Each rule above has a test that violates it (spec §7.3, handbook rule on guards
   - **Bad signature teaches nothing (crypto):** v6 with a corrupted `XEdDSA` signature, and v6 with a corrupted
     ML-DSA signature, are refused as an invalid signature, not as a revival, and the join is unchanged.
   - **No extra signature work (crypto):** with a counting verifier, a `CONFLICT` list that teaches a tombstone costs
-    exactly the one `XEdDSA` and one ML-DSA-65 verification of a `CONFLICT` list that teaches none; a replay after
+    exactly the one `XEdDSA` and one ML-DSA-87 verification of a `CONFLICT` list that teaches none; a replay after
     learning is refused as a revival and changes nothing.
   - **Nothing but tombstones (crypto):** a `CONFLICT` list that also lists a key the join does not hold, gives a held
     key another device id, or leaves a held key out, changes none of those: the unknown listed key is not in the join,
@@ -1165,3 +1165,4 @@ commit 79d8b74.
 | 2026-11-14 | PS-1097 (sdk-engineer; security-lead holders SL-HOLD-PS1097, SL-HOLD-PS962 and SL-PRE-PS1097; values: spec section 1, decision row "Re-sign window and publication exits", user decision 2026-11-07) | **The exit of a publication kept for a node that never returns, and retired one-time keys (2.9 "A publication kept for a node that never returns (exit O1)" and "Retired one-time keys").** Closes the O1 case of the 2026-11-05 PS-738 and 2026-11-11 PS-962 rows, which stay in force as history: from 24 hours after the first refusal at another node (`publication.first_refusal.v1`, 9 bytes, stored once) a call at another node, after the removed check and a list verified at that node in the same call, signs a fresh batch for it at the batch sequence plus 1 in one transaction; the one-time private keys of the batch a move or a `STALE` re-sign replaces go to `publication.retired.v1` (pruned to the held ids at every write), are stamped when the replacing publication finishes and are wiped at the first open 30 days after that, their used records kept. Closes the lying-custodian residual of the 2026-11-14 PS-1098 row: such a node forces at most a 24-hour wait, then the move. Still open, LOW (L1): the cap of 100 held one-time private keys equals the default batch, so a moved default batch keeps no room and the new node gets a batch of no keys until the wipe and a refill; card PS-452 (M2.8, refill at or below the threshold) closes it. The tests `at_first_plus_86400_the_batch_moves`, `at_first_plus_86399_the_move_is_refused_and_nothing_is_signed`, `a_list_at_the_new_node_that_revokes_the_key_refuses_before_any_signature`, `retired_keys_are_kept_until_30_days_after_the_finish_and_wiped_then` and `an_o2_resign_retires_the_replaced_batch_at_stamp_0_and_the_finish_stamps_it` pin it. No wire, stored-by-node or signed layout and no node behaviour changes |
 | 2026-11-14 | PS-947 (sdk-engineer; security-lead holders SL-HOLD-PS947 and SL-PICK-PS947; user rule of 2026-11-03, delegation of 2026-11-07, user decision of 2026-11-14) | **2.9 gains the two residual rows of a client that reaches a stale node** (a stale contact list on the send path, finding F3 of SL-PS928, with its receive side; recovery from a stale node, host of PS-694), each with its effect, its bound in numbers at the defaults, its closer (PS-925 and PS-694, slice M2.6, before Gate M2), its pins and the marker of the security lead. The rule that narrows row 1 on the profile path is the first send per device address after each profile open (spec §3.11.4, R4; `crates/sdk/src/profile/device_send/first_send.rs`); on the receive side a message names its sender only when a list a node served in this open confirmed the device, so a node that withholds the revoking list is what stays (pin `a_node_that_withholds_the_revoking_list_confirms_the_revoked_device_after_a_restore`). No wire value, stored value or node behaviour changes |
 | 2026-11-14 | PS-457 (sdk-engineer; security-lead holder SL-HOLD-PS457) | **2.6 "Without a one-time prekey": a replayed first message is no longer accepted.** The sentence "can be replayed and is accepted" now says that the receiver refuses the replay through its persisted set of seen base keys (the rule is ADR 0011 §2.6, "Replay and delivery order"); forward secrecy without a one-time prekey is unchanged. |
+| 2026-11-15 | PS-1180 (technical-director TD-PS1180; spec §1 rows of 2026-11-12 and 2026-11-15) | **References follow the `AccountId` v2 and ML-DSA-87 decisions (documentation; no record layout or swarm key changes):** the self-certification fact and the `IdentityDoc` write check name the key set (`AccountId::of(identity_public_key, pq_key_hash)`, recomputed before any signature, spec §3.13.7, §3.12.6); every ML-DSA-65 reads ML-DSA-87; the `kyber_prekey` comment is `0x0A`. The swarm keys, built from `account_id`, keep their form; their vectors move with the `AccountId` values. |

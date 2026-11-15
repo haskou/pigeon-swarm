@@ -10,13 +10,13 @@
 //! and the intro go to those only, and a card of one node uses it for all. The
 //! send goes, per device of the account:
 //!
-//! 1. the account the card **claims** is proven: the `IdentityDoc` that the
-//!    first intro node **that answers** serves must hash to the claimed account
-//!    (`resolve_claimed_account`), and only then is the list of its devices
-//!    fetched from that node and stored as the contact (the contact rules of the
-//!    profile verify both records). A node that connects and then fails does not
-//!    end the send; a node that serves another account's document gets nothing
-//!    sent;
+//! 1. the account the card **claims** is proven: the two keys of the
+//!    `IdentityDoc` that the first intro node **that answers** serves must name
+//!    the claimed account (`resolve_claimed_account`), and only then is the list
+//!    of its devices fetched from that node and stored as the contact (the
+//!    contact rules of the profile verify both records). A node that connects
+//!    and then fails does not end the send; a node that serves another account's
+//!    document gets nothing sent;
 //! 2. the recipient becomes an accepted correspondent before anything is sealed
 //!    (the inline grant of a first send goes only to one);
 //! 3. each **active** device of the verified `DeviceList` gets its own message,
@@ -71,9 +71,10 @@ mod report;
 mod routes;
 
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, error::RecordError, identity::IdentityPublicKey,
+    account::AccountId, device::DeviceId, error::RecordError,
+    identity_records::identity_doc::account_of_doc,
 };
-use pigeon_proto::identity_records::{IdentityDoc, NetworkId, Signed};
+use pigeon_proto::identity_records::NetworkId;
 
 pub use self::report::{Delivery, DeviceUnreachable, SendReport};
 use super::{Messenger, Receiver};
@@ -310,16 +311,24 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 }
 
-/// Proves the account a card claims: the `IdentityDoc` that the directory serves
-/// for the claim must hash to it, by the same rule the contact rules apply (the
-/// full verification, signatures included, runs when the document is stored as a
-/// contact). Returns the account and the document bytes.
+/// The account a card claims, checked on the `IdentityDoc` the directory serves
+/// for the claim (spec section 3.13.7): the two keys of the document must name
+/// exactly the claimed account, compared before the document or the account is
+/// used for anything. Returns the account and the document bytes.
+///
+/// The account of the document's keys (`account_of_doc`) is a lookup key, never
+/// a proof: a document with the claimed account's classical key and another PQ
+/// key names another account and is refused here, as is a consistent document of
+/// another account. The proof is `VerifiedIdentityDoc::verify` of the same bytes
+/// for this account, signatures included, which the contact rules run when the
+/// document is stored as a contact (`Profile::accept_contact`, and the fold of
+/// `Profile::add_contact_from_answers`); no signature is checked here.
 ///
 /// # Errors
 /// [`SdkError::Transport`] when the node does not answer;
 /// [`SdkError::PeerBundle`] with `DeviceNotActive` is never returned here;
-/// [`SdkError::PeerRecord`] for a document that does not decode, whose key is not
-/// canonical or that belongs to another account.
+/// [`SdkError::PeerRecord`] for a document that does not decode, whose keys are
+/// not canonical or name another account.
 pub(super) async fn resolve_claimed_account<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     card: &ContactCard,
@@ -328,10 +337,7 @@ pub(super) async fn resolve_claimed_account<N: DirectoryNode>(
     let document = directory
         .fetch_record(FetchKind::IdentityDoc, claimed)
         .await?;
-    let signed = Signed::<IdentityDoc>::decode(&document).map_err(RecordError::from)?;
-    let identity = IdentityPublicKey::from_serialized(&signed.fields.identity_public_key)
-        .map_err(|_| RecordError::InvalidKey)?;
-    let account = AccountId::of(&identity);
+    let account = account_of_doc(&document)?;
     if account.as_bytes() != &claimed {
         return Err(RecordError::WrongAccount.into());
     }

@@ -99,7 +99,7 @@ hmac = { workspace = true }
 # `AccountEntropyPool::generate` only, inside `Seed::generate` (ADR 0001 section 2.6).
 libsignal-account-keys = { workspace = true }
 libsignal-protocol = { workspace = true }
-# ML-DSA-65 of the hybrid identity signatures (ADR 0012 section 2.8, PS-265).
+# ML-DSA-87 of the hybrid identity signatures (ADR 0012 section 2.8, PS-265).
 ml-dsa = { workspace = true }
 # P-256 RFC 9380 `hash_to_curve` of the keystore factor peer point
 # (`P256_XMD:SHA-256_SSWU_RO_`), only in the `factor` module (ADR 0008 sections

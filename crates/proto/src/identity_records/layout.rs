@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! IdentityDoc  "pigeon.identity-doc.v1" || account_id (32) || u64 version
-//!              || identity_public_key (33) || identity_pq_public_key (1 952)
+//!              || identity_public_key (33) || identity_pq_public_key (2 592)
 //!              || u8 count || count x (u8 len || network_id)       ascending
 //! DeviceList   "pigeon.device-list.v1"  || account_id (32) || u64 version
 //!              || u16 count || count x (auth_public_key (33) || u8 device_id

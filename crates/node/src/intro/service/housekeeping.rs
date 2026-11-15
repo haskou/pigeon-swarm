@@ -72,9 +72,9 @@ impl IntroService {
     ///
     /// **The witness is the whole gate.** A [`VerifiedLinkingBundle`] exists
     /// only after the bundle's three signatures verified under the identity
-    /// key whose `SHA-256` is the account, so the account, the device id
-    /// ([`LINKING_DEVICE_ID`]) and the device key all come from it and the
-    /// caller names none of them. The binding wins over the custodian in
+    /// key whose temporary id names the queue (spec section 3.13.7), so the
+    /// temporary id, the device id ([`LINKING_DEVICE_ID`]) and the device key
+    /// all come from it and the caller names none of them. The binding wins over the custodian in
     /// `queue_owner`, so a call with unverified values would let anyone squat
     /// the queue of a real account and choose the key that reads it; with this
     /// signature that call does not compile. Nothing on the wire reaches this
@@ -88,7 +88,7 @@ impl IntroService {
     pub fn open_linking_queue(&self, witness: &VerifiedLinkingBundle) {
         let queue = self
             .queue_keys
-            .queue_key(witness.account_id().as_bytes(), LINKING_DEVICE_ID);
+            .queue_key(witness.temporary_id().as_bytes(), LINKING_DEVICE_ID);
         lock(&self.state)
             .linking
             .insert(queue, *witness.device_auth_public_key());
@@ -111,7 +111,7 @@ impl IntroService {
     ) -> Result<(), LinkingReserveFull> {
         let queue = self
             .queue_keys
-            .queue_key(witness.account_id().as_bytes(), LINKING_DEVICE_ID);
+            .queue_key(witness.temporary_id().as_bytes(), LINKING_DEVICE_ID);
         lock(&self.state)
             .ledger
             .earmark(&queue)

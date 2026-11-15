@@ -68,8 +68,11 @@ use std::{
 
 use pigeon_core::{account::Account, outbound::OutboundConversation};
 use pigeon_crypto::{
-    clock::Clock, device::DeviceId, error::DirectoryError,
-    identity_records::device_list::RemoteDevice, session::record::SessionRecordAddress,
+    clock::Clock,
+    device::DeviceId,
+    error::DirectoryError,
+    identity_records::device_list::RemoteDevice,
+    session::{peer::SessionPeer, record::SessionRecordAddress},
 };
 
 use super::{
@@ -190,7 +193,8 @@ impl Profile {
             .active_device(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
         pin_holder(chosen, remote)?;
-        match self.stored_session(account, &remote, clock)? {
+        let peer = SessionPeer::new(read.contact.identity_doc().keys(), &remote)?;
+        match self.stored_session(account, &peer, clock)? {
             // No row: the resolution that follows fetches the records itself.
             Stored::Absent => Ok((read, None)),
             Stored::Ready(conversation) => {

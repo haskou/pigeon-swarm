@@ -131,8 +131,8 @@ impl Seed {
         self.0.identity()
     }
 
-    /// The ML-DSA-65 identity signing key of the account (ADR 0012 section
-    /// 2.8): its 32-byte seed ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v1`),
+    /// The ML-DSA-87 identity signing key of the account (ADR 0012 section
+    /// 2.8): its 32-byte seed ξ = HKDF-SHA-256(seed, `pigeon.identity-pq.v2`),
     /// so every device and a recovery derive the same key. Re-derived on each
     /// call, never cached.
     ///

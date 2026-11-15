@@ -16,7 +16,7 @@ use crate::support;
 use pigeon_core::{
     envelope::Envelope,
     error::CoreError,
-    inbox::Inbox,
+    inbox::{Inbox, ReceivingDevice},
     outbound::OutboundConversation,
     own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
     padding,
@@ -24,18 +24,19 @@ use pigeon_core::{
     registration::{FIRST_VERSION, network_ids},
 };
 use pigeon_crypto::{
+    account::claim::ClaimedPqKeyHash,
     device::DeviceId,
     device_auth::DeviceAuthKey,
-    error::CryptoError,
+    error::{CryptoError, RecordError},
     identity_records::{
-        RecordSigner,
-        device_list::{RemoteDevice, VerifiedDeviceList},
-        identity_doc::VerifiedIdentityDoc,
+        RecordSigner, device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
     },
     mailbox_write_key::MailboxWriteKey,
+    mothers,
     session::{
         Session,
         binding::BindingError,
+        peer::SessionPeer,
         provenance::SessionProvenance,
         record::{SessionRecordAddress, SessionRecordStore as _},
     },
@@ -47,10 +48,15 @@ use support::{
     open_first_as_holder, peer, peer_holding, start,
 };
 
+/// The claim an honest `sender` writes: its own `pq_key_hash`.
+fn claim_of(sender: &Peer) -> ClaimedPqKeyHash {
+    ClaimedPqKeyHash::from_bytes(*sender.account.keys().unwrap().pq_key_hash().as_bytes())
+}
+
 /// The second device of the account behind `owner`, as a verifier reads it
 /// from a newer `DeviceList` that lists the first device and a new device with
-/// id 2 under a key of its own.
-fn second_device_of(owner: &Peer) -> RemoteDevice {
+/// id 2 under a key of its own, with the verified keys of the account.
+fn second_device_of(owner: &Peer) -> SessionPeer {
     let identity = owner.account.identity().unwrap();
     let identity_pq = owner.account.identity_pq().unwrap();
     let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
@@ -71,7 +77,7 @@ fn second_device_of(owner: &Peer) -> RemoteDevice {
     )
     .unwrap();
     let list = VerifiedDeviceList::verify(linked.intended().bytes(), doc.keys(), None).unwrap();
-    list.active_device(second_id).unwrap()
+    SessionPeer::new(doc.keys(), &list.active_device(second_id).unwrap()).unwrap()
 }
 
 fn roundtrip(with_one_time_prekey: bool) {
@@ -105,6 +111,103 @@ fn a_device_bound_message_is_opened_with_a_one_time_prekey() {
 #[test]
 fn a_device_bound_message_is_opened_without_a_one_time_prekey() {
     roundtrip(false);
+}
+
+/// Spec section 3.13.7: every envelope of a conversation names its sender by
+/// the own identity key and the own `pq_key_hash` of the seed pair, on the
+/// session-starting message and on a resumed session alike, so the receiver
+/// reads the sender's v2 account from the header and the message opens there.
+#[test]
+fn the_outbound_envelope_carries_the_senders_own_pq_key_hash() {
+    let alice = peer(ALICE_SEED, false);
+    let mut bob = peer(BOB_SEED, false);
+    let expected = mothers::account_keys_a().unwrap();
+    let mut conversation = start(&alice.account, &bob);
+    let mut alice_sessions = support::MemorySessions::default();
+    let first = alice.seal(&mut conversation, b"first");
+    conversation.commit(&mut alice_sessions).unwrap();
+    let record = alice_sessions
+        .read_record(&SessionRecordAddress::of(&bob.remote).unwrap())
+        .unwrap()
+        .expect("the commit stored the record");
+    let session = Session::import_record(
+        &alice.account.identity().unwrap(),
+        alice.account.keys().unwrap(),
+        alice.account.device_id(),
+        alice.account.registration_id(),
+        &bob.remote_with_keys,
+        record,
+        clock(),
+    )
+    .unwrap();
+    let second = alice.seal(
+        &mut OutboundConversation::resume(&alice.account, session).unwrap(),
+        b"second",
+    );
+
+    for blob in [&first, &second] {
+        let envelope = Envelope::decode(blob).unwrap();
+        assert_eq!(
+            envelope.sender_claim.as_bytes(),
+            expected.pq_key_hash().as_bytes()
+        );
+        assert_eq!(&envelope.sender_identity, expected.identity_public_key());
+        assert_eq!(
+            Inbox::peek_sender(blob).unwrap().account_id,
+            *expected.account_id()
+        );
+    }
+    let mut inbox = bob.inbox();
+    let opened = open_first(&bob, &mut inbox, &first, None).unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"first");
+    let opened = open_first(&bob, &mut inbox, &second, Some(&alice.remote)).unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"second");
+}
+
+/// Alice's first message with Bob's `pq_key_hash` as the claim: Alice's
+/// identity key and that claim name another account than Alice's. A receiver
+/// that verified Alice's records anyway and hands Alice's verified device to
+/// the bind cannot bind it, because the bind refuses a device of another
+/// account than the claimed one; the honest receiver stops before, at the
+/// record verify for the claimed account. The real message binds.
+#[test]
+fn a_first_message_whose_header_claims_another_pq_key_hash_does_not_bind() {
+    let alice = peer(ALICE_SEED, false);
+    let mut bob = peer(BOB_SEED, false);
+    let real = alice.first_message_to(&bob, b"from alice");
+    let mut forged = Envelope::decode(&real).unwrap();
+    forged.sender_claim = claim_of(&bob);
+    let forged = forged.encode();
+    let mut inbox = bob.inbox();
+    {
+        let identity = bob.account.identity().unwrap();
+        let held = held_sessions(&bob, &identity, &inbox);
+        let receiver = ReceivingDevice::new(
+            &identity,
+            bob.account.keys().unwrap(),
+            bob.device_key.public_key().unwrap(),
+        );
+        let pending = inbox
+            .begin_first_message(&receiver, &forged, None, &held, &inbox.seen)
+            .unwrap();
+        assert_ne!(
+            pending.claimed_sender().account_id,
+            *alice.remote.account_id()
+        );
+
+        let refused = pending.bind(&alice.remote_with_keys);
+
+        assert!(matches!(
+            refused,
+            Err(CoreError::Binding(BindingError::DeviceMismatch))
+        ));
+    }
+    assert!(matches!(
+        open_first(&bob, &mut inbox, &forged, None),
+        Err(Refused::Record(RecordError::WrongAccount))
+    ));
+    let opened = open_first(&bob, &mut inbox, &real, None).unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"from alice");
 }
 
 #[test]
@@ -190,13 +293,19 @@ fn a_replayed_device_bound_blob_is_refused() {
 fn a_blob_of_one_device_is_refused_for_another_device_id_of_the_same_account() {
     let alice = peer(ALICE_SEED, false);
     let alice_second_device = second_device_of(&alice);
-    assert_eq!(alice.remote.account_id(), alice_second_device.account_id());
-    assert_ne!(alice.remote.device_id(), alice_second_device.device_id());
+    assert_eq!(
+        alice.remote.account_id(),
+        alice_second_device.device().account_id()
+    );
+    assert_ne!(
+        alice.remote.device_id(),
+        alice_second_device.device().device_id()
+    );
     let mut bob = peer(BOB_SEED, false);
     let first = alice.first_message_to(&bob, b"from device one");
     let mut inbox = bob.inbox();
 
-    let result = open_first(&bob, &mut inbox, &first, Some(&alice_second_device));
+    let result = open_first(&bob, &mut inbox, &first, Some(alice_second_device.device()));
 
     assert!(matches!(
         result,
@@ -214,7 +323,7 @@ fn a_bundle_of_one_device_is_refused_for_another_device_id_of_the_same_account()
 
     let result = OutboundConversation::start_to_device(
         &alice.account,
-        &bob_second_device,
+        bob_second_device.device(),
         &bob.bundle,
         None,
         clock(),
@@ -291,6 +400,7 @@ fn a_first_blob_with_bad_padding_leaves_the_held_set_able_to_open_the_real_one()
     // with its binding, the only way a device-bound session seals one.
     let mut unpadded_session = Session::initiate_to_device_with_registration_id(
         &alice.account.identity().unwrap(),
+        alice.account.keys().unwrap(),
         alice.account.device_id(),
         alice.account.registration_id(),
         &bob.remote,
@@ -304,6 +414,7 @@ fn a_first_blob_with_bad_padding_leaves_the_held_set_able_to_open_the_real_one()
         .unwrap();
     let unpadded = Envelope {
         sender_identity: alice.account.identity().unwrap().public_key().unwrap(),
+        sender_claim: claim_of(&alice),
         sender_device: alice.account.device_id(),
         ciphertext: pending.seal(b"no padding header").unwrap(),
     }
@@ -327,10 +438,12 @@ fn a_forged_first_message_in_the_name_of_a_contact_leaves_the_held_set_able_to_o
     let mut bob = peer(BOB_SEED, true);
     let real = alice.first_message_to(&bob, b"from alice");
     // Mallory's own first message to Bob, under Alice's name: the envelope
-    // names Alice and her device, the key agreement inside is Mallory's.
+    // names Alice (her identity key and her claim) and her device, the key
+    // agreement inside is Mallory's.
     let from_mallory = mallory.first_message_to(&bob, b"from mallory");
     let mut forged = Envelope::decode(&from_mallory).unwrap();
     forged.sender_identity = alice.account.identity().unwrap().public_key().unwrap();
+    forged.sender_claim = claim_of(&alice);
     forged.sender_device = alice.remote.device_id();
     // The same first message from Alice's account on a device id she does not
     // have in the list she attached.
@@ -440,6 +553,7 @@ fn a_message_that_is_not_a_first_message_is_refused_by_the_first_message_path() 
     let mut bob = peer(BOB_SEED, false);
     let ratchet = Envelope {
         sender_identity: alice.account.identity().unwrap().public_key().unwrap(),
+        sender_claim: claim_of(&alice),
         sender_device: alice.account.device_id(),
         ciphertext: vec![2, 0, 0, 0],
     }
@@ -464,14 +578,18 @@ fn the_established_path_refuses_a_session_starting_message() {
 
     // No session yet: only a first message can start one.
     assert_eq!(
-        inbox.open_established(&bob, &first, &alice.remote).err(),
+        inbox
+            .open_established(&bob, &first, &alice.remote_with_keys)
+            .err(),
         Some(CoreError::NoSession)
     );
     open_first(&bob, &mut inbox, &first, None).unwrap();
     // With the session held, a session-starting message is still not for this
     // path: it needs its own bind (V5).
     assert_eq!(
-        inbox.open_established(&bob, &first, &alice.remote).err(),
+        inbox
+            .open_established(&bob, &first, &alice.remote_with_keys)
+            .err(),
         Some(CoreError::Crypto(CryptoError::BindingRequired))
     );
 }
@@ -490,7 +608,9 @@ fn the_established_path_treats_a_damaged_stored_record_as_no_session() {
     inbox.sessions.plant(&address, &[0x03, 0, 0, 0]);
 
     assert_eq!(
-        inbox.open_established(&bob, &first, &alice.remote).err(),
+        inbox
+            .open_established(&bob, &first, &alice.remote_with_keys)
+            .err(),
         Some(CoreError::NoSession)
     );
 }
@@ -508,8 +628,11 @@ fn a_binding_that_does_not_belong_to_the_claimed_device_is_a_binding_error() {
     let held = held_sessions(&bob, &identity, &inbox);
     let pending = inbox
         .begin_first_message(
-            &identity,
-            bob.device_key.public_key().unwrap(),
+            &ReceivingDevice::new(
+                &identity,
+                bob.account.keys().unwrap(),
+                bob.device_key.public_key().unwrap(),
+            ),
             &first,
             None,
             &held,
@@ -542,7 +665,12 @@ fn a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused() {
     let first_from_old = old_alice.first_message_to(&bob, b"old");
     let mut inbox = bob.inbox();
 
-    let result = open_first_as_holder(&bob, &mut inbox, &first_from_old, &new_alice.remote);
+    let result = open_first_as_holder(
+        &bob,
+        &mut inbox,
+        &first_from_old,
+        &new_alice.remote_with_keys,
+    );
 
     assert_eq!(
         result.err(),
@@ -550,24 +678,30 @@ fn a_first_message_from_the_revoked_holder_of_a_reused_id_is_refused() {
     );
     // The control: the very same blob binds for the device that sealed it, so
     // the refusal comes from the key, not from the blob or the helper.
-    let opened =
-        open_first_as_holder(&bob, &mut inbox, &first_from_old, &old_alice.remote).unwrap();
+    let opened = open_first_as_holder(
+        &bob,
+        &mut inbox,
+        &first_from_old,
+        &old_alice.remote_with_keys,
+    )
+    .unwrap();
     assert_eq!(opened.plaintext.as_slice(), b"old");
 }
 
-/// The session of `device` that `receiver` stored in `inbox`, imported again the
+/// The session of `peer` that `receiver` stored in `inbox`, imported again the
 /// way a send after a restart reads it.
-fn stored_session(receiver: &Peer, inbox: &support::TestInbox, device: &RemoteDevice) -> Session {
+fn stored_session(receiver: &Peer, inbox: &support::TestInbox, peer: &SessionPeer) -> Session {
     let record = inbox
         .sessions
-        .read_record(&SessionRecordAddress::of(device).unwrap())
+        .read_record(&SessionRecordAddress::of(peer.device()).unwrap())
         .unwrap()
         .expect("a record was stored");
     Session::import_record(
         &receiver.account.identity().unwrap(),
+        receiver.account.keys().unwrap(),
         receiver.account.device_id(),
         receiver.account.registration_id(),
-        device,
+        peer,
         record,
         clock(),
     )
@@ -584,7 +718,7 @@ fn a_resumed_session_that_only_a_first_message_bound_seals_nothing() {
     let first = alice.first_message_to(&bob, b"hello");
     let mut inbox = bob.inbox();
     open_first(&bob, &mut inbox, &first, None).unwrap();
-    let session = stored_session(&bob, &inbox, &alice.remote);
+    let session = stored_session(&bob, &inbox, &alice.remote_with_keys);
     assert_eq!(session.provenance(), SessionProvenance::BoundNotConfirmed);
     let mut conversation = OutboundConversation::resume(&bob.account, session).unwrap();
 
@@ -632,7 +766,7 @@ fn a_resumed_bound_session_seals_only_after_its_device_is_confirmed() {
     let first = alice.first_message_to(&bob, b"hello");
     let mut inbox = bob.inbox();
     open_first(&bob, &mut inbox, &first, None).unwrap();
-    let session = stored_session(&bob, &inbox, &alice.remote);
+    let session = stored_session(&bob, &inbox, &alice.remote_with_keys);
     let mut conversation = OutboundConversation::resume(&bob.account, session).unwrap();
 
     let other_device = second_device_of(&alice);
@@ -644,12 +778,44 @@ fn a_resumed_bound_session_seals_only_after_its_device_is_confirmed() {
     );
     assert!(conversation.seal(b"too early").is_err());
 
-    conversation.confirm_send_ready(&alice.remote).unwrap();
+    conversation
+        .confirm_send_ready(&alice.remote_with_keys)
+        .unwrap();
     assert_eq!(conversation.provenance(), SessionProvenance::SendReady);
     conversation.seal(b"a reply").unwrap();
     conversation.commit(&mut inbox.sessions).unwrap();
-    let reread = stored_session(&bob, &inbox, &alice.remote);
+    let reread = stored_session(&bob, &inbox, &alice.remote_with_keys);
     assert_eq!(reread.provenance(), SessionProvenance::SendReady);
+}
+
+/// The send of rule R4 when the current state went stale (ADR 0011 section
+/// 2.6): a new state started from the peer's verified bundle in a resumed
+/// `0x01` session makes it `0x02`, and its next message is a first message
+/// under the own keys that the peer opens.
+#[test]
+fn a_new_state_from_a_verified_bundle_makes_a_resumed_session_send_ready() {
+    let mut alice = peer(ALICE_SEED, false);
+    let mut bob = peer(BOB_SEED, false);
+    let first = alice.first_message_to(&bob, b"hello");
+    let mut at_bob = bob.inbox();
+    open_first(&bob, &mut at_bob, &first, None).unwrap();
+    let session = stored_session(&bob, &at_bob, &alice.remote_with_keys);
+    let mut conversation = OutboundConversation::resume(&bob.account, session).unwrap();
+    assert_eq!(
+        conversation.provenance(),
+        SessionProvenance::BoundNotConfirmed
+    );
+
+    conversation
+        .start_new_state(&bob.account, &alice.remote, &alice.bundle, None)
+        .unwrap();
+
+    assert_eq!(conversation.provenance(), SessionProvenance::SendReady);
+    let reply = bob.seal(&mut conversation, b"from a new state");
+    assert!(Inbox::starts_session(&reply).unwrap());
+    let mut at_alice = alice.inbox();
+    let opened = open_first(&alice, &mut at_alice, &reply, None).unwrap();
+    assert_eq!(opened.plaintext.as_slice(), b"from a new state");
 }
 
 #[test]
@@ -667,9 +833,10 @@ fn a_session_resumed_from_its_stored_record_seals_again_and_commits() {
         .expect("the commit stored the record");
     let session = Session::import_record(
         &alice.account.identity().unwrap(),
+        alice.account.keys().unwrap(),
         alice.account.device_id(),
         alice.account.registration_id(),
-        &bob.remote,
+        &bob.remote_with_keys,
         record,
         clock(),
     )

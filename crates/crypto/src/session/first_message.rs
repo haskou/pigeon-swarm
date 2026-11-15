@@ -30,22 +30,25 @@ mod copies;
 
 use std::sync::Arc;
 
-use libsignal_protocol::{CiphertextMessage, PreKeySignalMessage, ProtocolAddress};
+use libsignal_protocol::{CiphertextMessage, PreKeySignalMessage};
 use zeroize::Zeroizing;
 
 use self::copies::{OpenedCopy, open_on_copies};
-use super::binding::{BindingError, SessionBinding, verify_for_responder};
+use super::binding::{BindingError, PartyId, SessionBinding, verify_for_responder};
+use super::peer::{SessionPeer, own_account};
 use super::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 use super::{MAX_CIPHERTEXT_BYTES, Session};
 use crate::account::AccountId;
-use crate::address::{device_address, protocol_address};
+use crate::account::claim::ClaimedPqKeyHash;
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::CryptoError;
 use crate::framing;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
+use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use crate::keys::message as key_message;
 use crate::prekeys::PrivatePrekeys;
 
@@ -55,12 +58,13 @@ use crate::prekeys::PrivatePrekeys;
 /// returns in the same transaction that stores the contact and spends the
 /// prekey.
 pub trait HeldSessions {
-    /// The held session with `device`. Over the sessions table this is
-    /// [`super::stored::StoredSessions`].
+    /// The held session with the device of `peer`, whose account's verified
+    /// identity key the stored record must hold. Over the sessions table this
+    /// is [`super::stored::StoredSessions`].
     ///
     /// `Ok(None)` means exactly one of two things: no record is stored for
-    /// `device`, or the stored one was refused on import (ADR 0011 section 2.6,
-    /// R2: such a record counts as no record). Any failure to read the store
+    /// the device, or the stored one was refused on import (ADR 0011 section
+    /// 2.6, R2: such a record counts as no record). Any failure to read the store
     /// (I/O, a busy or locked database, a decryption failure) is `Err`, never
     /// `Ok(None)`: an empty answer lets a replayed session-starting message open
     /// on an empty record and replace the live session when it is committed.
@@ -68,40 +72,70 @@ pub trait HeldSessions {
     /// # Errors
     ///
     /// [`CryptoError`] if the held sessions cannot be read.
-    fn held_session(&self, device: &RemoteDevice) -> Result<Option<&Session>, CryptoError>;
+    fn held_session(&self, peer: &SessionPeer) -> Result<Option<&Session>, CryptoError>;
 }
 
 impl HeldSessions for Vec<Session> {
-    fn held_session(&self, device: &RemoteDevice) -> Result<Option<&Session>, CryptoError> {
-        let address = device_address(device.account_id(), device.key(), device.device_id())?;
+    fn held_session(&self, peer: &SessionPeer) -> Result<Option<&Session>, CryptoError> {
+        let address = peer.address()?;
         Ok(self.iter().find(|session| session.remote == address))
     }
 }
 
-/// This device as the receiver of a first message: the keys it answers with
-/// and the base keys it already accepted with them.
+/// This device as the receiver of a first message: the keys it answers with,
+/// the id the binding names for it and the base keys it already accepted with
+/// them.
 #[derive(Clone, Copy)]
 pub struct ReceiverDevice<'a> {
     identity: &'a IdentityPrivateKey,
+    party: PartyId,
     device_key: DeviceAuthPublicKey,
     prekeys: &'a PrivatePrekeys,
     seen_base_keys: &'a dyn SeenBaseKeys,
 }
 
 impl<'a> ReceiverDevice<'a> {
-    /// The receiver: its account identity key, the public half of its device
-    /// authentication key (the responder side of every binding statement), the
-    /// private prekeys it published, borrowed and never moved out, and the
-    /// port over the base keys it committed for those prekeys.
-    #[must_use]
-    pub const fn new(
+    /// The receiver: its account identity key and the account's keys
+    /// (`RecordSigner::new` over the own seed pair), the public half of its
+    /// device authentication key (the responder side of every binding
+    /// statement), the private prekeys it published, borrowed and never moved
+    /// out, and the port over the base keys it committed for those prekeys.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::UnpairedIdentityKeys`] if `own_keys` are not the keys of
+    /// `identity`; [`CryptoError::Internal`] if its public half cannot be
+    /// derived.
+    pub fn new(
         identity: &'a IdentityPrivateKey,
+        own_keys: &AccountKeys,
+        device_key: DeviceAuthPublicKey,
+        prekeys: &'a PrivatePrekeys,
+        seen_base_keys: &'a dyn SeenBaseKeys,
+    ) -> Result<Self, CryptoError> {
+        Ok(Self {
+            identity,
+            party: PartyId::Account(own_account(identity, own_keys)?),
+            device_key,
+            prekeys,
+            seen_base_keys,
+        })
+    }
+
+    /// The temporary device of a linking invitation as the receiver of the
+    /// provisioning (ADR 0025 §2.8.1): the binding names its temporary id,
+    /// never an account. Only `TemporaryIdentity::receiver` calls it, with the
+    /// id of the same identity key.
+    pub(crate) const fn for_linking(
+        identity: &'a IdentityPrivateKey,
+        temporary: &LinkingTemporaryId,
         device_key: DeviceAuthPublicKey,
         prekeys: &'a PrivatePrekeys,
         seen_base_keys: &'a dyn SeenBaseKeys,
     ) -> Self {
         Self {
             identity,
+            party: PartyId::LinkingTemporary(*temporary),
             device_key,
             prekeys,
             seen_base_keys,
@@ -111,53 +145,57 @@ impl<'a> ReceiverDevice<'a> {
 
 /// Who the envelope says sent a first message, and which held record to open it
 /// on before the sender's records have been read (step 3).
+///
+/// Under `AccountId` v2 the envelope carries the sender's classical identity
+/// key and a claim of its `pq_key_hash`; the claimed account is computed here
+/// from both, so no caller pairs a key with an account it chose. The open trusts
+/// only that key at the claimed account's address, and `bind` confirms the
+/// claim against the verified device.
 #[derive(Clone, Copy)]
 pub struct ProvisionalSender {
     account_id: AccountId,
     device_id: DeviceId,
-    holder: Option<RemoteDevice>,
+    identity: IdentityPublicKey,
+    holder: Option<SessionPeer>,
 }
 
 impl ProvisionalSender {
     /// The sender is the active holder of the claimed id in the device list held
-    /// before this message.
-    #[must_use]
-    pub const fn held(holder: &RemoteDevice) -> Self {
-        Self {
-            account_id: *holder.account_id(),
-            device_id: holder.device_id(),
-            holder: Some(*holder),
-        }
+    /// before this message, and `identity` with `claim` must name that holder's
+    /// account.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::UntrustedIdentity`] when the claim names another account
+    /// than the holder's.
+    pub fn held(
+        holder: &RemoteDevice,
+        identity: &IdentityPublicKey,
+        claim: &ClaimedPqKeyHash,
+    ) -> Result<Self, CryptoError> {
+        let holder = SessionPeer::of_claim(holder, identity, claim)?;
+        Ok(Self {
+            account_id: *holder.device().account_id(),
+            device_id: holder.device().device_id(),
+            identity: *identity,
+            holder: Some(holder),
+        })
     }
 
     /// No device list names a holder of the claimed id yet: the message opens on
-    /// an empty record.
+    /// an empty record, at the address of the account `identity` and `claim`
+    /// name.
     #[must_use]
-    pub const fn unknown(account_id: &AccountId, device_id: DeviceId) -> Self {
+    pub fn unknown(
+        identity: &IdentityPublicKey,
+        claim: &ClaimedPqKeyHash,
+        device_id: DeviceId,
+    ) -> Self {
         Self {
-            account_id: *account_id,
+            account_id: claim.claimed_account(identity),
             device_id,
+            identity: *identity,
             holder: None,
-        }
-    }
-
-    /// The libsignal address the first open uses.
-    fn address(&self) -> Result<ProtocolAddress, CryptoError> {
-        match &self.holder {
-            Some(holder) => device_address(holder.account_id(), holder.key(), holder.device_id()),
-            None => protocol_address(&self.account_id, self.device_id),
-        }
-    }
-
-    /// The held session this provisional sender opens on: none when no device
-    /// list names a holder yet.
-    fn held_session<'s>(
-        &self,
-        held: &'s dyn HeldSessions,
-    ) -> Result<Option<&'s Session>, CryptoError> {
-        match &self.holder {
-            Some(holder) => held.held_session(holder),
-            None => Ok(None),
         }
     }
 }
@@ -238,7 +276,7 @@ impl<'a> UnboundFirstMessage<'a> {
     /// [`MAX_CIPHERTEXT_BYTES`], before parsing;
     /// [`CryptoError::MalformedMessage`] if it does not parse or is not
     /// session-starting; [`CryptoError::UntrustedIdentity`] if the message's
-    /// identity key is not the claimed account's;
+    /// identity key is not the envelope's (`sender`);
     /// [`CryptoError::DuplicateMessage`] for a replay on a held state or of a
     /// base key the receiver's [`SeenBaseKeys`] has seen; the error of
     /// [`SeenBaseKeys::contains`] if that port cannot answer;
@@ -262,7 +300,14 @@ impl<'a> UnboundFirstMessage<'a> {
             session: opened,
             plaintext,
             fresh_state,
-        } = open_on_copies(receiver, sender.address()?, held_record, &message, &clock)?;
+        } = open_on_copies(
+            receiver,
+            sender.address()?,
+            sender.identity,
+            held_record,
+            &message,
+            &clock,
+        )?;
         let sender_identity =
             key_message::identity_key(&message).map_err(|_| CryptoError::UntrustedIdentity)?;
         Ok(Self {
@@ -299,7 +344,7 @@ impl<'a> UnboundFirstMessage<'a> {
     /// to V5).
     ///
     /// `remote` is the active holder of the claimed id in the verified, joined
-    /// list. The first open used the record of the provisional holder, which is
+    /// list, with the verified identity key of its account. The first open used the record of the provisional holder, which is
     /// the right one in two cases only: the provisional holder's key is
     /// `remote`'s key, or neither the provisional holder nor `remote` has a held
     /// record (both opens would be on an empty record). In every other case
@@ -320,7 +365,7 @@ impl<'a> UnboundFirstMessage<'a> {
     /// # Errors
     ///
     /// [`BindingError::DeviceMismatch`] if `remote` is not the claimed account
-    /// and device id, or the message's identity key is not that account's;
+    /// and device id, or the message's identity key is not `remote`'s;
     /// [`BindingError::Invalid`] if the binding is not canonical, the base key is
     /// not canonical or the signature does not verify under `remote`'s key;
     /// [`BindingError::Crypto`] if the held sessions cannot be read (the error of
@@ -328,22 +373,21 @@ impl<'a> UnboundFirstMessage<'a> {
     /// session, or the second open fails (also on a seen base key).
     pub fn bind(
         self,
-        remote: &RemoteDevice,
+        remote: &SessionPeer,
         binding: &SessionBinding,
     ) -> Result<BoundFirstMessage, BindingError> {
         self.check_claimed_device(remote)?;
-        let own_account = AccountId::of(&self.receiver.identity.public_key()?);
         verify_for_responder(
             binding,
-            remote,
+            remote.device(),
             (
-                &own_account,
+                &self.receiver.party,
                 self.receiver.prekeys.device_id,
                 &self.receiver.device_key,
             ),
             &key_message::base_key(&self.message).map_err(|_| BindingError::Invalid)?,
         )?;
-        let address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
+        let address = remote.address()?;
         // Only a prekey the receiver holds can be spent by this open.
         let named_prekey_id = self
             .message
@@ -366,21 +410,6 @@ impl<'a> UnboundFirstMessage<'a> {
             spent_one_time_prekey_id,
             fresh_state,
         })
-    }
-
-    /// `remote` is the account and device id the envelope claimed, and the
-    /// message's authenticated identity key is that account's (V3).
-    fn check_claimed_device(&self, remote: &RemoteDevice) -> Result<(), BindingError> {
-        let claimed = (self.sender.account_id, self.sender.device_id);
-        // The identity check repeats what `open` enforced through libsignal
-        // (defence in depth: no test can fail it on its own).
-        if *remote.account_id() != claimed.0
-            || remote.device_id() != claimed.1
-            || AccountId::of(&self.sender_identity) != claimed.0
-        {
-            return Err(BindingError::DeviceMismatch);
-        }
-        Ok(())
     }
 }
 

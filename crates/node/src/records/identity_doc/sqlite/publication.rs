@@ -8,7 +8,7 @@ use std::num::NonZeroU64;
 
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::AccountKeys;
-use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
+use pigeon_crypto::identity_records::identity_doc::{VerifiedIdentityDoc, account_of_doc};
 use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 use rusqlite::{Connection, Transaction};
@@ -18,7 +18,7 @@ use crate::records::RecordStoreError;
 use crate::records::device_list::RecordFormat;
 use crate::records::identity_doc::admission::is_full;
 use crate::records::identity_doc::{
-    AdmissionRefusal, IdentityAdmission, account_of, admitted, peek, refusal_before_a_signature,
+    AdmissionRefusal, IdentityAdmission, admitted, peek, refusal_before_a_signature,
 };
 use crate::records::verification_gate::refused_or_busy;
 use crate::records::versioned::{
@@ -114,7 +114,11 @@ impl Publication for IdentityDocPublication<'_> {
         {
             return Ok(Decided::Answer(refusal));
         }
-        let account = match account_of(self.record) {
+        // The account the document's two keys name: a lookup key, not a proof.
+        // `refusal_before_a_signature` refuses a document that names another
+        // one, and the verifier recomputes it before any signature (spec
+        // section 3.13.7, ADR 0014 section 2.5).
+        let account = match account_of_doc(self.record) {
             Ok(account) => account,
             Err(error) => return Ok(Decided::Answer(RecordPublishOutcome::Invalid(error))),
         };

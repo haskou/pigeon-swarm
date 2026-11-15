@@ -43,19 +43,18 @@ fn an_account_without_a_stored_document_is_removed() {
     assert_eq!(check, KeyCheck::AccountRemoved);
 }
 
+/// No publication can store another ML-DSA key under an account (both keys
+/// hash to the `AccountId`, spec section 3.13.7), so the row is written past
+/// the checks: the re-check compares the keys and needs no hash to see it.
 #[test]
-fn an_account_created_again_with_another_post_quantum_key_is_replaced() {
+fn a_stored_document_with_another_post_quantum_key_is_replaced() {
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
     let old_keys = node.alice.keys();
-    let _ = node
-        .docs
-        .remove_account(&node.alice.account_bytes())
-        .unwrap();
-    let _ = node
-        .docs
-        .publish(&node.alice.doc_with_pq_key_of(&node.bob, 1))
-        .unwrap();
+    node.overwrite_stored_doc(
+        &node.alice.account_bytes(),
+        &node.alice.doc_with_pq_key_of(&node.bob, 1),
+    );
 
     let check = check_keys(&node.raw(), &old_keys).unwrap();
 

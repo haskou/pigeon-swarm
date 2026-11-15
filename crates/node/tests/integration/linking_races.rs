@@ -128,7 +128,7 @@ impl Rig {
 
     fn fetched(&self, invitation: &Invitation) -> Option<Vec<u8>> {
         self.service
-            .fetch(&invitation.account_id())
+            .fetch(&invitation.temporary_id())
             .map(|bundle| bundle.as_bytes().to_vec())
     }
 }
@@ -278,7 +278,7 @@ fn the_last_earmark_of_the_reserve_raced_gives_one_stored_and_one_quota_exceeded
     for writer in [210, 211] {
         let blob = vec![0xA5; 256 * 1024];
         assert_eq!(
-            deliver_from(&rig.node, &first.account_id(), writer, blob),
+            deliver_from(&rig.node, &first.temporary_id(), writer, blob),
             Response::PutIntro
         );
     }

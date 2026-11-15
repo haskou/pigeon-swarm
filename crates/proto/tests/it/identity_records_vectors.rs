@@ -4,7 +4,7 @@
 //! committed signed message. `pigeon-crypto` verifies the same records'
 //! signatures (`crates/crypto/tests/it/identity_records.rs`), and
 //! `tests/vectors/identity_records_oracle.py` rebuilds the signed messages and
-//! checks the ML-DSA-65 signatures with OpenSSL, independently of this code.
+//! checks the ML-DSA-87 signatures with OpenSSL, independently of this code.
 
 use pigeon_proto::identity_records::{
     DEVICE_LIST_DOMAIN, DeviceList, DeviceState, IDENTITY_DOC_DOMAIN, IdentityDoc,

@@ -5,7 +5,7 @@
 //! CB1 rule I1 binds only a session started from a verified remote device,
 //! which otherwise comes from a verified `DeviceList`. The temporary device has
 //! none, so its target is built **only** from a [`VerifiedLinkingBundle`]: the
-//! temporary `AccountId`, device id [`LINKING_DEVICE_ID`](super::verified::LINKING_DEVICE_ID), the temporary device
+//! temporary id, device id [`LINKING_DEVICE_ID`](super::verified::LINKING_DEVICE_ID), the temporary device
 //! key, the registration id and both prekeys. There is no other constructor and
 //! no field is public, so no code can name a target without the three
 //! signature checks having passed on the same bytes. The session start itself
@@ -13,8 +13,8 @@
 //! `session::linking::ProvisioningSession::start` (PS-680).
 
 use super::error::{LinkingBundleError, internal};
+use super::temporary_id::LinkingTemporaryId;
 use super::verified::VerifiedLinkingBundle;
-use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::keys::bundle::{self as bundle_keys, BundleParts, KyberPart, SignedPart};
@@ -23,7 +23,7 @@ use crate::prekeys::PublicBundle;
 /// The temporary device that an existing device provisions. Public data.
 #[derive(Clone)]
 pub struct VerifiedLinkingTarget {
-    account_id: AccountId,
+    temporary_id: LinkingTemporaryId,
     device_id: DeviceId,
     device_key: DeviceAuthPublicKey,
     public_bundle: PublicBundle,
@@ -63,7 +63,7 @@ impl VerifiedLinkingTarget {
         .map_err(internal)?;
         let device_key = *bundle.device_auth_public_key();
         Ok(Self {
-            account_id: *bundle.account_id(),
+            temporary_id: *bundle.temporary_id(),
             device_id,
             device_key,
             public_bundle: PublicBundle::new(
@@ -75,10 +75,10 @@ impl VerifiedLinkingTarget {
         })
     }
 
-    /// The temporary account.
+    /// The temporary id of the linking identity (never an `AccountId`).
     #[must_use]
-    pub const fn account_id(&self) -> &AccountId {
-        &self.account_id
+    pub const fn temporary_id(&self) -> &LinkingTemporaryId {
+        &self.temporary_id
     }
 
     /// The temporary device id, always

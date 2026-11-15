@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The own-device notice in a real profile (ADR 0027, card PS-804): a
 //! `SQLCipher` file in a temporary directory at its production Argon2id cost,
-//! accounts and lists really signed (`XEdDSA` and ML-DSA-65). A restart is the
+//! accounts and lists really signed (`XEdDSA` and ML-DSA-87). A restart is the
 //! profile dropped and opened again from its file. Only the transport is
 //! absent: the lists are handed to the observation functions the paths call.
 
@@ -138,7 +138,7 @@ impl Scene {
     }
 
     pub(crate) fn account_id(&self) -> AccountId {
-        AccountId::of(&self.identity.public_key().unwrap())
+        *self.signer().keys().account_id()
     }
 
     pub(crate) fn own_key(&self) -> DeviceAuthPublicKey {

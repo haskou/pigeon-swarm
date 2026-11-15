@@ -215,7 +215,8 @@ unchanged. Every integer is one byte; there are no varints.
   a mailbox of the new device: ADR 0025 §2.8.6 (B3, C4) and spec §4.5.5 item 1 and §2.11 (a mailbox write would tie
   the new device's mailbox to the account). Spec §3.8.7 sets the count rule (`total_grant_count > grant_count`).
   Without a reachable network the linking cannot finish, so hints take precedence over grants. At the worst case above
-  about 172 000 bytes remain for grants (about 440 entries at the longest network id), at the typical case the room of
+  about 163 000 bytes remain for grants (258 048 − 5 − 73 − 87 − 12 182 bytes of typical records − 82 497 = 163 204, about 415
+  entries of 393 bytes at the longest network id, ADR 0025 §2.8.2), at the typical case the room of
   spec §3.8.7 shrinks by under 1 %.
 - **The provisioning stays 258 048 bytes** (LV8). The trailer changes nothing that the public node of the code or any
   observer can see.

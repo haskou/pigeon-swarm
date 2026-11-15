@@ -117,7 +117,7 @@ pub(super) fn with_bad_classical_signature(record: &[u8]) -> Vec<u8> {
     resigned(record, |classical, _| classical[0] ^= 1)
 }
 
-/// The same record with one bit of its ML-DSA-65 signature flipped.
+/// The same record with one bit of its ML-DSA-87 signature flipped.
 pub(super) fn with_bad_post_quantum_signature(record: &[u8]) -> Vec<u8> {
     resigned(record, |_, post_quantum| post_quantum[0] ^= 1)
 }

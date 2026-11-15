@@ -3,10 +3,17 @@
 //! section 3.6.6 item 3; holder SL-HOLD-PS027-r2, M-2 and M-3): a verified
 //! contact marked changed gets no send, an unverified one gets the send and a
 //! warning. Real profiles, real sessions, real records; the mark is written by
-//! the contact rules from a conflicting `IdentityDoc` really signed by the
-//! contact's identity key (the test-only signer of `pigeon-crypto`).
+//! the contact rules from a conflict `IdentityDoc` (mode (a): the contact's
+//! account and identity key with a foreign post-quantum key) really signed by
+//! the contact's identity key (the test-only signer of `pigeon-crypto`). An
+//! honest node refuses such a record (spec section 3.13.7), so the directory
+//! that serves it on the send path is the double of a hostile node (holder
+//! SL-HOLD-PS1179-r2, T-H2).
 
-use pigeon_crypto::{identity_pq::IdentityPqKey, mothers, safety_number::SafetyNumber, work_count};
+use pigeon_crypto::{
+    error::RecordError, identity_pq::IdentityPqKey, mothers, safety_number::SafetyNumber,
+    work_count,
+};
 
 use super::grants::{grant_only, may_grant};
 use super::send_conflict::OtherHandle;
@@ -22,11 +29,13 @@ fn foreign_pq() -> IdentityPqKey {
         .unwrap()
 }
 
-/// An `IdentityDoc` of `of`'s account at version `FIRST_VERSION`, signed by its
-/// identity key and carrying [`foreign_pq`]: an identity change of `of`.
+/// The conflict `IdentityDoc` (mode (a)) of `of`'s account at version
+/// `FIRST_VERSION`: its account id and identity key, signed by that key, with
+/// [`foreign_pq`]: an identity change of `of`.
 fn conflicting_doc(of: &Party) -> Vec<u8> {
     RecordSigner::conflicting_identity_doc_for_tests(
         &of.account.identity().unwrap(),
+        of.account.keys().unwrap(),
         &foreign_pq(),
         FIRST_VERSION,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -43,7 +52,10 @@ fn marks_a_change_of(viewer: &Profile, peer: &Party) {
         &peer.device_list,
     );
     assert!(
-        matches!(refused, Err(SdkError::PeerRecord(_))),
+        matches!(
+            refused,
+            Err(SdkError::PeerRecord(RecordError::WrongAccount))
+        ),
         "{refused:?}"
     );
     assert!(viewer.contact_trust(&peer.account_id()).unwrap().changed());
@@ -51,11 +63,8 @@ fn marks_a_change_of(viewer: &Profile, peer: &Party) {
 
 /// `from` verifies `peer` with the number both show.
 fn verifies(from: &Party, peer: &Party) {
-    let number = SafetyNumber::between(
-        &from.account.identity().unwrap().public_key().unwrap(),
-        &peer.account.identity().unwrap().public_key().unwrap(),
-    )
-    .unwrap();
+    let number =
+        SafetyNumber::between(from.account.keys().unwrap(), peer.account.keys().unwrap()).unwrap();
     from.profile
         .verify_contact(
             &from.profile.device_account().unwrap(),
@@ -237,9 +246,9 @@ async fn a_conflicting_served_doc_marks_and_leaves_the_contact_as_it_was() {
     );
 }
 
-/// A `DeviceList` of `of`'s device at `FIRST_VERSION + 1` that only its
-/// identity key and [`foreign_pq`] verify: the answer of a node that never saw
-/// the account and pinned [`conflicting_doc`] (finding F1).
+/// The `DeviceList` (mode (a)) of `of`'s account and device at
+/// `FIRST_VERSION + 1` that only its identity key and [`foreign_pq`] verify:
+/// the answer of a hostile node that serves [`conflicting_doc`] (finding F1).
 fn conflicting_list(of: &Party) -> Vec<u8> {
     let mut devices = DeviceSet::new();
     devices
@@ -250,6 +259,7 @@ fn conflicting_list(of: &Party) -> Vec<u8> {
         .unwrap();
     RecordSigner::conflicting_device_list_for_tests(
         &of.account.identity().unwrap(),
+        of.account.keys().unwrap(),
         &foreign_pq(),
         FIRST_VERSION + 1,
         &devices,
@@ -318,5 +328,72 @@ async fn one_conflicting_answer_beside_an_honest_one_marks_the_held_contact() {
             .unwrap()
             .changed(),
         "the fold taught nothing, the change is still marked"
+    );
+}
+
+/// `peer.served` now serves `identity_doc` and `device_list` for `peer`, in
+/// place of what it served before.
+async fn serves(peer: &mut Party, identity_doc: Vec<u8>, device_list: Vec<u8>) {
+    for (kind, record) in [
+        (RecordKind::IdentityDoc, identity_doc),
+        (RecordKind::DeviceList, device_list),
+    ] {
+        peer.served
+            .publish_record(kind, record, crate::port::SendPermit::for_test())
+            .await
+            .unwrap();
+    }
+}
+
+/// `peer.served` serves the identity change of `peer`, as a hostile node does.
+async fn serves_the_conflict_of(peer: &mut Party) {
+    let (doc, list) = (conflicting_doc(peer), conflicting_list(peer));
+    serves(peer, doc, list).await;
+}
+
+#[tokio::test]
+async fn a_send_served_the_conflict_records_marks_and_blocks_a_verified_contact_after_a_restart() {
+    let (mut alice, mut bob) = alice_holds_bob().await;
+    verifies(&alice, &bob);
+    serves_the_conflict_of(&mut bob).await;
+
+    let marking = send(&alice, &mut bob, b"never sealed").await;
+    let blocked = send(&alice, &mut bob, b"after the change").await;
+    alice.restart();
+    let after_restart = send(&alice, &mut bob, b"after a restart").await;
+
+    assert!(
+        matches!(marking, Err(SdkError::PeerRecord(_))),
+        "the profile refuses the records that showed the change: {marking:?}"
+    );
+    assert_eq!(blocked, Err(SdkError::VerifiedIdentityChanged));
+    let trust = alice.profile.contact_trust(&bob.account_id()).unwrap();
+    assert!(trust.verified() && trust.changed(), "{trust:?}");
+    assert_eq!(after_restart, Err(SdkError::VerifiedIdentityChanged));
+    assert_eq!(bundle_fetches(&bob.served), 0, "no one-time prekey spent");
+    assert_eq!(alice.session_row_count(), 0);
+}
+
+#[tokio::test]
+async fn a_send_served_the_conflict_records_marks_an_unverified_contact_and_the_next_send_warns() {
+    let (carol, mut dave) = holding("carol", "dave").await;
+    let honest = (dave.identity_doc.clone(), dave.device_list.clone());
+    serves_the_conflict_of(&mut dave).await;
+
+    let marking = send(&carol, &mut dave, b"never sealed").await;
+    serves(&mut dave, honest.0, honest.1).await;
+    let warned = send(&carol, &mut dave, b"after the change").await;
+
+    assert!(
+        matches!(marking, Err(SdkError::PeerRecord(_))),
+        "an unverified contact keeps the refusal of the records: {marking:?}"
+    );
+    assert_eq!(
+        carol.profile.send_gate(&dave.account_id()),
+        Ok(SendGate::Warn)
+    );
+    assert_eq!(
+        open(&dave, &warned.unwrap()).unwrap().as_slice(),
+        b"after the change"
     );
 }

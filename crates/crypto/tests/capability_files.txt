@@ -37,10 +37,10 @@
 # fails on any difference. To update after a security-lead review of the change:
 #   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs
 e1f490eac559bf4c6b2ab7325cef7dbec20393bcaebec97a0e13b1c4de0ea8bb  src/creation.rs
-77d187a1a46e5b33284572e4c2aa9cf36fc2d459570d3b97a58b154d48d414c7  src/seed.rs
-170270fadc4065320608e14bc00f7d21bb1fa5248b63c2329bb9ea79eb2e1b14  src/seed/block.rs
+ffe9add57426756358cdc5a450935f727265064cc3899163c08eb23e9bea78ee  src/seed.rs
+e4ad8603cd109634302005653c9230408b831e17ac92cef2ed3670852a253797  src/seed/block.rs
 c3601707291fa25bdbae4a7ee39ee3d2b0b8cf368d93f2cb600df081256cd0cc  src/seed/generation.rs
-f2f52f98c270fe895af3a245fcd54b9d3924d681c839255b897d87b6f5fe8ba9  src/local_protection/seed_wrap.rs
+c4eb2f60291796312ea4209b3e790dd8f215fe3f5a1cecd61bfd5158918da465  src/local_protection/seed_wrap.rs
 96ad2c40dd45b8f47d305847ff32b5ea151651c5d4a116c370a0959a5b51a748  src/device_auth.rs
 55a65e5bba952e4210f266d8463bd1fe89b1fc0f932bc85f1432c55ab11d80d6  src/local_protection/seal.rs
 dd50d110242db70c053a8a20e96cea4ec3fe9c54eb2fe8cb6a7dfe135d86008a  src/mailbox_key.rs
@@ -56,7 +56,7 @@ dca1bde40b2eca5ad06b8ff6255df4d2d4eb23731ac7020a518171181403c805  src/local_prot
 b44b907c8d13809d2f5c58f727010a9766233120dc1e1aff80e887a885657bf8  src/kdf/combine.rs
 1a781685fced8678cb13e4583c9ded267d62a5e2c803ebc5d01f9a330077fd34  src/kdf/derivation.rs
 78415cf80773405c0a5dd7a4706f52d007898ae1a83be9450695c69e05c38694  src/factor.rs
-4b5fc7c5b6ccc375effaa7baf854e897aec7392b36acda2862c7653ed4364589  src/derive.rs
+8ebb7818748a6a65658ba22f9741d5783b1c18459a3597e00e697cce945a10c4  src/derive.rs
 691210935bc3256cb2e55e0ff80ff90bf5e7dbcccdf401a53cb844f1aa41e1f6  src/random.rs
 5aa7a28c32f7c9e9f75912cbdcc07091c1e4cd7d111dc3b82567dea3ce655359  src/history/keys.rs
 104c18a3b8600dfa22367bb847ae42f4f634efe60b2a193cfcbdc32c4881da42  src/history/seal.rs

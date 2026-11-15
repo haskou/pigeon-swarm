@@ -159,7 +159,7 @@ fn a_failing_stored_account_lookup_is_denied_binds_nothing_and_spends_a_token() 
         PublishOutcome::Denied
     );
     assert_eq!(service.tracked_publish_buckets(), 1, "the token was spent");
-    assert!(service.fetch(&invitation.account_id()).is_none());
+    assert!(service.fetch(&invitation.temporary_id()).is_none());
 }
 
 #[test]
@@ -218,5 +218,5 @@ fn a_private_node_spends_no_token_and_tracks_no_prefix() {
         }
     }
     assert_eq!(service.tracked_publish_buckets(), 0);
-    assert!(service.fetch(&honest.account_id()).is_none());
+    assert!(service.fetch(&honest.temporary_id()).is_none());
 }

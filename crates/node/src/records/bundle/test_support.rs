@@ -34,9 +34,12 @@ use super::{
     BundleFetchOutcome, BundlePublishOutcome, BundlePurge, BundleStore, SqliteBundleStore,
 };
 use crate::connection_gate::SourcePrefix;
-use crate::records::device_list::{DeviceListStore, PublishOutcome, SqliteDeviceListStore};
+use crate::records::device_list::{
+    DeviceListStore, PublishOutcome, RecordFormat, SqliteDeviceListStore,
+};
 use crate::records::identity_doc::{IdentityDocStore, SqliteIdentityDocStore};
 use crate::records::prekeys::{PrekeyLimits, PrekeyPublishOutcome};
+use crate::records::versioned::{self, RecordTable};
 
 /// Two canonical test seeds (the vectors of ADR 0001 section 2.4); strings,
 /// not accounts anybody uses.
@@ -68,12 +71,17 @@ impl Account {
         RecordSigner::new(&self.identity, &self.identity_pq).unwrap()
     }
 
-    /// An `IdentityDoc` of `version` with this account's identity key and the
-    /// ML-DSA key of `other`: both signatures verify, and the PQ key is not the
-    /// one the account's first document pinned (a re-created account).
+    /// An `IdentityDoc` of `version` under this account's id, with this
+    /// account's identity key and the ML-DSA key of `other` (a conflict
+    /// record, mode (a) of the conflicting signer): both signatures verify
+    /// under the document's own keys, and those keys hash to another account
+    /// (spec section 3.13.7), so a publication of it is refused as
+    /// `WrongAccount`. Stored by hand, it stands for an account re-created
+    /// with other keys, which no publication can make.
     pub(in crate::records) fn doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
         RecordSigner::conflicting_identity_doc_for_tests(
             &self.identity,
+            &self.keys(),
             &other.identity_pq,
             version,
             Vec::new(),
@@ -177,6 +185,27 @@ pub(in crate::records) const fn prefix(number: u32) -> SourcePrefix {
     SourcePrefix::V4(number)
 }
 
+/// Stores `record` as the `IdentityDoc` of `account_id` through the database
+/// of `docs`, past every check: a row no publication can write (another
+/// ML-DSA key under the account, which `AccountId` v2 forbids, spec section
+/// 3.13.7), for the tests of the re-check of the keys inside a write
+/// (`check_keys`), which stays as defence in depth.
+pub(in crate::records) fn store_doc_past_the_checks(
+    docs: &SqliteIdentityDocStore,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+    record: &[u8],
+) {
+    let connection = docs.database_for_tests().writer();
+    versioned::write(
+        &connection,
+        RecordTable::IdentityDoc,
+        account_id,
+        record,
+        RecordFormat::V1,
+    )
+    .unwrap();
+}
+
 /// A signed `DeviceBundle` of `device` of `account`, `version`, with fresh
 /// real prekeys.
 pub(in crate::records) fn bundle_bytes(
@@ -192,7 +221,7 @@ pub(in crate::records) fn bundle_bytes(
         &clock,
     )
     .unwrap();
-    sign_device_bundle(&device.key, version, &public)
+    sign_device_bundle(&device.key, &account.keys(), version, &public)
         .unwrap()
         .encode()
         .unwrap()

@@ -87,7 +87,8 @@ pub fn first_records(
         account.registration_id(),
         clock,
     )?;
-    let device_bundle = sign_device_bundle(device_key, FIRST_VERSION, &public_prekeys)?;
+    let device_bundle =
+        sign_device_bundle(device_key, signer.keys(), FIRST_VERSION, &public_prekeys)?;
     Ok(FirstRecords {
         identity_doc,
         device_list,

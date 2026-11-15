@@ -34,9 +34,10 @@ use crate::seed::SEED_LEN;
 /// `info` for the account identity key (ADR 0001 section 2.3).
 pub(crate) const IDENTITY_LABEL: &[u8] = b"pigeon.identity.v1";
 
-/// `info` for the ML-DSA-65 identity key seed ξ (ADR 0012 section 2.8,
-/// registered in ADR 0001 section 2.3 [A4] by PS-265).
-pub(crate) const IDENTITY_PQ_LABEL: &[u8] = b"pigeon.identity-pq.v1";
+/// `info` for the ML-DSA-87 identity key seed ξ (spec section 3.13.2, ADR 0012
+/// section 2.8). `pigeon.identity-pq.v1`, the ML-DSA-65 label, is withdrawn and
+/// never derived again (spec section 3.13.10).
+pub(crate) const IDENTITY_PQ_LABEL: &[u8] = b"pigeon.identity-pq.v2";
 
 /// `info` for the history root key (ADR 0001 section 2.3, ADR 0019 section 2.3
 /// rule 4): the one definition of this label, used by the history key version 1

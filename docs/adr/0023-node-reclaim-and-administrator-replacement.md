@@ -16,6 +16,7 @@
 - Non-goals: an account move or migration (user decision 2026-10-24); the account seal (ADR 0022); the fork-choice rule
   and witnessed finality (ADR 0011 §2.7, ADR 0024); the format of the first-start code (PS-040); any code.
 - Amended 2026-11-13 by PS-1200: standard form; values moved to the spec; history left to git.
+- Amended 2026-11-15 by PS-1260: the canonical-form row of section 6 names the `AccountId` v2 (two keys), not the identity key alone. No rule or value changes.
 
 ## 1. Context
 
@@ -172,7 +173,7 @@ Precedent: ADR 0022 §4, "Custom-construction checklist".
 | Revocation and expiry timing | The reclaim acts at the commit (RN1). An attestation is good for one head (AP2); the code expires with its lifetime (PD2) and with the next run of the command; an administrator, once added, stays until the majority removes it (AR4). The node's clock is read only for the code lifetime, a local value; no governance entry needs trusted time |
 | Bootstrap and stale-state recovery | A restored backup brings the old owner back; the guide says to rerun (RC5). A crash between commit and print loses the code: rerun. A crash between commit and cleanup: the cleanup row completes at start-up (RC2). A node behind on the log refuses to attest a head it does not hold |
 | Secrets in env, disk or logs | The code is a secret type, never in a log or error, printed only to a terminal; the store holds a verifier only (RC1, RD2). The attestation and the consent hold public data. `docker exec -it` and the non-terminal refusal keep the code out of the logging driver (RC3) |
-| Canonical form of hashed and signed inputs | Fixed or length-prefixed fields with one encoding; `account_id` is recomputed from the identity key; `node_peer_id` is checked against the verifying key; the operation lists are sorted, disjoint and free of duplicates (AP2, AP3, AP5) |
+| Canonical form of hashed and signed inputs | Fixed or length-prefixed fields with one encoding; `account_id` is recomputed from the two identity keys of the `IdentityDoc` (`AccountId` v2, spec §3.13.7); `node_peer_id` is checked against the verifying key; the operation lists are sorted, disjoint and free of duplicates (AP2, AP3, AP5) |
 
 ## 3. The single-administrator residual and its mitigation
 

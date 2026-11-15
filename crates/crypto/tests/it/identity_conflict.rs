@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The proof of an identity conflict through the public API (ADR 0012 section
 //! 2.8, "Proof of an identity conflict"; ADR 0011 section 2.6, "Proof of an
-//! identity conflict"): it never runs an ML-DSA-65 check, a refusal before the
+//! identity conflict"): it never runs an ML-DSA-87 check, a refusal before the
 //! signature costs no `XEdDSA` check, a non-canonical identity key is refused
 //! before anything is hashed, and no mutation of a conflicting record panics or
 //! proves anything unless it leaves the classical signature and everything it
@@ -33,7 +33,7 @@ use support::{SEED_V1, SEED_V2};
 
 /// The pinned account (`SEED_V1`), one conflicting `IdentityDoc` of it signed
 /// by its identity key with the PQ key of `SEED_V2`, and where in the encoded
-/// record the ML-DSA-65 signature sits. Built once: it costs an ML-DSA-65
+/// record the ML-DSA-87 signature sits. Built once: it costs an ML-DSA-87
 /// signature.
 struct Fixture {
     pinned: AccountKeys,
@@ -60,9 +60,14 @@ fn fixture() -> &'static Fixture {
             .keys()
             .clone();
         let foreign_pq = pq_key_of(SEED_V2);
-        let conflicting =
-            RecordSigner::conflicting_identity_doc_for_tests(&identity, &foreign_pq, 2, Vec::new())
-                .expect("signed");
+        let conflicting = RecordSigner::conflicting_identity_doc_for_tests(
+            &identity,
+            &pinned,
+            &foreign_pq,
+            2,
+            Vec::new(),
+        )
+        .expect("signed");
         let signature = Signed::<IdentityDoc>::decode(&conflicting)
             .expect("decodes")
             .signature;
@@ -70,7 +75,7 @@ fn fixture() -> &'static Fixture {
         let start = conflicting
             .windows(post_quantum.len())
             .position(|window| window == post_quantum)
-            .expect("the ML-DSA-65 signature is in the record");
+            .expect("the ML-DSA-87 signature is in the record");
         Fixture {
             pinned,
             conflicting,
@@ -115,7 +120,7 @@ fn a_proof_costs_one_classical_check_and_no_post_quantum_check() {
     assert_eq!(counts.post_quantum_signature_checks, 0);
 }
 
-/// Every refusal: no ML-DSA-65 check ever, and an `XEdDSA` check only for the
+/// Every refusal: no ML-DSA-87 check ever, and an `XEdDSA` check only for the
 /// refusal of the signature itself.
 #[test]
 fn no_refusal_runs_a_post_quantum_check_and_only_a_bad_signature_costs_a_classical_one() {
@@ -181,7 +186,7 @@ fn no_refusal_runs_a_post_quantum_check_and_only_a_bad_signature_costs_a_classic
 }
 
 /// The twin of unit test 6: the type byte `0x06` is refused before the key
-/// reaches libsignal and before the account id is hashed.
+/// reaches libsignal and before anything is hashed.
 #[test]
 fn a_non_canonical_identity_key_is_refused_before_any_hash_or_key_check() {
     let fixture = fixture();
@@ -202,7 +207,7 @@ proptest! {
     })]
 
     /// One byte of the conflicting record changed anywhere: no panic, no
-    /// ML-DSA-65 check, and a proof only when the byte lies in the ML-DSA-65
+    /// ML-DSA-87 check, and a proof only when the byte lies in the ML-DSA-87
     /// signature, the one field the classical signature does not cover and the
     /// proof never reads.
     #[test]

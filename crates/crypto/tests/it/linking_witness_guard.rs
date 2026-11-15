@@ -81,15 +81,15 @@ const KINDS: [&str; 14] = [
 /// bytes `pigeon-proto` builds, for the queue the temporary identity derives
 /// itself, and hands out no key.
 const REVIEWED_LINES: [&str; 48] = [
-    "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::account_id(&self)->&AccountId",
+    "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::temporary_id(&self)->&LinkingTemporaryId",
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_id(&self)->DeviceId",
     "const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_key(&self)->&DeviceAuthPublicKey",
     "const fn identity_records::linking_bundle::temporary::TemporaryIdentity::device_auth_public_key(&self)->&DeviceAuthPublicKey",
     "const fn identity_records::linking_bundle::temporary::TemporaryIdentity::identity_public_key(&self)->&IdentityPublicKey",
     "const fn identity_records::linking_bundle::temporary::TemporaryIdentity::registration_id(&self)->RegistrationId",
-    "const fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::account_id(&self)->&AccountId",
+    "const fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::temporary_id(&self)->&LinkingTemporaryId",
     "const fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::created_at_ms(&self)->u64",
-    "const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::account_id(&self)->&AccountId",
+    "const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::temporary_id(&self)->&LinkingTemporaryId",
     "const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::created_at_ms(&self)->u64",
     "const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::device_auth_public_key(&self)->&DeviceAuthPublicKey",
     "const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::device_id(&self)->DeviceId",
@@ -101,7 +101,7 @@ const REVIEWED_LINES: [&str; 48] = [
     "fn identity_records::linking_bundle::bundle::LinkingBundle::check_keys(self)->Result<CanonicalLinkingBundle,LinkingBundleError>",
     "fn identity_records::linking_bundle::close_proof::LinkingCloseProof::verify(&self,bundle:&VerifiedLinkingBundle,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<(),MailboxProofError>",
     "fn identity_records::linking_bundle::target::VerifiedLinkingTarget::from_verified_bundle(bundle:&VerifiedLinkingBundle)->Result<Self,LinkingBundleError>",
-    "fn identity_records::linking_bundle::temporary::TemporaryIdentity::account_id(&self)->AccountId",
+    "fn identity_records::linking_bundle::temporary::TemporaryIdentity::temporary_id(&self)->LinkingTemporaryId",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate(clock:&dyn Clock)->Result<Self,LinkingBundleError>",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate_with_registration_id(clock:&dyn Clock,registration_id:RegistrationId)->Result<Self,LinkingBundleError>",
     "fn identity_records::linking_bundle::temporary::TemporaryIdentity::kyber_prekey_id(&self)->u32",
@@ -127,8 +127,8 @@ const REVIEWED_LINES: [&str; 48] = [
     "struct identity_records::linking_bundle::temporary::TemporaryIdentity",
     "struct identity_records::linking_bundle::verified::CanonicalLinkingBundle",
     "struct identity_records::linking_bundle::verified::VerifiedLinkingBundle",
-    "fn session::linking::initiator::ProvisioningSession::start(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,target:&VerifiedLinkingTarget,clock:Arc<dyn Clock>)->Result<Self,ProvisioningError>",
-    "fn session::linking::responder::UnboundProvisioning<'a>::open(identity:&'a TemporaryIdentity,sender_account_id:&AccountId,sender_device_id:DeviceId,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,ProvisioningError> in impl<'a>",
+    "fn session::linking::initiator::ProvisioningSession::start(own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,target:&VerifiedLinkingTarget,clock:Arc<dyn Clock>)->Result<Self,ProvisioningError>",
+    "fn session::linking::responder::UnboundProvisioning<'a>::open(identity:&'a TemporaryIdentity,sender_identity:&IdentityPublicKey,sender_claim:&ClaimedPqKeyHash,sender_device_id:DeviceId,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,ProvisioningError> in impl<'a>",
 ];
 
 /// Every violation of the rule in `list`.

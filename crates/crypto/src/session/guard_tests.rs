@@ -85,9 +85,14 @@ fn decrypt_refuses_a_prekey_message_on_a_session_accepted_from_a_device() {
     let published = bob.publish();
     let mut at_alice = alice.initiate(&bob, &published, clock());
     let first = alice.send_first(&mut at_alice, b"hello");
-    let mut accepted =
-        Session::accept_from_device(&bob.identity, &published.private, &alice.contact, clock())
-            .unwrap();
+    let mut accepted = Session::accept_from_device(
+        &bob.identity,
+        &bob.keys,
+        &published.private,
+        &alice.peer(),
+        clock(),
+    )
+    .unwrap();
 
     assert_eq!(
         accepted.decrypt(&first).err(),

@@ -16,7 +16,7 @@ use pigeon_core::{
     registration::{FIRST_VERSION, FirstRecords, network_ids, one_time_prekey_batch},
 };
 use pigeon_crypto::{
-    account::AccountId,
+    account::{AccountId, claim::ClaimedPqKeyHash},
     device::DeviceId,
     device_auth::DeviceAuthKey,
     device_bundle::VerifiedDeviceBundle,
@@ -1138,14 +1138,10 @@ fn another_handle_writing_the_contact_in_between_makes_the_open_decide_again() {
 fn a_blob_that_parses_as_neither_kind_of_message_is_refused_before_any_contact_is_read() {
     let bob = receiver(3);
     let alice = sender("alice");
+    let keys = alice.device.account.keys().unwrap();
     let envelope = Envelope {
-        sender_identity: alice
-            .device
-            .account
-            .identity()
-            .unwrap()
-            .public_key()
-            .unwrap(),
+        sender_identity: *keys.identity_public_key(),
+        sender_claim: ClaimedPqKeyHash::from_bytes(*keys.pq_key_hash().as_bytes()),
         sender_device: alice.device.account.device_id(),
         ciphertext: vec![2, 0, 0, 0],
     }

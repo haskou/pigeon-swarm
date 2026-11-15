@@ -11,6 +11,7 @@
   governance side entry); it needs the independent review before Accepted.
 - Pending the user: ADR 0023 Q3(a), Q3(b), Q3(c) (defined in 2.4 and 2.8).
 - Amended 2026-11-13 by PS-1186: standard form; values moved to the spec; history left to git.
+- Amended 2026-11-15 by PS-1180: the post-quantum signature is ML-DSA-87 and the `AccountId` commits to its key (ADR 0012 §2.4), so the seal of a forged `IdentityDoc` is no longer a first-sight gap; no value of this ADR changes (the sizes are spec §3.7.1).
 
 ## 1. Context
 
@@ -34,7 +35,7 @@ Values and rules: spec §3.7. This section says what was decided and why. The nu
 
 ### 2.1 The record (spec §3.7.1)
 
-`AccountSeal` is `account_id` plus an XEdDSA and an ML-DSA-65 signature over `domain || account_id`, verified only under
+`AccountSeal` is `account_id` plus an XEdDSA and an ML-DSA-87 signature over `domain || account_id`, verified only under
 the keys of an `IdentityDoc` the verifier already holds. It deliberately carries:
 
 - **No successor, pointer or free text.** Anything that points somewhere can be re-pointed by the thief, any free field
@@ -46,8 +47,9 @@ the keys of an `IdentityDoc` the verifier already holds. It deliberately carries
   seal only for an account it holds.
 
 A seal a verifier holds is never un-honoured by a later floor or format ratchet: refusing it would revive the account,
-and an owner who deleted the keys cannot sign a `v2` seal. A `v1` seal is verified under the `identity-pq.v1` key for
-ever, so every holder keeps the `IdentityDoc` it verified the seal under.
+and an owner who deleted the keys cannot sign a `v2` seal. A `v1` seal is verified for ever under the ML-DSA-87 key of the
+`IdentityDoc` it was verified under, the key its `AccountId` commits to (spec §3.7.1, §3.13.7), so every holder keeps that
+`IdentityDoc`.
 
 ### 2.2 The absorbing rule (spec §3.7.2)
 
@@ -322,6 +324,6 @@ R13, R17 and R19 are one fact: a seal acts in governance through the witnesses w
 time to tell which approvals by the sealed key came first. An entry justified before stands; an entry that needs the
 sealed key and is not justified dies, whoever signed it. A seed holder can choose the moment; the owner cannot, except
 by sealing only after its own entries are final. That is the price of a seal that binds the seed holder. A quantum
-adversary that forges `XEdDSA` cannot forge a seal at a verifier that holds the account's post-quantum key; the
-`AccountId` commits to the classical key only, so at a verifier that never held the account it can forge an
-`IdentityDoc` and a matching seal (the trust-on-first-use gap of ADR 0012 §2.8, threat model §2.6).
+adversary that forges `XEdDSA` cannot forge a seal, at a verifier that holds the account's keys or at one that never
+held the account: the `AccountId` commits to the ML-DSA-87 key (ADR 0012 §2.4), so an `IdentityDoc` that carries a
+foreign PQ key names another account, and a seal verifies only under the keys its `AccountId` commits to.

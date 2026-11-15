@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Running directory requests off the event loop of the swarm.
 //!
-//! A directory request can verify an ML-DSA-65 signature and wait for the
+//! A directory request can verify an ML-DSA-87 signature and wait for the
 //! database write lock (up to 5 seconds, ADR 0014 section 2.5, "The node write
 //! path"). Run on the event loop it would stop every connection of the node, so
 //! the request runs on the blocking pool and its answer comes back through a

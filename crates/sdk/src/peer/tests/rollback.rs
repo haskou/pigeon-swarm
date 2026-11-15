@@ -537,12 +537,14 @@ fn an_equal_version_fork_that_teaches_is_learned_and_reported_after_both_signatu
     }
 }
 
-/// The `IdentityDoc` of `alice`'s identity key signed with the ML-DSA-65 key of
-/// `rogue`: the same account, another post-quantum key.
+/// The conflict `IdentityDoc` (mode (a)) of `alice`'s account: her identity key
+/// with the ML-DSA-87 key of `rogue`, both signing. Its keys name another
+/// account, so it is refused at the `AccountId` step, before any signature.
 fn rogue_identity_doc(alice: &Person, rogue: &Person, version: u64) -> Vec<u8> {
     let (identity, identity_pq) = rogue_signing(alice, rogue);
     RecordSigner::conflicting_identity_doc_for_tests(
         &identity,
+        alice.account.keys().unwrap(),
         &identity_pq,
         version,
         pigeon_core::registration::network_ids(&[PUBLIC.to_vec()]).unwrap(),
@@ -550,12 +552,18 @@ fn rogue_identity_doc(alice: &Person, rogue: &Person, version: u64) -> Vec<u8> {
     .unwrap()
 }
 
-/// `alice`'s `DeviceList` of `version`, `XEdDSA` signed by her identity key and
-/// ML-DSA signed by the key of `rogue`.
+/// `alice`'s `DeviceList` of `version` (mode (a)), `XEdDSA` signed by her
+/// identity key and ML-DSA signed by the key of `rogue`.
 fn rogue_device_list(alice: &Person, rogue: &Person, version: u64, devices: &DeviceSet) -> Vec<u8> {
     let (identity, identity_pq) = rogue_signing(alice, rogue);
-    RecordSigner::conflicting_device_list_for_tests(&identity, &identity_pq, version, devices)
-        .unwrap()
+    RecordSigner::conflicting_device_list_for_tests(
+        &identity,
+        alice.account.keys().unwrap(),
+        &identity_pq,
+        version,
+        devices,
+    )
+    .unwrap()
 }
 
 fn rogue_signing(alice: &Person, rogue: &Person) -> (IdentityPrivateKey, IdentityPqKey) {
@@ -588,7 +596,7 @@ fn refused_docs(scene: &Scene) -> Vec<(&'static str, Vec<u8>, SdkError)> {
         (
             "of another pq key",
             rogue_identity_doc(&scene.alice, &mallory, 3),
-            SdkError::PeerRecord(RecordError::PinnedKeyChanged),
+            SdkError::PeerRecord(RecordError::WrongAccount),
         ),
     ]
 }
@@ -652,8 +660,8 @@ fn a_refused_identity_doc_stores_nothing_when_no_contact_is_held() {
 fn a_list_signed_by_a_rogue_pq_key_is_not_learned_under_a_refused_identity_doc() {
     let scene = Scene::new();
     let mallory = Person::new(MALLORY_SEED);
-    // The rogue document is refused by the pin. Its list revokes the second
-    // device; the classical signature is genuine and the ML-DSA one is the
+    // The rogue document is refused at the `AccountId` step. Its list revokes
+    // the second device; the classical signature is genuine and the ML-DSA one is the
     // rogue key's, which only the rogue document would verify.
     let rogue_doc = rogue_identity_doc(&scene.alice, &mallory, 3);
     let revoking = rogue_device_list(

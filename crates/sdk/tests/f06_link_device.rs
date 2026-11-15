@@ -491,7 +491,7 @@ impl Flow {
         assert_ne!(
             new_device_screen.to_display_text(),
             existing_screen,
-            "step 3 is not the step-2 check code of the temporary account"
+            "step 3 is not the step-2 check code of the temporary id"
         );
         mailbox
     }

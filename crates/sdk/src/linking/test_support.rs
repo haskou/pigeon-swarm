@@ -19,16 +19,16 @@ use std::{
 
 use pigeon_core::{
     account::Account,
-    envelope::Envelope,
+    envelope::{Envelope, TEMPORARY_SENDER_CLAIM},
     frame::{self, FRAME_OVERHEAD_BYTES, FRAME_VERSION, FrameLayout},
     registration::network_ids,
 };
 use pigeon_crypto::{
-    account::AccountId,
+    account::claim::ClaimedPqKeyHash,
     clock::Clock,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
-        RecordSigner,
+        AccountKeys, RecordSigner,
         device_list::{DeviceSet, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
         linking_bundle::{
@@ -40,10 +40,13 @@ use pigeon_crypto::{
     mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey},
     registration_id::RegistrationId,
     secret_payload::SecretPayload,
-    session::linking::{
-        initiator::ProvisioningSession,
-        plaintext::ProvisioningPlaintext,
-        responder::{BoundProvisioning, UnboundProvisioning},
+    session::{
+        linking::{
+            initiator::ProvisioningSession,
+            plaintext::ProvisioningPlaintext,
+            responder::{BoundProvisioning, UnboundProvisioning},
+        },
+        peer::SessionPeer,
     },
     write_grant::{ReceivedWriteGrant, WriteGrant},
 };
@@ -254,7 +257,8 @@ impl NewDevice {
         let envelope = Envelope::decode(blob).expect("envelope");
         let unbound = UnboundProvisioning::open(
             &self.identity,
-            &existing.account.account_id().expect("account id"),
+            &envelope.sender_identity,
+            &envelope.sender_claim,
             existing.account.device_id(),
             &envelope.ciphertext,
             clock,
@@ -265,7 +269,8 @@ impl NewDevice {
             .verified_list
             .active_device(existing.account.device_id())
             .expect("active");
-        unbound.bind(&initiator, &binding).expect("binds")
+        let peer = SessionPeer::new(existing.doc.keys(), &initiator).expect("peer");
+        unbound.bind(&peer, &binding).expect("binds")
     }
 }
 
@@ -692,7 +697,7 @@ pub(super) fn code_text(
     bundle: &VerifiedLinkingBundle,
     nonce: [u8; LINKING_NONCE_BYTES],
 ) -> Zeroizing<String> {
-    LinkingCode::new(address, bundle.account_id(), bundle.fingerprint(), nonce)
+    LinkingCode::new(address, bundle.temporary_id(), bundle.fingerprint(), nonce)
         .expect("code")
         .to_text()
 }
@@ -758,14 +763,11 @@ pub(super) fn seal_only(
 }
 
 /// The strict reader on the payload of `bound`, for the account that sent it
-/// (the hash of the message's identity key, as N2 knows it).
+/// (the account of the initiator the binding verified for, as N2 knows it).
 pub(super) fn parse_bound(
     bound: &BoundProvisioning,
 ) -> Result<super::payload::ProvisioningPayload<'_>, super::payload::PayloadError> {
-    super::payload::parse_payload(
-        payload_of(bound.frame()),
-        &AccountId::of(bound.sender_identity_key()),
-    )
+    super::payload::parse_payload(payload_of(bound.frame()), bound.initiator().account_id())
 }
 
 /// 255-byte network ids make the longest entries (393 bytes); `index` keeps
@@ -859,9 +861,36 @@ pub(super) fn seal_payload_with_binding(
     clock: &Arc<ManualClock>,
     tamper: impl FnOnce(&mut Vec<u8>),
 ) -> (Vec<u8>, ProvisioningSession) {
+    let own_keys = existing.account.keys().expect("own keys");
+    seal_frame_as(existing, own_keys, new, payload, clock, tamper)
+}
+
+/// As [`seal_payload_bytes`], by a sender whose records name `sender_keys`:
+/// the identity key of `existing` with any PQ key. The session's own account
+/// and the header claim follow `sender_keys`; the frame carries the records of
+/// `existing` as they are, so a test sets them to the records of those keys.
+pub(super) fn seal_payload_as(
+    existing: &Existing,
+    sender_keys: &AccountKeys,
+    new: &NewDevice,
+    payload: &[u8],
+    clock: &Arc<ManualClock>,
+) -> Vec<u8> {
+    seal_frame_as(existing, sender_keys, new, payload, clock, |_| {}).0
+}
+
+fn seal_frame_as(
+    existing: &Existing,
+    own_keys: &AccountKeys,
+    new: &NewDevice,
+    payload: &[u8],
+    clock: &Arc<ManualClock>,
+    tamper: impl FnOnce(&mut Vec<u8>),
+) -> (Vec<u8>, ProvisioningSession) {
     let identity = existing.account.identity().expect("identity");
     let mut session = ProvisioningSession::start(
         &identity,
+        own_keys,
         existing.account.device_id(),
         existing.account.registration_id(),
         &new.target(),
@@ -889,7 +918,8 @@ pub(super) fn seal_payload_with_binding(
     plaintext.extend_from_slice(payload).expect("payload");
     let ciphertext = pending.seal(plaintext).expect("sealed");
     let envelope = Envelope {
-        sender_identity: identity.public_key().expect("public key"),
+        sender_identity: *own_keys.identity_public_key(),
+        sender_claim: ClaimedPqKeyHash::from_bytes(*own_keys.pq_key_hash().as_bytes()),
         sender_device: existing.account.device_id(),
         ciphertext,
     };
@@ -949,10 +979,23 @@ pub(super) fn write_grant(network: &[u8]) -> WriteGrant {
 }
 
 /// The blob a new device puts for a reply `ciphertext`: the clear header names
-/// its temporary identity key and device 1 (ADR 0025 section 2.8.4, A1).
+/// its temporary identity key, the all-zero claim and device 1 (ADR 0025
+/// section 2.8.4, A1).
 pub(super) fn reply_blob(new: &NewDevice, ciphertext: Vec<u8>) -> Vec<u8> {
+    reply_blob_claiming(new, TEMPORARY_SENDER_CLAIM, ciphertext)
+}
+
+/// As [`reply_blob`], with `claim` in the header instead of the all-zero one:
+/// the reply of a sender that breaks the one-header rule of the temporary
+/// identity.
+pub(super) fn reply_blob_claiming(
+    new: &NewDevice,
+    claim: ClaimedPqKeyHash,
+    ciphertext: Vec<u8>,
+) -> Vec<u8> {
     Envelope {
         sender_identity: *new.identity.identity_public_key(),
+        sender_claim: claim,
         sender_device: pigeon_crypto::device::DeviceId::new(
             pigeon_crypto::identity_records::linking_bundle::verified::LINKING_DEVICE_ID,
         )

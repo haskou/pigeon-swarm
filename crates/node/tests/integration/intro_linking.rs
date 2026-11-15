@@ -38,7 +38,6 @@ use common::{
 use libp2p::PeerId;
 use linking_witness::{START_SECS, Temporary};
 use pigeon_crypto::{
-    account::AccountId,
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     intro_queue_key::intro_queue_key,
@@ -136,25 +135,6 @@ fn read_request(
     })
 }
 
-/// The proof `key` signs for the queue of (`account`, `device_id`) at `node`.
-fn sign_read(
-    key: &DeviceAuthKey,
-    account: &AccountId,
-    device_id: u8,
-    node: &PeerId,
-    nonce: &ChallengeNonce,
-) -> [u8; 64] {
-    *IntroReadProof::sign(
-        key,
-        &node.to_bytes(),
-        account,
-        DeviceId::new(device_id).unwrap(),
-        nonce,
-    )
-    .unwrap()
-    .as_bytes()
-}
-
 /// A stranger leaves one blob in the queue of (`account_id`, `DEVICE_ID`).
 fn receive(node: &IntroNode, account_id: &[u8; ACCOUNT_ID_BYTES]) {
     let stranger = PeerId::random();
@@ -230,10 +210,9 @@ fn a_proof_by_another_key_is_denied_and_the_honest_one_is_not() {
     // A self-consistent proof of a key the queue is not bound to: the key is
     // never taken from the proof.
     let attacker = DeviceAuthKey::generate_for_tests().unwrap();
-    let account = linking.identity.account_id();
     assert_eq!(
         read_as(&node, &linking.id(), DEVICE_ID, &|peer, nonce| {
-            sign_read(&attacker, &account, DEVICE_ID, peer, nonce)
+            linking.foreign_read_proof(&attacker, DEVICE_ID, peer, nonce)
         }),
         denied()
     );
@@ -297,10 +276,9 @@ fn a_stranger_key_for_an_unbound_device_id_of_a_bound_account_is_denied() {
     node.intro.open_linking_queue(&linking.witness);
     let other_device_id = 2;
     let stranger = DeviceAuthKey::generate_for_tests().unwrap();
-    let account = linking.identity.account_id();
     assert_eq!(
         read_as(&node, &linking.id(), other_device_id, &|peer, nonce| {
-            sign_read(&stranger, &account, other_device_id, peer, nonce)
+            linking.foreign_read_proof(&stranger, other_device_id, peer, nonce)
         }),
         denied()
     );
@@ -315,7 +293,7 @@ fn a_closed_linking_queue_is_denied() {
         invitations::publish(&node, invitation.bytes()),
         Response::PublishLinkingBundle
     );
-    invitations::deliver_blob(&node, &invitation.account_id());
+    invitations::deliver_blob(&node, &invitation.temporary_id());
     assert_eq!(
         invitations::blobs_of(&invitations::read(&node, &invitation)),
         1
@@ -770,11 +748,10 @@ fn an_unbound_queue_pays_the_same_verify_as_a_bound_queue_with_a_bad_proof() {
     let reader = PeerId::random();
     let impostor = Device::new(DEVICE_ID);
     let stranger_key = DeviceAuthKey::generate_for_tests().unwrap();
-    let bound_account = bound.identity.account_id();
 
     // Bound queue, proof of a key that is not the bound one.
     let bad = read_request_signed(&book, &reader, &peer, &bound.id(), &|peer, nonce| {
-        sign_read(&stranger_key, &bound_account, DEVICE_ID, peer, nonce)
+        bound.foreign_read_proof(&stranger_key, DEVICE_ID, peer, nonce)
     });
     assert_eq!(service.read(&bad, &reader).unwrap(), ReadOutcome::Denied);
     let after_bound = verifier.asked();

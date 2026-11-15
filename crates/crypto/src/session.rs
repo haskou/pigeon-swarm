@@ -32,23 +32,27 @@ use libsignal_protocol::{
 };
 use zeroize::Zeroizing;
 
-// The unit tests of this module reach these through `use super::*`; the product
-// code of the module no longer names them (the account-only constructors went).
-use crate::address::{device_address, protocol_address};
+// The unit tests of this module reach `device_address` through `use super::*`.
+#[cfg(test)]
+use crate::address::device_address;
+use crate::address::protocol_address;
 use crate::clock::Clock;
 use crate::error::{CryptoError, map_protocol_error};
 use crate::framing;
 use crate::identity::IdentityPrivateKey;
+use crate::identity_records::AccountKeys;
+#[cfg(test)]
 use crate::identity_records::device_list::RemoteDevice;
 use crate::keys::store::LocalIdentityStore;
 use crate::prekeys::PrivatePrekeys;
 use crate::random::AbortingRng;
 use crate::ready::run_ready;
 #[cfg(test)]
-use crate::{account::AccountId, device::DeviceId, registration_id::RegistrationId};
+use crate::{device::DeviceId, registration_id::RegistrationId};
 use addressing::GuardedSessions;
 use binding::Initiation;
 use decrypt::decrypt_wrapped;
+use peer::{SessionPeer, own_account};
 use provenance::Provenance;
 use record::StoredSnapshot;
 
@@ -125,8 +129,10 @@ impl Session {
     /// Prepares the responder side from the private prekeys of the bundle that
     /// was published, for a first message from the device `remote` names, bound
     /// to that device's key (decision S2). `remote` comes from the sender's
-    /// verified `DeviceList`; the identity key inside the first message must be
-    /// the one `remote` holds. The private prekeys are only borrowed: the
+    /// verified `DeviceList` with its account's verified keys; the identity key
+    /// inside the first message must be exactly `remote`'s key. `own_keys` are
+    /// this account's keys (`RecordSigner::new` over the own seed pair). The
+    /// private prekeys are only borrowed: the
     /// session copies the records it needs, so a first message that fails to
     /// open (garbled, replayed or forged) leaves the held set intact. A
     /// one-time prekey starts one session, and removing the spent one is the
@@ -139,15 +145,24 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// [`CryptoError::Internal`] if the prekeys cannot be loaded.
+    /// [`CryptoError::UnpairedIdentityKeys`] if `own_keys` are not the keys of
+    /// `own`; [`CryptoError::Internal`] if the prekeys cannot be loaded.
     pub fn accept_from_device(
         own: &IdentityPrivateKey,
+        own_keys: &AccountKeys,
         prekeys: &PrivatePrekeys,
-        remote: &RemoteDevice,
+        remote: &SessionPeer,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, CryptoError> {
-        let remote_address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
-        Self::accept_at(own, prekeys, remote_address, clock)
+        let local = protocol_address(&own_account(own, own_keys)?, prekeys.device_id)?;
+        Self::accept_at(
+            own,
+            prekeys,
+            local,
+            remote.address()?,
+            *remote.identity_key(),
+            clock,
+        )
     }
 
     /// Encrypts `plaintext` for the remote device.
@@ -287,6 +302,7 @@ pub mod first_message;
 mod floor;
 mod handshake;
 pub mod linking;
+pub mod peer;
 pub mod provenance;
 pub mod record;
 pub mod seen_base_key;

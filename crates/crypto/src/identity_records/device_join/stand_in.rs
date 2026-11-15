@@ -15,8 +15,8 @@
 //! holds the stored bytes of a join and an account id, and its only operation,
 //! [`StandInDeviceJoin::decode_and_look_up`], returns nothing but success or
 //! the decoding error. No key, no `RemoteDevice` and no join leave it. It
-//! belongs to a fresh account whose identity key nobody holds (an `AccountId`
-//! is a hash, so no real account can have it) and its device keys are fresh
+//! belongs to a fresh account whose two identity keys nobody holds (an
+//! `AccountId` is a hash of both, so no real account can have it) and its device keys are fresh
 //! public keys whose private halves were dropped (and zeroized) at once
 //! inside `crate::device_auth` ([`DeviceAuthPublicKey::stand_in`]). The
 //! stored bytes decode only for the stand-in's own account id: decoding them
@@ -30,11 +30,12 @@ use std::hint::black_box;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 
 use super::DeviceListJoin;
-use crate::account::AccountId;
+use crate::account::{AccountId, IdentityPqKeyHash};
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::{CryptoError, RecordError};
 use crate::identity::IdentityPublicKey;
+use crate::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use crate::identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList};
 
 /// Number of device ids a device list can hold at once (`DeviceId` accepts
@@ -123,13 +124,22 @@ impl StandInDeviceJoin {
     }
 }
 
-/// The account of a made-up identity key nobody holds: the key is a
-/// [`DeviceAuthPublicKey::stand_in`], whose scalar was dropped at once.
+/// The account of a made-up pair of identity keys nobody holds: the classical
+/// key is a [`DeviceAuthPublicKey::stand_in`], whose scalar was dropped at once,
+/// and the PQ key is 2 592 drawn bytes (every such string is an ML-DSA-87 public
+/// key, spec section 3.13.7), whose signing seed never existed.
 fn fresh_account_id() -> Result<AccountId, CryptoError> {
     let public = DeviceAuthPublicKey::stand_in()?;
     let identity = IdentityPublicKey::from_serialized(&public.serialize())
         .map_err(|_| CryptoError::Internal)?;
-    Ok(AccountId::of(&identity))
+    let mut pq_bytes = vec![0_u8; PQ_PUBLIC_KEY_LEN];
+    crate::random::fill(&mut pq_bytes);
+    let identity_pq =
+        IdentityPqPublicKey::from_bytes(&pq_bytes).map_err(|_| CryptoError::Internal)?;
+    Ok(AccountId::of(
+        &identity,
+        &IdentityPqKeyHash::of(&identity_pq),
+    ))
 }
 
 /// `device_count` fresh public keys under ids `1..=127` in turn; a holder is

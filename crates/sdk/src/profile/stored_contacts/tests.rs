@@ -527,9 +527,11 @@ fn an_identity_doc_with_another_pq_key_is_refused_after_a_restart() {
         &alice.device_list(2, &alice.first_devices()),
     );
 
+    // Her identity key with another PQ key names another account (spec
+    // section 3.13.7): refused at the `AccountId` step, before the pin.
     assert_eq!(
         outcome.err(),
-        Some(SdkError::PeerRecord(RecordError::PinnedKeyChanged))
+        Some(SdkError::PeerRecord(RecordError::WrongAccount))
     );
     assert_eq!(held(&reopened, &alice).identity_doc().version(), 1);
 }

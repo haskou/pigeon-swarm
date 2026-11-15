@@ -6,7 +6,7 @@
 //! or `Default`) on one of the secret types (`Password`, `Seed`,
 //! `IdentityPrivateKey`, `DeviceAuthKey`, `PendingSeed`, and since PS-021
 //! `RootKey`, `Unlocked`, which holds one, `DatabaseKey`, and since
-//! PS-235 the hedge key `HedgeKey`, and since PS-265 the ML-DSA-65 identity
+//! PS-235 the hedge key `HedgeKey`, and since PS-265 the ML-DSA-87 identity
 //! key `IdentityPqKey`, and since PS-310 the private prekeys `PrivatePrekeys`
 //! and `PrivateOneTimePrekeys`, and since PS-210 the keystore `Factor`, the
 //! port's `RawOutput` buffer and its `T1Value`, ADR 0008 section 2.7 rule 5)

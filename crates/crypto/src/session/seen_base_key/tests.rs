@@ -16,9 +16,7 @@ use crate::keys::test_support::{base_key_bytes, real_curve_public_key};
 use crate::registration_id::RegistrationId;
 use crate::session::Session;
 use crate::session::binding::{BindingError, SessionBinding};
-use crate::session::first_message::{
-    BoundFirstMessage, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
-};
+use crate::session::first_message::{BoundFirstMessage, ReceiverDevice, UnboundFirstMessage};
 use crate::session::fixture::{
     Party, Published, SEED_A, SEED_B, binding_of, clock, receive_first, record_bytes,
 };
@@ -105,13 +103,15 @@ fn open_at_bob<'a>(
 ) -> Result<UnboundFirstMessage<'a>, CryptoError> {
     let receiver = ReceiverDevice::new(
         &accepted.bob.identity,
+        &accepted.bob.keys,
         accepted.bob.device_key.public_key().unwrap(),
         &accepted.published.private,
         seen,
-    );
+    )
+    .unwrap();
     UnboundFirstMessage::open(
         receiver,
-        &ProvisionalSender::held(&accepted.alice.contact),
+        &accepted.alice.held_sender(),
         &accepted.held,
         ciphertext,
         clock(),
@@ -182,7 +182,7 @@ fn the_same_replay_opens_when_the_port_has_not_seen_it_and_reports_a_fresh_state
     let nothing_seen = SeenSet::default();
     let unbound = open_at_bob(&accepted, &nothing_seen, &accepted.first).unwrap();
     let binding = binding_of(&unbound);
-    let bound = unbound.bind(&accepted.alice.contact, &binding).unwrap();
+    let bound = unbound.bind(&accepted.alice.peer(), &binding).unwrap();
     assert_eq!(&bound.plaintext[64..], b"once");
     assert_eq!(bound.fresh_state, Some(accepted.first_state));
     assert_eq!(nothing_seen.asks(), 1);
@@ -194,7 +194,7 @@ fn a_replay_after_its_record_was_lost_is_refused_by_the_seen_set() {
     let no_record = Vec::new();
     let refused = UnboundFirstMessage::open(
         accepted.bob.receiver(&accepted.published.private),
-        &ProvisionalSender::held(&accepted.alice.contact),
+        &accepted.alice.held_sender(),
         &no_record,
         &accepted.first,
         clock(),
@@ -222,20 +222,16 @@ fn a_continuation_first_message_reports_no_fresh_state_and_never_asks_the_port()
     };
     let receiver = ReceiverDevice::new(
         &bob.identity,
+        &bob.keys,
         bob.device_key.public_key().unwrap(),
         &published.private,
         &unreadable,
-    );
-    let unbound = UnboundFirstMessage::open(
-        receiver,
-        &ProvisionalSender::held(&alice.contact),
-        &held,
-        &second,
-        clock(),
     )
     .unwrap();
+    let unbound =
+        UnboundFirstMessage::open(receiver, &alice.held_sender(), &held, &second, clock()).unwrap();
     let binding = binding_of(&unbound);
-    let continued = unbound.bind(&alice.contact, &binding).unwrap();
+    let continued = unbound.bind(&alice.peer(), &binding).unwrap();
     assert_eq!(&continued.plaintext[64..], b"two");
     assert_eq!(continued.fresh_state, None);
 }
@@ -252,18 +248,14 @@ fn a_seen_lookup_that_fails_fails_the_open() {
     };
     let receiver = ReceiverDevice::new(
         &bob.identity,
+        &bob.keys,
         bob.device_key.public_key().unwrap(),
         &published.private,
         &unreadable,
-    );
+    )
+    .unwrap();
     let held = Vec::new();
-    let refused = UnboundFirstMessage::open(
-        receiver,
-        &ProvisionalSender::held(&alice.contact),
-        &held,
-        &first,
-        clock(),
-    );
+    let refused = UnboundFirstMessage::open(receiver, &alice.held_sender(), &held, &first, clock());
     assert_eq!(refused.err(), Some(CryptoError::SessionStoreFailed));
     assert_eq!(published.private.one_time_prekey_ids(), prekeys_before);
 }
@@ -288,7 +280,7 @@ fn the_bind_reopen_also_refuses_a_seen_base_key() {
 
     let unbound = UnboundFirstMessage::open(
         bob.receiver(&published.private),
-        &ProvisionalSender::held(&old_holder.contact),
+        &old_holder.held_sender(),
         &held,
         &second,
         clock(),
@@ -301,7 +293,7 @@ fn the_bind_reopen_also_refuses_a_seen_base_key() {
     commit(&bob, &other_copy);
     let binding = binding_of(&unbound);
     assert_eq!(
-        unbound.bind(&new_holder.contact, &binding).err(),
+        unbound.bind(&new_holder.peer(), &binding).err(),
         Some(BindingError::Crypto(CryptoError::DuplicateMessage))
     );
 }
@@ -383,6 +375,7 @@ fn a_provisioning_bound_once_is_refused_when_it_is_opened_again() {
     let target = VerifiedLinkingTarget::from_verified_bundle(&bundle).unwrap();
     let mut session = ProvisioningSession::start(
         &existing.identity,
+        &existing.keys,
         existing.device_id,
         RegistrationId::generate(),
         &target,
@@ -400,7 +393,7 @@ fn a_provisioning_bound_once_is_refused_when_it_is_opened_again() {
     let binding = SessionBinding::from_bytes(&unbound.untrusted_frame()[..64]).unwrap();
     // Opened twice before a bind: nothing was bound yet, both open.
     assert!(open_provisioning(&temporary, &existing, &ciphertext).is_ok());
-    assert!(unbound.bind(&existing.contact, &binding).is_ok());
+    assert!(unbound.bind(&existing.peer(), &binding).is_ok());
     assert!(matches!(
         open_provisioning(&temporary, &existing, &ciphertext).err(),
         Some(ProvisioningError::Crypto(CryptoError::DuplicateMessage))
@@ -414,7 +407,8 @@ fn open_provisioning<'a>(
 ) -> Result<UnboundProvisioning<'a>, ProvisioningError> {
     UnboundProvisioning::open(
         temporary,
-        existing.contact.account_id(),
+        &existing.public(),
+        &existing.claim(),
         existing.device_id,
         ciphertext,
         clock(),

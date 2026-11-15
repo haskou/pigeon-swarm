@@ -14,6 +14,7 @@ use pigeon_crypto::identity_pq::IdentityPqKey;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
 use pigeon_crypto::identity_records::profile::ProfileContent;
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
+use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::signature_gate::VerificationGate;
 use pigeon_proto::identity_records::{
@@ -26,12 +27,10 @@ use super::device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore};
 use super::identity_doc::{IdentityAdmission, ServedNetworks, SqliteIdentityDocStore};
 use super::profile::SqliteProfileStore;
 
-/// Two canonical test seeds (the vectors of ADR 0001 section 2.4); strings,
-/// not accounts anybody uses.
-pub(super) const SEED_ALICE: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
-pub(super) const SEED_BOB: &[u8; 64] =
-    b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+/// Two canonical test seeds (the vectors of ADR 0001 section 2.4, test
+/// accounts A and B of `pigeon_crypto::mothers`); not accounts anybody uses.
+pub(super) const SEED_ALICE: &[u8; 64] = mothers::provisioning_a();
+pub(super) const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 
 /// An account with its private keys, to sign records.
 pub(super) struct Account {
@@ -70,12 +69,16 @@ impl Account {
         self.signer().identity_doc(version, networks).unwrap()
     }
 
-    /// An `IdentityDoc` of `version` with this account's identity key and the
-    /// ML-DSA key of `other`: both signatures verify, and the PQ key is not the
-    /// one a first document pinned.
+    /// An `IdentityDoc` of `version` under this account's id, with this
+    /// account's identity key and the ML-DSA key of `other` (a conflict
+    /// record, mode (a) of the conflicting signer): both signatures verify
+    /// under the document's own keys, and those keys hash to another account
+    /// (spec section 3.13.7), so the node refuses it as `WrongAccount` before
+    /// any signature, with or without a stored document.
     pub(super) fn doc_with_pq_key_of(&self, other: &Self, version: u64) -> Vec<u8> {
         RecordSigner::conflicting_identity_doc_for_tests(
             &self.identity,
+            &self.keys(),
             &other.identity_pq,
             version,
             Vec::new(),
@@ -271,6 +274,20 @@ impl Directory {
     /// A direct connection to the file, to look at and damage rows.
     pub(super) fn raw(&self) -> Connection {
         raw(&self.path)
+    }
+
+    /// Replaces the stored `IdentityDoc` bytes of `account` with `record`, past
+    /// every check: a row no publication can write (a damaged file, or a key
+    /// change the `AccountId` forbids), for the checks that read the row.
+    pub(super) fn overwrite_stored_doc(&self, account: &[u8; ACCOUNT_ID_BYTES], record: &[u8]) {
+        let changed = self
+            .raw()
+            .execute(
+                "UPDATE identity_docs SET record = ?1 WHERE account_id = ?2",
+                rusqlite::params![record, account.as_slice()],
+            )
+            .unwrap();
+        assert_eq!(changed, 1, "the account has a stored document");
     }
 
     /// How many rows `table` holds for `account`.

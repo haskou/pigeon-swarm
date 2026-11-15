@@ -10,12 +10,14 @@ use std::{sync::Arc, time::Duration};
 use pigeon_core::envelope::Envelope;
 use pigeon_core::padding;
 use pigeon_crypto::{
+    account::claim::ClaimedPqKeyHash,
     clock::Clock,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::{
         device_list::VerifiedDeviceList, linking_bundle::temporary::LINKING_NONCE_BYTES,
     },
     local_protection::MonotonicClock,
+    mothers,
     secret_payload::SecretPayload,
     session::linking::responder::BoundProvisioning,
     write_grant::{ReceivedWriteGrant, WriteGrant},
@@ -28,7 +30,7 @@ use crate::linking::{
     reply::{ReplyBody, ReplyError, write_reply},
     test_support::{
         Existing, ManualMonotonic, NewDevice, ScriptedConnector, code_text, manual_clock,
-        millis_now, node_address, reply_blob, seal_payload_bytes, write_grant,
+        millis_now, node_address, reply_blob, reply_blob_claiming, seal_payload_bytes, write_grant,
     },
 };
 use crate::profile::UserAuthorization;
@@ -269,6 +271,67 @@ async fn a_prekey_message_naming_the_temporary_identity_is_refused() {
         Ok(ReplyEvent::Held),
         "no state was created or spent"
     );
+}
+
+#[tokio::test]
+async fn a_reply_whose_header_claims_a_pq_key_hash_is_taken_by_the_linking_handler_and_refused() {
+    let mut scene = linking().await;
+    // A real reply on the pending session, under a header that claims the
+    // `pq_key_hash` of a real account instead of the all-zero claim of a
+    // temporary identity (ADR 0025 section 2.8.4).
+    let payload = write_reply(&ReplyBody::Confirmed {
+        device_key: &permanent_key(),
+        grants: &[],
+    })
+    .expect("written");
+    let ciphertext = scene
+        .bound
+        .seal_reply(&scene.existing.verified_list, &payload)
+        .expect("sealed");
+    let claimed = mothers::account_keys_b().expect("account keys");
+    let claim = ClaimedPqKeyHash::from_bytes(*claimed.pq_key_hash().as_bytes());
+    let blob = reply_blob_claiming(&scene.new, claim, ciphertext);
+    assert!(
+        scene.device.names_the_pending_identity(&blob),
+        "A1 reads the key and the device only: the blob is the linking handler's"
+    );
+    assert_eq!(
+        scene.handle(&blob),
+        Err(LinkingError::ReplyClaimNotTemporary)
+    );
+    assert!(scene.device.pending().is_none(), "the linking ended");
+}
+
+#[tokio::test]
+async fn a_blob_naming_the_pending_identity_with_a_pq_claim_that_does_not_decrypt_is_dropped_and_the_wait_goes_on()
+ {
+    let mut scene = linking().await;
+    let payload = write_reply(&ReplyBody::Confirmed {
+        device_key: &permanent_key(),
+        grants: &[],
+    })
+    .expect("written");
+    let ciphertext = scene
+        .bound
+        .seal_reply(&scene.existing.verified_list, &payload)
+        .expect("sealed");
+    // What any writer to this mailbox can put: the temporary identity key of
+    // the bundle, device 1, the claim of a real account and a ciphertext that
+    // does not open on the pending session (the real one, one byte changed).
+    let mut tampered = ciphertext.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 1;
+    let claimed = mothers::account_keys_b().expect("account keys");
+    let claim = ClaimedPqKeyHash::from_bytes(*claimed.pq_key_hash().as_bytes());
+    let forged = reply_blob_claiming(&scene.new, claim, tampered);
+    assert_eq!(
+        scene.handle(&forged),
+        Ok(ReplyEvent::Dropped),
+        "A2 drops it before the claim is read"
+    );
+    assert!(scene.device.pending().is_some(), "the wait goes on");
+    let genuine = reply_blob(&scene.new, ciphertext);
+    assert_eq!(scene.handle(&genuine), Ok(ReplyEvent::Held));
 }
 
 #[tokio::test]

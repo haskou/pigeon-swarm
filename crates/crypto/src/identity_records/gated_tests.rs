@@ -150,7 +150,7 @@ impl Fixture {
             &clock_at_millis(1),
         )
         .expect("prekeys");
-        sign_device_bundle(device_key, 1, &bundle).expect("signed bundle")
+        sign_device_bundle(device_key, &alice.keys(), 1, &bundle).expect("signed bundle")
     }
 
     fn signed_batch(alice: &TestAccount, device_key: &DeviceAuthKey) -> PrekeyBatch {
@@ -229,7 +229,7 @@ fn with_forged_classical<F: RecordCodec>(bytes: &[u8]) -> Vec<u8> {
     .expect("encodes")
 }
 
-/// `bytes` with the first bit of its ML-DSA-65 signature flipped.
+/// `bytes` with the first bit of its ML-DSA-87 signature flipped.
 fn with_forged_post_quantum<F: RecordCodec>(bytes: &[u8]) -> Vec<u8> {
     let signed = F::decode(bytes).expect("decodes");
     let mut post_quantum = Box::new(*signed.signature.post_quantum());

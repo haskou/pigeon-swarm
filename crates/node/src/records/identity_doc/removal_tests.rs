@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use pigeon_crypto::error::RecordError;
 use pigeon_crypto::identity_records::AccountKeys;
 use pigeon_crypto::signature_gate::Slot;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
@@ -125,8 +126,11 @@ fn a_re_created_account_starts_without_the_old_floors_or_join() {
     );
 }
 
+/// A removal frees the account, not its keys: the `AccountId` hashes both
+/// keys (spec section 3.13.7), so a re-created account can only be the one of
+/// the same two keys, and another ML-DSA key names another account.
 #[test]
-fn a_re_created_account_may_pin_another_post_quantum_key() {
+fn a_re_created_account_cannot_take_another_post_quantum_key() {
     let node = Directory::new();
     let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
     let _ = node
@@ -139,7 +143,14 @@ fn a_re_created_account_may_pin_another_post_quantum_key() {
         .publish(&node.alice.doc_with_pq_key_of(&node.bob, 1))
         .unwrap();
 
-    assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 1 });
+    assert_eq!(
+        outcome,
+        RecordPublishOutcome::Invalid(RecordError::WrongAccount)
+    );
+    assert_eq!(
+        node.docs.publish(&node.alice.doc(1, &[])).unwrap(),
+        RecordPublishOutcome::Accepted { version: 1 }
+    );
 }
 
 #[test]

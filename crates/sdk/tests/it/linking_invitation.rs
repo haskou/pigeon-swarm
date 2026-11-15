@@ -101,10 +101,13 @@ async fn existing_device_verifies(
     let mut node = connect_to_node(&Libp2pConnector, code.node_address())
         .await
         .unwrap();
-    let bytes = node.fetch_linking_bundle(code.account_id()).await.unwrap();
+    let bytes = node
+        .fetch_linking_bundle(code.temporary_id())
+        .await
+        .unwrap();
     let bundle = LinkingBundle::parse(bytes.as_bytes()).unwrap();
     let verified =
-        VerifiedLinkingBundle::verify_for_code(bundle, code.account_id(), code.fingerprint())
+        VerifiedLinkingBundle::verify_for_code(bundle, code.temporary_id(), code.fingerprint())
             .unwrap();
     (node, verified)
 }
@@ -134,13 +137,13 @@ async fn the_code_names_the_node_that_holds_the_published_bundle() {
     let code = invitation.code().unwrap();
     assert_eq!(code.node_peer_id().to_bytes(), peer_of(&address));
     assert_eq!(
-        LinkingCode::parse(&code.to_text()).unwrap().account_id(),
-        code.account_id()
+        LinkingCode::parse(&code.to_text()).unwrap().temporary_id(),
+        code.temporary_id()
     );
     // The bundle the code names is already at the node (N0), and it is the one
     // the code's fingerprint pins.
     let (_connection, verified) = existing_device_verifies(code).await;
-    assert_eq!(verified.account_id().as_bytes(), code.account_id());
+    assert_eq!(verified.temporary_id().as_bytes(), code.temporary_id());
     assert_eq!(&verified.fingerprint(), code.fingerprint());
 }
 
@@ -283,7 +286,7 @@ async fn completing_withdraws_the_invitation_and_the_code_works_no_more() {
         .await
         .unwrap();
     assert_eq!(
-        later.fetch_linking_bundle(code.account_id()).await.err(),
+        later.fetch_linking_bundle(code.temporary_id()).await.err(),
         Some(TransportError::Rejected(ErrorCode::Denied))
     );
     assert_eq!(
@@ -318,7 +321,7 @@ async fn cancelling_withdraws_the_invitation_at_the_node() {
         .await
         .unwrap();
     assert_eq!(
-        node.fetch_linking_bundle(code.account_id()).await.err(),
+        node.fetch_linking_bundle(code.temporary_id()).await.err(),
         Some(TransportError::Rejected(ErrorCode::Denied))
     );
 }
@@ -329,7 +332,7 @@ async fn a_cancelled_invitation_does_not_reset_the_publish_rate() {
     let address = node.address();
     // The publish rate is the node's, apart from the bundles it holds: closing
     // the invitation does not give the hour's one publish back. (The per-prefix
-    // cap of live bundles cannot be filled from here: the temporary account is
+    // cap of live bundles cannot be filled from here: the temporary id is
     // random, so two invitations do not share a prefix on demand.)
     let first = publish(&address, Arc::new(SystemClock)).await;
     first.cancel().await.unwrap();
@@ -391,7 +394,7 @@ async fn at_the_end_of_the_grace_the_invitation_is_wiped_and_closed() {
         .await
         .unwrap();
     assert_eq!(
-        node.fetch_linking_bundle(code.account_id()).await.err(),
+        node.fetch_linking_bundle(code.temporary_id()).await.err(),
         Some(TransportError::Rejected(ErrorCode::Denied))
     );
 }
@@ -414,18 +417,18 @@ async fn a_denied_read_restarts_the_invitation_with_new_values() {
         .store(true, Ordering::SeqCst);
     assert_eq!(invitation.poll().await.unwrap(), PollOutcome::Restarted);
     let new = invitation.code().unwrap().clone();
-    assert_ne!(new.account_id(), old.account_id());
+    assert_ne!(new.temporary_id(), old.temporary_id());
     assert_ne!(new.nonce(), old.nonce());
     assert_ne!(new.fingerprint(), old.fingerprint());
     assert_eq!(new.node_peer_id(), old.node_peer_id());
     // The new invitation is published (N0) and works; the old one is gone.
     let (_connection, verified) = existing_device_verifies(&new).await;
-    assert_eq!(verified.account_id().as_bytes(), new.account_id());
+    assert_eq!(verified.temporary_id().as_bytes(), new.temporary_id());
     let mut node = connect_to_node(&Libp2pConnector, old.node_address())
         .await
         .unwrap();
     assert_eq!(
-        node.fetch_linking_bundle(old.account_id()).await.err(),
+        node.fetch_linking_bundle(old.temporary_id()).await.err(),
         Some(TransportError::Rejected(ErrorCode::Denied))
     );
     existing_device_puts(&new, 0xC3).await;

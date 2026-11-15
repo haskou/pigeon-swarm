@@ -3,7 +3,7 @@
 //! that the node holds it, before anything is written to disk (spec section
 //! 3.5, flow F08).
 
-use pigeon_core::own_list::VerifiedOwnList;
+use pigeon_core::{account::seed_account_keys, own_list::VerifiedOwnList};
 use pigeon_crypto::{
     account::AccountId,
     identity_records::{device_list::DeviceSet, identity_doc::VerifiedIdentityDoc},
@@ -116,14 +116,11 @@ pub async fn begin_recovery_in<C: DirectoryConnector>(
     environment: DraftEnvironment,
 ) -> Result<RecoveryCandidate, RecoveryError> {
     let seed = Seed::parse_typed(typed_seed)?;
-    let identity = seed.identity().map_err(SdkError::from)?;
-    let account_id = AccountId::of(&identity.public_key().map_err(SdkError::from)?);
-    // The PQ key is pinned to the one the seed derives, so a served document
-    // can only be the account's own (ADR 0012 section 2.8).
-    let identity_pq = seed
-        .identity_pq()
-        .and_then(|key| key.public_key())
-        .map_err(SdkError::from)?;
+    // The account and the pinned PQ key are the seed pair's, so a served
+    // document can only be the account's own (ADR 0012 section 2.8).
+    let own_keys = seed_account_keys(&seed).map_err(SdkError::from)?;
+    let account_id = *own_keys.account_id();
+    let identity_pq = own_keys.identity_pq_public_key();
 
     let node = connector.connect_directory(node_address).await?;
     let mut directory = DirectoryClient::new(node);
@@ -133,7 +130,7 @@ pub async fn begin_recovery_in<C: DirectoryConnector>(
         .await?
         .ok_or(RecoveryError::NoIdentity)?;
     let identity_doc =
-        verify_identity_doc(&identity_doc_bytes, &account_id, Some(&identity_pq), None)
+        verify_identity_doc(&identity_doc_bytes, &account_id, Some(identity_pq), None)
             .map_err(identity_doc_error)?;
 
     // An account with an IdentityDoc has a DeviceList (ADR 0014 section 2.4

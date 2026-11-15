@@ -27,8 +27,10 @@ use std::{
 
 use pigeon_core::account::Account;
 use pigeon_crypto::{
+    account::AccountId,
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_bundle::VerifiedDeviceBundle,
     identity_records::{
         RecordSigner,
         device_list::{DeviceSet, DeviceStatus, VerifiedDeviceList},
@@ -40,14 +42,13 @@ use pigeon_crypto::{
 use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    DeviceIdentity, Libp2pConnector, PeerPins, Profile, ProfileError, PublishRequest,
-    RecoveryError, begin_recovery,
+    DeviceIdentity, Libp2pConnector, Profile, ProfileError, PublishRequest, RecoveryError,
+    begin_recovery,
     directory::{DirectoryClient, FetchKind},
     error::{SdkError, TransportError},
     new_device_draft::DraftEnvironment,
     port::{DirectoryConnector, DirectoryNode, ViaClient},
     recovery::{MAX_LISTING_ATTEMPTS, begin_recovery_in},
-    resolve_peer,
 };
 use support::displayed_seed::{SeedTexts, confirm_new_identity, new_seed_texts};
 use support::node_process::NodeProcess;
@@ -160,8 +161,37 @@ fn account_of(seed: &str) -> Account {
 const READER_SEED: &str = "readerreaderreaderreaderreaderreaderreaderreaderreaderreader0123";
 
 /// The account that resolves the devices of these tests as a peer.
-fn reader() -> pigeon_crypto::account::AccountId {
+fn reader() -> AccountId {
     account_of(READER_SEED).account_id().unwrap()
+}
+
+/// Device `device` of `account_id` as a stranger resolves it from the node at
+/// `address`, through the public verifiers and in their order (ADR 0014
+/// sections 2.5 to 2.7): the `IdentityDoc` of the account, the `DeviceList`
+/// under its keys, the active holder of the id in that list, and last the
+/// bundle, verified for that holder. It spends a one-time prekey.
+async fn resolved_device(
+    address: &str,
+    account_id: &AccountId,
+    device: DeviceId,
+) -> VerifiedDeviceBundle {
+    let mut directory = directory_of(address).await;
+    let account = *account_id.as_bytes();
+    let doc_bytes = directory
+        .fetch_record(FetchKind::IdentityDoc, account)
+        .await
+        .unwrap();
+    let doc = VerifiedIdentityDoc::verify(&doc_bytes, account_id, None, None).unwrap();
+    let list_bytes = directory
+        .fetch_device_list(account)
+        .await
+        .unwrap()
+        .of_contact(&reader())
+        .unwrap();
+    let list = VerifiedDeviceList::verify(&list_bytes, doc.keys(), None).unwrap();
+    let holder = list.active_device(device).unwrap();
+    let fetched = directory.fetch_bundle(account, device.get()).await.unwrap();
+    VerifiedDeviceBundle::verify(&fetched.bundle, doc.keys(), &holder).unwrap()
 }
 
 /// Signs a `DeviceList` of the account of `seed` at `version` with `devices`
@@ -651,18 +681,9 @@ async fn a_second_device_recovers_the_account_and_is_listed_under_id_two_with_it
     assert_eq!(own.device_list().version(), 2);
     // Both devices resolve as peers: the bundle of the new one verifies under
     // the key the list names for id 2, and the first device is untouched.
-    let mut directory_client = directory_of(&address).await;
     let account_id = account_of(&first.seed).account_id().unwrap();
     for device in [1, 2] {
-        let resolved = resolve_peer(
-            &mut directory_client,
-            &account_id,
-            id(device),
-            &PeerPins::default(),
-            &reader(),
-        )
-        .await
-        .unwrap();
+        let resolved = resolved_device(&address, &account_id, id(device)).await;
         assert_eq!(resolved.device().device_id(), id(device));
     }
     // The profile kept the id it was made with: reopening it as another
@@ -872,15 +893,12 @@ async fn the_id_of_a_revoked_first_device_is_taken_again_and_its_key_stays_revok
         list.devices().status(&first_key),
         Some(DeviceStatus::Revoked(id(1)))
     );
-    let resolved = resolve_peer(
-        &mut directory_of(&address).await,
+    let resolved = resolved_device(
+        &address,
         &account_of(&first.seed).account_id().unwrap(),
         id(1),
-        &PeerPins::default(),
-        &reader(),
     )
-    .await
-    .unwrap();
+    .await;
     assert_ne!(*resolved.device().key(), first_key);
 }
 

@@ -3,7 +3,7 @@
 //! device publishes a signed bundle and a batch of one-time prekeys, a node
 //! verifies both against its join of the `DeviceList`s, and a sender starts a
 //! PQXDH session from the verified bundle, with a one-time prekey or without
-//! one. Real libsignal, `XEdDSA` and ML-DSA-65 keys; no doubles.
+//! one. Real libsignal, `XEdDSA` and ML-DSA-87 keys; no doubles.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -104,8 +104,10 @@ impl Account {
     ) -> Result<pigeon_crypto::session::first_message::BoundFirstMessage, BindingError> {
         open_first_with(
             &self.identity,
+            &self.keys(),
             self.device_key.public_key().expect("public"),
             prekeys,
+            &initiator.keys(),
             &initiator.as_contact(),
             &Vec::new(),
             ciphertext,
@@ -133,7 +135,8 @@ fn publish(bob: &Account, one_time_count: usize, keep_one_time: bool) -> Publish
     if keep_one_time {
         private.add_one_time_prekeys(private_one_time);
     }
-    let bundle = sign_device_bundle(&bob.device_key, 1, &static_bundle).expect("bundle");
+    let bundle =
+        sign_device_bundle(&bob.device_key, &bob.keys(), 1, &static_bundle).expect("bundle");
     let account_id = *bob.keys().account_id();
     let batch = sign_prekey_batch(
         &bob.device_key,
@@ -192,6 +195,7 @@ fn session_round_trip(
 ) {
     let mut alice_session = Session::initiate_to_device_with_registration_id(
         &alice.identity,
+        &alice.keys(),
         device(1),
         RegistrationId::generate(),
         &bob.as_contact(),
@@ -265,6 +269,7 @@ fn the_first_message_uses_the_one_time_prekey_it_names() {
     let bundle = fetched(&bob, &published.bundle);
     let mut alice_session = Session::initiate_to_device_with_registration_id(
         &alice.identity,
+        &alice.keys(),
         device(1),
         RegistrationId::generate(),
         &bob.as_contact(),
@@ -303,6 +308,7 @@ fn a_bundle_verified_for_one_holder_of_an_id_is_refused_for_the_next_holder() {
     assert_eq!(
         Session::initiate_to_device_with_registration_id(
             &alice.identity,
+            &alice.keys(),
             device(1),
             RegistrationId::generate(),
             &new_holder,

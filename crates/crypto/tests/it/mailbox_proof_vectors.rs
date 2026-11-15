@@ -14,9 +14,11 @@
 use crate::support;
 
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::claim::ClaimedPqKeyHash;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity::IdentityPublicKey;
+use pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use pigeon_crypto::intro_read_proof::IntroReadProof;
 use pigeon_crypto::mailbox_key::MailboxPublicKey;
 use pigeon_crypto::mailbox_proof::MailboxProofError;
@@ -202,20 +204,29 @@ fn every_read_negative_vector_is_refused_with_the_oracle_error() {
 
 struct IntroParts {
     key: DeviceAuthPublicKey,
+    /// The `AccountId` v2 of the row's identity key and raw `pq_key_hash`
+    /// input (spec section 3.13.7), built here and equal to the oracle's bytes.
     account: AccountId,
     device: DeviceId,
     peer: Vec<u8>,
     nonce: ChallengeNonce,
 }
 
-fn intro_parts(entry: &Value) -> IntroParts {
+/// The v2 account of a row: its identity key with its raw `pq_key_hash` input.
+/// The vector inputs are no verified keys, so the account is the one a claim
+/// names (`ClaimedPqKeyHash::claimed_account`), the same 86-byte hash.
+fn claimed_account_of(entry: &Value) -> AccountId {
     let identity =
         IdentityPublicKey::from_serialized(&bytes(entry, "identity_public_key")).expect("identity");
-    let account = AccountId::of(&identity);
+    ClaimedPqKeyHash::from_bytes(array(entry, "pq_key_hash")).claimed_account(&identity)
+}
+
+fn intro_parts(entry: &Value) -> IntroParts {
+    let account = claimed_account_of(entry);
     assert_eq!(
         account.as_bytes().as_slice(),
         bytes(entry, "account_id"),
-        "the account id is the oracle hash"
+        "the account id is the oracle's AccountId v2 of the row's inputs"
     );
     IntroParts {
         key: DeviceAuthPublicKey::from_serialized(&bytes(entry, "device_public_key")).expect("key"),
@@ -332,6 +343,52 @@ fn every_intro_read_negative_vector_is_refused_with_the_oracle_error() {
             .map_or_else(error_name, |()| "accepted".to_owned());
         assert_eq!(raw_answer, text(entry, "expect"), "{id}: raw account bytes");
     }
+}
+
+/// The one temporary-id row: a proof signed over the linking temporary id of an
+/// identity key (the account of a linking queue, checked over raw bytes) does
+/// not verify for the v2 account of the same key, typed or raw.
+#[test]
+fn a_temporary_id_intro_proof_does_not_verify_for_the_v2_account_of_the_same_key() {
+    let file = vector_file();
+    let rows = entries(&file, "intro_temporary_id_proofs");
+    assert_eq!(rows.len(), 1, "one temporary-id row");
+    let entry = &rows[0];
+    assert_eq!(text(entry, "account_kind"), "linking-temporary-id");
+    let identity =
+        IdentityPublicKey::from_serialized(&bytes(entry, "identity_public_key")).expect("identity");
+    let temporary = bytes(entry, "account_id");
+    assert_eq!(
+        LinkingTemporaryId::of(&identity).as_bytes().as_slice(),
+        temporary,
+        "the row's id is the temporary id of its identity key"
+    );
+    let v2_account = claimed_account_of(entry);
+    assert_eq!(
+        v2_account.as_bytes().as_slice(),
+        bytes(entry, "v2_account_id")
+    );
+    assert_ne!(v2_account.as_bytes().as_slice(), temporary);
+    let key =
+        DeviceAuthPublicKey::from_serialized(&bytes(entry, "device_public_key")).expect("key");
+    let peer = bytes(entry, "node_peer_id");
+    let device = DeviceId::new(u8::try_from(entry["device_id"].as_u64().expect("id")).expect("u8"))
+        .expect("device id");
+    let nonce = ChallengeNonce::new(array(entry, "nonce"));
+    let proof = IntroReadProof::from_bytes(&bytes(entry, "signature")).expect("64 bytes");
+    assert_eq!(
+        proof.verify_for_account_bytes(&key, &peer, &temporary, device, &nonce),
+        Ok(()),
+        "the proof verifies for the temporary id"
+    );
+    assert_eq!(
+        proof.verify(&key, &peer, &v2_account, device, &nonce),
+        Err(MailboxProofError::InvalidSignature)
+    );
+    assert_eq!(
+        proof.verify_for_account_bytes(&key, &peer, v2_account.as_bytes(), device, &nonce),
+        Err(MailboxProofError::InvalidSignature)
+    );
 }
 
 // ----------------------------------------------------------------------------- write grants

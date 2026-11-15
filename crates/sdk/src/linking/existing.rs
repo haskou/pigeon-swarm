@@ -226,7 +226,7 @@ impl ExistingDevice {
             target,
             nonce,
         } = offer;
-        if self.sent.contains(bundle.account_id(), now) {
+        if self.sent.contains(bundle.temporary_id(), now) {
             return Err(LinkingError::AlreadyProvisioned);
         }
         check_bundle_age(bundle.created_at_ms(), now_ms(self.clock.as_ref())?)?;
@@ -244,7 +244,7 @@ impl ExistingDevice {
             Arc::clone(&self.clock),
         )?;
         let ticket = node.reserve_linking_intro(&bundle, permit).await?;
-        self.sent.record(bundle.account_id(), now);
+        self.sent.record(bundle.temporary_id(), now);
         put_until_stored(
             &mut node,
             &bundle,
@@ -266,7 +266,7 @@ impl ExistingDevice {
             own_account,
             own_device: own.account.device_id(),
             session: sealed.session,
-            temporary_account: *bundle.account_id(),
+            temporary_id: *bundle.temporary_id(),
             temporary_identity_key: *bundle.identity_public_key(),
             temporary_device_key: *bundle.device_auth_public_key(),
             sent_at: self.monotonic.now(),

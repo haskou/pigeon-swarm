@@ -363,14 +363,13 @@ fn intro_requests_are_denied_and_touch_nothing_without_an_intro_service() {
 #[test]
 fn both_confirm_kinds_are_denied_on_a_service_without_their_handlers_and_delete_nothing() {
     use pigeon_crypto::{
-        account::AccountId,
         device::DeviceId,
         device_auth::DeviceAuthKey,
-        identity::IdentityPublicKey,
         intro_confirm_proof::IntroConfirmProof,
         mailbox_confirm_proof::{MailboxConfirmProof, confirm_digest},
         mailbox_key::MailboxKey,
         mailbox_write_proof::BlobDigest,
+        mothers,
     };
     use pigeon_proto::mailbox_v1::{
         ConfirmIntro, ConfirmMailbox, IntroBlobName, IntroBlobNames, MailboxBlobDigests,
@@ -395,9 +394,7 @@ fn both_confirm_kinds_are_denied_on_a_service_without_their_handlers_and_delete_
     assert_eq!(node.store.blob_count(&mailbox_id).unwrap(), 1);
 
     let device_key = DeviceAuthKey::generate_for_tests().unwrap();
-    let identity =
-        IdentityPublicKey::from_serialized(&device_key.public_key().unwrap().serialize()).unwrap();
-    let account = AccountId::of(&identity);
+    let account = *mothers::account_keys_a().unwrap().account_id();
     let device = DeviceId::new(1).unwrap();
     let nonce = ChallengeNonce::new([0x2a; 32]);
     let names = IntroBlobNames::new(vec![IntroBlobName::new([0x4e; 32])]).unwrap();

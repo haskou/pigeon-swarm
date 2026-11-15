@@ -26,28 +26,34 @@
 //! Import refuses ([`SessionRecordError::Refused`]) a record that is empty, has a
 //! byte off the closed list, is too short for the address, names another address,
 //! does not parse, is not canonical, has no current state, is below the session
-//! floor (`floor`), or holds an identity key that is not the account's its addresses
-//! name. All of these count as no record (R2). A store that cannot be read is a
+//! floor (`floor`), or holds a local identity key that is not this account's or a
+//! remote identity key that is not the peer's verified key (byte equality with the
+//! keys of verified state, never a hash of a key against an address: under
+//! `AccountId` v2 one classical key belongs to many accounts). All of these count
+//! as no record (R2). A store that cannot be read is a
 //! different thing and is never turned into an empty answer ([`SessionStoreFailure`]).
 
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use libsignal_protocol::{ProtocolAddress, SessionRecord, SessionStore};
+use libsignal_protocol::{ProtocolAddress, SessionStore};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
+use self::import::{ExpectedIdentities, parse};
 use super::Session;
 use super::binding::Initiation;
-use super::provenance::{Provenance, SessionProvenance};
+use super::peer::{SessionPeer, own_account};
+use super::provenance::SessionProvenance;
 use crate::account::AccountId;
-use crate::address::{device_address, device_key_hash, names_identity, protocol_address};
+use crate::address::{device_address, device_key_hash, protocol_address};
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
 use crate::error::{CryptoError, internal};
-use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
+use crate::identity::IdentityPrivateKey;
+use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
 use crate::ready::run_ready;
 use crate::registration_id::RegistrationId;
@@ -234,12 +240,6 @@ impl StoredSnapshot {
     }
 }
 
-/// A record that passed every check of the import.
-struct ParsedRecord {
-    provenance: Provenance,
-    state: SessionRecord,
-}
-
 /// The address field of a record for `remote`, `None` for an address that is not
 /// a device address (an account-only session).
 fn address_field(remote: &ProtocolAddress) -> Option<[u8; ADDRESS_FIELD_BYTES]> {
@@ -251,53 +251,6 @@ fn address_field(remote: &ProtocolAddress) -> Option<[u8; ADDRESS_FIELD_BYTES]> 
     field[0] = u8::from(remote.device_id());
     field[1..].copy_from_slice(name);
     Some(field)
-}
-
-/// Every check of the import (the list is in the documentation of this module).
-fn parse(
-    bytes: &[u8],
-    local: &ProtocolAddress,
-    remote: &ProtocolAddress,
-) -> Result<ParsedRecord, SessionRecordError> {
-    let (byte, rest) = bytes.split_first().ok_or(SessionRecordError::Refused)?;
-    let provenance = Provenance::from_record_byte(*byte).ok_or(SessionRecordError::Refused)?;
-    let (address, serialized) = rest
-        .split_at_checked(ADDRESS_FIELD_BYTES)
-        .ok_or(SessionRecordError::Refused)?;
-    if address_field(remote).is_none_or(|expected| expected != address) {
-        return Err(SessionRecordError::Refused);
-    }
-    let state = SessionRecord::deserialize(serialized).map_err(|_| SessionRecordError::Refused)?;
-    let again = Zeroizing::new(state.serialize().map_err(|_| SessionRecordError::Refused)?);
-    if again.as_slice() != serialized {
-        return Err(SessionRecordError::Refused);
-    }
-    check_identities(&state, local, remote).and_then(|()| super::floor::require(&state))?;
-    Ok(ParsedRecord { provenance, state })
-}
-
-/// The record has a current state, and its two identity keys are canonical and
-/// are the ones the two addresses name.
-fn check_identities(
-    state: &SessionRecord,
-    local: &ProtocolAddress,
-    remote: &ProtocolAddress,
-) -> Result<(), SessionRecordError> {
-    let local_key = state
-        .local_identity_key_bytes()
-        .map_err(|_| SessionRecordError::Refused)?;
-    let remote_key = state
-        .remote_identity_key_bytes()
-        .map_err(|_| SessionRecordError::Refused)?
-        .ok_or(SessionRecordError::Refused)?;
-    for (address, key) in [(local, &local_key), (remote, &remote_key)] {
-        let key =
-            IdentityPublicKey::from_serialized(key).map_err(|_| SessionRecordError::Refused)?;
-        if !names_identity(address, &key) {
-            return Err(SessionRecordError::Refused);
-        }
-    }
-    Ok(())
 }
 
 impl Session {
@@ -329,14 +282,15 @@ impl Session {
     }
 
     /// The session a stored record holds, for `remote`, the device whose row it
-    /// was read from. It takes the record's provenance byte and can send and
-    /// decrypt on its states. It never opens a `PreKeySignalMessage`: those go
-    /// through `first_message::UnboundFirstMessage`, with this session as the
-    /// held one.
+    /// was read from, with its account's verified identity key. It takes the
+    /// record's provenance byte and can send and decrypt on its states. It never
+    /// opens a `PreKeySignalMessage`: those go through
+    /// `first_message::UnboundFirstMessage`, with this session as the held one.
     ///
-    /// The identity of the remote device is not pinned here: the checks of the
-    /// import held it against the address, and the identity store takes it again
-    /// at the first use, under the same rule (`keys::store`).
+    /// `own_keys` are this account's keys (`RecordSigner::new` over the own seed
+    /// pair). The record's local identity must be their classical key and its
+    /// remote identity the key of `remote`; the identity store then trusts that
+    /// key alone at the device's address (`keys::store`).
     ///
     /// A `0x02` record may hold a state started here that was not answered yet,
     /// so it remembers `remote` as the responder of the binding (I1, I2); the
@@ -345,21 +299,34 @@ impl Session {
     /// # Errors
     ///
     /// [`SessionRecordError::Refused`] for a record that counts as no record;
-    /// [`SessionRecordError::Crypto`] otherwise.
+    /// [`SessionRecordError::Crypto`] with [`CryptoError::UnpairedIdentityKeys`]
+    /// if `own_keys` are not the keys of `own`, and otherwise.
     pub fn import_record(
         own: &IdentityPrivateKey,
+        own_keys: &AccountKeys,
         own_device_id: DeviceId,
         registration_id: RegistrationId,
-        remote: &RemoteDevice,
+        remote: &SessionPeer,
         record: ExportedSessionRecord,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, SessionRecordError> {
-        let own_account = AccountId::of(&own.public_key()?);
+        let own_account = own_account(own, own_keys)?;
         let local = protocol_address(&own_account, own_device_id)?;
-        let address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
+        let address = remote.address()?;
         let bytes = record.bytes;
-        let parsed = parse(&bytes, &local, &address)?;
-        let mut session = Self::empty(own, registration_id.get(), local, address, clock);
+        let expected = ExpectedIdentities {
+            local: own_keys.identity_public_key(),
+            remote: remote.identity_key(),
+        };
+        let parsed = parse(&bytes, &address, expected)?;
+        let mut session = Self::empty(
+            own,
+            registration_id.get(),
+            local,
+            address,
+            *remote.identity_key(),
+            clock,
+        );
         run_ready(
             session
                 .sessions
@@ -369,7 +336,7 @@ impl Session {
         .map_err(internal)?;
         if parsed.provenance.current() == SessionProvenance::SendReady {
             session.initiation = Some(Initiation {
-                responder: remote.into(),
+                responder: remote.device().into(),
                 own_account,
                 own_device: own_device_id,
             });
@@ -416,10 +383,17 @@ impl Session {
     }
 
     /// Whether `stored`, as the store holds it now, is the record this session
-    /// descends from. A record the import refuses counts as no record (R2).
+    /// descends from. A record the import refuses counts as no record (R2),
+    /// under the identity keys this session holds.
     fn descends_from(&self, stored: Option<&ExportedSessionRecord>) -> bool {
-        let importable =
-            stored.filter(|record| parse(&record.bytes, &self.local, &self.remote).is_ok());
+        let local = self.identity.local_public_key();
+        let expected = match (&local, self.identity.expected_key(&self.remote)) {
+            (Ok(local), Some(remote)) => Some(ExpectedIdentities { local, remote }),
+            _ => None,
+        };
+        let importable = stored.filter(|record| {
+            expected.is_some_and(|expected| parse(&record.bytes, &self.remote, expected).is_ok())
+        });
         match (&self.stored_snapshot.0, importable) {
             (None, None) => true,
             (Some(snapshot), Some(record)) => {
@@ -429,6 +403,8 @@ impl Session {
         }
     }
 }
+
+mod import;
 
 #[cfg(test)]
 mod tests;

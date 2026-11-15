@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A contact learns the tombstones of a `DeviceList` below the one it holds
 //! (ADR 0011 section 2.6, merge list, point 6, card PS-347; the client side of ADR 0014
-//! section 2.4), through the public API with real `XEdDSA` and ML-DSA-65 keys,
+//! section 2.4), through the public API with real `XEdDSA` and ML-DSA-87 keys,
 //! real device keys and real signatures; no doubles. "No signature work" is
 //! shown the way a caller sees it: a list whose signatures are corrupted gets
 //! the answer it would get if no signature were looked at.
@@ -155,7 +155,7 @@ fn corrupt_classical(bytes: &[u8]) -> Vec<u8> {
     .expect("encodes")
 }
 
-/// A corrupted copy of the list: one bit of the ML-DSA-65 signature flipped.
+/// A corrupted copy of the list: one bit of the ML-DSA-87 signature flipped.
 fn corrupt_post_quantum(bytes: &[u8]) -> Vec<u8> {
     let signed = Signed::<DeviceList>::decode(bytes).expect("decodes");
     let mut post_quantum = Box::new(*signed.signature.post_quantum());

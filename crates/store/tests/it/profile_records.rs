@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
@@ -83,9 +84,14 @@ fn reopen(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Data
     Database::open(path, &open_database_key(root_key, wrapped).unwrap()).unwrap()
 }
 
+/// The account of `seed`, from the product signer over its two keys.
 fn account_of(seed: &[u8]) -> AccountId {
-    let identity = Seed::from_provisioning(seed).unwrap().identity().unwrap();
-    AccountId::of(&identity.public_key().unwrap())
+    let seed = Seed::from_provisioning(seed).unwrap();
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    *RecordSigner::new(&identity, &identity_pq)
+        .unwrap()
+        .keys()
+        .account_id()
 }
 
 #[test]
@@ -345,5 +351,9 @@ fn a_malformed_sealed_seed_record_is_an_error() {
 }
 
 fn account_of_seed(seed: &Seed) -> AccountId {
-    AccountId::of(&seed.identity().unwrap().public_key().unwrap())
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    *RecordSigner::new(&identity, &identity_pq)
+        .unwrap()
+        .keys()
+        .account_id()
 }

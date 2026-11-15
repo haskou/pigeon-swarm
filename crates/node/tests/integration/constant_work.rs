@@ -83,10 +83,8 @@ use common::{
 use libp2p::PeerId;
 use linking_witness::Temporary;
 use pigeon_crypto::{
-    device::DeviceId,
     device_auth::DeviceAuthKey,
     identity_records::device_join::stand_in::StandInDeviceJoin,
-    intro_read_proof::IntroReadProof,
     mailbox_confirm_proof::{MailboxConfirmProof, confirm_digest},
     mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
@@ -496,21 +494,12 @@ impl<'a> ReadTarget<'a> {
     /// `TemporaryIdentity::sign_intro_read` signs, the wrong one is a fresh key
     /// signing for the same account bytes.
     fn temporary(temporary: &'a Temporary, wrong_key: &'a DeviceAuthKey) -> Self {
-        let account = temporary.identity.account_id();
         Self {
             account_bytes: temporary.id(),
             device_id: INTRO_DEVICE_ID,
             right_proof: Box::new(move |node, nonce| temporary.read_proof(node, nonce)),
             wrong_proof: Box::new(move |node, nonce| {
-                *IntroReadProof::sign(
-                    wrong_key,
-                    &node.to_bytes(),
-                    &account,
-                    DeviceId::new(INTRO_DEVICE_ID).unwrap(),
-                    nonce,
-                )
-                .unwrap()
-                .as_bytes()
+                temporary.foreign_read_proof(wrong_key, INTRO_DEVICE_ID, node, nonce)
             }),
         }
     }

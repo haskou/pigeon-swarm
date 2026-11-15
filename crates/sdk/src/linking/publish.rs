@@ -96,7 +96,7 @@ async fn publish_at<C: LinkingConnector>(
     let code = identity.with_nonce(|nonce| {
         LinkingCode::new(
             address,
-            &identity.account_id(),
+            &identity.temporary_id(),
             bundle.fingerprint(),
             *nonce,
         )

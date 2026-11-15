@@ -9,14 +9,15 @@ use pigeon_proto::directory::OneTimePrekey;
 
 use super::Session;
 use super::binding::Initiation;
+use super::peer::own_account;
 use super::provenance::Provenance;
-use crate::account::AccountId;
 use crate::address::{device_address, protocol_address};
 use crate::clock::Clock;
 use crate::device::DeviceId;
 use crate::device_bundle::VerifiedDeviceBundle;
 use crate::error::{CryptoError, DirectoryError};
 use crate::identity::IdentityPrivateKey;
+use crate::identity_records::AccountKeys;
 use crate::identity_records::device_list::RemoteDevice;
 use crate::random::AbortingRng;
 use crate::registration_id::RegistrationId;
@@ -38,6 +39,11 @@ impl Session {
     /// later reused by a new key, this session is never found for the new
     /// device.
     ///
+    /// `own_keys` are this account's keys (`RecordSigner::new` over the own
+    /// seed pair, so their classical key is the public half of `own`): the
+    /// account the binding names for this side. The identity key this session
+    /// trusts for `remote` is the one `bundle` was verified with.
+    ///
     /// `one_time_prekey` is the one the node handed out, or `None` when its
     /// pool was empty (ADR 0014 section 2.7). `registration_id` is the
     /// device's own (spec §3.2): created once, kept with the device state and
@@ -48,12 +54,20 @@ impl Session {
     /// [`CryptoError::InvalidBundle`] if `bundle` was verified for another
     /// device than `remote` (a different id, or the same id under another key:
     /// a bundle that went stale when the list changed) or `one_time_prekey` is
-    /// not a canonical key; [`CryptoError::Internal`] otherwise.
+    /// not a canonical key; [`CryptoError::UnpairedIdentityKeys`] if `own_keys`
+    /// are not the keys of `own`; [`CryptoError::Internal`] otherwise.
     ///
     /// [`VerifiedDeviceList::active_device`]: crate::identity_records::device_list::VerifiedDeviceList::active_device
     /// [`VerifiedDeviceBundle::verify`]: crate::device_bundle::VerifiedDeviceBundle::verify
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the own key, the own account keys, the own device id and registration id, \
+                  the remote device, its verified bundle, the one-time prekey and the clock are \
+                  separate inputs, each checked on its own"
+    )]
     pub fn initiate_to_device_with_registration_id(
         own: &IdentityPrivateKey,
+        own_keys: &AccountKeys,
         own_device_id: DeviceId,
         registration_id: RegistrationId,
         remote: &RemoteDevice,
@@ -64,6 +78,7 @@ impl Session {
         if bundle.device() != remote {
             return Err(CryptoError::InvalidBundle);
         }
+        let own_account = own_account(own, own_keys)?;
         let public_bundle = bundle
             .public_bundle(one_time_prekey)
             .map_err(|error| match error {
@@ -73,16 +88,15 @@ impl Session {
         let remote_address = device_address(remote.account_id(), remote.key(), remote.device_id())?;
         let mut session = Self::initiate_at(
             own,
-            own_device_id,
             registration_id,
-            remote.account_id(),
+            protocol_address(&own_account, own_device_id)?,
             remote_address,
             &public_bundle,
             clock,
         )?;
         session.initiation = Some(Initiation {
             responder: remote.into(),
-            own_account: AccountId::of(&own.public_key()?),
+            own_account,
             own_device: own_device_id,
         });
         session.provenance = Provenance::started_from_verified_bundle(bundle);
@@ -96,7 +110,7 @@ impl Session {
     /// bundle"). A first message still goes through
     /// [`Session::session_binding`].
     ///
-    /// `own` and `own_device_id` are this device; `remote`, `bundle` and
+    /// `own`, `own_keys` and `own_device_id` are this device; `remote`, `bundle` and
     /// `one_time_prekey` are as in
     /// [`Session::initiate_to_device_with_registration_id`].
     ///
@@ -106,19 +120,22 @@ impl Session {
     /// than `remote`, `remote` is not this session's remote device (always for an
     /// account-only session), the key in `one_time_prekey` is not canonical or
     /// libsignal refuses the bundle; [`CryptoError::UntrustedIdentity`] if the
-    /// bundle's identity key is not the account's;
+    /// bundle's identity key is not the one this session trusts for `remote`
+    /// (the identity store refuses it); [`CryptoError::UnpairedIdentityKeys`]
+    /// if `own_keys` are not the keys of `own`;
     /// [`CryptoError::InvalidDeviceId`] if `own` and `own_device_id` are not the
     /// local device of this session; [`CryptoError::Internal`] otherwise. The
     /// session is unchanged in each.
     pub fn start_new_state(
         &mut self,
         own: &IdentityPrivateKey,
+        own_keys: &AccountKeys,
         own_device_id: DeviceId,
         remote: &RemoteDevice,
         bundle: &VerifiedDeviceBundle,
         one_time_prekey: Option<&OneTimePrekey>,
     ) -> Result<(), CryptoError> {
-        let own_account = AccountId::of(&own.public_key()?);
+        let own_account = own_account(own, own_keys)?;
         if protocol_address(&own_account, own_device_id)? != self.local {
             return Err(CryptoError::InvalidDeviceId);
         }
@@ -133,9 +150,6 @@ impl Session {
                 DirectoryError::InvalidKey => CryptoError::InvalidBundle,
                 _ => CryptoError::Internal,
             })?;
-        if AccountId::of(public_bundle.identity_key()) != *remote.account_id() {
-            return Err(CryptoError::UntrustedIdentity);
-        }
         let mut rng = AbortingRng;
         self.process_bundle(&public_bundle, &mut rng)?;
         self.initiation = Some(Initiation {

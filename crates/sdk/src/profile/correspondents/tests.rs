@@ -199,7 +199,7 @@ fn the_carried_accounts_are_strictly_ascending_whatever_the_order_they_were_acce
     assert_eq!(skipped, 0);
 }
 
-/// The ML-DSA-65 key of the account of `seed`, as the key of another identity.
+/// The ML-DSA-87 key of the account of `seed`, as the key of another identity.
 fn pq_key_of(seed: &[u8; 64]) -> PqKeyBytes {
     *Account::from_seed_bytes(seed, RegistrationId::generate())
         .unwrap()

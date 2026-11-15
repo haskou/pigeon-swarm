@@ -16,7 +16,7 @@ use pigeon_core::{
     envelope::{ENVELOPE_HEADER_BYTES, Envelope, EnvelopeError},
     error::CoreError,
     frame::{self, FRAME_OVERHEAD_BYTES, FRAME_VERSION, FrameError},
-    inbox::Inbox,
+    inbox::{Inbox, ReceivingDevice},
     outbound::SendingDevice,
     own_list::{OwnListChange, VerifiedJoin, VerifiedOwnList, sign_own_list},
     padding::{
@@ -27,23 +27,26 @@ use pigeon_core::{
     registration::{first_records, network_ids},
 };
 use pigeon_crypto::{
+    account::claim::ClaimedPqKeyHash,
     device_auth::DeviceAuthKey,
     identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
     registration_id::RegistrationId,
     session::{Session, binding::SessionBinding},
 };
+use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
 use support::{
     ALICE_SEED, BOB_SEED, MALLORY_SEED, Peer, Refused, TEXT_ENVELOPE_OVERHEAD, TestClock, clock,
     held_sessions, open_first, peer, peer_holding, start, text_envelope,
 };
 
-// What the ADR 0011 section 2.6 "Size" block measures, written out so that a
-// change to a record or to the frame shows up here first.
+// What the spec (section 3.11) and the ADR 0011 section 2.6 "Size" block
+// measure for ML-DSA-87 identity keys (2 592-byte key, 4 627-byte signature),
+// written out so that a change to a record or to the frame shows up here first.
 
-/// The `IdentityDoc` of one 8-byte network id: 5 406 plus the id.
-const IDENTITY_DOC_BYTES: usize = 5_414;
-/// The `DeviceList` of two listed devices: 3 414 plus 39 per entry.
-const DEVICE_LIST_BYTES: usize = 3_492;
+/// The `IdentityDoc` of one 8-byte network id: 7 364 plus the id.
+const IDENTITY_DOC_BYTES: usize = 7_372;
+/// The `DeviceList` of two listed devices: 4 732 plus 39 per entry.
+const DEVICE_LIST_BYTES: usize = 4_810;
 /// The frame without its payload: the two records and the 73 bytes around them.
 const FRAME_WITHOUT_PAYLOAD_BYTES: usize =
     IDENTITY_DOC_BYTES + DEVICE_LIST_BYTES + FRAME_OVERHEAD_BYTES;
@@ -124,16 +127,73 @@ fn bucket_of(sealed: &[u8]) -> usize {
         .expect("a sealed fits the largest bucket")
 }
 
+/// The payload room of a frame in the padded size `index`: the padded
+/// plaintext minus the padding header and the frame without its payload.
+fn payload_room(index: usize) -> usize {
+    PADDED_PLAINTEXT_BYTES[index] - SESSION_START_HEADER_BYTES - FRAME_WITHOUT_PAYLOAD_BYTES
+}
+
 #[test]
-fn the_records_weigh_what_the_adr_measures() {
+fn the_records_weigh_what_the_spec_measures() {
     let sender = measured_sender();
     assert_eq!(sender.identity_doc.len(), IDENTITY_DOC_BYTES);
     assert_eq!(sender.device_list.len(), DEVICE_LIST_BYTES);
-    assert_eq!(FRAME_WITHOUT_PAYLOAD_BYTES, 8_979);
+    assert_eq!(FRAME_WITHOUT_PAYLOAD_BYTES, 12_255);
     // The room left in the 16 KiB bucket for the payload: 13 307 bytes of
-    // payload room minus the frame, the 4 328 bytes of the ADR.
-    let room = PADDED_PLAINTEXT_BYTES[1] - SESSION_START_HEADER_BYTES - FRAME_WITHOUT_PAYLOAD_BYTES;
-    assert_eq!(room, 4_328);
+    // payload room minus the frame, the 1 052 bytes of the spec.
+    assert_eq!(payload_room(1), 1_052);
+}
+
+/// The 67-byte envelope header sits in the 3 KiB headroom between the 13 KiB
+/// padded plaintext and the 16 KiB bucket, so it takes nothing from the
+/// payload room: a first message whose frame payload is exactly the 1 052
+/// bytes of room is stored in the 16 KiB bucket, and it arrives whole.
+#[test]
+fn a_first_message_at_full_payload_room_seals_into_the_16_kib_bucket() {
+    let sender = measured_sender();
+    let mut bob = peer(BOB_SEED, false);
+    let mut inbox = bob.inbox();
+    let text = payload_room(1) - TEXT_ENVELOPE_OVERHEAD;
+    assert_eq!(text + TEXT_ENVELOPE_OVERHEAD, 1_052);
+
+    let sealed = sender.first_message(&bob, text).unwrap();
+
+    assert!(sealed.len() <= 16_384, "{} bytes", sealed.len());
+    assert_eq!(bucket_of(&sealed), 1);
+    assert_eq!(
+        Envelope::decode(&sealed).unwrap().ciphertext.len() + ENVELOPE_HEADER_BYTES,
+        sealed.len()
+    );
+    let read = open_first(&bob, &mut inbox, &sealed, None).unwrap();
+    assert_eq!(read.plaintext.len(), text);
+}
+
+#[test]
+fn one_byte_more_moves_it_to_the_64_kib_bucket() {
+    let sender = measured_sender();
+    let bob = peer(BOB_SEED, false);
+    let text = payload_room(1) - TEXT_ENVELOPE_OVERHEAD + 1;
+
+    let sealed = sender.first_message(&bob, text).unwrap();
+
+    assert!(sealed.len() > 16_384, "{} bytes", sealed.len());
+    assert_eq!(bucket_of(&sealed), 2);
+}
+
+/// The largest session-starting message, with the 67-byte header, is still a
+/// blob a node takes (`pigeon_proto` `MAX_BLOB_BYTES`, spec section 4.5).
+#[test]
+fn the_largest_session_starting_blob_with_the_67_byte_header_fits_the_largest_blob() {
+    let sender = measured_sender();
+    let bob = peer(BOB_SEED, false);
+    let text = payload_room(PADDED_PLAINTEXT_BYTES.len() - 1) - TEXT_ENVELOPE_OVERHEAD;
+
+    let sealed = sender.first_message(&bob, text).unwrap();
+
+    assert_eq!(ENVELOPE_HEADER_BYTES, 67);
+    assert!(sealed.len() <= MAX_BLOB_BYTES, "{} bytes", sealed.len());
+    assert_eq!(bucket_of(&sealed), PADDED_PLAINTEXT_BYTES.len() - 1);
+    assert!(Envelope::decode(&sealed).is_ok());
 }
 
 #[test]
@@ -141,8 +201,8 @@ fn the_records_of_a_device_with_one_short_network_id_weigh_less_but_fill_the_sam
     let alice = peer(ALICE_SEED, false);
     let bob = peer(BOB_SEED, false);
     // One listed device and the network id "public" (6 bytes).
-    assert_eq!(alice.identity_doc.len(), 5_412);
-    assert_eq!(alice.device_list.len(), 3_453);
+    assert_eq!(alice.identity_doc.len(), 7_370);
+    assert_eq!(alice.device_list.len(), 4_771);
 
     let sealed = alice.first_message_to(&bob, b"hello");
 
@@ -158,7 +218,9 @@ fn a_session_starting_frame_never_pads_below_the_16_kib_bucket() {
     // smallest bucket, so no payload can bring a frame under the 16 KiB bucket.
     assert!(record_bytes > PADDED_PLAINTEXT_BYTES[0]);
 
-    for payload in [&b"x"[..], &[7_u8; 2_000]] {
+    // The second payload is about the whole room the 16 KiB bucket leaves
+    // these records (1 093 bytes of frame payload under ML-DSA-87 keys).
+    for payload in [&b"x"[..], &[7_u8; 1_000]] {
         let sealed = alice.first_message_to(&bob, payload);
         assert!(sealed.len() > BUCKET_BYTES[0], "{} bytes", sealed.len());
         assert_eq!(bucket_of(&sealed), 1, "{} bytes", sealed.len());
@@ -176,15 +238,12 @@ fn a_frame_goes_in_the_smallest_bucket_that_holds_it_at_every_edge() {
     let sender = measured_sender();
     let mut bob = peer(BOB_SEED, false);
     let mut inbox = bob.inbox();
-    // The largest frame payload that keeps the frame in the padded size
-    // `index`; the payload is an envelope, so its text is a little shorter.
-    let room = |index: usize| {
-        PADDED_PLAINTEXT_BYTES[index] - SESSION_START_HEADER_BYTES - FRAME_WITHOUT_PAYLOAD_BYTES
-    };
 
     // 16 KiB bucket (padded 13 KiB), 64 KiB bucket (61 KiB), 256 KiB bucket.
     for index in 1..PADDED_PLAINTEXT_BYTES.len() {
-        let largest = room(index) - TEXT_ENVELOPE_OVERHEAD;
+        // The largest frame payload that keeps the frame in the padded size
+        // `index`; the payload is an envelope, so its text is a little shorter.
+        let largest = payload_room(index) - TEXT_ENVELOPE_OVERHEAD;
         let at_the_edge = sender.first_message(&bob, largest).unwrap();
         assert_eq!(bucket_of(&at_the_edge), index, "{largest} bytes");
         let read = open_first(&bob, &mut inbox, &at_the_edge, None).unwrap();
@@ -202,7 +261,7 @@ fn a_frame_goes_in_the_smallest_bucket_that_holds_it_at_every_edge() {
         }
     }
     assert_eq!(
-        room(3) + FRAME_WITHOUT_PAYLOAD_BYTES,
+        payload_room(3) + FRAME_WITHOUT_PAYLOAD_BYTES,
         MAX_SESSION_START_PAYLOAD_BYTES
     );
 }
@@ -230,8 +289,11 @@ fn the_first_message_carries_the_senders_records_and_the_receiver_reads_them_wit
 
     let pending = inbox
         .begin_first_message(
-            &identity,
-            bob.device_key.public_key().unwrap(),
+            &ReceivingDevice::new(
+                &identity,
+                bob.account.keys().unwrap(),
+                bob.device_key.public_key().unwrap(),
+            ),
             &sealed,
             None,
             &held,
@@ -264,8 +326,11 @@ fn every_message_a_session_seals_while_session_starting_carries_the_frame() {
             let held = held_sessions(&bob, &identity, &inbox);
             let pending = inbox
                 .begin_first_message(
-                    &identity,
-                    bob.device_key.public_key().unwrap(),
+                    &ReceivingDevice::new(
+                        &identity,
+                        bob.account.keys().unwrap(),
+                        bob.device_key.public_key().unwrap(),
+                    ),
                     &sealed,
                     Some(&alice.remote),
                     &held,
@@ -274,7 +339,7 @@ fn every_message_a_session_seals_while_session_starting_carries_the_frame() {
                 .unwrap();
             assert_eq!(pending.identity_doc(), alice.identity_doc.as_slice());
             assert_eq!(pending.device_list(), alice.device_list.as_slice());
-            pending.bind(&alice.remote).unwrap()
+            pending.bind(&alice.remote_with_keys).unwrap()
         };
         // Only the first round starts a state; the next ones continue it.
         assert_eq!(bound.fresh_state().is_some(), round == 0);
@@ -366,6 +431,7 @@ fn crafted(
 ) -> Vec<u8> {
     let mut session = Session::initiate_to_device_with_registration_id(
         &alice.account.identity().unwrap(),
+        alice.account.keys().unwrap(),
         alice.account.device_id(),
         alice.account.registration_id(),
         &bob.remote,
@@ -380,6 +446,9 @@ fn crafted(
     let padded = plaintext(pending.binding());
     Envelope {
         sender_identity: alice.account.identity().unwrap().public_key().unwrap(),
+        sender_claim: ClaimedPqKeyHash::from_bytes(
+            *alice.account.keys().unwrap().pq_key_hash().as_bytes(),
+        ),
         sender_device: alice.account.device_id(),
         ciphertext: pending.seal(&padded).unwrap(),
     }
@@ -520,7 +589,7 @@ fn a_binding_by_another_device_key_of_the_account_is_refused() {
     });
     let mut inbox = bob.inbox();
 
-    let result = support::open_first_as_holder(&bob, &mut inbox, &sealed, &alice.remote);
+    let result = support::open_first_as_holder(&bob, &mut inbox, &sealed, &alice.remote_with_keys);
 
     assert!(matches!(result, Err(CoreError::Binding(_))));
 }

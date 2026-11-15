@@ -149,7 +149,7 @@ impl PublishedRecords {
         self.unsettled_offered_keys.is_empty()
     }
 
-    /// Verifies both records for `account_id`. `pinned_pq` is the ML-DSA-65
+    /// Verifies both records for `account_id`. `pinned_pq` is the ML-DSA-87
     /// key the profile already published under, if any: a record carrying
     /// another one is refused.
     fn verify(
@@ -238,7 +238,7 @@ impl Profile {
     ///
     /// # Errors
     /// [`SdkError::OwnRecordInvalid`] when a record does not verify for the account
-    /// (or carries another ML-DSA-65 key than the one already published);
+    /// (or carries another ML-DSA-87 key than the one already published);
     /// [`SdkError::Store`] with `AccountMismatch` for a profile of another
     /// account, `OwnRecordsNotNewer` when the records would fork or go back,
     /// `OwnRecordsChanged` when another handle wrote them in between.

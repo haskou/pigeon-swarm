@@ -11,6 +11,7 @@
 # of a re-exported item is bound in `tests/it/public_surface.rs`). Methods are
 # listed as `fn module::Type::name(signature)`.
 const account::ACCOUNT_ID_LEN:usize
+const account::PQ_KEY_HASH_LEN:usize
 const creation::GROUP_COUNT:usize
 const creation::GROUP_LEN:usize
 const device_auth::DEVICE_ADDRESS_HASH_LEN:usize
@@ -18,6 +19,9 @@ const device_auth::SIGNATURE_LEN:usize
 const device_fingerprint::DEVICE_FINGERPRINT_LEN:usize
 const device_fingerprint::DEVICE_FINGERPRINT_SYMBOLS:usize
 const dual_signature::CLASSICAL_SIGNATURE_LEN:usize
+const fn account::IdentityPqKeyHash::as_bytes(&self)->&[u8;PQ_KEY_HASH_LEN]
+const fn account::claim::ClaimedPqKeyHash::as_bytes(&self)->&[u8;PQ_KEY_HASH_LEN]
+const fn account::claim::ClaimedPqKeyHash::from_bytes(bytes:[u8;PQ_KEY_HASH_LEN])->Self
 const fn device::DeviceId::get(self)->u8
 const fn device::DeviceId::new(id:u8)->Result<Self,CryptoError>
 const fn device_bundle::VerifiedDeviceBundle::device(&self)->&RemoteDevice
@@ -33,6 +37,7 @@ const fn history::HistoryHeader::to_bytes(&self)->[u8;HEADER_LEN]
 const fn identity_records::AccountKeys::account_id(&self)->&AccountId
 const fn identity_records::AccountKeys::identity_pq_public_key(&self)->&IdentityPqPublicKey
 const fn identity_records::AccountKeys::identity_public_key(&self)->&IdentityPublicKey
+const fn identity_records::AccountKeys::pq_key_hash(&self)->&IdentityPqKeyHash
 const fn identity_records::RecordSigner<'keys>::keys(&self)->&AccountKeys in impl<'keys>
 const fn identity_records::check_newer(received:u64,known:Option<u64>)->Result<(),RecordError>
 const fn identity_records::device_join::DeviceListJoin::account_id(&self)->&AccountId
@@ -69,20 +74,21 @@ const fn identity_records::identity_doc::VerifiedIdentityDoc::keys(&self)->&Acco
 const fn identity_records::identity_doc::VerifiedIdentityDoc::version(&self)->u64
 const fn identity_records::linking_bundle::bundle::LinkingBundle::created_at_ms(&self)->u64
 const fn identity_records::linking_bundle::fingerprint::LinkingFingerprint::as_bytes(&self)->&[u8;LINKING_FINGERPRINT_BYTES]
-const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::account_id(&self)->&AccountId
 const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_id(&self)->DeviceId
 const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::device_key(&self)->&DeviceAuthPublicKey
+const fn identity_records::linking_bundle::target::VerifiedLinkingTarget::temporary_id(&self)->&LinkingTemporaryId
 const fn identity_records::linking_bundle::temporary::TemporaryIdentity::device_auth_public_key(&self)->&DeviceAuthPublicKey
 const fn identity_records::linking_bundle::temporary::TemporaryIdentity::identity_public_key(&self)->&IdentityPublicKey
 const fn identity_records::linking_bundle::temporary::TemporaryIdentity::registration_id(&self)->RegistrationId
-const fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::account_id(&self)->&AccountId
+const fn identity_records::linking_bundle::temporary_id::LinkingTemporaryId::as_bytes(&self)->&[u8;LINKING_TEMPORARY_ID_LEN]
 const fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::created_at_ms(&self)->u64
-const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::account_id(&self)->&AccountId
+const fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::temporary_id(&self)->&LinkingTemporaryId
 const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::created_at_ms(&self)->u64
 const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::device_auth_public_key(&self)->&DeviceAuthPublicKey
 const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::device_id(&self)->DeviceId
 const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::identity_public_key(&self)->&IdentityPublicKey
 const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::registration_id(&self)->RegistrationId
+const fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::temporary_id(&self)->&LinkingTemporaryId
 const fn identity_records::profile::VerifiedProfile::account_id(&self)->&AccountId
 const fn identity_records::profile::VerifiedProfile::content(&self)->&ProfileContent
 const fn identity_records::profile::VerifiedProfile::version(&self)->u64
@@ -105,6 +111,8 @@ const fn local_protection::seed_wrap::SealedSeed::to_bytes(&self)->[u8;Self::LEN
 const fn mothers::provisioning_a()->&'static[u8;64]
 const fn mothers::provisioning_b()->&'static[u8;64]
 const fn mothers::provisioning_c()->&'static[u8;64]
+const fn mothers::provisioning_d()->&'static[u8;64]
+const fn mothers::provisioning_e()->&'static[u8;64]
 const fn prekey_batch::SignedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::SignedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::SignedPrekeyBatch::sequence(&self)->u64
@@ -117,14 +125,13 @@ const fn registration_id::RegistrationId::get(self)->u32
 const fn registration_id::RegistrationId::new(value:u32)->Result<Self,CryptoError>
 const fn session::binding::PendingBinding<'_>::binding(&self)->&SessionBinding
 const fn session::binding::SessionBinding::as_bytes(&self)->&[u8;SIGNATURE_LEN]
-const fn session::first_message::ProvisionalSender::held(holder:&RemoteDevice)->Self
-const fn session::first_message::ProvisionalSender::unknown(account_id:&AccountId,device_id:DeviceId)->Self
-const fn session::first_message::ReceiverDevice<'a>::new(identity:&'a IdentityPrivateKey,device_key:DeviceAuthPublicKey,prekeys:&'a PrivatePrekeys,seen_base_keys:&'a dyn SeenBaseKeys)->Self in impl<'a>
 const fn session::first_message::UnboundFirstMessage<'a>::sender_identity_key(&self)->&IdentityPublicKey in impl<'a>
 const fn session::linking::initiator::PendingProvisioning<'_>::binding(&self)->&SessionBinding
 const fn session::linking::responder::BoundProvisioning::initiator(&self)->&RemoteDevice
 const fn session::linking::responder::BoundProvisioning::sender_identity_key(&self)->&IdentityPublicKey
 const fn session::linking::responder::UnboundProvisioning<'a>::sender_identity_key(&self)->&IdentityPublicKey in impl<'a>
+const fn session::peer::SessionPeer::device(&self)->&RemoteDevice
+const fn session::peer::SessionPeer::identity_key(&self)->&IdentityPublicKey
 const fn session::provenance::Session::provenance(&self)->SessionProvenance
 const fn session::provenance::SessionProvenance::byte(self)->u8
 const fn session::record::ExportedSessionRecord::from_stored_bytes(bytes:Zeroizing<Vec<u8>>)->Self
@@ -142,6 +149,7 @@ const identity_pq::PQ_SIGNATURE_LEN:usize
 const identity_records::device_join::stand_in::StandInDeviceJoin::TYPICAL_DEVICE_COUNT:usize
 const identity_records::linking_bundle::fingerprint::LINKING_FINGERPRINT_BYTES:usize
 const identity_records::linking_bundle::temporary::LINKING_NONCE_BYTES:usize
+const identity_records::linking_bundle::temporary_id::LINKING_TEMPORARY_ID_LEN:usize
 const identity_records::linking_bundle::verified::LINKING_DEVICE_ID:u8
 const kdf::UnlockBudget::DEFAULT:Self
 const kdf::UnlockBudget::MAX:Duration
@@ -174,6 +182,8 @@ const work_count::NO_WORK:WorkCounts
 const write_grant::MAX_WRITE_GRANT_LEN:usize
 const write_grant::WRITE_GRANT_VERSION:u8
 derive Clone for account::AccountId
+derive Clone for account::IdentityPqKeyHash
+derive Clone for account::claim::ClaimedPqKeyHash
 derive Clone for device::DeviceId
 derive Clone for device_auth::DeviceAuthPublicKey
 derive Clone for device_auth::DeviceAuthSignature
@@ -223,6 +233,7 @@ derive Clone for identity_records::linking_bundle::confirm_proof::LinkingConfirm
 derive Clone for identity_records::linking_bundle::error::LinkingBundleError
 derive Clone for identity_records::linking_bundle::fingerprint::LinkingFingerprint
 derive Clone for identity_records::linking_bundle::target::VerifiedLinkingTarget
+derive Clone for identity_records::linking_bundle::temporary_id::LinkingTemporaryId
 derive Clone for identity_records::linking_bundle::verified::CanonicalLinkingBundle
 derive Clone for identity_records::linking_bundle::verified::VerifiedLinkingBundle
 derive Clone for identity_records::profile::ProfileContent
@@ -267,6 +278,7 @@ derive Clone for session::binding::SessionBinding
 derive Clone for session::first_message::ProvisionalSender
 derive Clone for session::first_message::ReceiverDevice
 derive Clone for session::linking::error::ProvisioningError
+derive Clone for session::peer::SessionPeer
 derive Clone for session::provenance::SessionProvenance
 derive Clone for session::record::SessionRecordAddress
 derive Clone for session::record::SessionRecordError
@@ -276,6 +288,8 @@ derive Clone for signature_gate::Gated
 derive Clone for work_count::WorkCounts
 derive Clone for write_grant::WriteGrantError
 derive Copy for account::AccountId
+derive Copy for account::IdentityPqKeyHash
+derive Copy for account::claim::ClaimedPqKeyHash
 derive Copy for device::DeviceId
 derive Copy for device_auth::DeviceAuthPublicKey
 derive Copy for device_auth::DeviceAuthSignature
@@ -308,6 +322,7 @@ derive Copy for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Copy for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 derive Copy for identity_records::linking_bundle::error::LinkingBundleError
 derive Copy for identity_records::linking_bundle::fingerprint::LinkingFingerprint
+derive Copy for identity_records::linking_bundle::temporary_id::LinkingTemporaryId
 derive Copy for intro_confirm_proof::IntroConfirmProof
 derive Copy for intro_read_proof::IntroReadProof
 derive Copy for kdf::HeaderError
@@ -336,6 +351,7 @@ derive Copy for session::binding::BindingError
 derive Copy for session::first_message::ProvisionalSender
 derive Copy for session::first_message::ReceiverDevice
 derive Copy for session::linking::error::ProvisioningError
+derive Copy for session::peer::SessionPeer
 derive Copy for session::provenance::SessionProvenance
 derive Copy for session::record::SessionRecordError
 derive Copy for session::record::SessionStoreFailure
@@ -344,6 +360,8 @@ derive Copy for signature_gate::Gated
 derive Copy for work_count::WorkCounts
 derive Copy for write_grant::WriteGrantError
 derive Debug for account::AccountId
+derive Debug for account::IdentityPqKeyHash
+derive Debug for account::claim::ClaimedPqKeyHash
 derive Debug for device::DeviceId
 derive Debug for device_auth::DeviceAuthPublicKey
 derive Debug for device_auth::DeviceAuthSignature
@@ -390,6 +408,7 @@ derive Debug for identity_records::linking_bundle::close_proof::LinkingCloseProo
 derive Debug for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 derive Debug for identity_records::linking_bundle::error::LinkingBundleError
 derive Debug for identity_records::linking_bundle::fingerprint::LinkingFingerprint
+derive Debug for identity_records::linking_bundle::temporary_id::LinkingTemporaryId
 derive Debug for identity_records::profile::ProfileContent
 derive Debug for identity_records::profile::VerifiedProfile
 derive Debug for intro_confirm_proof::IntroConfirmProof
@@ -416,6 +435,7 @@ derive Debug for secret_payload::SecretPayloadError
 derive Debug for seed::SeedGroups
 derive Debug for session::binding::BindingError
 derive Debug for session::linking::error::ProvisioningError
+derive Debug for session::peer::SessionPeer
 derive Debug for session::provenance::SessionProvenance
 derive Debug for session::record::SessionRecordError
 derive Debug for session::record::SessionStoreFailure
@@ -431,6 +451,8 @@ derive Default for kdf::RamPolicy
 derive Default for local_protection::UpgradeGate
 derive Default for work_count::WorkCounts
 derive Eq for account::AccountId
+derive Eq for account::IdentityPqKeyHash
+derive Eq for account::claim::ClaimedPqKeyHash
 derive Eq for device::DeviceId
 derive Eq for device_auth::DeviceAuthPublicKey
 derive Eq for device_auth::DeviceAuthSignature
@@ -475,6 +497,7 @@ derive Eq for identity_records::linking_bundle::close_proof::LinkingCloseProof
 derive Eq for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 derive Eq for identity_records::linking_bundle::error::LinkingBundleError
 derive Eq for identity_records::linking_bundle::fingerprint::LinkingFingerprint
+derive Eq for identity_records::linking_bundle::temporary_id::LinkingTemporaryId
 derive Eq for identity_records::profile::ProfileContent
 derive Eq for identity_records::profile::VerifiedProfile
 derive Eq for intro_confirm_proof::IntroConfirmProof
@@ -510,6 +533,7 @@ derive Eq for secret_payload::SecretPayloadError
 derive Eq for seed::SeedGroups
 derive Eq for session::binding::BindingError
 derive Eq for session::linking::error::ProvisioningError
+derive Eq for session::peer::SessionPeer
 derive Eq for session::provenance::SessionProvenance
 derive Eq for session::record::SessionRecordAddress
 derive Eq for session::record::SessionRecordError
@@ -543,6 +567,7 @@ derive Error for session::record::SessionRecordError
 derive Error for session::record::SessionStoreFailure
 derive Error for write_grant::WriteGrantError
 derive Hash for account::AccountId
+derive Hash for account::IdentityPqKeyHash
 derive Hash for device::DeviceId
 derive Hash for device_auth::DeviceAuthPublicKey
 derive Hash for identity::IdentityPublicKey
@@ -551,6 +576,7 @@ derive Hash for identity_records::device_list::observation::notice::NoticeAnswer
 derive Hash for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 derive Hash for identity_records::device_list::observation::observed_set::ObservedKeyState
 derive Hash for identity_records::linking_bundle::fingerprint::LinkingFingerprint
+derive Hash for identity_records::linking_bundle::temporary_id::LinkingTemporaryId
 derive Hash for mailbox_key::MailboxPublicKey
 derive Hash for mailbox_write_key::MailboxWritePublicKey
 derive Hash for mailbox_write_proof::BlobDigest
@@ -559,6 +585,8 @@ derive Hash for session::record::SessionRecordAddress
 derive Ord for device::DeviceId
 derive Ord for identity_records::device_list::observation::notice::OwnDeviceNoticeKind
 derive PartialEq for account::AccountId
+derive PartialEq for account::IdentityPqKeyHash
+derive PartialEq for account::claim::ClaimedPqKeyHash
 derive PartialEq for device::DeviceId
 derive PartialEq for device_auth::DeviceAuthPublicKey
 derive PartialEq for device_auth::DeviceAuthSignature
@@ -603,6 +631,7 @@ derive PartialEq for identity_records::linking_bundle::close_proof::LinkingClose
 derive PartialEq for identity_records::linking_bundle::confirm_proof::LinkingConfirmProof
 derive PartialEq for identity_records::linking_bundle::error::LinkingBundleError
 derive PartialEq for identity_records::linking_bundle::fingerprint::LinkingFingerprint
+derive PartialEq for identity_records::linking_bundle::temporary_id::LinkingTemporaryId
 derive PartialEq for identity_records::profile::ProfileContent
 derive PartialEq for identity_records::profile::VerifiedProfile
 derive PartialEq for intro_confirm_proof::IntroConfirmProof
@@ -638,6 +667,7 @@ derive PartialEq for secret_payload::SecretPayloadError
 derive PartialEq for seed::SeedGroups
 derive PartialEq for session::binding::BindingError
 derive PartialEq for session::linking::error::ProvisioningError
+derive PartialEq for session::peer::SessionPeer
 derive PartialEq for session::provenance::SessionProvenance
 derive PartialEq for session::record::SessionRecordAddress
 derive PartialEq for session::record::SessionRecordError
@@ -709,7 +739,9 @@ field work_count::WorkCounts.classical_signature_checks:u32
 field work_count::WorkCounts.hashed_bytes:usize
 field work_count::WorkCounts.post_quantum_signature_checks:u32
 fn account::AccountId::as_bytes(&self)->&[u8;ACCOUNT_ID_LEN]
-fn account::AccountId::of(identity:&IdentityPublicKey)->Self
+fn account::AccountId::of(identity:&IdentityPublicKey,pq_key_hash:&IdentityPqKeyHash)->Self
+fn account::IdentityPqKeyHash::of(identity_pq:&IdentityPqPublicKey)->Self
+fn account::claim::ClaimedPqKeyHash::claimed_account(&self,identity:&IdentityPublicKey)->AccountId
 fn creation::PendingSeed::confirm(self,answer:&str)->Result<Seed,ConfirmError>
 fn creation::PendingSeed::confirmation_group(&self)->usize
 fn creation::PendingSeed::expose_for_display<R>(&mut self,show:impl FnOnce(&str)->R)->Result<R,AlreadyDisplayed>
@@ -729,7 +761,7 @@ fn device_auth::DeviceAuthSignature::from_bytes(bytes:&[u8])->Result<Self,Crypto
 fn device_bundle::VerifiedDeviceBundle::public_bundle(&self,one_time_prekey:Option<&OneTimePrekey>)->Result<PublicBundle,DirectoryError>
 fn device_bundle::VerifiedDeviceBundle::verify(bundle:&DeviceBundle,keys:&AccountKeys,device:&RemoteDevice)->Result<Self,DirectoryError>
 fn device_bundle::VerifiedDeviceBundle::verify_gated(bundle:&DeviceBundle,keys:&AccountKeys,device:&RemoteDevice,slot:&mut Slot<'_>)->Result<Self,Gated<DirectoryError>>
-fn device_bundle::sign_device_bundle(device_key:&DeviceAuthKey,version:u64,bundle:&PublicBundle)->Result<DeviceBundle,DirectoryError>
+fn device_bundle::sign_device_bundle(device_key:&DeviceAuthKey,own:&AccountKeys,version:u64,bundle:&PublicBundle)->Result<DeviceBundle,DirectoryError>
 fn device_fingerprint::DeviceFingerprint::of(device_key:&DeviceAuthPublicKey)->Self
 fn dual_signature::DualSignature::from_parts(classical:&[u8],post_quantum:&[u8])->Result<Self,CryptoError>
 fn dual_signature::DualSignature::post_quantum(&self)->&[u8;PQ_SIGNATURE_LEN]
@@ -749,8 +781,10 @@ fn identity_pq::IdentityPqKey::public_key(&self)->Result<IdentityPqPublicKey,Cry
 fn identity_pq::IdentityPqPublicKey::as_bytes(&self)->&[u8;PQ_PUBLIC_KEY_LEN]
 fn identity_pq::IdentityPqPublicKey::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn identity_records::RecordSigner<'keys>::new(identity:&'keys IdentityPrivateKey,identity_pq:&'keys IdentityPqKey)->Result<Self,RecordError> in impl<'keys>
-fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_device_list_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
-fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_identity_doc_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
+fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_device_list_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
+fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_identity_doc_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
+fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_device_list_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
+fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_identity_doc_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 fn identity_records::device_join::DeviceListJoin::accept(bytes:&[u8],keys:&AccountKeys,current:Option<&Self>)->Result<AcceptOutcome,RecordError>
 fn identity_records::device_join::DeviceListJoin::accept_gated(bytes:&[u8],keys:&AccountKeys,current:Option<&Self>,slot:&mut Slot<'_>)->Result<AcceptOutcome,Gated<RecordError>>
 fn identity_records::device_join::DeviceListJoin::active_device(&self,device_id:DeviceId)->Option<RemoteDevice>
@@ -812,6 +846,7 @@ fn identity_records::identity_doc::RecordSigner<'_>::identity_doc(&self,version:
 fn identity_records::identity_doc::VerifiedIdentityDoc::network_ids(&self)->&[NetworkId]
 fn identity_records::identity_doc::VerifiedIdentityDoc::verify(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>)->Result<Self,RecordError>
 fn identity_records::identity_doc::VerifiedIdentityDoc::verify_gated(bytes:&[u8],expected_account:&AccountId,pinned_pq:Option<&IdentityPqPublicKey>,known_version:Option<u64>,slot:&mut Slot<'_>)->Result<Self,Gated<RecordError>>
+fn identity_records::identity_doc::account_of_doc(bytes:&[u8])->Result<AccountId,RecordError>
 fn identity_records::linking_bundle::bundle::LinkingBundle::as_bytes(&self)->&[u8;LINKING_BUNDLE_BYTES]
 fn identity_records::linking_bundle::bundle::LinkingBundle::check_keys(self)->Result<CanonicalLinkingBundle,LinkingBundleError>
 fn identity_records::linking_bundle::bundle::LinkingBundle::fingerprint(&self)->LinkingFingerprint
@@ -822,7 +857,6 @@ fn identity_records::linking_bundle::close_proof::LinkingCloseProof::verify(&sel
 fn identity_records::linking_bundle::confirm_proof::LinkingConfirmProof::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn identity_records::linking_bundle::fingerprint::LinkingFingerprint::from_bytes(bytes:&[u8])->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::target::VerifiedLinkingTarget::from_verified_bundle(bundle:&VerifiedLinkingBundle)->Result<Self,LinkingBundleError>
-fn identity_records::linking_bundle::temporary::TemporaryIdentity::account_id(&self)->AccountId
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate(clock:&dyn Clock)->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::generate_with_registration_id(clock:&dyn Clock,registration_id:RegistrationId)->Result<Self,LinkingBundleError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::kyber_prekey_id(&self)->u32
@@ -831,8 +865,10 @@ fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_intro_re
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_linking_close(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce)->Result<LinkingCloseProof,MailboxProofError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::sign_linking_confirm(&self,node_peer_id:&[u8],challenge_nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<LinkingConfirmProof,MailboxProofError>
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::signed_prekey_id(&self)->u32
+fn identity_records::linking_bundle::temporary::TemporaryIdentity::temporary_id(&self)->LinkingTemporaryId
 fn identity_records::linking_bundle::temporary::TemporaryIdentity::with_nonce<R>(&self,show:impl FnOnce(&[u8;LINKING_NONCE_BYTES])->R)->R
 fn identity_records::linking_bundle::temporary::sign_linking_bundle(identity:&TemporaryIdentity,created_at_ms:u64)->Result<VerifiedLinkingBundle,LinkingBundleError>
+fn identity_records::linking_bundle::temporary_id::LinkingTemporaryId::of(identity:&IdentityPublicKey)->Self
 fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::as_bytes(&self)->&[u8;LINKING_BUNDLE_BYTES]
 fn identity_records::linking_bundle::verified::CanonicalLinkingBundle::verify(self)->Result<VerifiedLinkingBundle,LinkingBundleError>
 fn identity_records::linking_bundle::verified::VerifiedLinkingBundle::as_bytes(&self)->&[u8;LINKING_BUNDLE_BYTES]
@@ -950,9 +986,16 @@ fn mailbox_write_proof::MailboxWriteProof::signed_bytes(mailbox_id:&MailboxId,ti
 fn mailbox_write_proof::MailboxWriteProof::timestamp_ms(&self)->u64
 fn mailbox_write_proof::MailboxWriteProof::to_stored_bytes(&self)->[u8;WRITE_PROOF_STORED_LEN]
 fn mailbox_write_proof::MailboxWriteProof::verify(&self,write_public_key:&MailboxWritePublicKey,mailbox_id:&MailboxId,digest:&BlobDigest)->Result<(),MailboxProofError>
+fn mothers::account_keys_a()->Result<AccountKeys,RecordError>
+fn mothers::account_keys_b()->Result<AccountKeys,RecordError>
+fn mothers::account_keys_c()->Result<AccountKeys,RecordError>
+fn mothers::account_keys_d()->Result<AccountKeys,RecordError>
+fn mothers::account_keys_e()->Result<AccountKeys,RecordError>
 fn mothers::seed_a()->Result<Seed,SeedError>
 fn mothers::seed_b()->Result<Seed,SeedError>
 fn mothers::seed_c()->Result<Seed,SeedError>
+fn mothers::seed_d()->Result<Seed,SeedError>
+fn mothers::seed_e()->Result<Seed,SeedError>
 fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
 fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
 fn prekey_batch::SignedPrekeyBatch::check_key_forms(self)->Result<VerifiedPrekeyBatch,DirectoryError>
@@ -976,7 +1019,7 @@ fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes
 fn received_write_key::ReceivedWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedReceivedWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
 fn received_write_key::ReceivedWriteKey::public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 fn registration_id::RegistrationId::generate()->Self
-fn safety_number::SafetyNumber::between(local:&IdentityPublicKey,remote:&IdentityPublicKey)->Result<Self,CryptoError>
+fn safety_number::SafetyNumber::between(local:&AccountKeys,remote:&AccountKeys)->Result<Self,CryptoError>
 fn safety_number::SafetyNumber::digits(&self)->&str
 fn safety_number::SafetyNumber::matches_typed(&self,typed:&str)->bool
 fn secret_payload::SecretPayload::capacity(&self)->usize
@@ -993,20 +1036,23 @@ fn seed::Seed::identity_pq(&self)->Result<IdentityPqKey,CryptoError>
 fn seed::Seed::parse_typed(input:&str)->Result<Self,SeedError>
 fn seed::Seed::provision_into(&self,plaintext:&mut ProvisioningPlaintext)->Result<(),ProvisioningError>
 fn seed::SeedGroups::indexes(self)->impl Iterator<Item=usize>
-fn session::Session::accept_from_device(own:&IdentityPrivateKey,prekeys:&PrivatePrekeys,remote:&RemoteDevice,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::Session::accept_from_device(own:&IdentityPrivateKey,own_keys:&AccountKeys,prekeys:&PrivatePrekeys,remote:&SessionPeer,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
 fn session::Session::decrypt(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,CryptoError>
 fn session::Session::encrypt(&mut self,plaintext:&[u8])->Result<Vec<u8>,CryptoError>
 fn session::binding::PendingBinding<'_>::seal(self,plaintext:&[u8])->Result<Vec<u8>,BindingError>
 fn session::binding::Session::session_binding(&mut self,device_key:&DeviceAuthKey,own_devices:&VerifiedDeviceList)->Result<PendingBinding<'_>,BindingError>
 fn session::binding::SessionBinding::from_bytes(bytes:&[u8])->Result<Self,BindingError>
-fn session::first_message::UnboundFirstMessage<'a>::bind(self,remote:&RemoteDevice,binding:&SessionBinding)->Result<BoundFirstMessage,BindingError> in impl<'a>
+fn session::first_message::ProvisionalSender::held(holder:&RemoteDevice,identity:&IdentityPublicKey,claim:&ClaimedPqKeyHash)->Result<Self,CryptoError>
+fn session::first_message::ProvisionalSender::unknown(identity:&IdentityPublicKey,claim:&ClaimedPqKeyHash,device_id:DeviceId)->Self
+fn session::first_message::ReceiverDevice<'a>::new(identity:&'a IdentityPrivateKey,own_keys:&AccountKeys,device_key:DeviceAuthPublicKey,prekeys:&'a PrivatePrekeys,seen_base_keys:&'a dyn SeenBaseKeys)->Result<Self,CryptoError> in impl<'a>
+fn session::first_message::UnboundFirstMessage<'a>::bind(self,remote:&SessionPeer,binding:&SessionBinding)->Result<BoundFirstMessage,BindingError> in impl<'a>
 fn session::first_message::UnboundFirstMessage<'a>::open(receiver:ReceiverDevice<'a>,sender:&ProvisionalSender,held:&'a dyn HeldSessions,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,CryptoError> in impl<'a>
 fn session::first_message::UnboundFirstMessage<'a>::untrusted_plaintext(&self)->&[u8] in impl<'a>
 fn session::first_message_one_time_prekey_id(ciphertext:&[u8])->Result<Option<u32>,CryptoError>
 fn session::linking::initiator::PendingProvisioning<'_>::seal(self,plaintext:ProvisioningPlaintext)->Result<Vec<u8>,ProvisioningError>
 fn session::linking::initiator::ProvisioningSession::bind(&mut self,device_key:&DeviceAuthKey,own_devices:&VerifiedDeviceList)->Result<PendingProvisioning<'_>,ProvisioningError>
 fn session::linking::initiator::ProvisioningSession::open_reply(&mut self,ciphertext:&[u8])->Result<Zeroizing<Vec<u8>>,ProvisioningError>
-fn session::linking::initiator::ProvisioningSession::start(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,target:&VerifiedLinkingTarget,clock:Arc<dyn Clock>)->Result<Self,ProvisioningError>
+fn session::linking::initiator::ProvisioningSession::start(own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,target:&VerifiedLinkingTarget,clock:Arc<dyn Clock>)->Result<Self,ProvisioningError>
 fn session::linking::plaintext::ProvisioningPlaintext::append_grant(&mut self,grant:&WriteGrant)->Result<(),ProvisioningError>
 fn session::linking::plaintext::ProvisioningPlaintext::append_received_grant(&mut self,grant:&ReceivedWriteGrant)->Result<(),ProvisioningError>
 fn session::linking::plaintext::ProvisioningPlaintext::extend_from_slice(&mut self,bytes:&[u8])->Result<(),ProvisioningError>
@@ -1014,21 +1060,22 @@ fn session::linking::plaintext::ProvisioningPlaintext::new(frame_length:usize)->
 fn session::linking::plaintext::ProvisioningPlaintext::remaining_frame_bytes(&self)->usize
 fn session::linking::responder::BoundProvisioning::frame(&self)->&[u8]
 fn session::linking::responder::BoundProvisioning::seal_reply(&mut self,initiator_devices:&VerifiedDeviceList,reply:&SecretPayload)->Result<Vec<u8>,ProvisioningError>
-fn session::linking::responder::UnboundProvisioning<'a>::bind(self,initiator:&RemoteDevice,binding:&SessionBinding)->Result<BoundProvisioning,ProvisioningError> in impl<'a>
-fn session::linking::responder::UnboundProvisioning<'a>::open(identity:&'a TemporaryIdentity,sender_account_id:&AccountId,sender_device_id:DeviceId,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,ProvisioningError> in impl<'a>
+fn session::linking::responder::UnboundProvisioning<'a>::bind(self,initiator:&SessionPeer,binding:&SessionBinding)->Result<BoundProvisioning,ProvisioningError> in impl<'a>
+fn session::linking::responder::UnboundProvisioning<'a>::open(identity:&'a TemporaryIdentity,sender_identity:&IdentityPublicKey,sender_claim:&ClaimedPqKeyHash,sender_device_id:DeviceId,ciphertext:&[u8],clock:Arc<dyn Clock>)->Result<Self,ProvisioningError> in impl<'a>
 fn session::linking::responder::UnboundProvisioning<'a>::untrusted_frame(&self)->&[u8] in impl<'a>
-fn session::provenance::Session::confirm_send_ready(&mut self,device:&RemoteDevice)->Result<(),SessionRecordError>
+fn session::peer::SessionPeer::new(keys:&AccountKeys,device:&RemoteDevice)->Result<Self,CryptoError>
+fn session::provenance::Session::confirm_send_ready(&mut self,peer:&SessionPeer)->Result<(),SessionRecordError>
 fn session::record::Session::commit_record(&mut self,store:&mut dyn SessionRecordStore)->Result<(),SessionRecordError>
 fn session::record::Session::export_record(&self)->Result<ExportedSessionRecord,SessionRecordError>
-fn session::record::Session::import_record(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,record:ExportedSessionRecord,clock:Arc<dyn Clock>)->Result<Self,SessionRecordError>
+fn session::record::Session::import_record(own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,remote:&SessionPeer,record:ExportedSessionRecord,clock:Arc<dyn Clock>)->Result<Self,SessionRecordError>
 fn session::record::SessionRecordAddress::as_str(&self)->&str
 fn session::record::SessionRecordAddress::of(device:&RemoteDevice)->Result<Self,CryptoError>
 fn session::record::SessionRecordKeyPrefix::as_str(&self)->&str
 fn session::record::SessionRecordKeyPrefix::of(account:&AccountId,device_key:&DeviceAuthPublicKey)->Self
-fn session::start::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
-fn session::start::Session::start_new_state(&mut self,own:&IdentityPrivateKey,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>)->Result<(),CryptoError>
+fn session::start::Session::initiate_to_device_with_registration_id(own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>,clock:Arc<dyn Clock>)->Result<Self,CryptoError>
+fn session::start::Session::start_new_state(&mut self,own:&IdentityPrivateKey,own_keys:&AccountKeys,own_device_id:DeviceId,remote:&RemoteDevice,bundle:&VerifiedDeviceBundle,one_time_prekey:Option<&OneTimePrekey>)->Result<(),CryptoError>
 fn session::starts_session(ciphertext:&[u8])->Result<bool,CryptoError>
-fn session::stored::StoredSessions<'a>::new(own:&'a IdentityPrivateKey,own_device_id:DeviceId,registration_id:RegistrationId,store:&'a dyn SessionRecordStore,clock:Arc<dyn Clock>)->Self in impl<'a>
+fn session::stored::StoredSessions<'a>::new(own:&'a IdentityPrivateKey,own_keys:&'a AccountKeys,own_device_id:DeviceId,registration_id:RegistrationId,store:&'a dyn SessionRecordStore,clock:Arc<dyn Clock>)->Self in impl<'a>
 fn signature_gate::VerificationGate::for_tests(limit:NonZeroUsize,queue:NonZeroUsize)->Self
 fn signature_gate::VerificationGate::new(limit:NonZeroUsize,queue:NonZeroUsize)->Self
 fn signature_gate::VerificationGate::permits_out_for_tests(&self)->usize
@@ -1097,6 +1144,7 @@ impl fmt::Display for safety_number::SafetyNumber
 impl sealed::Sealed for mailbox_write_key::MailboxWriteKey
 impl sealed::Sealed for received_write_key::ReceivedWriteKey
 mod account
+mod account::claim
 mod clock
 mod creation
 mod device
@@ -1139,6 +1187,7 @@ mod identity_records::linking_bundle::fingerprint
 mod identity_records::linking_bundle::target
 mod identity_records::linking_bundle::temporary
 mod identity_records::linking_bundle::temporary_device_key
+mod identity_records::linking_bundle::temporary_id
 mod identity_records::linking_bundle::verified
 mod identity_records::profile
 mod intro_confirm_proof
@@ -1185,6 +1234,7 @@ mod session::linking::error
 mod session::linking::initiator
 mod session::linking::plaintext
 mod session::linking::responder
+mod session::peer
 mod session::provenance
 mod session::record
 mod session::seen_base_key
@@ -1194,6 +1244,8 @@ mod signature_gate
 mod work_count
 mod write_grant
 struct account::AccountId
+struct account::IdentityPqKeyHash
+struct account::claim::ClaimedPqKeyHash
 struct creation::PendingSeed
 struct device::DeviceId
 struct device_auth::DeviceAuthKey
@@ -1233,6 +1285,7 @@ struct identity_records::linking_bundle::fingerprint::LinkingFingerprint
 struct identity_records::linking_bundle::target::VerifiedLinkingTarget
 struct identity_records::linking_bundle::temporary::TemporaryIdentity
 struct identity_records::linking_bundle::temporary_device_key::TemporaryDeviceAuthKey
+struct identity_records::linking_bundle::temporary_id::LinkingTemporaryId
 struct identity_records::linking_bundle::verified::CanonicalLinkingBundle
 struct identity_records::linking_bundle::verified::VerifiedLinkingBundle
 struct identity_records::profile::ProfileContent
@@ -1296,6 +1349,7 @@ struct session::linking::initiator::ProvisioningSession
 struct session::linking::plaintext::ProvisioningPlaintext
 struct session::linking::responder::BoundProvisioning
 struct session::linking::responder::UnboundProvisioning
+struct session::peer::SessionPeer
 struct session::record::ExportedSessionRecord
 struct session::record::SessionRecordAddress
 struct session::record::SessionRecordKeyPrefix
@@ -1313,7 +1367,7 @@ trait session::record::SessionRecordStore
 trait session::seen_base_key::SeenBaseKeys
 trait-item mailbox_write_proof::PutSigner::fn sign_put(&self,message:&sealed::SignedPutMessage)->Result<MailboxSignature,CryptoError>
 trait-item mailbox_write_proof::PutSigner::fn write_public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
-trait-item session::first_message::HeldSessions::fn held_session(&self,device:&RemoteDevice)->Result<Option<&Session>,CryptoError>
+trait-item session::first_message::HeldSessions::fn held_session(&self,peer:&SessionPeer)->Result<Option<&Session>,CryptoError>
 trait-item session::record::SessionRecordStore::fn read_record(&self,address:&SessionRecordAddress)->Result<Option<ExportedSessionRecord>,SessionStoreFailure>
 trait-item session::record::SessionRecordStore::fn write_record(&mut self,address:&SessionRecordAddress,record:&[u8])->Result<(),SessionStoreFailure>
 trait-item session::seen_base_key::SeenBaseKeys::fn contains(&self,base_key:&SeenBaseKey)->Result<bool,CryptoError>
@@ -1447,6 +1501,7 @@ variant identity_records::device_list::observation::observed_set::ObservedKeySta
 variant identity_records::identity_conflict::error::IdentityConflictError::Encoding(RecordEncodingError)
 variant identity_records::identity_conflict::error::IdentityConflictError::InvalidKey
 variant identity_records::identity_conflict::error::IdentityConflictError::InvalidSignature
+variant identity_records::identity_conflict::error::IdentityConflictError::OtherIdentityKey
 variant identity_records::identity_conflict::error::IdentityConflictError::SamePqKey
 variant identity_records::identity_conflict::error::IdentityConflictError::WrongAccount
 variant identity_records::linking_bundle::error::LinkingBundleError::AccountMismatch

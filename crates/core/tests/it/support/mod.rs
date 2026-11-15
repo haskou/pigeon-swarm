@@ -19,7 +19,7 @@ use pigeon_core::{
     account::Account,
     envelope::Envelope,
     error::CoreError,
-    inbox::{Inbox, OpenOutcome},
+    inbox::{Inbox, OpenOutcome, ReceivingDevice},
     outbound::{OutboundConversation, SendingDevice},
     payload::{BlobSource, OutgoingPayload, SizeClass},
     registration::{FIRST_VERSION, first_records, network_ids, one_time_prekey_batch},
@@ -30,6 +30,7 @@ use pigeon_crypto::{
     device_bundle::VerifiedDeviceBundle,
     error::{CryptoError, RecordError},
     identity_records::{
+        AccountKeys,
         device_list::{RemoteDevice, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
     },
@@ -37,6 +38,7 @@ use pigeon_crypto::{
     registration_id::RegistrationId,
     session::{
         first_message_one_time_prekey_id,
+        peer::SessionPeer,
         record::{
             ExportedSessionRecord, SessionRecordAddress, SessionRecordStore, SessionStoreFailure,
         },
@@ -47,8 +49,8 @@ use pigeon_crypto::{
 use pigeon_proto::directory::OneTimePrekey;
 use zeroize::Zeroizing;
 
-pub const ALICE_SEED: &[u8; 64] =
-    b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+/// Alice is test account A (`pigeon_crypto::mothers`).
+pub const ALICE_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_a();
 pub const BOB_SEED: &[u8; 64] = b"9876543210zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkji";
 pub const MALLORY_SEED: &[u8; 64] =
     b"mallorymallorymallorymallorymallorymallorymallorymallorymallory0";
@@ -84,7 +86,11 @@ pub struct Peer {
     pub device_list: Vec<u8>,
     /// The account's own held `DeviceList`, as a sender is checked against it.
     pub own_list: VerifiedDeviceList,
+    /// The account's keys, as a verifier reads them from the `IdentityDoc`.
+    pub keys: AccountKeys,
     pub remote: RemoteDevice,
+    /// `remote` with the verified keys of its account.
+    pub remote_with_keys: SessionPeer,
     pub bundle: VerifiedDeviceBundle,
     pub one_time_prekey: Option<OneTimePrekey>,
     /// The ids of every one-time prekey of the signed batch the device holds.
@@ -137,6 +143,7 @@ pub fn peer_holding(seed: &[u8; 64], batch_size: usize) -> Peer {
     .unwrap();
     let own_list = VerifiedDeviceList::verify(&records.device_list, doc.keys(), None).unwrap();
     let remote = own_list.active_device(account.device_id()).unwrap();
+    let remote_with_keys = SessionPeer::new(doc.keys(), &remote).unwrap();
     let bundle = VerifiedDeviceBundle::verify(&records.device_bundle, doc.keys(), &remote).unwrap();
     Peer {
         account,
@@ -144,7 +151,9 @@ pub fn peer_holding(seed: &[u8; 64], batch_size: usize) -> Peer {
         identity_doc: records.identity_doc,
         device_list: records.device_list,
         own_list,
+        keys: doc.keys().clone(),
         remote,
+        remote_with_keys,
         bundle,
         one_time_prekey,
         one_time_prekey_ids,
@@ -255,7 +264,7 @@ impl TestInbox {
         &mut self,
         receiver: &Peer,
         blob: &[u8],
-        sender: &RemoteDevice,
+        sender: &SessionPeer,
     ) -> Result<OpenOutcome, CoreError> {
         self.open_established_from(receiver, blob, sender, BlobSource::Mailbox)
     }
@@ -265,7 +274,7 @@ impl TestInbox {
         &mut self,
         receiver: &Peer,
         blob: &[u8],
-        sender: &RemoteDevice,
+        sender: &SessionPeer,
         source: BlobSource,
     ) -> Result<OpenOutcome, CoreError> {
         self.inbox
@@ -276,12 +285,13 @@ impl TestInbox {
 /// The sessions `inbox` holds for `receiver`, as the open of a first message
 /// looks them up.
 pub fn held_sessions<'a>(
-    receiver: &Peer,
+    receiver: &'a Peer,
     identity: &'a pigeon_crypto::identity::IdentityPrivateKey,
     inbox: &'a TestInbox,
 ) -> StoredSessions<'a> {
     StoredSessions::new(
         identity,
+        receiver.account.keys().unwrap(),
         receiver.account.device_id(),
         receiver.account.registration_id(),
         &inbox.sessions,
@@ -390,14 +400,14 @@ pub fn open_first(
     let bound = {
         let held = StoredSessions::new(
             &identity,
+            receiver.account.keys()?,
             receiver.account.device_id(),
             receiver.account.registration_id(),
             &inbox.sessions,
             clock(),
         );
         let pending = inbox.inbox.begin_first_message(
-            &identity,
-            device_key,
+            &ReceivingDevice::new(&identity, receiver.account.keys()?, device_key),
             blob,
             provisional,
             &held,
@@ -410,7 +420,7 @@ pub fn open_first(
         let remote = list
             .active_device(claimed.device_id)
             .ok_or(Refused::NoActiveHolder)?;
-        pending.bind(&remote)?
+        pending.bind(&SessionPeer::new(doc.keys(), &remote).map_err(CoreError::from)?)?
     };
     let fresh_state = bound.fresh_state();
     let outcome = bound.commit(&mut inbox.sessions)?;
@@ -426,30 +436,31 @@ pub fn reused_id(seed: &[u8; 64]) -> Peer {
 
 /// As [`open_first`], for a receiver whose joined device list already names the
 /// holder of the claimed id: `holder` is both the provisional holder and the
-/// device the message is bound to. The attached records are not read, which is
+/// device the message is bound to, with the verified keys of its account. The
+/// attached records are not read, which is
 /// what happens when the held list is newer than the attached one and decides
 /// who holds the id (ADR 0011 section 2.6, decrypt-then-bind list, step 4).
 pub fn open_first_as_holder(
     receiver: &Peer,
     inbox: &mut TestInbox,
     blob: &[u8],
-    holder: &RemoteDevice,
+    holder: &SessionPeer,
 ) -> Result<OpenOutcome, CoreError> {
     let identity = receiver.account.identity()?;
     let device_key = receiver.device_key.public_key()?;
     let bound = {
         let held = StoredSessions::new(
             &identity,
+            receiver.account.keys()?,
             receiver.account.device_id(),
             receiver.account.registration_id(),
             &inbox.sessions,
             clock(),
         );
         let pending = inbox.inbox.begin_first_message(
-            &identity,
-            device_key,
+            &ReceivingDevice::new(&identity, receiver.account.keys()?, device_key),
             blob,
-            Some(holder),
+            Some(holder.device()),
             &held,
             &inbox.seen,
         )?;

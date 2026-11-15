@@ -10,11 +10,13 @@
 # prekeys and `created_at_ms` 1800000000000 (the start time of the node test
 # clock); three bundles that differ only in `bundle_signature`:
 #   a4_honest_bundle     signed over domain || SHA-256("pigeon.account-id.v1" || A) || bytes[0..1817]
-#                        (the account the node derives; the control, it verifies)
+#                        (the linking temporary id of A, which the node derives; the
+#                        control, it verifies)
 #   a4_victim_bundle     signed over domain || X || bytes[0..1817], X = a4_victim_account_id,
-#                        the account id of the canonical test seed
-#                        "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01"
-#                        (a stored victim account in the node tests)
+#                        the linking temporary id (classical-only hash, spec section
+#                        3.13.7) of the identity key of the canonical test seed
+#                        "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
+#                        not that seed's AccountId v2 (a stored victim id in the node tests)
 #   a4_no_domain_bundle  signed over domain || X || bytes[0..1817], X = SHA-256(A)
 #                        (the hash without the account-id domain)
 # Every signature is a real libsignal XEdDSA signature by A (made once in a

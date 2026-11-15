@@ -15,17 +15,18 @@
 
 mod support;
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{AccountId, IdentityPqKeyHash, PQ_KEY_HASH_LEN};
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
 use pigeon_crypto::device_fingerprint::DeviceFingerprint;
 use pigeon_crypto::dual_signature::{DualSignature, dual_sign, dual_verify};
 use pigeon_crypto::error::DirectoryError;
 use pigeon_crypto::identity::IdentityPublicKey;
-use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use pigeon_crypto::identity_records::linking_bundle::bundle::LinkingBundle;
 use pigeon_crypto::identity_records::linking_bundle::temporary::{
     TemporaryIdentity, sign_linking_bundle,
 };
+use pigeon_crypto::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use pigeon_crypto::identity_records::linking_bundle::verified::VerifiedLinkingBundle;
 use pigeon_crypto::identity_records::profile::{image_reference, original_matches};
 use pigeon_crypto::intro_queue_key::intro_queue_key;
@@ -49,10 +50,15 @@ use support::{Peer, SEED_V1, SEED_V2, clock};
 /// test `every_pigeon_literal_in_the_workspace_is_registered`) does not see it.
 const DOMAIN: &[u8] = b"test.work-count.v1";
 const FIELDS: &[u8] = b"record fields";
-/// The prefixes that ADR 0001 section 2.9, ADR 0021 sections 2.1 and 2.7, ADR
+/// The prefixes that spec section 3.13.7, ADR 0021 sections 2.1 and 2.7, ADR
 /// 0025 section 2.4, ADR 0011 section 2.6 and ADR 0001 section 2.10 hash in
 /// front of their inputs.
-const ACCOUNT_ID_PREFIX: &[u8] = b"pigeon.account-id.v1";
+const ACCOUNT_ID_PREFIX: &[u8] = b"pigeon.account-id.v2";
+const PQ_KEY_HASH_PREFIX: &[u8] = b"pigeon.identity-pq-key-hash.v1";
+/// The linking temporary id keeps the classical-only formula (spec section 3.13.7).
+const TEMPORARY_ID_PREFIX: &[u8] = b"pigeon.account-id.v1";
+/// The key kind byte in front of the ML-DSA-87 key and of its hash.
+const KIND_BYTE_LEN: usize = 1;
 const MAILBOX_ID_PREFIX: &[u8] = b"pigeon.mailbox-id.v1";
 const INTRO_QUEUE_KEY_PREFIX: &[u8] = b"pigeon.intro-queue-key.v1";
 const LINKING_FINGERPRINT_PREFIX: &[u8] = b"pigeon.linking-fingerprint.v1";
@@ -413,9 +419,9 @@ fn linking_check(bytes: &[u8]) -> (bool, WorkCounts) {
 }
 
 const LINKING_KEY_FORMS: WorkCounts = WorkCounts {
-    // Identity, device and signed prekey; then the account id of the identity.
+    // Identity, device and signed prekey; then the temporary id of the identity.
     canonical_key_checks: 3,
-    hashed_bytes: ACCOUNT_ID_PREFIX.len() + CURVE_KEY_LEN,
+    hashed_bytes: TEMPORARY_ID_PREFIX.len() + CURVE_KEY_LEN,
     ..NO_WORK
 };
 
@@ -548,12 +554,35 @@ fn a_blob_digest_hashes_exactly_the_blob() {
 
 #[test]
 fn each_identifier_hashes_its_prefix_and_its_input() {
-    let identity = support::identity_of(SEED_V1)
-        .public_key()
+    let seed = Seed::from_provisioning(SEED_V1).expect("canonical test seed");
+    let identity = seed
+        .identity()
+        .and_then(|private| private.public_key())
         .expect("public key");
+    let identity_pq = seed
+        .identity_pq()
+        .and_then(|private| private.public_key())
+        .expect("pq public key");
     assert_eq!(
-        counted(|| AccountId::of(&identity)).1,
-        hashed(ACCOUNT_ID_PREFIX.len() + CURVE_KEY_LEN)
+        PQ_KEY_HASH_PREFIX.len() + KIND_BYTE_LEN + PQ_PUBLIC_KEY_LEN,
+        2623
+    );
+    assert_eq!(
+        counted(|| IdentityPqKeyHash::of(&identity_pq)).1,
+        hashed(PQ_KEY_HASH_PREFIX.len() + KIND_BYTE_LEN + PQ_PUBLIC_KEY_LEN)
+    );
+    let pq_key_hash = IdentityPqKeyHash::of(&identity_pq);
+    assert_eq!(
+        ACCOUNT_ID_PREFIX.len() + CURVE_KEY_LEN + KIND_BYTE_LEN + PQ_KEY_HASH_LEN,
+        86
+    );
+    assert_eq!(
+        counted(|| AccountId::of(&identity, &pq_key_hash)).1,
+        hashed(ACCOUNT_ID_PREFIX.len() + CURVE_KEY_LEN + KIND_BYTE_LEN + PQ_KEY_HASH_LEN)
+    );
+    assert_eq!(
+        counted(|| LinkingTemporaryId::of(&identity)).1,
+        hashed(TEMPORARY_ID_PREFIX.len() + CURVE_KEY_LEN)
     );
     let mailbox = MailboxKey::generate_for_tests().expect("mailbox key");
     let mailbox = mailbox.public_key().expect("public key");
@@ -613,10 +642,10 @@ fn a_refused_device_key_encoding_hashes_nothing_for_its_fingerprint() {
 
 #[test]
 fn finding_the_held_session_of_a_device_hashes_its_device_address() {
-    let peer = Peer::of(SEED_V1, 1);
+    let peer = Peer::of(SEED_V1, 1).peer();
     let (found, counts) = counted(|| {
         Vec::<Session>::new()
-            .held_session(&peer.contact)
+            .held_session(&peer)
             .map(|held| held.is_none())
     });
     assert_eq!(
@@ -647,46 +676,25 @@ fn an_image_reference_and_its_check_each_hash_the_original() {
 
 /// The bytes one safety number hashes (ADR 0001 section 2.11), written out: per side the first
 /// SHA-512 round hashes 2 (version prefix) + 33 (key) + 32 (account id) + 33 (key) = 100 bytes
-/// and each of the 5199 later rounds hashes 64 (previous digest) + 33 (key) = 97 bytes, and each
-/// side's `AccountId` hashes 20 + 33 = 53 bytes. 5200 is the iteration count of the ADR.
-const SAFETY_NUMBER_HASHED_BYTES: usize = 2 * (100 + 5199 * 97) + 2 * 53;
+/// and each of the 5199 later rounds hashes 64 (previous digest) + 33 (key) = 97 bytes. 5200 is
+/// the iteration count of the ADR. The two `AccountId` values come with the `AccountKeys` of each
+/// side and are not hashed again.
+const SAFETY_NUMBER_HASHED_BYTES: usize = 2 * (100 + 5199 * 97);
 
 #[test]
-fn a_safety_number_hashes_both_account_ids_and_both_fingerprint_loops() {
-    let local = support::identity_of(SEED_V1).public_key().unwrap();
-    let remote = support::identity_of(SEED_V2).public_key().unwrap();
-    assert_eq!(SAFETY_NUMBER_HASHED_BYTES, 1_008_912);
+fn a_safety_number_hashes_both_fingerprint_loops_and_no_account_id() {
+    let local = pigeon_crypto::mothers::account_keys_a().unwrap();
+    let remote = pigeon_crypto::mothers::account_keys_b().unwrap();
+    assert_eq!(SAFETY_NUMBER_HASHED_BYTES, 1_008_806);
     let (number, counts) = counted(|| SafetyNumber::between(&local, &remote));
     assert!(number.is_ok());
     assert_eq!(counts, hashed(SAFETY_NUMBER_HASHED_BYTES));
 }
 
-/// ADR 0001 section 2.11: a key encoding that fails the canonical check never reaches the safety
-/// number. The second encoding of a point costs one key check and no hashed byte; a wrong length
-/// or type byte is refused before the key check too.
-#[test]
-fn a_refused_identity_key_encoding_hashes_nothing_for_a_safety_number() {
-    let own = support::identity_of(SEED_V1).public_key().unwrap();
-    let canonical = support::identity_of(SEED_V2)
-        .public_key()
-        .unwrap()
-        .serialize();
-    let number_with = |bytes: &[u8]| {
-        IdentityPublicKey::from_serialized(bytes)
-            .map(|remote| SafetyNumber::between(&own, &remote))
-            .is_err()
-    };
-    let mut second_encoding = canonical;
-    second_encoding[32] |= 0x80;
-    assert_eq!(
-        counted(|| number_with(&second_encoding)),
-        (true, ONE_KEY_CHECK)
-    );
-    assert_eq!(counted(|| number_with(&canonical[..32])), (true, NO_WORK));
-    let mut wrong_type = canonical;
-    wrong_type[0] = 0x06;
-    assert_eq!(counted(|| number_with(&wrong_type)), (true, NO_WORK));
-    let mut trailing = canonical.to_vec();
-    trailing.push(0);
-    assert_eq!(counted(|| number_with(&trailing)), (true, NO_WORK));
-}
+/// ADR 0001 section 2.11: the safety number takes the `AccountKeys` of each side and nothing
+/// else, so a key encoding reaches it only after the canonical check of the verifier or the seed
+/// derivation that made those keys; no function takes key bytes or an identifier.
+const _: fn(
+    &pigeon_crypto::identity_records::AccountKeys,
+    &pigeon_crypto::identity_records::AccountKeys,
+) -> Result<SafetyNumber, pigeon_crypto::error::CryptoError> = SafetyNumber::between;

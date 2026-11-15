@@ -64,8 +64,7 @@ mod tests {
     use libp2p::PeerId;
     use pigeon_crypto::{
         account::AccountId, device::DeviceId, device_auth::DeviceAuthKey,
-        identity::IdentityPublicKey, intro_confirm_proof::IntroConfirmProof,
-        intro_queue_key::intro_queue_key,
+        intro_confirm_proof::IntroConfirmProof, intro_queue_key::intro_queue_key, mothers,
     };
     use pigeon_proto::mailbox_v1::IntroBlobName;
 
@@ -81,12 +80,9 @@ mod tests {
 
     impl Signed {
         fn new() -> Self {
-            let key = DeviceAuthKey::generate_for_tests().unwrap();
-            let identity =
-                IdentityPublicKey::from_serialized(&key.public_key().unwrap().serialize()).unwrap();
             Self {
-                key,
-                account: AccountId::of(&identity),
+                key: DeviceAuthKey::generate_for_tests().unwrap(),
+                account: *mothers::account_keys_a().unwrap().account_id(),
                 device: DeviceId::new(3).unwrap(),
                 nonce: ChallengeNonce::new([0x2a; 32]),
                 names: IntroBlobNames::new(vec![

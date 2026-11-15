@@ -14,7 +14,7 @@ use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
 use super::RecordStoreError;
 use super::bundle::BundlePurge;
-use super::bundle::test_support::{Device, Node, set_of};
+use super::bundle::test_support::{Device, Node, set_of, store_doc_past_the_checks};
 use super::device_list::{
     AccountKeyLookup, DeviceListStore as _, PublishOutcome, SqliteDeviceListStore,
 };
@@ -24,7 +24,10 @@ use super::versioned::RecordPublishOutcome;
 
 /// The key lookup of a node whose account is removed and created again with
 /// another ML-DSA key right after the lookup answered with the old keys: the
-/// window between the lookup and the lock of a write.
+/// window between the lookup and the lock of a write. No publication can store
+/// another ML-DSA key under the account (`AccountId` v2 hashes both keys, spec
+/// section 3.13.7), so the new row is written past the checks: the re-check
+/// under the lock stays as defence in depth.
 struct ReplacesTheAccountAfterLookup {
     docs: Arc<SqliteIdentityDocStore>,
     replacement: Vec<u8>,
@@ -50,8 +53,7 @@ impl AccountKeyLookup for ReplacesTheAccountAfterLookup {
         let keys = self.docs.account_keys(account_id, slot)?;
         if !self.replaced.swap(true, Ordering::SeqCst) {
             let _ = self.docs.remove_account(account_id)?;
-            let outcome = self.docs.publish(&self.replacement)?;
-            assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 1 });
+            store_doc_past_the_checks(&self.docs, account_id, &self.replacement);
         }
         Ok(keys)
     }

@@ -7,15 +7,13 @@ use libp2p::{Multiaddr, PeerId};
 use super::*;
 
 fn account() -> AccountId {
-    use pigeon_crypto::{identity::IdentityPublicKey, seed::Seed};
-    let identity = Seed::from_provisioning(
+    let seed = pigeon_crypto::seed::Seed::from_provisioning(
         b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
     )
-    .unwrap()
-    .identity()
     .unwrap();
-    let public: IdentityPublicKey = identity.public_key().unwrap();
-    AccountId::of(&public)
+    *pigeon_core::account::seed_account_keys(&seed)
+        .unwrap()
+        .account_id()
 }
 
 fn address(index: u8) -> String {

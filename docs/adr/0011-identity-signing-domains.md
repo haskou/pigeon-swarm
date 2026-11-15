@@ -123,12 +123,14 @@ rule.
   (`rust/core/src/curve/curve25519.rs`) refuses only `s >= 2^253` and then reduces `s` modulo `L`, so `R || s` and
   `R || s + L` both verify. Every Pigeon `XEdDSA` verifier refuses `s >= L` first
   (`crates/crypto/src/keys/curve.rs`, `signature_scalar_is_canonical`).
-- **The identity conflict is a proof, never a record.** A refused `IdentityDoc` of a pinned account that carries
-  another PQ key is read only by `IdentityConflict::prove`, with the keys the reader pinned. Step 6, the version rule,
-  is skipped on purpose: under `pigeon.identity-pq.v1` no record of the account, at any version, may carry another PQ
-  key. A pin mismatch is required, so a record with the pinned PQ key goes to the verifier; the ML-DSA-65 signature is
-  required at its exact length and never checked; the result is never a verified record or a key to pin (spec
-  §3.12.6).
+- **The identity conflict is a proof, never a record.** A refused `IdentityDoc` that names the pinned account, carries
+  the pinned classical key and carries another PQ key is read only by `IdentityConflict::prove`, with the keys the
+  reader pinned. The verifier itself refuses such a record at the `AccountId` step, before any signature, because its
+  keys do not hash to the pinned account (ADR 0012 §2.4, spec §3.12.6). Step 6, the version rule, is skipped on
+  purpose: under `pigeon.identity-pq.v2` no record of the account, at any version, may carry another PQ key. A pin
+  mismatch is required, so a record with the pinned PQ key goes to the verifier; the ML-DSA-87 signature is required at
+  its exact length and never checked; the result is never a verified record or a key to pin (spec §3.12.6, §3.10.2).
+  What it proves is that the pinned classical key signed a conflicting PQ key, that is, that this key is broken.
 - **`IdentityDoc` carries no pointer** (user decision 2026-10-23): the `DeviceList` and the per-device bundles are found
   from the `AccountId` and the device id under the swarm keys. **`Profile`** (user decision 2026-10-23) has inline
   thumbnails of the exact slot size and descriptors (SHA-256, length, format, declared size) of the originals stored
@@ -167,7 +169,7 @@ rule.
   `DeviceList` carries no revocation time. The safety number does not change, so sending is not blocked; one system
   notice per contact says a device was removed.
 - Residual (LOW, as on the node): a node or relay that holds a genuine stale list whose tombstone the client has not
-  learned can corrupt its ML-DSA signature and make the client spend one ML-DSA-65 verification per answer, bounded by
+  learned can corrupt its ML-DSA signature and make the client spend one ML-DSA-87 verification per answer, bounded by
   the fetches the client itself makes. A client cannot refuse a key for a revocation it was never given; the merged
   list (ADR 0014 F6) and the reconciliation of ADR 0014 O7 bound how long that lasts.
 
@@ -229,7 +231,7 @@ the receiver verifies them with no node lookup, and that the first message uses 
 larger bucket that holds it. This block decides where the records travel and what follows from it.
 
 *What nodes already see (the baseline).* The envelope header is in clear (`crates/core/src/envelope.rs`: a version
-byte, the sender's 33-byte identity key, the sender's device id). So the node that stores a blob, and every replica
+byte, the sender's 33-byte identity key, a 32-byte claim of the sender's `pq_key_hash`, the sender's device id; the claim stays a claim until the records are verified, ADR 0012 §2.4, spec §3.13.7). So the node that stores a blob, and every replica
 the `Put` reaches, already learns the sender's `AccountId` and device id for every blob, together with the mailbox id,
 the time and the padded size: "who sends to whom" is not protected until the adapted sealed sender of milestone M4
 (card PS-1081; spec §1, decision-log row of 2026-11-08, and §4.8). A mailbox is registered and read with its own
@@ -493,8 +495,8 @@ The spike measures the signing, verification and second-open times; no rule here
   at the same cost for an unknown mailbox), and a stranger's first message reaches the receiver only through the intro queue,
   one blob per single-use ticket, under the ticket and rate limits and the separate intro budget of spec §4.5 (spec §4.5.8). A mailbox id alone lets nobody store anything. Per admitted blob the receiver pays: the envelope decode; a
   libsignal parse; a PQXDH decapsulation (ML-KEM-1024 and X25519) only if the message names prekeys it holds; the unpad;
-  a frame and record decode bounded by the plaintext; then at most two `XEdDSA` and two ML-DSA-65 verifications, the
-  classical one first. The attacker pays a PQXDH initiation with any identity key and the public bundle. Bounded by the
+  a frame and record decode bounded by the plaintext; then at most two `XEdDSA` and two ML-DSA-87 verifications, the
+  classical one first, each only after the `AccountId` of its record was recomputed from the record's keys and matched (spec §3.12.6, refusal order). The attacker pays a PQXDH initiation with any identity key and the public bundle. Bounded by the
   write-key holders (contacts), the intro tickets and their limits, the intro budget and the quota (spec §4.5, ADR 0021). A held contact's identical records cost no signature. A would verify
   first and then decrypt, for the same total. LOW, accepted.
 - **Bypass paths.** Two paths deliver a first message to a device: the `Put` into a contact mailbox (write proof, spec §4.5.6) and the intro queue read by `ReadIntro` (spec §4.5.8); both end in the same decrypt-then-bind step, as
@@ -544,7 +546,7 @@ sealed administrator's vote:
 
 There are two causes. An entry below majority could take a position in the chain and so compete with a quorum-signed
 operation. And the tie-break was computed over bytes that a signer can vary for free: `XEdDSA` signatures carry 64
-random bytes and ML-DSA-65 signs in hedged mode, so every re-signature and every new seal is a new byte string.
+random bytes and ML-DSA-87 signs in hedged mode, so every re-signature and every new seal is a new byte string.
 
 **Principle** (spec §4.6.1). An entry below majority never takes a position in the chain. The operations that need a
 majority form the spine; admissions and seals are side entries of an epoch, folded into the spine only by the next

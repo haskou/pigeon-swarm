@@ -51,7 +51,9 @@ fn signed(seed: &Seed, version: u64, devices: &DeviceSet) -> (VerifiedDeviceList
 }
 
 fn account_of(seed: &Seed) -> AccountId {
-    AccountId::of(&seed.identity().unwrap().public_key().unwrap())
+    *pigeon_core::account::seed_account_keys(seed)
+        .unwrap()
+        .account_id()
 }
 
 /// A relink: the old device key `old` (larger than the new key) was revoked

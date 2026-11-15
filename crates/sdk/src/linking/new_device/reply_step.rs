@@ -30,7 +30,7 @@
 
 use std::time::Duration;
 
-use pigeon_core::envelope::Envelope;
+use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
 use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
@@ -305,14 +305,16 @@ impl ReplyContext {
     }
 }
 
-/// The blob of the reply: the clear header names the temporary identity key and
-/// device 1 (ADR 0025 section 2.8.4, A1).
+/// The blob of the reply: the clear header names the temporary identity key,
+/// the all-zero claim of a sender with no PQ key, and device 1 (ADR 0025
+/// section 2.8.4, A1).
 pub(super) fn reply_envelope(held: &Held, ciphertext: Vec<u8>) -> Result<Vec<u8>, LinkingError> {
     // Device 1 is always a valid id; the error arm is unreachable but typed.
     let sender_device =
         DeviceId::new(LINKING_DEVICE_ID).map_err(|_| LinkingError::NewDeviceOutOfOrder)?;
     Ok(Envelope {
         sender_identity: held.temporary_identity_key,
+        sender_claim: TEMPORARY_SENDER_CLAIM,
         sender_device,
         ciphertext,
     }

@@ -133,7 +133,7 @@ impl Account {
             &clock,
         )
         .unwrap();
-        let bytes = sign_device_bundle(&device.key, version, &public)
+        let bytes = sign_device_bundle(&device.key, self.signer().keys(), version, &public)
             .unwrap()
             .encode()
             .unwrap();

@@ -78,7 +78,7 @@ fn a_published_bundle_is_fetched_by_its_derived_account_within_the_invitation_wi
     );
     // The last millisecond of the invitation window (ADR 0025 §2.6.3).
     advance_ms(&node, INVITATION_WINDOW_MS - 1);
-    let fetched = fetched_bundle(&node, &invitation.account_id());
+    let fetched = fetched_bundle(&node, &invitation.temporary_id());
     assert_eq!(fetched.as_bytes(), invitation.bytes());
 }
 
@@ -256,7 +256,7 @@ fn other_bytes_for_a_live_account_are_denied_and_the_original_is_still_fetched()
     // keeps its bytes and its lifetime.
     let other = sign_linking_bundle(&invitation.temporary, now_ms(&node) + 1).unwrap();
     assert_eq!(publish(&node, other.as_bytes()), denied());
-    let fetched = fetched_bundle(&node, &invitation.account_id());
+    let fetched = fetched_bundle(&node, &invitation.temporary_id());
     assert_eq!(fetched.as_bytes(), invitation.bytes());
 }
 
@@ -487,7 +487,7 @@ fn a_real_bundle_at_either_end_of_the_registration_id_range_is_accepted() {
             Response::PublishLinkingBundle,
             "registration_id = {registration_id:#06x}"
         );
-        let fetched = fetched_bundle(&node, &invitation.account_id());
+        let fetched = fetched_bundle(&node, &invitation.temporary_id());
         assert_eq!(fetched.as_bytes(), invitation.bytes());
     }
 }
@@ -596,7 +596,7 @@ fn a_read_of_the_temporary_queue_needs_the_bound_device_key() {
     assert_eq!(blobs_of(&read(&node, &invitation)), 0);
     let stranger = Invitation::now(&node);
     let reader = PeerId::random();
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     let nonce = read_challenge(&node, &reader, &account_id);
     let proof = stranger
         .temporary

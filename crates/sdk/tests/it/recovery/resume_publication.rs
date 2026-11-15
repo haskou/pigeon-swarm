@@ -105,15 +105,7 @@ async fn a_recovery_stopped_after_the_bundle_was_refused_resumes_with_the_same_b
     assert_eq!(recovered.published.one_time_prekeys_stored, 5);
     assert_eq!(recovered.published.one_time_prekeys_rejected, 0);
     let account_id = account_of(&first.seed).account_id().unwrap();
-    let resolved = resolve_peer(
-        &mut directory_of(&address).await,
-        &account_id,
-        id(2),
-        &PeerPins::default(),
-        &reader(),
-    )
-    .await
-    .unwrap();
+    let resolved = resolved_device(&address, &account_id, id(2)).await;
     assert_eq!(resolved.device().device_id(), id(2));
 }
 

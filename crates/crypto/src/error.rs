@@ -129,8 +129,8 @@ pub enum CryptoError {
     /// A plaintext or ciphertext past the size limit; nothing was processed.
     #[error("the message is larger than the allowed size")]
     MessageTooLarge,
-    /// An `XEdDSA` or ML-DSA-65 signature failed verification or has the
-    /// wrong length, or an ML-DSA-65 public key has the wrong length
+    /// An `XEdDSA` or ML-DSA-87 signature failed verification or has the
+    /// wrong length, or an ML-DSA-87 public key has the wrong length
     /// (`IdentityPqPublicKey::from_bytes`: a key that cannot have signed).
     #[error("the signature is not valid")]
     InvalidSignature,
@@ -138,11 +138,11 @@ pub enum CryptoError {
     /// 255 bytes or not graphic ASCII, no space (ADR 0012 section 2.8).
     #[error("the signing domain is malformed")]
     InvalidDomain,
-    /// The ML-DSA-65 identity key differs from the one pinned for this
+    /// The ML-DSA-87 identity key differs from the one pinned for this
     /// account; a pinned key is never replaced (ADR 0012 section 2.8).
     #[error("the post-quantum identity key changed for a pinned account")]
     PinnedKeyChanged,
-    /// The ML-DSA-65 identity key was not derived from the seed of the
+    /// The ML-DSA-87 identity key was not derived from the seed of the
     /// identity key it was given with; nothing was signed (ADR 0012 section 2.8).
     #[error("the post-quantum identity key is not paired with the identity key")]
     UnpairedIdentityKeys,
@@ -289,7 +289,7 @@ pub enum RecordError {
     /// The record's ML-DSA identity key is not the one pinned for the account.
     #[error("the PQ identity key differs from the pinned one")]
     PinnedKeyChanged,
-    /// The ML-DSA-65 identity key given to a signer was not derived from the
+    /// The ML-DSA-87 identity key given to a signer was not derived from the
     /// seed of its identity key; no signer was made (ADR 0012 section 2.8).
     #[error("the PQ identity key is not paired with the identity key")]
     UnpairedIdentityKeys,

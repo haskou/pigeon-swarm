@@ -3,16 +3,17 @@
 //! same identity keys (ADR 0001 section 2.11, spec flow F09).
 //!
 //! ```text
-//! SafetyNumber = libsignal Fingerprint over (AccountId, identity key) of each side,
+//! SafetyNumber = libsignal Fingerprint over (AccountId, identity key) of each side's AccountKeys,
 //!                5200 iterations, shown as 60 digits in 12 groups of 5
 //! ```
 //!
-//! The only constructor is [`SafetyNumber::between`]. It takes two validated
-//! [`IdentityPublicKey`] values (33 bytes, type byte `0x05`, canonical encoding) and derives
-//! both [`AccountId`] identifiers itself, so a key and the identifier hashed with it cannot
-//! disagree (ADR 0001 section 2.9), and no function takes bytes or an identifier. A key
-//! encoding that is not canonical is refused by [`IdentityPublicKey::from_serialized`] before
-//! anything is hashed, so one pair of accounts has exactly one number.
+//! The only constructor is [`SafetyNumber::between`]. It takes the [`AccountKeys`] of each side,
+//! which exist only from a verified `IdentityDoc` or the account's own seed, and whose
+//! `AccountId` commits to both identity keys (spec section 3.13.7). So the identifier hashed with
+//! each classical key is the account of that key and its ML-DSA-87 key: two accounts that share a
+//! classical key and differ in their PQ key have two numbers, and no function takes bytes, a lone
+//! key or an identifier. The keys inside an [`AccountKeys`] passed their canonical-form checks
+//! when it was made, so one pair of accounts has exactly one number.
 //!
 //! The number is the same from both sides: libsignal writes the smaller of the two 30-digit
 //! halves first. It is public data (derived from two public keys) and is not a secret type: it
@@ -21,8 +22,8 @@
 //!
 //! # Cost
 //!
-//! One number is 2 x 5200 rounds of SHA-512 plus two `AccountId` hashes, about a million bytes
-//! hashed. Compute it only on a user action (add a contact, show the number, verify it), never per
+//! One number is 2 x 5200 rounds of SHA-512, about a million bytes hashed; the two `AccountId`
+//! values come with the keys and are not hashed again. Compute it only on a user action (add a contact, show the number, verify it), never per
 //! received message or record.
 //!
 //! # Randomness
@@ -31,9 +32,9 @@
 
 use std::fmt;
 
-use crate::account::{ACCOUNT_ID_LEN, AccountId};
+use crate::account::ACCOUNT_ID_LEN;
 use crate::error::{CryptoError, internal};
-use crate::identity::IdentityPublicKey;
+use crate::identity_records::AccountKeys;
 use crate::keys::PUBLIC_KEY_LEN;
 use crate::keys::fingerprint::{self, Participant};
 
@@ -73,7 +74,7 @@ const FIRST_ROUND_BYTES: usize = 2 + PUBLIC_KEY_LEN + ACCOUNT_ID_LEN + PUBLIC_KE
 const LATER_ROUND_BYTES: usize = 64 + PUBLIC_KEY_LEN;
 
 /// Bytes the two fingerprint loops of one number hash, both sides. The exact-count tests of
-/// `work_count` record it (the two `AccountId` hashes record their own 53 bytes each). The
+/// `work_count` record it, and nothing else is hashed for a number. The
 /// assertion pins the value, so a change of the iteration count or of the loop shape is a compile
 /// error here and not a silent change of the cost.
 const FINGERPRINT_HASHED_BYTES: usize =
@@ -91,19 +92,15 @@ pub struct SafetyNumber(String);
 impl SafetyNumber {
     /// The number of the accounts of `local` and `remote`: the same from both sides.
     ///
-    /// The identifiers are the [`AccountId`] of each key, computed here. Cost: see the module
-    /// documentation; call it on a user action only.
+    /// Each side is its classical identity key with its `AccountId`, both from the
+    /// [`AccountKeys`] of the account, so the number covers the ML-DSA-87 key through the
+    /// identifier. Cost: see the module documentation; call it on a user action only.
     ///
     /// # Errors
     ///
     /// [`CryptoError::Internal`] if libsignal refuses the fixed values or returns a form that is
     /// not 60 ASCII digits; neither happens for validated keys.
-    pub fn between(
-        local: &IdentityPublicKey,
-        remote: &IdentityPublicKey,
-    ) -> Result<Self, CryptoError> {
-        let local_account = AccountId::of(local);
-        let remote_account = AccountId::of(remote);
+    pub fn between(local: &AccountKeys, remote: &AccountKeys) -> Result<Self, CryptoError> {
         // One-line hook: `tools/dev/product-artifact-check.sh` reads only a single-line gated
         // `work_count` call. It sits before the work it counts and changes no result.
         #[cfg(feature = "test-support")]
@@ -112,12 +109,12 @@ impl SafetyNumber {
             FINGERPRINT_VERSION,
             u32::try_from(FINGERPRINT_ITERATIONS).map_err(internal)?,
             &Participant {
-                key: local.curve_key(),
-                account_id: local_account.as_bytes(),
+                key: local.identity_public_key().curve_key(),
+                account_id: local.account_id().as_bytes(),
             },
             &Participant {
-                key: remote.curve_key(),
-                account_id: remote_account.as_bytes(),
+                key: remote.identity_public_key().curve_key(),
+                account_id: remote.account_id().as_bytes(),
             },
         )?;
         checked_digits(display).map(Self)

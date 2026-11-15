@@ -23,6 +23,15 @@ struct Account {
     identity_pq: crate::identity_pq::IdentityPqKey,
 }
 
+impl Account {
+    fn keys(&self) -> crate::identity_records::AccountKeys {
+        RecordSigner::new(&self.identity, &self.identity_pq)
+            .expect("signer")
+            .keys()
+            .clone()
+    }
+}
+
 fn account(seed: &[u8; 64]) -> Account {
     let seed = Seed::from_provisioning(seed).expect("canonical test seed");
     Account {
@@ -90,7 +99,7 @@ fn the_signed_device_bundle_carries_the_same_registration_id() {
         clock().as_ref(),
     )
     .expect("prekeys");
-    let wire = sign_device_bundle(&device_key, 1, &public).expect("signed");
+    let wire = sign_device_bundle(&device_key, &bob.keys(), 1, &public).expect("signed");
     assert_eq!(wire.registration_id, 77);
 }
 
@@ -145,12 +154,13 @@ fn a_device_bound_session_announces_the_registration_id_too() {
         clock().as_ref(),
     )
     .expect("prekeys");
-    let wire = sign_device_bundle(&bob_key, 1, &public).expect("signed");
+    let wire = sign_device_bundle(&bob_key, signer.keys(), 1, &public).expect("signed");
     let verified =
         VerifiedDeviceBundle::verify(&wire, signer.keys(), &bob_device).expect("verifies");
 
     let mut session = Session::initiate_to_device_with_registration_id(
         &alice.account.identity,
+        alice.keys(),
         device(1),
         registration_id(9001),
         &bob_device,

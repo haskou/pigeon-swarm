@@ -146,7 +146,7 @@ fn print_directory_vectors() {
         clock().as_ref(),
     )
     .expect("prekeys");
-    let bundle = sign_device_bundle(&device_key, 1, &static_bundle).expect("bundle");
+    let bundle = sign_device_bundle(&device_key, signer.keys(), 1, &static_bundle).expect("bundle");
     let (one_time, _) = generate_one_time_prekeys(3, &|_| false).expect("one-time");
     let node = b"\x00\x24\x08\x01\x12\x20pigeon-node-for-the-frozen-vectors";
     let batch = sign_prekey_batch(

@@ -64,7 +64,7 @@ const AT_KEY_FORMS_WORK: WorkCounts = WorkCounts {
     hashed_bytes: 0,
 };
 /// The work of a publish refused at step 12 on the first signature: the three
-/// key form checks of the bundle, the 53 bytes of `AccountId::of` (53 = 20
+/// key form checks of the bundle, the 53 bytes of `LinkingTemporaryId::of` (53 = 20
 /// prefix `pigeon.account-id.v1` + 33 serialized identity key, ADR 0001 prefix
 /// table), and one signature check. `publish` never hashes the linking
 /// fingerprint.

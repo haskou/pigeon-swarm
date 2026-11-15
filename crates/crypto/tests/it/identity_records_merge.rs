@@ -5,7 +5,7 @@
 //! holder is revoked, and no sequence of merges brings a revoked key back,
 //! under any id. The keys are real canonical device keys; the merge itself
 //! does no cryptography. The last property (ADR 0011 section 2.6, merge list, point 6,
-//! card PS-347) signs its lists with real `XEdDSA` and ML-DSA-65 keys, because
+//! card PS-347) signs its lists with real `XEdDSA` and ML-DSA-87 keys, because
 //! it runs the contact's and the node's steps, which verify them.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
@@ -24,7 +24,6 @@ use pigeon_crypto::identity_records::device_list::{
     DeviceSet, DeviceStatus, StaleListOutcome, VerifiedDeviceList,
 };
 use pigeon_crypto::identity_records::{AccountKeys, RecordSigner};
-use pigeon_crypto::seed::Seed;
 use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
@@ -286,8 +285,7 @@ proptest! {
     fn no_key_a_received_list_revokes_is_active_for_a_contact_in_any_arrival_order(
         lists in prop::collection::vec((1u64..=5, device_set()), 2..=4).prop_shuffle(),
     ) {
-        let seed = Seed::from_provisioning(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01")
-            .expect("canonical test seed");
+        let seed = pigeon_crypto::mothers::seed_a().expect("canonical test seed");
         let (identity, identity_pq) = (seed.identity().expect("identity"), seed.identity_pq().expect("pq identity"));
         let signer = RecordSigner::new(&identity, &identity_pq).expect("signer");
         let keys = signer.keys();

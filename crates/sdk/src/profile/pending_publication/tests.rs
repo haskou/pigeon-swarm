@@ -4,7 +4,6 @@
 //! record". A real profile, real signed bundle and batch.
 
 use pigeon_crypto::{
-    account::AccountId,
     device::DeviceId,
     device_auth::DeviceAuthKey,
     device_bundle::sign_device_bundle,
@@ -87,7 +86,8 @@ pub(super) fn publication_at(
 ) -> (PendingPublication, PrivatePrekeys) {
     let seed = Seed::from_provisioning(SEED).unwrap();
     let identity = seed.identity().unwrap();
-    let account_id = AccountId::of(&identity.public_key().unwrap());
+    let own_keys = pigeon_core::account::seed_account_keys(&seed).unwrap();
+    let account_id = *own_keys.account_id();
     let device_id = profile.device_id();
     let key: &DeviceAuthKey = profile.device().auth_key();
     let (public, mut private) = generate_static_prekeys_with_registration_id(
@@ -97,7 +97,7 @@ pub(super) fn publication_at(
         &SystemClock,
     )
     .unwrap();
-    let bundle = sign_device_bundle(key, bundle_version, &public).unwrap();
+    let bundle = sign_device_bundle(key, &own_keys, bundle_version, &public).unwrap();
     let (one_time, secrets) = generate_one_time_prekeys(2, &|_| false).unwrap();
     let batch = sign_prekey_batch(
         key,

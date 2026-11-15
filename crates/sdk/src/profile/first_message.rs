@@ -81,12 +81,12 @@ use crate::error::SdkError;
 use pigeon_core::{
     account::Account,
     error::CoreError,
-    inbox::{ClaimedSender, Inbox},
+    inbox::{ClaimedSender, Inbox, ReceivingDevice},
     payload::BlobSource,
 };
 use pigeon_crypto::{
     clock::Clock,
-    session::{record::SessionRecordError, stored::StoredSessions},
+    session::{peer::SessionPeer, record::SessionRecordError, stored::StoredSessions},
 };
 use pigeon_store::{
     error::StoreError,
@@ -285,13 +285,15 @@ impl ProfileInbox<'_> {
             .device_list()
             .active_device(claimed.device_id)
             .ok_or(ReceiveError::NoActiveHolder)?;
+        let sender = SessionPeer::new(read.contact.identity_doc().keys(), &holder)
+            .map_err(CoreError::from)?;
         let opened = self
             .profile
             .transact_with::<_, ReceiveError>(|transaction| {
                 Ok(inbox.open_established(
                     account,
                     blob,
-                    &holder,
+                    &sender,
                     &mut SessionRows::new(transaction),
                     source,
                 )?)
@@ -318,6 +320,7 @@ impl ProfileInbox<'_> {
         let provisional =
             held.and_then(|contact| contact.device_list().active_device(claimed.device_id));
         let identity = account.identity().map_err(CoreError::from)?;
+        let own_keys = account.keys()?;
         let device_key = self
             .profile
             .device()
@@ -327,15 +330,16 @@ impl ProfileInbox<'_> {
         let table = SessionTable::new(&self.profile.database);
         let held_sessions = StoredSessions::new(
             &identity,
+            own_keys,
             self.profile.device_id,
             self.profile.device.registration_id(),
             &table,
             Arc::clone(&self.clock),
         );
         let seen = SeenBaseKeyTable::new(&self.profile.database);
+        let receiver = ReceivingDevice::new(&identity, own_keys, device_key);
         let pending = inbox.begin_first_message(
-            &identity,
-            device_key,
+            &receiver,
             blob,
             provisional.as_ref(),
             &held_sessions,
@@ -351,17 +355,17 @@ impl ProfileInbox<'_> {
         // `commit_keeping_what_was_learned`.
         let attached = AttachedRecords::when_learned(&pending, &accepted);
         let refusal = accepted.acceptance.refusal.take().map(ReceiveError::from);
-        let remote = accepted
-            .acceptance
-            .contact
+        let contact = &accepted.acceptance.contact;
+        let remote = contact
             .device_list()
             .active_device(claimed.device_id)
             .ok_or(ReceiveError::NoActiveHolder);
         let bound = match (refusal, remote) {
             (Some(refusal), _) => Err(refusal),
             (None, Err(no_holder)) => Err(no_holder),
-            (None, Ok(remote)) => pending
-                .bind(&remote)
+            (None, Ok(remote)) => SessionPeer::new(contact.identity_doc().keys(), &remote)
+                .map_err(CoreError::from)
+                .and_then(|peer| pending.bind(&peer))
                 .map(|bound| (bound, remote))
                 .map_err(ReceiveError::from),
         };

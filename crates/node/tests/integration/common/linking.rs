@@ -113,7 +113,7 @@ impl Invitation {
         let invitation = Self { temporary, bundle };
         let bytes = invitation.bytes();
         let watch = super::log_watch::plant_bytes;
-        watch("temporary account id", &invitation.account_id());
+        watch("temporary account id", &invitation.temporary_id());
         watch("temporary queue key", invitation.queue_key().as_bytes());
         watch("bundle head", bytes);
         watch("temporary identity key", &bytes[IDENTITY_AT..DEVICE_AT]);
@@ -157,10 +157,12 @@ impl Invitation {
             .as_bytes()
     }
 
-    /// The temporary account: the hash of the identity key, derived from the
-    /// key and never read from the bundle (ADR 0025 §2.6.1 step 8).
-    pub fn account_id(&self) -> [u8; ACCOUNT_ID_BYTES] {
-        *self.temporary.account_id().as_bytes()
+    /// The temporary id: the classical-only hash of the identity key (spec
+    /// section 3.13.7), derived from the key and never read from the bundle
+    /// (ADR 0025 §2.6.1 step 8). It fills the `account_id` field of the
+    /// linking requests, and is never an `AccountId`.
+    pub fn temporary_id(&self) -> [u8; ACCOUNT_ID_BYTES] {
+        *self.temporary.temporary_id().as_bytes()
     }
 
     /// The 1 881 bundle bytes as published (ADR 0025 §2.2).
@@ -170,7 +172,7 @@ impl Invitation {
 
     /// The queue key of the temporary intro queue (ADR 0025 §2.6.2).
     pub fn queue_key(&self) -> IntroQueueKey {
-        queue_key(&self.account_id())
+        queue_key(&self.temporary_id())
     }
 }
 
@@ -297,7 +299,7 @@ pub fn read_challenge(
 /// and the valid read proof of its own temporary device key.
 pub fn read(node: &IntroNode, invitation: &Invitation) -> Response {
     let reader = PeerId::random();
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     let nonce = read_challenge(node, &reader, &account_id);
     let proof = invitation
         .temporary
@@ -364,7 +366,7 @@ pub fn close_as(
 /// temporary device key, `CloseLinking`.
 pub fn close(node: &IntroNode, invitation: &Invitation) -> Response {
     let requester = PeerId::random();
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     let nonce = close_challenge(node, &requester, &account_id);
     let proof = invitation
         .temporary
@@ -377,7 +379,7 @@ pub fn close(node: &IntroNode, invitation: &Invitation) -> Response {
 /// queue is bound and no bundle is stored, so fetch, reserve, put and a read
 /// with a valid proof are all `DENIED` (ADR 0021 §2.7, ADR 0025 §2.6.2).
 pub fn assert_nothing_bound(node: &IntroNode, invitation: &Invitation) {
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     assert_eq!(fetch(node, &account_id), denied(), "fetch");
     assert_eq!(reserve(node, &account_id), denied(), "reserve");
     assert_eq!(put(node, &account_id), denied(), "put");

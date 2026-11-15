@@ -12,7 +12,9 @@ use std::{
 };
 
 use pigeon_core::envelope::Envelope;
-use pigeon_crypto::{device::DeviceId, identity_records::device_list::RemoteDevice};
+use pigeon_crypto::{
+    account::claim::ClaimedPqKeyHash, device::DeviceId, identity_records::device_list::RemoteDevice,
+};
 use pigeon_platform::clock::ManualClock;
 use pigeon_sdk::{
     Libp2pConnector,
@@ -40,10 +42,21 @@ fn noise(len: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
-/// A readable header that names `owner` over a ciphertext no session made.
+/// A readable header that names `owner` over a ciphertext no session made: its
+/// identity key, and the `pq_key_hash` of its published `IdentityDoc` as the
+/// claim, so the header names `owner`'s account.
 fn forged_header_naming(owner: &Contact, ciphertext: Vec<u8>) -> Vec<u8> {
+    let account = owner
+        .profile
+        .device_account()
+        .unwrap()
+        .account_id()
+        .unwrap();
+    let records = owner.profile.published_records(&account).unwrap().unwrap();
+    let pq_key_hash = *records.identity_doc().keys().pq_key_hash().as_bytes();
     Envelope {
         sender_identity: owner.identity,
+        sender_claim: ClaimedPqKeyHash::from_bytes(pq_key_hash),
         sender_device: owner.device,
         ciphertext,
     }

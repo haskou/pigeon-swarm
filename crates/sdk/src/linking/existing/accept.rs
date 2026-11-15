@@ -8,8 +8,10 @@
 //! - [`ExistingDevice::handle_reply_blob`] takes a blob read from this
 //!   device's mailbox. A1 and A2 drop what is not for the linking handler or
 //!   does not decrypt on the pending temporary session, and the wait goes on.
-//!   A message that decrypts ends the wait (A4) and is read strictly (A3): a
-//!   refusal is A5, a confirmation is held, and anything else ends the linking.
+//!   A message that decrypts ends the wait (A4): a header claim other than the
+//!   all-zero one of a temporary identity ends the linking, and the reply is
+//!   read strictly (A3): a refusal is A5, a confirmation is held, and anything
+//!   else ends the linking.
 //! - `ExistingDevice::accept_reply` (crate-private; the public entry is
 //!   [`ExistingDevice::apply_reply`]) needs the local user's own confirmation of
 //!   the safety number (A6), then checks the key against the account's device
@@ -18,7 +20,7 @@
 //! Every failure after the reply decrypted ends the linking and wipes the
 //! pending state with the held reply in it.
 
-use pigeon_core::envelope::Envelope;
+use pigeon_core::envelope::{Envelope, TEMPORARY_SENDER_CLAIM};
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
     identity_records::{
@@ -83,9 +85,10 @@ impl ExistingDevice {
     ///
     /// # Errors
     ///
-    /// [`LinkingError::ReplyUnreadable`] when the reply decrypted on the
-    /// pending session and then broke the strict reader (A3): the linking is
-    /// over and the pending state is wiped. Everything else that does not
+    /// [`LinkingError::ReplyClaimNotTemporary`] when the reply decrypted on the
+    /// pending session with a header claim other than the all-zero one, and
+    /// [`LinkingError::ReplyUnreadable`] when it then broke the strict reader
+    /// (A3): the linking is over and the pending state is wiped. Everything else that does not
     /// qualify is [`ReplyEvent::Dropped`], not an error, so a hostile blob
     /// cannot tell a probe from a hit.
     pub fn handle_reply_blob(&mut self, blob: &[u8]) -> Result<ReplyEvent, LinkingError> {
@@ -99,6 +102,16 @@ impl ExistingDevice {
         let Ok(plaintext) = pending.session_mut().open_reply(&envelope.ciphertext) else {
             return Ok(ReplyEvent::Dropped);
         };
+        // A temporary identity has no PQ key, so its one reply claims the
+        // fixed all-zero value and no other: one reply has one header (ADR 0025
+        // section 2.8.4). Checked after A2, so a blob that does not decrypt is
+        // dropped whatever its claim. The claim is outside the ciphertext: the
+        // mailbox node that holds the genuine reply can rewrite it and end the
+        // linking, which costs availability only, as withholding the reply does.
+        if envelope.sender_claim != TEMPORARY_SENDER_CLAIM {
+            self.pending = None;
+            return Err(LinkingError::ReplyClaimNotTemporary);
+        }
         match read_padded_reply(&plaintext) {
             Ok(ParsedReply::Confirmed(reply)) => {
                 pending.hold_reply(reply);
@@ -116,7 +129,8 @@ impl ExistingDevice {
     }
 
     /// Whether `blob` is one the linking handler must take (A1): its clear
-    /// envelope header names the pending temporary identity key and device 1.
+    /// envelope header names the pending temporary identity key and device 1,
+    /// whatever its claim, which the handler then checks.
     /// `false` when no linking is pending, so nothing else reaches the handler
     /// and the pending state is the only way in. A blob for which this is
     /// `true` is the linking handler's even when it then fails A2: it must not

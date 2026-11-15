@@ -2,8 +2,10 @@
 use pigeon_crypto::account::AccountId;
 
 fn main() {
-    // `AccountId::of` takes a validated `IdentityPublicKey`, never raw bytes.
+    // `AccountId::of` takes a validated `IdentityPublicKey` and an
+    // `IdentityPqKeyHash`, never raw bytes.
     let bytes = [0_u8; 33];
-    let _ = AccountId::of(&bytes);
+    let pq_key_hash = [0_u8; 32];
+    let _ = AccountId::of(&bytes, &pq_key_hash);
     let _ = AccountId::from([0_u8; 32]);
 }

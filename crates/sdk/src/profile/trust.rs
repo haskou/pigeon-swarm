@@ -122,9 +122,9 @@ impl Profile {
     /// [`Profile::contact_trust`] take. The card's nodes are not read. The id
     /// comes from the stored contact (`contacts::held_account_of_claim` of the
     /// store), never from the claim alone, so a card names only a contact whose
-    /// stored identity key (the classical key of the stored `IdentityDoc`, under
-    /// `AccountId` v1) hashes to its claim. Writes nothing, computes no safety
-    /// number and checks no signature: [`Profile::verify_contact`] and
+    /// stored `IdentityDoc` has two keys that name its claim (spec section
+    /// 3.13.7) and a PQ key that is the pinned one. Writes nothing, computes no
+    /// safety number and checks no signature: [`Profile::verify_contact`] and
     /// [`Profile::reconfirm_contact`] load the contact again, verifying it.
     ///
     /// # Errors
@@ -307,22 +307,16 @@ pub(super) fn send_gate_in(
 }
 
 /// Whether `typed` is the safety number of the own account and `contact`: the
-/// one place of this module that computes a number, from the stored keys.
+/// one place of this module that computes a number, from the own keys of the
+/// seed and the verified keys of the stored contact (both `AccountId`s).
 fn check_number(
     account: &DeviceAccount,
     contact: &StoredContact,
     typed: &str,
 ) -> Result<(), TrustError> {
-    let own_key = account
-        .identity()
-        .map_err(SdkError::from)?
-        .public_key()
-        .map_err(SdkError::from)?;
-    let number = SafetyNumber::between(
-        &own_key,
-        contact.identity_doc().keys().identity_public_key(),
-    )
-    .map_err(SdkError::from)?;
+    let own_keys = account.account().keys().map_err(SdkError::from)?;
+    let number =
+        SafetyNumber::between(own_keys, contact.identity_doc().keys()).map_err(SdkError::from)?;
     if number.matches_typed(typed) {
         Ok(())
     } else {

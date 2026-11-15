@@ -23,7 +23,7 @@ Node.js binding for bots is empty.
 
 | Crate | What it holds today |
 | --- | --- |
-| `pigeon-crypto` | Every cryptographic operation: libsignal (pinned to commit `b2a5c30`), ML-DSA-65 (`ml-dsa` 0.1.1), Argon2id (`argon2` 0.5.3), HKDF and SHA-256, and P-256 hash-to-curve for the hardware factor input. No other crate may depend on a cryptographic library. |
+| `pigeon-crypto` | Every cryptographic operation: libsignal (pinned to commit `b2a5c30`), ML-DSA-87 (`ml-dsa` 0.1.1), Argon2id (`argon2` 0.5.3), HKDF and SHA-256, and P-256 hash-to-curve for the hardware factor input. No other crate may depend on a cryptographic library. |
 | `pigeon-proto` | The wire types (protobuf through `prost`), their size caps and their one canonical encoding. No cryptography. |
 | `pigeon-core` | Domain logic with no I/O: accounts, contact cards, envelopes, padding, the sending and receiving state machines, the signer of the account's own device list. |
 | `pigeon-store` | The client's encrypted local storage: a `SQLCipher` database and the key files next to it. |
@@ -73,12 +73,12 @@ Source: `pigeon-net` `directory`, `mailbox_v1`; `pigeon-proto` `directory`, `mai
 | --- | --- | --- | --- |
 | Recovery seed | 64 characters of `[0-9a-z]` (about 330 bits) | libsignal `AccountEntropyPool::generate`, fed by the OS generator | Shown once; sealed in the profile database |
 | Identity key | Curve25519, signs with `XEdDSA` | HKDF from the seed | Never stored; derived again for each use |
-| Post-quantum identity key | ML-DSA-65 | HKDF from the seed gives its 32-byte FIPS 204 seed | Never stored; derived again for each use |
-| `AccountId` | 32 bytes | SHA-256 of a prefix and the identity public key | Public |
+| Post-quantum identity key | ML-DSA-87 | HKDF from the seed gives its 32-byte FIPS 204 seed | Never stored; derived again for each use |
+| `AccountId` | 32 bytes | SHA-256 of a prefix, the identity public key, the key kind byte `0x87` and the hash of the ML-DSA-87 public key | Public |
 | Device authentication key | Curve25519, `XEdDSA` | Random, hedged with the profile's hedge key | Sealed in the profile database |
 | Registration id | Number in `1..=0x3FFC` | Random, once per device | Profile database |
 | Device id | Number in `1..=127` | 1 for the first device, then the lowest free id | Profile database and the `DeviceList` |
-| Signed prekey, Kyber1024 prekey | X25519 and Kyber1024 (NIST round 3) | libsignal; both signed by the identity key | Private halves sealed in the profile |
+| Signed prekey, ML-KEM-1024 prekey | X25519 and ML-KEM-1024 (FIPS 203) | libsignal; both signed by the identity key | Private halves sealed in the profile |
 | One-time prekeys | X25519 | libsignal; ids drawn at random from 24 bits | Private halves sealed in the profile |
 | Mailbox key `MK` | Curve25519, `XEdDSA` | Random, hedged; one per mailbox | Sealed in the profile database |
 | Mailbox write key `WK` | Curve25519, `XEdDSA` | Random, hedged; one per mailbox and registration version | Sealed in the profile database |
@@ -94,8 +94,10 @@ Source: `pigeon-net` `directory`, `mailbox_v1`; `pigeon-proto` `directory`, `mai
 flowchart TD
     OS["OS random generator"] --> SEED["Recovery seed, 64 chars"]
     SEED -->|"HKDF pigeon.identity.v1"| IK["Identity key, Curve25519"]
-    SEED -->|"HKDF pigeon.identity-pq.v1"| PQ["ML-DSA-65 identity key"]
-    IK -->|"SHA-256 pigeon.account-id.v1"| AID["AccountId"]
+    SEED -->|"HKDF pigeon.identity-pq.v2"| PQ["ML-DSA-87 identity key"]
+    PQ -->|"SHA-256 pigeon.identity-pq-key-hash.v1"| PQH["pq_key_hash"]
+    IK -->|"SHA-256 pigeon.account-id.v2"| AID["AccountId"]
+    PQH --> AID
     PW["Password"] -->|"Argon2id"| PWK["pw_key"]
     KS["Key store value, T1 only"] -->|"HKDF"| FAC["Factor"]
     PWK --> WRAPKEY["Wrap key, HKDF"]
@@ -157,14 +159,17 @@ ASCII bytes of the seed as input keying material and a fixed label as `info`, 32
 
 ```text
 identity key  = HKDF-SHA256(salt = none, IKM = seed, info = "pigeon.identity.v1",    L = 32)
-ML-DSA seed ξ = HKDF-SHA256(salt = none, IKM = seed, info = "pigeon.identity-pq.v1", L = 32)
-AccountId     = SHA-256("pigeon.account-id.v1" || identity public key (33 bytes))
+ML-DSA seed ξ = HKDF-SHA256(salt = none, IKM = seed, info = "pigeon.identity-pq.v2", L = 32)
+pq_key_hash   = SHA-256("pigeon.identity-pq-key-hash.v1" || 0x87 || ML-DSA-87 public key (2592 bytes))
+AccountId     = SHA-256("pigeon.account-id.v2" || identity public key (33 bytes) || 0x87 || pq_key_hash)
 ```
 
 libsignal clamps the 32 bytes when it reads them as a Curve25519 private key. The public key
-is 33 bytes, `0x05` followed by the X25519 `u` coordinate. The ML-DSA-65 key is built from ξ
-for each signature and dropped right after; its public key is 1952 bytes and a signature 3309
-bytes. Neither private key is ever stored: every device that holds the seed derives the same
+is 33 bytes, `0x05` followed by the X25519 `u` coordinate. The ML-DSA-87 key is built from ξ
+for each signature and dropped right after; its public key is 2592 bytes and a signature 4627
+bytes. The `AccountId` commits to both public keys (spec §3.13.7), so a record that carries the
+classical key of an account next to another post-quantum key hashes to another account and is
+refused before any signature is checked. Neither private key is ever stored: every device that holds the seed derives the same
 two keys, which is why the seed alone recovers an account. A third label,
 `pigeon.history.v1`, derives the root key of the encrypted history format, which
 `pigeon-crypto` can already seal and open; no use case outside it calls that yet.
@@ -173,8 +178,10 @@ Source: `pigeon-crypto` `derive`, `identity`, `identity_pq`, `account`, `history
 
 A public identity key is accepted from outside only in canonical form: exactly 33 bytes, type
 byte `0x05`, bit 255 clear, `u < p`, in the prime-order subgroup, and it must serialize back to
-the same bytes. The `AccountId` can only be computed from a key that passed that check, so one
-account cannot have two ids. The same check applies to device keys, mailbox keys and prekeys.
+the same bytes; the ML-DSA-87 key must be exactly 2592 bytes. The `AccountId` can only be
+computed from a pair of keys that passed those checks, so one key set cannot have two ids. The
+reverse does not hold: one classical key can sit in many accounts, so every check looks up the
+keys that were verified for an `AccountId`, never the classical key alone. The same check applies to device keys, mailbox keys and prekeys.
 
 Source: `pigeon-crypto` `identity` (`IdentityPublicKey::from_serialized`), `keys::curve`.
 
@@ -190,8 +197,8 @@ symbols in four groups (`XXXX-XXXX-XXXX-XXXX`); code compares keys, never finger
 
 Source: `pigeon-crypto` `device_auth`, `registration_id`, `device`, `device_fingerprint`.
 
-The prekeys follow libsignal's PQXDH: one signed X25519 prekey and one Kyber1024 prekey (type
-byte `0x08`), both signed by the identity key, and X25519 one-time prekeys. A one-time prekey
+The prekeys follow libsignal's PQXDH: one signed X25519 prekey and one ML-KEM-1024 prekey (type
+byte `0x0A`), both signed by the identity key, and X25519 one-time prekeys. A one-time prekey
 id is drawn at random from `1..=0xFF_FFFF` and never one the device used before, so a node
 cannot count how many keys a device made. One batch holds at most 100 one-time prekeys, and a
 device holds at most 100 private one-time prekeys.
@@ -365,14 +372,14 @@ An account publishes three public records, each with a version that only goes up
   (192 x 192, WebP, at most 12 KiB) and a banner (768 x 256, WebP, at most 24 KiB), and
   references (SHA-256, length, format, size) to their originals.
 
-Each record is **dual-signed**: an `XEdDSA` signature by the identity key and an ML-DSA-65
+Each record is **dual-signed**: an `XEdDSA` signature by the identity key and an ML-DSA-87
 signature by the post-quantum identity key, over the same message. The message is not the
 protobuf bytes; it is rebuilt from the decoded values as `domain || layout`, with fixed-width
 big-endian integers, a length before every variable part and a count before every list:
 
 ```text
 IdentityDoc  "pigeon.identity-doc.v1" || account_id (32) || u64 version
-             || identity_public_key (33) || identity_pq_public_key (1952)
+             || identity_public_key (33) || identity_pq_public_key (2592)
              || u8 count || count x (u8 len || network_id)          ascending
 DeviceList   "pigeon.device-list.v1"  || account_id (32) || u64 version
              || u16 count || count x (device key (33) || u8 device_id || u8 state)
@@ -398,7 +405,7 @@ byte strings that mean the same record. Every reader applies, in this order:
 3. Exact field lengths, lists in strictly ascending order, closed lists of states and formats.
 4. Every key in canonical form (section 2.2), before anything is hashed.
 5. Every `XEdDSA` signature with a canonical scalar (`s < L`). An ML-DSA signature must be exactly
-   3309 bytes and is decoded strictly, which refuses non-canonical hints and an out-of-range `z`.
+   4627 bytes and is decoded strictly, which refuses non-canonical hints and an out-of-range `z`.
 
 Source: `pigeon-proto` `identity_records::codec`, `one_body`; `pigeon-crypto`
 `identity_records`, `identity_pq`.
@@ -407,7 +414,7 @@ Source: `pigeon-proto` `identity_records::codec`, `one_body`; `pigeon-crypto`
 
 The verifier runs the cheap checks first and the signatures last: structure, canonical keys, then
 the account (`AccountId` must be the record's account, and for an `IdentityDoc` the hash of its own
-key), then the version (higher than the one held), then the post-quantum key pin (a contact pins the
+two keys, before any signature), then the version (higher than the one held), then the post-quantum key pin (a contact pins the
 ML-DSA key of the first verified `IdentityDoc`; another key is refused), then the two signatures
 under the keys of a verified `IdentityDoc`, `XEdDSA` first and ML-DSA only when that passed. A
 record that carries a different post-quantum key for a pinned account can still serve as proof of an
@@ -445,7 +452,7 @@ The device key signs two directory messages, each with its own domain:
 ```text
 DeviceBundle  "pigeon.device-bundle.v1" || account_id || u8 device_id || u64 version
               || u32 registration_id || identity key || device key
-              || signed prekey (id, key, signature) || Kyber prekey (id, key, signature)
+              || signed prekey (id, key, signature) || ML-KEM prekey (id, key, signature)
 PrekeyBatch   "pigeon.prekey-batch.v1" || u8 len || node_peer_id || account_id
               || u8 device_id || u64 sequence || u8 count || count x (u32 id || key)
 ```
@@ -561,7 +568,7 @@ Source: `pigeon-sdk` `node_roles`, `transport`.
    hands out one one-time prekey, under a rate limit per requester and per target device; at
    the limit the node serves the bundle without one, which PQXDH accepts.
 2. It verifies the bundle under the device key that the verified list makes active.
-3. libsignal runs **PQXDH** (X25519 plus Kyber1024) and the ratchet. Pigeon refuses to store
+3. libsignal runs **PQXDH** (X25519 plus ML-KEM-1024) and the ratchet. Pigeon refuses to store
    any session state that was not set up with PQXDH or does not carry the SPQR state, so every
    kept session is the post-quantum Triple Ratchet.
 4. The session is addressed by `hex(AccountId) "." hex(SHA-256("pigeon.device-address.v1" || device
@@ -577,7 +584,7 @@ Source: `pigeon-sdk` `node_roles`, `transport`.
    which leaves room under the buckets of 4, 16, 64 and 256 KiB for the envelope header and the
    cipher overhead. A stored blob is therefore a little under its bucket, and its exact length
    shows the bucket and whether the message starts a session: a session-starting message carries the PQXDH key agreement material
-   (mostly the Kyber1024 ciphertext) and is about 2.4 KiB longer than a ratchet message of the
+   (mostly the ML-KEM-1024 ciphertext) and is about 2.4 KiB longer than a ratchet message of the
    same bucket. A first message never goes below the 16 KiB bucket. After the first reply, the
    first 16-byte block of each padded plaintext holds 11 fresh random bytes, so a profile
    restored from an old copy never repeats a cipher block.
@@ -768,13 +775,16 @@ command for it yet.
 1. **The new device invites.** It makes a temporary identity in memory (identity key, device key,
    prekeys, all random, never from a seed) and a 1881-byte linking bundle signed by that temporary
    identity, publishes it at a node of the public network, and only then shows a code. The code
-   `psw1…` (Crockford base32) holds the node address, the temporary `AccountId`, the fingerprint of
+   `psw1…` (Crockford base32) holds the node address, the temporary id, the fingerprint of
    the bundle (SHA-256 over `pigeon.linking-fingerprint.v1` and the bundle) and a 16-byte nonce. It
    lives 120 s, plus 60 s of grace for a provisioning in flight.
+   The temporary identity has no post-quantum key, so its identifier keeps the hash of the temporary
+   identity key alone and is a `LinkingTemporaryId`, a type that never converts into an `AccountId`
+   (spec §3.2; ADR 0025 §2.3, "The temporary id").
 2. **The existing device checks.** It reads the code, connects to the node (which must prove
    the peer id in the code), fetches the bundle, compares its fingerprint, derives the
-   `AccountId` from the bundle's key and checks all three signatures. It then shows a **check
-   code**, the first 10 bytes of that temporary `AccountId` in Crockford base32, for the user
+   temporary id from the bundle's key and checks all three signatures. It then shows a **check
+   code**, the first 10 bytes of that temporary id in Crockford base32, for the user
    to compare with the new device's screen.
 3. **The existing device sends.** Sending needs the result of a password (or presence) check,
    passed into the SDK call. It starts a libsignal session to the verified temporary bundle and
@@ -885,6 +895,9 @@ Each item is one line; the guides list the details of what the binaries cannot d
   macOS and Windows.
 - Locked memory (`mlock`) and the exclusion of secret pages from dumps (`MADV_DONTDUMP`).
 - Contact verification with the 60-digit safety number: the type exists, nothing shows it.
+- The `AccountId` v2 and the ML-DSA-87 identity key: sections 2.1 to 3.3 describe them as the spec
+  fixes them (spec §3.12.6 and §3.13.7, ADR 0012 §2.4); the code of `pigeon-crypto` follows with the
+  cards PS-1248 and PS-1177, and this page is checked against the code again when they are Done.
 - The encrypted history: `pigeon-crypto` seals and opens history objects, nothing stores them.
 - Publishing a `Profile` (name and pictures) from the CLI, usernames, and finding a contact
   other than by a contact card file.
@@ -901,7 +914,7 @@ Each line names the document and its section, what it says, and what the code do
   from a locked-allocation port in `pigeon-platform`; `pigeon-platform` has no such port.
 - `docs/architecture/v1-design.md` §3.1, first bullet and "Identity records" — the identity is
   one libsignal key pair and `IdentityDoc` holds "public key, networks"; the seed also derives
-  an ML-DSA-65 key and `IdentityDoc` carries both public keys (`pigeon-proto`
+  an ML-DSA-87 key and `IdentityDoc` carries both public keys (`pigeon-proto`
   `identity_records::layout`).
 - `docs/architecture/v1-design.md` §3.1, `Profile` images — originals "use the same simple
   form" (WebP only); an original reference may name PNG, JPEG or WebP (`pigeon-proto`

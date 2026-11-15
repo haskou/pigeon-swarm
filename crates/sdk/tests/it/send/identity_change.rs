@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! An identity change of a contact, shown by a real `pigeon-node` that never saw
-//! the account (spec section 3.2, "Verification"; holder SL-HOLD-PS027-r2,
-//! cases C14 and C16, finding F1). The holder of Bob's seed publishes, on a
-//! second node, an `IdentityDoc` signed by Bob's identity key that carries
-//! another post-quantum key, and a `DeviceList` only those keys verify; that
-//! node pins them on first sight. A card that sends Alice there makes her
-//! profile mark Bob as changed: a verified Bob is then blocked on every
-//! outbound path, also after the profile is opened again, and an unverified one
-//! is sent to with a warning.
+//! An identity change of a contact, shown by a hostile node (spec section 3.2,
+//! "Verification"; holder SL-HOLD-PS027-r2, cases C14 and C16, finding F1;
+//! holder SL-HOLD-PS1179-r2, T-H1 and T-H2). The holder of Bob's seed signs a
+//! conflict `IdentityDoc` (mode (a): Bob's account and identity key with
+//! another post-quantum key) and a `DeviceList` only those keys verify.
+//!
+//! Under `AccountId` v2 (spec section 3.13.7) the keys of such a document do
+//! not hash to its account, so a real `pigeon-node` refuses to publish it
+//! (T-H1) and a card that names it is refused before the contact rules. A
+//! hostile node serves it all the same: here it is a double of the directory
+//! port that answers the two records of Bob from the conflict bytes and passes
+//! every other request to the real node. Alice's profile reads them on its
+//! send path (or hands what that node served to the contact rules) and marks
+//! Bob as changed: a verified Bob is then blocked on every outbound path, also
+//! after the profile is opened again, and an unverified one is sent to with a
+//! warning (T-H2). No verifier is relaxed.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -20,15 +27,15 @@ use pigeon_crypto::{
     account::AccountId, identity_records::RecordSigner, mothers, registration_id::RegistrationId,
     safety_number::SafetyNumber,
 };
-use pigeon_net::directory::RecordKind;
+use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     ContactCard, DeviceAccount, InboxOutcome, Libp2pConnector, MailboxVault as _, Messenger,
     NodeRoles, Profile, PublishRequest, Receiver, SizeClass,
-    directory::DirectoryClient,
-    error::SdkError,
+    directory::{DirectoryClient, FetchKind},
+    error::{SdkError, TransportError},
     messenger::{Delivery, MIN_RECEIVE_POLL_INTERVAL},
-    port::{DirectoryConnector, NodeConnector},
+    port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
 };
 
 use super::roles_of;
@@ -116,28 +123,19 @@ impl Person {
 
     /// The user verifies `peer` with the number both of them show.
     fn verifies(&self, peer: &Self) {
-        let number = SafetyNumber::between(
-            &self.account.identity().unwrap().public_key().unwrap(),
-            &peer.account.identity().unwrap().public_key().unwrap(),
-        )
-        .unwrap();
+        let number =
+            SafetyNumber::between(self.account.keys().unwrap(), peer.account.keys().unwrap())
+                .unwrap();
         self.profile
             .verify_contact(&self.handle, &peer.account_id, number.digits())
             .unwrap();
     }
 
-    /// The holder of this seed publishes at `address` an `IdentityDoc` with
-    /// the post-quantum key of another seed (test account C of the shared
-    /// mothers) and a `DeviceList` of the same devices that only those keys
-    /// verify (finding F1).
-    async fn publishes_a_changed_identity_at(&self, address: &str) {
-        let foreign =
-            Account::from_seed_bytes(mothers::provisioning_c(), RegistrationId::generate())
-                .unwrap();
-        let (identity, foreign_pq) = (
-            self.account.identity().unwrap(),
-            foreign.identity_pq().unwrap(),
-        );
+    /// The conflict records of this account, signed by the holder of its
+    /// seed: the `IdentityDoc` (mode (a)) at version 1 with [`foreign_pq`], and
+    /// a `DeviceList` of the same devices that only those keys verify (finding
+    /// F1).
+    fn conflict_records(&self) -> (Vec<u8>, Vec<u8>) {
         let devices = self
             .profile
             .published_records(&self.account_id)
@@ -146,27 +144,138 @@ impl Person {
             .device_list()
             .devices()
             .clone();
-        let doc = RecordSigner::conflicting_identity_doc_for_tests(
-            &identity,
-            &foreign_pq,
-            1,
-            vec![network()],
+        let list = RecordSigner::conflicting_device_list_for_tests(
+            &self.account.identity().unwrap(),
+            self.account.keys().unwrap(),
+            &foreign_pq(),
+            2,
+            &devices,
         )
         .unwrap();
-        let list =
-            RecordSigner::conflicting_device_list_for_tests(&identity, &foreign_pq, 2, &devices)
-                .unwrap();
-        let mut directory =
-            DirectoryClient::new(Libp2pConnector.connect_directory(address).await.unwrap());
-        for (kind, bytes) in [
-            (RecordKind::IdentityDoc, doc),
-            (RecordKind::DeviceList, list),
-        ] {
-            directory
-                .publish_record(kind, bytes, self.profile.refuse_when_removed().unwrap())
-                .await
-                .unwrap();
+        (self.conflict_doc(1), list)
+    }
+
+    /// The conflict `IdentityDoc` (mode (a)) of this account at `version`.
+    fn conflict_doc(&self, version: u64) -> Vec<u8> {
+        RecordSigner::conflicting_identity_doc_for_tests(
+            &self.account.identity().unwrap(),
+            self.account.keys().unwrap(),
+            &foreign_pq(),
+            version,
+            vec![network()],
+        )
+        .unwrap()
+    }
+
+    /// The directory of the node at `address` as a hostile node shows it:
+    /// this account's two records are its conflict records.
+    async fn changed_at(&self, address: &str) -> DirectoryClient<HostileDirectory> {
+        let (identity_doc, device_list) = self.conflict_records();
+        DirectoryClient::new(HostileDirectory {
+            node: Libp2pConnector.connect_directory(address).await.unwrap(),
+            account_id: *self.account_id.as_bytes(),
+            identity_doc,
+            device_list,
+        })
+    }
+
+    /// A send of this profile to the device of `peer` through `directory`, on
+    /// the send path of the profile: with no session yet, it fetches the
+    /// records of `peer` there and hands them to the contact rules first.
+    async fn seal_through(
+        &self,
+        directory: &mut DirectoryClient<HostileDirectory>,
+        peer: &Self,
+    ) -> Result<Vec<u8>, SdkError> {
+        self.profile
+            .seal_for_device(
+                &self.handle,
+                directory,
+                &peer.account_id,
+                peer.profile.device_id(),
+                b"never sent",
+                &network(),
+                SizeClass::MailboxPut,
+                Arc::new(SystemClock),
+            )
+            .await
+    }
+
+    /// Hands the two records `directory` serves for `peer` to the contact
+    /// rules, as a front end does with what a node served.
+    async fn accepts_what_is_served(
+        &self,
+        directory: &mut DirectoryClient<HostileDirectory>,
+        peer: &Self,
+    ) -> Result<(), SdkError> {
+        let account = *peer.account_id.as_bytes();
+        let doc = directory
+            .fetch_record(FetchKind::IdentityDoc, account)
+            .await
+            .unwrap();
+        let list = directory
+            .fetch_device_list(account)
+            .await
+            .unwrap()
+            .of_contact(&self.account_id)
+            .unwrap();
+        self.profile
+            .accept_contact(&peer.account_id, &doc, &list)
+            .map(|_| ())
+    }
+}
+
+/// The post-quantum key of test account C of the shared mothers, which no
+/// person of these tests is: the key an identity change carries.
+fn foreign_pq() -> pigeon_crypto::identity_pq::IdentityPqKey {
+    Account::from_seed_bytes(mothers::provisioning_c(), RegistrationId::generate())
+        .unwrap()
+        .identity_pq()
+        .unwrap()
+}
+
+/// The double of a hostile node: the directory connection of a real node, but
+/// the `IdentityDoc` and the `DeviceList` of one account are answered with the
+/// bytes it holds, records that no honest node stores (T-H1). Every other
+/// request goes to the real node.
+struct HostileDirectory {
+    node: <Libp2pConnector as DirectoryConnector>::Node,
+    account_id: [u8; 32],
+    identity_doc: Vec<u8>,
+    device_list: Vec<u8>,
+}
+
+impl HostileDirectory {
+    /// The bytes this node serves in place of the stored record of `kind` of
+    /// `account_id`, if any.
+    fn planted(&self, kind: RecordKind, account_id: &[u8; 32]) -> Option<Vec<u8>> {
+        if *account_id != self.account_id {
+            return None;
         }
+        match kind {
+            RecordKind::IdentityDoc => Some(self.identity_doc.clone()),
+            RecordKind::DeviceList => Some(self.device_list.clone()),
+            RecordKind::Profile => None,
+        }
+    }
+}
+
+impl DirectoryNode for HostileDirectory {
+    fn node_peer_id(&self) -> Vec<u8> {
+        self.node.node_peer_id()
+    }
+
+    async fn request(
+        &mut self,
+        request: DirectoryRequest,
+        via: &ViaClient,
+    ) -> Result<DirectoryResponse, TransportError> {
+        if let DirectoryRequest::FetchRecord { kind, account_id } = &request
+            && let Some(record) = self.planted(*kind, account_id)
+        {
+            return Ok(DirectoryResponse::FetchRecord { record });
+        }
+        self.node.request(request, via).await
     }
 }
 
@@ -238,36 +347,94 @@ impl<'profile> Device<'profile> {
     }
 }
 
-/// The card of `person` with the node of its mailbox first and `intro` as its
-/// intro node: the directory, the bundle and the intro go to `intro` only.
-fn card_through(person: &Person, mailbox: &str, intro: &str) -> ContactCard {
-    ContactCard::new(&person.account_id, &[mailbox.to_owned(), intro.to_owned()]).unwrap()
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn a_conflicting_doc_and_its_list_at_one_node_mark_and_block_after_reopen() {
+async fn a_real_node_refuses_to_publish_a_conflict_doc() {
     let (_node, address) = node();
     let (_other_node, other_address) = node();
     let alice = Person::published_at(&address).await;
     let bob = Person::published_at(&address).await;
     let roles = roles_of(&address);
+    let mut alice_device = Device::start(&alice, &roles).await;
+    let mut bob_device = Device::start(&bob, &roles).await;
+    // Above the version Bob published, so the node that holds his document
+    // reaches the account step and not the version floor.
+    let doc = bob.conflict_doc(2);
+
+    // The node that holds Bob's real document, and one that never saw the
+    // account (the first-store attack of F6 mode (a)).
+    for at in [&address, &other_address] {
+        let mut directory =
+            DirectoryClient::new(Libp2pConnector.connect_directory(at).await.unwrap());
+        let refused = directory
+            .publish_record(
+                RecordKind::IdentityDoc,
+                doc.clone(),
+                bob.profile.refuse_when_removed().unwrap(),
+            )
+            .await;
+        assert!(
+            matches!(
+                refused,
+                Err(TransportError::DirectoryRefused {
+                    code: ErrorCode::Invalid,
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+    }
+    let mut other = DirectoryClient::new(
+        Libp2pConnector
+            .connect_directory(&other_address)
+            .await
+            .unwrap(),
+    );
+    assert!(
+        other
+            .fetch_record(FetchKind::IdentityDoc, *bob.account_id.as_bytes())
+            .await
+            .is_err(),
+        "the node that never saw Bob pinned nothing"
+    );
+
+    let sent = alice_device.send(&bob_device.card, b"after").await.unwrap();
+
+    assert!(!sent.identity_changed());
+    assert!(
+        !alice
+            .profile
+            .contact_trust(&bob.account_id)
+            .unwrap()
+            .changed()
+    );
+    assert_eq!(bob_device.next_message().await, b"after");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conflict_served_by_a_hostile_node_marks_and_blocks_after_reopen() {
+    let (_node, address) = node();
+    let alice = Person::published_at(&address).await;
+    let bob = Person::published_at(&address).await;
+    let roles = roles_of(&address);
     let mut bob_device = Device::start(&bob, &roles).await;
     {
-        let mut alice_device = Device::start(&alice, &roles).await;
-        alice_device.send(&bob_device.card, b"first").await.unwrap();
-        assert_eq!(bob_device.next_message().await, b"first");
+        let alice_device = Device::start(&alice, &roles).await;
+        alice_device
+            .messenger
+            .add_contact(&bob_device.card)
+            .await
+            .unwrap();
         alice.verifies(&bob);
-        bob.publishes_a_changed_identity_at(&other_address).await;
+        let mut hostile = bob.changed_at(&address).await;
 
-        let through_the_other_node = alice_device
-            .send(&card_through(&bob, &address, &other_address), b"never sent")
-            .await;
+        let marking = alice.seal_through(&mut hostile, &bob).await;
+        let next = alice.seal_through(&mut hostile, &bob).await;
 
-        assert_eq!(
-            through_the_other_node.err(),
-            Some(SdkError::VerifiedIdentityChanged),
-            "the answer that showed the change is refused with the block"
+        assert!(
+            matches!(marking, Err(SdkError::PeerRecord(_))),
+            "the profile refuses the records that showed the change: {marking:?}"
         );
+        assert_eq!(next.err(), Some(SdkError::VerifiedIdentityChanged));
     }
     let alice = alice.reopened();
     let trust = alice.profile.contact_trust(&bob.account_id).unwrap();
@@ -286,7 +453,6 @@ async fn a_conflicting_doc_and_its_list_at_one_node_mark_and_block_after_reopen(
 #[tokio::test(flavor = "multi_thread")]
 async fn every_outbound_path_refuses_a_verified_changed_contact() {
     let (_node, address) = node();
-    let (_other_node, other_address) = node();
     let alice = Person::published_at(&address).await;
     let bob = Person::published_at(&address).await;
     let roles = roles_of(&address);
@@ -304,11 +470,14 @@ async fn every_outbound_path_refuses_a_verified_changed_contact() {
     assert!(accepted.delivered_to_all());
     alice_device.next_control().await;
     alice.verifies(&bob);
-    bob.publishes_a_changed_identity_at(&other_address).await;
-    let marking = alice_device
-        .send(&card_through(&bob, &address, &other_address), b"never sent")
-        .await;
-    assert_eq!(marking.err(), Some(SdkError::VerifiedIdentityChanged));
+    // Alice holds a session with Bob, so a send asks no node for his records:
+    // the change reaches her profile with what the hostile node served.
+    let mut hostile = bob.changed_at(&address).await;
+    let marking = alice.accepts_what_is_served(&mut hostile, &bob).await;
+    assert!(
+        matches!(marking, Err(SdkError::PeerRecord(_))),
+        "the contact rules refuse the records and mark the change: {marking:?}"
+    );
 
     let by_put = alice_device.send(&bob_device.card, b"by put").await;
     // Bob's mailbox moves to a new write key: a `Put` with the grant Alice
@@ -373,22 +542,18 @@ async fn every_outbound_path_refuses_a_verified_changed_contact() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unverified_changed_contact_is_sent_to_with_the_warning() {
     let (_node, address) = node();
-    let (_other_node, other_address) = node();
     let alice = Person::published_at(&address).await;
     let bob = Person::published_at(&address).await;
     let roles = roles_of(&address);
     let mut alice_device = Device::start(&alice, &roles).await;
     let mut bob_device = Device::start(&bob, &roles).await;
-    let before = alice_device
-        .send(&bob_device.card, b"before")
+    alice_device
+        .messenger
+        .add_contact(&bob_device.card)
         .await
         .unwrap();
-    assert!(!before.identity_changed());
-    assert_eq!(bob_device.next_message().await, b"before");
-    bob.publishes_a_changed_identity_at(&other_address).await;
-    let marking = alice_device
-        .send(&card_through(&bob, &address, &other_address), b"never sent")
-        .await;
+    let mut hostile = bob.changed_at(&address).await;
+    let marking = alice.seal_through(&mut hostile, &bob).await;
     assert!(
         matches!(marking, Err(SdkError::PeerRecord(_))),
         "an unverified contact keeps the refusal of the records: {marking:?}"

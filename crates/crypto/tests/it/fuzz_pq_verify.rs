@@ -36,7 +36,7 @@ fn fixture() -> &'static Fixture {
     FIXTURE.get_or_init(|| {
         // A record domain, read from the vector file (the registered strings
         // are defined by the record card, not in this crate).
-        let domain = crate::vector_files::ML_DSA_65_OPENSSL_FROZEN
+        let domain = crate::vector_files::ML_DSA_87_OPENSSL_FROZEN
             .lines()
             .find_map(|line| line.strip_prefix("sig."))
             .and_then(|rest| rest.split(" = ").next())
@@ -83,10 +83,10 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    /// Any byte string as a PQ key: only 1 952 bytes are read, and a random
+    /// Any byte string as a PQ key: only 2 592 bytes are read, and a random
     /// key never verifies the fixture signature.
     #[test]
-    fn a_random_pq_key_never_panics_and_never_verifies(key in proptest::collection::vec(any::<u8>(), 0..2100)) {
+    fn a_random_pq_key_never_panics_and_never_verifies(key in proptest::collection::vec(any::<u8>(), 0..PQ_PUBLIC_KEY_LEN + 200)) {
         let f = fixture();
         match IdentityPqPublicKey::from_bytes(&key) {
             Err(_) => prop_assert_ne!(key.len(), PQ_PUBLIC_KEY_LEN),
@@ -100,7 +100,7 @@ proptest! {
     #[test]
     fn random_signature_fields_never_panic_and_never_verify(
         classical in proptest::collection::vec(any::<u8>(), 0..80),
-        post_quantum in proptest::collection::vec(any::<u8>(), 0..3400),
+        post_quantum in proptest::collection::vec(any::<u8>(), 0..PQ_SIGNATURE_LEN + 200),
     ) {
         let f = fixture();
         match DualSignature::from_parts(&classical, &post_quantum) {

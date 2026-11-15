@@ -10,6 +10,7 @@ use crate::mailbox_common;
 
 use mailbox_common::{hex, new_database, real_keys, reopen};
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::correspondents::{add, add_carried_in, add_in, contains};
 use pigeon_store::error::StoreError;
@@ -18,9 +19,14 @@ const SEED_ONE: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr
 const SEED_TWO: &[u8] = b"0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const PASSWORD: &str = "correspondents test password";
 
+/// The account of `seed`, from the product signer over its two keys.
 fn account_of(seed: &[u8]) -> AccountId {
-    let identity = Seed::from_provisioning(seed).unwrap().identity().unwrap();
-    AccountId::of(&identity.public_key().unwrap())
+    let seed = Seed::from_provisioning(seed).unwrap();
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    *RecordSigner::new(&identity, &identity_pq)
+        .unwrap()
+        .keys()
+        .account_id()
 }
 
 fn record_name(account_id: &AccountId) -> String {

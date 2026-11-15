@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
+use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
@@ -95,13 +96,14 @@ fn open(path: &Path, root_key: &RootKey, wrapped: &WrappedDatabaseKey) -> Databa
     Database::open(path, &key).unwrap()
 }
 
+/// The account of `seed` and the ML-DSA-87 key a contact of it is pinned to,
+/// from the product signer over its two keys.
 fn account_of(seed: &[u8]) -> (AccountId, IdentityPqPublicKey) {
     let seed = Seed::from_provisioning(seed).unwrap();
-    let account_id = AccountId::of(&seed.identity().unwrap().public_key().unwrap());
-    (
-        account_id,
-        seed.identity_pq().unwrap().public_key().unwrap(),
-    )
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+    let keys = signer.keys();
+    (*keys.account_id(), keys.identity_pq_public_key().clone())
 }
 
 fn contact(pin: &IdentityPqPublicKey, version: u64) -> ContactRecord {

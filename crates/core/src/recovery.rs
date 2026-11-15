@@ -50,7 +50,8 @@ pub fn recovery_bundle(
         account.registration_id(),
         clock,
     )?;
-    let device_bundle = sign_device_bundle(device_key, FIRST_VERSION, &public_prekeys)?;
+    let device_bundle =
+        sign_device_bundle(device_key, account.keys()?, FIRST_VERSION, &public_prekeys)?;
     Ok(RecoveryBundle {
         device_bundle,
         private_prekeys,

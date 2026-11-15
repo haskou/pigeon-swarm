@@ -12,7 +12,7 @@
 //! the newest list verified alone). The store and the profile (disk open) are
 //! the SDK's.
 //!
-//! Real `XEdDSA` and ML-DSA-65 keys, real device keys, real signatures
+//! Real `XEdDSA` and ML-DSA-87 keys, real device keys, real signatures
 //! (`RecordSigner::device_list`); no doubles. The file names both unsigned
 //! functions of the guard in `trusted_revocations.rs`, which lists it.
 

@@ -292,6 +292,7 @@ fn the_linking_handler_refusals_are_classed_by_what_decides_them() {
     let reply = LinkingError::ReplyUnreadable(ReplyError::Truncated);
     assert_eq!(of_inbox_error(&InboxError::Linking(reply)), PERMANENT);
     for error in [
+        LinkingError::ReplyClaimNotTemporary,
         LinkingError::ReplyKeyIsTemporary,
         LinkingError::ReplyKeyKnown,
         LinkingError::ReplyGrantForUnknownNetwork,

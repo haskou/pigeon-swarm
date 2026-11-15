@@ -62,7 +62,7 @@ impl SeedBlock {
         IdentityPrivateKey::derive_from_seed(self.0.expose())
     }
 
-    /// The ML-DSA-65 identity signing key of the account (ADR 0012 section 2.8).
+    /// The ML-DSA-87 identity signing key of the account (ADR 0012 section 2.8).
     pub(super) fn identity_pq(&self) -> Result<IdentityPqKey, CryptoError> {
         IdentityPqKey::derive_from_seed(self.0.expose())
     }

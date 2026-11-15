@@ -4,18 +4,25 @@
 //! `tests/it/mailbox_proof_vectors.rs`.
 
 use super::*;
+use crate::account::IdentityPqKeyHash;
 use crate::identity::IdentityPublicKey;
+use crate::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use crate::keys::test_support::{libsignal_accepts, with_group_order_added};
 
 const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
 
-/// A new account id. Any canonical key makes one; a device key is a handy one.
+/// A new account id: a device key is a handy canonical classical key, and 2 592
+/// drawn bytes are an ML-DSA-87 public key (spec section 3.13.7); nobody holds
+/// either private key.
 fn new_account() -> AccountId {
     let key = DeviceAuthKey::generate_for_tests().expect("key");
     let identity =
         IdentityPublicKey::from_serialized(&key.public_key().expect("public").serialize())
             .expect("canonical");
-    AccountId::of(&identity)
+    let mut pq_bytes = vec![0_u8; PQ_PUBLIC_KEY_LEN];
+    crate::random::fill(&mut pq_bytes);
+    let identity_pq = IdentityPqPublicKey::from_bytes(&pq_bytes).expect("every length-exact key");
+    AccountId::of(&identity, &IdentityPqKeyHash::of(&identity_pq))
 }
 
 fn device(id: u8) -> DeviceId {

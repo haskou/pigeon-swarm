@@ -13,14 +13,15 @@
 //! - 6: one token of the publish rate of the source prefix, otherwise
 //!   `QUOTA_EXCEEDED`. The token is spent whatever steps 7 to 13 answer, and
 //!   steps 1 to 5 spend none;
-//! - 7 and 8: the three curve keys in canonical form and the derived account id
-//!   (`LinkingBundle::check_keys`);
+//! - 7 and 8: the three curve keys in canonical form and the derived temporary
+//!   id (`LinkingBundle::check_keys`; spec section 3.13.7: the classical-only
+//!   formula, never an `AccountId`);
 //! - 9 to 11, read only: a byte-identical retry, another bundle for a live
-//!   account or an `IdentityDoc` stored for the account (`DENIED`), the
-//!   per-prefix cap, the global cap and the earmark (`QUOTA_EXCEEDED`). The
-//!   earmark is the 256 KiB of the linking reserve each live invitation holds
-//!   (ADR 0025 R8): an invitation the reserve cannot hold is refused here, not
-//!   at `PutIntro` after the user typed the password;
+//!   temporary id or an `IdentityDoc` stored under the same 32 bytes
+//!   (`DENIED`), the per-prefix cap, the global cap and the earmark
+//!   (`QUOTA_EXCEEDED`). The earmark is the 256 KiB of the linking reserve each
+//!   live invitation holds (ADR 0025 R8): an invitation the reserve cannot hold
+//!   is refused here, not at `PutIntro` after the user typed the password;
 //! - 12: the three signatures, outside every lock
 //!   ([`CanonicalLinkingBundle::verify`]);
 //! - 13: the commit under the lock: steps 9 to 11 checked again, the entry
@@ -111,21 +112,27 @@ impl LinkingService {
         if !lock(&self.lifetimes.rates).take(prefix, now_ms) {
             return PublishOutcome::QuotaExceeded;
         }
-        // Steps 7 and 8: canonical key forms, then the derived account.
+        // Steps 7 and 8: canonical key forms, then the derived temporary id.
         let Ok(canonical) = parsed.check_keys() else {
             return PublishOutcome::Invalid;
         };
-        let account = *canonical.account_id().as_bytes();
+        let temporary_id = *canonical.temporary_id().as_bytes();
         // Steps 9 and 10, read only, before any signature: a retry changes
-        // nothing, other bytes for a live account are refused.
-        match lock(&self.lifetimes.state).duplicate(&account, canonical.as_bytes()) {
+        // nothing, other bytes for a live temporary id are refused.
+        match lock(&self.lifetimes.state).duplicate(&temporary_id, canonical.as_bytes()) {
             Duplicate::SameBytes => return PublishOutcome::Applied,
             Duplicate::OtherBytes => return PublishOutcome::Denied,
             Duplicate::None => {}
         }
         // Step 10, the stored half, outside every lock: a lookup that cannot
-        // answer is a refusal, not "no account".
-        if self.accounts.has_identity_doc(&account).unwrap_or(true) {
+        // answer is a refusal, not "no account". A temporary id and an
+        // `AccountId` come from different hash inputs (spec section 3.13.7),
+        // so this is defence in depth (ADR 0025 §2.6.1 step 10).
+        if self
+            .accounts
+            .has_identity_doc(&temporary_id)
+            .unwrap_or(true)
+        {
             return PublishOutcome::Denied;
         }
         // Step 11, read only: the prefix cap, the global cap and the earmark.
@@ -149,7 +156,7 @@ impl LinkingService {
                 if self.intro.earmark_linking_queue(&verified).is_err() {
                     // The reserve filled between step 11 and now: nothing is
                     // bound, so the entry must not outlive the refusal.
-                    state.remove(verified.account_id().as_bytes());
+                    state.remove(verified.temporary_id().as_bytes());
                     return PublishOutcome::QuotaExceeded;
                 }
                 self.intro.open_linking_queue(&verified);

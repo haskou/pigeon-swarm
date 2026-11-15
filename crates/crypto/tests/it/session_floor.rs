@@ -63,9 +63,10 @@ fn import_record(
 ) -> Result<Session, SessionRecordError> {
     Session::import_record(
         &owner.identity,
+        &owner.keys,
         owner.device_id,
         RegistrationId::generate(),
-        &peer.contact,
+        &peer.peer(),
         record,
         clock(),
     )

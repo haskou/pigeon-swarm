@@ -17,6 +17,7 @@ use pigeon_crypto::clock::Clock;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_bundle::sign_device_bundle;
 use pigeon_crypto::error::LocalProtectionError;
+use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::kdf::UnlockBudget;
 use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
@@ -130,12 +131,15 @@ fn the_registration_id_is_in_every_bundle_and_session_of_the_device() {
     let (root_key, database_key, wrapped) = real_keys();
     let directory = tempfile::tempdir().unwrap();
     let (path, database) = new_database(&directory, &database_key);
-    let identity = Seed::from_provisioning(
+    let seed = Seed::from_provisioning(
         b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01",
     )
-    .unwrap()
-    .identity()
     .unwrap();
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    let own = RecordSigner::new(&identity, &identity_pq)
+        .unwrap()
+        .keys()
+        .clone();
 
     let published = |state: &DeviceState| {
         let (bundle, _) = generate_static_prekeys_with_registration_id(
@@ -145,7 +149,7 @@ fn the_registration_id_is_in_every_bundle_and_session_of_the_device() {
             &FixedClock,
         )
         .unwrap();
-        sign_device_bundle(state.auth_key(), 1, &bundle)
+        sign_device_bundle(state.auth_key(), &own, 1, &bundle)
             .unwrap()
             .registration_id
     };

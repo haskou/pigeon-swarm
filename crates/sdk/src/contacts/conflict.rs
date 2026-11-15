@@ -27,9 +27,12 @@
 //!    never step 2 alone.
 //!
 //! Cost (spec section 1 row 165): at most one `XEdDSA` check, no check of a
-//! post-quantum signature and one SHA-256 of 53 bytes (the account id of the record's identity key) per
-//! acceptance of a contact that is not yet marked. A fold of several answers
-//! proves at most once (`fold.rs`).
+//! post-quantum signature and no hash per acceptance of a contact that is not
+//! yet marked. The proof compares the record's account id and identity key with
+//! the pinned ones byte for byte and never recomputes an account: under
+//! `AccountId` v2 (spec section 3.13.7) the keys of a conflicting record do not
+//! hash to its account. A fold of several answers proves at most once
+//! (`fold.rs`).
 //!
 //! [`SendGate`] is what the mark means for a send (spec section 3.2 and section
 //! 3.6.6 item 3): a verified contact marked changed gets no send, an unverified

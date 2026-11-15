@@ -27,8 +27,9 @@ use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::{BindingError, SessionBinding};
 use pigeon_crypto::session::first_message::{
-    BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
+    BoundFirstMessage, HeldSessions, ReceiverDevice, UnboundFirstMessage,
 };
+use pigeon_crypto::session::peer::SessionPeer;
 use pigeon_crypto::session::provenance::SessionProvenance;
 use pigeon_crypto::session::record::{
     ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionRecordStore,
@@ -101,6 +102,7 @@ impl Table {
 fn stored<'a>(owner: &'a Peer, table: &'a Table) -> StoredSessions<'a> {
     StoredSessions::new(
         &owner.identity,
+        &owner.keys,
         owner.device_id,
         RegistrationId::generate(),
         table,
@@ -112,9 +114,10 @@ fn stored<'a>(owner: &'a Peer, table: &'a Table) -> StoredSessions<'a> {
 fn import(owner: &Peer, peer: &Peer, bytes: &[u8]) -> Result<Session, SessionRecordError> {
     Session::import_record(
         &owner.identity,
+        &owner.keys,
         owner.device_id,
         RegistrationId::generate(),
-        &peer.contact,
+        &peer.peer(),
         ExportedSessionRecord::from_stored_bytes(Zeroizing::new(bytes.to_vec())),
         clock(),
     )
@@ -131,17 +134,19 @@ fn receive(
     let unbound = UnboundFirstMessage::open(
         ReceiverDevice::new(
             &receiver.identity,
+            &receiver.keys,
             receiver.device_key.public_key().expect("public key"),
             prekeys,
             &receiver.seen,
-        ),
-        &ProvisionalSender::held(&sender.contact),
+        )
+        .expect("own keys"),
+        &sender.held_sender(),
         held,
         ciphertext,
         clock(),
     )?;
     let binding = SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64])?;
-    unbound.bind(&sender.contact, &binding)
+    unbound.bind(&sender.peer(), &binding)
 }
 
 /// A real grant, the secret these rules exist for, inside its payload.
@@ -228,8 +233,9 @@ fn a_grant_payload_is_refused_on_a_bound_not_confirmed_session() {
 fn a_grant_payload_is_sent_after_the_device_list_confirms_the_session() {
     let (alice, _, mut at_alice, mut at_bob) = bound_exchange();
     let entry = alice.list.active_device(alice.device_id).expect("active");
+    let peer = SessionPeer::new(&alice.keys, &entry).expect("alice's own list");
 
-    at_bob.confirm_send_ready(&entry).expect("confirms");
+    at_bob.confirm_send_ready(&peer).expect("confirms");
 
     assert_eq!(at_bob.provenance(), SessionProvenance::SendReady);
     let ciphertext = grant_payload().encrypt(&mut at_bob).expect("encrypts");
@@ -256,7 +262,7 @@ fn another_key_under_the_same_id_does_not_confirm_the_session() {
     let (alice, _, _, mut at_bob) = bound_exchange();
     let new_holder = Peer::of(SEED_V1, alice.device_id.get());
 
-    let refused = at_bob.confirm_send_ready(&new_holder.contact);
+    let refused = at_bob.confirm_send_ready(&new_holder.peer());
 
     assert_eq!(refused, Err(SessionRecordError::DeviceMismatch));
     assert_eq!(
@@ -270,7 +276,7 @@ fn the_same_account_under_another_device_id_does_not_confirm_the_session() {
     let (alice, _, _, mut at_bob) = bound_exchange();
     let other_device = Peer::of(SEED_V1, alice.device_id.get() + 1);
     assert_eq!(
-        at_bob.confirm_send_ready(&other_device.contact),
+        at_bob.confirm_send_ready(&other_device.peer()),
         Err(SessionRecordError::DeviceMismatch)
     );
     assert_eq!(at_bob.provenance(), SessionProvenance::BoundNotConfirmed);
@@ -281,7 +287,7 @@ fn another_account_does_not_confirm_the_session() {
     let (_, _, _, mut at_bob) = bound_exchange();
     let stranger = Peer::of(SEED_V3, 1);
     assert_eq!(
-        at_bob.confirm_send_ready(&stranger.contact),
+        at_bob.confirm_send_ready(&stranger.peer()),
         Err(SessionRecordError::DeviceMismatch)
     );
     assert_eq!(at_bob.provenance(), SessionProvenance::BoundNotConfirmed);
@@ -295,7 +301,7 @@ fn a_session_with_no_state_cannot_be_confirmed() {
     let mut waiting = bob.accept_from(&alice, &published.private).expect("accept");
 
     assert_eq!(
-        waiting.confirm_send_ready(&alice.contact),
+        waiting.confirm_send_ready(&alice.peer()),
         Err(SessionRecordError::NoSessionState)
     );
     assert_eq!(waiting.provenance(), SessionProvenance::BoundNotConfirmed);
@@ -321,18 +327,20 @@ fn a_new_holder_of_the_id_does_not_inherit_the_send_ready_byte_of_the_old_holder
     let unbound = UnboundFirstMessage::open(
         ReceiverDevice::new(
             &bob.identity,
+            &bob.keys,
             bob.device_key.public_key().expect("public key"),
             &published.private,
             &bob.seen,
-        ),
-        &ProvisionalSender::held(&old_holder.contact),
+        )
+        .expect("own keys"),
+        &old_holder.held_sender(),
         &held,
         &first,
         clock(),
     )
     .expect("opens");
     let binding = SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64]).expect("field");
-    let bound = unbound.bind(&new_holder.contact, &binding).expect("binds");
+    let bound = unbound.bind(&new_holder.peer(), &binding).expect("binds");
 
     assert_eq!(
         bound.session.provenance(),
@@ -375,7 +383,7 @@ fn an_imported_session_takes_the_byte_of_its_record() {
     );
 
     imported
-        .confirm_send_ready(&scene.alice.contact)
+        .confirm_send_ready(&scene.alice.peer())
         .expect("confirms");
     imported.commit_record(&mut scene.table).expect("commits");
     let row = scene.table.row_of(&scene.alice);
@@ -660,6 +668,7 @@ fn a_new_state_from_a_verified_bundle_makes_a_bound_record_send_ready() {
     at_bob
         .start_new_state(
             &scene.bob.identity,
+            &scene.bob.keys,
             scene.bob.device_id,
             &scene.alice.contact,
             &for_alice.bundle,
@@ -692,6 +701,7 @@ fn a_new_state_for_another_device_changes_nothing() {
 
     let refused = at_bob.start_new_state(
         &scene.bob.identity,
+        &scene.bob.keys,
         scene.bob.device_id,
         &new_holder.contact,
         &published.bundle,
@@ -712,6 +722,7 @@ fn a_new_state_needs_the_local_device_of_the_session() {
 
     let refused = at_bob.start_new_state(
         &stranger.identity,
+        &stranger.keys,
         stranger.device_id,
         &scene.alice.contact,
         &for_alice.bundle,
@@ -835,7 +846,7 @@ fn a_commit_writes_nothing_when_the_stored_byte_moved() {
     let mut confirming =
         import(&scene.bob, &scene.alice, &scene.table.row_of(&scene.alice)).expect("imports");
     confirming
-        .confirm_send_ready(&scene.alice.contact)
+        .confirm_send_ready(&scene.alice.peer())
         .expect("confirms");
     confirming.commit_record(&mut scene.table).expect("commits");
     assert_eq!(scene.table.row_of(&scene.alice)[0], 0x02);
@@ -874,7 +885,7 @@ fn a_refused_stored_record_counts_as_no_record_and_the_commit_replaces_it() {
     let mut bound = {
         let held = stored(&scene.bob, &scene.table);
         assert!(
-            held.held_session(&scene.alice.contact)
+            held.held_session(&scene.alice.peer())
                 .expect("not a read failure")
                 .is_none()
         );
@@ -894,7 +905,7 @@ fn no_stored_record_is_an_empty_answer() {
     let table = Table::default();
     let held = stored(&bob, &table);
     assert!(
-        held.held_session(&alice.contact)
+        held.held_session(&alice.peer())
             .expect("the read worked")
             .is_none()
     );
@@ -906,7 +917,7 @@ fn a_read_failure_is_an_error_and_never_an_empty_answer() {
     scene.table.fail_reads.set(true);
     let held = stored(&scene.bob, &scene.table);
     assert_eq!(
-        held.held_session(&scene.alice.contact).err(),
+        held.held_session(&scene.alice.peer()).err(),
         Some(CryptoError::SessionStoreFailed)
     );
 }
@@ -922,11 +933,13 @@ fn a_read_failure_makes_the_open_fail_and_changes_nothing() {
     let refused = UnboundFirstMessage::open(
         ReceiverDevice::new(
             &scene.bob.identity,
+            &scene.bob.keys,
             scene.bob.device_key.public_key().expect("public key"),
             &scene.published.private,
             &scene.bob.seen,
-        ),
-        &ProvisionalSender::held(&scene.alice.contact),
+        )
+        .expect("own keys"),
+        &scene.alice.held_sender(),
         &held,
         &second,
         clock(),
@@ -991,19 +1004,15 @@ fn a_lookup_holds_the_rows_of_several_devices() {
     scene.table.reads.set(0);
 
     let held = stored(&scene.bob, &scene.table);
+    assert!(held.held_session(&stranger.peer()).expect("read").is_none());
     assert!(
-        held.held_session(&stranger.contact)
-            .expect("read")
-            .is_none()
-    );
-    assert!(
-        held.held_session(&scene.alice.contact)
+        held.held_session(&scene.alice.peer())
             .expect("read")
             .is_some()
     );
-    assert!(held.held_session(&sibling.contact).expect("read").is_some());
+    assert!(held.held_session(&sibling.peer()).expect("read").is_some());
     assert!(
-        held.held_session(&scene.alice.contact)
+        held.held_session(&scene.alice.peer())
             .expect("read")
             .is_some()
     );
@@ -1017,7 +1026,7 @@ fn confirm_the_row(scene: &mut StoredExchange) {
     let mut at_bob =
         import(&scene.bob, &scene.alice, &scene.table.row_of(&scene.alice)).expect("imports");
     at_bob
-        .confirm_send_ready(&scene.alice.contact)
+        .confirm_send_ready(&scene.alice.peer())
         .expect("confirms");
     at_bob.commit_record(&mut scene.table).expect("commits");
     assert_eq!(scene.table.row_of(&scene.alice)[0], 0x02);
@@ -1036,18 +1045,20 @@ fn receive_with_a_changed_holder(
     let unbound = UnboundFirstMessage::open(
         ReceiverDevice::new(
             &receiver.identity,
+            &receiver.keys,
             receiver.device_key.public_key().expect("public key"),
             prekeys,
             &receiver.seen,
-        ),
-        &ProvisionalSender::held(&provisional.contact),
+        )
+        .expect("own keys"),
+        &provisional.held_sender(),
         held,
         first,
         clock(),
     )
     .expect("opens");
     let binding = SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64]).expect("field");
-    unbound.bind(&signer.contact, &binding).expect("binds")
+    unbound.bind(&signer.peer(), &binding).expect("binds")
 }
 
 #[test]
@@ -1225,11 +1236,13 @@ fn a_revoked_key_cannot_bind_a_new_state_into_its_send_ready_record() {
         let unbound = UnboundFirstMessage::open(
             ReceiverDevice::new(
                 &scene.bob.identity,
+                &scene.bob.keys,
                 scene.bob.device_key.public_key().expect("public key"),
                 &scene.published.private,
                 &scene.bob.seen,
-            ),
-            &ProvisionalSender::held(&active),
+            )
+            .expect("own keys"),
+            &support::held_sender_of(&new_holder.keys, &active),
             &held,
             &first,
             clock(),
@@ -1237,7 +1250,7 @@ fn a_revoked_key_cannot_bind_a_new_state_into_its_send_ready_record() {
         .expect("it decrypts: nothing is bound yet");
         let binding =
             SessionBinding::from_bytes(&unbound.untrusted_plaintext()[..64]).expect("field");
-        unbound.bind(&active, &binding).err()
+        unbound.bind(&new_holder.peer(), &binding).err()
     };
 
     assert_eq!(refused, Some(BindingError::Invalid));
@@ -1295,7 +1308,7 @@ fn a_confirmation_that_was_not_committed_is_lost_on_restart_and_refuses_the_gran
     let row = scene.table.row_of(&scene.alice);
     let mut at_bob = import(&scene.bob, &scene.alice, &row).expect("imports");
     at_bob
-        .confirm_send_ready(&scene.alice.contact)
+        .confirm_send_ready(&scene.alice.peer())
         .expect("confirms");
     assert_eq!(at_bob.provenance(), SessionProvenance::SendReady);
     drop(at_bob);
@@ -1326,6 +1339,7 @@ fn a_refused_new_state_leaves_the_record_and_its_byte_unchanged() {
 
     let another_device = at_bob.start_new_state(
         &scene.bob.identity,
+        &scene.bob.keys,
         scene.bob.device_id,
         &new_holder.contact,
         &for_new_holder.bundle,
@@ -1333,6 +1347,7 @@ fn a_refused_new_state_leaves_the_record_and_its_byte_unchanged() {
     );
     let another_local = at_bob.start_new_state(
         &stranger.identity,
+        &stranger.keys,
         stranger.device_id,
         &scene.alice.contact,
         &for_alice.bundle,
@@ -1340,6 +1355,7 @@ fn a_refused_new_state_leaves_the_record_and_its_byte_unchanged() {
     );
     let bundle_of_another_device = at_bob.start_new_state(
         &scene.bob.identity,
+        &scene.bob.keys,
         scene.bob.device_id,
         &scene.alice.contact,
         &for_new_holder.bundle,
@@ -1348,6 +1364,7 @@ fn a_refused_new_state_leaves_the_record_and_its_byte_unchanged() {
 
     let non_canonical_prekey = at_bob.start_new_state(
         &scene.bob.identity,
+        &scene.bob.keys,
         scene.bob.device_id,
         &scene.alice.contact,
         &for_alice.bundle,
@@ -1377,6 +1394,7 @@ fn a_new_state_keeps_the_older_states_of_the_record() {
     at_bob
         .start_new_state(
             &scene.bob.identity,
+            &scene.bob.keys,
             scene.bob.device_id,
             &scene.alice.contact,
             &for_alice.bundle,
@@ -1435,6 +1453,7 @@ fn an_exported_record_round_trips_byte_for_byte_with_skipped_keys_and_archived_s
     at_bob
         .start_new_state(
             &scene.bob.identity,
+            &scene.bob.keys,
             scene.bob.device_id,
             &scene.alice.contact,
             &for_alice.bundle,

@@ -11,18 +11,20 @@
 
 use libp2p::PeerId;
 use pigeon_crypto::{
-    device_auth::DeviceAuthPublicKey,
+    device::DeviceId,
+    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
     identity_records::linking_bundle::{
         bundle::LinkingBundle,
         temporary::{TemporaryIdentity, sign_linking_bundle},
         verified::VerifiedLinkingBundle,
     },
+    intro_read_proof::IntroReadProof,
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        LinkingBundleBytes,
+        INTRO_READ_DOMAIN, LinkingBundleBytes,
         limits::{ACCOUNT_ID_BYTES, LINKING_BUNDLE_BYTES},
     },
 };
@@ -67,9 +69,9 @@ impl Temporary {
         }
     }
 
-    /// The derived account id.
+    /// The derived temporary id (spec section 3.13.7), never an `AccountId`.
     pub fn id(&self) -> [u8; ACCOUNT_ID_BYTES] {
-        *self.identity.account_id().as_bytes()
+        *self.identity.temporary_id().as_bytes()
     }
 
     /// The bundle as `PublishLinkingBundle` carries it.
@@ -89,5 +91,42 @@ impl Temporary {
             .sign_intro_read(&node.to_bytes(), nonce)
             .unwrap()
             .as_bytes()
+    }
+
+    /// A self-consistent `ReadIntro` proof of device `device_id` of this
+    /// temporary id at `node`, signed by `key`, a key the queue is not bound
+    /// to: what an attacker who knows the 32 id bytes can make.
+    ///
+    /// `IntroReadProof::sign` takes an `AccountId` and the temporary signer
+    /// holds the temporary key only, so the signed bytes are laid out here
+    /// (`domain || u8 len(node) || node || id || device || nonce`, ADR 0021
+    /// section 2.7) and signed with `key`. The product verifier then takes the
+    /// proof under `key`, so the layout is the product's and the proof is
+    /// refused at the node only for its key.
+    pub fn foreign_read_proof(
+        &self,
+        key: &DeviceAuthKey,
+        device_id: u8,
+        node: &PeerId,
+        nonce: &ChallengeNonce,
+    ) -> [u8; 64] {
+        let node_bytes = node.to_bytes();
+        let mut signed = INTRO_READ_DOMAIN.to_vec();
+        signed.push(u8::try_from(node_bytes.len()).unwrap());
+        signed.extend_from_slice(&node_bytes);
+        signed.extend_from_slice(&self.id());
+        signed.push(device_id);
+        signed.extend_from_slice(nonce.as_bytes());
+        let proof = IntroReadProof::from_bytes(key.sign(&signed).unwrap().as_bytes()).unwrap();
+        proof
+            .verify_for_account_bytes(
+                &key.public_key().unwrap(),
+                &node_bytes,
+                &self.id(),
+                DeviceId::new(device_id).unwrap(),
+                nonce,
+            )
+            .expect("the layout is the product's");
+        *proof.as_bytes()
     }
 }

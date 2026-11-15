@@ -62,7 +62,7 @@
 //! calls [`kept_for_this_node`] before it sends a kept publication, so this
 //! decision exists once.
 
-use pigeon_core::error::CoreError;
+use pigeon_core::{account::Account, error::CoreError};
 use pigeon_crypto::{
     clock::Clock,
     device_bundle::{VerifiedDeviceBundle, sign_device_bundle},
@@ -333,7 +333,10 @@ where
     let retired = StoredRetired::read(&profile.database)?;
     let numbers = decide(stored.floor, stale, kept)?;
     let bundle = match numbers.bundle_version {
-        Some(version) => resign_bundle(profile, keys, &device, &kept.bundle, version)?,
+        Some(version) => {
+            let own = profile.stored_account()?;
+            resign_bundle(profile, (keys, &own), &device, &kept.bundle, version)?
+        }
         None => kept.bundle.clone(),
     };
     let held = held_prekeys(profile)?;
@@ -399,10 +402,12 @@ pub(super) fn require_unchanged(
 }
 
 /// The kept bundle signed again at `version`: its public content is verified
-/// first, so only what the account and the listing vouch for is signed.
+/// first under `keys`, so only what the account and the listing vouch for is
+/// signed, and it is signed for the keys of `own`, the account of the seed the
+/// profile keeps (ADR 0001 section 2.11), never for the served document's.
 fn resign_bundle(
     profile: &Profile,
-    keys: &AccountKeys,
+    (keys, own): (&AccountKeys, &Account),
     device: &RemoteDevice,
     kept: &DeviceBundle,
     version: u64,
@@ -410,7 +415,8 @@ fn resign_bundle(
     let public = VerifiedDeviceBundle::verify(kept, keys, device)
         .and_then(|verified| verified.public_bundle(None))
         .map_err(directory_error)?;
-    sign_device_bundle(profile.device().auth_key(), version, &public).map_err(directory_error)
+    sign_device_bundle(profile.device().auth_key(), own.keys()?, version, &public)
+        .map_err(directory_error)
 }
 
 #[cfg(test)]

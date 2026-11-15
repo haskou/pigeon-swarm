@@ -20,9 +20,10 @@ use pigeon_core::{
     frame::{FRAME_OVERHEAD_BYTES, FRAME_VERSION},
 };
 use pigeon_crypto::{
-    account::ACCOUNT_ID_LEN,
+    account::{ACCOUNT_ID_LEN, claim::ClaimedPqKeyHash},
     clock::Clock,
     device_auth::DeviceAuthKey,
+    error::CryptoError,
     identity_records::{
         device_list::VerifiedDeviceList,
         identity_doc::VerifiedIdentityDoc,
@@ -165,8 +166,16 @@ fn seal_for_networks(
 ) -> Result<Sealed, LinkingError> {
     check_own_record_sizes(own)?;
     let identity = own.account.identity()?;
+    // The account's own keys, from its seed (holder R2): the session's own
+    // account and the claim of the header both come from them.
+    let own_keys = own
+        .account
+        .account()
+        .keys()
+        .map_err(|_| CryptoError::Internal)?;
     let mut session = ProvisioningSession::start(
         &identity,
+        own_keys,
         own.account.device_id(),
         own.account.registration_id(),
         target,
@@ -201,7 +210,8 @@ fn seal_for_networks(
     )?;
     let ciphertext = pending.seal(plaintext)?;
     let envelope = Envelope {
-        sender_identity: identity.public_key()?,
+        sender_identity: *own_keys.identity_public_key(),
+        sender_claim: ClaimedPqKeyHash::from_bytes(*own_keys.pq_key_hash().as_bytes()),
         sender_device: own.account.device_id(),
         ciphertext,
     };

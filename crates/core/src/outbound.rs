@@ -26,6 +26,7 @@
 use std::sync::Arc;
 
 use pigeon_crypto::{
+    account::claim::ClaimedPqKeyHash,
     clock::Clock,
     device::DeviceId,
     device_auth::DeviceAuthKey,
@@ -34,7 +35,8 @@ use pigeon_crypto::{
     identity::IdentityPublicKey,
     identity_records::device_list::{RemoteDevice, VerifiedDeviceList},
     session::{
-        Session, binding::BindingError, provenance::SessionProvenance, record::SessionRecordStore,
+        Session, binding::BindingError, peer::SessionPeer, provenance::SessionProvenance,
+        record::SessionRecordStore,
     },
 };
 use pigeon_proto::directory::OneTimePrekey;
@@ -92,6 +94,9 @@ impl<'a> SendingDevice<'a> {
 pub struct OutboundConversation {
     session: Session,
     sender_identity: IdentityPublicKey,
+    /// The own `pq_key_hash`, from the own `AccountKeys` of the seed pair: the
+    /// claim every envelope of this conversation carries.
+    sender_claim: ClaimedPqKeyHash,
     sender_device: DeviceId,
 }
 
@@ -122,6 +127,7 @@ impl OutboundConversation {
         let identity = account.identity()?;
         let session = Session::initiate_to_device_with_registration_id(
             &identity,
+            account.keys()?,
             account.device_id(),
             account.registration_id(),
             remote,
@@ -129,11 +135,7 @@ impl OutboundConversation {
             one_time_prekey,
             clock,
         )?;
-        Ok(Self {
-            session,
-            sender_identity: identity.public_key()?,
-            sender_device: account.device_id(),
-        })
+        Self::of_session(account, session)
     }
 
     /// Seals `plaintext` as the text entry of a payload envelope, pads it,
@@ -221,11 +223,22 @@ impl OutboundConversation {
     /// (rule R3, [`OutboundConversation::confirm_send_ready`]) instead.
     ///
     /// # Errors
-    /// [`CoreError::Crypto`] if the key derivation fails.
+    /// [`CoreError::Crypto`] or [`CoreError::Record`] if the key derivation
+    /// fails.
     pub fn resume(account: &Account, session: Session) -> Result<Self, CoreError> {
+        Self::of_session(account, session)
+    }
+
+    /// The conversation of `session`, whose envelopes name `account`'s device
+    /// with the account's own identity key and own `pq_key_hash` (spec
+    /// section 3.13.7): both from [`Account::keys`], never rebuilt from the
+    /// classical key alone.
+    fn of_session(account: &Account, session: Session) -> Result<Self, CoreError> {
+        let own_keys = account.keys()?;
         Ok(Self {
             session,
-            sender_identity: account.identity()?.public_key()?,
+            sender_identity: *own_keys.identity_public_key(),
+            sender_claim: ClaimedPqKeyHash::from_bytes(*own_keys.pq_key_hash().as_bytes()),
             sender_device: account.device_id(),
         })
     }
@@ -238,8 +251,9 @@ impl OutboundConversation {
     }
 
     /// Moves a bound session to `0x02` on the confirmation of rule R3 (ADR 0011
-    /// section 2.6): `device` is the entry of this session's remote device in
-    /// a `DeviceList` the caller **fetched from a node** for this send. The
+    /// section 2.6): `peer` is the entry of this session's remote device in
+    /// a `DeviceList` the caller **fetched from a node** for this send, with
+    /// the verified keys of its account. The
     /// session is changed in memory only; the caller writes it with
     /// [`OutboundConversation::commit`], in the transaction that stores the
     /// fetched list.
@@ -251,15 +265,15 @@ impl OutboundConversation {
     /// fetch (PS-491, SL-RULE483 F2; `tools/guards/keylint/suppression-sites.txt`).
     ///
     /// # Errors
-    /// [`CoreError::SessionRecord`] with `DeviceMismatch` when `device` is not
+    /// [`CoreError::SessionRecord`] with `DeviceMismatch` when `peer` is not
     /// this session's remote device, or `NoSessionState`; the session is
     /// unchanged.
-    pub fn confirm_send_ready(&mut self, device: &RemoteDevice) -> Result<(), CoreError> {
+    pub fn confirm_send_ready(&mut self, peer: &SessionPeer) -> Result<(), CoreError> {
         #[expect(
             clippy::disallowed_methods,
             reason = "reviewed site (PS-491): the one promotion of a bound session in core; the sdk calls it only with a DeviceList entry fetched from a node (ADR 0011 section 2.6 R3)"
         )]
-        let promoted = self.session.confirm_send_ready(device);
+        let promoted = self.session.confirm_send_ready(peer);
         promoted?;
         Ok(())
     }
@@ -283,6 +297,7 @@ impl OutboundConversation {
     ) -> Result<(), CoreError> {
         self.session.start_new_state(
             &account.identity()?,
+            account.keys()?,
             account.device_id(),
             remote,
             bundle,
@@ -332,6 +347,7 @@ impl OutboundConversation {
     fn envelope(&self, ciphertext: Vec<u8>) -> Envelope {
         Envelope {
             sender_identity: self.sender_identity,
+            sender_claim: self.sender_claim,
             sender_device: self.sender_device,
             ciphertext,
         }

@@ -136,6 +136,11 @@ pub enum LinkingError {
     /// holder can have sent it: the linking ends.
     #[error("the linking reply is not valid: {0}")]
     ReplyUnreadable(ReplyError),
+    /// The reply decrypted on the pending session under a header claim other
+    /// than the all-zero one of a temporary identity, which has no PQ key (ADR
+    /// 0025 section 2.8.4): one reply has one header, so the linking ends.
+    #[error("the linking reply header claims a post-quantum key")]
+    ReplyClaimNotTemporary,
     /// The reply offers the temporary device key as the permanent one (A7).
     #[error("the linking reply offers the temporary device key")]
     ReplyKeyIsTemporary,

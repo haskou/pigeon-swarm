@@ -8,7 +8,7 @@
   (RustCrypto `sha2`, spec §3.13.5 rule 9): changing a rule of it needs the security lead's review again. This ADR invents
   none of the values of section 7: Q1 to Q3 and Q6 to Q14 are user decisions, Q4 and Q5 the producer's, Q15 the security lead's under the user delegation; every other value is
   a decision of the technical director, reviewed by the security lead.
-- Date: 2026-10-24. Amended 2026-11-13 by PS-1193 (standard form; every rule and value moved to the spec). Amended 2026-11-13 by PS-162 (the node side of both confirms is built) and PS-502 (two sentences, no value). Amended 2026-11-15 by PS-169 (the receiver confirms; Q15 and one residual, no value).
+- Date: 2026-10-24. Amended 2026-11-13 by PS-1193 (standard form; every rule and value moved to the spec). Amended 2026-11-13 by PS-162 (the node side of both confirms is built) and PS-502 (two sentences, no value). Amended 2026-11-15 by PS-169 (the receiver confirms; Q15 and one residual, no value). Amended 2026-11-15 by PS-1180 (the clear header names the `pq_key_hash` claim of the `AccountId` v2, ADR 0012 §2.4; the intro queue key keeps its formula, and its vectors do not move: their `account_id` values are raw inputs of the hash, not derived `AccountId`s; no rule or value changes).
 - Author: TD-PS486 (technical-director) · Reviewer: security-lead
 - Rules: spec §4.5.1 to §4.5.13 hold every value, layout, order and limit of this decision. This ADR holds the context, the
   reasons, the residuals, the decisions and the rejected alternatives. Its sections 2.1 to 2.14 keep the numbers they always
@@ -67,7 +67,7 @@ the only thing a writer needs (alternatives 1 and 2, section 5).
   lets a nonce issued for one use be redeemed for another.
 - **How a sender finds a mailbox.** A public contact card that carries the node address, the mailbox id and the bundle
   travels out of band; nothing else says how a stranger finds where to write.
-- **What every blob shows.** The envelope header is in clear: version, the sender's identity key and device id. Sealed
+- **What every blob shows.** The envelope header is in clear: version, the sender's identity key, a 32-byte claim of the sender's `pq_key_hash` (so a node learns the `AccountId` it names, which commits to both identity keys, spec §3.13.7) and the device id. Sealed
   sender (PS-1081, M4) removes it. The padding is inside the encryption, so the stored blob is a little shorter than its
   bucket and its length also depends on the message type; an outer pad to the exact bucket is PS-033 criterion 3.
 - **The pattern already chosen elsewhere.** ADR 0015 §2.3 gives signalling a fresh listen key that is no key of the

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! ADR 0012 PQ-13 criteria 3 and 4: both signatures are required, and each
 //! way past that is refused (missing, malformed, wrong context, swapped, wrong
-//! pinned key). Real `XEdDSA` (libsignal) and ML-DSA-65 (`ml-dsa`), no doubles.
+//! pinned key). Real `XEdDSA` (libsignal) and ML-DSA-87 (`ml-dsa`), no doubles.
 
 use super::*;
 use crate::seed::Seed;
@@ -9,7 +9,7 @@ use crate::seed::Seed;
 /// Two record domains, read from the vector file (the registered domain
 /// strings are defined by the record card, not in this crate).
 fn domains() -> (Vec<u8>, Vec<u8>) {
-    let file = include_str!("../../tests/vectors/ml_dsa_65/openssl_frozen.txt");
+    let file = include_str!("../../tests/vectors/ml_dsa_87/openssl_frozen.txt");
     let mut found = file
         .lines()
         .filter_map(|line| line.strip_prefix("sig."))
@@ -141,7 +141,7 @@ fn either_signature_alone_is_not_enough() {
     );
 }
 
-/// How many ML-DSA-65 verifications `run` made on this thread.
+/// How many ML-DSA-87 verifications `run` made on this thread.
 fn post_quantum_verifications(run: impl FnOnce()) -> usize {
     let before = identity_pq::tests::VERIFY_CALLS.with(std::cell::Cell::get);
     run();
@@ -162,7 +162,7 @@ fn the_post_quantum_signature_is_checked_only_after_the_classical_one_passed() {
     assert_eq!(
         post_quantum_verifications(|| result = verify(&alice, &domain, b"fields", &bad_classical)),
         0,
-        "ML-DSA-65 ran on a record whose classical signature failed"
+        "ML-DSA-87 ran on a record whose classical signature failed"
     );
     assert_eq!(result, Err(CryptoError::InvalidSignature));
     // Controls: both checks run when the classical one passes, whatever the PQ result.
@@ -341,7 +341,7 @@ fn debug_shows_only_the_two_lengths() {
     let printed = format!("{signature:?}");
     assert_eq!(
         printed,
-        "DualSignature { classical_len: 64, post_quantum_len: 3309 }"
+        "DualSignature { classical_len: 64, post_quantum_len: 4627 }"
     );
     let classical_hex = signature.classical()[..8]
         .iter()
@@ -368,7 +368,7 @@ fn a_classical_signature_with_the_group_order_added_is_refused() {
     let record = Signed::<IdentityDoc>::decode(&bytes).expect("decodes");
     let message = record.fields.signed_message().expect("valid");
     let fields = message.strip_prefix(IdentityDoc::DOMAIN).expect("domain");
-    let signer = account(b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01");
+    let signer = account(crate::mothers::provisioning_a());
 
     let honest = DualSignature::from_parts(
         record.signature.classical(),
@@ -522,7 +522,7 @@ fn dual_sign_refuses_an_unpaired_pair_before_the_domain_check() {
 }
 
 /// The test-only body signs an unpaired pair: the classical signature is the
-/// identity key's and the ML-DSA-65 one the foreign key's.
+/// identity key's and the ML-DSA-87 one the foreign key's.
 #[test]
 fn dual_sign_unpaired_signs_with_a_pq_key_of_another_seed() {
     let (domain, _) = domains();

@@ -15,13 +15,17 @@
 //! 2. the format ratchet, a byte-identical retry (answered as applied) and the
 //!    floor: a version at or below the stored one is `STALE` and no signature
 //!    is verified;
-//! 3. only then `VerifiedIdentityDoc::verify`: the identity key canonical and
-//!    hashing to the account, both signatures under the document's own keys,
-//!    the ML-DSA key equal to the one pinned by the stored document.
+//! 3. the account the document's two keys hash to (`account_of_doc` of
+//!    `pigeon-crypto`, no signature), which must be the account it names, and
+//!    the ML-DSA key pinned by the stored document;
+//! 4. only then `VerifiedIdentityDoc::verify`: both keys canonical and hashing
+//!    to the account, both signatures under the document's own keys, the
+//!    ML-DSA key equal to the one pinned by the stored document.
 //!
 //! The keys of an account never change once its first document is stored: the
-//! identity key hashes to the `AccountId` and the ML-DSA key is pinned. So the
-//! store is the [`AccountKeyLookup`](super::device_list::AccountKeyLookup) of the other record stores, and keeps
+//! identity key and the ML-DSA key together hash to the `AccountId` (spec
+//! section 3.13.7) and the ML-DSA key is pinned. So the store is the
+//! [`AccountKeyLookup`](super::device_list::AccountKeyLookup) of the other record stores, and keeps
 //! the keys it verified in memory: a lookup must not cost the ML-DSA
 //! verification that an `IdentityDoc` write costs, or a replay of stale
 //! `DeviceList`s (which cost no signature work, section 2.4) would cost one
@@ -59,9 +63,7 @@ mod removal_tests;
 #[cfg(test)]
 mod store_tests;
 
-use pigeon_crypto::account::AccountId;
 use pigeon_crypto::error::RecordError;
-use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, Signed};
 
 use super::RecordStoreError;
@@ -136,14 +138,4 @@ pub(super) fn peek(record: &[u8]) -> Result<Header, RecordError> {
         account_id: signed.fields.account_id,
         version: signed.fields.version,
     })
-}
-
-/// The account that the document's own identity key hashes to (ADR 0001
-/// section 2.9). The verifier then requires the document's `account_id` to be
-/// this account.
-pub(super) fn account_of(record: &[u8]) -> Result<AccountId, RecordError> {
-    let signed = Signed::<IdentityDoc>::decode(record)?;
-    let identity = IdentityPublicKey::from_serialized(&signed.fields.identity_public_key)
-        .map_err(|_| RecordError::InvalidKey)?;
-    Ok(AccountId::of(&identity))
 }

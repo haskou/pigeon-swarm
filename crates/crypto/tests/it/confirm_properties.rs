@@ -12,10 +12,11 @@
 
 use std::collections::BTreeSet;
 
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{AccountId, IdentityPqKeyHash};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthSignature};
 use pigeon_crypto::identity::IdentityPublicKey;
+use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
 use pigeon_crypto::intro_confirm_proof::IntroConfirmProof;
 use pigeon_crypto::mailbox_confirm_proof::MailboxConfirmProof;
 use pigeon_crypto::mailbox_key::MailboxKey;
@@ -42,11 +43,21 @@ fn names_of(values: &[[u8; 32]]) -> IntroBlobNames {
     IntroBlobNames::new(values.iter().copied().map(IntroBlobName::new).collect()).unwrap()
 }
 
+/// A new account nobody holds: a fresh device key is a canonical classical key,
+/// and its bytes repeated to 2 592 are an ML-DSA-87 public key (every string of
+/// that length is one, spec section 3.13.7).
 fn new_account() -> AccountId {
     let key = DeviceAuthKey::generate_for_tests().unwrap();
-    let identity =
-        IdentityPublicKey::from_serialized(&key.public_key().unwrap().serialize()).unwrap();
-    AccountId::of(&identity)
+    let serialized = key.public_key().unwrap().serialize();
+    let identity = IdentityPublicKey::from_serialized(&serialized).unwrap();
+    let pq_bytes: Vec<u8> = serialized
+        .iter()
+        .copied()
+        .cycle()
+        .take(PQ_PUBLIC_KEY_LEN)
+        .collect();
+    let identity_pq = IdentityPqPublicKey::from_bytes(&pq_bytes).unwrap();
+    AccountId::of(&identity, &IdentityPqKeyHash::of(&identity_pq))
 }
 
 proptest! {

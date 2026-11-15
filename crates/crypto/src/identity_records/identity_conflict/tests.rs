@@ -12,12 +12,12 @@ use pigeon_proto::identity_records::{
 
 use super::IdentityConflict;
 use super::error::IdentityConflictError;
-use crate::account::AccountId;
+use crate::account::{AccountId, IdentityPqKeyHash};
 use crate::dual_signature::verification_count::{self, Counts, NONE};
 use crate::dual_signature::{dual_sign, dual_sign_unpaired};
 use crate::error::RecordError;
 use crate::identity::IdentityPrivateKey;
-use crate::identity_pq::IdentityPqKey;
+use crate::identity_pq::{IdentityPqKey, PQ_SIGNATURE_LEN};
 use crate::identity_records::device_list::DeviceSet;
 use crate::identity_records::identity_doc::{VerifiedIdentityDoc, identity_doc_fields};
 use crate::identity_records::{AccountKeys, RecordSigner, account_keys_of, sign_fields};
@@ -26,7 +26,7 @@ use crate::identity_records::{AccountKeys, RecordSigner, account_keys_of, sign_f
 const ALICE_SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 const MALLORY_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
 
-/// One `XEdDSA` check and no ML-DSA-65 check: the whole cost of a proof.
+/// One `XEdDSA` check and no ML-DSA-87 check: the whole cost of a proof.
 const ONE_CLASSICAL: Counts = Counts {
     classical: 1,
     post_quantum: 0,
@@ -51,12 +51,19 @@ fn pinned_keys_of(seed: &[u8; 64]) -> AccountKeys {
 }
 
 /// An `IdentityDoc` of Alice's account at `version`, signed by her identity
-/// key, carrying Mallory's PQ key (and ML-DSA-65-signed by it).
+/// key, carrying Mallory's PQ key (and ML-DSA-87-signed by it): the conflict
+/// record of the conflicting signer's mode (a).
 fn conflicting_doc(version: u64) -> Vec<u8> {
     let (alice, _) = keys_of(ALICE_SEED);
     let (_, mallory_pq) = keys_of(MALLORY_SEED);
-    RecordSigner::conflicting_identity_doc_for_tests(&alice, &mallory_pq, version, Vec::new())
-        .expect("signed")
+    RecordSigner::conflicting_identity_doc_for_tests(
+        &alice,
+        &pinned_keys_of(ALICE_SEED),
+        &mallory_pq,
+        version,
+        Vec::new(),
+    )
+    .expect("signed")
 }
 
 /// `bytes` decoded, changed by `change`, and encoded again (the encoding stays
@@ -175,10 +182,12 @@ fn a_record_of_another_account_gives_no_proof() {
     assert_eq!(counts, NONE);
 }
 
-/// Test 5: a record that names Alice's account but carries Mallory's identity
-/// key (and is signed by it) is refused at the hash of that key (step 4).
+/// Test 5 (C1): a record that names Alice's account but carries Mallory's
+/// identity key (and is signed by it) is refused at the byte compare of that
+/// key (step 4), with the exact variant and no signature check. Without step 4
+/// the record would fail only at step 9, after one `XEdDSA` check.
 #[test]
-fn a_record_naming_the_pinned_account_signed_by_another_identity_key_gives_no_proof() {
+fn a_record_with_another_identity_key_is_refused_before_any_signature() {
     let pinned = pinned_keys_of(ALICE_SEED);
     let (mallory, mallory_pq) = keys_of(MALLORY_SEED);
     let mallory_keys =
@@ -190,21 +199,52 @@ fn a_record_naming_the_pinned_account_signed_by_another_identity_key_gives_no_pr
     })
     .expect("signed");
     let (result, counts) = prove_counted(&bytes, &pinned);
-    assert_eq!(refusal(result), IdentityConflictError::WrongAccount);
+    assert_eq!(refusal(result), IdentityConflictError::OtherIdentityKey);
     assert_eq!(counts, NONE);
+}
+
+/// C2: under `AccountId` v2 a conflict record is inconsistent by construction:
+/// its `account_id` field is the pinned account, and its keys (Alice's classical
+/// key with Mallory's PQ key) hash to another account. `prove` never computes
+/// that hash again, so the record still proves the conflict.
+#[test]
+fn a_v2_conflict_record_whose_keys_do_not_hash_to_its_account_proves_the_conflict() {
+    let pinned = pinned_keys_of(ALICE_SEED);
+    let (_, mallory_pq) = keys_of(MALLORY_SEED);
+    let bytes = conflicting_doc(2);
+    let fields = Signed::<IdentityDoc>::decode(&bytes)
+        .expect("decodes")
+        .fields;
+    assert_eq!(&fields.account_id, pinned.account_id().as_bytes());
+    let of_its_keys = AccountId::of(
+        pinned.identity_public_key(),
+        &IdentityPqKeyHash::of(&mallory_pq.public_key().expect("pq public")),
+    );
+    assert_ne!(
+        &of_its_keys,
+        pinned.account_id(),
+        "its keys name another account"
+    );
+    let (result, counts) = prove_counted(&bytes, &pinned);
+    let proof = result.expect("a conflict");
+    assert_eq!(proof.account_id(), pinned.account_id());
+    assert_eq!(counts, ONE_CLASSICAL);
 }
 
 /// Test 17 (addendum A3): a record signed by Alice's identity key with
 /// Mallory's PQ key, whose `account_id` field names another account, is
-/// refused at that field (step 2), although its key hashes to Alice's account
-/// and its classical signature is valid.
+/// refused at that field (step 2), although its key is Alice's pinned key and
+/// its classical signature is valid.
 #[test]
 fn a_record_signed_by_the_pinned_identity_key_for_another_account_id_gives_no_proof() {
     let pinned = pinned_keys_of(ALICE_SEED);
     let (alice, _) = keys_of(ALICE_SEED);
     let (mallory, mallory_pq) = keys_of(MALLORY_SEED);
     let alice_public = alice.public_key().expect("public");
-    let other_account = AccountId::of(&mallory.public_key().expect("public"));
+    let other_account = *RecordSigner::new(&mallory, &mallory_pq)
+        .expect("signer")
+        .keys()
+        .account_id();
     let keys = account_keys_of(alice_public, &mallory_pq).expect("keys");
     let mut fields = identity_doc_fields(&keys, 2, Vec::new());
     fields.account_id = *other_account.as_bytes();
@@ -285,14 +325,14 @@ fn a_non_canonical_or_oversize_record_gives_no_proof() {
     assert_eq!(counts, NONE);
 }
 
-/// Test 9: the ML-DSA-65 signature is required at its exact length and never
-/// checked: all zero, it still proves the conflict, with no ML-DSA-65 check.
+/// Test 9: the ML-DSA-87 signature is required at its exact length and never
+/// checked: all zero, it still proves the conflict, with no ML-DSA-87 check.
 #[test]
 fn the_ml_dsa_signature_of_a_conflicting_record_is_never_checked() {
     let pinned = pinned_keys_of(ALICE_SEED);
     let bytes = re_encoded(&conflicting_doc(2), |signed| {
         let classical = *signed.signature.classical();
-        signed.signature = RecordSignature::new(classical, Box::new([0; 3309]));
+        signed.signature = RecordSignature::new(classical, Box::new([0; PQ_SIGNATURE_LEN]));
     });
     let (result, counts) = prove_counted(&bytes, &pinned);
     let proof = result.expect("a conflict");
@@ -355,26 +395,24 @@ fn an_older_conflicting_record_still_proves_the_conflict() {
 }
 
 /// Test 12: proving the conflict changes nothing for the verifier: the record
-/// stays refused with `PinnedKeyChanged` before any signature work.
+/// stays refused at the `AccountId` step (`WrongAccount`, with or without the
+/// pin: its keys name another account) before any signature work.
 #[test]
 fn the_conflicting_record_stays_refused_by_verify_before_any_signature() {
     let pinned = pinned_keys_of(ALICE_SEED);
     let bytes = conflicting_doc(2);
     let _proof = IdentityConflict::prove(&bytes, &pinned).expect("a conflict");
     verification_count::take();
-    assert_eq!(
-        VerifiedIdentityDoc::verify(
-            &bytes,
-            pinned.account_id(),
-            Some(pinned.identity_pq_public_key()),
-            None
-        ),
-        Err(RecordError::PinnedKeyChanged)
-    );
+    for pin in [Some(pinned.identity_pq_public_key()), None] {
+        assert_eq!(
+            VerifiedIdentityDoc::verify(&bytes, pinned.account_id(), pin, None),
+            Err(RecordError::WrongAccount)
+        );
+    }
     assert_eq!(verification_count::take(), NONE);
 }
 
-/// The printout names the account and the version, never the 1 952 key bytes.
+/// The printout names the account and the version, never the 2 592 key bytes.
 #[test]
 fn debug_shows_the_account_and_the_version_only() {
     let pinned = pinned_keys_of(ALICE_SEED);

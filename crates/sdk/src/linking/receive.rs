@@ -7,14 +7,14 @@
 //!
 //! 1. N1: the envelope decodes and libsignal opens the first message for the
 //!    temporary identity, with the sender the header names.
-//! 2. N2: the frame is well formed, its `IdentityDoc` belongs to the sender's
-//!    account, its `DeviceList` verifies under that account's keys and lists
+//! 2. N2: the frame is well formed, its `IdentityDoc` belongs to the account
+//!    the header claims, its `DeviceList` verifies under its keys and lists
 //!    the sender's device, and the CB1 binding verifies for that device with
 //!    the temporary device as responder. Only then is the plaintext released.
 //! 3. N3: the payload passes the strict reader of [`super::payload`].
 //! 4. N4: the payload carries the nonce of this invitation.
-//! 5. N5: the seed is canonical and derives the identity key that libsignal
-//!    authenticated in the message.
+//! 5. N5: the seed is canonical, derives the identity key that libsignal
+//!    authenticated in the message and, with its PQ key, the claimed account.
 //!
 //! [`ProvisioningRounds`] is N6, decided over everything the invitation read:
 //! blobs that fail any of those are dropped; the account of the ones that pass,
@@ -36,6 +36,7 @@
 use std::{marker::PhantomData, sync::Arc};
 
 use pigeon_core::{
+    account::seed_account_keys,
     envelope::{Envelope, EnvelopeError},
     frame::{self, FrameError, FrameLayout},
 };
@@ -43,16 +44,18 @@ use pigeon_crypto::{
     account::{ACCOUNT_ID_LEN, AccountId},
     clock::Clock,
     error::{CryptoError, RecordError},
-    identity::IdentityPublicKey,
     identity_records::{
         device_list::{RemoteDevice, VerifiedDeviceList},
         identity_doc::VerifiedIdentityDoc,
         linking_bundle::temporary::TemporaryIdentity,
     },
     seed::Seed,
-    session::linking::{
-        error::ProvisioningError,
-        responder::{BoundProvisioning, UnboundProvisioning},
+    session::{
+        linking::{
+            error::ProvisioningError,
+            responder::{BoundProvisioning, UnboundProvisioning},
+        },
+        peer::SessionPeer,
     },
 };
 
@@ -98,7 +101,7 @@ pub enum BlobRefusal {
     /// N5: the seed is not the canonical 64 characters.
     #[error("the provisioning seed is not canonical")]
     Seed,
-    /// N5: the seed derives another identity key than the sender's.
+    /// N5: the seed derives another identity key or account than the sender's.
     #[error("the provisioning seed is not the sender's")]
     SeedNotTheSenders,
     /// The key derivation of N5 failed.
@@ -256,10 +259,13 @@ pub fn judge_blob(
     blob: &[u8],
 ) -> Result<AcceptedProvisioning, BlobRefusal> {
     let envelope = Envelope::decode(blob)?;
-    let account_id = AccountId::of(&envelope.sender_identity);
+    let account_id = envelope
+        .sender_claim
+        .claimed_account(&envelope.sender_identity);
     let unbound = UnboundProvisioning::open(
         identity,
-        &account_id,
+        &envelope.sender_identity,
+        &envelope.sender_claim,
         envelope.sender_device,
         &envelope.ciphertext,
         Arc::clone(clock),
@@ -281,8 +287,10 @@ pub fn judge_blob(
     let initiator = device_list
         .active_device(envelope.sender_device)
         .ok_or(BlobRefusal::SenderNotActive)?;
+    let peer =
+        SessionPeer::new(identity_doc.keys(), &initiator).map_err(ProvisioningError::from)?;
     let binding = frame::binding(unbound.untrusted_frame()).map_err(ProvisioningError::from)?;
-    let bound = unbound.bind(&initiator, &binding)?;
+    let bound = unbound.bind(&peer, &binding)?;
     let read = read_payload(identity, &bound, &layout, &account_id, &identity_doc)?;
     let identity_doc_bytes = layout.identity_doc(bound.frame()).to_vec();
     let device_list_bytes = layout.device_list(bound.frame()).to_vec();
@@ -330,11 +338,11 @@ fn read_payload(
         return Err(BlobRefusal::Nonce);
     }
     let seed = payload.seed().map_err(|_| BlobRefusal::Seed)?;
-    let derived: IdentityPublicKey = seed
-        .identity()
-        .and_then(|key| key.public_key())
-        .map_err(DerivationFailed::from)?;
-    if &derived != bound.sender_identity_key() || AccountId::of(&derived) != *account_id {
+    let derived = seed_account_keys(&seed).map_err(|_| DerivationFailed)?;
+    // Two halves: the seed's identity key is the one libsignal authenticated,
+    // and its two keys name the claimed account the `IdentityDoc` verified for.
+    let same_identity = derived.identity_public_key() == bound.sender_identity_key();
+    if !same_identity || derived.account_id() != account_id {
         return Err(BlobRefusal::SeedNotTheSenders);
     }
     let total_grants = payload.total_grant_count();

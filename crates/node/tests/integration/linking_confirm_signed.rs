@@ -50,7 +50,7 @@ fn published_with_three_blobs(node: &IntroNode) -> Invitation {
     );
     for (index, writer) in WRITERS.iter().enumerate() {
         assert_eq!(
-            invitations::deliver_from(node, &invitation.account_id(), *writer, blob_of(index)),
+            invitations::deliver_from(node, &invitation.temporary_id(), *writer, blob_of(index)),
             Response::PutIntro
         );
     }
@@ -115,7 +115,7 @@ fn honest_confirm(
     invitation: &Invitation,
     names: &IntroBlobNames,
 ) -> Request {
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     let nonce = invitations::read_challenge(node, reader, &account_id);
     let proof = proof_by(invitation, &node.peer, &nonce, names);
     confirm_request(&account_id, names, proof, nonce)
@@ -184,7 +184,7 @@ fn a_replayed_confirm_is_denied_and_deletes_nothing() {
         Response::ConfirmLinkingIntro
     );
     assert_eq!(
-        invitations::deliver_from(&node, &invitation.account_id(), 84, blob_of(0)),
+        invitations::deliver_from(&node, &invitation.temporary_id(), 84, blob_of(0)),
         Response::PutIntro
     );
     assert_eq!(node.handle(&reader, &confirm), denied());
@@ -198,7 +198,7 @@ fn a_nonce_spent_by_a_read_cannot_confirm() {
     let node = IntroNode::new(&[]);
     let invitation = published_with_three_blobs(&node);
     let reader = PeerId::random();
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     let nonce = invitations::read_challenge(&node, &reader, &account_id);
     let read_proof = invitation
         .temporary
@@ -229,7 +229,7 @@ fn a_close_challenge_cannot_confirm() {
     let node = IntroNode::new(&[]);
     let invitation = published_with_three_blobs(&node);
     let reader = PeerId::random();
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     let nonce = invitations::close_challenge(&node, &reader, &account_id);
     let names = names_of(&[0]);
     let proof = proof_by(&invitation, &node.peer, &nonce, &names);
@@ -247,10 +247,10 @@ fn a_valid_proof_for_one_queue_is_denied_on_another() {
     let signer = published_with_three_blobs(&node);
     let victim = published_with_three_blobs(&node);
     let reader = PeerId::random();
-    let nonce = invitations::read_challenge(&node, &reader, &victim.account_id());
+    let nonce = invitations::read_challenge(&node, &reader, &victim.temporary_id());
     let names = names_of(&[0, 1, 2]);
     let proof = proof_by(&signer, &node.peer, &nonce, &names);
-    let confirm = confirm_request(&victim.account_id(), &names, proof, nonce);
+    let confirm = confirm_request(&victim.temporary_id(), &names, proof, nonce);
     assert_eq!(node.handle(&reader, &confirm), denied());
     assert_eq!(stored_blobs(&node, &victim).len(), 3);
     assert_eq!(stored_blobs(&node, &signer).len(), 3);
@@ -265,10 +265,10 @@ fn a_nonce_issued_for_one_queue_cannot_confirm_another() {
     let other = published_with_three_blobs(&node);
     let owner = published_with_three_blobs(&node);
     let reader = PeerId::random();
-    let nonce = invitations::read_challenge(&node, &reader, &other.account_id());
+    let nonce = invitations::read_challenge(&node, &reader, &other.temporary_id());
     let names = names_of(&[0]);
     let proof = proof_by(&owner, &node.peer, &nonce, &names);
-    let confirm = confirm_request(&owner.account_id(), &names, proof, nonce);
+    let confirm = confirm_request(&owner.temporary_id(), &names, proof, nonce);
     assert_eq!(node.handle(&reader, &confirm), denied());
     assert_eq!(stored_blobs(&node, &owner).len(), 3);
 }
@@ -278,7 +278,7 @@ fn a_proof_made_for_another_node_is_denied() {
     let node = IntroNode::new(&[]);
     let invitation = published_with_three_blobs(&node);
     let reader = PeerId::random();
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     let nonce = invitations::read_challenge(&node, &reader, &account_id);
     let names = names_of(&[0]);
     let proof = proof_by(&invitation, &PeerId::random(), &nonce, &names);
@@ -294,7 +294,7 @@ fn a_proof_over_other_names_is_denied() {
     let node = IntroNode::new(&[]);
     let invitation = published_with_three_blobs(&node);
     let reader = PeerId::random();
-    let account_id = invitation.account_id();
+    let account_id = invitation.temporary_id();
     let nonce = invitations::read_challenge(&node, &reader, &account_id);
     let proof = proof_by(&invitation, &node.peer, &nonce, &names_of(&[0]));
     let confirm = confirm_request(&account_id, &names_of(&[0, 1]), proof, nonce);
@@ -355,7 +355,12 @@ fn a_confirm_deletes_nothing_past_the_oldest_window_of_a_read() {
     for index in 0..=past_the_window {
         let writer = 1_000 + u32::try_from(index).unwrap();
         assert_eq!(
-            invitations::deliver_from(&node, &invitation.account_id(), writer, paging_blob(index)),
+            invitations::deliver_from(
+                &node,
+                &invitation.temporary_id(),
+                writer,
+                paging_blob(index)
+            ),
             Response::PutIntro,
             "blob {index}"
         );

@@ -148,7 +148,7 @@ There is no second writer of the observed set except the keep of section 2.3. Th
    of rule (b) at most one per device id of the own key, 126 in all. Once observed, such a list
    is free to replay, and a forged one costs one `XEdDSA` check that fails, as for any forged evidence (T6).
 3. **Signatures.** Otherwise both signatures are verified under the account keys (the seed's `AccountKeys` or the
-   verified `IdentityDoc`, spec §3.10.2), `XEdDSA` first and ML-DSA-65 only if it passed, for any
+   verified `IdentityDoc`, spec §3.10.2), `XEdDSA` first and ML-DSA-87 only if it passed, for any
    version, the stale and the equal-version-fork cases included. A failure teaches nothing. A received list is
    observed from its bytes before the path verifies it (amendment PS-804): `verify` joins with the held list and, at
    the cap, drops the additions this step must see, so a list with evidence may be verified twice, once here and once

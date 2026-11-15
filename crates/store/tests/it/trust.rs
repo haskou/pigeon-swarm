@@ -5,7 +5,7 @@
 //! change is a compare-and-swap that a moved state refuses.
 //!
 //! The database and the identity keys are real (a `SQLCipher` file, the
-//! ML-DSA-65 keys of two seeds); the store only compares their bytes.
+//! ML-DSA-87 keys of two seeds); the store only compares their bytes.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -13,6 +13,7 @@ use crate::mailbox_common;
 
 use mailbox_common::{hex, new_database, real_keys, reopen};
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::correspondents::trust::{PqKeyBytes, TrustRecord};
 use pigeon_store::correspondents::{contains, trust};
@@ -27,9 +28,14 @@ const PASSWORD: &str = "trust test password";
 /// documentation.
 const FORMAT_ONE: u8 = 1;
 
+/// The account of `seed`, from the product signer over its two keys.
 fn account_of(seed: &[u8]) -> AccountId {
-    let identity = Seed::from_provisioning(seed).unwrap().identity().unwrap();
-    AccountId::of(&identity.public_key().unwrap())
+    let seed = Seed::from_provisioning(seed).unwrap();
+    let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+    *RecordSigner::new(&identity, &identity_pq)
+        .unwrap()
+        .keys()
+        .account_id()
 }
 
 fn pq_key_of(seed: &[u8]) -> PqKeyBytes {

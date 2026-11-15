@@ -120,7 +120,7 @@ libsignal-account-keys = { git = "https://github.com/signalapp/libsignal", rev =
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "b2a5c30f3245c1bcad04b27b1e752a38321c793d", features = ["mlkem1024"] }
 rand09 = { package = "rand", version = "0.9.4" }
 # ADR 0012 section 2.8, decision D-SIG (PS-264) and condition 1 (PS-265):
-# ML-DSA-65 identity signatures, RustCrypto `ml-dsa` pinned exactly, without
+# ML-DSA-87 identity signatures, RustCrypto `ml-dsa` pinned exactly, without
 # `getrandom` (an OS draw outside ADR 0013 section 3.6) and without `pkcs8`;
 # `deny.toml` bans both features and the second implementation.
 ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
@@ -178,3 +178,11 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# ML-DSA-87 key generation, signing and verification are generic code of
+# `ml-dsa` that is monomorphized inside `pigeon-crypto`, so the `"*"` table above
+# does not reach it. Unoptimized, its frames copy the 56 KiB expanded matrix
+# and overflow the default 1 MiB wasm32 linker stack (G-M13-10b, PS-1248). One
+# optimization level keeps debug assertions and fits the stack; only speed changes.
+[profile.dev.package.pigeon-crypto]
+opt-level = 1

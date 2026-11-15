@@ -6,7 +6,8 @@
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 
-use super::{account_of_record, name_of_account_bytes};
+use super::listing::account_of_record;
+use super::name_of_account_bytes;
 use crate::database::Database;
 use crate::error::StoreError;
 
@@ -15,9 +16,9 @@ use crate::error::StoreError;
 /// that name. One row is read, whatever the number of contacts.
 ///
 /// The id is the one [`stored_account_ids`](super::stored_account_ids) lists for that row: derived by
-/// `account_of_record` from the classical identity key of the **stored
-/// `IdentityDoc`** (under `AccountId` v1, not from the pinned ML-DSA key) and
-/// checked against the row name, so it equals `claim`. No signature is checked:
+/// `account_of_record` from the two identity keys of the **stored
+/// `IdentityDoc`**, whose ML-DSA-87 key must be the pinned key, and checked
+/// against the row name, so it equals `claim`. No signature is checked:
 /// the caller loads the contact, which verifies both records again, before it
 /// writes anything for this id.
 ///

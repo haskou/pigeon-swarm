@@ -15,13 +15,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pigeon_crypto::identity_records::AccountKeys;
-use pigeon_crypto::identity_records::identity_doc::VerifiedIdentityDoc;
+use pigeon_crypto::identity_records::identity_doc::{VerifiedIdentityDoc, account_of_doc};
 use pigeon_crypto::signature_gate::{Slot, VerificationGate};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::TransactionBehavior;
 
 use self::publication::IdentityDocPublication;
-use super::{IdentityAdmission, IdentityDocStore, account_of, admitted, peek};
+use super::{IdentityAdmission, IdentityDocStore, admitted, peek};
 use crate::records::RecordStoreError;
 use crate::records::bundle;
 use crate::records::database::RecordDatabase;
@@ -34,7 +34,8 @@ use crate::store::lock;
 
 /// How many accounts' verified keys are kept in memory. A performance bound,
 /// not a rule: when it is reached the cache is emptied and a lookup verifies
-/// the stored document again. A key is 2 KiB, so this is about 8 MiB.
+/// the stored document again. A key is about 2.6 KiB (ML-DSA-87, 2 592
+/// bytes), so this is about 11 MiB.
 const KEY_CACHE_ENTRIES: usize = 4096;
 
 /// The keys verified from the stored documents, and how many accounts were
@@ -129,7 +130,8 @@ impl SqliteIdentityDocStore {
         account_id: &[u8; ACCOUNT_ID_BYTES],
         slot: &mut Slot<'_>,
     ) -> Result<AccountKeys, RecordStoreError> {
-        let account = account_of(&stored.record).map_err(|_| RecordStoreError::CorruptRecord)?;
+        let account =
+            account_of_doc(&stored.record).map_err(|_| RecordStoreError::CorruptRecord)?;
         if account.as_bytes() != account_id {
             return Err(RecordStoreError::CorruptRecord);
         }

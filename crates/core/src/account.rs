@@ -8,14 +8,30 @@
 //! `pigeon-crypto` (`creation`); an account is opened from a seed the caller
 //! already holds, or from the one that flow just confirmed.
 //!
+//! The account's public keys (`AccountKeys`: the identity key, the ML-DSA-87
+//! key, its `pq_key_hash` and the `AccountId` of both) come from one place,
+//! [`seed_account_keys`], which runs `RecordSigner::new` over the seed pair, so
+//! the classical key is never paired with a PQ key from another source (ADR
+//! 0001 section 2.11). An [`Account`] derives them once, on first use, and
+//! keeps them: they are public, and the ML-DSA-87 key expansion is the
+//! expensive step.
+//!
 //! The `registration_id` is created once per device and kept with the device
 //! state (spec §3.2, `pigeon_store::device_state::DeviceState`). `core` has no
 //! storage, so the caller reads it from there and hands it in; every bundle
 //! and every session this account starts then carries that one value.
 
+use std::sync::OnceLock;
+
 use pigeon_crypto::{
-    account::AccountId, device::DeviceId, error::CryptoError, identity::IdentityPrivateKey,
-    identity_pq::IdentityPqKey, registration_id::RegistrationId, seed::Seed,
+    account::AccountId,
+    device::DeviceId,
+    error::CryptoError,
+    identity::IdentityPrivateKey,
+    identity_pq::IdentityPqKey,
+    identity_records::{AccountKeys, RecordSigner},
+    registration_id::RegistrationId,
+    seed::Seed,
 };
 
 use crate::error::CoreError;
@@ -25,12 +41,29 @@ use crate::error::CoreError;
 /// ([`crate::device_id::lowest_free_device_id`], ADR 0025 A9).
 pub const FIRST_DEVICE_ID: u8 = 1;
 
-/// A device's identity: seed, device id and registration id. No `Debug`,
-/// `Clone` or `Serialize`.
+/// The public keys of the account of `seed`: `RecordSigner::new` over the
+/// seed's identity key and ML-DSA-87 key, which checks that the two are one
+/// pair. The one source of the own `AccountKeys` outside `pigeon-crypto`; the
+/// private keys are derived here and dropped (wiped) before it returns.
+///
+/// # Errors
+/// [`CoreError::Crypto`] if a key cannot be derived; [`CoreError::Record`]
+/// if the signer refuses the pair, which it does not for keys of one seed.
+pub fn seed_account_keys(seed: &Seed) -> Result<AccountKeys, CoreError> {
+    let identity = seed.identity()?;
+    let identity_pq = seed.identity_pq()?;
+    Ok(RecordSigner::new(&identity, &identity_pq)?.keys().clone())
+}
+
+/// A device's identity: seed, device id and registration id, and the public
+/// keys of the account once they were derived. No `Debug`, `Clone` or
+/// `Serialize`.
 pub struct Account {
     seed: Seed,
     device_id: DeviceId,
     registration_id: RegistrationId,
+    /// [`seed_account_keys`] of `seed`, derived on first use. Public keys only.
+    keys: OnceLock<AccountKeys>,
 }
 
 impl Account {
@@ -77,6 +110,7 @@ impl Account {
             seed,
             device_id,
             registration_id,
+            keys: OnceLock::new(),
         }
     }
 
@@ -101,7 +135,7 @@ impl Account {
     /// (ADR 0025 section 2.8.2, ADR 0001 section 2.5 exit A1): the writer of
     /// `pigeon_sdk::linking` reads it through `Seed::provision_into` straight
     /// into the secret plaintext. Everything else uses [`Self::identity`],
-    /// [`Self::identity_pq`] and [`Self::account_id`].
+    /// [`Self::identity_pq`], [`Self::keys`] and [`Self::account_id`].
     #[must_use]
     pub const fn seed(&self) -> &Seed {
         &self.seed
@@ -124,12 +158,30 @@ impl Account {
         self.seed.identity_pq()
     }
 
-    /// The public id of the account.
+    /// The public keys of the account ([`seed_account_keys`] of its seed),
+    /// derived on the first call and kept for every later one.
+    ///
+    /// # Errors
+    /// The error of [`seed_account_keys`]; a failed derivation keeps nothing,
+    /// so the next call derives again.
+    pub fn keys(&self) -> Result<&AccountKeys, CoreError> {
+        if let Some(keys) = self.keys.get() {
+            return Ok(keys);
+        }
+        let derived = seed_account_keys(&self.seed)?;
+        // Another thread may have stored the same keys first: both derived
+        // them from the one seed, so either value is the account's.
+        Ok(self.keys.get_or_init(|| derived))
+    }
+
+    /// The public id of the account: the `AccountId` of its two identity keys
+    /// (spec section 3.13.7), from [`Self::keys`].
     ///
     /// # Errors
     /// [`CryptoError::Internal`] if the derivation fails.
     pub fn account_id(&self) -> Result<AccountId, CryptoError> {
-        Ok(AccountId::of(&self.identity()?.public_key()?))
+        let keys = self.keys().map_err(|_| CryptoError::Internal)?;
+        Ok(*keys.account_id())
     }
 }
 
@@ -232,6 +284,42 @@ mod tests {
     fn the_probe_sees_a_type_that_does_implement_the_trait() {
         assert!(implements!(String, Clone));
         assert!(implements!(String, std::fmt::Debug));
+    }
+
+    /// The keys are the product signer's over the seed pair (`mothers` builds
+    /// them the same way, `RecordSigner::new`), and the second call reads the
+    /// cache: the 2 623-byte `pq_key_hash` input and the 86-byte `AccountId`
+    /// input are hashed once over two calls (spec section 3.13.7).
+    #[test]
+    fn the_account_keys_are_the_keys_of_the_seed_pair_and_are_derived_once() {
+        use pigeon_crypto::{mothers, work_count};
+
+        let expected = mothers::account_keys_a().unwrap();
+        let account =
+            Account::from_seed_bytes(mothers::provisioning_a(), registration_id()).unwrap();
+        work_count::reset();
+        let keys = account.keys().unwrap().clone();
+        let account_id = account.account_id().unwrap();
+        let hashed = work_count::take().hashed_bytes;
+        assert_eq!(keys, expected);
+        assert_eq!(&account_id, expected.account_id());
+        assert_eq!(hashed, 2_623 + 86);
+        assert!(std::ptr::eq(
+            account.keys().unwrap(),
+            account.keys().unwrap()
+        ));
+        assert_eq!(work_count::take().hashed_bytes, 0);
+    }
+
+    /// The helper is the same derivation for any seed: B's keys are B's, not
+    /// A's.
+    #[test]
+    fn the_seed_helper_gives_the_keys_of_its_own_seed() {
+        use pigeon_crypto::mothers;
+
+        let keys_b = seed_account_keys(&mothers::seed_b().unwrap()).unwrap();
+        assert_eq!(keys_b, mothers::account_keys_b().unwrap());
+        assert_ne!(keys_b, mothers::account_keys_a().unwrap());
     }
 
     #[test]

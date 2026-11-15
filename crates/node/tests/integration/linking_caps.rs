@@ -169,7 +169,7 @@ async fn a_fetch_of_fifty_six_and_fifty_seven_bytes_is_refused_and_serves_nothin
     // served (as the control shows); the padded ones are refused, not served.
     let mut wire = Wire::start().await;
     wire.assert_the_bundle_itself_is_accepted().await;
-    let account_id = wire.invitation.account_id();
+    let account_id = wire.invitation.temporary_id();
     let exact = raw_fetch(&account_id);
     for total in [
         MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
@@ -190,7 +190,7 @@ async fn a_close_of_one_seventy_six_and_seventy_seven_bytes_is_refused_and_close
     // bundle stays served.
     let mut wire = Wire::start().await;
     wire.assert_the_bundle_itself_is_accepted().await;
-    let account_id = wire.invitation.account_id();
+    let account_id = wire.invitation.temporary_id();
     let exact = raw_close(&account_id, &[0x17; 64], &[0x23; 32]);
     for total in [
         MAX_CLOSE_LINKING_REQUEST_BYTES,
@@ -210,7 +210,7 @@ async fn a_close_of_one_seventy_six_and_seventy_seven_bytes_is_refused_and_close
 async fn a_fetch_or_close_stream_of_three_hundred_kib_is_refused() {
     // B9: the other two tags cut a 300 KiB stream as well.
     let mut wire = Wire::start().await;
-    let account_id = wire.invitation.account_id();
+    let account_id = wire.invitation.temporary_id();
     for mut stream in [
         raw_fetch(&account_id),
         raw_close(&account_id, &[0x17; 64], &[0x23; 32]),

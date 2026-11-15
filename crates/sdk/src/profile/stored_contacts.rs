@@ -187,7 +187,7 @@ impl Profile {
     /// Every received `DeviceList` goes first to the stale step of the contact
     /// rules (`contacts::accept_from`, ADR 0011 section 2.6, merge list, points
     /// 6.1 and 6.2). A contact seen for the first time is pinned to the
-    /// ML-DSA-65 key of its `IdentityDoc`. A list **newer** than the stored one
+    /// ML-DSA-87 key of its `IdentityDoc`. A list **newer** than the stored one
     /// is verified and joined to it. A list **older** than the stored one is not
     /// stored as the contact's list, but when it is signed by the account and
     /// revokes something the contact does not have revoked, the contact learns

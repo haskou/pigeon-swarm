@@ -854,7 +854,7 @@ fn a_published_bundle_opens_and_the_close_closes_a_queue_through_the_wired_servi
     // publish handler opens its queue with the witness of the signed bundle
     // (PS-615); the close handler, after the proof check, closes it.
     let invitation = Invitation::now(&node);
-    let temporary_id = invitation.account_id();
+    let temporary_id = invitation.temporary_id();
     let client = PeerId::random();
     let reserve = Request::ReserveIntro(ReserveIntro {
         account_id: temporary_id,
@@ -911,7 +911,7 @@ fn the_intro_blobs_survive_a_restart_and_the_temporary_queues_do_not() {
     first.make_custodian(&account, &device);
     write(&first, &PeerId::random(), &account, 1, 0x55);
     let invitation = Invitation::now(&first);
-    let temporary_id = invitation.account_id();
+    let temporary_id = invitation.temporary_id();
     assert_eq!(
         invitations::publish(&first, invitation.bytes()),
         Response::PublishLinkingBundle

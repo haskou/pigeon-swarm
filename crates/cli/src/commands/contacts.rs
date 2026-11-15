@@ -148,16 +148,22 @@ fn confirm(
 
 #[cfg(test)]
 mod tests {
-    use pigeon_crypto::{identity::IdentityPrivateKey, seed::Seed};
+    use pigeon_crypto::{
+        identity_records::{AccountKeys, RecordSigner},
+        seed::Seed,
+    };
 
     use super::{SafetyNumber, trust_words, write_added_contact};
 
-    fn identity_key_of(seed: &str) -> pigeon_crypto::identity::IdentityPublicKey {
-        let identity: IdentityPrivateKey = Seed::from_provisioning(seed.as_bytes())
+    /// The public keys of the account of `seed`, from its own two identity
+    /// keys (the keys a safety number is made of).
+    fn account_keys_of(seed: &str) -> AccountKeys {
+        let seed = Seed::from_provisioning(seed.as_bytes()).unwrap();
+        let (identity, identity_pq) = (seed.identity().unwrap(), seed.identity_pq().unwrap());
+        RecordSigner::new(&identity, &identity_pq)
             .unwrap()
-            .identity()
-            .unwrap();
-        identity.public_key().unwrap()
+            .keys()
+            .clone()
     }
 
     const OWN_SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -166,7 +172,7 @@ mod tests {
     #[test]
     fn the_added_contact_is_unverified_and_its_number_is_12_groups_of_5_digits() {
         let number =
-            SafetyNumber::between(&identity_key_of(OWN_SEED), &identity_key_of(CONTACT_SEED))
+            SafetyNumber::between(&account_keys_of(OWN_SEED), &account_keys_of(CONTACT_SEED))
                 .unwrap();
         let mut output = Vec::new();
 

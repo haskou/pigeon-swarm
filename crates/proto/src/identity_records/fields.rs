@@ -75,7 +75,7 @@ impl RecordSignature {
     /// # Errors
     ///
     /// [`RecordEncodingError::FieldLength`] unless `classical` is 64 bytes and
-    /// `post_quantum` 3 309 bytes (a missing second signature is refused here).
+    /// `post_quantum` 4 627 bytes (a missing second signature is refused here).
     pub fn from_slices(classical: &[u8], post_quantum: &[u8]) -> Result<Self, RecordEncodingError> {
         let classical =
             exact::<CLASSICAL_SIGNATURE_BYTES>(classical, RecordField::ClassicalSignature)?;
@@ -90,7 +90,7 @@ impl RecordSignature {
         &self.classical
     }
 
-    /// The ML-DSA-65 signature.
+    /// The ML-DSA-87 signature.
     #[must_use]
     pub fn post_quantum(&self) -> &[u8; POST_QUANTUM_SIGNATURE_BYTES] {
         &self.post_quantum
@@ -154,13 +154,14 @@ impl NetworkId {
 /// ADR 0011 §2.6).
 #[derive(Clone, PartialEq, Eq)]
 pub struct IdentityDoc {
-    /// `SHA-256("pigeon.account-id.v1" || identity_public_key)`.
+    /// `SHA-256("pigeon.account-id.v2" || identity_public_key || 0x87 ||
+    /// pq_key_hash)`, over both identity keys (spec §3.13.7).
     pub account_id: [u8; ACCOUNT_ID_BYTES],
     /// Monotonic version.
     pub version: u64,
     /// Canonical identity public key (checked by `pigeon-crypto`).
     pub identity_public_key: [u8; IDENTITY_PUBLIC_KEY_BYTES],
-    /// ML-DSA-65 identity public key.
+    /// ML-DSA-87 identity public key.
     pub identity_pq_public_key: Box<[u8; IDENTITY_PQ_PUBLIC_KEY_BYTES]>,
     /// The networks that list the identity: strictly ascending, at most
     /// [`MAX_NETWORKS`].

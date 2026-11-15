@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Dual identity signatures: `XEdDSA` and ML-DSA-65 over the same bytes (ADR
+//! Dual identity signatures: `XEdDSA` and ML-DSA-87 over the same bytes (ADR
 //! 0012 section 2.8, user decision Q7 of 2026-10-23; card PS-265).
 //!
 //! The records `IdentityDoc`, `DeviceList`, `Profile` (and later the
@@ -8,7 +8,7 @@
 //! ```text
 //! message   = domain || fields          the same bytes for both signatures
 //! classical = `XEdDSA`(identity key, message)                    64 bytes (libsignal)
-//! pq        = ML-DSA-65.Sign(ξ, message, context = domain)     3 309 bytes (FIPS 204)
+//! pq        = ML-DSA-87.Sign(ξ, message, context = domain)     4 627 bytes (FIPS 204)
 //! ```
 //!
 //! The domain is the record's registered signing domain (ADR 0011 section 2.2)
@@ -45,7 +45,7 @@ impl DualSignature {
     /// # Errors
     ///
     /// [`CryptoError::InvalidSignature`] unless `classical` is exactly 64
-    /// bytes and `post_quantum` exactly 3 309 bytes (so an empty, missing or
+    /// bytes and `post_quantum` exactly 4 627 bytes (so an empty, missing or
     /// swapped field is refused before any decode).
     pub fn from_parts(classical: &[u8], post_quantum: &[u8]) -> Result<Self, CryptoError> {
         let classical: [u8; CLASSICAL_SIGNATURE_LEN] = classical
@@ -66,7 +66,7 @@ impl DualSignature {
         &self.classical
     }
 
-    /// The ML-DSA-65 signature field.
+    /// The ML-DSA-87 signature field.
     #[must_use]
     pub fn post_quantum(&self) -> &[u8; PQ_SIGNATURE_LEN] {
         &self.post_quantum
@@ -74,7 +74,7 @@ impl DualSignature {
 }
 
 /// Shows only the two lengths, never signature bytes (code review of PS-265,
-/// criterion 7 of PS-020): 3 KiB of hex in a log line is noise, and a log is
+/// criterion 7 of PS-020): 9 KiB of hex in a log line is noise, and a log is
 /// no place to copy a signature from.
 impl fmt::Debug for DualSignature {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -87,7 +87,7 @@ impl fmt::Debug for DualSignature {
 }
 
 /// Signs `domain || fields` with the identity key (`XEdDSA`) and with the
-/// ML-DSA-65 key (`domain` as the context).
+/// ML-DSA-87 key (`domain` as the context).
 ///
 /// Both keys must come from the same seed (`Seed::identity` and
 /// `Seed::identity_pq`): the PQ key carries the identity public key of its
@@ -149,7 +149,7 @@ fn sign_both(
 }
 
 /// Verifies both signatures of a record; both must hold. The `XEdDSA`
-/// signature is checked first and the ML-DSA-65 one only if that passed (ADR
+/// signature is checked first and the ML-DSA-87 one only if that passed (ADR
 /// 0014 section 2.5 step 5).
 ///
 /// `identity_pq` must come from a trusted place: the PQ key field inside the
@@ -182,7 +182,7 @@ pub fn dual_verify(
     }
     check_domain(domain)?;
     let message = [domain, fields].concat();
-    // The classical signature first, and ML-DSA-65 only if it passed (ADR 0014
+    // The classical signature first, and ML-DSA-87 only if it passed (ADR 0014
     // section 2.5 step 5): the expensive check is spent only on a record that
     // already carries a valid classical signature, on every node in the same
     // order. Both are still required. Everything here is public (keys,
@@ -266,7 +266,7 @@ pub(crate) mod verification_count {
         /// `XEdDSA` signatures that were actually checked (a non-canonical
         /// scalar is refused before the check and is not counted).
         pub(crate) classical: u32,
-        /// ML-DSA-65 signatures that were actually checked.
+        /// ML-DSA-87 signatures that were actually checked.
         pub(crate) post_quantum: u32,
     }
 

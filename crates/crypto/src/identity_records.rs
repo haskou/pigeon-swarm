@@ -12,7 +12,8 @@
 //! 2. every key in canonical form ([`IdentityPublicKey::from_serialized`],
 //!    [`DeviceAuthPublicKey::from_serialized`]; ADR 0001 section 2.9);
 //! 3. the account: `account_id` is the account being checked, and for an
-//!    `IdentityDoc` it is `AccountId::of` the record's own identity key;
+//!    `IdentityDoc` it is `AccountId::of` the record's own two identity keys
+//!    (the classical key and the hash of the PQ key, spec section 3.13.7);
 //! 4. the version: higher than the one the verifier knows, or refused (spec
 //!    §3.1, [`check_newer`]);
 //! 5. the pin: a PQ key other than the one the verifier pinned is refused (ADR
@@ -21,7 +22,7 @@
 //!    (ADR 0011 section 2.1), with the keys of an [`AccountKeys`]: from a
 //!    verified `IdentityDoc` or from the account's own seed, never from an
 //!    unsigned field (ADR 0012 section 2.8). `XEdDSA` is checked first and
-//!    ML-DSA-65 only if it passed (ADR 0014 section 2.5).
+//!    ML-DSA-87 only if it passed (ADR 0014 section 2.5).
 //!
 //! The entries named `*_gated` are a node's: the same body with a
 //! [`Slot`](crate::signature_gate::Slot), asked between steps 5 and 6
@@ -63,24 +64,27 @@ use pigeon_proto::identity_records::{
     self as wire_records, IdentityRecordFields, RecordSignature, Signed,
 };
 
-use crate::account::AccountId;
+use crate::account::{AccountId, IdentityPqKeyHash};
 use crate::dual_signature::{DualSignature, dual_sign, dual_verify};
 use crate::error::{CryptoError, RecordError};
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::{IdentityPqKey, IdentityPqPublicKey};
 
-/// The two public keys of an account, and its `AccountId`.
+/// The two public keys of an account, the hash of its PQ key and its
+/// `AccountId`.
 ///
 /// Only two places make one: [`identity_doc::VerifiedIdentityDoc::verify`], where both keys
-/// come from the signed fields of an `IdentityDoc` whose identity key hashes to
-/// the account, and [`RecordSigner::new`], from the account's own private
-/// keys. So a `DeviceList` or `Profile` is never checked against a key taken
+/// come from the signed fields of an `IdentityDoc` whose two keys hash to the
+/// account, and [`RecordSigner::new`], from the account's own private keys.
+/// Either way the `AccountId` is computed from both keys of the value (spec
+/// section 3.13.7). So a `DeviceList` or `Profile` is never checked against a key taken
 /// from an unsigned field (ADR 0012 section 2.8).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct AccountKeys {
     account_id: AccountId,
     identity: IdentityPublicKey,
     identity_pq: IdentityPqPublicKey,
+    pq_key_hash: IdentityPqKeyHash,
 }
 
 impl AccountKeys {
@@ -96,10 +100,19 @@ impl AccountKeys {
         &self.identity
     }
 
-    /// The ML-DSA-65 identity public key: the value a contact pins.
+    /// The ML-DSA-87 identity public key: the value a contact pins.
     #[must_use]
     pub const fn identity_pq_public_key(&self) -> &IdentityPqPublicKey {
         &self.identity_pq
+    }
+
+    /// The `pq_key_hash` of the ML-DSA-87 key (spec section 3.13.7): the half
+    /// of the `AccountId` input that commits to the PQ key, computed once with
+    /// the `AccountId`. It is what the account's own outbound headers claim;
+    /// a hash received in a header is a `ClaimedPqKeyHash`, never this type.
+    #[must_use]
+    pub const fn pq_key_hash(&self) -> &IdentityPqKeyHash {
+        &self.pq_key_hash
     }
 }
 
@@ -156,11 +169,24 @@ fn account_keys_of(
     identity_public: IdentityPublicKey,
     identity_pq: &IdentityPqKey,
 ) -> Result<AccountKeys, RecordError> {
-    Ok(AccountKeys {
-        account_id: AccountId::of(&identity_public),
-        identity: identity_public,
-        identity_pq: identity_pq.public_key().map_err(signing_failure)?,
-    })
+    let identity_pq = identity_pq.public_key().map_err(signing_failure)?;
+    Ok(AccountKeys::of(identity_public, identity_pq))
+}
+
+impl AccountKeys {
+    /// The keys with the `AccountId` computed from both of them. Private to
+    /// this module and its children: the two callers are the verifier, after
+    /// the canonical and length checks, and the signer, from one seed.
+    fn of(identity: IdentityPublicKey, identity_pq: IdentityPqPublicKey) -> Self {
+        let pq_key_hash = IdentityPqKeyHash::of(&identity_pq);
+        let account_id = AccountId::of(&identity, &pq_key_hash);
+        Self {
+            account_id,
+            identity,
+            identity_pq,
+            pq_key_hash,
+        }
+    }
 }
 
 /// The one signing body of every record: the signed message of `fields`,

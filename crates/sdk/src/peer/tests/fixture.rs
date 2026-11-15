@@ -101,7 +101,7 @@ impl Person {
         }
     }
 
-    /// The ML-DSA-65 identity key of the account, as a contact pins it.
+    /// The ML-DSA-87 identity key of the account, as a contact pins it.
     pub(super) fn identity_pq(&self) -> IdentityPqPublicKey {
         let (identity, identity_pq) = self.private_keys();
         RecordSigner::new(&identity, &identity_pq)
@@ -154,7 +154,7 @@ impl Person {
             &TestClock,
         )
         .unwrap();
-        sign_device_bundle(key, 1, &public).unwrap()
+        sign_device_bundle(key, self.account.keys().unwrap(), 1, &public).unwrap()
     }
 
     /// The set with the first device only.

@@ -235,9 +235,15 @@ impl<N: DirectoryNode> DirectoryClient<N> {
     /// used is lost. Call it only when a session with that device is about to
     /// start, and not to look at a contact.
     ///
-    /// The answer is unverified; use `crate::peer::resolve_peer`, which checks
-    /// the signed records first and fetches the bundle last, so a record that
-    /// fails costs no prekey.
+    /// The answer is unverified. Check the signed records first, the
+    /// `IdentityDoc` with `VerifiedIdentityDoc::verify` and the `DeviceList`
+    /// under its keys with `VerifiedDeviceList::verify`, and fetch the bundle
+    /// last, for the device the list names as active, then check it with
+    /// `VerifiedDeviceBundle::verify` (all in `pigeon-crypto`): a record that
+    /// fails then costs no prekey. For a contact, resolve through
+    /// `Profile::accept_contact` or the send path of the profile, which run the
+    /// contact rules and mark an identity change (spec section 3.2,
+    /// "Verification"); these steps alone mark nothing.
     ///
     /// # Errors
     /// [`TransportError`] when the request fails or the node refuses it (for

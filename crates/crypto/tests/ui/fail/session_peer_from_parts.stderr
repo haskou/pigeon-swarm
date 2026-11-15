@@ -1,0 +1,30 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/session_peer_from_parts.rs:15:26
+   |
+15 |         SessionPeer::new(identity, device).unwrap()
+   |         ---------------- ^^^^^^^^ expected `&AccountKeys`, found `&IdentityPublicKey`
+   |         |
+   |         arguments to this function are incorrect
+   |
+   = note: expected reference `&AccountKeys`
+              found reference `&IdentityPublicKey`
+note: associated function defined here
+  --> src/session/peer.rs
+   |
+   |     pub fn new(keys: &AccountKeys, device: &RemoteDevice) -> Result<Self, CryptoError> {
+   |            ^^^
+
+error[E0624]: associated function `of_claim` is private
+  --> tests/ui/fail/session_peer_from_parts.rs:22:22
+   |
+22 |           SessionPeer::of_claim(device, identity, claim).unwrap()
+   |                        ^^^^^^^^ private associated function
+   |
+  ::: src/session/peer.rs
+   |
+   | /     pub(crate) fn of_claim(
+   | |         device: &RemoteDevice,
+   | |         identity: &IdentityPublicKey,
+   | |         claim: &ClaimedPqKeyHash,
+   | |     ) -> Result<Self, CryptoError> {
+   | |__________________________________- private associated function defined here

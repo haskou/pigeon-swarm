@@ -39,7 +39,8 @@ impl Fixture {
     }
 
     fn signed(&self, version: u64) -> DeviceBundle {
-        sign_device_bundle(&self.device_key, version, &self.bundle).expect("signed")
+        sign_device_bundle(&self.device_key, &self.alice.keys(), version, &self.bundle)
+            .expect("signed")
     }
 
     fn active(&self) -> RemoteDevice {
@@ -91,7 +92,13 @@ fn the_signer_leaves_the_one_time_prekey_out() {
         &clock_at_millis(1),
     )
     .expect("prekeys");
-    let bundle = sign_device_bundle(&fixture.device_key, 1, &with_one_time).expect("signed");
+    let bundle = sign_device_bundle(
+        &fixture.device_key,
+        &fixture.alice.keys(),
+        1,
+        &with_one_time,
+    )
+    .expect("signed");
     let verified = fixture.verify(&bundle).expect("verifies");
     assert!(
         !verified
@@ -161,7 +168,12 @@ fn a_bundle_of_another_account_or_identity_key_is_refused() {
         &clock_at_millis(1),
     )
     .expect("prekeys");
-    let bobs = sign_device_bundle(&fixture.device_key, 1, &bobs).expect("signed");
+    // The signer refuses a bundle whose identity key is not its own account's.
+    assert_eq!(
+        sign_device_bundle(&fixture.device_key, &fixture.alice.keys(), 1, &bobs).err(),
+        Some(DirectoryError::WrongAccount)
+    );
+    let bobs = sign_device_bundle(&fixture.device_key, &bob.keys(), 1, &bobs).expect("signed");
     assert_eq!(
         fixture.verify(&bobs).err(),
         Some(DirectoryError::WrongAccount)

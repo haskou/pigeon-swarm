@@ -41,17 +41,44 @@ use crate::{
     payload::OpenedPayload,
 };
 use pigeon_crypto::{
-    account::AccountId,
     device_auth::DeviceAuthPublicKey,
     identity::{IdentityPrivateKey, IdentityPublicKey},
-    identity_records::device_list::RemoteDevice,
+    identity_records::{AccountKeys, device_list::RemoteDevice},
     session::{
         Session,
         first_message::{HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage},
+        peer::SessionPeer,
         record::SessionRecordStore,
         seen_base_key::{SeenBaseKey, SeenBaseKeys},
     },
 };
+
+/// The receiving side of a first message: the account's identity key, its
+/// public keys ([`crate::account::Account::keys`], which must be the keys of
+/// that identity key) and the public half of this device's authentication key
+/// (the responder side of every binding statement). No `Debug`, `Clone` or
+/// `Serialize`: it borrows the identity private key.
+pub struct ReceivingDevice<'a> {
+    identity: &'a IdentityPrivateKey,
+    own_keys: &'a AccountKeys,
+    device_key: DeviceAuthPublicKey,
+}
+
+impl<'a> ReceivingDevice<'a> {
+    /// The receiving device of `identity`, `own_keys` and `device_key`.
+    #[must_use]
+    pub const fn new(
+        identity: &'a IdentityPrivateKey,
+        own_keys: &'a AccountKeys,
+        device_key: DeviceAuthPublicKey,
+    ) -> Self {
+        Self {
+            identity,
+            own_keys,
+            device_key,
+        }
+    }
+}
 
 /// A first message that libsignal decrypted but that is not yet bound to a
 /// device: its frame is lent for verification, nothing is released, and it can
@@ -134,38 +161,34 @@ impl Inbox {
     /// `provisional` is the active holder of the claimed device id in the
     /// sender's device list held before this message (`None` for a sender the
     /// device has never seen): the message is opened on its held session.
-    /// `identity` and `device_key` are the receiving account's identity key and
-    /// the public half of this device's authentication key (the responder side
-    /// of every binding statement). `held` answers the lookup of a stored
-    /// session by device (`Ok(None)` only for no record or a refused one, `Err`
-    /// for a store that cannot be read). `seen` answers whether a base key was
+    /// `receiver` is this device ([`ReceivingDevice`]). `held` answers the
+    /// lookup of a stored session by device (`Ok(None)` only for no record or a
+    /// refused one, `Err` for a store that cannot be read). `seen` answers whether a base key was
     /// committed before with the same prekey pair (`Err` for a store that
     /// cannot be read, never "not seen").
     ///
     /// # Errors
     /// [`CoreError::Envelope`] for an invalid envelope (also a device id outside
     /// `1..=127`, before anything is rebuilt from it); [`CoreError::SenderMismatch`]
-    /// when `provisional` is not the account and device id the envelope claims;
+    /// when `provisional` is not the account (the envelope's identity key with
+    /// its claim) and device id the envelope claims;
     /// [`CoreError::Crypto`] when the message does not open (not a first message,
     /// another identity than the claimed account's, prekeys not held, a replay
     /// (`DuplicateMessage`, also for a base key `seen` holds), a message for a
-    /// temporary linking identity, the error of a `seen` lookup that failed);
+    /// temporary linking identity, the error of a `seen` lookup that failed,
+    /// own keys of `receiver` that are not the keys of its identity key);
     /// [`CoreError::Padding`] and
     /// [`CoreError::Frame`] for a plaintext that is not a frame of this version.
     pub fn begin_first_message<'a>(
         &'a self,
-        identity: &'a IdentityPrivateKey,
-        device_key: DeviceAuthPublicKey,
+        receiver: &ReceivingDevice<'a>,
         blob: &[u8],
         provisional: Option<&RemoteDevice>,
         held: &'a dyn HeldSessions,
         seen: &'a dyn SeenBaseKeys,
     ) -> Result<PendingFirstMessage<'a>, CoreError> {
         let envelope = Envelope::decode(blob)?;
-        let claimed = ClaimedSender {
-            account_id: AccountId::of(&envelope.sender_identity),
-            device_id: envelope.sender_device,
-        };
+        let claimed = ClaimedSender::of(&envelope);
         let sender = match provisional {
             Some(holder) => {
                 if *holder.account_id() != claimed.account_id
@@ -173,12 +196,22 @@ impl Inbox {
                 {
                     return Err(CoreError::SenderMismatch);
                 }
-                ProvisionalSender::held(holder)
+                ProvisionalSender::held(holder, &envelope.sender_identity, &envelope.sender_claim)?
             }
-            None => ProvisionalSender::unknown(&claimed.account_id, claimed.device_id),
+            None => ProvisionalSender::unknown(
+                &envelope.sender_identity,
+                &envelope.sender_claim,
+                claimed.device_id,
+            ),
         };
         let unbound = UnboundFirstMessage::open(
-            ReceiverDevice::new(identity, device_key, &self.prekeys, seen),
+            ReceiverDevice::new(
+                receiver.identity,
+                receiver.own_keys,
+                receiver.device_key,
+                &self.prekeys,
+                seen,
+            )?,
             &sender,
             held,
             &envelope.ciphertext,
@@ -205,7 +238,8 @@ impl PendingFirstMessage<'_> {
     }
 
     /// The identity key libsignal authenticated in the message. The attached
-    /// `IdentityDoc` must carry the account this key hashes to.
+    /// `IdentityDoc` must carry this key, and the account of its two keys must
+    /// be the claimed account.
     #[must_use]
     pub const fn sender_identity_key(&self) -> &IdentityPublicKey {
         self.unbound.sender_identity_key()
@@ -235,18 +269,19 @@ impl PendingFirstMessage<'_> {
     }
 
     /// Phase two: binds the message to `remote`, the active holder of the
-    /// claimed device id in the verified and joined list (steps 4 and 5), and
-    /// holds its payload and session back for [`BoundMessage::commit`].
+    /// claimed device id in the verified and joined list with the verified keys
+    /// of its account (steps 4 and 5), and holds its payload and session back
+    /// for [`BoundMessage::commit`].
     ///
     /// # Errors
-    /// [`CoreError::Binding`] when `remote` is not the claimed account and
-    /// device, the binding is not canonical or its signature does not verify
-    /// under `remote`'s key, or the second open fails; [`CoreError::Padding`]
-    /// and [`CoreError::Frame`] if the released plaintext is not the frame that
-    /// was checked; [`CoreError::PayloadEnvelope`] and [`CoreError::WriteGrant`]
+    /// [`CoreError::Binding`] when `remote` is not the claimed account (the
+    /// envelope's identity key with its claim) and device, the binding is not
+    /// canonical or its signature does not verify under `remote`'s key, or the
+    /// second open fails; [`CoreError::Padding`] and [`CoreError::Frame`] if
+    /// the released plaintext is not the frame that was checked; [`CoreError::PayloadEnvelope`] and [`CoreError::WriteGrant`]
     /// for a frame payload that is not one canonical envelope or whose grant
     /// body is not exactly one record.
-    pub fn bind(self, remote: &RemoteDevice) -> Result<BoundMessage, CoreError> {
+    pub fn bind(self, remote: &SessionPeer) -> Result<BoundMessage, CoreError> {
         let binding = frame::binding(self.frame())?;
         let bound = self.unbound.bind(remote, &binding)?;
         // Read again from the plaintext that was released, not from the offsets

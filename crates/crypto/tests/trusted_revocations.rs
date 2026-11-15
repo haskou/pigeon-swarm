@@ -4,7 +4,7 @@
 //! applies the revocations its own profile stored (learned earlier through
 //! `learn_from_stale`, both signatures verified then) to the list it holds, or
 //! rebuilds the list from the device pairs it still allows, the pairs it pins
-//! (card PS-1124) and those revocations. Real `XEdDSA` and ML-DSA-65 keys, real
+//! (card PS-1124) and those revocations. Real `XEdDSA` and ML-DSA-87 keys, real
 //! device keys, real signatures; no doubles.
 //!
 //! Neither function checks a signature, so the last part of this file is the

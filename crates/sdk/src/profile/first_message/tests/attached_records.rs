@@ -420,11 +420,14 @@ fn an_attached_forged_identity_doc_does_not_stop_its_list_when_the_contact_is_he
 // that holds the identity key of a held contact attaches an `IdentityDoc` with
 // another post-quantum key. The message is refused and the contact is marked.
 
-/// An `IdentityDoc` of `alice`'s account signed by her identity key, carrying
-/// the post-quantum key of another account.
+/// The conflict `IdentityDoc` (mode (a)) of `alice`'s account: her identity
+/// key with the post-quantum key of another account, signed by both. Its keys
+/// name another account, so the contact rules refuse it at the `AccountId`
+/// step and only `IdentityConflict::prove` reads it.
 fn conflicting_doc_of(alice: &Sender) -> Vec<u8> {
     RecordSigner::conflicting_identity_doc_for_tests(
         &alice.device.account.identity().unwrap(),
+        alice.device.account.keys().unwrap(),
         &foreign_pq(),
         FIRST_VERSION,
         network_ids(&[b"public".to_vec()]).unwrap(),
@@ -480,6 +483,7 @@ fn a_conflicting_attached_doc_marks_the_contact() {
     // conflicting document would serve it: the acceptance itself is refused.
     alice.device.list_bytes = RecordSigner::conflicting_device_list_for_tests(
         &alice.device.account.identity().unwrap(),
+        alice.device.account.keys().unwrap(),
         &foreign_pq(),
         FIRST_VERSION + 1,
         &devices,
@@ -514,7 +518,7 @@ fn a_conflicting_attached_doc_beside_the_held_list_marks_the_contact() {
         matches!(
             refused,
             Err(ReceiveError::Records(SdkError::PeerRecord(
-                RecordError::PinnedKeyChanged
+                RecordError::WrongAccount
             )))
         ),
         "{:?}",

@@ -84,7 +84,7 @@ fn the_sweep_deletes_the_queue_its_blobs_and_every_share_at_the_end_of_the_grace
     // so no request can have expired the queue lazily.
     let node = IntroNode::new(&ROOMY_RATE);
     let invitation = published_from(&node, PUBLISHER);
-    let account = invitation.account_id();
+    let account = invitation.temporary_id();
     write(&node, &account, WRITER_ONE);
     write(&node, &account, WRITER_TWO);
     assert_eq!(node.intro.slice_bytes(QueueKind::Linking), 2 * BLOB);
@@ -105,10 +105,10 @@ fn the_sweep_leaves_a_live_invitation_and_a_stranger_queue_alone() {
     // sweep touches no queue of a device.
     let node = IntroNode::new(&ROOMY_RATE);
     let old = published_from(&node, PUBLISHER);
-    write(&node, &old.account_id(), WRITER_ONE);
+    write(&node, &old.temporary_id(), WRITER_ONE);
     advance_ms(&node, 100_000);
     let young = published_from(&node, PUBLISHER);
-    write(&node, &young.account_id(), WRITER_ONE);
+    write(&node, &young.temporary_id(), WRITER_ONE);
 
     advance_ms(&node, LIFETIME_MS - 100_000);
     node.intro.expire().unwrap();
@@ -126,7 +126,7 @@ async fn the_periodic_task_of_the_node_deletes_the_queue_at_the_end_of_the_grace
     // production wiring built) reaches the end of a linking queue by itself.
     let node = IntroNode::new(&ROOMY_RATE);
     let invitation = published_from(&node, PUBLISHER);
-    write(&node, &invitation.account_id(), WRITER_ONE);
+    write(&node, &invitation.temporary_id(), WRITER_ONE);
     advance_ms(&node, LIFETIME_MS);
 
     let sweeping = tokio::spawn(run_expiry_sweep(
@@ -155,7 +155,7 @@ struct ReadyClose {
 
 fn ready_close(node: &IntroNode, invitation: &Invitation) -> ReadyClose {
     let requester = PeerId::random();
-    let nonce = close_challenge(node, &requester, &invitation.account_id());
+    let nonce = close_challenge(node, &requester, &invitation.temporary_id());
     let proof = invitation
         .temporary
         .sign_linking_close(&node.peer.to_bytes(), &nonce)
@@ -171,7 +171,7 @@ fn send(node: &IntroNode, invitation: &Invitation, ready: &ReadyClose) -> Respon
     close_as(
         node,
         &ready.requester,
-        &invitation.account_id(),
+        &invitation.temporary_id(),
         ready.proof,
         ready.nonce,
     )
@@ -186,8 +186,8 @@ fn two_concurrent_valid_closes_delete_once_and_release_once() {
     let node = IntroNode::new(&ROOMY_RATE);
     let closed = published_from(&node, PUBLISHER);
     let kept = published_from(&node, PUBLISHER);
-    write(&node, &closed.account_id(), WRITER_ONE);
-    write(&node, &kept.account_id(), WRITER_ONE);
+    write(&node, &closed.temporary_id(), WRITER_ONE);
+    write(&node, &kept.temporary_id(), WRITER_ONE);
     let ready = [ready_close(&node, &closed), ready_close(&node, &closed)];
 
     let barrier = Barrier::new(2);
@@ -244,10 +244,10 @@ fn a_close_racing_the_grace_sweep_deletes_once_and_releases_once() {
     // is over by the node's clock) and nothing is released twice.
     let node = IntroNode::new(&ROOMY_RATE);
     let ending = published_from(&node, PUBLISHER);
-    write(&node, &ending.account_id(), WRITER_ONE);
+    write(&node, &ending.temporary_id(), WRITER_ONE);
     advance_ms(&node, 100_000);
     let kept = published_from(&node, PUBLISHER);
-    write(&node, &kept.account_id(), WRITER_ONE);
+    write(&node, &kept.temporary_id(), WRITER_ONE);
     advance_ms(&node, 70_000);
     let ready = ready_close(&node, &ending);
     advance_ms(&node, LIFETIME_MS - 170_000);
@@ -276,10 +276,10 @@ fn a_close_and_then_the_sweep_of_the_same_invitation_release_once() {
     // finds nothing of it to release again.
     let node = IntroNode::new(&ROOMY_RATE);
     let closed = published_from(&node, PUBLISHER);
-    write(&node, &closed.account_id(), WRITER_ONE);
+    write(&node, &closed.temporary_id(), WRITER_ONE);
     advance_ms(&node, 100_000);
     let kept = published_from(&node, PUBLISHER);
-    write(&node, &kept.account_id(), WRITER_ONE);
+    write(&node, &kept.temporary_id(), WRITER_ONE);
     assert_eq!(close(&node, &closed), Response::CloseLinking);
 
     advance_ms(&node, LIFETIME_MS - 100_000);
@@ -295,7 +295,7 @@ fn a_close_after_a_restart_is_denied_and_releases_nothing() {
     // absence of the bundle refuses it.
     let first = IntroNode::new(&ROOMY_RATE);
     let invitation = published_from(&first, PUBLISHER);
-    write(&first, &invitation.account_id(), WRITER_ONE);
+    write(&first, &invitation.temporary_id(), WRITER_ONE);
     let second = IntroNode::in_dir(first.into_data_dir(), &ROOMY_RATE);
 
     assert_eq!(close(&second, &invitation), denied());
@@ -310,15 +310,15 @@ fn a_restart_leaves_no_bundle_binding_row_count_or_bucket() {
     let first = IntroNode::new(&[]);
     let one = published_from(&first, PUBLISHER);
     let two = published_from(&first, PUBLISHER);
-    write(&first, &one.account_id(), WRITER_ONE);
-    write(&first, &two.account_id(), WRITER_TWO);
+    write(&first, &one.temporary_id(), WRITER_ONE);
+    write(&first, &two.temporary_id(), WRITER_TWO);
     assert_eq!(stored_intro_rows(&first), 2);
 
     let second = IntroNode::in_dir(first.into_data_dir(), &[]);
 
     // No bundle, no binding.
     for invitation in [&one, &two] {
-        let account = invitation.account_id();
+        let account = invitation.temporary_id();
         assert_eq!(fetch(&second, &account), denied(), "fetch");
         assert_eq!(read(&second, invitation), denied(), "read");
         assert_eq!(reserve(&second, &account), denied(), "reserve");

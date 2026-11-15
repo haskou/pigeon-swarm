@@ -38,13 +38,6 @@ fn admitted_in_a_row(
 }
 
 #[test]
-fn the_defaults_are_a_burst_of_sixty_four_and_sixty_an_hour() {
-    let rate = RegisterRate::default();
-    assert_eq!((rate.burst(), rate.per_hour()), (64, 60));
-    assert_eq!(RegisterRate::new(64, 60).unwrap(), rate);
-}
-
-#[test]
 fn the_rate_is_validated_at_both_ends_of_both_ranges_and_names_the_flag() {
     for burst in [MIN_BURST, MAX_BURST] {
         assert!(RegisterRate::new(burst, 60).is_ok(), "burst {burst}");

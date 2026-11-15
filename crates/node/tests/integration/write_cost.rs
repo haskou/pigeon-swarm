@@ -27,32 +27,30 @@ use std::{
 
 use common::{
     intro_node::{IntroNode, reserve_request},
-    mailbox_owner::{Owner, fresh_write_key, seed_blob},
+    mailbox_owner::{Owner, fresh_write_key},
     records::{Account, Device},
 };
 use libp2p::PeerId;
 use pigeon_crypto::{
     error::MailboxRegistrationError,
     intro_queue_key::intro_queue_key,
-    mailbox_confirm_proof::{MailboxConfirmProof, confirm_digest},
-    mailbox_key::MailboxKey,
     mailbox_registration::MailboxRegistration,
     mailbox_write_proof::{BlobDigest, MailboxWriteProof},
 };
 use pigeon_node::{
     intro::ConfirmOutcome,
     mailbox_v1::{
-        ConfirmParts, ConfirmService, WriteParts, WriteService,
+        WriteParts, WriteService,
         replay::{MemoryConfirmState, ReplayWindow},
     },
     registration::AdmissionPolicy,
     registry::{MailboxRegistry as _, MemoryMailboxRegistry, RegisterOutcome, RegisterRefusal},
-    store::{MailboxStore as _, MemoryMailboxStore, PutOutcome, SqliteMailboxStore, StoreLimits},
+    store::{MailboxStore as _, MemoryMailboxStore, SqliteMailboxStore, StoreLimits},
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox_v1::{
-    ConfirmIntro, ConfirmMailbox, ErrorCode, IntroBlobName, IntroBlobNames, MailboxBlobDigests,
-    Put, Request, Response, intro_confirm_signed_bytes,
+    ConfirmIntro, ErrorCode, IntroBlobName, IntroBlobNames, Put, Request, Response,
+    intro_confirm_signed_bytes,
     limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES, MAX_REQUEST_BYTES},
 };
 use rusqlite::Connection;
@@ -684,15 +682,6 @@ fn measure_intro_confirm_refusal() -> Duration {
 }
 
 #[test]
-#[ignore = "prints timings; run on demand, in release mode"]
-fn the_cost_of_an_intro_confirm_refusal_is_reported() {
-    println!(
-        "ConfirmIntro refused for another device key (t_tk + t_cust + t_xv), median of {CONTACT_RUNS} runs, release build: {:?}",
-        measure_intro_confirm_refusal()
-    );
-}
-
-#[test]
 fn each_measured_contact_operation_runs_with_the_outcome_it_names() {
     // The asserts inside the measurements are the test.
     let _ = measure_contact_put(4_096);
@@ -765,9 +754,6 @@ fn the_cost_of_a_reserve_intro_refusal_is_reported_for_the_key_custody_row() {
     );
 }
 
-/// The blob count of a full mailbox: the default of `--max-blobs-per-mailbox`.
-const FULL_MAILBOX_BLOBS: u32 = 10_000;
-
 /// The two queries a `Put` runs on one mailbox: the blob count that exists
 /// today and the byte sum of the per-mailbox byte cap (ADR 0021 section 2.14).
 const COUNT_QUERY: &str = "SELECT COUNT(*) FROM blobs WHERE mailbox_id = ?1";
@@ -825,47 +811,6 @@ fn the_byte_sum_and_the_blob_count_of_a_mailbox_agree_with_what_was_stored() {
     assert_eq!(query_number(&connection, SUM_QUERY), 5000);
 }
 
-#[test]
-#[ignore = "prints timings and writes a 2.5 GiB file; run on demand"]
-fn the_cost_of_the_byte_sum_of_a_full_mailbox_is_reported_against_the_count() {
-    let (_directory, connection) = filled_database(FULL_MAILBOX_BLOBS, LARGEST_BLOB_BYTES);
-    for query in [COUNT_QUERY, SUM_QUERY] {
-        let mut plan = connection
-            .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
-            .unwrap();
-        let rows: Vec<String> = plan
-            .query_map([[7_u8; 32].as_slice()], |row| row.get(3))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        println!("{query}  plan: {rows:?}");
-    }
-    let first_sum = {
-        let start = Instant::now();
-        let _ = query_number(&connection, SUM_QUERY);
-        start.elapsed()
-    };
-    let t_count = median(50, || {
-        let _ = query_number(&connection, COUNT_QUERY);
-    });
-    let t_sum = median(50, || {
-        let _ = query_number(&connection, SUM_QUERY);
-    });
-    println!(
-        "{FULL_MAILBOX_BLOBS} blobs of {LARGEST_BLOB_BYTES} bytes in one mailbox, median of 50 runs, release build"
-    );
-    println!("COUNT(*) WHERE mailbox_id   {t_count:?}");
-    println!("SUM(len) WHERE mailbox_id   {t_sum:?}   (first run {first_sum:?})");
-    println!(
-        "SUM / COUNT = {:.2}",
-        t_sum.as_secs_f64() / t_count.as_secs_f64()
-    );
-}
-
-/// The count of registered mailboxes that a quota refusal paid under the store
-/// mutex before PS-1105 (ADR 0021 section 2.14, `T_count(N)`).
-const REGISTRATION_COUNT_QUERY: &str = "SELECT COUNT(*) FROM mailbox_registrations";
-
 /// A database file of the node's own schema holding `rows` registrations with
 /// distinct ids and zero bytes in the other columns, inserted by raw SQL (a
 /// count reads no column, so no signature is needed), before any store is
@@ -919,228 +864,4 @@ fn a_quota_refusal_on_a_filled_registry_answers_quota_exceeded() {
         RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded)
     );
     assert_eq!(store.mailbox_count().unwrap(), 8);
-}
-
-#[test]
-#[ignore = "prints timings and fills two databases; run on demand, in release mode"]
-fn the_cost_of_the_registered_mailbox_count_and_of_a_quota_refusal_is_reported() {
-    const REFUSALS: usize = 50;
-    println!(
-        "registered-mailbox count and quota refusal, median of {REFUSALS} runs, release build"
-    );
-    for rows in [1_024_u64, 65_536] {
-        let (_directory, path) = database_with_registrations(rows);
-        let scan = Connection::open(&path).unwrap();
-        let t_count = median(50, || {
-            let _: i64 = scan
-                .query_row(REGISTRATION_COUNT_QUERY, [], |row| row.get(0))
-                .unwrap();
-        });
-        // The store opens on the filled file, which is its one count; the
-        // records are signed before the clock starts.
-        let store = roomy_store_at(&path);
-        let admission = AdmissionPolicy::Open {
-            max_mailboxes: std::num::NonZeroU64::new(rows).unwrap(),
-        };
-        let records: Vec<_> = (0..REFUSALS).map(|_| Owner::new().record(1)).collect();
-        let t_refusal = median_of(
-            records
-                .iter()
-                .map(|record| {
-                    let start = Instant::now();
-                    let outcome = store.register(record, admission).unwrap();
-                    let elapsed = start.elapsed();
-                    assert_eq!(
-                        outcome,
-                        RegisterOutcome::Refused(RegisterRefusal::QuotaExceeded)
-                    );
-                    elapsed
-                })
-                .collect(),
-        );
-        println!("N = {rows:>6}  T_count (COUNT(*) scan, before PS-1105)  {t_count:?}");
-        println!("N = {rows:>6}  quota refusal, whole Register (after)    {t_refusal:?}");
-    }
-}
-
-/// A `ConfirmMailbox` of `blobs` in `mailbox_id`, signed by `key` at the
-/// fixture's time.
-fn confirm_of(
-    key: &MailboxKey,
-    mailbox_id: pigeon_proto::mailbox::MailboxId,
-    blobs: &[Vec<u8>],
-) -> ConfirmMailbox {
-    confirm_of_at(key, mailbox_id, blobs, NOW_MS)
-}
-
-/// The same, signed at `confirm_ts_ms`.
-fn confirm_of_at(
-    key: &MailboxKey,
-    mailbox_id: pigeon_proto::mailbox::MailboxId,
-    blobs: &[Vec<u8>],
-    confirm_ts_ms: u64,
-) -> ConfirmMailbox {
-    let mut digests: Vec<_> = blobs
-        .iter()
-        .map(|blob| confirm_digest(&BlobDigest::of(blob)))
-        .collect();
-    digests.sort_unstable();
-    let digests = MailboxBlobDigests::new(digests).unwrap();
-    let signature = *MailboxConfirmProof::sign(key, confirm_ts_ms, &digests)
-        .unwrap()
-        .as_bytes();
-    ConfirmMailbox {
-        mailbox_id,
-        confirm_ts_ms,
-        digests,
-        signature,
-    }
-}
-
-/// The `ConfirmMailbox` rows of ADR 0021 section 2.14: the decode of the
-/// largest confirm (64 digests), its verify, a forged confirm, a replay (no
-/// transaction) and an accepted confirm that deletes one 4 KiB blob (one
-/// commit), on the `SQLite` store of a node.
-#[test]
-#[ignore = "prints timings; run on demand"]
-fn the_cost_of_a_mailbox_confirm_is_reported() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = roomy_store(&directory);
-    let mailbox_key = MailboxKey::generate_for_tests().unwrap();
-    let record =
-        MailboxRegistration::sign(&mailbox_key, 1, &fresh_write_key().public_key().unwrap())
-            .unwrap();
-    store.register(&record, roomy_admission()).unwrap();
-    let mailbox_public_key = mailbox_key.public_key().unwrap();
-    let mailbox_id = mailbox_public_key.mailbox_id();
-    let service = ConfirmService::new(ConfirmParts {
-        registry: store.clone(),
-        confirms: store.clone(),
-        clock: Arc::new(ManualClock::at_unix_secs(NOW_MS / 1000)),
-        window: ReplayWindow::default(),
-    })
-    .unwrap();
-    let largest: Vec<Vec<u8>> = (0..MAX_GET_BLOBS)
-        .map(|index| vec![u8::try_from(index).unwrap(); 16])
-        .collect();
-    let largest_confirm = confirm_of(&mailbox_key, mailbox_id, &largest);
-    let encoded = Request::ConfirmMailbox(largest_confirm.clone())
-        .encode()
-        .unwrap();
-
-    let t_dec = median(200, || {
-        let _ = Request::decode(&encoded).unwrap();
-    });
-    let proof = MailboxConfirmProof::from_bytes(&largest_confirm.signature).unwrap();
-    let t_verify = median(1000, || {
-        proof
-            .verify(&mailbox_public_key, NOW_MS, &largest_confirm.digests)
-            .unwrap();
-    });
-    let forged = confirm_of(
-        &MailboxKey::generate_for_tests().unwrap(),
-        mailbox_id,
-        &largest,
-    );
-    let refused = median(200, || {
-        assert_eq!(service.confirm(&forged), Response::Error(ErrorCode::Denied));
-    });
-    assert_eq!(service.confirm(&largest_confirm), Response::ConfirmMailbox);
-    let replay = median(200, || {
-        assert_eq!(service.confirm(&largest_confirm), Response::ConfirmMailbox);
-    });
-    let blobs: Vec<Vec<u8>> = (0..CONTACT_RUNS)
-        .map(|index| {
-            let mut blob = vec![0x5A; 4096];
-            blob[..8].copy_from_slice(&u64::try_from(index).unwrap().to_be_bytes());
-            blob
-        })
-        .collect();
-    for blob in &blobs {
-        assert_eq!(
-            seed_blob(store.as_ref(), &mailbox_id, blob),
-            PutOutcome::Stored
-        );
-    }
-    let accepted = median_of(
-        blobs
-            .iter()
-            .map(|blob| {
-                let confirm = confirm_of(&mailbox_key, mailbox_id, std::slice::from_ref(blob));
-                let start = Instant::now();
-                let response = service.confirm(&confirm);
-                let elapsed = start.elapsed();
-                assert_eq!(response, Response::ConfirmMailbox);
-                elapsed
-            })
-            .collect(),
-    );
-
-    // Review SL-REV-PS162 fix 1(c): the replay with the set at its cap of
-    // 10 000 rows, both shapes. All digests in the set, and all digests evicted
-    // (10 000 newer entries, so the eviction watermark is above the confirm):
-    // the same `2n + 1` primary-key reads, no count over the set, no commit.
-    let database = directory.path().join("mailboxes.db");
-    let held = confirmed_rows(&database);
-    fill_confirmed_set(&service, &mailbox_key, mailbox_id, 10_000 - held, NOW_MS, 1);
-    assert_eq!(confirmed_rows(&database), 10_000, "the set is at its cap");
-    let replay_full_in_set = median(200, || {
-        assert_eq!(service.confirm(&largest_confirm), Response::ConfirmMailbox);
-    });
-    fill_confirmed_set(&service, &mailbox_key, mailbox_id, 10_000, NOW_MS + 1, 2);
-    assert_eq!(confirmed_rows(&database), 10_000, "the set is at its cap");
-    let replay_full_evicted = median(200, || {
-        assert_eq!(service.confirm(&largest_confirm), Response::ConfirmMailbox);
-    });
-    assert_eq!(
-        confirmed_rows(&database),
-        10_000,
-        "no replay changed the set"
-    );
-
-    println!("ConfirmMailbox, 64 digests, median of N runs, release build");
-    println!("t_dec(2960)    Request::decode of a ConfirmMailbox     {t_dec:?}");
-    println!("t_xv           MailboxConfirmProof::verify             {t_verify:?}");
-    println!("ConfirmService::confirm, signature by another key      {refused:?}");
-    println!("ConfirmService::confirm, replay (no transaction)       {replay:?}");
-    println!("ConfirmService::confirm, accepted, deletes 4 KiB blob  {accepted:?}");
-    println!("replay, set at 10 000 rows, all digests in the set     {replay_full_in_set:?}");
-    println!("replay, set at 10 000 rows, all digests evicted        {replay_full_evicted:?}");
-}
-
-/// A 16-byte blob that is none of the others of this test: `tag` and `index`.
-fn set_blob(tag: u64, index: usize) -> Vec<u8> {
-    let mut blob = tag.to_be_bytes().to_vec();
-    blob.extend_from_slice(&u64::try_from(index).unwrap().to_be_bytes());
-    blob
-}
-
-/// Confirms `count` digests that no blob of the test has, 64 at a time, signed
-/// at `confirm_ts_ms`; `tag` keeps two calls apart.
-fn fill_confirmed_set(
-    service: &ConfirmService,
-    key: &MailboxKey,
-    mailbox_id: pigeon_proto::mailbox::MailboxId,
-    count: usize,
-    confirm_ts_ms: u64,
-    tag: u64,
-) {
-    let blobs: Vec<Vec<u8>> = (0..count).map(|index| set_blob(tag, index)).collect();
-    for batch in blobs.chunks(MAX_GET_BLOBS) {
-        assert_eq!(
-            service.confirm(&confirm_of_at(key, mailbox_id, batch, confirm_ts_ms)),
-            Response::ConfirmMailbox
-        );
-    }
-}
-
-/// The rows of the confirmed set in the database at `path`.
-fn confirmed_rows(path: &std::path::Path) -> usize {
-    let rows: i64 = Connection::open(path)
-        .unwrap()
-        .query_row("SELECT COUNT(*) FROM mailbox_confirmed", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    usize::try_from(rows).unwrap()
 }

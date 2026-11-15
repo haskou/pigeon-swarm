@@ -789,9 +789,9 @@ add to it (it holds no lock, and a read of a refusal holds it for one plain read
 takes a fresh mailbox after 15 commits (one insert and 14 replaces), so one mailbox never meets its bound: about 1 commit in 15 of the saturation
 is an insert.
 
-**The registered-mailbox count and the refusal for the quota** (ignored test
-`the_cost_of_the_registered_mailbox_count_and_of_a_quota_refusal_is_reported`, release build, on the machine above, medians of 50 runs, the
-registrations filled once per size). The whole `Register` refused for the quota, with the signature check, the quota test from the kept count
+**The registered-mailbox count and the refusal for the quota** (measured once by an ignored test of `write_cost.rs`, since removed
+(PS-1233); the figures are kept; release build, on the machine above, medians of 50 runs, the
+registrations filled once per size; the refusal itself stays covered by `a_quota_refusal_on_a_filled_registry_answers_quota_exceeded`). The whole `Register` refused for the quota, with the signature check, the quota test from the kept count
 and no scan, is 91.3 us at `N` = 1 024 registered mailboxes and 84.3 us at `N` = 65 536, the same at both sizes within the noise of one run.
 A `COUNT(*)` scan would grow with `N` (4.75 us at `N` = 1 024 and 2.405 ms at `N` = 65 536, about 500 times for 64 times the rows) and would be paid
 under the store mutex by every quota refusal; that is why the count is kept.
@@ -799,7 +799,7 @@ under the store mutex by every quota refusal; that is why the count is kept.
 *Option taken for the byte sum.* A sum of the stored lengths of one mailbox is not served by an index (`blobs_by_mailbox`
 holds `(mailbox_id, seq)` and `blobs_by_mailbox_digest` holds `(mailbox_id, digest)`; neither holds `len`), while the blob
 count is read from the index alone. Measured in release on the `./dev` container with 10 000 blobs of 262 144 bytes in one
-mailbox (`the_cost_of_the_byte_sum_of_a_full_mailbox_is_reported_against_the_count`, the same file as above, median of
+mailbox (measured once by an ignored test of the same file as above, since removed (PS-1233); the figures are kept; median of
 50): `SELECT COUNT(*) ... WHERE mailbox_id` 105 us, `SELECT SUM(len) ... WHERE mailbox_id` 4.34 ms (the first run
 24.1 ms), 41 times the count, past the limit of twice the count that the security lead set. So the node does not run
 the sum on a `Put`: it keeps the bytes of each mailbox in memory beside `total_bytes`, read and changed only under the

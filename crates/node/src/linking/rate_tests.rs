@@ -288,10 +288,3 @@ fn the_burst_is_at_most_the_hourly_rate() {
         Err(PublishRateError::BurstAboveRate)
     );
 }
-
-#[test]
-fn the_defaults_are_ten_per_hour_with_a_burst_of_five() {
-    assert_eq!(PublishRate::default(), default_rate());
-    assert_eq!(PublishRate::default().per_hour(), 10);
-    assert_eq!(PublishRate::default().burst(), 5);
-}

@@ -279,6 +279,8 @@ mod tests {
         let output = flushed(&mut summary, "trace");
         assert_eq!(lines(&output).len(), 1, "{output}");
         assert!(output.contains("dropped_over_rate=1000"), "{output}");
+        // The line states the window it sums up: one a minute (spec section 4.5).
+        assert!(output.contains("interval_secs=60"), "{output}");
     }
 
     #[test]
@@ -355,11 +357,6 @@ mod tests {
             output.contains(&format!("dropped_over_rate={}", u64::MAX)),
             "{output}"
         );
-    }
-
-    #[test]
-    fn the_summary_interval_is_sixty_seconds() {
-        assert_eq!(SUMMARY_INTERVAL, std::time::Duration::from_secs(60));
     }
 
     #[test]

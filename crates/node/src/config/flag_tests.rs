@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! PS-837: every flag, its default and its value parser, read through the
-//! public `clap` entry points (`try_parse_from`), so the same tests prove the
-//! derive definition and the builder definition that replaced it.
+//! PS-837: every flag and its value parser, read through the public `clap`
+//! entry points (`try_parse_from`), so the same tests prove the derive
+//! definition and the builder definition that replaced it. The defaults are
+//! compared with the guide by `guide_tests`.
 //!
 //! The environment variables of the flags are proved with the real binary in
 //! `tests/integration/node_surface.rs`: a unit test cannot set a variable.
@@ -11,7 +12,7 @@ use std::{num::NonZeroU32, path::PathBuf};
 use clap::Parser as _;
 use libp2p::PeerId;
 
-use super::{Config, PeerAddr, parse_peer_addr};
+use super::{Config, parse_peer_addr};
 
 fn parse(extra: &[&str]) -> Result<Config, clap::Error> {
     let mut arguments = vec!["pigeon-node"];
@@ -21,80 +22,6 @@ fn parse(extra: &[&str]) -> Result<Config, clap::Error> {
 
 fn refusal(extra: &[&str]) -> clap::error::ErrorKind {
     parse(extra).unwrap_err().kind()
-}
-
-#[test]
-fn every_flag_has_its_documented_default() {
-    let config = parse(&[]).unwrap();
-    assert_eq!(config.command, None);
-    assert_eq!(
-        config
-            .listen
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>(),
-        ["/ip4/0.0.0.0/tcp/0"]
-    );
-    assert_eq!(config.peers, [] as [PeerAddr; 0]);
-    assert_eq!(config.data_dir, PathBuf::from("data"));
-    assert_eq!(config.max_total_bytes, 1 << 30);
-    assert_eq!(config.max_blobs_per_mailbox, 10_000);
-    assert_eq!(config.redial_secs, 5);
-    assert_eq!(config.request_timeout_secs, 30);
-    assert_eq!(config.idle_timeout_secs, 60);
-    assert_eq!(config.challenge_ttl_secs, 30);
-    assert_eq!(config.max_challenges, 65_536);
-    assert_eq!(config.max_challenges_per_peer, 16);
-    assert_eq!(config.max_incoming_connections, 512);
-    assert_eq!(config.max_parked_request_buckets, 65_536);
-    assert_eq!(config.max_pending_incoming, 128);
-    assert_eq!(config.max_connections_per_peer, 4);
-    assert_eq!(config.max_incoming_per_prefix, 16);
-    assert_eq!(config.max_streams_per_connection, 16);
-    assert_eq!(config.ipv4_prefix_bits, 32);
-    assert_eq!(config.ipv6_prefix_bits, 56);
-    assert_eq!(config.requests_per_second, NonZeroU32::new(10).unwrap());
-    assert_eq!(config.request_burst, NonZeroU32::new(20).unwrap());
-    assert!(!config.allow_new_mailboxes);
-    assert_eq!(config.max_mailboxes, None);
-    assert!(!config.identity_admission.allow_new_identities);
-    assert_eq!(config.identity_admission.max_identities, None);
-    assert_eq!(
-        config.identity_admission.served_networks,
-        Vec::<String>::new()
-    );
-    assert_eq!(config.prekey_requester_per_hour, 10);
-    assert_eq!(config.prekey_requester_burst, 5);
-    assert_eq!(config.prekey_target_per_hour, 200);
-    assert_eq!(config.max_one_time_prekeys_per_device, 100);
-    assert_eq!(
-        config.verification.max_concurrent_record_verifications,
-        None
-    );
-    assert_eq!(config.verification.max_queued_record_verifications, 64);
-    assert_eq!(config.verification.max_directory_jobs, 256);
-    assert_eq!(
-        config.verification.max_concurrent_publishes_per_prefix,
-        None
-    );
-    assert_eq!(config.intro.intro_budget_bytes, None);
-    assert_eq!(config.intro.intro_linking_reserve_bytes, None);
-    assert_eq!(config.intro.intro_expiry_days, 30);
-    assert_eq!(config.intro.intro_expiry_sweep_secs, 3600);
-    assert_eq!(config.intro.intro_requester_per_hour, 10);
-    assert_eq!(config.intro.intro_requester_burst, 5);
-    assert_eq!(config.intro.intro_target_per_hour, 200);
-    assert_eq!(config.intro.intro_prefix_per_hour, 100);
-    assert_eq!(config.intro.intro_prefix_burst, 20);
-    assert_eq!(
-        config.intro.intro_prefix_queue_divisor,
-        crate::intro::limits::DEFAULT_PREFIX_QUEUE_DIVISOR
-    );
-    assert_eq!(config.intro.linking.linking_publish_per_hour, 10);
-    assert_eq!(config.intro.linking.linking_publish_burst, 5);
-    assert_eq!(config.write.put_replay_window_secs, 300);
-    assert_eq!(config.status_interval_secs, 5);
-    assert_eq!(config.status_max_age_secs, 15);
 }
 
 #[test]

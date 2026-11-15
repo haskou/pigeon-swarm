@@ -475,12 +475,12 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_valid_and_listen_on_any_interface() {
-        let config = Config::try_parse_from(["pigeon-node"]).unwrap();
-        config.validate().unwrap();
-        assert_eq!(config.listen.len(), 1);
-        assert_eq!(config.peers, [] as [PeerAddr; 0]);
-        assert_eq!(config.admission_policy(), AdmissionPolicy::Closed);
+    fn the_defaults_are_valid() {
+        // A default that fails validation would stop a node started without flags.
+        Config::try_parse_from(["pigeon-node"])
+            .unwrap()
+            .validate()
+            .unwrap();
     }
 
     fn parse(extra: &[&str]) -> Config {
@@ -490,10 +490,8 @@ mod tests {
     }
 
     #[test]
-    fn new_mailboxes_are_off_by_default() {
+    fn a_node_started_without_flags_is_closed() {
         let config = parse(&[]);
-        assert!(!config.allow_new_mailboxes);
-        assert_eq!(config.max_mailboxes, None);
         config.validate().unwrap();
         assert_eq!(config.admission_policy(), AdmissionPolicy::Closed);
     }
@@ -722,11 +720,14 @@ mod tests {
     }
 
     #[test]
-    fn status_timing_has_valid_defaults() {
+    fn the_default_status_timing_passes_validation() {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         config.validate().unwrap();
-        assert_eq!(config.status_interval(), Duration::from_secs(5));
-        assert_eq!(config.status_max_age_secs, 15);
+        assert_eq!(
+            config.status_interval(),
+            Duration::from_secs(config.status_interval_secs)
+        );
+        assert!(config.status_max_age_secs > config.status_interval_secs);
     }
 
     #[test]

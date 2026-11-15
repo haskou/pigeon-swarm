@@ -4,7 +4,9 @@
 //! `pigeon-node` binary over TCP on the loopback address. The seed, the
 //! records, the temporary identity, the bundle, the libsignal sessions and the
 //! node's checks are the real ones; the new device is played by the test with
-//! the `pigeon-crypto` functions the next card (PS-024) wraps.
+//! the `pigeon-crypto` functions the next card (PS-024) wraps. The profiles
+//! derive at the test cost of ADR 0002 section 2.3 (`support::test_cost_environment`),
+//! so the module runs outside the `argon2-heavy` group.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).

@@ -8,6 +8,12 @@
 //! future is `Send`. The wipe tests pin the residuals R10 and R11 of ADR 0025
 //! section 4 against this drafter: the keys are gone, the node keeps the
 //! registration (R10) and the list keeps the key (R11).
+//!
+//! The drafters and profiles here derive at the test cost of ADR 0002 section
+//! 2.3, outside the `argon2-heavy` group of `.config/nextest.toml`. The race
+//! test of [`race`] is the exception: its window is the Argon2id run itself, so
+//! it derives at the product cost and stays in the group (holder
+//! SL-HOLD-DOUBLES, rule R-REAL 6).
 
 use pigeon_platform::{
     memory::{MemInfo, MemoryProbe},
@@ -17,6 +23,8 @@ use pigeon_sdk::new_device_draft::{DraftEnvironment, MemoryDrafter};
 use pigeon_store::error::StoreError;
 
 use super::*;
+
+mod race;
 
 pub(super) const PASSWORD: &str = "linking new device memory password";
 
@@ -29,9 +37,20 @@ impl MemoryProbe for UnknownMemory {
     }
 }
 
-/// The real drafter, which also keeps what the test needs to look at after
-/// the linking took the draft: a clone of its vault (it outlives the erase)
-/// and the public device key.
+/// The environment of a drafter: unknown memory (no raise) and a stopped
+/// clock. The Argon2id cost is the one of the build, so each caller states its
+/// own with `DraftEnvironment::with_kdf_cost`.
+fn drafter_environment() -> DraftEnvironment {
+    DraftEnvironment::with_ports(
+        Box::new(UnknownMemory),
+        Box::new(ManualMonotonicClock::stopped()),
+    )
+}
+
+/// The real drafter at the test cost of ADR 0002 section 2.3 (the subject of
+/// its users is the linking, not the Argon2id cost), which also keeps what the
+/// test needs to look at after the linking took the draft: a clone of its vault
+/// (it outlives the erase) and the public device key.
 pub(super) struct Capturing {
     pub(super) inner: MemoryDrafter,
     vault: Mutex<Option<SharedVault>>,
@@ -40,10 +59,8 @@ pub(super) struct Capturing {
 
 impl Capturing {
     pub(super) fn new() -> Arc<Self> {
-        let environment = DraftEnvironment::with_ports(
-            Box::new(UnknownMemory),
-            Box::new(ManualMonotonicClock::stopped()),
-        );
+        let environment =
+            drafter_environment().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy());
         Arc::new(Self {
             inner: MemoryDrafter::new(PASSWORD, environment).unwrap(),
             vault: Mutex::new(None),
@@ -93,89 +110,6 @@ pub(super) async fn replied_in_a_task(scene: Scene, drafter: &Arc<Capturing>) ->
     scene
 }
 
-/// The real drafter, which counts how often a second task of the runtime ran
-/// while the keys were derived: the ticks the ticker task made before and after
-/// `MemoryDrafter::draft` (Argon2id at 256 MiB, about a second).
-struct Observing {
-    inner: MemoryDrafter,
-    ticks: Arc<AtomicUsize>,
-    ticks_during_draft: Mutex<Option<usize>>,
-}
-
-impl DeviceDrafter for Observing {
-    fn draft(&self, seed: &ProvisionedSeed<'_>) -> Result<Box<dyn DeviceDraft>, DraftError> {
-        let before = self.ticks.load(Ordering::SeqCst);
-        let draft = self.inner.draft(seed)?;
-        let after = self.ticks.load(Ordering::SeqCst);
-        *self.ticks_during_draft.lock().unwrap() = Some(after - before);
-        Ok(draft)
-    }
-}
-
-/// A task that counts a tick every millisecond until it is aborted.
-fn ticking(ticks: Arc<AtomicUsize>) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-            ticks.fetch_add(1, Ordering::SeqCst);
-        }
-    })
-}
-
-/// PS-740 (review SL-PS711 F7): the reply derives the keys with Argon2id, and a
-/// second task of the same runtime keeps running meanwhile. The runtime has one
-/// worker, the worst case: a derivation that blocks the worker would leave the
-/// ticker without a thread for the whole second it takes.
-#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-async fn a_second_task_keeps_running_while_the_reply_derives_the_keys() {
-    let ticks = Arc::new(AtomicUsize::new(0));
-    let environment = DraftEnvironment::with_ports(
-        Box::new(UnknownMemory),
-        Box::new(ManualMonotonicClock::stopped()),
-    );
-    let drafter = Arc::new(Observing {
-        inner: MemoryDrafter::new(PASSWORD, environment).unwrap(),
-        ticks: Arc::clone(&ticks),
-        ticks_during_draft: Mutex::new(None),
-    });
-    let scene = Scene::confirmed().await;
-    let ticker = ticking(Arc::clone(&ticks));
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(
-        ticks.load(Ordering::SeqCst) > 0,
-        "the ticker runs before the reply starts"
-    );
-
-    let task_drafter = Arc::clone(&drafter);
-    let (_scene, outcome) = tokio::spawn(async move {
-        let mut scene = scene;
-        let nodes = scene.world.nodes();
-        let outcome = scene
-            .linking
-            .send_reply(&Libp2pConnector, &*task_drafter, &nodes)
-            .await;
-        (scene, outcome)
-    })
-    .await
-    .unwrap();
-    ticker.abort();
-
-    assert_eq!(outcome, Ok(ReplyOutcome::Sent));
-    let during = drafter
-        .ticks_during_draft
-        .lock()
-        .unwrap()
-        .expect("the reply made a draft");
-    assert!(
-        during >= MIN_TICKS_DURING_DRAFT,
-        "the second task made {during} ticks while the keys were derived"
-    );
-}
-
-/// A derivation of about a second lets a ticker of one tick per millisecond
-/// count hundreds; a derivation that holds the only worker lets it count none.
-const MIN_TICKS_DURING_DRAFT: usize = 5;
-
 /// The existing device applies the reply: `DeviceList` v2 lists the new key
 /// and every node serves it. Returns the list as served.
 pub(super) async fn the_existing_device_lists_the_new_key(
@@ -191,10 +125,11 @@ pub(super) async fn the_existing_device_lists_the_new_key(
         .expect("pending")
         .confirm_safety_number();
     let directory_directory = tempfile::tempdir().unwrap();
-    let profile = Profile::open_or_create(
+    let profile = Profile::open_or_create_in(
         &directory_directory.path().join("existing.db"),
         b"linking new device test password",
         SEED_TEXT,
+        &support::test_cost_environment(),
     )
     .unwrap();
     let mut directory = DirectoryClient::new(

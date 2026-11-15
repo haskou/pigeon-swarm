@@ -38,7 +38,9 @@
 # tests that spawn the binary (a product build). A module whose
 # tests pass the test cost to the `_in` entries leaves the filter (holder
 # SL-HOLD-DOUBLES); of `recovery::` only the race of two activations (its window is
-# the Argon2id run) and the canary of the production tuple stay. The `pigeon-cli`
+# the Argon2id run) and the canary of the production tuple stay; of
+# `linking_new_device::` only `memory_draft::race` (the ticker that must run while
+# the reply derives the keys). The `pigeon-cli`
 # unit tests run the commands in process at the test cost (`profile_environment`,
 # a `cfg(test)` twin; the fixture `tests/notice_support` makes its profiles in the
 # same environment there) and run outside the group. Every other
@@ -151,8 +153,7 @@ filter = """
 | (package(pigeon-sdk) & (
     binary(argon2id_raise_on_open) | binary(node_wire) | binary(os_keychain_profile_daemon)
     | (binary(it) & (
-        test(/^linking_existing_device::/) | test(/^linking_new_device::/)
-        | test(/^linking_provisioning::/)
+        test(/^linking_new_device::memory_draft::race::/)
         | test(/^recovery::resume::race::/) | test(/^recovery::production_tuple::/)
         | test(/^grants::/) | test(/^linked_correspondents::/)
         | test(/^messenger::/) | test(/^send::/)

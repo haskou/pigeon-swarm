@@ -295,11 +295,12 @@ async fn after_a_restart_the_seed_finishes_a_publication_whose_answer_was_lost()
     drop(profile);
 
     let reopened = tokio::task::block_in_place(|| {
-        Profile::open_or_create_as_device(
+        Profile::open_or_create_as_device_in(
             &database,
             memory_draft::PASSWORD.as_bytes(),
             SEED_TEXT,
             id(2),
+            &support::test_cost_environment(),
         )
     })
     .expect("the profile opens again with the seed");

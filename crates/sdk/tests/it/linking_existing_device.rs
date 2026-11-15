@@ -2,8 +2,9 @@
 //! Step four of device linking on the existing device, against the real
 //! `pigeon-node` binary over TCP on the loopback address (card PS-697; ADR 0025
 //! section 2.8.4, rules A1 and A9). The seed, the records, the profile
-//! (Argon2id at its production cost), the temporary identity, the libsignal
-//! sessions and the node's checks are the real ones. The new device is played
+//! (Argon2id at the test cost of ADR 0002 section 2.3, as the module runs outside
+//! the `argon2-heavy` group), the temporary identity, the libsignal sessions and
+//! the node's checks are the real ones. The new device is played
 //! by the test with the `pigeon-crypto` functions its own card wraps.
 //!
 //! The overflow `Put` of A9 is not covered here: its message format is decided
@@ -107,7 +108,9 @@ impl Existing {
         let seed = seed.canonical;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("existing.db");
-        let identity = confirmed.open_profile(&path, PASSWORD.as_bytes()).unwrap();
+        let identity = confirmed
+            .open_profile_in(&path, PASSWORD.as_bytes(), support::test_cost_environment())
+            .unwrap();
         identity
             .publish(
                 &Libp2pConnector,
@@ -121,7 +124,13 @@ impl Existing {
             .await
             .unwrap();
         drop(identity);
-        let profile = Profile::open_or_create(&path, PASSWORD.as_bytes(), seed.as_bytes()).unwrap();
+        let profile = Profile::open_or_create_in(
+            &path,
+            PASSWORD.as_bytes(),
+            seed.as_bytes(),
+            &support::test_cost_environment(),
+        )
+        .unwrap();
         let registration_id = RegistrationId::generate();
         let account = Account::from_seed_bytes(seed.as_bytes(), registration_id).unwrap();
         let handle = DeviceAccount::from_seed_bytes(seed.as_bytes(), registration_id).unwrap();

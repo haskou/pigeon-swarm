@@ -10,7 +10,11 @@
 //! with the account's keys, which any device that holds the seed can do.
 //!
 //! The monotonic clock of the new device is moved by hand, so the 12 minutes
-//! of the wait and the 10 minutes of the reply do not run in real time.
+//! of the wait and the 10 minutes of the reply do not run in real time. Every
+//! profile and drafter derives at the test cost of ADR 0002 section 2.3 (holder
+//! SL-HOLD-DOUBLES), so the module runs outside the `argon2-heavy` group; the
+//! one test whose race window is the Argon2id run
+//! (`memory_draft::race`) keeps the product cost and the group.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -732,10 +736,11 @@ async fn the_reply_reaches_the_existing_device_and_the_listing_links_the_new_one
     // list fetched now, `DeviceList` v2 is signed and published, and the grants
     // are stored after it (the cached list of `Scene` is not given to it).
     let profile_directory = tempfile::tempdir().unwrap();
-    let profile = Profile::open_or_create(
+    let profile = Profile::open_or_create_in(
         &profile_directory.path().join("existing.db"),
         b"linking new device test password",
         SEED_TEXT,
+        &support::test_cost_environment(),
     )
     .unwrap();
     let mut directory = DirectoryClient::new(

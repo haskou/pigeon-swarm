@@ -19,7 +19,7 @@ use pigeon_sdk::{
     new_device_draft::{publish_new_device_keys, resume_new_device_keys},
     port::{DirectoryNode, ViaClient},
     profile::NodeFaultCause,
-    recovery::{GateResult, Removal, StuckExit, begin_recovery},
+    recovery::{GateResult, Removal, StuckExit, begin_recovery_in},
 };
 
 use super::{memory_draft::Capturing, *};
@@ -118,10 +118,11 @@ async fn the_key_goes_on_beyond_the_window(
 
 /// The candidate of the account of the seed, found at `address`.
 async fn found_candidate(address: &str) -> pigeon_sdk::recovery::RecoveryCandidate {
-    begin_recovery(
+    begin_recovery_in(
         &Libp2pConnector,
         address,
         std::str::from_utf8(SEED_TEXT).unwrap(),
+        support::test_cost_environment(),
     )
     .await
     .unwrap()

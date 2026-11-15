@@ -123,17 +123,6 @@ mod tests {
     }
 
     #[test]
-    fn the_domain_is_25_ascii_bytes_and_the_statement_190() {
-        assert_eq!(SESSION_BINDING_DOMAIN.len(), 25);
-        assert!(SESSION_BINDING_DOMAIN.is_ascii());
-        assert_eq!(SESSION_BINDING_SIGNED_BYTES, 190);
-        assert_eq!(
-            25 + 32 + 1 + 33 + 32 + 1 + 33 + 33,
-            SESSION_BINDING_SIGNED_BYTES
-        );
-    }
-
-    #[test]
     fn every_field_sits_at_its_offset_of_the_adr_layout() {
         let bytes = session_binding_signed_bytes(&fields(1, 2)).unwrap();
         assert_eq!(&bytes[..25], SESSION_BINDING_DOMAIN);

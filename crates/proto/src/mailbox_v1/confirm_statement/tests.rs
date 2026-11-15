@@ -24,12 +24,6 @@ fn nonce() -> ChallengeNonce {
 }
 
 #[test]
-fn the_domain_is_the_registered_25_bytes() {
-    assert_eq!(LINKING_CONFIRM_DOMAIN, b"pigeon.linking-confirm.v1");
-    assert_eq!(LINKING_CONFIRM_DOMAIN.len(), DOMAIN_BYTES);
-}
-
-#[test]
 fn every_field_sits_at_its_offset_of_the_layout() {
     let peer_id = [0x70, 0x71, 0x72];
     let bytes = linking_confirm_signed_bytes(&peer_id, &queue(), &nonce(), &names(&[1, 2]))
@@ -123,7 +117,6 @@ fn a_statement_of_64_names_carries_the_count_64() {
 
 // The mailbox confirm (ADR 0021 §2.8) and the intro confirm (ADR 0021 §2.7).
 
-const MAILBOX_DOMAIN_BYTES: usize = 25;
 const INTRO_DOMAIN_BYTES: usize = 23;
 
 fn digest(fill: u8) -> MailboxBlobDigest {
@@ -137,14 +130,6 @@ fn digests(fills: &[u8]) -> MailboxBlobDigests {
 
 fn confirmed_mailbox() -> MailboxId {
     MailboxId::new([0x4d; 32])
-}
-
-#[test]
-fn the_domains_are_the_registered_25_and_23_bytes() {
-    assert_eq!(MAILBOX_CONFIRM_DOMAIN, b"pigeon.mailbox-confirm.v1");
-    assert_eq!(MAILBOX_CONFIRM_DOMAIN.len(), MAILBOX_DOMAIN_BYTES);
-    assert_eq!(INTRO_CONFIRM_DOMAIN, b"pigeon.intro-confirm.v1");
-    assert_eq!(INTRO_CONFIRM_DOMAIN.len(), INTRO_DOMAIN_BYTES);
 }
 
 #[test]

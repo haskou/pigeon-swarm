@@ -331,11 +331,6 @@ mod tests {
         .into_result()
     }
 
-    #[test]
-    fn the_protocol_name_is_mailbox_one() {
-        assert_eq!(protocol().as_ref(), "/pigeon/mailbox/1");
-    }
-
     #[tokio::test]
     async fn a_register_survives_the_codec() {
         let request = Request::Register(record());

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `recover`, `recover --finish`, `recover --give-up` and `recover --resume` against a real
 //! `pigeon-node`, with real seeds, records, signatures and profiles (Argon2id at
-//! its production cost). The fixture is `tests/notice_support`; the module is in
+//! its production cost). The giving up of a leftover and of a stuck profile is in
+//! `settle_exits`, `send` in `send_to_a_card` and the warning of `create-identity`
+//! about rejected prekeys in `prekey_warning`. The fixture is `tests/notice_support`; the module is in
 //! the nested-cargo group of `.config/nextest.toml` because it starts the node
 //! binary with a nested cargo, like the `deliver` tests of the parent module.
 
@@ -346,3 +348,7 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
     }
     Profile::open(&profile, NEW_PASSWORD).unwrap();
 }
+
+mod prekey_warning;
+mod send_to_a_card;
+mod settle_exits;

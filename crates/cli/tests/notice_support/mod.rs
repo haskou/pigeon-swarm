@@ -22,8 +22,9 @@ use std::path::{Path, PathBuf};
 use pigeon_crypto::{identity_records::RecordSigner, seed::Seed};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Confirmation, DeviceAccount, DeviceFingerprint, Libp2pConnector, OwnDeviceEvents, Profile,
-    PublishRequest, RegistrationId, SEED_GROUP_LEN, begin_identity, begin_recovery,
+    Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, Libp2pConnector,
+    OwnDeviceEvents, Profile, PublishRequest, RegistrationId, SEED_GROUP_LEN, begin_identity,
+    begin_recovery,
     own_recheck::{UniformDraw, check_own_device_list},
 };
 
@@ -83,7 +84,12 @@ pub struct OneDevice {
 
 /// Starts a node that takes new identities for the network `public`.
 fn identity_node() -> (NodeProcess, String) {
-    let node = NodeProcess::spawn_with(&[
+    identity_node_with(&[])
+}
+
+/// As [`identity_node`], with `extra` flags of the node.
+pub fn identity_node_with(extra: &[&str]) -> (NodeProcess, String) {
+    let mut flags = vec![
         "--allow-new-mailboxes",
         "--max-mailboxes",
         "16",
@@ -92,7 +98,9 @@ fn identity_node() -> (NodeProcess, String) {
         "10",
         "--served-network",
         NETWORK_HEX,
-    ]);
+    ];
+    flags.extend_from_slice(extra);
+    let node = NodeProcess::spawn_with(&flags);
     let address = node.address();
     (node, address)
 }
@@ -183,6 +191,26 @@ impl SeedTexts {
 /// Creates and publishes the first device the way `create-identity` does, and
 /// returns the seed texts. The profile is closed when this returns.
 async fn create_first_device(address: &str, profile: &Path) -> SeedTexts {
+    let (identity, seed) = new_identity(profile);
+    identity
+        .publish(
+            &Libp2pConnector,
+            &PublishRequest {
+                node_address: address.to_owned(),
+                networks: vec![NETWORK.to_vec()],
+                one_time_prekeys: PREKEYS,
+            },
+            &SystemClock,
+        )
+        .await
+        .unwrap();
+    seed
+}
+
+/// Makes the first device of a new account the way `create-identity` does, up
+/// to the profile: the seed was shown and confirmed, the profile is on disk
+/// under [`PASSWORD`], and nothing was published.
+pub fn new_identity(profile: &Path) -> (DeviceIdentity, SeedTexts) {
     let mut pending = begin_identity().unwrap();
     let group = pending.confirmation_group();
     let (answer, seed) = pending
@@ -200,19 +228,7 @@ async fn create_first_device(address: &str, profile: &Path) -> SeedTexts {
     let identity = confirmed
         .open_profile(profile, PASSWORD.as_bytes())
         .unwrap();
-    identity
-        .publish(
-            &Libp2pConnector,
-            &PublishRequest {
-                node_address: address.to_owned(),
-                networks: vec![NETWORK.to_vec()],
-                one_time_prekeys: PREKEYS,
-            },
-            &SystemClock,
-        )
-        .await
-        .unwrap();
-    seed
+    (identity, seed)
 }
 
 /// The draw of the check: the first node, the only one there is.
@@ -236,13 +252,19 @@ pub fn open_first_device(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
 /// periodic check of the `sdk` does (ADR 0027 section 2.2). The notice the
 /// core raises is stored, and the event is queued on the stream of `profile`.
 pub fn check_own_list(profile: &Profile, fixture: &Fixture) {
+    observe_served_list(profile, &fixture.seed, &fixture.address);
+}
+
+/// Makes the device of `profile`, which belongs to the account of the seed
+/// text `seed_text`, fetch and observe the own `DeviceList` that the node at
+/// `address` serves, as [`check_own_list`] does.
+pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
     let account =
-        DeviceAccount::from_seed_bytes(fixture.seed.as_bytes(), RegistrationId::generate())
-            .unwrap();
+        DeviceAccount::from_seed_bytes(seed_text.as_bytes(), RegistrationId::generate()).unwrap();
     let account_id = account.account_id().unwrap();
     // The SDK gives no key out: the test plays a holder of the seed with the
     // crypto dev-dependency, as a recovery on another device would.
-    let seed = Seed::from_provisioning(fixture.seed.as_bytes()).unwrap();
+    let seed = Seed::from_provisioning(seed_text.as_bytes()).unwrap();
     let identity = seed.identity().unwrap();
     let identity_pq = seed.identity_pq().unwrap();
     let keys = RecordSigner::new(&identity, &identity_pq)
@@ -254,7 +276,7 @@ pub fn check_own_list(profile: &Profile, fixture: &Fixture) {
             profile,
             &Libp2pConnector,
             &FirstNode,
-            std::slice::from_ref(&fixture.address),
+            &[address.to_owned()],
             (&account_id, &keys),
         ))
         .unwrap();

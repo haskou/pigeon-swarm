@@ -43,7 +43,6 @@ impl<'w> MakeWriter<'w> for Capture {
 /// What `create-identity` logs at `warn` while it publishes `prekeys` one-time
 /// prekeys to a node started with `node_flags`.
 fn warnings_of_a_publication(node_flags: &[&str], prekeys: usize) -> String {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let (_node, address) = identity_node_with(node_flags);
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("new.db");

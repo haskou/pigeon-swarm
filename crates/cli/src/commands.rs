@@ -103,13 +103,6 @@ mod tests {
     use pigeon_sdk::{NoticeAnswer, ProfileError, RecoveryError};
     use zeroize::Zeroizing;
 
-    /// The fixture of the `deliver` tests (`tests/notice_support`) builds the
-    /// node binary with a nested cargo once and starts the node.
-    /// `tools/dev/nextest-groups-check.py` does not follow a `#[path]` module, so
-    /// this module names the tool itself and lands in the group `nested-cargo`.
-    #[expect(dead_code, reason = "a marker for the group check, read by no code")]
-    const FIXTURE_NESTED_TOOL: &str = "cargo";
-
     #[test]
     fn a_seed_line_that_is_not_text_is_refused_before_any_node_is_asked() {
         let args = RecoverArgs {
@@ -413,7 +406,6 @@ mod tests {
 
     #[test]
     fn the_notices_raised_while_receive_waited_come_before_the_payload() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let fixture = crate::notice_support::account_with_a_second_device();
         let (profile, events) = crate::notice_support::open_first_device(&fixture);
         crate::notice_support::check_own_list(&profile, &fixture);
@@ -437,7 +429,6 @@ mod tests {
 
     #[test]
     fn a_payload_that_differs_from_the_expected_one_prints_no_match() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let fixture = crate::notice_support::account_with_a_second_device();
         let (_profile, events) = crate::notice_support::open_first_device(&fixture);
         let mut notices = NoticeReporter::new(events);
@@ -458,7 +449,6 @@ mod tests {
 
     #[test]
     fn a_payload_that_equals_the_expected_one_prints_only_that_it_matches() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let fixture = crate::notice_support::account_with_a_second_device();
         let (_profile, events) = crate::notice_support::open_first_device(&fixture);
         let mut notices = NoticeReporter::new(events);
@@ -513,11 +503,10 @@ mod tests {
             },
             card: card_file,
         };
-        let profile = Profile::open(
+        let profile = crate::notice_support::reopen(
             &adder.first_profile,
             crate::notice_support::PASSWORD.as_bytes(),
-        )
-        .unwrap();
+        );
         let mut output = Vec::new();
         let outcome = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -529,7 +518,6 @@ mod tests {
 
     #[test]
     fn add_contact_prints_the_safety_number_and_unverified_and_stores_the_contact() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let adder = crate::notice_support::account_with_one_device();
         let contact = crate::notice_support::account_with_one_device();
         let card = card_of(&contact);
@@ -546,11 +534,10 @@ mod tests {
             output,
             format!("contact added: unverified\nsafety number: {number}\n")
         );
-        let reopened = Profile::open(
+        let reopened = crate::notice_support::reopen(
             &adder.first_profile,
             crate::notice_support::PASSWORD.as_bytes(),
-        )
-        .unwrap();
+        );
         let account = pigeon_sdk::DeviceAccount::from_seed_bytes(
             contact.seed.as_bytes(),
             pigeon_sdk::RegistrationId::generate(),
@@ -564,7 +551,6 @@ mod tests {
 
     #[test]
     fn a_refused_add_contact_prints_no_number_and_no_card_byte() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let adder = crate::notice_support::account_with_one_device();
         let node = crate::notice_support::account_with_one_device();
         // The card claims an account that the node of the card does not hold.
@@ -589,11 +575,10 @@ mod tests {
         ] {
             assert!(!error.contains(&card_text), "{error}");
         }
-        let reopened = Profile::open(
+        let reopened = crate::notice_support::reopen(
             &adder.first_profile,
             crate::notice_support::PASSWORD.as_bytes(),
-        )
-        .unwrap();
+        );
         assert!(reopened.contact(&claimed).unwrap().is_none());
         assert!(!reopened.is_correspondent(&claimed).unwrap());
     }
@@ -633,11 +618,10 @@ mod tests {
     }
 
     fn open(account: &crate::notice_support::OneDevice) -> Profile {
-        Profile::open(
+        crate::notice_support::reopen(
             &account.first_profile,
             crate::notice_support::PASSWORD.as_bytes(),
         )
-        .unwrap()
     }
 
     /// The safety number `viewer` and `contact` both show.
@@ -717,7 +701,6 @@ mod tests {
 
     #[test]
     fn verify_of_a_card_the_profile_does_not_hold_is_refused_and_reads_no_number() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let viewer = crate::notice_support::account_with_one_device();
         let stranger = account_id_of_seed(mothers::provisioning_c());
         let directory = tempfile::tempdir().unwrap();
@@ -742,7 +725,6 @@ mod tests {
 
     #[test]
     fn verify_with_a_wrong_number_writes_nothing_and_with_the_number_verifies() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let viewer = crate::notice_support::account_with_one_device();
         let contact = crate::notice_support::account_with_one_device();
         let profile = holding(&viewer, &contact);
@@ -794,7 +776,6 @@ mod tests {
 
     #[test]
     fn re_adding_a_verified_contact_prints_verified() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let viewer = crate::notice_support::account_with_one_device();
         let contact = crate::notice_support::account_with_one_device();
         let profile = holding(&viewer, &contact);
@@ -815,7 +796,6 @@ mod tests {
 
     #[test]
     fn reconfirm_of_a_changed_contact_says_the_identity_changed_and_the_number_did_not() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let viewer = crate::notice_support::account_with_one_device();
         let contact = crate::notice_support::account_with_one_device();
         let profile = holding(&viewer, &contact);
@@ -889,7 +869,6 @@ mod tests {
 
     #[test]
     fn send_to_a_changed_unverified_contact_warns_on_stderr_only() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let sender = crate::notice_support::account_with_one_device();
         let recipient = crate::notice_support::account_with_one_device();
         let profile = holding(&sender, &recipient);
@@ -906,7 +885,6 @@ mod tests {
 
     #[test]
     fn a_failed_send_to_a_changed_unverified_contact_warns_on_stderr() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let sender = crate::notice_support::account_with_one_device();
         let recipient = crate::notice_support::account_with_one_device();
         let profile = holding(&sender, &recipient);
@@ -928,7 +906,6 @@ mod tests {
 
     #[test]
     fn a_failed_send_to_a_card_of_no_held_contact_prints_no_warning() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let sender = crate::notice_support::account_with_one_device();
         // An account the node of the card does not hold: the send fails.
         let stranger = account_id_of_seed(mothers::provisioning_c());
@@ -944,7 +921,6 @@ mod tests {
     /// an account the node holds nothing of is a failed send.
     #[test]
     fn the_send_command_to_a_card_of_no_held_contact_fails() {
-        let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
         let sender = crate::notice_support::account_with_one_device();
         let stranger = account_id_of_seed(mothers::provisioning_c());
         let card = ContactCard::new(&stranger, std::slice::from_ref(&sender.address)).unwrap();

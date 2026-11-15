@@ -49,6 +49,16 @@ use crate::{
 #[path = "../tests/notice_support/mod.rs"]
 mod notice_support;
 
+/// The environment the fixture `tests/notice_support` makes and opens its
+/// profiles in for the unit tests: the one of the commands under test
+/// ([`profile::profile_environment`], the test cost in this build), so a
+/// command opens what the fixture made. `tests/notices.rs` gives the product
+/// one, because the binary it spawns opens those profiles.
+#[cfg(test)]
+fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::DraftEnvironment {
+    profile::profile_environment()
+}
+
 fn main() -> ExitCode {
     let hardening = match startup::secure_process() {
         Ok(hardening) => hardening,
@@ -224,7 +234,12 @@ fn create_identity(args: &CreateIdentityArgs) -> Result<(), Box<dyn std::error::
         profile::new_profile_password(&args.profile, args.first_run, &mut stdin, &mut notes)?;
     let confirmed = create::confirm_identity(&mut stdin, &mut seed_output, &mut notes)?;
     let identity = confirmed
-        .open_profile_with_choice(&args.profile.profile, &password, args.first_run)
+        .open_profile_with_choice_in(
+            &args.profile.profile,
+            &password,
+            args.first_run,
+            profile::profile_environment(),
+        )
         .map_err(commands::CommandError::from)?;
     tracing::info!("profile created");
     let protection = identity

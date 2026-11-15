@@ -35,10 +35,13 @@
 # cost), the raise tests of the sdk unit tests (`profile::environment::tests`,
 # `profile::tests::raise`, `profile::tests::key_protection::raise`: the test cost
 # never raises), one open of `pigeon-store` (`production_cost`) and the `pigeon-cli`
-# tests, which spawn the binary or call the product constructors. A module whose
+# tests that spawn the binary (a product build). A module whose
 # tests pass the test cost to the `_in` entries leaves the filter (holder
 # SL-HOLD-DOUBLES); of `recovery::` only the race of two activations (its window is
-# the Argon2id run) and the canary of the production tuple stay. Every other
+# the Argon2id run) and the canary of the production tuple stay. The `pigeon-cli`
+# unit tests run the commands in process at the test cost (`profile_environment`,
+# a `cfg(test)` twin; the fixture `tests/notice_support` makes its profiles in the
+# same environment there) and run outside the group. Every other
 # test of `pigeon-sdk` and `pigeon-store` runs the test cost (ADR
 # 0002 section 2.3, amendment 2026-11-10: `m` = 64 MiB, `t` = 1) outside any
 # group, in parallel with the others. A test that derives at the production cost
@@ -124,7 +127,6 @@ filter = """
 (package(pigeon-crypto) & (binary(clippy_disallowed) | binary(secret_types_ui)))
 | (package(pigeon-node) & binary(linking_gate_ui))
 | (package(pigeon-platform) & binary(factor_source_seal_ui))
-| (package(pigeon-cli) & (test(/^notices::tests::/) | test(/^commands::tests::/)))
 | (package(pigeon-cli) & binary(generator_check))
 | (package(pigeon-sdk) & (binary(linking_state_ui) | binary(f06_link_device) | binary(clippy_disallowed) | binary(key_protection_bans)))
 | (package(pigeon-sdk) & (test(/^profile::own_observation::tests::exemption::/) | test(/^profile::own_observation::tests::source::/)))
@@ -134,7 +136,7 @@ slow-timeout = { period = "60s", terminate-after = 12 }
 
 [[profile.default.overrides]]
 filter = """
-(package(pigeon-cli) & ((binary(it) & (test(/^profile::/) | test(/^kdf_slots_semantics::/) | test(/^kdf_slots::/))) | binary(create_identity_key_store) | binary(notices) | binary(recover_key_store) | test(/^profile::tests::/)))
+(package(pigeon-cli) & ((binary(it) & (test(/^profile::/) | test(/^kdf_slots_semantics::/) | test(/^kdf_slots::/))) | binary(create_identity_key_store) | binary(notices) | binary(recover_key_store)))
 | (package(pigeon-crypto) & (
     binary(os_keychain_daemon)
     | (binary(it) & (

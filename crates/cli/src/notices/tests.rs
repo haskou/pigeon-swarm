@@ -4,21 +4,13 @@
 //! tests use the fixture of `tests/notice_support`: a real node, real profiles
 //! and signatures.
 
-use pigeon_sdk::{OwnDeviceNoticeKind, Profile};
+use pigeon_sdk::OwnDeviceNoticeKind;
 
 use super::{NoticeLine, NoticeReporter, write_change};
 use crate::notice_support::{
     PASSWORD, account_with_a_second_device, check_own_list, observe_own_list, open_first_device,
     second_device_fingerprint, second_device_id,
 };
-use crate::profile::kdf_slots::exclusive_memory_lock;
-
-/// The fixture of these tests (`tests/notice_support`) builds the node binary
-/// with a nested cargo once and starts the node. `tools/dev/nextest-groups-check.py`
-/// does not follow a `#[path]` module, so this module names the tool itself and
-/// lands in the group `nested-cargo`, where one nested build runs at a time.
-#[expect(dead_code, reason = "a marker for the group check, read by no code")]
-const FIXTURE_NESTED_TOOL: &str = "cargo";
 
 const ALL_KINDS: [OwnDeviceNoticeKind; 6] = [
     OwnDeviceNoticeKind::DeviceAdded,
@@ -149,7 +141,6 @@ fn a_removed_device_is_told_it_sends_nothing_and_what_it_can_do() {
 
 #[test]
 fn a_notice_raised_while_the_stream_is_held_is_printed_when_reported() {
-    let _lock = exclusive_memory_lock();
     let fixture = account_with_a_second_device();
     let (profile, events) = observe_own_list(&fixture);
     let mut reporter = NoticeReporter::new(events);
@@ -175,12 +166,11 @@ fn a_notice_raised_while_the_stream_is_held_is_printed_when_reported() {
 
 #[test]
 fn the_pending_notices_of_a_reopened_profile_are_reported_at_unlock() {
-    let _lock = exclusive_memory_lock();
     let fixture = account_with_a_second_device();
     let (profile, events) = observe_own_list(&fixture);
     drop(events);
     drop(profile);
-    let reopened = Profile::open(&fixture.first_profile, PASSWORD.as_bytes()).unwrap();
+    let reopened = crate::notice_support::reopen(&fixture.first_profile, PASSWORD.as_bytes());
     let mut reporter = NoticeReporter::new(reopened.own_device_events().unwrap());
     let mut out = Vec::new();
 
@@ -193,9 +183,8 @@ fn the_pending_notices_of_a_reopened_profile_are_reported_at_unlock() {
 
 #[test]
 fn a_profile_with_nothing_to_report_prints_nothing() {
-    let _lock = exclusive_memory_lock();
     let fixture = account_with_a_second_device();
-    let profile = Profile::open(&fixture.first_profile, PASSWORD.as_bytes()).unwrap();
+    let profile = crate::notice_support::reopen(&fixture.first_profile, PASSWORD.as_bytes());
     let mut reporter = NoticeReporter::new(profile.own_device_events().unwrap());
     let mut out = Vec::new();
 
@@ -206,7 +195,6 @@ fn a_profile_with_nothing_to_report_prints_nothing() {
 
 #[test]
 fn a_notice_raised_while_a_command_runs_is_printed_when_it_ends_even_if_it_failed() {
-    let _lock = exclusive_memory_lock();
     let fixture = account_with_a_second_device();
     let (profile, events) = open_first_device(&fixture);
     let mut reporter = NoticeReporter::new(events);
@@ -224,7 +212,6 @@ fn a_notice_raised_while_a_command_runs_is_printed_when_it_ends_even_if_it_faile
 
 #[test]
 fn nothing_is_printed_by_the_command_around_when_nothing_was_raised() {
-    let _lock = exclusive_memory_lock();
     let fixture = account_with_a_second_device();
     let (_profile, events) = open_first_device(&fixture);
     let mut reporter = NoticeReporter::new(events);

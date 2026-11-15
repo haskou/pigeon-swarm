@@ -16,6 +16,7 @@ use pigeon_platform::{
 };
 use pigeon_sdk::{
     Profile, ProfileError, RecoveryError,
+    new_device_draft::DraftEnvironment,
     profile::{FirstRunChoice, KeyProtection, KeyStoreClass},
 };
 use zeroize::Zeroizing;
@@ -90,7 +91,8 @@ pub fn unlock_profile(args: &ProfileArgs, input: &mut Input) -> Result<Profile, 
 /// # Errors
 /// As [`unlock_profile`], less the password sources.
 fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandError> {
-    let profile = Profile::open(path, password).map_err(|error| match error {
+    let opened = Profile::open_existing_in(path, password, &profile_environment());
+    let profile = opened.map_err(|error| match error {
         ProfileError::SeedNotStored => CommandError::ProfileKeepsNoSeed,
         ProfileError::ListingUnconfirmed => CommandError::ProfileUnconfirmed {
             profile: path.to_path_buf(),
@@ -102,6 +104,29 @@ fn open_with_password(path: &Path, password: &[u8]) -> Result<Profile, CommandEr
         eprintln!("pigeon-cli: {note}");
     }
     Ok(profile)
+}
+
+/// The environment of every profile entry this crate calls: the open of
+/// `open_with_password`, the check of [`new_profile_password`], the creation
+/// of `create-identity` and the recovery of `recover` (the candidate keeps it
+/// for activate, resume, finish and give up). It is the one of the default
+/// entries of the SDK
+/// ([`DraftEnvironment::for_open`]), so a product build reads and writes key
+/// files at the product Argon2id cost and no other (ADR 0002 section 2.3,
+/// amendment 2026-11-10). It names no cost: a product build of this crate has
+/// none to give. The binary that the integration tests spawn is such a build.
+#[cfg(not(test))]
+pub(crate) fn profile_environment() -> DraftEnvironment {
+    DraftEnvironment::for_open()
+}
+
+/// The environment of the unit tests of this crate: the product one at the
+/// test cost of the same amendment (`m` = 64 MiB, `t` = 1), which only the
+/// `test-support` feature of `pigeon-crypto` can name (a dev-only edge, ADR 0004
+/// section 9). No variable, flag or file selects it: the `cfg(test)` build does.
+#[cfg(test)]
+pub(crate) fn profile_environment() -> DraftEnvironment {
+    DraftEnvironment::for_open().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy())
 }
 
 /// The T1 notice of ADR 0008 section 2.3 (the table), shown once when a profile
@@ -235,7 +260,7 @@ pub fn new_profile_password(
         Some(path) => read_password_file(path)?,
         None => ask_new_password(stdin, notes)?,
     };
-    Profile::check_new_with_choice(&args.profile, &password, choice)?;
+    Profile::check_new_with_choice_in(&args.profile, &password, choice, &profile_environment())?;
     Ok(password)
 }
 
@@ -365,7 +390,6 @@ pub(crate) mod kdf_slots;
 mod tests {
     use std::path::PathBuf;
 
-    use super::kdf_slots::exclusive_memory_lock;
     use super::*;
     use crate::{input::read_input, scripted::Scripted};
 
@@ -386,13 +410,15 @@ mod tests {
     }
 
     /// A profile of the account of [`SEED`] under [`PASSWORD`], made the way
-    /// `create-identity` and `recover` make one (the seed is kept in it), then
-    /// closed.
+    /// `create-identity` and `recover` make one (the seed is kept in it), at the
+    /// cost of [`profile_environment`] (the commands under test open it there
+    /// too), then closed.
     fn made_profile(directory: &tempfile::TempDir) {
-        let profile = Profile::open_or_create(
+        let profile = Profile::open_or_create_in(
             &directory.path().join("profile.db"),
             PASSWORD.as_bytes(),
             SEED.as_bytes(),
+            &profile_environment(),
         )
         .unwrap();
         drop(profile);
@@ -400,7 +426,6 @@ mod tests {
 
     #[test]
     fn a_password_on_standard_input_and_the_same_one_in_a_file_open_the_same_device() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
         let password_file = directory.path().join("password");
@@ -437,7 +462,6 @@ mod tests {
 
     #[test]
     fn the_account_is_the_one_the_profile_keeps_and_no_seed_is_read() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
 
@@ -462,7 +486,6 @@ mod tests {
 
     #[test]
     fn a_line_shaped_like_the_seed_of_another_account_is_message_bytes_not_a_seed() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
         let other_seed = "0bcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -478,7 +501,6 @@ mod tests {
 
     #[test]
     fn a_profile_that_another_handle_holds_open_is_refused_as_already_open() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
         let (_held, _held_notices) = open_profile(
@@ -502,7 +524,6 @@ mod tests {
 
     #[test]
     fn the_password_line_is_wiped_once_the_profile_is_open_but_the_message_stays() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
         let mut input = from_stdin(&format!("{PASSWORD}\nthe message"), true);
@@ -515,7 +536,6 @@ mod tests {
 
     #[test]
     fn the_password_line_is_wiped_when_the_profile_refuses_it_too() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
         let mut input = from_stdin("not it\nm", true);
@@ -712,7 +732,6 @@ mod tests {
 
     #[test]
     fn a_new_profile_is_refused_over_an_existing_one_before_anything_else() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
 
@@ -749,7 +768,6 @@ mod tests {
 
     #[test]
     fn a_wrong_password_is_a_profile_error() {
-        let _lock = exclusive_memory_lock();
         let directory = tempfile::tempdir().unwrap();
         made_profile(&directory);
 

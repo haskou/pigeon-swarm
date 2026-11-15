@@ -7,6 +7,10 @@
 //! Every run here fails on purpose at the contact card, which does not exist:
 //! that error comes after the profile was opened, so it proves how far the run
 //! got without needing a node.
+//!
+//! The canary of the product cost is here too: a key file the binary writes
+//! carries the production Argon2id tuple, while the unit tests of the crate open
+//! their profiles at the test cost (ADR 0002 section 2.3, amendment 2026-11-10).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -285,4 +289,77 @@ fn create_identity_refuses_an_existing_profile_before_it_shows_a_seed() {
         .map(|name| fs::read(directory.path().join(name)).unwrap())
         .collect();
     assert_eq!(before, after, "the existing profile was not touched");
+}
+
+/// The bytes of the key file before its 30-byte KDF header: the key file
+/// version (1), then the wrapped root key up to that header (version, mode,
+/// kind, flags: 4); the layout is `local_protection/format.rs` of `pigeon-crypto`.
+const KDF_HEADER_OFFSET: usize = 1 + 4;
+
+/// The mode byte of a password-only wrap, at offset 2 of the key file: the
+/// test machine has no session bus, so the profiles here are on tier T2.
+const MODE_PASSWORD_ONLY: u8 = 0x03;
+
+/// `alg`, `version`, `m` in KiB, `t` and `p` of the stored KDF header of the
+/// profile at `profile` (ADR 0002 section 2.3: `m`, `t` and `p` little-endian).
+fn stored_kdf_tuple(profile: &Path) -> (u8, u8, u32, u32, u32) {
+    let mut key_file = profile.as_os_str().to_owned();
+    key_file.push(".rootkey");
+    let bytes = fs::read(key_file).unwrap();
+    assert_eq!(bytes[2], MODE_PASSWORD_ONLY, "a password-only wrap");
+    let header = &bytes[KDF_HEADER_OFFSET..];
+    let field = |index: usize| {
+        let start = 2 + 4 * index;
+        u32::from_le_bytes(header[start..start + 4].try_into().unwrap())
+    };
+    (header[0], header[1], field(0), field(1), field(2))
+}
+
+/// The binary is a product build: the key file it writes (here the new wrap of
+/// `change-password`, which needs no node, unlike `create-identity` and
+/// `recover`) carries the production tuple of ADR 0002 section 2.3, never the
+/// test tuple its unit tests derive at (`m` = 64 MiB, `t` = 1). `m` may be
+/// above the floor of 256 MiB: an unlock at the product cost may raise it.
+#[test]
+fn a_profile_made_by_the_binary_carries_the_production_floor_header() {
+    let _lock = exclusive_memory_lock();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile.db");
+    drop(
+        pigeon_sdk::Profile::open_or_create(
+            &profile,
+            PASSWORD.as_bytes(),
+            pigeon_crypto::mothers::provisioning_a(),
+        )
+        .unwrap(),
+    );
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"))
+        .env_remove("SSLKEYLOGFILE")
+        .env("NO_COLOR", "1")
+        .args(["change-password", "--profile"])
+        .arg(&profile)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("cannot start pigeon-cli");
+    let mut pipe = child.stdin.take().unwrap();
+    pipe.write_all(format!("{PASSWORD}\nnew PS392-PASSWORD-MARKER password\n").as_bytes())
+        .unwrap();
+    drop(pipe);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", stderr_of(&output));
+    assert_no_secret_in(&output);
+
+    let (algorithm, argon2_version, memory_kib, passes, lanes) = stored_kdf_tuple(&profile);
+    assert_eq!(
+        (algorithm, argon2_version, passes, lanes),
+        (1, 0x13, 3, 4),
+        "Argon2id 0x13, t = 3, p = 4"
+    );
+    assert!(
+        memory_kib >= 262_144,
+        "m = {memory_kib} KiB is below the floor"
+    );
 }

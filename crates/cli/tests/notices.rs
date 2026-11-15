@@ -30,6 +30,13 @@ use notice_support::{
     second_device_id,
 };
 
+/// The environment `notice_support` makes and opens its profiles in here: the
+/// one of the default entries, at the product cost, because the binary these
+/// tests spawn is a product build and refuses a key file at the test cost.
+fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::DraftEnvironment {
+    pigeon_sdk::new_device_draft::DraftEnvironment::for_open()
+}
+
 const MISSING_CARD: &str = "/nonexistent/ps805.card";
 const NETWORK_HEX: &str = "7075626c6963";
 /// The sentence every notice carries (ADR 0027 section 2.4).

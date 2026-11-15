@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Test-only: an account whose first device has a change to report (card
 //! PS-805). A real `pigeon-node` serves the account; its first device is made
-//! and published through the `sdk` (Argon2id at its production cost, real
-//! signatures); a second device recovers from the seed and lists itself, so the
+//! and published through the `sdk` (real Argon2id, real signatures); a second device recovers from the seed and lists itself, so the
 //! `DeviceList` the node serves differs from the one the first device knows. The
 //! first device then observes the served list through the public check of the
 //! `sdk`, which is how the core raises a notice. The `cli` is not involved in
 //! raising it.
 //!
 //! One copy serves the integration tests (`tests/notices.rs`) and the unit
-//! tests of `src/notices.rs` (`#[path]`, as `kdf_slots` is shared).
+//! tests of `src/notices.rs` (`#[path]`, as `kdf_slots` is shared). Every
+//! profile here is made and opened in the environment the including crate root
+//! names (`notice_fixture_environment`): the unit tests, which run the commands
+//! in process, give the test cost of the commands; `tests/notices.rs`, which
+//! spawns the product binary, gives the product cost (ADR 0002 section 2.3,
+//! amendment 2026-11-10).
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111).
@@ -23,9 +27,10 @@ use pigeon_crypto::{identity_records::RecordSigner, seed::Seed};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, Libp2pConnector,
-    OwnDeviceEvents, Profile, PublishRequest, RegistrationId, SEED_GROUP_LEN, begin_identity,
-    begin_recovery,
+    OwnDeviceEvents, Profile, PublishRequest, RecoveryCandidate, RegistrationId, SEED_GROUP_LEN,
+    begin_identity,
     own_recheck::{UniformDraw, check_own_device_list},
+    recovery::begin_recovery_in,
 };
 
 use self::node_process::NodeProcess;
@@ -134,9 +139,7 @@ pub fn account_with_a_second_device() -> Fixture {
         let seed = create_first_device(&address, &first_profile)
             .await
             .canonical;
-        let candidate = begin_recovery(&Libp2pConnector, &address, &seed)
-            .await
-            .unwrap();
+        let candidate = recovery_of(&address, &seed).await;
         candidate
             .activate(
                 &Libp2pConnector,
@@ -157,6 +160,25 @@ pub fn account_with_a_second_device() -> Fixture {
         second_profile,
         directory,
     }
+}
+
+/// Opens the profile at `path` with `password` in the environment of the
+/// fixture, as a command of the including crate would.
+pub fn reopen(path: &Path, password: &[u8]) -> Profile {
+    Profile::open_existing_in(path, password, &super::notice_fixture_environment()).unwrap()
+}
+
+/// The recovery candidate of `seed_text` on the node at `address`, in the
+/// environment of the fixture: every profile it makes is at that cost.
+pub async fn recovery_of(address: &str, seed_text: &str) -> RecoveryCandidate {
+    begin_recovery_in(
+        &Libp2pConnector,
+        address,
+        seed_text,
+        super::notice_fixture_environment(),
+    )
+    .await
+    .unwrap()
 }
 
 /// The seed of a new account in the two spellings the CLI deals with (spec
@@ -226,7 +248,11 @@ pub fn new_identity(profile: &Path) -> (DeviceIdentity, SeedTexts) {
         panic!("the asked group was refused");
     };
     let identity = confirmed
-        .open_profile(profile, PASSWORD.as_bytes())
+        .open_profile_in(
+            profile,
+            PASSWORD.as_bytes(),
+            super::notice_fixture_environment(),
+        )
         .unwrap();
     (identity, seed)
 }
@@ -243,7 +269,7 @@ impl UniformDraw for FirstNode {
 /// Opens the first device's profile and takes its event stream, which holds
 /// the report of the pending notices (the stream a front end reads at unlock).
 pub fn open_first_device(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
-    let profile = Profile::open(&fixture.first_profile, PASSWORD.as_bytes()).unwrap();
+    let profile = reopen(&fixture.first_profile, PASSWORD.as_bytes());
     let events = profile.own_device_events().unwrap();
     (profile, events)
 }
@@ -293,15 +319,14 @@ pub fn observe_own_list(fixture: &Fixture) -> (Profile, OwnDeviceEvents) {
 /// The fingerprint text of the second device's key, as the device itself
 /// shows it: read from its own profile.
 pub fn second_device_fingerprint(fixture: &Fixture) -> String {
-    let profile = Profile::open(&fixture.second_profile, PASSWORD.as_bytes()).unwrap();
+    let profile = reopen(&fixture.second_profile, PASSWORD.as_bytes());
     let key = profile.device().auth_key().public_key().unwrap();
     DeviceFingerprint::of(&key).to_string()
 }
 
 /// The device id the second device was listed under.
 pub fn second_device_id(fixture: &Fixture) -> u8 {
-    Profile::open(&fixture.second_profile, PASSWORD.as_bytes())
-        .unwrap()
+    reopen(&fixture.second_profile, PASSWORD.as_bytes())
         .device_id()
         .get()
 }

@@ -26,7 +26,6 @@ fn card_of(account: &OneDevice) -> ContactCard {
 
 #[test]
 fn a_send_to_a_published_contact_card_delivers_and_ends_ok() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let sender = account_with_one_device();
     let recipient = account_with_one_device();
     let folder = tempfile::tempdir().unwrap();
@@ -43,7 +42,7 @@ fn a_send_to_a_published_contact_card_delivers_and_ends_ok() {
         card_out: None,
     };
     let input = read_input(&b"a message for the recipient"[..], false).unwrap();
-    let profile = Profile::open(&sender.first_profile, PASSWORD.as_bytes()).unwrap();
+    let profile = crate::notice_support::reopen(&sender.first_profile, PASSWORD.as_bytes());
 
     let outcome = run(send(&sending, &input, profile));
 

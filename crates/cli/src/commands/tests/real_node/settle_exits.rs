@@ -9,9 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::{
-    Libp2pConnector, begin_recovery, directory::DirectoryClient, port::DirectoryConnector,
-};
+use pigeon_sdk::{Libp2pConnector, directory::DirectoryClient, port::DirectoryConnector};
 
 use super::*;
 use crate::notice_support::observe_served_list;
@@ -50,12 +48,8 @@ fn profile_files_in(directory: &tempfile::TempDir) -> Vec<String> {
 fn unconfirmed_leftover(account: &OneDevice, profile: &Path) {
     let other = tempfile::tempdir().unwrap();
     let error = run(async {
-        let late = begin_recovery(&Libp2pConnector, &account.address, &account.seed)
-            .await
-            .unwrap();
-        let first = begin_recovery(&Libp2pConnector, &account.address, &account.seed)
-            .await
-            .unwrap();
+        let late = crate::notice_support::recovery_of(&account.address, &account.seed).await;
+        let first = crate::notice_support::recovery_of(&account.address, &account.seed).await;
         drop(
             first
                 .activate(
@@ -90,10 +84,8 @@ fn stuck_profile(account: &OneDevice) -> (tempfile::TempDir, PathBuf) {
     );
     let (_backup, copy) = backup_of(&profile);
     run(async {
-        let candidate = begin_recovery(&Libp2pConnector, &account.address, &account.seed)
-            .await
-            .unwrap();
-        let restored = Profile::open(&copy, NEW_PASSWORD).unwrap();
+        let candidate = crate::notice_support::recovery_of(&account.address, &account.seed).await;
+        let restored = crate::notice_support::reopen(&copy, NEW_PASSWORD);
         let authorization = restored.authorize(NEW_PASSWORD).unwrap();
         let mut node = DirectoryClient::new(
             Libp2pConnector
@@ -118,7 +110,6 @@ fn stuck_profile(account: &OneDevice) -> (tempfile::TempDir, PathBuf) {
 
 #[test]
 fn recover_give_up_of_an_unconfirmed_leftover_says_the_profile_was_removed_and_removes_it() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("phone.db");
@@ -152,7 +143,6 @@ fn recover_give_up_of_an_unconfirmed_leftover_says_the_profile_was_removed_and_r
 
 #[test]
 fn a_stuck_profile_is_not_given_up_without_accept_data_loss_and_nothing_is_changed() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let (directory, profile) = stuck_profile(&account);
     let before = files_in(&directory);
@@ -177,19 +167,18 @@ fn a_stuck_profile_is_not_given_up_without_accept_data_loss_and_nothing_is_chang
     );
     assert!(!shown.contains("The profile was removed"), "{shown}");
     assert_eq!(files_in(&directory), before, "the profile is untouched");
-    Profile::open(&profile, NEW_PASSWORD).unwrap();
+    crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
 #[test]
 fn a_stuck_profile_whose_key_the_node_serves_revoked_is_removed_with_accept_data_loss() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let (directory, profile) = stuck_profile(&account);
     // The device learns of the revocation the way it does at its next check of
     // the own list: the exit then signs nothing and removes the profile on the
     // list the node serves.
     {
-        let opened = Profile::open(&profile, NEW_PASSWORD).unwrap();
+        let opened = crate::notice_support::reopen(&profile, NEW_PASSWORD);
         observe_served_list(&opened, &account.seed, &account.address);
     }
     let mut accepting = args(&account, profile.clone(), RecoverMode::GiveUp);

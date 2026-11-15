@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `recover`, `recover --finish`, `recover --give-up` and `recover --resume` against a real
 //! `pigeon-node`, with real seeds, records, signatures and profiles (Argon2id at
-//! its production cost). The giving up of a leftover and of a stuck profile is in
-//! `settle_exits`, `send` in `send_to_a_card` and the warning of `create-identity`
-//! about rejected prekeys in `prekey_warning`. The fixture is `tests/notice_support`; the module is in
-//! the nested-cargo group of `.config/nextest.toml` because it starts the node
-//! binary with a nested cargo, like the `deliver` tests of the parent module.
+//! the test cost of the commands, `profile_environment`). The giving up of a leftover
+//! and of a stuck profile is in `settle_exits`, `send` in `send_to_a_card` and the
+//! warning of `create-identity` about rejected prekeys in `prekey_warning`. The fixture
+//! is `tests/notice_support`, which starts the prebuilt node (`PIGEON_NODE_BIN`) and
+//! makes its profiles at the same cost.
 
-use pigeon_sdk::{DeviceAccount, Profile, RegistrationId};
+use pigeon_sdk::{DeviceAccount, RegistrationId};
 
 use super::super::{CommandError, finish, give_up, recover, resume};
 use crate::{
@@ -17,13 +17,6 @@ use crate::{
 };
 use pigeon_sdk::{RecoveryError, error::SdkError};
 use zeroize::Zeroizing;
-
-/// The fixture starts the node binary with a nested cargo (`notice_support`,
-/// through a `#[path]` module that `tools/dev/nextest-groups-check.py` does not
-/// follow), so this module names the tool itself and lands in the group
-/// `nested-cargo`, like `commands::tests`.
-#[expect(dead_code, reason = "a marker for the group check, read by no code")]
-const FIXTURE_NESTED_TOOL: &str = "cargo";
 
 /// The password of the profiles these tests make. Distinct from the fixture's
 /// own, so a test that uses the wrong one is plain to see.
@@ -87,7 +80,6 @@ fn files_in(directory: &tempfile::TempDir) -> Vec<String> {
 
 #[test]
 fn a_seed_with_a_typo_finds_no_account_shows_nothing_and_makes_no_profile() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let recovering = args(
@@ -115,7 +107,6 @@ fn a_seed_with_a_typo_finds_no_account_shows_nothing_and_makes_no_profile() {
 
 #[test]
 fn the_account_is_shown_before_the_profile_is_made_even_when_making_it_fails() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     // A profile in a folder that does not exist cannot be made, after the
@@ -143,7 +134,6 @@ fn the_account_is_shown_before_the_profile_is_made_even_when_making_it_fails() {
 
 #[test]
 fn a_recovery_shows_the_account_and_makes_a_profile_that_opens_with_the_password() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("phone.db");
@@ -163,12 +153,11 @@ fn a_recovery_shows_the_account_and_makes_a_profile_that_opens_with_the_password
     assert!(shown.contains(&account_id_text(&account)), "{shown}");
     assert!(!shown.contains(&account.seed), "the seed is never shown");
     assert!(!shown.contains(&account.checked_seed), "{shown}");
-    Profile::open(&profile, NEW_PASSWORD).unwrap();
+    crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
 #[test]
 fn finishing_and_giving_up_a_profile_that_is_confirmed_are_refused_and_keep_it() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("phone.db");
@@ -198,7 +187,7 @@ fn finishing_and_giving_up_a_profile_that_is_confirmed_are_refused_and_keep_it()
     for error in [finishing, giving_up] {
         assert!(matches!(error, CommandError::ListingConfirmed), "{error}");
     }
-    Profile::open(&profile, NEW_PASSWORD).unwrap();
+    crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
 /// One more one-time prekey than a batch holds (the limit of `--one-time-prekeys`):
@@ -226,7 +215,6 @@ fn recovery_that_stopped_at_the_bundle_step(
 
 #[test]
 fn recover_resume_ends_a_recovery_whose_bundle_step_stopped() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("phone.db");
@@ -249,12 +237,11 @@ fn recover_resume_ends_a_recovery_whose_bundle_step_stopped() {
     assert!(shown.contains(&account_id_text(&account)), "{shown}");
     assert!(shown.contains("no device list is signed"), "{shown}");
     assert!(!shown.contains(&account.seed), "the seed is never shown");
-    Profile::open(&profile, NEW_PASSWORD).unwrap();
+    crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
 #[test]
 fn recover_resume_on_a_finished_profile_sends_nothing() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("phone.db");
@@ -284,12 +271,11 @@ fn recover_resume_on_a_finished_profile_sends_nothing() {
         ),
         "{error}"
     );
-    Profile::open(&profile, NEW_PASSWORD).unwrap();
+    crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
 #[test]
 fn the_confirmed_listing_refusal_and_the_kept_profile_message_name_recover_resume() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("phone.db");
@@ -311,7 +297,6 @@ fn the_confirmed_listing_refusal_and_the_kept_profile_message_name_recover_resum
 
 #[test]
 fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
-    let _lock = crate::profile::kdf_slots::exclusive_memory_lock();
     let account = account_with_one_device();
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("phone.db");
@@ -346,7 +331,7 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
             "{error}"
         );
     }
-    Profile::open(&profile, NEW_PASSWORD).unwrap();
+    crate::notice_support::reopen(&profile, NEW_PASSWORD);
 }
 
 mod prekey_warning;

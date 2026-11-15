@@ -95,12 +95,14 @@ pub(super) async fn find_account(
     notes: &mut impl std::io::Write,
 ) -> Result<(RecoveryCandidate, String), CommandError> {
     let text = std::str::from_utf8(&typed_seed).map_err(|_| CommandError::SeedNotText)?;
-    let candidate = pigeon_sdk::begin_recovery(&Libp2pConnector, &args.node, text)
-        .await
-        .map_err(|error| match error {
-            RecoveryError::Seed(_) => CommandError::SeedRefused(error),
-            other => CommandError::Recovery(other),
-        })?;
+    let environment = crate::profile::profile_environment();
+    let candidate =
+        pigeon_sdk::recovery::begin_recovery_in(&Libp2pConnector, &args.node, text, environment)
+            .await
+            .map_err(|error| match error {
+                RecoveryError::Seed(_) => CommandError::SeedRefused(error),
+                other => CommandError::Recovery(other),
+            })?;
     drop(typed_seed);
     let account_id = hex::encode(candidate.account_id().as_bytes());
     tracing::info!(account_id = %account_id, "account found on the node");

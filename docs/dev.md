@@ -386,6 +386,11 @@ Definition of Done, step 2):
   dependents: its output says so, and it is not review evidence.
 - **Review mode**, `./dev just ci-crate-review <package>...` (below): the dependents'
   tests, once, by the reviewer, on a forced rebuild.
+- **Group mode**, `just ci-crate-group <package>...` and `just ci-crate-group-no-guards <package>...`
+  (only `just group-run` calls them, "Order, gates and the mutants" item 4): owner mode without the
+  `test` stage, because the `ci-crate-review` stage of the same run runs a superset of it; the second also
+  without `guards`, when the same run runs the full `just guards` and `just ci-selftest`. A direct
+  `just ci-crate` and `just ci-crate-plan` keep every stage.
 
 Owner mode checks the packages you name and everything that depends on them:
 
@@ -1461,8 +1466,11 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    for a daemon scope) must list at least one test and no `cross_namespace` (the host-only test; the filter of G-M13-9 6d selected it
    and failed its baseline after 1 h 45 min).
 4. The gates, in this order: `just deny offline` and `just shellcheck` (when selected) beside the rest, because they read no build
-   output; the card tier `just ci-crate <packages>` (fmt, clippy, members, the named packages' tests, doc, `guards-card`, `reuse`, `flows`,
-   and `product`, `wasm`, `secret-service` when the closure selects them); `just guards` and `just ci-selftest`; `just fuzz-check full offline`;
+   output; the card tier `just ci-crate-group <packages>` (fmt, clippy, members, doc, `guards-card`, `reuse`, `flows`,
+   and `product`, `wasm`, `secret-service` when the closure selects them: the stages of `just ci-crate` without `test`, because
+   `ci-crate-review` below runs a superset of it, and without `guards-card` too, as `ci-crate-group-no-guards`, when `just guards`
+   and `just ci-selftest` run in the same run, because the full `guards` holds the self-tests, the scan and the keylint of
+   `guards-card` and `ci-selftest` runs the selector self-test); `just guards` and `just ci-selftest`; `just fuzz-check full offline`;
    `just clippy` when every member is selected; with no crate in the diff `reuse`, `flows`, `just card-always-on` and `guards-card` stand in for the card tier,
    and for a diff of documents only `reuse`, `flows` and `just card-doc-readers`;
    the acceptance rows (`accept-<card>-<id>`); `just ci-crate-review <packages>` (the dependents' tests on a forced rebuild, the one test pass

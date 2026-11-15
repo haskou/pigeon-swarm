@@ -113,6 +113,15 @@ ci-crate +packages: (_card-tier "owner" packages)
 # Prints the crates, the stages and the command of each stage that `ci-crate` would run, runs nothing.
 ci-crate-plan +packages: (_card-tier "plan" packages)
 
+# Card tier, group mode (PS-1268): the stages `group-run` runs for the crates of the diff, with no `test` stage, because
+# `ci-crate-review` of the same run runs a superset of it: `rdeps(<package>)` contains `package(<package>)`, and both
+# expressions carry `card_always_on` (docs/dev.md "Order, gates and the mutants", item 4). `ci-crate-group-no-guards` is the
+# same without the `guards` stage, for a run whose full `guards` and `ci-selftest` stages run too (the keylint of
+# `guards-card` is the keylint of `guards`). Direct `ci-crate` runs both, as before; only `group-run` calls these two.
+ci-crate-group +packages: (_card-tier "group" packages)
+
+ci-crate-group-no-guards +packages: (_card-tier "group-no-guards" packages)
+
 # Card tier, review mode (PS-953): the dependents' tests, once, by the reviewer, on a forced rebuild: the clean of
 # `ci-crate-clean-only` (every package whose source is null, with a post-check), then nextest `rdeps(<package>)`
 # plus the always-on tests with --no-fail-fast and --no-tests=fail, then clippy on the named packages. Name every
@@ -120,7 +129,8 @@ ci-crate-plan +packages: (_card-tier "plan" packages)
 # `./dev just ci-crate-review pigeon-store pigeon-sdk`.
 ci-crate-review +packages: (_card-tier "review" packages)
 
-# The runner behind the three recipes above (SL-HOLD-PS1188 K5, K6, K8). `mode` is owner, review or plan. The
+# The runner behind the recipes above (SL-HOLD-PS1188 K5, K6, K8). `mode` is owner, review, plan, group or group-no-guards
+# (the last two: owner mode without the `test` stage, and the second also without `guards`; `group-run` only). The
 # packages are checked against the workspace members and their closure is read from `cargo tree` before any stage
 # starts: no package, an unknown name or a failing `cargo tree` exits 2 with no stage started, never with fewer
 # stages. The stages come from the closure and never from an argument: `product` when crypto, platform, node or cli
@@ -170,7 +180,11 @@ _card-tier mode packages:
     fi
     if listed pigeon-platform "${clippy_set[@]}"; then stages+=(clippy-wasm); fi
     if [[ $mode != review ]]; then
-        stages+=(members test doc guards reuse flows)
+        stages+=(members)
+        if [[ $mode != group* ]]; then stages+=(test); fi
+        stages+=(doc)
+        if [[ $mode != group-no-guards ]]; then stages+=(guards); fi
+        stages+=(reuse flows)
         if has_any pigeon-crypto pigeon-platform pigeon-node pigeon-cli; then stages+=(product); fi
         if has_any pigeon-crypto pigeon-platform; then stages+=(wasm); fi
         if has_any pigeon-crypto pigeon-platform pigeon-sdk pigeon-cli; then stages+=(secret-service); fi
@@ -195,7 +209,7 @@ _card-tier mode packages:
         exit 0
     fi
     # Before the first stage: a missing tool is a stop, not a late red stage, and no stage is skipped.
-    if [[ $mode == owner ]]; then
+    if [[ $mode != review ]]; then
         missing=0
         for stage in "${stages[@]}"; do
             case $stage in
@@ -220,6 +234,9 @@ _card-tier mode packages:
     echo "ci-crate: stages: ${stages[*]}"
     if [[ $mode == review ]]; then
         echo "ci-crate-review: given: ${given[*]}; the clean removes the build output and fingerprints of every package first, then the dependents' tests and clippy on the given crates; the result binds this tree: a source edit after this run means a rerun"
+    elif [[ $mode == group* ]]; then
+        echo "ci-crate: group mode: no test stage (the stage card-review of the same group run runs the tests of the named packages and their dependents)"
+        if [[ $mode == group-no-guards ]]; then echo "ci-crate: group mode: no guards stage (the stage guards of the same group run is the full one)"; fi
     else
         echo "ci-crate: owner mode: the tests of the dependents are NOT run and this is not review evidence (the reviewer runs just ci-crate-review)"
     fi
@@ -543,7 +560,9 @@ _group-accept pkgs filter mode: node-prebuild
 # `DEV_MIN_FREE_GB`, no `/runs` or an existing run directory, before any stage. Order (docs/dev.md "Stage order and
 # the group volume"): tree hash; preflight of the per-card input; the selection, which refuses a tree whose diff against
 # `pigeonBase` is untrusted or leaves the cards' `paths.list`; the sweep; the scope check; the gates (card tier
-# of the crates the diff touches, the extras its paths select, the acceptance rows, `ci-crate-review`,
+# of the crates the diff touches without its `test` stage (`ci-crate-group`; `ci-crate-review` runs a superset of it) and, when the
+# full `guards` and `ci-selftest` run too, without its `guards` stage (`ci-crate-group-no-guards`), the extras its paths select,
+# the acceptance rows, `ci-crate-review`,
 # with `deny` and `shellcheck` beside them; for a diff of documents only, `reuse`, `flows` and `card-doc-readers`); then,
 # only when every gate is green and the disk holds the floor, the
 # generated scopes and the hand lists, a sweep before each; the closing sweep; tree hash. A diff that selects every member
@@ -758,7 +777,10 @@ group-run +cards:
         fi
     fi
     if [[ ${#packages[@]} -gt 0 ]]; then
-        run_stage gate card-tier -- "${just_cmd[@]}" ci-crate "${packages[@]}"
+        # No `test` stage: `card-review` below runs a superset of it. No `guards` stage when the full `guards` and `ci-selftest` run
+        # below (`guards_full`): the keylint is the slow part of both, and the full `guards` holds every check of `guards-card`.
+        if [[ $guards_full -eq 1 ]]; then card_tier=ci-crate-group-no-guards; else card_tier=ci-crate-group; fi
+        run_stage gate card-tier -- "${just_cmd[@]}" "$card_tier" "${packages[@]}"
     elif [[ $docs_only -eq 1 ]]; then
         # Every changed path is a document (SL-HOLD-PS1228 D2): the document checks and the tests that read a document. No crate
         # changed and no guard reads a document (a doc path that the guard-family table sends to self-tests or keylint, today
@@ -970,9 +992,9 @@ test-split-check:
         exit 1
     fi
 
-# Unit and integration tests; an empty workspace passes. nextest runs 4 tests at a
-# time, with at most 2 real-Argon2id tests and 1 nested-cargo test among them
-# (.config/nextest.toml, PS-633). The checker first fails when a heavy test is not
+# Unit and integration tests; an empty workspace passes. The thread cap and the caps of the
+# test groups (the real-Argon2id tests, the nested-cargo tests) are the values of
+# `.config/nextest.toml` (PS-633), the only place that holds them. The checker first fails when a heavy test is not
 # in its group; its own tests are in `ci-selftest`. The node is built first, then
 # the pass `ci` runs every test outside the `nested-cargo` group and `ui` the
 # ones inside it (PS-1126): together they are the whole workspace, which the split

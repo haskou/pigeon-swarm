@@ -278,6 +278,38 @@ pub enum GrantRefusal {
     NetworkNotListed,
 }
 
+/// Why a verify or a reconfirm of a contact did not change its trust state
+/// (spec section 3.2, "Verification"; flow F09). No variant carries a digit of
+/// the typed number, a key or an account.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TrustError {
+    /// The profile holds no contact for the account: a number is compared with
+    /// the keys the profile pinned, so there is nothing to compare with.
+    #[error("the profile holds no contact for this account")]
+    NotAContact,
+    /// The typed number is not the safety number of this account and the
+    /// contact. Nothing was written.
+    #[error("the typed number is not the safety number of this contact")]
+    NumberMismatch,
+    /// The contact is marked changed: only a reconfirm clears the mark, never a
+    /// verify (an explicit intent about a changed identity is its own command).
+    #[error("the identity of this contact changed; reconfirm it instead of verifying it")]
+    ReconfirmRequired,
+    /// A reconfirm of a contact that is not marked changed: there is nothing to
+    /// reconfirm.
+    #[error("the identity of this contact is not marked as changed")]
+    NotChanged,
+    /// The trust state of the contact changed between the read and the write
+    /// (another handle marked or verified it): nothing was written and the mark
+    /// is kept. Read the state again and decide again.
+    #[error("the trust state of this contact changed meanwhile; try again")]
+    Retry,
+    /// The contact or the trust record could not be read, or the safety number
+    /// could not be derived.
+    #[error(transparent)]
+    Sdk(#[from] SdkError),
+}
+
 impl SdkError {
     /// The error of signing an own list (`pigeon_core::own_list::sign_own_list`):
     /// a record that cannot be built is the own record's fault, as before the

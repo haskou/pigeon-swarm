@@ -134,8 +134,8 @@ pub use pigeon_proto::identity_records::NetworkId;
 pub use pigeon_store::device_state::DeviceState;
 pub use pigeon_store::own_device_notices::{ChangeId, NoticeId, StoredNotice};
 pub use profile::{
-    AuthorizationError, AuthorizationMethod, InboxError, InboxOutcome, MessageSender, Profile,
-    ProfileError, UserAuthorization,
+    AuthorizationError, AuthorizationMethod, ContactTrust, InboxError, InboxOutcome, MessageSender,
+    Profile, ProfileError, UserAuthorization,
     own_exit::OwnExitError,
     own_observation::{AnswerError, OwnDeviceEvent, OwnDeviceEvents},
     pending_publication::PublicationStatus,

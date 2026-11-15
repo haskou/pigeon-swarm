@@ -22,8 +22,10 @@
 //!
 //! One account has one name, computed from the typed `AccountId`; the name is
 //! never parsed back. The value is exactly one format byte: format 1 means
-//! "accepted" and carries nothing else. A later state of the record (trust,
-//! conflict) is a new format byte, never a reused field. A value that is not
+//! "accepted" and carries nothing else. The trust state of a contact (verified,
+//! changed) is not a later format of this record but a record of its own, in
+//! [`trust`]: it must be written for a contact that is not a correspondent, and
+//! this record stays the one authorization reads. A value that is not
 //! exactly the one byte of format 1 is refused whole
 //! ([`StoreError::CorrespondentMalformed`]): it is never read as "not a
 //! correspondent" and never written over, so damage fails closed (no grant is
@@ -42,6 +44,8 @@
 //! of bytes that are no real account matches nothing: [`contains`] is asked
 //! only with the id of a key a message proved, and the name is the hex of the
 //! account id, so no other account can read such a record.
+
+pub mod trust;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 

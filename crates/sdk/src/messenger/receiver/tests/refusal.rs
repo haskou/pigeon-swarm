@@ -251,6 +251,8 @@ fn every_store_refusal_is_classed_as_the_holder_table_says() {
         StoreError::ReceivedGrantConflict,
         StoreError::ReceivedGrantChanged,
         StoreError::CorrespondentMalformed,
+        StoreError::TrustMalformed,
+        StoreError::TrustChanged,
         StoreError::SeenBaseKeyMalformed,
         StoreError::SeenBaseKeyStored,
         StoreError::NodePeerIdInvalid,

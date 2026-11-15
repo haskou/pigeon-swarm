@@ -275,6 +275,14 @@ pub enum StoreError {
     /// never read as "not a correspondent" nor overwritten: no grant goes out (ADR 0021 2.5).
     #[error("the accepted correspondent record is malformed")]
     CorrespondentMalformed,
+    /// A stored trust record is not canonical (spec section 3.2): never read as "unverified" nor
+    /// overwritten.
+    #[error("the contact trust record is malformed")]
+    TrustMalformed,
+    /// The trust record moved between the read and the write of a compare-and-swap; nothing was
+    /// written.
+    #[error("the contact trust record changed since it was read")]
+    TrustChanged,
     /// A stored seen-base-key record is not the one format byte the store writes (ADR 0011 section
     /// 2.6, "Replay and delivery order"): never read as "not seen" nor written over.
     #[error("the seen base key record is malformed")]
@@ -388,17 +396,4 @@ pub enum StoreError {
     Io(std::io::ErrorKind),
 }
 
-impl From<std::io::Error> for StoreError {
-    fn from(error: std::io::Error) -> Self {
-        Self::Io(error.kind())
-    }
-}
-
-impl From<rusqlite::Error> for StoreError {
-    fn from(error: rusqlite::Error) -> Self {
-        match error {
-            rusqlite::Error::SqliteFailure(failure, _) => Self::Sqlite(failure.extended_code),
-            _ => Self::SqliteDriver,
-        }
-    }
-}
+mod conversions;

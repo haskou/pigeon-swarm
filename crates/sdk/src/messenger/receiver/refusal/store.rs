@@ -73,6 +73,8 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
         | StoreError::ReceivedGrantConflict
         | StoreError::ReceivedGrantChanged
         | StoreError::CorrespondentMalformed
+        | StoreError::TrustMalformed
+        | StoreError::TrustChanged
         | StoreError::SeenBaseKeyMalformed
         | StoreError::SeenBaseKeyStored
         | StoreError::NodePeerIdInvalid

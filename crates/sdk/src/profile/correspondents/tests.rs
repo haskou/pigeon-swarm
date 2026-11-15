@@ -3,7 +3,9 @@
 //! section 2.8.2): a real profile on a `SQLCipher` file, contacts accepted from
 //! really signed records, and the set read through
 //! [`Profile::carried_correspondents`]. Only the contacts that are accepted
-//! correspondents are carried, and damage is reported, never copied.
+//! correspondents are carried, and damage is reported, never copied. A contact
+//! with a trust record (verified, changed, acknowledged) is not carried either,
+//! and is counted (spec section 3.8.7).
 
 use std::{
     fmt::Write as _,
@@ -15,12 +17,15 @@ use pigeon_crypto::{
     account::AccountId, clock::Clock, device_auth::DeviceAuthKey, registration_id::RegistrationId,
 };
 
+use pigeon_store::correspondents::trust::PqKeyBytes;
+
 use crate::profile::Profile;
 
 const OWNER_SEED: &[u8; 64] = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr";
 const ALICE_SEED: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 const BOB_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
 const CAROL_SEED: &[u8; 64] = b"carolcarolcarolcarolcarolcarolcarolcarolcarolcarolcarolcarol0123";
+const DAVID_SEED: &[u8; 64] = b"daviddaviddaviddaviddaviddaviddaviddaviddaviddaviddaviddavid0123";
 const PASSWORD: &str = "correspondents test password";
 
 struct TestClock;
@@ -192,4 +197,86 @@ fn the_carried_accounts_are_strictly_ascending_whatever_the_order_they_were_acce
     assert_eq!(accounts.len(), 3);
     assert!(accounts.is_sorted_by(|left, right| left < right));
     assert_eq!(skipped, 0);
+}
+
+/// The ML-DSA-65 key of the account of `seed`, as the key of another identity.
+fn pq_key_of(seed: &[u8; 64]) -> PqKeyBytes {
+    *Account::from_seed_bytes(seed, RegistrationId::generate())
+        .unwrap()
+        .identity_pq()
+        .unwrap()
+        .public_key()
+        .unwrap()
+        .as_bytes()
+}
+
+/// A correspondent that is a contact, accepted as the user would.
+fn correspondent(owner: &Owner, seed: &[u8; 64]) -> AccountId {
+    let account = owner.contact(seed);
+    owner.profile.add_correspondent(&account).unwrap();
+    account
+}
+
+#[test]
+fn a_verified_or_changed_contact_is_not_carried_and_is_counted() {
+    let owner = Owner::new();
+    let plain = correspondent(&owner, ALICE_SEED);
+    let verified = correspondent(&owner, BOB_SEED);
+    let changed = correspondent(&owner, CAROL_SEED);
+    let verified_and_changed = correspondent(&owner, DAVID_SEED);
+    owner
+        .profile
+        .set_trust_state_for_tests(&verified, true, None, None);
+    let key = pq_key_of(OWNER_SEED);
+    owner
+        .profile
+        .set_trust_state_for_tests(&changed, false, Some(&key), None);
+    owner
+        .profile
+        .set_trust_state_for_tests(&verified_and_changed, true, Some(&key), None);
+
+    let (accounts, skipped) = owner.carried();
+
+    assert_eq!(accounts, vec![*plain.as_bytes()]);
+    assert_eq!(skipped, 3, "each excluded contact is counted, never silent");
+}
+
+#[test]
+fn a_contact_with_an_acknowledged_change_is_not_carried_and_is_counted() {
+    let owner = Owner::new();
+    let acknowledged = correspondent(&owner, ALICE_SEED);
+    let key = pq_key_of(OWNER_SEED);
+    owner
+        .profile
+        .set_trust_state_for_tests(&acknowledged, true, None, Some(&key));
+
+    assert_eq!(owner.carried(), (Vec::new(), 1));
+}
+
+#[test]
+fn a_malformed_trust_record_is_not_carried_and_is_counted() {
+    let owner = Owner::new();
+    let damaged = correspondent(&owner, ALICE_SEED);
+    let sound = correspondent(&owner, BOB_SEED);
+    owner
+        .profile
+        .database
+        .put(&record_name("trust.v1.", &damaged), &[1, 1, 0, 0, 0])
+        .unwrap();
+
+    let (accounts, skipped) = owner.carried();
+
+    assert_eq!(accounts, vec![*sound.as_bytes()]);
+    assert_eq!(skipped, 1);
+}
+
+#[test]
+fn a_trust_record_of_a_contact_that_is_not_a_correspondent_is_not_counted() {
+    let owner = Owner::new();
+    let stranger = owner.contact(ALICE_SEED);
+    owner
+        .profile
+        .set_trust_state_for_tests(&stranger, true, None, None);
+
+    assert_eq!(owner.carried(), (Vec::new(), 0));
 }

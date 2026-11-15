@@ -72,6 +72,7 @@ pub use self::key_protection::{FirstRunChoice, KeyProtection, KeyStoreClass, Set
 pub use self::linking_route::InboxError;
 pub(crate) use self::open_mode::OpenMode;
 pub use self::removal_preview::RemovalPreview;
+pub use self::trust::ContactTrust;
 use self::{
     claims::PrekeyIdClaims, environment::Environment, held_lock::HeldLock,
     own_observation::EventHub,
@@ -228,4 +229,5 @@ pub(crate) mod stored_seed;
 pub(crate) mod test_environment;
 #[cfg(test)]
 mod tests;
+mod trust;
 mod vault;

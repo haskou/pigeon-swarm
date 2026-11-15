@@ -26,8 +26,11 @@
 //!    card. It costs about a million bytes of SHA-512, so it is computed on this
 //!    user action only, never per received record.
 //!
-//! The contact is **unverified** when it is added: the verified and changed states
-//! belong to the verify command of flow F09 (spec section 3.2, "Verification").
+//! The contact is **unverified** when it is new to the profile. A contact the
+//! profile already holds keeps the trust state it has (verified, marked changed):
+//! the add reports it in [`AddedContact::trust`] and never writes it. Only the
+//! verify and reconfirm of [`Profile`](crate::Profile) change it (spec section
+//! 3.2, "Verification"; flow F09).
 //! The add sends nothing: it fetches no bundle (no one-time prekey is spent), puts
 //! nothing, reserves no intro ticket and sends no grant (the grant goes with the
 //! next send). A removed device connects to no node. No log line and no error
@@ -42,18 +45,21 @@ use crate::{
     error::SdkError,
     mailbox_vault::MailboxVault as _,
     port::{DirectoryConnector, NodeConnector},
+    profile::ContactTrust,
 };
 
 #[cfg(test)]
 mod tests;
 
-/// A contact that was added from a card. The contact is stored unverified: the
+/// A contact that was added from a card. A new contact is stored unverified: the
 /// user compares the [`safety number`](Self::safety_number) with the other party
-/// out of band, and verifying it is the verify command of flow F09.
+/// out of band, and verifying it is the verify command of flow F09. A contact
+/// the profile already held keeps its [`trust`](Self::trust) state.
 #[derive(Debug, Clone)]
 pub struct AddedContact {
     account_id: AccountId,
     safety_number: SafetyNumber,
+    trust: ContactTrust,
 }
 
 impl AddedContact {
@@ -69,6 +75,14 @@ impl AddedContact {
     pub const fn safety_number(&self) -> &SafetyNumber {
         &self.safety_number
     }
+
+    /// The trust state the profile stores for the contact after the add: what
+    /// a caller shows, so a contact that is verified or marked changed is never
+    /// reported as unverified.
+    #[must_use]
+    pub const fn trust(&self) -> ContactTrust {
+        self.trust
+    }
 }
 
 /// What one card node served for the claimed account.
@@ -80,9 +94,10 @@ struct Answer {
 
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// Adds the account `card` names as a contact (see the module documentation):
-    /// the contact is stored **unverified**, is an accepted correspondent in the
-    /// same transaction, and the returned [`AddedContact`] carries the safety
-    /// number to compare out of band. Adding a contact the profile already holds
+    /// the contact is stored **unverified** (a held one keeps its trust state),
+    /// is an accepted correspondent in the same transaction, and the returned
+    /// [`AddedContact`] carries the safety number to compare out of band and the
+    /// trust state. Adding a contact the profile already holds
     /// (a stranger whose first message stored it) keeps its records and its
     /// post-quantum pin, and adding the same account again changes nothing.
     /// Nothing is sent to any node but the two directory fetches of each card
@@ -96,7 +111,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// held ones (nothing is stored, except what a refused record still taught a
     /// held contact, which leaves no correspondent and no number);
     /// [`SdkError::OwnListAsContactList`] for a card of this account;
-    /// [`SdkError::Store`] when the profile cannot write; [`SdkError::Crypto`]
+    /// [`SdkError::Store`] when the profile cannot write or its trust record of
+    /// the contact is malformed; [`SdkError::Crypto`]
     /// when the number cannot be derived.
     pub async fn add_contact(&self, card: &ContactCard) -> Result<AddedContact, SdkError> {
         let _ = self.profile.refuse_when_removed()?;
@@ -115,16 +131,19 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         let contact = self
             .profile
             .add_contact_from_answers(&account_id, &served)?;
-        // The one call of the safety number in this crate: after the commit, from
-        // the stored (verified) key of the contact and the own key.
+        // A call of the safety number of this crate (the other is the verify of
+        // `Profile::verify_contact`): after the commit, from the stored (verified)
+        // key of the contact and the own key.
         let own_key = self.account.identity()?.public_key()?;
         let safety_number = SafetyNumber::between(
             &own_key,
             contact.identity_doc().keys().identity_public_key(),
         )?;
+        let trust = self.profile.contact_trust(&account_id)?;
         Ok(AddedContact {
             account_id,
             safety_number,
+            trust,
         })
     }
 

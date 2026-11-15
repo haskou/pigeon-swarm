@@ -35,7 +35,10 @@ use super::*;
 use crate::{
     error::TransportError,
     port::{DirectoryNode, OutboundNode, OwnMailboxNode, ViaClient},
-    profile::own_observation::tests::{Scene, device},
+    profile::{
+        ContactTrust,
+        own_observation::tests::{Scene, device},
+    },
 };
 
 const BOB_SEED: &[u8; 64] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
@@ -587,4 +590,64 @@ fn a_received_first_message_computes_no_safety_number() {
         "a record received from outside costs no safety number (SL-HOLD-PS970 bound)"
     );
     assert!(!scene.profile.is_correspondent(&bob.account_id()).unwrap());
+}
+
+#[tokio::test]
+async fn re_adding_a_verified_contact_reports_verified() {
+    let scene = device_of_an_account();
+    let bob = Peer::new(BOB_SEED);
+    let node = address(1);
+    let served = bob.served(1);
+    let first = messenger(Network::default().serving(&node, served.clone()), &scene)
+        .add_contact(&bob.card(&[&node]))
+        .await
+        .unwrap();
+    assert_eq!(first.trust(), ContactTrust::default());
+    let device = scene.profile.device_account().unwrap();
+    scene
+        .profile
+        .verify_contact(
+            &device,
+            &bob.account_id(),
+            &first.safety_number().to_string(),
+        )
+        .unwrap();
+
+    let again = messenger(Network::default().serving(&node, served.clone()), &scene)
+        .add_contact(&bob.card(&[&node]))
+        .await
+        .unwrap();
+
+    assert!(again.trust().verified());
+    assert!(!again.trust().changed());
+}
+
+#[tokio::test]
+async fn re_adding_a_changed_contact_reports_changed() {
+    let scene = device_of_an_account();
+    let bob = Peer::new(BOB_SEED);
+    let node = address(1);
+    let served = bob.served(1);
+    messenger(Network::default().serving(&node, served.clone()), &scene)
+        .add_contact(&bob.card(&[&node]))
+        .await
+        .unwrap();
+    let changed_key = *Peer::new(CAROL_SEED)
+        .account
+        .identity_pq()
+        .unwrap()
+        .public_key()
+        .unwrap()
+        .as_bytes();
+    scene
+        .profile
+        .set_trust_state_for_tests(&bob.account_id(), true, Some(&changed_key), None);
+
+    let again = messenger(Network::default().serving(&node, served.clone()), &scene)
+        .add_contact(&bob.card(&[&node]))
+        .await
+        .unwrap();
+
+    assert!(again.trust().verified());
+    assert!(again.trust().changed());
 }

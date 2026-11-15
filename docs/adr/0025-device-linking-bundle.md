@@ -261,7 +261,9 @@ linked it. The reader checks the count against the bound `MAX_CARRIED_CORRESPOND
 curve work; entries are account ids, not keys, so no entry needs a curve check, and a set that breaks a rule refuses the
 whole provisioning (N3). The existing device reads the set from its own profile inside the send: the accounts it holds a
 contact of that are accepted correspondents, without its own account; a stranger who is only a contact is never carried,
-and a damaged record is left out and counted, not copied. The room is shared in this order: the own grants, the trailer,
+and a damaged record is left out and counted, not copied. A contact this device verified or marked changed (spec section
+3.2) is not carried either: its state belongs to the pinned keys, which the provisioning does not carry; it is counted in
+the receipt like a damaged record. The room is shared in this order: the own grants, the trailer,
 the set (the longest ascending prefix that fits), then the other grants. A missing grant heals by itself (the correspondent's
 first message is answered with a grant, spec §3.8.11); a missing correspondent heals only by a new acceptance on the new
 device, so the set goes first. The set is a snapshot at E9 like the grants (R16), and the overflow batches do not carry it.

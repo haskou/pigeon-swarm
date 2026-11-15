@@ -17,6 +17,15 @@
 //! record is named by the hash of its account and never read back as an
 //! account), so the carrier asks the question per contact: it is the
 //! contacts, filtered by [`pigeon_store::correspondents::contains`].
+//!
+//! The carrier carries an account only when it has no trust record
+//! (`pigeon_store::correspondents::trust`: verified, marked changed or
+//! acknowledged). A verified or changed state belongs to the keys this device
+//! pinned, and the provisioning carries accounts, never keys: carrying the
+//! Verified bit would let the new device pin another key first and show it
+//! verified, and carrying the acceptance of a changed account would lend it to
+//! whatever key the new device pins first. The new device accepts such a contact
+//! again (spec section 3.8.7; ADR 0025 section 2.8.2).
 
 use std::sync::Arc;
 
@@ -27,7 +36,11 @@ use pigeon_crypto::{
     device::DeviceId,
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{contacts, correspondents, error::StoreError};
+use pigeon_store::{
+    contacts,
+    correspondents::{self, trust},
+    error::StoreError,
+};
 
 use super::Profile;
 use crate::{
@@ -115,7 +128,10 @@ impl Profile {
     /// A contact record or a correspondent record that is damaged is not
     /// carried and is counted in [`CarriedCorrespondents::skipped`]: carrying
     /// damage would copy it, and refusing the linking would make the account
-    /// impossible to link. Only a failure of the database stops the read.
+    /// impossible to link. So is a correspondent that has a trust record (see
+    /// the module documentation) and one whose trust record is damaged: never
+    /// silent, because the count reaches the provisioning receipt. Only a
+    /// failure of the database stops the read.
     ///
     /// Inside this crate only: the caller of the provisioning cannot name an
     /// account to carry.
@@ -134,6 +150,7 @@ impl Profile {
                 continue;
             }
             match correspondents::contains(&self.database, &account) {
+                Ok(true) if self.has_trust_record(&account)? => skipped += 1,
                 Ok(true) => accounts.push(*account.as_bytes()),
                 Ok(false) => {}
                 Err(StoreError::CorrespondentMalformed) => skipped += 1,
@@ -142,6 +159,19 @@ impl Profile {
         }
         accounts.sort_unstable();
         Ok(CarriedCorrespondents { accounts, skipped })
+    }
+}
+
+impl Profile {
+    /// Whether `account` has a trust record, a damaged one included (it is
+    /// never read as the default state). Only a failure of the database is an
+    /// error.
+    fn has_trust_record(&self, account: &AccountId) -> Result<bool, SdkError> {
+        match trust::load(&self.database, account) {
+            Ok(record) => Ok(record.is_some()),
+            Err(StoreError::TrustMalformed) => Ok(true),
+            Err(other) => Err(other.into()),
+        }
     }
 }
 

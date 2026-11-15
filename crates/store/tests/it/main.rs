@@ -29,3 +29,4 @@ mod production_cost;
 mod profile_records;
 mod received_grants;
 mod transaction;
+mod trust;

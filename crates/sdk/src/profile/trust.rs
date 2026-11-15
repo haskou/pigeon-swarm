@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Verifying and reconfirming a contact by its safety number (spec section 3.2,
+//! "Verification", and section 3.6.6 item 3; flow F09).
+//!
+//! The state is a record of the store (`pigeon_store::correspondents::trust`)
+//! keyed by the contact's `AccountId` and by nothing else: there is no name in
+//! it, so a rename keeps it, and a new account of the same person is a new
+//! contact that starts unverified. An identity change never moves the Verified
+//! bit: it only marks the contact changed, which is what lets the send of a
+//! later card block a verified contact.
+//!
+//! # The commands
+//!
+//! [`Profile::verify_contact`] and [`Profile::reconfirm_contact`] are the only
+//! writers of the Verified bit and the only clearers of the changed mark, and
+//! each takes the number the user typed from what the other party shows. There
+//! is no path that confirms without it. The number is computed here, on this
+//! user action only, from the own identity key and the identity key of the
+//! contact **the profile holds** (never a byte of a card or a record that has
+//! just arrived), and compared only through [`SafetyNumber::matches_typed`]
+//! (exactly 60 ASCII digits after dropping U+0020, nothing else), never by
+//! comparing digits. A refusal carries no digit of the input.
+//!
+//! - A verify of a contact marked changed is refused and names the reconfirm.
+//! - A reconfirm is only of a contact marked changed. It keeps the Verified
+//!   bit, clears the mark and records the changed identity key as acknowledged,
+//!   so the same key is not marked again.
+//! - The number is the same before and after a reconfirm (an `AccountId` and
+//!   the classical identity key do not change), so the user confirms the same
+//!   60 digits again; what changed is the post-quantum key, which the safety
+//!   number does not cover.
+//! - Both write by compare-and-swap against the record they read. A mark that
+//!   lands between the read and the write is [`TrustError::Retry`] and the mark
+//!   is kept.
+//!
+//! The number comes from identity keys only: a device revocation, a newer
+//! `DeviceList` or a newer `IdentityDoc` with the same keys leave it unchanged.
+//!
+//! This is the numeric form of spec section 3.2. The QR form is client work
+//! (the Phase 2 row of the spec) and is not part of the SDK.
+
+use pigeon_crypto::{account::AccountId, safety_number::SafetyNumber};
+use pigeon_store::{
+    correspondents::trust::{self, TrustRecord},
+    error::StoreError,
+};
+
+use super::Profile;
+use crate::{
+    contacts::StoredContact,
+    device_account::DeviceAccount,
+    error::{SdkError, TrustError},
+};
+
+/// The trust state of one contact, as the user sees it (spec section 3.2).
+///
+/// `Verified` and `changed` are independent: an identity change keeps the
+/// Verified bit (spec section 3.6.6 item 3), so a contact can be both, and the
+/// send decides between a block (verified and changed) and a warning (changed
+/// only). Public data: no key and no account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ContactTrust {
+    verified: bool,
+    changed: bool,
+}
+
+impl ContactTrust {
+    /// Whether the user verified the safety number of this contact.
+    #[must_use]
+    pub const fn verified(self) -> bool {
+        self.verified
+    }
+
+    /// Whether the identity of this contact is marked as changed and the user
+    /// has not reconfirmed it.
+    #[must_use]
+    pub const fn changed(self) -> bool {
+        self.changed
+    }
+
+    /// The state a stored record stands for; no record is the default state.
+    fn of_record(record: Option<&TrustRecord>) -> Self {
+        record.map_or_else(Self::default, |record| Self {
+            verified: record.verified(),
+            changed: record.conflict().is_some(),
+        })
+    }
+}
+
+impl Profile {
+    /// The trust state of `peer`: no record is unverified and not changed. It
+    /// asks for no contact, so a mark written for a held contact reads the same
+    /// whatever else the profile holds. Computes no safety number.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`]: `TrustMalformed` for a stored record that is not
+    /// canonical (never read as unverified), `Sqlite`.
+    pub fn contact_trust(&self, peer: &AccountId) -> Result<ContactTrust, SdkError> {
+        let record = trust::load(&self.database, peer)?;
+        Ok(ContactTrust::of_record(record.as_ref()))
+    }
+
+    /// Records `peer` as verified, if `typed` is the safety number of the own
+    /// account and the contact (see the module documentation).
+    ///
+    /// Verifying a contact that is already verified, after the number matches,
+    /// changes nothing. The Verified bit set here survives an identity change.
+    ///
+    /// # Errors
+    /// [`TrustError::NotAContact`] when the profile holds no contact for `peer`;
+    /// [`TrustError::ReconfirmRequired`] for a contact marked changed;
+    /// [`TrustError::NumberMismatch`] when `typed` is not the number (nothing is
+    /// written); [`TrustError::Retry`] when another handle wrote the state in
+    /// between; [`TrustError::Sdk`] for a contact or record that cannot be read
+    /// (`TrustMalformed` included) and a number that cannot be derived.
+    pub fn verify_contact(
+        &self,
+        account: &DeviceAccount,
+        peer: &AccountId,
+        typed: &str,
+    ) -> Result<(), TrustError> {
+        let contact = self.contact(peer)?.ok_or(TrustError::NotAContact)?;
+        let stored = trust::load(&self.database, peer).map_err(SdkError::from)?;
+        if stored
+            .as_ref()
+            .is_some_and(|record| record.conflict().is_some())
+        {
+            return Err(TrustError::ReconfirmRequired);
+        }
+        check_number(account, &contact, typed)?;
+        if stored.as_ref().is_some_and(TrustRecord::verified) {
+            return Ok(());
+        }
+        let acknowledged = stored.as_ref().and_then(|record| record.acknowledged());
+        let verified = TrustRecord::new(true, None, acknowledged).map_err(SdkError::from)?;
+        self.write_trust(peer, stored.as_ref(), &verified)
+    }
+
+    /// The user reconfirms a contact marked changed: if `typed` is its safety
+    /// number, the contact stays verified, the mark is cleared and the changed
+    /// identity key is recorded as acknowledged, so it is not marked again. The
+    /// number is the one the contact had before (see the module documentation).
+    ///
+    /// # Errors
+    /// [`TrustError::NotAContact`] when the profile holds no contact for `peer`;
+    /// [`TrustError::NotChanged`] for a contact that is not marked changed;
+    /// [`TrustError::NumberMismatch`] when `typed` is not the number (the mark is
+    /// kept and nothing is written); [`TrustError::Retry`] when another handle
+    /// wrote the state in between (the mark is kept); [`TrustError::Sdk`] as for
+    /// [`Profile::verify_contact`].
+    pub fn reconfirm_contact(
+        &self,
+        account: &DeviceAccount,
+        peer: &AccountId,
+        typed: &str,
+    ) -> Result<(), TrustError> {
+        let contact = self.contact(peer)?.ok_or(TrustError::NotAContact)?;
+        let stored = trust::load(&self.database, peer).map_err(SdkError::from)?;
+        let Some(changed_key) = stored.as_ref().and_then(|record| record.conflict()) else {
+            return Err(TrustError::NotChanged);
+        };
+        check_number(account, &contact, typed)?;
+        let reconfirmed =
+            TrustRecord::new(true, None, Some(changed_key)).map_err(SdkError::from)?;
+        self.write_trust(peer, stored.as_ref(), &reconfirmed)
+    }
+
+    /// Writes `new` over the record `expected` was read from, by
+    /// compare-and-swap; a lost swap is [`TrustError::Retry`].
+    fn write_trust(
+        &self,
+        peer: &AccountId,
+        expected: Option<&TrustRecord>,
+        new: &TrustRecord,
+    ) -> Result<(), TrustError> {
+        before_trust_write();
+        match trust::replace(&self.database, peer, expected, new) {
+            Ok(()) => Ok(()),
+            Err(StoreError::TrustChanged) => Err(TrustError::Retry),
+            Err(other) => Err(SdkError::from(other).into()),
+        }
+    }
+}
+
+/// Whether `typed` is the safety number of the own account and `contact`: the
+/// one place of this module that computes a number, from the stored keys.
+fn check_number(
+    account: &DeviceAccount,
+    contact: &StoredContact,
+    typed: &str,
+) -> Result<(), TrustError> {
+    let own_key = account
+        .identity()
+        .map_err(SdkError::from)?
+        .public_key()
+        .map_err(SdkError::from)?;
+    let number = SafetyNumber::between(
+        &own_key,
+        contact.identity_doc().keys().identity_public_key(),
+    )
+    .map_err(SdkError::from)?;
+    if number.matches_typed(typed) {
+        Ok(())
+    } else {
+        Err(TrustError::NumberMismatch)
+    }
+}
+
+/// Runs in the gap between the read of the trust record and its write, where
+/// another handle can mark the contact: a test makes it do so. Nothing in a
+/// release build.
+#[cfg(test)]
+use self::tests::run_before_trust_write_hook as before_trust_write;
+
+/// Nothing happens between the read and the write outside tests.
+#[cfg(not(test))]
+const fn before_trust_write() {}
+
+#[cfg(test)]
+mod tests;

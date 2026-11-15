@@ -21,8 +21,7 @@ use pigeon_store::{
     key_files::{KeyFiles, PlatformFiles},
 };
 
-use super::super::environment::kdf_cost_of_this_build;
-use super::super::{Environment, Profile, ProfileError};
+use super::super::{Environment, Profile, ProfileError, environment::DraftEnvironment};
 
 /// What a first run does when the OS credential store cannot answer now (ADR
 /// 0008 section 2.3 rules 1 and 3; holder SL-HOLD-PS959-r3 A3).
@@ -152,7 +151,31 @@ impl Profile {
         password: &[u8],
         choice: FirstRunChoice,
     ) -> Result<(), ProfileError> {
-        check_first_run(database_path, password, &Environment::for_open(), choice)
+        Self::check_new_with_choice_in(
+            database_path,
+            password,
+            choice,
+            &DraftEnvironment::for_open(),
+        )
+    }
+
+    /// As [`Profile::check_new_with_choice`], in `environment`: a key file
+    /// already at `database_path` is read at the Argon2id cost of
+    /// `environment` (as [`Profile::open_or_create_in`]), and the T1 store
+    /// asked is the one of `environment`.
+    ///
+    /// # Errors
+    /// As [`Profile::check_new_with_choice`]. At the product cost
+    /// ([`KdfCost::PRODUCTION`](pigeon_crypto::kdf::cost::KdfCost::PRODUCTION))
+    /// a key file written at the test cost is refused as a malformed key file
+    /// ([`ProfileError::Store`]).
+    pub fn check_new_with_choice_in(
+        database_path: &Path,
+        password: &[u8],
+        choice: FirstRunChoice,
+        environment: &DraftEnvironment,
+    ) -> Result<(), ProfileError> {
+        check_first_run(database_path, password, environment.environment(), choice)
     }
 
     /// How the root key of this profile is protected, read from its key file
@@ -164,12 +187,11 @@ impl Profile {
     /// [`ProfileError::Protection`] with `WrongAdapter` for a kind this build
     /// does not write.
     pub fn key_protection(&self) -> Result<KeyProtection, ProfileError> {
-        let (key_file, _locator) = KeyFiles::with_kdf_cost(
-            &self.database_path,
-            &PlatformFiles,
-            kdf_cost_of_this_build(),
-        )?
-        .read_for_unlock()?;
+        // At the cost the profile was opened at, like every other read of its
+        // key files.
+        let (key_file, _locator) =
+            KeyFiles::with_kdf_cost(&self.database_path, &PlatformFiles, self.kdf_cost)?
+                .read_for_unlock()?;
         match FactorKind::from_id(key_file.factor_kind()) {
             Some(FactorKind::OsKeychain) => Ok(KeyProtection::OsKeychain),
             Some(FactorKind::None) => Ok(KeyProtection::PasswordOnly),

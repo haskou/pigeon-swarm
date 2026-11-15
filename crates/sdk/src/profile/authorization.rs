@@ -163,7 +163,9 @@ impl Profile {
     pub fn authorize(&self, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
         let typed = std::str::from_utf8(password).map_err(|_| ProfileError::PasswordEncoding)?;
         let password = Password::for_unlock(typed)?;
-        let environment = Environment::without_raise();
+        // At the cost the profile was opened at, like every other read of its
+        // key files (the profile keeps the cost of its environment).
+        let environment = Environment::without_raise().with_kdf_cost(self.kdf_cost);
         let files =
             KeyFiles::with_kdf_cost(&self.database_path, &PlatformFiles, environment.kdf_cost())?;
         let (key_file, locator) = files.read_for_unlock()?;

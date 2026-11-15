@@ -112,7 +112,10 @@ use super::{
 };
 use crate::{
     linking::{Linked, ReceivedCarriedGrant},
-    profile::{FirstRunChoice, Profile, ProfileError, activation_records::ActivationRecords},
+    profile::{
+        FirstRunChoice, Profile, ProfileError, activation_records::ActivationRecords,
+        environment::Environment,
+    },
 };
 
 /// Why a draft was not activated. No variant carries a key, the password or
@@ -337,7 +340,7 @@ impl MemoryDrafter {
             (password, lock)
         };
         self.slots().release(&shared);
-        open_activated(database_path, &password, facts, lock)
+        open_activated_in(database_path, &password, facts, lock, self.environment())
     }
 }
 
@@ -350,16 +353,37 @@ fn platform_ports() -> Ports<'static> {
     }
 }
 
-/// Step 5, the open: never creates, and checks the id the profile holds.
-/// `lock` is the profile lock of `database_path` that steps 1 to 4 held; the
-/// profile keeps it (card PS-866: no other handle takes it in between).
+/// Step 5 in the default environment of an open, for the unit tests of this
+/// crate (see [`open_activated_in`]).
+#[cfg(test)]
 pub(super) fn open_activated(
     database_path: &Path,
     password: &str,
     facts: &LinkedFacts<'_>,
     lock: ProfileLock,
 ) -> Result<Profile, ActivationError> {
-    let profile = Profile::open_with_lock(database_path, password.as_bytes(), lock)
+    open_activated_in(
+        database_path,
+        password,
+        facts,
+        lock,
+        crate::profile::environment::DraftEnvironment::for_open().environment(),
+    )
+}
+
+/// Step 5, the open: never creates, and checks the id the profile holds.
+/// `lock` is the profile lock of `database_path` that steps 1 to 4 held; the
+/// profile keeps it (card PS-866: no other handle takes it in between).
+/// `environment` is the one of the draft, which wrote the key file: the
+/// profile keeps its Argon2id cost.
+pub(super) fn open_activated_in(
+    database_path: &Path,
+    password: &str,
+    facts: &LinkedFacts<'_>,
+    lock: ProfileLock,
+    environment: &Environment,
+) -> Result<Profile, ActivationError> {
+    let profile = Profile::open_with_lock_in(database_path, password.as_bytes(), lock, environment)
         .map_err(ActivationError::NotOpened)?;
     let account_id = account_of(facts.seed)?;
     profile

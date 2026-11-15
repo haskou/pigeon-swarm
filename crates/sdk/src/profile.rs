@@ -47,7 +47,9 @@ use std::{
     sync::Arc,
 };
 
-use pigeon_crypto::{account::AccountId, device::DeviceId, local_protection::RootKey};
+use pigeon_crypto::{
+    account::AccountId, device::DeviceId, kdf::cost::KdfCost, local_protection::RootKey,
+};
 use pigeon_store::{
     database::Database, device_state::DeviceState, error::StoreError, prekey_ids::UsedPrekeyIds,
 };
@@ -101,6 +103,13 @@ pub struct Profile {
     /// Where the database and its key file are, for the confirmation by
     /// password ([`Profile::authorize`]), which reads the key file again.
     database_path: PathBuf,
+    /// The Argon2id cost policy of the environment this profile was opened or
+    /// created in (ADR 0002 section 2.3, amendment 2026-11-10): every later
+    /// read and write of its key files (the confirmation by password, the
+    /// password change, the protection read, the removal) runs under it, so
+    /// the cost never changes while the profile is open. Always
+    /// [`KdfCost::PRODUCTION`] in a product build.
+    kdf_cost: KdfCost,
     database: Database,
     /// The device addresses of contacts whose `DeviceList` this open already
     /// fetched on a send (spec section 3.11.4, rule R4; `device_send/first_send.rs`).

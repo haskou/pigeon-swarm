@@ -23,7 +23,10 @@ use pigeon_store::{
     key_files::{KeyFiles, PlatformFiles},
 };
 
-use super::{Environment, OpenMode, Profile, ProfileError, recovery_mark, stored_seed};
+use super::{
+    Environment, OpenMode, Profile, ProfileError, environment::DraftEnvironment, recovery_mark,
+    stored_seed,
+};
 
 /// The name of the record in the database. The new device's draft writes the
 /// same record when it activates (`new_device_draft`).
@@ -45,6 +48,29 @@ impl Profile {
         seed_bytes: &[u8],
         device_id: DeviceId,
     ) -> Result<Self, ProfileError> {
+        Self::open_or_create_as_device_in(
+            database_path,
+            password,
+            seed_bytes,
+            device_id,
+            &DraftEnvironment::for_open(),
+        )
+    }
+
+    /// As [`Profile::open_or_create_as_device`], in `environment` (as
+    /// [`Profile::open_or_create_in`]): the profile keeps the Argon2id cost of
+    /// `environment` for every read and write of its key files.
+    ///
+    /// # Errors
+    /// As [`Profile::open_or_create_as_device`], and as
+    /// [`Profile::open_or_create_in`] for a key file written at the test cost.
+    pub fn open_or_create_as_device_in(
+        database_path: &Path,
+        password: &[u8],
+        seed_bytes: &[u8],
+        device_id: DeviceId,
+        environment: &DraftEnvironment,
+    ) -> Result<Self, ProfileError> {
         let seed = Seed::from_provisioning(seed_bytes)?;
         Self::open_in_as(
             database_path,
@@ -52,7 +78,7 @@ impl Profile {
             &seed,
             (Some(device_id), OpenMode::OpenOrCreate),
             &PlatformFiles,
-            &Environment::for_open(),
+            environment.environment(),
         )
     }
 

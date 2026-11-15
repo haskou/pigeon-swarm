@@ -56,12 +56,10 @@ impl Profile {
         current_password: &[u8],
         new_password: &[u8],
     ) -> Result<(), ProfileError> {
-        self.change_password_in(
-            current_password,
-            new_password,
-            &PlatformFiles,
-            &Environment::without_raise(),
-        )
+        // At the cost the profile was opened at: the old wrap is read and the
+        // new one written under the same policy (no switch while it is open).
+        let environment = Environment::without_raise().with_kdf_cost(self.kdf_cost);
+        self.change_password_in(current_password, new_password, &PlatformFiles, &environment)
     }
 
     /// As [`Profile::change_password`], over the given file system and platform

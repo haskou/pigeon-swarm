@@ -27,6 +27,7 @@
 mod support;
 
 mod grants;
+mod kdf_cost_contract;
 mod linked_correspondents;
 mod linking_existing_device;
 mod linking_invitation;

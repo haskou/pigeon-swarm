@@ -68,8 +68,12 @@ pub(crate) struct Environment {
     /// [`UnlockBudget::new`], never a number or a duration of this crate.
     budget: UnlockBudget,
     /// The Argon2id cost policy of this environment and of every key file read
-    /// beside it (ADR 0002 section 2.3, amendment 2026-11-10): always from
-    /// [`kdf_cost_of_this_build`], never a parameter of a constructor.
+    /// beside it (ADR 0002 section 2.3, amendment 2026-11-10): from
+    /// [`kdf_cost_of_this_build`] in every constructor, never a parameter of
+    /// one; only [`Environment::with_kdf_cost`] sets another, and a product
+    /// caller can name no other value than [`KdfCost::PRODUCTION`]. A
+    /// [`Profile`](super::Profile) keeps the cost of the environment it was
+    /// opened or created in for its whole life.
     kdf_cost: KdfCost,
 }
 
@@ -190,6 +194,17 @@ impl Environment {
         self
     }
 
+    /// This environment at the Argon2id cost `cost`, and nothing else changed
+    /// (budget, first-run choice, T1 store, raise gate and clocks stay): the
+    /// one setter of the cost. A product build can name only
+    /// [`KdfCost::PRODUCTION`]; the test cost exists only with the
+    /// `test-support` feature of `pigeon-crypto` (ADR 0002 section 2.3,
+    /// amendment 2026-11-10), so this is no runtime selector.
+    pub(crate) const fn with_kdf_cost(mut self, cost: KdfCost) -> Self {
+        self.kdf_cost = cost;
+        self
+    }
+
     /// The Argon2id cost policy of this environment: the one the key files of
     /// the profile are read and written under (`KeyFiles::with_kdf_cost`).
     pub(crate) const fn kdf_cost(&self) -> KdfCost {
@@ -269,17 +284,23 @@ fn gate_of_this_build() -> &'static UpgradeGate {
 /// only value that exists there. The policy of the unit tests is chosen by the
 /// twin below, which a product build does not compile, so no product code can
 /// name the test cost (ADR 0002 section 2.3, amendment 2026-11-10; ADR 0004
-/// section 9). A caller without an [`Environment`] at hand (a read of the key
-/// file by a `Profile` method) takes the policy from here.
+/// section 9).
+///
+/// Private to this module: the constructors of [`Environment`] are its only
+/// product callers, so a key file of a profile is never read or written under
+/// a cost the profile was not opened at (the profile keeps the cost of its
+/// environment, `Profile::kdf_cost`).
 #[cfg(not(test))]
-pub(crate) const fn kdf_cost_of_this_build() -> KdfCost {
+const fn kdf_cost_of_this_build() -> KdfCost {
     KdfCost::PRODUCTION
 }
 
 /// The Argon2id cost policy of the unit tests of this crate: the test cost
 /// (`m` = 64 MiB, `t` = 1, no raise), so a profile opened in a unit test is
 /// written and read at that cost. A unit test of the production set takes
-/// [`Environment::with_production_cost`] instead.
+/// [`Environment::with_production_cost`] instead. The unit tests that read a
+/// key file without a profile at hand name it too, so it is crate-visible
+/// here only.
 #[cfg(test)]
 pub(crate) fn kdf_cost_of_this_build() -> KdfCost {
     pigeon_crypto::kdf::cost::test_cost::policy()
@@ -309,9 +330,12 @@ const _: fn(UnlockBudget) -> Environment = Environment::for_open_with;
 const _: fn(Environment, UnlockBudget) -> Environment = Environment::with_unlock_budget;
 const _: fn() -> Environment = Environment::without_raise;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> Environment = Environment::with_ports;
+const _: fn(Environment, KdfCost) -> Environment = Environment::with_kdf_cost;
 const _: fn() -> DraftEnvironment = DraftEnvironment::system;
+const _: fn() -> DraftEnvironment = DraftEnvironment::for_open;
 const _: fn(Box<dyn MemoryProbe>, Box<dyn MonotonicClock>) -> DraftEnvironment =
     DraftEnvironment::with_ports;
+const _: fn(DraftEnvironment, KdfCost) -> DraftEnvironment = DraftEnvironment::with_kdf_cost;
 
 /// A memory reading that reports nothing: no advisory check and no raise.
 struct UnreadMemory;
@@ -323,11 +347,14 @@ impl MemoryProbe for UnreadMemory {
 }
 
 /// The platform side of the key derivation of a new device's draft
-/// (`new_device_draft`, ADR 0025 section 2.8.5): the one `Environment` of the
-/// profile, offered under a public name so the unlock chain of a draft and the
-/// one of a profile cannot drift apart (review SL-PS711 F9). It times Argon2id
-/// on the suspend-counting clock and refuses a wrap of another password mode,
-/// exactly as the profile does.
+/// (`new_device_draft`, ADR 0025 section 2.8.5) and of the `_in` entries of a
+/// profile (`Profile::open_or_create_in` and its siblings): the one
+/// `Environment` of the profile, offered under a public name so the unlock
+/// chain of a draft and the one of a profile cannot drift apart (review
+/// SL-PS711 F9). It times Argon2id on the suspend-counting clock and refuses a
+/// wrap of another password mode, exactly as the profile does.
+///
+/// Holds no secret; it has no `Debug`, `Display`, `Serialize` or `Default`.
 pub struct DraftEnvironment(Environment);
 
 impl DraftEnvironment {
@@ -337,11 +364,40 @@ impl DraftEnvironment {
         Self(Environment::system())
     }
 
+    /// The environment of the default entries of a profile
+    /// ([`Profile::open`](super::Profile::open),
+    /// [`Profile::open_or_create`](super::Profile::open_or_create) and the
+    /// others that take no environment, which delegate to their `_in` sibling
+    /// with this value): in a product build the real memory reading and
+    /// clock, and in every build the default unlock budget, a first run that
+    /// follows the selection and the Argon2id cost of the build,
+    /// [`KdfCost::PRODUCTION`] everywhere but in the unit tests of this crate.
+    #[must_use]
+    pub fn for_open() -> Self {
+        Self(Environment::for_open())
+    }
+
     /// An environment over the given ports, sharing the one raise attempt of this
     /// process (a test passes a memory reading that never allows a raise).
     #[must_use]
     pub fn with_ports(memory: Box<dyn MemoryProbe>, clock: Box<dyn MonotonicClock>) -> Self {
         Self(Environment::with_ports(memory, clock))
+    }
+
+    /// This environment at the Argon2id cost `cost`, with nothing else changed
+    /// (the unlock budget, the first-run choice, the T1 store, the raise
+    /// attempt and the clocks stay as they are). A profile opened or created
+    /// in it reads and writes its key files at `cost` for its whole life.
+    ///
+    /// A product build can name only [`KdfCost::PRODUCTION`], the cost every
+    /// constructor already sets; the test cost of ADR 0002 section 2.3
+    /// (amendment 2026-11-10) exists only with the `test-support` feature of
+    /// `pigeon-crypto`, so a test file selects it and a product cannot. No
+    /// environment variable, configuration value or flag reaches this call.
+    #[must_use]
+    pub const fn with_kdf_cost(mut self, cost: KdfCost) -> Self {
+        self.0.kdf_cost = cost;
+        self
     }
 
     /// This environment with `wall_clock` as the clock of the root key hedge

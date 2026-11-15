@@ -38,7 +38,9 @@ use pigeon_store::{
     account_binding, database::Database, error::StoreError, key_files::PlatformFiles,
 };
 
-use super::{Environment, HeldLock, OpenMode, Profile, ProfileError};
+use super::{
+    Environment, HeldLock, OpenMode, Profile, ProfileError, environment::DraftEnvironment,
+};
 use crate::device_account::DeviceAccount;
 
 /// Where an open takes the seed from.
@@ -80,13 +82,31 @@ impl Profile {
     /// for the profile of an unfinished recovery; the errors of
     /// [`Profile::open_or_create`] for the key file, the database and the lock.
     pub fn open(database_path: &Path, password: &[u8]) -> Result<Self, ProfileError> {
+        Self::open_existing_in(database_path, password, &DraftEnvironment::for_open())
+    }
+
+    /// As [`Profile::open`], in `environment`: the profile is opened, and keeps
+    /// every later read and write of its key files, at the Argon2id cost of
+    /// `environment` ([`DraftEnvironment::with_kdf_cost`]). [`Profile::open`]
+    /// is this call with [`DraftEnvironment::for_open`]; a product build has no
+    /// other cost to give, and a test file passes the test cost of
+    /// `pigeon-crypto`.
+    ///
+    /// # Errors
+    /// As [`Profile::open`], and as [`Profile::open_or_create_in`] for a key
+    /// file written at the test cost.
+    pub fn open_existing_in(
+        database_path: &Path,
+        password: &[u8],
+        environment: &DraftEnvironment,
+    ) -> Result<Self, ProfileError> {
         Self::open_from(
             super::error::take_the_lock(database_path)?,
             (database_path, password),
             SeedSource::Stored,
             (None, OpenMode::OpenExisting),
             &PlatformFiles,
-            &Environment::for_open(),
+            environment.environment(),
         )
     }
 
@@ -96,14 +116,34 @@ impl Profile {
     /// profile keeps it, so no other handle takes it in between (card PS-866,
     /// holder decision SL-HOLD865, finding E7).
     ///
+    /// The unit tests of this crate call this form; the activation passes the
+    /// environment of its draft to [`Profile::open_with_lock_in`].
+    ///
     /// # Errors
     /// [`StoreError::LockOfAnotherDatabase`] (as [`ProfileError::Store`])
     /// before any file of the profile is read, when `lock` is not the lock of
     /// `database_path`; otherwise as [`Profile::open`].
+    #[cfg(test)]
     pub(crate) fn open_with_lock(
         database_path: &Path,
         password: &[u8],
         lock: ProfileLock,
+    ) -> Result<Self, ProfileError> {
+        Self::open_with_lock_in(database_path, password, lock, &Environment::for_open())
+    }
+
+    /// As [`Profile::open_with_lock`], in `environment`: the activation of a
+    /// new device opens the profile its draft wrote in the environment of the
+    /// draft, so the profile keeps the Argon2id cost its key file was written
+    /// at.
+    ///
+    /// # Errors
+    /// As [`Profile::open_with_lock`].
+    pub(crate) fn open_with_lock_in(
+        database_path: &Path,
+        password: &[u8],
+        lock: ProfileLock,
+        environment: &Environment,
     ) -> Result<Self, ProfileError> {
         if !lock.is_lock_of(database_path) {
             return Err(StoreError::LockOfAnotherDatabase.into());
@@ -114,7 +154,7 @@ impl Profile {
             SeedSource::Stored,
             (None, OpenMode::OpenExisting),
             &PlatformFiles,
-            &Environment::for_open(),
+            environment,
         )
     }
 

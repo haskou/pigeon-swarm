@@ -150,6 +150,7 @@ filter = """
         | test(/^linking_provisioning::/) | test(/^recovery::/)
         | test(/^grants::/) | test(/^linked_correspondents::/)
         | test(/^messenger::/) | test(/^send::/)
+        | test(/^kdf_cost_contract::production::/)
       ))
     | test(/^profile::environment::tests::/) | test(/^profile::tests::raise::/)
     | test(/^profile::tests::key_protection::raise::/)

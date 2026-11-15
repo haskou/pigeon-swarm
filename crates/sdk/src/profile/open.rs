@@ -19,7 +19,7 @@ use super::{
     ListsFetched, OpenMode, Profile, ProfileError,
     create::create,
     device_id,
-    environment::Environment,
+    environment::{DraftEnvironment, Environment},
     error,
     held_lock::HeldLock,
     held_prekeys::mark_held_ids_used,
@@ -61,7 +61,40 @@ impl Profile {
         password: &[u8],
         seed_bytes: &[u8],
     ) -> Result<Self, ProfileError> {
-        Self::open_or_create_with_budget(database_path, password, seed_bytes, UnlockBudget::DEFAULT)
+        Self::open_or_create_in(
+            database_path,
+            password,
+            seed_bytes,
+            &DraftEnvironment::for_open(),
+        )
+    }
+
+    /// As [`Profile::open_or_create`], in `environment`: the profile is created
+    /// or opened, and keeps every later read and write of its key files, at
+    /// the Argon2id cost of `environment` ([`DraftEnvironment::with_kdf_cost`]).
+    /// [`Profile::open_or_create`] is this call with
+    /// [`DraftEnvironment::for_open`]; a product build has no other cost to
+    /// give, and a test file passes the test cost of `pigeon-crypto`.
+    ///
+    /// # Errors
+    /// As [`Profile::open_or_create`]. At the product cost
+    /// ([`KdfCost::PRODUCTION`](pigeon_crypto::kdf::cost::KdfCost::PRODUCTION))
+    /// a key file written at the test cost is refused as a malformed key file
+    /// ([`ProfileError::Store`]) before any key is derived.
+    pub fn open_or_create_in(
+        database_path: &Path,
+        password: &[u8],
+        seed_bytes: &[u8],
+        environment: &DraftEnvironment,
+    ) -> Result<Self, ProfileError> {
+        let seed = Seed::from_provisioning(seed_bytes)?;
+        Self::open_in(
+            database_path,
+            password,
+            &seed,
+            &PlatformFiles,
+            environment.environment(),
+        )
     }
 
     /// As [`Profile::open_or_create`], with a linking state that reads `clock`
@@ -82,7 +115,31 @@ impl Profile {
         clock: Arc<dyn pigeon_crypto::clock::Clock>,
         monotonic: Arc<dyn pigeon_crypto::local_protection::MonotonicClock>,
     ) -> Result<Self, ProfileError> {
-        let mut profile = Self::open_or_create(database_path, password, seed_bytes)?;
+        Self::open_or_create_on_clocks_in(
+            database_path,
+            password,
+            seed_bytes,
+            clock,
+            monotonic,
+            &DraftEnvironment::for_open(),
+        )
+    }
+
+    /// As [`Profile::open_or_create_on_clocks`], in `environment` (as
+    /// [`Profile::open_or_create_in`]).
+    ///
+    /// # Errors
+    /// As [`Profile::open_or_create_in`].
+    pub fn open_or_create_on_clocks_in(
+        database_path: &Path,
+        password: &[u8],
+        seed_bytes: &[u8],
+        clock: Arc<dyn pigeon_crypto::clock::Clock>,
+        monotonic: Arc<dyn pigeon_crypto::local_protection::MonotonicClock>,
+        environment: &DraftEnvironment,
+    ) -> Result<Self, ProfileError> {
+        let mut profile =
+            Self::open_or_create_in(database_path, password, seed_bytes, environment)?;
         // The profile is a local of this call: nothing has borrowed or cloned
         // its state yet, so none survives this assignment.
         profile.linking = OwnLinking::new(clock, monotonic);
@@ -272,6 +329,7 @@ impl Profile {
             device_id,
             account_id,
             database_path: database_path.to_path_buf(),
+            kdf_cost: environment.kdf_cost(),
             database,
             events,
             lists_fetched: ListsFetched::default(),

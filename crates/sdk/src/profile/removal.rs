@@ -22,7 +22,6 @@
 use pigeon_platform::keystore::FactorSource;
 use pigeon_store::key_files::{FileSystem, KeyFiles, ProfileRemoved};
 
-use super::environment::kdf_cost_of_this_build;
 use super::{HeldLock, Profile, ProfileError};
 
 impl Profile {
@@ -50,6 +49,7 @@ impl Profile {
             device_id: _,
             account_id: _,
             database_path,
+            kdf_cost,
             database,
             events,
             lists_fetched: _,
@@ -62,9 +62,10 @@ impl Profile {
         drop((device, linking, events, root_key));
         match lock {
             HeldLock::Held(mut lock) => {
-                let removed =
-                    KeyFiles::with_kdf_cost(&database_path, files, kdf_cost_of_this_build())?
-                        .remove_profile(&mut lock, source)?;
+                // At the cost the profile was opened at, like every other read
+                // of its key files.
+                let removed = KeyFiles::with_kdf_cost(&database_path, files, kdf_cost)?
+                    .remove_profile(&mut lock, source)?;
                 // Released only now, after the last removal.
                 drop(lock);
                 Ok(removed)

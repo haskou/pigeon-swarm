@@ -7,7 +7,10 @@
 
 use std::time::Duration;
 
-use pigeon_crypto::{kdf::UnlockBudget, seed::Seed};
+use pigeon_crypto::{
+    kdf::{UnlockBudget, cost::KdfCost},
+    seed::Seed,
+};
 use pigeon_platform::{
     memory::{MemInfo, MemoryProbe},
     monotonic::ManualMonotonicClock,
@@ -15,7 +18,10 @@ use pigeon_platform::{
 use pigeon_store::key_files::PlatformFiles;
 
 use super::{DraftEnvironment, Environment, noted_budget};
-use crate::{profile::Profile, profile::test_environment::UnknownMemory};
+use crate::{
+    profile::Profile,
+    profile::{FirstRunChoice, test_environment::UnknownMemory},
+};
 
 const PASSWORD: &str = "correct horse battery staple";
 const SEED: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -62,6 +68,32 @@ fn every_constructor_keeps_the_default_unlock_budget() {
     );
 }
 
+/// The public environment of the default entries keeps every default (budget,
+/// first-run choice), and its cost setter changes the cost and nothing else
+/// (holder SL-HOLD-DOUBLES K2).
+#[test]
+fn the_public_open_environment_keeps_the_defaults_and_its_cost_setter_only_the_cost() {
+    let open = DraftEnvironment::for_open();
+    assert_eq!(budget_of(open.environment()), UnlockBudget::DEFAULT);
+    assert_eq!(
+        open.environment().first_run_choice(),
+        FirstRunChoice::FollowSelection
+    );
+
+    let max = budget_of_millis(3000);
+    let chosen = DraftEnvironment(
+        Environment::for_open()
+            .with_unlock_budget(max)
+            .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer),
+    )
+    .with_kdf_cost(KdfCost::PRODUCTION);
+    assert_eq!(budget_of(chosen.environment()), max);
+    assert_eq!(
+        chosen.environment().first_run_choice(),
+        FirstRunChoice::PasswordOnlyIfStoreCannotAnswer
+    );
+}
+
 #[test]
 fn the_budget_that_the_builder_sets_reaches_the_unlock_environment() {
     for millis in [250, 1000, 1800, 3000] {
@@ -81,8 +113,9 @@ fn the_open_environment_carries_the_budget_it_is_asked_for() {
     assert_eq!(noted_budget::take(), None, "the note is read once");
 }
 
-/// `Profile::open_or_create` is `open_or_create_with_budget` at the default, and
-/// the new entry passes the budget it was given, not a fixed one.
+/// `Profile::open_or_create` opens at the default budget (its `_in` sibling with
+/// `DraftEnvironment::for_open`), and `open_or_create_with_budget` passes the
+/// budget it was given, not a fixed one.
 #[test]
 fn open_or_create_asks_for_the_default_budget_and_the_new_entry_for_its_own() {
     let directory = tempfile::tempdir().unwrap();

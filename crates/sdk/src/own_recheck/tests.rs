@@ -8,10 +8,7 @@ use std::{cell::RefCell, collections::VecDeque, time::Duration};
 
 use pigeon_proto::identity_records::NetworkId;
 
-use super::{
-    DEFAULT_RECHECK_MAXIMUM, DEFAULT_RECHECK_MINIMUM, RECHECK_FLOOR, RecheckSchedule,
-    RecheckSettings, RecheckSettingsError, UniformDraw,
-};
+use super::{RECHECK_FLOOR, RecheckSchedule, RecheckSettings, RecheckSettingsError, UniformDraw};
 
 /// Answers `below(bound)` from a script, and remembers every bound it was
 /// asked for.
@@ -44,14 +41,34 @@ const fn minutes(count: u64) -> Duration {
     Duration::from_secs(count * 60)
 }
 
+/// Spec 3.2 (re-check): by default the next check lands 15 to 45 minutes after
+/// the unlock, as literal seconds (900 to 2 700), whatever the source draws.
 #[test]
-fn the_defaults_are_fifteen_to_forty_five_minutes() {
-    let settings = RecheckSettings::default();
+fn under_the_default_settings_every_draw_lands_between_fifteen_and_forty_five_minutes() {
+    for (draw, due_seconds) in [
+        (0, 900),
+        (1, 901),
+        (1_799, 2_699),
+        (1_800, 2_700),
+        (1_801, 2_700),
+        (u64::MAX, 2_700),
+    ] {
+        let script = Script::of(&[draw]);
+        let mut schedule = RecheckSchedule::new(RecheckSettings::default(), &script);
 
-    assert_eq!(settings.minimum(), minutes(15));
-    assert_eq!(settings.maximum(), minutes(45));
-    assert_eq!(settings.minimum(), DEFAULT_RECHECK_MINIMUM);
-    assert_eq!(settings.maximum(), DEFAULT_RECHECK_MAXIMUM);
+        schedule.unlock(Duration::ZERO, &[network(b"public")]);
+
+        assert_eq!(
+            schedule.next_due(),
+            Some(Duration::from_secs(due_seconds)),
+            "a draw of {draw}"
+        );
+        assert_eq!(
+            *script.bounds.borrow(),
+            vec![1_801],
+            "the bound of the draw"
+        );
+    }
 }
 
 #[test]

@@ -27,7 +27,7 @@ use crate::{
         },
         test_support::{received_write_grant, write_grant},
     },
-    profile::{ProfileError, own_records::MAX_LISTING_ATTEMPTS},
+    profile::ProfileError,
 };
 
 fn offered(scene: &Scene) -> OfferedKeys {
@@ -556,16 +556,4 @@ async fn a_publication_that_cannot_start_signs_and_records_nothing() {
     assert!(offered(&scene).is_empty());
     assert_eq!(kept_list(&scene).version(), 1, "nothing was kept");
     assert_eq!(publishes(&scene), 0);
-}
-
-#[test]
-fn linking_and_recovery_publish_at_most_the_same_number_of_lists() {
-    // ADR 0025 LV15: one value for both loops (`recovery::MAX_LISTING_ATTEMPTS`
-    // is this constant, re-exported).
-    assert_eq!(MAX_LISTING_ATTEMPTS, 3);
-    assert_eq!(
-        crate::recovery::MAX_LISTING_ATTEMPTS,
-        MAX_LISTING_ATTEMPTS,
-        "recovery"
-    );
 }

@@ -56,11 +56,6 @@ fn a_card_round_trips_for_one_to_four_nodes() {
 }
 
 #[test]
-fn the_card_cap_is_derived_from_the_bounds() {
-    assert_eq!(MAX_CARD_BYTES, 1062);
-}
-
-#[test]
 fn oversize_card_is_refused_before_the_version_is_read() {
     // Version byte 1, which would be `UnknownVersion` if the size were read
     // second: the size cap comes first.
@@ -210,7 +205,7 @@ fn refusal_text_never_holds_the_input() {
 }
 
 #[test]
-fn the_largest_card_is_1062_bytes_and_round_trips() {
+fn a_card_of_1062_bytes_is_read_and_1063_is_refused() {
     // Four addresses of 255 bytes: a dns name pads the multiaddr to the bound.
     let mut addresses = Vec::new();
     for index in 0..4_u8 {
@@ -226,8 +221,16 @@ fn the_largest_card_is_1062_bytes_and_round_trips() {
     }
     let card = ContactCard::new(&account(), &addresses).unwrap();
     let encoded = card.encode();
-    assert_eq!(encoded.len(), MAX_CARD_BYTES);
+    // The spec literal (ADR 0021 section 2.7): four addresses of 255 bytes, each
+    // with its two-byte length, after the 34 fixed bytes.
+    assert_eq!(encoded.len(), 1062);
     assert_eq!(ContactCard::decode(&encoded).unwrap(), card);
+    let mut one_too_many = encoded;
+    one_too_many.push(0);
+    assert_eq!(
+        ContactCard::decode(&one_too_many),
+        Err(ContactCardError::TooLarge)
+    );
 }
 
 /// A seeded generator for the property tests: not a source of secrets.

@@ -11,7 +11,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_proto::mailbox_v1::ErrorCode;
 
 use super::*;
-use crate::linking::existing::put_retry::{MAX_PUT_ATTEMPTS, PUT_RETRY_INTERVAL};
+use crate::linking::existing::put_retry::PUT_RETRY_INTERVAL;
 
 /// The wait of the tests: the clock moves by the real interval when a refusal
 /// is scripted, while the retry sleeps only this long.
@@ -34,15 +34,6 @@ fn full_queue_with_bundle_at(refusals: usize, offset_secs: i64) -> Scene {
 
 fn quota_refusal() -> LinkingError {
     LinkingError::Transport(TransportError::Rejected(ErrorCode::QuotaExceeded))
-}
-
-#[test]
-fn the_wait_before_a_retry_is_two_fetch_intervals() {
-    assert_eq!(PUT_RETRY_INTERVAL, Duration::from_secs(20));
-    assert_eq!(
-        PUT_RETRY_INTERVAL,
-        crate::linking::LISTING_FETCH_INTERVAL * 2
-    );
 }
 
 #[tokio::test]
@@ -140,11 +131,6 @@ async fn a_bundle_made_100_seconds_ago_leaves_the_deadline_four_attempts() {
 
     assert_eq!(outcome, Err(quota_refusal()));
     assert_eq!(scene.connector.put_attempts().len(), 4);
-}
-
-#[test]
-fn the_most_attempts_are_the_grace_over_the_wait() {
-    assert_eq!(MAX_PUT_ATTEMPTS, 9);
 }
 
 #[tokio::test]

@@ -66,11 +66,6 @@ mod tests {
     }
 
     #[test]
-    fn the_memory_is_the_invitation_the_grace_and_the_window() {
-        assert_eq!(SENT_ACCOUNT_MEMORY, Duration::from_secs(480));
-    }
-
-    #[test]
     fn a_recorded_account_is_remembered_until_the_window_ends() {
         let clock = manual_clock();
         let (mut sent, account, other) = (SentAccounts::default(), account(), account());
@@ -79,9 +74,11 @@ mod tests {
         sent.record(&account, start);
         assert!(sent.contains(&account, start));
         assert!(!sent.contains(&other, start));
-        let last_second = start + SENT_ACCOUNT_MEMORY - Duration::from_secs(1);
-        assert!(sent.contains(&account, last_second));
-        assert!(!sent.contains(&account, start + SENT_ACCOUNT_MEMORY));
+        // The memory is the invitation, the grace and the clock window, 8 minutes
+        // in all (ADR 0025 section 2.7, E7): remembered at 479 s, forgotten at 480 s.
+        let memory = Duration::from_mins(8);
+        assert!(sent.contains(&account, start + memory - Duration::from_secs(1)));
+        assert!(!sent.contains(&account, start + memory));
     }
 
     #[test]

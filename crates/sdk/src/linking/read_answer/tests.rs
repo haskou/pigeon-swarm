@@ -4,9 +4,7 @@
 
 use std::collections::HashSet;
 
-use pigeon_proto::mailbox_v1::limits::{
-    MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES,
-};
+use pigeon_proto::mailbox_v1::limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS};
 
 use super::*;
 
@@ -33,15 +31,6 @@ fn the_name_of_a_blob_is_the_plain_sha256_of_its_bytes() {
 }
 
 #[test]
-fn the_limit_for_bytes_is_the_response_cap_minus_the_largest_blob() {
-    assert_eq!(FULL_ANSWER_BLOB_BYTES, 768 * 1024);
-    assert_eq!(
-        FULL_ANSWER_BLOB_BYTES,
-        MAX_GET_RESPONSE_BLOB_BYTES - MAX_BLOB_BYTES
-    );
-}
-
-#[test]
 fn an_answer_one_blob_short_of_the_count_limit_is_not_full() {
     assert!(!answer_is_full(&distinct_blobs(MAX_GET_BLOBS - 1, 16)));
 }
@@ -56,16 +45,22 @@ fn an_answer_above_the_count_limit_is_full() {
     assert!(answer_is_full(&distinct_blobs(MAX_GET_BLOBS + 1, 16)));
 }
 
+/// Three blobs of 262 144 bytes: 786 432 bytes, which is 768 KiB (ADR 0025
+/// section 2.8.3, "Full answer"), as a literal and not as the constant under test.
+fn blobs_of_exactly_768_kib() -> Vec<Vec<u8>> {
+    let blobs = vec![vec![0_u8; 262_144]; 3];
+    assert_eq!(blobs.iter().map(Vec::len).sum::<usize>(), 786_432);
+    blobs
+}
+
 #[test]
 fn an_answer_of_exactly_768_kib_is_not_full() {
-    let blobs = vec![vec![0_u8; FULL_ANSWER_BLOB_BYTES / 3]; 3];
-    assert_eq!(blobs.iter().map(Vec::len).sum::<usize>(), 768 * 1024);
-    assert!(!answer_is_full(&blobs));
+    assert!(!answer_is_full(&blobs_of_exactly_768_kib()));
 }
 
 #[test]
 fn an_answer_of_one_byte_over_768_kib_is_full() {
-    let mut blobs = vec![vec![0_u8; FULL_ANSWER_BLOB_BYTES / 3]; 3];
+    let mut blobs = blobs_of_exactly_768_kib();
     blobs[2].push(0);
     assert!(answer_is_full(&blobs));
 }

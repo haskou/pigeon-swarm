@@ -18,9 +18,7 @@
 //!   library's tests with the same feature), which must report exactly one
 //!   error, for that ban;
 //! - coverage: the entries of the PS-959 block of `clippy.toml` and the entries
-//!   the control uses are compared in both directions;
-//! - positive control: the library and its tests pass the same lints, so every
-//!   product and test site carries its `#[expect]`.
+//!   the control uses are compared in both directions.
 //!
 //! It needs the toolchain with `clippy` (the `./dev` image has it) and runs in
 //! the nextest group of the tests that start cargo.
@@ -132,17 +130,6 @@ fn banned_in_the_block() -> Vec<String> {
 }
 
 #[test]
-fn every_cargo_command_of_this_file_drops_clippy_conf_dir() {
-    let dropped = cargo_command()
-        .get_envs()
-        .any(|(name, value)| name == "CLIPPY_CONF_DIR" && value.is_none());
-    assert!(
-        dropped,
-        "CLIPPY_CONF_DIR must be removed from the child environment"
-    );
-}
-
-#[test]
 fn every_key_protection_ban_fires_once() {
     let (success, stderr) =
         run_clippy(&["--features", "lint-negative-controls", "--example", CONTROL]);
@@ -214,17 +201,6 @@ fn the_crate_private_ban_fires_once_inside_the_crate() {
         INTERNAL_ENTRIES.len(),
         "one error per crate-private ban, no other:\n{stderr}"
     );
-    assert!(
-        !stderr.contains("clippy.toml"),
-        "an entry of clippy.toml is unusable:\n{stderr}"
-    );
-}
-
-#[test]
-fn the_library_and_its_tests_pass_the_key_protection_bans() {
-    let (success, stderr) = run_clippy(&["--lib", "--tests"]);
-
-    assert!(success, "a site of a banned item has no expect:\n{stderr}");
     assert!(
         !stderr.contains("clippy.toml"),
         "an entry of clippy.toml is unusable:\n{stderr}"

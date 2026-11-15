@@ -363,12 +363,23 @@ async fn the_cancel_handle_is_seen_by_every_clone() {
     assert!(other.is_cancelled());
 }
 
-#[test]
-fn the_constants_are_the_decided_values() {
-    assert_eq!(NEW_DEVICE_WAIT, Duration::from_mins(12));
-    assert_eq!(REPLY_DEADLINE, Duration::from_mins(10));
-    assert_eq!(LISTING_FETCH_INTERVAL, Duration::from_secs(10));
-    assert!(REPLY_DEADLINE < NEW_DEVICE_WAIT);
+/// The decided times of ADR 0025 LV10 and LV12, as literal seconds: the reply is
+/// in time up to and including 10 minutes after the acceptance, the device gives
+/// up from 12 minutes on, and the reply deadline comes first.
+#[tokio::test]
+async fn the_new_device_gives_up_at_twelve_minutes_and_the_reply_deadline_is_ten() {
+    let (late, over) = (Some(WipeReason::ReplyTooLate), Some(WipeReason::Deadline));
+    for (seconds, expected) in [
+        (599, None),
+        (600, None),
+        (601, late),
+        (719, late),
+        (720, over),
+    ] {
+        let mut scene = Scene::accepted().await;
+        scene.monotonic.advance(Duration::from_secs(seconds));
+        assert_eq!(scene.linking.expire_if_due().await, expected, "{seconds} s");
+    }
 }
 
 #[tokio::test]

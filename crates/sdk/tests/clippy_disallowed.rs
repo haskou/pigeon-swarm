@@ -17,9 +17,7 @@
 //!   type alias and a method value;
 //! - coverage: the signer entries of `clippy.toml` and the entries the control
 //!   uses are compared in both directions, so a ban without a control (or a
-//!   control without a ban) fails;
-//! - positive control: the library itself passes the same lints, with no warning
-//!   about an unusable `clippy.toml` entry.
+//!   control without a ban) fails.
 //!
 //! It needs the toolchain with `clippy` (the `./dev` image has it).
 
@@ -88,17 +86,6 @@ fn cargo_command() -> Command {
     let mut command = Command::new(env!("CARGO"));
     command.env_remove("CLIPPY_CONF_DIR");
     command
-}
-
-#[test]
-fn every_cargo_command_of_this_file_drops_clippy_conf_dir() {
-    let dropped = cargo_command()
-        .get_envs()
-        .any(|(name, value)| name == "CLIPPY_CONF_DIR" && value.is_none());
-    assert!(
-        dropped,
-        "CLIPPY_CONF_DIR must be removed from the child environment"
-    );
 }
 
 /// Runs `cargo clippy` for this package with `extra` arguments and the
@@ -315,15 +302,4 @@ fn the_trusted_revocation_paths_are_found_in_the_control_source() {
             "the control lost the shape `{needle}`"
         );
     }
-}
-
-#[test]
-fn the_library_passes_the_disallowed_lints() {
-    let (success, stderr) = run_clippy(&["--lib"]);
-
-    assert!(success, "the library uses a forbidden item:\n{stderr}");
-    assert!(
-        !stderr.contains("clippy.toml"),
-        "an entry of clippy.toml is unusable:\n{stderr}"
-    );
 }

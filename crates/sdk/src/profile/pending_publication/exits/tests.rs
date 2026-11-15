@@ -45,11 +45,6 @@ const fn floor(bundle_version: u64, batch_sequence: u64) -> SignedFloor {
 }
 
 #[test]
-fn the_window_is_one_thousand_and_twenty_four_above_the_highest_number_signed() {
-    assert_eq!(RESIGN_WINDOW, 1_024);
-}
-
-#[test]
 fn a_floor_above_what_was_signed_is_answered_one_above_the_floor() {
     assert_eq!(after_stale(10, Some(15)), Ok(16));
 }

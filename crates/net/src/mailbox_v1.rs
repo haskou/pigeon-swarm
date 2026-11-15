@@ -45,12 +45,9 @@ use libp2p::{
 use pigeon_proto::mailbox_v1::{MailboxV1Error, PROTOCOL_NAME, Request, Response};
 
 use self::caps::{Admitted, read_capped, read_capped_within, request_cap, response_cap};
-pub use self::{
-    budget::{ByteBudget, Reserve},
-    held::{Answer, NodeRequest},
-};
+pub use self::held::{Answer, NodeRequest};
+use crate::budget::{ByteBudget, Reserve};
 
-mod budget;
 mod caps;
 mod held;
 

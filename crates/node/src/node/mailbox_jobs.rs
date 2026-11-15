@@ -64,7 +64,7 @@
 use std::{sync::Arc, time::Instant};
 
 use libp2p::{PeerId, request_response::ResponseChannel};
-use pigeon_net::mailbox_v1::{Answer, Reserve};
+use pigeon_net::{budget::Reserve, mailbox_v1::Answer};
 use pigeon_proto::mailbox_v1::{ErrorCode, Request, Response};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 

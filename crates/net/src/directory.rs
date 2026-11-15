@@ -16,12 +16,15 @@
 //!   and no signature is verified here (ADR 0004).
 //!
 //! [`codec`] carries these messages over `libp2p`: one codec for the node
-//! side and one for the client side, both on this wire layer (PS-161).
+//! side and one for the client side, both on this wire layer (PS-161). The node
+//! side reserves the bytes of a request and of its answer from a
+//! [`ByteBudget`](crate::budget::ByteBudget) (ADR 0021 section 2.14).
 
 pub mod codec;
 
 mod caps;
 mod error;
+mod held;
 mod kind;
 mod request;
 mod response;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The node: one `libp2p` swarm (TCP, and QUIC when its owner lists a QUIC
 //! address, with Noise and Yamux) with the mailbox
-//! (`/pigeon/mailbox/1`) and directory request-response protocols, `identify`
-//! and `ping`. `/pigeon/mailbox/0` is retired: the swarm does not register its
+//! (`/pigeon/mailbox/1`) and directory request-response protocols and `identify`.
+//! There is no `ping` (ADR 0021 section 2.14, `swarm`). `/pigeon/mailbox/0` is retired: the swarm does not register its
 //! protocol id, so a dial to it fails as an unsupported protocol (PS-585).
 //!
 //! Public network only (PS-015); private networks are under ADR PS-073. The
@@ -25,8 +25,8 @@ use libp2p::{
     request_response, swarm::SwarmEvent,
 };
 use pigeon_net::{
-    directory::{DirectoryRequest, DirectoryResponse},
-    mailbox_v1::ByteBudget,
+    budget::ByteBudget,
+    directory::codec::{DirectoryAnswer, DirectoryNodeRequest},
 };
 use tokio::sync::mpsc;
 
@@ -37,19 +37,24 @@ use crate::{
     registration::rate::RegisterLimiter,
 };
 
+mod directory_budget;
 mod directory_jobs;
 mod drop_summary;
 mod mailbox_budget;
 mod mailbox_jobs;
 mod mailbox_v1_events;
 mod request_policy;
+mod response_budget;
 mod swarm;
 
 use directory_jobs::{DirectoryJobs, Finished};
 use drop_summary::{Protocol, SUMMARY_INTERVAL};
 use mailbox_jobs::MailboxJobs;
 use request_policy::RequestPolicy;
-pub use swarm::{Behaviour, BehaviourEvent, NodeError, build_swarm, build_swarm_with_identity};
+pub use swarm::{
+    Behaviour, BehaviourEvent, NodeError, STREAM_CREDIT_BYTES, build_swarm,
+    build_swarm_with_identity, transport_stream_limit,
+};
 
 /// What a running node reports to its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +144,9 @@ impl Node {
         let budgets = config
             .mailbox_budgets()
             .map_err(|err| NodeError::Build(err.to_string()))?;
+        let directory_budgets = config
+            .directory_budgets()
+            .map_err(|err| NodeError::Build(err.to_string()))?;
         let register_limiter = RegisterLimiter::new(
             config
                 .register_rate()
@@ -152,6 +160,7 @@ impl Node {
             gate_limits,
             config.streams_per_connection_cap(),
             ByteBudget::new(budgets.read_bytes()),
+            ByteBudget::new(directory_budgets.read_bytes()),
         )?;
         warn_about_udp_listeners(&config.listen);
         for addr in &config.listen {
@@ -170,7 +179,7 @@ impl Node {
             ),
             redial_interval: config.redial_interval(),
             request_policy: RequestPolicy::new(config, &gate_limits),
-            directory: DirectoryJobs::none(job_bound),
+            directory: DirectoryJobs::none(job_bound, &directory_budgets),
             mailbox_jobs: MailboxJobs::none(&mailbox_limits, &budgets, register_limiter),
             connected: HashSet::new(),
         })
@@ -234,6 +243,7 @@ impl Node {
     fn flush_summaries(&mut self) {
         self.request_policy.flush_summary();
         self.mailbox_jobs.flush_summary();
+        self.directory.flush_summary();
         self.mailbox_jobs.sweep(Instant::now());
     }
 
@@ -328,10 +338,11 @@ impl Node {
 
     /// A request of `/pigeon/directory/0`. It spends one token of its
     /// connection like a mailbox request (ADR 0014 section 2.1); over the rate
-    /// it is dropped unanswered, before any store access or signature check.
+    /// or the read budget it is dropped unanswered, before any store access or
+    /// signature check.
     fn on_directory_event(
         &mut self,
-        event: request_response::Event<DirectoryRequest, DirectoryResponse>,
+        event: request_response::Event<DirectoryNodeRequest, DirectoryAnswer>,
     ) {
         use request_response::{Event, Message};
         match event {
@@ -349,11 +360,21 @@ impl Node {
                 {
                     return;
                 }
-                let requester = Requester {
-                    source: self.request_policy.source_of(connection_id),
-                    at: std::time::Instant::now(),
-                };
-                self.directory.start(requester, request, channel);
+                match request {
+                    DirectoryNodeRequest::Wire { request, reserve } => {
+                        let requester = Requester {
+                            source: self.request_policy.source_of(connection_id),
+                            at: std::time::Instant::now(),
+                        };
+                        self.directory.start(requester, request, reserve, channel);
+                    }
+                    DirectoryNodeRequest::OverBudget => {
+                        // Dropped with the channel, no bytes; counted, never logged.
+                        if self.directory.serves() {
+                            self.directory.read_over_budget();
+                        }
+                    }
+                }
             }
             Event::InboundFailure { peer, error, .. } => {
                 // Includes requests rejected by the size limits of the codec.
@@ -364,8 +385,7 @@ impl Node {
     }
 
     fn send_mailbox_answer(&mut self, finished: mailbox_jobs::Finished) {
-        // The answer carries the reserve of the response budget into the codec,
-        // which keeps it until the write ends: it is not dropped here.
+        // The answer's reserve goes into the codec, which holds it to the write's end.
         let (channel, answer, slot) = finished.into_answer();
         // Counted, not logged: a peer can make this happen with every request it
         // sends.
@@ -380,22 +400,19 @@ impl Node {
     }
 
     fn send_directory_answer(&mut self, finished: Finished) {
-        let Finished {
-            channel,
-            response,
-            slot,
-        } = finished;
+        // As for the mailbox: the reserve goes into the codec with the answer.
+        let (channel, answer, slot) = finished.into_answer();
         // A request dropped by a full verification gate has no answer: the
         // channel is dropped, which ends the stream with no bytes (spec 4.5). No
         // log line: a flood must not also flood the log.
-        if let Some(response) = response {
+        if let Some(answer) = answer {
             // Counted, not logged: a peer can make this happen with every
             // request it sends.
             self.request_policy.send_answer(
                 Protocol::Directory,
                 &mut self.swarm.behaviour_mut().directory,
                 channel,
-                response,
+                answer,
             );
         }
         // The job slot returns only now, with the answer taken by the swarm.

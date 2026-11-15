@@ -31,14 +31,35 @@
 //! costs no work, but it is no fetch), so that class is bounded for it by the job
 //! bound and the connection limits only. The place is held by the job slot and returns with it, when the
 //! loop has taken the answer, and on an unwind too.
+//!
+//! **Byte budgets** (PS-1215, ADR 0021 section 2.14, holder SL-HOLD-PS1215 P5 and
+//! P6, [`super::directory_budget`]). A request holds a reserve of the read budget
+//! from its first byte (the codec takes it, `pigeon_net::directory::codec`) to
+//! the end of its job, and its answer holds a reserve of the response budget from
+//! before the job is spawned to the end of the write. The response reserve is
+//! taken here, after the job slot and before any task exists; a request that
+//! finds no room is dropped unanswered (no wire change, as for a full class),
+//! takes no thread and holds nothing, and is counted in the one summary line a
+//! minute.
 
 use std::sync::Arc;
 
 use libp2p::request_response::ResponseChannel;
-use pigeon_net::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
+use pigeon_net::{
+    budget::Reserve,
+    directory::{DirectoryRequest, DirectoryResponse, ErrorCode, codec::DirectoryAnswer},
+};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
-use crate::directory::{Admitted, DirectoryService, Requester, ShareHold};
+use super::{
+    directory_budget::{DirectoryResponseBudget, answer_reserve},
+    drop_summary::DirectoryDrops,
+    response_budget::ResponseHold,
+};
+use crate::{
+    config::DirectoryBudgets,
+    directory::{Admitted, DirectoryService, Requester, ShareHold},
+};
 
 /// The two classes of directory request that have a job bound of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +144,7 @@ impl JobSlot {
 /// An answer ready to be sent on the stream it belongs to, or the end of a
 /// stream that gets none. `C` is the channel of the stream: a
 /// `ResponseChannel` in the node, anything in a test, which has no swarm.
-pub(super) struct Finished<C = ResponseChannel<DirectoryResponse>> {
+pub(super) struct Finished<C = ResponseChannel<DirectoryAnswer>> {
     pub(super) channel: C,
     /// `None` ends the stream with no bytes: the gate was full and the request
     /// was dropped (spec 4.5).
@@ -131,28 +152,57 @@ pub(super) struct Finished<C = ResponseChannel<DirectoryResponse>> {
     /// Held until the loop has taken the answer, so a slot is not free while its
     /// request still waits to be sent.
     pub(super) slot: JobSlot,
+    /// The reserve of the response budget. It goes with the answer to the codec,
+    /// which drops it when the write ends, and not before: it is not dropped
+    /// when the job ends.
+    hold: ResponseHold,
+}
+
+impl<C> Finished<C> {
+    /// The channel, the answer for the codec (which keeps the reserve until the
+    /// write ends, `None` for a request that gets no answer) and the slot, which
+    /// the loop returns once the swarm has the answer.
+    pub(super) fn into_answer(self) -> (C, Option<DirectoryAnswer>, JobSlot) {
+        let Self {
+            channel,
+            response,
+            slot,
+            hold,
+        } = self;
+        let answer = response.map(|response| DirectoryAnswer::held(response, hold));
+        (channel, answer, slot)
+    }
 }
 
 /// The directory service of a node, if it serves one, and the way its answers
 /// return to the swarm loop.
-pub(super) struct DirectoryJobs<C = ResponseChannel<DirectoryResponse>> {
+pub(super) struct DirectoryJobs<C = ResponseChannel<DirectoryAnswer>> {
     service: Option<DirectoryService>,
     slots: JobSlots,
+    responses: DirectoryResponseBudget,
+    drops: DirectoryDrops,
     finished_sender: mpsc::UnboundedSender<Finished<C>>,
     finished: mpsc::UnboundedReceiver<Finished<C>>,
 }
 
 impl<C: Send + 'static> DirectoryJobs<C> {
     /// A node that serves no directory: requests on the protocol get no answer.
-    /// `per_class` is the job bound of each class.
-    pub(super) fn none(per_class: usize) -> Self {
+    /// `per_class` is the job bound of each class, `budgets` the byte budgets.
+    pub(super) fn none(per_class: usize, budgets: &DirectoryBudgets) -> Self {
         let (finished_sender, finished) = mpsc::unbounded_channel();
         Self {
             service: None,
             slots: JobSlots::new(per_class),
+            responses: DirectoryResponseBudget::new(budgets),
+            drops: DirectoryDrops::default(),
             finished_sender,
             finished,
         }
+    }
+
+    /// Whether this node serves `/pigeon/directory/0` at all.
+    pub(super) const fn serves(&self) -> bool {
+        self.service.is_some()
     }
 
     /// Serve the directory with `service`.
@@ -160,15 +210,27 @@ impl<C: Send + 'static> DirectoryJobs<C> {
         self.service = Some(service);
     }
 
-    /// Starts answering `request`. Without a service, when a publish finds the
-    /// share of its source prefix in flight, or when its class is full, the
-    /// channel is dropped, which ends the stream with no answer, as a request over
-    /// the rate.
-    pub(super) fn start(&self, requester: Requester, request: DirectoryRequest, channel: C) {
+    /// Starts answering `request`, which holds `reserve` of the read budget
+    /// (`None` for a request that did not come through the node codec).
+    /// Without a service, when a publish finds the share of its source prefix in
+    /// flight, when its class is full, or when its answer does not fit the
+    /// response budget, the channel is dropped, which ends the stream with no
+    /// answer, as a request over the rate. Whatever the outcome, `request` and
+    /// `reserve` are dropped when the job ends or at once if there is none.
+    pub(super) fn start(
+        &mut self,
+        requester: Requester,
+        request: DirectoryRequest,
+        reserve: Option<Reserve>,
+        channel: C,
+    ) {
         let Some(service) = self.service.clone() else {
             return;
         };
         let class = JobClass::of(&request);
+        // Read before `admit` takes the request: the answer is as big as the
+        // kind of request, whoever admits it.
+        let answer_bytes = answer_reserve(&request);
         // On the loop, before any task exists: a flood costs no task, no thread
         // and no memory beyond this request. The share of the source prefix comes
         // first, so a prefix over its share takes no job slot (PS-399); a refusal
@@ -181,14 +243,38 @@ impl<C: Send + 'static> DirectoryJobs<C> {
             return;
         };
         let slot = slot.holding(share);
-        self.spawn(slot, channel, move || service.handle(&requester, request));
+        // After the slot and before the task: no room for the answer ends the
+        // request here, and it costs nothing more than this check.
+        let Some(hold) = self.responses.try_reserve(requester.source, answer_bytes) else {
+            self.drops.over_budget();
+            return;
+        };
+        self.spawn(slot, hold, channel, move || {
+            // The read reserve goes with the request, when the job is done with it.
+            let _reserve = reserve;
+            service.handle(&requester, request)
+        });
     }
 
-    /// Runs `job` on the blocking pool and queues its answer, with `slot` and
-    /// `channel`, for the loop. The slot goes with the answer, not before it.
+    /// Counts one request refused by the read budget, which the codec turned
+    /// into [`DirectoryNodeRequest::OverBudget`](pigeon_net::directory::codec::DirectoryNodeRequest).
+    pub(super) fn read_over_budget(&mut self) {
+        self.drops.over_budget();
+    }
+
+    /// Writes the summary line of what was dropped, if anything, and starts the
+    /// counts again.
+    pub(super) fn flush_summary(&mut self) {
+        self.drops.flush();
+    }
+
+    /// Runs `job` on the blocking pool and queues its answer, with `slot`, the
+    /// reserve of the answer and `channel`, for the loop. The slot goes with the
+    /// answer, not before it.
     fn spawn(
         &self,
         slot: JobSlot,
+        hold: ResponseHold,
         channel: C,
         job: impl FnOnce() -> Option<DirectoryResponse> + Send + 'static,
     ) {
@@ -200,6 +286,7 @@ impl<C: Send + 'static> DirectoryJobs<C> {
                 channel,
                 response: response.map(sendable),
                 slot,
+                hold,
             });
         });
     }

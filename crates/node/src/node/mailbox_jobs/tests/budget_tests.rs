@@ -5,7 +5,7 @@
 //! prefix, and the budgets that are whole after every way a request ends.
 //! Nothing here waits for time.
 
-use pigeon_net::mailbox_v1::ByteBudget;
+use pigeon_net::budget::{ByteBudget, Reserve};
 use pigeon_proto::mailbox_v1::limits::{
     MAX_FETCH_LINKING_BUNDLE_RESPONSE_BYTES, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
     MAX_SMALL_RESPONSE_BYTES,
@@ -256,7 +256,7 @@ async fn the_response_reserve_is_returned_after_an_answer_a_panic_and_a_refusal(
 }
 
 /// A read reserve of one largest request.
-fn read_reserve(budget: &Arc<ByteBudget>) -> pigeon_net::mailbox_v1::Reserve {
+fn read_reserve(budget: &Arc<ByteBudget>) -> Reserve {
     budget.try_acquire(MAX_REQUEST_BYTES).unwrap()
 }
 

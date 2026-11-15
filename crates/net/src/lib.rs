@@ -8,7 +8,13 @@
 //! [`mailbox_v1`] and [`directory::codec`] carry both protocols over `libp2p`,
 //! one codec for the node side and one for the client side, so that
 //! `pigeon-node` and `pigeon-sdk` share one copy (PS-161).
+//! [`budget`] is the one ledger of bytes in flight that both codecs of the node
+//! reserve from (ADR 0021 section 2.14).
 //! The rest of the transport lands in later cards.
 
+pub mod budget;
 pub mod directory;
 pub mod mailbox_v1;
+
+#[cfg(test)]
+mod test_io;

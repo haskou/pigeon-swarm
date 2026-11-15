@@ -21,8 +21,8 @@ use libp2p::{
     swarm::SwarmEvent,
 };
 use pigeon_net::{
+    budget::ByteBudget,
     directory::{DirectoryRequest, DirectoryResponse},
-    mailbox_v1::ByteBudget,
 };
 use pigeon_node::{
     config::Config,
@@ -34,6 +34,7 @@ pub mod intro_node;
 pub mod linking;
 pub mod log_watch;
 pub mod mailbox_owner;
+pub mod raw_streams;
 pub mod raw_v1;
 pub mod records;
 pub mod served;
@@ -125,6 +126,7 @@ impl TestClient {
                     .gate_limits()
                     .unwrap(),
                 CLIENT_STREAM_CAP,
+                client_read_budget(),
                 client_read_budget(),
             )
             .unwrap(),
@@ -260,7 +262,7 @@ impl TestClient {
             .swarm
             .behaviour_mut()
             .directory
-            .send_request(&peer, request);
+            .send_request(&peer, request.into());
         tokio::time::timeout(WAIT, async {
             loop {
                 match self.swarm.select_next_some().await {
@@ -273,7 +275,7 @@ impl TestClient {
                                 },
                             ..
                         },
-                    )) if request_id == id => return Ok(response),
+                    )) if request_id == id => return Ok(response.into_response()),
                     SwarmEvent::Behaviour(BehaviourEvent::Directory(
                         request_response::Event::OutboundFailure {
                             request_id, error, ..

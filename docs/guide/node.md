@@ -155,6 +155,8 @@ meaning and what validation refuses.
 | `--registers-per-hour-per-prefix <n>` | `PIGEON_REGISTERS_PER_HOUR_PER_PREFIX` | 60 | `Register` requests one source prefix gets per hour; a request over the rate is dropped without an answer, before any signature check. 1 to 3600. |
 | `--mailbox-read-budget-mib <n>` | `PIGEON_MAILBOX_READ_BUDGET_MIB` | 128 | MiB of `/pigeon/mailbox/1` requests in flight, from the first byte of a request to the end of its job (see [Mailbox byte budgets](#mailbox-byte-budgets)). A request that does not fit is answered `INTERNAL` before its body is read. 1 to 1024. |
 | `--mailbox-response-budget-mib <n>` | `PIGEON_MAILBOX_RESPONSE_BUDGET_MIB` | 128 | MiB of `/pigeon/mailbox/1` answers in flight, from before a request is run to the end of the write; one source prefix holds at most an eighth of it, and never less than one largest answer. A request that does not fit is answered `INTERNAL` and is not run. 2 to 1024. |
+| `--directory-read-budget-mib <n>` | `PIGEON_DIRECTORY_READ_BUDGET_MIB` | 32 | MiB of `/pigeon/directory/0` requests in flight, from the first byte of a request to the end of its job (see [Directory byte budgets and the stream limit](#directory-byte-budgets-and-the-stream-limit)). A request that does not fit is dropped without an answer. 1 to 1024. |
+| `--directory-response-budget-mib <n>` | `PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB` | 32 | MiB of `/pigeon/directory/0` answers in flight, from before a request is run to the end of the write; one source prefix holds at most an eighth of it, and never less than one largest answer. A request that does not fit is dropped without an answer and is not run. 1 to 1024. |
 | `--status-interval-secs <n>` | `PIGEON_STATUS_INTERVAL_SECS` | 5 | Seconds between refreshes of the status file. Greater than zero. |
 | `--status-max-age-secs <n>` | `PIGEON_STATUS_MAX_AGE_SECS` | 15 | Age after which `health` treats the status as stale. Must be greater than `--status-interval-secs`. |
 
@@ -165,9 +167,9 @@ for the directory protocol; a stream over the cap is dropped before the node
 reads its request. The cap bounds concurrent streams, not memory: a node still
 reads and decodes each request on an admitted stream, up to the size cap of its
 protocol, before the request rate is checked, and an answer of about 1 MiB can be
-held for a slow reader until the request timeout. A byte budget for that memory
-is a separate piece of work (see the spec, section 4.5, "Streams per
-connection").
+held for a slow reader until the request timeout. The byte budgets bound that
+memory (see [Mailbox byte budgets](#mailbox-byte-budgets) and
+[Directory byte budgets and the stream limit](#directory-byte-budgets-and-the-stream-limit)).
 
 **What the log says about dropped requests.** A request dropped for its rate and
 an answer that could not be sent because the requester closed its stream are not
@@ -364,6 +366,51 @@ with every client sending a full-size `Put` at the same instant can refuse the
 last of them; raise the read budget for that. Over-budget requests are counted
 in the one summary line a minute, as `over_budget`, with no peer or address.
 The memory bound with its terms is in ADR 0021 section 2.14.
+
+## Directory byte budgets and the stream limit
+
+The directory protocol has two
+byte budgets like the mailbox protocol: `--directory-read-budget-mib` for the
+requests in flight and `--directory-response-budget-mib` for the answers in
+flight. A request that does not fit is dropped without an answer, right after its
+first byte, because the directory has no code for "busy"; the client sees its
+stream end and retries when it chooses. The node counts these in the one summary
+line it writes every 60 seconds (`over_budget`) and writes no line per request.
+
+A connection also holds at most `V = 2 x --max-streams-per-connection + 4`
+streams (36 at the default): the two protocols at their cap and the four streams
+of the node's own identify exchange. A peer that opens more than that loses its
+connection. The node does not answer `ping`: the streams that carry it would stay
+open for the whole connection. When you turn QUIC on, the same stream limit and
+receive windows apply to it.
+
+What the node can hold in receive windows is `connections x V x about 0.76 MiB`
+(801 312 bytes a stream): 27.5 MiB per connection and 13.8 GiB at the 512
+connections the node admits, at the defaults. It holds them only while its own
+write on a stream is blocked because the peer does not read, and that can last
+for three reasons:
+
+- the stream is still negotiating its protocol: at most 10 seconds;
+- the stream is an inbound `identify` exchange (at most 10 per connection): up to
+  60 seconds, a limit of the libp2p library;
+- the node answered a request before the request ended (a directory request that
+  starts no request, a mailbox request over the read budget): up to the request
+  timeout, 30 seconds by default. `--request-timeout-secs` has no upper bound, so
+  a larger value makes this longer.
+
+A peer that keeps these streams open needs about 139 MB/s (1.1 Gbit/s) to hold
+the 13.8 GiB, and one 1 Gbit/s host reaches about 12 GiB (computed, ADR 0021
+section 2.14). That is a stated residual (ADR 0021 section 2.14, and the threat
+model section 2.9): on a small host lower `--max-incoming-connections` and
+`--max-streams-per-connection`, since the figure grows with both. If you turn QUIC
+on, its streams hold at most about 15 percent more than this (derived from the
+library source, not measured), and QUIC stays off by default until the
+distributed DoS run of milestone M5.
+
+The directory read budget has no share per source prefix, like the mailbox one:
+two source prefixes at the connection and stream limits can fill it, and while they
+do other directory requests are dropped without an answer (the client sees its
+stream end and retries when it chooses). Nothing is stored in part.
 
 ## Mailbox registrations and upgrading
 

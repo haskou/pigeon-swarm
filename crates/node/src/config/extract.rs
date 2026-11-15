@@ -14,6 +14,7 @@ use libp2p::Multiaddr;
 use super::{
     Command, Config, PeerAddr,
     builder::{ExtractError, optional, repeated, required, switch},
+    directory_budgets::DirectoryBudgetArgs,
     id,
     identity_admission::IdentityAdmissionArgs,
     intro::IntroArgs,
@@ -72,6 +73,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         verification: VerificationArgs::from_matches(matches)?,
         mailbox_jobs: MailboxJobArgs::from_matches(matches)?,
         mailbox_budgets: MailboxBudgetArgs::from_matches(matches)?,
+        directory_budgets: DirectoryBudgetArgs::from_matches(matches)?,
         status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
         status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
     })

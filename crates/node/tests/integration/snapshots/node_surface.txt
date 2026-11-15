@@ -118,6 +118,10 @@ Options:
           MiB of `/pigeon/mailbox/1` requests in flight (spec §4.5): reserved after the first byte of a request, before its body is read. A request that does not fit is answered `INTERNAL`. 1 to 1024 [env: PIGEON_MAILBOX_READ_BUDGET_MIB=] [default: 128]
       --mailbox-response-budget-mib <MAILBOX_RESPONSE_BUDGET_MIB>
           MiB of `/pigeon/mailbox/1` answers in flight (spec §4.5): reserved before a request is run, held until its answer is written. A request that does not fit is answered `INTERNAL`. One source prefix holds at most an eighth of it. 2 to 1024 [env: PIGEON_MAILBOX_RESPONSE_BUDGET_MIB=] [default: 128]
+      --directory-read-budget-mib <DIRECTORY_READ_BUDGET_MIB>
+          MiB of `/pigeon/directory/0` requests in flight (spec §4.5): reserved after the first byte of a request, before its body is read. A request that does not fit is dropped unanswered. 1 to 1024 [env: PIGEON_DIRECTORY_READ_BUDGET_MIB=] [default: 32]
+      --directory-response-budget-mib <DIRECTORY_RESPONSE_BUDGET_MIB>
+          MiB of `/pigeon/directory/0` answers in flight (spec §4.5): reserved before a request is run, held until its answer is written. A request that does not fit is dropped unanswered. One source prefix holds at most an eighth of it. 1 to 1024 [env: PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB=] [default: 32]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -250,6 +254,10 @@ Options:
           MiB of `/pigeon/mailbox/1` requests in flight (spec §4.5): reserved after the first byte of a request, before its body is read. A request that does not fit is answered `INTERNAL`. 1 to 1024 [env: PIGEON_MAILBOX_READ_BUDGET_MIB=] [default: 128]
       --mailbox-response-budget-mib <MAILBOX_RESPONSE_BUDGET_MIB>
           MiB of `/pigeon/mailbox/1` answers in flight (spec §4.5): reserved before a request is run, held until its answer is written. A request that does not fit is answered `INTERNAL`. One source prefix holds at most an eighth of it. 2 to 1024 [env: PIGEON_MAILBOX_RESPONSE_BUDGET_MIB=] [default: 128]
+      --directory-read-budget-mib <DIRECTORY_READ_BUDGET_MIB>
+          MiB of `/pigeon/directory/0` requests in flight (spec §4.5): reserved after the first byte of a request, before its body is read. A request that does not fit is dropped unanswered. 1 to 1024 [env: PIGEON_DIRECTORY_READ_BUDGET_MIB=] [default: 32]
+      --directory-response-budget-mib <DIRECTORY_RESPONSE_BUDGET_MIB>
+          MiB of `/pigeon/directory/0` answers in flight (spec §4.5): reserved before a request is run, held until its answer is written. A request that does not fit is dropped unanswered. One source prefix holds at most an eighth of it. 1 to 1024 [env: PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB=] [default: 32]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -398,6 +406,10 @@ Options:
           MiB of `/pigeon/mailbox/1` requests in flight (spec §4.5): reserved after the first byte of a request, before its body is read. A request that does not fit is answered `INTERNAL`. 1 to 1024 [env: PIGEON_MAILBOX_READ_BUDGET_MIB=] [default: 128]
       --mailbox-response-budget-mib <MAILBOX_RESPONSE_BUDGET_MIB>
           MiB of `/pigeon/mailbox/1` answers in flight (spec §4.5): reserved before a request is run, held until its answer is written. A request that does not fit is answered `INTERNAL`. One source prefix holds at most an eighth of it. 2 to 1024 [env: PIGEON_MAILBOX_RESPONSE_BUDGET_MIB=] [default: 128]
+      --directory-read-budget-mib <DIRECTORY_READ_BUDGET_MIB>
+          MiB of `/pigeon/directory/0` requests in flight (spec §4.5): reserved after the first byte of a request, before its body is read. A request that does not fit is dropped unanswered. 1 to 1024 [env: PIGEON_DIRECTORY_READ_BUDGET_MIB=] [default: 32]
+      --directory-response-budget-mib <DIRECTORY_RESPONSE_BUDGET_MIB>
+          MiB of `/pigeon/directory/0` answers in flight (spec §4.5): reserved before a request is run, held until its answer is written. A request that does not fit is dropped unanswered. One source prefix holds at most an eighth of it. 1 to 1024 [env: PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB=] [default: 32]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -1260,6 +1272,22 @@ exit: 1
 
 --- stderr ---
 pigeon-node health: --mailbox-response-budget-mib must be 2 to 1024
+
+--- end ---
+=== PIGEON_DIRECTORY_READ_BUDGET_MIB=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --directory-read-budget-mib must be 1 to 1024
+
+--- end ---
+=== PIGEON_DIRECTORY_RESPONSE_BUDGET_MIB=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --directory-response-budget-mib must be 1 to 1024
 
 --- end ---
 === PIGEON_REGISTER_BURST_PER_PREFIX=0 pigeon-node health

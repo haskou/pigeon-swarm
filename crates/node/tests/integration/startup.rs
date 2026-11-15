@@ -618,6 +618,7 @@ async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_r
         limits,
         16,
         client_read_budget(),
+        client_read_budget(),
     )
     .unwrap();
     node.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())

@@ -339,6 +339,7 @@ async fn start_node_swarm() -> (Swarm<Behaviour>, SocketAddr, Multiaddr) {
         config.gate_limits().unwrap(),
         config.streams_per_connection_cap(),
         client_read_budget(),
+        client_read_budget(),
     )
     .unwrap();
     node.listen_on("/ip4/0.0.0.0/tcp/0".parse().unwrap())

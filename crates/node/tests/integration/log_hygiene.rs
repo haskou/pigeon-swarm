@@ -48,11 +48,11 @@ const BLOB_MARKER: &[u8] = b"PLANTED-BLOB-MARKER-7f3a91c4e2";
 const PUT_MARKER: &[u8] = b"PLANTED-PUT-BLOB-5c0e8d12a7b3";
 
 /// Targets the node holds at a ceiling (see the audit doc): `quinn_proto`,
-/// whose `trace` output carries tokens, and `libp2p_request_response`, whose
-/// `warn` line for a stream over the cap a peer can multiply. Both must print
-/// no `TRACE` line at `RUST_LOG=trace`. A line of the node's log names its
-/// target right after the level.
-const CAPPED_TARGETS: [&str; 2] = ["quinn_proto", "libp2p_request_response"];
+/// whose `trace` output carries tokens, and `libp2p_request_response` and
+/// `libp2p_identify`, whose `warn` line for a stream over the cap a peer can
+/// multiply. All must print no `TRACE` line at `RUST_LOG=trace`. A line of the
+/// node's log names its target right after the level.
+const CAPPED_TARGETS: [&str; 3] = ["quinn_proto", "libp2p_request_response", "libp2p_identify"];
 
 /// A value that must not reach the output, with a label for the failure.
 struct Planted {

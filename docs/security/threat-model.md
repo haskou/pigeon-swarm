@@ -719,11 +719,12 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   reserved after the first byte of a request for the cap that byte names and held until the request is dropped, and a
   response budget of 128 MiB, reserved before the job is spawned and held until the write of the answer ends, of which one
   source prefix holds at most an eighth (16 MiB; the share applies to the response budget only). A request that does not fit
-  is answered `INTERNAL` before its body is read. **Not bounded by the budgets: the transport windows.** yamux 0.14 credits
-  256 KiB to every inbound stream it accepts, up to 512 streams per connection, before a protocol is negotiated, so a client
-  that sends on its streams and never reads holds up to 128 MiB of the node's buffers per connection and up to 64 GiB at 512
-  connections (32 source prefixes at 16 connections each); the cap of 16 request streams does not limit it. The
-  `/pigeon/directory/0` bytes in flight (about 1 GiB) are not budgeted either. The library's `WARN` line for a stream over
+  is answered `INTERNAL` before its body is read. `/pigeon/directory/0` has the same two budgets (32 MiB each,
+  `--directory-read-budget-mib` and `--directory-response-budget-mib`; one source prefix holds at most an eighth of the response
+  budget); a directory request that does not fit is dropped unanswered after its first byte. The transport windows are bounded
+  by the stream limit `V = 2 x` the stream cap `+ 4` (36 at the default): a connection that opens stream `V + 1` is closed,
+  the node does not serve `ping`, and the vendored `yamux` makes a stream hold at most about three times its 256 KiB credit
+  whatever the frame size (residual below). The library's `WARN` line for a stream over
   the cap is hidden by the node's log filter at any `RUST_LOG` (`CAPPED_TARGETS`, [log hygiene](../security-logging.md));
   dropped requests, refusals over a budget and responses to requesters that went away are written as one `WARN` summary line
   per protocol every 60 s, with counts and no peer or address.
@@ -744,11 +745,50 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   send the request again on its own; the caller decides when to retry. No `--peer` is exempt from the stream cap or a budget.
   The cost of the attacker is two prefixes and 32 connections; a prefix is scarcer than a key but not unforgeable, as the
   "Handshake pool and established slots" and "IPv6 grouping" residuals above say.
-- *Closes it:* the distributed denial of service run of Gate M5 measures the two-prefix case against its row bound; raising the
-  default read budget, a per-prefix share of it or a reservation that grows with the bytes read would narrow it and are
-  decided with that run. The transport windows and the directory bytes are closed by the card "Node: bound the transport
-  receive windows and the directory bytes in flight" (slice M1.3, Gate M1 depends on it), whose security-lead holder sets the
-  yamux stream value and the directory budget. Replica `Put`s between configured nodes are not exempt from the stream cap or
+- *Residual, read budget of the directory protocol held by two source prefixes (stated residual; to be signed at the diff review
+  of the card "Node: bound the transport receive windows and the directory bytes in flight" by a security-lead run that wrote none of
+  it, under the delegation of the user of 2026-11-12):* the directory read budget (`RBd`, 32 MiB) has no per-prefix share either
+  (the codec has no peer and no address). One source prefix reaches `16 connections x 16 streams x 65 536 B` = 16 777 216 B
+  (16 MiB), half of it; two prefixes reach `2 x 16 x 16 x 65 536 B` = 33 554 432 B, which is `RBd` exactly (computed; 32
+  connections and 512 streams). The attacker opens 512 directory streams on 32 connections, sends the first byte of a request
+  that names the largest cap and stops: every stream holds a full reserve until the node's request timeout (30 s by default) ends
+  it, and the attacker opens new streams as the old ones end. While it does, every other directory request on that node, a fetch
+  of a record or of a bundle included, is dropped unanswered after its first byte (the directory has no `INTERNAL` code) and
+  counted as `over_budget` in the 60 s summary line. It is availability only: nothing is stored in part or acknowledged, the memory
+  stays inside the bound of ADR 0021 §2.14, and the SDK returns a typed transport error to its caller and never sends the request
+  again on its own. The cost of the attacker is two prefixes and 32 connections. Pinned by
+  `a_directory_request_over_the_read_budget_is_dropped_at_the_first_byte` (`crates/net/src/directory/tests/read_budget.rs`). Closer: the
+  distributed denial of service run (Gate M5, milestone M5), which measures it; a per-prefix share of `RBd` would narrow it and is
+  decided with that run.
+- *Residual, transport receive windows (stated residual; to be signed at the diff review of the card "Node: bound the transport
+  receive windows and the directory bytes in flight" by a security-lead run that wrote none of it, under the delegation of the user
+  of 2026-11-12):* a peer that opens up to `V` streams on a connection (36 at the default) and sends on each, while the node
+  cannot read them because its own write on the stream is blocked (the peer does not read), makes the node hold up to
+  `H = 3 x 256 KiB + 14 880 B` = 801 312 B per stream (`f` about 3.06 of the 256 KiB credit; without the vendored `yamux` 1-byte
+  frames held about 64 times the credit). That is 27.5 MiB per connection, 440 MiB per source prefix at 16 connections, and
+  **13.8 GiB at the 512 connections** the node admits (4.5 GiB if a stream held only its credit); the figures grow linearly with
+  `--max-streams-per-connection` and `--max-incoming-connections`. Three writes can block, and each holds for a different time
+  (sources in [ADR 0021 §2.14](../adr/0021-mailbox-write-permission.md#214-cost-per-write-on-the-node), "The three hold
+  classes"): (a) the `multistream-select` reply of a negotiation, 10 s (`libp2p-swarm` 0.48.0 `SubstreamProtocol`), up to `V`
+  streams; (b) the reply to an inbound `identify` stream, up to 60 s (`STREAM_TIMEOUT` of `libp2p-identify` 0.48.0), at most 10
+  streams per connection; (c) the answer of a request stream that is answered before its request ends (a directory request whose
+  first byte starts no request, answered `INVALID`; a mailbox request over the read budget, answered `INTERNAL`), up to the request
+  timeout, 30 s by default and with no upper bound on `--request-timeout-secs`. **Computed** from `H`, the classes and the credit the
+  attacker must send per held stream (`W` = 262 144 B): a stream held `T` seconds holds `T x f` bytes per byte per second sent,
+  60 x 3.06 = **about 184** for (b), about 92 for (c) at 30 s, about 31 for (a); the rate that keeps the ceiling, with 10 streams
+  of (b) and 26 of (c) per connection, is 512 x (10 x `W` / 60 s + 26 x `W` / 30 s) = 138 691 652 B/s, **about 139 MB/s
+  (1.1 Gbit/s)**, and one 1 Gbit/s host (125 MB/s) reaches 125 / 138.69 x 13.8 GiB, **about 12 GiB**. It is memory the node holds
+  beyond the two protocol budgets, so it is an availability effect (the node is killed for memory, or evicts its cache) and no data
+  is exposed, stored or acknowledged. The cost of the attacker is the connections (the prefix and slot limits above) and the
+  bandwidth. QUIC (off by default, until the distributed denial of service run of Gate M5) has the same stream limit and windows,
+  and its bound is derived from `quinn-proto` 0.11.19 and `libp2p-quic` 0.14.0: at most `2.5 x 256 KiB` plus chunk metadata per
+  stream (`H_q` = 917 632 B, 1.15 times `H`), `V x 256 KiB` of buffered bytes per connection and `V x H_q` of memory (15.7 GiB at
+  512 connections), ADR 0021 §2.14, "QUIC bound".
+- *Closes it:* the distributed denial of service run of Gate M5 measures the two-prefix case against its row bound (the mailbox read
+  budget and the directory read budget alike); raising the default read budget, a per-prefix share of it or a reservation that
+  grows with the bytes read would narrow it and are decided with that run. The transport-window residual is
+  measured and its connection count lowered by the same run (Gate M5; a deployment of a small host lowers
+  `--max-incoming-connections` and the stream cap in the meantime); the directory bytes are bounded by the two directory budgets. Replica `Put`s between configured nodes are not exempt from the stream cap or
   a budget: one that is refused is refused visibly and never acknowledged, and the sender repeats it.
 
 **Intro queue flood.**
@@ -1234,6 +1274,53 @@ their own entries: secret pages in swap or a hibernation image (section 2.2, clo
 M2, Gate M2), an old key-file copy with the old password (section 2.2, closed by the root-key and database-key
 rotation card of M4, Gate M4), and the limits of each tier (section 2.3).
 
+### 2.14 A mistyped or mis-copied seed, and the check letters
+
+**Attacker.** None who attacks the protocol: a user who wrote the seed down wrongly, or who types it wrongly, and cannot find
+the error among 64 characters. The harm is indirect and real. A recovery that finds no account and a paper-copy check that
+says "does not match" leave 64 x 35 = 2240 single-character candidates and no tool. The user then concludes that the
+account is lost, or looks for a "seed repair" or "seed checker" tool, and a phishing site that offers one collects the seed.
+Whoever holds the seed controls the account (section 2.6), so this is a path to the seed thief, and it opens in the most
+stressed moment of the account's life.
+
+**What the design does about it.** Each display group of 4 characters carries one check letter, and a typed seed may include
+the letters ([spec §1, "Seed check letters"](../architecture/v1-design.md#1-decisions);
+[spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22)):
+
+- With letters, every group is checked on the device, from the typed text alone, before anything is derived and before any
+  network call. The user is told which groups to retype, by number, and gives the seed to nobody. The error names no character
+  and no expected letter.
+- Every single wrong character in a group or in its letter is found, and so is a group written in another slot (the group
+  number is part of the check). A swap of two adjacent characters of a group passes about 1 time in 600, and two wrong
+  characters in one group about 1 time in 35. A random wrong text passes all 16 checks with probability 2^-82.7.
+- What the letters miss, the recovery still catches: it needs the `IdentityDoc` of the derived account
+  ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+- At creation, the confirmation accepts the asked group with or without its letter
+  ([spec §3.13.3](../architecture/v1-design.md#3133-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed-adr-0001-25)),
+  so a user who copies the group as shown does not lose the paper copy just written.
+
+**What the letters do not change.**
+
+- **No oracle on the stored seed.** The check reads the typed text only. It never compares a typed group with the stored
+  seed, which would let an attacker with a few tries test the 16 groups one by one. The paper-copy check still compares the
+  full `AccountId` and answers only "matches" or "does not match" ([spec §3.5](../architecture/v1-design.md#35-recovery)).
+- **The letters are seed material, and they help an attacker very little.** Each letter is a function of its group, so the
+  16 letters leak at most 82.7 of the 330.9 bits of the seed. The public `AccountId` is already a perfect offline verifier of
+  any complete guess. An attacker with a copy that lacks k groups searches 2^(20.68 k) candidates against the `AccountId`;
+  if it also held the letters of the missing groups that would be 2^(15.51 k), but each letter is written next to its group,
+  so a copy that lacks a group normally lacks its letter too. This is why the letter sits next to its group and is not
+  collected in a 17th group, which a photo of the last line would hand over for every missing group. The letters leave the
+  crypto crate only in the one-time display text, and are never stored, logged, hashed or signed.
+- **The 64-character form stays valid.** The letters are optional, because they are a public function of the seed and a
+  mandatory form could only lock out a user who did not write them down. A user without letters gets no hint where the
+  error is.
+- **Phishing is not closed.** The letters remove the reason to look for a repair tool; they do not stop a user from typing
+  the seed into a look-alike screen, which stays attack 5 of section 2.10.
+
+**Residual: none open.** The detection is not complete (the probabilities above); the `IdentityDoc` check and the paper-copy
+check catch the rest. The check letters are built in M1.3: the crypto parser and display, then the CLI; every client that
+shows the seed gets the same checked text, because the display is the one exit.
+
 ## 3. Custom constructions that need external review
 
 The spec lists the constructions that are ours although built from standard primitives: identity derivation from the
@@ -1334,6 +1421,7 @@ shows the seed gets the same checked text, because the display is the one exit.
 | 2026-11-13 | [ADR 0006 §2.3](../adr/0006-openmls-for-communities.md#23-storage) | Section 2.8: the advisory RUSTSEC-2026-0459 (`SQLite` uninitialised memory through a planted `-wal` file) and RUSTSEC-2026-0486 (`rustix`), their severity per path and their closing by the upgrade to `rusqlite` 0.42.0 (`SQLite` 3.54.1 on both build shapes, `rustix` 1.1.6, two pinning tests). No other text changed |
 | 2026-11-13 | [Spec §4.6.18](../architecture/v1-design.md#4618-reclaiming-a-node-and-replacing-an-administrator) | Sections 2.5 and 2.6: the citations of ADR 0023 point to the rules of spec §4.6.18, which now holds the values ADR 0023 used to carry. No other text changed |
 | 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
+| 2026-11-14 | [Spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22) | Section 2.14 added: a mistyped or mis-copied seed and the check letters (what they catch, what they leak, why there is no oracle on the stored seed, and that phishing stays attack 5 of section 2.10). Section 2.10, attack 5: the seed is typed as 64 characters or as 80 with the check letters. |
 | 2026-11-14 | [Spec §3.3](../architecture/v1-design.md#33-local-key-protection) | Section 2.2: the residual of an old key-file copy together with the old password names its closer, the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4, user decision 2026-10-23), and what stays open after it (a copy of the database made before the change); section 2.13 names the same closer. No value is new. No other text changed |
 <<<<<<< /tmp/claude-1000/-home-hasko-Projects-new-pigeon-swarm/00c0414a-0a39-42da-b808-483a5d302bb3/scratchpad/resolved1183/docs/security/threat-model.md
 | 2026-11-14 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: the R7 text no longer says that no one can forge a message after a restore. It states what a restored contact list does: the send side is closed at a current node by the first send per device after each profile open, and the receive side is bounded (user decision of 2026-11-14): a message names its sender only when a list a node served in this open confirmed the device, every other message is shown with no sender, so at a node that serves the revoking list no message of a removed device is shown as the contact's. What stays on both sides is the residual of a node that withholds the list (ADR 0014 §2.9, row 1). No value is new |

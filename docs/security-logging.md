@@ -39,7 +39,8 @@ target at `DEBUG` (or drops it) whatever `RUST_LOG` says.
 | `rustls` 0.23.46 | `trace!`/`debug!` calls (whole handshake messages, session tickets, certificate chains) | Would print tickets and handshake data | **Compiled out.** `rustls` has no `log` dependency in `Cargo.lock`: its `logging` feature is off, so its macros expand to nothing, and with the feature on it would log through `log`, not `tracing`. No cap. Re-audit if the feature is ever enabled (it would then be a `log` record; see "The `log` bridge"). |
 | `libp2p-noise` 0.47.0 / `snow` 0.10.0 | `io.rs`, `io/framed.rs` (`trace!`); `snow` has no log calls | Byte counts only ("Encrypting {} bytes", "Incoming ciphertext has {} bytes") | Safe. No cap. |
 | `multistream-select` 0.14.0 | `protocol.rs` `trace!(message=?msg)`, `dialer_select.rs`, `listener_select.rs` | Protocol names (`Message` has no payload variant) | Safe. No cap. |
-| `libp2p-identify` 0.48.0 | `protocol.rs` `trace!(?info, "Received")` | The peer's public key, listen addresses, observed address, protocol list, agent string | No secret. Addresses are network metadata that the node already logs at `INFO` (`listening`, `connected`). No cap. |
+| `libp2p-identify` 0.48.0 | `protocol.rs` `trace!(?info, "Received")` | The peer's public key, listen addresses, observed address, protocol list, agent string | No secret. Addresses are network metadata that the node already logs at `INFO` (`listening`, `connected`). |
+| `libp2p-identify` 0.48.0 | `handler.rs`, `tracing::warn!("Dropping inbound stream because we are at capacity")` | A fixed text, no peer data; one line for every inbound identify stream over the 10 per connection (`MAX_CONCURRENT_STREAMS_PER_CONNECTION`) | **Flood.** The library drops the stream before the node is told, so the node cannot count it, and a peer that opens identify streams in a loop would write one `WARN` line each at `RUST_LOG=info`. Capped at `ERROR` (see "What the node does"). |
 | `libp2p-swarm`, `-core`, `-tcp`, `-quic`, `-ping`, `-request-response`, `-yamux` | `debug!`/`trace!` calls | Peer ids, multiaddrs, connection ids, error values, protocol names, round-trip times. The request/response crate logs only request ids and errors, never a request | Safe. No cap. |
 | `quinn` 0.11.12, `quinn-udp` 0.5.16 | `error!`, `debug!` | I/O errors, socket-option failures | Safe. |
 | `rusqlite` 0.40.2 / `libsqlite3-sys` 0.38.2 | none (no `log` or `tracing` calls). The SQL trace and profile hooks exist only behind the `trace` feature, which the workspace does not enable, and the node installs no `sqlite3_config(SQLITE_CONFIG_LOG)` handler | Nothing. A `rusqlite::Error` that reaches our code is rendered by `StoreError` (`store.rs`) from its `Display`: SQLite's own message (constraint and column names, never a bound value) | Safe. A new `rusqlite` feature or a log hook needs this table redone. |
@@ -78,8 +79,8 @@ keeps its yamux assertion adapted to that cap.
   the operator's `RUST_LOG` (an unset or unparsable value means `info`) and a
   `Targets` cap built from `CAPPED_TARGETS`. The cap is a second filter, so no
   `RUST_LOG` value (`trace`, `quinn_proto=trace`) can raise it.
-- `CAPPED_TARGETS`: `quinn_proto` at `DEBUG` and `libp2p_request_response` at
-  `ERROR`. Each entry carries its reason and the call site found by the audit. A prefix covers the
+- `CAPPED_TARGETS`: `quinn_proto` at `DEBUG`, `libp2p_request_response` at
+  `ERROR` and `libp2p_identify` at `ERROR`. Each entry carries its reason and the call site found by the audit. A prefix covers the
   sub-modules (and, as a side effect, crates whose names start the same way,
   which only makes the cap stricter).
 - `libp2p_request_response` is held at `ERROR` for a different reason than
@@ -91,6 +92,14 @@ keeps its yamux assertion adapted to that cap.
   `WARN` line per stream, at any `RUST_LOG`. The cap hides every other `WARN` of
   that crate too (it logs request ids and errors only, see the table above), which
   is the price of the ceiling.
+- `libp2p_identify` is held at `ERROR` for the same reason. The call site is
+  `handler.rs`, `tracing::warn!("Dropping inbound stream because we are at
+  capacity")`, which runs once for every inbound identify stream a peer opens over
+  the 10 the library accepts per connection (the node's stream limit `V` lets a
+  peer open that many on top of the two request protocols, ADR 0021 section 2.14).
+  The library drops the stream before the node is told, so the node cannot count
+  it. The cap also hides the `trace` line of the peer's `Info` and the other
+  `WARN` lines of that crate, the price of the ceiling.
 - The node's own per-request lines that a peer could multiply are not logged one
   by one either: a request dropped for its connection's rate and a response that
   could not be sent because the requester went away are counted
@@ -111,10 +120,11 @@ keeps its yamux assertion adapted to that cap.
 
 - `logging::tests` (unit): for every capped target, `RUST_LOG` values that ask
   for more than its ceiling (`trace`, `quinn_proto=trace`,
-  `libp2p_request_response=trace`) do not print the events above it; the events
-  up to its ceiling still print (only `ERROR` for `libp2p_request_response`: its
-  `WARN` line for a dropped stream is not printed at the default filter, a
-  thousand times over); other targets
+  `libp2p_request_response=trace`, `libp2p_identify=trace`) do not print the events
+  above it; the events up to its ceiling still print (only `ERROR` for
+  `libp2p_request_response` and `libp2p_identify`: their `WARN` line for a dropped
+  stream is not printed at the default filter, a thousand times over, each pinned by
+  its own test); other targets
   are untouched; an unparsable filter falls back to `info`. A test checks that
   the emitting helper covers exactly `CAPPED_TARGETS`, so a new entry cannot go
   untested.

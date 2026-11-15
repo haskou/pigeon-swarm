@@ -6,13 +6,9 @@
 //! waits for time: a stream that stalls is a reader that never becomes ready,
 //! and a timeout is the drop of the future the library drops.
 
-use std::{
-    io,
-    pin::Pin,
-    task::{Context, Poll},
-};
+use std::io;
 
-use libp2p::futures::{AsyncRead, AsyncWrite, FutureExt as _, io::Cursor};
+use libp2p::futures::{FutureExt as _, io::Cursor};
 use pigeon_proto::{
     mailbox::MailboxId,
     mailbox_v1::{
@@ -23,6 +19,7 @@ use pigeon_proto::{
 use request_response::Codec as _;
 
 use super::*;
+use crate::test_io::{StalledWriter, ThenReset, ThenStall};
 
 fn put() -> Request {
     Request::Put(Put {
@@ -42,57 +39,6 @@ fn codec_of(budget: &Arc<ByteBudget>) -> MailboxV1Codec {
 
 fn cap() -> u64 {
     MAX_REQUEST_BYTES as u64
-}
-
-/// A reader that gives the bytes it was made with, then fails like a reset
-/// stream.
-struct ThenReset(Cursor<Vec<u8>>);
-
-impl AsyncRead for ThenReset {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<io::Result<usize>> {
-        match Pin::new(&mut self.0).poll_read(cx, buf) {
-            Poll::Ready(Ok(0)) => Poll::Ready(Err(io::ErrorKind::ConnectionReset.into())),
-            other => other,
-        }
-    }
-}
-
-/// A reader that gives the bytes it was made with, then never becomes ready:
-/// a peer that stops sending.
-struct ThenStall(Cursor<Vec<u8>>);
-
-impl AsyncRead for ThenStall {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<io::Result<usize>> {
-        match Pin::new(&mut self.0).poll_read(cx, buf) {
-            Poll::Ready(Ok(0)) => Poll::Pending,
-            other => other,
-        }
-    }
-}
-
-/// A writer that never becomes ready: a peer that does not read its answer.
-struct StalledWriter;
-
-impl AsyncWrite for StalledWriter {
-    fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<io::Result<usize>> {
-        Poll::Pending
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Pending
-    }
-
-    fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Pending
-    }
 }
 
 #[test]

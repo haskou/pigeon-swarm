@@ -18,6 +18,7 @@ mod builder;
 mod connection_limits;
 mod definition;
 mod derived;
+mod directory_budgets;
 mod extract;
 mod id;
 mod identity_admission;
@@ -29,6 +30,7 @@ mod verification_limits;
 mod write;
 
 pub use connection_limits::{MAX_PARKED_REQUEST_BUCKETS_CAP, MAX_STREAMS_PER_CONNECTION};
+pub use directory_budgets::{DirectoryBudgetArgs, DirectoryBudgets, DirectoryBudgetsError};
 pub use identity_admission::{IdentityAdmissionArgs, IdentityAdmissionError};
 pub use intro::IntroArgs;
 pub use mailbox_budgets::{MailboxBudgetArgs, MailboxBudgets, MailboxBudgetsError};
@@ -236,6 +238,10 @@ pub struct Config {
     /// (spec 4.5, PS-596).
     pub mailbox_budgets: MailboxBudgetArgs,
 
+    /// The byte budgets of `/pigeon/directory/0`: requests and answers in flight
+    /// (spec 4.5, PS-1215).
+    pub directory_budgets: DirectoryBudgetArgs,
+
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
 
@@ -353,6 +359,8 @@ impl Config {
             .map_err(|error| error.to_string())?;
         self.register_rate().map_err(|error| error.to_string())?;
         self.mailbox_budgets().map_err(|error| error.to_string())?;
+        self.directory_budgets()
+            .map_err(|error| error.to_string())?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -427,6 +435,9 @@ impl Config {
 
 #[cfg(test)]
 mod flag_tests;
+
+#[cfg(test)]
+mod directory_budgets_tests;
 
 #[cfg(test)]
 mod mailbox_budgets_tests;

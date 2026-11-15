@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A budget of bytes in flight (PS-596, ADR 0021 section 2.14, holder
-//! SL-HOLD-PS596 H1): the one ledger that bounds how much memory the requests
-//! of `/pigeon/mailbox/1` and their answers hold at once.
+//! SL-HOLD-PS596 H1; PS-1215, holder SL-HOLD-PS1215 P5): the one ledger that
+//! bounds how much memory the requests of `/pigeon/mailbox/1` and
+//! `/pigeon/directory/0` and their answers hold at once. Both protocols use this
+//! type and no other, so there is one rule of release to read.
 //!
 //! A [`ByteBudget`] is a capacity and a count of bytes that are reserved. A
 //! reserve is taken with [`ByteBudget::try_acquire`], which never waits and
@@ -29,8 +31,9 @@ pub struct ByteBudget {
 
 impl ByteBudget {
     /// A budget of `capacity` bytes, all free. A budget of 0 grants nothing:
-    /// the node refuses it at start-up (`--mailbox-read-budget-mib`), and this
-    /// type fails closed if it ever gets one.
+    /// the node refuses it at start-up (for example `--mailbox-read-budget-mib`
+    /// or `--directory-read-budget-mib`), and this type fails closed if it ever
+    /// gets one.
     #[must_use]
     pub fn new(capacity: u64) -> Arc<Self> {
         Arc::new(Self {

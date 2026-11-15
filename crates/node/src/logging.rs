@@ -4,8 +4,8 @@
 //! The operator's `RUST_LOG` picks the levels, but the targets in
 //! [`CAPPED_TARGETS`] are held at a ceiling whatever it says (`trace`,
 //! `quinn_proto=trace`): the audit in `docs/security-logging.md` found that
-//! the `trace` events of one can carry bearer tokens and that the other writes
-//! a warning for every stream a peer opens over the cap. The caps
+//! the `trace` events of one can carry bearer tokens and that two others write
+//! a warning for every stream a peer opens over a cap. The caps
 //! are a second filter every event must also pass, so no `RUST_LOG` value can
 //! raise them (the same design as `crates/cli/src/logging.rs`, PS-016).
 //!
@@ -42,7 +42,7 @@ pub struct Cap {
 ///
 /// `rustls` is not here: its log macros are compiled out in this build (its
 /// `logging` feature is off) and it logs through `log`, not `tracing`.
-pub const CAPPED_TARGETS: [Cap; 2] = [
+pub const CAPPED_TARGETS: [Cap; 3] = [
     Cap {
         target: "quinn_proto",
         ceiling: LevelFilter::DEBUG,
@@ -57,6 +57,15 @@ pub const CAPPED_TARGETS: [Cap; 2] = [
                  before the node is told of the request, so the node cannot count it and a \
                  peer could write a line per stream; the cap hides the other warnings of \
                  this crate too",
+    },
+    Cap {
+        target: "libp2p_identify",
+        ceiling: LevelFilter::ERROR,
+        reason: "`warn!(\"Dropping inbound stream because we are at capacity\")` in \
+                 handler.rs fires once for every identify stream a peer opens over the 10 \
+                 the library accepts per connection, before the node is told, so the node \
+                 cannot count it and a peer could write a line per stream; the cap hides \
+                 the other warnings and the `trace` of the peer's `Info` of this crate too",
     },
 ];
 
@@ -152,10 +161,11 @@ mod tests {
             "libp2p_request_response::handler",
             "libp2p_request_response"
         );
+        emit_every_level!("libp2p_identify::handler", "libp2p_identify");
     }
 
     /// Names that [`emit_all_capped`] emits for, in the order of [`CAPPED_TARGETS`].
-    const EMITTED: [&str; 2] = ["quinn_proto", "libp2p_request_response"];
+    const EMITTED: [&str; 3] = ["quinn_proto", "libp2p_request_response", "libp2p_identify"];
 
     const LEVELS: [Level; 5] = [
         Level::TRACE,
@@ -165,13 +175,15 @@ mod tests {
         Level::ERROR,
     ];
 
-    const RAISING_DIRECTIVES: [&str; 6] = [
+    const RAISING_DIRECTIVES: [&str; 8] = [
         "trace",
         "debug",
         "quinn_proto=trace",
         "info,quinn_proto::connection=trace",
         "libp2p_request_response=trace",
         "warn,libp2p_request_response::handler=warn",
+        "libp2p_identify=trace",
+        "warn,libp2p_identify::handler=warn",
     ];
 
     /// Whether the event [`emit_all_capped`] wrote at `level` for `name` is in
@@ -245,6 +257,24 @@ mod tests {
         });
         assert!(!output.contains("Dropping inbound stream"), "{output}");
         assert!(output.contains("library-error"), "{output}");
+    }
+
+    #[test]
+    fn the_identify_warning_for_a_stream_over_the_cap_is_not_printed_at_the_default_filter() {
+        // `libp2p-identify` warns once for every inbound identify stream it
+        // drops over its 10 per connection, before the node sees it: the
+        // filter is the only bound on those lines (`docs/security-logging.md`).
+        let output = logged(None, || {
+            for _ in 0..1000 {
+                tracing::warn!(
+                    target: "libp2p_identify::handler",
+                    "Dropping inbound stream because we are at capacity"
+                );
+            }
+            tracing::error!(target: "libp2p_identify::handler", "identify-error");
+        });
+        assert!(!output.contains("Dropping inbound stream"), "{output}");
+        assert!(output.contains("identify-error"), "{output}");
     }
 
     #[test]

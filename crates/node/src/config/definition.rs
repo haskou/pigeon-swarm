@@ -13,7 +13,8 @@ mod serving;
 use clap::{Arg, ArgGroup, Command as ClapCommand, value_parser};
 
 use super::{
-    builder::option, id, identity_admission::IdentityAdmissionArgs, intro::IntroArgs,
+    builder::option, directory_budgets::DirectoryBudgetArgs, id,
+    identity_admission::IdentityAdmissionArgs, intro::IntroArgs,
     mailbox_budgets::MailboxBudgetArgs, mailbox_jobs::MailboxJobArgs,
     verification_limits::VerificationArgs, write::WriteArgs,
 };
@@ -58,6 +59,10 @@ pub(super) fn command() -> ClapCommand {
                 .multiple(true)
                 .args([id::MAILBOX_READ_BUDGET_MIB, id::MAILBOX_RESPONSE_BUDGET_MIB]),
         )
+        .group(ArgGroup::new("DirectoryBudgetArgs").multiple(true).args([
+            id::DIRECTORY_READ_BUDGET_MIB,
+            id::DIRECTORY_RESPONSE_BUDGET_MIB,
+        ]))
         .args(serving::arguments())
         .args(policy::mailbox_arguments())
         .args(IdentityAdmissionArgs::arguments())
@@ -67,6 +72,7 @@ pub(super) fn command() -> ClapCommand {
         .args(VerificationArgs::arguments())
         .args(MailboxJobArgs::arguments())
         .args(MailboxBudgetArgs::arguments())
+        .args(DirectoryBudgetArgs::arguments())
         .args(status_arguments())
         .subcommand(health())
 }

@@ -251,12 +251,16 @@ async fn sixteen_inbound_streams_on_each_protocol_are_all_held() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_flag_sets_the_stream_cap_of_both_protocols() {
+    // Four streams on each protocol, a cap of 3 each: the node ends the fourth of
+    // each. The client holds 8 streams, under the transport limit of 10
+    // (`V = 2 x 3 + 4`) with room for the stream of `identify` the node opens
+    // at the start; more would close the connection (`transport_limits`).
     let expected = Ended {
-        mailbox: 2,
-        directory: 2,
+        mailbox: 1,
+        directory: 1,
     };
     assert_eq!(
-        open_stalled_streams(&["--max-streams-per-connection", "3"], 5, &expected).await,
+        open_stalled_streams(&["--max-streams-per-connection", "3"], 4, &expected).await,
         expected
     );
 }

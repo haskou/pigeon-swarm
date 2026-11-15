@@ -620,21 +620,84 @@ is decoded, stored or spawned.
 | `SB`: answers in flight, `MAX_RESPONSE_BYTES` (1 MiB + 4 KiB) for a `Get` or a `ReadIntro`, `MAX_SMALL_RESPONSE_BYTES` (56) for the small kinds, so the answers of the `jobs` (16 + 32 + 32 slots) are inside it. `MailboxV1Codec::write_response` drops the `Response` once it is encoded and before the first byte is written, so a reader that does not read leaves the node holding the encoded bytes only, which are what the reserve counted: `SB` is held once, not twice | 128 MiB (`--mailbox-response-budget-mib`) |
 | inline refusals: `connections x stream cap x MAX_SMALL_RESPONSE_BYTES`, answers that hold no reserve | 512 x 16 x 56 B = 448 KiB |
 | decode and encode copies: a request being decoded exists twice, once in the read buffer (inside `RB`) and once decoded, and an answer being encoded exists twice until the `Response` is dropped; neither awaits, so at most one of each per runtime worker, `W x MAX_REQUEST_BYTES` | 256 KiB per worker, 16 MiB at 64 workers |
-| transport windows, **not governed by the budgets**: yamux 0.14.1 credits `DEFAULT_CREDIT` (256 KiB) to every inbound stream it accepts (`connection.rs`, `make_new_inbound_stream`), up to `max_num_streams` (512, `lib.rs`) per connection, before libp2p has negotiated a protocol on it: streams that are negotiating, queued or of another protocol count, and the 1 GiB connection window only caps growth above that credit. The cap of 16 request streams per protocol (spec §4.5) is the library's and applies after negotiation, so it does not limit this term. A client that sends 256 KiB on each stream and never reads fills the node's buffers before the node reads a byte | 512 x 256 KiB = 128 MiB per connection; 512 connections = **64 GiB** ceiling (32 source prefixes at 16 connections each reach it). QUIC (off by default) credits 15 MB per connection (`libp2p-quic` 0.14, `max_connection_data`; 10 MB per stream), 512 connections about 7.5 GB |
-| directory term, `/pigeon/directory/0`, not covered by the two budgets: `connections x stream cap x (request cap + answer cap)` | 512 x 16 x (64 KiB + 64 KiB) = 1 GiB |
+| `RBd`: bytes read of `/pigeon/directory/0` requests, the same ledger type and rules as `RB` (`pigeon_net::budget`): `request_cap(first byte)` reserved after the first byte, held until the node drops the request | 32 MiB of reserve (`--directory-read-budget-mib`, 1 to 1024; 512 x `MAX_DIRECTORY_MESSAGE_BYTES`), up to 64 MiB of memory |
+| `SBd`: directory answers in flight, reserved on the loop after the job slot and before the spawn: `MAX_DIRECTORY_MESSAGE_BYTES` (64 KiB) for a record fetch, `MAX_FETCH_BUNDLE_RESPONSE_BYTES` for a bundle fetch, `MAX_SMALL_RESPONSE_BYTES` for the publishes; held until the write ends, one share of an eighth per source prefix (never under one 64 KiB answer), one shared bucket for callers without a prefix | 32 MiB (`--directory-response-budget-mib`, 1 to 1024) |
+| transport windows: yamux 0.14.1 credits `DEFAULT_CREDIT` (256 KiB, `W`) to every inbound stream it accepts before libp2p has negotiated a protocol on it, so the streams that are negotiating, queued or of another protocol count. The node sets `V = 2 x --max-streams-per-connection + 4` as the yamux stream limit (`set_max_num_streams`, `node/swarm.rs`, `transport_stream_limit`): the two request-response protocols at their cap and the four streams of `identify` (its request and its push, in each direction; the node opens no request stream and serves no `ping`). A peer that opens stream `V + 1` makes yamux terminate the connection. The library also stops negotiating more than `V` inbound streams at once (`with_max_negotiating_inbound_streams(V)`, whose default of 128 is under `V` at the largest cap of 99). `ping` is not served: its inbound stream would live for the whole connection and keep its credit when the peer withholds window. The vendored yamux (`vendor/yamux`, `PIGEON-PATCH.md`) coalesces the bodies of small frames and sets the connection window to `V x W`, so a stream holds at most `H = 3W + 14 880 B` (801 312 B, `f = H / W` about 3.06) whatever the frame size; without it 1-byte frames held about 64 `W` per stream. Held only while the node's write on that stream is blocked, because the peer lets its send credit run out and does not read: three hold classes, below the table | `V x H` per connection: 36 x 801 312 B = 27.5 MiB at the default (9 MiB at `f = 1`); 202 x 801 312 B = 154 MiB at the largest cap. 512 connections at the default: **13.8 GiB** (4.5 GiB at `f = 1`); 16 connections of one source prefix 440 MiB (144 MiB at `f = 1`). The ceiling grows linearly with `--max-streams-per-connection` |
+| QUIC (off by default): `max_concurrent_stream_limit = V`, `max_stream_data = W`, `max_connection_data = V x W` (`quic_config`; `libp2p-quic` 0.14.0 `config.rs` maps them to `stream_receive_window` and `receive_window`, disables uni streams, `max_concurrent_uni_streams(0)`, and datagrams, `datagram_receive_buffer_size(None)`). Per stream the bound is derived from `quinn-proto` 0.11.19 `connection/assembler.rs`, see "QUIC bound" below: `H_q <= 2.5 W + chunk metadata` = 917 632 B (computed) | buffered bytes `V x W` per connection (flow control): 9 MiB at the default; memory `V x H_q` per connection: 36 x 917 632 B = 31.5 MiB at the default (27.5 MiB with `H` for yamux) |
 
-`2 x RB + SB` is 384 MiB: that is what the two ledgers bound. Before the budgets the same protocol could pin 512 connections x 16
-streams x (1 MiB + 66 KiB), about 8.6 GiB. **The two last rows are not bounded by this card.** The transport-window ceiling
-of 64 GiB (and the directory term of 1 GiB) is above what a node holds, and a node is brought to it by connections alone, whatever
-the budgets say; the budgets are a precondition of a public node, and they are not enough. The closer is the card PS-1215,
-"Node: bound the transport receive windows and the directory bytes in flight" (M1.3; Gate PS-930 depends on it): its
-security-lead holder sets the yamux stream value and the directory budget, and ends this paragraph with a bound whose every term
-is measured or derived from source. Per peer a client reaches `4 connections x 16 streams x 262 312 B`, about 16 MiB of `RB`; per
+`2 x RB + SB` is 384 MiB and `2 x RBd + SBd` is 96 MiB: that is what the four ledgers bound (480 MiB together). A directory request or answer that does not fit
+is dropped unanswered at the first byte (the directory has no `INTERNAL` code), counted in the 60 s summary line of the
+protocol (`over_budget`), and the SDK reports a typed transport error and never retries on its own. Before the budgets the
+mailbox protocol could pin 512 connections x 16 streams x (1 MiB + 66 KiB), about 8.6 GiB, and the directory protocol
+512 x 16 x (64 KiB + 64 KiB) = 1 GiB.
+
+**The transport term is the one that stays above what a node holds, and it is a stated residual.** The budgets bound what the
+two protocols hold; the receive windows of streams whose node-side write is blocked are held below them. With the stream limit and
+the vendored yamux the term is `connections x V x H`, derived from the source above: 13.8 GiB at 512 connections at the
+default, 4.5 GiB if every stream held only its credit. That is a bound that is derived and linear in the connection limit, not
+a memory ceiling of a small host: an owner of a small node lowers `--max-incoming-connections` and
+`--max-streams-per-connection`. The threat model, section 2.9, "Transport receive windows", carries the residual with its numbers;
+the closer is the distributed DoS run of M5 (PS-1088).
+
+*The three hold classes.* A stream's bytes stay in the receive window while the node does not read it. The node stops reading a
+stream whose write is blocked: the peer floods `ls` or `na` during the negotiation, or sends on after the node answered, so that
+the node's send credit on the stream is zero, and does not read the answer. Three writes can block, each with its own limit:
+
+| Class | Write that blocks | Limit and source | Streams per connection |
+|---|---|---|---|
+| (a) negotiation | the `multistream-select` listener's reply (`ls`, `na`, the protocol echo) | 10 s, the negotiation timeout (`SubstreamProtocol::new`, `libp2p-swarm` 0.48.0 `handler.rs`) | up to `V` (36) |
+| (b) inbound `identify` reply | `send_identify` of an inbound `identify` stream | 60 s, `STREAM_TIMEOUT` in `libp2p-identify` 0.48.0 `handler.rs` | at most 10, `MAX_CONCURRENT_STREAMS_PER_CONNECTION` (the library drops the 11th) |
+| (c) a request answered before it ends | the answer of a request stream whose request the codec did not read to its end: a directory request whose first byte starts no request (`Unreadable`, answered `INVALID` by a `Publish` job), a mailbox request over `RB` (`INTERNAL`) | the request timeout, 30 s by default (`--request-timeout-secs`, which has no upper bound: the hold is the value set) | up to `V - 10` (26) at the default |
+
+The ceiling `V x H` does not change: every stream of every connection can be held at once. What changes is the price, because
+a held stream is replaced as soon as it ends and the classes hold from 10 s to the request timeout. Figures, all **computed** from
+the table and from `H` (an upper bound of what a stream holds), counting the attacker's cost as the credit `W` = 262 144 B it
+must send for each stream it holds, not the wire bytes of the frame headers:
+
+- Ceiling: 512 x 36 x 801 312 B = 14 769 782 784 B = 13.8 GiB.
+- Bytes held per byte per second sent, for a stream held `T` seconds and replaced: `T x f` with `f` = 3.06: 60 x 3.06 = 183.6,
+  **about 184** for class (b) (10 s gave 30.6, the figure before this row; class (a) alone is that 31); class (c) at 30 s,
+  91.8, about 92.
+- The rate that holds the ceiling, per connection 10 streams of class (b) and 26 of class (c) at the defaults:
+  `10 x W / 60 s + 26 x W / 30 s` = 43 691 + 227 191 = 270 882 B/s; at 512 connections 138 691 652 B/s, **about 139 MB/s
+  (1.1 Gbit/s)**. Averaged over that mix, the ceiling is 14 769 782 784 / 138 691 652 = 106.5 bytes held per byte per second sent.
+  With class (a) alone, replaced every 10 s, the ceiling needs 512 x 36 x `W` / 10 s = 483 MB/s (3.9 Gbit/s), so (b) and (c)
+  are the cheap classes. A longer `--request-timeout-secs` lowers the rate for class (c) in proportion.
+- What one 1 Gbit/s host (125 MB/s) reaches: 125 / 138.69 x 13.8 GiB = **about 12 GiB** (12.4; it was 3.6 GiB with the 10 s
+  figure), nine tenths of the ceiling. A node without that much memory is killed; no data is exposed, stored or acknowledged.
+
+Per peer a client reaches `4 connections x 16 streams x 262 312 B`, about 16 MiB of `RB`; per
 source prefix `16 connections x 16 streams x 262 312 B = 67 151 872 B`, which is less than `RB` (134 217 728 B); two prefixes reach
 134 303 744 B, which is not. The per-prefix share of the response budget (an eighth of `SB`) applies to `SB` only: the read codec
-has no peer and no address, so `RB` has no per-prefix share. Two source prefixes at the stream cap therefore fill `RB`: the
-stated residual of the threat model, section 2.9, "Stream count", whose numbers (connections, peer ids, streams, duration) are
-there.
+has no peer and no address, so `RB` has no per-prefix share, and `RBd` has none either. Two source prefixes at the stream cap
+therefore fill `RB`: the stated residual of the threat model, section 2.9, "Stream count", whose numbers (connections, peer
+ids, streams, duration) are there. The same holds for `RBd`, next.
+
+*QUIC bound (off by default).* QUIC holds a stream's bytes in the `quinn-proto` 0.11.19 assembler (`connection/assembler.rs`),
+not in yamux chunks. Its rules, read from the source: the unread bytes of a stream are at most its receive window, `W`
+(`stream_receive_window`); after each inserted frame the assembler defragments when `over_allocation > max(32 768, buffered x 3
+/ 2)` or when it holds more than `COMPACT_THRESHOLD` = 2 048 chunks (`2 x MAX_CHUNKS`, `MAX_CHUNKS` = 1 024) and rejects the
+frame if the count is still over `MAX_CHUNKS` after that. So memory behind a stream is at most the buffered bytes plus the
+over-allocation: `W + 1.5 W` = 2.5 W = 655 360 B at `W` = 256 KiB (the 32 KiB floor is under 1.5 W), plus the chunk metadata: at
+most 2 049 `Buffer` entries of 56 B (`u64`, `Bytes`, `usize`, `bool`, padded; computed from the field layout) in a vector of at
+most twice that capacity, 229 488 B, and 16 B of allocator header for each of 2 049 allocations, 32 784 B. Total `H_q <= 917 632 B`
+(computed), about 3.5 `W`, against `H` = 801 312 B of yamux (3.06 `W`): the same order, 1.15 times `H`. Per connection the buffered
+bytes are at most `V x W` (`receive_window = max_connection_data`), the memory at most `V x H_q`; at 512 connections 512 x 36 x
+917 632 B = 15.7 GiB (computed), against 13.8 GiB for TCP. The hold classes above apply to QUIC streams as to TCP ones: a blocked write belongs to the stream, not to the transport. QUIC stays off by default until the M5 distributed DoS run (spec row "QUIC stays off by default until the M5
+distributed DoS run", PS-190, PS-1088): this bound is derived, the run measures it.
+
+**Residual, read budget held by two source prefixes: the directory ledger.** `RBd` has no per-prefix share either (the codec has
+no peer and no address). One source prefix reaches 16 connections x 16 streams x 65 536 B
+(`MAX_DIRECTORY_MESSAGE_BYTES`) = 16 777 216 B = 16 MiB, half of `RBd`; two prefixes reach 2 x 16 x 16 x 65 536 B = 33 554 432 B
+= 32 MiB = `RBd` exactly (computed; 32 connections, 512 streams). Exploit: two prefixes open 512 directory streams, send the
+first byte of a request that names the largest cap and stop; every stream holds a full reserve until the request timeout ends it
+(30 s by default) and is opened again, so while the attacker keeps the two prefixes at the cap every other directory request on
+that node, a fetch of a record or a bundle included, is dropped unanswered after its first byte (`over_budget` in the 60 s
+summary). The effect is availability only: no request is stored in part, the memory stays inside the bound, and the SDK returns
+a typed transport error to its caller and never sends the request again on its own. The cost of the attacker is two prefixes and
+32 connections. The closer is the distributed DoS run of M5 (PS-1088), which measures it; a per-prefix share of `RBd` would
+narrow it and is decided with that run. The test that pins the drop is
+`a_directory_request_over_the_read_budget_is_dropped_at_the_first_byte` (`crates/net/src/directory/tests/read_budget.rs`).
 
 *Behaviour of a refused `Put` above the stream window.* The node refuses at the first byte, answers `INTERNAL` and drops the
 stream without reading the body. A client that is still within its 256 KiB of credit sees the refusal at once. A client whose
@@ -645,10 +708,12 @@ full, when every request fails anyway, and a reset would drop the typed answer o
 `crates/node/tests/integration/memory_budget.rs` pins both cases
 (`a_full_size_put_over_the_budget_is_never_stored_and_ends_at_the_clients_timeout`).
 
-*Measured.* Two ignored tests, run on demand in release with
-`./dev cargo nextest run --locked --release -p pigeon-node --test integration --run-ignored only --success-output immediate --test-threads 1 -E 'test(/^memory_rss::rss_/)'`
-(one at a time, so that the two node processes do not share the machine); each reads the peak `VmHWM` of the
-node process from `/proc/<pid>/status` and fails with a clear message where that file has no such line.
+*Measured.* Four ignored tests, run on demand in release with
+`./dev cargo nextest run --locked --release -p pigeon-node --test integration --run-ignored only --success-output immediate --test-threads 1 -E 'test(/^memory_rss::[a-z_]+::rss_/)'`
+(one at a time, so that the node processes do not share the machine); each reads the peak `VmHWM` of the
+node process from `/proc/<pid>/status` and fails with a clear message where that file has no such line. The figures below are
+all from one run of the final tree of PS-1215, on 2026-11-15, on a Ryzen 7 7800X3D with 32 GB, Linux, Docker; log
+`scratch/prod-ps1215-rss-release-3.log` (4 run, 4 passed, 120.2 s).
 
 - Put side, `rss_stays_under_the_stated_bound_at_512_connections`: 512 connections, each with 16 stalled full-size `Put` streams
   (the stream cap), and a second group that sends bytes past the cap and closes. It asserts against the terms this pattern
@@ -657,17 +722,29 @@ node process from `/proc/<pid>/status` and fails with a clear message where that
   are not held together, but one wave of 64 connections x 16 streams x 256 KiB is: 256 MiB), about 592 MiB in all. Not in it:
   `SB` (no answer is built) and the directory term (no directory stream is opened). The same pattern with no read budget would
   hold 512 x 16 x 262 143 B, about **2 GiB**, which is the figure the bound sits below, so a node without the budget fails the
-  test. Peak `VmHWM`: **213 MiB** (223 715 328 B, from 15 028 224 B at start) against the
-  592 MiB bound (621 226 496 B), and against about 2 049 MiB with no budget. Machine: Ryzen 7 7800X3D, 32 GB, Linux, Docker, run on
-  2026-11-14 (PS-596 group run tree); log `scratch/ne-ps596-r4-rss.log`.
+  test. Peak `VmHWM`: **221 MiB** (232 153 088 B, from 14 508 032 B at start) against the
+  592 MiB bound (621 226 496 B), and against about 2 049 MiB with no budget (42.4 s).
 - `Get` side, `rss_per_reserved_answer_byte_with_stalled_readers`: seven clients on one address, each with 16 signed `Get`
   streams for a mailbox of 1 MiB of blobs that never read their answer (the node's write stalls on the transport window), at
   `--request-burst 32` (16 challenges and 16 `Get`s on one connection are 32 requests, over the default burst of 20) and
   `--mailbox-response-budget-mib 1024` so that the share of one source prefix (128 MiB) holds the 112 answers: 112 x 1 MiB + 4 KiB
   of reserve. It asserts that the growth of the peak is at least half and under 3/2 of the reserve (a factor of 2 would mean the answer is
   held twice) and prints the percentage, the
-  RSS-per-reserved-byte factor of `SB` at one prefix share. Factor: growth of **121 MiB** (145 084 416 B from 17 747 968 B) for a 112 MiB
-  reserve (112 answers of 1 052 672 B), **108 %** of the reserve, a factor of 1.08. Same machine, date and log as above.
+  RSS-per-reserved-byte factor of `SB` at one prefix share. Factor: peak 150 810 624 B from 16 506 880 B, a growth of **128 MiB**
+  for a 112 MiB reserve (112 answers of 1 052 672 B), **113 %** of the reserve (1.139), under the 3/2 the test asserts (30.7 s).
+- Directory side, `rss_of_stalled_directory_streams_stays_under_the_directory_budgets`: the Put-side pattern on
+  `/pigeon/directory/0` with the request of the largest cap (`MAX_DIRECTORY_MESSAGE_BYTES`): 512 connections of 16 stalled streams
+  that stop one byte short of the cap, and eight connections that send past it. Asserted against `2 x RBd` + inline refusals + decode
+  copies + the wave term + the 64 MiB baseline, which sits below what the pattern holds with no budget (512 x 16 x 65 535 B,
+  512 MiB). Peak `VmHWM`: **84 MiB** (88 592 384 B, from 14 630 912 B at start) against the 388 MiB bound (407 306 240 B), and
+  against 511 MiB of requests with no budget (40.0 s).
+- Transport term, `rss_of_one_byte_frames_at_the_stream_limit_stays_under_the_transport_term`: one connection of `V - 4` = 32
+  streams (the other four are the streams of `identify`) that negotiate and write one-byte frames, each until its credit is spent, to a node whose `ls`
+  answers they never read, so the node stops reading and the frames wait in the receive windows. It prints `f`, the growth of
+  the peak per byte of credit, and asserts growth under `32 x H` + a 16 MiB margin, and that the clients wrote at least the credit
+  of every stream (the windows were full). Figures: peak 25 071 616 B from 14 594 048 B, a growth of **9 MiB** for 32 streams that sent
+  8 MiB (the shortest 262 144 B), every credit spent after 5.30 s, against a credit of 8 MiB: **f = 1.25**, under the bound of
+  the pattern, 40 MiB (`32 x H` + 16 MiB) (7.0 s).
 
 **Register, contact `Put` and `Get` under load (rows, not gates).** `crates/node/tests/integration/write_cost.rs` (the ignored tests
 `the_cost_of_a_register_is_reported_...`, `the_cost_of_a_contact_put_and_get_is_reported_...` and

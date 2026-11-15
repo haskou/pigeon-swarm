@@ -198,6 +198,47 @@ impl JobDrops {
     }
 }
 
+/// What the directory jobs dropped before any work because a request did not fit
+/// a byte budget (ADR 0021 section 2.14, spec row "Directory byte budgets and the
+/// stream limit"): the read budget, which the codec refused after one byte, or
+/// the response budget, which was full when the request reached the loop. The stream ends with no bytes in both cases (no
+/// wire change). Caused by the peer, so, like [`JobDrops`], it writes no line of
+/// its own: [`DirectoryDrops::flush`] writes one line a minute at most, with the
+/// count and no peer id, prefix or address.
+#[derive(Debug, Default)]
+pub(super) struct DirectoryDrops {
+    over_budget: u64,
+}
+
+impl DirectoryDrops {
+    /// Counts one request that did not fit the read budget or the response
+    /// budget.
+    pub(super) fn over_budget(&mut self) {
+        self.over_budget = self.over_budget.saturating_add(1);
+    }
+
+    /// The requests over a byte budget so far (tests).
+    #[cfg(test)]
+    pub(super) const fn over_budget_count(&self) -> u64 {
+        self.over_budget
+    }
+
+    /// Writes one line when something was counted, then starts the count again.
+    pub(super) fn flush(&mut self) {
+        let counts = std::mem::take(self);
+        if counts.over_budget == 0 {
+            return;
+        }
+        tracing::warn!(
+            protocol = Protocol::Directory.name(),
+            interval_secs = SUMMARY_INTERVAL.as_secs(),
+            over_budget = counts.over_budget,
+            "requests dropped unanswered before any work in the last interval because they did \
+             not fit a byte budget"
+        );
+    }
+}
+
 #[cfg(test)]
 mod send_tests;
 

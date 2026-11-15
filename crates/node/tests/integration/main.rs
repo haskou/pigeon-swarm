@@ -75,6 +75,7 @@ mod request_log;
 mod startup;
 mod stream_cap;
 mod surface_guards;
+mod transport_limits;
 mod write_cost;
 
 mod registry {

@@ -291,7 +291,12 @@ fn a_binding_for_another_responder_device_is_refused() {
         .unwrap()
         .public_key()
         .unwrap();
-    let receiver = ReceiverDevice::new(&bob.identity, other_device_key, &published.private);
+    let receiver = ReceiverDevice::new(
+        &bob.identity,
+        other_device_key,
+        &published.private,
+        &bob.seen,
+    );
     let held = Vec::new();
     let unbound = UnboundFirstMessage::open(
         receiver,
@@ -414,24 +419,7 @@ fn a_replayed_first_message_changes_no_stored_record() {
     assert_eq!(record_bytes(&held[0]), record_before);
 }
 
-#[test]
-fn a_replay_after_the_record_is_lost_opens_again_only_while_the_one_time_prekey_is_held() {
-    let (alice, bob) = alice_and_bob();
-    let mut published = bob.publish();
-    let mut at_alice = alice.initiate(&bob, &published, clock());
-    let first = alice.send_first(&mut at_alice, b"once");
-    let bound = receive_first(&bob, &published.private, &alice, &Vec::new(), &first).unwrap();
-    // PQXDH's replay without the record: it opens and its binding verifies,
-    // because it is genuine (ADR 0011 section 2.6, Replay; LOW, accepted).
-    let again = receive_first(&bob, &published.private, &alice, &Vec::new(), &first).unwrap();
-    assert_eq!(*again.plaintext, *bound.plaintext);
-
-    // The commit spent the one-time prekey: now the replay cannot open.
-    let spent = bound.spent_one_time_prekey_id.unwrap();
-    assert!(published.private.remove_one_time_prekey(spent));
-    let refused = receive_first(&bob, &published.private, &alice, &Vec::new(), &first);
-    assert!(refused.is_err());
-}
+// The replays a held state no longer catches are in `session::seen_base_key`.
 
 // The holder changes (step 5).
 

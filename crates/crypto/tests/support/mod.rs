@@ -4,7 +4,8 @@
 #![allow(dead_code, reason = "each integration test uses a different subset")]
 
 use std::fmt::Write as _;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use pigeon_crypto::account::AccountId;
@@ -28,6 +29,7 @@ use pigeon_crypto::session::binding::{BindingError, SessionBinding};
 use pigeon_crypto::session::first_message::{
     BoundFirstMessage, HeldSessions, ProvisionalSender, ReceiverDevice, UnboundFirstMessage,
 };
+use pigeon_crypto::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 use pigeon_platform::clock::FixedClock;
 use pigeon_proto::directory::{DeviceBundle, OneTimePrekey};
 
@@ -95,6 +97,41 @@ pub struct Peer {
     /// The account's own held device list (version 1), as `session_binding`
     /// checks the sending device against it.
     pub list: VerifiedDeviceList,
+    /// The base keys this device committed as a receiver; empty until a test
+    /// commits one.
+    pub seen: SeenSet,
+}
+
+/// A seen-base-key port over a list the test fills with what a caller
+/// committed, as the sdk's store answers after its commits. It counts the
+/// lookups it answers.
+#[derive(Default)]
+pub struct SeenSet {
+    committed: Mutex<Vec<SeenBaseKey>>,
+    asks: AtomicUsize,
+}
+
+impl SeenSet {
+    /// What a commit of `base_key` leaves behind.
+    pub fn commit(&self, base_key: SeenBaseKey) {
+        self.committed.lock().expect("not poisoned").push(base_key);
+    }
+
+    /// How many lookups this port answered.
+    pub fn asks(&self) -> usize {
+        self.asks.load(Ordering::SeqCst)
+    }
+}
+
+impl SeenBaseKeys for SeenSet {
+    fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError> {
+        self.asks.fetch_add(1, Ordering::SeqCst);
+        Ok(self
+            .committed
+            .lock()
+            .expect("not poisoned")
+            .contains(base_key))
+    }
 }
 
 /// What a peer's device publishes and keeps.
@@ -135,6 +172,7 @@ impl Peer {
             keys,
             contact,
             list,
+            seen: SeenSet::default(),
         }
     }
 
@@ -241,10 +279,13 @@ impl Peer {
         held: &Vec<Session>,
         ciphertext: &[u8],
     ) -> Result<BoundFirstMessage, BindingError> {
-        open_first_with(
-            &self.identity,
-            self.device_key.public_key().expect("public key"),
-            prekeys,
+        open_first_seeing(
+            ReceiverDevice::new(
+                &self.identity,
+                self.device_key.public_key().expect("public key"),
+                prekeys,
+                &self.seen,
+            ),
             &initiator.contact,
             held,
             ciphertext,
@@ -293,7 +334,8 @@ pub fn seal_first_with(
     pending.seal(&frame).expect("seal")
 }
 
-/// As [`Peer::open_first`], for a caller that holds the pieces itself.
+/// As [`Peer::open_first`], for a caller that holds the pieces itself and has
+/// committed no base key.
 pub fn open_first_with(
     identity: &IdentityPrivateKey,
     device_key: DeviceAuthPublicKey,
@@ -302,8 +344,25 @@ pub fn open_first_with(
     held: &Vec<Session>,
     ciphertext: &[u8],
 ) -> Result<BoundFirstMessage, BindingError> {
+    let nothing_committed = SeenSet::default();
+    open_first_seeing(
+        ReceiverDevice::new(identity, device_key, prekeys, &nothing_committed),
+        initiator,
+        held,
+        ciphertext,
+    )
+}
+
+/// `receiver` opens a session-starting message from `initiator` on `held` and
+/// binds it with the binding of its frame.
+fn open_first_seeing(
+    receiver: ReceiverDevice<'_>,
+    initiator: &RemoteDevice,
+    held: &Vec<Session>,
+    ciphertext: &[u8],
+) -> Result<BoundFirstMessage, BindingError> {
     let unbound = UnboundFirstMessage::open(
-        ReceiverDevice::new(identity, device_key, prekeys),
+        receiver,
         &ProvisionalSender::held(initiator),
         held as &dyn HeldSessions,
         ciphertext,

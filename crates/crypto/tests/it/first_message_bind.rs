@@ -10,6 +10,7 @@
 
 use crate::support;
 
+use pigeon_crypto::error::CryptoError;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::binding::{BindingError, SessionBinding};
 use pigeon_crypto::session::first_message::{ProvisionalSender, UnboundFirstMessage};
@@ -44,6 +45,7 @@ fn the_whole_flow_through_the_public_api_ends_in_a_two_way_session() {
         &bob.identity,
         bob.device_key.public_key().expect("public key"),
         &published.private,
+        &bob.seen,
     );
     let unbound = UnboundFirstMessage::open(
         receiver,
@@ -101,4 +103,29 @@ fn the_debug_form_of_a_binding_hides_its_bytes() {
     let printed = format!("{binding:?}");
     assert!(!printed.to_lowercase().contains("cd"), "{printed}");
     assert!(!printed.contains("205"), "{printed}");
+}
+
+/// ADR 0011 section 2.6, "Replay and delivery order": the public types are
+/// enough to commit what a bound first message reports and to have its replay
+/// refused once the record that held its state is gone.
+#[test]
+fn a_committed_fresh_state_refuses_the_replay_of_its_first_message_through_the_public_api() {
+    let alice = Peer::of(SEED_V1, 1);
+    let bob = Peer::of(SEED_V2, 2);
+    let published = bob.publish(false);
+    let mut at_alice = alice.initiate_to(&bob, &published).expect("initiate");
+    let first = first_message(&alice, &mut at_alice, b"once");
+    let bound = bob
+        .open_first(&alice, &published.private, &Vec::new(), &first)
+        .expect("binds");
+    let fresh = bound.fresh_state.expect("a new state");
+    bob.seen.commit(fresh);
+
+    let lost: Vec<Session> = Vec::new();
+    let replayed = bob.open_first(&alice, &published.private, &lost, &first);
+    assert_eq!(
+        replayed.err(),
+        Some(BindingError::Crypto(CryptoError::DuplicateMessage))
+    );
+    assert_eq!(bob.seen.asks(), 2);
 }

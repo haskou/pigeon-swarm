@@ -227,6 +227,7 @@ fn the_first_message_of_a_session_can_carry_a_grant_through_the_binding_exit() {
         &bob.identity,
         bob.device_key.public_key().expect("public key"),
         &published.private,
+        &bob.seen,
     );
     let held: Vec<Session> = Vec::new();
     let unbound = UnboundFirstMessage::open(

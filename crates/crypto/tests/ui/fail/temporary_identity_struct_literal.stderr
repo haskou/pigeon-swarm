@@ -1,5 +1,5 @@
-error[E0451]: fields `identity`, `device_key`, `prekeys`, `nonce`, `template`, `identity_public_key` and `device_public_key` of struct `TemporaryIdentity` are private
+error[E0451]: fields `identity`, `device_key`, `prekeys`, `nonce`, `template`, `identity_public_key`, `device_public_key` and `seen_base_keys` of struct `TemporaryIdentity` are private
  --> tests/ui/fail/temporary_identity_struct_literal.rs:7:31
   |
 7 |         TemporaryIdentity { ..identity }
-  |                               ^^^^^^^^ fields `identity`, `device_key`, `prekeys`, `nonce`, `template`, `identity_public_key` and `device_public_key` are private
+  |                               ^^^^^^^^ fields `identity`, `device_key`, `prekeys`, `nonce`, `template`, `identity_public_key`, `device_public_key` and `seen_base_keys` are private

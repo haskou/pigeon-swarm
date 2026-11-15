@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use libsignal_protocol::SessionStore;
+use libsignal_protocol::{KyberPreKeyStore as _, SessionStore};
 use pigeon_proto::directory::OneTimePrekey;
 
 use super::binding::{BindingError, SessionBinding};
@@ -27,6 +27,7 @@ use crate::prekey_batch::generate_one_time_prekeys;
 use crate::prekeys::{PublicBundle, generate_static_prekeys_with_registration_id};
 use crate::registration_id::RegistrationId;
 use crate::seed::Seed;
+use crate::test_directory::SeenSet;
 
 /// A clock the test moves (the injected `now` of the stale-start boundary).
 pub(super) struct MovableClock(AtomicU64);
@@ -68,6 +69,9 @@ pub(super) struct Party {
     pub(super) keys: AccountKeys,
     pub(super) list: VerifiedDeviceList,
     pub(super) contact: RemoteDevice,
+    /// The base keys this party committed as a receiver; empty until a test
+    /// commits one.
+    pub(super) seen: SeenSet,
 }
 
 /// What a party publishes and keeps: the verified bundle, the one-time prekey
@@ -103,6 +107,7 @@ impl Party {
             keys,
             list,
             contact,
+            seen: SeenSet::default(),
         }
     }
 
@@ -147,12 +152,14 @@ impl Party {
         .expect("initiate")
     }
 
-    /// This device as the receiver of a first message, with the prekeys it holds.
+    /// This device as the receiver of a first message, with the prekeys it
+    /// holds and the base keys it committed.
     pub(super) fn receiver<'a>(&'a self, private: &'a PrivatePrekeys) -> ReceiverDevice<'a> {
         ReceiverDevice::new(
             &self.identity,
             self.device_key.public_key().expect("public key"),
             private,
+            &self.seen,
         )
     }
 
@@ -261,7 +268,10 @@ impl Session {
         .expect("initiate")
     }
 
-    /// The responder steps with the account-only address of the sender.
+    /// The responder steps with the account-only address of the sender, and
+    /// the Kyber prekey in the session's plain libsignal store, which no
+    /// product session holds: what the removed exemption opened a first
+    /// message with.
     pub(crate) fn accept_unbound_for_test(
         own: &IdentityPrivateKey,
         prekeys: &PrivatePrekeys,
@@ -270,7 +280,16 @@ impl Session {
         clock: Arc<dyn Clock>,
     ) -> Self {
         let remote = protocol_address(remote_account, remote_device).expect("address");
-        Self::accept_at(own, prekeys, remote, clock).expect("accept")
+        let mut session = Self::accept_at(own, prekeys, remote, clock).expect("accept");
+        let record = prekeys.kyber.to_record().expect("kyber record");
+        run_ready(
+            session
+                .kyber_pre_keys
+                .save_kyber_pre_key(prekeys.kyber.id(), &record),
+        )
+        .expect("ready")
+        .expect("saved");
+        session
     }
 
     /// Opens `ciphertext` on the current state without the refusal of

@@ -56,6 +56,7 @@ use crate::random::{self, AbortingRng};
 use crate::registration_id::RegistrationId;
 use crate::secret::Secret;
 use crate::session::first_message::ReceiverDevice;
+use crate::session::linking::responder::ProvisioningSeenBaseKeys;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::IntroBlobNames;
 
@@ -86,6 +87,9 @@ pub struct TemporaryIdentity {
     pub(super) template: Fields,
     identity_public_key: IdentityPublicKey,
     device_public_key: DeviceAuthPublicKey,
+    /// Public data: the base keys of the provisionings this identity bound,
+    /// the seen-base-key port of its one provisioning (ADR 0025 §2.8.1).
+    seen_base_keys: ProvisioningSeenBaseKeys,
 }
 
 impl ZeroizeOnDrop for TemporaryIdentity {}
@@ -154,6 +158,7 @@ impl TemporaryIdentity {
             template,
             identity_public_key,
             device_public_key,
+            seen_base_keys: ProvisioningSeenBaseKeys::default(),
         })
     }
 
@@ -286,10 +291,22 @@ impl TemporaryIdentity {
 
     /// This invitation as the receiver of the provisioning (ADR 0025 §2.8.1,
     /// new device): the temporary identity key, the temporary device key (the
-    /// responder key of the CB1 binding) and the temporary prekeys, borrowed.
+    /// responder key of the CB1 binding), the temporary prekeys, borrowed, and
+    /// the base keys this identity already bound.
     /// Crate-private: only `session::linking` opens a provisioning with it.
     pub(crate) const fn receiver(&self) -> ReceiverDevice<'_> {
-        ReceiverDevice::new(&self.identity, self.device_public_key, &self.prekeys)
+        ReceiverDevice::new(
+            &self.identity,
+            self.device_public_key,
+            &self.prekeys,
+            &self.seen_base_keys,
+        )
+    }
+
+    /// The base keys this identity bound: `session::linking` adds the one of a
+    /// provisioning it binds.
+    pub(crate) const fn seen_base_keys(&self) -> &ProvisioningSeenBaseKeys {
+        &self.seen_base_keys
     }
 
     /// The identity signer. Private: only this module signs with the temporary

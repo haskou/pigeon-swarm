@@ -4,7 +4,7 @@
 //! (PS-594 review F7), the 256 KiB unpad floor, and the one reply after R3.
 
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use zeroize::Zeroizing;
 
@@ -21,6 +21,7 @@ use crate::secret_payload::SecretPayload;
 use crate::session::Session;
 use crate::session::binding::SessionBinding;
 use crate::session::first_message::{HeldSessions, ProvisionalSender, UnboundFirstMessage};
+use crate::session::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 
 /// The temporary device holds no session: every provisioning opens on an
 /// empty record.
@@ -29,6 +30,43 @@ struct NoHeldSessions;
 impl HeldSessions for NoHeldSessions {
     fn held_session(&self, _device: &RemoteDevice) -> Result<Option<&Session>, CryptoError> {
         Ok(None)
+    }
+}
+
+/// The seen-base-key port of a temporary identity: the base keys of the
+/// provisionings it bound, held in memory beside it.
+///
+/// The rule of this port (`session::seen_base_key`): a temporary identity is
+/// made for one invitation, lives in memory only, receives one provisioning
+/// and is wiped with its prekeys when the invitation ends (ADR 0025 §2.1,
+/// §2.8.1). No replay can reach those prekeys after the identity is gone, so
+/// the set of what it bound while it lived is the whole seen set; nothing is
+/// stored. A provisioning that `bind` released is added here, and the same
+/// provisioning opened again is refused.
+#[derive(Default)]
+pub(crate) struct ProvisioningSeenBaseKeys {
+    bound: Mutex<Vec<SeenBaseKey>>,
+}
+
+impl ProvisioningSeenBaseKeys {
+    /// Adds the base key of a provisioning that was bound.
+    fn insert(&self, base_key: SeenBaseKey) -> Result<(), CryptoError> {
+        self.bound
+            .lock()
+            .map_err(|_| CryptoError::Internal)?
+            .push(base_key);
+        Ok(())
+    }
+}
+
+impl SeenBaseKeys for ProvisioningSeenBaseKeys {
+    /// A poisoned lock is an error, never "not seen".
+    fn contains(&self, base_key: &SeenBaseKey) -> Result<bool, CryptoError> {
+        Ok(self
+            .bound
+            .lock()
+            .map_err(|_| CryptoError::Internal)?
+            .contains(base_key))
     }
 }
 
@@ -45,6 +83,7 @@ impl HeldSessions for NoHeldSessions {
 pub struct UnboundProvisioning<'a> {
     message: UnboundFirstMessage<'a>,
     frame: Range<usize>,
+    seen_base_keys: &'a ProvisioningSeenBaseKeys,
 }
 
 impl<'a> UnboundProvisioning<'a> {
@@ -63,7 +102,8 @@ impl<'a> UnboundProvisioning<'a> {
     /// [`ProvisioningError::Crypto`] with the errors of
     /// `UnboundFirstMessage::open` (the size cap before parsing, a malformed or
     /// non-session-starting message, a message to other prekeys, an
-    /// untrusted identity); [`ProvisioningError::WrongPlaintextSize`],
+    /// untrusted identity, [`CryptoError::DuplicateMessage`] for a provisioning
+    /// this identity already bound); [`ProvisioningError::WrongPlaintextSize`],
     /// [`ProvisioningError::UnknownPaddingVersion`],
     /// [`ProvisioningError::PaddingLengthOutOfRange`] or
     /// [`ProvisioningError::NonZeroPadding`] for a plaintext that is not the
@@ -84,7 +124,11 @@ impl<'a> UnboundProvisioning<'a> {
             clock,
         )?;
         let frame = frame_range(message.untrusted_plaintext())?;
-        Ok(Self { message, frame })
+        Ok(Self {
+            message,
+            frame,
+            seen_base_keys: identity.seen_base_keys(),
+        })
     }
 
     /// The frame (first-message frame with the provisioning payload), lent for
@@ -106,7 +150,9 @@ impl<'a> UnboundProvisioning<'a> {
     /// Verifies the CB1 `binding` of the frame for `initiator`, the active
     /// holder of the claimed device id in the sender's verified `DeviceList`
     /// of the frame, with the temporary device as the responder (N2; V1 to
-    /// V5), and only then releases the plaintext.
+    /// V5), and only then releases the plaintext. The base key of the
+    /// provisioning joins the identity's seen set, so the same provisioning
+    /// opened again is refused.
     ///
     /// # Errors
     ///
@@ -114,7 +160,9 @@ impl<'a> UnboundProvisioning<'a> {
     /// `UnboundFirstMessage::bind`: [`crate::session::binding::BindingError::DeviceMismatch`]
     /// when `initiator` is not the claimed sender,
     /// [`crate::session::binding::BindingError::Invalid`] when the binding does
-    /// not verify (another responder, another base key, a forged signature).
+    /// not verify (another responder, another base key, a forged signature);
+    /// [`ProvisioningError::Crypto`] with [`CryptoError::Internal`] if the seen
+    /// set cannot be written.
     pub fn bind(
         self,
         initiator: &RemoteDevice,
@@ -122,6 +170,9 @@ impl<'a> UnboundProvisioning<'a> {
     ) -> Result<BoundProvisioning, ProvisioningError> {
         let sender_identity = *self.message.sender_identity_key();
         let bound = self.message.bind(initiator, binding)?;
+        if let Some(base_key) = bound.fresh_state {
+            self.seen_base_keys.insert(base_key)?;
+        }
         Ok(BoundProvisioning {
             plaintext: bound.plaintext,
             frame: self.frame,

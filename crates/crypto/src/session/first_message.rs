@@ -15,6 +15,9 @@
 //!   only read, so they are unchanged whatever becomes of the message, and no
 //!   one-time prekey is spent: the caller removes
 //!   [`BoundFirstMessage::spent_one_time_prekey_id`] in its commit transaction.
+//! - The Kyber store of every open asks the receiver's [`SeenBaseKeys`] port
+//!   (`session::seen_base_key`): a base key the caller already committed is
+//!   refused, and the caller commits [`BoundFirstMessage::fresh_state`].
 //! - Before `bind` the plaintext is only **lent**
 //!   ([`UnboundFirstMessage::untrusted_plaintext`]) so that core can unpad it
 //!   and the sdk can verify the records and read the binding; nothing read
@@ -30,8 +33,9 @@ use std::sync::Arc;
 use libsignal_protocol::{CiphertextMessage, PreKeySignalMessage, ProtocolAddress};
 use zeroize::Zeroizing;
 
-use self::copies::open_on_copies;
+use self::copies::{OpenedCopy, open_on_copies};
 use super::binding::{BindingError, SessionBinding, verify_for_responder};
+use super::seen_base_key::{SeenBaseKey, SeenBaseKeys};
 use super::{MAX_CIPHERTEXT_BYTES, Session};
 use crate::account::AccountId;
 use crate::address::{device_address, protocol_address};
@@ -74,28 +78,33 @@ impl HeldSessions for Vec<Session> {
     }
 }
 
-/// This device as the receiver of a first message: the keys it answers with.
+/// This device as the receiver of a first message: the keys it answers with
+/// and the base keys it already accepted with them.
 #[derive(Clone, Copy)]
 pub struct ReceiverDevice<'a> {
     identity: &'a IdentityPrivateKey,
     device_key: DeviceAuthPublicKey,
     prekeys: &'a PrivatePrekeys,
+    seen_base_keys: &'a dyn SeenBaseKeys,
 }
 
 impl<'a> ReceiverDevice<'a> {
     /// The receiver: its account identity key, the public half of its device
-    /// authentication key (the responder side of every binding statement) and
-    /// the private prekeys it published, borrowed and never moved out.
+    /// authentication key (the responder side of every binding statement), the
+    /// private prekeys it published, borrowed and never moved out, and the
+    /// port over the base keys it committed for those prekeys.
     #[must_use]
     pub const fn new(
         identity: &'a IdentityPrivateKey,
         device_key: DeviceAuthPublicKey,
         prekeys: &'a PrivatePrekeys,
+        seen_base_keys: &'a dyn SeenBaseKeys,
     ) -> Self {
         Self {
             identity,
             device_key,
             prekeys,
+            seen_base_keys,
         }
     }
 }
@@ -169,6 +178,8 @@ pub struct UnboundFirstMessage<'a> {
     /// read once, with the record that was opened on.
     opened_on_held_record: bool,
     plaintext: Zeroizing<Vec<u8>>,
+    /// The base key the first open accepted for a new state, if it started one.
+    fresh_state: Option<SeenBaseKey>,
     sender_identity: IdentityPublicKey,
 }
 
@@ -199,6 +210,12 @@ pub struct BoundFirstMessage {
     /// whatever id its wrapper names. `None` in that case, and when the message
     /// used no one-time prekey.
     pub spent_one_time_prekey_id: Option<u32>,
+    /// The base key this open accepted for a new state, to be stored in the
+    /// commit transaction so that a replay of the message is refused later
+    /// (`session::seen_base_key`). Read from what libsignal marked on the copy
+    /// of the Kyber store, never from the wire: `None` for a message that
+    /// continues a state the held record already has (it started nothing).
+    pub fresh_state: Option<SeenBaseKey>,
 }
 
 impl<'a> UnboundFirstMessage<'a> {
@@ -222,7 +239,9 @@ impl<'a> UnboundFirstMessage<'a> {
     /// [`CryptoError::MalformedMessage`] if it does not parse or is not
     /// session-starting; [`CryptoError::UntrustedIdentity`] if the message's
     /// identity key is not the claimed account's;
-    /// [`CryptoError::DuplicateMessage`] for a replay on a held state;
+    /// [`CryptoError::DuplicateMessage`] for a replay on a held state or of a
+    /// base key the receiver's [`SeenBaseKeys`] has seen; the error of
+    /// [`SeenBaseKeys::contains`] if that port cannot answer;
     /// [`CryptoError::InvalidBundle`] or [`CryptoError::DecryptionFailed`] if
     /// it names prekeys the receiver does not hold or does not authenticate.
     pub fn open(
@@ -239,8 +258,11 @@ impl<'a> UnboundFirstMessage<'a> {
             return Err(CryptoError::MalformedMessage);
         };
         let held_record = sender.held_session(held)?;
-        let (opened, plaintext) =
-            open_on_copies(receiver, sender.address()?, held_record, &message, &clock)?;
+        let OpenedCopy {
+            session: opened,
+            plaintext,
+            fresh_state,
+        } = open_on_copies(receiver, sender.address()?, held_record, &message, &clock)?;
         let sender_identity =
             key_message::identity_key(&message).map_err(|_| CryptoError::UntrustedIdentity)?;
         Ok(Self {
@@ -252,6 +274,7 @@ impl<'a> UnboundFirstMessage<'a> {
             opened,
             opened_on_held_record: held_record.is_some(),
             plaintext,
+            fresh_state,
             sender_identity,
         })
     }
@@ -302,7 +325,7 @@ impl<'a> UnboundFirstMessage<'a> {
     /// not canonical or the signature does not verify under `remote`'s key;
     /// [`BindingError::Crypto`] if the held sessions cannot be read (the error of
     /// [`HeldSessions::held_session`]), the lookup answers with another device's
-    /// session, or the second open fails.
+    /// session, or the second open fails (also on a seen base key).
     pub fn bind(
         self,
         remote: &RemoteDevice,
@@ -327,7 +350,11 @@ impl<'a> UnboundFirstMessage<'a> {
             .pre_key_id()
             .map(u32::from)
             .filter(|id| self.receiver.prekeys.one_time_prekey_ids().contains(id));
-        let (mut session, plaintext) = self.opened_for(remote, address.clone())?;
+        let OpenedCopy {
+            mut session,
+            plaintext,
+            fresh_state,
+        } = self.opened_for(remote, address.clone())?;
         let spent_one_time_prekey_id = match named_prekey_id {
             Some(id) if session.has_spent_one_time_prekey(id)? => Some(id),
             _ => None,
@@ -337,6 +364,7 @@ impl<'a> UnboundFirstMessage<'a> {
             plaintext,
             session,
             spent_one_time_prekey_id,
+            fresh_state,
         })
     }
 
@@ -354,62 +382,6 @@ impl<'a> UnboundFirstMessage<'a> {
         }
         Ok(())
     }
-
-    /// The session and plaintext to release for `remote`: the first open when
-    /// it ran on the right record, else the message opened again on `remote`'s
-    /// (case table at [`UnboundFirstMessage::bind`]).
-    fn opened_for(
-        self,
-        remote: &RemoteDevice,
-        address: ProtocolAddress,
-    ) -> Result<(Session, Zeroizing<Vec<u8>>), BindingError> {
-        let RecordChoice::ReopenOn(held_for_remote) = self.record_choice(remote)? else {
-            return Ok((self.opened, self.plaintext));
-        };
-        let (reopened, again) = open_on_copies(
-            self.receiver,
-            address,
-            held_for_remote,
-            &self.message,
-            &self.clock,
-        )?;
-        // The same bytes under the same keys: the binding that was checked was
-        // read from this plaintext. Both buffers come from one ciphertext and
-        // nothing an observer chooses is compared, so a plain `==` is enough;
-        // they differ only through a bug, and then the result is refused.
-        if again.as_slice() != self.plaintext.as_slice() {
-            return Err(CryptoError::Internal.into());
-        }
-        Ok((reopened, again))
-    }
-
-    /// Whether the first open stands or the message is opened again, and on
-    /// which record (case table at [`UnboundFirstMessage::bind`]). Reads the
-    /// lookup only when the provisional holder is not `remote`.
-    fn record_choice(&self, remote: &RemoteDevice) -> Result<RecordChoice<'a>, CryptoError> {
-        if self
-            .sender
-            .holder
-            .as_ref()
-            .is_some_and(|holder| holder.key() == remote.key())
-        {
-            return Ok(RecordChoice::FirstOpenStands);
-        }
-        let held_for_remote = self.held.held_session(remote)?;
-        if held_for_remote.is_none() && !self.opened_on_held_record {
-            return Ok(RecordChoice::FirstOpenStands);
-        }
-        Ok(RecordChoice::ReopenOn(held_for_remote))
-    }
-}
-
-/// Which record the message that `bind` releases was opened on.
-enum RecordChoice<'s> {
-    /// The first open ran on the right record.
-    FirstOpenStands,
-    /// Open again on a copy of this held session, or on an empty record for
-    /// `None`.
-    ReopenOn(Option<&'s Session>),
 }
 
 #[cfg(test)]

@@ -128,6 +128,7 @@ use pigeon_crypto::session::record::{
     ExportedSessionRecord, SessionRecordAddress, SessionRecordError, SessionRecordKeyPrefix,
     SessionRecordStore,
 };
+use pigeon_crypto::session::seen_base_key::{BASE_KEY_BYTES, SeenBaseKey, SeenBaseKeys};
 use pigeon_crypto::session::stored::StoredSessions;
 use pigeon_crypto::session::{
     CIPHERTEXT_OVERHEAD_BYTES, MAX_CIPHERTEXT_BYTES, MAX_PLAINTEXT_BYTES, Session,
@@ -337,6 +338,7 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
         &'static IdentityPrivateKey,
         DeviceAuthPublicKey,
         &'static PrivatePrekeys,
+        &'static dyn SeenBaseKeys,
     ) -> ReceiverDevice<'static> = ReceiverDevice::new;
     let _: fn(&RemoteDevice) -> ProvisionalSender = ProvisionalSender::held;
     let _: fn(&AccountId, DeviceId) -> ProvisionalSender = ProvisionalSender::unknown;
@@ -357,13 +359,29 @@ fn every_first_message_and_binding_function_has_the_documented_signature() {
         &SessionBinding,
     ) -> Result<BoundFirstMessage, BindingError> = UnboundFirstMessage::bind;
     // The result carries the plaintext in a zeroizing buffer (ADR 0001 rule 5).
-    let _: fn(BoundFirstMessage) -> (Zeroizing<Vec<u8>>, Session, Option<u32>) = |bound| {
+    let _: fn(
+        BoundFirstMessage,
+    ) -> (
+        Zeroizing<Vec<u8>>,
+        Session,
+        Option<u32>,
+        Option<SeenBaseKey>,
+    ) = |bound| {
         (
             bound.plaintext,
             bound.session,
             bound.spent_one_time_prekey_id,
+            bound.fresh_state,
         )
     };
+    // The seen-base-key port and the value it looks up (ADR 0011 section 2.6,
+    // "Replay and delivery order").
+    let _: fn(&'static dyn SeenBaseKeys, &SeenBaseKey) -> Result<bool, CryptoError> =
+        <dyn SeenBaseKeys>::contains;
+    let _: fn(&SeenBaseKey) -> u32 = SeenBaseKey::signed_prekey_id;
+    let _: fn(&SeenBaseKey) -> u32 = SeenBaseKey::kyber_prekey_id;
+    let _: for<'a> fn(&'a SeenBaseKey) -> &'a [u8; BASE_KEY_BYTES] = SeenBaseKey::base_key;
+    let _: usize = BASE_KEY_BYTES;
     let _: for<'a> fn(&'a Vec<Session>, &RemoteDevice) -> Result<Option<&'a Session>, CryptoError> =
         <Vec<Session> as HeldSessions>::held_session;
 }

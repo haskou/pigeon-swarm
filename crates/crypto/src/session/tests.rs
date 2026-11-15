@@ -19,6 +19,7 @@ use crate::prekeys::{
     generate_prekeys_with_registration_id, generate_static_prekeys_with_registration_id,
 };
 use crate::seed::Seed;
+use crate::test_directory::SeenSet;
 
 struct Account {
     identity: IdentityPrivateKey,
@@ -79,11 +80,13 @@ fn open_first(
     held: &Vec<Session>,
     ciphertext: &[u8],
 ) -> Result<first_message::BoundFirstMessage, binding::BindingError> {
+    let seen = SeenSet::default();
     let unbound = first_message::UnboundFirstMessage::open(
         first_message::ReceiverDevice::new(
             &owner.identity,
             device_key.public_key().expect("public"),
             prekeys,
+            &seen,
         ),
         &first_message::ProvisionalSender::held(initiator),
         held as &dyn first_message::HeldSessions,

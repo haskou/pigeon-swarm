@@ -119,7 +119,7 @@ const fn session::binding::PendingBinding<'_>::binding(&self)->&SessionBinding
 const fn session::binding::SessionBinding::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 const fn session::first_message::ProvisionalSender::held(holder:&RemoteDevice)->Self
 const fn session::first_message::ProvisionalSender::unknown(account_id:&AccountId,device_id:DeviceId)->Self
-const fn session::first_message::ReceiverDevice<'a>::new(identity:&'a IdentityPrivateKey,device_key:DeviceAuthPublicKey,prekeys:&'a PrivatePrekeys)->Self in impl<'a>
+const fn session::first_message::ReceiverDevice<'a>::new(identity:&'a IdentityPrivateKey,device_key:DeviceAuthPublicKey,prekeys:&'a PrivatePrekeys,seen_base_keys:&'a dyn SeenBaseKeys)->Self in impl<'a>
 const fn session::first_message::UnboundFirstMessage<'a>::sender_identity_key(&self)->&IdentityPublicKey in impl<'a>
 const fn session::linking::initiator::PendingProvisioning<'_>::binding(&self)->&SessionBinding
 const fn session::linking::responder::BoundProvisioning::initiator(&self)->&RemoteDevice
@@ -128,6 +128,9 @@ const fn session::linking::responder::UnboundProvisioning<'a>::sender_identity_k
 const fn session::provenance::Session::provenance(&self)->SessionProvenance
 const fn session::provenance::SessionProvenance::byte(self)->u8
 const fn session::record::ExportedSessionRecord::from_stored_bytes(bytes:Zeroizing<Vec<u8>>)->Self
+const fn session::seen_base_key::SeenBaseKey::base_key(&self)->&[u8;BASE_KEY_BYTES]
+const fn session::seen_base_key::SeenBaseKey::kyber_prekey_id(&self)->u32
+const fn session::seen_base_key::SeenBaseKey::signed_prekey_id(&self)->u32
 const fn signature_gate::VerificationGate::slot(&self)->Slot<'_>
 const history::CIPHER_ID:u8
 const history::FORMAT_VERSION:u8
@@ -166,6 +169,7 @@ const session::MAX_PLAINTEXT_BYTES:usize
 const session::linking::plaintext::MAX_PROVISIONING_FRAME_BYTES:usize
 const session::linking::plaintext::PROVISIONING_PADDING_HEADER_BYTES:usize
 const session::linking::plaintext::PROVISIONING_PLAINTEXT_BYTES:usize
+const session::seen_base_key::BASE_KEY_BYTES:usize
 const work_count::NO_WORK:WorkCounts
 const write_grant::MAX_WRITE_GRANT_LEN:usize
 const write_grant::WRITE_GRANT_VERSION:u8
@@ -267,6 +271,7 @@ derive Clone for session::provenance::SessionProvenance
 derive Clone for session::record::SessionRecordAddress
 derive Clone for session::record::SessionRecordError
 derive Clone for session::record::SessionStoreFailure
+derive Clone for session::seen_base_key::SeenBaseKey
 derive Clone for signature_gate::Gated
 derive Clone for work_count::WorkCounts
 derive Clone for write_grant::WriteGrantError
@@ -334,6 +339,7 @@ derive Copy for session::linking::error::ProvisioningError
 derive Copy for session::provenance::SessionProvenance
 derive Copy for session::record::SessionRecordError
 derive Copy for session::record::SessionStoreFailure
+derive Copy for session::seen_base_key::SeenBaseKey
 derive Copy for signature_gate::Gated
 derive Copy for work_count::WorkCounts
 derive Copy for write_grant::WriteGrantError
@@ -413,6 +419,7 @@ derive Debug for session::linking::error::ProvisioningError
 derive Debug for session::provenance::SessionProvenance
 derive Debug for session::record::SessionRecordError
 derive Debug for session::record::SessionStoreFailure
+derive Debug for session::seen_base_key::SeenBaseKey
 derive Debug for signature_gate::Gated
 derive Debug for signature_gate::VerificationGate
 derive Debug for work_count::WorkCounts
@@ -507,6 +514,7 @@ derive Eq for session::provenance::SessionProvenance
 derive Eq for session::record::SessionRecordAddress
 derive Eq for session::record::SessionRecordError
 derive Eq for session::record::SessionStoreFailure
+derive Eq for session::seen_base_key::SeenBaseKey
 derive Eq for signature_gate::Gated
 derive Eq for work_count::WorkCounts
 derive Eq for write_grant::WriteGrantError
@@ -634,6 +642,7 @@ derive PartialEq for session::provenance::SessionProvenance
 derive PartialEq for session::record::SessionRecordAddress
 derive PartialEq for session::record::SessionRecordError
 derive PartialEq for session::record::SessionStoreFailure
+derive PartialEq for session::seen_base_key::SeenBaseKey
 derive PartialEq for signature_gate::Gated
 derive PartialEq for work_count::WorkCounts
 derive PartialEq for write_grant::WriteGrantError
@@ -691,6 +700,7 @@ field prekey_batch::PrekeyBatchContent.account_id:&'keys AccountId
 field prekey_batch::PrekeyBatchContent.device_id:DeviceId
 field prekey_batch::PrekeyBatchContent.one_time_prekeys:Vec<OneTimePrekey>
 field prekey_batch::PrekeyBatchContent.sequence:u64
+field session::first_message::BoundFirstMessage.fresh_state:Option<SeenBaseKey>
 field session::first_message::BoundFirstMessage.plaintext:Zeroizing<Vec<u8>>
 field session::first_message::BoundFirstMessage.session:Session
 field session::first_message::BoundFirstMessage.spent_one_time_prekey_id:Option<u32>
@@ -1177,6 +1187,7 @@ mod session::linking::plaintext
 mod session::linking::responder
 mod session::provenance
 mod session::record
+mod session::seen_base_key
 mod session::start
 mod session::stored
 mod signature_gate
@@ -1289,6 +1300,7 @@ struct session::record::ExportedSessionRecord
 struct session::record::SessionRecordAddress
 struct session::record::SessionRecordKeyPrefix
 struct session::record::SessionStoreFailure
+struct session::seen_base_key::SeenBaseKey
 struct session::stored::StoredSessions
 struct signature_gate::Slot
 struct signature_gate::VerificationGate
@@ -1298,11 +1310,13 @@ struct write_grant::WriteGrant
 trait mailbox_write_proof::PutSigner
 trait session::first_message::HeldSessions
 trait session::record::SessionRecordStore
+trait session::seen_base_key::SeenBaseKeys
 trait-item mailbox_write_proof::PutSigner::fn sign_put(&self,message:&sealed::SignedPutMessage)->Result<MailboxSignature,CryptoError>
 trait-item mailbox_write_proof::PutSigner::fn write_public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 trait-item session::first_message::HeldSessions::fn held_session(&self,device:&RemoteDevice)->Result<Option<&Session>,CryptoError>
 trait-item session::record::SessionRecordStore::fn read_record(&self,address:&SessionRecordAddress)->Result<Option<ExportedSessionRecord>,SessionStoreFailure>
 trait-item session::record::SessionRecordStore::fn write_record(&mut self,address:&SessionRecordAddress,record:&[u8])->Result<(),SessionStoreFailure>
+trait-item session::seen_base_key::SeenBaseKeys::fn contains(&self,base_key:&SeenBaseKey)->Result<bool,CryptoError>
 use clock::Clock=pigeon_platform::clock::Clock
 use local_protection::MonotonicClock=pigeon_platform::monotonic::MonotonicClock
 use local_protection::PasswordRule=pigeon_platform::capability::PasswordRule

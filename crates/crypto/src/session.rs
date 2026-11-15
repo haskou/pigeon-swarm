@@ -104,6 +104,9 @@ pub struct Session {
     sessions: GuardedSessions,
     pre_keys: InMemPreKeyStore,
     signed_pre_keys: InMemSignedPreKeyStore,
+    /// Empty in every product session: a session-starting message opens only
+    /// through `first_message`, whose Kyber store asks the seen-base-key port
+    /// (`seen_base_key`); [`Session::decrypt`] refuses one before libsignal.
     kyber_pre_keys: InMemKyberPreKeyStore,
     /// Whom this device started the session with (CB1 rule I1). Set by
     /// [`Session::initiate_to_device_with_registration_id`], by
@@ -286,6 +289,7 @@ mod handshake;
 pub mod linking;
 pub mod provenance;
 pub mod record;
+pub mod seen_base_key;
 pub mod start;
 pub mod stored;
 

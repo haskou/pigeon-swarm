@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use libsignal_protocol::{
-    InMemKyberPreKeyStore, InMemPreKeyStore, InMemSignedPreKeyStore, KyberPreKeyStore, PreKeyStore,
-    ProtocolAddress, SignedPreKeyStore, process_prekey_bundle,
+    InMemKyberPreKeyStore, InMemPreKeyStore, InMemSignedPreKeyStore, PreKeyStore, ProtocolAddress,
+    SignedPreKeyStore, process_prekey_bundle,
 };
 
 use super::provenance::Provenance;
@@ -65,7 +65,8 @@ impl Session {
         .map_err(|error| map_protocol_error(&error))
     }
 
-    /// The responder steps once the remote address is fixed.
+    /// The responder steps once the remote address is fixed: the one-time and
+    /// the signed prekeys copied into the session's stores.
     pub(super) fn accept_at(
         own: &IdentityPrivateKey,
         prekeys: &PrivatePrekeys,
@@ -74,13 +75,15 @@ impl Session {
     ) -> Result<Self, CryptoError> {
         let local = protocol_address(&AccountId::of(&own.public_key()?), prekeys.device_id)?;
         // Borrowed, never moved out: the caller keeps the held set whatever
-        // becomes of the first message (card PS-163).
+        // becomes of the first message (card PS-163). The Kyber prekey stays
+        // out of the session's stores: only the checked store of a
+        // first-message open holds it (`seen_base_key`).
         let PrivatePrekeys {
             registration_id,
             device_id: _,
             one_time,
             signed,
-            kyber,
+            kyber: _,
         } = prekeys;
         let mut session = Self::empty(own, *registration_id, local, remote, clock);
 
@@ -95,13 +98,6 @@ impl Session {
             session
                 .signed_pre_keys
                 .save_signed_pre_key(signed.id(), &signed_record),
-        )?
-        .map_err(internal)?;
-        let kyber_record = kyber.to_record()?;
-        run_ready(
-            session
-                .kyber_pre_keys
-                .save_kyber_pre_key(kyber.id(), &kyber_record),
         )?
         .map_err(internal)?;
         Ok(session)

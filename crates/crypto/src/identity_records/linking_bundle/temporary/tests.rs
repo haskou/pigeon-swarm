@@ -50,6 +50,7 @@ fn temporary_identity_secret_fields_are_zeroize_on_drop() {
             template: _,
             identity_public_key: _,
             device_public_key: _,
+            seen_base_keys: _,
         } = temporary;
     };
     assert_zeroize_on_drop::<IdentityPrivateKey>();

@@ -15,7 +15,8 @@
 //! private keys), [`kem`] (ML-KEM-1024 keys), [`bundle`] (libsignal's
 //! `PreKeyBundle`), [`fingerprint`] (libsignal's `Fingerprint`, the safety
 //! number), [`message`] (keys inside a `PreKeySignalMessage`), [`records`]
-//! (prekey records), [`store`] (the identity store) and `test_support` (test
+//! (prekey records), [`store`] (the identity store), [`kyber_store`] (the
+//! Kyber prekey store of a first-message open) and `test_support` (test
 //! helpers). The digest of this directory is pinned by
 //! `tests/it/keys_digest.rs`: an edit here is a reviewed change.
 
@@ -44,6 +45,7 @@ mod canary_tests;
 pub(crate) mod curve;
 pub(crate) mod fingerprint;
 pub(crate) mod kem;
+pub(crate) mod kyber_store;
 pub(crate) mod message;
 pub(crate) mod records;
 pub(crate) mod store;

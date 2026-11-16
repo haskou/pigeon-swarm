@@ -314,7 +314,7 @@ answered in 2.4 to 2.6; the rest:
 | R12 | With every device and the paper lost, nobody the owner controls can seal | Inherent | None (spec §3.5) |
 | R13 | An entry approved with the sealed key that the witnesses justified before the seal reached them stands | MEDIUM with one administrator, LOW otherwise | Path 6 first; hand over first |
 | R14 | Sealing an honest, exposed administrator raises the share of every other compromised one | MEDIUM with two administrators, LOW otherwise | Sealing screen shows remaining administrators and shares |
-| R15 | A peer with a genuine seal can corrupt its ML-DSA signature and cost a node one dual verification per request | LOW | Per-connection bucket (ADR 0014 §2.1) |
+| R15 | A peer with a genuine seal can corrupt its ML-DSA signature and cost a node one dual verification per request | LOW | Per-connection bucket (spec §4.9.1) |
 | R16 | Withdrawn (the positioned-entry fork cannot arise) | n/a | n/a |
 | R17 | Between a seal and its arrival at the witnesses, an entry they justify stands; in a frozen network those nodes stay for good | MEDIUM with one administrator and no handover, LOW otherwise | Path 6 first; hand over first |
 | R18 | The client cannot confirm an owned node stored the seal (its answer equals `UNKNOWN_ACCOUNT`) | LOW | Re-publication at each start; "seal sent; reclaim from the host" |

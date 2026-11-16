@@ -38,7 +38,7 @@ These are the 14 rows of [spec §4.8](../architecture/v1-design.md#48-what-each-
   open a session with that device. For a publisher, its IP and when it published. Cannot: Who the requester is as an
   account (a fetch carries no identity, key or signature), whether the pool of one-time prekeys is empty or the limit
   was hit (the answer is the same), any key it can use
-  ([ADR 0014 §2.11](../adr/0014-identity-record-transport.md#211-what-a-node-learns-from-fetches-privacy)).
+  ([spec §4.9.11](../architecture/v1-design.md#4911-what-a-node-learns-from-fetches-privacy)).
 - **Bridge node.** Can learn or do: Your public identity records in both networks. Cannot: Nothing private.
 - **Malicious node.** Can learn or do: Refuse to serve or to store. Cannot: Read or forge; losses are detected with
   encrypted acknowledgements.
@@ -169,7 +169,7 @@ opens as the key it is. This is accepted on the native `SQLCipher` store, for tw
   deleted. **Sending** to a key that the current list revokes is closed at a current node: the first send to a device
   after each profile open asks a node for the contact's list whatever the stored session says, and an answer that does
   not come seals nothing ([spec §3.11.4](../architecture/v1-design.md#3114-the-bound-reply-session-cb1), rule R4); what stays is the residual
-  of [ADR 0014 §2.9](../adr/0014-identity-record-transport.md#29-replay-and-rollback-version-floors), row 1 (a node
+  of [spec §4.9.9](../architecture/v1-design.md#499-replay-and-rollback-version-floors), residual R9 of ADR 0014 (a node
   that withholds the newer list). **Receiving** is bounded the same way (user decision of 2026-11-14): a thief who holds
   a revoked device of a contact, with its keys and its session, can still make the copy open a message on the rows and
   the older list it put back, but the message is returned with its text and **no sender**, because a message names its
@@ -310,16 +310,16 @@ comparison at step 3 cannot recall it, and "only a new account stops someone who
 ([spec §3.2, linking step 3](../architecture/v1-design.md#32-devices); [spec §3.5](../architecture/v1-design.md#35-recovery)).
 The seed gives the identity key, and the identity key is the only authority over the `DeviceList` and the other
 identity records: each record is self-certifying, so the dual signature is the authorization, and the node cannot tell
-the holder from the owner ([ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write)). So a revoked
+the holder from the owner ([spec §4.9.4](../architecture/v1-design.md#494-who-may-write)). So a revoked
 device that still holds the seed can:
 
-- **Sign a `DeviceList` v+1** and so re-authorize itself ([ADR 0014 §2.4, "What authorization does not give"](../adr/0014-identity-record-transport.md#24-who-may-write)).
+- **Sign a `DeviceList` v+1** and so re-authorize itself ([spec §4.9.4, "What authorization does not give"](../architecture/v1-design.md#494-who-may-write)).
   A revoked key never comes back, under any id ([spec §3.10.4 point 1](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)),
   so it does this with a new device authentication key, which the seed does not derive: each device makes its own
   ([spec §3.2](../architecture/v1-design.md#32-devices)). The node accepts the list, because it is signed by the
-  identity and does not list a revoked key as active ([ADR 0014 §2.4, table, `DeviceList` row](../adr/0014-identity-record-transport.md#24-who-may-write)).
+  identity and does not list a revoked key as active ([spec §4.9.4, table, `DeviceList` row](../architecture/v1-design.md#494-who-may-write)).
 - **Publish bundles for any device id.** A node accepts a bundle or a prekey batch from the key that the list makes the
-  active holder of that `device_id`, and nothing else ([ADR 0014 §2.4, table, bundle rows](../adr/0014-identity-record-transport.md#24-who-may-write)).
+  active holder of that `device_id`, and nothing else ([spec §4.9.4, table, bundle rows](../architecture/v1-design.md#494-who-may-write)).
   Whoever signs the list chooses who holds each id from 1 to 127, and an id is reused once its holder is revoked
   ([spec §3.10.4 point 2](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)), so a seed holder
   can list its own key under any id and publish a bundle there. This is an inference from the two rules, not a
@@ -331,7 +331,7 @@ device that still holds the seed can:
 - **Revoke the honest devices.** Revocation is also an operation of the identity key, and a revocation always wins in a
   merge ([spec §3.10.4 point 3](../architecture/v1-design.md#3104-devicelist-keys-ids-and-the-merge)), so a seed
   holder can revoke the owner's devices and lock the owner out of the `DeviceList` (denial of service). The node accepts
-  the list for the same reason as above ([ADR 0014 §2.4](../adr/0014-identity-record-transport.md#24-who-may-write)).
+  the list for the same reason as above ([spec §4.9.4](../architecture/v1-design.md#494-who-may-write)).
 - **Read the whole history.** The history key derives only from the seed, so every device that holds the seed can
   decrypt every history object, and a revoked device that kept its copy of the seed is such a device
   ([ADR 0019 §2.10](../adr/0019-encrypted-history-format.md#210-who-can-decrypt-and-what-a-swarm-node-sees);
@@ -444,11 +444,11 @@ it reaches the node. Until then the node does not know about the revocation, and
 bundle there. Once the node holds any signed list that revokes the key, no list of any version makes the key active
 again on that node. A contact's existing session with the revoked device lasts until the contact holds a list that
 revokes it
-([ADR 0014 §2.4, "Revocations that arrive below the floor"](../adr/0014-identity-record-transport.md#24-who-may-write)).
+([spec §4.9.4, "Revocations that arrive below the floor"](../architecture/v1-design.md#494-who-may-write)).
 The node stops serving a bundle signed by that key, and stops accepting its writes, only from the moment it holds a list
 that revokes the key. Between the newer list and the revoking one, the key is still an active writer there and a new
 session could start through that node
-([ADR 0014 §2.4, table of both orders of arrival](../adr/0014-identity-record-transport.md#24-who-may-write)).
+([spec §4.9.4, table of both orders of arrival](../architecture/v1-design.md#494-who-may-write)).
 
 **Reclaiming nodes and network administration.** A new account does not by itself take back what the old account
 controls. The seed gives whoever holds it two more authorities of the old account: ownership of the nodes it owns, so
@@ -606,7 +606,7 @@ Process memory protection (invariant 4) cannot be achieved in a browser, and the
 ### 2.8 Someone who can write to the node's own disk
 
 **Out of scope, and not detected.** The join of the `DeviceList`s that a node keeps for each account (the tombstones and
-the floors, [ADR 0014 §2.10](../adr/0014-identity-record-transport.md#210-what-a-node-stores-and-for-how-long)) has no
+the floors, [spec §4.9.10](../architecture/v1-design.md#4910-what-a-node-stores-and-for-how-long)) has no
 integrity tag. A node reads it back and rejects a join that does not parse, but accepts one that is syntactically valid.
 So an attacker who edits the node's database file can, for example, drop a tombstone, and the node will not notice. The
 node would then accept a bundle from a key that a verified list had revoked, until it receives a list that revokes the
@@ -626,7 +626,7 @@ receives, from any node, even one below the list it holds
 forgot a revocation does not make a contact accept the key again
 ([ADR 0014 §5, F5](../adr/0014-identity-record-transport.md#5-open-points-and-follow-ups)); and a node learns the
 tombstones again from any verified list it is sent, also one below its floor
-([ADR 0014 §2.4, "Revocations that arrive below the floor"](../adr/0014-identity-record-transport.md#24-who-may-write)),
+([spec §4.9.4, "Revocations that arrive below the floor"](../architecture/v1-design.md#494-who-may-write)),
 which the owner's devices and the reconciliation between nodes are meant to offer. Other nodes keep their own joins and
 are not affected by one node's disk. A user who suspects a node's disk was tampered with should stop using that node.
 Detecting the edit on the node itself is not a goal of v1.
@@ -689,7 +689,7 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
   bring back the burst" and "Residual, kept request buckets").
 - *Bound today:* prefixes are scarcer than keys, not unforgeable. The prefix limit raises the price of an attack and
   does not forbid it. The same prefix is the requester of the one-time prekey limit, so the same residual applies there
-  ([ADR 0014 §2.7](../adr/0014-identity-record-transport.md#27-one-time-prekey-rate-limit-user-decision-2026-10-24)).
+  ([spec §4.9.7](../architecture/v1-design.md#497-one-time-prekey-rate-limit)).
   For the kept buckets, at the defaults (total 65536, prefix share 16, 10 requests a second, burst 20), 4097 distinct
   source prefixes are the first that make the store drop a bucket (65536 / 16 + 1), and keeping the store at its total
   takes 32768 handshakes a second (65536 x 10 / 20), because a kept bucket is full again after at most 2 s. Once the
@@ -1474,6 +1474,6 @@ shows the seed gets the same checked text, because the display is the one exit.
 | 2026-11-14 | [ADR 0001 §2.5, "The sealed seed"](../adr/0001-seed-and-identity-derivation.md#25-only-a-validated-seed-carries-seed-bytes-spec-3133) | Section 2.13 added: the seed is stored sealed under the root key inside `SQLCipher`; what a root-key compromise exposes (the seed, hence the identity and every derived key, the rest of the database and `HK`); why this is accepted, from spec §1, §3.2, §3.3, §3.5 and §3.7.8 and ADRs 0001, 0002, 0008 and 0013; no residual open. No value is new. No other text changed |
 | 2026-11-14 | [Spec §3.13.1](../architecture/v1-design.md#3131-the-seed-canonical-form-and-typed-input-adr-0001-21-22) | Section 2.14 added: a mistyped or mis-copied seed and the check letters (what they catch, what they leak, why there is no oracle on the stored seed, and that phishing stays attack 5 of section 2.10). Section 2.10, attack 5: the seed is typed as 64 characters or as 80 with the check letters. |
 | 2026-11-14 | [Spec §3.3](../architecture/v1-design.md#33-local-key-protection) | Section 2.2: the residual of an old key-file copy together with the old password names its closer, the card of M4 that rotates the root key and the database key after a suspected compromise (Gate M4, user decision 2026-10-23), and what stays open after it (a copy of the database made before the change); section 2.13 names the same closer. No value is new. No other text changed |
-| 2026-11-14 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: the R7 text no longer says that no one can forge a message after a restore. It states what a restored contact list does: the send side is closed at a current node by the first send per device after each profile open, and the receive side is bounded (user decision of 2026-11-14): a message names its sender only when a list a node served in this open confirmed the device, every other message is shown with no sender, so at a node that serves the revoking list no message of a removed device is shown as the contact's. What stays on both sides is the residual of a node that withholds the list (ADR 0014 §2.9, row 1). No value is new |
+| 2026-11-14 | [ADR 0002 §2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks) | Sections 2.2 and 2.4: the R7 text no longer says that no one can forge a message after a restore. It states what a restored contact list does: the send side is closed at a current node by the first send per device after each profile open, and the receive side is bounded (user decision of 2026-11-14): a message names its sender only when a list a node served in this open confirmed the device, every other message is shown with no sender, so at a node that serves the revoking list no message of a removed device is shown as the contact's. What stays on both sides is the residual of a node that withholds the list (spec §4.9.9, row 1). No value is new |
 | 2026-11-15 | [Spec §3.13.7](../architecture/v1-design.md#3137-accountid-a1-and-canonical-identity-keys-a2-adr-0001-29) and [ADR 0012 §2.4](../adr/0012-crypto-agility-and-pq-roadmap.md#24-what-forces-a-new-account) | Section 2.12 rewritten for the `AccountId` v2: ML-DSA-87 replaces ML-DSA-65; "Trust on first use of identity records" becomes "First sight of an account" (the paths that carry the full `AccountId` are closed by construction, the full-handle path is bounded by 2^80 classical work and about 2^40 Grover calls, and PQ-18 is no longer named as the closer: the earlier text was wrong); the handle-entry residual carries `pq_key_hash` and the exact encoding maximum; the false-conflict residual states that the pinned classical key is broken and nothing is re-pinned; one residual added (MLS community credentials and device sessions stay classical, closer PQ-16 in M5; PQ-9 only gives a root to chain to). Section 2.11 (linking): the temporary identity has a `LinkingTemporaryId`, never an `AccountId`. Section 2.13: ML-DSA-87. Section 2.2: states that the `SQLCipher` database key is random and wrapped, never derived, with the link to [ADR 0002 §2.11](../adr/0002-password-kdf.md#211-the-database-key-is-random-and-wrapped-under-the-root-key-not-derived); no value is new |
 | 2026-11-16 | [ADR 0021 §4](../adr/0021-mailbox-write-permission.md#4-consequences) | Section 2.1: a paragraph on the contact card. The card names one to four node addresses, the client dials them, and the codec checks form, not destination. No other text changed |

@@ -10,7 +10,7 @@
 - Spec: `docs/architecture/v1-design.md` §1 (calls are relay-only by default, 2026-10-24), §3.1 (no presence in v1),
   §4.3 (64 KiB control-plane cap, "the circuit relay only carries signalling"), §4.4 (swarms), §4.5 (mailboxes,
   request limits), §4.8 (what each actor can learn), §8 (Phase 4 "Encrypted 1:1 calls"; seam 4 "Call signalling path")
-- Inputs: ADR 0009 §2.1 and §2.2 (the transports and the gate), ADR 0014 §2.1, §2.3, §2.7, §2.11 (a second protocol
+- Inputs: ADR 0009 §2.1 and §2.2 (the transports and the gate), spec §4.9.1, §4.9.3, §4.9.7, §4.9.11 (a second protocol
   next to the mailbox one, swarm keys, rate limits, what a serving node learns), spec §3.13.10 (registry of
   `pigeon.` strings), `crates/proto/proto/mailbox.proto`, `crates/proto/src/limits.rs`
 - Non-goals: the WebRTC stack, SFrame, the key exchange of the call and the media relay (the calls spike of spec §8
@@ -38,7 +38,7 @@ Facts this note builds on:
   just as unlinked, and it is kept apart from the mailbox so that a call signal never touches mailbox state.
 - A node already has a connection gate, a per-connection request bucket (10 per second, burst 20), a source prefix
   (IPv4 /32, IPv6 /56) and a challenge store (spec §4.5, connection and request limits). A new protocol sits behind
-  all of them (ADR 0014 §2.1).
+  all of them (spec §4.9.1).
 - Every message from the network is size-limited before parsing; the control plane is at most 64 KiB (spec §4.3).
 
 ## 2. Design (all proposed, needs decision)
@@ -93,7 +93,7 @@ connection) can see that a signal arrived; whoever also sees the sender's connec
   device it belongs to. It can be rotated, because it is only a hash of a key the device chose. The spec has no
   conversation design yet for this (O1).
 - **Which nodes.** The nodes of a `signal_id` are the `signal_nodes` nodes (proposed default 3) that are closest to
-  `SHA-256("pigeon.signal-key.v1" || signal_id)` (proposed prefix, in the style of ADR 0014 §2.3) among the nodes that
+  `SHA-256("pigeon.signal-key.v1" || signal_id)` (proposed prefix, in the style of spec §4.9.3) among the nodes that
   offer the signal service. The recipient listens on **one** of them, chosen at random and rotated; the sender sends
   to **all** of them in parallel. So the redundancy is paid by the caller, only during a call. Two views of the node
   set can differ during churn; then a signal is missed and 2.7 applies.
@@ -150,7 +150,7 @@ and timing, which is also what links a mailbox to its owner. A client therefore 
   **there is no network-wide call state, and no per-call state on any node.**
 - **Cost of a poll.** Each poll is two requests, `Challenge` and `Listen`, so two tokens of the connection's bucket
   (10 per second, burst 20) about every 25 s per device.
-- **Limits, in the style of the connection and request limits of spec §4.5 and of ADR 0014 §2.7** (all in the node's
+- **Limits, in the style of the connection and request limits of spec §4.5 and of spec §4.9.7** (all in the node's
   validated configuration; the node refuses to start with a zero or out-of-range value; values proposed, needs
   decision):
 
@@ -165,7 +165,7 @@ and timing, which is also what links a mailbox to its owner. A client therefore 
 | `max_signal_bytes` | 16 KiB | The largest `Send` payload (2.4) |
 
   On top of these, every request spends one token of its connection's bucket and is dropped unanswered over the rate,
-  as for every other protocol (ADR 0014 §2.1). Configured peers (`--peer`) have no exemption from the per-id and
+  as for every other protocol (spec §4.9.1). Configured peers (`--peer`) have no exemption from the per-id and
   per-prefix limits.
 
 ### 2.7 When the recipient is offline
@@ -542,7 +542,7 @@ If accepted, the implementation is a separate card after the call ADR: `pigeon-p
 ## 6. Sources
 
 - Spec §1 (2026-10-24 rows), §3.1, §3.2, §4.3, §4.4, §4.5, §4.8, §8 (seam 4).
-- spec §3.13.10, §3.13.7; ADR 0009 §2.1, §2.2; spec §4.2.1, ADR 0003 F8; ADR 0010 §2.2, §2.3; ADR 0011 §2.6; ADR 0014 §2.1, §2.3, §2.7, §2.11.
+- spec §3.13.10, §3.13.7; ADR 0009 §2.1, §2.2; spec §4.2.1, ADR 0003 F8; ADR 0010 §2.2, §2.3; ADR 0011 §2.6; spec §4.9.1, §4.9.3, §4.9.7, §4.9.11.
 - `crates/proto/proto/mailbox.proto`, `crates/proto/src/limits.rs`, `crates/proto/src/mailbox.rs` (`PROTOCOL_NAME`).
 
 ## 7. Compliance with the card

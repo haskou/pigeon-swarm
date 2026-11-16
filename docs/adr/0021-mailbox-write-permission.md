@@ -16,7 +16,7 @@
 - Spec: `docs/architecture/v1-design.md` §3.2 (device authentication key, linking), §3.8 (linking), §3.11 (first message,
   bound reply session), §4.4 (swarms), §4.5 (mailboxes, quotas, request limits, one-time prekey limit), §4.8 (what each actor
   can learn), §7.3 (attacks that must fail), §8 (seams for sealed sender, placed in v1 milestone M4), §9 (storage abuse)
-- Inputs: ADR 0014 §2.4 to §2.11 (linking order, custody of one-time prekeys, their rate limit, what a node learns), ADR 0015
+- Inputs: spec §4.9.4 to §4.9.11 (linking order, custody of one-time prekeys, their rate limit, what a node learns), ADR 0015
   §2.3 (the listen key: the same self-certifying pattern), ADR 0018 §3.1, §4.1 and §5 (client `PeerId`, one connection per
   node, linkage table, redemption binding), ADR 0013 §3.2 and §3.3 (hedged randomness), spec §3.13.10 (registry of
   `pigeon.` strings), spec §3.12.1 (AG rules) and §3.12.2 V10 (versions, protocol ids), `docs/security/threat-model.md` §2.1, §2.6, §2.9
@@ -83,7 +83,7 @@ the account. The design therefore splits delivery in two:
   `AccountId`; named and keyed by values that appear in no public record.
 - **The intro queue**: where a stranger's first messages go (and, as a fallback, a contact that lost its grant).
   Reachable from the `AccountId` and the device id by design, at the node that already holds the device's one-time
-  prekeys and already learns, from each bundle fetch, who is about to contact that device (ADR 0014 §2.11). It adds
+  prekeys and already learns, from each bundle fetch, who is about to contact that device (spec §4.9.11). It adds
   no new link, and it has a storage budget of its own so that it cannot take the contact mailboxes' space.
 
 ## 2. Decision
@@ -120,7 +120,7 @@ The table of what each value's holder, reader and non-reader is is spec §4.5.2.
 
 ### 2.3 Registration
 
-The registration is self-certifying, like the identity records of ADR 0014 §2.4: whoever holds a valid one may submit it,
+The registration is self-certifying, like the identity records of spec §4.9.4: whoever holds a valid one may submit it,
 any node verifies it, and it can be replicated (spec §4.5.3).
 
 - **One answer for every refusal of the record itself.** A version at or below the floor, a tombstone, the held version
@@ -311,7 +311,7 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
 
 - **Account-linked by design.** No single place can be both reachable by strangers and unlinkable from the account (1.3), so the
   queue sits at the node that already holds the device's one-time prekeys and already learns, from each bundle fetch, who is about
-  to contact that device (ADR 0014 §2.11). It adds no new link. It is never replicated, like the pool, so that a ticket, which exists
+  to contact that device (spec §4.9.11). It adds no new link. It is never replicated, like the pool, so that a ticket, which exists
   only at the node that issued it, can be checked.
 - **A budget of its own.** Intro blobs are counted against an intro storage budget per network, never drawn from the mailbox
   quota, so a flood of intro writes can fill only the intro budget and never refuses a contact's `Put` for lack of space.
@@ -322,7 +322,7 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
   prefix that wrote into a queue of its own and read it without confirming would otherwise refill its share without limit. Without the
   share one prefix could fill the budget by itself through queues of devices of its own that never read; the per-queue cap alone
   bounds one queue, not the number of queues. The link from a prefix to its blobs is kept in memory only, so a stolen disk shows no
-  blob-to-source link (ADR 0014 §2.7).
+  blob-to-source link (spec §4.9.7).
 - **The unknown-source share.** The node never writes a prefix to disk, so after a restart it holds blobs whose writer it cannot name;
   their bytes scale every allowance down, never below one largest blob (256 KiB), so strangers are not locked out for the life of
   the restored blobs. Temporary linking queues are not restored (their bundles are memory only).
@@ -340,7 +340,7 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
   blocks until they are reused; the blobs are sender-sealed ciphertext in plain `SQLite`, the same posture as the mailbox store, and
   at-rest protection is the host's disk encryption (spec §4.5.8; `docs/guide/node.md` says the same).
 - **The ticket is a node-issued, single-use entry of the challenge store.** `ReserveIntro` answers a ticket or `DENIED` for every
-  refusal, so it reveals no more than the one-time prekey answer of ADR 0014 §2.11, except that a requester can tell, from its own
+  refusal, so it reveals no more than the one-time prekey answer of spec §4.9.11, except that a requester can tell, from its own
   request count and the tickets it had before, that it, or the target's budget, is over a limit. Whether this node holds a device's
   bundle is public anyway, through `FetchBundle` (`NOT_FOUND`).
 - **A queue with no owner key is verified against a stand-in key** whose private half was dropped when the intro service was built
@@ -409,7 +409,7 @@ already covers it. The table is unchanged: it states the default node in steady 
 
 With `m` custodian nodes holding `n_1 ... n_m` of the devices, the buckets are per node and in memory, so the total is
 the sum of `min(n_j, 120, share_j)`; the table does not rely on that spread. Users behind one address, a shared
-proxy or carrier-grade NAT share one bucket with everyone else there (ADR 0014 §2.7, "Requester"), so the table is a
+proxy or carrier-grade NAT share one bucket with everyone else there (spec §4.9.7, "Requester"), so the table is a
 ceiling. A refusal of `ReserveIntro` is the one `DENIED` answer for every reason (above), so the answer does not tell a
 full bucket from a device the node does not serve; spec §3.7.3, "Intro fallback pacing", states what the sender does with that.
 
@@ -817,7 +817,7 @@ restart keeps the cap), and holding at most the mailboxes that hold blobs, which
 |---|---|---|
 | **Gateway node** (serves the client's connections) | IP, mailboxes requested, times, padded sizes; for a mailbox whose registration it holds: the device and the account behind it (the key is in the public `DeviceList`), and that device's reads across connections and IP changes; for every blob the sender's account and device (clear header) | IP, mailbox ids, times, padded sizes; for a mailbox it holds: two random public keys that appear in no record, so **not** the device or the account. Reads of one mailbox are linked to each other (it is the same mailbox), not to a device. It can still link a mailbox to an account by the **IP and timing** of class N traffic from the same address (not protected in v1, spec §4.8), and by the clear sender header of the blobs the device writes (class N). Two connections never carry U and N together (2.13) |
 | **Swarm node** (holds replicas) | That a mailbox exists, its padded volume, the sender of every blob (clear header); the recipient device and account once it holds the key | That a mailbox exists, its volume, its two random public keys, the sender of every blob (clear header, v1); **not** the recipient device or account. It verifies writes and reads with the keys of the replicated record |
-| **Custodian node** (holds the pool and the intro queue) | The bundle fetches: who (IP) is about to contact which device (ADR 0014 §2.11) | The same, plus the intro writes to that device (size, time, requester IP; v1 also the sender from the clear header) and the device's intro reads. The intro queue is account-linked by design and adds no link to any contact mailbox |
+| **Custodian node** (holds the pool and the intro queue) | The bundle fetches: who (IP) is about to contact which device (spec §4.9.11) | The same, plus the intro writes to that device (size, time, requester IP; v1 also the sender from the clear header) and the device's intro reads. The intro queue is account-linked by design and adds no link to any contact mailbox |
 | **Network observer** | IPs, timing, padded sizes | The same; the write proof is inside the encrypted transport and of fixed size. A client may show two connections to one node instead of one |
 | **Contact** (an accepted correspondent's device, holds a grant) | Writes to the mailbox id; nothing stops anyone else from writing there too | Holds the write key of each mailbox of the owner's devices in that network and the mailbox id, so it knows which mailbox is whose (inherent: it writes there). It can leak the key (spam until the owner rotates) and can tell a node which mailbox is the owner's (collusion; out of the node's reach "by itself"). Without a valid grant it falls back to the intro path and is answered with a grant (2.7) |
 | **Stranger** (knows the `AccountId`) | If it learns a mailbox id (from a contact card, from a node), writes without limit up to the quota | Cannot write to any contact mailbox. Reaches each device only through the intro queue at a custodian, one blob per single-use ticket, within the intro limits (Q1, Q7) and the intro budget (Q6) |
@@ -873,7 +873,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   through that node for up to an hour. Cost: a burst of 5 per prefix and target, so 40 prefixes drain the 200 per hour in
   one go, and 20 prefixes keep it drained at 10 per hour each. Pinned by
   `a_requester_gets_a_burst_of_five_for_one_target_and_no_sixth` and `a_target_takes_200_tickets_an_hour_over_all_requesters`
-  (`crates/node/src/intro/limiter_tests.rs`). The same class of residual as the one-time prekey limit (ADR 0014 §2.7). **Closers
+  (`crates/node/src/intro/limiter_tests.rs`). The same class of residual as the one-time prekey limit (spec §4.9.7). **Closers
   (SL-RULE-SLOTS Q1-A and Q1-D, user delegated 2026-11-08):** PS-1085 (slice M2.1, Gate PS-038) counts a source by its
   `/48`, `/32` and 6to4 group as well as its `/56` in the intro and `Register` limiters, so the attack needs whole
   allocations, not prefixes; the remainder from many allocations is measured by PS-1088 (slice M5, Gate PS-065, the
@@ -924,7 +924,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   names no restart policy), never from the attacker: a crash that a remote peer could trigger would make `R` attacker
   input, and no such crash is known. **No proportional fix exists:** a floor of zero after a restart would let one
   blob and one restart lock a queue against every stranger for up to 30 days (the same harm, cheaper), and a persisted
-  source tag would give a stolen disk the blob-to-source link (ADR 0014 §2.7). **Pinned by**
+  source tag would give a stolen disk the blob-to-source link (spec §4.9.7). **Pinned by**
   `at_the_default_divisor_one_prefix_fills_one_queue_in_three_restarts` (one prefix, one queue, `R` = 0 to 3 at the
   default divisor: the bytes held are `min(1 MiB, (R + 1) x 256 KiB)` and the next byte is refused),
   `after_three_restarts_the_queue_a_prefix_filled_refuses_every_other_prefix_too` and
@@ -1049,7 +1049,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   process that writes the same database file is not seen until the node restarts (the same limit `total_bytes` has).
 - **Key custody (a stated residual; signed by the user 2026-11-11).** `ReserveIntro` answers a ticket or `DENIED`, and the
   answer shape tells a requester whether this node is a custodian of a device (2.7, `FetchBundle` answers `NOT_FOUND`
-  for a device the node does not hold in any case, ADR 0014 §2.11, so this is not a fact the node can hide). The
+  for a device the node does not hold in any case, spec §4.9.11, so this is not a fact the node can hide). The
   timing gap that carried the same fact was closed in 2.14 (every refusal pays `t_cust`). **Bound:** a refusal is not
   charged to any bucket, so a prober learns custody at the request rate: per connection 10 a second after a burst of 20,
   per source prefix 160 a second, per node 5 120 a second (the defaults), each probe one custodian lookup `t_cust` under
@@ -1114,7 +1114,7 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `ReserveIntro` makes an intro ticket (purpose tag); replica treatment only for authenticated swarm nodes; bridges
   never copy mailboxes or intro queues.
 - **Revocation timing.** A block takes effect at a node when it holds the new version; a revoked intro reader when the
-  node holds the revoking list (ADR 0014 §2.4 window). After an own-device revoke, a remaining device's write key is
+  node holds the revoking list (spec §4.9.4 window). After an own-device revoke, a remaining device's write key is
   replaced when it has learned the list, its random deadline has passed and a node holds version + 1 (2.6).
 - **Replay.** Edge window, confirm floor on client writes only, confirmed set over `max(3 W, H)`, version floors that
   outlive registrations, single-use tickets.
@@ -1159,7 +1159,7 @@ O1 to O3 are owned by other cards.
 ## 9. Sources
 
 - Spec `docs/architecture/v1-design.md` §0, §1, §3.1, §3.2, §3.4, §3.8, §3.11, §4.2, §4.4, §4.5, §4.7, §4.8, §7.3, §8, §9.
-- spec §3.13.10, [A19]; ADR 0004; spec §3.12.1, §3.12.2 V10; ADR 0013 §3.2, §3.3; ADR 0014 §2.4 to §2.11, O3; ADR 0015 §2.3;
+- spec §3.13.10, [A19]; ADR 0004; spec §3.12.1, §3.12.2 V10; ADR 0013 §3.2, §3.3; spec §4.9.4 to §4.9.11, O3; ADR 0015 §2.3;
   ADR 0018 §3.1, §4, §5, O8; `docs/security/threat-model.md` §2.1, §2.6, §2.9.
 - libsignal `MAX_UNACKNOWLEDGED_SESSION_AGE` (30 days), for the intro expiry (Q9).
 - Signal's sealed sender and unidentified-access key, for the bearer-token alternative: https://signal.org/blog/sealed-sender/

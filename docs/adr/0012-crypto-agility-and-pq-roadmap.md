@@ -237,7 +237,7 @@ Decided by the security lead on 2026-11-12 (evaluation SL-EVAL-PARAMS; user: "qu
 
 | Property | Identifiers | Why SHA-256 is enough |
 |---|---|---|
-| Second preimage (the attacker hits a victim's value) | `AccountId` (with `pq_key_hash`), the swarm keys (ADR 0014 §2.3), the mailbox id, the intro queue key, the device address, `pq_key_hash` | 2^256 classical and about 2^128 under Grover: category 5 order. Against every account at once (N up to about 2^33): classically 2^223, and a Grover search at the NIST depth limit of 2^64 still costs about 2^192 |
+| Second preimage (the attacker hits a victim's value) | `AccountId` (with `pq_key_hash`), the swarm keys (spec §4.9.3), the mailbox id, the intro queue key, the device address, `pq_key_hash` | 2^256 classical and about 2^128 under Grover: category 5 order. Against every account at once (N up to about 2^33): classically 2^223, and a Grover search at the NIST depth limit of 2^64 still costs about 2^192 |
 | Display truncation (the truncation is the bound) | The handle suffix (80 bits), the device fingerprint, the linking fingerprint, the safety number (libsignal SHA-512) | The bound is the length of the display; SHA-384 would not change it |
 | Collision (one party chooses both inputs) | Governance entry ids (ADR 0011 §2.7, ADR 0024), the prekey batch `body_digest`, `SHA-256(blob)` in `pigeon.mailbox-put.v1`, the profile image `sha256` | Category 2 (2^128 classical; quantum gives no practical gain once hardware cost is counted). Every case is self-equivocation by a signer, except the governance entry ids |
 

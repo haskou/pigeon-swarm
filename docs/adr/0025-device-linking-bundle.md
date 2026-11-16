@@ -11,15 +11,15 @@
   to 4 and the text-code parser, §3.4, §4.3, §4.5, §4.8, flow F06)
 - **Amends spec §3.11.5 (ADR 0011 §2.6)** (the CB1 bypass bullet: the provisioning is no longer an exemption but goes to a verified
   linking target, 2.8.1; and the scope of its linking bullet, A1) and, by sentence, spec §4.5.4, §4.5.5, §4.5.8 and
-  §4.5.12 and ADR 0021 §2.11, ADR 0013 row 16 and ADR 0014 §2.4 and §2.9 (section 8). **Closes ADR 0014 O3** (how the existing device
+  §4.5.12 and ADR 0021 §2.11, ADR 0013 row 16 and spec §4.9.4 and §4.9.9 (section 8). **Closes ADR 0014 O3** (how the existing device
   downloads the temporary bundle).
 - Related: spec §3.13.10 [A5], §3.13.3, §3.13.7; ADR 0011 §2.1 to §2.6; spec §3.12.2, §3.12.6; ADR 0013 rows 9, 13, 14, 16;
-  ADR 0014 §2.4 to §2.7; spec §4.5.3 to §4.5.8 and §4.5.12; ADR 0022 and spec §3.7.5 (a sealed account is never
+  spec §4.9.4 to §4.9.7; spec §4.5.3 to §4.5.8 and §4.5.12; ADR 0022 and spec §3.7.5 (a sealed account is never
   activated); ADR 0026 (private networks); ADR 0027 (own-device notice)
 - Primitives: only `XEdDSA` (libsignal `calculate_signature` and `verify_signature`), SHA-256, a libsignal PQXDH
   session (X25519 and ML-KEM-1024) and libsignal key generation. Nothing new is derived with HKDF and no primitive is
   introduced. Crockford base32 is an encoding, not a primitive. The pinned versions are those of `Cargo.lock`.
-- Non-goals: the user interface of F06; the `DeviceList` merge mechanics of step 4 (spec §3.10.4, ADR 0014 §2.4);
+- Non-goals: the user interface of F06; the `DeviceList` merge mechanics of step 4 (spec §3.10.4, spec §4.9.4);
   own-device sync (Phase 2); how a gateway forwards a request to another node (ADR 0014 O1); a linking path through a
   private network's gate (2.14).
 - Amended 2026-11-13 by PS-1190: standard form; values moved to the spec; history left to git.
@@ -53,7 +53,7 @@ device lists the new key in `DeviceList` v+1. What the steps leave open is the c
 - what the node and everyone else learns (2.11), and which network the code names (2.14).
 
 Fixed elsewhere: the temporary intro queue, its limiter and the linking reserve (spec §4.5.8); the order "the
-existing device publishes `DeviceList` v+1 first" (ADR 0014 §2.4); the encrypting exit of the seed (spec §3.13.3); the
+existing device publishes `DeviceList` v+1 first" (spec §4.9.4); the encrypting exit of the seed (spec §3.13.3); the
 rule that every signed or hashed byte string has one canonical encoding (spec §3.13.7). The provisioning was once an
 exemption from the first-message binding CB1 (spec §3.11.4): it needed no channel back. The step-3 reply needs one,
 because the key that enters `DeviceList` v+1 gets full device authority (2.8.1, 2.8.4).
@@ -88,14 +88,14 @@ Kyber prekey and a 16-byte nonce for one invitation. They live in memory only an
 ### 2.2 `LinkingBundle` version 1 (spec §3.8.2)
 
 A fixed layout of exactly 1 881 bytes: one encoding, no protobuf inside the signed bytes, the bundle travels as one
-opaque `bytes` field. It reuses the field set of the ADR 0014 §2.6 device bundle, so the canonical checks apply
+opaque `bytes` field. It reuses the field set of the spec §4.9.6 device bundle, so the canonical checks apply
 unchanged.
 
 - **No `account_id` field.** Every reader derives it from the identity key, so there is no "claimed versus derived"
   comparison to get wrong (2.3).
 - **No nonce inside the bundle.** The bundle is public at the node and to every fetcher; a nonce in it could no longer
   prove that a provisioning comes from someone who saw the code (N4, T11).
-- **No coefficient check on the Kyber key.** It gets its type byte and length, the posture of the ADR 0014 device bundle;
+- **No coefficient check on the Kyber key.** It gets its type byte and length, the posture of the device bundle of spec §4.9.6;
   a malformed key makes the existing device's encapsulation fail or produce a provisioning nobody can open, which harms
   only the publisher's own invitation.
 
@@ -147,7 +147,7 @@ unchanged.
 
 #### 2.6.1 `PublishLinkingBundle`: order of checks
 
-Cheap before expensive, counters and lookups before any signature (ADR 0014 §2.5: no signature work for what a counter
+Cheap before expensive, counters and lookups before any signature (spec §4.9.5: no signature work for what a counter
 refuses), the same order on every node. The token is spent at step 6 whatever the later steps answer, so a stream of
 bundles with bad signatures costs the sender its allowance. A peer without the temporary identity key fails at the first
 verification (the bundle signature covers the other two); a peer with its own fresh key can force all three; either way
@@ -350,8 +350,7 @@ compare or the bind fails closed (`the_temporary_sender_claim_is_32_zero_bytes_a
 **A9 and the failure rule.** The list is signed by the account and kept in the profile before it leaves, so a node
 that refuses it, or lies about its answer, can still hold validly signed bytes and pass them on, and every contact or
 node that joins it holds K as active from then on: a join never drops an addition, only a tombstone does. Discarding
-the kept list would make another list at the kept version a fork that every holder of the first reports (ADR 0014
-§2.9); publishing the kept bytes unchanged would list K again, whose grants A9 dropped. So the next gated list revokes
+the kept list would make another list at the kept version a fork that every holder of the first reports (spec §4.9.9); publishing the kept bytes unchanged would list K again, whose grants A9 dropped. So the next gated list revokes
 K above `max(kept, held, fetched)`. **A publication of its own that revokes K at once is not part of v1**: it would
 need a signature without a gate outside the pending state (spec §3.2 asks for the password or presence before any
 `DeviceList` is signed) or a new prompt of its own; it would follow a publication that has just failed, so it needs a
@@ -369,7 +368,7 @@ request timeout does not count suspend: the `tokio` timer need not count it, so 
 end after LV10 and its answer is taken as it comes. The property that counts, no request starting after LV10, holds.
 
 **Recovery from the seed.** The recovery is A9 applied to a new profile. A node
-that holds the `IdentityDoc` and not the `DeviceList` is behind or withholds it (ADR 0014 §2.4 writes the `DeviceList`
+that holds the `IdentityDoc` and not the `DeviceList` is behind or withholds it (spec §4.9.4 writes the `DeviceList`
 second), and starting from an empty list would pick device id 1 and list a device the real list does not know, so the
 recovery refuses it before it creates anything. Unlike K in A9, K′ has exactly one holder, the new profile. A recovery
 that removed its profile after a refusal would drop the kept list and K′ together: no later list of the account knows
@@ -384,11 +383,10 @@ the security lead. R17 covers a profile lost outside the app before its listing 
 restored backup of a key that went on) is the same case from the other side: it has its holder, and no signature of it
 can answer the node, so keeping it is a dead end. The give-up therefore also serves it, under the same gate, after the
 kept publication was sent again at its node and met the beyond-window answer again, and removes it only through the
-same revoking list and a verified served list that shows the key revoked (spec §3.8.9, recovery, point 5; ADR 0014
-§2.9). A recovered profile whose kept publication was signed for a node that never returns is not a dead end either:
+same revoking list and a verified served list that shows the key revoked (spec §3.8.9, recovery, point 5; spec §4.9.9). A recovered profile whose kept publication was signed for a node that never returns is not a dead end either:
 its batch is signed for that node only, so another node refuses it with nothing sent, and from 24 hours after the first
 refusal a resume at another node signs a fresh batch for it, after a list that node serves names K′ as the active holder
-of its id (spec §3.8.9, recovery, point 2 case 4; ADR 0014 §2.9, exit O1).
+of its id (spec §3.8.9, recovery, point 2 case 4; spec §4.9.9, exit O1).
 
 #### 2.8.5 The new device after the reply
 
@@ -456,7 +454,7 @@ the queue at the close or at expiry.
   is that id: choosing the id of a victim needs a SHA-256 preimage. A real `AccountId` is in another hash domain (2.3), so
   a temporary id is never a victim's real id; the refusal of a stored account at step 10 stays as written. A live temporary id cannot be taken over.
 - **The per-prefix cap is per prefix.** An attacker fills only its own prefix's 2 slots, unless it shares the user's
-  prefix (a carrier-grade NAT, the same LAN or reverse proxy, ADR 0014 §2.7). It cannot fill another prefix's slots.
+  prefix (a carrier-grade NAT, the same LAN or reverse proxy, spec §4.9.7). It cannot fill another prefix's slots.
 - **The global cap** (16 by default) takes at least 8 prefixes at once to fill. A prefix may publish 10 bundles an hour
   and each lives at most 180 s, so one prefix keeps on average 0.5 slots: holding all 16 for good takes about 32 prefixes
   publishing at their limit. The user's new device then gets `QUOTA_EXCEEDED` and uses another node.
@@ -545,13 +543,13 @@ The private-network handler refuses a linking request (spec §3.8.5, §3.8.12) b
 | T15 | A future quantum adversary that records traffic | Decrypts the provisioning later | PQXDH with the ML-KEM-1024 prekey of the bundle | confidential; the classical signatures only matter during the minutes of the invitation |
 | T16 | Someone who later reads the new device's memory or disk | Recovers the temporary identity and decrypts a recorded provisioning | temporary keys and the temporary session in memory only, wiped at the end; blob deleted at close or expiry | requires a live compromise during the minutes of linking, which yields the seed anyway; libsignal's own copies are a residual (R9) |
 | T17 | Node of the code | Learns the account's contact count from the provisioning size | fixed 256 KiB (LV8, confirmed by the user) | not learned. The node does learn the account itself (2.11, R7) |
-| T18 | Existing device or any seed holder | — | out of scope: it holds the account (ADR 0014 §2.4, ADR 0011 §2.6.3) | — |
+| T18 | Existing device or any seed holder | — | out of scope: it holds the account (spec §4.9.4, ADR 0011 §2.6.3) | — |
 | T19 | A correspondent that holds a write grant to the existing device's mailbox | Stores a fake step-3 reply naming the temporary identity, to get its own key listed in `DeviceList` v+1 | A1 to A6: only while linking is pending, only a `SignalMessage` that decrypts on the temporary state, once, after both confirmations | refused; the key that enters `DeviceList` v+1 comes only from the temporary identity's holder |
 | T20 | Anyone | Fills the linking reserve with its own queues while invitations are still admitted | per-prefix share; the earmark of R8 (PS-601): an admitted invitation always finds its 256 KiB, and the node refuses a new invitation at publish when the reserve has no 256 KiB free; the user retries at another node | the user's next invitation is refused at publish (`QUOTA_EXCEEDED`, before any password) while the attackers hold the reserve (R8) |
 | T21 | The custodian of the new device's intro queue, or a node on the path to it | Drops, refuses or never serves the batches | D5 to D7: other candidate nodes and networks until LV13; the count of `linking.overflow.v1` on the new device | the new device lacks those grants, says so, and reaches those correspondents through the intro path; nothing secret leaks (R14) |
 | T22 | Anyone who knows the account and the new device id (a ticket is enough to write into an intro queue), or a correspondent | Stores a fake batch to plant a grant, for instance one for another mailbox id under a (sender, network), so that store rule 2 later refuses the true grant; or fills the queue to delay the true batches | acceptance of spec §3.8.11: decrypt-then-bind, the sender an active device of the account's own `DeviceList`, CB1; the intro limiter and caps of spec §4.5.8 | a fake batch is dropped, since only a seed holder can send an accepted batch (T18); a full queue delays the batches until LV13 (R14) |
 | T23 | A node that stores the new device's mailbox | Ties that mailbox to the account from batches written into it, and from then on reads the account's contact graph from the clear sender headers of every correspondent's blob into it | option C4: no batch is ever written into a mailbox of the new device (D5), so no node sees the account write into one | prevented; the custodian of the intro queue learns only the coarse count (R15) |
-| T24 | A node that serves a stale `DeviceList` or the bundle of a key that is no longer active | Makes the existing device send the overflow to a device the account no longer lists | D1: the bundle verifies only under the active holder of the held list joined with the fetched one; D1a fetches the list at every interval and D8 ends the delivery when the key is no longer active; the custodian refuses `PutIntro` for a key that is no longer active (spec §4.5.8); the node deletes the bundle of a key that is no longer active (ADR 0014 §2.6) | refused |
+| T24 | A node that serves a stale `DeviceList` or the bundle of a key that is no longer active | Makes the existing device send the overflow to a device the account no longer lists | D1: the bundle verifies only under the active holder of the held list joined with the fetched one; D1a fetches the list at every interval and D8 ends the delivery when the key is no longer active; the custodian refuses `PutIntro` for a key that is no longer active (spec §4.5.8); the node deletes the bundle of a key that is no longer active (spec §4.9.6) | refused |
 
 ## 4. Residual risks
 
@@ -712,5 +710,5 @@ no separate decision. Why each value is what it is:
 
 This ADR amends spec §3.11.5 (the CB1 bypass bullet and the scope of its linking bullet), and by sentence spec §3.9.2 (the bundle domain row), spec §3.12.2 (V5, V6, V10, V16), spec §4.5.4 (the fourth challenge purpose), §2.5 and §2.11
 (grants that do not fit the provisioning go through the new device's intro queue, never by `Put` into its mailbox),
-§2.7 and §2.13, ADR 0013 row 16 (the nonce is OS only, the temporary device key follows row 9), ADR 0014 O3 (closed), §2.4
-and §2.9, spec §3.2 and §4.8, and the threat model §2.10 and §2.11. Each of those documents states the applied text.
+§2.7 and §2.13, ADR 0013 row 16 (the nonce is OS only, the temporary device key follows row 9), ADR 0014 O3 (closed), spec §4.9.4
+and §4.9.9, spec §3.2 and §4.8, and the threat model §2.10 and §2.11. Each of those documents states the applied text.

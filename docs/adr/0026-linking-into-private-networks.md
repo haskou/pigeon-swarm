@@ -48,7 +48,7 @@ credential:
   a private network ... through a node of that network whose owner allows new identities") and §4.5 (the "allow new
   identities" switch covers creating an identity and an existing identity entering a network **for the first time**).
   The account's `IdentityDoc` lists the network and the network's nodes hold it; a new device of that account is not a
-  new identity there (ADR 0014 §2.4: an update of a known account is accepted).
+  new identity there (spec §4.9.4: an update of a known account is accepted).
 - The requests the new device needs are all ordinary client requests: a `DeviceList` fetch and a `Put` (class N), and
   mailbox registrations (class U) (spec §4.5.12). None of them asks for anything beyond the client endpoint.
 
@@ -422,7 +422,7 @@ D1 (8.1); the table that mapped each card requirement is in git 79d8b74.
 
 - Spec `docs/architecture/v1-design.md` §3.2, §4.2, §4.3, §4.3.1, §4.5, §4.6, §4.8.
 - Spec §4.2.1, §4.2.3, §4.2.8 (clients and the membership gate); spec §4.3.3.1; ADR 0010 §2.3.2 (`client_addresses`, O6);
-  ADR 0014 §2.4; ADR 0018 §1, §3.1, O8; spec §4.5.3, §4.5.5 and §4.5.12; spec §3.8.6 to §3.8.9, §3.8.12; spec §4.8; ADR 0025 §2.13, §2.14, R6, R7.
+  spec §4.9.4; ADR 0018 §1, §3.1, O8; spec §4.5.3, §4.5.5 and §4.5.12; spec §3.8.6 to §3.8.9, §3.8.12; spec §4.8; ADR 0025 §2.13, §2.14, R6, R7.
 - `crates/proto/src/identity_records/limits.rs` (`MAX_NETWORKS` = 64, `MAX_NETWORK_ID_BYTES` = 255).
 
 ## 12. Amendments

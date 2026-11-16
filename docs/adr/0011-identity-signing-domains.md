@@ -150,7 +150,7 @@ rule.
   trusted. Across a restart the contact stores the allowed and the pinned pairs beside its newest list, so a restart
   admits no more than the joined list did, frees no room and never undoes a revocation; a joined-active device the
   newest list omits stays unusable until a newer list relists it (availability only, fail closed).
-- **Contacts learn the tombstones of a list below the one they hold** (the client side of ADR 0014 §2.4). The version
+- **Contacts learn the tombstones of a list below the one they hold** (the client side of spec §4.9.4). The version
   rule refuses a list at or below the held version before any signature, so a contact that holds v6 from an owner
   device that never saw v4 would lose the revocation of key K in a late v4: `verify` answers `NotNewer`, and K stays
   the active holder of its id until a merged v7 reaches it, which may be never. So every list the verifier receives,
@@ -165,7 +165,7 @@ rule.
   would accept a `PreKeySignalMessage` that names the revoked address, because it checks only the identity key that
   every device shares. This refusal binds an honest or locked revoked device only; a revoked device whose identity key
   is in an attacker's hands can name another device's address on a later message of a session it holds, which is the
-  limit of ADR 0014 §2.4 "What authorization does not give". Messages accepted before the commit stay, because a
+  limit of spec §4.9.4 "What authorization does not give". Messages accepted before the commit stay, because a
   `DeviceList` carries no revocation time. The safety number does not change, so sending is not blocked; one system
   notice per contact says a device was removed.
 - Residual (LOW, as on the node): a node or relay that holds a genuine stale list whose tombstone the client has not
@@ -196,8 +196,7 @@ what a device id proves outside first messages (receipts, read state):
    message (spec §3.10.4 point 6.5), so the device id in the envelope is a claim that selects a session slot, never
    proof of which device wrote.
 2. **Binding the device key would stop only the case that is already out of scope.** A device that holds the identity
-   key can write any device key into an envelope, and a revoked device that holds the seed can re-authorize itself (ADR
-   0014 section 2.4, "What authorization does not give"); a locked device sends nothing. What remains is the honest
+   key can write any device key into an envelope, and a revoked device that holds the seed can re-authorize itself (spec section 4.9.4, "What authorization does not give"); a locked device sends nothing. What remains is the honest
    revoked device that has not yet learned its revocation: its message is the account's own and is shown as the
    contact's. The seed holder of this reason is out of scope.
 3. **The id was reused, so the old holder is not refused by the rule of spec §3.10.4 point 6.5.** The address, not the id,
@@ -220,7 +219,7 @@ publishes in the swarms gets no Pigeon identity signature and no domain:
    the session is opened with that `RemoteDevice`, so a reused id gets a new session (S2);
 3. what stays unsigned is what Signal's server also serves unsigned: the one-time prekeys and the registration id. A
    swarm node that withholds a one-time prekey lowers the initial message to the no-one-time-prekey case of PQXDH; one
-   that swaps it for its own makes the first message undeliverable (ADR 0014 §2.6); it learns no key in either case.
+   that swaps it for its own makes the first message undeliverable (spec §4.9.6); it learns no key in either case.
    Signing every bundle publication with the identity would put a 3.3 KB dual signature on every one-time-prekey
    refill and bring the identity key into a hot path for this.
 
@@ -328,7 +327,7 @@ claimed device's authentication key started that very session state. CB1 stops a
 identity key but not the claimed device's authentication key: the revoked earlier holder of a reused id, a sibling
 device that claims another id, a modified revoked device (reason 3 of "What a device id proves", 2.6.1). **Every linked device holds the
 account seed (spec §3.2)**, so a modified revoked or sibling device can also sign a new `DeviceList` with a key of its
-own; that seed holder is out of scope (ADR 0014 §2.4). What CB1 gives against such a device is that
+own; that seed holder is out of scope (spec §4.9.4). What CB1 gives against such a device is that
 impersonating another device now needs a visible, signed `DeviceList` change instead of nothing; it does not stop a
 device that holds the seed.
 
@@ -343,7 +342,7 @@ exists without a device key.
 
 *What it does not give (residuals).*
 
-- Protection against a seed holder (ADR 0014 §2.4, "What authorization does not give").
+- Protection against a seed holder (spec §4.9.4, "What authorization does not give").
 - **Deniability of contact.** The binding is a signature, so the responder can show a third party that the initiator's
   device started a session with it. Signal's PQXDH avoids such signatures so that a transcript does not prove who
   talked to whom. The spec makes no deniability promise, "who sends to whom" is not protected in v1 (spec §4.8), and
@@ -373,7 +372,7 @@ exists without a device key.
   send. What stays is a node that withholds a newer list or serves an older one that teaches nothing: the send goes on from
   the held list. That exposure, with its bound in numbers (at most 127 copies per send, one list fetch per send or per
   device and open, unbounded in time against a withholding node), its attacker cost and its closer (PS-925, milestone
-  M2, before Gate M2), is the first residual row of ADR 0014 §2.9; the recovery from a stale node is the second. Pins:
+  M2, before Gate M2), is residual R9 of ADR 0014; the recovery from a stale node is R10. Pins:
   `a_restored_profile_fetches_the_list_before_its_first_send_and_seals_nothing_for_a_revoked_key`,
   `a_first_send_after_open_without_an_answer_seals_nothing_and_keeps_the_row`, `two_opens_make_two_list_fetches`,
   `a_stale_node_lets_a_send_reach_a_revoked_key_until_it_serves_the_revoking_list`.
@@ -397,7 +396,7 @@ exists without a device key.
   state, the set is not asked, and it opens. Cost: the refusal comes after the PQXDH decapsulation and the decrypt on
   copies, the cost of any first message that fails its MAC today; storage is one row of about 110 bytes per accepted
   first message that starts a state, with no cap, bounded by the number of accepted first messages until PS-451 (M4)
-  prunes the rows of the retired prekey pair at rotation (the rows are keyed by the pair; ADR 0014 §2.6). A repeated
+  prunes the rows of the retired prekey pair at rotation (the rows are keyed by the pair; spec §4.9.6). A repeated
   first message from a known device replaces its session row and keeps its contact, so these rows are its only
   growth; a first message from a new account already stores a contact of kilobytes, so the set adds no new growth
   class. The linking provisioning of a temporary identity keeps its own set in memory for its one provisioning (ADR
@@ -422,7 +421,7 @@ wire observers are there: session starts are at least 16 KiB and later messages 
 | Initiator device | Signs one binding per session-starting message; after the first reply its session is two-way and later messages are `SignalMessage`s without records |
 | Responder device | Verifies the binding; after one `DeviceList` fetch (R3) replies on the same session: no bundle, no one-time prekey, no records |
 | Revoked earlier holder of a reused id, or any device that holds the identity key but not the claimed device key | Its first message is refused (V4) |
-| Seed holder | As without CB1: it can add a key of its own to a signed `DeviceList` and bind with it (ADR 0014 §2.4) |
+| Seed holder | As without CB1: it can add a key of its own to a signed `DeviceList` and bind with it (spec §4.9.4) |
 | A third party to whom the responder shows its data | The binding is a **transferable proof** that the initiator's device started a session with the responder's device (both accounts, both devices, the base key); it proves nothing about any message content. Without it no signature links the two (PQXDH authenticates with Diffie-Hellman) |
 
 *Per-message cost.*
@@ -473,7 +472,7 @@ The spike measures the signing, verification and second-open times; no rule here
   learns a revocation at its first send, on the profile path, and on every send, on the product path. On the receive
   side a message names its sender only when a list fetched in this open confirmed the device, so a restored profile
   shows a message of a revoked key with no sender, never as the contact's, unless a node withheld the revoking list
-  (R7 row of ADR 0002 §2.10; ADR 0014 §2.9, row 1).
+  (R7 row of ADR 0002 §2.10; ADR 0014 R9).
 - **Bootstrap and stale-state recovery.** A responder that has never seen the account binds from the attached records
   and confirms by R3 before it replies; a restart keeps the byte (R2); a crash before the commit leaves nothing; a
   replay changes nothing (see Replay and delivery order).

@@ -5,7 +5,7 @@
   user decision 2026-11-03, SL-ASK-M1OPEN, delegated 2026-11-12 to the security lead, SL-DELEG-ASKS; residuals R1 to R6
   signed in section 4). Custom construction: **no**.
   The design adds no wire format, no signed or hashed input and no cryptographic step: it is a local state machine
-  over `DeviceList`s that are already verified by the rules of spec §3.10 and ADR 0014 §2.4. Its store records and
+  over `DeviceList`s that are already verified by the rules of spec §3.10 and spec §4.9.4. Its store records and
   the paths that feed it are security-relevant, so their code is reviewed by the security lead (section 7).
 - Closes: the open sentence of spec §3.2, "After a link": "How the notice reaches the other devices is not yet designed
   (own-device sync is Phase 2, §8); it needs a design before the linking cards that send it."
@@ -51,7 +51,7 @@
 ## 1. Context
 
 Every device of an account holds the seed, and the seed gives the identity key, which is the only authority over the
-account's `DeviceList` (spec §3.1; ADR 0014 §2.4, "What authorization does not give"). Whoever holds the seed can list
+account's `DeviceList` (spec §3.1; spec §4.9.4, "What authorization does not give"). Whoever holds the seed can list
 a device key of their own, revoke the owner's devices and read the whole history, with no visible change of identity
 for contacts (threat model §2.6). Phishing a user into linking an attacker's device, or into handing over the seed, is
 a known takeover path (threat model §2.10). Nothing in the design prevents a seed holder from changing the list. What
@@ -121,7 +121,7 @@ one function, the **observation step**, before or in the same SQLCipher transact
 There is no second writer of the observed set except the keep of section 2.3. The step, in order:
 
 1. **Bounds and form first.** The list already passed the size cap of 64 KiB and the canonical decode (key forms,
-   account, strictly ascending keys) of spec §3.10.1 and the format ratchet of ADR 0014 §2.9. A list that fails any
+   account, strictly ascending keys) of spec §3.10.1 and the format ratchet of spec §4.9.9. A list that fails any
    of them teaches nothing.
 2. **Cheap evidence test, before any signature.** The **evidence** of a list is the set of its entries that would
    change the observed set or raise a notice: a key the set lacks (listed or revoked); a key the set holds as listed
@@ -565,7 +565,7 @@ keep they already perform.
    signature can be written by any seed holder. A co-signature by a device key would prove only which listed key
    co-signed, and the attacker co-signs with their own new key, so "not this device" gives the same answer as the
    local rule. Merges re-signed by reconcile have no single author. It needs a new signing-domain version, the format
-   ratchet of ADR 0014 §2.9 and a custom construction, for no gain in detection.
+   ratchet of spec §4.9.9 and a custom construction, for no gain in detection.
 2. **A sync message from the device that made the change.** Needs own-device sync (Phase 2, spec §8), and an attacker
    would not send it: its absence is undetectable.
 3. **A notice on any newer version.** Every reconcile merge raises one (noise that trains users to ignore it), and
@@ -657,7 +657,7 @@ keep they already perform.
   (`a_list_that_lists_this_device_and_omits_a_baseline_tombstoned_key_raises_displaced_once`); (9) the own key's mark
   is one flag (`a_second_other_id_for_the_own_key_raises_again`).
 - **C2. SDK wiring and events** (sdk-engineer, reviewer security-lead, 3 points; depends on C1). Every own-account
-  list path of 2.2 calls the observation step, with the format ratchet of ADR 0014 §2.9 applied before it and the own
+  list path of 2.2 calls the observation step, with the format ratchet of spec §4.9.9 applied before it and the own
   key's listing id and the baseline tombstone set taken from the profile; the keep takes the combined intended change (table of 2.3) in its
   compare-and-swap and goes through the same observation function; the exempt change is reachable only from the gated
   operations of 2.3 (the keep and the activation observation), through a witness type that only those operations
@@ -700,5 +700,5 @@ keep they already perform.
 
 ## 9. References
 
-Spec §3.1, §3.2, §3.5, §4.7, §8; spec §3.13.7, §3.13.8; ADR 0011 §2.6; ADR 0014 §2.4, §2.9, §5; spec §4.5.7 and §4.5.12 (and card
+Spec §3.1, §3.2, §3.5, §4.7, §8; spec §3.13.7, §3.13.8; ADR 0011 §2.6; spec §4.9.4, §4.9.9, ADR 0014 §5; spec §4.5.7 and §4.5.12 (and card
 PS-797); spec §3.7.3, §3.7.5 and ADR 0022 §2.4, §2.6; spec §3.8.7 to §3.8.10; threat model §2.2, §2.3, §2.6, §2.10.

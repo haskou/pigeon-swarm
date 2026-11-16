@@ -70,7 +70,7 @@ used by the project tests (four nodes on one Docker network) is in `e2e/`; see
 - The peer id is generated again at every start; the node does not store its
   identity yet. Clients must be given the new address after a restart. The
   one-time prekey pools survive a restart, but a device's next batch must be
-  signed for the new peer id (ADR 0014 section 2.6).
+  signed for the new peer id (spec section 4.9.6).
 - No address of the project is built in: peers come only from `--peer`.
 
 ### QUIC listener

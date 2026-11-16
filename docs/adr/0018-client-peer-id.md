@@ -15,7 +15,7 @@
 - Inputs: ADR 0015 §2.5, §3 and open point O4 (the question this card answers), ADR 0009 §2.2 (client to node over
   QUIC, WebRTC-direct from a browser) and §1.2 (set-up cost), spec §4.2.8 (the client endpoint; "which identity the
   client endpoint shows" was left open), ADR 0010 (rendezvous: the client reads, it does not publish a `PeerId`),
-  ADR 0014 §2.11 (what a serving node learns from fetches), ADR 0013 row 18 (libp2p draws its own keys), spec
+  spec §4.9.11 (what a serving node learns from fetches), ADR 0013 row 18 (libp2p draws its own keys), spec
   §3.13.10 (registry of `pigeon.` strings)
 - Non-goals: any code; hiding the client's IP address (onion routing and OHTTP are "not protected in v1", spec §4.8);
   the node's own `PeerId` (stable by design, spec §4.2); a spec edit (the sentence proposed in section 7 is for the
@@ -169,7 +169,7 @@ what happens between connections.
 |---|---|---|
 | **Mailbox reads** (`Get`, spec §4.5) | The mailbox id, the time, the padded sizes, the IP. Before ADR 0021 the mailbox key was the device authentication key (spec §3.2), so a node that holds the account's `DeviceList` could match the key to the account (ADR 0015 §2.5); since ADR 0021 the mailbox key is random and in no record, and the reads travel on a connection that carries nothing account-named (spec §4.5.12). The `PeerId` is not what links here | A `PeerId` to mailbox-ids map: the mailbox ids are random on purpose (spec §4.5), and a stable `PeerId` joins all the ones a device reads, with no need for the key, after an IP change |
 | **Signal listens** (`/pigeon/signal/0`, ADR 0015) | The `signal_id` and listen key, the IP, that this device is online now. A `Send` shows the sender's IP and the time | The match of ADR 0015 §2.5 and O4: "the listener's IP and `PeerId` are the same as when that device reads its mailbox on the same node". With a stable `PeerId` the match is certain; with A it needs the IP |
-| **Directory fetches** (`/pigeon/directory/0`, ADR 0014 §2.11) | The raw `account_id` asked for, the time, the IP: who looks up whom. A bundle fetch says this address is about to open a session | A `PeerId` to looked-up-accounts history, kept across IP changes and sessions, and joined to the mailbox reads of the same device. D turns the node's logs of fetches into a per-device address book |
+| **Directory fetches** (`/pigeon/directory/0`, spec §4.9.11) | The raw `account_id` asked for, the time, the IP: who looks up whom. A bundle fetch says this address is about to open a session | A `PeerId` to looked-up-accounts history, kept across IP changes and sessions, and joined to the mailbox reads of the same device. D turns the node's logs of fetches into a per-device address book |
 
 ### 4.3 Reconnect cost and rate limits, option by option
 
@@ -289,7 +289,7 @@ Proposed sentence for spec §4.3, under "Node address and authentication", and a
 ## 10. Sources
 
 - Spec §3.2, §4.2, §4.3, §4.4, §4.5, §4.8. Spec §3.13.10, §4.2.8; ADR 0009 §1.2 and §2.2; ADR 0010; ADR 0013
-  row 18; ADR 0014 §2.11; ADR 0015 §2.5, §3, O4.
+  row 18; spec §4.9.11; ADR 0015 §2.5, §3, O4.
 - Code read: `crates/sdk/src/libp2p_node.rs` (`build_swarm`, module doc), `crates/node/src/connection_gate/ledger.rs`
   (`max_established_per_peer`), `crates/node/src/challenge.rs` (`max_per_peer`), `crates/net/src/lib.rs` (skeleton).
 - `libp2p-quic` 0.14.0 and `libp2p-tls` 0.7.0 sources (cargo registry volume): no 0-RTT, early-data, resumption or

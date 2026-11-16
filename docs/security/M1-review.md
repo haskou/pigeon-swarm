@@ -224,7 +224,7 @@ the host blocks and asks the user. Gate M2 means the "Gate M2" card, and "depend
   device answers `NOT_FOUND`.
 - *Why a residual:* the directory answers `NOT_FOUND` for a bundle the node does not hold
   (`crates/node/src/directory/service.rs`, `fetch_bundle`), so equalising `ReserveIntro` alone hides nothing: custody of
-  a bundle is public anyway. Spec section 4.5.8 and ADR 0014 section 2.11 now say the same thing: the pool state an
+  a bundle is public anyway. Spec section 4.5.8 and spec section 4.9.11 now say the same thing: the pool state an
   answer does not reveal is the one-time prekey count and the requester's rate state, and whether the node holds a
   device's bundle is public through `FetchBundle`.
 - *Host:* "Node: verify the Register signature outside the store mutex and rate-limit Register", slice M1.3, which
@@ -346,7 +346,7 @@ addresses reach, only cheaper, and L09 is the row (signed by the user 2026-11-08
 replayed: one `XEdDSA` and one ML-DSA-87 verification, up to 160 per second per prefix and 5 120 per second per node. This
 adds no capability. An attacker with an account on the node pays the node the same by sending a list above the floor with
 a valid `XEdDSA` signature and a bad ML-DSA-87 one
-([ADR 0014 section 2.5](../adr/0014-identity-record-transport.md#25-order-of-checks), step 5), and a replay teaches
+([spec section 4.9.5](../architecture/v1-design.md#495-order-of-checks), step 5), and a replay teaches
 nothing the first copy did not. The limits of L06 and L07 bound both. No app user can reach it: the client sends only its
 own lists.
 
@@ -603,7 +603,7 @@ attempt, a wrong role), and none fails for an unrelated reason.
 | Password change (spec sections 3.3 and 3.3.7, flow F05) | New SDK and CLI path over existing crypto entries | The construction matches. Its user-facing claim did not: finding M1 |
 | Unlock under a held lock, dispatch by kind (spec §3.15.5, rule 4) | The lock is taken on every unlock; a variant without the lock exists only in tests | Yes |
 | Key-file promotion and leftover temporary files | New promotion minted from the profile lock, with a directory sync; leftovers removed under the lock; bans on raw file mutators | Yes |
-| Recovery resume and the pending publication record (ADR 0014 sections 2.6 and 2.9, spec §3.8.9) | New `SQLCipher` record; resend of the kept bytes; structural parse split from the canonical gate | Yes. A resend answered `STALE` after a purge signs nothing; that residual was signed on 2026-11-04 and closes with the exits from the publication dead ends in slice M1.3 |
+| Recovery resume and the pending publication record (spec sections 4.9.6 and 4.9.9, spec §3.8.9) | New `SQLCipher` record; resend of the kept bytes; structural parse split from the canonical gate | Yes. A resend answered `STALE` after a purge signs nothing; that residual was signed on 2026-11-04 and closes with the exits from the publication dead ends in slice M1.3 |
 | One engine and one signer for every own `DeviceList` publication (spec section 3.2) | Linking, recovery, revoke and rotation publish through one path | Yes |
 | Signature gate for record verification ([spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)) | New gate in crypto, first in first out; each gated entry calls it right before its first signature | Yes |
 | Node verification limit, directory job bound, per-prefix publish share, kept request buckets (spec section 4.5) | Network-input limits: L05, L06 and L07 below | Yes; every residual signed or standing by user decision |
@@ -794,7 +794,7 @@ milestone M1.4.
 - The residuals in force that the demo crosses: first sight is trust on first use; a quantum attacker can still
   impersonate a listed device, and the safety number does not show it
   ([threat model section 2.12](threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals)); the stale-node
-  residuals of [ADR 0014 section 2.9](../adr/0014-identity-record-transport.md#29-replay-and-rollback-version-floors); the old-key-file copy residual of the
+  residuals R9 and R10 of [ADR 0014](../adr/0014-identity-record-transport.md#6-residual-risks); the old-key-file copy residual of the
   password change (M4). None is a demo condition beyond the throwaway seed.
 
 ### Findings of the slice M1.3 review

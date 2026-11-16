@@ -5,7 +5,7 @@
   "Custom constructions are flagged for security-lead review"): it composes standard parts (HKDF-SHA256, AES-256-GCM,
   the STREAM chunking of Hoang, Reyhanitabar, Rogaway and Vizár, the hedged derivation of ADR 0013) in a layout of
   Pigeon's own. The review checklist is section 5.
-- Date: 2026-10-24 (revision r2 the same day, after the security-lead review: padding is a rule, section 2.11)
+- Date: 2026-10-24
 - Author: CE-PS074 (crypto-engineer) · Reviewer: security-lead
 - Card: PS-074. Criteria: (1) the cipher, the labels of the subkeys derived from `pigeon.history.v1` and the block
   format, with a test vector; (2) the history object header carries a key version and a cipher id (ADR 0012 PQ-6).
@@ -18,9 +18,17 @@
   libsignal's `signal_crypto`); spec §3.12.1 (AG1 to AG9), §3.12.2 (rows V1 and V13), §3.12.3 (Q1); ADR 0012 §2.9, PQ-6; ADR 0013 §3.2, §3.3,
   §3.8; the version-floor pattern of `crates/crypto/src/local_protection/database_key.rs` and `format.rs`
 - Normative vector file: `docs/adr/vectors/0019-history-v1.json` (section 3)
+- Where the values are: **the values of this page are proposals and are in this ADR, not in the spec**, except what the
+  spec already holds: the two registry rows of section 2.3 and 2.4 (spec §3.13.10), inventory row 22 (spec §3.16.3) and
+  row V13 (spec §3.12.2). Open point O4 records the status question.
 - Non-goals: product code (implementation is follow-up F1); the history synchronisation protocol (where objects
   live in the DHT, how a device lists them, deletion, the payload schema); a spec edit (section 8 proposes text for
   the producer).
+
+Amended 2026-10-24 by PS-074 (revision r2 after the security-lead review: padding is a rule, section 2.11).
+Amended 2026-10-24 by PS-382 (the registry rows, ADR 0013 row 22 and spec §3.12.2 row V13 applied to the spec; the
+spec §4.8 row stays pending, section 8).
+Amended 2026-11-16 by PS-1299 (standard form; the applied text of section 8 is cited, not copied; open point O4).
 
 ## 1. Context
 
@@ -139,7 +147,7 @@ a retry: always a new id) and is never the logical name of the content. The chun
 index (section 2.6), which is unique inside one object, and the object key is unique per object id, so no
 (key, nonce) pair is ever used twice as long as object ids do not repeat.
 
-**How the object id is made** (a new row of ADR 0013 §3.3, proposed in section 8 as row 22). It is hedged per
+**How the object id is made** (row 22 of the inventory of spec §3.16.3; ADR 0013 §3.3). It is hedged per
 ADR 0013 §3.2, bound to the plaintext as an AEAD nonce is (ADR 0013 goal G2):
 
 ```
@@ -469,11 +477,10 @@ verify and the 232-byte chunk read as final chunk 2 fails.
   `openssl kdf … HKDF` (`EXTRACT_AND_EXPAND` for `HistoryKey_1` and the object id, `EXPAND_ONLY` for each object key);
   AES-256-GCM from OpenSSL `enc -aes-256-ecb` (the hash key `H` and `E(K, J0)`) and `enc -aes-256-ctr` (the keystream
   from `J0 + 1`) with GHASH written in the oracle (SP 800-38D §6.3), checked on the NIST CAVP vector that `seal.rs`
-  uses. No libsignal, RustCrypto or `hkdf` code in the oracle. Result: 60 of 60 comparisons equal (history key,
-  hedged object id, and header, object key, length and SHA-256 of A to D, full bytes of A and B; and for the two
-  extension objects their length and SHA-256 and, with the oracle's own tag check, the first chunk that fails: chunk 0
-  for C, chunk 2 for D). Negative control: an oracle planted with the final flag always `0x00` gives 18 mismatches,
-  among them the extension checks.
+  uses. No libsignal, RustCrypto or `hkdf` code in the oracle. It compares the history key, the hedged object id, and
+  the header, object key, length and SHA-256 of A to D, the full bytes of A and B; and for the two extension objects
+  their length and SHA-256 and, with the oracle's own tag check, the first chunk that fails (chunk 0 for C, chunk 2
+  for D).
 
 HKDF cross-check with OpenSSL alone (host, no other tool):
 
@@ -493,10 +500,10 @@ openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt mode:EXPAND_ONLY \
 
 - `HistoryKey` gets its first and only direct use, as the PRK of the object-key derivation; the "vector test only" status of `HISTORY_LABEL`
   (spec §3.13.10, row `pigeon.history.v1`) ends with F1.
-- Two new `pigeon.` strings must be registered (spec §3.13.10, kind "HKDF info"):
+- Two new `pigeon.` strings are registered (spec §3.13.10, kind "HKDF info"):
   `pigeon.history.object-key.v1` (28 bytes, HKDF-Expand of `HistoryKey`) and `pigeon.random.history-object-id.v1`
-  (34 bytes, hedged derivation). Registering them is outside this card's paths (F2).
-- One new random value joins ADR 0013's inventory (proposed row 22, section 8).
+  (34 bytes, hedged derivation).
+- One new random value joins ADR 0013's inventory (row 22, spec §3.16.3).
 - The synchronisation card inherits four duties: locators, references that carry the object id, padding, and a rollback
   ratchet for unreferenced root objects (O2, O3, F4). Padding is a blocking one: no history object is sent to a node
   before the scheme is decided (section 2.11).
@@ -554,32 +561,25 @@ Open points (not decided here):
   section 2.7). A root object found by a locator is not; a node can serve an older genuine one. The synchronisation
   card puts a monotonic counter inside the root's plaintext and ratchets it per device; a fresh device on recovery
   trusts the first root it sees (a trust-on-first-use gap to write down, as spec §3.12.1 AG6 does).
+- **O4. Status of this page.** This ADR is Proposed and the values of sections 2 and 3 are not in the spec, while
+  `crates/crypto/src/history` implements them (F1) and spec §3.13.2 ("fixed by ADR 0019 §2.3") and §3.12.2 row V13
+  cite this ADR as the definition of the format. Whether the ADR is accepted, and whether its values then move to one
+  spec section (as ADR 0017 did), is decided with the security-lead; **decided before ADR 0019 leaves Proposed**.
+  Owner: producer + security-lead.
 
 Follow-up cards (proposed):
 
-| # | Title | Owner | Reviewer | Points |
-|---|---|---|---|---|
-| F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the object-key secret type and for the padded-plaintext-only writer entry (section 2.11); no upload | crypto-engineer | security-lead | 5 |
-| F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in spec §3.13.10 and in `DESIGNED_NOT_YET_IN_CODE` (`crates/proto/src/signing_domains.rs`) until F1 defines them; add ADR 0013 row 22 and point spec §3.12.2 row V13 at this ADR (may be folded into F1 if its paths include those files) | crypto-engineer | security-lead | 1 |
-| F4 | History synchronisation ADR: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, **padding scheme and buckets (O2, blocks sending)**, root rollback ratchet (O3), the product cap (O1), write authorisation at nodes, deletion | sdk-engineer with crypto-engineer | security-lead | 3 |
+| # | Title | Owner | Reviewer | Points | Card |
+|---|---|---|---|---|---|
+| F1 | `crates/crypto` `history` module: format v1 of this ADR, seal and open, typed errors, the vector file as a test, the PQ-6 and downgrade tests of section 2.9, negative controls, `trybuild` for the object-key secret type and for the padded-plaintext-only writer entry (section 2.11); no upload | crypto-engineer | security-lead | 5 | PS-387 |
+| F2 | Register `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1` in spec §3.13.10 and in `DESIGNED_NOT_YET_IN_CODE` (`crates/proto/src/signing_domains.rs`) until F1 defines them; add ADR 0013 row 22 and point spec §3.12.2 row V13 at this ADR (may be folded into F1 if its paths include those files) | crypto-engineer | security-lead | 1 | PS-382 |
+| F4 | History synchronisation ADR: locators under a new `pigeon.history.<purpose>.v1` label, references carrying object ids, payload schema with a kind tag, **padding scheme and buckets (O2, blocks sending)**, root rollback ratchet (O3), the product cap (O1), write authorisation at nodes, deletion | sdk-engineer with crypto-engineer | security-lead | 3 | PS-383 |
 
 ## 8. Proposed text for other documents (for the producer; not edited here)
 
-**Status:** card PS-382 applied the ADR 0001 [A4] rows (as amendment A16; now spec §3.13.10), ADR 0013 row 22 and spec §3.12.2 row V13. The spec §4.8 row below is still pending (PS-383).
-
-**spec §3.13.10 registry**, two rows:
-
-| String | Bytes | Kind | Input it separates | Defined in | Use |
-|---|---|---|---|---|---|
-| `pigeon.history.object-key.v1` | 28 | HKDF info | HKDF-Expand of `HistoryKey` (PRK), `info = label ‖ 0x00 ‖ header (35)` | not yet in code (F1) | Per-object key of an encrypted history object (ADR 0019 §2.3) |
-| `pigeon.random.history-object-id.v1` | 34 | HKDF info | Hedged derivation, IKM = `HK` ‖ u32 BE len ‖ plaintext | not yet in code (F1) | Object id of an encrypted history object (ADR 0019 §2.4; ADR 0013 row 22) |
-
-**ADR 0013 §3.3, row 22:** History object id | 32 | not in code | — | Hedged, bound to the plaintext | `HK` / u32 BE
-len(plaintext) ‖ plaintext | `pigeon.random.history-object-id.v1` | format version ‖ cipher id ‖ key version ‖ u64 BE
-process start time (ms) ‖ u64 BE process counter | F1.
-
-**Spec §3.12.2, row V13:** "(format fixed by PS-074)" becomes "(format fixed by ADR 0019: format version, cipher id
-and key version bytes at offsets 0 to 2, all in the AAD and the object-key `info`)".
+**Status:** card PS-382 applied the ADR 0001 [A4] rows (as amendment A16), ADR 0013 row 22 and spec §3.12.2 row V13.
+They are in the spec now: the two registry rows `pigeon.history.object-key.v1` and `pigeon.random.history-object-id.v1`
+in spec §3.13.10, row 22 in spec §3.16.3 and row V13 in spec §3.12.2. The spec §4.8 row below is still pending (PS-383).
 
 **Spec §4.8, a row:** Swarm node storing encrypted history | That an object exists, its padded size (the plaintext is
 padded before sealing; the scheme is an open decision, ADR 0019 §2.11), its version bytes, its storage key, and when and from where it is written and read | The content and its kind, any key, the
@@ -618,18 +618,4 @@ It runs the generator through `./dev` with `CARGO_TARGET_DIR=/tmp/ce-ps074-targe
 directory and compares it byte for byte with `docs/adr/vectors/0019-history-v1.json`, then runs the oracle. Expected
 output: the generator's last line `done=ok`, "vector file: identical", "oracle: 60 PASS, ALL PASS". Cold build
 (`signal-crypto` with `libsignal-core` and their RustCrypto dependencies; the container's `/tmp` is fresh on every
-run, so every run is cold): about 6 to 10 seconds for the whole script on the studio machine (measured 2026-10-24).
-
-## 11. Compliance with the card
-
-| Criterion | Where |
-|---|---|
-| 1. The cipher | Section 2.2 (cipher id 1 = AES-256-GCM through `signal_crypto` at `b2a5c30`) |
-| 1. The labels of the subkeys derived from `pigeon.history.v1` | Section 2.3 (`pigeon.history.object-key.v1`, rules for further purposes, key-version table) and section 2.4 (`pigeon.random.history-object-id.v1`) |
-| 1. The block format | Section 2.6 (65 536-byte STREAM chunks, final flag, canonical form) and section 2.7 (parse order and size limits) |
-| 1. With a test vector | Section 3 and `docs/adr/vectors/0019-history-v1.json` (vectors A to E, 26 negative cases including extension), reproduced in section 10 |
-| 2. Header carries a key version and a cipher id (spec §3.12.2 row V13; card PQ-6) | Section 2.5 (offsets 1 and 2, inside the AAD and the HKDF `info`); tests in section 2.9; vector in section 3 |
-
-## 12. Amendments
-
-None yet to this ADR. Card PS-382 (CE-PS382, 2026-10-24) applied the proposed text of section 8 to the other documents: the two ADR 0001 [A4] rows (amendment A16; now spec §3.13.10), ADR 0013 row 22 and spec §3.12.2 row V13. The spec §4.8 row stays pending (PS-383).
+run, so every run is cold).

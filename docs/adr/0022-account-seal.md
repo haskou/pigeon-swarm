@@ -253,7 +253,7 @@ new account belongs to the sealed one; IP and timing still link them (R8).
   success criterion, later flows from F30 (not yet in the spec; card PS-545); Q6 sealing the only administrator freezes
   it, with the handover first and an acknowledgement that names the freeze; Q7 no check at receive time. On 2026-10-25:
   deletion waits for the seal-only queue; the client pacing defaults are accepted (spec §1).
-- **Elsewhere.** The spec (§3.7 and its cross-references; card PS-545 also carries the F29 flow), the flow registry, ADR 0006 §2.4 (a seventh check for sealed accounts, the MLS seam), ADR 0011 §2.6 (the
+- **Elsewhere.** The spec (§3.7 and its cross-references; card PS-545 also carries the F29 flow), the flow registry, spec §3.14.3 (a seventh check for sealed accounts, the MLS seam), ADR 0011 §2.6 (the
   seal-only exception), spec §3.12.2 V5 and V14, ADR 0014, ADR 0019 F4, spec §4.5.8 and the threat model §2.6. The
   implementing cards are on the board (PS-529 to PS-548, PS-574 to PS-577, PS-821, criteria on PS-040, PS-036, PS-042,
   PS-055, PS-187).

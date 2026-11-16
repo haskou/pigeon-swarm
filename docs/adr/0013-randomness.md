@@ -313,7 +313,7 @@ fork or a VM snapshot duplicates it, which D2 rule 2 forbids for Pigeon's own va
 `UnwrapErr(SysRng)` per `Hpke` instance (also panics on failure). Requirements for the MLS cards: (a) Pigeon
 implements its own `OpenMlsProvider` whose `RandProvider` is the `pigeon-crypto` generator (aborting, health-checked,
 hedged with `HK` where a domain is registered), keeping `RustCrypto` only as the `CryptoProvider`; (b) the per-device
-MLS signature key (ADR 0006 §2.4) is made by `pigeon-crypto`, not by `signature_key_gen`; (c) the card verifies from
+MLS signature key (spec §3.14.3) is made by `pigeon-crypto`, not by `signature_key_gen`; (c) the card verifies from
 source which remaining paths still draw from `RustCrypto`'s own state and, if any, keeps provider instances
 short-lived; (d) the panics of `from_entropy` and `UnwrapErr(SysRng)` become aborts under section 3.6 (the health
 check runs before a provider exists).

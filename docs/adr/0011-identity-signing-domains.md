@@ -4,7 +4,7 @@
 - Status: **Accepted** (2026-10-23). By part:
   - 2.1 to 2.6: Accepted. The domain strings of `IdentityDoc`, `DeviceList`, `Profile` and the governance-log
     operation are decisions of the producer (2026-10-23), taken because neither the spec nor any ADR fixed them;
-    `pigeon.mls-binding.v1` comes from ADR 0006 §2.4. The CB1 block of 2.6 (the bound reply session): **Accepted**
+    `pigeon.mls-binding.v1` comes from spec §3.14.3. The CB1 block of 2.6 (the bound reply session): **Accepted**
     (2026-10-24; independent security review and a spike).
   - 2.7, the governance log's spine, epochs and fork choice with finality: **Accepted as a design** (2026-10-29). The
     **external review** that spec §4.6 asks for the governance log is **still pending**, and the witnessed finality
@@ -18,7 +18,7 @@
   (`HandleEntry`) and §4.5. This ADR holds the context, the decisions with their reasons, the rejected alternatives,
   the consequences and the residuals.
 - Inputs: spec §3.13.10 (the registry of `pigeon.` strings) and [A5] (rules for identity-key domains), spec
-  §3.13.6 (libsignal pin), ADR 0006 §2.4 (MLS binding certificate) and its blocker B7
+  §3.13.6 (libsignal pin), spec §3.14.3 (MLS binding certificate) and its blocker B7
 - Versions: libsignal **v0.105.4**, commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (crates `libsignal-protocol`
   and `libsignal-core` 0.1.0 at that commit, `Cargo.lock`); `prost` **0.14.4**
 - Amended 2026-11-13 by PS-1191
@@ -34,14 +34,14 @@ XEdDSA (`PrivateKey::calculate_signature`):
 
 1. **libsignal's own messages**: the serialized signed prekey and Kyber prekey of every device (spec §3.2).
 2. **Pigeon records**: `HandleEntry` (spec §3.6.4), the identity records `IdentityDoc`, `DeviceList` and `Profile`
-   (spec §3.1), the MLS binding certificate of a device (ADR 0006 §2.4), and, signed by administrators' and owners'
+   (spec §3.1), the MLS binding certificate of a device (spec §3.14.3), and, signed by administrators' and owners'
    identities, the governance operations of a private network and the node administration actions (spec §4.6).
 
 If a message valid in one context could be read as a message valid in another, a signature made for one purpose
 would be accepted for the other. Spec §3.13.10 [A5] already keeps Pigeon domains prefix-free and away from the libsignal
 key type bytes `0x05`, `0x07`, `0x08` and `0x0A`. This ADR names the domain of every record the identity key signs, and proves the
 non-collision against **every** libsignal signing context and against Pigeon's own records, including the protobuf
-encoding that Pigeon uses on the wire (ADR 0006, B7: the first byte `p`, `0x70`, is also a valid protobuf key).
+encoding that Pigeon uses on the wire (spec §3.14.3, B7: the first byte `p`, `0x70`, is also a valid protobuf key).
 
 The same key and the same records raise four more questions that this ADR also decides: how a device id and a
 device key relate when ids are reused (2.6), where the sender's records travel in a first message and what the

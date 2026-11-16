@@ -148,7 +148,7 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
 **Decision.** The values are in spec §2.2.1, "Cryptographic toolkits below other crates". The reasons:
 
 1. **Two groups of exceptions, nothing else.** SQLCipher needs a crypto provider for page encryption of the database
-   at rest (spec §3.4, ADR 0006 §2.3); the vendored build keeps it reproducible and independent of a system
+   at rest (spec §3.4, §3.14.2); the vendored build keeps it reproducible and independent of a system
    OpenSSL. It is not a protocol primitive of Pigeon Swarm. The `libp2p` toolkits are what Noise and QUIC/TLS pull
    in under the facade rule. `ring` is not pure Rust (it has a C and assembly core) and `aws-lc` is a native C
    library; both are listed, not waved through.

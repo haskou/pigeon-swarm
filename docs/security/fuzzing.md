@@ -169,6 +169,7 @@ rows are measured anew.
   --debug-assertions`, fuzzer stderr that does not reach the caller, an output folder the run user cannot
   write (refused with its fix) and an output folder that cannot be made (the fuzzer does not start).
 - The harness tests (`fuzz/tests/parser.rs`, `fuzz/tests/reply.rs`) run each oracle on planned inputs.
+- The three targets fuzz the D-Bus and Secret Service reply parser of the T1 adapter, which is local hostile IPC input and not network input, so all of `fuzz/**` is kept (R1 h of the line-count audit). The group run runs `just fuzz-check` for a change of `fuzz/`, of any file of `crates/platform/`, of a manifest or another build shape, or of a path that selects everything (`docs/dev.md`, "What the diff selects"): one trigger for the three targets, since `fuzz/` is one crate.
 
 ## Residual risk
 

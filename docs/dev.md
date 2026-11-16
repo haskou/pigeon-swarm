@@ -932,6 +932,8 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
 - `./dev just fuzz-check` is the stage `fuzz-check` of `just ci` (after `shellcheck`): `cargo fmt --check`, clippy with
   `-D warnings` on every target, `cargo deny`, the parity check, then the harness tests under nextest
   (`tools/dev/fuzz/check.sh`). `./dev just fuzz-check build` compiles and links the tests without running them.
+  The group run starts it only for the paths of the fuzz row of "What the diff selects" (the harness, all of `crates/platform/`,
+  every manifest and build shape, and the paths that select everything); a diff that touches none of them skips it.
 - `just fuzz-run <seconds> <target>...` runs on the host only. It builds `tools/dev/fuzz/Dockerfile` on the `./dev` image
   (adds `cargo-fuzz` 0.13.2), then runs the named targets one after the other in one container, `pigeon-fuzz-run`, which
   holds one build slot. Stable toolchain, `--sanitizer none --debug-assertions`, `-timeout=30`, `-rss_limit_mb=2048`. The
@@ -1441,7 +1443,7 @@ selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <mi
 | a `*.md` anywhere else (`crates/<x>/README.md` is the crate row; a guard or flows fixture under `tools/` is the `tools/` row; `e2e/README.md`) | no document: its own row, or everything |
 | `tools/dev/...` | every workspace member and every extra stage below (the scripts of `tools/dev` are read by the wasm, secret-service, product and fuzz stages), `just clippy` |
 | `*.sh`, `dev`, `justfile`, `tools/...`, `e2e/...` | `just shellcheck` |
-| `fuzz/...`, `crates/platform/src/keystore/secret_service.rs`, `crates/platform/src/keystore/secret_service/...` | `just fuzz-check full offline` |
+| `fuzz/...`, `crates/platform/...` (all of the adapter crate: `keystore.rs` and its manifest too), every manifest and every other build shape (`Cargo.toml` anywhere, `build.rs`, `rust-toolchain*`, `clippy.toml`, `.cargo/...`: the features of `zbus` unify in the product workspace and the parity check needs them equal), and every path that selects everything (`Cargo.lock`, `tools/dev/...`, an unreadable or unnamed path) | `just fuzz-check full offline`: one trigger for the three targets, because `fuzz/` is one crate that all of them link (`gs_fuzz_for_path` in `tools/dev/guards-select.sh`; the `select` line shows `fuzz-check=0` or `fuzz-check=1`). A document, a crate other than `pigeon-platform` and `tools/` outside `tools/dev/` select no fuzz run |
 | the paths of `gs_cross_ns_for_path` in `tools/dev/guards-select.sh` (`Cargo.lock`, `Cargo.toml`, `crates/*/Cargo.toml`, `apps/*/Cargo.toml`, `crates/platform/*/bus.rs`, `crates/platform/*/cross_namespace.rs`, the three runner scripts), `crates/platform/src/keystore/secret_service.rs`, `crates/platform/src/keystore/secret_service/...`, `tools/dev/secret-service/...` | the host step cross-ns: the run ends `HOST-STEP-PENDING` and exits non-zero until it has run. The recipe sources the signed list from `guards-select.sh`; it adds the folders on the right, never narrows it |
 | `tools/dev/Dockerfile` | the row of `tools/dev/...`, and `DOCKERFILE-CARD`: the run exits non-zero until the producer ran the full `just ci` and `just ci-selftest` on a volume created empty for that run |
 | any other path (`Cargo.lock`, `justfile`, `.config/`, a Dockerfile, `.github/`, ...) | every workspace member, `just clippy`, `just guards`, `just ci-selftest`, `just shellcheck`, `just fuzz-check full offline`, and the host step cross-ns (every run that selects every member ends `HOST-STEP-PENDING`) |

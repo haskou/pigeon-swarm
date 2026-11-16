@@ -162,6 +162,30 @@ gs_cross_ns_for_path() {
     return 1
 }
 
+# Status 0 when a change to the path asks for the stage `fuzz-check` (docs/security/fuzzing.md, "Checks"), status 1
+# otherwise (SL-HOLD-M14-A, card PS-1283). `fuzz/` is one library crate that every target and every harness test links,
+# so one union trigger serves the three targets (`zbus_message`, `secret_service_reply`, `canary`): a split of the
+# nextest step per target saves at most 15 s a run (probe, PS-1283), and one missed run is a shipped parser that is not
+# the fuzzed one. The rows of this function, none narrower than what a target can read:
+#   fuzz/...               the harness, its tests, its lock and its deny file
+#   crates/platform/...    the adapter under test: `fuzz/tests/reply.rs` and `fuzz/src` import items of `keystore.rs`, and
+#                          the closure of `pigeon-platform` on the Linux run target holds no other workspace member (`cargo
+#                          tree -p pigeon-platform --target x86_64-unknown-linux-gnu`; `win32` is `cfg(windows)`); a new
+#                          workspace dependency of the platform crate is an edit of `crates/platform/Cargo.toml`, a row here
+#   a build shape          every manifest (the root one, `crates/*/Cargo.toml`, `apps/*/Cargo.toml`: the features of `zbus`
+#                          unify in the product workspace and the parity check needs them equal in both, and a path cannot
+#                          say which package of the `zbus` closure moved), build script, toolchain file, clippy file or
+#                          `.cargo` path
+# The other triggers are rows of `gs_group_path_class` that select every stage, not rows here: `Cargo.lock`, `tools/dev/...`
+# (the fuzz scripts and the image), an unreadable path and a path that no row names. Pure.
+gs_fuzz_for_path() {
+    if gs_is_build_shape "$1"; then return 0; fi
+    case $1 in
+        fuzz/* | crates/platform/*) return 0 ;;
+    esac
+    return 1
+}
+
 # Sets GS_CROSS_NS_REASON to the first changed path on the list, to a fixed text when the changed set is
 # unknown, and to the empty text otherwise.
 gs_cross_ns_select() {
@@ -686,7 +710,7 @@ gs_group_path_class() {
         esac
     fi
     case $path in *.sh | dev | tools/* | e2e/* | justfile) GS_CLASS_SHELL=1 ;; esac
-    case $path in fuzz/* | crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/*) GS_CLASS_FUZZ=1 ;; esac
+    if gs_fuzz_for_path "$path"; then GS_CLASS_FUZZ=1; fi
     # The signed list of the reminder, plus the whole adapter folder and the daemon scripts (wider, never narrower).
     if gs_cross_ns_for_path "$path"; then GS_CLASS_CROSS_NS=1; fi
     case $path in crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/* | tools/dev/secret-service/*) GS_CLASS_CROSS_NS=1 ;; esac
@@ -695,14 +719,15 @@ gs_group_path_class() {
 }
 
 # The union of gs_group_path_class over GS_PATHS: GS_GROUP_PACKAGES (sorted, each once) and, each 0 or 1,
-# GS_GROUP_EVERY, GS_GROUP_GUARDS, GS_GROUP_SHELL, GS_GROUP_FUZZ, GS_GROUP_CROSS_NS, GS_GROUP_DOCKERFILE and
+# GS_GROUP_EVERY, GS_GROUP_GUARDS, GS_GROUP_SHELL, GS_GROUP_FUZZ (with GS_GROUP_FUZZ_PATH: the first path that
+# triggers it, `%q`-quoted, or the empty text), GS_GROUP_CROSS_NS, GS_GROUP_DOCKERFILE and
 # GS_GROUP_DOCS_ONLY: every path is a document, so the run is the document stages and `just card-doc-readers`
 # (SL-HOLD-PS1228 D2). An empty set is never documents only.
 # shellcheck disable=SC2034 # the GS_GROUP_* results are read by the recipe and the self-test
 gs_group_select() {
     local path
     local -A packages=()
-    GS_GROUP_PACKAGES=() GS_GROUP_EVERY=0 GS_GROUP_GUARDS=0 GS_GROUP_SHELL=0 GS_GROUP_FUZZ=0
+    GS_GROUP_PACKAGES=() GS_GROUP_EVERY=0 GS_GROUP_GUARDS=0 GS_GROUP_SHELL=0 GS_GROUP_FUZZ=0 GS_GROUP_FUZZ_PATH=''
     GS_GROUP_CROSS_NS=0 GS_GROUP_DOCKERFILE=0 GS_GROUP_DOCS_ONLY=0
     if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi
     for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}"; do
@@ -713,6 +738,7 @@ gs_group_select() {
         GS_GROUP_GUARDS=$((GS_GROUP_GUARDS | GS_CLASS_GUARDS))
         GS_GROUP_SHELL=$((GS_GROUP_SHELL | GS_CLASS_SHELL))
         GS_GROUP_FUZZ=$((GS_GROUP_FUZZ | GS_CLASS_FUZZ))
+        if [[ $GS_CLASS_FUZZ -eq 1 && -z $GS_GROUP_FUZZ_PATH ]]; then printf -v GS_GROUP_FUZZ_PATH '%q' "$path"; fi
         GS_GROUP_CROSS_NS=$((GS_GROUP_CROSS_NS | GS_CLASS_CROSS_NS))
         GS_GROUP_DOCKERFILE=$((GS_GROUP_DOCKERFILE | GS_CLASS_DOCKERFILE))
     done

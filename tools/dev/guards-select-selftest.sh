@@ -1235,11 +1235,39 @@ case_n6_the_group_run_table_classes_each_path() {
     expect_classes "$everything" Cargo.lock
     expect_classes "$everything" docs/
     expect_classes "packages=pigeon-platform docs-only=0 every=0 guards=0 shell=0 fuzz=1 cross-ns=1" crates/platform/src/keystore/secret_service.rs
-    expect_classes "packages=pigeon-sdk docs-only=0 every=0 guards=0 shell=0 fuzz=0 cross-ns=1" crates/sdk/Cargo.toml
+    expect_classes "packages=pigeon-sdk docs-only=0 every=0 guards=0 shell=0 fuzz=1 cross-ns=1" crates/sdk/Cargo.toml
     group_classes tools/dev/Dockerfile
     [[ $GS_GROUP_DOCKERFILE -eq 1 ]] || fail "n6 tools/dev/Dockerfile: no DOCKERFILE-CARD"
     group_classes docs/a.md
     [[ $GS_GROUP_DOCKERFILE -eq 0 ]] || fail "n6 docs/a.md: DOCKERFILE-CARD"
+}
+
+# The stage fuzz-check (docs/security/fuzzing.md; SL-HOLD-M14-A, card PS-1283): one union trigger for the three targets. Each path
+# of the first list must select it, each of the second must not, a mixed set must, and the first trigger is named.
+case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local path
+    for path in fuzz/fuzz_targets/canary.rs fuzz/src/frame.rs fuzz/tests/reply.rs fuzz/Cargo.lock fuzz/deny.toml \
+        crates/platform/src/keystore.rs crates/platform/src/lib.rs crates/platform/Cargo.toml crates/platform/build.rs \
+        crates/platform/src/keystore/secret_service/bus.rs crates/sdk/Cargo.toml apps/client/Cargo.toml \
+        crates/sdk/build.rs crates/sdk/rust-toolchain.toml crates/sdk/clippy.toml crates/sdk/.cargo/config.toml \
+        Cargo.lock Cargo.toml rust-toolchain.toml .cargo/config.toml tools/dev/fuzz/check.sh tools/dev/Dockerfile foo/bar a//b; do
+        group_classes "$path"
+        [[ $GS_GROUP_FUZZ -eq 1 ]] || fail "n9 $path: fuzz-check is not selected"
+    done
+    for path in crates/crypto/src/lib.rs crates/core/src/lib.rs crates/node/src/main.rs docs/security/fuzzing.md \
+        tools/guards/src/main.rs; do
+        group_classes "$path"
+        [[ $GS_GROUP_FUZZ -eq 0 ]] || fail "n9 $path: fuzz-check is selected"
+    done
+    group_classes crates/core/src/lib.rs crates/platform/src/lib.rs
+    [[ $GS_GROUP_FUZZ -eq 1 ]] || fail "n9: a core path beside a platform path does not select fuzz-check"
+    [[ $GS_GROUP_FUZZ_PATH == crates/platform/src/lib.rs ]] || fail "n9: the first trigger is '$GS_GROUP_FUZZ_PATH'"
+    group_classes crates/core/src/lib.rs
+    [[ -z $GS_GROUP_FUZZ_PATH ]] || fail "n9: a diff with no trigger names '$GS_GROUP_FUZZ_PATH'"
+    group_classes 'fuzz/a b'
+    [[ $GS_GROUP_FUZZ_PATH == 'fuzz/a\ b' ]] || fail "n9: the trigger path is not printed with %q: '$GS_GROUP_FUZZ_PATH'"
 }
 
 # fake_cargo_tree <tree>: a copy of the justfile with a planted groups check and a fake cargo that logs each call (its
@@ -1444,6 +1472,7 @@ cases=(
     case_n6_the_group_run_table_classes_each_path
     case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red
     case_n8_guards_card_reads_the_card_base_never_main
+    case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path
 )
 for name in "${cases[@]}"; do
     run_case "$name"
@@ -1566,6 +1595,29 @@ planted_group_run_controls() {
         '    if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi' '    GS_GROUP_DOCS_ONLY=1'
     planted a-crate-beside-documents-read-as-documents-only case_n6_the_group_run_table_classes_each_path \
         '        if [[ $GS_CLASS_DOC -eq 0 ]]; then GS_GROUP_DOCS_ONLY=0; fi' '        :'
+    # The rows of gs_fuzz_for_path, each dropped in turn, and the select-every rows the other triggers rest on (case n9).
+    planted fuzz-row-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
+        '        fuzz/* | crates/platform/*) return 0 ;;' '        crates/platform/*) return 0 ;;'
+    planted platform-row-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
+        '        fuzz/* | crates/platform/*) return 0 ;;' '        fuzz/*) return 0 ;;'
+    planted build-shape-row-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
+        '    if gs_is_build_shape "$1"; then return 0; fi
+    case $1 in
+        fuzz/*' '    case $1 in
+        fuzz/*'
+    planted fuzz-trigger-unread case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
+        '    if gs_fuzz_for_path "$path"; then GS_CLASS_FUZZ=1; fi' '    :'
+    planted every-no-longer-selects-fuzz case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
+        '    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_GUARDS=1 GS_CLASS_SHELL=1 GS_CLASS_FUZZ=1 GS_CLASS_CROSS_NS=1; fi' \
+        '    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_GUARDS=1 GS_CLASS_SHELL=1 GS_CLASS_CROSS_NS=1; fi'
+    planted unknown-path-selects-nothing case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
+        '            */*) GS_CLASS_EVERY=1 ;; # a *.md elsewhere' '            */*) ;; # a *.md elsewhere'
+    planted tools-dev-row-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
+        '            tools/dev/*) GS_CLASS_EVERY=1 ;;' '            tools/dev/*) GS_CLASS_GUARDS=1 ;;'
+    planted root-lock-row-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
+        $'            *.md) gs_group_document_row "$path" ;;\n            *) GS_CLASS_EVERY=1 ;;' $'            *.md) gs_group_document_row "$path" ;;\n            *) ;;'
+    planted fuzz-trigger-path-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
+        "        if [[ \$GS_CLASS_FUZZ -eq 1 && -z \$GS_GROUP_FUZZ_PATH ]]; then printf -v GS_GROUP_FUZZ_PATH '%q' \"\$path\"; fi" ':'
     planted guards-card-base-from-main case_n8_guards_card_reads_the_card_base_never_main \
         $'    if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi\n    gs_select' \
         $'    gs_card_base; gs_git merge-base HEAD refs/heads/main >"$GS_WORK/merge-base"; gs_changed_paths "$(<"$GS_WORK/merge-base")"\n    gs_select'

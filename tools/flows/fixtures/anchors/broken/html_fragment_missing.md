@@ -1,2 +1,2 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-[x](headings.md#Notes)
+[x](page.html#nothing)

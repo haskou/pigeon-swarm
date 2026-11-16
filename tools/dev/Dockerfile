@@ -128,6 +128,30 @@ RUN set -eu; \
     rm -rf "/tmp/${name}.tar.gz" "/tmp/${name}"; \
     sccache --version | grep -qx "sccache ${SCCACHE_VERSION}"
 
+# lychee (offline Markdown and HTML link and fragment checker, `tools/flows/links_gate.py`), from the
+# upstream release archive (static musl binary) for the build machine's architecture, with the archive's
+# sha256 checked before it is unpacked. The checksums are the published `.sha256` files of
+# https://github.com/lycheeverse/lychee/releases/tag/lychee-v0.24.2, recomputed from the downloaded
+# files (2026-11-16). Bump: change the version and both checksums together.
+ARG LYCHEE_VERSION=0.24.2
+ARG LYCHEE_SHA256_X86_64=73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5
+ARG LYCHEE_SHA256_AARCH64=5d0b0e3aeab240f41920c633a6eaf97599be6eedda034b36e858ede7dba5e535
+RUN set -eu; \
+    machine="$(uname -m)"; \
+    case "$machine" in \
+      x86_64)  expected="$LYCHEE_SHA256_X86_64" ;; \
+      aarch64) expected="$LYCHEE_SHA256_AARCH64" ;; \
+      *) echo "lychee: no pinned checksum for architecture $machine" >&2; exit 1 ;; \
+    esac; \
+    name="lychee-${machine}-unknown-linux-musl"; \
+    curl -fsSL -o "/tmp/${name}.tar.gz" \
+      "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/${name}.tar.gz"; \
+    echo "${expected}  /tmp/${name}.tar.gz" | sha256sum -c -; \
+    tar -xzf "/tmp/${name}.tar.gz" -C /tmp; \
+    install -m 0755 "/tmp/${name}/lychee" /usr/local/bin/lychee; \
+    rm -rf "/tmp/${name}.tar.gz" "/tmp/${name}"; \
+    lychee --version | grep -qx "lychee ${LYCHEE_VERSION}"
+
 # Standard library of the two foreign triples the lint rows read, at the toolchain the base
 # image pins. The host std ships with the base and wasm32-unknown-unknown is added above, so
 # the image holds exactly four triples. The consumers are the `just clippy` rows of

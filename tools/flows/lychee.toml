@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Configuration of the docs link gate (`links_gate.py`, `just flows`). Each rule below has a
+# negative control in `test_check_links_gate.py`; the file list (the scope) is given by `links_gate.py`, not here.
+
+# Links are checked on disk only: a remote link is never fetched (the gate has no network).
+offline = true
+
+# A `#fragment` must match a heading slug (GitHub rules) or an `id` / `name` anchor of the target, same file or another.
+include_fragments = "anchor-only"
+
+# Output only: no progress bar in the gate log.
+no_progress = true

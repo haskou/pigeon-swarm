@@ -10,5 +10,5 @@
 
 [ref]: headings.md#212-strings-registered-by-this-adr-adr-0001-addendum-a14
 
-Links that are not checked by rule: [html](page.html#anything) [source](code.rs#L10) [directory](./#nothing)
+Other targets: [html](page.html#real) [source](code.rs#L10) [directory](./)
 [external](https://example.org/doc.md#nothing).

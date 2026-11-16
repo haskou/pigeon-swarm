@@ -1065,7 +1065,7 @@ flows:
     python3 -B -m unittest discover -s tools/flows
     python3 -B tools/flows/check_flows.py
     python3 -B tools/flows/check_generated.py
-    python3 -B tools/flows/check_links.py
+    python3 -B tools/flows/links_gate.py
     python3 -B tools/flows/check_language.py
     python3 -B tools/flows/check_card_ids.py
     python3 -B tools/flows/check_studio_paths.py

@@ -275,7 +275,7 @@ stage alone while iterating:
 | Recipe | Checks |
 | --- | --- |
 | `./dev just guards` | The gate: architecture rules of spec section 2.2 (crate graph, ADR 0004) as the three families below, always all of them, in this order, with no selector, variable or environment read on the path: `guards-self-tests` (the guard tool's own fmt, clippy and tests), `guards-scan` (the guard tool over the real workspace, then the file-size counter `tools/refactor/loc.py --strict --limit 400 crates apps`, which fails on a non-test Rust file over 400 lines), `guards-keylint` (the key-type lint, below). `just ci` keeps it as its `guards` stage |
-| `./dev just guards-card` | The same families on the card tier (`ci-crate`, stage `guards`; no parameters): the selector's own self-test first, then `guards-scan` always and the other two families only when the changed files can turn them red ("Guard families on the card tier" below). The gate is `guards`, never this |
+| `./dev just guards-card` | The same families on the card tier (stage `guards` of `ci-crate` and `ci-crate-group`; no parameters): the selector's own self-test first, then `guards-scan` always and the other two families only when the changed files can turn them red ("Guard families on the card tier" below). The gate is `guards`, never this |
 | `./dev just clippy` | `-D warnings`, nine plain rows, each reading code the others cannot reach (see "Clippy rows" under "Per-target checks"): the workspace with `--all-targets`; `pigeon-platform` on `wasm32-unknown-unknown`; `pigeon-node` and `pigeon-cli` each alone (no dev targets, so no dev-dependency feature is switched on), in the dev and in the `--release` profile; `pigeon-platform` on `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` (`--no-deps`); `pigeon-win32` on `x86_64-pc-windows-msvc` with `--all-targets`. It depends on `lint-oracle`, which runs first: no row starts when the oracle is red |
 | `./dev just lint-oracle` | The compiler oracle of the clippy rows (`tools/dev/lint-oracle.sh`, "The compiler oracle" under "Clippy rows"): five planted crates per (target, profile, all-targets) tuple of the rows, run with real cargo in the environment it inherited, and the exact text of the `clippy` and `lint-oracle` recipes. `just clippy` runs it first |
 | `./dev just deny` | `cargo deny`: licences compatible with AGPL-3.0-only, RustSec advisories, duplicate versions, sources (`deny.toml`) |
@@ -423,9 +423,9 @@ Owner mode checks the packages you name and everything that depends on them:
    | `clippy` | `just card-clippy <set>`: the compiler oracle `lint-oracle` first (ADR 0004 section 10, row 7), then `cargo clippy --locked --all-targets -p <set> -- -D warnings` |
    | `clippy-wasm` | `just card-clippy-wasm`, only with `pigeon-platform` in the set: its `wasm32-unknown-unknown` run, as in `just clippy` |
    | `members` | `just card-members <set>`: `bash tools/dev/product-member-check.sh <set>`: each crate of the set checked ALONE, one `cargo check -p <crate> --locked --lib --bins` each (`--lib` or `--bins` only when the crate has that target), no dev targets and no feature switch, so a name gated behind a feature that only another crate enables cannot compile in a crate that never enables it. Always runs, after `clippy`, whatever the set |
-   | `test` | `just card-test package <packages>`: `nextest-groups-check.py`, `just node-prebuild`, then one `cargo nextest run --locked --workspace -E 'package(<package>) \| ... \| <always-on tests>'` with one term per package you named (not their dependents, which are the reviewer's run) |
+   | `test` | `just card-test package <packages>`: `nextest-groups-check.py`, `just node-prebuild`, then one `cargo nextest run --locked --workspace -E 'package(<package>) \| ... \| <always-on tests>'` with one term per package you named (not their dependents, which are the reviewer's run). Not in the group modes |
    | `doc` | `just card-doc <set>`: `RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps --locked -p <set>` |
-   | `guards` | `just guards-card`: the selector's self-test, then the guard families the changed files can turn red (below); `guards-scan` on every card |
+   | `guards` | `just guards-card`: the selector's self-test, then the guard families the changed files can turn red (below); `guards-scan` on every card. Not in `ci-crate-group-no-guards` |
    | `reuse`, `flows` | the recipes of the same name, whole repository (they are cheap) |
    | `product` | `just product` (the build check of the product binaries, then every workspace member checked alone, as in `members` but for all of them), only when `pigeon-crypto`, `pigeon-platform`, `pigeon-node` or `pigeon-cli` is in the set |
    | `wasm` | `just wasm`, only when `pigeon-crypto` or `pigeon-platform` is in the set |
@@ -437,7 +437,7 @@ Owner mode checks the packages you name and everything that depends on them:
    `Cargo.toml` runs `./dev just deny` too (and `./dev just shellcheck` if it touches a
    shell script, which already puts it on the full tier, item 6).
    **Tests that depend on files outside their crate always run.** The `test` stage
-   adds them to every run, whatever the packages, because `rdeps()` alone skips them
+   and `ci-crate-review` add them to every run, whatever the packages, because `rdeps()` alone skips them
    when their crate is not a dependent of the one you named. They are the one
    variable `card_always_on` of the justfile, spliced into the `-E` expression of
    `card-test` (never into a profile `default-filter`: nextest intersects a
@@ -467,7 +467,7 @@ Owner mode checks the packages you name and everything that depends on them:
    **The tests that read a document** (`card_doc_readers`, SL-HOLD-PS1228 D2; probe P1
    listed 59, 12, 1, 42, 1 and 1 tests). A group run whose every changed path is a
    document runs these and no crate tier (`just card-doc-readers`, "What the diff
-   selects"); they also join every card-tier run through `card_always_on`:
+   selects"); they also join every test run of `ci-crate` and `ci-crate-review` through `card_always_on`:
 
    | Row | Tests | Document |
    | --- | --- | --- |
@@ -486,7 +486,7 @@ Owner mode checks the packages you name and everything that depends on them:
    vectors); a change there selects the `pigeon-crypto` card tier, not these rows.
    **Guard families on the card tier.** The key-type lint alone took 236 s of
    the 305 s that `just guards` cost on a warm card volume (the guard tool's own tests 38 s,
-   the scan 6 s), and every card paid it. The card tier now runs the families that the
+   the scan 6 s), and every card paid it. The `guards` stage of the card tier runs the families that the
    changed files can turn red: `tools/dev/guards-select.sh`, run by `just guards-card`
    (no parameters), after its own docker-free self-test
    (`tools/dev/guards-select-selftest.sh`, also a step of `just ci-selftest`). It prints the
@@ -570,7 +570,7 @@ Owner mode checks the packages you name and everything that depends on them:
    wasm`; for the card tier write `DEV_WASM=1 ./dev just ci-crate pigeon-crypto`.
    Without the image the stage fails with that hint, it never skips. The same holds for the
    `secret-service` stage, which needs `dbus-run-session` from the same image. A real owner
-   run checks both tools for the stages it selected before its first stage:
+   or group-mode run checks both tools for the stages it selected before its first stage:
    when `node` is missing for a selected `wasm`, or `dbus-run-session` for a
    selected `secret-service`, it prints the hint of each such stage, runs and marks no stage
    and exits 2, so a card tier that would fail at its last stage does not spend the minutes of
@@ -739,7 +739,7 @@ one that builds the tests: the test build switches on the `test-support` feature
 `pigeon-crypto` and `pigeon-platform`, and a node built beside it would carry them
 (cargo unifies the features of one invocation). The copy sits outside cargo's output folders so that a later test build,
 which links the same package with those features, cannot replace it. `just test`,
-`ci-crate` (both modes; the review mode builds after its clean) run it first (`card-test`).
+`ci-crate` (owner mode) and `ci-crate-review` (it builds after its clean) run it first (`card-test`); the group modes have no test stage.
 `tools/dev/mutants-hand.sh` (below, "Group-run mutants") builds it, in the copy, for the baseline of every
 list pair and for every row whose packages hold `pigeon-node`, so a mutant of the node is tested against its own
 node; cargo-mutants never builds it. Other commands that run these
@@ -1446,7 +1446,7 @@ selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <mi
 | `tools/dev/Dockerfile` | the row of `tools/dev/...`, and `DOCKERFILE-CARD`: the run exits non-zero until the producer ran the full `just ci` and `just ci-selftest` on a volume created empty for that run |
 | any other path (`Cargo.lock`, `justfile`, `.config/`, a Dockerfile, `.github/`, ...) | every workspace member, `just clippy`, `just guards`, `just ci-selftest`, `just shellcheck`, `just fuzz-check full offline`, and the host step cross-ns (every run that selects every member ends `HOST-STEP-PENDING`) |
 
-A diff of documents and a crate runs the card tier of the crate, whose tests include R1 to R6 through `card_always_on`. The table
+A diff of documents and a crate runs the card tier of the crate and `ci-crate-review`, whose tests include R1 to R6 through `card_always_on`. The table
 and this text agree by review (no checker reads this page).
 
 `just deny offline` runs in every group run. When every member is selected the run adds `just clippy` (its nine rows: the windows and
@@ -1466,12 +1466,12 @@ card changes `tools/dev/Dockerfile`, which runs it and `just ci-selftest` in the
    for a daemon scope) must list at least one test and no `cross_namespace` (the host-only test; the filter of G-M13-9 6d selected it
    and failed its baseline after 1 h 45 min).
 4. The gates, in this order: `just deny offline` and `just shellcheck` (when selected) beside the rest, because they read no build
-   output; the card tier `just ci-crate-group <packages>` (fmt, clippy, members, doc, `guards-card`, `reuse`, `flows`,
+   output; the card tier `just ci-crate-group <packages>` (fmt, clippy, members, doc, `guards` (`just guards-card`), `reuse`, `flows`,
    and `product`, `wasm`, `secret-service` when the closure selects them: the stages of `just ci-crate` without `test`, because
-   `ci-crate-review` below runs a superset of it, and without `guards-card` too, as `ci-crate-group-no-guards`, when `just guards`
+   `ci-crate-review` below runs a superset of it, and without `guards` too, as `ci-crate-group-no-guards`, when `just guards`
    and `just ci-selftest` run in the same run, because the full `guards` holds the self-tests, the scan and the keylint of
    `guards-card` and `ci-selftest` runs the selector self-test); `just guards` and `just ci-selftest`; `just fuzz-check full offline`;
-   `just clippy` when every member is selected; with no crate in the diff `reuse`, `flows`, `just card-always-on` and `guards-card` stand in for the card tier,
+   `just clippy` when every member is selected; with no crate in the diff `reuse`, `flows`, `just card-always-on` and, unless `just guards` runs, `guards-card` stand in for the card tier,
    and for a diff of documents only `reuse`, `flows` and `just card-doc-readers`;
    the acceptance rows (`accept-<card>-<id>`); `just ci-crate-review <packages>` (the dependents' tests on a forced rebuild, the one test pass
    of the run, the lever of SL-HOLD-PS1204). They are stages of one volume and run one after the other: the key-type lint of `guards` runs

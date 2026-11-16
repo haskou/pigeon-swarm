@@ -6,6 +6,8 @@
   registers or buys anything.
 - Date: 2026-10-24
 - Author: TD-PS208 (technical-director) · Reviewer: security-lead (card PS-208)
+- Where the values are: **the values of this page are proposals and are in this ADR, not in the spec**, except the
+  decision-log row of spec §1 (distribution order), which cites this ADR.
 - Spec: `docs/architecture/v1-design.md` §0 (one UI, AGPL), §1 (Platforms, UI, web rows; the decision-log row of this
   card), §2.1, §2.2, §3.3, §3.4.4, §7.4 (reproducibility, publishing), §8 (phase plan, "not yet placed"), §9
 - Inputs: ADR 0005 (web gates), ADR 0007 (`dx` and the desktop smoke test, T8), ADR 0008 (D1 macOS route, K4,
@@ -15,6 +17,8 @@
 - Evidence: **no spike.** Sources are the vendor pages of section 10, read on 2026-10-24, and the repository files
   above. Store rules change often; every vendor fact below carries "(source n)" and is re-read by the packaging card
   that depends on it. Section 8 proposes the spikes that would turn the open build questions into measured ones.
+
+Amended 2026-11-16 by PS-1300 (standard form; amendment table and mutation line removed; open point O1).
 
 ## 1. Context
 
@@ -336,8 +340,6 @@ Negative / accepted:
 | F7 | Flatpak versus the Linux hardware tier | security-lead | 1 | before any Flatpak card. Flatpak separates the pid namespace, so the bus peer has pid 0: T1 there depends on card PS-982 (the peer check reads the uid only, spec §3.15.5) and on the Secret portal question of 4.3 |
 | F8 | Update ADR (U1): canonical record form, downgrade protection, credential handling (section 5) | crypto-engineer, security-lead | 3 | only if Q6 says yes |
 
-No mutation control applies to this ADR: it adds no code and no rule that fires. F3 carries its own negative controls.
-
 ## 9. Questions for the user (needs-decision)
 
 Q1 to Q5 block the first release. Each has a recommendation; none is a spec value invented here.
@@ -354,6 +356,11 @@ Q1 to Q5 block the first release. Each has a recommendation; none is a spec valu
 | Q8 | Which CPU architectures: Windows Arm64, Android `armv7`/`x86_64`, Linux `aarch64`? | Windows x64, Android arm64, Linux x64 and arm64 first. |
 | Q9 | Which Mac and Windows host does the release use (the user's own machines, or hosted runners that would handle our build inputs but never keys)? ADR 0008 D1 (route A or B) is a related open question. | The user's own machines for the sign stage; hosted runners only for the build stage and only for a public repository. |
 
+- **O1. Stale repository facts in section 1.** Section 1 says the repository has "no CI service" and "no Dioxus client
+  yet (PS-051)". Today `apps/client` and `.github/workflows/probe.yml` exist. Section 1 keeps its text; the owner
+  rewrites it as a snapshot of 2026-10-24 or updates it, **decided before ADR 0020 leaves Proposed**. Owner: producer +
+  security-lead.
+
 ## 10. Sources (read 2026-10-24; vendor pages move, re-read at card time)
 
 1. Apple SDK and Xcode licence terms; `dx` documentation 0.7 bundle guide (`https://dioxuslabs.com/learn/0.7/guide/bundle`, the URL returned 404 at the time of reading; the search summary says `dx bundle` builds desktop apps for the host only and lists iOS and Android package types).
@@ -367,9 +374,3 @@ Q1 to Q5 block the first release. Each has a recommendation; none is a spec valu
 9. Android developer verification timeline (Hackaday and F-Droid forum threads, 2025-2026; Pinggy 2026-09-24): secondary sources, no official page read.
 10. Signal, "License update" (`https://signal.org/blog/license-update/`): an App Store permission for an older GPL library; libsignal is AGPL-3.0 today. No legal analysis.
 11. Repository: `tools/dev/Dockerfile`, `rust-toolchain.toml`, `deny.toml`, ADR 0004, 0005, 0007, 0008, 0013, spec as listed in the header.
-
-## 11. Amendments
-
-| Date | Card | Change |
-|---|---|---|
-| 2026-10-24 | PS-208 | ADR written; status Proposed |

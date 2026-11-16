@@ -340,7 +340,7 @@ security-lead: tests for each rule of spec §4.2.3).
 6. **DoS limits inside the swarm only** (connection limits, per-IP limit in a behaviour). They run
    after the handshake crypto (F10) and per-IP counts are void against spoofed sources.
 7. **A maintained fork of libp2p-quic to add Retry.** Same maintenance cost as option 3; a vendored, pinned
-   patch plus an upstream PR (ADR 0009 §2.5 b) gives the same result until an upstream release carries the hooks.
+   patch plus an upstream PR (spec §4.3.2 row b) gives the same result until an upstream release carries the hooks.
 8. **QUIC on by default in private networks** (QUIC data plane without head-of-line blocking, better hole
    punching, in-band resync). Rejected until S7 shows that TCP+pnet misses the thresholds **and** the QUIC reject
    cost is bounded; S7 showed the first and not the second (3.6).

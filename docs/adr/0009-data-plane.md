@@ -7,13 +7,16 @@
   The user signed off on 2026-10-23 (card PS-196, ADR 0003 §6): QUIC on a private network is optional per
   network, off by default, and turning it on shows a warning of what it reveals; the default "off" is confirmed (2.4).
 - Date: 2026-10-23
-- Author: TD-PS018 (technical-director), from the S7 report of PE-PS007 · Reviewer: code-reviewer (card PS-018);
-  security-lead reviews the flood-protection items (2.5, follow-ups)
-- Spec: `docs/architecture/v1-design.md` §1 (Network), §4.2, §4.3, §4.5, §7.1 point 7, §8 (S7), §9
+- Spec: `docs/architecture/v1-design.md` §4.3.2 (the configuration, the conditions of 2.5 and the E1 values), §4.2.1 and §4.3
+  (the transports), §4.2.7 (the QUIC switch and its default), §1 (decision-log row "S7 definitions"), §7.1 point 7, §8 (S7), §9
 - Inputs: spike S7 report (studio-internal; its section 5 is the proposal this ADR adopts), spec §4.2.3,
   §4.2.4, §4.2.6, §4.2.7, ADR 0003 §3.3.1 (the residual), spike S3 report
 - Evidence: spike code `spikes/s7/` (studio-internal, throwaway, never imported by a product crate), raw results
-  `spikes/s7/results/`; reproduce command and cold time in section 8
+  `spikes/s7/results/`; reproduce command and cold time in section 6
+
+Amended 2026-10-23 by PS-018 (ADR written and Accepted; rework: the ADR 0003 §6 q1 marker, condition 2.5 f mapped to PS-190) and PS-196 (the user sign-off of ADR 0003 §6 recorded; the QUIC switch waits for PS-182 and PS-190).
+Amended 2026-11-08 by PS-1101 (2.1 and 2.2: QUIC holds where the node's QUIC listener is on, TCP + Noise + Yamux otherwise; wording only).
+Amended 2026-11-16 by PS-1291 (values moved to spec §4.3.2; this page keeps the reasons).
 
 ## 1. Context
 
@@ -28,14 +31,10 @@ the recommended default of private networks (spec §4.2.7).
 
 ### 1.1 Definitions fixed by the user (2026-10-23)
 
-The spec had no value for these; the user decided them after S7 ran with stand-ins.
-
-| Term | Decision |
-|---|---|
-| "The current UI" (baseline of the 2x criterion) | **One iperf3 TCP stream on the same link.** At 50 ms RTT and 1% loss it measured 3.2 Mbit/s (3.1 to 3.8 over 3 runs) |
-| "LAN" | **1 Gbit/s.** A 10 Gbit link is a stress result, never the verdict |
-| "A stall" | **A gap of 5 s or more** between two received chunks |
-| libp2p-quic | **BBR and the Retry / `Incoming` hooks go through a vendored, pinned patch (`[patch]`) while an upstream pull request is prepared. Nothing is sent upstream without the user's approval.** |
+The spec had no value for these; the user decided them after S7 ran with stand-ins. The four decisions (the baseline
+of the 2x criterion, "LAN", "a stall" and the libp2p-quic patch) are in spec §1, decision-log row "S7 definitions",
+and in the S7 row of §8. The baseline measured 3.2 Mbit/s at 50 ms RTT and 1% loss (3.1 to 3.8 over 3 runs); a 10 Gbit
+link is a stress result, never the verdict.
 
 ### 1.2 Results (S7; 3 runs unless stated; Docker VM with 4 vCPUs, so CPU-bound numbers are lower bounds)
 
@@ -58,29 +57,30 @@ spread) Cubic QUIC would be 1.7x and only BBR would pass.
 
 ### 2.1 The protocol
 
-The winner is **our own block protocol on a libp2p stream** (the first candidate of spec §4.3):
+The winner is **our own block protocol on a libp2p stream** (the first candidate of spec §4.3). Spec §4.3 states the
+request, the response and the verification of each block; spec §4.3.2 holds the configuration S7 measured.
 
-- It is an application protocol on a libp2p stream: the request is `(first block, count)`, the response is the
-  blocks, each verified on arrival against the signed manifest with streaming BLAKE3 (spec §4.3). Objects are
-  encrypted by the client before they are split.
-- Parallel download takes ranges from a shared queue over **one connection per replica** with several streams each.
-  S7 measured 256 KiB blocks, 4 MiB ranges (16 blocks) and 4 streams per peer. These are the measured
-  configuration, **not** decided values: card PS-031 sets the defaults in the validated config file.
-- It runs on whatever transport the network has: QUIC (the public network on a node whose QUIC listener is on, and
-  private networks with QUIC on), or TCP with Noise and Yamux (the public network on a node without a QUIC listener,
-  which is the default `--listen` until the M5 distributed DoS run, spec §1, decision-log row of 2026-11-08) and, in private networks by default, TCP
-  with `pnet`, Noise and Yamux. One stack, one node identity, and the membership gate
-  of spec §4.2.3 covers it by construction because it runs inside the gated swarm.
-- The same protocol carries the mailbox blobs above 64 KiB (card PS-031 criterion 3, spec §4.3 versus §4.5).
+- It is an application protocol on a libp2p stream. Parallel download takes ranges from a shared queue over **one
+  connection per replica** with several streams each. The block size, the range size and the number of streams are
+  the configuration S7 measured, **not** decided values (spec §4.3.2).
+- It runs on whatever transport the network has (spec §4.2.1, §4.3): QUIC where the node's QUIC listener is on, and
+  TCP with Noise and Yamux otherwise, which is the default `--listen` until the M5 distributed DoS run (spec §1,
+  decision-log row of 2026-11-08); in private networks by default, TCP with `pnet`, Noise and Yamux. One stack, one
+  node identity, and the membership gate of spec §4.2.3 covers it by construction because it runs inside the gated swarm.
+- The same protocol carries the mailbox blobs above 64 KiB (spec §4.3.2).
 
 ### 2.2 Transport per network
 
-| Network | Data-plane transport | Notes |
-|---|---|---|
-| Public | QUIC where the node's QUIC listener is on; TCP + Noise + Yamux otherwise, which is the default `--listen` until the M5 distributed DoS run (spec §1, decision-log row of 2026-11-08) | libp2p-quic with the vendored patch (2.5). S7 measured the public pass on QUIC only; the default public surface (libp2p TCP + Noise + Yamux, no `pnet`) measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x criterion of spec §8 (S7 report 2.2); closed in M2.3 |
-| Private, default | TCP + `pnet` + Noise + Yamux | spec §4.2.7: QUIC off |
-| Private, QUIC on by the network's policy | QUIC behind the membership gate; TCP+pnet kept | Opt-in per network, accepted by the user on 2026-10-23 (ADR 0003 §6 q1). Turning it on shows a warning of the privacy cost, which is ADR 0003 §2 option 2 (spec §4.6) |
-| Client to gateway node | Native: the address the gateway listens on, QUIC where its QUIC listener is on and TCP + Noise + Yamux otherwise (the default `--listen`, spec §1, decision-log row of 2026-11-08); WebRTC-direct (browser) | spec §4.2.1, §4.2.8, ADR 0005 |
+The transport of each network (public, private by default, private with QUIC on by the network's policy, client to
+gateway node) is the table of spec §4.2.1 and the data-plane text of spec §4.3. In short: the public network and
+the native client use QUIC where the node's QUIC listener is on, and TCP + Noise + Yamux otherwise, which is the
+default `--listen` until the M5 distributed DoS run (spec §1, decision-log row of 2026-11-08); a private network
+uses TCP + `pnet` + Noise + Yamux, and QUIC only by the network's policy, an opt-in the user accepted on 2026-10-23
+(ADR 0003 §6 q1); a browser client reaches its gateway node by WebRTC-direct (spec §4.2.1, §4.2.8, ADR 0005).
+
+S7 measured the public pass on QUIC only. The default public surface (libp2p TCP + Noise + Yamux, no `pnet`)
+measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x
+criterion of spec §8 (S7 report 2.2); closed in M2.3 (spec §9).
 
 ### 2.3 Candidates not adopted
 
@@ -88,7 +88,7 @@ The winner is **our own block protocol on a libp2p stream** (the first candidate
   of the node certificate to the node key (a custom construction) and cannot run on TCP+pnet.
 - **iroh-blobs** is the slowest under loss (1.6 to 1.8x), is a third stack, cannot run on TCP+pnet, and its QUIC
   (noq 1.4.0) closes connections at high rates with "too many gaps in stream buffer" (a fixed assembler limit of
-  1 024 chunks; its BBRv3 run failed in every run).
+  1 024 chunks; its BBRv3 run failed in every run). The noq issue is reported upstream only if iroh-blobs becomes an option again.
 - Both pass the gate tests (M5), so they stay available if the libp2p path fails later.
 
 ### 2.4 ADR 0003's fail path applied to private networks
@@ -110,31 +110,23 @@ follows. The choice of winner does not change.
 
 ### 2.5 Required work, in order (the conditions of the S7 verdict)
 
-| # | Condition | Card |
-|---|---|---|
-| a | `libp2p-stream 0.5.0-alpha` drops inbound streams when its accept channel is full (`mpsc::channel(0)`, capacity 1; "Channel is full, dropping inbound stream"; 0 to 8 of 256 requests per GiB in S7). The product uses its **own `ConnectionHandler`** with a bounded queue and backpressure, and a test that floods inbound streams and loses none | **PS-181** |
-| b | **libp2p-quic**: a configurable congestion controller (BBR; Cubic is the released default and collapses on every loss event), a QUIC Retry / `Incoming` filter, `max_incoming`, and the expected PeerId of a dial (ADR 0003 F10, F11; spec §4.2.4, E2). The S7 spike patch is **vendored and pinned through `[patch]`**, with its own tests; an upstream pull request is prepared in `internal/` and **sent only after the user approves it** (user decision 4) | **PS-182** |
-| c | Investigate the Retry connect failures: 6 of 36 member connects fail while a transfer keeps the server's egress queue full (hypothesis: a Retry or the retried Initial dropped by the full queue). Retry is not relied upon until this is solved or shown to be a lab artefact | **PS-183** |
-| d | TCP+pnet: pending-connection cap, held-open connections, stall after the `pnet` nonce, many sources (not tested in S7) | **PS-184** |
-| e | Several TCP+pnet connections per peer under loss, and re-measure the CPU-bound cases (10 Gbit link, flood rates) on hardware without foreign load | **PS-185** |
-| f | The host rule E1 of spec §4.2.4, documented in the node image with the **Initial-only match** (a per-packet limit would meet a member's own 90 000 packets per second at 1 Gbit) and a positive and a negative control; a sweep of `max_incoming` and `max_pending_incoming` after the pull request | **PS-190** (E1 and Retry hardening on public and private QUIC ports) |
+Each row is a condition of spec §4.3.2 (same letters, same order, each with its card). The finding behind it:
 
-Values proposed by S7 for (f), from its runs only and for the hardening card to confirm: E1 matches only QUIC
-Initials (first UDP payload byte 0xC0 to 0xCF) and limits per source address to 50 per second with a burst of
-100 (one real source at 10 000 per second was held to 54 per second and a second member connected in 13 to 15 ms).
-It does not stop 64 sources or spoofed sources. A global cap of 2 000 Initials per second bounds the CPU (0.35
-cores) but also drops members' Initials (3 to 4 of 36 connects fail). The arithmetic bound on half-open
-connections (about 5 000 Initials per second times the 5 s handshake timeout) suggests a cap of the order of 256
-to 1 000; it is not measured.
+| # | Finding |
+|---|---|
+| a | `libp2p-stream 0.5.0-alpha` drops inbound streams when its accept channel is full (`mpsc::channel(0)`, capacity 1; "Channel is full, dropping inbound stream"; 0 to 8 of 256 requests per GiB in S7) |
+| b | libp2p-quic: Cubic is the released default and collapses on every loss event (spec §4.3, "Congestion control and QUIC hooks") |
+| c | 6 of 36 member connects fail while a transfer keeps the server's egress queue full (hypothesis: a Retry or the retried Initial dropped by the full queue) |
+| d | Not tested in S7 |
+| e | Not measured (2.4, item 1); the CPU-bound cases come from a 4-vCPU VM shared with other agents (3) |
+| f | A per-packet limit would meet a member's own 90 000 packets per second at 1 Gbit, so E1 matches Initials only; the values S7 proposes are in spec §4.3.2 |
 
 ### 2.6 Constraints for the implementation
 
 - The gate used in S7 is the allow-list behaviour (`libp2p-allow-block-list`), not the spec §4.2.3 construction
   (no governance log, canonical-form checks or generation counters); its decision cost was 19 to 25 ns,
   independent of the set size. The real gate is PS-091.
-- Handbook engineering rules: everything from the network is validated with size limits before processing, and
-  configurable values live in validated files. Block and range sizes, queue depths and stream counts are
-  configuration values, never constants.
+- Block and range sizes, queue depths and stream counts are configuration values, never constants (spec §4.3.2).
 - Docker's `--internal` networks drop packets whose source address is outside the subnet. A spoofed-flood lab on such
   a network needs the spoof space inside the subnet (S7 used 100.64.0.0/10 plus a static route).
 
@@ -173,33 +165,15 @@ Negative / accepted:
    3.8 Mbit/s loses the Cubic public pass; four TCP streams (15.1) would leave only BBR passing; a stall of 1 s
    would have counted one gated QUIC run (1.7 s) and one TCP+pnet run (1.9 s).
 
-## 5. Follow-ups
-
-Existing cards: PS-181, PS-182, PS-183, PS-184, PS-185 (section 2.5), PS-031 (the data plane), PS-091 (the gate).
-Cards created by the producer, and one proposed:
-
-| Title | Owner | Points |
-|---|---|---|
-| PS-190: E1 documented in the node image (Initial-only match, positive and negative control) and the `max_incoming` / `max_pending_incoming` sweep after the QUIC patch (2.5 f) | security-lead | 3 |
-| Report noq "too many gaps in stream buffer" upstream, only if iroh-blobs becomes an option again | network-engineer | 1 |
-
-## 6. References
+## 5. References
 
 - S7 report (studio-internal): verdict, sections 1 to 3 (results), 4 (findings), 5 (the decision text), 6, 7.
 - Spec §4.2.3 (gate), §4.2.4 (E1 to E3), §4.2.6, §4.2.7; ADR 0003 (reasons); spike S3 report.
 - libp2p-stream 0.5.0-alpha `src/shared.rs`; libp2p-quic 0.14.0 `config.rs`, `transport.rs`; noq-proto 1.4.0
   `connection/streams/recv.rs`, `connection/assembler.rs`; iroh 1.4.1 examples `incoming-filter.rs`, `auth-hook.rs`.
 - RFC 9000 §8.1 (address validation, Retry): https://www.rfc-editor.org/rfc/rfc9000#section-8.1
-- Spec §4.3, §4.5, §8.
 
-## 7. Compliance with the card
-
-- Criterion 1, item "data plane": sections 2.1 to 2.6.
-- Criterion 2: decision-log rows, the §4.3 data-plane text, the §7.1 benchmark definitions and the S7 row of spec §8.
-- Criterion 3: section 1.1 (the four user decisions) and 2.5 b (the vendored patch), recorded in the spec decision
-  log and in the S7 row.
-
-## 8. Reproduce
+## 6. Reproduce
 
 `spikes/s7/run.sh <output-dir> [group ...]` (default groups `baseline m1-lan m1-lan10 m1-lossy m2 m3 m4 m4-retry m5
 m6 cc cpu`, about 2 hours; extra groups `m1-raw` and `lossy-full`, which runs complete 1 GiB loss transfers of
@@ -209,13 +183,3 @@ m6 cc cpu`, about 2 hours; extra groups `m1-raw` and `lossy-full`, which runs co
 and removes everything at the end. Cold build with empty volumes: 353 s (266 s in the independent run). Warm
 rebuild of one crate: 15 to 60 s. The raw results of the report are in `spikes/s7/results/main` and the three
 `main-m4*`, `main-full*` directories.
-
-## 9. Amendments
-
-| Date | Card | Change |
-|---|---|---|
-| 2026-10-23 | PS-018 | ADR written; status Accepted. Records the S7 user decisions of 2026-10-23 and applies ADR 0003's fail path to private networks |
-| 2026-10-23 | PS-018 (rework) | Pending-sign-off marker (ADR 0003 §6 q1) in the status and in 2.2; questions 2 and 3 no longer called answered (2.4); condition 2.5 f mapped to PS-190 |
-| 2026-10-23 | PS-196 | User sign-off of ADR 0003 §6 recorded: pending and interim wording replaced in the status, 2.2 and 2.4 |
-| 2026-10-23 | PS-196 (rework) | 2.4 item 2: the QUIC switch waits for PS-182 and PS-190; question 3 recorded as confirmed by the user |
-| 2026-11-08 | PS-1101 | 2.1 transport bullet and 2.2 rows Public and Client to gateway node: QUIC holds where the node's QUIC listener is on, TCP + Noise + Yamux otherwise (the default `--listen` is TCP only until the M5 distributed DoS run, spec §1, decision-log row of 2026-11-08; aligns with ADR 0003, PS-1099). Wording only: no value changed |

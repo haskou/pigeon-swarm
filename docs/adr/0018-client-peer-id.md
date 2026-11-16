@@ -8,6 +8,8 @@
 - Date: 2026-10-24
 - Author: TD-PS344 (technical-director) · Reviewer: security-lead (custom construction in option C; the rule that a
   `PeerId` is never a security bound, 5)
+- Where the values are: **the values of this page are proposals and are not in the spec**, except what open point O9
+  names. The decided rules this note relies on are cited from the spec (the list below).
 - Spec: `docs/architecture/v1-design.md` §3.2 (device authentication key), §4.2 (a private network uses its own
   `PeerId` so the same node cannot be correlated across networks), §4.3 (client to gateway node; the client never
   holds the `pnet` key), §4.4 (Sybil defences), §4.5 (mailboxes; connection and request limits), §4.8 (what each
@@ -20,6 +22,12 @@
 - Non-goals: any code; hiding the client's IP address (onion routing and OHTTP are "not protected in v1", spec §4.8);
   the node's own `PeerId` (stable by design, spec §4.2); a spec edit (the sentence proposed in section 7 is for the
   producer).
+
+Amended 2026-10-24 by PS-344 (written; reworked with the challenge redemption binding, the client endpoint that admits
+any `PeerId`, and the one-swarm-per-connection invariant).
+Amended 2026-10-24 by PS-486 (3.1 item 2 and 4.1: two connection classes, spec §4.5.12).
+Amended 2026-11-07 by PS-516 (status wording of spec §4.5.12).
+Amended 2026-11-16 by PS-1298 (standard form; the code references of 1.1 follow the code; open point O9).
 
 ## 1. Context
 
@@ -42,12 +50,13 @@ mailbox reads, signal listens and directory fetches.
 
 ### 1.1 What the code does today
 
-- `crates/sdk/src/libp2p_node.rs`, `build_swarm`: `SwarmBuilder::with_new_identity()`. Each `Libp2pNode::connect`
-  builds one swarm with **a fresh in-memory Ed25519 key pair and one connection to one node**; the doc comment of
-  the module says so ("a fresh in-memory identity"). The key is never written anywhere and is dropped with the
-  swarm. `PeerId::random()` appears only in tests.
-- `crates/net` is an empty skeleton; `crates/core`, `crates/cli` and the apps build no libp2p identity. No other
-  crate calls `SwarmBuilder`, `Keypair::generate` or an `ed25519_from_bytes` (grep over `crates/`, `apps/`, 2026-10-24).
+- `crates/sdk/src/transport.rs`, `build_swarm`: `SwarmBuilder::with_new_identity()`. Each `Connection` (and each
+  `Libp2pNode` in `crates/sdk/src/libp2p_node.rs`, which uses it) owns **one swarm with a fresh in-memory Ed25519 key
+  pair and one connection to one node**; the doc comment of both modules says so ("a fresh in-memory identity"). The
+  key is never written anywhere and is dropped with the swarm.
+- No other client-side crate builds a libp2p identity: `crates/net` holds the codecs and the protocol types,
+  `crates/core`, `crates/cli` and the apps build none, and `crates/node` builds the node's own key. The only fixed-key
+  swarm in `crates/sdk` is the test responder `tests/support/raw_mailbox_responder.rs`, which plays a node.
 - The client swarm has one behaviour, `request_response` (outbound only). It runs no Identify, no Kademlia server
   and no ping, so it sends no agent string, no listen address and no signed peer record (relevant to 3.3).
 - The node side keys four things by `PeerId`: at most 4 established connections per peer
@@ -55,10 +64,9 @@ mailbox reads, signal listens and directory fetches.
   (`challenge.rs`, spec §4.5), the configured-peer exemption from the request rate (spec §4.5, `--peer`), and, as an
   **authentication binding and not a limit**, the redemption of a challenge: only the peer a challenge was issued to
   can redeem it, compared with the handshake-authenticated remote peer (`challenge.rs` module doc "Bound to the
-  requesting peer"; `challenge_auth.rs`, `remote_peer`). The signal-listen challenge of ADR 0015 §2.3 uses the same
-  challenge store and the same binding. The
-  request rate, the prefix limit, the one-time-prekey limit and the proposed signal limits are keyed by connection or
-  by source prefix (IPv4 /32, IPv6 /56), not by `PeerId`.
+  requesting peer"; `auth.rs`, `remote_peer`). The signal-listen challenge of ADR 0015 §2.3 uses the same
+  challenge store and the same binding. The request rate, the prefix limit, the one-time-prekey limit and the
+  proposed signal limits are keyed by connection or by source prefix (IPv4 /32, IPv6 /56), not by `PeerId`.
 - The randomness of the key comes from inside libp2p (`StdRng` seeded from `ThreadRng`, ADR 0013 row 18, unhedged).
   For a key that only has to be unique and that protects nothing, that is enough; a repeated value would at worst
   make two clients share a `PeerId`, which none of the options below depends on for security.
@@ -87,7 +95,7 @@ account. In C the device secret must be a new random secret local to the device,
    it in memory and drops it with the connection. It is never stored, never derived, never reused for a second node
    or a second account, and never a function of any key in a public record.
 2. One connection per node, shared by every protocol the client speaks to that node (mailbox, directory, signal).
-   Section 4.2 says what that means for linking. **Amended by spec §4.5.12 (Accepted (design); written 2026-10-24): at most two
+   Section 4.2 says what that means for linking. **Amended by spec §4.5.12 (Accepted (design)): at most two
    connections per node, never mixed.** Class U carries only the requests for the device's own mailboxes (`Register`,
    `Challenge`, `Get`, confirm) and signal `Listen`, which prove possession of a key only this device holds and name no
    account; class N carries everything else (directory requests, the intro requests, `Put` into other mailboxes,
@@ -146,14 +154,14 @@ only when the IP changes or is shared, and when nodes collude.
 |---|---|---|---|---|
 | on the same connection (a `Get`, a signal `Listen` and a directory fetch multiplexed) | linked | linked | linked | linked |
 | at one node, on a later connection of the same run (idle close after 60 s, network change, node restart) | IP and timing only | **linked** | **linked** | **linked** |
-| at one node, after the client's IP changed (Wi-Fi to mobile, VPN on or off) | not linked by the `PeerId`; reads of one mailbox are linked to each other by its id (it is the same mailbox), and, since ADR 0021, to no device or account (see below) | **linked** | **linked** | **linked** |
+| at one node, after the client's IP changed (Wi-Fi to mobile, VPN on or off) | not linked by the `PeerId`; reads of one mailbox are linked to each other by its id (it is the same mailbox), and to no device or account (see below) | **linked** | **linked** | **linked** |
 | at one node, in a later run (app restart, another day) | not linked | not linked | **linked** | **linked** |
 | at two nodes that compare notes (colluding, or one operator running both) | IP only | **linked** while the process lives | IP only | **linked** |
 | at nodes of two different networks (the identity is in both, spec §4.4) | IP only | **linked** | IP only | **linked**; spec §4.2 gives every private network its own node `PeerId` so the same node cannot be correlated, and D hands them one client `PeerId` |
 | from two accounts hosted by one process (a bot runner, the CLI) | not linked | **linked** | not linked if the device secret is per account | **linked** unless one key per account |
 | from two devices of one account | not linked | not linked | not linked | not linked (the key is device-local) |
 
-The "not linked" cells count only what the `PeerId` links. They do not count the mailbox key. Until ADR 0021 a mailbox was registered and read with the device authentication key, which the public `DeviceList` lists, so a node that held the registration recognised that device's reads on any connection and after any IP change, and knew the account behind it, in every option (spec §4.8 as corrected by PS-477 and PS-485). **ADR 0021 changes this (user decision 2026-10-24, the answer to Q4 of ADR 0011 §2.6.2):** each mailbox has its own random mailbox key, in no record, and one per network, so reads of one mailbox are linked to each other by the mailbox itself and to no device or account, and two mailboxes of one device share no key. What remains is the IP and timing of the device's other traffic from the same address (the gateway row of spec §4.8) and the connection, which is why spec §4.5.12 keeps a device's own-mailbox requests on a connection of their own (item 2 of 3.1, amended). The full before and after table is ADR 0021 §3.1.
+The "not linked" cells count only what the `PeerId` links. They do not count the mailbox key. Each mailbox has its own random mailbox key (ADR 0021; user decision 2026-10-24, the answer to Q4 of ADR 0011 §2.6.2), in no record, and one per network, so reads of one mailbox are linked to each other by the mailbox itself and to no device or account, and two mailboxes of one device share no key. What remains is the IP and timing of the device's other traffic from the same address (the gateway row of spec §4.8) and the connection, which is why spec §4.5.12 keeps a device's own-mailbox requests on a connection of their own (item 2 of 3.1, amended). The full table is ADR 0021 §3.1.
 
 A, B and D never carry the account. C does not either, as long as its secret is not derived from the seed or any
 account key (section 2). None of the four puts an `AccountId` in the handshake.
@@ -167,17 +175,17 @@ what happens between connections.
 
 | Traffic | What a node learns in every option | What a stable `PeerId` (B, C, D) adds |
 |---|---|---|
-| **Mailbox reads** (`Get`, spec §4.5) | The mailbox id, the time, the padded sizes, the IP. Before ADR 0021 the mailbox key was the device authentication key (spec §3.2), so a node that holds the account's `DeviceList` could match the key to the account (ADR 0015 §2.5); since ADR 0021 the mailbox key is random and in no record, and the reads travel on a connection that carries nothing account-named (spec §4.5.12). The `PeerId` is not what links here | A `PeerId` to mailbox-ids map: the mailbox ids are random on purpose (spec §4.5), and a stable `PeerId` joins all the ones a device reads, with no need for the key, after an IP change |
+| **Mailbox reads** (`Get`, spec §4.5) | The mailbox id, the time, the padded sizes, the IP. The mailbox key is random and in no record (ADR 0021), and the reads travel on a connection that carries nothing account-named (spec §4.5.12). The `PeerId` is not what links here | A `PeerId` to mailbox-ids map: the mailbox ids are random on purpose (spec §4.5), and a stable `PeerId` joins all the ones a device reads, with no need for the key, after an IP change |
 | **Signal listens** (`/pigeon/signal/0`, ADR 0015) | The `signal_id` and listen key, the IP, that this device is online now. A `Send` shows the sender's IP and the time | The match of ADR 0015 §2.5 and O4: "the listener's IP and `PeerId` are the same as when that device reads its mailbox on the same node". With a stable `PeerId` the match is certain; with A it needs the IP |
 | **Directory fetches** (`/pigeon/directory/0`, spec §4.9.11) | The raw `account_id` asked for, the time, the IP: who looks up whom. A bundle fetch says this address is about to open a session | A `PeerId` to looked-up-accounts history, kept across IP changes and sessions, and joined to the mailbox reads of the same device. D turns the node's logs of fetches into a per-device address book |
 
 ### 4.3 Reconnect cost and rate limits, option by option
 
-- **Handshake.** `libp2p-quic` 0.14.0 and `libp2p-tls` 0.7.0 set no 0-RTT or early-data option (grep for `0rtt`,
-  `early_data`, `resumption` and `session_ticket` over both source trees found nothing, so the rustls defaults apply:
-  early data off, a client session store on, tickets issued). A reconnect therefore costs a 1-RTT handshake in every
-  option: about 55 ms to connected at 50 ms RTT (ADR 0009 §1.2). Ticket resumption could only work inside one swarm,
-  which means with the same key and so no new link, and each connect builds a new swarm and a new store. A new key pair costs one
+- **Handshake.** `libp2p-quic` 0.14.0 and `libp2p-tls` 0.7.0 set no 0-RTT or early-data option, so the
+  rustls defaults apply: early data off, a client session store on, tickets issued (section 10). A reconnect
+  therefore costs a 1-RTT handshake in every option: about 55 ms to connected at 50 ms RTT (ADR 0009 §1.2). Ticket
+  resumption could only work inside one swarm, which means with the same key and so no new link, and each connect
+  builds a new swarm and a new store. A new key pair costs one
   Ed25519 key generation (not measured here; small next to the handshake signatures). A does not make a reconnect
   dearer than B, C or D. A browser over WebRTC-direct does one handshake per dial in every option.
 - **Per-peer connection cap (4).** With A the cap never fires, because each connection has its own `PeerId`; with
@@ -238,8 +246,7 @@ Negative / accepted:
   traffic would split them for a node that cannot match IPs, at the price of more connections: each takes one of
   the 16 per-prefix slots, and a household or office behind one address of several devices would use up the slots
   with three kinds each. This ADR does not propose it for v1; a client can also send directory fetches to a node that
-  is not its gateway, which needs no new rule. It stays an upgrade path. **spec §4.5.12 takes a first step (Accepted (design);
-  written 2026-10-24):** two classes, own-mailbox requests and signal listens apart from everything account-named, at the cost
+  is not its gateway, which needs no new rule. It stays an upgrade path. **spec §4.5.12 takes a first step (Accepted (design)):** two classes, own-mailbox requests and signal listens apart from everything account-named, at the cost
   of a second connection per node per device.
 - **A node cannot recognise a returning client**, so it cannot give one a standing allowance; fair treatment of honest
   clients rests on prefixes.
@@ -272,6 +279,7 @@ Proposed sentence for spec §4.3, under "Node address and authentication", and a
 | O6 | Fold the rule into ADR 0015: close O4 by reference to this ADR once the user decides | network-engineer |
 | O7 | Confirm in the browser end-to-end test of the WebRTC-direct transport that the page presents a fresh `PeerId` per dial over WebRTC-direct and that the page does not persist the key (IndexedDB) | client-engineer |
 | O8 | Node test: a connection from a `PeerId` that is in no membership log is accepted on the client endpoint of a private-network node and refused on the node-to-node endpoint, so the gate of spec §4.2 cannot spread to clients by accident (1 point) | node-engineer |
+| O9 | **Spec §1 and this ADR overlap.** The spec §1 row "No proof of work for client `PeerId`s" (user decision 2026-10-30) says that a client `PeerId` carries no proof of work, that the client keeps a fresh key per connection (option A), and that at most 16 open challenges per source prefix is the user's value (the proposal of section 5); it says that this ADR stays Proposed until its O1 is decided. 3.4 (Q1), section 5, the status line and O1 keep their words above. Reconcile them when O1 is decided; **decided before ADR 0018 leaves Proposed** | producer + security-lead |
 
 ## 9. Alternatives rejected
 
@@ -290,28 +298,13 @@ Proposed sentence for spec §4.3, under "Node address and authentication", and a
 
 - Spec §3.2, §4.2, §4.3, §4.4, §4.5, §4.8. Spec §3.13.10, §4.2.8; ADR 0009 §1.2 and §2.2; ADR 0010; ADR 0013
   row 18; spec §4.9.11; ADR 0015 §2.5, §3, O4.
-- Code read: `crates/sdk/src/libp2p_node.rs` (`build_swarm`, module doc), `crates/node/src/connection_gate/ledger.rs`
-  (`max_established_per_peer`), `crates/node/src/challenge.rs` (`max_per_peer`), `crates/net/src/lib.rs` (skeleton).
+- Code read: `crates/sdk/src/transport.rs` (`build_swarm`, module doc), `crates/sdk/src/libp2p_node.rs` (module doc),
+  `crates/node/src/connection_gate/ledger.rs` (`max_established_per_peer`), `crates/node/src/challenge.rs`
+  (`max_per_peer`), `crates/node/src/auth.rs` (`remote_peer`).
 - `libp2p-quic` 0.14.0 and `libp2p-tls` 0.7.0 sources (cargo registry volume): no 0-RTT, early-data, resumption or
-  ticket setting; `libp2p-tls` verifies the client certificate with `with_client_cert_verifier` (`src/lib.rs`).
+  ticket setting (a search for `0rtt`, `early_data`, `resumption` and `session_ticket` over both source trees finds
+  nothing); `libp2p-tls` verifies the client certificate with `with_client_cert_verifier` (`src/lib.rs`).
 - RFC 8446 (TLS 1.3) §2 and §4.4: the client `Certificate` is sent encrypted under the handshake keys.
   https://www.rfc-editor.org/rfc/rfc8446
 - libp2p Noise specification (identity payload inside the encrypted handshake messages):
   https://github.com/libp2p/specs/blob/master/noise/README.md
-
-## 11. Compliance with the card
-
-- Criterion 1: the decision between per connection, per session, per node and stable (sections 2, 3), never derived from
-  the `AccountId` (section 2); what each lets a node link for mailbox reads, signal listens and directory fetches
-  (4.1, 4.2); proposed values and the recommendation marked "proposed, needs user decision" (section 3, 5, 7); the
-  derived option flagged for security-lead review (4.4); how per-`PeerId` limits change (section 5).
-
-## 12. Amendments
-
-| Date | Card | Change |
-|---|---|---|
-| 2026-10-24 | PS-344 | ADR written; status Proposed |
-| 2026-10-24 | PS-344 (rework) | Challenge redemption binding kept on the `PeerId` (1.1, 3.2, 5, O5); client endpoint admits any `PeerId` (1, O8); 1-RTT wording and rustls defaults (4.3); prefixes scarcer, not unforgeable (3.2, 5); one-swarm-per-connection invariant (3.1, O2); label and card-id hygiene |
-| 2026-10-24 | PS-485 | **4.1 note on the mailbox key (documentation, no decision changed; technical-director).** The "not linked" cells of 4.1, in particular "after the client's IP changed" for option A, counted only the `PeerId`. The stable mailbox key (the device authentication key, listed in the public `DeviceList`, spec §3.2) links a device's mailbox reads and names its account at the node that holds the registration, in every option (spec §4.8 as corrected by PS-477). The cell and a note under the table now say so. Already noted in ADR 0011 §2.6 ("follow-up"). |
-| 2026-10-24 | PS-486 | **The mailbox key leaves the device key; two connection classes (proposal, technical-director, on the user decisions of 2026-10-24; ADR 0021, Proposed).** 3.1 item 2: at most two connections per node, class U (own-mailbox requests, signal listens) never mixed with class N (everything account-named or outbound), spec §4.5.12. 4.1: the IP-change cell and the note under the table now say that a mailbox's reads are linked to each other and to no device or account, since the mailbox key is random and in no record; the PS-485 note is superseded. 4.2 mailbox-reads row and 6 (one connection per kind) updated to match. Option A and every other recommendation of section 3 are unchanged and still need the user |
-| 2026-11-07 | PS-516 | Status wording only: the two mentions of spec §4.5.12 (3.1 item 2 and the upgrade-path paragraph) said "proposed"; ADR 0021 is Accepted (design). No rule, value or decision of this ADR changes; the 2026-10-24 row above stays as history |

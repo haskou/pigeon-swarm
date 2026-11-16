@@ -925,9 +925,11 @@ Each line names the document and its section, what it says, and what the code do
 - `docs/architecture/v1-design.md` §3.2, "After a link", and
   `docs/adr/0027-own-device-list-change-notice.md` header — the ADR is "Proposed"; the
   own-device notices are built and used by every CLI command that opens a profile.
-- `docs/adr/0018-client-peer-id.md` header — "Proposed", nothing decided; every client
-  connection already uses a fresh `libp2p` identity (`pigeon-sdk` `transport`), and v1-design
-  §4.5 relies on it.
+- `docs/adr/0018-client-peer-id.md` header — "Proposed"; only option A (a fresh key per
+  connection) and the no-proof-of-work rule are decided (`docs/architecture/v1-design.md` §1,
+  row "No proof of work for client `PeerId`s"; open point O9 reconciles), the rest is proposed;
+  every client connection already uses a fresh `libp2p` identity (`pigeon-sdk` `transport`), and
+  v1-design §4.5 relies on it.
 - `docs/architecture/v1-design.md` §4.3, "Node address and authentication" — a node address is
   `pigeon://<peer-id>@host:port`; every address in the code is a `libp2p` multiaddr ending in
   `/p2p/<peer-id>` (CLI `--node`, contact card, linking code).

@@ -5,9 +5,8 @@
   (the sender's client builds the preview, it travels inside the encrypted message, nobody else fetches the link, the
   user can turn previews off). **Every number, field, default and option below is "proposed, needs decision"**, for the
   technical director and the security lead to confirm or change, except O1 (the default of creating previews), which
-  the user decided on 2026-10-24 (closed, recorded by PS-327): creating previews is **on by default** and the user can
-  turn it off. No code follows from it until the Phase 2 message
-  design and the image codec ADR exist.
+  the user decided on 2026-10-24 (closed): creating previews is **on by default** and the user can turn it off. No
+  code follows from it until the Phase 2 message design and the image codec ADR exist.
 - Date: 2026-10-24
 - Author: SD-PS317 (sdk-engineer) · Reviewer: security-lead
 - Spec: `docs/architecture/v1-design.md` §1 (decision log, 2026-10-24 row "Link previews"; rows "Profile images and
@@ -18,6 +17,14 @@
 - Non-goals: any code; the message envelope itself (Phase 2 design); the image codec and its limits (the codec ADR
   of seam 5); the markdown parser; link previews in communities (Phase 6); a spec edit (the sentence proposed in
   section 7 is for the producer).
+- Where the values are: **the values of this page are proposals and are not in the spec.** The decided facts are in the
+  spec §1 row "Link previews"; the decided rules this note relies on are cited from the spec: §3.1 (image decoding),
+  §4.5 (padding buckets, `MAX_PLAINTEXT`), §4.8 (what each actor can learn).
+
+Amended 2026-10-24 by PS-317 (written; reworked with the address list, URL form, pinning, certificate rules, the
+shared wrapper, own fuzz targets, link-author case and SDK view).
+Amended 2026-10-30 by PS-327 (O1 closed by the user decision of 2026-10-24).
+Amended 2026-11-16 by PS-1296 (standard form; decided values cited from the spec).
 
 ## 1. Context
 
@@ -42,15 +49,15 @@ Facts this note builds on:
 
 - Spec §3.1: pictures that arrive from the network are untrusted; decoding happens in Rust, never in libwebp or the
   webview; the sender always re-encodes, so metadata (location, camera) is dropped.
-- Spec §4.5: a message is padded to 4, 16, 64 or 256 KiB; the largest plaintext of one message is 256 KiB minus the
-  ciphertext overhead.
+- Spec §4.5: a message is padded to a fixed bucket; the buckets and the largest plaintext of one message
+  (`MAX_PLAINTEXT`) are defined there.
 - Spec §8, Phase 2: markdown is a safe subset, parsed in Rust, with **no HTML at all**. A preview must not reopen
   that door.
 - `core` does no I/O (ADR 0004): the fetch needs ports that an adapter implements.
 - Spec §1 "Link previews": no node fetches a link. That excludes any design where a node fetches or proxies a preview
   (2.3, option C); it is a decided rule, not an open question.
 
-## 2. Design (all proposed, needs decision)
+## 2. Decision (all proposed, needs decision)
 
 ### 2.1 Who fetches, and when
 
@@ -262,7 +269,7 @@ Defaults:
 
 - **Show: on (proposed, needs decision).** Showing costs no network request and no address exposure; only the
   decoder surface of 2.5 remains, and that is the same decoder the profile pictures already use.
-- **Create: on by default (user decision 2026-10-24; O1 closed by PS-327).** The sender's device creates the preview
+- **Create: on by default (user decision 2026-10-24; O1 closed).** The sender's device creates the preview
   and the user can turn creating off. The decision does not change the rest of this section: the first-use notice of
   option A (2.1) still comes before the first fetch, and it stays proposed with the other options of this note.
 - Option B (own proxy) is **off** until the user enters an address.
@@ -296,7 +303,7 @@ text and the picture as size-checked bytes of the one accepted format (2.4, 2.5,
 received preview, never hands out a fetch function for it, and a bot that wants the picture decoded asks the decoder
 of the SDK. For a preview a bot sends, the bot uses the same wrapper as every client (2.1) or sends none.
 
-## 3. What each actor learns (rows to add to spec §4.8 if accepted)
+## 3. Consequences: what each actor learns (rows to add to spec §4.8 if accepted)
 
 | Actor | Can learn | Cannot learn |
 |---|---|---|
@@ -309,7 +316,7 @@ of the SDK. For a preview a bot sends, the bot uses the same wrapper as every cl
 
 | # | Point | Owner |
 |---|---|---|
-| O1 | Default of "Create previews": on, or off until accepted in the first-use notice (2.8). **Closed: on by default, the user can turn it off (user decision 2026-10-24, recorded by PS-327)** | user |
+| O1 | Default of "Create previews": on, or off until accepted in the first-use notice (2.8). **Closed: on by default, the user can turn it off (user decision 2026-10-24)** | user |
 | O2 | Fetch while composing or at send time (2.1) | security-lead, ux-designer |
 | O3 | Option B (own proxy address) in v1 or later (2.3). Option C (a node fetches) is not an open point: the spec rules it out | producer |
 | O4 | Fetch limits (128 KiB, timings, 3 redirects, 200/500 bytes, 12/14 KiB, 320 pixels) and the accepted input picture formats, the decoded-size limit and the no-animation rule: confirm or change; the last three belong to the codec ADR (2.2, 2.4, 2.5, 2.9) | technical-director, security-lead |
@@ -318,6 +325,7 @@ of the SDK. For a preview a bot sends, the bot uses the same wrapper as every cl
 | O7 | The wire field names and where the preview sits in the message envelope: Phase 2 message design | sdk-engineer, crypto-engineer |
 | O8 | Where the TLS stack of the fetch adapter sits, since ADR 0004 gives cryptographic libraries only to `crypto` (2.1). **Stays open until the technical director settles it; no code card for the fetch starts before that** | technical-director |
 | O9 | The numbers of 2.1 (pause before the fetch, fetches per minute) and the URL length cap and port rule of 2.2 | technical-director, security-lead |
+| O10 | The size claim of 2.9 against the spec: 2.9 says about 1 KiB of text plus a full preview (proposed 14 KiB) fits the 16 KiB padding bucket, but the payload room of that bucket is 13 296 bytes (spec §3.11.1, §3.11.2), so such a message lands in the 64 KiB bucket and the bucket leak of 2.9 changes with it. **Decided before this ADR leaves Proposed** | technical-director, security-lead |
 
 Cards that would follow after acceptance:
 
@@ -353,27 +361,12 @@ Cards that would follow after acceptance:
 
 ## 7. Proposed spec sentence (for the producer; this note does not edit the spec)
 
-To add to the 2026-10-24 row "Link previews" in spec §1, marked as a consequence and not as a user decision:
+To add to the 2026-10-24 row "Link previews" in spec §1, marked as a consequence and not as a user decision (the
+decided half, creating is on by default and the user can turn it off, is already in that row):
 
-> **Decided by the user 2026-10-24 (O1 closed):** the sender's device creates the preview, creating is on by default
-> and the user can turn it off.
->
 > **Consequences (design, not decided by the user; ADR 0016):** the sender's fetch shows the sender's IP address, and
-> the fact that they are sharing the link, to the linked site (and so to whoever authored the link), so the first use asks and an optional proxy setting is
-> offered; the preview is the sender's claim, so the receiver shows it labelled as provided by the sender next to the
-> real host of the link; preview pictures are re-encoded by the sender and decoded only in Rust under the image
-> decoding policy of §3.1; two settings turn previews off, one for creating them and one for showing them.
-
-## 8. Compliance with the card
-
-- Criterion 1: the sender's fetch reveals the IP address to the site, with a notice and an optional proxy proposed (2.3);
-  the preview is asserted by the sender and may not match the URL, shown as such (2.7); preview images follow the
-  image decoding policy (2.5); settings turn previews off, for sending and for showing (2.8). No code, no spec edit.
-
-## 9. Amendments
-
-| Date | Card | Change |
-|---|---|---|
-| 2026-10-24 | PS-317 | ADR written; status Proposed |
-| 2026-10-24 | PS-317 (rework) | Full address list, URL form, pinning and certificate rules (2.2); the picture fetch follows all of them; the rules live in one shared wrapper that a bot cannot bypass (2.1); own fuzz targets; decoder requirements and proposals marked as the codec ADR's (2.5); option C rejected by the spec; O1 is a user decision; link-author case and SNI observer (2.3, 3); option B secrets and SOCKS (2.3); receiver canonical rules (2.4, 2.7); SDK view (2.11) |
-| 2026-10-30 | PS-327 (technical-director) | O1 closed by the user decision of 2026-10-24: the sender's device creates the preview, creating is on by default, and the user can turn it off (status, 2.8, section 4, section 7). The spec decision log row "Link previews" records it. No other proposal in this note changes status |
+> the fact that they are sharing the link, to the linked site (and so to whoever authored the link), so the first use
+> asks and an optional proxy setting is offered; the preview is the sender's claim, so the receiver shows it labelled
+> as provided by the sender next to the real host of the link; preview pictures are re-encoded by the sender and
+> decoded only in Rust under the image decoding policy of §3.1; two settings turn previews off, one for creating them
+> and one for showing them.

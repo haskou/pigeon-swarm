@@ -4,12 +4,15 @@
 - Status: **Accepted** (2026-10-23, card PS-018 Done) (technical-director decision within spec §7.1 point 5 and the S5 row of §8; card PS-018).
   The desktop driver is a young test-only dependency; the plan B of spec §8 stays valid (2.6).
 - Date: 2026-10-23
-- Author: TD-PS018 (technical-director), from the S5 report of CL-PS005-r2 · Reviewer: code-reviewer (card PS-018)
-- Spec: `docs/architecture/v1-design.md` §2.2 (no platform `cfg` in `apps/client`), §6.1, §7.1 point 5, §7.2 (F24),
+- Spec: `docs/architecture/v1-design.md` §7.1.1 (the values of this ADR; this page keeps the reasons, the spike
+  facts and the rejected alternatives), §2.2 (no platform `cfg` in `apps/client`), §6.1, §7.1 point 5, §7.2 (F24),
   §8 (S5), §9 (Dioxus maturity)
 - Inputs: spike S5 report (studio-internal), ADR 0004 (crate graph), ADR 0005 (web)
 - Evidence: spike code `spikes/s5/` (studio-internal, throwaway; 3 of 3 web tests, 9 of 9 with `--repeat-each=3`,
-  1 desktop test, mutation and `compile_error!` negative controls; reproduce commands and times in section 8)
+  1 desktop test, mutation and `compile_error!` negative controls; the reproduce commands are in the S5 report)
+
+Amended 2026-10-23 by PS-018 (rule 6 of 2.3: the driver binds to loopback only).
+Amended 2026-11-16 by PS-1289 (values moved to spec §7.1.1; this page keeps the reasons).
 
 ## 1. Context
 
@@ -35,64 +38,53 @@ Facts (S5; Dioxus 0.7.10, `dioxus-cli` 0.7.10, Playwright 1.64.1, WebdriverIO 9.
 
 ## 2. Decision
 
+The values of each part are in spec §7.1.1; the reasons are here.
+
 ### 2.1 Web: Playwright
 
-- Playwright 1.64.x with the projects Chromium, Firefox and WebKit, against `dx build --platform web --release`
-  output served statically.
-- Run in the official Playwright image **pinned by digest**, inside the e2e harness (PS-013).
-- Selectors by `data-testid`. A test waits for hydration before it acts. Every UI test also fails on any console
-  or page error.
-- S5 recommends this suite for every screen of spec §6.3 and for flow F24. S5 showed a test can fail by
-  running it against a mutated build; the same check can be applied to new tests.
+Playwright passes on Chromium, Firefox and WebKit against the release web build (T2). The image is pinned by
+digest (spec §7.4, reproducibility) and the selector is `data-testid`, because visible text breaks when copy
+changes (alternative 6). S5 showed a test can fail by running it against a mutated build (T2); the same check can be
+applied to new tests.
 
 ### 2.2 Desktop: WebdriverIO with `@wdio/dioxus-service`, `embedded` provider
 
-- One smoke test per platform (starts, unlocks, shows the welcome screen); the web suite is not duplicated.
-- Linux under Xvfb is the minimum. macOS and Windows runners are added once CI exists (T4, T9 and the follow-up
-  below). Linux x86_64 is confirmed there too, since S5 ran on aarch64 only.
-- Windows keyboard flows use Playwright over CDP to WebView2 or WebdriverIO's `external` provider (T7).
+It drove the desktop build in S5 (T3); the other routes are blocked or limited to Windows (T4). One smoke test
+per platform because the web suite is not duplicated. Linux under Xvfb is the minimum (S5 ran there, aarch64 only; T3). Windows keyboard events need another route (T7).
 
 ### 2.3 Containing the embedded driver (T5, T6)
 
-The driver is a remote-control endpoint for a messenger window. The rules below are binding:
+The driver is a remote-control endpoint for a messenger window, so the rules of spec §7.1.1 are binding.
 
-1. The test binary lives in a **separate crate** `apps/client-e2e` that depends on the client library.
-   `apps/client` has no `wdio` feature and no `wdio-*` dependency.
-2. The test binary contains `#[cfg(not(debug_assertions))] compile_error!(…)` (done in the spike; the
-   negative control `cargo check --release … --bin s5-desktop-wdio` fails as intended).
-3. The crate has `publish = false` and is not in `default-members`; release CI jobs and `--all-features`
-   runs exclude it.
-4. A guard in `tools/guards` fails if `wdio-*` appears in `cargo tree` of any product crate, or if a release or
-   `--all-features` build contains the driver. It ships with a negative control (handbook rule).
-5. Each run sets a random `WDIO_EMBEDDED_PORT` when more than one job shares a machine, and the desktop test
-   runs in an ephemeral container or VM that holds no real keys or accounts. It is never run on a machine with a real
-   account and never shipped.
-6. **The driver binds to loopback only** (`127.0.0.1`, as in T5; never `0.0.0.0` or a LAN address). The test crate
-   sets the bind address explicitly instead of relying on the default, a test of the e2e harness asserts that the
-   listening socket is on loopback, and the container that runs the desktop test does not publish the driver port.
-   Loopback alone is not a defence against DNS rebinding or a neighbour on the same loopback (T5); rules 1 to 5 stay.
+- **Rules 1 to 4: separation by crate and a guard.** A feature that is off by default is not a guard (T6;
+  alternative 4). The test binary is in its own crate, refuses to compile outside debug builds, is kept out of
+  `default-members` and of release and `--all-features` jobs, and a guard with a negative control fails when the
+  driver reaches a product crate or a release build.
+- **Rule 5: where it runs.** The driver has no authentication (T5), so the desktop test runs only where there
+  is nothing to lose: an ephemeral container or VM with no real keys or accounts, and a random port when jobs
+  share a machine.
+- **Rule 6: loopback only.** The driver binds `127.0.0.1` by default (T5). The test crate states the address
+  instead of relying on the default, and a harness test asserts it. Loopback does not stop DNS rebinding or a
+  neighbour on the same loopback (T5), so rules 1 to 5 stay.
 
-`apps/client-e2e` is a new node in the crate graph. ADR 0004 and `tools/guards` (`ALLOWED_EDGES`, checked against
-the ADR table by `tools/guards/tests/adr_graph.rs`) must be amended **together** by the follow-up card; this ADR
-does not edit ADR 0004 because the guard test would fail on a table that has no matching rule.
+`apps/client-e2e` is a new node in the crate graph. ADR 0004 and `tools/guards` must be amended together by the
+follow-up card; this ADR does not edit ADR 0004 because the guard test would fail on a table that has no matching rule.
 
 ### 2.4 Components with logic
 
-Unit tests with `VirtualDom` plus `dioxus-ssr` (`rebuild_to_vec`, render to string) under `cargo nextest`, no
-browser. They do not replace e2e: they do not fire real user events.
+`VirtualDom` plus `dioxus-ssr` runs under `cargo nextest` without a browser. It does not replace e2e because it
+does not fire real user events.
 
 ### 2.5 Pins
 
-- Dioxus and `dioxus-cli` 0.7.x; the client card (PS-051) pins the exact version with `=` and `Cargo.lock`
-  (`0.8.0-alpha.1` exists and is not used).
-- Playwright image by digest; `@wdio/dioxus-service`, `wdio-dioxus-embedded-driver` and the WebdriverIO packages
-  by exact version. Test dependencies only: none is a product dependency.
-- The tools that `dx` downloads (T8) are pinned by checksum in the builder image before this tooling is relied on in CI.
+Dioxus is exact-pinned by the client card, with `0.8.0-alpha.1` not used. Test tools are exact-pinned and are test
+dependencies only. `dx` downloads tools on every clean build without a checksum check on our side (T8), so they
+are pinned by checksum before the tooling is relied on in CI.
 
 ### 2.6 Plan B
 
-If the WebdriverIO service proves unstable or is abandoned: Playwright on the web only, plus a **manual** desktop
-smoke test (spec §8, S5 row). This does not weaken the web suite.
+If the WebdriverIO service proves unstable or is abandoned, the web suite stays and the desktop smoke test is
+manual (spec §8, S5 row). This does not weaken the web suite.
 
 ## 3. Consequences
 
@@ -133,24 +125,5 @@ Negative / accepted:
 - WebdriverIO Dioxus service: https://webdriver.io/docs/desktop-testing/dioxus · issues #712, #713, #720:
   https://github.com/webdriverio/desktop-mobile
 - Playwright and WebView2: https://playwright.dev/docs/webview2
-- ADR 0004 (crate graph), ADR 0005 (web), PS-013 (e2e harness), PS-051 (client shell), PS-056 (F24).
-
-## 7. Compliance with the card
-
-- Criterion 1, item "Dioxus e2e": sections 2.1 to 2.6.
-- Criterion 2: decision-log row and the S5 row of spec §8 (amendment log below).
-
-## 8. Reproduce
-
-As in the S5 report: `spikes/s5/run-web.sh <outdir>` and `spikes/s5/run-desktop.sh <outdir>` with an output
-directory outside the repository (the scripts refuse otherwise); only Docker is needed. Images: Rust
-`sha256:48b7f435…50af5b8`, Playwright `mcr.microsoft.com/playwright:v1.64.1-noble@sha256:7852dc5a…d9bbf`. Times (aarch64,
-nothing else compiling): builder image cold 6 min 32 s; web run cold 46 s to 1 min 11 s; desktop run cold 1 min 55 s.
-Expected: 3 of 3 Playwright tests pass; the desktop test passes (1 passing); the release-build `compile_error!` check fails as intended.
-
-## 9. Amendments
-
-| Date | Card | Change |
-|---|---|---|
-| 2026-10-23 | PS-018 | ADR written; status Accepted |
-| 2026-10-23 | PS-018 (rework) | Rule 6 of 2.3: the driver binds to loopback only; follow-ups mapped to PS-191 and PS-192 |
+- Spec §7.1.1 (the values); ADR 0004 (crate graph), ADR 0005 (web), PS-013 (e2e harness), PS-051 (client shell),
+  PS-056 (F24).

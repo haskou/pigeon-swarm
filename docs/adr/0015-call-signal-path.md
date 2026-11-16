@@ -245,10 +245,10 @@ fewer than 3 serve is 9.1e-2 at f = 0.25, 2.0e-4 at 0.5 and 1.6e-9 at 0.75; fewe
 4.1e-1, 5.9e-3 and 3.9e-7 (binomial, computed with independent nodes, not measured; the real fraction is unknown
 until nodes ship). So the public option below needs the service, and a client endpoint, to be on in **most** nodes.
 
-**2.8.3 Private network: capabilities in the rendezvous record, read by the gateway (ADR 0010 §2.3.1, §2.3.2).**
+**2.8.3 Private network: capabilities in the rendezvous record, read by the gateway (spec §4.3.3.1, ADR 0010 §2.3.2).**
 
-- The signed envelope `{peer_id, addresses, capabilities, issued_at, ttl}` carries `capabilities` and, since ADR 0010
-  §2.3.1, `client_addresses`. **Proposed there, needs decision:** `capabilities` is a list of **libp2p protocol id
+- The signed envelope `{peer_id, addresses, capabilities, issued_at, ttl}` carries `capabilities` and, since spec
+  §4.3.3.1, `client_addresses`. **Proposed there, needs decision:** `capabilities` is a list of **libp2p protocol id
   strings the node serves** (at most 16 entries of at most 64 bytes, strictly ascending), checked by the inner-envelope
   checks of blocker R4 before any use. A node with the service on lists `"/pigeon/signal/0"`. The protocol id and not a
   second token means one registry (spec §3.13.10 style) and the same string in the record and in Identify.
@@ -273,7 +273,7 @@ until nodes ship). So the public option below needs the service, and a client en
   it can return itself or colluding members (any member can be one) for a chosen `signal_id`, and those nodes see
   `signal_id`, IP, `PeerId` and timing (2.5), and with both parties behind gateways of one attacker the call pattern.
   Today the gateway sees only the derived key. 2.8.5 holds for a lying gateway only as far as the gateway is honest
-  (see there). The client re-applies the shape rule and address class of ADR 0010 §2.3.1 to each returned entry, refuses
+  (see there). The client re-applies the shape rule and address class of spec §4.3.3.1 to each returned entry, refuses
   more than 8 and any `/p2p` id that is not Ed25519 identity form; a lying gateway can still point it at private or LAN
   addresses (at most 8 dials, ADR 0010 §2.3.2). **Two gateways:** the client cannot verify the distance order, so the
   union of two answers is used only for the sender's fan-out and for the missed-call path; the recipient listens only on
@@ -326,7 +326,7 @@ the libp2p default). It walks down the result in order, reads the Identify list 
 (it connects when it is not), and stops at 8 positives or when the 20 are used. It returns a node only if its list
 carries `/pigeon/signal/0` and its listen addresses hold a client endpoint; the **lazy "unknown stays" rule of 2.8.2
 step 2 therefore applies inside the gateway**, and the client sees only positives (it still drops a node that refuses
-the protocol at negotiation). Entries are in the product shape of ADR 0010 §2.3.1 (QUIC-v1, or WebRTC-direct with one
+the protocol at negotiation). Entries are in the product shape of spec §4.3.3.1 (QUIC-v1, or WebRTC-direct with one
 `certhash`, `/p2p` in Ed25519 identity form, canonical bytes, no `/p2p-circuit`, no TCP), taken from the node's
 self-reported Identify addresses, which the gateway filters and never rewrites; it returns nothing else about the node.
 The answer is cached by derived key for a proposed 300 s (a validated setting with a range check), and a pushed Identify
@@ -363,7 +363,7 @@ collusion.
 *What the client checks, and what a liar can do.* The client applies the checks of 2.8.3 to the answer (shape, address
 class, at most 8 entries, Ed25519 `/p2p` identity, no two entries with one `PeerId`) and treats it as untrusted. In the
 public network the client and the gateway also **accept only globally routable addresses** in a returned entry
-(proposed; the list is under "What the gateway dials"): ADR 0010 §2.3.1 allows private ranges because a private
+(proposed; the list is under "What the gateway dials"): spec §4.3.3.1 allows private ranges because a private
 network can be LAN-only, and a public node has no reason to list them, so the LAN-dial residual of 2.8.3 does not apply
 here. Deny and observe are as in 2.8.3 and the table. Two differences from
 the private case help: a second gateway is cheap (any public node is a candidate, spec §4.3.1), and an **empty or dead
@@ -375,7 +375,7 @@ only after an empty or dead answer, or as a client setting, because each extra g
 candidate addresses come from the DHT and from Identify, which nodes with proof-of-work `PeerId`s control. The gateway
 would then dial where an attacker points it. So `crates/net` applies an address filter **before every dial of the
 gateway**, the lookup's and the candidates' alike. In the public network it dials only globally routable addresses:
-it refuses the class of ADR 0010 §2.3.1 (port 0, unspecified, loopback, multicast, IPv4 broadcast, link-local,
+it refuses the class of spec §4.3.3.1 (port 0, unspecified, loopback, multicast, IPv4 broadcast, link-local,
 IPv4-mapped IPv6) and, in addition, RFC 1918, ULA, CGNAT `100.64.0.0/10`, the documentation ranges (`192.0.2.0/24`,
 `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), 6to4 (`2002::/16`) and Teredo (`2001::/32`), and in general any
 range the IANA special-purpose registries do not mark globally reachable (a list of ranges in code, with a negative
@@ -460,7 +460,7 @@ networks the **claims themselves are not secret**: any public node tells the wor
 other members, which is fine since nodes are public by definition in the public network (spec §9, ADR 0010 §2.2) and
 members see each other in a private one.
 
-**2.8.7 What this needs outside this file (proposed, not done here).** (1) ADR 0010 §2.3.1 defines `capabilities` and `client_addresses` (O7) and §2.3.2 the gateway request (O6); a spec §4.8 sentence
+**2.8.7 What this needs outside this file (proposed, not done here).** (1) spec §4.3.3.1 defines `capabilities` and `client_addresses` (O7) and ADR 0010 §2.3.2 the gateway request (O6); a spec §4.8 sentence
 for the gateway row is proposed there, and the request itself is a card of the client protocol. (2) Spec §4.8 or the node configuration reference: `signal_slack`,
 `signal_listen_nodes`, the lookup result size, all in the validated configuration with a range check like the other
 limits (2.6). (3) The release that ships the protocol sets the default-on and version floor of 2.8.4. (3a) The client-protocol request of 2.8.3 is one request for both networks and carries the wanted transport kinds; ADR 0010 §2.3.2's "Same question in the public network" bullet still says the public case is out of that card, and should point to 2.8.4; the gateway settings of 2.8.4 (cache time, resolve caps) go in the same configuration reference as `signal_slack`. (4) The calls
@@ -517,7 +517,7 @@ Costs, to record:
 | O4 | The client's own `PeerId` towards nodes must not be derived from the `AccountId` or be stable across accounts, or "no `AccountId` outside the payload" fails at the transport; the spec does not say what the client's `PeerId` is | technical-director |
 | O5 | All numbers and names marked proposed above; the freshness window, resend interval and ring timeout are the call ADR's, from the calls spike | technical-director, security-lead |
 | O6 | Service discovery: how a client knows which nodes offer the signal service. **Proposed answer in 2.8**: in both kinds of network the client's gateway resolves, because the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1). Private: capabilities in the rendezvous record, read by the member gateway (2.8.3, ADR 0010 §2.3.2; the exposure of members' client endpoints needs user decision). Public: the gateway runs the lookup and the Identify filter and returns up to 8 client endpoints (2.8.4; a client-side Kademlia query was compared and is not recommended); in both, a filter with `signal_slack`. What the gateway learns: the derived key per query, not `signal_id`; a lying gateway can deny or place observers. The values (cache time, resolve caps, default-on) are proposed. **Remaining:** the user decision on the private exposure, and the client-protocol request card | technical-director, with ADR 0010's owner; the user |
-| O7 | A client reaches only nodes with a client-facing listener (spec §4.2.1). **Proposed answer: the separate field `client_addresses`, ADR 0010 §2.3.1** (values proposed, to be fixed with the envelope caps of ADR 0010 §2.3.1) | technical-director, with ADR 0010's owner |
+| O7 | A client reaches only nodes with a client-facing listener (spec §4.2.1). **Proposed answer: the separate field `client_addresses`, ADR 0010 §2.3.1** (values proposed, to be fixed with the envelope caps of spec §4.3.3.1) | technical-director, with ADR 0010's owner |
 
 If accepted, the implementation is a separate card after the call ADR: `pigeon-proto` message types and limits,
 `pigeon-node` handler and configuration, with the usual negative controls (a stranger's `Listen` is refused, a

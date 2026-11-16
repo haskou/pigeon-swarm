@@ -110,7 +110,7 @@ Rebuild Pigeon Swarm from scratch as a monorepo with a solid foundation. Today i
 | Seed exposure: a guidance screen, not a migration (user decision 2026-10-24; card PS-230) | A move signed only with the old account cannot be stronger than the stolen seed: the thief can sign a competing move to an account of its own, and contacts cannot tell which is real. So v1 does not move an account. A **seal** (§3.7, ADR 0022) is different: it names no successor and only ends the account, so whoever signs it, owner or thief, achieves the same thing, and a client or node that has seen it accepts no later record of that account, whatever its version; it does not reach a client or node that never receives it. When the seed may be exposed, the client shows a guidance screen: start a new account with a new seed (never restore the old one), what is lost (contacts must re-verify, no history carries over, communities are rejoined), verify each contact in person, and reclaim owned nodes and network administration (card PS-525). A real rotation that keeps the identity needs a key committed in advance that the seed does not hold; it is not in v1 (card PS-276) |
 | Account seal in v1 (user decision 2026-10-24; ADR 0022, Proposed until the independent review PS-528; cards PS-529 to PS-548) | A seed holder can retire an account for good with a signed seal that names no successor; every client and node that has seen it refuses any later record of that account, whatever its version. It ships in v1, whole: verifier, issuer, governance entry and screens. The values and rules are §3.7 and its pointers in §3.1, §3.2, §3.5, §3.6.4, §4.4 to §4.7 and §7.3; the rest (§0, §7.2, §8, flow registry) is card PS-545 |
 | Witnessed governance finality (ADR 0024, Proposed; producer decisions 2026-10-25: Q-W1 option (c), q(n) = floor(2n / 3) + 1; Q-W2 option (A); Q-W3 option (D) with cost option (1); `MAX_WITNESSES` = 64, security-lead pick 2026-11-07, PS-1042) | Member nodes with witness status vote for the governance head they saw first with a per-network key that no seed derives; an entry is final after two consecutive rounds of votes from a quorum of the witnesses that the last final entry fixes. The rules and values are §4.6.9 to §4.6.17 |
-| Linking a device into private networks (user decision 2026-10-25; ADR 0026, Accepted after its security-lead review; design card PS-603) | A client never holds a `pnet` key or a membership certificate, so a new device lacks only the addresses of its account's private networks. **User decision (option H):** the existing device puts up to 8 client-endpoint addresses per private network of the account inside the encrypted provisioning (ADR 0010 §2.3.1 format, provisioning size unchanged); if none answers, the user may paste a node address shown by the existing device (option M as fallback). No secret is carried and nothing needs revoking when the device is removed. Options rejected: the `pnet` key in the provisioning, admission through governance, and no support in v1 (ADR 0026 §3) |
+| Linking a device into private networks (user decision 2026-10-25; ADR 0026, Accepted after its security-lead review; design card PS-603) | A client never holds a `pnet` key or a membership certificate, so a new device lacks only the addresses of its account's private networks. **User decision (option H):** the existing device puts up to 8 client-endpoint addresses per private network of the account inside the encrypted provisioning (§4.3.3.1 format, provisioning size unchanged); if none answers, the user may paste a node address shown by the existing device (option M as fallback). No secret is carried and nothing needs revoking when the device is removed. Options rejected: the `pnet` key in the provisioning, admission through governance, and no support in v1 (ADR 0026 §3) |
 | Seal notices through the intro fallback (user decisions 2026-10-25; §4.5.8, §3.7.3 and §3.7.8, ADR 0022; card PS-580) | The intro limits are not raised for seal-only first messages: one source prefix gets 100 tickets per hour with a burst of 20, so a long contact list that falls back to the intro queue is told over hours. **User decisions:** (1) local deletion after a seal waits by default until every contact device has been told; the delete-anyway screen names how many contacts are not yet told and lets the user delete now; (2) the client retry pacing (36 s per refused target doubling to 30 min, a node pause after 3 refusals of 36 s doubling to 300 s, 5 min doubling to 30 min after a full queue) is accepted as the default of validated client settings |
 | Receive poll interval floor: 500 ms (user decision delegated to the producer 2026-10-29; card PS-731) | A client or bot that reads its own mailbox by polling waits at least **500 ms** between two reads (§4.5). The floor is a protocol value, not a setting: no caller, configuration file or command-line flag lowers it, and every SDK poll loop refuses a shorter interval with a typed error before it reads anything (`MIN_RECEIVE_POLL_INTERVAL`) |
 | Revoked devices, linking notices and prekey refresh (user decisions 2026-10-24, point (1) replaced on 2026-10-30; cards PS-340 and PS-463, merged into PS-327; PS-231, PS-451 to PS-453; PS-797) | (1) **User decision 2026-10-30 (card PS-797, §4.5.7), replacing the wording of 2026-10-24 "a revoked device loses mailbox reads because the remaining devices re-register under new keys", which cannot be done:** a mailbox key is random, per device, and held only by the device that reads (§4.5), so the other devices cannot name or remove the revoked device's mailbox, and a node-side means would break the unlinkability of PS-477 Q4. A node still does not refuse a revoked device's reads. Every revocation of one of the account's own devices instead always rotates the mailbox write key of every remaining device (one registration per mailbox and one grant-only message per grantee, as when a contact is blocked), after a random delay or at the next app open, with the registration on a class U connection and, when two nodes are reachable, on another node than the account-named `DeviceList` traffic, so that the `DeviceList` publish time does not link the mailboxes to the account (§3.2, §4.5). **Residual:** the grant-only messages are class N `Put`s with the clear sender header and leave with the registration, so a node that holds both pairs the mailbox with the account and device by timing whatever the delay; accepted until Phase 2 (see the decision row of 2026-10-30 below). The revoked device keeps reading its own mailbox and keeps the write grants of contacts until each contact rotates; a stolen unlocked device that holds the seed is stopped only by a new account (§3.5). (2) After a link the other devices are notified, the screens state plainly that the seed is never to be given to anyone and explain the consequence of linking; the check code stays optional on the QR path, and the user is not made to type or pick the whole code (§3.2, step 2). (3) Prekeys are not rotated or refilled on a timer, because the app may stay closed for long periods: the check runs when the app opens (§3.2, §4.5) |
@@ -995,7 +995,7 @@ For each blob read, in this order:
 
 - **N1.** libsignal decrypts it as a `PreKeySignalMessage` to the temporary identity with the temporary prekeys, on copies (decrypt-then-bind, §3.11.3).
 - **N2.** The plaintext is exactly 258 048 bytes and unpads canonically (§3.8.7); the frame parses; the sender's `IdentityDoc` verifies for the account the header names (`claimed_account` of the message's identity key and its `pq_key_hash` claim, §3.13.7; the `IdentityDoc` carries both keys that hash to it); its `DeviceList` verifies and lists the sender device key as the active holder of the sender device id; CB1 verifies with the responder fields (temporary id, 1, temporary device key).
-- **N3.** The payload parses strictly (§3.8.7): version `0x02`, exact length, counts, entry order, every grant record, the accepted correspondents and the trailer of ADR 0026 §4.2 (at most the networks of the frame's `IdentityDoc` other than the public network, order, each network in the `IdentityDoc` and not the public network id, each address under ADR 0010 §2.3.1). The byte value of the public network id is not defined yet (card PS-605, before PS-608 is Ready).
+- **N3.** The payload parses strictly (§3.8.7): version `0x02`, exact length, counts, entry order, every grant record, the accepted correspondents and the trailer of ADR 0026 §4.2 (at most the networks of the frame's `IdentityDoc` other than the public network, order, each network in the `IdentityDoc` and not the public network id, each address under §4.3.3.1). The byte value of the public network id is not defined yet (card PS-605, before PS-608 is Ready).
   - *The accepted correspondents* are read in this order, before any slice or allocation: `correspondent_count` against `MAX_CARRIED_CORRESPONDENTS`, then `32 x correspondent_count` against the bytes left; then each entry must be strictly above the one before it and must not be the `AccountId` of the frame's sender (the account the header names, N2); no byte follows (until the trailer). A set that breaks a rule refuses the whole provisioning like any other N3 failure: the blob is dropped, does not count and shows nothing. A junk blob costs one `u16` read, two comparisons and at most 16 116 comparisons of 32 bytes (2 per entry): no hash, no curve work, no allocation before the bound.
 - **N4.** `linking_nonce` equals the nonce of this invitation (constant time).
 - **N5.** `Seed::from_provisioning` accepts the seed, and both halves hold: the public key of `Seed::identity()` equals the identity key of the `PreKeySignalMessage` (which libsignal authenticated in PQXDH), and the `AccountId` of the seed's two keys equals the claimed account that N2 verified the `IdentityDoc` for.
@@ -1516,7 +1516,7 @@ These rules apply to every construction in §3.12.2 and to every one a later car
 | V16 | Linking invitation (§3.8.3): the code's version prefix `psw1` (in the text, outside any signature, so it only chooses the parser, AG1); the `LinkingBundle` version byte inside the bytes the domain `pigeon.linking-bundle.v1` signs; the fingerprint hash prefix `pigeon.linking-fingerprint.v1`; the provisioning payload version byte and the step-3 reply version byte, both inside the session-encrypted plaintext | A new code prefix (`psw2`) with a new bundle domain and fingerprint prefix for any change of the bundle; a new payload version byte for a change of the provisioning. | No window beyond the client update time: an invitation lives for the time of §3.8.5, so no old object outlives it. Floor and newest are both 1; a code, bundle or payload of any other version is refused before a field is read; a mismatch between two devices is a refusal, never a fallback (AG5). Frozen vectors for the bundle, the fingerprint, the code and the close proof (AG9). | No. |
 | V17 | Device part of the libsignal address name: hash prefix `pigeon.device-address.v1` (§3.10.5; §3.13.10, A13; `crates/crypto/src/address.rs`). The name is the key under which each device stores its libsignal sessions; it is never sent and is outside the message MAC (§3.10.5) | A new prefix `pigeon.device-address.v2` changes every address name, so no session stored under a v1 name is found under the new one. The card that introduces it either renames the stored session keys in one local migration on each device, or lets those sessions be re-established from the peer's bundle (`SessionNotFound`, the path a reused device id already takes, §3.10.5). | Local to each device: no negotiation, and two devices of one account may differ, because nothing on the wire changes. During a rename the reader looks up the v2 name first and the v1 name second, the writer writes v2 only; the window closes by a floor that drops the v1 lookup. Frozen vector: `crates/crypto/src/address.rs` tests (AG9). | No (sessions are re-established at worst). |
 | V18 | Short device fingerprint: hash prefix `pigeon.device-fingerprint.v1` (§3.13.8; `crates/crypto/src/device_fingerprint.rs`). **Display only**: nothing stores, sends, parses or compares it; the own-device notices and the Devices rows show it (ADR 0027 §2.4) | A new prefix `pigeon.device-fingerprint.v2` (§3.13.8 rule 2; for example the `AccountId`-bound input that rule 3 keeps as the v2 option). | Nothing is read back, so there is no reader floor and no object to rewrite. The risk is **version skew**: the user compares the text a notice shows with the text on a device's own row, often on two devices of one account, and two devices on different versions show **different text for the same key**, a false mismatch that teaches the user to ignore mismatches. So, during the window, a v2 client either marks the version inside the text (so that texts of two versions are visibly not comparable) or shows the v1 and the v2 form side by side; the card that introduces v2 chooses and fixes its window under AG4. Frozen vectors: §3.13.8 vectors 1 to 3 (`crates/crypto/src/device_fingerprint/tests.rs`, AG9). | No. |
-| V19 | Rendezvous blob of a private network (ADR 0010 §2.3.1, §2.3.4, §2.3.5; designed, not yet in code): the **blob version byte**, the first byte of the sealed IPNS `Value`; it is also inside the AEAD additional data and inside the signed message, so it is authenticated twice (AG1). It selects the whole format, inner envelope included. The HKDF labels `pigeon.rendezvous.*.v1` and `pigeon.random.rendezvous-nonce.v1` carry their own `.v1` (§3.13.10 [A19], ADR 0013 row 25) | Any new, removed or re-defined envelope field, or a change of the padding or the sealing, is a new blob version byte and, for a changed key use, new labels with `.v2`; the old labels stay registered (AG2). | **Floor and newest are both 1.** A reader refuses any other first byte before any AEAD work (`EnvelopeError::UnknownFormatVersion`, ADR 0010 §2.3.7 step 5) and never guesses; there is **no negotiation** (AG5): the records come from Amino, where anyone can store a value, and only the membership `M(net)` the signer is checked against comes from the signed log (ADR 0010 §2.3.5); a record of a version a node does not know is a refusal, not a fallback. Raising the floor is a decision-log row (AG3). A window, if one is ever opened, is a network-object window (§3.12.3): one epoch plus 30 days. Size budget (AG8) and the frozen vector with the negative test: ADR 0010 §2.3.1 and §2.3.11. The record stays classical (ADR 0010 §2.3.5). | No (a name is derived from the network key and the epoch, not from an account). |
+| V19 | Rendezvous blob of a private network (§4.3.3.1, §4.3.3.4, §4.3.3.5; designed, not yet in code): the **blob version byte**, the first byte of the sealed IPNS `Value`; it is also inside the AEAD additional data and inside the signed message, so it is authenticated twice (AG1). It selects the whole format, inner envelope included. The HKDF labels `pigeon.rendezvous.*.v1` and `pigeon.random.rendezvous-nonce.v1` carry their own `.v1` (§3.13.10 [A19], ADR 0013 row 25) | Any new, removed or re-defined envelope field, or a change of the padding or the sealing, is a new blob version byte and, for a changed key use, new labels with `.v2`; the old labels stay registered (AG2). | **Floor and newest are both 1.** A reader refuses any other first byte before any AEAD work (`EnvelopeError::UnknownFormatVersion`, §4.3.3.7 step 5) and never guesses; there is **no negotiation** (AG5): the records come from Amino, where anyone can store a value, and only the membership `M(net)` the signer is checked against comes from the signed log (§4.3.3.5); a record of a version a node does not know is a refusal, not a fallback. Raising the floor is a decision-log row (AG3). A window, if one is ever opened, is a network-object window (§3.12.3): one epoch plus 30 days. Size budget (AG8) and the frozen vector with the negative test: §4.3.3.1 and §4.3.3.11. The record stays classical (§4.3.3.5). | No (a name is derived from the network key and the epoch, not from an account). |
 | V20 | Stored received-grant record (§4.5.5; `crates/store/src/received_grants/records.rs`): format byte `GRANT_FORMAT` = 2 at offset 0 of the record named `grant.v1.<sender device address>.<network id>`; the mailbox-record format stays 1. The key is sealed under `pigeon.store.received-write-key.v1` (§3.13.10 [A30]) | A new format byte; the record name keeps its `v1`, which names the name and not the body. | Local: no negotiation. The decoder refuses every other format byte before any AEAD (`StoreError::ReceivedGrantMalformed`), and the store does not overwrite or skip such a record. Pre-release: no format 1 record exists, so there is no migration. Frozen vector and floor test: `crates/store/src/received_grants/records.rs` and `crates/store/tests/it/received_grants.rs` (AG9). | No. |
 | V21 | Payload envelope (§3.11.1 and §8 seam 1; `crates/proto/src/payload_envelope.rs`): the **envelope version byte** at offset 0 of the payload inside the session-authenticated plaintext (the payload of the plain ratchet layout, V22, after unpadding, or of the first-message frame, V15), then entries of a kind byte, a 4-byte BE body length and the body, kinds strictly ascending. Not signed and not hashed, so the session authenticates it (AG1) | A layout 2 is a new version byte; a new kind is a new value of the kind byte that was reserved first (`RESERVED_PAYLOAD_KINDS`), never a reused one. | No negotiation: the reader accepts exactly version 1, the newest and the floor (AG3), and refuses every other byte, `0x00` included, as `PayloadEnvelopeError::UnknownVersion` before it reads a kind. Size first: more than `MAX_ENVELOPE_BYTES` (pinned to `padding::MAX_RATCHET_PAYLOAD_BYTES` by `the_payload_envelope_limit_equals_the_largest_padded_payload`, `crates/core/tests/it/payload_envelope_limit.rs`) is refused before the version is read. Floor, downgrade and frozen-vector tests: `crates/proto/src/payload_envelope/tests.rs` (AG3, AG9). Pre-release: no envelope is stored by this format, so there is no version 0 reader and no window. | No. |
 | V22 | Padding layout of the session plaintext (§3.11.2; `crates/core/src/padding.rs`): the **padding version byte** at offset 0 of every padded Signal plaintext, then the 4-byte BE payload length. Version 1 is the session-starting layout (the first-message frame, V15; also the provisioning plaintext of §3.8.7); version 2 is the plain ratchet layout (§3.11.2). The byte is inside the authenticated bytes (AG1) | A layout v3 is a new version byte for one message kind; the writer of each kind writes the newest version of that kind. | No negotiation: each reader accepts exactly one version, the newest of its message kind (`unpad_session_start` version 1, `unpad_ratchet` version 2), and refuses every other with `PaddingError::UnknownVersion` before it reads the length; the floor is the newest per message kind. Floor, downgrade and frozen-vector tests: `crates/core/src/padding/tests.rs` (AG3, AG9). Pre-release: no padded plaintext is stored (history stores payloads), so no version 1 plain ratchet reader is kept and there is no window. | No. |
@@ -2175,11 +2175,11 @@ The "Use" column says what a string is for and cites the section that owns its l
 | `pigeon.random.private-prekeys-nonce.v1` | 38 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| u32 BE len(plaintext) \|\| plaintext of the private prekeys (at most 11 856 bytes) | `crates/crypto/src/random.rs`, `PRIVATE_PREKEYS_NONCE_DOMAIN` | **[A18]** AES-GCM nonce of the sealed private prekeys (ADR 0013 row 24); **[A25]** the plaintext is variable-length, so its `X` carries a length prefix (ADR 0013 row 24, §3.2) |
 | `pigeon.random.received-write-key-nonce.v1` | 41 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` ‖ the 32-byte scalar of the received key | `crates/crypto/src/random.rs`, `RECEIVED_WRITE_KEY_NONCE_DOMAIN` | **[A30]** AES-GCM nonce of a sealed received write key (ADR 0013 row 30) |
 | `pigeon.random.seed-nonce.v1` | 27 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = `HK` \|\| the 64 seed bytes | `crates/crypto/src/random.rs`, `SEED_NONCE_DOMAIN` | **[A27]** AES-GCM nonce of the sealed seed (ADR 0013 row 29) |
-| `pigeon.rendezvous.name-key.v1` | 29 | HKDF info | HKDF-Expand of the rendezvous PRK (`HKDF-Extract(salt = none, IKM = pnet key (32))`), `info = label \|\| 0x00 \|\| u64 BE epoch \|\| u16 BE slot` | not yet in code (PS-030, ADR 0010) | **[A19]** Ed25519 seed of the IPNS name key of one slot in one epoch of a private network (ADR 0010 §2.3.3) |
-| `pigeon.rendezvous.seal-key.v1` | 29 | HKDF info | HKDF-Expand of the rendezvous PRK, `info = label \|\| 0x00 \|\| u64 BE epoch` | not yet in code (PS-030, ADR 0010) | **[A19]** AES-256-GCM key of the sealed rendezvous records of one epoch (ADR 0010 §2.3.4) |
-| `pigeon.rendezvous.nonce-key.v1` | 30 | HKDF info | HKDF-Expand of the rendezvous PRK, `info = label \|\| 0x00 \|\| u64 BE epoch` | not yet in code (PS-030, ADR 0010) | **[A19]** Hedge secret `S` of the seal nonces of one epoch (ADR 0010 §2.3.4; ADR 0013 row 25) |
+| `pigeon.rendezvous.name-key.v1` | 29 | HKDF info | HKDF-Expand of the rendezvous PRK (`HKDF-Extract(salt = none, IKM = pnet key (32))`), `info = label \|\| 0x00 \|\| u64 BE epoch \|\| u16 BE slot` | not yet in code (PS-030, ADR 0010) | **[A19]** Ed25519 seed of the IPNS name key of one slot in one epoch of a private network (§4.3.3.3) |
+| `pigeon.rendezvous.seal-key.v1` | 29 | HKDF info | HKDF-Expand of the rendezvous PRK, `info = label \|\| 0x00 \|\| u64 BE epoch` | not yet in code (PS-030, ADR 0010) | **[A19]** AES-256-GCM key of the sealed rendezvous records of one epoch (§4.3.3.4) |
+| `pigeon.rendezvous.nonce-key.v1` | 30 | HKDF info | HKDF-Expand of the rendezvous PRK, `info = label \|\| 0x00 \|\| u64 BE epoch` | not yet in code (PS-030, ADR 0010) | **[A19]** Hedge secret `S` of the seal nonces of one epoch (§4.3.3.4; ADR 0013 row 25) |
 | `pigeon.random.rendezvous-nonce.v1` | 33 | HKDF info | Hedged derivation (ADR 0013 §3.2), IKM = nonce key (32) \|\| padded plaintext (4 096) | not yet in code (PS-030, ADR 0013) | **[A19]** AES-GCM nonce of a sealed rendezvous record (ADR 0013 row 25) |
-| `pigeon.rendezvous-envelope.v1` | 29 | signing domain (node network key) | Ed25519 signature by a node's per-network libp2p identity key | not yet in code (PS-030, `pigeon-proto`) | **[A19]** Envelope of the sealed rendezvous record (ADR 0010 §2.3.5) |
+| `pigeon.rendezvous-envelope.v1` | 29 | signing domain (node network key) | Ed25519 signature by a node's per-network libp2p identity key | not yet in code (PS-030, `pigeon-proto`) | **[A19]** Envelope of the sealed rendezvous record (§4.3.3.5) |
 <!-- pigeon-string-registry:end -->
 
 **Rules for every kind.**
@@ -2190,7 +2190,7 @@ The "Use" column says what a string is for and cites the section that owns its l
 - The lists are checked across every key: `all_signing_domains` feeds the prefix-free and cross-protocol checks (`no_two_signing_domains_are_prefix_related`, `no_signing_domain_is_prefix_related_to_a_libsignal_signing_context`); strings of the other kinds are in `OTHER_PIGEON_STRINGS`. Single domains are held by `the_spec_registry_matches_the_code` and `every_registered_string_is_distinct` (the whole registry against the table, one string per key list), by the known-answer statements `a_known_statement_has_its_pinned_bytes`, `a_known_mailbox_confirm_has_its_pinned_bytes` and `a_known_intro_confirm_has_its_pinned_bytes` (the literal domain starts each), by the frozen vector `the_session_binding_bytes_and_signature_match_the_frozen_vector` in `pigeon-crypto`, and for the protocol id by `the_protocol_is_the_v1_name_and_never_the_v0_one` in `pigeon-net`.
 - **Closest pairs** (first byte, counted from 0, at which the new string differs from its nearest registered neighbour; the checks above hold them): `pigeon.linking-confirm.v1` from `pigeon.linking-close.v1` (shared `pigeon.linking-c`) at byte 16 and from `pigeon.intro-read.v1` at byte 7; `pigeon.store.received-write-key.v1` from the other `pigeon.store.` strings at byte 13 and `pigeon.random.received-write-key-nonce.v1` from the other `pigeon.random.` strings at byte 16 (nearest neighbour `pigeon.random.rendezvous-nonce.v1`, shared `pigeon.random.re`); `pigeon.mailbox-confirm.v1` from `pigeon.mailbox-keys.v1` and `pigeon.mailbox-read.v1` at byte 15; `pigeon.intro-confirm.v1` from `pigeon.intro-read.v1` at byte 13 and from `pigeon.linking-confirm.v1` at byte 7; `pigeon.account-seal.v1` from `pigeon.account-id.v1` at byte 15. No string other than the four linking strings starts with `pigeon.l`.
 - **One builder per signed message.** The verifier rebuilds a signed message and never parses it. The session binding is built by `session_binding_signed_bytes` (`crates/proto/src/session_binding.rs`); the two confirm statements (`pigeon.mailbox-confirm.v1`, `pigeon.intro-confirm.v1`) have one encoding each, held by `MailboxBlobDigests` and `IntroBlobNames` in `crates/proto/src/mailbox_v1/confirm_statement.rs`.
-- Not registered here: the membership certificate, the join request and the node administration actions (their design cards register them, §3.9.2); the public-network string `pigeon.rendezvous.public.v1` (ADR 0010 §2.2, §4.3.1), which is hashed whole into the well-known provider key and does not fit the one-purpose form of a hash prefix: the card that writes it registers it, with a kind for a whole hashed string or a renamed string (ADR 0010 §5); and the spike labels `pigeon.rendezvous.v1/name/` + slot and `pigeon.rendezvous.v1.enc` (spike only).
+- Not registered here: the membership certificate, the join request and the node administration actions (their design cards register them, §3.9.2); the public-network string `pigeon.rendezvous.public.v1` (§4.3.3.2, §4.3.1), which is hashed whole into the well-known provider key and does not fit the one-purpose form of a hash prefix: the card that writes it registers it, with a kind for a whole hashed string or a renamed string (ADR 0010 §5); and the spike labels `pigeon.rendezvous.v1/name/` + slot and `pigeon.rendezvous.v1.enc` (spike only).
 
 **Rules for signing domains of the device auth key.**
 
@@ -2208,7 +2208,7 @@ The "Use" column says what a string is for and cites the section that owns its l
 - **Designed but not yet in code.** A string that the design fixes before any code defines it is registered here and in its kind's list as usual, and is also listed in `DESIGNED_NOT_YET_IN_CODE` (`crates/proto/src/signing_domains.rs`), with "not yet in code (card)" in the "Defined in" cell. The check that every registered string is still found in the code skips those strings; in exchange, `no_designed_string_is_in_the_code_yet` fails as soon as the code defines one, and `the_spec_marks_exactly_the_designed_strings_as_not_yet_in_code` fails when the list and the "Defined in" cells disagree. So the implementing card (named in the "Defined in" cell) takes the string off that list, names its constant in the right list, and writes the real "Defined in" cell. Registering a string before it is coded keeps any other card from taking a prefix-related or equal name meanwhile. `pigeon.random.mailbox-id.v1` is withdrawn (§4.5.10): it was never defined in code and stays in `DESIGNED_NOT_YET_IN_CODE` so that no other card takes the name.
 - See also ADR 0011 (`docs/adr/0011-identity-signing-domains.md`): which record each identity-key domain signs, and the proof that no signing domain collides with a libsignal signing context or a protobuf message (§3.9.3).
 
-**Rules for signing domains of the node network key** (ADR 0010 §2.3.5). A node's per-network libp2p identity key (Ed25519, §4.2.1) signs the envelope of the sealed rendezvous record as `domain || fields`, with the rules of the two keys above (form `pigeon.<purpose>.v<N>`, prefix-free against every other signing domain of every key, never `.v10`, retired domains stay, defined in `pigeon-proto`). The list is `NODE_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs`. The same key also signs libp2p's own messages: the Noise static-key payload (`noise-libp2p-static-key:`), the TLS certificate extension (`libp2p-tls-handshake:`) and signed envelopes, whose signed bytes start with the varint length of their domain and the domain (`libp2p-peer-record`, `libp2p-routing-state`, `libp2p-relay-rsvp`). A node-key domain is never prefix-related to any of those prefixes (`no_node_key_domain_is_prefix_related_to_a_libp2p_signing_context`, planted-bug control `a_domain_prefix_related_to_a_libp2p_context_is_reported`); every `pigeon.` domain starts with `p` (`0x70`), which would be the length byte of a 112-byte envelope domain, and libp2p defines none.
+**Rules for signing domains of the node network key** (§4.3.3.5). A node's per-network libp2p identity key (Ed25519, §4.2.1) signs the envelope of the sealed rendezvous record as `domain || fields`, with the rules of the two keys above (form `pigeon.<purpose>.v<N>`, prefix-free against every other signing domain of every key, never `.v10`, retired domains stay, defined in `pigeon-proto`). The list is `NODE_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs`. The same key also signs libp2p's own messages: the Noise static-key payload (`noise-libp2p-static-key:`), the TLS certificate extension (`libp2p-tls-handshake:`) and signed envelopes, whose signed bytes start with the varint length of their domain and the domain (`libp2p-peer-record`, `libp2p-routing-state`, `libp2p-relay-rsvp`). A node-key domain is never prefix-related to any of those prefixes (`no_node_key_domain_is_prefix_related_to_a_libp2p_signing_context`, planted-bug control `a_domain_prefix_related_to_a_libp2p_context_is_reported`); every `pigeon.` domain starts with `p` (`0x70`), which would be the length byte of a 112-byte envelope domain, and libp2p defines none.
 
 **Rules for signing domains of the mailbox key and of the mailbox write key** (§4.5.1 and §4.5.10). A mailbox key `MK` and a write key `WK` are libsignal key pairs (`XEdDSA`), never the device auth key, the identity key or any key derived from them or from the seed. Each has its own list in `crates/proto/src/signing_domains.rs`, with the rules of the device auth key: `MAILBOX_KEY_SIGNING_DOMAINS` (`pigeon.mailbox-keys.v1`, `pigeon.mailbox-read.v1`, `pigeon.mailbox-confirm.v1` [A32]) and `MAILBOX_WRITE_KEY_SIGNING_DOMAINS` (`pigeon.mailbox-put.v1`). Each key signs only the domains of its own list; every domain is prefix-free against every domain of every other list (`no_identity_key_domain_is_prefix_related_to_a_device_auth_domain` covers all lists), never `.v10`, defined in `pigeon-proto` once coded, and starts with `p` (`0x70`), never a libsignal key type byte. The intro-read proof stays in `DEVICE_AUTH_SIGNING_DOMAINS`. **Retired domains.** The registry has no separate marker: a retired string stays in its table row and its list (rule above) and its "Use" cell says **Retired**. `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` are retired (§4.5.10); they stay in `crates/proto/src/challenge.rs` (`GET_PROOF_DOMAIN`, `REGISTER_PROOF_DOMAIN`) and in the device auth key list although nothing signs them any more, and the scan keeps requiring them there.
 
@@ -3097,7 +3097,7 @@ No URL and no node of our own is published or hardcoded. Without any known addre
 3. **LAN:** mDNS.
 4. **Rendezvous point in the public IPFS DHT (Amino),** which the node joins with rust-libp2p, as today. Its bootstrap list is embedded and configurable and defaults to the standard IPFS one (seven addresses for six peers); no list is fetched from a URL. The Amino servers tested (go-libp2p-kad-dht, which the public Amino servers overwhelmingly run) accept `PUT_VALUE` only under `/ipns` and `/pk`, so a signed or encrypted record cannot be stored at a derived raw key (spike S8, ADR 0010).
    - **Public network:** nodes reachable from the Internet advertise themselves as **providers** of one well-known key (the SHA-256 multihash of `pigeon.rendezvous.public.v1`). The provider record carries only addresses. A reader dials each provider and trusts the PeerId authenticated by Noise and the signed peer record of Identify. The set of providers is capped and probed against junk.
-   - **Private networks:** a **sealed IPNS record** (ADR 0010 §2.3). For each epoch and slot a name key is derived from the network secret (HKDF with the labels of ADR 0010 §2.3.3); the names change every epoch and whenever the key rotates. The value is the node's record (its per-network key, addresses, capabilities), signed by that key, padded to a fixed size and encrypted with a key derived from the same secret; the IPNS record is at most 4 290 bytes. Only members can find and read it, and their nodes cannot be enumerated from outside the network by reading the records; caveat (ADR 0010 §2.3.9): the DHT servers that store a slot see the IPs that publish and read it, so a server operator can learn which IPs take part in some private network, though not which one. Any member can overwrite or freeze a slot, one epoch at a time, until it is expelled. Plaintext provider records are not used for private networks. Each node's record lists its addresses in that network: TCP (`pnet`) and, if the network has QUIC turned on, QUIC. The labels are `pigeon.rendezvous.name-key.v1` (the name key of each epoch and slot), `pigeon.rendezvous.seal-key.v1` (the key that seals the value), `pigeon.rendezvous.nonce-key.v1` (the secret that hedges the nonce) and `pigeon.random.rendezvous-nonce.v1` (the nonce derivation); the sealed value is exactly 4 125 bytes (ADR 0010 §2.3.3, §2.3.4).
+   - **Private networks:** a **sealed IPNS record** (ADR 0010 §2.3). For each epoch and slot a name key is derived from the network secret (HKDF with the labels of §4.3.3.3); the names change every epoch and whenever the key rotates. The value is the node's record (its per-network key, addresses, capabilities), signed by that key, padded to a fixed size and encrypted with a key derived from the same secret; the IPNS record is at most 4 290 bytes. Only members can find and read it, and their nodes cannot be enumerated from outside the network by reading the records; caveat (ADR 0010 §2.3.9): the DHT servers that store a slot see the IPs that publish and read it, so a server operator can learn which IPs take part in some private network, though not which one. Any member can overwrite or freeze a slot, one epoch at a time, until it is expelled. Plaintext provider records are not used for private networks. Each node's record lists its addresses in that network: TCP (`pnet`) and, if the network has QUIC turned on, QUIC. The labels are `pigeon.rendezvous.name-key.v1` (the name key of each epoch and slot), `pigeon.rendezvous.seal-key.v1` (the key that seals the value), `pigeon.rendezvous.nonce-key.v1` (the secret that hedges the nonce) and `pigeon.random.rendezvous-nonce.v1` (the nonce derivation); the sealed value is exactly 4 125 bytes (§4.3.3.3, §4.3.3.4).
    - **Plan B, if Amino is not reliable:** signed records in the BitTorrent Mainline DHT (pkarr), behind the same `RendezvousBackend` interface. Not implemented in v1; the switch triggers are in ADR 0010 §2.6.
 5. **Peer exchange:** once connected, the node asks its peers for more addresses of the same network.
 
@@ -3119,6 +3119,464 @@ The decision (our own block protocol over rust-libp2p streams), the transport of
 | f | The host rule E1 of §4.2.4, documented in the node image with the **Initial-only match** and a positive and a negative control; a sweep of `max_incoming` and `max_pending_incoming` after the pull request | PS-190 (E1 and Retry hardening on public and private QUIC ports) |
 
 - **Values proposed by S7 for row f**, from its runs only and for the hardening card to confirm: E1 matches only QUIC Initials (first UDP payload byte 0xC0 to 0xCF) and limits per source address to 50 per second with a burst of 100 (one real source at 10 000 per second was held to 54 per second and a second member connected in 13 to 15 ms). It does not stop 64 sources or spoofed sources. A global cap of 2 000 Initials per second bounds the CPU (0.35 cores) but also drops members' Initials (3 to 4 of 36 connects fail). The arithmetic bound on half-open connections (about 5 000 Initials per second times the 5 s handshake timeout) suggests a cap of the order of 256 to 1 000; it is not measured.
+
+### 4.3.3 Rendezvous: the public provider record and the sealed IPNS record of a private network (ADR 0010)
+
+§4.3.1 item 4 states the properties of the rendezvous point. This section holds the values and rules of ADR 0010. The decision, the S8 facts behind it, the rejected alternatives, the residuals and the status of the open points are in the ADR; R1 to R7, O1 to O7 and S8-1 to S8-7 below name its blockers (ADR 0010 §2.3), its open points (ADR 0010 §2.4) and its facts (ADR 0010 §1). The review rule for a change to §4.3.3.3 to §4.3.3.8 is in the Status of ADR 0010.
+
+#### 4.3.3.1 Envelope fields: `capabilities` and the client-facing address (decided, PS-188)
+
+For ADR 0015 §2.8.3, §2.8.7 and O7. **Every value of this subsection is decided** (O7, ADR 0010 §2.4): by the security-lead,
+confirmed by the technical director on 2026-11-01 (registered as row V19 in §3.12.2). Nothing here is implemented; the
+spike's plaintext is opaque and has no envelope encoder. It applies to the sealed record of a private network only. The public network
+has no envelope (§4.3.3.2): there the protocols a node serves are the list of Identify.
+
+**Format version.** The spike's sealed blob (`spikes/s8/src/record.rs`, `BLOB_VERSION = 1`) is
+`version(1) || nonce(12) || ciphertext || tag(16)` with the version inside the AAD; its inner envelope has no
+encoding or version of its own. The **blob version byte is the only version**: it selects the whole format, inner
+envelope included, and stays in the AAD. This subsection is part of blob version 1. Nothing is published, so adding
+the two fields now breaks no reader. After the first release, **any new, removed or re-defined envelope field needs a
+new blob version**, and a reader refuses a version it does not know (`EnvelopeError::UnknownFormatVersion`); it never
+guesses. The version byte is the first byte of the sealed value, of the AAD and of the signed message (§4.3.3.4, §4.3.3.5),
+so it is authenticated twice and a reader learns it before any AEAD work.
+
+**`capabilities`: what a node serves.**
+
+| Rule | Value (decided, PS-188) |
+|---|---|
+| Meaning | The libp2p protocol ids the node serves to the network's members and clients, as in Identify. A node with the call-signal service on lists `/pigeon/signal/0` (ADR 0015 §2.8.3). The list is a **hint to pick whom to dial**: Identify, after the gate, confirms or corrects it, and a correction wins |
+| Entries | At most **16** per record; each at most **64 bytes**; at least 2 bytes |
+| Alphabet | Starts with `/`; every byte is printable ASCII (0x21 to 0x7E). ASCII is a subset of UTF-8, so the field is valid UTF-8 by construction. libp2p allows any UTF-8 in a protocol id; this section is stricter on purpose, because one value must have one byte string (the record is signed, and Unicode has several encodings of the same text) |
+| Order | **Strictly ascending**, comparing the bytes lexicographically (shorter first when one is a prefix of the other). Strictly ascending is "sorted and without duplicates" in one rule: one set has exactly one list |
+| Empty list | **Allowed.** It means "serves nothing beyond membership". A record with no `capabilities` is not an error |
+| Unknown ids | **Accepted and ignored.** A new service must not make old nodes refuse the record. Unknown ids count against the 16 and 64 limits like any other |
+| Encoding | One byte for the count, then each entry as one byte of length and its bytes. No varints (a varint has non-minimal forms). The count and each length are checked against the caps **before** anything is allocated or copied |
+
+Space: at most `1 + 16 x (1 + 64)` = **1 041 bytes**, a tenth of the 10 240 bytes of the IPNS record (S8-5).
+
+**`client_addresses`: which address is client-facing (answer to ADR 0015 O7).** Decided: a separate field `client_addresses` (the options and the reasons are in ADR 0010 §2.3.1).
+
+| Rule | Value (decided, PS-188) |
+|---|---|
+| Meaning | The addresses a client, which is not a member and never holds the `pnet` key (§4.2.1, §4.2.8), can dial: the client endpoint, QUIC for a native client, WebRTC-direct for a browser (with its `certhash`). Empty when the node does not run the client endpoint |
+| Entries | At most **8** per record; each at most **128 bytes**, as the binary multiaddr. The longest entry of the product profile below is **101 bytes**: IPv6 literal 17 + `udp` 4 + `webrtc-direct` 2 + exactly one `certhash` 37 (2 code, 1 length, 34 for a SHA-256 multihash) + `/p2p` 41 (2 code, 1 length, 38 for the identity multihash of an Ed25519 key). The QUIC-v1 form with IPv6 is 64 bytes. 128 is kept as a rounded pre-parse bound above 101 (a one-byte length could reach 255); anything that fits the bound but not the profile is refused by the shape rule. The pinning test uses the 101-byte case (accepted) and a 129-byte entry (refused) |
+| Shape (the product profile) | **Exactly one of two forms, nothing else:** `/ip4/<a>/udp/<port>/quic-v1/p2p/<id>` or `/ip6/<a>/udp/<port>/quic-v1/p2p/<id>`, and the same with `/webrtc-direct/certhash/<h>` between the port and `/p2p/` (exactly one `certhash`: §4.2.8 persists one certificate; a rotation with two is not in v1). `<port>` is not 0. `<id>` is the identity multihash of an Ed25519 key (a SHA-256 multihash or another key type is refused). Only these protocol codes are known; any other component, a DNS name, `/p2p-circuit` (bulk data never goes through the circuit relay: §4.3, "The circuit relay only carries signalling. Never bulk data") and TCP are refused. ADR 0009 §2.2 only lists the client transports; the shape rule is set here |
+| Canonical bytes | Each entry must **decode and re-encode to the identical bytes**: minimal varints for protocol codes and lengths, the fixed component order above, big-endian port, the address bytes at their fixed width. The reader decodes with a strict parser, re-encodes, and compares with the received bytes; a difference is refused |
+| Address class | Refused in `client_addresses`: port 0, unspecified (`0.0.0.0`, `::`), loopback, multicast, IPv4 broadcast, link-local (`169.254.0.0/16`, `fe80::/10`; a multiaddr carries no zone) and IPv4-mapped IPv6 (`::ffff:a.b.c.d`; write the IPv4 form). These are never reachable by another machine, or they redirect the dial. **Private ranges (RFC 1918, ULA) stay allowed**, because a private network can be LAN-only; so no policy flag is needed. `addresses` uses the same class rule (§4.3.3.5) |
+| Disjoint | No entry of `client_addresses` may equal an entry of `addresses`. The comparison is on the **canonical form with the `/p2p` component stripped on both sides** (the reader strips it and canonicalises each `addresses` entry in memory for this comparison only; an `addresses` entry that does not parse cannot match; its own rules are in §4.3.3.5). A TCP+`pnet` or gated-QUIC member address is useless to a client and a client that dialled it would only show its IP to the gate. The port registry (§4.2.2) already forbids one `(protocol, port)` for two instances, so an equal endpoint is the same listener |
+| Order and encoding | As `capabilities`: strictly ascending bytewise on the canonical bytes, count as one byte, each entry as one byte of length, no varints in the list framing |
+| Empty list | **Allowed.** The node is a member but cannot be reached by a client |
+
+Space: at most `1 + 8 x (1 + 128)` = **1 033 bytes**. With `capabilities` that is 2 074 bytes. §4.3.3.5 fixes the cap of
+`addresses` and the total size: every field of blob version 1 at its cap is 2 447 bytes, an envelope is at most 4 094
+bytes, the sealed value is exactly 4 125 bytes and the IPNS record at most 4 290 bytes, below the 10 240 of S8-5.
+
+**What a reader acting for a client does with a record.** A client cannot open the record itself, so the reader is
+the member gateway of ADR 0010 §2.3.2 (O6; proposed, needs decision). It uses `client_addresses` and ignores `addresses`.
+A record with an empty `client_addresses` is **skipped for client use**: the reader never falls back to
+`addresses`, never guesses a port and never rewrites an address. A node that lists `/pigeon/signal/0` but has no
+`client_addresses` is not a signal node for clients (ADR 0015 §2.8.3, reachability). If no record has a client-facing address, the client's layer is
+empty and goes on with the other layers of §4.3.1 (peer cache, invitation addresses). This does not make the
+list of `capabilities` depend on `client_addresses`; the reader combines them.
+
+**Checks in R4.** The complete order of checks, from the IPNS record to the membership of the signer, is in §4.3.3.7.
+The sealed value has exactly one length (§4.3.3.4), so its size variant is `SealedValueWrongSize`. The reader uses no field
+until every check has passed, and `EnvelopeError` carries no content of the record.
+
+**Canonical form: one encoding per value.** Because the record is signed, the signature is verified over the received
+bytes and never over a re-encoding; the canonical-form checks (step 11 of §4.3.3.7) then guarantee that the received bytes are the only
+encoding of the decoded value: for `capabilities`, fixed-width counts and lengths, strict order, ASCII only; for
+`client_addresses`, the strict shape plus the decode-and-re-encode comparison per entry (a binary multiaddr alone
+has several encodings: non-minimal varints, identity or SHA-256 multihash in `/p2p`, extra or reordered `certhash`),
+and no trailing bytes. A
+reader never "fixes" a list by sorting or de-duplicating it: it refuses it. A writer builds the list from a set, so
+it is sorted and unique by construction. Each variant has a negative test (list in §4.3.3.11: mutate one byte class,
+expect that variant); a signed envelope whose list is out of order must be refused although its signature is
+valid. Two negative tests are required by name: an entry with a non-minimal varint (for example the `udp` code
+written with a redundant continuation byte) gives `ClientAddressNotCanonical`, and the same address listed twice in
+two byte forms never reaches the sort check as two entries.
+
+#### 4.3.3.2 Public network: provider record
+
+- Nodes reachable from the Internet call `ADD_PROVIDER` for one well-known key, the 34-byte SHA-256 multihash of `pigeon.rendezvous.public.v1`, and republish within the 48 h record validity.
+- A provider record carries only addresses. A reader dials each provider and trusts the **PeerId authenticated by Noise** and the **signed peer record of Identify**.
+- The set of providers is capped and probed under a policy against junk providers (PS-898 sets the values inside the requirements of O4, ADR 0010 §2.4; not invented here).
+- Only nodes with public addresses are listed (S8-4).
+
+#### 4.3.3.3 Key schedule, epochs and names (R3, R5, R6)
+
+Input: `psk`, the network's current `pnet` key (§4.2.1; §4.6 delivers and rotates it), 32 bytes: the
+fixed length of a libp2p `pnet` pre-shared key. The construction assumes a uniform 256-bit key. Its generation is designed by the governance card (PS-042), not here; the
+requirement on it: 32 bytes from the OS generator through the aborting draw path (ADR 0013 §3.1 and §3.6), with its
+own row in the ADR 0013 inventory.
+
+```
+PRK            = HKDF-Extract(salt = none, IKM = psk)           RFC 5869, SHA-256; "none" = 32 zero bytes (RFC 5869 §2.2)
+e              = floor(unix_time / E)                          u64; E = epoch length in seconds (O1)
+name_seed(e,s) = HKDF-Expand(PRK, "pigeon.rendezvous.name-key.v1"  || 0x00 || u64 BE e || u16 BE s, 32)
+seal_key(e)    = HKDF-Expand(PRK, "pigeon.rendezvous.seal-key.v1"  || 0x00 || u64 BE e, 32)
+nonce_key(e)   = HKDF-Expand(PRK, "pigeon.rendezvous.nonce-key.v1" || 0x00 || u64 BE e, 32)
+N(e,s)         = Ed25519 public key of the secret key name_seed(e,s) (RFC 8032 §5.1.5), 32 bytes
+IPNS name      = 0x00 0x24 0x08 0x01 0x12 0x20 || N(e,s)        identity multihash of the libp2p key encoding, 38 bytes
+DHT key        = "/ipns/" || IPNS name
+start(e) = e x E, end(e) = (e + 1) x E;   s in [0, K), K <= 65 536 (O1)
+```
+
+- **R5, fixed width.** The slot is a u16 BE and the epoch a u64 BE, after a `0x00` that ends the label (no
+  registered label contains `0x00`, ADR 0013 §3.2): each `(label, e, s)` has exactly one `info`, and no `info` of one
+  label is a prefix of an `info` of another. The spike's 2-byte slot width is kept; 65 536 slots is far more than a
+  reader can afford to read (§4.3.3.10).
+- **R6, the salt.** The salt is "not provided" in RFC 5869 terms, written out as 32 zero bytes
+  (`Hkdf::<Sha256>::new(None, psk)`), the same choice and reason as §3.13.2: the IKM is a uniform 256-bit key, for
+  which RFC 5869 §3.1 makes the salt optional; a constant salt adds nothing that `info` does not already separate; a
+  random salt would have to travel with the key and would break "every member derives the same names from the key
+  alone". It is one fixed value of one fixed width, in the vectors (§4.3.3.11). There is one Extract per network key;
+  every key of the record is an Expand of that PRK under its own registered label (§3.13.10 [A19]).
+- **R3, linkage.** A name lives for one epoch and one key generation. Without `psk`, names of two epochs, two slots or
+  two networks are independent pseudorandom Ed25519 keys (HKDF-Expand is a PRF of `PRK`), so a DHT server cannot tie a
+  name to its network or to the names of another epoch. What still links them is the IP that publishes and reads
+  (ADR 0010 §2.3.9, §2.3.10).
+- **One key, one purpose.** A name key signs IPNS records of its name only; the seal key only seals; the nonce key is
+  only the hedge secret of the nonce. Each is made on demand from `PRK` and dropped after use (ADR 0010 §2.3.12).
+- **Epoch values (O1).** `E` bounds how long one name can be linked and how long a frozen slot stays frozen.
+  `W` (the boundary window) covers clock skew and the hand-over between epochs. Constraints: `W` is at least the
+  node's maximum clock skew (§3.6.4, default 5 minutes) and `2 x W <= E`. Recommended (needs decision, O1):
+  `E` = 24 h aligned to UTC days (`e` = the day number), `W` = 1 h.
+- **Other O1 values (needs decision).** PS-900 proposes them and the security-lead reviews them there, inside the constraints given: `K` (recommended 16), the republish interval (below `E` and 48 h; recommended at most `E / 4`), `S_max` (recommended 64), `Q` (recommended 20). `E` and `W` are above. None changes who sees what.
+
+#### 4.3.3.4 Seal (R1)
+
+```
+P      = u16 BE len(envelope) || envelope || 0x00 bytes       exactly 4 096 bytes; 1 <= len(envelope) <= 4 094
+AAD    = u8 0x01 (blob version) || N(e,s) (32) || u64 BE seq    41 bytes
+R      = 32 fresh bytes from the aborting OS draw path (ADR 0013 §3.6; an all-zero R aborts, §3.7)
+nonce  = HKDF-Expand(HKDF-Extract(salt = R, IKM = nonce_key(e) || P),
+                     "pigeon.random.rendezvous-nonce.v1" || 0x00 || u16 BE 41 || AAD, 12)    ADR 0013 §3.2, row 25
+C || T = AES-256-GCM(key = seal_key(e), nonce, plaintext = P, AAD)                          4 096 + 16 bytes
+V      = 0x01 || nonce (12) || C || T                            the IPNS Value: exactly 4 125 bytes
+```
+
+- **Seal bound and rotation (R1).** The seal key changes every epoch and with every network key. A node seals only
+  when the content or the sequence number of its record changes (a new epoch, an address change, a lost slot), at
+  most `S_max` times per epoch (O1; recommended 64), and a refresh re-puts the same bytes without sealing again
+  (§4.3.3.6). One key therefore sees at most `q = (publishing members) x S_max` seals. With uniform 96-bit nonces the
+  chance that two of them share a nonce is at most `q^2 / 2^97`: below 2^-53 for 65 536 publishing members at
+  `S_max = 64` (`q = 2^22`). The limit of NIST SP 800-38D §8.3 for random nonces, 2^32 seals per key, would need
+  2^26 publishing members at that budget.
+- **No nonce reuse across members.** Every member seals under the same key, so the nonce is hedged: with a working
+  generator it is a uniform 96-bit value; with a constant or repeated `R` (the same broken generator on two members,
+  a cloned virtual machine) it is a function of (nonce key, plaintext, AAD), so two seals can share a nonce only if
+  they seal the same plaintext under the same AAD, which leaks nothing (ADR 0013 §3.2, "Nonces are bound to what
+  they protect"). The hedge secret is the per-epoch nonce key, shared by the members: enough for a nonce, which must
+  not repeat but need not be unpredictable (ADR 0013 row 25).
+- **Fixed size.** Padding to 4 096 bytes hides from DHT servers how many addresses, capabilities and client
+  addresses a node lists, and so whether the network has QUIC turned on (it adds addresses, §4.3.1 item 4) or the
+  node runs a client endpoint. The padding bytes are zero and are checked; a value of any other length is refused
+  before any AEAD work (§4.3.3.7).
+- **What the AAD binds.** The version byte (the whole format, §4.3.3.1), the name (network key, epoch and slot) and the
+  IPNS sequence number, the same binding as the envelope signature (§4.3.3.5). An outsider cannot move a value anyway
+  (it cannot sign an IPNS record for the name); the AAD keeps a value from opening under any other name or seq.
+- **The IPNS record.** V2 only: protobuf field 8 (`signatureV2`) and field 9 (`data`), no V1 field and no `pubKey`
+  (the Ed25519 key is inside the name). `data` is DAG-CBOR with exactly the five keys `TTL`, `Value`, `Sequence`,
+  `Validity`, `ValidityType`, in DAG-CBOR order, with minimal integers; `ValidityType` 0 (end of life);
+  `Validity` = the RFC 3339 UTC time with nanoseconds (30 bytes) of `issued_at + ttl` of the envelope; `Value` = V;
+  `TTL` is a cache hint the reader ignores (PS-900 sets it). The signature is the IPNS V2 signature by the name key
+  over `"ipns-signature:" || data`. Largest possible record: **4 290 bytes** (`Sequence` and `TTL` at `u64::MAX`;
+  vector in §4.3.3.11), 5 950 bytes below the 10 240 of S8-5.
+
+#### 4.3.3.5 The signed envelope: signer, domain, binding and fields (R4)
+
+**Signer key source.** The node's **per-network libp2p identity key** (Ed25519): the key that authenticates its Noise
+and TLS handshakes in that network and whose `PeerId` its membership certificate names (§4.2.1 and §4.2.3 rule
+6; persisted per network by PS-103). Never the public-instance key, an account key, a name key or the Amino session
+key (§4.3.3.9). The envelope carries the 32-byte public key `node_key`; the reader computes the `PeerId` as its identity
+multihash, so an RSA or secp256k1 key, a SHA-256 `PeerId` or a second encoding of one key cannot appear.
+
+**Signed message and binding.**
+
+```
+signed message = "pigeon.rendezvous-envelope.v1" || u8 0x01 (blob version) || N(e,s) (32) || u64 BE seq || body
+envelope       = body || Ed25519 signature (64) over the signed message
+```
+
+The domain is registered in §3.13.10 [A19] (kind "signing domain (node network key)"): prefix-free against every
+other Pigeon signing domain and against the messages libp2p signs with the same key (the Noise static-key payload, the
+TLS certificate extension and the signed envelopes). `N(e,s)` is a PRF output of the network key, the epoch and the
+slot, so it binds the **network** (its current key), the **name** and the epoch; `seq` binds the position in the
+slot's history. An envelope that a member copies into another slot, epoch or network, or under another sequence
+number, fails the signature: there is no replay into another slot. Re-putting the identical record is possible for
+anyone who saw it and changes nothing (the servers keep the highest sequence number). The reader rebuilds the signed
+message from the name it asked for, the `Sequence` of the IPNS record and the received body bytes; it never verifies a
+re-encoding. Verification is `verify_strict` of `ed25519-dalek` 3.0.0 (it refuses small-order keys and `R` values
+and a non-canonical `S`), not libp2p's `PublicKey::verify`, which is not strict.
+
+**Body of blob version 1** (fields in this order; no varints in the framing):
+
+| Field | Encoding | Rules (variant of §4.3.3.7 on refusal) |
+|---|---|---|
+| `node_key` | 32 bytes | A canonical Ed25519 point encoding (decoding then encoding gives the same bytes), not of small order (`NodeKeyNotCanonical`). Its `PeerId` must be in `M(net)` at the reader's log head (`SignerNotMember`) |
+| `issued_at` | u64 BE, Unix seconds | `start(e) - W - skew <= issued_at` (`OutsideEpoch`); `issued_at <= now + skew` (`IssuedInFuture`) |
+| `ttl` | u32 BE, seconds | `issued_at + ttl <= end(e) + W + skew` (`OutsideEpoch`; checked arithmetic, an overflow is `OutsideEpoch`); `now < issued_at + ttl` (`Expired`) |
+| `addresses` | u8 count, 1 to **8**; each entry u8 length, 1 to **32**, then the binary multiaddr | **Shape: exactly one of** `/ip4/<a>/tcp/<port>`, `/ip6/<a>/tcp/<port>`, `/ip4/<a>/udp/<port>/quic-v1`, `/ip6/<a>/udp/<port>/quic-v1`, `<port>` not 0; no `/p2p` (the key is `node_key`), no DNS name, no other component. A `/p2p-circuit` component gives `AddressRelayed`, checked before the shape; anything else outside the shape, or bytes that differ after decoding and re-encoding (minimal varints, fixed order, big-endian port, fixed-width address), gives `AddressNotCanonical`; bytes that do not parse give `AddressMalformed`. **Address class:** the refusals of `client_addresses` in §4.3.3.1 (port 0, unspecified, loopback, multicast, IPv4 broadcast, link-local, IPv4-mapped IPv6) give `AddressNotRoutable`; private ranges stay allowed. **Order:** strictly ascending bytewise (`AddressesNotSorted`, `AddressesDuplicate`). Count 0 gives `NoMemberAddress`, more than 8 `TooManyAddresses`, an entry length of 0 `EmptyListEntry`, above 32 `AddressTooLong` |
+| `capabilities` | §4.3.3.1 | §4.3.3.1 |
+| `client_addresses` | §4.3.3.1 | §4.3.3.1; the `Disjoint` rule compares against `addresses` with the shape above |
+| `signature` | 64 bytes | `BadSignature` |
+
+`skew` is the node's maximum clock skew from its validated configuration (§3.6.4, default 5 minutes); `E` and
+`W` are the O1 values of §4.3.3.3.
+
+Reasons:
+
+- **8 x 32 for `addresses`.** The longest entry of the shape is 23 bytes (`/ip6` 17, `/udp` 4, `/quic-v1` 2); the
+  IPv4 TCP form is 8. Eight entries cover IPv4 and IPv6, TCP and QUIC, on two interfaces (LAN and public). 32 is a
+  pre-parse bound above 23, as 128 is for `client_addresses`. Space: `1 + 8 x (1 + 32)` = 265 bytes.
+- **No relayed member address in blob version 1.** A node with no direct address only reads (§4.3.3.6); other members
+  reach it on the connections it opens and through peer exchange (§4.3.1 item 5). Listing a relayed form needs
+  a new blob version.
+- **At least one address.** The record exists to be dialled by members.
+- **QUIC entries when the reader's network has QUIC off** (log skew between nodes) are not refused; the dialer ignores
+  them.
+- **Total size.** Every field of blob version 1 at its cap: `32 + 8 + 4 + 265 + 1 041 + 1 033 + 64` = **2 447
+  bytes**. The envelope cap is **4 094 bytes** (what the padded plaintext holds), which leaves 1 647 bytes for the
+  fields that may still be added before blob version 1 is first released (PS-472 names capacity fields); after the
+  first release a new field needs blob version 2 (§4.3.3.1). The sealed value is exactly **4 125 bytes**, the IPNS record
+  at most **4 290 bytes** (below the 10 240 bytes of S8-5).
+- **Post-quantum note.** An attacker who can break Ed25519 can sign IPNS records for names it has seen, which is the
+  insider's overwrite power (ADR 0010 §2.3.9), for one epoch at a time; it cannot seal without the network key, so readers
+  refuse its values (`SealOpenFailed`). §3.12.6 keeps this record classical.
+
+#### 4.3.3.6 Publishing (R2; O1)
+
+1. **Who.** A node with at least one direct member address of the shape of §4.3.3.5. A node without one only reads.
+2. **When.** Once per epoch, at a random time in the last `W` of the previous epoch (so readers find the new names at
+   the boundary), or at once when it joins or starts in the middle of an epoch; again when its addresses change; and
+   a refresh that re-puts the identical bytes every republish interval (O1; below the 48 h maximum record age of the
+   Amino servers, S8 sources, and below `E`).
+3. **Slot choice.** The node reads the K names of the target epoch and picks, uniformly at random, a **free** slot: no
+   record; or a record that fails a check of §4.3.3.7; or a valid record whose signer is no longer in `M` or that has
+   expired; or its own record. A slot with a valid, unexpired record of another current member is **not free**. A slot
+   whose sequence number is above the honest maximum `H` (item 4) is **frozen** for this epoch. If no slot is free,
+   the node does not publish; it stays reachable through the other layers of §4.3.1. After a put it reads the
+   slot back; if another member's valid record holds it (two nodes chose it at once), it moves to another free slot,
+   inside its seal budget. If the read-back shows neither its own record nor a valid record of another member (the
+   servers refused the put as an `old record`, or a record that fails §4.3.3.7 with a sequence number between the
+   writer's and `H` holds the slot), the slot is **blocked** for the epoch: the node picks another free slot inside
+   `S_max` and counts the blocked slot for the detection of §4.3.3.9, like a frozen one.
+4. **Sequence numbers.** `seq = max(previous seq of this node for this name + 1, milliseconds since start(e) - W)`.
+   Writes for epoch `e` happen between `start(e) - W` and `end(e)`, so an honest `seq` is at most
+   `H = (E + W + skew) x 1000 + S_max`. A reader refuses a record above `H` (`SequenceOutOfRange`) and a writer
+   treats its slot as frozen. An honest node never raises `seq` to win a slot, so it can never freeze one.
+5. **Seal budget.** At most `S_max` seals per node and epoch (O1). A node that reaches it stops publishing for the
+   epoch.
+6. **Validity.** The IPNS `Validity` is `issued_at + ttl`, and `issued_at + ttl <= end(e) + W`.
+7. **Rotation.** §4.3.3.8.
+
+#### 4.3.3.7 Reading: order of checks and the typed error (R4)
+
+**What is read.** The K names of the current epoch, and during the first `W` of an epoch also the K names of the
+previous one; all names of one read go through one Amino session (§4.3.3.9). Per name the reader evaluates at most `Q`
+records received for it (O1; recommended 20, the bucket size of the Amino servers, S8 sources), and it may stop as
+soon as it has enough usable peers for the bootstrap (PS-900).
+
+**Order.** Each record goes through these checks in order. The first failure ends the record: it is skipped and
+counted (one metric per variant; a log line names the variant and the slot index, never content or an address).
+Nothing from the record is used before step 13 passes. Every failure is a variant of one typed error,
+`EnvelopeError`, whose variants carry no field: no record content, no key.
+
+| Step | Check | Variant(s) |
+|---|---|---|
+| 1 | The IPNS record is at most 4 290 bytes, the largest record of §4.3.3.4, before any parsing (Amino servers allow 10 240, S8-5; nothing larger than 4 290 is valid here) | `IpnsRecordTooLarge` |
+| 2 | Strict IPNS parse: only fields 8 and 9, each exactly once, minimal varints, a 64-byte signature; `data` is DAG-CBOR with exactly the five keys of §4.3.3.4 in order, minimal integers, no duplicate key, `ValidityType` 0, a 30-byte RFC 3339 UTC `Validity`; nothing left over | `IpnsRecordNotCanonical` |
+| 3 | The V2 signature over `"ipns-signature:" \|\| data` verifies under `N(e,s)`, the name the reader asked for (never a key taken from the record) | `IpnsSignatureInvalid` |
+| 4 | `now` is before `Validity`; `Sequence <= H` (§4.3.3.6) | `IpnsRecordExpired`, `SequenceOutOfRange` |
+| 5 | `Value` is exactly 4 125 bytes; its first byte is a known blob version (1) | `SealedValueWrongSize`, `UnknownFormatVersion` |
+| 6 | AES-256-GCM opens under `seal_key(e)` with the AAD of §4.3.3.4 | `SealOpenFailed` |
+| 7 | Plaintext: the length prefix is 1 to 4 094 (0 gives `EnvelopeTruncated`: no envelope can be empty; above 4 094 `EnvelopeTooLarge`); every padding byte is zero | `EnvelopeTruncated`, `EnvelopeTooLarge`, `PaddingNotZero` |
+| 8 | Envelope structure, before any allocation or copy: every count and length within its cap, no field cut short, no byte left after the signature. A zero-length entry of `addresses` or `client_addresses` gives `EmptyListEntry`; a capability of length 0 or 1 gives `CapabilityTooShort` (its minimum is 2, §4.3.3.1) | `EnvelopeTruncated`, `EmptyListEntry`, `NoMemberAddress`, `TooManyAddresses`, `AddressTooLong`, `TooManyCapabilities`, `CapabilityTooLong`, `CapabilityTooShort`, `TooManyClientAddresses`, `ClientAddressTooLong`, `TrailingBytes` |
+| 9 | `node_key` is a canonical point, not of small order | `NodeKeyNotCanonical` |
+| 10 | `verify_strict` of the signature over the signed message of §4.3.3.5 | `BadSignature` |
+| 11 | Alphabet and canonical form, field by field: `addresses` (parses, not relayed, shape, identical re-encoding, class, strict order), then `capabilities` and `client_addresses` as in §4.3.3.1 (with `Disjoint` against `addresses`) | `AddressMalformed`, `AddressRelayed`, `AddressNotCanonical`, `AddressNotRoutable`, `AddressesNotSorted`, `AddressesDuplicate`, `CapabilityNotProtocolId`, `CapabilitiesNotSorted`, `CapabilitiesDuplicate`, `ClientAddressMalformed`, `ClientAddressRelayed`, `ClientAddressNotCanonical`, `ClientAddressNotRoutable`, `ClientAddressesNotSorted`, `ClientAddressesDuplicate`, `ClientAddressAlsoMember` |
+| 12 | Epoch window first (it also excludes an overflow), then the future, then expiry (§4.3.3.5) | `OutsideEpoch`, `IssuedInFuture`, `Expired` |
+| 13 | The `PeerId` of `node_key` is in `M(net)` at the reader's log head (§4.2.3) | `SignerNotMember` |
+
+**After the checks.** When several valid records carry the same `node_key`, the reader keeps the one with the highest
+(`issued_at`, `seq`). What it hands to the dialer is (`PeerId`, `addresses`, `capabilities`, `client_addresses`); the
+dialer adds `/p2p` itself and dials only `PeerId`s in `M` (§4.2.3 rule 4). Rendezvous records never add to `M`.
+
+**Why this order.** Steps 1 to 5 cost no secret-key work, and someone without the network key reaches at most step 3
+(one Ed25519 verification), because it cannot sign for `N(e,s)`. Steps 6 to 13 are reached only with a valid name
+signature, that is by a member or by someone holding a leaked network key. The signature (step 10) is checked over
+the received bytes, before the canonical-form checks (step 11), which then make those bytes the only encoding of the
+decoded value (§4.3.3.1); the security review of PS-356 found both orders safe.
+
+#### 4.3.3.8 Network key rotation: old names retired (R7)
+
+When a node applies the governance operation that rotates the network key (§4.6), in the same step it:
+
+1. drops `PRK` and every key derived from the old network key (zeroized), cancels every scheduled publish and refresh
+   under them, and stops reading the names of the old key;
+2. derives the new key schedule and publishes for the current epoch under the new names (§4.3.3.6, a fresh slot choice);
+3. never derives names from any key other than its current one, and keeps no list of old keys for rendezvous.
+
+Old records are not overwritten (any holder of the old key could freeze them anyway). They are no longer refreshed and
+disappear at their `Validity`, at most `end(e) + W`, and at the latest when the Amino servers drop them (48 h).
+
+- **Expelled node** (it keeps the old key): it can read the old names and see the records of nodes that have not yet
+  applied the rotation; once a node applies it, that node's next addresses are published only under the new key. The
+  window is the time the rotation takes to reach each node. It can also write the old names, which only nodes still
+  on the old key read.
+- **Stale node** (it missed the rotation, §4.2.5): it reads and writes the old names, where it finds only other
+  stale nodes and possibly the expelled node, which its gate admits only while its log lacks the revocation.
+  **Residual (low):** an expelled node can follow a stale node's address changes until the stale node recovers.
+  Rendezvous adds no new connection path: the expelled node is already in the stale node's peer cache. Recovery is
+  the one of §4.2.5 (open point for the governance design, M3).
+
+#### 4.3.3.9 Who publishes and reads, from which identity (O2), and detection of frozen slots (O3)
+
+**O2, decided (security-lead).**
+
+- A private network's names are published and read by a **dedicated libp2p swarm per private network and per
+  session**. A session is one of: a publish (the read of the K names for the slot choice, the put and the read-back,
+  all in the same session), a refresh (one re-put), or one read of an epoch's names. It has a **fresh random Ed25519
+  key per session**, made in memory by the library and dropped with the swarm (ADR 0013 row 18; the key protects
+  nothing, so it is not hedged). It is never the per-network key (§4.2.1), never the public-instance key,
+  never derived from any secret, and never shared by two networks or two sessions.
+- The swarm runs Kademlia in **client mode** (never server mode, never announces the Kademlia protocol), has **no
+  listen address**, no relay reservation, no mDNS, and pushes no address with Identify; if Identify runs, it sends no
+  listen address and the library's default agent string, nothing that names Pigeon. It uses the embedded bootstrap
+  list and the settings of §4.3.3.12. It is a separate swarm: no private-network behaviour, gate or handler is reachable
+  through it.
+- One session never reuses another session's swarm or key. This is by analogy with ADR 0018 §3.1 item 4 (one swarm per
+  client connection, no redial; that ADR is Proposed). Its "one connection per node" does not carry over: an Amino
+  session dials many servers under its one key, and what is bounded is the key's lifetime (one session), not the
+  number of connections.
+
+**O3, detection (decided, security-lead).**
+
+- **Detection.** A node that finds every slot of its network frozen or failing for two consecutive epochs raises a
+  network-health event for its owner (a metric and one log line with counts only; PS-900, slice M2.4). The IPNS signature is made with a
+  shared key, so the event cannot name the member; an envelope that verifies does name its signer, which the owner can
+  report to the administrators. The UI of that event is PS-1080 (slice M3; ADR 0010 §5).
+
+#### 4.3.3.10 Costs
+
+Formulas (`K`, `Q`, `S_max` and the intervals are O1 values):
+
+- **Reader, per lookup:** `n = K x (1 or 2 epochs)` names; at most `n x Q` records evaluated. A record forged by
+  someone without the network key costs at most a parse of 4 290 bytes and one Ed25519 verification (steps 1 to 3);
+  a member's record at most two Ed25519 verifications, one AES-256-GCM open of 4 112 bytes and at most 32 multiaddr
+  decodes (8 `addresses` and 8 `client_addresses` entries, each decoded once to check it and once more in canonical
+  form for the `Disjoint` comparison). Bound per lookup: `2 x n x Q` verifications and `n x Q` opens. With the recommended K = 16, Q = 20 and
+  two epochs: 640 records, at most 1 280 verifications and 640 opens. Bytes: at most `n x Q x 4 290`, about 137 KB
+  when each of 32 names returns one record.
+- **Publisher, per epoch:** one read of the K names (slot choice), one put of at most 4 290 bytes to the about 20
+  closest servers (a full walk, p95 16.7 to 22.4 s, S8-6, in the background), at most `S_max` seals; a refresh
+  re-puts the same bytes every republish interval.
+- **Amino:** per network at most `K x 4 290` bytes per epoch, on about 20 servers each, two epochs alive at a
+  boundary.
+
+#### 4.3.3.11 Tests and vectors (for PS-899 and PS-900)
+
+**One negative test per `EnvelopeError` variant.** Each starts from a valid record built with real keys (the vector
+below, or one the test builds; no fake crypto), changes one thing, re-signs and re-seals where needed so that only
+the intended check fails, and asserts exactly that variant:
+
+| Variant | Mutation |
+|---|---|
+| `IpnsRecordTooLarge` | a 4 291-byte record (the 4 290-byte record of the vectors passes step 1) |
+| `IpnsRecordNotCanonical` | each of: an extra protobuf field (field 1), field 9 twice, a non-minimal length varint, two CBOR keys swapped, `Sequence` as a non-minimal integer, a duplicate CBOR key, `ValidityType` 1, one byte after `data`; each re-signed by the name key |
+| `IpnsSignatureInvalid` | one bit of `data` flipped; a record signed by `N(e, s+1)` read under `N(e,s)` |
+| `IpnsRecordExpired` | `Validity` equal to `now` |
+| `SequenceOutOfRange` | `seq = H + 1` (and `H` passes); `seq = u64::MAX` |
+| `SealedValueWrongSize` | 4 124 and 4 126 bytes |
+| `UnknownFormatVersion` | first byte 0x02 |
+| `SealOpenFailed` | one tag bit flipped; sealed under `seal_key(e+1)`; AAD with `seq + 1`; AAD with `N(e, s+1)` |
+| `EnvelopeTooLarge` | length prefix 4 095 |
+| `EnvelopeTruncated` (prefix) | length prefix 0 |
+| `PaddingNotZero` | the last padding byte 0x01 |
+| `EnvelopeTruncated` | an address count of 2 with one entry |
+| `NoMemberAddress`, `TooManyAddresses`, `AddressTooLong` | 0 addresses; 9; one entry of 33 bytes (32 passes) |
+| `TooManyCapabilities`, `CapabilityTooLong`, `CapabilityTooShort` | 17 entries; 65 bytes; 1 byte |
+| `TooManyClientAddresses`, `ClientAddressTooLong` | 9 entries; 129 bytes (the 101-byte entry passes) |
+| `TrailingBytes` | one byte after the signature inside the length prefix |
+| `NodeKeyNotCanonical` | a small-order point; a non-canonical encoding (y at least p) |
+| `BadSignature` | one bit of the body flipped; signed by another key; the envelope of slot `s` presented in slot `s+1` and under `seq + 1` (each sealed again under the matching AAD, so that only the signature fails) |
+| `AddressMalformed`, `AddressRelayed`, `AddressNotCanonical` | a cut multiaddr; `/ip4/<a>/tcp/<p>/p2p/<id>/p2p-circuit` (reported before the shape); the `udp` code with a redundant continuation byte, a `/p2p` suffix, a `/dns4` name |
+| `AddressNotRoutable` | each of port 0, `127.0.0.1`, `::`, `fe80::1`, `224.0.0.1`, `::ffff:203.0.113.7`; `10.0.0.1` passes |
+| `AddressesNotSorted`, `AddressesDuplicate` | two entries swapped; one entry twice |
+| `CapabilityNotProtocolId` | an entry without the leading `/` (`pigeon/signal/0`); an entry with a byte outside 0x21 to 0x7E (a space, 0x80) |
+| `CapabilitiesNotSorted` | two entries swapped (`/b`, `/a`); a longer entry before its prefix (`/ab`, `/a`) |
+| `CapabilitiesDuplicate` | the same entry twice in a row |
+| `ClientAddressMalformed` | a cut multiaddr (the `/p2p` multihash shorter than its length byte) |
+| `ClientAddressRelayed` | `/ip4/<a>/udp/<p>/quic-v1/p2p/<id>/p2p-circuit/p2p/<id2>` (reported before the shape) |
+| `ClientAddressNotCanonical` | the two tests required by name in §4.3.3.1: the `udp` code written with a redundant continuation byte; the same address listed twice in two byte forms, which must fail here and never reach the sort check; also a SHA-256 `/p2p` multihash, two `certhash` components, a TCP form |
+| `ClientAddressNotRoutable` | each of port 0, `0.0.0.0`, `127.0.0.1`, `::1`, `169.254.1.1`, `fe80::1`, `224.0.0.1`, `255.255.255.255`, `::ffff:203.0.113.7`; `192.168.1.10` and `fd00::1` pass |
+| `ClientAddressesNotSorted` | two valid entries swapped |
+| `ClientAddressesDuplicate` | one valid entry twice in the same byte form |
+| `EmptyListEntry` | an `addresses` entry of length 0; a `client_addresses` entry of length 0 |
+| `ClientAddressAlsoMember` | a client entry equal to a member entry once `/p2p` is stripped |
+| `OutsideEpoch` | `issued_at = start(e) - W - skew - 1`; `issued_at + ttl = end(e) + W + skew + 1`; `issued_at = u64::MAX` |
+| `IssuedInFuture` | `issued_at = now + skew + 1` |
+| `Expired` | `now = issued_at + ttl` |
+| `SignerNotMember` | a valid key that is not in `M`; the same key after its revocation enters the log |
+
+Also required: (a) **order**, a record with two faults reports the earlier step (at least steps 5 and 6, 7 and 8,
+10 and 11, 11 and 12); (b) **known answers**, the product code reproduces the vectors below, with a planted-change
+control that fails; (c) **publisher**, it never overwrites a valid record of another member, follows the `seq` rule,
+stops at `S_max`, and pads every combination of fields to the same length; (d) **rotation**, after a rotation no
+request for an old name leaves the node; (e) **secret types**, the compile tests of ADR 0010 §2.3.12.
+
+**Vectors.** Inputs: `psk` = `0x07` repeated 32 times; epoch `e` = 20 750 (an example: the vectors take `e` as a
+number and do not depend on `E`); node key seed `0x11` repeated 32 times; `R` = `0x42` repeated 32 times; `seq` =
+7 200 000; `issued_at` = 1 792 803 600; `ttl` = 82 800; addresses `/ip4/203.0.113.7/tcp/4001` and
+`/ip6/2001:db8::7/udp/4001/quic-v1`; capability `/pigeon/signal/0`; client address
+`/ip4/203.0.113.7/udp/4002/quic-v1/p2p/<the node's PeerId>`; IPNS `TTL` 3 600 000 000 000 ns.
+
+| Value | Hex |
+|---|---|
+| `PRK` | `6b1ed2c6952dc03e34eb9a8561d66c4d061e5feb759ce63e2799c1b64ab917ad` |
+| `name_seed(e, 0)` | `f2371df9764c7ca5e2bf57aa9356b9e544faa2201ff97e98d0adc82641a3cd39` |
+| `N(e, 0)` | `d9f903e6fd88d78a5862e7de8ee2b10a65ee47f8b55982bf42265f4cfb828299` |
+| `N(e, 1)` | `d0f82ebb50a4ac32217e1488799e4c6897f8efd6ca0eefdf03ce8c00249b0eb5` |
+| `N(e + 1, 0)` | `7db35151ddf881ce521c9febdc90deae17ae6e754ddcdad6ce74199b3f23ad28` |
+| `N(e, 65 535)` | `d5b746f774b273e846f984bf1a80b28bbca29bece34b8ea823ba15f54feac79e` |
+| `seal_key(e)` | `edd8e7e5c33debc22c1f4b1780d0739b36d90a6dac32f2353fbda73ebc64b001` |
+| `seal_key(e + 1)` | `a800dbff0c70996fba46ef84f2184af5d9b14792146305828256829dd0da25e7` |
+| `nonce_key(e)` | `36c0788a7699fda5c8d795b0f28c6d398d1f2b64b2e48cb53560c6fff0c4ad5f` |
+| `node_key` | `d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737` |
+| envelope signature (slot 0) | `87915e5cef735b75c183a3ed3820d4283ff16f1a08ae7dd826eedb67fba383ebf707ac4920f8c51637c0cd3143e179cf38287da6034fbe40ec571fcd18845303` |
+| envelope | 214 bytes |
+| nonce | `27842cf28b446cf05309a93c` |
+| sealed value (4 125 bytes), SHA-256 | `c7f0441f745168e57e7181af6b7438ab46d5be8908e183c96f899da981908514` |
+| GCM tag | `07bcecf7edfdf0e71568403aa793b2cb` |
+| IPNS record (4 286 bytes), SHA-256 | `7a46cd4554b658f5a8b2ad704c67f350095fa9dc40105c54b5b1a5d307403534` |
+| largest IPNS record | 4 290 bytes |
+
+The full values (every `info`, routing key, the envelope bytes, the signed message, the AAD and the nonce `info`)
+are printed by the generator (ADR 0010 §6). It uses `hkdf` 0.13.0, `sha2` 0.11.1, `ed25519-dalek` 3.0.0 and libsignal's
+`signal-crypto` (the product AES-256-GCM); an independent oracle recomputes every value with Python's `hashlib` and
+`hmac` and the host's OpenSSL 3.6.3 (HKDF, Ed25519, AES), with GHASH, the multiaddr and the CBOR bytes written from
+their specifications: 40 of 40 values equal.
+
+#### 4.3.3.12 Interface and settings for `crates/net`
+
+- A `RendezvousBackend` trait with `publish` and `lookup`, so Mainline/pkarr can slot in. BEP44 mutable items
+  (Ed25519-signed, no namespace validators, about 1 000 bytes of payload in pkarr) fit the sealed-record design
+  directly; their latency was **not** measured.
+- Embed the fallback bootstrap list (the 7 multiaddrs of S8-1, from boxo `autoconf/fallbacks.go` at v0.43.0), make it
+  configurable, **never fetch an AutoConf URL**, and refresh the embedded list with each release.
+- Kademlia: alpha 10, stop reads at the first valid result, publish in the background, tune the connection timeout
+  (a 3 s timeout gave a moderate improvement in the first run), do not wait for a full `bootstrap()` (2 to 3 minutes
+  with alpha 3; a cold lookup answers in under a second).
+- Enable the libp2p `rsa` feature (S8-1). It pulls `ring` into the graph; the architecture guard of ADR 0004 must accept
+  it for `crates/net` when PS-109 turns it on (to be confirmed then).
+- Accept a `get_record` result only after verification (`Node::get_valid` in the spike): results can come from
+  malicious peers. For a private network that verification is the whole order of §4.3.3.7; a second backend (plan B)
+  runs the same checks on its own record format before any content is used.
+- Set the Kademlia maximum packet size explicitly (not a library default), large enough for a 4 290-byte record and
+  its framing, so a library upgrade cannot silently refuse or admit other sizes.
+- Private-network names are published and read only by the per-session Amino swarm of §4.3.3.9, never by the public
+  instance or by a private-network swarm.
 
 ### 4.4 Swarms
 
@@ -4199,7 +4657,7 @@ Finality against a stolen administrator key (finding G1 of [ADR 0011](../adr/001
 
 **The witness key.**
 
-- **Which key.** The node's per-network libp2p identity key (Ed25519): the key that authenticates its Noise and TLS handshakes in that network and whose `PeerId` its admission names (§4.2.1, §4.2.3 rule 6); the same key signs the rendezvous envelope (ADR 0010 §2.3.5). The log therefore pins the witness key at admission already: no second key, no key registration and no binding statement are needed, and nothing new can be revoked separately from membership.
+- **Which key.** The node's per-network libp2p identity key (Ed25519): the key that authenticates its Noise and TLS handshakes in that network and whose `PeerId` its admission names (§4.2.1, §4.2.3 rule 6); the same key signs the rendezvous envelope (§4.3.3.5). The log therefore pins the witness key at admission already: no second key, no key registration and no binding statement are needed, and nothing new can be revoked separately from membership.
 - **No seed derives it.** libp2p generates it from the operating system's generator (ADR 0013 row 18), and the node persists it per network in its data directory (PS-103). No account seed, identity key or administrator secret enters it, so stealing a seed gives no witness.
 - **Who uses it.** Only the node process, by the rules of §4.6.13. No administration action of the node (§4.6, "Of the node") signs, triggers, delays, selects or exports a vote or the key: the owner, honest or a seed holder before a reclaim (§4.6.18 RN5), cannot make the node vote for anything. Requirement on PS-040: no UI-overridable value touches the witness role. A value that only limits connections (§4.5) can starve a witness of peers; that witness then counts as offline, which costs liveness only (R-W10).
 - **Lifetime and revocation.** Witness status lasts as long as the node's membership. It ends with the node's expulsion: the gate closes the node's connections as soon as the expelling entry is on the provisional head (§4.6.15), and the node leaves the counted set from the first counted set after the expelling entry is final. Until then it keeps a governance-only connection (§4.6.15, G1′), so that, if honest, it can still vote, also for its own expulsion. No expiry, no time.
@@ -4241,7 +4699,7 @@ vote = "pigeon.governance-witness.v1"                       -- 28 bytes, node-ke
 - Entry ids are those of §4.6.1: `SHA-256` of the rebuilt signed message, never over a signature. Heights are spine heights (genesis 0). A target that is the genesis entry has 32 zero bytes as its previous id.
 - Size: 197 to 451 bytes signed, plus the 64-byte signature. On the wire a vote is `vote bytes || signature` and nothing else; the receiver decodes, rebuilds the bytes from the decoded values and compares (§3.9.1).
 - The vote binds the network, the voter, both entry ids, both heights, both epochs and the target's position (its parent). A vote copied to another network, epoch, height or position fails its signature.
-- Ed25519 signatures are deterministic (RFC 8032): signing the same vote twice gives the same bytes, so there is no randomness that a signer could grind. Verification is `verify_strict` of `ed25519-dalek` (it refuses small-order keys and `R` values and a non-canonical `S`), as ADR 0010 §2.3.5 does, never libp2p's non-strict `PublicKey::verify`; one vote has exactly one valid encoding. Signing and verification sit where the rendezvous envelope's do (ADR 0010 §2.3.5; verification in `pigeon-crypto`, ADR 0004).
+- Ed25519 signatures are deterministic (RFC 8032): signing the same vote twice gives the same bytes, so there is no randomness that a signer could grind. Verification is `verify_strict` of `ed25519-dalek` (it refuses small-order keys and `R` values and a non-canonical `S`), as §4.3.3.5 does, never libp2p's non-strict `PublicKey::verify`; one vote has exactly one valid encoding. Signing and verification sit where the rendezvous envelope's do (§4.3.3.5; verification in `pigeon-crypto`, ADR 0004).
 - No time, no seal list, no base and no free field: which witness set a vote counts over follows from its target alone (J2), so a voter that believes in a stale state cannot choose an older set.
 
 **Verification order, cheapest first:**

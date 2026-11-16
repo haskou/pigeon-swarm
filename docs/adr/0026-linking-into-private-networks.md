@@ -134,7 +134,7 @@ transfer by the user inside the LV10 window (10 minutes), a screen on each devic
 ### 3.5 Option H (recommended; chosen by the user on 2026-10-25): client-endpoint hints inside the provisioning
 
 **How.** The existing device copies into the provisioning payload, per private network of the account, the
-client-endpoint addresses of a few nodes it has used for that network, in the exact form that ADR 0010 §2.3.1 fixes
+client-endpoint addresses of a few nodes it has used for that network, in the exact form that spec §4.3.3.1 fixes
 for `client_addresses`. The new device dials them like any client dials a node, with a fresh key per connection.
 This is spec §4.3.1 layers 1 and 2 applied to the account's own device: the existing device's known nodes, handed over
 inside a message that is authenticated to the existing device (ADR 0025 N2, N5). Nothing else is carried: no PSK, no
@@ -163,7 +163,7 @@ recently with success, and **at least two distinct nodes per network** when it k
 peer id, so its QUIC and WebRTC-direct addresses count as one node): so the new device can send class U and class N to
 different nodes (4.4, spec §4.5.12, Q3). The source is the device's known nodes: the addresses the user pasted or scanned (spec §4.3)
 and, once card PS-030 lands, its peer cache (spec §4.3.1 item 1). It includes an address only if it passes every rule
-of ADR 0010 §2.3.1 for a `client_addresses` entry (product shape: QUIC-v1, or WebRTC-direct with exactly one
+of spec §4.3.3.1 for a `client_addresses` entry (product shape: QUIC-v1, or WebRTC-direct with exactly one
 `certhash`; canonical bytes; refused address classes; Ed25519 identity `/p2p`), and it includes both shapes of a node
 when it knows both. A network for which it knows no address is left out; a network for which it knows one node is listed with that node
 (the linking can finish, 4.4). The recency decides **which** addresses enter the set; the encoding then forces
@@ -190,7 +190,7 @@ unchanged. Every integer is one byte; there are no varints.
 | 1 | `address_count` | 1 to 8 |
 | then, `address_count` times: | | |
 | 1 | `address_length` | 1 to 128 |
-| m | `address` | a binary multiaddr under every rule of ADR 0010 §2.3.1 for one `client_addresses` entry; strictly ascending bytewise within the network |
+| m | `address` | a binary multiaddr under every rule of spec §4.3.3.1 for one `client_addresses` entry; strictly ascending bytewise within the network |
 
 - **One encoding.** The payload is exactly `87 + sum of entry lengths + trailer length` bytes; the zero run that
   follows belongs to the padding layer (spec §3.8.7). A writer builds each list from a set; a reader never sorts,
@@ -207,7 +207,7 @@ unchanged. Every integer is one byte; there are no varints.
 - **Size.** At most `1 + 64 x (1 + 255 + 1 + 8 x 129)` = **82 497 bytes** (64 = `MAX_NETWORKS`, the most networks an
   `IdentityDoc` lists; the worst case is a private-only account with 64 private networks, and 63 when the public one is
   listed). A typical account with two private networks and a 32-byte network id writes at most
-  `1 + 2 x (1 + 32 + 1 + 8 x 102)` = 1 701 bytes (102 = the longest product address of ADR 0010 §2.3.1, 101 bytes,
+  `1 + 2 x (1 + 32 + 1 + 8 x 102)` = 1 701 bytes (102 = the longest product address of spec §4.3.3.1, 101 bytes,
   plus its length byte).
 - **Room.** The trailer is built **before** the grants are chosen: the existing device writes the trailer first in its
   plan, then fills the remaining room with grant entries, and the entries that do not fit follow after step 4 as
@@ -241,8 +241,8 @@ that cannot finish.
 ### 4.4 The new device: N3 and a new step N9
 
 - **N3** (spec §3.8.8) parses the trailer with the rest of the payload, strictly: the counts, the network order,
-  each `network_id` in the frame's `IdentityDoc` and not the public network id (value to be fixed in the spec, 4.2), each address under ADR 0010 §2.3.1 (with the same parser, so the
-  negative tests of ADR 0010 §2.3.11 cover it). Any failure refuses the whole blob, as for a malformed grant. The
+  each `network_id` in the frame's `IdentityDoc` and not the public network id (value to be fixed in the spec, 4.2), each address under spec §4.3.3.1 (with the same parser, so the
+  negative tests of spec §4.3.3.11 cover it). Any failure refuses the whole blob, as for a malformed grant. The
   addresses stay in the `Zeroizing` plaintext with the rest until N8; they are not secret, but nothing of a refused
   provisioning may be stored, shown or logged (ADR 0025 N6).
 - **N9. Where the new device sends** (new; before the reply of spec §3.8.9, after the user confirmed the safety
@@ -277,8 +277,8 @@ that cannot finish.
 
 | # | Value | Value and source |
 |---|---|---|
-| HV1 | addresses per network | at most 8: the `client_addresses` cap of ADR 0010 §2.3.1 (derived) |
-| HV2 | address bytes | 1 to 128, product shape: ADR 0010 §2.3.1 (derived) |
+| HV1 | addresses per network | at most 8: the `client_addresses` cap of spec §4.3.3.1 (derived) |
+| HV2 | address bytes | 1 to 128, product shape: spec §4.3.3.1 (derived) |
 | HV3 | networks in the trailer | at most the networks of the frame's `IdentityDoc` other than the public network: at most 63 when it lists the public network, 64 otherwise (`MAX_NETWORKS`, PS-020 Q1) (derived) |
 | HV4 | which addresses enter the set | most recent successful connection first, with at least two distinct nodes per network when known (derived from spec §4.3.1 item 1 and spec §4.5.12, Q3); the encoding then orders them bytewise, which does not matter for security |
 | HV5 | nodes the new device keeps per network | at most 2, distinct `PeerId`s: one for class U, one for class N (spec §4.5.12, Q3) (derived) |
@@ -325,8 +325,8 @@ today (threat model §2.6).
 | H-T1 | Public node of the code | learns the account's private nodes from the provisioning | encrypted to the temporary identity; constant 258 048 bytes (LV8) | nothing learned |
 | H-T2 | Someone who saw the code and sends a provisioning of its own account (ADR 0025 T12) with hints to its own nodes | steers the new device's first connections to attacker nodes | N4, N5, N6 refuse before N9; a lone racer is caught at the safety number, before N9 dials anything | no dial happens before the user confirmed the right account |
 | H-T3 | A compromised existing device | lists attacker nodes as the account's gateways | the new device authenticates each node by its `/p2p` peer id; a node of the wrong network cannot serve the account's records (they are signed, ADR 0014) and the new device's own requests are those of any client | a compromised existing device already holds the seed; nothing is worse |
-| H-T4 | Anyone | a malformed trailer (bad counts, oversized length, wrong order, unknown network, the public network id, non-canonical or relayed address) | caps before allocation; strict parse with the ADR 0010 §2.3.1 parser, public network id refused (4.2); any failure refuses the blob | refused; nothing stored or logged |
-| H-T5 | A trailer that lists LAN or RFC 1918 addresses | makes the new device dial inside its LAN | only an authenticated provisioning of the confirmed account can carry it; ADR 0010 §2.3.1 allows private ranges on purpose (LAN-only networks) | at most 8 authenticated dials per network, each with a fresh key (as the ADR 0010 §2.3.2 residual) |
+| H-T4 | Anyone | a malformed trailer (bad counts, oversized length, wrong order, unknown network, the public network id, non-canonical or relayed address) | caps before allocation; strict parse with the spec §4.3.3.1 parser, public network id refused (4.2); any failure refuses the blob | refused; nothing stored or logged |
+| H-T5 | A trailer that lists LAN or RFC 1918 addresses | makes the new device dial inside its LAN | only an authenticated provisioning of the confirmed account can carry it; spec §4.3.3.1 allows private ranges on purpose (LAN-only networks) | at most 8 authenticated dials per network, each with a fresh key (as the ADR 0010 §2.3.2 residual) |
 | H-T6 | A node named in the trailer that is no longer reachable, has another key, or has been expelled from the network | the new device reaches nobody, or reaches a node that no longer serves the network | the `/p2p` check proves only that the node holds the key the existing device saw; it does **not** prove current membership (an expelled node keeps its key, and a client cannot verify membership); option M fallback (N9) | an unreachable or re-keyed node: linking fails closed, no reply, everything wiped (H-R2). An expelled node that still answers: residual H-R5 |
 | H-T7 | Thief of the new device after linking | learns the account's private nodes | — | the same as the thief of any device of the account (threat model §2.6): addresses, not credentials |
 
@@ -338,7 +338,7 @@ today (threat model §2.6).
 - **PS-608 (sdk-engineer, the flow; on top of PS-024, Done).** The payload builder writes the trailer first and the
   grants in the remaining room (4.2); check E7a (4.3); N3 parses the trailer (4.4); step N9 with its fallback
   (4.4); tests (section 7, item 7).
-- **ADR 0010 §2.3.1 parser.** H reuses the `client_addresses` entry parser (shape, class, canonical bytes). If PS-608
+- **Spec §4.3.3.1 parser.** H reuses the `client_addresses` entry parser (shape, class, canonical bytes). If PS-608
   runs before the rendezvous card (PS-030) builds it, PS-608 builds that parser where PS-030 can reuse it, in
   `crates/net`, so the two never diverge (requirement on the scheduling, not a new rule).
 - **Cost of H:** card PS-608, 3 points on the board (a length-prefixed section, one check, one step, their tests); no node
@@ -348,7 +348,7 @@ today (threat model §2.6).
 ## 7. Custom-construction checklist for the security lead
 
 1. One encoding: fixed one-byte counts and lengths, no varints, strict order of networks and of addresses, exact
-   payload length, canonical multiaddr bytes by decode and re-encode (ADR 0010 §2.3.1) (4.2).
+   payload length, canonical multiaddr bytes by decode and re-encode (spec §4.3.3.1) (4.2).
 2. Every count and length is checked against its cap before anything is allocated or copied (4.2).
 3. A trailer network must be listed in the `IdentityDoc` that the provisioning frame carries and that N2 verified;
    nothing is accepted for a network outside the account (4.4).
@@ -421,7 +421,7 @@ D1 (8.1); the table that mapped each card requirement is in git 79d8b74.
 ## 11. References
 
 - Spec `docs/architecture/v1-design.md` §3.2, §4.2, §4.3, §4.3.1, §4.5, §4.6, §4.8.
-- Spec §4.2.1, §4.2.3, §4.2.8 (clients and the membership gate); ADR 0010 §2.3.1, §2.3.2 (`client_addresses`, O6);
+- Spec §4.2.1, §4.2.3, §4.2.8 (clients and the membership gate); spec §4.3.3.1; ADR 0010 §2.3.2 (`client_addresses`, O6);
   ADR 0014 §2.4; ADR 0018 §1, §3.1, O8; spec §4.5.3, §4.5.5 and §4.5.12; spec §3.8.6 to §3.8.9, §3.8.12; spec §4.8; ADR 0025 §2.13, §2.14, R6, R7.
 - `crates/proto/src/identity_records/limits.rs` (`MAX_NETWORKS` = 64, `MAX_NETWORK_ID_BYTES` = 255).
 

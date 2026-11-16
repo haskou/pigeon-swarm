@@ -10,7 +10,7 @@
   §4.6.1 to §4.6.8 are the governance log it extends; §4.2 (membership gate), §4.3 (64 KiB control-plane messages), §4.5
   (request rate), §4.8 (what each actor learns), §7.3 (attacks that must fail).
 - Related: ADR 0011 §2.7 (finding G1, Exploits A and B, "Requirements on PS-552", tests); ADR 0022 and spec §3.7 (seals);
-  ADR 0023 and spec §4.6.18 (reclaim, replacement, addition proofs); spec §4.2.1 to §4.2.5 (per-network key, membership gate); ADR 0010 §2.3.5 (node key signs the
+  ADR 0023 and spec §4.6.18 (reclaim, replacement, addition proofs); spec §4.2.1 to §4.2.5 (per-network key, membership gate); spec §4.3.3.5 (node key signs the
   rendezvous envelope, `verify_strict`); spec §3.13.10 and [A19] (`NODE_KEY_SIGNING_DOMAINS`); ADR 0013 row 18;
   threat model `docs/security/threat-model.md` §2.6 and §2.8.
 - Custom construction: **yes**. New: the witness vote and the head message (signed objects of the node key), the
@@ -634,7 +634,7 @@ The two checkers behind §2.3 and §2.4 were throwaway scripts, not artifacts. W
 counting checker A.1, the delivery model A.2 and the directed restore check A.3) is in
 `internal/spikes/W-S-witness-finality-inputs.md`. The rules they check are in spec §4.6.12 to §4.6.14.
 
-Model v3.1 generates seal-needing entries but states no seal-drop condition, so the rebuild models seal keeping as spec §4.6.14 states it. A counterexample amends this ADR before PS-563 builds it. No other spike is needed: the vote uses Ed25519 `verify_strict` as ADR 0010 §2.3.5 already does, and the domain rules of [A19] already have tests.
+Model v3.1 generates seal-needing entries but states no seal-drop condition, so the rebuild models seal keeping as spec §4.6.14 states it. A counterexample amends this ADR before PS-563 builds it. No other spike is needed: the vote uses Ed25519 `verify_strict` as spec §4.3.3.5 already does, and the domain rules of [A19] already have tests.
 
 ## 9. References
 

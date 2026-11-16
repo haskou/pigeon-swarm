@@ -434,4 +434,4 @@ Amended 2026-11-13 by PS-1199: rewritten in the standard form; the values moved 
 Amended 2026-11-08 by PS-1092: section 7 item 9 (hybrid key exchange on the transport) and PQ-18 into v1.
 Amended 2026-11-09 by PS-1060: the signer refuses a PQ key not paired with its identity key (spec §3.12.6).
 Amended 2026-11-11 by PS-971: proof of an identity conflict (2.8; spec §3.10.2 and §3.12.6).
-Amended 2026-11-01 by PS-480: registry row V19, the rendezvous blob version (ADR 0010 §2.3.1 confirmed by the technical director).
+Amended 2026-11-01 by PS-480: registry row V19, the rendezvous blob version (spec §4.3.3.1 confirmed by the technical director).

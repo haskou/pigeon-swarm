@@ -495,7 +495,7 @@ Rules:
 
 The tier is the high nibble (`0x0_` T0, `0x1_` T1, `0x2_` T2) for readability only: the reader matches the
 whole byte against this table and refuses anything else. The web factor kinds (passkey PRF, non-extractable
-WebCrypto key; ADR 0005 G3) are not assigned here: card PS-186 adds them to this table by amendment.
+WebCrypto key; spec §2.2.2 G3) are not assigned here: card PS-186 adds them to this table by amendment.
 
 Rules:
 1. **`factor = HKDF-SHA256(salt = none, IKM = raw, info = label, L = 32)`.** "No salt" is RFC 5869's string of

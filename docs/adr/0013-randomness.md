@@ -358,7 +358,7 @@ is used.
   - **Worker host.** The page-side code that owns the crypto Worker treats any trap or uncaught error of
     that Worker (`error` event, a `WebAssembly.RuntimeError`) as fatal: it calls `worker.terminate()`, which drops
     the Worker's memory, and shows a fixed error with no detail; it never restarts crypto work in the same Worker
-    (ADR 0005 gate G6, which already puts all cryptography in a dedicated Worker).
+    (spec §2.2.2 gate G6, which already puts all cryptography in a dedicated Worker).
 - **Outside `pigeon-crypto`** (row 12, `crates/node/src/nonce_source.rs`, until PS-240 moves it onto the `pigeon-crypto` API). The `SysRng`
   error is mapped to a typed error that carries no bytes (`NonceSourceError`), the buffer is
   discarded, no fallback generator is tried, and the error is **fatal for the process**: the node logs the fixed

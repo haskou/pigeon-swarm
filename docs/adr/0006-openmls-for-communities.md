@@ -89,7 +89,7 @@ S4 found it fit, with the conditions of 2.6. The alternatives named by S4 stay a
 - **Web**: the upstream crate does not build for wasm32. Communities on the web need an own `StorageProvider`
   over the `store` trait (about 72 mechanical methods, `openmls_memory_storage` as the model: S4 option B) or a
   snapshot to encrypted IndexedDB (option C, whole state rewritten on each change, fine for small groups only).
-  The choice is made with the web `store` adapter (ADR 0005 gate G4); until then communities are desktop-only.
+  The choice is made with the web `store` adapter (spec §2.2.2 gate G4); until then communities are desktop-only.
 
 ### 2.4 Credential binding to the libsignal identity (custom construction)
 

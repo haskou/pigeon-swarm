@@ -253,7 +253,7 @@ Rules:
 
 ### 4.6 Web (lowest priority, D1)
 
-Unchanged by this ADR: ADR 0005 gates G1 to G6 own it. Release artifact: the `dx build --platform web --release`
+Unchanged by this ADR: the gates G1 to G6 of spec §2.2.2 (reasons: ADR 0005) own it. Release artifact: the `dx build --platform web --release`
 output as one reproducible tarball (digest published, ADR 0007 T8 and PS-105 pins), served by the node (spec §0) or
 any host the user trusts; the spec §9 warning stays: the origin that serves the code is the trust anchor, so a
 published digest and a verify script matter more here than anywhere. No store.

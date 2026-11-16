@@ -304,15 +304,15 @@ that the `png` encoder with default settings writes exactly `IHDR`, `IDAT`, `IEN
 **How it is enforced, in order (the first is the real boundary).**
 
 1. **A webview policy (the client card F4 proves it per engine).**
-   - *Web build.* The server sends a CSP that, next to the `script-src` of ADR 0005 G6, limits images to our own
+   - *Web build.* The server sends a CSP that, next to the `script-src` of spec §2.2.2 G6, limits images to our own
      origin and to the `blob:` URLs the client makes from a `DisplayPng`: `img-src 'self' blob:` (`data:` only if
      the client card shows a need, and then it is a known widening: CSP cannot restrict the MIME type of a `data:`
      URL), on a baseline of `default-src 'none'` with `connect-src` (only the node and bootstrap origins ADR 0005
      needs, listed, no wildcard) and `form-action 'none'` explicit, `media-src 'none'`, `object-src 'none'`,
      `frame-src 'none'`, `font-src 'self'`, `base-uri 'none'`, and
-     `style-src` without remote origins (so no `url()` can load anything). **ADR 0005 G6(b) names `script-src`,
+     `style-src` without remote origins (so no `url()` can load anything). **Spec §2.2.2 G6(b) names `script-src`,
      Trusted Types and COOP/COEP only; it must also send these directives, and its header test ("fails when a header
-     is missing or weaker") must cover them.** ADR 0005 is the web card's (PS-072); this ADR does not edit it and the
+     is missing or weaker") must cover them.** The gate is the web card's (PS-072); this ADR does not edit it and the
      producer adds the item (follow-up F6).
    - *Desktop builds.* The document is served by our own custom protocol handler, so it carries the same CSP (as a
      header from the handler, or as a `<meta>` tag where an engine ignores the header). In addition a **request
@@ -490,7 +490,7 @@ format, and it leaves these doors open:
   orientation, scaling, quality search, hostile corpus, wasm memory measurement (sdk-engineer, 5); F4 client:
   `DisplayPng`-only image component, the webview policy and its client test (CSP, desktop request filter, renderer
   allow-list, section 2.6), the source scan, worker for the sender job (client-engineer, 5);
-  F5 security review of the SIMD layer and the fuzz results (security-lead, 2; card PS-355); F6 extend ADR 0005 G6(b) and its
+  F5 security review of the SIMD layer and the fuzz results (security-lead, 2; card PS-355); F6 extend spec §2.2.2 G6(b) and its
   header test with the image directives of section 2.6, with PS-072 (technical-director, 1).
 
 ## 5. Questions that need an answer
@@ -574,7 +574,7 @@ commands and results are here). Nothing was added to the workspace.
 | Date | Card | Change |
 |---|---|---|
 | 2026-10-24 | PS-302 | ADR written; status Proposed |
-| 2026-10-24 | PS-302 (rework, security-lead review) | M1: source WebP is parsed by our own RIFF walker and IC2 reads the inner `VP8 `/`VP8L` dimensions, equal to the `VP8X` canvas, before `image-webp` exists (IC2, section 2.5, corpus). M2: IC7 gets a webview policy as its real enforcement (CSP `img-src`, desktop request filter, renderer allow-list, client test; ADR 0005 G6 and ADR 0016 cross-referenced), the type and the scan become the second line (section 2.6). L1: caps count the native decoder buffer plus the RGB8 copy, allowed peak 7 B/px, PNG read with `STRIP_16` (IC2, section 2.5). L2: `DisplayPng::from_checked_bytes` as a second constructor. L3: zero pad byte in IC4. L4: PNG text and `iCCP` chunks ignored. L5: Phase 3 attachments as a role (section 2.9). L6: new IC11, bounded decoding per view (section 2.4). INFO: ADR 0016 §2.5 is met header-first. New values marked proposed; Q2 and Q3 reworded; follow-ups F4 and F6 |
+| 2026-10-24 | PS-302 (rework, security-lead review) | M1: source WebP is parsed by our own RIFF walker and IC2 reads the inner `VP8 `/`VP8L` dimensions, equal to the `VP8X` canvas, before `image-webp` exists (IC2, section 2.5, corpus). M2: IC7 gets a webview policy as its real enforcement (CSP `img-src`, desktop request filter, renderer allow-list, client test; spec §2.2.2 G6 and ADR 0016 cross-referenced), the type and the scan become the second line (section 2.6). L1: caps count the native decoder buffer plus the RGB8 copy, allowed peak 7 B/px, PNG read with `STRIP_16` (IC2, section 2.5). L2: `DisplayPng::from_checked_bytes` as a second constructor. L3: zero pad byte in IC4. L4: PNG text and `iCCP` chunks ignored. L5: Phase 3 attachments as a role (section 2.9). L6: new IC11, bounded decoding per view (section 2.4). INFO: ADR 0016 §2.5 is met header-first. New values marked proposed; Q2 and Q3 reworded; follow-ups F4 and F6 |
 | 2026-10-24 | PS-302 (fix before QA, security-lead approval) | 1: source WebP native size is 4 B/px if any alpha indicator is present (`VP8X` flag, `ALPH`, `VP8L` alpha bit), refused when they disagree, `VP8L` without alpha counts 4 + 3 B/px (section 2.5). 2: `DisplayPng::from_checked_bytes` decodes once through `png` and checks the `IHDR` size, so the `IDAT` stream is validated (section 2.6). 3: refused cache entries cost a nominal 1 KiB and are capped at 1024 entries, both proposed (section 2.4, IC11). 4: CSP baseline `default-src 'none'` with `connect-src` and `form-action` explicit (section 2.6) |
 | 2026-10-24 | PS-362 | Guard pattern list of section 4 widened with `image`, `webp`, `libwebp*`, `turbojpeg*`, `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`, `tiff`, `bmp`, `ravif`, `rav1e`, `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng` and `pngquant` (the guard's pattern test is amended with it); optional, target-specific and git dependencies are pinned by fixtures |
 | 2026-10-24 | PS-337 (fix before QA) | IC2 notes the transient extra-partition allocation of `image-webp` (`init_partitions`, up to 16 MiB, bounded, not covered by IC2 or `set_memory_limit`) |

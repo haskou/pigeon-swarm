@@ -107,9 +107,10 @@ impl OwnExitError {
 #[cfg(test)]
 mod tests {
     use pigeon_crypto::{error::LocalProtectionError, factor::FactorError};
-    use pigeon_platform::keystore::{KeyLossReason, TemporaryReason};
-    use pigeon_store::error::StoreError;
+    use pigeon_platform::keystore::{FactorKind, KeyLossReason, TemporaryReason};
+    use pigeon_store::{error::StoreError, key_files::Locator};
 
+    use super::super::unlock::t1_locator;
     use super::{KeyStoreClass, OwnExitError, ProfileError, SetUpRefusal};
 
     const REFUSALS: [SetUpRefusal; 5] = [
@@ -175,6 +176,24 @@ mod tests {
 
         assert_eq!(at_a_creation, Some(KeyStoreClass::Temporary));
         assert_eq!(at_an_unlock, Some(KeyStoreClass::KeyLost));
+    }
+
+    /// ADR 0008 section 2.10: the name of a T1 item is the payload of a locator of
+    /// kind `os-keychain` and of no other kind; a missing locator or one of another
+    /// kind is the unusable locator that an unlock reads as key loss.
+    #[test]
+    fn the_t1_locator_of_a_key_file_is_the_payload_of_a_locator_of_that_kind() {
+        let own = Locator::new(FactorKind::OsKeychain.id(), b"a name".to_vec()).unwrap();
+        let hardware = Locator::new(FactorKind::MacosSe.id(), b"a name".to_vec()).unwrap();
+
+        assert_eq!(t1_locator(Some(&own)).unwrap().bytes(), b"a name");
+        for locator in [None, Some(&hardware)] {
+            let class = t1_locator(locator)
+                .err()
+                .and_then(|error| error.key_store_class());
+
+            assert_eq!(class, Some(KeyStoreClass::KeyLost), "{locator:?}");
+        }
     }
 
     #[test]

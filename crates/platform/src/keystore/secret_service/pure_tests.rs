@@ -89,6 +89,19 @@ fn a_name_of_another_boot() -> ItemName {
     ItemName::prepared(&this_boot.another_boot(), &StoreTag::new_unique(&this_boot))
 }
 
+/// ADR 0008 section 2.10: a locator is the fixed prefix and the name; the digits of
+/// a name without the prefix, or with another prefix, are no locator.
+#[test]
+fn a_name_without_the_locator_prefix_is_no_locator() {
+    let name = a_canonical_name();
+    let digits = name.as_str().as_bytes();
+    let other_prefix = [b"pigeon-swarm-t2:".as_slice(), digits].concat();
+
+    assert!(ItemName::from_locator(&name.to_locator()).is_some());
+    assert_eq!(ItemName::from_locator(digits), None);
+    assert_eq!(ItemName::from_locator(&other_prefix), None);
+}
+
 #[test]
 fn raw_output_on_a_malformed_locator_is_key_loss_and_asks_no_bus() {
     let bus = SilentBus::new();

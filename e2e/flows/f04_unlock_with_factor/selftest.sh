@@ -24,6 +24,8 @@ log() { :; }
 . "$HERE/../../harness/canary.sh"
 # shellcheck source=scan.sh
 . "$HERE/scan.sh"
+# shellcheck source=assertions.sh
+. "$HERE/assertions.sh"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/e2e-f04-selftest.XXXXXX") || { echo "selftest: mktemp failed (reason above)" >&2; exit 2; }
 trap 'rm -rf "$WORK"' EXIT
@@ -361,6 +363,46 @@ run f04_stream_lacks "$WORK/stream" "device key is wrong"
 expect "a text that is there is not lacking" 1 "" "$RC" "$OUT"
 run f04_stream_lacks "$WORK/missing" "anything"
 expect "a missing stream is not a clean one" 1 "" "$RC" "$OUT"
+
+# ---- the closed list of the PASS lines of a run (f04_missing_passes) -----------
+f04_required_passes >"$WORK/required"
+cp "$WORK/required" "$WORK/required-list"
+CASES=$((CASES + 1))
+if [ "$(grep -c '' "$WORK/required")" -lt 19 ] || [ "$(sort "$WORK/required" | uniq -d | grep -c '')" -ne 0 ]; then
+  FAILS=$((FAILS + 1))
+  echo "selftest: FAIL the required PASS lines are at least 19 and none is listed twice" >&2
+fi
+run f04_missing_passes "$WORK/required"
+expect "a ledger with every required line once is complete" 0 "" "$RC" "$OUT"
+{ cat "$WORK/required"; echo "F04: a line that is not required"; } >"$WORK/ledger-extra"
+run f04_missing_passes "$WORK/ledger-extra"
+expect "a ledger with an extra line is complete" 0 "" "$RC" "$OUT"
+while IFS= read -r required_line; do
+  grep -v -x -F -e "$required_line" "$WORK/required" >"$WORK/ledger-short"
+  run f04_missing_passes "$WORK/ledger-short"
+  expect "a run that did not print '$required_line' is refused and names it" 1 "$required_line (printed 0 times)" "$RC" "$OUT"
+  { cat "$WORK/required"; echo "$required_line"; } >"$WORK/ledger-twice"
+  run f04_missing_passes "$WORK/ledger-twice"
+  expect "a run that printed '$required_line' twice is refused and names it" 1 "$required_line (printed 2 times)" "$RC" "$OUT"
+done <"$WORK/required-list"
+: >"$WORK/ledger-empty"
+run f04_missing_passes "$WORK/ledger-empty"
+CASES=$((CASES + 1))
+if [ "$RC" -ne 1 ] || [ "$(printf '%s\n' "$OUT" | grep -c '')" -ne "$(grep -c '' "$WORK/required")" ]; then
+  FAILS=$((FAILS + 1))
+  echo "selftest: FAIL an empty ledger misses every required line (exit $RC)" >&2
+fi
+run f04_missing_passes "$WORK/no-such-ledger"
+expect "a ledger that cannot be read never passes" 2 "" "$RC" "$OUT"
+# The run writes the ledger from `pass` and asks for the check once after the scan:
+# a run.sh that dropped either would make the closed list decoration.
+CASES=$((CASES + 1))
+# shellcheck disable=SC2016 # the text searched for holds a variable name, not its value
+if [ "$(grep -c -F '>>"$ART/pass-ledger.txt"' "$HERE/run.sh")" -ne 1 ] \
+  || [ "$(grep -c -F 'f04_missing_passes "$ART/pass-ledger.txt"' "$HERE/run.sh")" -ne 1 ]; then
+  FAILS=$((FAILS + 1))
+  echo "selftest: FAIL run.sh writes the ledger of PASS lines and checks the closed list once" >&2
+fi
 
 if [ "$FAILS" -gt 0 ]; then
   echo "selftest: $FAILS of $CASES cases failed" >&2

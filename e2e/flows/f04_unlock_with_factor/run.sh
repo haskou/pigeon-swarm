@@ -43,7 +43,7 @@ MODE=real
 FAILS=0
 log() { echo "e2e: $*" >&2; }
 die() { echo "e2e: $*" >&2; exit 2; }
-pass() { echo "e2e: PASS $*" >&2; }
+pass() { echo "e2e: PASS $*" >&2; [ -z "${ART:-}" ] || echo "$*" >>"$ART/pass-ledger.txt"; }
 fail() { echo "e2e: FAIL $*" >&2; FAILS=$((FAILS + 1)); }
 
 f01_selftests
@@ -75,6 +75,12 @@ f01_images_prepare
 f04_sidecar_image_prepare
 f04_run
 f04_scan F04 t1.db
+if f04_unprinted=$(f04_missing_passes "$ART/pass-ledger.txt"); then
+  pass "F04: every canary scan and control printed its PASS exactly once"
+else
+  echo "$f04_unprinted" >&2
+  fail "F04: a canary scan or control did not print its PASS exactly once (the lines above), so it did not run or ran twice"
+fi
 f04_cleanup || fail "F04: cleanup could not remove everything the flow created"
 f01_cleanup || fail "F04: cleanup could not remove everything the flow created"
 left=$(f04_leftover_count) || die "F04: cannot count leftovers (reason above)"

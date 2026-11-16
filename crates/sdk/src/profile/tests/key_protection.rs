@@ -231,6 +231,9 @@ enum Failure {
     KeyFileAfterTheLink,
     /// The retire of attempt entries fails (crash point c4).
     Retire,
+    /// The record of the attempt fails on the disk, before it writes the list
+    /// (a store error that no set-up refusal names).
+    RecordIo,
     /// After the first record, the attempt list reads as absent, so the record
     /// is no longer listed when the key file is written.
     ListLostAfterTheRecord,
@@ -315,6 +318,9 @@ impl FileSystem for OneWriteFails {
         target: KeyFileTarget<'lock>,
         prepared: PreparedLocator,
     ) -> Result<RecordedAttempt<'lock>, RecordAttemptError> {
+        if self.failure == Failure::RecordIo {
+            return Err(RecordAttemptError::Io(io::ErrorKind::StorageFull));
+        }
         let recorded = PlatformFiles.record_attempt(target, prepared);
         self.recorded.store(true, Ordering::SeqCst);
         recorded
@@ -621,6 +627,37 @@ fn an_unusable_stale_t1_locator_refuses_the_record_and_the_choice_gives_t2() {
         KeyProtection::PasswordOnly
     );
     assert_eq!(store.count(is_create), 0, "no item is made over it");
+}
+
+/// ADR 0008 section 2.10: only a refusal the store names before it writes is
+/// lowered by the choice; a list that cannot be written is an error, and no T2
+/// key file is made over it.
+#[test]
+fn a_record_that_fails_on_the_disk_gives_no_t2_under_the_choice() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let store = CountingKeyStore::new(Script::present());
+    let seed = pigeon_crypto::seed::Seed::from_provisioning(SEED).unwrap();
+
+    let failed = with_key_store(&store, || {
+        Profile::open_in(
+            &path,
+            PASSWORD.as_bytes(),
+            &seed,
+            &OneWriteFails::new(Failure::RecordIo),
+            &Environment::for_open()
+                .with_first_run_choice(FirstRunChoice::PasswordOnlyIfStoreCannotAnswer),
+        )
+    });
+
+    assert!(matches!(
+        failed,
+        Err(ProfileError::Store(StoreError::Io(
+            io::ErrorKind::StorageFull
+        )))
+    ));
+    assert!(!sibling(&path, KEY_FILE).exists(), "no T2 key file");
+    assert_eq!(store.count(is_create), 0);
 }
 
 #[test]
@@ -1288,6 +1325,46 @@ fn a_clean_up_failure_warns_only_the_class_and_the_counts() {
         assert!(!warning.contains("706967656f6e2d73"), "{warning}");
         assert!(!warning.contains('/'), "{warning}");
         assert!(!warning.contains(PASSWORD), "{warning}");
+    }
+}
+
+/// ADR 0008 section 2.10: the warning of a failed clean-up names the class and the
+/// counts only. A T1 profile has the item name live in its locator, so a warning
+/// that holds the name in any form (UTF-8, hex, decimal bytes), whole or cut to
+/// its first bytes, is refused.
+#[test]
+fn a_clean_up_failure_on_a_t1_profile_warns_without_the_item_name_in_any_form() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    let store = CountingKeyStore::new(Script::present());
+    drop(create_on(&store, &path).unwrap());
+    let name = created_name(&store);
+    test_files::write(sibling(&path, ATTEMPT_LIST), b"not a list").unwrap();
+    let warnings = Warnings::default();
+
+    let opened = tracing::subscriber::with_default(warnings.clone(), || open_on(&store, &path));
+
+    assert!(opened.is_ok(), "{:?}", opened.as_ref().err());
+    let warnings = warnings.0.lock().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let hex = |bytes: &[u8]| -> String {
+        let digits: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        digits.concat()
+    };
+    let decimal = |bytes: &[u8]| -> String {
+        let listed: Vec<String> = bytes.iter().map(u8::to_string).collect();
+        listed.join(", ")
+    };
+    let mut forms = Vec::new();
+    for bytes in [name.as_slice(), &name[..4]] {
+        forms.push(String::from_utf8(bytes.to_vec()).unwrap());
+        forms.push(hex(bytes));
+        forms.push(decimal(bytes));
+    }
+    for warning in warnings.iter() {
+        for form in &forms {
+            assert!(!warning.contains(form.as_str()), "{warning}");
+        }
     }
 }
 

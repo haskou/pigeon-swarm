@@ -260,7 +260,7 @@ rest of the grants is the overflow (2.8.6).
 
 **The accepted correspondents.** After the grant entries the payload carries the accounts the existing device accepted (ADR
 0021 section 2.5): `u16 correspondent_count || correspondent_count x AccountId (32)`, strictly ascending by the 32 bytes,
-none of them the sender's own account, and then the trailer of ADR 0026 §4.2. The version byte does not change (the layout
+none of them the sender's own account, and then the trailer of spec §3.8.13. The version byte does not change (the layout
 is replaced in place, and a reader of another layout fails on the exact length). The new device stores the set in the
 activation transaction with the grants (2.8.5), so a device that was linked answers the same accounts as the device that
 linked it. The reader checks the count against the bound `MAX_CARRIED_CORRESPONDENTS = (258 048 − 5 − 73 − 87 − 2) / 32 =
@@ -278,11 +278,11 @@ device, so the set goes first. The set is a snapshot at E9 like the grants (R16)
 **The fit, derived.** The room is 258 048 − 5 (padding header) − 73 (frame) − the two records − 87. With an
 `IdentityDoc` of 7 372 bytes (one 8-byte network id) and a `DeviceList` of 4 810 (two devices), the typical records of
 spec §3.11.1, 245 701 bytes remain before the trailer: about 625 entries at the longest network id (a 393-byte entry) and
-about 1 445 at a 32-byte network id (170 bytes), as spec §4.5.5 says. With the largest trailer of ADR 0026 §4.2 and the
+about 1 445 at a 32-byte network id (170 bytes), as spec §4.5.5 says. With the largest trailer of spec §3.8.13 and the
 same records about 163 000 bytes remain for grants (about 415 entries at the longest network id). The own grants always fit: an `IdentityDoc` lists at most 64 networks (spec §3.10.3), so they
 take at most 64 x 393 = 25 152 bytes; with both records at their caps (the frame without its payload is then about
 69.0 KiB, spec §3.11.1) about 187 000 bytes remain for entries and trailer together, and the largest trailer
-(82 497 bytes, ADR 0026 §4.2, "Size") leaves room for them. The set takes 2 bytes of count and 32 bytes per account from the same room: in the worst case
+(82 497 bytes, spec §3.8.13, "Size") leaves room for them. The set takes 2 bytes of count and 32 bytes per account from the same room: in the worst case
 above, about 187 293 − 82 497 − 25 152 = 79 644 bytes remain, so about 2 480 accounts fit; with the typical records
 and no trailer, about 7 600 do. An account above that count is not carried and its next message is a
 message request on the new device (residual, availability only, fails closed; counted in the receipt of the existing device; closing card PS-1210, M4).
@@ -494,7 +494,7 @@ tests. No HKDF info is registered, because nothing is derived.
 
 **F-R2a:** under option (a) of 2.14 the new device has no `pnet` key and no membership certificate, so a private-only
 account cannot finish linking without hints. ADR 0026 (Accepted) closes it with the trailer, E7a, N3 and N9 (spec §3.8.6
-to §3.8.9). Still open: the byte value of the public network id (card PS-605). Code state: the trailer, E7a, N3 and N9
+to §3.8.9 and §3.8.13). Still open: the byte value of the public network id (card PS-605). Code state: the trailer, E7a, N3 and N9
 are built by card PS-608; until then a private-only account cannot link a device.
 
 ### 2.14 Which network, and which address (decided: option (a), LV11)

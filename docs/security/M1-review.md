@@ -596,12 +596,12 @@ attempt, a wrong role), and none fails for an unrelated reason.
 
 | Construction | Touched how | Matches the spec |
 |---|---|---|
-| Second factor (T1) in the Linux Secret Service (ADR 0008 sections 2.3, 2.7 and 2.10) | New adapter: plain session, store mark, boot tag, item name, peer uid check, time bounds | Yes. The plain-session residual was signed on 2026-11-04 and the provider swap residual on 2026-11-05 |
-| Durable list of T1 attempts, superseded names and their clean-up (ADR 0008 section 2.10, [spec section 3.3](../architecture/v1-design.md#33-local-key-protection)) | New file format and rules in platform and store | Yes; the profile removal residual was signed on 2026-11-07 |
-| Key-protection tier choice and T1 set-up from the profile flow (ADR 0008 sections 2.3 and 2.10) | New dispatch and order: prepare, record, create, wrap | Yes; the failed set-up residual was confirmed on 2026-11-07 |
-| T1 re-wrap of an existing root key (spec §3.3.5 and §3.3.7, ADR 0008 section 2.8) | New entry in crypto, hedged draw, known-answer vector against OpenSSL | Yes |
+| Second factor (T1) in the Linux Secret Service (ADR 0008 section 2.3, spec §3.15.5 and §3.15.7) | New adapter: plain session, store mark, boot tag, item name, peer uid check, time bounds | Yes. The plain-session residual was signed on 2026-11-04 and the provider swap residual on 2026-11-05 |
+| Durable list of T1 attempts, superseded names and their clean-up (spec §3.15.7, [spec section 3.3](../architecture/v1-design.md#33-local-key-protection)) | New file format and rules in platform and store | Yes; the profile removal residual was signed on 2026-11-07 |
+| Key-protection tier choice and T1 set-up from the profile flow (ADR 0008 section 2.3, spec §3.15.7) | New dispatch and order: prepare, record, create, wrap | Yes; the failed set-up residual was confirmed on 2026-11-07 |
+| T1 re-wrap of an existing root key (spec §3.3.5, §3.3.7 and §3.15.3) | New entry in crypto, hedged draw, known-answer vector against OpenSSL | Yes |
 | Password change (spec sections 3.3 and 3.3.7, flow F05) | New SDK and CLI path over existing crypto entries | The construction matches. Its user-facing claim did not: finding M1 |
-| Unlock under a held lock, dispatch by kind (ADR 0008 section 2.7, rule 4) | The lock is taken on every unlock; a variant without the lock exists only in tests | Yes |
+| Unlock under a held lock, dispatch by kind (spec §3.15.5, rule 4) | The lock is taken on every unlock; a variant without the lock exists only in tests | Yes |
 | Key-file promotion and leftover temporary files | New promotion minted from the profile lock, with a directory sync; leftovers removed under the lock; bans on raw file mutators | Yes |
 | Recovery resume and the pending publication record (ADR 0014 sections 2.6 and 2.9, spec §3.8.9) | New `SQLCipher` record; resend of the kept bytes; structural parse split from the canonical gate | Yes. A resend answered `STALE` after a purge signs nothing; that residual was signed on 2026-11-04 and closes with the exits from the publication dead ends in slice M1.3 |
 | One engine and one signer for every own `DeviceList` publication (spec section 3.2) | Linking, recovery, revoke and rotation publish through one path | Yes |

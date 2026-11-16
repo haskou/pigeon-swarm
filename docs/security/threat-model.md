@@ -216,7 +216,7 @@ control (the macOS Keychain asks only for items created by another signed app)".
 **T1 on Linux, residual signed by the user on 2026-11-04** ([ADR 0008 §2.3 rule 7 (b)](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)),
 verbatim: "On Linux the 32-byte T1 value crosses the local session bus unencrypted (plain Secret Service session) at set-up and at each unlock. Unwiped copies stay in the D-Bus client buffers of the Pigeon process and in the bus daemon heap until reused, and can reach swap or a hibernation image. A process of the same user or root can read the value on the bus, which it can already do by asking for the item (ADR 0008 2.3 rule 7b). Another user cannot: non-unix addresses are refused and the bus peer uid is checked before the first byte. On a disk stolen without full-disk encryption, such a copy can reduce T1 to T2, password only under Argon2id, never below. The encrypted session is not used: it stops none of these attackers, and its crate form uses a non-cryptographic generator."
 
-**T1 on Linux, another Secret Service provider** ([ADR 0008 §2.7 and §3](../adr/0008-keystore-second-factor.md#3-consequences)):
+**T1 on Linux, another Secret Service provider** ([spec §3.15.5](../architecture/v1-design.md#3155-the-factor-port) and [ADR 0008 §3](../adr/0008-keystore-second-factor.md#3-consequences)):
 each store holds a mark that the name of every T1 item carries, so when the bus name is owned by a new
 provider with its own collections and the item is in the old store, unlock reports a temporary failure, not a lost key,
 and the record of the item is kept. A swap inside one operation cannot mix the two stores: every call after the
@@ -225,7 +225,7 @@ its name. A real loss that also takes the mark (a deleted or rebuilt login keyri
 reads as temporary for good; the restore stays the secondary action. Residual R4, signed by the user on 2026-11-05,
 verbatim: "After a Secret Service provider swap, a superseded or late-landed T1 item stays in the old store, named by a kept record, and is removed when that store answers again. While the old store is unreachable, an old copy of the wrap plus the password plus the old store files opens the root key: the exposure of T1 before the re-wrap."
 
-**T1 attempt names** ([ADR 0008 §2.10](../adr/0008-keystore-second-factor.md#210-ps-093-the-locator-file)):
+**T1 attempt names** ([spec §3.15.7](../architecture/v1-design.md#3157-the-locator-file-and-the-attempt-list)):
 the name of each T1 item is written to a per-profile attempt list in the profile folder before the item is created, so
 an item whose creation answered late is still found and removed. The names are not secret: they hold the boot, the
 store mark and a clock, process id and counter, never a value or profile data.

@@ -283,8 +283,8 @@ the review guide, "Escape versus residual".
 ## 11. The Win32 leaf `pigeon-win32`
 
 **Context.** The M1 flows run on Windows, and five things there need a Win32 call that no safe wrapper in the
-dependency tree covers: the owner-only check of the profile files (a DACL, set at creation and read at check; ADR
-0008 section 2.10), hidden console input (`ReadConsoleW` into a wiped buffer; the console echo cannot be turned off
+dependency tree covers: the owner-only check of the profile files (a DACL, set at creation and read at check; spec
+§3.15.7), hidden console input (`ReadConsoleW` into a wiped buffer; the console echo cannot be turned off
 through `std`), crash-dump control (Windows Error Reporting, spec §3.4 invariant 4), the memory probe of the
 password KDF (`GlobalMemoryStatusEx`, spec §3.3.5) and the durable rename of the power-loss rule. Each needs raw
 pointers or handles, and the workspace sets `unsafe_code = "forbid"`, which no `allow` can lower. The user chose, on

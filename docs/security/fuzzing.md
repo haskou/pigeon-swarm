@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Fuzzing the Secret Service reply path
 
-The Linux T1 adapter of `pigeon-platform` (ADR 0008 sections 2.3, 2.7 and 2.10) reads every reply of the
+The Linux T1 adapter of `pigeon-platform` (ADR 0008 section 2.3, spec §3.15.5 and §3.15.7) reads every reply of the
 session bus with the `zbus` message parser, which contains `unsafe` code. Any process of the same user can
 own the bus socket the adapter connects to, so every byte of a reply is untrusted input. The harness in
 `fuzz/` fuzzes that parser and the adapter behind it, with explicit oracles for every security property of

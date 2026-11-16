@@ -420,7 +420,7 @@ Residuals accepted or open, each with what closes it. The abuse cases of Track B
 
 ## 9. References
 
-- Spec `docs/architecture/v1-design.md` §3.12, §1, §3.1, §3.2, §3.5, §3.9, §3.10, §4.4, §9. ADRs 0001 [A4]-[A7], §2.3, §2.8, §2.9; 0002 §2.3, §2.5, §2.6; 0006 (values in spec §3.14.1, §3.14.3, §3.14.5); 0008 §2.8; 0010; 0011 §2.1-§2.4. Spike S4 report (studio-internal).
+- Spec `docs/architecture/v1-design.md` §3.12, §1, §3.1, §3.2, §3.5, §3.9, §3.10, §4.4, §9. ADRs 0001 [A4]-[A7], §2.3, §2.8, §2.9; 0002 §2.3, §2.5, §2.6; 0006 (values in spec §3.14.1, §3.14.3, §3.14.5); 0008 (values in spec §3.15.3); 0010; 0011 §2.1-§2.4. Spike S4 report (studio-internal).
 - libsignal releases: https://github.com/signalapp/libsignal/releases · pinned source: https://github.com/signalapp/libsignal/tree/b2a5c30f3245c1bcad04b27b1e752a38321c793d (`rust/protocol/src/{ratchet,triple_ratchet,session,protocol,pqxdh}.rs`, `kem.rs`, `kem/kyber1024.rs`, `kem/mlkem1024.rs`, `state/session.rs`) · SPQR: https://github.com/signalapp/SparsePostQuantumRatchet (tag `v1.6.0`)
 - Signal: PQXDH specification https://signal.org/docs/specifications/pqxdh/ (§4.1, §4.8) · PQXDH post https://signal.org/blog/pqxdh/ · SPQR and the Triple Ratchet https://signal.org/blog/spqr/ (2025-10-02)
 - OpenMLS crates read from crates.io: `openmls` 0.9.2 · `openmls_traits` 0.6.0 (`src/types.rs`) · `openmls_rust_crypto` 0.6.0 (`src/provider.rs`, `CHANGELOG.md`) · `openmls_libcrux_crypto` 0.4.0 (`src/crypto.rs`, `CHANGELOG.md`); Cryspen, "Post-Quantum OpenMLS" (2024-04-11) https://cryspen.com/post/pq-openmls/

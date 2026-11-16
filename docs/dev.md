@@ -867,7 +867,7 @@ everyone's image, so these recipes run in a derived image,
 
 `just ci` runs the stage `secret-service` after `wasm` (`./dev just secret-service` runs it alone). It checks the
 Linux T1 adapter of `pigeon-platform` against a real `dbus-daemon` and `gnome-keyring-daemon`
-(ADR 0008 section 2.3 rule 5 (d)), and proves that every `zbus` ban of `crates/platform/clippy.toml` fires.
+(spec §3.15.8 (d)), and proves that every `zbus` ban of `crates/platform/clippy.toml` fires.
 
 `./dev` picks the same derived image as for the wasm stage, `tools/dev/wasm/Dockerfile`, which also carries the two daemons
 (test daemons only, in no product and not in the main image), `python3-dbus` and a listener under a second uid. `DEV_WASM=1
@@ -889,7 +889,7 @@ The tests are `#[ignore]` so that `cargo test` never touches a keyring, and they
 
 `just secret-service` runs the daemons in the pid namespace of the test, where the peer of the bus has a real pid. A client
 under Flatpak, bubblewrap, firejail or in a container reaches the bus from another pid namespace, where the kernel reports
-the peer as pid 0 (ADR 0008 section 2.7). `tools/dev/secret-service/cross-ns.sh` proves the adapter in that case: the
+the peer as pid 0 (spec §3.15.5). `tools/dev/secret-service/cross-ns.sh` proves the adapter in that case: the
 `dbus-daemon` and the `gnome-keyring-daemon` (`cross-ns-daemons.sh`) run in one container, the test runs in a second
 container with its own pid namespace, the one test of `ss_cross_ns_module` asserts that the peer has pid 0 and that the
 store is `Present` and round-trips a value, and `count-check.sh` fails the run unless exactly `ss_cross_ns_expected_tests`

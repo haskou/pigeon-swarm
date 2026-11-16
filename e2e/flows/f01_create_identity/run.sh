@@ -23,7 +23,7 @@
 #   E2E_RUN_ID=<UTC time>-<prefix>  name of that subdirectory; it must not exist
 #   E2E_CAPTURE_GRACE=2         seconds to wait before stopping the capture
 # Exit code: 0 all checks passed, 1 a check failed, 2 setup problem.
-# The parsers' self-test (docker-free) runs first.
+# The harness self-test and its planted-bug control run first, then the parsers' self-tests (docker-free).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd -P)
@@ -32,6 +32,8 @@ cd "$ROOT"
 . e2e/harness/checks.sh
 # shellcheck source=../../harness/canary.sh
 . e2e/harness/canary.sh
+# shellcheck source=../../harness/selftest_gate.sh
+. e2e/harness/selftest_gate.sh
 # shellcheck source=../../harness/listen.sh
 . e2e/harness/listen.sh
 # shellcheck source=parse.sh
@@ -46,6 +48,7 @@ die() { echo "e2e: $*" >&2; exit 2; }
 pass() { echo "e2e: PASS $*" >&2; }
 fail() { echo "e2e: FAIL $*" >&2; FAILS=$((FAILS + 1)); }
 
+harness_selftest_gate
 f01_selftests
 f01_prefix_ok "$F01_PREFIX" || die "F01: E2E_F01_PREFIX='$F01_PREFIX' is not usable (reason above)"
 

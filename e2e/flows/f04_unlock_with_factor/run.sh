@@ -8,8 +8,9 @@
 #   e2e/flows/f04_unlock_with_factor/run.sh
 #
 # It needs Docker and nothing else of the harness (like F01 and F08a, whose parsers,
-# image builder, capture sidecar and canary it reuses). The self-test of the
-# parsers (docker-free) runs first.
+# image builder, capture sidecar and canary it reuses).
+# The harness self-test and its control, then the self-test of the
+# parsers (docker-free), run first.
 #
 # Environment (the variables of F01 apply; the prefix has its own name):
 #   E2E_F04_PREFIX=pigeon-f04   name prefix of every container, volume and network of
@@ -32,6 +33,8 @@ export E2E_F01_PREFIX
 . e2e/harness/checks.sh
 # shellcheck source=../../harness/canary.sh
 . e2e/harness/canary.sh
+# shellcheck source=../../harness/selftest_gate.sh
+. e2e/harness/selftest_gate.sh
 # shellcheck source=../f01_create_identity/parse.sh
 . e2e/flows/f01_create_identity/parse.sh
 # shellcheck source=../f01_create_identity/flow.sh
@@ -46,6 +49,7 @@ die() { echo "e2e: $*" >&2; exit 2; }
 pass() { echo "e2e: PASS $*" >&2; [ -z "${ART:-}" ] || echo "$*" >>"$ART/pass-ledger.txt"; }
 fail() { echo "e2e: FAIL $*" >&2; FAILS=$((FAILS + 1)); }
 
+harness_selftest_gate
 f01_selftests
 e2e/flows/f04_unlock_with_factor/selftest.sh || die "F04 parser self-test failed"
 f01_prefix_ok "$F01_PREFIX" || die "F04: E2E_F04_PREFIX='$F01_PREFIX' is not usable (reason above)"

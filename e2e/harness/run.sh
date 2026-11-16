@@ -42,6 +42,8 @@ cd "$ROOT"
 . e2e/harness/canary.sh
 # shellcheck source=listen.sh
 . e2e/harness/listen.sh
+# shellcheck source=selftest_gate.sh
+. e2e/harness/selftest_gate.sh
 # The skeleton flow (PS-016, docs/flows.yaml): two CLIs, a mailbox, a canary.
 # shellcheck source=../flows/skeleton_two_cli_roundtrip/flow.sh
 . e2e/flows/skeleton_two_cli_roundtrip/flow.sh
@@ -85,15 +87,7 @@ case "$E2E_NODE_MODE" in real|stub) ;; *) die "E2E_NODE_MODE must be real|stub, 
 # Check self-test, then the planted-bug control. The control runs the same
 # cases against deliberately buggy matchers and must FAIL with exit 1 (every
 # planted bug caught); 0 = inert control, 3 = a bug slipped through, 2 = setup.
-e2e/harness/selftest.sh || die "check self-test failed: the harness checks are broken"
-CONTROL_TMP=$(mktemp "${TMPDIR:-/tmp}/e2e-control.XXXXXX") || die "mktemp failed (reason above)"
-rc=0; e2e/harness/selftest.sh --control 2>"$CONTROL_TMP" || rc=$?
-if [ "$rc" -ne 1 ]; then
-  cat "$CONTROL_TMP" >&2; rm -f "$CONTROL_TMP"
-  die "planted-bug control exited $rc, expected 1 (a buggy matcher passed the selftest cases: they are too weak)"
-fi
-CONTROL_LOG=$(cat "$CONTROL_TMP"); rm -f "$CONTROL_TMP"
-log "$(printf '%s\n' "$CONTROL_LOG" | tail -n 1)"
+harness_selftest_gate
 # The parsers of flow F01: self-test, then its planted-bug control (by name).
 f01_selftests
 f01_prefix_ok "$F01_PREFIX" || die "F01: E2E_F01_PREFIX='$F01_PREFIX' is not usable (reason above)"

@@ -32,6 +32,8 @@ cd "$ROOT"
 . e2e/harness/checks.sh
 # shellcheck source=../../harness/canary.sh
 . e2e/harness/canary.sh
+# shellcheck source=../../harness/listen.sh
+. e2e/harness/listen.sh
 # shellcheck source=parse.sh
 . e2e/flows/f01_create_identity/parse.sh
 # shellcheck source=flow.sh

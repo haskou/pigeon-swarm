@@ -353,20 +353,6 @@ f09_leftover_count() {
   printf '%s\n' "$lc9_count"
 }
 
-# f09_check_listen <label> <container> <file stem>: the node listens on TCP only:
-# PIGEON_LISTEN of its environment and every LISTEN line of its output (the
-# check of the harness, which the standalone run does not source).
-f09_check_listen() {
-  cl9_value=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$2" | awk '/^PIGEON_LISTEN=/ { value = substr($0, 15) } END { print value }') \
-    || { fail "$1: docker inspect of the environment failed (reason above)"; return 0; }
-  if ck_listen_env_tcp_ok "$cl9_value"; then pass "$1: PIGEON_LISTEN is TCP only ($cl9_value)"
-  else fail "$1: PIGEON_LISTEN is unset, empty or not TCP only: '$cl9_value'"; fi
-  docker logs "$2" >"$3.stdout" 2>"$3.stderr" \
-    || { cat "$3.stderr" >&2; fail "$1: docker logs failed (stderr above)"; return 0; }
-  if ck_tcp_listen_ok "$(cat "$3.stdout")"; then pass "$1: stdout holds only plain TCP LISTEN lines"
-  else fail "$1: stdout is empty or holds a line that is not a plain TCP LISTEN line"; fi
-}
-
 # f09_make_accounts: step E1 part 1: the passwords, then the three accounts on
 # node1. Sets the seeds, the forms of the seeds for the scan and F09_ACCOUNT_A.
 f09_make_accounts() {
@@ -401,8 +387,8 @@ f09_run() {
   if f01_collect_profiles "$F01_DIR/disk/profile"; then f09_check_profiles "$F01_DIR/disk/profile"
   else fail "F09: cannot collect the profile volume"; fi
   f09_collect_share "$F01_DIR/disk/share" || fail "F09: cannot collect the share volume"
-  f09_check_listen "F09 node1" "$F01_NODE" "$F01_DIR/listen-node1"
-  f09_check_listen "F09 node2" "$F09_NODE2" "$F01_DIR/listen-node2"
+  check_node_listen "F09 node1" "$F01_NODE" "$F01_DIR/listen-node1" real
+  check_node_listen "F09 node2" "$F09_NODE2" "$F01_DIR/listen-node2" real
   docker cp "$F01_NODE:/data" "$F01_DIR/disk/node1" >"$F01_DIR/cp-node1.log" 2>&1 \
     || { cat "$F01_DIR/cp-node1.log" >&2; fail "F09: cannot copy /data of node1"; }
   docker cp "$F09_NODE2:/data" "$F01_DIR/disk/node2" >"$F01_DIR/cp-node2.log" 2>&1 \

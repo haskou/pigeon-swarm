@@ -35,6 +35,8 @@ export E2E_F01_PREFIX
 . e2e/harness/checks.sh
 # shellcheck source=../../harness/canary.sh
 . e2e/harness/canary.sh
+# shellcheck source=../../harness/listen.sh
+. e2e/harness/listen.sh
 # shellcheck source=../f01_create_identity/parse.sh
 . e2e/flows/f01_create_identity/parse.sh
 # shellcheck source=../f01_create_identity/flow.sh

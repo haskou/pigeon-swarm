@@ -20,7 +20,7 @@ Standard output, four lines of 64 lower-case hexadecimal digits, in this order:
   2. the identity private key as libsignal serializes it: that output with the
      X25519 clamping (byte 0 &= 248, byte 31 &= 127, byte 31 |= 64);
   3. the history root key (label `pigeon.history.v1`);
-  4. the ML-DSA-65 identity key seed xi (label `pigeon.identity-pq.v1`).
+  4. the ML-DSA-87 identity key seed xi (label `pigeon.identity-pq.v2`).
 
 Exit 0 on success, 2 (nothing on standard output) for an input that is not
 exactly one canonical seed line.
@@ -35,7 +35,7 @@ SEED_LEN = 64
 KEY_LEN = 32
 IDENTITY_LABEL = b"pigeon.identity.v1"
 HISTORY_LABEL = b"pigeon.history.v1"
-IDENTITY_PQ_LABEL = b"pigeon.identity-pq.v1"
+IDENTITY_PQ_LABEL = b"pigeon.identity-pq.v2"
 CANONICAL = re.compile(rb"[0-9a-z]{64}")
 
 

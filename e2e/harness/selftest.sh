@@ -523,9 +523,9 @@ expect_ok   "oracle: the CANARY_VECTOR_* constants are the oracle's values for C
 expect_ok   "oracle: CANARY_VECTOR_SEED is vector 1 of the table" test "$CANARY_VECTOR_SEED" = "${vec1_seed:-none}"
 expect_ok   "oracle: CANARY_VECTOR_SEED is the seed of the test mothers" grep -q -F "b\"$CANARY_VECTOR_SEED\"" "$HERE/../../crates/crypto/src/mothers.rs"
 # The identity-pq xi: the value `openssl kdf` computed for the seed of the
-# identity_pq known-answer tests (crates/crypto/tests/vectors/ml_dsa_65).
+# identity_pq known-answer tests (crates/crypto/tests/vectors/ml_dsa_87).
 PQ_SEED=0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr
-PQ_XI=$(sed -n 's/^xi = //p' "$HERE/../../crates/crypto/tests/vectors/ml_dsa_65/openssl_frozen.txt")
+PQ_XI=$(sed -n 's/^xi = //p' "$HERE/../../crates/crypto/tests/vectors/ml_dsa_87/openssl_frozen.txt")
 expect_ok   "oracle: the xi of the identity_pq vectors (computed by openssl kdf)" test "$(canary_derive_oracle "$PQ_SEED" | sed -n 4p)" = "${PQ_XI:-none}"
 expect_ok   "oracle: four lines of 64 hex digits" test "$(canary_derive_oracle "$PQ_SEED" | grep -c -E '^[0-9a-f]{64}$')" = 4
 # A copy of the oracle without the clamping must fail vector 1: the check on the

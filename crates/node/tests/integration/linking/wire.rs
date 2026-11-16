@@ -1,32 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The stream caps of the linking requests against a real node (PS-618, ADR
-//! 0025 section 2.5, SL-T610 cases B9, C2 and C3).
+//! The linking requests as bytes on `/pigeon/mailbox/1`: the exact field lengths, malformed
+//! requests and the stream caps, against a real node over TCP, Noise and Yamux.
 //!
-//! The reader of `pigeon-net` takes the cap of a request from its first byte, so
-//! a publish stream of 300 KiB is read for 1 906 bytes and not 256 KiB. How many
-//! bytes it takes is proved byte by byte in `pigeon-net`
-//! (`mailbox_v1::caps_tests`); here the requests go through TCP, Noise and
-//! Yamux into the real codec and service, and what must hold at the node is the
-//! answer and the state. Each refused request is `INVALID`, or the stream fails
-//! because the node stopped reading while the client was still writing; in both
-//! cases no bundle is bound, no queue opens and nothing is stored. The bundle
-//! inside is a real one (`TemporaryIdentity`, `sign_linking_bundle`): the same
-//! bytes in a well-formed request are accepted, so only the form of the stream
-//! can be the reason for the refusal.
-//!
-//! The client side of the same rule (a fetch response of 1 906 bytes is refused
-//! by the response cap, C8) is in `pigeon-net` too: the node never reads
-//! responses.
-
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Sections, in order: `wire`, `caps` (former files `tests/integration/linking_*.rs`).
 
 use crate::common;
 
 use common::{
     intro_node::{IntroNode, ServedIntro, denied},
     linking::{
-        IDENTITY_AT, Invitation, NON_CANONICAL_POINT, assert_nothing_bound, field, raw_close,
-        raw_fetch, raw_publish, with_curve_point,
+        IDENTITY_AT, Invitation, NON_CANONICAL_POINT, assert_nothing_bound, field, raw_challenge,
+        raw_close, raw_fetch, raw_publish, with_curve_point,
     },
     raw_v1::RawClient,
 };
@@ -34,14 +18,12 @@ use libp2p::PeerId;
 use pigeon_proto::mailbox_v1::{
     ErrorCode, Response,
     limits::{
-        ACCOUNT_ID_BYTES, MAX_CLOSE_LINKING_REQUEST_BYTES, MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES,
-        MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES, MAX_REQUEST_BYTES,
+        ACCOUNT_ID_BYTES, LINKING_BUNDLE_BYTES, MAX_CLOSE_LINKING_REQUEST_BYTES,
+        MAX_FETCH_LINKING_BUNDLE_REQUEST_BYTES, MAX_PUBLISH_LINKING_BUNDLE_REQUEST_BYTES,
+        MAX_REQUEST_BYTES,
     },
 };
 use std::time::Duration;
-
-/// 300 KiB, above `MAX_REQUEST_BYTES`.
-const THREE_HUNDRED_KIB: usize = 300 * 1024;
 
 /// How long a refused stream may stay unanswered before the test counts it as
 /// failed. The node answers `INVALID` for most refused requests at once, so the
@@ -78,6 +60,20 @@ impl Wire {
             served,
             invitation,
         }
+    }
+
+    /// Sends `bytes` and takes the answer; the stream must not fail.
+    async fn send(&mut self, bytes: Vec<u8>) -> Response {
+        self.client.request(self.node_peer, bytes).await.unwrap()
+    }
+
+    /// The request is answered `INVALID`.
+    async fn expect_invalid(&mut self, bytes: Vec<u8>, what: &str) {
+        assert_eq!(
+            self.send(bytes).await,
+            Response::Error(ErrorCode::Invalid),
+            "{what}"
+        );
     }
 
     /// Sends `bytes`; `None` when the stream failed instead of being answered.
@@ -120,6 +116,174 @@ impl Wire {
         );
     }
 }
+
+// ----------------------------------------------------------------------
+// Section `wire`
+//
+// The linking requests as bytes on `/pigeon/mailbox/1`, tests first (PS-610,
+// ADR 0025 §2.5, §2.6.1 steps 1 and 2, §2.6.4, §2.6.5): sizes one below, at
+// and one above the exact field lengths, fields in the wrong places and a
+// challenge purpose the node does not know.
+//
+// A typed client cannot build these requests, so they are written as bytes to
+// a real node over TCP, Noise and Yamux; the node answers with its own codec.
+// Every malformed request is `INVALID` and leaves no state. The cap on how
+// much of a stream the reader takes before it decodes is PS-618, not here.
+// ----------------------------------------------------------------------
+
+/// `bytes` shortened or lengthened by one byte.
+fn one_off(bytes: &[u8]) -> [Vec<u8>; 2] {
+    let mut shorter = bytes.to_vec();
+    shorter.pop();
+    let mut longer = bytes.to_vec();
+    longer.push(0);
+    [shorter, longer]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bundle_shorter_or_longer_than_one_thousand_eight_hundred_eighty_one_bytes_is_invalid() {
+    // B11 (ADR 0025 §2.6.1 steps 1 and 2): the typed request cannot carry
+    // another length, so the size cases go over the wire.
+    let mut wire = Wire::start().await;
+    let exact = wire.invitation.bytes().to_vec();
+    for (bytes, length) in one_off(&exact)
+        .into_iter()
+        .zip([LINKING_BUNDLE_BYTES - 1, LINKING_BUNDLE_BYTES + 1])
+    {
+        wire.expect_invalid(raw_publish(&bytes), &format!("{length} bytes"))
+            .await;
+    }
+    // Control: exactly 1 881 bytes is a publish.
+    assert_eq!(
+        wire.send(raw_publish(&exact)).await,
+        Response::PublishLinkingBundle
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fetch_close_or_challenge_field_of_another_length_is_invalid() {
+    // B11, C7 (§2.6.4, §2.6.5): account and nonce 32 bytes, proof 64 bytes, the
+    // challenge subject 32 bytes; one below and one above are INVALID.
+    let mut wire = Wire::start().await;
+    let account = [0x42; ACCOUNT_ID_BYTES];
+    let proof = [0x17; 64];
+    let nonce = [0x23; 32];
+
+    for bytes in one_off(&account) {
+        wire.expect_invalid(raw_fetch(&bytes), "fetch account")
+            .await;
+        wire.expect_invalid(raw_close(&bytes, &proof, &nonce), "close account")
+            .await;
+        wire.expect_invalid(raw_challenge(4, &bytes), "close challenge subject")
+            .await;
+    }
+    for bytes in one_off(&nonce) {
+        wire.expect_invalid(raw_close(&account, &proof, &bytes), "close nonce")
+            .await;
+    }
+    for bytes in one_off(&proof) {
+        wire.expect_invalid(raw_close(&account, &bytes, &nonce), "close proof")
+            .await;
+    }
+    // Controls: the exact lengths are well formed, and the node answers them
+    // as it answers an unknown account.
+    assert_eq!(wire.send(raw_fetch(&account)).await, denied());
+    assert_eq!(
+        wire.send(raw_close(&account, &proof, &nonce)).await,
+        denied()
+    );
+    assert!(matches!(
+        wire.send(raw_challenge(4, &account)).await,
+        Response::Challenge { .. }
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_publish_without_a_bundle_is_invalid() {
+    // C1: an empty bundle field, and a publish body with no field at all.
+    let mut wire = Wire::start().await;
+    wire.expect_invalid(raw_publish(&[]), "empty bundle field")
+        .await;
+    wire.expect_invalid(field(8, &[]), "publish body without a bundle field")
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_request_bodies_in_one_message_are_invalid() {
+    // C4: the protobuf `oneof` keeps the last body it reads, so a close followed
+    // by a fetch decodes as a fetch; the re-encoding differs from the input and
+    // the request is refused as not canonical (ADR 0012 V10).
+    let mut wire = Wire::start().await;
+    let account = [0x42; ACCOUNT_ID_BYTES];
+    let mut bytes = raw_close(&account, &[0x17; 64], &[0x23; 32]);
+    bytes.extend(raw_fetch(&account));
+    wire.expect_invalid(bytes, "close then fetch").await;
+    let mut bytes = raw_fetch(&account);
+    bytes.extend(raw_close(&account, &[0x17; 64], &[0x23; 32]));
+    wire.expect_invalid(bytes, "fetch then close").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_bundle_field_or_a_non_minimal_length_is_invalid() {
+    // C5: the same field twice (the last wins in protobuf) and a length varint
+    // padded with a continuation byte decode to a valid request and re-encode
+    // differently, so they are refused as not canonical.
+    let mut wire = Wire::start().await;
+    let bundle = &wire.invitation.bytes().to_vec();
+
+    let mut twice = field(1, bundle);
+    twice.extend(field(1, bundle));
+    wire.expect_invalid(field(8, &twice), "bundle field twice")
+        .await;
+
+    // 1 881 = 0x759: minimal varint D9 0E; padded varint D9 8E 00.
+    let mut padded = vec![0x0A, 0xD9, 0x8E, 0x00];
+    padded.extend_from_slice(bundle);
+    wire.expect_invalid(field(8, &padded), "non-minimal length varint")
+        .await;
+
+    // Control: the canonical request is accepted.
+    assert_eq!(
+        wire.send(raw_publish(bundle)).await,
+        Response::PublishLinkingBundle
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_challenge_purpose_the_node_does_not_know_is_invalid() {
+    // C7: purposes 0 to 4 are defined (0 and 3 are refused for other reasons);
+    // 5 is not defined in this version.
+    let mut wire = Wire::start().await;
+    wire.expect_invalid(raw_challenge(5, &[0x42; 32]), "purpose 5")
+        .await;
+    let _ = &wire.served;
+}
+
+// ----------------------------------------------------------------------
+// Section `caps`
+//
+// The stream caps of the linking requests against a real node (PS-618, ADR
+// 0025 section 2.5, SL-T610 cases B9, C2 and C3).
+//
+// The reader of `pigeon-net` takes the cap of a request from its first byte, so
+// a publish stream of 300 KiB is read for 1 906 bytes and not 256 KiB. How many
+// bytes it takes is proved byte by byte in `pigeon-net`
+// (`mailbox_v1::caps_tests`); here the requests go through TCP, Noise and
+// Yamux into the real codec and service, and what must hold at the node is the
+// answer and the state. Each refused request is `INVALID`, or the stream fails
+// because the node stopped reading while the client was still writing; in both
+// cases no bundle is bound, no queue opens and nothing is stored. The bundle
+// inside is a real one (`TemporaryIdentity`, `sign_linking_bundle`): the same
+// bytes in a well-formed request are accepted, so only the form of the stream
+// can be the reason for the refusal.
+//
+// The client side of the same rule (a fetch response of 1 906 bytes is refused
+// by the response cap, C8) is in `pigeon-net` too: the node never reads
+// responses.
+// ----------------------------------------------------------------------
+
+/// 300 KiB, above `MAX_REQUEST_BYTES`.
+const THREE_HUNDRED_KIB: usize = 300 * 1024;
 
 /// `request` followed by one unknown field (number 15) so that the message is
 /// exactly `total` bytes.

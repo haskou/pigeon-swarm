@@ -17,7 +17,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
-use crate::linking_witness;
 
 use std::{
     path::{Path, PathBuf},
@@ -31,12 +30,11 @@ use std::{
 
 use common::{
     intro_node::{INTRO_BLOB_BYTES, IntroNode, denied},
-    linking::{self as invitations, Invitation, NoStoredAccounts},
+    linking::{self as invitations, Invitation, NoStoredAccounts, START_SECS, Temporary},
     raw_v1::RawClient,
     records::{Account, Device},
 };
 use libp2p::PeerId;
-use linking_witness::{START_SECS, Temporary};
 use pigeon_crypto::{
     device::DeviceId,
     device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
@@ -269,7 +267,7 @@ fn an_account_with_a_valid_self_signature_and_no_binding_is_denied() {
 
 #[test]
 fn a_stranger_key_for_an_unbound_device_id_of_a_bound_account_is_denied() {
-    // The bound key at an unbound device id is A25 in `linking_lifecycle.rs`
+    // The bound key at an unbound device id is A25 in `linking/lifecycle.rs`
     // (`the_queue_of_an_account_without_a_binding_or_with_another_device_id_is_denied`).
     let node = IntroNode::new(&[]);
     let linking = Temporary::new();

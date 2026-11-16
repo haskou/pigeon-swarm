@@ -8,16 +8,14 @@
 
 use crate::common;
 use crate::intro_common;
-use crate::linking_witness;
 
 use std::{fs, num::NonZeroU64, time::Duration};
 
-use common::mailbox_owner::seed_blob;
+use common::{linking::Temporary, mailbox_owner::seed_blob};
 use intro_common::{
     BUCKET, GOOD_PROOF, Harness, KIB, MIB, names_of, queue_key, requester, settings,
 };
 use libp2p::PeerId;
-use linking_witness::Temporary;
 use pigeon_crypto::{mailbox_write_key::MailboxWriteKey, mailbox_write_proof::MailboxWriteProof};
 use pigeon_node::{
     connection_gate::SourcePrefix,

@@ -20,9 +20,9 @@
 //!
 //! A new file in this directory is a module only once it is declared below; the
 //! test `every_rust_file_next_to_main_is_a_declared_module` fails otherwise, so
-//! a test file cannot sit here unrun. Shared helpers are the modules `common`,
-//! `intro_common` and `linking_witness`, declared once and used by the test
-//! modules through `use crate::<helper>`.
+//! a test file cannot sit here unrun. Shared helpers are the modules `common`
+//! and `intro_common`, declared once and used by the test modules through
+//! `use crate::<helper>`; the linking tests are the module tree `linking/`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -42,23 +42,8 @@ mod intro_storage;
 mod intro_tickets;
 mod intro_wire;
 mod limits;
+mod linking;
 mod linking_a4;
-mod linking_caps;
-mod linking_confirm;
-mod linking_confirm_race;
-mod linking_confirm_signed;
-mod linking_earmark;
-mod linking_housekeeping;
-mod linking_hygiene;
-mod linking_lifecycle;
-mod linking_limits;
-mod linking_publish;
-mod linking_races;
-mod linking_refusal_cost;
-mod linking_service_limits;
-mod linking_settings;
-mod linking_wire;
-mod linking_witness;
 mod log_hygiene;
 mod mailbox_confirm;
 mod mailbox_v0_retired;
@@ -82,10 +67,11 @@ mod registry {
     use std::{fs, path::Path};
 
     /// Modules that `directory` holds (`<name>.rs` and `<name>/mod.rs`, without
-    /// `main.rs`) and `main_source` does not declare with `mod <name>;`.
-    pub fn undeclared_modules(directory: &Path, main_source: &str) -> Vec<String> {
+    /// its root file `<root>.rs`, `main` or `mod`) and `root_source` does not
+    /// declare with `mod <name>;`.
+    pub fn undeclared_modules(directory: &Path, root: &str, root_source: &str) -> Vec<String> {
         let declared = |name: &str| {
-            main_source
+            root_source
                 .lines()
                 .map(str::trim)
                 .any(|line| line == format!("mod {name};") || line == format!("pub mod {name};"))
@@ -101,7 +87,7 @@ mod registry {
                 None
             };
             let name = name.unwrap_or_default().to_string_lossy().into_owned();
-            if !name.is_empty() && name != "main" && !declared(&name) {
+            if !name.is_empty() && name != root && !declared(&name) {
                 missing.push(name);
             }
         }
@@ -113,10 +99,18 @@ mod registry {
 #[test]
 fn every_rust_file_next_to_main_is_a_declared_module() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/integration");
-    let missing = registry::undeclared_modules(&directory, include_str!("main.rs"));
+    let missing = registry::undeclared_modules(&directory, "main", include_str!("main.rs"));
     assert!(
         missing.is_empty(),
         "declare these in tests/integration/main.rs or they never run: {missing:?}"
+    );
+    // The linking tests are a module tree of their own: a file there that
+    // `linking/mod.rs` does not declare compiles to nothing.
+    let linking = directory.join("linking");
+    let missing = registry::undeclared_modules(&linking, "mod", include_str!("linking/mod.rs"));
+    assert!(
+        missing.is_empty(),
+        "declare these in tests/integration/linking/mod.rs or they never run: {missing:?}"
     );
 }
 
@@ -126,12 +120,19 @@ fn an_undeclared_module_file_or_directory_is_reported() {
     std::fs::write(planted.path().join("declared.rs"), "").unwrap();
     std::fs::write(planted.path().join("commented_out.rs"), "").unwrap();
     std::fs::write(planted.path().join("main.rs"), "").unwrap();
+    std::fs::write(planted.path().join("mod.rs"), "").unwrap();
     std::fs::write(planted.path().join("data.txt"), "").unwrap();
     std::fs::create_dir(planted.path().join("helper")).unwrap();
     std::fs::write(planted.path().join("helper/mod.rs"), "").unwrap();
     let source = "mod declared;\n// mod commented_out;\n";
     assert_eq!(
-        registry::undeclared_modules(planted.path(), source),
-        ["commented_out", "helper"]
+        registry::undeclared_modules(planted.path(), "main", source),
+        ["commented_out", "helper", "mod"]
+    );
+    // With `mod.rs` as the root file (a module tree), it is skipped and `main.rs`
+    // is an ordinary sibling.
+    assert_eq!(
+        registry::undeclared_modules(planted.path(), "mod", source),
+        ["commented_out", "helper", "main"]
     );
 }

@@ -71,17 +71,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common;
-use crate::linking_witness;
 
 use std::{num::NonZeroU64, sync::Arc};
 
 use common::{
     intro_node::IntroNode,
+    linking::Temporary,
     mailbox_owner::{Owner, fresh_write_key},
     records::{Account, Device},
 };
 use libp2p::PeerId;
-use linking_witness::Temporary;
 use pigeon_crypto::{
     device_auth::DeviceAuthKey,
     identity_records::device_join::stand_in::StandInDeviceJoin,

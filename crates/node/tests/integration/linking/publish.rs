@@ -1,23 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The node side of device linking, tests first (PS-610, ADR 0025): the
-//! publish of a temporary `LinkingBundle` (§2.6.1), the order of its checks
-//! (structure, time, requester, key forms, lookups, caps, signatures), the
-//! forgeries a node must refuse (§2.3, §2.6.2) and the fetch of §2.6.4.
+//! The node side of the publish of a temporary `LinkingBundle` and the fetch of it.
 //!
-//! Every bundle is signed by a real `TemporaryIdentity` through
-//! `sign_linking_bundle`; a forgery splices the real signatures of a second
-//! `TemporaryIdentity` into the bytes of the first or edits bytes of a real
-//! bundle, the only forgeries there are without the identity private key. No
-//! stub verifier, no hand-made signature.
-//!
-//! The retry, lifetime, close and private-mode cases are in
-//! `linking_lifecycle.rs`; the byte-level wire cases in `linking_wire.rs`.
+//! Sections, in order: `publish` (former files `tests/integration/linking_*.rs`).
 
-// Integration tests are separate crates, so the `allow-*-in-tests` keys of
-// `clippy.toml` do not reach their helper functions (PS-111): a failed setup
-// is a test failure, so panicking is the right behaviour here.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
+use super::{invalid, quota};
 use crate::common;
 
 use common::{
@@ -38,7 +24,25 @@ use pigeon_node::{
     connection_gate::{PrefixLengths, SourcePrefix},
     mailbox_v1::Peers,
 };
-use pigeon_proto::mailbox_v1::{ErrorCode, Request, Response, limits::LINKING_BUNDLE_BYTES};
+use pigeon_proto::mailbox_v1::{Request, Response, limits::LINKING_BUNDLE_BYTES};
+
+// ----------------------------------------------------------------------
+// Section `publish`
+//
+// The node side of device linking, tests first (PS-610, ADR 0025): the
+// publish of a temporary `LinkingBundle` (§2.6.1), the order of its checks
+// (structure, time, requester, key forms, lookups, caps, signatures), the
+// forgeries a node must refuse (§2.3, §2.6.2) and the fetch of §2.6.4.
+//
+// Every bundle is signed by a real `TemporaryIdentity` through
+// `sign_linking_bundle`; a forgery splices the real signatures of a second
+// `TemporaryIdentity` into the bytes of the first or edits bytes of a real
+// bundle, the only forgeries there are without the identity private key. No
+// stub verifier, no hand-made signature.
+//
+// The retry, lifetime, close and private-mode cases are in
+// `lifecycle.rs`; the byte-level wire cases in `wire.rs`.
+// ----------------------------------------------------------------------
 
 /// The registration id range of ADR 0025 §2.6.1 step 3.
 const MIN_REGISTRATION_ID: u32 = 1;
@@ -59,14 +63,6 @@ const TORSION_POINT: [u8; 32] = {
     point[0] = 1;
     point
 };
-
-fn invalid() -> Response {
-    Response::Error(ErrorCode::Invalid)
-}
-
-fn quota() -> Response {
-    Response::Error(ErrorCode::QuotaExceeded)
-}
 
 #[test]
 fn a_published_bundle_is_fetched_by_its_derived_account_within_the_invitation_window() {

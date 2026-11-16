@@ -14,7 +14,7 @@
   §4.4 (swarms: "account state and history, encrypted with a key derived from the seed"; every stored object has a
   key in the DHT key space), §4.5 (padding buckets), §4.8 (what each actor can learn)
 - Inputs: spec §3.13.2 (the `HistoryKey` root and vector 1) and §3.13.10 (the registry of `pigeon.` strings); ADR 0004
-  (only `crates/crypto` holds cryptographic libraries); ADR 0002 implementation record PS-021 (AES-256-GCM through
+  (only `crates/crypto` holds cryptographic libraries); spec §3.3.7, the wrap (AES-256-GCM through
   libsignal's `signal_crypto`); spec §3.12.1 (AG1 to AG9), §3.12.2 (rows V1 and V13), §3.12.3 (Q1); ADR 0012 §2.9, PQ-6; ADR 0013 §3.2, §3.3,
   §3.8; the version-floor pattern of `crates/crypto/src/local_protection/database_key.rs` and `format.rs`
 - Normative vector file: `docs/adr/vectors/0019-history-v1.json` (section 3)
@@ -71,7 +71,7 @@ also inside the HKDF `info` of the object key.
 **Cipher id 1 = AES-256-GCM** (NIST SP 800-38D; 96-bit nonce, 128-bit tag), through libsignal's own implementation
 `signal_crypto::Aes256GcmEncryption` / `Aes256GcmDecryption` at the pinned commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d`
 (tag `v0.105.4`, spec §3.13.6), the same implementation `crates/crypto/src/local_protection/seal.rs` already uses for
-the root-key and database-key wraps (ADR 0002 record PS-021). Cipher id 1 names the whole suite, not only the block
+the root-key and database-key wraps (spec §3.3.7). Cipher id 1 names the whole suite, not only the block
 cipher: AES-256-GCM, the object key of section 2.3, the nonce of section 2.4 and the 65 536-byte chunk of section 2.6.
 A change to any of them is a new cipher id (spec §3.12.1 AG2).
 
@@ -280,7 +280,7 @@ bytes.
    newest, AG4).
 3. Build the header, derive `object_key`, seal the chunks of section 2.6.
 4. **Write check:** open the object just written with the same reader before it leaves the device, as the wraps do
-   (ADR 0002 §2.5 step 5). A fault while sealing would otherwise lose history silently.
+   (spec §3.3.5 step 5). A fault while sealing would otherwise lose history silently.
 
 The whole padded plaintext is needed before step 2 (section 2.4), so the writer is not streaming.
 

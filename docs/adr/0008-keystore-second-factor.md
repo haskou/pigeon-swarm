@@ -13,7 +13,7 @@
 - Author: TD-PS018 (technical-director), from the S6 report of CE-PS006; amendment PS-093 by CE-PS093
   (crypto-engineer) · Reviewer: code-reviewer (card PS-018); security-lead (card PS-093 and the constructions)
 - Spec: `docs/architecture/v1-design.md` §2.1 (`platform`), §3.3, §3.4, §3.5, §8 (S6), §9
-- Inputs: spike S6 report (studio-internal), ADR 0002 §2.5, §2.6 (the factor port and the unlock labels), spec §3.13.2
+- Inputs: spike S6 report (studio-internal), spec §3.3.5, §3.3.6 (the factor port and the unlock labels), spec §3.13.2
   (label style and the registry of `pigeon.` strings), ADR 0004 (`platform` is a leaf), the PS-018 security re-review
 - Evidence: Swift probes `spikes/s6/se_probe.swift` and `se_persist_probe.swift` (studio-internal, throwaway),
   captured output `run.out` and `run-persist.out`, run on an Apple M5 host on 2026-10-22. **The Rust bindings of the T0
@@ -26,7 +26,7 @@
 ## 1. Context
 
 Spec §3.3 replaces the current non-extractable WebCrypto key by a "hardware-backed OS keychain: Secure Enclave on
-macOS, TPM on Windows/Linux", combined with the password as `HKDF-SHA256(pw_key ‖ factor)`. ADR 0002 §2.6 fixes
+macOS, TPM on Windows/Linux", combined with the password as `HKDF-SHA256(pw_key ‖ factor)`. Spec §3.3.6 fixes
 the port: the factor is **exactly 32 bytes**, a PRF output over a fixed per-install input, and the unlock labels
 are `pigeon.unlock.v1` (password and factor) and `pigeon.unlock.nopw.v1` (factor only, desktop only). The spec's
 fail path for S6 is "Keychain without hardware, with a warning in the UI". What is missing is how each platform
@@ -49,10 +49,10 @@ Facts (S6):
 
 ### 2.1 The factor contract
 
-- The factor port returns exactly 32 bytes, a PRF output over a fixed input (ADR 0002 §2.6 says "a fixed
+- The factor port returns exactly 32 bytes, a PRF output over a fixed input (spec §3.3.6 says "a fixed
   per-install input"). **This ADR narrows that wording:** the per-install secret is the hardware key (or
   the T1 value), and the input is a constant **per kind**, the same on every install (2.8 rule 3); the output is
-  still unique per install because the key is. ADR 0002 §2.6 carries the same narrowing and points here. The factor is a Rust-allocated zeroizing buffer when it crosses an FFI boundary;
+  still unique per install because the key is. Spec §3.3.6 carries the same narrowing and points here. The factor is a Rust-allocated zeroizing buffer when it crosses an FFI boundary;
   the exact port is 2.7.
 - A factor is never a signature (K1). **`platform` returns only the raw hardware output** (the ECDH shared secret
   or the TPM HMAC) in a Rust-allocated zeroizing buffer, because `platform` never derives, encrypts or signs
@@ -61,7 +61,7 @@ Facts (S6):
   other input the hardware needs (the fixed HMAC input, the RFC 9380 peer point of 2.2). The raw output is
   never the factor and never leaves `crypto` and `platform` buffers. These labels sit **below** the port and do not
   touch the ADR 0002 labels. The constructions are 2.8.
-- The factor **kind** is a byte id recorded in the wrap header and in the AAD (ADR 0002 §2.5, §2.6), so a
+- The factor **kind** is a byte id recorded in the wrap header and in the AAD (spec §3.3.6, §3.3.7), so a
   downgrade is never silent (2.3, 2.9). The ids are in 2.8.
 - The state that finds the key (the Secure Enclave blob on macOS, the key name on Windows, the TPM blobs on Linux,
   the item name at T1) is stored next to the database, outside SQLCipher because it is needed to open it, in a
@@ -90,7 +90,7 @@ The factor port reports a kind; three tiers exist. Kind names and byte ids are t
 |---|---|---|---|
 | T0 | `macos-se` (0x01), `windows-tpm` (0x02), `windows-tpm-rsa` (0x03), `linux-tpm` (0x04) | the hardware PRF (2.2, 2.4, 2.8) | label "Hardware-protected" |
 | T1 | `os-keychain` (0x10) | a random 32-byte value in the OS credential store; software, protected by the user's login (exception, rule 7) | notice: "This device has no hardware key store. Your key is protected by your system login only." |
-| T2 | `none` (0x20) | no factor; the password only (Argon2id floor, ADR 0002), unlock label `pigeon.unlock.pwonly.v1` (rule 6) | persistent banner: "No hardware or system key store. Your data depends on your password alone. Use a long password." |
+| T2 | `none` (0x20) | no factor; the password only (Argon2id floor, spec §3.3.1), unlock label `pigeon.unlock.pwonly.v1` (rule 6) | persistent banner: "No hardware or system key store. Your data depends on your password alone. Use a long password." |
 
 Rules:
 1. **Never downgrade silently, and tell key loss from a temporary failure.** The adapter reports one of two error
@@ -115,7 +115,7 @@ Rules:
    unavailable; mobile has no password-free mode in v1 (2.5 D3, user decision 2026-10-23).
 3. **Selection order at first run:** T0 if the platform adapter reports `available()`, else T1 if the OS store
    answers, else T2 with a mandatory password. The choice is stored in the header. The user may move from T1 to
-   T0 later: a new factor and a re-wrap, both explicit user actions (ADR 0002 §2.6). Only an
+   T0 later: a new factor and a re-wrap, both explicit user actions (spec §3.3.7). Only an
    `Absent` answer of `available()` (2.7: no chip, no TPM, no Secret Service) moves the selection to the next tier.
    A `Temporary` answer (busy TPM, `EACCES` on `/dev/tpmrm0`, a locked store) never selects a lower tier by itself:
    first run shows the retryable message of rule 1 and offers the lower tier only as an explicit user choice,
@@ -233,7 +233,7 @@ Rules:
 |---|---|---|---|
 | D1 | macOS Rust route: **A** a Swift shim (about 60 lines of Swift built by `build.rs` with `swiftc -emit-library -static`, exported with `@_cdecl`), or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). S6 and the technical-director recommend A (it is the route proven on hardware). | technical-director and the user | **Open.** Card PS-094 already states "the route chosen by the user" |
 | D2 | May the host run Rust on macOS, or is there a macOS CI runner, to compile and run the Rust binding? S6 is research only on the Rust side. | the user | **Open** |
-| D3 | Does the T0 no-password mode require user presence (Touch ID, Windows Hello, a TPM policy), given that same-user malware can ask the chip for the factor (K3)? | security-lead, with the user if it changes UX | **Decided by the user, 2026-10-23: yes.** The no-password mode requires user presence (Touch ID on macOS, Windows Hello on Windows, a TPM policy) at every unlock, enforced by the access policy of the hardware key (Secure Enclave access control, a Windows Hello key, a TPM policy), never by a prompt inside the app. It is **not offered where presence is unavailable**: there is no no-password mode on Linux (a TPM PIN is a password), on the web (ADR 0002 §2.8) or on mobile, where the password is mandatory in v1. Where it is offered, the password is the primary choice and the screen states the risks before the user picks the mode. How each platform attaches the policy to its key is for the binding cards PS-094 to PS-096; the construction of 2.8 does not change, but the pairs of 2.9 do (no `0x04`, `0x03` only with the Windows Hello policy, "presence enforced" reported by the adapter). The residual is in the threat model (2.12) |
+| D3 | Does the T0 no-password mode require user presence (Touch ID, Windows Hello, a TPM policy), given that same-user malware can ask the chip for the factor (K3)? | security-lead, with the user if it changes UX | **Decided by the user, 2026-10-23: yes.** The no-password mode requires user presence (Touch ID on macOS, Windows Hello on Windows, a TPM policy) at every unlock, enforced by the access policy of the hardware key (Secure Enclave access control, a Windows Hello key, a TPM policy), never by a prompt inside the app. It is **not offered where presence is unavailable**: there is no no-password mode on Linux (a TPM PIN is a password), on the web (spec §3.3.8) or on mobile, where the password is mandatory in v1. Where it is offered, the password is the primary choice and the screen states the risks before the user picks the mode. How each platform attaches the policy to its key is for the binding cards PS-094 to PS-096; the construction of 2.8 does not change, but the pairs of 2.9 do (no `0x04`, `0x03` only with the Windows Hello policy, "presence enforced" reported by the adapter). The residual is in the threat model (2.12) |
 | Q1 | Exact wording and placement of the T1 and T2 warnings. | ux-designer | Open, not blocking |
 
 The port of 2.7 does not depend on D1 or D3: both routes of D1 write into the same Rust buffer, and user presence
@@ -527,18 +527,18 @@ Rules:
 
 ### 2.9 Unlock modes, header and AAD, no silent downgrade
 
-The wrap format (`crates/crypto/src/local_protection/format.rs`; the header window is ADR 0002 §2.3) writes the
-**mode** (ADR 0002 §2.6) and the **kind byte** (2.8) into the header, covers both with the AAD and fixes their
+The wrap format (`crates/crypto/src/local_protection/format.rs`; the header window is spec §3.3.3) writes the
+**mode** (spec §3.3.6) and the **kind byte** (2.8) into the header, covers both with the AAD and fixes their
 offsets. Only these pairs exist:
 
 | Mode | Allowed kinds | Unlock label | IKM, salt |
 |---|---|---|---|
-| password and factor | `0x01`-`0x04`, `0x10` | `pigeon.unlock.v1` (ADR 0002) | `pw_key ‖ factor`, 64 B; no salt |
-| no password (desktop with user presence only, ADR 0002 §2.6, 2.5 D3) | `0x01`, `0x02`, and `0x03` only if its key carries the Windows Hello presence policy (T0 only, 2.3 rule 2; never `0x04`) | `pigeon.unlock.nopw.v1` (ADR 0002) | `factor`, 32 B; per-wrap 16-byte salt |
-| password only | `0x20` only | `pigeon.unlock.pwonly.v1` (23 B, new) | `pw_key`, 32 B; no salt (`pw_key` is new for every wrap, its Argon2 salt is, ADR 0002 §2.7) |
+| password and factor | `0x01`-`0x04`, `0x10` | `pigeon.unlock.v1` (spec §3.3.6) | `pw_key ‖ factor`, 64 B; no salt |
+| no password (desktop with user presence only, spec §3.3.6, 2.5 D3) | `0x01`, `0x02`, and `0x03` only if its key carries the Windows Hello presence policy (T0 only, 2.3 rule 2; never `0x04`) | `pigeon.unlock.nopw.v1` (spec §3.3.6) | `factor`, 32 B; per-wrap 16-byte salt |
+| password only | `0x20` only | `pigeon.unlock.pwonly.v1` (23 B, new) | `pw_key`, 32 B; no salt (`pw_key` is new for every wrap, its Argon2 salt is, spec §3.3.7) |
 
 Rules:
-1. The writer and the reader check the pair with one function (the `check_mode` of ADR 0002 §2.6, extended with
+1. The writer and the reader check the pair with one function (the `check_mode` of spec §3.3.6, extended with
    the kind) **before** any Argon2 work, adapter call, HKDF or AEAD. Refused: an unknown or `0x00` kind; no password with T1 or
    T2; no password with `0x04` (`linux-tpm`: no presence prompt, a TPM PIN is a password); no password with
    `0x03` (`windows-tpm-rsa`) unless its key carries the Windows Hello presence policy; password only with any kind but
@@ -547,7 +547,7 @@ Rules:
    wrap when it does not report it; this check also runs before any adapter factor call, HKDF or AEAD. Mobile has no
    no-password mode in v1 (platform capability, as on the web).
 2. `pigeon.unlock.pwonly.v1` is a new label with its own IKM length, so no pair can share a wrap key with
-   another (vectors `pwonly.*` and the zero-factor test of 2.11). ADR 0002 §2.6 carries the row for the label registry, and
+   another (vectors `pwonly.*` and the zero-factor test of 2.11). Spec §3.3.6 carries the row for the label registry, and
    spec §3.13.10 [A7] registers the label.
 3. **No silent downgrade.** A changed kind or mode in the header fails the GCM check. A missing or failing adapter
    is an error of 2.3 rule 1, never a fallback. The kind changes only by an explicit user action that re-wraps
@@ -737,7 +737,7 @@ Rules:
   once, and tightened back to 0600 only after a successful unlock.
 - **Changing the kind** (an explicit re-wrap, 2.9 rule 3), in this order: (1) create the new key and write the
   new kind's locator (atomic, durable); (2) write the new wrap whose header names the new kind (the atomic replace
-  of ADR 0002 §2.5, durable); (3) only then remove the old kind's locator, and the old T1 item or hardware key
+  of spec §3.3.5, durable); (3) only then remove the old kind's locator, and the old T1 item or hardware key
   (2.3 rule 7 (c)). Away from T1, step 3 is: (3a) list the old T1 name with origin `0x02` (the PS-843
   writer, the header now of the new kind), (3b) remove the locator `0x10`, (3c) run the clean-up with the
   `os-keychain` source `change_kind` is given (required, asked only when the old kind is `0x10`). Every refusal comes
@@ -752,10 +752,10 @@ Rules:
   root key. That wrap comes only from `pigeon_crypto::local_protection::factor_modes::os_keychain::rewrap_onto_os_keychain`
   (holder SL-HOLD-PS973): it refuses a password not built for a new wrap, an adapter of another kind, an attempt with no
   name and a current wrap that is not password only (T2) before any derivation; it opens the current wrap with the
-  password (the proving open of a password change, ADR 0002 §2.7: no raise, no upgrade gate), so a typo never becomes
+  password (the proving open of a password change, spec §3.3.7: no raise, no upgrade gate), so a typo never becomes
   the password of the T1 wrap; it checks that the root key opens the given wrapped database key; only then does it draw
   the T1 value (ADR 0013 row 20, with the process context), store it under the name of the attempt, read it back twice
-  and write the new wrap with the `m` of the current header and its authenticated `pinned` flag (ADR 0002 §2.5: every
+  and write the new wrap with the `m` of the current header and its authenticated `pinned` flag (spec §3.3.5: every
   re-wrap carries `pinned` unchanged), removing the stored item on any failure after `create`, as the set-up does. It
   returns the token `ExistingRootKeyT1Wrap` (private fields, no constructor, test mint, `Clone` or `Debug`): the new
   wrap, the current wrap it opened, the wrapped database key it checked and the attempt. `change_kind_to_t1` takes only
@@ -785,8 +785,8 @@ RSA stand-in is shown as `00 01 .. ff`, the file has it in full). The test
 `crates/crypto/tests/it/factor_vectors.rs` checks every HKDF, HMAC and SHA-256 row with the crate's own `hkdf`,
 `hmac` and `sha2`, refuses unknown, missing and duplicate keys, and checks that every line below is printed here
 verbatim. Inputs are **test values, not keys of any device**: device scalar `40 41 .. 5f`, HMAC key `60 61 .. 7f`,
-T1 value `80 81 .. 9f`, common raw output `20 21 .. 3f` (the factor bytes of ADR 0002 §2.9), `pw_key`s of ADR 0002
-§2.9 vector A. HKDF everywhere is SHA-256, no salt, L = 32; peer points are SEC1 uncompressed; `raw` is what the
+T1 value `80 81 .. 9f`, common raw output `20 21 .. 3f` (the factor bytes of spec §3.3.9), `pw_key`s of spec
+§3.3.9 vector A. HKDF everywhere is SHA-256, no salt, L = 32; peer points are SEC1 uncompressed; `raw` is what the
 adapter returns; for the ECDH kinds `raw` is the x-coordinate of `device_scalar · peer_pub`, so a platform test can
 check its adapter with a software key of that scalar where the hardware cannot import one.
 
@@ -984,7 +984,7 @@ their rows (2.3 rule 7 (b), 2.7, section 3).
 ## 6. References
 
 - S6 report (studio-internal): sections 1 to 5, and its output files `run.out` and `run-persist.out`.
-- ADR 0002 §2.5, §2.6, §2.9 (header, AAD, unlock labels, vectors); spec §3.13.2 (label style) and §3.13.10 (registry,
+- Spec §3.3.3, §3.3.5, §3.3.6, §3.3.7, §3.3.9 (header, AAD, unlock labels, vectors); spec §3.13.2 (label style) and §3.13.10 (registry,
   [A7]); ADR 0004 (`platform` is a leaf).
 - RFC 9380 (hash to curve), Appendix J.1.1: https://www.rfc-editor.org/rfc/rfc9380 ·
   RFC 5869 (HKDF): https://www.rfc-editor.org/rfc/rfc5869

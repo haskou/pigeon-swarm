@@ -12,7 +12,7 @@ in [`docs/adr/`](../adr/).
 
 - Message content is end-to-end encrypted, and no node receives anything it could decrypt ([spec §3.4, invariant 5](../architecture/v1-design.md#34-invariants-on-secrets)).
 - Private keys and the seed never exist in clear outside the device's memory. On disk they are only inside SQLCipher ([spec §3.4, invariant 2](../architecture/v1-design.md#34-invariants-on-secrets)).
-- The root key is wrapped under the password and, where the device has one, a hardware second factor; the root key in turn wraps the key of the SQLCipher database ([spec §3.3](../architecture/v1-design.md#33-local-key-protection); [ADR 0002 §2.6](../adr/0002-password-kdf.md#26-combining-password-and-hardware-factor-hkdf-labels)).
+- The root key is wrapped under the password and, where the device has one, a hardware second factor; the root key in turn wraps the key of the SQLCipher database ([spec §3.3](../architecture/v1-design.md#33-local-key-protection); [spec §3.3.6](../architecture/v1-design.md#336-combining-password-and-factor-hkdf-labels)).
 - Without devices and without the seed, the account is unrecoverable. This is by design ([spec §3.5](../architecture/v1-design.md#35-recovery)).
 - A device lost under tier T1 recovers the identity through the seed, and the local data of that device is lost: its history copy, its drafts and the contents of its OS credential store (the ADR 0008 keystore), including the T1 factor value ([spec §3.5](../architecture/v1-design.md#35-recovery)).
 
@@ -116,7 +116,7 @@ The residuals that remain open on the node's connection gate are listed in secti
 Cannot open the data without the password (or, in the T0 no-password mode, without the chip and the user's presence):
 the wrap key is derived with Argon2id (floor of 256 MiB and t=3 on desktop) and, where a chip exists, combined with the
 hardware factor, which is not on the copied disk ([spec §3.3](../architecture/v1-design.md#33-local-key-protection);
-[ADR 0002 §2.1](../adr/0002-password-kdf.md#21-algorithm-parameters-crates);
+[spec §3.3.1](../architecture/v1-design.md#331-argon2id-parameters-and-crates);
 [ADR 0008 §2.12, rule 1](../adr/0008-keystore-second-factor.md#212-ps-189-same-user-malware-and-the-chip-threat-note)).
 How much the disk alone is worth depends on the tier below. The attacker can roll the file back to an older valid copy
 ([ADR 0002 §2.10, R7](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks)). User documentation
@@ -1266,7 +1266,7 @@ the client hedge key `HK`, which is derived from the root key
 has two layers, and both rest on one secret: whoever holds the root key and the profile files opens both. The root key
 is per profile, so the record of another profile does not open. On disk the root key exists only wrapped under the
 password (Argon2id) and, at tiers T0 and T1, the second factor
-([ADR 0002 §2.1](../adr/0002-password-kdf.md#21-algorithm-parameters-crates);
+([spec §3.3.1](../architecture/v1-design.md#331-argon2id-parameters-and-crates);
 [ADR 0008 §2.3](../adr/0008-keystore-second-factor.md#23-tiers-and-the-fallback-without-hardware)); in memory it
 exists while the profile is unlocked.
 

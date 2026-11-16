@@ -9,7 +9,7 @@
 - Spec: `docs/architecture/v1-design.md` §1 (Platforms), §2.1 (`store`), §2.2, §3.3, §6.1, §7.1, §7.2 (F24),
   §8 (S1, S3, S5), §9 (the web is less secure)
 - Inputs: spike S1 report (primary), S2 §4.2 item 4, S3 (d), S4 §3.3 and §7 item 7, S5, S6 §4 (all
-  studio-internal), ADR 0002 §2.8, ADR 0003 §3.7
+  studio-internal), spec §3.3.8, ADR 0003 §3.7
 - Evidence: spike code `spikes/s1/` (studio-internal, throwaway; reproduce command and cold time in section 8)
 
 ## 1. Context
@@ -30,7 +30,7 @@ Facts (each from the spike named; versions are the ones the spike used):
 | W3 | Two runtime traps that do not fail at compile time: `KyberPreKeyRecord::generate` calls `SystemTime::now()`, which panics on this target; the clock must be passed in. Sealed-sender fan-out uses `rayon` and falls back to one thread; it was not tested. | S1 error log |
 | W4 | Debian's Node 18.20.4 crashes V8 on the test `.wasm`; Node 22 and Chromium 155 pass. Firefox and Safari were not tested for crypto. | S1 "Failures found outside libsignal" |
 | W5 | The browser reaches a rust-libp2p node only through WebRTC-direct (server crate `libp2p-webrtc 0.10.0-alpha`, native-to-native dial unproven in Docker, never tried with a real browser). rust-libp2p has no WebTransport server. | S3 (d), ADR 0003 §3.7 |
-| W6 | The Argon2id floor of 256 MiB is allowed inside a 32-bit wasm linear memory but is a large allocation for browsers; wasm memory only grows; no web value is decided. | S2 §4.2 item 4, ADR 0002 §2.8 |
+| W6 | The Argon2id floor of 256 MiB is allowed inside a 32-bit wasm linear memory but is a large allocation for browsers; wasm memory only grows; no web value is decided. | S2 §4.2 item 4, spec §3.3.8 |
 | W7 | `openmls_sqlite_storage` does not support wasm32, so MLS state on the web needs another `StorageProvider` (option B or C of S4 §3.3). | S4 §3.3, §7 item 7 |
 | W8 | The same Dioxus crate runs on desktop and on web; Playwright tests it on Chromium, Firefox and WebKit. | S5 verdict |
 
@@ -51,7 +51,7 @@ gates changes a desktop decision.
 |---|---|---|---|
 | G1 | Crypto on wasm: the `getrandom` features of W2 are set as plain features in `crates/crypto` (section 2.3), the clock is injected (W3), and CI runs `cargo test --target wasm32-unknown-unknown` on Node 22 or later **and** headless Chromium, as in the spike. | PS-068 | CI is red; no web release |
 | G2 | Browser to node transport: a real Chromium reaches a native node over WebRTC-direct (Playwright, native node). | PS-078 | ADR 0003 §3.7 fail path: our own WebTransport endpoint (custom construction, security-lead review) or the web is postponed |
-| G3 | Local protection on the web: password mandatory (ADR 0002 §2.6, §2.8); the Argon2id floor is decided by an addendum to ADR 0002 with measurements; the second factor is a passkey PRF or a non-extractable WebCrypto key, with no silent downgrade between the two. | PS-072 (Argon2id floor), PS-186 (second factor) | The web does not ship; desktop is unaffected |
+| G3 | Local protection on the web: password mandatory (spec §3.3.6, §3.3.8); the Argon2id floor is decided in spec §3.3.8 with measurements; the second factor is a passkey PRF or a non-extractable WebCrypto key, with no silent downgrade between the two. | PS-072 (Argon2id floor), PS-186 (second factor) | The web does not ship; desktop is unaffected |
 | G4 | Storage: encrypted IndexedDB behind the `store` trait (spec §2.1). Communities on the web (phase 3) need an own `StorageProvider` for OpenMLS (W7); that is part of the OpenMLS decision (ADR 0006), not of v1 flows. | PS-194 (web store adapter), ADR 0006 | Communities are desktop-only until it exists; the web has no local store, so no web release |
 | G5 | Tests: Playwright on Chromium, Firefox and WebKit against the release web build (ADR 0007). | PS-056 | F24 is red |
 | G6 | Browser hardening: (a) all cryptography and every key run in a dedicated Worker, never in the page realm; (b) the web server sends CSP `script-src 'self' 'wasm-unsafe-eval'`, Trusted Types enforcement and COOP/COEP headers, **verified by a test** that fails when a header is missing or weaker; (c) RNG integrity (the only source is the browser CSPRNG through `getrandom` `wasm_js`; a missing source is a compile or start-up error, never a fallback) and memory hygiene (secrets zeroized, Argon2id in a disposable Worker because wasm memory is never released, ADR 0002 §2.8) are written into `docs/security/web-threat-model.md`; (d) that document states that spec invariant 3.4.4 is **not achievable on the web**: JavaScript of the same origin can read what the page realm holds, and the engine copies and keeps memory. | PS-072 | **A browser client that holds keys does not ship without G6.** The web stays out of the release; desktop is unaffected |
@@ -99,7 +99,7 @@ Negative / accepted:
 - Sealed sender on the web is untested (W3); PS-069 owns the test.
 - Invariant 3.4.4 cannot be met on the web (G6 d). G6 limits the damage; it does not remove it.
 - The web build is a large allocation for Argon2id (W6); G3 may force a smaller floor, which would be a
-  visible weakening that ADR 0002 forbids without its own addendum.
+  visible weakening that spec §3.3.8 forbids until the web floor is decided there.
 
 ## 4. Alternatives rejected
 
@@ -119,7 +119,7 @@ Existing cards own G1 to G6 (PS-068, PS-078, PS-072 with PS-186, PS-194, PS-056,
 ## 6. References
 
 - S1 report (studio-internal): libsignal on wasm, sections "Verdict", "Error log", "Recommendations".
-- ADR 0002 section 2.8 (web), ADR 0003 section 3.7 (browser transport), ADR 0004 section 4 (`Clock` in `platform`).
+- Spec §3.3.8 (web; reasons in ADR 0002 section 2.8), ADR 0003 section 3.7 (browser transport), ADR 0004 section 4 (`Clock` in `platform`).
 - Spec §0, §1, §2.2, §6.1, §8, §9.
 - libsignal `rust/protocol/src/state/kyber_prekey.rs` l.63 and `sealed_sender.rs` l.1585 (tag `v0.105.4`).
 

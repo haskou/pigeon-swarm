@@ -195,7 +195,7 @@ The same walk shows that the `libp2p` facade (spec §2.2, `CRYPTO_PATTERNS`) bri
    `CRYPTO_PATTERNS`) is a direct dependency of `pigeon-store` or of any crate but `pigeon-crypto`
    (`Rule::Crypto`, unchanged), so no store source can name `openssl` or `openssl_sys`; and the workspace
    lint `unsafe_code = "forbid"` blocks hand-written FFI to libcrypto. The database key reaches
-   SQLCipher only through `pigeon-crypto` (`DatabaseKey::with_sqlcipher_key_statement`, ADR 0002), as a
+   SQLCipher only through `pigeon-crypto` (`DatabaseKey::with_sqlcipher_key_statement`, spec §3.3), as a
    `PRAGMA key` statement.
 3. **The closure is checked, not only the direct dependencies.** `Rule::TransitiveCrypto` walks the
    resolved graph of `Cargo.lock` from every workspace member except `pigeon-crypto` (never into
@@ -343,13 +343,12 @@ is silent until the dependency arrives).
 
 ## 9. Dev-only edges to `pigeon-crypto` for the Argon2 group holder (amendment, card PS-832)
 
-**Context.** A derivation of the password KDF at the production cost allocates a matrix of 256 MiB or more (ADR 0002
-section 2.4), and `.config/nextest.toml` caps how many run at once by putting the tests that derive at that cost
+**Context.** A derivation of the password KDF at the production cost allocates a matrix of 256 MiB or more (spec
+§3.3.4), and `.config/nextest.toml` caps how many run at once by putting the tests that derive at that cost
 into the nextest group `argon2-heavy`. Card PS-832 makes the production entry of `pigeon-crypto`
 (`kdf::derivation::argon2id`) fail a nextest test outside that group (`crates/crypto/src/argon2_group.rs`). The
 check is compiled only under `cfg(test)` or the `test-support` feature of `pigeon-crypto`, so a product build never
-carries it (`tools/dev/product-artifact-check.sh`, marker `argon2_group`). The test-cost policy of the ADR 0002
-amendment of 2026-11-10 (`kdf::cost::test_cost`, 64 MiB) is a second Argon2id entry, gated by the same
+carries it (`tools/dev/product-artifact-check.sh`, marker `argon2_group`). The test-cost policy (the test tuple of spec §3.3.3, `kdf::cost::test_cost`, 64 MiB) is a second Argon2id entry, gated by the same
 `test-support` feature and reached only through the hook-free `argon2id_core`, so a test at the test cost runs
 outside the group; the same marker rule (`test_cost` in `PAC_MARKERS`) keeps it out of every product artifact. A test build of another crate gets it
 only when its own graph enables the feature: `cargo nextest run --workspace` unifies it from any dev-dependency
@@ -442,7 +441,7 @@ the review guide, "Escape versus residual".
 a Win32 call that no safe wrapper in the dependency tree covers: the owner-only check of the profile files (a DACL,
 set at creation and read at check; ADR 0008 section 2.10), hidden console input (`ReadConsoleW` into a wiped buffer;
 the console echo cannot be turned off through `std`), crash-dump control (Windows Error Reporting, spec §3.4
-invariant 4), the memory probe of the password KDF (`GlobalMemoryStatusEx`, ADR 0002 section 2.5) and the durable
+invariant 4), the memory probe of the password KDF (`GlobalMemoryStatusEx`, spec §3.3.5) and the durable
 rename of the power-loss rule (`FlushFileBuffers` on the source, `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`, then
 `FlushFileBuffers` on the moved file). Each needs
 raw pointers or handles, and the workspace sets `unsafe_code = "forbid"`, which no `allow` can lower. The user
@@ -529,7 +528,7 @@ option A (safe wrappers only) does not reach the DACL or WER calls and option B 
    `allow` and not for a bare block and that `forbid` is refused with E0453, so a `rustc` change is seen; the `rows_probe_case` of
    `tools/dev/clippy-conf-dir-selftest.sh` plants the source `allow` and an `unsafe` block under the inherited
    `forbid` and requires E0453 on every clippy row but `win32`. `Rule::LintSuppression` refuses every spelling of
-   the cap in the build files it reads (a `cap-lints` word not followed by `forbid`, ADR 0002 section 5, card
+   the cap in the build files it reads (a `cap-lints` word not followed by `forbid`, spec §3.3.4, card
    PS-918), the files that section 10 row 7 lists; a `Dockerfile` or a script outside that list is not read. Constant text in a read file is a spelling and a finding (quotes, numeric escapes, line continuations and redirections are read); any shell expansion (variable, command substitution, brace expansion, glob, `eval`) is row 6 of section 10, and the environment of the build is row 7.
 6. **A closed `windows-sys` feature list.** The leaf's one binding dependency is `windows-sys` 0.61.2 (the version
    already in `Cargo.lock`), `default-features = false`, with exactly the features of

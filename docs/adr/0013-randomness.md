@@ -8,9 +8,9 @@
 - Spec: `docs/architecture/v1-design.md` §1 (decision log), §3.2 (devices, linking), §3.3 (local key protection),
   §3.4 (invariants on secrets), §4.5 (mailboxes, challenges)
 - Inputs: spec §3.13.10 (registry of `pigeon.` strings), §3.13.4 (seed generation), §3.13.5 rule 9 (which
-  generator each crate uses); ADR 0002 §2.3 to §2.7 (wrap format, salts, nonces); ADR 0006 (OpenMLS); ADR 0008
+  generator each crate uses); spec §3.3.3 to §3.3.7 (wrap format, salts, nonces); ADR 0006 (OpenMLS); ADR 0008
   (keystore factor); card PS-021 (wrapped `SQLCipher` key, `crates/crypto/src/local_protection/database_key.rs`)
-- Relation to other ADRs: **refines ADR 0002 §2.6 and §2.7** (where the wrap salts and nonces come from), spec
+- Relation to other ADRs: **refines spec §3.3.6 and §3.3.7** (where the wrap salts and nonces come from), spec
   §3.13.4 and §3.13.3 (`OsRng.unwrap_err()` becomes the aborting draw path of section 3.6) and ADR 0008 §2.8 row `0x10`
   (the T1 value, row 20); **layout, lengths, keys and vectors are unchanged**
 - Implementation: **PS-235** (crypto-engineer: the hedged derivation, the health check and the abort, section 7),
@@ -115,7 +115,7 @@ Why this shape:
   output), so their ciphertexts and tags are identical and nothing leaks (no keystream reuse, no GHASH-key
   recovery). With a uniform `R` the nonce is a uniform 96-bit value, exactly as today. This is the
   misuse-resistance of a synthetic IV (the argument behind RFC 8452), obtained without changing the AEAD that spec §3.3
-  and ADR 0002 fix.
+  fixes.
 - **Values made many times carry a counter.** Values a device or node makes repeatedly (identifiers, challenge
   nonces) put a process-local counter and the wall-clock start time in `context`, so a constant `R` still yields
   distinct values inside one process and across restarts.
@@ -150,7 +150,7 @@ Why this shape:
 
 "OS" means the OS generator of section 3.1 with the failure rule of section 3.6. "Hedged" means section 3.2 with the
 listed `S`, `X`, domain and context. Domains are registered in spec §3.13.10.
-This section **refines ADR 0002 §2.6 and §2.7** (rows 5 and 6: the salts and nonces stay 16 and 12 bytes, fresh
+This section **refines spec §3.3.6 and §3.3.7** (rows 5 and 6: the salts and nonces stay 16 and 12 bytes, fresh
 per wrap whenever the generator works, in the same place of the same layout) and ADR 0008 §2.8 row `0x10` (row 20);
 layout, lengths, keys and vectors are unchanged. Randomness that is designed later (for example the private-network
 secret of ADR 0003 and ADR 0010, invitation tokens) joins this inventory, with its source and rule, in the card that
@@ -162,7 +162,7 @@ designs it.
 | 2 | Seed confirmation group | index 0..16 | `crypto/src/creation.rs` | `OsRng`, `random_range` | OS only; no secret role (it says which group to retype, spec §3.5) | — | — | — | — |
 | 3 | Root key | 32 | `crypto/src/local_protection/key_material.rs` `RootKey::generate` (context from `create_password_only_with_seed`) | `random::hedged` through the shared helper `crypto/src/random/process_context.rs`; `random::fill` without a seed | Hedged when a seed is in memory; OS only otherwise (section 3.4). A repeated `R` with the same seed does not repeat the root key | seed (64) / — | `pigeon.random.root-key.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter (as rows 26 and 27; a value made many times, section 3.2) | PS-235, PS-746 |
 | 4 | Client hedge key `HK` | 32 | new | — | Derived from the root key (section 3.2), not drawn | root key | `pigeon.random.hedge-key.v1` | — (plain HKDF, no `R`) | PS-235 |
-| 5 | Argon2 salt of a password wrap; HKDF salt of a no-password wrap | 16 | `crypto/src/local_protection/wrap_writer.rs` `write` | `OsRng` (`engine::random`) | Hedged | `HK` / — | `pigeon.random.wrap-salt.v1` | version ‖ mode ‖ kind ‖ flags (the 4 preamble bytes of the wrap, ADR 0002 §2.5 layout) | PS-235 |
+| 5 | Argon2 salt of a password wrap; HKDF salt of a no-password wrap | 16 | `crypto/src/local_protection/wrap_writer.rs` `write` | `OsRng` (`engine::random`) | Hedged | `HK` / — | `pigeon.random.wrap-salt.v1` | version ‖ mode ‖ kind ‖ flags (the 4 preamble bytes of the wrap, spec §3.3.7 layout) | PS-235 |
 | 6 | AES-GCM nonce of a root-key wrap | 12 | `seal.rs` `root_key_wrap_nonce` (PS-863: only `seal.rs` reads the root key for it) | `OsRng` | Hedged, bound to plaintext and AAD | `HK` / root key (32) | `pigeon.random.wrap-nonce.v1` | u16 BE len(AAD) ‖ AAD (the wrap's full AAD: KDF header or salt ‖ version ‖ mode ‖ kind ‖ flags) | PS-235 |
 | 7 | `SQLCipher` database key | 32 | `crypto/src/local_protection/database_key.rs` `create_database_key` | `OsRng.try_fill_bytes` | Hedged | `HK` / — | `pigeon.random.database-key.v1` | format version (1 byte) | PS-235 |
 | 8 | AES-GCM nonce of the wrapped database key | 12 | `database_key.rs` | `OsRng` (`engine::random`) | Hedged, bound to plaintext and AAD | `HK` / database key (32) | `pigeon.random.database-key-nonce.v1` | u16 BE len(AAD) ‖ AAD (`pigeon.store.sqlcipher.v1` ‖ version) | PS-235 |
@@ -530,7 +530,7 @@ change residual risk R1 measurably.
 - **Fully deterministic values (derivation without `R`).** With a good generator the hedged form is never weaker,
   and a derivation without fresh input makes every past "random" value a pure function of the secret, so one later
   secret leak reveals all of them and repeated wraps always reveal their equality.
-- **AES-GCM-SIV for the wraps.** Spec §3.3 and ADR 0002 fix AES-256-GCM with AAD; binding the hedged nonce to the
+- **AES-GCM-SIV for the wraps.** Spec §3.3 fixes AES-256-GCM with AAD; binding the hedged nonce to the
   plaintext and the AAD gives these wraps the same nonce-misuse property without a format change or a new AEAD.
 - **The password or the ADR 0008 factor as a hedge secret.** The password has low entropy; the factor exists only on
   some tiers (3.2).
@@ -562,7 +562,7 @@ Residual risks (G4):
   this is the state-duplication problem of any cloned device and is not solved by randomness. The same holds under
   any **constant `R`** (a stuck generator that the health check did not catch, or a clone): the wrap salts of
   row 5 depend only on `HK` and the preamble, so the **no-password HKDF salt repeats for a given preamble** and every
-  no-password wrap of that root key and factor gets the same wrap key, which is the situation ADR 0002 §2.6
+  no-password wrap of that root key and factor gets the same wrap key, which is the situation spec §3.3.6
   (finding 4 of SL-PS067) avoids with a per-wrap salt. It stays safe: the nonce is bound to the plaintext and the
   AAD (section 3.2), so the repeated wraps are byte-identical encryptions of the same root key, with no nonce reuse
   over different inputs, and a leaked wrap key opens only wraps of the root key it was made for, so it gives nothing
@@ -575,7 +575,7 @@ Residual risks (G4):
   profile; on Linux since 5.18 the kernel reseeds on a VM generation change (section 3.1), and other platforms have no
   such reseed. Likewise a password wrap keeps its Argon2 salt across password changes, so an
   attacker holding an old and a new wrap of one user tests each guess against both for one Argon2 cost; the salt's
-  job, separating users, is kept by `HK`. With a working generator both salts are fresh per wrap, as ADR 0002 §2.7
+  job, separating users, is kept by `HK`. With a working generator both salts are fresh per wrap, as spec §3.3.7
   requires. Under a constant `R` the database key of row 7 also repeats for a given root key (its only inputs are `HK`
   and the format version); it is made once per root key (at profile creation, and again only by the rotation above,
   after a new `HK`), so this matters only for a profile re-created from the same root key (PS-235 review).

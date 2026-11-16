@@ -119,7 +119,7 @@ network, with the error `the password or the device key is wrong`. The same
 error appears if the key file was edited.
 The password is stretched with Argon2id (256 MiB of memory at least, about one
 second) and the parameters are raised on open when the machine allows it
-(ADR 0002). There is no password recovery: a lost password loses the profile.
+(spec §3.3.5). There is no password recovery: a lost password loses the profile.
 If the database file is deleted but its key file is not, the command stops with
 an error; delete the key file too to start a new profile.
 

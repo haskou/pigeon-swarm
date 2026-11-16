@@ -255,7 +255,7 @@ the host blocks and asks the user. Gate M2 means the "Gate M2" card, and "depend
   source address can be spoofed, so no connection limit applies. Spoofed Initials at 10 000 per second cut a running
   transfer from 947 Mbit/s to between 267 and 815 Mbit/s, and 13 of 36 member connects timed out
   ([ADR 0009 section 1.2](../adr/0009-data-plane.md#12-results-s7-3-runs-unless-stated-docker-vm-with-4-vcpus-so-cpu-bound-numbers-are-lower-bounds),
-  [ADR 0003 section 3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic-r2-new)).
+  [ADR 0003 section 3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic)).
 - *Today:* QUIC is off by default since the card "Node: no QUIC listener by default" (`address_arguments`, `crates/node/src/config/definition/serving.rs`,
   lists TCP only; `PIGEON_LISTEN` for the `dht` and the nodes in `e2e/compose.yml` is TCP only; `e2e/harness/run.sh`
   fails on a `quic-v1` `LISTEN` line).

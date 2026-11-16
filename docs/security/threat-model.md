@@ -106,9 +106,9 @@ author of the card does not learn the result. That the address of the client rea
 
 Denial of service: each incoming QUIC handshake costs asymmetric cryptography before the node can reject it, and a
 flood with spoofed addresses is limited only by the host's global cap, until address validation (Retry) exists; that is
-why QUIC is off by default in private networks ([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify); [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic-r2-new)).
+why QUIC is off by default in private networks ([spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify); [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic)).
 The membership gate of private networks is a custom construction, reviewed on every transport
-([ADR 0003 §3.3](../adr/0003-private-network-transport.md#33-membership-gate-custom-construction--security-lead-review-r2-rewritten)).
+([spec §4.2.3](../architecture/v1-design.md#423-the-membership-gate-custom-construction-security-lead-review)).
 The residuals that remain open on the node's connection gate are listed in section 2.9.
 
 ### 2.2 A thief with the disk or a copy of the database
@@ -832,14 +832,14 @@ Each one says what an attacker can do, the bound today, and what closes it. The 
 - *Attacker:* every incoming QUIC handshake costs the node an ECDHE and a signature before anything of ours runs. The
   gate, the connection limits and per-address limits all act after that cost, and spoofed source addresses bypass the
   per-address ones. So a flood of spoofed Initials is limited only by the host's global cap and the CPU, shared by every
-  network of the process ([ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic-r2-new);
+  network of the process ([ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic);
   [spec §9](../architecture/v1-design.md#9-risks-and-points-to-verify)).
 - *Bound today:* in a private network, none beyond the host: QUIC is off by default there, and the per-network switch
   is not offered in the UI, the CLI or the SDK until the work below exists
   ([spec §4.6](../architecture/v1-design.md#46-administration), "QUIC on the network"). TCP with `pnet` has no such
   path. The public network's default surface has no QUIC port now: the node listens on TCP only unless its
   owner passes a QUIC address to `--listen`; the cost an owner who turns it on takes is the one of
-  [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic-r2-new). For an owner who does, the bound is the residual below, in
+  [ADR 0003 §3.3.1](../adr/0003-private-network-transport.md#331-denial-of-service-on-quic). For an owner who does, the bound is the residual below, in
   [spec §4.5](../architecture/v1-design.md#45-mailboxes-and-quotas) ("Residual, QUIC listener turned on by its owner"), signed by the user 2026-11-08, verbatim:
   "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
 - *Closes it:* the QUIC patch and Retry hardening cards of slice M2.3 (Gate M2); a distributed flood is measured and

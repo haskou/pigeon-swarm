@@ -255,7 +255,7 @@ until nodes ship). So the public option below needs the service, and a client en
 - The envelope is signed by the node's key and sealed with the network key, so a non-member can neither read nor forge
   it. A member cannot forge another member's capabilities; an insider can overwrite a slot (ADR 0010 O3), which can
   hide or inject a claim for a whole record but is the same failure as a liar (2.8.5).
-- **A client cannot read the slots.** A client is not a member and never holds the `pnet` key (ADR 0003 §3.1, §3.7), and
+- **A client cannot read the slots.** A client is not a member and never holds the `pnet` key (spec §4.2.1, §4.2.8), and
   the record is sealed under a key derived from it, so the client cannot open it. (The first version of this section
   said the client reads the K slots; that was wrong.) **Proposed, needs user decision (ADR 0010 §2.3.2):** the client's
   **member gateway**, which reads the slots as a member, answers one request of the client protocol: for the derived key
@@ -517,7 +517,7 @@ Costs, to record:
 | O4 | The client's own `PeerId` towards nodes must not be derived from the `AccountId` or be stable across accounts, or "no `AccountId` outside the payload" fails at the transport; the spec does not say what the client's `PeerId` is | technical-director |
 | O5 | All numbers and names marked proposed above; the freshness window, resend interval and ring timeout are the call ADR's, from the calls spike | technical-director, security-lead |
 | O6 | Service discovery: how a client knows which nodes offer the signal service. **Proposed answer in 2.8**: in both kinds of network the client's gateway resolves, because the client swarm runs no Kademlia and no Identify (ADR 0018 §1.1). Private: capabilities in the rendezvous record, read by the member gateway (2.8.3, ADR 0010 §2.3.2; the exposure of members' client endpoints needs user decision). Public: the gateway runs the lookup and the Identify filter and returns up to 8 client endpoints (2.8.4; a client-side Kademlia query was compared and is not recommended); in both, a filter with `signal_slack`. What the gateway learns: the derived key per query, not `signal_id`; a lying gateway can deny or place observers. The values (cache time, resolve caps, default-on) are proposed. **Remaining:** the user decision on the private exposure, and the client-protocol request card | technical-director, with ADR 0010's owner; the user |
-| O7 | A client reaches only nodes with a client-facing listener (ADR 0003 §3.1). **Proposed answer: the separate field `client_addresses`, ADR 0010 §2.3.1** (values proposed, to be fixed with the envelope caps of ADR 0010 §2.3.1) | technical-director, with ADR 0010's owner |
+| O7 | A client reaches only nodes with a client-facing listener (spec §4.2.1). **Proposed answer: the separate field `client_addresses`, ADR 0010 §2.3.1** (values proposed, to be fixed with the envelope caps of ADR 0010 §2.3.1) | technical-director, with ADR 0010's owner |
 
 If accepted, the implementation is a separate card after the call ADR: `pigeon-proto` message types and limits,
 `pigeon-node` handler and configuration, with the usual negative controls (a stranger's `Listen` is refused, a
@@ -542,7 +542,7 @@ If accepted, the implementation is a separate card after the call ADR: `pigeon-p
 ## 6. Sources
 
 - Spec §1 (2026-10-24 rows), §3.1, §3.2, §4.3, §4.4, §4.5, §4.8, §8 (seam 4).
-- spec §3.13.10, §3.13.7; ADR 0009 §2.1, §2.2; ADR 0003 §3.1, F8; ADR 0010 §2.2, §2.3; ADR 0011 §2.6; ADR 0014 §2.1, §2.3, §2.7, §2.11.
+- spec §3.13.10, §3.13.7; ADR 0009 §2.1, §2.2; spec §4.2.1, ADR 0003 F8; ADR 0010 §2.2, §2.3; ADR 0011 §2.6; ADR 0014 §2.1, §2.3, §2.7, §2.11.
 - `crates/proto/proto/mailbox.proto`, `crates/proto/src/limits.rs`, `crates/proto/src/mailbox.rs` (`PROTOCOL_NAME`).
 
 ## 7. Compliance with the card

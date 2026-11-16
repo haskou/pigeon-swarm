@@ -2,7 +2,7 @@
 # ADR 0009 — Data plane: our own block protocol over rust-libp2p streams
 
 - Status: **Accepted** (2026-10-23, card PS-018 Done) (spike S7 verdict PASS WITH CONDITIONS and the user decisions of 2026-10-23; card
-  PS-018). It applies the S7 fail path of ADR 0003 §3.6 and §5 to private networks (section 2.4) and so amends
+  PS-018). It applies the S7 fail path of ADR 0003 §3.6 and spec §4.2.7 to private networks (section 2.4) and so amends
   ADR 0003. The private-network performance shortfall of section 3 is a known gap, not a pass.
   The user signed off on 2026-10-23 (card PS-196, ADR 0003 §6): QUIC on a private network is optional per
   network, off by default, and turning it on shows a warning of what it reveals; the default "off" is confirmed (2.4).
@@ -10,8 +10,8 @@
 - Author: TD-PS018 (technical-director), from the S7 report of PE-PS007 · Reviewer: code-reviewer (card PS-018);
   security-lead reviews the flood-protection items (2.5, follow-ups)
 - Spec: `docs/architecture/v1-design.md` §1 (Network), §4.2, §4.3, §4.5, §7.1 point 7, §8 (S7), §9
-- Inputs: spike S7 report (studio-internal; its section 5 is the proposal this ADR adopts), ADR 0003 §3.3,
-  §3.3.1, §3.5, §3.6, §5, spike S3 report
+- Inputs: spike S7 report (studio-internal; its section 5 is the proposal this ADR adopts), spec §4.2.3,
+  §4.2.4, §4.2.6, §4.2.7, ADR 0003 §3.3.1 (the residual), spike S3 report
 - Evidence: spike code `spikes/s7/` (studio-internal, throwaway, never imported by a product crate), raw results
   `spikes/s7/results/`; reproduce command and cold time in section 8
 
@@ -22,9 +22,9 @@ replication between the nodes of a swarm. It lists three candidates and leaves t
 protocol over rust-libp2p streams, iroh-blobs, and direct HTTP/3 (quinn). The S7 criterion of spec §8 is: a 1 GB
 file, at least 80% of iperf3 on a LAN; with 50 ms and 1% loss, at least 2x the current UI on the same link and
 no stalls; the simplest candidate that passes wins; if none passes, the data plane design is revised before
-continuing. ADR 0003 added what S7 must measure for private networks, which cannot use QUIC with `pnet` (§5, M1
-to M6), and the decision rule: TCP+pnet must meet the full thresholds because it is the recommended default of
-private networks (§3.6).
+continuing. ADR 0003 added what S7 must measure for private networks, which cannot use QUIC with `pnet` (the
+measurements M1 to M6 of the S7 report), and the decision rule: TCP+pnet must meet the full thresholds because it is
+the recommended default of private networks (spec §4.2.7).
 
 ### 1.1 Definitions fixed by the user (2026-10-23)
 
@@ -47,7 +47,7 @@ The spec had no value for these; the user decided them after S7 ran with stand-i
 | Stalls (gap of 5 s or more) | None. Longest gaps: 0.1 to 0.4 s in 60 s windows, 0.14 to 1.9 s in complete transfers |
 | 3 replicas under loss | QUIC 23.0 Mbit/s, TCP+pnet 11.1: replicas scale about 3x for every option |
 | Connection set-up at 50 ms RTT | QUIC about 55 ms to connected, 157 ms to first byte; TCP+pnet 271 ms and 429 ms (about 5 round trips) |
-| Gateability (ADR 0003 §3.5 i to iv) | All four candidates pass; a removed member loses its connection in 1 to 5 ms |
+| Gateability (spec §4.2.6 i to iv) | All four candidates pass; a removed member loses its connection in 1 to 5 ms |
 | Cost of rejecting non-members under flood (M4) | **Not bounded** on libp2p-quic 0.14.0 as released: spoofed Initials at 10 000 per second cut a running transfer from 947 to 267 to 815 Mbit/s over three passes and 13 of 36 member connects time out. With Retry (spike patch) the transfer stays at 942 to 949 Mbit/s up to 40 000 spoofed Initials per second at 0.03 to 0.25 cores, but member connects then fail 6 of 36 even without a flood (open defect, cause not found). TCP+pnet showed no cost in the narrow cases tested (not shown bounded) |
 | One node, 1 versus 3 private networks (M6) | An idle extra network costs under 0.1 MiB; a transferring one about 15 MiB (QUIC) or 2 MiB (TCP+pnet); CPU per GiB does not grow. Nothing argues against one swarm per network |
 
@@ -70,7 +70,7 @@ The winner is **our own block protocol on a libp2p stream** (the first candidate
   private networks with QUIC on), or TCP with Noise and Yamux (the public network on a node without a QUIC listener,
   which is the default `--listen` until the M5 distributed DoS run, spec §1, decision-log row of 2026-11-08) and, in private networks by default, TCP
   with `pnet`, Noise and Yamux. One stack, one node identity, and the membership gate
-  of ADR 0003 §3.3 covers it by construction because it runs inside the gated swarm.
+  of spec §4.2.3 covers it by construction because it runs inside the gated swarm.
 - The same protocol carries the mailbox blobs above 64 KiB (card PS-031 criterion 3, spec §4.3 versus §4.5).
 
 ### 2.2 Transport per network
@@ -78,9 +78,9 @@ The winner is **our own block protocol on a libp2p stream** (the first candidate
 | Network | Data-plane transport | Notes |
 |---|---|---|
 | Public | QUIC where the node's QUIC listener is on; TCP + Noise + Yamux otherwise, which is the default `--listen` until the M5 distributed DoS run (spec §1, decision-log row of 2026-11-08) | libp2p-quic with the vendored patch (2.5). S7 measured the public pass on QUIC only; the default public surface (libp2p TCP + Noise + Yamux, no `pnet`) measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x criterion of spec §8 (S7 report 2.2); closed in M2.3 |
-| Private, default | TCP + `pnet` + Noise + Yamux | ADR 0003 §3.6: QUIC off |
+| Private, default | TCP + `pnet` + Noise + Yamux | spec §4.2.7: QUIC off |
 | Private, QUIC on by the network's policy | QUIC behind the membership gate; TCP+pnet kept | Opt-in per network, accepted by the user on 2026-10-23 (ADR 0003 §6 q1). Turning it on shows a warning of the privacy cost, which is ADR 0003 §2 option 2 (spec §4.6) |
-| Client to gateway node | Native: the address the gateway listens on, QUIC where its QUIC listener is on and TCP + Noise + Yamux otherwise (the default `--listen`, spec §1, decision-log row of 2026-11-08); WebRTC-direct (browser) | ADR 0003 §3.1, §3.7, ADR 0005 |
+| Client to gateway node | Native: the address the gateway listens on, QUIC where its QUIC listener is on and TCP + Noise + Yamux otherwise (the default `--listen`, spec §1, decision-log row of 2026-11-08); WebRTC-direct (browser) | spec §4.2.1, §4.2.8, ADR 0005 |
 
 ### 2.3 Candidates not adopted
 
@@ -93,7 +93,7 @@ The winner is **our own block protocol on a libp2p stream** (the first candidate
 
 ### 2.4 ADR 0003's fail path applied to private networks
 
-ADR 0003 §3.6 says the default of "QUIC on the network" becomes **on** only if TCP+pnet misses the S7 thresholds
+Spec §4.2.7 says the default of "QUIC on the network" becomes **on** only if TCP+pnet misses the S7 thresholds
 **and** the cost of rejecting non-members on QUIC is bounded; if TCP+pnet misses and that cost is not bounded, the
 S7 fail path applies. S7: TCP+pnet misses the loss threshold (1.1x) and M4 is not bounded on libp2p-quic 0.14.0
 as released. Therefore **the default stays QUIC off** (the outcome of the decision rule; confirmed by the user on 2026-10-23, ADR 0003 §6 q2), and the private-network data-plane design is revised as
@@ -102,7 +102,7 @@ follows. The choice of winner does not change.
 1. Allow several TCP+pnet connections per peer for bulk data. This is expected to multiply throughput under loss
    by the number of connections (iperf3 with 4 streams gives 15.1 Mbit/s against 3.2) but is **not measured**:
    card PS-185 measures it.
-2. Enable QUIC per network by policy, as ADR 0003 §3.6 already allows (accepted by the user on 2026-10-23, ADR 0003 §6 q1).
+2. Enable QUIC per network by policy, as spec §4.2.7 already allows (accepted by the user on 2026-10-23, ADR 0003 §6 q1).
    The switch is **not offered in the UI, CLI or SDK until PS-182 and PS-190 are Done** (2.5 b and f; E1 alone is
    not enough; Retry is not a precondition until PS-183 closes), see spec §4.6.
 3. Revisit the default after the upstream pull request and the Retry defect (PS-182, PS-183), through a new
@@ -113,11 +113,11 @@ follows. The choice of winner does not change.
 | # | Condition | Card |
 |---|---|---|
 | a | `libp2p-stream 0.5.0-alpha` drops inbound streams when its accept channel is full (`mpsc::channel(0)`, capacity 1; "Channel is full, dropping inbound stream"; 0 to 8 of 256 requests per GiB in S7). The product uses its **own `ConnectionHandler`** with a bounded queue and backpressure, and a test that floods inbound streams and loses none | **PS-181** |
-| b | **libp2p-quic**: a configurable congestion controller (BBR; Cubic is the released default and collapses on every loss event), a QUIC Retry / `Incoming` filter, `max_incoming`, and the expected PeerId of a dial (ADR 0003 F10, F11, E2). The S7 spike patch is **vendored and pinned through `[patch]`**, with its own tests; an upstream pull request is prepared in `internal/` and **sent only after the user approves it** (user decision 4) | **PS-182** |
+| b | **libp2p-quic**: a configurable congestion controller (BBR; Cubic is the released default and collapses on every loss event), a QUIC Retry / `Incoming` filter, `max_incoming`, and the expected PeerId of a dial (ADR 0003 F10, F11; spec §4.2.4, E2). The S7 spike patch is **vendored and pinned through `[patch]`**, with its own tests; an upstream pull request is prepared in `internal/` and **sent only after the user approves it** (user decision 4) | **PS-182** |
 | c | Investigate the Retry connect failures: 6 of 36 member connects fail while a transfer keeps the server's egress queue full (hypothesis: a Retry or the retried Initial dropped by the full queue). Retry is not relied upon until this is solved or shown to be a lab artefact | **PS-183** |
 | d | TCP+pnet: pending-connection cap, held-open connections, stall after the `pnet` nonce, many sources (not tested in S7) | **PS-184** |
 | e | Several TCP+pnet connections per peer under loss, and re-measure the CPU-bound cases (10 Gbit link, flood rates) on hardware without foreign load | **PS-185** |
-| f | The host rule E1 of ADR 0003 §3.3.1, documented in the node image with the **Initial-only match** (a per-packet limit would meet a member's own 90 000 packets per second at 1 Gbit) and a positive and a negative control; a sweep of `max_incoming` and `max_pending_incoming` after the pull request | **PS-190** (E1 and Retry hardening on public and private QUIC ports) |
+| f | The host rule E1 of spec §4.2.4, documented in the node image with the **Initial-only match** (a per-packet limit would meet a member's own 90 000 packets per second at 1 Gbit) and a positive and a negative control; a sweep of `max_incoming` and `max_pending_incoming` after the pull request | **PS-190** (E1 and Retry hardening on public and private QUIC ports) |
 
 Values proposed by S7 for (f), from its runs only and for the hardening card to confirm: E1 matches only QUIC
 Initials (first UDP payload byte 0xC0 to 0xCF) and limits per source address to 50 per second with a burst of
@@ -129,7 +129,7 @@ to 1 000; it is not measured.
 
 ### 2.6 Constraints for the implementation
 
-- The gate used in S7 is the allow-list behaviour (`libp2p-allow-block-list`), not the ADR 0003 §3.3 construction
+- The gate used in S7 is the allow-list behaviour (`libp2p-allow-block-list`), not the spec §4.2.3 construction
   (no governance log, canonical-form checks or generation counters); its decision cost was 19 to 25 ns,
   independent of the set size. The real gate is PS-091.
 - Handbook engineering rules: everything from the network is validated with size limits before processing, and
@@ -164,9 +164,9 @@ Negative / accepted:
 1. **HTTP/3 (quinn + h3) as the data plane.** Second stack, hand-made key binding, no TCP+pnet (2.3).
 2. **iroh-blobs with relays on our nodes.** Third stack, slowest under loss, noq assembler limit, no TCP+pnet (2.3).
 3. **QUIC on by default in private networks now.** The reject cost is not bounded (M4) and the leaks of ADR 0003
-   option 2 would apply to every network; ADR 0003 §3.6 forbids it.
+   option 2 would apply to every network; spec §4.2.7 forbids it.
 4. **Keep `libp2p-stream` as it is.** It drops inbound streams under a burst (2.5 a).
-5. **Fork libp2p-quic.** Same maintenance cost as ADR 0003 option 3; a vendored patch plus an upstream pull
+5. **Fork libp2p-quic.** Same maintenance cost as ADR 0003 section 5, item 2; a vendored patch plus an upstream pull
    request gives the same result and a way out.
 6. **Take the 10 Gbit result as the verdict.** No spec value names a 10 Gbit LAN; the user fixed LAN = 1 Gbit.
 7. **A different "current UI" baseline.** The user fixed one iperf3 TCP stream. Context only, from S7: a baseline of
@@ -186,7 +186,7 @@ Cards created by the producer, and one proposed:
 ## 6. References
 
 - S7 report (studio-internal): verdict, sections 1 to 3 (results), 4 (findings), 5 (the decision text), 6, 7.
-- ADR 0003 §3.3 (gate), §3.3.1 (E1 to E3), §3.5, §3.6, §5; spike S3 report.
+- Spec §4.2.3 (gate), §4.2.4 (E1 to E3), §4.2.6, §4.2.7; ADR 0003 (reasons); spike S3 report.
 - libp2p-stream 0.5.0-alpha `src/shared.rs`; libp2p-quic 0.14.0 `config.rs`, `transport.rs`; noq-proto 1.4.0
   `connection/streams/recv.rs`, `connection/assembler.rs`; iroh 1.4.1 examples `incoming-filter.rs`, `auth-hook.rs`.
 - RFC 9000 §8.1 (address validation, Retry): https://www.rfc-editor.org/rfc/rfc9000#section-8.1

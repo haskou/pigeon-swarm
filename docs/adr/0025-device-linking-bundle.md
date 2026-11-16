@@ -502,7 +502,7 @@ are built by card PS-608; until then a private-only account cannot link a device
 ### 2.14 Which network, and which address (decided: option (a), LV11)
 
 The new device has no account, so it holds no `pnet` key and no membership certificate: the gate of a private network
-refuses it (spec §4.2, ADR 0003). Out of the box it knows only the public network's bootstrap nodes. A browser reaches a
+refuses it (spec §4.2.3). Out of the box it knows only the public network's bootstrap nodes. A browser reaches a
 node only over WebRTC-direct (ADR 0005 W5), a native client dials QUIC (spec §1, "Network"), and flow F24 runs F06 on
 the web. The code carries one address.
 

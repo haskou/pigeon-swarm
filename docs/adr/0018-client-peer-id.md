@@ -13,7 +13,7 @@
   holds the `pnet` key), §4.4 (Sybil defences), §4.5 (mailboxes; connection and request limits), §4.8 (what each
   actor can learn)
 - Inputs: ADR 0015 §2.5, §3 and open point O4 (the question this card answers), ADR 0009 §2.2 (client to node over
-  QUIC, WebRTC-direct from a browser) and §1.2 (set-up cost), ADR 0003 §3.7 (the client endpoint; "which identity the
+  QUIC, WebRTC-direct from a browser) and §1.2 (set-up cost), spec §4.2.8 (the client endpoint; "which identity the
   client endpoint shows" was left open), ADR 0010 (rendezvous: the client reads, it does not publish a `PeerId`),
   ADR 0014 §2.11 (what a serving node learns from fetches), ADR 0013 row 18 (libp2p draws its own keys), spec
   §3.13.10 (registry of `pigeon.` strings)
@@ -31,8 +31,8 @@ client certificate under the handshake keys, RFC 8446 §2 and §4.4; Noise XX se
 message; the node is the only party that reads it, because the client has already authenticated the node by its
 expected `PeerId`).
 
-The client endpoint admits any `PeerId`. A client is not a network member and never holds the `pnet` key (ADR 0003
-§3.1, row "Client to gateway node: not a network member; never pnet"; spec §4.3), so the membership gate of spec §4.2
+The client endpoint admits any `PeerId`. A client is not a network member and never holds the `pnet` key (spec
+§4.2.1, row "Client to gateway node: not a network member; never pnet"; spec §4.3), so the membership gate of spec §4.2
 ("the node rejects the connection … if the `PeerId` of the other end does not have a valid membership certificate")
 applies to node-to-node connections only and never refuses a fresh client `PeerId`.
 
@@ -288,7 +288,7 @@ Proposed sentence for spec §4.3, under "Node address and authentication", and a
 
 ## 10. Sources
 
-- Spec §3.2, §4.2, §4.3, §4.4, §4.5, §4.8. Spec §3.13.10; ADR 0003 §3.7; ADR 0009 §1.2 and §2.2; ADR 0010; ADR 0013
+- Spec §3.2, §4.2, §4.3, §4.4, §4.5, §4.8. Spec §3.13.10, §4.2.8; ADR 0009 §1.2 and §2.2; ADR 0010; ADR 0013
   row 18; ADR 0014 §2.11; ADR 0015 §2.5, §3, O4.
 - Code read: `crates/sdk/src/libp2p_node.rs` (`build_swarm`, module doc), `crates/node/src/connection_gate/ledger.rs`
   (`max_established_per_peer`), `crates/node/src/challenge.rs` (`max_per_peer`), `crates/net/src/lib.rs` (skeleton).

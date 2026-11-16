@@ -9,7 +9,7 @@
 - Spec: `docs/architecture/v1-design.md` §1 (Platforms), §2.1 (`store`), §2.2, §3.3, §6.1, §7.1, §7.2 (F24),
   §8 (S1, S3, S5), §9 (the web is less secure)
 - Inputs: spike S1 report (primary), S2 §4.2 item 4, S3 (d), S4 §3.3 and §7 item 7, S5, S6 §4 (all
-  studio-internal), spec §3.3.8, ADR 0003 §3.7
+  studio-internal), spec §3.3.8, spec §4.2.8 (browser transport)
 - Evidence: spike code `spikes/s1/` (studio-internal, throwaway; reproduce command and cold time in section 8)
 
 ## 1. Context
@@ -29,7 +29,7 @@ Facts (each from the spike named; versions are the ones the spike used):
 | W2 | Compiling needs two Cargo settings in the consuming build: `getrandom` 0.3 and 0.4 (both versions are in the graph) with the feature `wasm_js`. `--cfg getrandom_backend="wasm_js"` was not needed with 0.3.4. | S1 error log |
 | W3 | Two runtime traps that do not fail at compile time: `KyberPreKeyRecord::generate` calls `SystemTime::now()`, which panics on this target; the clock must be passed in. Sealed-sender fan-out uses `rayon` and falls back to one thread; it was not tested. | S1 error log |
 | W4 | Debian's Node 18.20.4 crashes V8 on the test `.wasm`; Node 22 and Chromium 155 pass. Firefox and Safari were not tested for crypto. | S1 "Failures found outside libsignal" |
-| W5 | The browser reaches a rust-libp2p node only through WebRTC-direct (server crate `libp2p-webrtc 0.10.0-alpha`, native-to-native dial unproven in Docker, never tried with a real browser). rust-libp2p has no WebTransport server. | S3 (d), ADR 0003 §3.7 |
+| W5 | The browser reaches a rust-libp2p node only through WebRTC-direct (server crate `libp2p-webrtc 0.10.0-alpha`, native-to-native dial unproven in Docker, never tried with a real browser). rust-libp2p has no WebTransport server. | S3 (d), spec §4.2.8 |
 | W6 | The Argon2id floor of 256 MiB is allowed inside a 32-bit wasm linear memory but is a large allocation for browsers; wasm memory only grows; no web value is decided. | S2 §4.2 item 4, spec §3.3.8 |
 | W7 | `openmls_sqlite_storage` does not support wasm32, so MLS state on the web needs another `StorageProvider` (option B or C of S4 §3.3). | S4 §3.3, §7 item 7 |
 | W8 | The same Dioxus crate runs on desktop and on web; Playwright tests it on Chromium, Firefox and WebKit. | S5 verdict |
@@ -50,7 +50,7 @@ gates changes a desktop decision.
 | Gate | Condition | Owner card | If it fails |
 |---|---|---|---|
 | G1 | Crypto on wasm: the `getrandom` features of W2 are set as plain features in `crates/crypto` (section 2.3), the clock is injected (W3), and CI runs `cargo test --target wasm32-unknown-unknown` on Node 22 or later **and** headless Chromium, as in the spike. | PS-068 | CI is red; no web release |
-| G2 | Browser to node transport: a real Chromium reaches a native node over WebRTC-direct (Playwright, native node). | PS-078 | ADR 0003 §3.7 fail path: our own WebTransport endpoint (custom construction, security-lead review) or the web is postponed |
+| G2 | Browser to node transport: a real Chromium reaches a native node over WebRTC-direct (Playwright, native node). | PS-078 | spec §4.2.8 fail path: our own WebTransport endpoint (custom construction, security-lead review) or the web is postponed |
 | G3 | Local protection on the web: password mandatory (spec §3.3.6, §3.3.8); the Argon2id floor is decided in spec §3.3.8 with measurements; the second factor is a passkey PRF or a non-extractable WebCrypto key, with no silent downgrade between the two. | PS-072 (Argon2id floor), PS-186 (second factor) | The web does not ship; desktop is unaffected |
 | G4 | Storage: encrypted IndexedDB behind the `store` trait (spec §2.1). Communities on the web (phase 3) need an own `StorageProvider` for OpenMLS (W7); that is part of the OpenMLS decision (ADR 0006), not of v1 flows. | PS-194 (web store adapter), ADR 0006 | Communities are desktop-only until it exists; the web has no local store, so no web release |
 | G5 | Tests: Playwright on Chromium, Firefox and WebKit against the release web build (ADR 0007). | PS-056 | F24 is red |
@@ -110,7 +110,7 @@ Negative / accepted:
 3. **Put the `getrandom` entries in `platform`, in a `wasm32` target table.** Allowed by the `cfg` rule, but it
    relies on Cargo unifying the features of `getrandom` across the graph (unproven) and gains nothing over the
    plain feature in `crypto`. Both variants fail loudly; PS-068 chose the plain feature, see 2.3.
-4. **Secure WebSocket or plain `ws://` to the node.** Rejected in ADR 0003 §3.7.
+4. **Secure WebSocket or plain `ws://` to the node.** Rejected in ADR 0003 section 5, item 5.
 
 ## 5. Follow-ups
 
@@ -119,7 +119,7 @@ Existing cards own G1 to G6 (PS-068, PS-078, PS-072 with PS-186, PS-194, PS-056,
 ## 6. References
 
 - S1 report (studio-internal): libsignal on wasm, sections "Verdict", "Error log", "Recommendations".
-- Spec §3.3.8 (web; reasons in ADR 0002 section 2.8), ADR 0003 section 3.7 (browser transport), ADR 0004 section 4 (`Clock` in `platform`).
+- Spec §3.3.8 (web; reasons in ADR 0002 section 2.8), spec §4.2.8 (browser transport; reasons in ADR 0003 section 3.7), ADR 0004 section 4 (`Clock` in `platform`).
 - Spec §0, §1, §2.2, §6.1, §8, §9.
 - libsignal `rust/protocol/src/state/kyber_prekey.rs` l.63 and `sealed_sender.rs` l.1585 (tag `v0.105.4`).
 

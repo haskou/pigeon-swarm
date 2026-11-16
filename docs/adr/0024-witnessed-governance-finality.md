@@ -10,7 +10,7 @@
   §4.6.1 to §4.6.8 are the governance log it extends; §4.2 (membership gate), §4.3 (64 KiB control-plane messages), §4.5
   (request rate), §4.8 (what each actor learns), §7.3 (attacks that must fail).
 - Related: ADR 0011 §2.7 (finding G1, Exploits A and B, "Requirements on PS-552", tests); ADR 0022 and spec §3.7 (seals);
-  ADR 0023 and spec §4.6.18 (reclaim, replacement, addition proofs); ADR 0003 §3.1 to §3.4 (per-network key, membership gate); ADR 0010 §2.3.5 (node key signs the
+  ADR 0023 and spec §4.6.18 (reclaim, replacement, addition proofs); spec §4.2.1 to §4.2.5 (per-network key, membership gate); ADR 0010 §2.3.5 (node key signs the
   rendezvous envelope, `verify_strict`); spec §3.13.10 and [A19] (`NODE_KEY_SIGNING_DOMAINS`); ADR 0013 row 18;
   threat model `docs/security/threat-model.md` §2.6 and §2.8.
 - Custom construction: **yes**. New: the witness vote and the head message (signed objects of the node key), the
@@ -18,7 +18,7 @@
   operation), the provisional head above the last final entry, the witnesses' refusal rule for seals, and the gate and
   key-rotation rules on a reorganisation. Section 6 holds the checklist.
 - Non-goals: any code; the bytes of the kind values (PS-563 fixes them); the `pnet` key transition at a rotation (PS-044,
-  ADR 0003 §3.4); the delivery path of seals (spec §3.7.6); a per-network `PeerId` rotation (not in v1, ADR 0003 §3.4).
+  spec §4.2.5); the delivery path of seals (spec §3.7.6); a per-network `PeerId` rotation (not in v1, spec §4.2.5).
 - Pending user decisions on ADR 0023 Q3, marked "pending" in the spec rules: Q3(a) (the user's copy of `A` signs a
   replacement in every network where `A` administers; tests 18 and 19 of ADR 0011), Q3(b) (the S4 exemption, spec
   §4.6.6), Q3(c) (the closing state counts only its own local votes, spec §4.6.4 R4).
@@ -604,7 +604,7 @@ governance log stays marked for external review. Each row gives the result and t
 | Revocation and expiry timing | An expelled witness is closed by the gate as soon as the expulsion is on the provisional head, except for a governance-only connection until the expulsion is final (G1′), and leaves the counted set from the first counted set after the expulsion is final (WS5); a withholding thief-hosted witness can keep its expulsion from becoming final where fewer than `q(n)` others remain (Q-W2). A seal acts at each witness on receipt. A new `pnet` key is used from finality (K2). Certificates never expire; no vote carries a time and no rule reads a clock (P6) |
 | Bootstrap and stale-state recovery | A new or stale node receives the spine from genesis, the part above the last final entry with the kept competitors, the certificates in ascending order of their point, then the latest heads, and computes the same final entries, provisional head and gate set as its peers (spec §4.6.16, J6, L2). A node that is behind catches up by sync and advance proofs, also during a split; a node that held a losing branch switches when a certificate arrives (L4). A restarted witness follows H6 and H9, a restored one H6, H7 and H9; every new member connection exchanges latest heads (spec §4.6.11). Conflicting certificates: J8 |
 | Secrets reaching env, disk or logs | The witness key stays on the node's disk and never appears in a vote, a log, an error or a metric; logs name entry ids, heights, epochs and `PeerId`s, never key bytes (spec §4.6.10). Votes, certificates and evidence are public to the members. Join bundles and `pnet` keys travel E2EE and only to nodes allowed by G3 and K1 |
-| Canonical form of every hashed or signed input | Fixed field lengths and two length bytes, one encoding, rebuilt and compared; `network_id` 1 to 255 bytes with its length byte; canonical Ed25519 `PeerId` (ADR 0003 §3.3 rule 6); heights and the previous id checked against the held entries; deterministic Ed25519 with `verify_strict`, so no second valid signature and no small-order key; entry ids over rebuilt signed messages only; kind `0x03` items in the checkpoint's (kind, key) order and one kind per admission; the grant list strictly ascending; seniority from the log only (spec §4.6.2, §4.6.10, §4.6.11) |
+| Canonical form of every hashed or signed input | Fixed field lengths and two length bytes, one encoding, rebuilt and compared; `network_id` 1 to 255 bytes with its length byte; canonical Ed25519 `PeerId` (spec §4.2.3 rule 6); heights and the previous id checked against the held entries; deterministic Ed25519 with `verify_strict`, so no second valid signature and no small-order key; entry ids over rebuilt signed messages only; kind `0x03` items in the checkpoint's (kind, key) order and one kind per admission; the grant list strictly ascending; seniority from the log only (spec §4.6.2, §4.6.10, §4.6.11) |
 
 ## 7. Answers to the requirements of ADR 0011 §2.7 and spec §4.6.18 CF4
 

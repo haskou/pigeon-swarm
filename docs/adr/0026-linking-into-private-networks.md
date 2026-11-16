@@ -35,10 +35,10 @@ membership certificate".
 The documents already fix how a **client** reaches a private network, and no client, old or new, holds either
 credential:
 
-- **No client holds the `pnet` key.** Spec §4.3 ("The client never holds the `pnet` key"); ADR 0003 §3.1 (the row
-  "Client ↔ gateway node: not a network member; never pnet") and §3.7 ("Clients never hold the PSK (§4.6 gives it to
+- **No client holds the `pnet` key.** Spec §4.3 ("The client never holds the `pnet` key"); spec §4.2.1 (the row
+  "Client ↔ gateway node: not a network member; never pnet") and §4.2.8 ("Clients never hold the PSK (§4.6 gives it to
   nodes only)").
-- **The membership certificate names a node.** ADR 0003 §3.3 rule 6: the admission entry names the node's
+- **The membership certificate names a node.** Spec §4.2.3 rule 6: the admission entry names the node's
   per-network `PeerId`. A client presents a fresh random `PeerId` per connection (ADR 0018 §3.1), so no certificate
   could name it.
 - **The client endpoint of a private-network node admits any `PeerId`.** ADR 0018 §1 and O8 (a node test proves that a
@@ -99,7 +99,7 @@ answer the gap as section 1.2 restates it.
 **Rejected.** The existing device would put each network's PSK and a membership certificate into the provisioning.
 It has neither: it is a client (section 1.2), only a node owner receives them (spec §4.6, joining step 3), and the
 certificate names a node. A device certificate needs a stable client key, which ADR 0018 §3.1 rejects, a membership
-of the gated swarm, which ADR 0003 §3.1 and §3.7 reserve for nodes, and a governance operation (G); it contradicts
+of the gated swarm, which spec §4.2.1 and §4.2.8 reserve for nodes, and a governance operation (G); it contradicts
 spec §4.3 ("The client never holds the `pnet` key"), puts the PSK of every network on every device a thief can take,
 and makes every device removal rotate the PSK of every network of the account (spec §4.6).
 
@@ -151,7 +151,7 @@ Details in section 4; per-actor table in 4.6; revocation in 4.7; cost in section
 | New secret on the client | PSK | none | none | none | **none** |
 | What a private node learns beyond a normal device addition | a stable device `PeerId` | everything, in a permanent log | nothing | as H | **nothing (4.6)** |
 | Device removal | PSK rotation by majority | governance expel | — | — | **nothing to revoke (4.7)** |
-| Contradicts | spec §4.3, ADR 0003 §3.7, ADR 0018 §3.1 | ADR 0018 O8 (adds a gate where none exists) | — | — | **nothing, provided N9 sends class U and class N to different nodes when two are reachable (4.4, spec §4.5.12, Q3); with one reachable node it uses it on separate connections, as that rule allows, and the linkage is residual H-R6** |
+| Contradicts | spec §4.3, §4.2.8, ADR 0018 §3.1 | ADR 0018 O8 (adds a gate where none exists) | — | — | **nothing, provided N9 sends class U and class N to different nodes when two are reachable (4.4, spec §4.5.12, Q3); with one reachable node it uses it on separate connections, as that rule allows, and the linkage is residual H-R6** |
 
 ## 4. Option H in detail
 
@@ -421,7 +421,7 @@ D1 (8.1); the table that mapped each card requirement is in git 79d8b74.
 ## 11. References
 
 - Spec `docs/architecture/v1-design.md` §3.2, §4.2, §4.3, §4.3.1, §4.5, §4.6, §4.8.
-- ADR 0003 §3.1, §3.3, §3.7 (clients and the membership gate); ADR 0010 §2.3.1, §2.3.2 (`client_addresses`, O6);
+- Spec §4.2.1, §4.2.3, §4.2.8 (clients and the membership gate); ADR 0010 §2.3.1, §2.3.2 (`client_addresses`, O6);
   ADR 0014 §2.4; ADR 0018 §1, §3.1, O8; spec §4.5.3, §4.5.5 and §4.5.12; spec §3.8.6 to §3.8.9, §3.8.12; spec §4.8; ADR 0025 §2.13, §2.14, R6, R7.
 - `crates/proto/src/identity_records/limits.rs` (`MAX_NETWORKS` = 64, `MAX_NETWORK_ID_BYTES` = 255).
 

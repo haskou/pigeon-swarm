@@ -186,6 +186,34 @@ gs_fuzz_for_path() {
     return 1
 }
 
+# Status 0 when a change to the path asks `ci-crate-review` to add the compile-fail run of the secret types
+# (`pigeon-crypto` binary `secret_types_ui`, spec section 3.4.3) to its tests, status 1 otherwise (SL-HOLD-M14-A, card
+# PS-1280). `rdeps(<package>)` selects that binary only for `pigeon-crypto` and the members it depends on, so a manifest of
+# another member that switches on a feature of `pigeon-crypto` or `pigeon-platform` (a feature that adds a trait impl to a
+# secret type) would reach the binary only at the gate. trybuild compiles the cases against `pigeon_crypto` and its
+# (dev-)dependencies with the features the unified workspace build enables, so the rows are what a case can read:
+#   tools/..., fuzz/...    status 1: `tools/guards` and `fuzz` are workspaces of their own and never build
+#                          `pigeon-crypto` (`tools/dev/...` selects everything, a row of `gs_group_path_class`)
+#   a build shape          every manifest (the root one, `crates/*/Cargo.toml`, `apps/*/Cargo.toml`), build script,
+#                          ignore file, toolchain file (the wording of every `.stderr`), clippy file or `.cargo` path
+#   crates/crypto/...      the crate, its cases, their `.stderr` files and the harness
+#   crates/platform/...,   the dependency closure of `pigeon-crypto` (`cargo tree -p pigeon-crypto -e normal,build,dev`:
+#   crates/proto/...,      platform and proto on the Linux run target, win32 with `--target all`); 22 cases import
+#   crates/win32/...       `pigeon_platform`, whose `keystore.rs` holds `RawOutput` and `T1Value`
+#   docs/adr/vectors/...   the frozen vectors, which select `pigeon-crypto` (`gs_group_document_row`)
+# The other triggers are rows of `gs_group_path_class` that select every stage, not rows here: `Cargo.lock`, `justfile`,
+# `tools/dev/...`, `.config/nextest.toml`, an unreadable path and a path that no row names. Pure.
+gs_crypto_ui_for_path() {
+    case $1 in
+        tools/* | fuzz/*) return 1 ;;
+    esac
+    if gs_is_build_shape "$1"; then return 0; fi
+    case $1 in
+        crates/crypto/* | crates/platform/* | crates/proto/* | crates/win32/* | docs/adr/vectors/*) return 0 ;;
+    esac
+    return 1
+}
+
 # Sets GS_CROSS_NS_REASON to the first changed path on the list, to a fixed text when the changed set is
 # unknown, and to the empty text otherwise.
 gs_cross_ns_select() {
@@ -687,11 +715,12 @@ gs_group_document_row() {
 # gs_group_path_class <path>: the group-run table for one changed path (docs/dev.md "What the diff selects"). Sets
 # GS_CLASS_PACKAGE (`pigeon-<dir>` or empty) and, each 0 or 1, GS_CLASS_EVERY (every member and every extra stage),
 # GS_CLASS_GUARDS (`just guards` and `just ci-selftest`), GS_CLASS_DOC (a document), GS_CLASS_SHELL, GS_CLASS_FUZZ,
-# GS_CLASS_CROSS_NS (the host step) and GS_CLASS_DOCKERFILE. First row wins; no row is everything. Pure.
+# GS_CLASS_CRYPTO_UI (`ci-crate-review` adds the secret-type compile-fail run), GS_CLASS_CROSS_NS (the host step) and
+# GS_CLASS_DOCKERFILE. First row wins; no row is everything. Pure.
 gs_group_path_class() {
     local path=$1 member
     GS_CLASS_PACKAGE='' GS_CLASS_EVERY=0 GS_CLASS_GUARDS=0 GS_CLASS_DOC=0
-    GS_CLASS_SHELL=0 GS_CLASS_FUZZ=0 GS_CLASS_CROSS_NS=0 GS_CLASS_DOCKERFILE=0
+    GS_CLASS_SHELL=0 GS_CLASS_FUZZ=0 GS_CLASS_CRYPTO_UI=0 GS_CLASS_CROSS_NS=0 GS_CLASS_DOCKERFILE=0
     if gs_path_is_unreadable "$path"; then
         GS_CLASS_EVERY=1
     else
@@ -711,16 +740,19 @@ gs_group_path_class() {
     fi
     case $path in *.sh | dev | tools/* | e2e/* | justfile) GS_CLASS_SHELL=1 ;; esac
     if gs_fuzz_for_path "$path"; then GS_CLASS_FUZZ=1; fi
+    if gs_crypto_ui_for_path "$path"; then GS_CLASS_CRYPTO_UI=1; fi
     # The signed list of the reminder, plus the whole adapter folder and the daemon scripts (wider, never narrower).
     if gs_cross_ns_for_path "$path"; then GS_CLASS_CROSS_NS=1; fi
     case $path in crates/platform/src/keystore/secret_service.rs | crates/platform/src/keystore/secret_service/* | tools/dev/secret-service/*) GS_CLASS_CROSS_NS=1 ;; esac
     case $path in tools/dev/Dockerfile) GS_CLASS_DOCKERFILE=1 ;; esac
     if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_GUARDS=1 GS_CLASS_SHELL=1 GS_CLASS_FUZZ=1 GS_CLASS_CROSS_NS=1; fi
+    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_CRYPTO_UI=1; fi
 }
 
 # The union of gs_group_path_class over GS_PATHS: GS_GROUP_PACKAGES (sorted, each once) and, each 0 or 1,
 # GS_GROUP_EVERY, GS_GROUP_GUARDS, GS_GROUP_SHELL, GS_GROUP_FUZZ (with GS_GROUP_FUZZ_PATH: the first path that
-# triggers it, `%q`-quoted, or the empty text), GS_GROUP_CROSS_NS, GS_GROUP_DOCKERFILE and
+# triggers it, `%q`-quoted, or the empty text), GS_GROUP_CRYPTO_UI (with GS_GROUP_CRYPTO_UI_PATH, the same way),
+# GS_GROUP_CROSS_NS, GS_GROUP_DOCKERFILE and
 # GS_GROUP_DOCS_ONLY: every path is a document, so the run is the document stages and `just card-doc-readers`
 # (SL-HOLD-PS1228 D2). An empty set is never documents only.
 # shellcheck disable=SC2034 # the GS_GROUP_* results are read by the recipe and the self-test
@@ -728,7 +760,7 @@ gs_group_select() {
     local path
     local -A packages=()
     GS_GROUP_PACKAGES=() GS_GROUP_EVERY=0 GS_GROUP_GUARDS=0 GS_GROUP_SHELL=0 GS_GROUP_FUZZ=0 GS_GROUP_FUZZ_PATH=''
-    GS_GROUP_CROSS_NS=0 GS_GROUP_DOCKERFILE=0 GS_GROUP_DOCS_ONLY=0
+    GS_GROUP_CRYPTO_UI=0 GS_GROUP_CRYPTO_UI_PATH='' GS_GROUP_CROSS_NS=0 GS_GROUP_DOCKERFILE=0 GS_GROUP_DOCS_ONLY=0
     if [[ ${#GS_PATHS[@]} -gt 0 ]]; then GS_GROUP_DOCS_ONLY=1; fi
     for path in "${GS_PATHS[@]+"${GS_PATHS[@]}"}"; do
         gs_group_path_class "$path"
@@ -739,6 +771,8 @@ gs_group_select() {
         GS_GROUP_SHELL=$((GS_GROUP_SHELL | GS_CLASS_SHELL))
         GS_GROUP_FUZZ=$((GS_GROUP_FUZZ | GS_CLASS_FUZZ))
         if [[ $GS_CLASS_FUZZ -eq 1 && -z $GS_GROUP_FUZZ_PATH ]]; then printf -v GS_GROUP_FUZZ_PATH '%q' "$path"; fi
+        GS_GROUP_CRYPTO_UI=$((GS_GROUP_CRYPTO_UI | GS_CLASS_CRYPTO_UI))
+        if [[ $GS_CLASS_CRYPTO_UI -eq 1 && -z $GS_GROUP_CRYPTO_UI_PATH ]]; then printf -v GS_GROUP_CRYPTO_UI_PATH '%q' "$path"; fi
         GS_GROUP_CROSS_NS=$((GS_GROUP_CROSS_NS | GS_CLASS_CROSS_NS))
         GS_GROUP_DOCKERFILE=$((GS_GROUP_DOCKERFILE | GS_CLASS_DOCKERFILE))
     done

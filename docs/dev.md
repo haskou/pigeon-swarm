@@ -632,6 +632,13 @@ Steps 2 and 3 are stages with a PASS or FAIL line each, and the run exits 1 when
 approve table of a reviewer names `ci-crate-review`. The result binds one tree: a source edit
 after the run means a rerun.
 
+`./dev just ci-crate-review-crypto-ui <package>...` is the same run whose step 2 is `just card-test
+rdeps-crypto-ui <packages>`: the expression adds `package(pigeon-crypto) & binary(secret_types_ui)`,
+the compile-fail run of the secret types, and that row is listed first like the always-on rows, so
+a renamed binary turns the stage red. The group run calls it in place of `ci-crate-review` when its
+diff selects that run (`crypto-ui=1`, "What the diff selects"); its log prints a line that says so.
+Called alone, `ci-crate-review` takes the named packages and adds nothing.
+
 **Why a clean is needed.** Cargo decides that a unit is fresh from the mtime of its sources
 against the build time it recorded. A source edit with an old mtime (`rsync -a` copy-back,
 `touch -d`, a restored copy) therefore leaves a stale green on a reused target volume (probe
@@ -1419,7 +1426,7 @@ filterset without whitespace. The daemon settings are a literal in the recipe, n
 The crates and the extra stages come from the cards' own diff: the diff of the group worktree against `branch.<branch>.pigeonBase`
 (tracked changes, deletions and mode-only changes included, plus untracked files, `.gitignore` honoured), read by the functions of
 `tools/dev/guards-select.sh` that the recipe sources (`gs_group_changed_set` for the set and the refusals, `gs_group_path_class` for
-the table below; the docker-free self-test runs the same functions, cases n1 to n8). The base is `pigeonBase` only, never
+the table below; the docker-free self-test runs the same functions, cases n1 to n10). The base is `pigeonBase` only, never
 `refs/heads/main`.
 
 **Refused, never widened** (SL-HOLD-PS1228 D1). The `select` stage is red and halts the run before the sweep, so no build stage
@@ -1445,6 +1452,7 @@ selected. A worktree takes `main` only by `git -C <worktree> merge --ff-only <mi
 | `tools/dev/...` | every workspace member and every extra stage below (the scripts of `tools/dev` are read by the wasm, secret-service, product and fuzz stages), `just clippy` |
 | `*.sh`, `dev`, `justfile`, `tools/...`, `e2e/...` | `just shellcheck` |
 | `fuzz/...`, `crates/platform/...` (all of the adapter crate: `keystore.rs` and its manifest too), every manifest and every other build shape (`Cargo.toml` anywhere, `build.rs`, `rust-toolchain*`, `clippy.toml`, `.cargo/...`: the features of `zbus` unify in the product workspace and the parity check needs them equal), and every path that selects everything (`Cargo.lock`, `tools/dev/...`, an unreadable or unnamed path) | `just fuzz-check full offline`: one trigger for the three targets, because `fuzz/` is one crate that all of them link (`gs_fuzz_for_path` in `tools/dev/guards-select.sh`; the `select` line shows `fuzz-check=0` or `fuzz-check=1`). A document, a crate other than `pigeon-platform` and `tools/` outside `tools/dev/` select no fuzz run |
+| `crates/crypto/...`, the members of its dependency closure (`crates/platform/...`, `crates/proto/...`, `crates/win32/...`), `docs/adr/vectors/...`, every build shape outside `tools/` and `fuzz/` (a manifest of any member, `build.rs`, `.gitignore`, `rust-toolchain*`, `clippy.toml`, `.cargo/...`), and every path that selects everything (`Cargo.lock`, `justfile`, `.config/nextest.toml`, `tools/dev/...`, an unreadable or unnamed path) | the compile-fail run of the secret types in the stage `card-review`: the group run calls `ci-crate-review-crypto-ui`, which adds `package(pigeon-crypto) & binary(secret_types_ui)` (`card_crypto_ui` of the `justfile`) to `rdeps(<package>)`, so a manifest of a member outside that closure that switches on a feature of `pigeon-crypto` or `pigeon-platform` still compiles the cases (`gs_crypto_ui_for_path` in `tools/dev/guards-select.sh`; the `select` line shows `crypto-ui=0` or `crypto-ui=1` and the first path that set it, `%q`-quoted). The row only adds: `rdeps()` keeps selecting the binary for `pigeon-crypto` and the members it depends on, no stage subtracts it, and no argument or variable turns it off. Build shapes under `tools/` and `fuzz/` belong to workspaces of their own, which never build `pigeon-crypto` |
 | the paths of `gs_cross_ns_for_path` in `tools/dev/guards-select.sh` (`Cargo.lock`, `Cargo.toml`, `crates/*/Cargo.toml`, `apps/*/Cargo.toml`, `crates/platform/*/bus.rs`, `crates/platform/*/cross_namespace.rs`, the three runner scripts), `crates/platform/src/keystore/secret_service.rs`, `crates/platform/src/keystore/secret_service/...`, `tools/dev/secret-service/...` | the host step cross-ns: the run ends `HOST-STEP-PENDING` and exits non-zero until it has run. The recipe sources the signed list from `guards-select.sh`; it adds the folders on the right, never narrows it |
 | `tools/dev/Dockerfile` | the row of `tools/dev/...`, and `DOCKERFILE-CARD`: the run exits non-zero until the producer ran the full `just ci` and `just ci-selftest` on a volume created empty for that run |
 | any other path (`Cargo.lock`, `justfile`, `.config/`, a Dockerfile, `.github/`, ...) | every workspace member, `just clippy`, `just guards`, `just ci-selftest`, `just shellcheck`, `just fuzz-check full offline`, and the host step cross-ns (every run that selects every member ends `HOST-STEP-PENDING`) |

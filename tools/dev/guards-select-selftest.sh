@@ -27,6 +27,8 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # shellcheck source=tools/dev/guards-select.sh
 source "$here/guards-select.sh"
 SELECTOR=$here/guards-select.sh
+# The justfile that fake_cargo_tree copies: the real one, or a planted copy (planted_justfile).
+JUSTFILE_UNDER_TEST=$root/justfile
 
 failures=0
 fail() { echo "SELFTEST FAIL: $*" >&2; failures=$((failures + 1)); }
@@ -1277,7 +1279,7 @@ fake_cargo_tree() {
     local tree=$1
     rm -rf "$tree"
     mkdir -p "$tree/tools/dev" "$tree/bin" "$tree/target"
-    cp "$root/justfile" "$tree/justfile"
+    cp "$JUSTFILE_UNDER_TEST" "$tree/justfile"
     printf 'pass\n' >"$tree/tools/dev/nextest-groups-check.py"
     cat >"$tree/bin/cargo" <<'SH'
 #!/usr/bin/env bash
@@ -1405,6 +1407,56 @@ case_n8_guards_card_reads_the_card_base_never_main() {
     expect_every "n8 detached HEAD"
 }
 
+# The secret-type compile-fail run (`pigeon-crypto` binary `secret_types_ui`; SL-HOLD-M14-A, card PS-1280): the paths that
+# make `ci-crate-review` add it (crypto-ui=1) and the ones that do not, a mixed set, the first trigger printed with %q, then
+# the expression of `card-test` under the fake cargo: `rdeps-crypto-ui` adds the row to `rdeps()`, `rdeps` does not.
+case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path() {
+    # shellcheck source=tools/dev/guards-select.sh
+    source "$SELECTOR"
+    local path tree=$work/fake-cargo-ui always_rows always_on ui_row runs
+    for path in crates/crypto/src/factor.rs crates/crypto/tests/ui/fail/seed_debug.stderr \
+        crates/crypto/tests/ui/fail/seed_debug.stderr.license crates/crypto/tests/secret_types_ui.rs crates/crypto/Cargo.toml \
+        crates/crypto/build.rs crates/crypto/clippy.toml crates/crypto/examples/a.rs crates/platform/src/keystore.rs \
+        crates/proto/src/lib.rs crates/win32/src/lib.rs crates/core/Cargo.toml apps/client/Cargo.toml crates/sdk/build.rs \
+        crates/core/.cargo/config.toml docs/adr/vectors/x.json docs/x/Cargo.toml Cargo.lock Cargo.toml rust-toolchain.toml \
+        clippy.toml .cargo/config.toml .gitignore .config/nextest.toml justfile tools/dev/Dockerfile tools/dev/a.sh foo/bar a//b; do
+        group_classes "$path"
+        [[ $GS_GROUP_CRYPTO_UI -eq 1 ]] || fail "n10 $path: crypto-ui is not selected"
+    done
+    for path in crates/core/src/lib.rs crates/net/src/lib.rs crates/image/src/lib.rs crates/node/tests/ui/x.rs \
+        crates/sdk/src/lib.rs crates/store/src/lib.rs docs/guide/cli.md docs/adr/0008-keystore-second-factor.md \
+        fuzz/src/lib.rs fuzz/Cargo.toml tools/guards/Cargo.toml tools/guards/src/main.rs; do
+        group_classes "$path"
+        [[ $GS_GROUP_CRYPTO_UI -eq 0 ]] || fail "n10 $path: crypto-ui is selected"
+    done
+    group_classes crates/core/src/lib.rs crates/core/Cargo.toml
+    [[ $GS_GROUP_CRYPTO_UI -eq 1 ]] || fail "n10: a core source beside the core manifest does not select crypto-ui"
+    [[ $GS_GROUP_CRYPTO_UI_PATH == crates/core/Cargo.toml ]] || fail "n10: the first trigger is '$GS_GROUP_CRYPTO_UI_PATH'"
+    group_classes crates/core/src/lib.rs
+    [[ -z $GS_GROUP_CRYPTO_UI_PATH ]] || fail "n10: a diff with no trigger names '$GS_GROUP_CRYPTO_UI_PATH'"
+    group_classes 'crates/crypto/a b'
+    [[ $GS_GROUP_CRYPTO_UI_PATH == 'crates/crypto/a\ b' ]] || fail "n10: the trigger path is not printed with %q: '$GS_GROUP_CRYPTO_UI_PATH'"
+    # The expression: the row is added to rdeps(<given>) with the review flags, and only for rdeps-crypto-ui.
+    fake_cargo_tree "$tree"
+    always_rows=$(just --justfile "$tree/justfile" --evaluate card_always_on_rows)
+    always_on=$(just --justfile "$tree/justfile" --evaluate card_always_on)
+    ui_row=$(just --justfile "$tree/justfile" --evaluate card_crypto_ui)
+    [[ $ui_row == "(package(pigeon-crypto) & binary(secret_types_ui))" ]] || fail "n10: card_crypto_ui is '$ui_row'"
+    run_fake_recipe "$tree" card-test rdeps-crypto-ui pigeon-core
+    expect_rows_listed_then_run "n10: card-test rdeps-crypto-ui" "$tree" "$always_rows;$ui_row" "--workspace" \
+        "rdeps(pigeon-core) | $always_on | $ui_row"
+    runs=$(grep "^nextest"$'\x1f'"run"$'\x1f' "$tree/cargo.log" || true)
+    [[ $runs == *$'\x1f'--no-fail-fast$'\x1f'--no-tests=fail$'\x1f'* ]] || fail "n10: rdeps-crypto-ui lacks the review flags: ${runs//$'\x1f'/ }"
+    run_fake_recipe "$tree" card-test rdeps pigeon-core
+    expect_rows_listed_then_run "n10: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-core) | $always_on"
+    grep -q secret_types_ui "$tree/cargo.log" && fail "n10: card-test rdeps pigeon-core names secret_types_ui"
+    # A renamed binary lists no test: the added row is listed first, so the stage is red before the run.
+    FAKE_CARGO_EMPTY_ROW=$ui_row run_fake_recipe "$tree" card-test rdeps-crypto-ui pigeon-core
+    expect_red_before_the_run "n10: card-test rdeps-crypto-ui with the row $ui_row empty" "$tree"
+    grep -qF "the row lists no test (renamed or moved?): $ui_row" <<<"$OUT" || fail "n10: the empty row $ui_row is not named: $OUT"
+    return 0
+}
+
 run_case() {
     local name=$1 before=$failures
     "$name"
@@ -1473,6 +1525,7 @@ cases=(
     case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red
     case_n8_guards_card_reads_the_card_base_never_main
     case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path
+    case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path
 )
 for name in "${cases[@]}"; do
     run_case "$name"
@@ -1480,10 +1533,9 @@ done
 
 # --- planted-bug control: the cases can fail ----------------------------------------------------------------
 # One planted copy of the selector at a time; the named case must fail for it.
-planted() { # <label> <case> <old text> <new text>
-    local label=$1 case_name=$2 old=$3 new=$4 before
+plant_copy() { # <source> <target> <old text> <new text>: the copy, with the old text (which occurs once) replaced
     mkdir -p "$work/planted"
-    python3 -I - "$here/guards-select.sh" "$work/planted/$label.sh" "$old" "$new" <<'PY'
+    python3 -I - "$@" <<'PY'
 import sys
 source, target, old, new = sys.argv[1:5]
 text = open(source, encoding="utf-8").read()
@@ -1491,12 +1543,32 @@ if text.count(old) != 1:
     sys.exit("planted bug %r: the text to replace occurs %d times" % (old, text.count(old)))
 open(target, "w", encoding="utf-8").write(text.replace(old, new))
 PY
+}
+planted() { # <label> <case> <old text> <new text>
+    local label=$1 case_name=$2 old=$3 new=$4 before
+    plant_copy "$here/guards-select.sh" "$work/planted/$label.sh" "$old" "$new"
     SELECTOR=$work/planted/$label.sh
     before=$failures
     "$case_name" >/dev/null 2>&1
     SELECTOR=$here/guards-select.sh
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
+    if [[ $failures -eq $before ]]; then
+        fail "the planted bug '$label' was NOT caught by $case_name (the case is vacuous)"
+    else
+        failures=$before
+        pass "planted bug caught: $label"
+    fi
+}
+# planted_justfile <label> <case> <old text> <new text>: the same control for a planted copy of the justfile, which the
+# fake-cargo cases copy (JUSTFILE_UNDER_TEST).
+planted_justfile() {
+    local label=$1 case_name=$2 before
+    plant_copy "$root/justfile" "$work/planted/$label.justfile" "$3" "$4"
+    JUSTFILE_UNDER_TEST=$work/planted/$label.justfile
+    before=$failures
+    "$case_name" >/dev/null 2>&1
+    JUSTFILE_UNDER_TEST=$root/justfile
     if [[ $failures -eq $before ]]; then
         fail "the planted bug '$label' was NOT caught by $case_name (the case is vacuous)"
     else
@@ -1618,6 +1690,52 @@ planted_group_run_controls() {
         $'            *.md) gs_group_document_row "$path" ;;\n            *) GS_CLASS_EVERY=1 ;;' $'            *.md) gs_group_document_row "$path" ;;\n            *) ;;'
     planted fuzz-trigger-path-dropped case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path \
         "        if [[ \$GS_CLASS_FUZZ -eq 1 && -z \$GS_GROUP_FUZZ_PATH ]]; then printf -v GS_GROUP_FUZZ_PATH '%q' \"\$path\"; fi" ':'
+    # The rows of gs_crypto_ui_for_path, each dropped in turn, the reader, the union, the first path, and the select-every rows
+    # the other triggers rest on (case n10).
+    planted crypto-ui-crate-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '        crates/crypto/* | crates/platform/* | crates/proto/* | crates/win32/* | docs/adr/vectors/*) return 0 ;;' '        crates/platform/* | crates/proto/* | crates/win32/* | docs/adr/vectors/*) return 0 ;;'
+    planted crypto-ui-platform-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '        crates/crypto/* | crates/platform/* | crates/proto/* | crates/win32/* | docs/adr/vectors/*) return 0 ;;' '        crates/crypto/* | crates/proto/* | crates/win32/* | docs/adr/vectors/*) return 0 ;;'
+    planted crypto-ui-proto-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '        crates/crypto/* | crates/platform/* | crates/proto/* | crates/win32/* | docs/adr/vectors/*) return 0 ;;' '        crates/crypto/* | crates/platform/* | crates/win32/* | docs/adr/vectors/*) return 0 ;;'
+    planted crypto-ui-win32-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '        crates/crypto/* | crates/platform/* | crates/proto/* | crates/win32/* | docs/adr/vectors/*) return 0 ;;' '        crates/crypto/* | crates/platform/* | crates/proto/* | docs/adr/vectors/*) return 0 ;;'
+    planted crypto-ui-vectors-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '        crates/crypto/* | crates/platform/* | crates/proto/* | crates/win32/* | docs/adr/vectors/*) return 0 ;;' '        crates/crypto/* | crates/platform/* | crates/proto/* | crates/win32/*) return 0 ;;'
+    planted crypto-ui-build-shape-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        $'        tools/* | fuzz/*) return 1 ;;\n    esac\n    if gs_is_build_shape "$1"; then return 0; fi' $'        tools/* | fuzz/*) return 1 ;;\n    esac'
+    planted crypto-ui-guard-workspace-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '        tools/* | fuzz/*) return 1 ;;' '        fuzz/*) return 1 ;;'
+    planted crypto-ui-fuzz-workspace-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '        tools/* | fuzz/*) return 1 ;;' '        tools/*) return 1 ;;'
+    planted crypto-ui-other-workspaces-widened case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '        tools/* | fuzz/*) return 1 ;;' '        tools/* | fuzz/* | crates/*/Cargo.toml) return 1 ;;'
+    planted crypto-ui-trigger-unread case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '    if gs_crypto_ui_for_path "$path"; then GS_CLASS_CRYPTO_UI=1; fi' '    :'
+    planted every-no-longer-selects-crypto-ui case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '    if [[ $GS_CLASS_EVERY -eq 1 ]]; then GS_CLASS_CRYPTO_UI=1; fi' '    :'
+    planted crypto-ui-union-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '        GS_GROUP_CRYPTO_UI=$((GS_GROUP_CRYPTO_UI | GS_CLASS_CRYPTO_UI))' '        :'
+    planted crypto-ui-trigger-path-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        "        if [[ \$GS_CLASS_CRYPTO_UI -eq 1 && -z \$GS_GROUP_CRYPTO_UI_PATH ]]; then printf -v GS_GROUP_CRYPTO_UI_PATH '%q' \"\$path\"; fi" ':'
+    planted crypto-ui-unknown-path-selects-nothing case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '            */*) GS_CLASS_EVERY=1 ;; # a *.md elsewhere' '            */*) ;; # a *.md elsewhere'
+    planted crypto-ui-tools-dev-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '            tools/dev/*) GS_CLASS_EVERY=1 ;;' '            tools/dev/*) GS_CLASS_GUARDS=1 ;;'
+    planted crypto-ui-root-lock-row-dropped case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        $'            *.md) gs_group_document_row "$path" ;;\n            *) GS_CLASS_EVERY=1 ;;' $'            *.md) gs_group_document_row "$path" ;;\n            *) ;;'
+    # The expression of card-test (case n10, fake cargo): the row, the kind it rides on and the review flags.
+    planted_justfile crypto-ui-row-not-added case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        'if kind == "rdeps-crypto-ui" { " | " + card_crypto_ui } else { "" }' 'if kind == "rdeps-crypto-ui" { "" } else { "" }'
+    planted_justfile crypto-ui-row-renamed case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        'card_crypto_ui := "(package(pigeon-crypto) & binary(secret_types_ui))"' 'card_crypto_ui := "(package(pigeon-crypto) & binary(secret_types))"'
+    planted_justfile crypto-ui-kind-read-as-a-filter case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        'trim_end_match(kind, "-crypto-ui") + "($1)"' 'kind + "($1)"'
+    planted_justfile crypto-ui-row-not-listed case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '(_filter-rows-check (card_always_on_rows + if kind == "rdeps-crypto-ui" { ";" + card_crypto_ui } else { "" }) "--workspace")' \
+        '(_filter-rows-check card_always_on_rows "--workspace")'
+    planted_justfile crypto-ui-review-flags-lost case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path \
+        '{{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }}' '{{ if kind == "rdeps" { "--no-fail-fast --no-tests=fail" } else { "--no-tests=pass" } }}'
     planted guards-card-base-from-main case_n8_guards_card_reads_the_card_base_never_main \
         $'    if gs_card_base; then gs_changed_paths "$GS_CARD_BASE"; fi\n    gs_select' \
         $'    gs_card_base; gs_git merge-base HEAD refs/heads/main >"$GS_WORK/merge-base"; gs_changed_paths "$(<"$GS_WORK/merge-base")"\n    gs_select'

@@ -100,6 +100,13 @@ card_doc_reader_packages := "pigeon-proto pigeon-cli pigeon-node pigeon-crypto"
 card_always_on_rows := card_doc_readers + ";(package(pigeon-crypto) & binary(trusted_revocations));(package(pigeon-sdk) & binary(node_wire));(package(pigeon-sdk) & binary(f06_link_device));(package(pigeon-cli) & binary(notices))"
 card_always_on := replace(card_always_on_rows, ";", " | ")
 
+# The compile-fail run of the secret types (spec section 3.4.3), which `ci-crate-review-crypto-ui` adds to `rdeps(<given>)`.
+# `rdeps()` selects it only for `pigeon-crypto` and the members it depends on, so the group run adds it when a path of
+# `gs_crypto_ui_for_path` in tools/dev/guards-select.sh changed, or when everything is selected (SL-HOLD-M14-A, card
+# PS-1280; docs/dev.md "What the diff selects"). The row only adds a binary: no expression of the card tier or the gate
+# subtracts it.
+card_crypto_ui := "(package(pigeon-crypto) & binary(secret_types_ui))"
+
 # Card tier, owner mode: fmt and clippy of the named packages and all their reverse dependents (clippy on that
 # set covers the `cargo check` of the handbook), a standalone `cargo check` of each of those crates (`members`,
 # PS-782), the tests of the NAMED packages plus the always-on ones, doc, then the cheap global stages (guards,
@@ -129,7 +136,13 @@ ci-crate-group-no-guards +packages: (_card-tier "group-no-guards" packages)
 # `./dev just ci-crate-review pigeon-store pigeon-sdk`.
 ci-crate-review +packages: (_card-tier "review" packages)
 
-# The runner behind the recipes above (SL-HOLD-PS1188 K5, K6, K8). `mode` is owner, review, plan, group or group-no-guards
+# The same run with the secret-type compile-fail binary (`card_crypto_ui`) added to the tests: the group run calls it when
+# its diff selects that binary (`crypto-ui=1` on the `select` line), so a manifest of a member outside the closure of
+# `pigeon-crypto` still compiles the cases on the final group tree.
+ci-crate-review-crypto-ui +packages: (_card-tier "review-crypto-ui" packages)
+
+# The runner behind the recipes above (SL-HOLD-PS1188 K5, K6, K8). `mode` is owner, review, review-crypto-ui (review mode
+# whose tests add `card_crypto_ui`), plan, group or group-no-guards
 # (the last two: owner mode without the `test` stage, and the second also without `guards`; `group-run` only). The
 # packages are checked against the workspace members and their closure is read from `cargo tree` before any stage
 # starts: no package, an unknown name or a failing `cargo tree` exits 2 with no stage started, never with fewer
@@ -147,6 +160,8 @@ _card-tier mode packages:
     just_bin={{ quote(just_executable()) }}
     justfile={{ quote(justfile()) }}
     fail() { echo "ci-crate: $*" >&2; exit 2; }
+    review_tests=rdeps
+    if [[ $mode == review-crypto-ui ]]; then mode=review review_tests=rdeps-crypto-ui; fi
     [[ ${#given[@]} -gt 0 ]] || fail "no package given: no stage started"
     declare -A is_member=() in_closure=()
     members=$(cargo tree --locked --workspace --depth 0 --prefix none --format '{p}') || fail "cargo tree failed: no stage started"
@@ -196,7 +211,7 @@ _card-tier mode packages:
             clippy) cmd=(card-clippy "${clippy_set[@]}") ;;
             clippy-wasm) cmd=(card-clippy-wasm) ;;
             members) cmd=(card-members "${closure[@]}") ;;
-            test) if [[ $mode == review ]]; then cmd=(card-test rdeps "${given[@]}"); else cmd=(card-test package "${given[@]}"); fi ;;
+            test) if [[ $mode == review ]]; then cmd=(card-test "$review_tests" "${given[@]}"); else cmd=(card-test package "${given[@]}"); fi ;;
             doc) cmd=(card-doc "${closure[@]}") ;;
             guards) cmd=(guards-card) ;;
             reuse | flows | product | wasm | secret-service) cmd=("$1") ;;
@@ -234,6 +249,7 @@ _card-tier mode packages:
     echo "ci-crate: stages: ${stages[*]}"
     if [[ $mode == review ]]; then
         echo "ci-crate-review: given: ${given[*]}; the clean removes the build output and fingerprints of every package first, then the dependents' tests and clippy on the given crates; the result binds this tree: a source edit after this run means a rerun"
+        if [[ $review_tests == rdeps-crypto-ui ]]; then echo "ci-crate-review: the tests add the secret-type compile-fail binary {{ card_crypto_ui }}"; fi
     elif [[ $mode == group* ]]; then
         echo "ci-crate: group mode: no test stage (the stage card-review of the same group run runs the tests of the named packages and their dependents)"
         if [[ $mode == group-no-guards ]]; then echo "ci-crate: group mode: no guards stage (the stage guards of the same group run is the full one)"; fi
@@ -305,11 +321,13 @@ card-doc +crates:
 # nextest runs with TMPDIR there (fsync on the disk was most of the test time: 83.6 s -> 22.1 s for 730 tests).
 # Only these two recipes use it: mutant copies, target dirs and the milestone gate (`just test`) stay on disk.
 # The heavy-test group check and the prebuilt node come first, like `just test`; then nextest on `kind(<package>)`
-# for each package plus the always-on union. `kind` is `package` (owner: the named crates only) or `rdeps` (review:
+# for each package plus the always-on union. `kind` is `package` (owner: the named crates only), `rdeps` (review:
 # their dependents too, with --no-fail-fast and --no-tests=fail: one red test must not hide the rest and a filter
-# that selects nothing must not pass). The expression is one `-E`, see `card_always_on`; each of its rows is listed first.
-card-test kind +packages: _groups-check node-prebuild (_filter-rows-check card_always_on_rows "--workspace")
-    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --locked --workspace {{ if kind == "rdeps" { "--no-fail-fast --no-tests=fail" } else { "--no-tests=pass" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', kind + "($1)"), " ", " | ") + " | " + card_always_on) }}
+# that selects nothing must not pass) or `rdeps-crypto-ui` (review, plus the row `card_crypto_ui`). The expression is one
+# `-E`, see `card_always_on`; each of its rows, `card_crypto_ui` included when it is added, is listed first, so a renamed
+# binary turns the stage red instead of selecting no test.
+card-test kind +packages: _groups-check node-prebuild (_filter-rows-check (card_always_on_rows + if kind == "rdeps-crypto-ui" { ";" + card_crypto_ui } else { "" }) "--workspace")
+    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --locked --workspace {{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', trim_end_match(kind, "-crypto-ui") + "($1)"), " ", " | ") + " | " + card_always_on + if kind == "rdeps-crypto-ui" { " | " + card_crypto_ui } else { "" }) }}
 
 # The always-on union alone (`card_always_on`), for a group whose diff touches no crate and is not documents only (a `tools/` or
 # `fuzz/` group, SL-REV-PS1204 finding 3). Used by `just group-run`; same flags as the review mode, every row listed first.
@@ -723,7 +741,7 @@ group-run +cards:
     for function in gs_group_changed_set gs_group_select; do
         declare -F "$function" >/dev/null || die "tools/dev/guards-select.sh does not define $function"
     done
-    packages=() select_all=0 guards_full=0 shell_check=0 fuzz_check=0 cross_ns=0 dockerfile_card=0 docs_only=0 select_failed=""
+    packages=() select_all=0 guards_full=0 shell_check=0 fuzz_check=0 crypto_ui=0 crypto_ui_path="" cross_ns=0 dockerfile_card=0 docs_only=0 select_failed=""
     path_lists=(); for card in "${cards[@]}"; do path_lists+=("$run/input/$card/paths.list"); done
     GS_ROOT=$(pwd -P) GS_WORK=$(mktemp -d) || die "cannot create the folder of the changed set"
     gs_group_changed_set "${path_lists[@]}"
@@ -736,6 +754,7 @@ group-run +cards:
         say "select: ${#GS_PATHS[@]} paths differ from the base $GS_BASE, all inside the card paths (${#GS_ADMITTED[@]} entries)"
         gs_group_select
         select_all=$GS_GROUP_EVERY guards_full=$GS_GROUP_GUARDS shell_check=$GS_GROUP_SHELL fuzz_check=$GS_GROUP_FUZZ
+        crypto_ui=$GS_GROUP_CRYPTO_UI crypto_ui_path=$GS_GROUP_CRYPTO_UI_PATH
         cross_ns=$GS_GROUP_CROSS_NS dockerfile_card=$GS_GROUP_DOCKERFILE docs_only=$GS_GROUP_DOCS_ONLY
         if [[ $select_all -eq 1 ]]; then
             # A failing `cargo tree` is red here: with no package the card tier would be silently replaced by reuse and flows.
@@ -745,7 +764,7 @@ group-run +cards:
             packages=("${GS_GROUP_PACKAGES[@]+"${GS_GROUP_PACKAGES[@]}"}")
         fi
     fi
-    say "select: packages: ${packages[*]:-none}; docs-only=$docs_only guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card"
+    say "select: packages: ${packages[*]:-none}; docs-only=$docs_only guards+ci-selftest=$guards_full shellcheck=$shell_check fuzz-check=$fuzz_check crypto-ui=$crypto_ui${crypto_ui_path:+ ($crypto_ui_path)} clippy=$select_all cross-ns=$cross_ns dockerfile-card=$dockerfile_card"
     if [[ -n $select_failed ]]; then say "select: $select_failed"; record gate select 1 0; halted="the selection failed"; else record gate select 0 0; fi
     # --- the sweep: a forced rebuild before any test evidence. A red sweep or preflight stops every stage after it. ---
     run_stage gate sweep -- "${just_cmd[@]}" ci-crate-clean-only "$target"
@@ -806,7 +825,10 @@ group-run +cards:
         read -r card id pkgs filter mode <<<"$accept"
         run_stage gate "accept-$card-$id" -- "${just_cmd[@]}" _group-accept "$pkgs" "$filter" "$mode"
     done
-    if [[ ${#packages[@]} -gt 0 ]]; then run_stage gate card-review -- "${just_cmd[@]}" ci-crate-review "${packages[@]}"; fi
+    # `crypto-ui=1` adds the secret-type compile-fail binary to the tests of the stage (`ci-crate-review-crypto-ui`); it never
+    # removes one, so `rdeps(<package>)` still selects it for `pigeon-crypto` and its dependencies.
+    if [[ $crypto_ui -eq 1 ]]; then review_recipe=ci-crate-review-crypto-ui; else review_recipe=ci-crate-review; fi
+    if [[ ${#packages[@]} -gt 0 ]]; then run_stage gate card-review -- "${just_cmd[@]}" "$review_recipe" "${packages[@]}"; fi
     # A wave stage that died before its ledger line, or whose process failed, is red: one ledger line per launched stage.
     for index in "${!wave[@]}"; do
         wait "${wave[$index]}" || record gate "${wave_names[$index]}:process" 1 0

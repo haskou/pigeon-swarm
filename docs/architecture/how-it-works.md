@@ -125,18 +125,18 @@ flowchart TD
 Two kinds of edge reach the root key and the keys below it, and they never merge. A **hedge**
 edge says how a key is made: fresh OS randomness `R` as the HKDF salt and a device secret `S`
 as the input (`HK` for every key except the root key, the seed for the root key). The
-formula is in [section 2.4](#24-randomness) and in ADR 0013 section 3.2 (the spec summarizes
+formula is in [section 2.4](#24-randomness) and in spec section 3.16.2 (the spec summarizes
 it in section 1, row "Randomness"). A **wraps** or **seals** edge says how a key is protected
 at rest: AES-256-GCM under the root key, or under the wrap key for the root key itself
 ([section 2.5](#25-the-password-and-the-root-key)). Three keys have both edges: the device
 auth key, the mailbox keys and the database key are made by the hedge and then sealed or
 wrapped under the root key. The hedge does not reach the seed, which has no secret to mix
-with yet (ADR 0013 section 3.4).
+with yet (spec section 3.16.4).
 
 The loop from `RK` through `HK` and the key store value to the wrap key is an order in time,
 not a cycle: the root key exists first, `HK` comes from it, the hedge makes the key store
-value from `HK`, and only then does the wrap key take the value as its factor (ADR 0013
-section 3.3, row 20).
+value from `HK`, and only then does the wrap key take the value as its factor (spec section 3.16.3,
+row 20).
 
 ### 2.2 The seed and the account keys
 

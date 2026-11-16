@@ -9,8 +9,8 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_store::prekey_ids::UsedPrekeyIds;
 
 use super::{
-    KEEP_SECONDS, NOT_YET_PUBLISHED, RETIRED_RECORD_NAME, Retired, RetiredList, StoredRetired,
-    WipedDevice,
+    FORMAT, KEEP_SECONDS, NOT_YET_PUBLISHED, RETIRED_RECORD_NAME, Retired, RetiredList,
+    StoredRetired, WipedDevice,
 };
 use crate::profile::{
     ProfileError,
@@ -149,6 +149,57 @@ fn a_list_at_the_cap_is_written_and_one_above_it_is_not() {
         StoredRetired::encoded(&list_of(&above)),
         Err(ProfileError::RetiredPrekeysMalformed)
     ));
+}
+
+/// The bytes of a record that claims `count` entries and holds them, ids
+/// `1..=count` at stamp 1, written by hand so that a count over the cap can be
+/// built (the encoder refuses one).
+fn record_of_count(count: usize) -> Vec<u8> {
+    let mut record = vec![FORMAT];
+    record.extend_from_slice(&u16::try_from(count).unwrap().to_be_bytes());
+    for id in 1..=u32::try_from(count).unwrap() {
+        record.extend_from_slice(&entry_bytes(id, 1));
+    }
+    record
+}
+
+/// The count of a record is bounded by `MAX_HELD_ONE_TIME_PREKEYS` itself: the
+/// parser takes the largest count and refuses the next one by the count alone,
+/// before it reads an entry. (`decode` would refuse the longer record at its
+/// canonical gate too, so the parser is read directly.)
+#[test]
+fn a_record_of_exactly_the_cap_is_read_and_one_entry_more_is_refused_by_its_count() {
+    let at_cap = record_of_count(MAX_HELD_ONE_TIME_PREKEYS);
+    let above = record_of_count(MAX_HELD_ONE_TIME_PREKEYS + 1);
+
+    let parsed = RetiredList::parse(&at_cap).unwrap();
+    assert_eq!(parsed.entries().len(), MAX_HELD_ONE_TIME_PREKEYS);
+    assert_eq!(RetiredList::decode(&at_cap).unwrap(), parsed);
+    assert!(matches!(
+        RetiredList::parse(&above),
+        Err(ProfileError::RetiredPrekeysMalformed)
+    ));
+    assert!(matches!(
+        RetiredList::decode(&above),
+        Err(ProfileError::RetiredPrekeysMalformed)
+    ));
+}
+
+#[test]
+fn a_due_list_that_no_held_set_backs_is_removed_at_open() {
+    let disk = disk();
+    // A list with a due id, in a profile that kept no private prekey at all.
+    disk.profile
+        .database
+        .put(RETIRED_RECORD_NAME, &record_of(&[(5, FINISHED_AT)]))
+        .unwrap();
+    assert!(stored_list(&disk).is_some(), "the list is there before");
+
+    let disk = disk
+        .reopened_at(ManualClock::at_unix_secs(FINISHED_AT + KEEP_SECONDS))
+        .unwrap();
+
+    assert_eq!(stored_list(&disk), None, "the list goes with its keys");
 }
 
 #[test]

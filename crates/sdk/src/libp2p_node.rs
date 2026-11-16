@@ -257,3 +257,8 @@ mod tests {
         );
     }
 }
+
+/// The confirms against a responder that denies them; at the end of the file so
+/// that the lines of the code above keep their numbers.
+#[cfg(test)]
+mod confirm_tests;

@@ -10,8 +10,10 @@ use std::{
 use pigeon_core::registration::{FIRST_VERSION, network_ids, one_time_prekey_batch};
 use pigeon_crypto::{
     creation::GROUP_LEN,
-    device_bundle::VerifiedDeviceBundle,
-    identity_records::{device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc},
+    device_bundle::{VerifiedDeviceBundle, sign_device_bundle},
+    identity_records::{
+        RecordSigner, device_list::VerifiedDeviceList, identity_doc::VerifiedIdentityDoc,
+    },
     prekey_batch::VerifiedPrekeyBatch,
     prekey_batch::generate_one_time_prekeys,
     prekeys::generate_static_prekeys_with_registration_id,
@@ -23,7 +25,11 @@ use pigeon_store::error::StoreError;
 use super::*;
 use pigeon_net::directory::{DirectoryResponse, ErrorCode as DirectoryErrorCode};
 
-use crate::scripted::{MemoryDirectory, ScriptedNode};
+use crate::{
+    PublicationStatus,
+    profile::pending_publication::PendingPublication,
+    scripted::{MemoryDirectory, ScriptedNode},
+};
 
 // The witness for the tests of the keep, which stand in for account creation.
 // It is declared here and not in `identity.rs` so that the impl blocks of that
@@ -435,6 +441,59 @@ fn private_prekeys_for(
     let (_, secrets) = generate_one_time_prekeys(one_time, &|_| false).unwrap();
     private.add_one_time_prekeys(secrets);
     private
+}
+
+/// The status an identity shows is the one its profile keeps: a publication
+/// signed for a node and kept, and not finished, is shown with that node. An
+/// identity that answered the default of a fresh profile fails this.
+#[test]
+fn the_publication_status_of_an_identity_shows_the_publication_its_profile_kept() {
+    const NODE_PEER_ID: &[u8] = b"the peer id of the node";
+    const NODE_ADDRESS: &str = "/ip4/127.0.0.1/tcp/4001/p2p/the-peer-id-of-the-node";
+    let created = created_identity();
+    let identity = &created.identity;
+    assert_eq!(
+        identity.publication_status().unwrap(),
+        PublicationStatus::default(),
+        "a fresh profile has nothing in progress"
+    );
+    let key = identity.profile.device().auth_key();
+    let account = &identity.account;
+    let (identity_key, identity_pq) = (account.identity().unwrap(), account.identity_pq().unwrap());
+    let signer = RecordSigner::new(&identity_key, &identity_pq).unwrap();
+    let (public, mut private) = generate_static_prekeys_with_registration_id(
+        &identity_key,
+        account.device_id(),
+        account.registration_id(),
+        &TestClock,
+    )
+    .unwrap();
+    let bundle = sign_device_bundle(key, signer.keys(), FIRST_VERSION, &public).unwrap();
+    let batch = one_time_prekey_batch(
+        account,
+        key,
+        &mut private,
+        NODE_PEER_ID,
+        FIRST_VERSION,
+        2,
+        &|_| false,
+    )
+    .unwrap();
+    identity
+        .profile
+        .keep_pending_publication(&PendingPublication::new(
+            NODE_PEER_ID.to_vec(),
+            NODE_ADDRESS.to_owned(),
+            bundle,
+            batch,
+        ))
+        .unwrap();
+    identity.profile.keep_private_prekeys(&private).unwrap();
+
+    let status = identity.publication_status().unwrap();
+
+    assert_eq!(status.pending_at.as_deref(), Some(NODE_ADDRESS));
+    assert_eq!(status, identity.profile.publication_status().unwrap());
 }
 
 #[tokio::test]

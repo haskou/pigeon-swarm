@@ -153,7 +153,11 @@ mod tests {
         seed::Seed,
     };
 
-    use super::{SafetyNumber, trust_words, write_added_contact};
+    use super::{SafetyNumber, add_contact, trust_words, write_added_contact};
+    use crate::{
+        args::{AddContactArgs, ProfileArgs},
+        commands::CommandError,
+    };
 
     /// The public keys of the account of `seed`, from its own two identity
     /// keys (the keys a safety number is made of).
@@ -214,5 +218,32 @@ mod tests {
                 "verified, identity changed"
             ]
         );
+    }
+
+    /// `add-contact` on a card path that holds no file stops with the file
+    /// error and writes nothing: the entry itself is run, with a real profile
+    /// and no node behind it, so a body that did nothing and said `Ok` fails.
+    #[test]
+    fn add_contact_refuses_a_card_path_without_a_file_and_writes_nothing() {
+        let (directory, profile) = crate::notice_support::unpublished_profile();
+        let args = AddContactArgs {
+            profile: ProfileArgs {
+                profile: directory.path().join("offline.db"),
+                password_file: None,
+            },
+            card: directory.path().join("no-such.card"),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut output = Vec::new();
+
+        let result = runtime.block_on(add_contact(&args, profile, &mut output));
+
+        assert!(
+            matches!(result, Err(CommandError::File { .. })),
+            "{result:?}"
+        );
+        assert!(output.is_empty(), "nothing is written for a refused card");
     }
 }

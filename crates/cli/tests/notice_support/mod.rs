@@ -257,6 +257,18 @@ pub fn new_identity(profile: &Path) -> (DeviceIdentity, SeedTexts) {
     (identity, seed)
 }
 
+/// A profile that was made and never published, opened, with no node behind it
+/// (nothing here dials): for the tests of a command that must stop before it
+/// reaches the network. The directory holds the profile at `offline.db` and
+/// goes with the returned guard.
+pub fn unpublished_profile() -> (tempfile::TempDir, Profile) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("offline.db");
+    drop(new_identity(&path));
+    let profile = reopen(&path, PASSWORD.as_bytes());
+    (directory, profile)
+}
+
 /// The draw of the check: the first node, the only one there is.
 struct FirstNode;
 

@@ -433,11 +433,14 @@ mod tests {
 
     use super::{
         Expected, IDENTITY_CHANGED_WARNING, Shown, ShownSender, Standing, TRUST_UNREADABLE_WARNING,
-        UNCONFIRMED_SENDER, hand_over_shown, route_of, shown_of, warning_after_a_failed_send,
+        UNCONFIRMED_SENDER, deliver, hand_over_shown, receive, route_of, shown_of,
+        warning_after_a_failed_send,
     };
     use crate::{
         args::{NetworkIdBytes, ProfileArgs, ReceiveArgs},
         commands::CommandError,
+        input::read_input,
+        notices::NoticeReporter,
     };
 
     /// The account of the sender in these tests, as `receive` prints it.
@@ -656,5 +659,59 @@ mod tests {
             route_of(&Delivery::Failed(SdkError::ClockUnusable)),
         ];
         assert_eq!(routes, ["put", "intro", "unreachable", "failed"]);
+    }
+
+    /// `show` is the step between the notices and the user: the notices of the
+    /// run first, then the sender on the notes and the payload on the output.
+    /// The entry is run with a real profile for its notice stream; a body that
+    /// did nothing and said `Ok` writes neither.
+    #[test]
+    fn show_hands_the_payload_to_the_output_and_the_sender_to_the_notes() {
+        let (_directory, profile) = crate::notice_support::unpublished_profile();
+        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+        let (mut notes, mut output) = (Vec::new(), Vec::new());
+
+        deliver(
+            &receive_args(false),
+            b"",
+            b"the decrypted payload",
+            &mut notices,
+            (&mut notes, &mut output),
+        )
+        .unwrap();
+
+        assert_eq!(output, b"the decrypted payload");
+        let notes = String::from_utf8(notes).unwrap();
+        assert!(notes.starts_with("sender: account "), "{notes}");
+    }
+
+    /// `receive` with `--expect-sender` at a path that holds no card stops with
+    /// the file error before any node is asked and before the card of this
+    /// device is written: the entry itself is run, with a real profile and no
+    /// node behind it.
+    #[test]
+    fn receive_refuses_an_expected_sender_card_without_a_file_and_writes_nothing() {
+        let (directory, profile) = crate::notice_support::unpublished_profile();
+        let args = ReceiveArgs {
+            card_out: directory.path().join("own.card"),
+            expect_sender: Some(directory.path().join("no-such.card")),
+            ..receive_args(false)
+        };
+        let input = read_input(&b""[..], false).unwrap();
+        let mut notices = NoticeReporter::new(profile.own_device_events().unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        let result = runtime.block_on(receive(&args, &input, profile, &mut notices));
+
+        assert!(
+            matches!(result, Err(CommandError::File { .. })),
+            "{result:?}"
+        );
+        assert!(
+            !args.card_out.exists(),
+            "no card of this device is written for a refused run"
+        );
     }
 }

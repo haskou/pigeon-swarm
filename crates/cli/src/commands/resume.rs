@@ -90,7 +90,13 @@ fn write_retired_note(
 
 #[cfg(test)]
 mod tests {
-    use super::write_retired_note;
+    use zeroize::Zeroizing;
+
+    use super::{resume, write_retired_note};
+    use crate::{
+        args::{ProfileArgs, RecoverArgs, RecoverMode},
+        commands::CommandError,
+    };
 
     #[test]
     fn the_note_of_a_replaced_batch_names_the_node_and_the_wipe_time() {
@@ -109,5 +115,40 @@ mod tests {
              the batch they replace are kept until 1792592000 (Unix seconds) and wiped at the \
              first open after that\n"
         );
+    }
+
+    /// `recover --resume` with a seed line that is not text stops with that
+    /// refusal before any node is asked and writes no note: the entry itself is
+    /// run, so a body that did nothing and said `Ok` fails.
+    #[test]
+    fn resume_refuses_a_seed_line_that_is_not_text_and_writes_no_note() {
+        let args = RecoverArgs {
+            profile: ProfileArgs {
+                profile: "/nonexistent/profile.db".into(),
+                password_file: None,
+            },
+            node: "not an address".to_owned(),
+            one_time_prekeys: 1,
+            mode: RecoverMode::Resume,
+            accept_data_loss: false,
+            first_run: pigeon_sdk::profile::FirstRunChoice::FollowSelection,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut notes = Vec::new();
+
+        let result = runtime.block_on(resume(
+            &args,
+            b"password",
+            Zeroizing::new(vec![0xFF, 0xFE, 0x80]),
+            &mut notes,
+        ));
+
+        assert!(
+            matches!(result, Err(CommandError::SeedNotText)),
+            "{result:?}"
+        );
+        assert!(notes.is_empty(), "no note is written for a refused seed");
     }
 }

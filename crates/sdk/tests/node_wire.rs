@@ -3,7 +3,9 @@
 //! over TCP on the loopback address. The cryptography is the real one on both
 //! sides (the mailbox key, the write key and their proofs; a real sealed store);
 //! nothing is a stand-in. The cases that need a node to misbehave are in
-//! `tests/it/messenger.rs`, over an in-memory network.
+//! `tests/it/messenger.rs`, over an in-memory network. Every profile derives at
+//! the test cost of ADR 0002 section 2.3 (holder SL-HOLD-DOUBLES), so the
+//! binary runs outside the `argon2-heavy` group; the node stays the real one.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions (PS-111): a failed setup
@@ -70,8 +72,8 @@ fn record_of(mailbox: &OwnMailbox) -> MailboxRegistration {
 }
 
 /// The profile of `seed` in a folder of its own, made the way the product makes
-/// one (Argon2id at its production cost), and the clock a messenger over it
-/// reads.
+/// one (Argon2id at the test cost of ADR 0002 section 2.3), and the clock a
+/// messenger over it reads.
 fn profile_of(seed: &[u8; 64]) -> (tempfile::TempDir, Profile) {
     let (directory, profile, _authorization) = support::confirmed_profile_for_seed(seed);
     (directory, profile)

@@ -22,7 +22,7 @@ use pigeon_sdk::{
 };
 
 use crate::support::{
-    TestSender, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
+    self, TestSender, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
 };
 
 const NETWORK: &[u8] = b"public";
@@ -103,7 +103,9 @@ impl Contact {
                 .unwrap();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
-        let identity = confirmed.open_profile(&path, PASSWORD.as_bytes()).unwrap();
+        let identity = confirmed
+            .open_profile_in(&path, PASSWORD.as_bytes(), support::test_cost_environment())
+            .unwrap();
         identity
             .publish(
                 &Libp2pConnector,
@@ -117,7 +119,12 @@ impl Contact {
             .await
             .unwrap();
         drop(identity);
-        let profile = Profile::open(&path, PASSWORD.as_bytes()).unwrap();
+        let profile = Profile::open_existing_in(
+            &path,
+            PASSWORD.as_bytes(),
+            &support::test_cost_environment(),
+        )
+        .unwrap();
         let device = profile.device_id();
         Self {
             profile,

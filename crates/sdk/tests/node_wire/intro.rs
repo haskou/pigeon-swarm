@@ -2,9 +2,10 @@
 //! The intro queue of a device on the real wire (card PS-996; ADR 0021 section
 //! 2.7): a blob is left in the queue of a contact's device with a ticket and
 //! read back by the device that owns the queue, against the real
-//! `pigeon-node` binary. The seed, the records, the profile (Argon2id at its
-//! production cost), the device key, the proofs and the node's checks are the
-//! real ones; nothing is a stand-in.
+//! `pigeon-node` binary. The seed, the records, the profile (Argon2id at the test
+//! cost of ADR 0002 section 2.3, as in the whole `node_wire` binary), the device
+//! key, the proofs and the node's checks are the real ones; nothing is a
+//! stand-in.
 //!
 //! Every test starts a node of its own: the limiter of the node counts tickets
 //! per source prefix, and every connection of a test comes from the loopback
@@ -35,8 +36,7 @@ use pigeon_sdk::{
     port::{DirectoryConnector as _, IntroNode as _, OwnIntroQueue},
 };
 
-use crate::support::displayed_seed::confirm_new_identity;
-use crate::support::node_process::NodeProcess;
+use crate::support::{self, displayed_seed::confirm_new_identity, node_process::NodeProcess};
 
 const NETWORK: &[u8] = b"public";
 /// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
@@ -86,7 +86,9 @@ impl Receiver {
         let seed = seed.canonical;
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("receiver.db");
-        let identity = confirmed.open_profile(&path, PASSWORD.as_bytes()).unwrap();
+        let identity = confirmed
+            .open_profile_in(&path, PASSWORD.as_bytes(), support::test_cost_environment())
+            .unwrap();
         identity
             .publish(
                 &Libp2pConnector,
@@ -100,7 +102,13 @@ impl Receiver {
             .await
             .unwrap();
         drop(identity);
-        let profile = Profile::open_or_create(&path, PASSWORD.as_bytes(), seed.as_bytes()).unwrap();
+        let profile = Profile::open_or_create_in(
+            &path,
+            PASSWORD.as_bytes(),
+            seed.as_bytes(),
+            &support::test_cost_environment(),
+        )
+        .unwrap();
         let account =
             Account::from_seed_bytes(seed.as_bytes(), RegistrationId::generate()).unwrap();
         let records = profile
@@ -129,10 +137,11 @@ impl Receiver {
     /// device key of its own.
     fn restored_elsewhere(&self) -> (tempfile::TempDir, Profile) {
         let directory = tempfile::tempdir().unwrap();
-        let profile = Profile::open_or_create(
+        let profile = Profile::open_or_create_in(
             &directory.path().join("restored.db"),
             PASSWORD.as_bytes(),
             self.seed.as_bytes(),
+            &support::test_cost_environment(),
         )
         .unwrap();
         (directory, profile)
@@ -329,10 +338,11 @@ async fn an_intro_blob_over_the_largest_blob_is_refused_before_a_ticket_is_taken
 async fn an_intro_read_before_the_device_is_served_is_denied() {
     let (_node, address) = node();
     let directory = tempfile::tempdir().unwrap();
-    let unpublished = Profile::open_or_create(
+    let unpublished = Profile::open_or_create_in(
         &directory.path().join("unpublished.db"),
         PASSWORD.as_bytes(),
         STRANGER_SEED.as_bytes(),
+        &support::test_cost_environment(),
     )
     .unwrap();
 
@@ -346,11 +356,12 @@ fn an_own_intro_queue_carries_the_account_and_device_id_of_its_profile() {
     let directory = tempfile::tempdir().unwrap();
     let path: PathBuf = directory.path().join("second.db");
     let second = DeviceId::new(2).unwrap();
-    let profile = Profile::open_or_create_as_device(
+    let profile = Profile::open_or_create_as_device_in(
         &path,
         PASSWORD.as_bytes(),
         STRANGER_SEED.as_bytes(),
         second,
+        &support::test_cost_environment(),
     )
     .unwrap();
     let account =

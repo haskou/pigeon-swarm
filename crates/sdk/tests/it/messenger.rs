@@ -4,7 +4,8 @@
 //! through `pigeon-crypto`, a real profile with its sealed store); only the nodes
 //! are stand-ins that keep registrations and blobs in maps and check every
 //! proof. Every device is a real profile, made the way the product makes one
-//! (Argon2id at its production cost): a messenger exists only over a profile
+//! (Argon2id at the test cost of ADR 0002 section 2.3, so the module runs
+//! outside the `argon2-heavy` group): a messenger exists only over a profile
 //! (ADR 0011 section 2.6). The sending of a message is in `tests/it/send.rs`,
 //! against the real node; the real node's mailbox protocol is in
 //! `tests/node_wire.rs`.

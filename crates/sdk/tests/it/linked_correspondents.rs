@@ -4,7 +4,8 @@
 //! against the real `pigeon-node` binary over TCP on the loopback address, with
 //! the real linking of F06 (an invitation, the provisioning through the node's
 //! intro queue, the reply, `DeviceList` v2, the activation of a real profile
-//! with Argon2id at its production cost). Three accounts made the way F01 makes
+//! with Argon2id at the test cost of ADR 0002 section 2.3, so the module runs
+//! outside the `argon2-heavy` group). Three accounts made the way F01 makes
 //! them: the existing device E, a correspondent C that E accepted, and D, who
 //! wrote to E first but whom E never accepted.
 //!
@@ -56,13 +57,15 @@ use pigeon_sdk::{
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 use crate::support::{
-    displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
+    self, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
     recording_connector::Recording,
 };
 
 const NETWORK: &[u8] = b"public";
 /// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
 const NETWORK_HEX: &str = "7075626c6963";
+/// The requests a second, and the burst, the test node serves to one connection.
+const REQUESTS_PER_SECOND: &str = "200";
 const PASSWORD: &str = "linked correspondents test password";
 const NEW_DEVICE_PASSWORD: &str = "linked correspondents new device password";
 /// The one-time prekeys the linked device publishes: one per first message it
@@ -77,6 +80,18 @@ fn network() -> NetworkId {
 
 /// A node that takes mailboxes and the records of new identities of the network
 /// `public`.
+///
+/// It serves [`REQUESTS_PER_SECOND`] requests a second to one connection, with a
+/// burst of as many (`--requests-per-second`, `--request-burst`, spec section
+/// 4.5). The node drops, unanswered, every request of a connection over its
+/// bucket (default 10 a second, burst 20), and a connection that closes keeps
+/// its bucket parked under its source prefix until the bucket is full again, so
+/// the next connection of that prefix takes it over as it was spent; every
+/// connection of a test comes from the one loopback prefix. At the test cost the
+/// linking, the seals and the sends of a test follow one another faster than the
+/// default bucket refills (the first test failed with an unanswered request in a
+/// full run), so the limit is raised; no test of this module is about the
+/// limiter, which has its own tests in `pigeon-node`.
 fn node() -> (NodeProcess, String) {
     let node = NodeProcess::spawn_with(&[
         "--allow-new-mailboxes",
@@ -87,6 +102,10 @@ fn node() -> (NodeProcess, String) {
         "10",
         "--served-network",
         NETWORK_HEX,
+        "--requests-per-second",
+        REQUESTS_PER_SECOND,
+        "--request-burst",
+        REQUESTS_PER_SECOND,
     ]);
     let address = node.address();
     (node, address)
@@ -114,7 +133,9 @@ impl Party {
         let (confirmed, _) = confirm_new_identity();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
-        let identity = confirmed.open_profile(&path, PASSWORD.as_bytes()).unwrap();
+        let identity = confirmed
+            .open_profile_in(&path, PASSWORD.as_bytes(), support::test_cost_environment())
+            .unwrap();
         identity
             .publish(
                 &Libp2pConnector,
@@ -128,7 +149,12 @@ impl Party {
             .await
             .unwrap();
         drop(identity);
-        let profile = Profile::open(&path, PASSWORD.as_bytes()).unwrap();
+        let profile = Profile::open_existing_in(
+            &path,
+            PASSWORD.as_bytes(),
+            &support::test_cost_environment(),
+        )
+        .unwrap();
         let handle = profile.device_account().unwrap();
         let account_id = handle.account_id().unwrap();
         let device = profile.device_id();
@@ -334,7 +360,11 @@ async fn link_new_device(
     folder: &Path,
     expected_correspondents: usize,
 ) -> PathBuf {
-    let drafter = MemoryDrafter::new(NEW_DEVICE_PASSWORD, DraftEnvironment::system()).unwrap();
+    let drafter = MemoryDrafter::new(
+        NEW_DEVICE_PASSWORD,
+        DraftEnvironment::system().with_kdf_cost(pigeon_crypto::kdf::cost::test_cost::policy()),
+    )
+    .unwrap();
     let mut linking = NewDeviceLinking::publish(
         Libp2pConnector,
         &[address.to_owned()],
@@ -424,7 +454,12 @@ async fn a_linked_device_grants_a_correspondent_the_existing_device_accepted() {
     let folder = tempfile::tempdir().unwrap();
     let path = link_new_device(&existing, &address, folder.path(), 1).await;
 
-    let linked = Profile::open(&path, NEW_DEVICE_PASSWORD.as_bytes()).unwrap();
+    let linked = Profile::open_existing_in(
+        &path,
+        NEW_DEVICE_PASSWORD.as_bytes(),
+        &support::test_cost_environment(),
+    )
+    .unwrap();
     let handle = linked.device_account().unwrap();
     assert_eq!(linked.device_id(), DeviceId::new(2).unwrap());
     assert!(linked.is_correspondent(&friend.account_id).unwrap());
@@ -474,7 +509,12 @@ async fn a_device_no_card_node_delivers_is_device_unreachable_and_the_others_are
     let sender = Party::published_at(&address).await;
     let folder = tempfile::tempdir().unwrap();
     let path = link_new_device(&existing, &address, folder.path(), 0).await;
-    let linked = Profile::open(&path, NEW_DEVICE_PASSWORD.as_bytes()).unwrap();
+    let linked = Profile::open_existing_in(
+        &path,
+        NEW_DEVICE_PASSWORD.as_bytes(),
+        &support::test_cost_environment(),
+    )
+    .unwrap();
     let (first, second) = (existing.device, linked.device_id());
     assert_eq!(
         (first, second),
@@ -531,7 +571,12 @@ async fn a_linked_device_without_its_own_records_sends_nothing_and_spends_no_pre
     let friend = Party::published_at(&address).await;
     let folder = tempfile::tempdir().unwrap();
     let path = link_new_device(&existing, &address, folder.path(), 0).await;
-    let linked = Profile::open(&path, NEW_DEVICE_PASSWORD.as_bytes()).unwrap();
+    let linked = Profile::open_existing_in(
+        &path,
+        NEW_DEVICE_PASSWORD.as_bytes(),
+        &support::test_cost_environment(),
+    )
+    .unwrap();
     let roles = NodeRoles::choose(std::slice::from_ref(&address)).unwrap();
     let card = ContactCard::new(&friend.account_id, std::slice::from_ref(&address)).unwrap();
     let recording = Recording::new();

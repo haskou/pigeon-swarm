@@ -41,7 +41,7 @@ use pigeon_sdk::{
 use super::roles_of;
 use crate::{
     grants::{network, node},
-    support::{displayed_seed::confirm_new_identity, message},
+    support::{self, displayed_seed::confirm_new_identity, message},
 };
 
 const PASSWORD: &str = "identity change test password";
@@ -72,7 +72,9 @@ impl Person {
         let (confirmed, seed) = confirm_new_identity();
         let directory = tempfile::tempdir().unwrap();
         let path = profile_path(&directory);
-        let identity = confirmed.open_profile(&path, PASSWORD.as_bytes()).unwrap();
+        let identity = confirmed
+            .open_profile_in(&path, PASSWORD.as_bytes(), support::test_cost_environment())
+            .unwrap();
         identity
             .publish(
                 &Libp2pConnector,
@@ -86,7 +88,12 @@ impl Person {
             .await
             .unwrap();
         drop(identity);
-        let profile = Profile::open(&path, PASSWORD.as_bytes()).unwrap();
+        let profile = Profile::open_existing_in(
+            &path,
+            PASSWORD.as_bytes(),
+            &support::test_cost_environment(),
+        )
+        .unwrap();
         profile.create(&network(), &SystemClock).unwrap();
         let handle = profile.device_account().unwrap();
         let account =
@@ -111,7 +118,12 @@ impl Person {
             ..
         } = self;
         drop(profile);
-        let profile = Profile::open(&profile_path(&directory), PASSWORD.as_bytes()).unwrap();
+        let profile = Profile::open_existing_in(
+            &profile_path(&directory),
+            PASSWORD.as_bytes(),
+            &support::test_cost_environment(),
+        )
+        .unwrap();
         Self {
             handle: profile.device_account().unwrap(),
             profile,

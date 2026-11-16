@@ -151,12 +151,10 @@ filter = """
     | test(/^local_protection::factor_modes::os_keychain::rewrap::tests::/)
   ))
 | (package(pigeon-sdk) & (
-    binary(argon2id_raise_on_open) | binary(node_wire) | binary(os_keychain_profile_daemon)
+    binary(argon2id_raise_on_open) | binary(os_keychain_profile_daemon)
     | (binary(it) & (
         test(/^linking_new_device::memory_draft::race::/)
         | test(/^recovery::resume::race::/) | test(/^recovery::production_tuple::/)
-        | test(/^grants::/) | test(/^linked_correspondents::/)
-        | test(/^messenger::/) | test(/^send::/)
         | test(/^kdf_cost_contract::production::/)
       ))
     | test(/^profile::environment::tests::/) | test(/^profile::tests::raise::/)

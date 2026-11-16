@@ -25,7 +25,7 @@ use pigeon_sdk::{
     port::{IntroNode as _, OwnIntroQueue},
 };
 
-use crate::support::raw_mailbox_responder::RawMailboxResponder;
+use crate::support::{self, raw_mailbox_responder::RawMailboxResponder};
 
 const PASSWORD: &str = "intro misbehaving peer test password";
 const SEED: &str = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
@@ -77,10 +77,11 @@ fn read_intro_answer(blobs: &[Vec<u8>], names: &[[u8; 32]]) -> Vec<u8> {
 async fn read_against(answer: Vec<u8>) -> Result<Vec<Vec<u8>>, TransportError> {
     let responder = RawMailboxResponder::start(answer).await;
     let directory = tempfile::tempdir().unwrap();
-    let profile = Profile::open_or_create(
+    let profile = Profile::open_or_create_in(
         &directory.path().join("reader.db"),
         PASSWORD.as_bytes(),
         SEED.as_bytes(),
+        &support::test_cost_environment(),
     )
     .unwrap();
     let mut node = Libp2pNode::<ClassN>::connect(responder.address())
@@ -179,10 +180,11 @@ async fn an_intro_confirm_a_node_refuses_is_an_error_and_never_a_success() {
     // see a failed confirm and keep the blob due, not believe it was deleted.
     let responder = RawMailboxResponder::start(Vec::new()).await;
     let directory = tempfile::tempdir().unwrap();
-    let profile = Profile::open_or_create(
+    let profile = Profile::open_or_create_in(
         &directory.path().join("confirmer.db"),
         PASSWORD.as_bytes(),
         SEED.as_bytes(),
+        &support::test_cost_environment(),
     )
     .unwrap();
     let mut node = Libp2pNode::<ClassN>::connect(responder.address())

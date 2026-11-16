@@ -88,10 +88,24 @@ use support::{LinkingHolder, TestProfile, node_process::NodeProcess};
 const NETWORK: &[u8] = b"public";
 /// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
 const NETWORK_HEX: &str = "7075626c6963";
+/// The requests a second, and the burst, the test nodes serve to one connection.
+const REQUESTS_PER_SECOND: &str = "200";
 const SEED_TEXT: &[u8; 64] = b"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz01";
 
 /// A node that takes mailboxes and identities of the network, with the extra
 /// flags `extra` (none for most tests).
+///
+/// It serves [`REQUESTS_PER_SECOND`] requests a second to one connection, with a
+/// burst of as many (`--requests-per-second`, `--request-burst`, spec section
+/// 4.5). The node drops, unanswered, every request of a connection over its
+/// bucket (default 10 a second, burst 20), and a connection that closes keeps
+/// its bucket parked under its source prefix until the bucket is full again, so
+/// the next connection of that prefix takes it over as it was spent; every
+/// connection of a test comes from the one loopback prefix. At the test cost the
+/// linking, the recovery and their checks send their requests faster than the
+/// default bucket refills (`restored_beyond_window` met an unanswered request in
+/// one full run of five), so the limit is raised; no test of this module is about
+/// the limiter, which has its own tests in `pigeon-node`.
 fn spawn_node(extra: &[&str]) -> (NodeProcess, String) {
     let mut flags = vec![
         "--allow-new-mailboxes",
@@ -102,6 +116,10 @@ fn spawn_node(extra: &[&str]) -> (NodeProcess, String) {
         "10",
         "--served-network",
         NETWORK_HEX,
+        "--requests-per-second",
+        REQUESTS_PER_SECOND,
+        "--request-burst",
+        REQUESTS_PER_SECOND,
     ];
     flags.extend_from_slice(extra);
     let node = NodeProcess::spawn_with(&flags);

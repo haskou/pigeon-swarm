@@ -269,6 +269,7 @@ derive Clone for mailbox_write_proof::MailboxWriteProof
 derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
+derive Clone for random::uniform::UniformUse
 derive Clone for registration_id::RegistrationId
 derive Clone for safety_number::SafetyNumber
 derive Clone for secret_payload::SecretPayloadError
@@ -344,6 +345,7 @@ derive Copy for mailbox_registration::VersionFloor
 derive Copy for mailbox_write_key::MailboxWritePublicKey
 derive Copy for mailbox_write_proof::BlobDigest
 derive Copy for mailbox_write_proof::MailboxWriteProof
+derive Copy for random::uniform::UniformUse
 derive Copy for registration_id::RegistrationId
 derive Copy for secret_payload::SecretPayloadError
 derive Copy for seed::SeedGroups
@@ -429,6 +431,7 @@ derive Debug for mailbox_registration::VersionFloor
 derive Debug for mailbox_write_proof::MailboxWriteProof
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
+derive Debug for random::uniform::UniformUse
 derive Debug for registration_id::RegistrationId
 derive Debug for safety_number::SafetyNumber
 derive Debug for secret_payload::SecretPayloadError
@@ -528,6 +531,7 @@ derive Eq for mailbox_write_proof::BlobDigest
 derive Eq for mailbox_write_proof::MailboxWriteProof
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
+derive Eq for random::uniform::UniformUse
 derive Eq for registration_id::RegistrationId
 derive Eq for secret_payload::SecretPayloadError
 derive Eq for seed::SeedGroups
@@ -662,6 +666,7 @@ derive PartialEq for mailbox_write_proof::BlobDigest
 derive PartialEq for mailbox_write_proof::MailboxWriteProof
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
+derive PartialEq for random::uniform::UniformUse
 derive PartialEq for registration_id::RegistrationId
 derive PartialEq for secret_payload::SecretPayloadError
 derive PartialEq for seed::SeedGroups
@@ -706,6 +711,7 @@ enum kdf::RamPolicy
 enum mailbox_proof::MailboxProofError
 enum mailbox_registration::RegistrationOutcome
 enum mailbox_registration::VersionFloor
+enum random::uniform::UniformUse
 enum secret_payload::SecretPayloadError
 enum session::binding::BindingError
 enum session::linking::error::ProvisioningError
@@ -1016,6 +1022,7 @@ fn prekeys::generate_prekeys_with_registration_id(identity:&IdentityPrivateKey,d
 fn prekeys::generate_static_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn random::check_generator()
 fn random::padding_fresh::padding_fresh_bytes()->PaddingFreshBytes
+fn random::uniform::uniform_below(purpose:UniformUse,bound:NonZeroU64,root_key:&RootKey,clock:&dyn Clock)->Result<u64,CryptoError>
 fn received_write_key::ReceivedWriteKey::open_sealed(root_key:&RootKey,wrapped:&WrappedReceivedWriteKey,mailbox_id:&MailboxId,public_key:&MailboxWritePublicKey)->Result<Self,LocalProtectionError>
 fn received_write_key::ReceivedWriteKey::public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 fn registration_id::RegistrationId::generate()->Self
@@ -1221,6 +1228,7 @@ mod prekey_batch
 mod prekeys
 mod random
 mod random::padding_fresh
+mod random::uniform
 mod received_write_key
 mod registration_id
 mod safety_number
@@ -1540,6 +1548,9 @@ variant mailbox_registration::RegistrationOutcome::Repeat
 variant mailbox_registration::VersionFloor::Held(&'a MailboxRegistration)
 variant mailbox_registration::VersionFloor::Tombstone{highest_version:u64}
 variant mailbox_registration::VersionFloor::Unset
+variant random::uniform::UniformUse::RecheckInterval
+variant random::uniform::UniformUse::RecheckNode
+variant random::uniform::UniformUse::RotationDelay
 variant secret_payload::SecretPayloadError::CapacityTooLarge
 variant secret_payload::SecretPayloadError::Full
 variant secret_payload::SecretPayloadError::PaddingBelowLength

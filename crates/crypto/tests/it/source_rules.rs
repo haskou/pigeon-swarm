@@ -2187,7 +2187,7 @@ fn every_planted_way_to_read_the_seed_block_is_found() {
 const CAPABILITY_MANIFEST: &str = include_str!("../capability_files.txt");
 
 /// The capability files as (manifest path, exact bytes).
-const CAPABILITY_FILES: [(&str, &[u8]); 28] = [
+const CAPABILITY_FILES: [(&str, &[u8]); 29] = [
     ("src/creation.rs", include_bytes!("../../src/creation.rs")),
     ("src/seed.rs", include_bytes!("../../src/seed.rs")),
     (
@@ -2300,6 +2300,12 @@ const CAPABILITY_FILES: [(&str, &[u8]); 28] = [
     (
         "src/random/padding_fresh.rs",
         include_bytes!("../../src/random/padding_fresh.rs"),
+    ),
+    // ADR 0013 rows 32 to 34: the uniform draw is a child of
+    // `random.rs` that draws through `process_context`, held for the same reason.
+    (
+        "src/random/uniform.rs",
+        include_bytes!("../../src/random/uniform.rs"),
     ),
 ];
 

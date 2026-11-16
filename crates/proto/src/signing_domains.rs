@@ -255,6 +255,12 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.random.private-prekeys-nonce.v1", Kind::HkdfInfo),
     // [A27] ADR 0013 row 29: the hedged seal nonce of the sealed seed (PS-826).
     (b"pigeon.random.seed-nonce.v1", Kind::HkdfInfo),
+    // [A10] ADR 0013 rows 32 to 34: the hedged uniform draws of the rotation
+    // delay (spec §4.5.7) and of the own-list re-check interval and node (ADR
+    // 0027 O1), one domain per `UniformUse` (`pigeon-crypto` `random/uniform.rs`).
+    (b"pigeon.random.rotation-delay.v1", Kind::HkdfInfo),
+    (b"pigeon.random.recheck-interval.v1", Kind::HkdfInfo),
+    (b"pigeon.random.recheck-node.v1", Kind::HkdfInfo),
     // [A19] ADR 0010 section 2.3.3 and 2.3.4 (PS-188): the per-epoch name,
     // seal and nonce keys of the sealed rendezvous record, and its hedged
     // nonce (ADR 0013 row 25).

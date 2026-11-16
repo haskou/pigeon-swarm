@@ -652,6 +652,18 @@ fn the_padding_fresh_bytes_have_the_documented_signature() {
     );
 }
 
+/// ADR 0013 rows 32 to 34: the bounded uniform draw takes a closed use, a
+/// non-zero bound, the root key and the clock port, and no generator.
+#[test]
+fn the_uniform_draw_has_the_documented_signature() {
+    let _: fn(
+        pigeon_crypto::random::uniform::UniformUse,
+        std::num::NonZeroU64,
+        &RootKey,
+        &dyn Clock,
+    ) -> Result<u64, CryptoError> = pigeon_crypto::random::uniform::uniform_below;
+}
+
 /// PS-265 (ADR 0012 section 2.8): the ML-DSA-87 identity key and the dual
 /// signatures. No `ml_dsa` type appears in any of these signatures.
 #[test]

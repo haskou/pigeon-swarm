@@ -29,13 +29,13 @@
 # Since SL-PS863 also the only readers of the password bytes and of the database
 # key bytes (password.rs, local_protection/database_key.rs).
 # Since PS-951 also the children of random.rs that draw through it
-# (random/padding_fresh.rs), because a child module reads the private items of
-# random.rs without naming `OsRng`, so the file-scoped `DRAW_SITES` rule never
-# sees it.
+# (random/padding_fresh.rs; since PS-1261 also random/uniform.rs), because a
+# child module reads the private items of random.rs without naming `OsRng`, so
+# the file-scoped `DRAW_SITES` rule never sees it.
 # One line per file: SHA-256 (lower-case hex) of its exact bytes, two spaces,
 # the path below crates/crypto. `the_capability_files_match_their_reviewed_digests`
 # fails on any difference. To update after a security-lead review of the change:
-#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs
+#   cd crates/crypto && sha256sum src/creation.rs src/seed.rs src/seed/block.rs src/seed/generation.rs src/local_protection/seed_wrap.rs src/device_auth.rs src/local_protection/seal.rs src/mailbox_key.rs src/mailbox_write_key.rs src/mailbox_scalar.rs src/write_grant.rs src/received_write_key.rs src/local_protection/key_material.rs src/local_protection/hedge_key.rs src/local_protection/seal/scalar.rs src/local_protection/seal/prekeys.rs src/local_protection/seal/seed.rs src/kdf/combine.rs src/kdf/derivation.rs src/factor.rs src/derive.rs src/random.rs src/history/keys.rs src/history/seal.rs src/history/open.rs src/password.rs src/local_protection/database_key.rs src/random/padding_fresh.rs src/random/uniform.rs
 e1f490eac559bf4c6b2ab7325cef7dbec20393bcaebec97a0e13b1c4de0ea8bb  src/creation.rs
 ffe9add57426756358cdc5a450935f727265064cc3899163c08eb23e9bea78ee  src/seed.rs
 e4ad8603cd109634302005653c9230408b831e17ac92cef2ed3670852a253797  src/seed/block.rs
@@ -57,10 +57,11 @@ b44b907c8d13809d2f5c58f727010a9766233120dc1e1aff80e887a885657bf8  src/kdf/combin
 1a781685fced8678cb13e4583c9ded267d62a5e2c803ebc5d01f9a330077fd34  src/kdf/derivation.rs
 78415cf80773405c0a5dd7a4706f52d007898ae1a83be9450695c69e05c38694  src/factor.rs
 8ebb7818748a6a65658ba22f9741d5783b1c18459a3597e00e697cce945a10c4  src/derive.rs
-691210935bc3256cb2e55e0ff80ff90bf5e7dbcccdf401a53cb844f1aa41e1f6  src/random.rs
+7a915fb96b2587309bc5579a4948436d3daaec1188d75b95a2fb837df4f80a4b  src/random.rs
 5aa7a28c32f7c9e9f75912cbdcc07091c1e4cd7d111dc3b82567dea3ce655359  src/history/keys.rs
 104c18a3b8600dfa22367bb847ae42f4f634efe60b2a193cfcbdc32c4881da42  src/history/seal.rs
 03d31e20756ea9c931cfb8760364d00aacf48c4e0e753dbdca24f3949b83ec28  src/history/open.rs
 605697a1e0f208ba393b3abfa96b1ef81b33411580f22e461d35bff164c0d466  src/password.rs
 45cac6c21757c63a70dfdb9fc7766b8245275cc0e14eb756914961f44f8265ba  src/local_protection/database_key.rs
 c0d6674293e3df33da7e0a9565b074d437faee01834da52409adb97395a6876c  src/random/padding_fresh.rs
+9f06209dd33fc9b9d470ebe3c9a670edd3864b56afcb3caf8ff4773ac02f2e63  src/random/uniform.rs

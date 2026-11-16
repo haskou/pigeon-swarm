@@ -54,6 +54,7 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 pub mod padding_fresh;
 pub(crate) mod process_context;
+pub mod uniform;
 
 /// ADR 0013 row 3: the root key, hedged with the seed and the process context
 /// when a seed is in memory.

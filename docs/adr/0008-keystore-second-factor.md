@@ -440,12 +440,16 @@ Rules:
   after its first message, and an `OpenSession` that races it aborts the daemon (the call then answers `NoReply`).
   A first `ReadAlias("default")` or `Service.SearchItems` that races the same record does not abort the daemon: it
   answers `/` or `UnknownMethod`. Only that call, and only on that answer, is sent again, at most `RACE_REPEATS` = 2
-  times, each after `RACE_PAUSE` = 50 ms (`keystore/secret_service/bus/first_call.rs`; holder SL-HOLD-PS1173, closing
-  residual R-FCR): `ReadAlias` to the owner its `/` reply pinned, `SearchItems` to `org.freedesktop.secrets`. No other
+  times, each after `RACE_PAUSE` = 50 ms (`keystore/secret_service/bus/first_call.rs`; holder SL-HOLD-PS1173, residual
+  R-FCR): `ReadAlias` to the owner its `/` reply pinned, `SearchItems` to `org.freedesktop.secrets`. No other
   call is repeated. The repeats run under the same `CALL_BOUND` and `OPERATION_DEADLINE`. Without the race answer each
   operation sends exactly the calls this section lists. After the last repeat the answer is the one without repeats,
   `Temporary(Unclassified)`, never key loss, never `Absent` and never `Deleted`. A store with no default collection
   answers `/` for real and also gets the repeats: 100 ms more, the same answer.
+  **Residual R-FCR (stated, Low, availability only).** A loaded run of the repeat did not reproduce the first-call race,
+  so the repeat is proven by its deterministic tests and not yet against a real race. If the repeat does not heal one, the
+  operation fails closed as `Temporary(Unclassified)` and a retry is safe. Its closer, a run on the shape of the machine
+  where the race was seen, is in milestone M1.4.
   A read searches first and opens its session only on the present path, right before `GetSecret`: four calls for a
   present item, one fewer for a proven absence.
 - **Prepare and the store mark:** `prepare_locator` makes a new name, of the layout of 2.10, and stores no T1
@@ -1070,4 +1074,5 @@ the node image (one-time pull).
 | 2026-11-08 | PS-1018 (closers, producer decision on SL-RULE-PS1018) | Every residual names its closing card and milestone: the Linux adapter residual of 2.3 rule 7 (b) PS-1070 (M5); R4, the profile removal and the failed set-up PS-969 (M1.6); the library wipe of 2.7 rule 1 PS-094, PS-095, PS-096 (M4) and PS-840 (M1.5); the window of 2.7 (The bus) PS-1071 (M1.6); the mark loss that reads `Temporary` for good PS-1072 (M4). The sentences stand after the frozen texts, which are unchanged |
 | 2026-11-08 | PS-1018 (rewrite, technical-director) | The body states only the decision in force: amendment marks, card-order narration and S6 drafts are out of the body, kept where a cited heading (2.10, 2.12) or a bullet title that code cites by name carries a card tag. No rule is added, dropped or changed in meaning beyond the rulings above; the signed and confirmed residual texts, the threat-model text, the vectors of 2.11, the UI strings and every row of this log are byte for byte as before |
 | 2026-11-09 | PS-983 (security-lead SL-HOLD-PS983) | 2.7 The bus and `available()`: a client whose euid is the kernel overflow uid refuses every peer, and an unreadable or non-canonical `/proc/sys/kernel/overflowuid` refuses the bus; both are `BusFailure::PeerUncheckable`, `Temporary(Unclassified)`, never `Absent` (ruling SL-ASK-PS023 F4). A client of that uid with no socket reachable reads `NoBus`, `Absent`: no bus exists |
-| 2026-11-12 | PS-1173 (security-lead SL-HOLD-PS1173) | 2.7 The bus and Create: the first `ReadAlias("default")` or `Service.SearchItems` of an operation is sent again on the first-call race answer of `gnome-keyring` 42.1 (`/`, `UnknownMethod`), at most 2 times, 50 ms apart; a `ReadAlias` repeat goes to the owner its reply pinned, a `SearchItems` race error pins nothing and its repeat goes to `org.freedesktop.secrets`, where the first non-race reply pins; a repeat that finds no owner is `OwnerLeft`; bounds and normal-path call counts unchanged; closes residual R-FCR |
+| 2026-11-12 | PS-1173 (security-lead SL-HOLD-PS1173) | 2.7 The bus and Create: the first `ReadAlias("default")` or `Service.SearchItems` of an operation is sent again on the first-call race answer of `gnome-keyring` 42.1 (`/`, `UnknownMethod`), at most 2 times, 50 ms apart; a `ReadAlias` repeat goes to the owner its reply pinned, a `SearchItems` race error pins nothing and its repeat goes to `org.freedesktop.secrets`, where the first non-race reply pins; a repeat that finds no owner is `OwnerLeft`; bounds and normal-path call counts unchanged; states residual R-FCR |
+| 2026-11-16 | PS-1272 (security-lead SL-FRL-DEC) | 2.7 The bus and Create: residual R-FCR is reopened at Low, not closed: the loaded proof did not reproduce the race; availability only, fails closed; closer in milestone M1.4 |

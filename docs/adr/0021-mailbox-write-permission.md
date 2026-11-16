@@ -994,8 +994,9 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
 - **Unread intro blobs expire after 30 days** (2.7): a message request, or a lost-grant fallback, that its device
   leaves unread that long is gone; its session start would be unusable by then anyway (libsignal), and the sender's
   missing acknowledgement shows it. Contact mailboxes keep no time-based expiry.
-- **Put target and intro custody with two nodes (a stated residual; closing card PS-906, slice M2.6; user signature pending; PS-503,
-  decisions Q-B of SL-M13A and C1 of SL-DEC-G12).** A contact card names the nodes of a device by role: the **first**
+- **Put target and intro custody with two nodes (a stated residual; closing card PS-906, slice M2.6; signed 2026-11-14 by the
+  security lead under the user's delegation of 2026-11-12, note SL-APP-PS438; PS-503, decisions Q-B of SL-M13A and C1 of
+  SL-DEC-G12).** A contact card names the nodes of a device by role: the **first**
   node is the node of its own mailbox (class U), the only one a sender `Put`s to, because the grant names no node; the
   nodes **after it** are the intro nodes (class N), where the device holds its bundle and its accepted batch of one-time
   prekeys and reads its intro queue (2.13). A card of one node names it once and it does all three. With two or more
@@ -1016,7 +1017,8 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   `a_denied_put_whose_own_mailbox_read_brings_a_new_grant_is_retried_by_put` and
   `a_split_card_takes_the_intro_at_the_intro_node_and_the_reply_by_put_at_the_mailbox_node`
   (`crates/sdk/tests/it/send/nodes.rs`).
-- **The type of an intro blob (a stated residual; closing card PS-1081, slice M4; user signature pending).** The type tag
+- **The type of an intro blob (a stated residual; closing card PS-1081, slice M4; signed 2026-11-14 by the security lead
+  under the user's delegation of 2026-11-12, note SL-APP-PS438).** The type tag
   of the ciphertext (3 for a first message, 2 for a ratchet message) sits in clear right after the envelope header, so
   the custodian of an intro queue reads the type of every blob without any size. A fallback ratchet message sent to the
   intro queue is padded to the 16 KiB bucket like a first message (spec 4.5.8) and is shorter than one by a gap that
@@ -1026,7 +1028,8 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   one-time prekey and 1658 bytes without (first message 15118 and 15112 bytes, fallback 13454 bytes). The size gap therefore adds nothing to what the tag gives, and the
   marginal effect is nil until the adapted sealed sender of PS-1081 hides the type.
 - **Abandoned mailboxes** (a lost device) keep their blobs up to the per-mailbox blob and byte cap (O3, owned by PS-1077, slice M2.7).
-- **Mailbox slots (a stated residual; user sign-off pending; user decision 2026-11-03 for the byte cap, follow-up of the
+- **Mailbox slots (a stated residual; signed 2026-11-12 by the security lead under the user's delegation of that day
+  (SL-DELEG-ASKS-2); user decision 2026-11-03 for the byte cap, follow-up of the
   independent review of the M1 network surface).** The byte cap of 2.14 stops one writer from filling the node, and it
   does so by dividing `max_total_bytes` into a fixed number of shares: at the floor of 1 MiB a 1 GiB node holds at
   most 1 024 mailboxes (revisited in M2, spec §4.5), and a node that holds or admits more than `max_total_bytes / 1 MiB`
@@ -1036,7 +1039,9 @@ closed in code (2.7, per (prefix, queue) sub-cap and unknown-source share); only
   raises `--max-mailboxes` (and `--max-total-bytes` with it), and nothing is removed. The `Register` limiter fills 1 024
   slots from one source prefix in about 16 h (60 an hour after a burst of 64, `--register-burst-per-prefix` and
   `--registers-per-hour-per-prefix`; 2.3); a node with several prefixes fills them in proportion, and a connection is not a
-  separate figure, since the limiter is per prefix. **Precondition:** the owner turned admission
+  separate figure, since the limiter is per prefix. With the burst alone, 16 source prefixes (1 024 / 64) take all 1 024
+  slots at once, in seconds: 16 IPv4 addresses at the default `/32`, or 16 of the 256 `/56` prefixes of one IPv6 `/48`
+  (computed, not measured on a node). **Precondition:** the owner turned admission
   on; a node with closed admission, the default, never adds a mailbox. **Closing cards:** PS-1076 (slice M2.1: owner-issued admission tokens close it on a node that admits by token, and a per-source-prefix share of the slots narrows it on an open node) and PS-1077 (slice M2.7: idle slots are reclaimed by the rule of O3, so a slot that its holder does not keep renewing returns); Gate M2 (PS-038) depends on both. **Pinned by**
   `a_new_mailbox_over_the_quota_is_refused_and_nothing_is_removed` (`crates/node/src/registration/tests.rs`) and
   `a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below`

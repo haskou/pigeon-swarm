@@ -798,10 +798,10 @@ fn a_guide_without_the_floor_or_a_named_fix_is_reported() {
 }
 
 /// The QUIC residual of spec section 4.5 ("Residual, QUIC listener turned on
-/// by its owner"), one string. It is the text the user signs,
+/// by its owner"), one string. It is the signed text,
 /// so the four documents that hold it must read the same word for word; a change
-/// here is a change of the signed text. The "user sign-off pending" marker and
-/// the date of the signature stand outside it, in the surrounding text.
+/// here is a change of the signed text. The signature marker and its date stand
+/// outside it, in the surrounding text.
 const SIGNED_QUIC_RESIDUAL: &str = "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 8 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured";
 
 /// The documents that hold [`SIGNED_QUIC_RESIDUAL`] verbatim, by path from the
@@ -954,12 +954,18 @@ fn row_fill_figures() -> Vec<String> {
     let (burst, per_hour) = (u64::from(rate.burst()), u64::from(rate.per_hour()));
     // "about 16 h" is the time to the nearest hour.
     let about = hours_to_fill(slots, burst, per_hour).round();
+    // The prefixes that take every slot with their bursts alone.
+    let prefixes = slots.div_ceil(burst);
     vec![
         format!(
             "{} slots from one source prefix in about {about} h",
             grouped_by_three(slots)
         ),
         format!("{per_hour} an hour after a burst of {burst}"),
+        format!(
+            "{prefixes} source prefixes ({} / {burst})",
+            grouped_by_three(slots)
+        ),
     ]
 }
 
@@ -973,7 +979,7 @@ fn row_fill_problems(row: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_mailbox_slots_row_states_its_bound_pins_closers_and_that_nobody_signed_it() {
+fn the_mailbox_slots_row_states_its_bound_pins_closers_and_who_signed_it() {
     let row = mailbox_slots_row();
     // The bound in numbers of the floor: 1 GiB over 1 MiB.
     assert_eq!(MIN_MAILBOX_BYTES, 1 << 20, "the row says 1 MiB");
@@ -983,8 +989,15 @@ fn the_mailbox_slots_row_states_its_bound_pins_closers_and_that_nobody_signed_it
     // The fill times come from the defaults of the registration limiter.
     let found = row_fill_problems(&row);
     assert!(found.is_empty(), "{found:#?}");
-    // Not signed yet: the marker stays until the user signs.
-    assert!(row.contains("user sign-off pending"), "{row}");
+    // Signed by the security lead under the user's delegation: no pending
+    // marker, and no claim of a signature by the user.
+    assert!(
+        row.contains(
+            "signed 2026-11-12 by the security lead under the user's delegation of that day"
+        ),
+        "{row}"
+    );
+    assert!(!row.contains("user sign-off pending"), "{row}");
     assert!(!row.contains("signed by the user"), "{row}");
     // The residual names the cards that close it, and the gate that waits on both.
     for closer in [

@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # M1 security review
 
-This page holds the security review of milestone M1. Today it holds three parts: the classification of the limit cards
+This page holds the security review of milestone M1. Today it holds four parts: the classification of the limit cards
 planned for M2 against the surfaces M1 ships, the [review of slice M1.1](#slice-m11-g0-review-before-its-demo), and the
-[review of slice M1.2](#slice-m12-review-before-its-demo), with the limit findings that slice closed. Each later slice adds its own short review here. The final M1 review extends this page with the review of seed derivation,
+[review of slice M1.2](#slice-m12-review-before-its-demo), with the limit findings that slice closed, and the
+[review of slice M1.3](#slice-m13-review-before-its-demo). Each later slice adds its own short review here. The final M1 review extends this page with the review of seed derivation,
 the password and factor combination, the `DeviceList` merge and every custom construction of M1.
 
 ## Classification of M2 limit cards on the surfaces M1 ships
@@ -160,7 +161,7 @@ takes more prefixes than the incoming total; the real number is 33. Closed in sl
 
 **L06, global verification limit, HIGH, slice M1.2.** The directory jobs are queued with no bound
 (`crates/node/src/node/directory_jobs.rs`, whose module comment says so). Arrivals can reach 5 120 requests per second of
-up to 64 KiB. A publish can need an ML-DSA-65 verification and can wait up to 5 s for the write lock, so when publishes
+up to 64 KiB. A publish can need an ML-DSA-87 verification and can wait up to 5 s for the write lock, so when publishes
 arrive faster than they finish the queue grows, with nothing to stop it before the node runs out of memory. Closed in slice M1.2: see
 [L06, global verification limit: closed](#l06-global-verification-limit-closed).
 
@@ -279,8 +280,8 @@ the host blocks and asks the user. Gate M2 means the "Gate M2" card, and "depend
   at which an open node gives them away is the `Register` limiter of each source prefix, above. Pinned by
   `a_new_mailbox_over_the_quota_is_refused_and_nothing_is_removed` (`crates/node/src/registration/tests.rs`) and
   `a_store_opens_at_one_mib_per_mailbox_and_is_refused_one_byte_below`
-  (`crates/node/tests/integration/registration.rs`). The row still says that the user's sign-off is pending, so this
-  outcome is not complete until it is signed.
+  (`crates/node/tests/integration/registration.rs`). The row is signed by the security lead under the user's delegation
+  of 2026-11-12, so this outcome is complete.
 - *Why a residual:* removing a registration is open point O3 of ADR 0021. A node cannot tell an abandoned mailbox from a
   quiet one, because a mailbox names no account and delivery mailboxes have no time-based expiry
   ([spec section 4.5](../architecture/v1-design.md#45-mailboxes-and-quotas)), so this needs a decision, not a limit.
@@ -342,9 +343,9 @@ addresses reach, only cheaper, and L09 is the row (signed by the user 2026-11-08
 - *Card:* stays in slice M2.1. Gate M2 depends on it: yes.
 
 **L20, replayed CONFLICT list.** A list above the floor that the revival rule refuses is verified again each time it is
-replayed: one `XEdDSA` and one ML-DSA-65 verification, up to 160 per second per prefix and 5 120 per second per node. This
+replayed: one `XEdDSA` and one ML-DSA-87 verification, up to 160 per second per prefix and 5 120 per second per node. This
 adds no capability. An attacker with an account on the node pays the node the same by sending a list above the floor with
-a valid `XEdDSA` signature and a bad ML-DSA-65 one
+a valid `XEdDSA` signature and a bad ML-DSA-87 one
 ([ADR 0014 section 2.5](../adr/0014-identity-record-transport.md#25-order-of-checks), step 5), and a replay teaches
 nothing the first copy did not. The limits of L06 and L07 bound both. No app user can reach it: the client sends only its
 own lists.
@@ -355,7 +356,7 @@ own lists.
 
 **L21, account-key cache.** `KEY_CACHE_ENTRIES` is 4 096 and a full cache is emptied whole
 (`crates/node/src/records/identity_doc/sqlite.rs`). An attacker cycles stale lists, which are public, over more accounts
-than that, and each lookup then verifies the stored document again: one ML-DSA-65 verification per request, up to 5 120
+than that, and each lookup then verifies the stored document again: one ML-DSA-87 verification per request, up to 5 120
 per second per node. The limit of L06 does not bound this path, because a stale answer takes no permit, so the only bound
 is the request rate. The precondition is more than 4 096 accounts on one node, which needs an owner who opted in with
 `--max-identities` above 4 096; M1 has no replication or bridge that brings accounts in another way. No app user can
@@ -767,3 +768,69 @@ verdict.**
 | Finding M2, deferred mutation controls | No | No | Yes |
 | Finding M3, one-hour fuzz runs | No | No: closed | No: closed |
 | L05, L06, L07 | No: closed | No | No |
+
+## Slice M1.3: review before its demo
+
+The demo of this slice is to send and receive on device-bound sessions and to verify a fingerprint (flow F09). This
+review looks across the cards of the slice at its end, at the seams between them; it does not replace their card
+reviews. It re-read the focus constructions on the final tree (the `AccountId` that commits to the ML-DSA-87 identity
+key and `pq_key_hash`, device-bound sessions on the CLI path, write grants inline, the intro fallback, contact card v2,
+the account safety number, the identity change of a pinned contact with its send gate, and the end-to-end canary
+oracle) and re-checked the other constructions only where two cards meet.
+
+**Verdict.** No critical or high finding is open. The demo may run, under the conditions below. Two medium findings, one
+low finding (F4) and six notes are open; F3 is closed and F5 is signed. None blocks the demo. Findings F1 and F2 should
+be closed before Gate M1. The loaded proof of the first-call race repeat of the Secret Service adapter did not
+reproduce the race, so its residual R-FCR is reopened at Low (availability only, fails closed); its closer is in
+milestone M1.4.
+
+**Conditions of the demo.**
+
+- A throwaway seed and password, in the Docker end-to-end image, never against the host keychain. No demo counts as
+  gate evidence.
+- Run the F09 flow on the final tree only. The end-to-end oracle of the canary derived the ML-DSA seed under a withdrawn
+  label for part of the slice; on the final tree it is right and a standalone F09 run passed with a live canary. A demo
+  from an older tree has a dead canary row.
+- The residuals in force that the demo crosses: first sight is trust on first use; a quantum attacker can still
+  impersonate a listed device, and the safety number does not show it
+  ([threat model section 2.12](threat-model.md#212-an-attacker-with-a-quantum-computer-open-residuals)); the stale-node
+  residuals of [ADR 0014 section 2.9](../adr/0014-identity-record-transport.md#29-replay-and-rollback-version-floors); the old-key-file copy residual of the
+  password change (M4). None is a demo condition beyond the throwaway seed.
+
+### Findings of the slice M1.3 review
+
+- **F1, MEDIUM: the standalone end-to-end flow runners scan with a canary oracle that no self-test checks.** The full
+  harness runs the oracle self-test and its planted-bug control first; the standalone runners of F01, F04, F05, F08a
+  and F09 do not. A derivation change that the oracle does not follow would leave a dead canary row in a passing run.
+  The fix is that each standalone runner runs the self-test and its control before the flow. Open; before Gate M1.
+- **F2, MEDIUM: the generated mutants of six security cards have no verdict.** Sender authentication, publication exit,
+  seed check letters, contact trust, stale list on the send path, and the receive and replay lines outside their
+  scope. Each card has a hand table, all killed; the generated rows were not run. The fix is one run of those rows
+  before Gate M1, survivors to a fix card and equivalents signed. It is proposed and needs a decision, because the user
+  stopped the slice-end campaign. Open.
+- **F3, LOW, closed: three residual rows of ADR 0021 section 4 read "pending" after they were signed.** "Put target and
+  intro custody", "The type of an intro blob" and "Mailbox slots" are signed by the security lead under the user's
+  delegation; the rows, the guide test that pins the "Mailbox slots" row and L14 above now say so.
+- **F4, LOW: three reviews by someone other than the security lead changed gate files without a security-lead note.**
+  Two were read and are sound, and the review gave the note. The third, a change of the dev scripts, had only a partial
+  read; the security lead has since read it in full and signed it, with two low findings that a follow-up card of
+  milestone T carries. No code change.
+- **F5, LOW: one guard growth had no explicit line signature.** Signed in the review.
+
+Notes: the log of the lint oracle holds no divergence (N3); the F06 flow scans no node disk or traffic for the provisioned seed (N1); a reconfirm is an acknowledgement, not
+a verification, and the client text of M4 must say so (N2); the grant zeroize test binds the key field only (N4); a
+contact card makes the client dial up to four addresses its author chooses, now stated in
+[threat model section 2.1](threat-model.md#21-network-and-node-attackers) (N5); the Verified bit and the send block are
+per device, to be decided with the linked-device send (N6).
+
+### What blocks what in slice M1.3
+
+| Item | Blocks the demo | Blocks the merge of the slice | Blocks Gate M1 |
+|---|---|---|---|
+| F1, standalone runner self-test | No | No | Yes |
+| F2, generated mutants without a verdict | No | No | Yes, proposed; needs a decision |
+| F3, ADR 0021 markers | No | No: closed | No: closed |
+| F4, gate-file notes | No | No | No: all three signed |
+| F5 | No | No | No: signed |
+| Residual R-FCR, Secret Service first-call race repeat | No | No | No: reopened at Low, closer in M1.4 |
+| Notes N1 to N6 | No | No | N1 is classified by the final M1 review |

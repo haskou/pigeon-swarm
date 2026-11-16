@@ -13,6 +13,19 @@ lines count (documentation is mandatory, so the stricter number is the useful on
 - every file under a directory named `tests`, `benches` or `target`.
 `#[cfg(not(test))]` and any other attribute mentioning `test` is NOT test code.
 
+Why this is own tooling. The handbook allows own tooling only when no standard tool can do the job,
+and then it must stay minimal and be justified beside the code. The rule here is "non-test lines",
+and a standard line counter cannot apply it: cloc has no `cfg` handling, so it cannot strip an inline
+`#[cfg(test)]` item, and no module resolution, so it cannot find the file that a `#[cfg(test)] mod
+name;` declares. Measured with cloc 1.96 on `crates` and `apps` (PS-1277): this tool counts 111 569
+lines and flags 0 files over 400; cloc counts 134 164 lines over the same files (the inline test code
+is in) and 213 270 over every file outside a `tests` directory (the 266 declared test files are in
+too); a plain cloc check at 400 fails 113 files (51 with inline tests, 62 declared test files) where
+this tool fails none. Moving to cloc would change what the 400 limit means. The only thing this tool
+adds to a plain count is the `cfg(test)` scan; the non-blank count itself is the standard one. It
+stays minimal: one file, standard library only, and its negative controls are in
+`tools/refactor/test_loc.py` (run by `just flows`; an over-limit file under `--strict` must exit 1).
+
 Failing loudly. Unbalanced braces or an unterminated string/comment in a file, a missing root, or a
 root with no Rust file at all is an error (exit 2), never a silent zero: a scanner that counts nothing
 would pass every file.

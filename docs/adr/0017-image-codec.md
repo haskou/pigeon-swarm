@@ -460,7 +460,7 @@ format, and it leaves these doors open:
 - **`deny.toml`.** `png` 0.18.1 depends on `miniz_oxide` 0.8.9 directly and on 0.9.1 through `flate2` 1.1.10, so
   `cargo deny check bans` fails with `found 2 duplicate entries for crate 'miniz_oxide'` (reproduced in the probe).
   The card that adds `png` to `crates/image/Cargo.toml` adds an exact skip `miniz_oxide@=0.8.9` in the same pass (a
-  skip for a package that is not in the lock fails `just deny`, ADR 0004 §7 item 7), with its parent named, as the
+  skip for a package that is not in the lock fails `just deny`), with its parent named, as the
   file's rules require, with the technical director's review. It is the only version clash with the workspace lock
   (section 7).
 - **Spec.** The spec carries the crate: the `image` entry of the §2.1 tree, the rule "`core` may also depend on
@@ -472,8 +472,8 @@ format, and it leaves these doors open:
   `webp`, `libwebp*`, `turbojpeg*`, `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`,
   `tiff`, `bmp`, `ravif`, `rav1e`, `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng` and `pngquant` in
   any crate but `pigeon-image` (a `*` is a prefix, any other entry is the whole package name, so `imagesize`,
-  `image-meta` and `webpki` are not codecs; PS-362), with fixtures that break it (ADR 0004 section 7 lists them and the other
-  negative controls).
+  `image-meta` and `webpki` are not codecs; PS-362), with fixtures that break it (`bad-codec-dependency` and the adversarial
+  `renamed-codec-package`, under `tools/guards`).
 - **Fuzzing and corpus** (security-lead, F2 and F3): fuzz targets for the strict WebP container check, the PNG form
   checker, the EXIF orientation reader and each decoder entry point with IC2 in front; a corpus of hostile files
   (a PNG header of 60 000 x 60 000, a PNG of RGBA 16-bit at the pixel ceiling, a PNG with large `zTXt` and `iCCP`
@@ -553,7 +553,7 @@ commands and results are here). Nothing was added to the workspace.
   the edge `core -> image` and the two rows in the table, run with `cargo nextest run --locked --no-fail-fast`: the
   table sync tests passed (`rules_match_the_edge_table_of_adr_0004`) and exactly the crate-count tests failed
   (`graph_covers_spec_2_1_crates_and_names_only_known_ones`, `require_all_members_flags_missing_crates`,
-  `pass_fixture_keeps_every_rule`), which is the list in ADR 0004 section 7. (Other failures in that run came from
+  `pass_fixture_keeps_every_rule`), which are the tests that a new crate updates (spec §2.2.1, "The clippy ban list", item 6). (Other failures in that run came from
   the scratch layout, which lacks the repository root files, and are not about the amendment.)
 - **Probe 5, rework (2026-10-24, reading sources, not a run).** The `image-webp` 0.2.4 and `png` 0.18.1 crates were
   downloaded from `static.crates.io` (same User-Agent) into a scratch directory outside the repository and read.

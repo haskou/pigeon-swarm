@@ -390,7 +390,7 @@ escapes and one note are open; each names its fix.
 (`DEV_VOL_TARGET=<new volume> DEV_SCCACHE=0`). The evidence of the slice mixes owner logs on reused volumes, and a source
 edit with an old modification time leaves a stale green on a reused volume. `ci-selftest` belongs in the demo because the
 compiler oracle of
-[ADR 0004 section 10](../adr/0004-crate-graph.md#10-the-attacker-class-of-the-guards-and-the-residual-that-sits-outside-the-repository-amendment-card-ps-913),
+[ADR 0004 section 10](../adr/0004-crate-graph.md#10-the-attacker-class-of-the-guards-and-the-residual-that-sits-outside-the-repository),
 row 7, lives there and not in `just ci`.
 
 ### Custom constructions touched

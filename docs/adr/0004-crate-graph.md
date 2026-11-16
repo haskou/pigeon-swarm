@@ -3,26 +3,29 @@
 
 - Status: **Accepted** (2026-10-29). The technical-director decision within spec §2.2; its one addition to the
   spec's text, `node -> platform`, is in spec §2.2 (section 5).
-- History: the decision log of section 12.
 - Date: 2026-10-22
-- Author: TD-PS106 (technical-director) · Reviewer: code-reviewer
-- Spec: `docs/architecture/v1-design.md` §2.1 (crates), §2.2 (dependency rules),
-  §3.4.4 (memory hardening)
-- Inputs: spec §3.13.5 rule 11 (locked-allocation port in `crates/platform`, card PS-080);
-  `crates/platform/src/hardening.rs` (`harden_process`, card PS-017); card PS-115 (`SystemClock`).
-- Enforced by: `tools/guards/src/rules.rs` (`ALLOWED_EDGES`), checked by `just guards` in `just ci`.
-  `tools/guards/tests/adr_graph.rs` fails when the table in section 3 and `ALLOWED_EDGES` differ.
-  Section 6 is enforced by `tools/guards/src/transitive.rs` and `tools/guards/crypto-exceptions.txt`;
-  section 7 by `Rule::CodecDependency` (`tools/guards/src/deps.rs`, `rules::CODEC_PATTERNS`);
-  section 8 by `Rule::ClippyBans` (`tools/guards/src/clippybans.rs`, the list `tools/guards/clippy-bans.toml` and
-  the pin table in `tools/guards/src/lockfile/pins.rs`).
-  Section 9 by `rules::DEV_ONLY_EDGES` and `Rule::Direction` (`tools/guards/src/deps.rs`); `tests/adr_graph.rs`
-  fails when the section 9 table and `DEV_ONLY_EDGES` differ.
-  Section 11 by `Rule::UnsafeLeaf` (`tools/guards/src/unsafeleaf.rs`, `rules::WIN32_CRATE`, `WIN32_SYS_FEATURES`,
-  `WIN32_EXTRA_LINTS`) and, for the single dependent, `Rule::Direction` over `ALLOWED_EDGES`; the compiler holds
-  the rest (rustc error E0453).
-  Section 10 is a record of decisions, not a rule that code checks: review holds it (the guard guide, "Attacker
-  class", and the review guide, "Escape versus residual").
+- Author: TD-PS106 (technical-director)
+- Spec: `docs/architecture/v1-design.md` §2.1 (crates), §2.2 (dependency rules) and §2.2.1 (the values and rules of
+  this ADR; this page keeps the reasons and the two edge tables), §3.4.4 (memory hardening), §3.13.5 rule 11
+- Enforced by: `just guards` (`tools/guards`). The tables of sections 3 and 9 are parsed by
+  `tools/guards/tests/adr_graph.rs` against `rules::ALLOWED_EDGES` and `rules::DEV_ONLY_EDGES`; section 6 by
+  `tools/guards/src/transitive.rs` and `tools/guards/crypto-exceptions.txt`; section 7 by `Rule::CodecDependency`;
+  section 8 by `Rule::ClippyBans`; section 11 by `Rule::UnsafeLeaf` and the compiler (rustc error E0453). Section 10 is
+  a record of decisions that no code checks: review holds it (the guard guide, "Attacker class", and the review
+  guide, "Escape versus residual").
+
+Amended 2026-10-23 by PS-237 (section 6).
+Amended 2026-10-24 by PS-302, PS-354 (section 7).
+Amended 2026-10-26 by PS-161 (section 6: `pigeon-net`).
+Amended 2026-10-29 by PS-748 (section 8).
+Amended 2026-10-30 by PS-789 (section 8: `CLIPPY_CONF_DIR`).
+Amended 2026-10-31 by PS-832 (section 9).
+Amended 2026-11-01 by PS-879 (section 11).
+Amended 2026-11-02 by PS-913 (section 10).
+Amended 2026-11-03 by PS-918 (sections 10, 11: the `--cap-lints` route).
+Amended 2026-11-05 by PS-868 (section 8: file bans).
+Amended 2026-11-13 by PS-1187, PS-1188 (section 10).
+Amended 2026-11-16 by PS-1286 (values moved to spec §2.2.1; this page keeps the reasons).
 
 ## 1. Context
 
@@ -32,42 +35,36 @@ Spec §2.2 fixes two chains, `crypto` ← `core` ← `sdk` ← {`client`, `cli`,
 chains:
 
 1. **`crypto -> platform`.** spec §3.13.5 rule 11: the heap buffers of `Seed`, `IdentityPrivateKey` and
-   `HistoryKey` come from a locked-allocation port in `crates/platform` (PS-080), because only
+   `HistoryKey` come from a locked-allocation port in `crates/platform`, because only
    `platform` may hold platform `cfg` (`mlock`/`VirtualLock`, a no-op on wasm). `crypto` must call it
    and keeps no `unsafe` or platform call of its own.
 2. **`node -> platform`.** The node holds secrets (its identity, mailbox keys) and must call
-   `pigeon_platform::harden_process` at start-up (no core dumps, spec §3.4.4, PS-017).
+   `pigeon_platform::harden_process` at start-up (no core dumps, spec §3.4.4).
 
 A conflict comes with the first edge: a `SystemClock` **in `platform`** that implements a `Clock`
-trait of `crypto` needs `platform -> crypto`, which with `crypto ->
-platform` is a cycle. Cargo rejects a normal-dependency cycle but accepts one closed by a
-dev-dependency, so the guard has to forbid it explicitly.
+trait of `crypto` needs `platform -> crypto`, which with `crypto -> platform` is a cycle. Cargo rejects a
+normal-dependency cycle but accepts one closed by a dev-dependency, so the guard has to forbid it explicitly.
 
 ## 2. Decision
 
 1. **`platform` is a leaf.** Its only internal dependency is the Win32 leaf `pigeon-win32` (section 11), which
-   depends on no internal crate. It holds the operating-system
-   services the other layers consume: process hardening, the locked-allocation port, the clock, and
-   later keychain, disk and transport adapters (§2.1). Being a leaf is what makes `crypto ->
-   platform` safe: nothing below `crypto` can reach back up.
+   depends on no internal crate. It holds the operating-system services the other layers consume: process
+   hardening, the locked-allocation port, the clock, and later keychain, disk and transport adapters (§2.1).
+   Being a leaf is what makes `crypto -> platform` safe: nothing below `crypto` can reach back up.
 2. **`crypto -> platform` is allowed** (locked-allocation port, spec §3.13.5 rule 11). Only `crypto` may
    use cryptographic libraries (§2.2, `Rule::Crypto`), and that rule applies to `platform` too:
    `platform` allocates, locks and wipes bytes, it never derives, encrypts or signs.
-3. **`node -> platform` is allowed** (process hardening, PS-017). `node` already reaches `platform`
+3. **`node -> platform` is allowed** (process hardening). `node` already reaches `platform`
    through `net`; the direct edge only lets it name `harden_process`. `node` still never reaches
    `core` or `sdk`, not even transitively.
 4. **The clock conflict is resolved by moving the `Clock` trait into `platform`.** The port is a
-   generic time source (`fn now(&self) -> SystemTime`, `Send + Sync`), not cryptography.
-   `pigeon_platform::clock` defines the trait and the `SystemClock` adapter; `pigeon_crypto::clock`
-   re-exports the trait (`pub use pigeon_platform::clock::Clock;`), so `pigeon_crypto::clock::Clock`
-   and every existing signature (`generate_prekeys_with_registration_id`) stay
-   valid (`Session::initiate_with_registration_id` and `Session::accept` went with PS-438: every session is device-bound) and `crypto`'s private `epoch_millis` stays in `crypto`. `platform` never depends on
-   `crypto`. Section 4 states where each part lives.
+   generic time source, not cryptography. `pigeon_platform::clock` defines the trait and the `SystemClock`
+   adapter; `pigeon_crypto::clock` re-exports the trait, so `pigeon_crypto::clock::Clock` and every existing
+   signature stay valid. `platform` never depends on `crypto`. Where each part lives: section 4.
 5. **`core` stays free of direct I/O** (§2.1): its direct edges are `crypto`, `proto` and the
-   pure codec leaf `image` (section 7; no I/O, no platform call). With decision 2 it reaches `platform` transitively through `crypto`, which is harmless: Rust code can
-   name only its direct dependencies, so `core` cannot call `platform`; it gets the clock through
-   the `pigeon_crypto::clock::Clock` re-export and every adapter from `sdk`. `core` reaches neither
-   `store` nor `net`, not even transitively.
+   pure codec leaf `image` (section 7; no I/O, no platform call). With decision 2 it reaches `platform`
+   transitively through `crypto`, which is harmless: Rust code can name only its direct dependencies, so
+   `core` cannot call `platform`. `core` reaches neither `store` nor `net`, not even transitively.
 
 Alternatives rejected for the clock:
 
@@ -117,248 +114,104 @@ keep the format (backticked package names, three cells).
 | `pigeon-node` | `pigeon-platform` | Calls `harden_process` at start-up (no core dumps, spec §3.4.4, PS-017). |
 <!-- crate-graph:end -->
 
-Properties the guard's unit tests (`rules.rs`) and fixtures prove:
+The graph properties the guard proves (acyclic, the leaves, what `node` and `core` cannot reach) are in spec
+§2.2.1, "Graph".
 
-- The graph is acyclic (every crate's closure excludes itself), including dev edges.
-- `proto` is a leaf and `platform` is a leaf of the product graph apart from its one edge to `win32`, which is a
-  leaf; nothing reaches `core` or `sdk` from below.
-- `win32` is a leaf and only `platform` has an edge to it; `crypto`, `store`, `net`, `node`, `sdk`, `client` and `cli`
-  reach it through `platform` and cannot name it (section 11).
-- `node`'s closure contains neither `core` nor `sdk`.
-- `core` has no direct edge to `store`, `net` or `platform`, and its closure contains neither
-  `store` nor `net`.
-- `image` is a leaf and only `core` has an edge to it; no other crate's closure contains it except `sdk`'s
-  (through `core`), and `node`'s in particular does not: a node carries no codec (section 7).
-- Fixtures: `tools/guards/fixtures/edge-crypto-platform/` and `edge-node-platform/` pass with the
-  new edges and fail with the old table; `bad-platform-edges/` (platform -> proto, a dev edge
-  platform -> crypto that cargo accepts as a cycle, core -> platform) fails three times;
-  `edge-core-image/` passes with `core -> image` and `bad-image-edges/` (node -> image, image -> platform,
-  image -> proto, a dev edge image -> core that cargo accepts as a cycle) fails four times.
-  `edge-platform-win32/` passes with `platform -> win32` and `bad-win32-edges/` (crypto -> win32, cli -> win32, a dev
-  edge win32 -> platform that cargo accepts as a cycle, win32 -> proto) fails four times.
+## 4. Where the clock lives
 
-## 4. What card PS-115 (`SystemClock`) must do
+Spec §2.2.1, "The `Clock` trait", holds the layout. The reasons:
 
-Where each part of decision 4 lives (applied by card PS-115):
-
-1. `crates/platform/src/clock.rs` holds the `Clock` trait, moved from `crates/crypto/src/clock.rs`
-   (same signature and docs), and `SystemClock` implementing it. Native: `SystemTime::now`, the only
-   allowed call site, with a scoped `#[expect(clippy::disallowed_methods, reason = ...)]`
-   (`crates/platform/clippy.toml` forbids `SystemTime::now`, so the lint does cover `platform`).
-   It is `expect`, not `allow`: an unfulfilled expectation fails `clippy -D warnings`, so the
-   attribute is its own negative control (it breaks the build if the lint ever stops firing, e.g.
-   the `clippy.toml` entry is removed). Browser: `js` `Date` under `cfg(target_arch = "wasm32")`.
-   `platform` gains no internal dependency.
-2. `crates/crypto/src/clock.rs` holds `pub use pigeon_platform::clock::Clock;` in place of the trait, and
-   `crates/crypto/Cargo.toml` depends on `pigeon-platform`. `epoch_millis` and `crypto`'s internal `FixedClock`
-   stay in `crypto`; `crates/crypto/public_items.txt` lists the re-export.
-3. The fixed-clock test double lives in `platform` (it implements `platform`'s trait, so every
-   caller can use it).
-4. Never add `pigeon-crypto` to `crates/platform/Cargo.toml`, not even under `[dev-dependencies]`:
-   `just guards` fails (fixture `bad-platform-edges`). Tests that need both live in `crypto`.
+1. The trait moves to `platform`, not `SystemClock` to `crypto`, because `platform` must never depend on `crypto`
+   (decision 4).
+2. The one call site of `SystemTime::now` carries `#[expect(...)]`, not `#[allow(...)]`: an unfulfilled
+   expectation fails `clippy -D warnings`, so the attribute is its own negative control. It breaks the build if the
+   lint ever stops firing, for example when the `clippy.toml` entry is removed.
+3. `pigeon-crypto` is never added to `crates/platform/Cargo.toml`, not even under `[dev-dependencies]`: a dev edge
+   closes the cycle that Cargo accepts and the guard must refuse (section 1).
 
 ## 5. Consequences
 
 - **Spec text.** Spec §2.2 lets `node` also depend on `platform` (process hardening, this ADR); the
   prohibition (never `core` or `sdk`) is unchanged.
-- **Changing this table** needs a technical-director review and an amendment of this ADR; the
+- **Changing the table** needs a technical-director review and an amendment of this ADR; the
   sync test makes a change in only one of the two places fail.
 
-## 6. Cryptographic toolkits below other crates (amendment, card PS-237)
+## 6. Cryptographic toolkits below other crates
 
-**Context.** Spec §2.2 and this ADR say only `crypto` depends on cryptographic libraries. The guard
-checked only direct dependencies (`Rule::Crypto`, `CRYPTO_PATTERNS`), and it names `rusqlite` as not
-cryptographic. The code review of PS-021 found the gap: `crates/store` enables the `rusqlite` feature
-`bundled-sqlcipher-vendored-openssl`, which makes `libsqlite3-sys` depend on `openssl-sys` and
-`openssl-src` (`Cargo.lock`: `rusqlite` -> `libsqlite3-sys` -> `openssl-sys` -> `openssl-src`). A
-wrapper crate could add the same kind of dependency below any other crate and no rule would notice.
-The same walk shows that the `libp2p` facade (spec §2.2, `CRYPTO_PATTERNS`) brings `ring` (through
-`libp2p-noise` -> `snow`, and `libp2p-quic`) and `aws-lc-rs` / `aws-lc-sys` (through `libp2p-quic` ->
-`quinn-proto`) below `pigeon-node`, `pigeon-sdk` and `pigeon-net`.
+**Context.** Spec §2.2 and this ADR say only `crypto` depends on cryptographic libraries. The guard checked only
+direct dependencies (`Rule::Crypto`, `CRYPTO_PATTERNS`), and it names `rusqlite` as not cryptographic. The gap: a
+crate can enable a feature that pulls a native cryptographic toolkit below it, and no rule would notice. `crates/store`
+does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys` depend on `openssl-sys` and
+`openssl-src`. The `libp2p` facade brings `ring` (through `libp2p-noise` -> `snow`, and `libp2p-quic`) and
+`aws-lc-rs` / `aws-lc-sys` (through `libp2p-quic` -> `quinn-proto`) below `pigeon-node`, `pigeon-sdk` and `pigeon-net`.
 
-**Decision.**
+**Decision.** The values are in spec §2.2.1, "Cryptographic toolkits below other crates". The reasons:
 
-1. **Two groups of exceptions, nothing else.** The only cryptographic libraries allowed in the
-   dependency closure of a crate other than `pigeon-crypto` are:
-   - **OpenSSL, as built by `openssl-src` and linked by `openssl-sys`, below `rusqlite` with the feature
-     `bundled-sqlcipher-vendored-openssl`, enabled by `pigeon-store` alone.** The reason is SQLCipher
-     page encryption: the encrypted database (spec §3.4, ADR 0006 §2.3) is SQLCipher, and SQLCipher
-     needs a crypto provider; the vendored build keeps it reproducible and independent of a system
-     OpenSSL. It is the encryption of pages at rest, not a protocol primitive of Pigeon Swarm.
-   - **The `libp2p` transport toolkits, `ring` and `aws-lc-rs` / `aws-lc-sys`, below the `libp2p` facade of
-     `pigeon-node`, `pigeon-sdk` and `pigeon-net`.** This records, under the existing facade rule, what `libp2p` pulls
-     in for Noise and QUIC/TLS. `ring` is not pure Rust (it has a C and assembly core) and `aws-lc` is a
-     native C library; both are listed, not waved through. They reach `node`, `sdk` and `net` only: `cli` gets
-     them through `sdk`, and the walk does not enter another member. Removing `aws-lc` from the tree is
-     the follow-up PS-281.
-2. **Store code never calls OpenSSL directly.** No crate named `openssl*` (or any other entry of
-   `CRYPTO_PATTERNS`) is a direct dependency of `pigeon-store` or of any crate but `pigeon-crypto`
-   (`Rule::Crypto`, unchanged), so no store source can name `openssl` or `openssl_sys`; and the workspace
-   lint `unsafe_code = "forbid"` blocks hand-written FFI to libcrypto. The database key reaches
-   SQLCipher only through `pigeon-crypto` (`DatabaseKey::with_sqlcipher_key_statement`, spec §3.3), as a
-   `PRAGMA key` statement.
-3. **The closure is checked, not only the direct dependencies.** `Rule::TransitiveCrypto` walks the
-   resolved graph of `Cargo.lock` from every workspace member except `pigeon-crypto` (never into
-   another member, which is walked on its own) and refuses a package of `TRANSITIVE_CRYPTO_PATTERNS`,
-   reporting the path that reaches it: `openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`,
-   `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`,
-   `native-tls`, `libsodium-sys*`, `sodiumoxide`. Each is also in `CRYPTO_PATTERNS` (a test checks
-   it). The RustCrypto crates and the Rust TLS and Noise stacks (`sha2`, `rustls`, `snow`, …) are not on
-   the list: the facade rule accepts them and they are not a second native implementation.
-4. **The allow-list is explicit**, `tools/guards/crypto-exceptions.txt`, one line per member, gateway
-   and feature: `pigeon-store` / `rusqlite` / `bundled-sqlcipher-vendored-openssl` (`openssl-src`,
-   `openssl-sys`), and `pigeon-node`, `pigeon-sdk` and `pigeon-net` / `libp2p` / `noise` (`ring`) and `quic`
-   (`aws-lc-rs`, `aws-lc-sys`). An entry excuses its packages only below its **gateway**, the crates.io
-   package that the member's own lock entry names (a git or path package with the same name is not the
-   gateway); the same packages reached any other way are reported. Several entries may share a gateway
-   (two members on `libp2p`): a package is excused when any entry of a gateway on its path lists it.
-   The lock is unified over the whole workspace, so it cannot say which crate enabled a feature; a
-   second check closes that: a member with no entry of its own for a gateway and feature that enables
-   the feature on the gateway, in a dependency entry or in its `[features]` table (`<key>/<feature>` and
-   `<key>?/<feature>`), is a violation. A malformed entry, an entry for a crate, dependency, feature
-   or package the workspace does not have, a feature the member enables only as a dev or build
-   dependency, a gateway that is not a crates.io package, a package not reached below the gateway from
-   the entry's own member (a stale entry) or a duplicate stops the guard with an error (exit 2), never
-   a pass. A missing file is an empty list.
+1. **Two groups of exceptions, nothing else.** SQLCipher needs a crypto provider for page encryption of the database
+   at rest (spec §3.4, ADR 0006 §2.3); the vendored build keeps it reproducible and independent of a system
+   OpenSSL. It is not a protocol primitive of Pigeon Swarm. The `libp2p` toolkits are what Noise and QUIC/TLS pull
+   in under the facade rule. `ring` is not pure Rust (it has a C and assembly core) and `aws-lc` is a native C
+   library; both are listed, not waved through.
+2. **Store code never calls OpenSSL directly.** The direct-dependency rule and `unsafe_code = "forbid"` keep any
+   store source from naming `openssl` or writing FFI to libcrypto; the database key reaches SQLCipher only through
+   `pigeon-crypto`.
+3. **The closure is checked, not only the direct dependencies** (`Rule::TransitiveCrypto`), because a wrapper crate
+   could add the same kind of dependency below any other crate. The RustCrypto crates and the Rust TLS and Noise
+   stacks are not on the list: the facade rule accepts them and they are not a second native implementation.
+4. **The allow-list is explicit and bound to a gateway.** An entry excuses a package only below its gateway, the
+   crates.io package named by the member's own lock entry, so a git or path package with the same name excuses
+   nothing. The lock is unified over the workspace and cannot say which crate enabled a feature, so a second check
+   refuses a member that enables the feature without an entry of its own. A malformed or stale entry stops the guard
+   (exit 2); it is never a pass.
 
-**Consequences.**
+**Consequences.** Adding a native toolkit anywhere but under `pigeon-crypto` fails `just guards` until an
+amendment adds an entry, reviewed by security-lead. The feature-unification effect on `Cargo.lock` and the
+follow-ups (PS-280, PS-281, PS-282) are in spec §2.2.1. The check reads `Cargo.lock` only, so it runs offline on
+hand-written fixtures.
 
-- Adding a native toolkit anywhere but under `pigeon-crypto` fails `just guards` until an ADR
-  amendment adds an entry, reviewed by security-lead.
-- `Cargo.lock` is feature-unified: `pigeon-node` lists `rusqlite` (feature `bundled`) directly, and
-  today the lock shows OpenSSL below it too, because `store` enables SQLCipher in the same workspace.
-  `cargo build --workspace` therefore builds one `libsqlite3-sys` with SQLCipher for both crates, while
-  `cargo build -p pigeon-node` does not. This is the "accident to pin" of ADR 0006 §2.3; the guard
-  does not decide it (follow-up PS-280). Features enabled per member through another dependency's
-  features and the `links` key of the native crates are follow-ups as well (PS-282).
-- Cost of the check: it reads `Cargo.lock` only (no registry access), so it runs offline on the
-  hand-written fixtures.
+## 7. The image codec crate `pigeon-image`
 
-**Source.** Review finding of PS-021 (code-reviewer) and security review SL-R-PS237; `Cargo.lock` of
-the workspace on 2026-10-23 (`libsqlite3-sys` 0.38.2 depends on `openssl-sys` 0.9.117, which depends
-on `openssl-src` 300.6.1+3.6.3; `libp2p-quic` depends on `ring` 0.17.14 and, through `quinn-proto`,
-on `aws-lc-rs` 1.18.2); `crates/store/Cargo.toml` (feature on `rusqlite` 0.40.2); fixtures
-`tools/guards/fixtures/pass-store-sqlcipher`, `pass-two-members-one-gateway`, `bad-transitive-*`,
-`bad-crypto-exceptions/` and `adversarial/git-gateway-name`.
+**Decision** (ADR 0017 section 2.8, accepted on the security-lead approval of card PS-302; its encoder choice,
+ADR 0017 section 2.3, stays proposed until card PS-355). A new leaf crate `pigeon-image` (`crates/image`): a
+pure-Rust image codec that depends on no internal crate. Its only dependant is `pigeon-core` (the edge
+`core -> image`); `core` re-exports what `sdk` must name, as it does for `Clock`. `node`, `store`, `net`, `crypto`,
+`proto` and `platform` never reach it, so the node carries no codec. The reasons, and why not `core`, `platform` or
+`sdk`, are in ADR 0017 section 2.8. The two rows are in the section 3 table; the codec rule and its list are in spec
+§2.2.1, "The image codec crate".
 
-## 7. The image codec crate `pigeon-image` (card PS-302, ADR 0017 section 2.8; applied by card PS-354)
-
-**Decision (ADR 0017, accepted on the security-lead approval SL-R2-PS302 of card PS-302; its encoder choice, ADR
-0017 section 2.3, stays proposed until card PS-355).** A new leaf crate `pigeon-image`
-(`crates/image`): a pure-Rust image codec that depends on no internal crate. Its only dependant is `pigeon-core`
-(one new edge, `core -> image`); `core` re-exports what `sdk` must name, as it does for `Clock`. `node`, `store`,
-`net`, `crypto`, `proto` and `platform` never reach it, so the node carries no codec. The reasons, and why not
-`core`, `platform` or `sdk`, are in ADR 0017 section 2.8. The two rows are in the section 3 table.
-
-**What holds the crate** (card PS-354, the checklist of ADR 0017 section 7, probe 4):
-
-1. Root `Cargo.toml` (member `crates/image`, `pigeon-image` in `[workspace.dependencies]`), `Cargo.lock` (the new
-   package and the `core` dependency line only), the crate (`crates/image`: a crate doc, `missing_docs`
-   denied) and the edge in `crates/core/Cargo.toml`.
-2. The two rows in section 3, the properties list, section 1 and the intro lines (this file).
-3. `tools/guards/src/rules.rs`: `ALLOWED_EDGES`, the crate-count test, and the unit tests
-   `image_is_a_leaf_that_only_core_depends_on` and `codec_patterns_match_the_adr_0017_list_and_spare_others`.
-4. `tools/guards/tests/fixtures.rs`: the `pass` fixture (`core -> image`, and `png` in the image crate as
-   the positive control of the codec rule) and `require_all_members_flags_missing_crates`.
-5. Negative controls: `edge-core-image` passes (listed in `ADDED_EDGES` of `tests/edges.rs`, which checks fixtures
-   in both directions); `bad-image-edges` fails with `direction` four times.
-6. The codec rule `Rule::CodecDependency` (`codec-dependency`): `CODEC_PATTERNS` (`image-webp`, `zenwebp`,
-   `webpkit`, `png`, `zune-*`, `jpeg-*`, `flate2`, `miniz_oxide`, `image`, `webp`, `libwebp*`, `turbojpeg*`,
-   `webp-animation`, `mozjpeg*`, `lodepng`, `png-*`, `webp-sys`, `gif`, `qoi`, `tiff`, `bmp`, `ravif`, `rav1e`,
-   `avif-*`, `libavif*`, `dav1d*`, `libheif*`, `jpegxl*`, `oxipng`, `pngquant`: the 30 of `tools/guards/src/rules.rs`,
-   the same list as ADR 0017 section 4; a trailing `*` matches any suffix, any other entry is the whole package
-   name) are refused as direct dependencies of every crate but `pigeon-image`, in every dependency kind, matched on
-   the real package. Fixtures: `bad-codec-dependency` (`core` on `png`, `node` on `image-webp` as a dev
-   dependency, `store` on `flate2` as a build dependency, and the image crate holding three codecs without a report)
-   and the adversarial `renamed-codec-package` (`package = "png"` under the alias `picture`,
-   `[dependencies.thumb] package = "zune-jpeg"`, and the renamed workspace key `decoder` for `image-webp`).
-7. `deny.toml`: the skip `miniz_oxide@=0.8.9` (ADR 0017 section 4) is needed only once
-   `png` is in the tree, because `png` 0.18.1 depends on `miniz_oxide` 0.8.9 and `flate2` on 0.9.1; a skip for a
-   package that is not in the lock fails `just deny` (`-D unmatched-skip`). The card that adds `png` to
-   `crates/image/Cargo.toml` (ADR 0017 F2) adds the skip, with its parent named, in the same pass. Spec §2.1 and
-   §2.2 carry the `image` crate.
-
-## 8. Adding a crate, and the clippy ban list every member carries (card PS-748)
+## 8. Adding a crate, and the clippy ban list every member carries
 
 Clippy reads the nearest `clippy.toml` only, so a crate that has no file of its own falls back to the root file
-and is not subject to any ban. The ban list is therefore one file, `tools/guards/clippy-bans.toml` (one `[[ban]]`
-per path: `kind`, `package`, `reason`, `source`), and each member's `clippy.toml` repeats the entries that reach it:
-those whose package (and version prefix) is in the member's resolved closure in `Cargo.lock`, above a marker line;
-entries only that crate may carry go below the marker. `Rule::ClippyBans` fails on a missing, changed, extra or
-reordered shared entry, on `allow-invalid`, on a missing root key or marker, on a member without its own file, on a
-`.clippy.toml`, on `CLIPPY_CONF_DIR` in a build file (see below), on a list entry that is a type alias (kind `type-alias`), starts
-with a Cargo rename key or names an unlocked package, and on a locked version of a pinned package that is not in
-`REVIEWED_PINS` (`tools/guards/src/lockfile/pins.rs`; spec §3.12.7 condition 10). What the text cannot show,
-that clippy resolves a path, is `tools/guards/tests/clippy_bans.rs`: clippy runs on
-`tools/guards/fixtures/clippy-bans/` (one planted use per entry, a build script and the never-spelled targets), each
-entry is reported exactly once, and on the repository, where every "does not refer to a reachable ..." warning must
-be a `[[unreachable]]` row of the list because `-D warnings` exits 0 on it.
+and is not subject to any ban. The ban list is therefore one file, `tools/guards/clippy-bans.toml`, and each
+member's `clippy.toml` repeats the entries that reach it; `Rule::ClippyBans` compares them. The values are in spec
+§2.2.1, "The clippy ban list". The reasons:
 
-`CLIPPY_CONF_DIR` is a closed list of exact lines, not a search for exports (PS-789). Clippy reads it from the environment,
-so a value from a shell, a setup script or a build file would lint a run against another `clippy.toml` and drop the
-ban list. Per file, one line that names it is allowed, compared after trimming spaces, tabs and carriage returns:
-`unexport CLIPPY_CONF_DIR` in the `justfile`, and the line is required. Any other line that names the variable fails,
-a comment and the same line in another file included.
-The rule reads the `justfile`, `dev`, both `Dockerfile`s, `.env`, `.envrc`, `Makefile`, every file of `.cargo/` and
-`.config/`, and every non-Rust file under `tools/` except the directories `fixtures`, `target` and `node_modules`.
-`tools/dev/clippy-conf-dir-selftest.sh`, which has to spell the variable to prove the line takes effect, is the one
-other file allowed to: it is accepted only while the SHA-256 of its bytes is the reviewed digest in
-`tools/guards/src/clippybans/member/conf_dir.rs`, so an edit, or a copy at another path, fails until the digest is
-changed in a reviewed change. The behaviour (every clippy stage and recipe runs without the variable) is shown by
-`tools/dev/clippy-conf-dir-selftest.sh` with a fake `cargo`, over every justfile recipe that runs clippy (the card-tier
-ones included; a new recipe that starts clippy is counted there). The nested
-`cargo clippy` runs of Rust tests remove the variable from the child environment
-(`crates/crypto/tests/clippy_disallowed.rs`, `tools/guards/tests/clippy_bans.rs`, `tools/guards/tests/workspace_lints.rs`,
-each with a test over `Command::get_envs`). A name built by concatenation or indirection is not found by the text;
-the self-test is the only proof for the entries it knows.
+- **`CLIPPY_CONF_DIR` is a closed list of exact lines, not a search for exports.** Clippy reads it from the
+  environment, so a value from a shell, a setup script or a build file would lint a run against another
+  `clippy.toml` and drop the ban list. A search for exports would miss a spelling; the list names the one line that
+  is allowed.
+- **File bans are a hand-written block**, so a deleted or misspelled entry in one member is residual row 6 of
+  section 10: review reads every edit of a `clippy.toml`.
+- **A crate that needs `unsafe` is not added by this list.** `unsafe_code` is `forbid` in every member and only
+  `pigeon-win32` may lower it (section 11).
 
-Adding a crate is, in order:
+The crates added by the list so far are `pigeon-image` (section 7) and `pigeon-win32` (section 11).
 
-1. The member in the root `Cargo.toml` (`[workspace]` and `[workspace.dependencies]`) and its `Cargo.lock` lines.
-2. The rows in section 3 and `ALLOWED_EDGES` in `tools/guards/src/rules.rs`, with the crate-count and fixture tests
-   (`tools/guards/tests/fixtures.rs`, `tests/edges.rs`).
-3. The crate's `clippy.toml`: the two root keys, the shared entries that reach it and the marker, as the guard
-   expects (the failure message names what is missing). Entries the list does not carry go below the marker, each with
-   its negative control.
-4. A new entry for the list: a `[[ban]]` table, a planted use in `tools/guards/fixtures/clippy-bans/workspace/bans`,
-   its path in `fixtures/clippy-bans/planted.txt`, and the regenerated `clippy.toml` of every member that reaches it.
-5. A new package behind an all-methods entry set: a row in `REVIEWED_PINS`.
-6. A crate that needs `unsafe` is not added by this list: `unsafe_code` is `forbid` in every member, and the one
-   crate that may lower it is `pigeon-win32` (section 11). A new Win32 call goes into that crate.
-
-Crates added by this list so far: `pigeon-image` (section 7) and `pigeon-win32` (section 11, which names the steps
-it followed).
-
-File bans (card PS-868, holder decision SL-HOLD-PS868): below the marker of the `disallowed-methods` array, each member carries a
-hand-written block between the lines `# ---- PS-868 file bans: begin` and `# ---- PS-868 file bans: end ----`, which bans the
-`std::fs` and `std::os::unix::fs` mutators (20 paths), the minting and mutators of `pigeon_platform::profile_lock::ProfileLock` and
-`pigeon_platform::key_files` (8 paths) and `pigeon_store::database::Database::create`, so a file of a profile is written only through
-`pigeon-store` and `pigeon-platform`; a new member with `pigeon-sdk` or `pigeon-platform` in its closure carries the block, and
-`tokio::fs` is kept out by the `[[bans.features]]` row of `deny.toml` instead of by entries. The block is a hand-written part of the
-file, so a deleted or misspelled entry in one member is residual row 6 of section 10 (review reads every edit of a `clippy.toml`), and
-no guard compares the members with one another; `tools/guards/tests/clippy_bans.rs` holds the paths of the block (the cases
-`each_file_ban_fires_exactly_once_in_the_fixture` and `every_spelling_of_a_file_mutator_is_reported`) and the real-workspace test holds
-that each path resolves in a member whose closure loads its crate (a path of a crate the member does not load
-is silent until the dependency arrives).
-
-## 9. Dev-only edges to `pigeon-crypto` for the Argon2 group holder (amendment, card PS-832)
+## 9. Dev-only edges to `pigeon-crypto` for the Argon2 group holder
 
 **Context.** A derivation of the password KDF at the production cost allocates a matrix of 256 MiB or more (spec
-§3.3.4), and `.config/nextest.toml` caps how many run at once by putting the tests that derive at that cost
-into the nextest group `argon2-heavy`. Card PS-832 makes the production entry of `pigeon-crypto`
-(`kdf::derivation::argon2id`) fail a nextest test outside that group (`crates/crypto/src/argon2_group.rs`). The
-check is compiled only under `cfg(test)` or the `test-support` feature of `pigeon-crypto`, so a product build never
-carries it (`tools/dev/product-artifact-check.sh`, marker `argon2_group`). The test-cost policy (the test tuple of spec §3.3.3, `kdf::cost::test_cost`, 64 MiB) is a second Argon2id entry, gated by the same
-`test-support` feature and reached only through the hook-free `argon2id_core`, so a test at the test cost runs
-outside the group; the same marker rule (`test_cost` in `PAC_MARKERS`) keeps it out of every product artifact. A test build of another crate gets it
-only when its own graph enables the feature: `cargo nextest run --workspace` unifies it from any dev-dependency
-of the workspace, but `cargo nextest run -p <crate>` does not. The security review of PS-832 judged a crate whose
-`-p` run derives without the check an escape. `pigeon-sdk`, `pigeon-store` and `pigeon-node` already have a
-`crypto` edge and add the feature in their `[dev-dependencies]`. Two crates cannot:
+§3.3.4), and `.config/nextest.toml` caps how many run at once with the nextest group `argon2-heavy`. The production
+entry of `pigeon-crypto` (`kdf::derivation::argon2id`) fails a nextest test outside that group
+(`crates/crypto/src/argon2_group.rs`). The check is compiled only under `cfg(test)` or the `test-support` feature of
+`pigeon-crypto`, so a product build never carries it (`tools/dev/product-artifact-check.sh`). A test build of another
+crate gets the check only when its own graph enables the feature: `cargo nextest run --workspace` unifies it from any
+dev-dependency of the workspace, but `cargo nextest run -p <crate>` does not, and a crate whose `-p` run derives
+without the check is an escape. `pigeon-sdk`, `pigeon-store` and `pigeon-node` already have a `crypto` edge and add
+the feature in their `[dev-dependencies]`. Two crates cannot:
 
 - `pigeon-cli` opens profiles (production Argon2id) in its tests through `sdk`, and spec §2.2 gives it no `crypto`
-  edge. A feature of `sdk` that forwards `pigeon-crypto/test-support` is refused by the `crypto-test-support` rule
-  (PS-611), so the feature cannot travel through `sdk`.
+  edge. A feature of `sdk` that forwards `pigeon-crypto/test-support` is refused by the `crypto-test-support` rule,
+  so the feature cannot travel through `sdk`.
 - `pigeon-crypto` itself: its unit tests have `cfg(test)`, but its integration binaries (`tests/*.rs`) link the
   library without it.
 
@@ -372,24 +225,18 @@ of the workspace, but `cargo nextest run -p <crate>` does not. The security revi
 | `pigeon-crypto` | `pigeon-crypto` | `test-support` | Self dev-dependency: compiles the holder into the integration binaries of `crypto`, which link the library without `cfg(test)`; cargo resolves it to the same package (PS-832). |
 <!-- crate-graph-dev-only:end -->
 
-1. **Not product edges.** The edges are not in section 3 and not in `ALLOWED_EDGES`; the graph properties of
-   section 3 (acyclic, `cli` reaches everything through `sdk`) are unchanged. A product build never activates a
-   dev-dependency, and `just product` proves that no product artifact carries `test-support` code.
-2. **Enforced.** `Rule::Direction` accepts an edge of `rules::DEV_ONLY_EDGES` only as a `[dev-dependencies]`
-   entry with exactly its feature: the same edge under `[dependencies]` or `[build-dependencies]`, without the
-   feature or with another feature, fails (fixtures `pass-dev-only-crypto-edges/` and
-   `bad-dev-only-crypto-edges/`). `cli` source still names only `sdk` and `platform` types: Rust code could name
-   `pigeon_crypto` in a test, which is the price of the edge, and it stays test code.
-3. **Required where it is needed.** `tools/dev/nextest-groups-check.py` (run by `just test` and `just ci-crate`)
-   fails when a workspace package whose dependency graph reaches `pigeon-crypto` does not enable `test-support`
-   in its own `[dev-dependencies]`, so a new crate cannot add tests that derive outside the holder.
-4. **Changing this table** needs the same review as section 3 and the sync test fails when only one side changes.
+The rules are in spec §2.2.1, "Dev-only edges to `pigeon-crypto`". They are not product edges: they are not in
+the section 3 table, so the graph properties are unchanged. Changing this table needs the same review as section 3,
+and the sync test fails when only one side changes. The reasons for the other rules: `Rule::Direction` accepts the
+edge only with exactly its feature, so a product build never carries `test-support`; and
+`tools/dev/nextest-groups-check.py` requires the feature in every package whose graph reaches `pigeon-crypto`, so a
+new crate cannot add tests that derive outside the holder.
 
-## 10. The attacker class of the guards and the residual that sits outside the repository (amendment, card PS-913)
+## 10. The attacker class of the guards and the residual that sits outside the repository
 
 **Attacker class (user decision 2026-11-01).** The guards of this repository hold against a careless or check-gaming contributor, and an input shape that such a contributor can produce is an escape that blocks and is closed in code; a deliberate writer to the repository, or code that already runs on the host, the Docker daemon, a build script or a procedural macro on the gate path, is outside what any repository file can stop, is recorded as a residual row with the user's sign-off, and is left to independent review, dependency review and a gate run from a clean clone.
 
-**Status: rows 1 to 5 signed by the user on 2026-11-01, to be reviewed again in the M5 hardening card (PS-911). Row 6 changed wording on 2026-11-02 and row 7 is new: both signed by the user on 2026-11-03 (delegated to the safest option on security-lead review SL-ASK-M11), and so is the addition to ADR 0002 R7 (section 2.10). Rows 1, 4 and 5 gained facts on 2026-11-02 (`DEV_DOCKER_ARGS`; `cargo install`; registry and git volumes reused). Row 5 gained the target volume fact on 2026-11-04 (card PS-953). Rows 6 and 7 gained the compiler oracle of the clippy stage and the `JUST_` namespace removal of the stage runner on 2026-11-09 (card PS-956): row 7 is held in code at that stage, the wrapper and the runner edits are row 6; delegated to the safest option on security-lead holder SL-HOLD-PS956 A3 and A5.**
+**Status.** Rows 1 to 5 were signed by the user on 2026-11-01, to be reviewed again in the M5 hardening card (PS-911). Row 6 changed wording on 2026-11-02 and row 7 is new: both signed by the user on 2026-11-03 (delegated to the safest option on security-lead review SL-ASK-M11), and so is the addition to ADR 0002 R7 (section 2.10). The sign-off cell of each row below is the record.
 
 **Context.** Card PS-859 planned to make every clippy run read the build the product ships, with a held entry
 script and SHA-256 pins on every gate file. The user dropped it on 2026-11-01 (the SL-GUARDS re-scope, decision D1):
@@ -429,192 +276,56 @@ with the attacker it needs and the test that pins the bound, or the statement th
 
 **Source.** User decision 2026-11-01 (SL-GUARDS re-scope on the closed card PS-859, decision D1) and the user's
 sign-off of the same day on the six rows of the first wording, on condition that card PS-911 reviews them again;
-row 7: the review of card PS-879 by security-lead (SL-PS879, round 2), the producer ruling of the same card and the
-probes of SL-PS913; rows 4, 6 and 7 as corrected by the review SL-PS913;
 `tools/guards/tests/unsafe_leaf.rs`; section 11 item 5 of this ADR; `tools/dev/wasm/selftest.sh`,
 `tools/dev/keylint-image-selftest.sh`; `rust-toolchain.toml`. Review rules: the guard guide, "Attacker class", and
 the review guide, "Escape versus residual".
 
-## 11. The Win32 leaf `pigeon-win32` (amendment, card PS-879)
+## 11. The Win32 leaf `pigeon-win32`
 
-**Context.** The M1 flows run on Windows (cards PS-877 and PS-880, runners from PS-876), and five things there need
-a Win32 call that no safe wrapper in the dependency tree covers: the owner-only check of the profile files (a DACL,
-set at creation and read at check; ADR 0008 section 2.10), hidden console input (`ReadConsoleW` into a wiped buffer;
-the console echo cannot be turned off through `std`), crash-dump control (Windows Error Reporting, spec §3.4
-invariant 4), the memory probe of the password KDF (`GlobalMemoryStatusEx`, spec §3.3.5) and the durable
-rename of the power-loss rule (`FlushFileBuffers` on the source, `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`, then
-`FlushFileBuffers` on the moved file). Each needs
-raw pointers or handles, and the workspace sets `unsafe_code = "forbid"`, which no `allow` can lower. The user
-chose, on 2026-11-01 (the open ask of SL-RUNNERS2, question 5, option C), one leaf crate that holds every such call;
-option A (safe wrappers only) does not reach the DACL or WER calls and option B (a scoped exception inside
-`platform`) would put `unsafe` in a crate that has much more code and every other platform `cfg`.
+**Context.** The M1 flows run on Windows, and five things there need a Win32 call that no safe wrapper in the
+dependency tree covers: the owner-only check of the profile files (a DACL, set at creation and read at check; ADR
+0008 section 2.10), hidden console input (`ReadConsoleW` into a wiped buffer; the console echo cannot be turned off
+through `std`), crash-dump control (Windows Error Reporting, spec §3.4 invariant 4), the memory probe of the
+password KDF (`GlobalMemoryStatusEx`, spec §3.3.5) and the durable rename of the power-loss rule. Each needs raw
+pointers or handles, and the workspace sets `unsafe_code = "forbid"`, which no `allow` can lower. The user chose, on
+2026-11-01, one leaf crate that holds every such call. Rejected: safe wrappers only (option A: they do not reach the
+DACL or WER calls) and a scoped exception inside `platform` (option B: it would put `unsafe` in a crate that has much
+more code and every other platform `cfg`).
 
-**Decision.**
+**Decision.** The values are in spec §2.2.1, "The Win32 leaf". Items 1 to 4 below are spec items 1 to 4, item 5 is
+spec items 5 and 6, item 6 is spec item 7 and item 7 is spec item 8.
 
-1. **One crate, `pigeon-win32`, in `crates/win32`.** It is a leaf: it depends on no internal crate. Its only
-   dependent is `pigeon-platform`, which wraps the functions in its own ports. The two rows of the section 3 table and `ALLOWED_EDGES` carry the edge, so a second
-   dependent fails `Rule::Direction` (fixture `bad-win32-edges`). `platform` stays a leaf of the product graph: it
-   still depends on no crate that holds product logic, and `crypto -> platform` stays acyclic because `win32` depends
-   on nothing internal.
-2. **Safe typed functions only.** No function of the public surface is `unsafe`, none takes or returns a raw
-   pointer or a `HANDLE`, and the caller never reads `GetLastError` by hand. Each module has a portable half,
-   compiled on every target and unit-tested on Linux in CI (the flag set of the rename, the judgement of an access
-   control list over typed values, the console buffer, the dump report, the memory figures), and a Windows half
-   under `cfg(windows)` in `src/sys` that only translates between those typed values and the system call. The
-   Windows half is type-checked and linted for `x86_64-pc-windows-msvc` in the toolchain image and its tests are
-   built for a Windows target; running them on a real machine is the job of the real-runner cards.
-3. **The one secret-bearing call** is `ConsoleInput::read`. It reads UTF-16 units into a `ConsoleLine` that the
-   caller owns: a fixed-capacity buffer (no reallocation, so no copy of the secret is left behind) that has no
-   `Debug`, `Display`, `Clone` or `Serialize` (proved by an `implements!`-style probe with its positive control) and
-   that zeroizes its whole storage on `clear`, on drop and when a read fails. The conversion to UTF-8 and the
-   normalisation of the password are the caller's, in code that is not `unsafe`. Nothing else in the crate touches a
-   secret; nothing in it is a cryptographic primitive (`crypto` stays the only crate with cryptographic libraries,
-   and the closure rule of section 6 applies to `win32` like to every crate).
-4. **What the five functions do.**
-   - `rename::durable_rename(from, to, policy)`, three steps: `FlushFileBuffers` on `from` (so the new name never
-     points at data that is still only in the cache), `MoveFileExW` with `MOVEFILE_WRITE_THROUGH` always, plus
-     `MOVEFILE_REPLACE_EXISTING` for the replacing policy only (the create-only policy keeps exactly one winner
-     among concurrent creators; the loser gets `AlreadyExists`), never `MOVEFILE_COPY_ALLOWED`; then
-     `FlushFileBuffers` on the moved file. The flag set is a portable function with a unit test
-     (`rename::move_file_flags`), so it is pinned on every target and not only on a Windows machine. The set is the
-     one of the power-loss criterion of PS-877 (SL-POWERLOSS 2026-11-01).
-   - `owner`: create a file or a directory with the owner-only descriptor given at creation
-     (`SECURITY_ATTRIBUTES`), restrict an existing object (the caller names its `ObjectKind`), and read an object's owner and DACL into typed values
-     that `owner::judge` rules on: owner is the current user, a DACL exists, it is protected from inheritance, every
-     entry is known, every allowing entry names the owner and one does. A planted widening (an `Everyone` entry, a
-     second user, an unprotected list, a null DACL, a foreign owner, an entry of a type that is not read) fails each
-     in its own test. A directory's entry is inheritable (`OICI`, `ObjectKind::Directory`): the access check passes
-     on the traverse right, so the list of a directory does not protect a file inside it, and a file that the
-     standard library or SQLite creates there would otherwise start with the default list of the user's token
-     (`SYSTEM`, and `Administrators` when elevated). `restrict_to_owner` on a directory re-applies the inheritable
-     entry to the children that exist, which keeps the owner's access to them. `judge` reads one object's owner,
-     protection and trustees; it does not read inheritance flags, so the children of a directory are judged one by
-     one by their callers.
-   - `console::ConsoleInput`: raw mode without echo, line editing or `Ctrl-C` processing for its life, restored on
-     drop (also on unwind); `Ctrl-C` arrives as a unit so the caller ends the read with the mode put back.
-   - `dump::disable_crash_dumps`: the error mode (`SetErrorMode` with the three "no dialog" bits, read back), an
-     unhandled-exception filter that ends the process without the default filter (which is what starts WER and its
-     dump), and `WerSetFlags` (no heap, no UI), reported per control. A fail-fast (`abort`) bypasses the filter and
-     goes to WER, so a `LocalDumps` policy still gets a dump there: that residual is the caller's to state (PS-877,
-     the dump matrix).
-   - `memory::read_memory_status`: `GlobalMemoryStatusEx`, `available` never above `total`.
-5. **`unsafe_code` stays `forbid` everywhere else, held by the compiler and one manifest rule.** The root
-   `[workspace.lints.rust]` has `unsafe_code = "forbid"` and every member inherits it with `[lints] workspace =
-   true`. Under `forbid`, `rustc` refuses an `allow(unsafe_code)` anywhere in the crate (error E0453), including one
-   behind `cfg_attr`, so no source edit in another member can open an `unsafe` block; the test
-   `tools/guards/tests/unsafe_leaf.rs` runs `rustc` on a probe member with each spelling and requires E0453 (the
-   negative control). That holds only for a member that inherits the table, so `Rule::UnsafeLeaf` fails on a member
-   other than the leaf without `[lints] workspace = true` or with any other key under `lints` (a `[lints.rust]`
-   table, a dotted or inline spelling, a `[workspace]` table with `lints`), and on a root table whose `unsafe_code`
-   is not `"forbid"`. (Cargo itself refuses `workspace = true` next to another key under `lints`, so the cases the
-   rule has to catch are a member that spells its own table without `workspace = true`, and a member with no
-   `lints` table at all. A multi-line string, `"""` or `'''`, in a manifest the rule reads is a finding too: text inside
-   one can pass for `[lints]` and `workspace = true` to a text scan while Cargo reads it as a plain value; fixtures
-   `bad-unsafe-leaf-fake-{inheritance,forbid,entry}` plant it in a member, the root and the leaf.) The leaf has a lints table of its own, because Cargo does not merge `workspace = true` with
-   other keys: the guard requires it to be the workspace table with `unsafe_code = "deny"` (each module with
-   `unsafe` opts in with `#[allow(unsafe_code)]` on its own `mod`, so the portable half cannot hold one) and
-   `clippy::undocumented_unsafe_blocks` and `clippy::multiple_unsafe_ops_per_block` added at `deny`, and nothing
-   else. Flags from outside the manifests were probed too (the same test file, `RUSTFLAGS` on the probe): `-A unsafe_code`,
-   `-A warnings`, `-W unsafe_code`, `-D unsafe_code` and `--force-warn unsafe_code` in `RUSTFLAGS` do not lift the
-   `forbid`; only the cap does: `--cap-lints allow` and `--cap-lints warn` let even a bare `unsafe` block
-   compile, `--cap-lints deny` removes the E0453 refusal of a source `allow(unsafe_code)`, so that source's
-   `unsafe` block compiles while a bare block stays refused, and `--cap-lints forbid` is refused with E0453, so
-   `forbid` is the only harmless level. The cap
-   caps every lint, and it does so through every variable that carries rustc flags (`RUSTFLAGS`,
-   `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS`, `CARGO_TARGET_<host>_RUSTFLAGS`; probed by SL-PS918).
-   The test `only_the_lint_cap_lifts_the_forbid_from_outside_the_manifests` sets each of the four variables on a
-   probe and pins that `allow` and `warn` lift the `forbid` for a bare block, and
-   `the_cap_level_deny_lifts_a_source_allow_and_forbid_still_refuses_it` pins that `deny` lifts it for a source
-   `allow` and not for a bare block and that `forbid` is refused with E0453, so a `rustc` change is seen; the `rows_probe_case` of
-   `tools/dev/clippy-conf-dir-selftest.sh` plants the source `allow` and an `unsafe` block under the inherited
-   `forbid` and requires E0453 on every clippy row but `win32`. `Rule::LintSuppression` refuses every spelling of
-   the cap in the build files it reads (a `cap-lints` word not followed by `forbid`, spec §3.3.4, card
-   PS-918), the files that section 10 row 7 lists; a `Dockerfile` or a script outside that list is not read. Constant text in a read file is a spelling and a finding (quotes, numeric escapes, line continuations and redirections are read); any shell expansion (variable, command substitution, brace expansion, glob, `eval`) is row 6 of section 10, and the environment of the build is row 7.
-6. **A closed `windows-sys` feature list.** The leaf's one binding dependency is `windows-sys` 0.61.2 (the version
-   already in `Cargo.lock`), `default-features = false`, with exactly the features of
-   `rules::WIN32_SYS_FEATURES`, one per Win32 module the crate calls (`Win32_Foundation`, `Win32_Security`,
-   `Win32_Security_Authorization`, `Win32_Storage_FileSystem`, `Win32_System_Console`,
-   `Win32_System_Diagnostics_Debug`, `Win32_System_ErrorReporting`, `Win32_System_Kernel`,
-   `Win32_System_SystemInformation`, `Win32_System_Threading`). `Rule::UnsafeLeaf` requires the manifest to carry
-   exactly this list (a stale entry fails too) and refuses a feature of the leaf that forwards to a `windows-sys`
-   feature. It does not check default features (`windows-sys` 0.61.2 has `default = []`) or a rename (the rule
-   matches the real package name, and a rename changes nothing about what is compiled). Adding a feature is a change of the list, the manifest and this ADR in
-   one reviewed change.
-7. **Platform `cfg` in `win32`.** The Windows half exists only under `cfg(windows)`, in the source and in the
-   manifest (`[target.'cfg(windows)'.dependencies]`). `Rule::PlatformCfg` therefore exempts `pigeon-win32` like
-   `pigeon-platform` (`rules::may_have_platform_cfg`); every other member is scanned as before (fixtures
-   `bad-platform-cfg`, `bad-win32-edges`).
-
-**Adding a crate (section 8), as followed.** Step 1: member and `[workspace.dependencies]` entry in the root
-`Cargo.toml`, `Cargo.lock` lines for the new package only. Step 2: the two rows in section 3, `ALLOWED_EDGES`, the
-crate-count tests, the `pass` fixture and `require_all_members_flags_missing_crates`, fixtures
-`edge-platform-win32` (listed in `ADDED_EDGES` of `tests/edges.rs`) and `bad-win32-edges`. Step 3:
-`crates/win32/clippy.toml` with the two root keys, the shared entries that reach the crate and the marker. Steps 4
-and 5: no new list entry and no new pinned package (`windows-sys` 0.61.2 was in the lock). Step 6 is the rule of this
-section.
+1. **One crate, `pigeon-win32`, in `crates/win32`.** A leaf with one dependent, `pigeon-platform`. The two rows of
+   the section 3 table carry the edge, so a second dependent fails `Rule::Direction`. `platform` stays a leaf of the
+   product graph, and `crypto -> platform` stays acyclic because `win32` depends on nothing internal.
+2. **Safe typed functions only.** The unsafe part is behind a typed boundary and the portable half is tested on
+   Linux in CI.
+3. **The one secret-bearing call** is `ConsoleInput::read`, into a fixed-capacity buffer that has no `Debug`,
+   `Display`, `Clone` or `Serialize` and zeroizes on `clear`, on drop and on a failed read. Nothing else in the
+   crate touches a secret and nothing in it is a cryptographic primitive.
+4. **The five functions** (durable rename, owner-only access, console input, crash-dump control, memory status) and
+   what each does are in the spec. The rename is three steps (flush the source, move with write-through, flush the
+   moved file), so the new name never points at data that is still only in the cache; its flag set is the one of
+   the power-loss criterion of PS-877.
+5. **`unsafe_code` stays `forbid` everywhere else, held by the compiler and one manifest rule.** `rustc` refuses an
+   `allow(unsafe_code)` under `forbid` (error E0453), so no source edit in another member can open an `unsafe`
+   block; the manifest rule closes the one gap, a member that does not inherit the workspace table. Flags from
+   outside the manifests were probed: only `--cap-lints` lifts the `forbid`, through every variable that carries
+   rustc flags. That is why `Rule::LintSuppression` refuses the cap in the build files it reads, and why the
+   environment of the build is residual row 7 of section 10.
+6. **A closed `windows-sys` feature list**, so the binding surface of the leaf cannot grow without a reviewed change
+   of the list, the manifest and the spec.
+7. **Platform `cfg` in `win32`.** The Windows half exists only under `cfg(windows)`, so `Rule::PlatformCfg`
+   exempts `pigeon-win32` like `pigeon-platform` and scans every other member as before.
 
 **Consequences.**
 
-- Review holds what no guard reads: that every `unsafe` block has one operation and a true `// SAFETY:` comment (the
-  two clippy lints check that the comment exists and the operation count, not that the comment is right), that a
-  public function is never `unsafe` or raw-pointer typed, and that a new `allow` or `expect` stays inside the leaf.
-  Security-lead reads every `unsafe` block of this crate in the card that adds it.
+- Review holds what no guard reads (spec §2.2.1, "The Win32 leaf", item 9).
 - Windows behaviour is proved by unit tests built for a Windows target and run by the real-runner cards (PS-876,
   PS-877); a Linux CI run proves the portable half and the type-check of the Windows half.
-- The two `unsafe` lints must fire on the Windows half, which no host `clippy` run compiles.
-  `tools/guards/tests/unsafe_leaf_lints.rs` runs `clippy` for `x86_64-pc-windows-msvc` on a probe with the leaf's real
-  lints tables: an undocumented block and a two-operation block each fire once, a documented one-operation block
-  does not, and the same probe is clean for the host target. The `clippy` recipe of the `justfile` lints `pigeon-win32` itself
-  for that target (`cargo clippy -p pigeon-win32 --target x86_64-pc-windows-msvc --all-targets --locked -- -D
-  warnings`), which also proves the closed feature list, because `-p` alone has no feature unification from other
-  members.
-- A dependency of `windows-sys` that is not in the lock fails the license and ban check (`deny`); the crate adds
-  none (`windows-link` is already there for the 0.61.2 line).
 
-**Source.** User decision 2026-11-01 (SL-RUNNERS2 question 5, option C) and the SL-GUARDS acceptance of the holder
-(2026-11-01) on card PS-879; SL-POWERLOSS on PS-877 criterion 10 (the rename flags); the Win32 documentation of
+**Source.** User decision 2026-11-01 (SL-RUNNERS2 question 5, option C) on card PS-879; the Win32 documentation of
 `MoveFileExW`, `FlushFileBuffers`, `ReadConsoleW`, `SetConsoleMode`, `GlobalMemoryStatusEx`, `SetErrorMode`,
 `SetUnhandledExceptionFilter`, `WerSetFlags`, `GetNamedSecurityInfoW`, `SetNamedSecurityInfoW` and
-`ConvertStringSecurityDescriptorToSecurityDescriptorW`; the declarations of `windows-sys` 0.61.2 (the signatures and
-constants this crate uses were read from its source); rustc error index E0453.
-
-## 12. Decision log
-
-One row per change of this ADR, oldest first. The text of each earlier version is in git (79d8b74 and before).
-
-| Date | Card | Change |
-|---|---|---|
-| 2026-10-22 | PS-106 (technical-director TD-PS106) | ADR written: the allowed crate graph (section 3, `ALLOWED_EDGES`), `crypto -> platform`, `node -> platform` and the `Clock` trait in `platform` (sections 2 and 4); Accepted once PS-106 is Done |
-| 2026-10-23 | PS-237 | Section 6: the two groups of cryptographic toolkits below other crates and the closure rule (`Rule::TransitiveCrypto`, `tools/guards/crypto-exceptions.txt`) |
-| 2026-10-24 | PS-302 | Section 7: the leaf `pigeon-image` decided (ADR 0017 section 2.8) |
-| 2026-10-24 | PS-354 | Section 7 applied: crate created, section 3 rows, guard, fixtures |
-| 2026-10-24 | PS-394 | Decision 4: the registration id names of the signatures that stay valid |
-| 2026-10-26 | PS-161 | Section 6: `pigeon-net` joins `pigeon-node` and `pigeon-sdk` below the `libp2p` facade |
-| 2026-10-29 | PS-745 | Status: the condition "Accepted once card PS-106 is Done" met by PS-106 Done |
-| 2026-10-29 | PS-748 | Section 8: the shared clippy ban list reaches every member; the adding-a-crate list |
-| 2026-10-30 | PS-789 | Section 8: `CLIPPY_CONF_DIR` as a closed list of exact lines |
-| 2026-10-31 | PS-832 | Section 9: two dev-only edges to `pigeon-crypto` for its `test-support` feature, `cli -> crypto` and `crypto -> crypto`; never product edges |
-| 2026-11-01 | PS-879 | Section 11: the Win32 leaf `pigeon-win32`, the one crate that may hold `unsafe`; `platform` stays the leaf of the product graph apart from it |
-| 2026-11-02 | (commit 9b2af49) | Section 8 step 5: generated entry sets removed |
-| 2026-11-02 | PS-913 | Section 10: the attacker class of the guards and the seven residual rows outside the repository; rows 1 to 5 signed 2026-11-01, row 6 new wording and row 7 signed 2026-11-03; no rule of the graph changes |
-| 2026-11-03 | PS-918 | Sections 10 and 11: the repository route of `--cap-lints` closed by `Rule::LintSuppression`; the probe covers all four variables and the `deny` cap; no rule of the graph changes |
-| 2026-11-04 | PS-953 | Section 10 row 5: the target volume fact (forced rebuild of `just ci-crate-review`) |
-| 2026-11-05 | PS-868 (holder decision SL-HOLD-PS868) | Section 8: the file-ban block every member with `pigeon-sdk` or `pigeon-platform` in its closure carries |
-| 2026-11-06 | PS-958 | Section 10 row 4: the fetch of `tools/dev/fuzz/Dockerfile` (`cargo install --locked` of `cargo-fuzz` 0.13.2, which `just fuzz-run` builds on the host); the sign-off cell is unchanged |
-| 2026-11-07 | PS-1017 (technical-director TD-PS1017) | Body rewritten as the decision in force; no rule added, dropped or changed in meaning; headings, section numbers, numbered items, both guard tables, section 10, section 6 decisions, section 9 and the PS-868 block unchanged; history in git 79d8b74; contradictions K1 to K5 listed on the card with both texts (rows below once ruled) |
-| 2026-11-07 | PS-1017 (summary) | Header: the Status condition and the Date amendment list moved to this log; History line added; history in git 79d8b74 |
-| 2026-11-07 | PS-1017 (summary) | Section 1 and decisions 1, 4 and 5: present-tense context; the inline amendment marks folded into the text (`platform`'s one edge to `win32`, `core -> image`) |
-| 2026-11-07 | PS-1017 (summary) | Section 2: the three rejected clock options cut to one line each (the reason "one trait does not justify a crate of its own" kept); history in git 79d8b74 |
-| 2026-11-07 | PS-1017 (summary) | Section 4: present tense (PS-115 Done); item 2's card-path note and item 5 (the criterion rewording) cut; item 1 `expect` and its negative control unchanged |
-| 2026-11-07 | PS-1017 (summary) | Section 5: applied consequences cut: the spec-text bullet reduced to the fact (spec §2.2 carries `node -> platform`), the wiring bullet cut (`harden_process` called in `crates/node/src/startup.rs`, `crates/cli/src/startup.rs`, `apps/client/src/startup.rs`; `crates/crypto/Cargo.toml` has the edge); history in git 79d8b74 |
-| 2026-11-07 | PS-1017 (summary) | Section 6 consequences: PS-278 and PS-279 merged into PS-282; section 7: pass-history wording cut (intro, crate-count deltas, item 7 "in this pass"), items keep their numbers; section 11: card-id note of item 1 and the applied spec consequence cut |
-| 2026-11-07 | PS-1017 (ruling producer 2026-11-07, K1) | Section 8: the PS-781 and PS-782 sentence cut; no step owed |
-| 2026-11-07 | PS-1017 (ruling producer 2026-11-07, K2) | Section 11 consequence: the `win32` Windows row is in the `clippy` recipe |
-| 2026-11-07 | PS-1017 (ruling SL-RULE-PS1017 K3) | Section 11 item 5: the read set of `Rule::LintSuppression` points to section 10 row 7 instead of "every `Dockerfile`", which was false (`tools/dev/fuzz/Dockerfile` and the e2e stub, secret-service and tcpdump images are not read); no rule changes; finding SL-RULE-PS1017-F1 (LOW) carded |
-| 2026-11-07 | PS-1017 (ruling producer 2026-11-07, K4) | Section 7 items 1 and 4, section 11: pass-time counts and "yet" cut |
-| 2026-11-07 | PS-1017 (ruling producer 2026-11-07, K5) | Section 7: "proposed until the security-lead approves it" kept; ADR 0017 status is ADR 0017's |
-| 2026-11-07 | PS-1017 (ruling SL-RULE-PS1017 O1) | Section 10 row 5: "(consequence 4)" checked: it cites section 10 consequence 4 (a careless shape is closed in code, not residual), the ground of the target-volume fact (SL review of PS-953); text unchanged |
-| 2026-11-07 | PS-1036 (security-lead SL-PS1036) | Section 7: the decision line follows ADR 0017's status, accepted on the approval SL-R2-PS302 (card PS-302) with the encoder choice proposed until PS-355; replaces the "kept" of the K5 row; no rule changes |
-| 2026-11-07 | PS-1056 (technical-director TD-PS1056) | Section 7 item 6: the list of `CODEC_PATTERNS` is the 30 patterns of `tools/guards/src/rules.rs` (it named 8; the guard and ADR 0017 section 4 have 30, PS-362); no rule changes |
-| 2026-11-13 | PS-1188 (security-lead SL-HOLD-PS1188) | Section 8: the `unset` line of `tools/dev/ci-crate.sh` is gone from the `CLIPPY_CONF_DIR` list (the card tier is justfile recipes, covered by the `unexport` line); section 10 row 5: the forced rebuild is `just ci-crate-clean-only`, and the card-tier test selection residual (LOW, closing card PS-911); row 7: the card-tier clippy is behind the oracle; no rule of the graph changes |
-| 2026-11-13 | PS-1187 (security-lead SL-HOLD-PS1187 A3) | Section 10 rows 6 and 7: the stage runner is the `ci` recipe under `env -i` with a literal list of names (stronger: `RUSTFLAGS`, `BASH_ENV` and exported functions of the outer process no longer reach a stage); `ci_stage_invoke`, `ci_run_stages` and the ci-stages self-test cases Q1 to Q4 removed from the text; J list as retargeted; no new residual |
+`ConvertStringSecurityDescriptorToSecurityDescriptorW`; the declarations of `windows-sys` 0.61.2; rustc error index
+E0453.
